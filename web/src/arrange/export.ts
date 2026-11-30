@@ -678,6 +678,21 @@ export function pack(ctx: ExportContext, opts: ExportOptions, r: Omit<RenderResu
   return { name: outName(ctx, opts), blob: zip(entries) };
 }
 
+/** What pack() zips, as files: into a folder for stems (named as the zip without .zip), else beside each other. */
+export function packFiles(ctx: ExportContext, opts: ExportOptions, r: Omit<RenderResult, "rate"> & { rate?: number },
+  missing: Missing[]): { folder: string | null; files: { name: string; data: Blob }[] } {
+  if (opts.kind === "mix") {
+    const files = [{ name: outName(ctx, opts), data: r.files[0].data }];
+    if (r.m4a) files.push({ name: m4aName(ctx, opts), data: r.m4a.data });
+    return { folder: null, files };
+  }
+  const info = sessionInfo(ctx, opts, r.files, r.loudness, r.frames, missing, r.tail, r.rate);
+  const files = r.files.map((f) => ({ name: f.name, data: f.data }));
+  if (r.m4a) files.splice(1, 0, { name: m4aName(ctx, opts), data: r.m4a.data });
+  files.push({ name: "Session info.txt", data: new Blob([info]) });
+  return { folder: outName(ctx, opts).replace(/\.zip$/i, ""), files };
+}
+
 export function download(name: string, blob: Blob) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);

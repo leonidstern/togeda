@@ -592,6 +592,7 @@ export class BridgeClient {
       }
       case "exportStarted":
       case "exportNoted":
+      case "exportSaved":
         this.waiting.get(msg.req)?.ok(msg);
         this.waiting.delete(msg.req);
         return;
@@ -1103,6 +1104,8 @@ export class BridgeClient {
   installed(id: string): boolean { return this.hiddenIds.has(id) || this.plugins.some((p) => p.id === id); }
   private unlinked = new Set<string>();
   private project = { id: "", name: "" };
+  /** The project the plug-ins load for (its folder in the Togeda app). */
+  get projectId(): string { return this.project.id; }
 
   /** Renders a track's, return's or Main's plug-in chain offline: Togeda Bridge
    *  loads its own copy of the chain (the project's plug-ins and settings) and
@@ -1296,12 +1299,13 @@ export class BridgeClient {
    * playing one as render() loads its own, but fed by the app. Resolves with its track id once every plug-in is
    * ready; rejects naming a plug-in that isn't installed or doesn't load. unloadPrint lets it go.
    */
-  async loadPrint(trackId: string, signal?: AbortSignal): Promise<string> {
-    const t = this.model?.fxTracks().find((x) => x.id === trackId);
-    if (!t) throw new Error("That track has no plug-ins.");
+  async loadPrint(trackId: string, signal?: AbortSignal, chain?: { name: string; slots: RenderSlot[] }): Promise<string> {
+    const t = chain ? null : this.model?.fxTracks().find((x) => x.id === trackId);
+    if (!chain && !t) throw new Error("That track has no plug-ins.");
     if (this.state !== "ready") throw new Error(`${BRIDGE_START} isn't connected, so these plug-ins can't render.`);
     const id = `${RENDER}${this.nextRender++}:${trackId}`;
-    const slots = await this.printSlots(t);
+    // `chain`: plug-ins of no track (Render with Plug-in's), as render() takes them.
+    const slots = chain ? chain.slots.map((s) => ({ ...s, bypass: false })) : await this.printSlots(t!);
     try {
       await new Promise<void>((ok, no) => {
         const timer = setTimeout(() => no(new Error(`${BRIDGE_START} took too long to load the plug-ins.`)), 120_000);
@@ -1318,7 +1322,7 @@ export class BridgeClient {
           fail: (e) => end(e),
         });
         if (signal?.aborted) return abort();
-        this.send({ t: "chain", track: id, trackName: `${t.name} (render)`, project: this.project.id, projectName: this.project.name, rate: 48000, slots });
+        this.send({ t: "chain", track: id, trackName: `${chain?.name ?? t!.name} (render)`, project: this.project.id, projectName: this.project.name, rate: 48000, slots });
       });
     } catch (e) {
       this.unloadPrint(id);
@@ -1356,6 +1360,13 @@ export class BridgeClient {
       this.exportJobs.delete(job);
       signal?.removeEventListener("abort", cancel);
     }
+  }
+  /** A piece of an export the page made, into Bounced Files (bridge Bridge.cpp exportSave). */
+  async exportSave(piece: { project: string; folder?: string; fresh?: boolean; name: string; offset: number; size: number; data: string }):
+    Promise<{ folder?: string; done?: boolean; name?: string; token?: string }> {
+    const m = await this.request({ t: "exportSave", ...piece }, 60_000);
+    if (m.t !== "exportSaved") throw new Error(`${BRIDGE_START} didn't save it.`);
+    return m;
   }
   /** A text file beside an export in Bounced Files (Session info.txt). */
   async exportNote(project: string, folder: string, name: string, text: string): Promise<void> {

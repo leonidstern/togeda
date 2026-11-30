@@ -62,6 +62,10 @@ const tone = join(dir, "Tone.wav");
   writeFileSync(tone, b);
 }
 
+// The picture (fixtures/picture.mp4: 23.976 fps, 480×270, from 01:00:00:00), linked from outside the project's folder.
+const cut = join(dir, "Cut.mp4");
+copyFileSync(fileURLToPath(new URL("./fixtures/picture.mp4", import.meta.url)), cut);
+
 const kids = [];
 const run = (cmd, args, env = {}, cwd = ROOT) => {
   const p = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
@@ -74,6 +78,7 @@ const run = (cmd, args, env = {}, cwd = ROOT) => {
 const bridge = run(BIN, [], {
   DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(BRIDGE_PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_APP_ORIGIN: WINDOW,
   DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_TEST_VIDEO: "1", // To Share's stand-in: the job as text
+  DAW_BRIDGE_TEST_PICKED: cut, // as if Add Video's file was picked in the app's own panel (rec 7)
 });
 run(join(ROOT, "web", "node_modules", ".bin", "vite"), ["preview", "--host", "127.0.0.1", "--port", String(PAGE_PORT), "--strictPort"], {}, join(ROOT, "web"));
 
@@ -109,6 +114,7 @@ try {
   await ctx.routeWebSocket((u) => /\/v1/.test(u.href) && u.port !== String(BRIDGE_PORT), (ws) => ws.close());
   const A = await ctx.newPage();
   A.on("pageerror", (e) => { failures++; console.log("page error:", e.message); });
+  if (process.env.DEBUG) A.on("console", (m) => console.log("page:", m.text()));
   await A.goto(`${WINDOW}/p/${project}?dev_user=anna`);
   await A.waitForFunction(() => window.__arrange?.model?.masterId?.(), null, { timeout: 30_000 });
   const folder = join(songs, name);
@@ -179,13 +185,83 @@ try {
   ok(await until(() => existsSync(join(stemDir, "Session info.txt")), 10_000), "with Session info.txt");
   await A.click('#export-dialog [data-act="close"]');
 
-  // ---------- To Share: made by the app from the folder's Picture ----------
-  // The picture as Add Video links it, and in Picture/ as an agent or Video from Link puts it (fixtures/picture.mp4:
-  // 23.976 fps, 480×270, from 01:00:00:00). The headless app's stand-in writes the job it was given.
-  const cut = join(dir, "Cut.mp4");
-  copyFileSync(fileURLToPath(new URL("./fixtures/picture.mp4", import.meta.url)), cut);
-  mkdirSync(join(folder, "Picture"), { recursive: true });
-  copyFileSync(cut, join(folder, "Picture", "Cut.mp4"));
+  // ---------- Commit Track, Consolidate, Render with Plug-in: made in the app (rec 4), the page's samples ----------
+  const tools = await A.evaluate(async () => {
+    const a = __arrange, m = a.model, b = a.bridge, calls = [];
+    const run0 = b.exportRun.bind(b);
+    b.exportRun = (body, ...rest) => { calls.push(body.t ?? `exportRun ${body.to ?? ""}`.trim()); return run0(body, ...rest); };
+    const pcm = async (hash) => { await a.media.ensure(hash); return a.media.pcm(hash); };
+    const diff = (x, y) => {
+      if (!x || !y || x.length !== y.length) return `channels ${x?.length} vs ${y?.length}`;
+      let d = 0;
+      for (let c = 0; c < x.length; c++) {
+        if (x[c].length !== y[c].length) return `frames ${x[c].length} vs ${y[c].length}`;
+        for (let i = 0; i < x[c].length; i++) d = Math.max(d, Math.abs(x[c][i] - y[c][i]));
+      }
+      return d;
+    };
+    const tone = m.clips().find((c) => !c.lane), t = tone.span.t;
+    const both = async (f) => {
+      console.log("tools: app");
+      delete window.__pageExport;
+      calls.length = 0;
+      const app = await f();
+      const appCalls = [...calls];
+      a.undo.undo();
+      console.log("tools: page");
+      window.__pageExport = true;
+      const page = await f();
+      a.undo.undo();
+      delete window.__pageExport;
+      return { calls: appCalls, pageCalls: [...calls].slice(appCalls.length), diff: diff(await pcm(app.blob), await pcm(page.blob)), frames: app.frames };
+    };
+    const commit = await both(async () => {
+      const id = await a.tools.commit(t);
+      const c = m.clips().find((x) => x.span.t === id);
+      return { blob: c.blob, frames: a.media.get(c.blob)?.frames };
+    });
+    const consolidated = await both(async () => {
+      const [id] = await a.tools.consolidate([t], tone.span.s, tone.span.s + m.lengthTicks(tone));
+      return { blob: m.clips().find((x) => x.id === id).blob };
+    });
+    const processed = await both(async () => {
+      await a.tools.process([tone.id], { id: "Test:Bridge:Gain:1", name: "Test Gain" }, { gain: 0.25 });
+      return { blob: m.clips().find((x) => x.id === tone.id).blob };
+    });
+    b.exportRun = run0;
+    return { commit, consolidated, processed };
+  });
+  for (const [what, r] of [["Commit Track", tools.commit], ["Consolidate", tools.consolidated], ["Render with Plug-in", tools.processed]]) {
+    ok(r.calls.length === 1 && r.pageCalls.length === 0, `${what} is made in the app`, `${r.calls} / page ${r.pageCalls}`);
+    ok(r.diff === 0, `${what}: the app's file holds the page's samples, every one`, String(r.diff));
+  }
+  const audioFiles = readdirSync(join(folder, "Audio Files"));
+  ok(["Tone Committed.wav", "Tone Consolidated.wav", "Tone Test Gain.wav"].every((n) => audioFiles.includes(n)),
+    "they go into Audio Files under their own names", audioFiles.join(", "));
+
+  // ---------- Straight to disk (rec 5): what the page still makes goes into Bounced Files, no download ----------
+  {
+    let downloaded = false;
+    const onDl = () => { downloaded = true; };
+    A.on("download", onDl);
+    await A.click("#export");
+    await A.click('#export-dialog [data-group="kind"] [data-v="aaf"]');
+    await A.click('#export-dialog [data-act="go"]');
+    const line = await A.waitForSelector("#export-dialog [data-saved]", { timeout: 60_000 }).catch(() => null);
+    const text = line ? await line.textContent() : `${await A.textContent("#export-dialog").catch(() => "")} | downloaded ${downloaded} | ${
+      await A.evaluate(() => [__arrange.bridge.state, [...__arrange.bridge.can].join(","), __arrange.bridge.projectId].join(" "))}`;
+    const aaf = /Saved (.*\.aaf) in Bounced Files/.exec(text ?? "")?.[1];
+    ok(!!aaf && existsSync(join(folder, "Bounced Files", aaf)) && !downloaded, "an AAF goes straight into Bounced Files", text ?? "");
+    ok(!!(await A.$('#export-dialog [data-saved] [data-act="reveal"]')), "with Show in Finder");
+    A.off("download", onDl);
+    await A.click('#export-dialog [data-act="close"]');
+  }
+
+  // ---------- To Share: made by the app from a linked picture ----------
+  // The picture as Add Video links it from outside the project's folder, picked in the app's own panel (rec 7; a
+  // picture in the folder's Picture works the same: bridge/tests/native-export-e2e.mjs). The headless app's
+  // stand-in writes the job it was given.
+  ok(!existsSync(join(folder, "Picture", "Cut.mp4")), "the picture isn't in the project's folder");
   const [fc] = await Promise.all([A.waitForEvent("filechooser"), A.click("#add-video")]);
   await fc.setFiles(cut);
   await A.waitForFunction(() => !!__arrange.model.video() && __arrange.pic.state === "linked", null, { timeout: 20_000 });

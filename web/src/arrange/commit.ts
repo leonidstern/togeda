@@ -12,6 +12,7 @@ import { chains, printChains, SILENT, withExportEngine } from "./prints";
 import { bextChunk, withChunk } from "./bwf";
 import type { Undo } from "./undo";
 import { BRIDGE } from "./bridge/name";
+import { appMakesAudio, tracksInApp } from "./nativeExport";
 
 /** Frames after the last clip so reverbs and delays ring out; trailing silence is trimmed. */
 const TAIL = 6 * RATE;
@@ -93,24 +94,37 @@ async function commit(d: CommitDeps, trackId: string): Promise<string> {
   if (!m) throw new Error("Audio isn't ready yet. Try again in a moment.");
   const [s, e] = extent(model, t);
   const start = model.ticksToFrames(s), end = model.ticksToFrames(e);
-  let audio: { l: Float32Array; r: Float32Array };
-  try {
+  const name = `${t.name} Committed`.slice(0, 64);
+  // Stamped at the first clip's time, so Spot to Original Time Stamp (here or in Pro Tools) finds its place.
+  const stamp = model.startSeconds() + start / RATE;
+  // In the Togeda window the app prints it, straight into Audio Files (./nativeExport.ts); outboard gear plays in real time, in the page.
+  let made: File | null = null;
+  const index = engine.exportIndexOf(t.id);
+  if (appMakesAudio(d.bridge) && index !== undefined && !t.fx.some((x) => x.plugin.startsWith("Hardware:") && !fxOff(t, x))) {
+    try {
+      made = (await tracksInApp({ bridge: d.bridge, engine, model }, { start, end, tail: TAIL, prints: [t.id], stampAt: stamp,
+        passes: [{ key: t.id, name: `${name}.wav`, track: index, channels: 2 }] }, (p) => d.progress?.(p), d.signal))?.[0]?.file ?? null;
+    } catch (e) {
+      m._daw_export_end();
+      throw e;
+    }
+  }
+  let audio: { l: Float32Array; r: Float32Array } | null = null;
+  if (made) m._daw_export_end();
+  else try {
     const { set, feed } = await printChains({ model, bridge: d.bridge, engine, m, start, end, tail: TAIL, only: [t.id], main: false,
       signal: d.signal, progress: d.progress });
     feed.free();
     const p = set.prints.get(engine.exportIndexOf(t.id)!)!, k = start - set.at;
-    // From the first clip to where the tail falls silent.
+    // From the first clip to where the tail falls silent (ringout.ts: nothing past the end when it's silent there).
     let last = set.frames - 1;
-    while (last > end - set.at && Math.abs(p[last]) < SILENT && Math.abs(p[set.frames + last]) < SILENT) last--;
+    while (last >= end - set.at && Math.abs(p[last]) < SILENT && Math.abs(p[set.frames + last]) < SILENT) last--;
     audio = { l: p.slice(k, last + 1), r: p.slice(set.frames + k, set.frames + last + 1) };
   } finally {
     m._daw_export_end();
   }
 
-  const name = `${t.name} Committed`.slice(0, 64);
-  // Stamped at the first clip's time, so Spot to Original Time Stamp (here or in Pro Tools) finds its place.
-  const stamp = model.startSeconds() + start / RATE;
-  const info = await d.media.importFile(wav([audio.l, audio.r], `${name}.wav`, stamp));
+  const info = await d.media.importFile(made ?? wav([audio!.l, audio!.r], `${name}.wav`, stamp));
   const now = model.track(trackId);
   if (!now) throw new Error("That track was deleted while it committed.");
   if (signature(model, trackId) !== before) throw new Error(`${now.name} changed while it committed. Commit it again.`);

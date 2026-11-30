@@ -129,6 +129,10 @@ public:
     void addHost(std::unique_ptr<Host> host);
     // MIDI controllers (Midi.h); before start(). Without it pages see no ports.
     void setMidi(std::unique_ptr<MidiPorts> midi) { midi_ = std::move(midi); }
+    // Files the person picked in the app's own open panel for the Togeda window (Add Video, Link Video;
+    // rec 7): a video among them can be read by name as the window's picture (songPicture), so To Share is made
+    // here from any linked original, not only one in the project folder's Picture. Kept across launches.
+    void picked(const std::vector<fs::path>& files);
     // Outboard gear (Hardware.h): adds the built-in "Hardware" plug-ins and
     // the Audio menu's Hardware Interface. Before start().
     void setHardware(std::shared_ptr<HardwareHub> hub);
@@ -280,8 +284,11 @@ private:
         std::shared_ptr<std::atomic<bool>> cancel;
     };
     std::map<int, ExportRun> exports_;
+    std::map<std::string, fs::path> picked_;  // file name -> where it is (picked())
+    void loadPicked();
     int nextExport_ = 1;
     bool handleExport(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
+    bool processRun(const SessionPtr& s, const nlohmann::json& msg, const nlohmann::json& req, const std::string& project);
     // The native engine (NativeEngine.h): the Togeda window's Playback Engine, Mac first.
 #if DAW_BRIDGE_NATIVE
     std::unique_ptr<NativeEngine> native_;

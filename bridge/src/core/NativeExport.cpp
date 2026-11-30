@@ -29,11 +29,14 @@ constexpr int kPrintAtOnce = 4;    // chains of one level printing side by side 
 constexpr uint64_t kMaxPrintBytes = 4ull << 30;  // prints.ts MAX_PRINT_BYTES
 constexpr float kSilent = 1e-4f;   // ringout.ts SILENT
 
-// One chain printed offline: [at, at + frames) of its input in, its output (planar) out.
+// What goes into a chain: `k` frames of input from frame `pos` (counted from the print's start) into l and r,
+// and the notes for them (returns how many; 0 without).
+using ChainInput = std::function<int(int64_t pos, float* l, float* r, int k, daw::NoteEvent* ev, int maxEv)>;
+
+// One chain printed offline: `frames` of input in (from timeline frame `at`), its output (planar) out.
 // Throws std::runtime_error with a sentence.
-std::vector<float> printChain(Chain& chain, int index, const daw::Snapshot& view, const daw::Prints* prints, int64_t at,
-                              int64_t frames, double bpm, int sigNum, int sigDen, const std::atomic<bool>& cancel,
-                              std::atomic<int64_t>& done) {
+std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, int64_t frames, double bpm, int sigNum, int sigDen,
+                             const std::atomic<bool>& cancel, std::atomic<int64_t>& done) {
     std::vector<float> out(size_t(frames) * 2, 0.0f);
     struct Inbox {
         std::mutex m;
@@ -55,7 +58,6 @@ std::vector<float> printChain(Chain& chain, int index, const daw::Snapshot& view
         ~Untap() { c.setTap(std::make_shared<const Chain::Sender>([](std::vector<uint8_t>) {})); }
     } untap{chain};
 
-    daw::RouteBuffers rb;
     std::vector<float> l(kBlock), r(kBlock);
     std::vector<daw::NoteEvent> ev(kMaxEvents);
     const int latency = chain.latency();
@@ -63,7 +65,6 @@ std::vector<float> printChain(Chain& chain, int index, const daw::Snapshot& view
     // prints realigns and sends positions again (Chain::processBlock), the later copy wins. Cap: 10 s past.
     const int64_t limit = frames + std::max<int64_t>(latency, 10 * kRate);
     int64_t sent = 0, got = 0;
-    bool firstEvents = true;
     while (got < frames) {
         while (sent < limit && sent - got < int64_t(kAhead) * kBlock) {
             if (cancel.load(std::memory_order_relaxed)) throw std::runtime_error("cancelled");
@@ -71,14 +72,7 @@ std::vector<float> printChain(Chain& chain, int index, const daw::Snapshot& view
             const int k = int(std::clamp<int64_t>(frames - sent, 0, n));  // frames of real input in this block
             std::fill(l.begin(), l.begin() + n, 0.0f);
             std::fill(r.begin(), r.begin() + n, 0.0f);
-            int events = 0;
-            if (k > 0) {
-                daw::printInput(view, index, at + sent, l.data(), r.data(), k, prints, rb);
-                if (index >= 0) {
-                    events = daw::noteEvents(view, index, at + sent, k, ev.data(), kMaxEvents, firstEvents);
-                    firstEvents = false;
-                }
-            }
+            const int events = k > 0 ? input(sent, l.data(), r.data(), k, ev.data(), kMaxEvents) : 0;
             BlockHeader h{};
             h.type = kAudioIn;
             h.channels = 2;
@@ -130,6 +124,22 @@ std::vector<float> printChain(Chain& chain, int index, const daw::Snapshot& view
         if (s->stopped.load(std::memory_order_acquire))
             throw std::runtime_error(s->name + " stopped working while it printed (" + std::string(s->why) + ")");
     return out;
+}
+
+// A track's (or Main's) chain fed what plays into it, its notes included.
+std::vector<float> printChain(Chain& chain, int index, const daw::Snapshot& view, const daw::Prints* prints, int64_t at,
+                              int64_t frames, double bpm, int sigNum, int sigDen, const std::atomic<bool>& cancel,
+                              std::atomic<int64_t>& done) {
+    daw::RouteBuffers rb;
+    bool first = true;
+    const ChainInput input = [&](int64_t pos, float* l, float* r, int k, daw::NoteEvent* ev, int maxEv) {
+        daw::printInput(view, index, at + pos, l, r, k, prints, rb);
+        if (index < 0) return 0;
+        const int n = daw::noteEvents(view, index, at + pos, k, ev, maxEv, first);
+        first = false;
+        return n;
+    };
+    return printWith(chain, input, at, frames, bpm, sigNum, sigDen, cancel, done);
 }
 
 // Frames after `end` until every print has fallen silent (ringout.ts ringOut), at most the tail printed.
@@ -452,6 +462,95 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
         for (const auto& f : res.files)
             if (!f.path.empty()) fs::remove(f.path, ec);
         res.files.clear();
+    }
+    return res;
+}
+
+ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel) {
+    ProcessOut res;
+    try {
+        if (!job.chain) throw std::runtime_error("the plug-in isn't loaded");
+        Decoded d;
+        bool ok = false;
+        try {
+            ok = decode(job.file, d);
+        } catch (...) {
+        }
+        if (!ok || d.channels < 1) throw std::runtime_error("the clip's file can't be read");
+        const int64_t from = std::clamp<int64_t>(job.from, 0, d.frames), to = std::clamp<int64_t>(job.to, from, d.frames);
+        const int64_t len = to - from;
+        if (len <= 0) throw std::runtime_error("there is no audio to render");
+        const float* a = d.data() + size_t(job.ch >= 0 && job.ch < d.channels ? job.ch : 0) * size_t(d.frames) + size_t(from);
+        const float* b = job.ch < 0 && d.channels > 1 ? d.data() + size_t(d.frames) + size_t(from) : a;
+        const bool mono = job.ch >= 0 || d.channels == 1;
+        const int64_t frames = len + (job.tail ? 10 * kRate : 0);  // process.ts TAIL
+        const ChainInput input = [&](int64_t pos, float* l, float* r, int k, daw::NoteEvent*, int) {
+            const int64_t n = std::clamp<int64_t>(len - pos, 0, k);  // past the stretch: silence
+            if (n > 0) {
+                std::memcpy(l, a + pos, size_t(n) * sizeof(float));
+                std::memcpy(r, b + pos, size_t(n) * sizeof(float));
+            }
+            return 0;
+        };
+        std::atomic<int64_t> done{0};
+        std::atomic<bool> printing{true};
+        std::thread watcher([&] {
+            while (printing.load()) {
+                progress(0.95 * double(done.load()) / double(frames));
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        });
+        std::vector<float> out;
+        try {
+            out = printWith(*job.chain, input, 0, frames, job.bpm, job.sigNum, job.sigDen, cancel, done);
+        } catch (...) {
+            printing.store(false);
+            watcher.join();
+            throw;
+        }
+        printing.store(false);
+        watcher.join();
+        float* l = out.data();
+        float* r = out.data() + size_t(frames);
+        int64_t n = frames;
+        if (job.tail) {
+            while (n > len && std::fabs(l[n - 1]) < kSilent && std::fabs(r[n - 1]) < kSilent) n--;
+            const int64_t f = std::min<int64_t>(96, n);  // process.ts END_FADE, so the last sample doesn't click
+            for (int64_t i = 0; i < f; ++i) {  // in double, rounded once, as the page's Float32Array does it
+                const double g = double(i) / double(f);
+                l[n - 1 - i] = float(double(l[n - 1 - i]) * g);
+                r[n - 1 - i] = float(double(r[n - 1 - i]) * g);
+            }
+        }
+        if (mono)
+            for (int64_t i = 0; i < n; ++i) l[i] = (l[i] + r[i]) / 2;
+        const int ch = mono ? 1 : 2;
+        if (uint64_t(n) * uint64_t(ch) * 4 + 4096 > 0xFFFFFFFFull) throw std::runtime_error("the result is too long for one WAV file (4 GB)");
+        uint8_t head[daw::kWavHeaderMax];
+        const int hn = daw::wavHeader(head, ch, kRate, daw::SampleFormat::Float32, n);
+        const std::vector<uint8_t> h = withChunk(head, hn, bextChunk(job.description, job.stampAt, kRate, ch, 32, true));
+        std::error_code ec;
+        fs::create_directories(job.out.parent_path(), ec);
+        std::ofstream file(job.out, std::ios::binary | std::ios::trunc);
+        if (!file) throw std::runtime_error("can't write " + job.out.string());
+        file.write(reinterpret_cast<const char*>(h.data()), std::streamsize(h.size()));
+        daw::EncodeStats stats;
+        std::vector<uint8_t> bytes(size_t(8192) * size_t(ch) * 4);
+        for (int64_t pos = 0; pos < n; pos += 8192) {
+            const int k = int(std::min<int64_t>(8192, n - pos));
+            const size_t nb = daw::encode(l + pos, r + pos, ch, k, daw::SampleFormat::Float32, 1.0f, bytes.data(), stats);
+            file.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(nb));
+        }
+        file.close();
+        if (!file) throw std::runtime_error("couldn't write the file: is the disk full?");
+        res.channels = ch;
+        res.frames = n;
+        res.size = uint64_t(fs::file_size(job.out, ec));
+        progress(1.0);
+    } catch (const std::exception& e) {
+        res.error = e.what();
+        std::error_code ec;
+        fs::remove(job.out, ec);
     }
     return res;
 }

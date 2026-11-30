@@ -9,8 +9,10 @@
 
 import { inApp } from "../app";
 import type { ExportContext, ExportOptions, RenderResult, Rendered } from "./export";
+import type { BridgeClient, ExportDone, RenderSlot } from "./bridge/client";
+import type { Engine } from "./engine";
 import { RATE } from "./media";
-import { fxOff } from "./model";
+import { fxOff, type Model } from "./model";
 import { chains } from "./prints";
 import { BRIDGE_START } from "./bridge/name";
 
@@ -97,4 +99,136 @@ export async function renderInApp(ctx: ExportContext, opts: ExportOptions, o: {
   } finally {
     for (const id of loaded) bridge.unloadPrint(id);
   }
+}
+
+// ---------- Sounds the app makes for the project (Leo 2026-11-30, rec 4) ----------
+// Commit Track and Consolidate (exportRun `to` "audio") and Render with Plug-in (processRun) render in the app
+// as an export does, into the project's Audio Files as its own sounds (so the window's copy of them is skipped).
+// The page then takes the file into Project Audio as if it had made it (Media.importFile). Null from each: the
+// app can't (not the window, an older app, a file not in the folder yet), and the page makes it itself.
+
+/** The app makes sounds for this project: the Togeda window and an app that does. */
+export function appMakesAudio(bridge: BridgeClient | null | undefined): bridge is BridgeClient {
+  if (!inApp || (globalThis as { __pageExport?: boolean }).__pageExport) return false;
+  return !!bridge && bridge.state === "ready" && bridge.can.has("exportAudio") && !!bridge.projectId;
+}
+
+/** A file the app made, read back as the page's File, with what the app said of it. */
+export type MadeFile = { key: string; file: File; hash: string; frames: number; channels: number };
+async function readMade(bridge: BridgeClient, done: ExportDone, frames: number): Promise<MadeFile[]> {
+  return Promise.all(done.files.map(async (f) => ({
+    key: f.key, hash: f.hash ?? "", frames: f.frames ?? frames, channels: f.channels,
+    file: new File([await bridge.openRead(f.token) as BlobPart], f.name, { type: "audio/wav" }),
+  })));
+}
+
+/**
+ * Tracks rendered in the app into Audio Files, pre-fader (For Mixing), 32-bit float, stamped at `stampAt`:
+ * Commit Track (one track with its plug-ins printed: `prints`, and a tail cut where it falls silent) and
+ * Consolidate (several, no plug-ins). Throws "cancelled" or the app's sentence.
+ */
+export async function tracksInApp(d: { bridge: BridgeClient; engine: Engine; model: Model }, o: {
+  start: number; end: number; tail: number; prints: string[];
+  passes: { key: string; name: string; track: number; channels: number }[]; stampAt: number;
+}, progress: (done: number) => void, signal?: AbortSignal): Promise<MadeFile[] | null> {
+  const { bridge, engine, model } = d, snap = engine.exportSnap;
+  if (!snap) return null;
+  const loaded: string[] = [], prints: [number, string][] = [];
+  const at = o.prints.length ? Math.max(0, o.start - PREROLL) : o.start;
+  const tick = model.framesToTicks(at);
+  const [num, den] = model.sigAt(tick);
+  try {
+    for (const track of o.prints) {
+      if (signal?.aborted) throw new Error("cancelled");
+      const index = engine.exportIndexOf(track);
+      if (index === undefined) continue;
+      const id = await bridge.loadPrint(track, signal);
+      loaded.push(id);
+      prints.push([index, id]);
+    }
+    const base = o.prints.length ? 0.1 : 0;
+    progress(base);
+    const done = await bridge.exportRun({
+      to: "audio", project: bridge.projectId, snap: base64(snap.snap), sources: snap.sources, renders: snap.renders,
+      start: o.start, end: o.end, tail: o.tail, untilSilent: o.tail > 0, prints, bpm: model.bpmAt(tick), num, den,
+      passes: o.passes.map((p) => ({ ...p, gain: 1, description: p.name.replace(/\.wav$/i, "") })),
+      heard: false, master: 1, format: FORMAT_CODE.float32, rate: RATE, bext: true, stampAt: o.stampAt, folder: "", m4a: false,
+    }, (p) => progress(base + (1 - base) * p * 0.95), signal);
+    if (done.error === "cancelled" || signal?.aborted) throw new Error("cancelled");
+    if (done.error === "missing") return null;
+    if (done.error) throw new Error(`${BRIDGE_START} couldn't render it: ${done.error}.`);
+    return await readMade(bridge, done, done.frames ?? 0);
+  } finally {
+    for (const id of loaded) bridge.unloadPrint(id);
+  }
+}
+
+/**
+ * Render with Plug-in in the app: frames [from, to) of a project's file (channel `ch`, else its first two)
+ * through one plug-in, as process.ts run() makes it, into Audio Files. Throws "Render canceled." or the app's sentence.
+ */
+export async function processInApp(bridge: BridgeClient, model: Model, o: {
+  hash: string; ch: number | null; from: number; to: number; tail: boolean; name: string; stampAt: number;
+  chain: { name: string; slots: RenderSlot[] };
+}, progress: (done: number) => void, signal?: AbortSignal): Promise<MadeFile | null> {
+  if (signal?.aborted) throw new Error("Render canceled.");
+  let id: string;
+  try { id = await bridge.loadPrint(`proc-${o.hash.slice(0, 8)}`, signal, o.chain); } catch (e) {
+    if (signal?.aborted) throw new Error("Render canceled.");
+    throw e;
+  }
+  try {
+    const [num, den] = model.sig();
+    const done = await bridge.exportRun({
+      t: "processRun", project: bridge.projectId, chain: id, hash: o.hash, ch: o.ch ?? -1, from: o.from, to: o.to, tail: o.tail,
+      name: `${o.name.replace(/[\\/:]/g, " ").slice(0, 120)}.wav`, description: o.name.slice(0, 250), stampAt: o.stampAt,
+      bpm: model.bpm(), num, den,
+    }, progress, signal);
+    if (done.error === "cancelled" || signal?.aborted) throw new Error("Render canceled.");
+    if (done.error === "missing") return null;
+    if (done.error) throw new Error(`${BRIDGE_START} couldn't render it: ${done.error}.`);
+    return (await readMade(bridge, done, 0))[0] ?? null;
+  } finally {
+    bridge.unloadPrint(id);
+  }
+}
+
+// ---------- Exports the page made, straight to disk (rec 5) ----------
+// In the Togeda window what the page still makes itself (outboard gear printed, For the Editor's movie, AAF,
+// DAWproject, To Share from a linked picture) goes straight into the project's Bounced Files too, as the app's
+// own exports do, instead of a download and its save sheet.
+
+/** The page's exports go into Bounced Files: the Togeda window and an app that takes them. */
+export function appSaves(bridge: BridgeClient | null | undefined): bridge is BridgeClient {
+  return inApp && !!bridge && bridge.state === "ready" && bridge.can.has("exportSave") && !!bridge.projectId;
+}
+
+const PIECE = 4 << 20; // bytes per message (bridge kSongChunk)
+function pieceBase64(part: Blob): Promise<string> {
+  return new Promise((ok, fail) => {
+    const r = new FileReader();
+    r.onload = () => { const s = String(r.result); ok(s.slice(s.indexOf(",") + 1)); };
+    r.onerror = () => fail(r.error ?? new Error("Couldn't read the file."));
+    r.readAsDataURL(part);
+  });
+}
+
+/**
+ * Files into Bounced Files, or with `folder` into a new folder there (a free name: "Song stems 2" when taken).
+ * Resolves with the names they got, their tokens (Show in Finder) and the folder's name.
+ */
+export async function saveToBounced(bridge: BridgeClient, files: { name: string; data: Blob }[], folder?: string):
+  Promise<{ folder: string | null; saved: { name: string; token: string }[] }> {
+  let into = folder ?? "";
+  const saved: { name: string; token: string }[] = [];
+  for (const [i, f] of files.entries()) {
+    const size = f.data.size;
+    for (let offset = 0; offset === 0 || offset < size; offset += PIECE) {
+      const r = await bridge.exportSave({ project: bridge.projectId, folder: into || undefined, fresh: !!into && i === 0 && offset === 0,
+        name: f.name, offset, size, data: await pieceBase64(f.data.slice(offset, offset + PIECE)) });
+      if (r.folder) into = r.folder;
+      if (r.done) { saved.push({ name: r.name ?? f.name, token: r.token ?? "" }); break; }
+    }
+  }
+  return { folder: into || null, saved };
 }

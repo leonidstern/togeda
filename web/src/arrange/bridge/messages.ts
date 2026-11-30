@@ -122,6 +122,8 @@ const message = z.discriminatedUnion("t", [
     files: z.array(z.object({
       key: z.string().check(z.maxLength(100)), name: z.string().check(z.maxLength(500)), token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)),
       channels: z.int(), peakDb: z.nullable(z.number()), overs: num, size: num,
+      // Made for the project's Audio Files (Commit Track, Consolidate, Render with Plug-in in the app).
+      hash: z.optional(z.string().check(z.regex(/^[0-9a-f]{64}$/))), frames: z.optional(num),
     })).check(z.maxLength(600)),
     loudness: z.optional(z.object({ lufs: z.nullable(z.number()), truePeak: z.nullable(z.number()), lra: num, samplePeak: z.nullable(z.number()) })),
     missing: z.optional(z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(5000))),
@@ -130,6 +132,8 @@ const message = z.discriminatedUnion("t", [
     video: z.optional(z.object({ name: z.string().check(z.maxLength(500)), token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)), size: num })),
   }),
   z.object({ t: z.literal("exportNoted"), req: z.int() }),
+  z.object({ t: z.literal("exportSaved"), req: z.int(), offset: num, folder: z.optional(z.string().check(z.maxLength(500))), done: z.optional(z.boolean()),
+    name: z.optional(z.string().check(z.maxLength(500))), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))) }),
   // Ask Agent (../agentAsk.ts): Claude Code started on a comment; later how it ended.
   z.object({ t: z.literal("agentStarted"), req: z.int(), thread: str }),
   z.object({

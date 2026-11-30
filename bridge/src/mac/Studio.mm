@@ -508,7 +508,10 @@ bool outsideScheme(NSURL* u) {
     panel.canChooseDirectories = p.allowsDirectories;
     panel.canChooseFiles = YES;
     [panel beginSheetModalForWindow:_window
-                  completionHandler:^(NSModalResponse r) { done(r == NSModalResponseOK ? panel.URLs : nil); }];
+                  completionHandler:^(NSModalResponse r) {
+                    if (r == NSModalResponseOK) [self->_host studioPicked:panel.URLs];
+                    done(r == NSModalResponseOK ? panel.URLs : nil);
+                  }];
 }
 
 // Exports and Save to Computer: a save sheet with the page's file name.

@@ -8,6 +8,7 @@
 #endif
 
 #include <algorithm>
+#include <cctype>
 #include <deque>
 #include <map>
 #include <set>
@@ -590,7 +591,44 @@ bool Bridge::originAllowed(const std::string& origin) const {
            (DAW_BRIDGE_BUILD_NUMBER == 0 && in(kDevOrigins));
 }
 
+namespace {
+std::string u8(const fs::path& p) {
+    const auto u = p.u8string();
+    return std::string(u.begin(), u.end());
+}
+bool isMovie(const fs::path& f) {
+    std::string e = f.extension().string();
+    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return e == ".mp4" || e == ".mov" || e == ".m4v" || e == ".mkv" || e == ".webm" || e == ".mxf";
+}
+}  // namespace
+
+void Bridge::picked(const std::vector<fs::path>& files) {
+    bool any = false;
+    for (const auto& f : files) {
+        std::error_code ec;
+        if (!isMovie(f) || !fs::is_regular_file(f, ec)) continue;
+        picked_[u8(f.filename())] = f;
+        any = true;
+    }
+    if (!any) return;
+    while (picked_.size() > 500) picked_.erase(picked_.begin());
+    json out = json::object();
+    for (const auto& [name, path] : picked_) out[name] = u8(path);
+    writeFile(options_.dataDir / "picked-pictures.json", out.dump(1), true);
+}
+
+void Bridge::loadPicked() {
+    try {
+        const auto p = json::parse(readFile(options_.dataDir / "picked-pictures.json"));
+        for (const auto& [name, path] : p.items())
+            if (path.is_string()) picked_[name] = fs::u8path(path.get<std::string>());
+    } catch (...) {
+    }
+}
+
 void Bridge::loadState() {
+    loadPicked();
     try {
         const auto p = json::parse(readFile(options_.dataDir / "pairings.json"));
         for (const auto& e : p)
@@ -709,6 +747,8 @@ void Bridge::onOpen(Connection::Ptr c) {
                    if (songs_) can.push_back("exportRun");  // mixes and stems made here (NativeExport.h)
                    if (songs_ && platform_.m4a) can.push_back("exportM4a");
                    if (songs_ && platform_.shareVideo) can.push_back("exportVideo");
+                   if (songs_) can.push_back("exportAudio");  // Commit, Consolidate, Render with Plug-in made here
+                   if (songs_) can.push_back("exportSave");   // the page's own exports straight into Bounced Files
                    return can;
                }()}});
     if (platform_.changed) platform_.changed();
@@ -1753,9 +1793,15 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         const fs::path folder = songs_->folder(project);
         json r = {{"t", "songPictured"}, {"req", req}};
         if (folder.empty() || !plainName(name)) return send(s, r), true;
-        const fs::path dir = folder / "Picture", file = dir / name;
-        if (!directlyIn(dir, file)) return send(s, r), true;
+        const fs::path dir = folder / "Picture";
+        fs::path file = dir / name;
         std::error_code ec;
+        if (!directlyIn(dir, file)) {
+            // A video the person picked in the app's panel (Add Video in the window, rec 7), wherever it is.
+            const auto it = picked_.find(name);
+            if (it == picked_.end() || !fs::is_regular_file(it->second, ec) || !isMovie(it->second)) return send(s, r), true;
+            file = it->second;
+        }
         Offer o{randomHex(12), "picture", file.stem().string(), file};
         offers_[o.token] = o;
         r["token"] = o.token;
@@ -2288,10 +2334,6 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
 // exportDone. Only the Togeda window, into its project's Bounced Files; outboard gear stays on the page's path.
 
 namespace {
-std::string u8(const fs::path& p) {
-    const auto u = p.u8string();
-    return std::string(u.begin(), u.end());
-}
 // A file or folder name not taken in dir yet: "Name.wav", else "Name 2.wav", "Name 3.wav"...
 std::string freeName(const fs::path& dir, const std::string& name) {
     std::error_code ec;
@@ -2305,7 +2347,9 @@ double finite(double v, double def) { return std::isfinite(v) ? v : def; }
 }  // namespace
 
 bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json& msg) {
-    if (t != "exportRun" && t != "exportCancel" && t != "exportNote" && t != "exportReveal" && t != "exportDiscard") return false;
+    if (t != "exportRun" && t != "exportCancel" && t != "exportNote" && t != "exportReveal" && t != "exportDiscard" && t != "processRun" &&
+        t != "exportSave")
+        return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
     const auto fail = [&](const std::string& code, const std::string& text) {
@@ -2351,6 +2395,51 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     if (song.empty()) return fail("song-folder", "The project has no folder on this Mac yet.");
     if (!folder.empty() && !plainName(folder)) return fail("bad-request", "That folder name can't be used.");
     const fs::path bounced = song / "Bounced Files";
+    // The page's own exports (outboard gear, For the Editor, AAF, DAWproject; rec 5): straight into Bounced Files
+    // instead of a download's save sheet, a piece at a time like songWrite. `fresh` on a stems folder's first piece
+    // makes the folder under a free name (exportSaved says it); the last piece puts the file in place under a free name.
+    //   exportSave {project, folder?, fresh?, name, offset, size, data}  ->  exportSaved {offset, folder?, done?, name?, token?}
+    if (t == "exportSave") {
+        const std::string name = str(msg, "name", 250);
+        if (!plainName(name)) return fail("bad-request", "That file name can't be used.");
+        const double offset = num(msg, "offset", -1), size = num(msg, "size", -1);
+        if (offset < 0 || size < 0 || offset > size || size > double(64ull << 30)) return fail("bad-request", "That piece doesn't fit the file.");
+        std::vector<uint8_t> data;
+        const auto d = msg.find("data");
+        if (d == msg.end() || !d->is_string() || d->get_ref<const std::string&>().size() > kSongChunk / 3 * 4 + 8 || !base64Decode(d->get<std::string>(), data) ||
+            double(data.size()) > size - offset)
+            return fail("bad-request", "That piece isn't readable.");
+        if (!unlinked(song, folder.empty() ? bounced : bounced / fs::u8path(folder))) return fail("write", "Bounced Files is a link to somewhere else.");
+        std::error_code ec;
+        fs::create_directories(bounced, ec);
+        std::string into = folder;
+        if (!folder.empty() && flag(msg, "fresh") && offset == 0) into = freeName(bounced, folder);
+        const fs::path dir = into.empty() ? bounced : bounced / fs::u8path(into);
+        fs::create_directories(dir, ec);
+        const fs::path part = dir / fs::u8path("." + name + "." + std::to_string(s.conn->id) + ".part");
+        if (offset == 0) fs::remove(part, ec);
+        else if (!fs::is_regular_file(fs::symlink_status(part, ec)) || double(fs::file_size(part, ec)) != offset)
+            return fail("write", "A piece of " + name + " went missing. Export it again.");
+        {
+            std::ofstream f(part, std::ios::binary | std::ios::app);
+            f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+            f.close();
+            if (!f) return fail("write", "Couldn't write " + name + ": is the disk full?");
+        }
+        json r = {{"t", "exportSaved"}, {"req", req}, {"offset", uint64_t(offset) + data.size()}};
+        if (!into.empty()) r["folder"] = into;
+        if (offset + double(data.size()) >= size) {
+            const fs::path to = dir / fs::u8path(freeName(dir, name));
+            fs::rename(part, to, ec);
+            if (ec) return fail("write", "Couldn't put " + name + " in place.");
+            Offer o{randomHex(12), "bounce", u8(to.filename()), to};
+            offers_[o.token] = o;
+            r["done"] = true;
+            r["name"] = o.name;
+            r["token"] = o.token;
+        }
+        return send(s, r), true;
+    }
     if (t == "exportNote") {
         const std::string name = str(msg, "name", 200), text = str(msg, "text", 1u << 20);
         if (!plainName(name)) return fail("bad-request", "That file name can't be used.");
@@ -2364,6 +2453,9 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         return send(s, {{"t", "exportNoted"}, {"req", req}}), true;
     }
     if (!exports_.empty()) return fail("busy", "An export is still running. Try again when it's done.");
+    if (t == "processRun") return processRun(sp, msg, req, project);
+    // `to` "audio": Commit Track and Consolidate, into the project's Audio Files as its own sounds.
+    const bool toAudio = str(msg, "to", 10) == "audio";
     auto job = std::make_shared<ExportJob>();
     if (!base64Decode(str(msg, "snap", 64u << 20), job->snapshot) || job->snapshot.empty())
         return fail("native", "The project didn't arrive whole.");
@@ -2448,13 +2540,15 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         }
     if (job->passes.empty() || job->end <= job->start) return fail("bad-request", "There is no audio to export.");
     std::error_code ec;
-    if (!unlinked(song, bounced)) return fail("write", "Bounced Files is a link to somewhere else.");
-    fs::create_directories(bounced, ec);
-    // Stems go in a folder of their own; one file, straight into Bounced Files. Nothing already there is replaced.
-    job->dir = folder.empty() ? bounced : bounced / fs::u8path(freeName(bounced, folder));
-    if (folder.empty())
-        for (auto& p : job->passes) p.name = freeName(bounced, p.name);
-    const bool m4a = flag(msg, "m4a") && platform_.m4a;
+    if (!toAudio) {
+        if (!unlinked(song, bounced)) return fail("write", "Bounced Files is a link to somewhere else.");
+        fs::create_directories(bounced, ec);
+        // Stems go in a folder of their own; one file, straight into Bounced Files. Nothing already there is replaced.
+        job->dir = folder.empty() ? bounced : bounced / fs::u8path(freeName(bounced, folder));
+        if (folder.empty())
+            for (auto& p : job->passes) p.name = freeName(bounced, p.name);
+    }
+    const bool m4a = flag(msg, "m4a") && platform_.m4a && !toAudio;
     // To Share (ShareVideo.h): the mix, 32-bit float with no stamp, goes into the .mp4 and then away.
     std::shared_ptr<ShareVideoJob> video;
     if (msg.contains("video") && msg["video"].is_object()) {
@@ -2482,6 +2576,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
             video->size = int(whole(tc, "size", 1, 0, 2));
         }
         if (video->count <= 0) return fail("bad-request", "The stretch of picture is empty.");
+        if (toAudio) return fail("bad-request", "A video doesn't go into Audio Files.");
         job->format = 1, job->rate = 48000, job->bext = false, job->tail = 0;
         job->passes.resize(1);
         job->passes[0].key = "mix";
@@ -2491,7 +2586,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     }
 
     const int id = nextExport_++;
-    if (video) {
+    if (video || toAudio) {  // made aside, then moved where it goes
         job->dir = options_.dataDir / "export-tmp" / std::to_string(id);
         fs::remove_all(job->dir, ec);
     }
@@ -2502,7 +2597,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     const int conn = s.conn->id;
     auto toM4a = platform_.m4a;
     auto toVideo = platform_.shareVideo;
-    std::thread([this, onMain, job, cancel, id, conn, m4a, toM4a, video, toVideo]() mutable {
+    std::thread([this, onMain, job, cancel, id, conn, m4a, toM4a, video, toVideo, toAudio, project]() mutable {
         auto last = std::make_shared<std::atomic<double>>(0);
         const auto progress = [&, last](double p) {
             const double now = double(nowMs());
@@ -2521,9 +2616,11 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
             if (!out.missing.empty()) done["missing"] = out.missing;
         }
         json files = json::array();
-        for (const auto& f : out.files)
+        for (const auto& f : out.files) {
             files.push_back({{"key", f.key}, {"name", f.name}, {"path", u8(f.path)}, {"channels", f.channels},
                              {"peakDb", dbJson(f.peakDb)}, {"overs", f.overs}, {"size", f.size}});
+            if (toAudio && out.error.empty()) files.back()["hash"] = sha256File(f.path, cancel.get());
+        }
         done["files"] = files;
         done["loudness"] = {{"lufs", dbJson(out.lufs)}, {"truePeak", dbJson(out.truePeak)}, {"lra", out.lra}, {"samplePeak", dbJson(out.samplePeak)}};
         if (video) {
@@ -2552,11 +2649,30 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
                     if (why.empty()) done["m4a"] = {{"name", u8(to.filename())}, {"path", u8(to)}, {"size", uint64_t(fs::file_size(to, ec))}};
                     else done["m4aError"] = why;
                 }
-        onMain([this, conn, id, done, job = std::move(job)]() mutable {
+        onMain([this, conn, id, done, toAudio, project, job = std::move(job)]() mutable {
             exports_.erase(id);
+            if (toAudio) {
+                if (!done.contains("error"))
+                    for (auto& f : done["files"]) {
+                        std::string error;
+                        const fs::path at = songs_ ? songs_->placeAudio(project, fs::u8path(f["path"].get<std::string>()), f.value("hash", ""),
+                                                                        f["name"].get<std::string>(), error)
+                                                   : fs::path();
+                        if (at.empty()) {
+                            done["error"] = error.empty() ? "the project's folder is closed" : error;
+                            break;
+                        }
+                        f["path"] = u8(at);
+                        f["name"] = u8(at.filename());
+                    }
+                if (done.contains("error")) done["files"] = json::array();
+                std::error_code ec;
+                fs::remove_all(job->dir, ec);
+            }
             // Tokens to read what was written (Add Mix to Project, the page's M4A when the app made none).
             const auto offer = [&](json& f) {
-                Offer o{randomHex(12), "bounce", f["name"].get<std::string>(), fs::u8path(f["path"].get<std::string>())};
+                // A sound in Audio Files is the project's, not an export: read only (no Discard, no Reveal).
+                Offer o{randomHex(12), toAudio ? "made" : "bounce", f["name"].get<std::string>(), fs::u8path(f["path"].get<std::string>())};
                 offers_[o.token] = o;
                 f["token"] = o.token;
                 f.erase("path");
@@ -2565,6 +2681,91 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
             if (done.contains("m4a")) offer(done["m4a"]);
             if (done.contains("video")) offer(done["video"]);
             job.reset();  // the render chains' last hold here, on the main thread
+            if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, done);
+        });
+    }).detach();
+    return true;
+}
+
+// Render with Plug-in made here (NativeExport.h runProcess, rec 4):
+//   processRun {project, chain (a render: chain the page loaded for it), hash, ch?, from, to, tail, name,
+//               description, stampAt, bpm, num, den}
+//     -> exportStarted {job}, exportProgress {job, p}, exportDone {job, files: [{key "process", name, token,
+//        hash, channels, frames, size}], error?}: the file goes into the project's Audio Files (exportCancel stops it)
+bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, const std::string& project) {
+    Session& s = *sp;
+    const auto fail = [&](const std::string& code, const std::string& text) {
+        send(s, {{"t", "error"}, {"code", code}, {"for", "processRun"}, {"message", text}, {"req", req}});
+        return true;
+    };
+    auto job = std::make_shared<ProcessJob>();
+    const std::string hash = str(msg, "hash", 64);
+    job->file = songs_->audioFile(project, hash);
+    if (job->file.empty())
+        return send(s, {{"t", "exportDone"}, {"req", req}, {"job", 0}, {"error", "missing"}, {"missing", json::array({hash})}, {"files", json::array()}}), true;
+    const std::string track = str(msg, "chain", 200);
+    const auto it = s.tracks.find(track);
+    if (track.rfind("render:", 0) != 0 || it == s.tracks.end() || !it->second.chain) return fail("bad-request", "The plug-in to render with isn't loaded.");
+    if (!it->second.creating.empty() || !it->second.errors.empty()) return fail("plugins", "The plug-in to render with isn't loaded.");
+    for (const auto& slot : it->second.chain->slots()) {
+        if (dynamic_cast<HardwareControl*>(slot->plugin.get())) return fail("gear", "Outboard gear renders in real time, in the page.");
+        if (slot->stopped.load(std::memory_order_acquire)) return fail("plugins", slot->name + " stopped working.");
+    }
+    job->chain = it->second.chain;
+    job->ch = int(whole(msg, "ch", -1, -1, 64));
+    job->from = whole(msg, "from", 0, 0, kMaxFrames53);
+    job->to = whole(msg, "to", 0, 0, kMaxFrames53);
+    if (job->to <= job->from) return fail("bad-request", "There is no audio to render.");
+    job->tail = flag(msg, "tail");
+    job->bpm = std::clamp(finite(num(msg, "bpm", 120), 120), 1.0, 999.0);
+    job->sigNum = int(whole(msg, "num", 4, 1, 64));
+    job->sigDen = int(whole(msg, "den", 4, 1, 64));
+    job->description = str(msg, "description", 256);
+    job->stampAt = std::max(0.0, finite(num(msg, "stampAt", 0), 0));
+    const std::string name = str(msg, "name", 250);
+    if (!plainName(name) || fs::u8path(name).extension() != ".wav") return fail("bad-request", "That file name can't be used.");
+    const int id = nextExport_++;
+    const fs::path dir = options_.dataDir / "export-tmp" / std::to_string(id);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    job->out = dir / fs::u8path(name);
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    exports_[id] = {s.conn->id, cancel};
+    send(s, {{"t", "exportStarted"}, {"req", req}, {"job", id}, {"dir", u8(dir)}});
+    auto onMain = onMain_;
+    const int conn = s.conn->id;
+    std::thread([this, onMain, job, cancel, id, conn, project, dir]() mutable {
+        auto last = std::make_shared<std::atomic<double>>(0);
+        const auto progress = [&, last](double p) {
+            const double now = double(nowMs());
+            if (now - last->load() < 250 && p < 1) return;
+            last->store(now);
+            onMain([this, conn, id, p] {
+                if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, {{"t", "exportProgress"}, {"job", id}, {"p", p}});
+            });
+        };
+        const ProcessOut out = runProcess(*job, progress, *cancel);
+        json done = {{"t", "exportDone"}, {"job", id}, {"files", json::array()}};
+        std::string hash;
+        if (!out.error.empty()) done["error"] = out.error;
+        else hash = sha256File(job->out, cancel.get());
+        onMain([this, conn, id, done, project, dir, hash, out, job = std::move(job)]() mutable {
+            exports_.erase(id);
+            if (!done.contains("error")) {
+                std::string error;
+                const fs::path at = songs_ ? songs_->placeAudio(project, job->out, hash, u8(job->out.filename()), error) : fs::path();
+                if (at.empty()) {
+                    done["error"] = error.empty() ? "the project's folder is closed" : error;
+                } else {
+                    Offer o{randomHex(12), "made", u8(at.filename()), at};
+                    offers_[o.token] = o;
+                    done["files"].push_back({{"key", "process"}, {"name", o.name}, {"token", o.token}, {"hash", hash}, {"channels", out.channels},
+                                             {"frames", out.frames}, {"size", out.size}, {"peakDb", nullptr}, {"overs", 0}});
+                }
+            }
+            std::error_code ec;
+            fs::remove_all(dir, ec);
+            job.reset();  // the render chain's last hold here, on the main thread
             if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, done);
         });
     }).detach();

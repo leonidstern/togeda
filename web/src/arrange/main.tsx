@@ -60,7 +60,7 @@ import { keysText, kitLayout, kitPlan, padsText, placeKit, type KitPiece } from 
 import { hitSound } from "./drumSort";
 import { accountPresets, localPresets, savePresets, type FadesApi, type FadeSettings } from "./fadePresets";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "./strip";
-import { versionLabel } from "./process";
+import { processClips, versionLabel } from "./process";
 import { chains } from "./prints";
 import { createPluginPanel } from "./bridge/panel";
 import { catalog } from "./bridge/catalog";
@@ -6067,7 +6067,7 @@ const audioTrackSelected = () => !!st.selectedTrack && model.tracks().some((t) =
 
 // ---------- Clip Mute, color, Reverse, Consolidate (./clipTools.ts) ----------
 
-const toolDeps = { get model() { return model; }, get media() { return media; }, engine, get undo() { return undo; } };
+const toolDeps = { get model() { return model; }, get media() { return media; }, engine, get undo() { return undo; }, bridge };
 /** The clips Reverse and Mute act on: the selected ones, or with a range, the pieces in it (split off first). */
 function clipsHere(splitRange: boolean): Clip[] {
   const r = st.range;
@@ -8586,6 +8586,14 @@ function browserMenus(inWin = false): MenuEntry[] {
   get pic() { return pic; }, get picEdit() { return picEdit; }, get tempoEdit() { return tempoEdit; }, quantize: quantizeApi, project: () => project,
   copy: ctx.copy,
   reviewLag: () => reviewLag,
+  /** Tests: Commit Track, Consolidate and Render with Plug-in as their commands run them (in the window the app makes them). */
+  tools: {
+    commit: (id: string) => commitTrack({ model, media, engine, bridge, undo }, id),
+    consolidate: (tracks: string[], s: number, e: number) => consolidate(toolDeps, tracks, s, e),
+    process: (ids: string[], plugin: { id: string; name: string }, params: Record<string, number>) =>
+      processClips({ model, media, bridge, project, undo }, model.clips().filter((c) => ids.includes(c.id)),
+        { plugin: { ...plugin, vendor: "", format: "test" } as never, state: null, params }, sync.user),
+  },
   // Tests: one export's files, as the dialog would make them (./export.ts).
   lastLoudness: () => lastLoudness,
   exportRender: (o: ExportOptions) => renderExport({ model, media, engine, bridge, user: sync.user, project: "Test", projectId: project },

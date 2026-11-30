@@ -811,6 +811,12 @@ static CGFloat panelHeight(CGFloat top) {
     [_webUpdater serving:root];
 }
 - (NSString*)studioSongFolder { return _songFolder; }
+- (void)studioPicked:(NSArray<NSURL*>*)urls {
+    std::vector<fs::path> files;
+    for (NSURL* u in urls)
+        if (u.isFileURL && u.path) files.push_back(fs::path(u.path.UTF8String));
+    if (_bridge) _bridge->picked(files);
+}
 
 // ---------- Menus (HIG: app, Bridge, Edit, Window, Help) ----------
 

@@ -185,6 +185,8 @@ int main(int argc, char** argv) {
 
     static std::unique_ptr<Bridge> b;  // lives until exit (dispatch_main never returns)
     b = std::make_unique<Bridge>(o, p);
+    // Tests: files as if picked in the window's open panel (Bridge::picked).
+    if (const std::string picked = env("DAW_BRIDGE_TEST_PICKED"); !picked.empty()) b->picked({std::filesystem::u8path(picked)});
     // Only the test plug-ins unless asked (Leo 2026-11-28): a test that left
     // it out opened every real plug-in, and iLok's licence windows with them.
     const std::string formats = env("DAW_BRIDGE_FORMATS", "test");

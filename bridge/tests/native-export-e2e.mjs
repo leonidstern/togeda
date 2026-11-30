@@ -180,6 +180,66 @@ try {
   fs.unlinkSync(path.join(folder, "Bounced Files"));
   fs.renameSync(path.join(folder, "Bounced Real"), path.join(folder, "Bounced Files"));
 
+  // Commit Track in the app (`to` "audio", rec 4): the track's print, 32-bit float, into Audio Files as the project's
+  // own sound, so the window's copy of it is skipped.
+  const committed = await ask(app, body({ to: "audio", format: 1, tail: RATE, untilSilent: true,
+    passes: [{ key: "t1", name: "Tone Committed.wav", track: 0, channels: 2, description: "Tone Committed" }] }));
+  const cd = await app.next((m) => m.t === "exportDone" && m.job === committed.job, false, 30000);
+  const cf = cd.files?.[0], cPath = path.join(folder, "Audio Files", cf?.name ?? "-");
+  ok(!cd.error && cf?.name === "Tone Committed.wav" && fs.existsSync(cPath), `Commit goes into Audio Files (${cd.error ?? cf?.name})`);
+  const cw = fs.existsSync(cPath) ? readWav(cPath) : {};
+  ok(cw.bits === 32 && cw.bext && Math.abs(cw.peak - 0.25) < 0.01, `float, stamped, the plug-in printed (peak ${cw.peak?.toFixed(3)})`);
+  ok(cf?.hash === crypto.createHash("sha256").update(fs.readFileSync(cPath)).digest("hex"), "with its hash");
+  const again2 = fs.readFileSync(cPath);
+  const skip = await ask(app, { t: "songWrite", project: "px", kind: "audio", hash: cf.hash, name: "Tone Committed.wav", offset: 0, size: again2.length, data: again2.subarray(0, 1024).toString("base64") });
+  ok(skip.t === "songWritten" && skip.skipped, "the window's own copy of it is skipped");
+  const cRead = await ask(app, { t: "openRead", token: cf.token, offset: 0 });
+  ok(cRead.t === "openFile" && cRead.size === again2.length, "a token reads it");
+  const cDiscard = fs.readdirSync(path.join(folder, "Audio Files")).length;
+  app.send({ t: "exportDiscard", tokens: [cf.token] });
+  await ask(app, { t: "exportNote", project: "px", folder: "", name: "after.txt", text: "x" });
+  fs.rmSync(path.join(folder, "Bounced Files", "after.txt"));
+  ok(fs.readdirSync(path.join(folder, "Audio Files")).length === cDiscard, "Discard never deletes a project's sound");
+
+  // The page's own exports straight into Bounced Files (exportSave, rec 5): in pieces, under a free name; stems in a new folder.
+  const one = Buffer.from("aaf bytes here");
+  const s1 = await ask(app, { t: "exportSave", project: "px", name: "Song.aaf", offset: 0, size: one.length, data: one.toString("base64") });
+  ok(s1.t === "exportSaved" && s1.done && s1.name === "Song.aaf" && fs.readFileSync(path.join(folder, "Bounced Files", "Song.aaf")).equals(one) && !!s1.token,
+    `a page-made file goes into Bounced Files (${s1.message ?? s1.name})`);
+  const big = Buffer.alloc(10), half = big.subarray(0, 4);
+  const p1 = await ask(app, { t: "exportSave", project: "px", folder: "Song stems", fresh: true, name: "01 Kick.wav", offset: 0, size: 10, data: half.toString("base64") });
+  const p2 = await ask(app, { t: "exportSave", project: "px", folder: p1.folder, name: "01 Kick.wav", offset: 4, size: 10, data: big.subarray(4).toString("base64") });
+  ok(p1.folder === "Song stems" && !p1.done && p2.done && fs.statSync(path.join(folder, "Bounced Files", "Song stems", "01 Kick.wav")).size === 10,
+    "in pieces, into a new stems folder");
+  const s2 = await ask(app, { t: "exportSave", project: "px", name: "Song.aaf", offset: 0, size: one.length, data: one.toString("base64") });
+  ok(s2.name === "Song 2.aaf", `nothing replaced (${s2.name})`);
+  const p3 = await ask(app, { t: "exportSave", project: "px", folder: "Song stems", fresh: true, name: "x.wav", offset: 0, size: 1, data: "AA==" });
+  ok(p3.folder === "Song stems 2", `a second stems folder gets its own name (${p3.folder})`);
+  const gap = await ask(app, { t: "exportSave", project: "px", name: "gap.wav", offset: 4, size: 10, data: "AA==" });
+  ok(gap.t === "error", "a piece out of order is refused");
+  const bsave = await ask(browser, { t: "exportSave", project: "px", name: "b.aaf", offset: 0, size: 1, data: "AA==" });
+  ok(bsave.t === "error", "a browser can't write there");
+
+  // Render with Plug-in in the app (processRun): a stretch of the file through a chain loaded for it.
+  app.send({ t: "chain", track: "render:2:proc", project: "px", projectName: "Export Test", rate: 48000,
+    slots: [{ key: "p", plugin: "Test:Bridge:Gain:1", params: { gain: 0.25 } }] });
+  await app.next((m) => m.t === "chain" && m.track === "render:2:proc" && m.slots.every((s) => s.status === "ok"), false, 10000);
+  const proc = await ask(app, { t: "processRun", project: "px", chain: "render:2:proc", hash: sha, from: RATE / 2, to: 2 * RATE, tail: false,
+    name: "tone Test Gain.wav", description: "tone Test Gain", stampAt: 10, bpm: 120, num: 4, den: 4 });
+  ok(proc.t === "exportStarted", `Render with Plug-in starts (${proc.message ?? proc.t})`);
+  const prd = await app.next((m) => m.t === "exportDone" && m.job === proc.job, false, 30000);
+  const pf = prd.files?.[0], pPath = path.join(folder, "Audio Files", pf?.name ?? "-");
+  const pw = fs.existsSync(pPath) ? readWav(pPath) : {};
+  ok(!prd.error && pw.frames === 1.5 * RATE && Math.abs(pw.peak - 0.25) < 0.01 && pw.bext,
+    `the stretch through the plug-in, into Audio Files (${prd.error ?? `${pw.frames} frames, peak ${pw.peak?.toFixed(3)}`})`);
+  const tailed = await ask(app, { t: "processRun", project: "px", chain: "render:2:proc", hash: sha, from: 0, to: FRAMES, tail: true,
+    name: "tone tail.wav", description: "", stampAt: 0 });
+  const td = await app.next((m) => m.t === "exportDone" && m.job === tailed.job, false, 30000);
+  ok(!td.error && td.files[0].frames >= FRAMES && td.files[0].frames < FRAMES + RATE, `with a tail cut where it falls silent (${td.files?.[0]?.frames})`);
+  const nope = await ask(app, { t: "processRun", project: "px", chain: "render:2:proc", hash: "c".repeat(64), from: 0, to: RATE, name: "x.wav" });
+  ok(nope.t === "exportDone" && nope.error === "missing", "a file not in the folder: missing");
+  app.send({ t: "unchain", track: "render:2:proc" });
+
   // A file not in the folder: answered at once, nothing started (the page makes it then).
   const gone = "b".repeat(64);
   const miss = await ask(app, body({ sources: [[0, gone]] }));

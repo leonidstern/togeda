@@ -373,6 +373,37 @@ bool SongFolders::write(const Chunk& c, bool& done, bool& skipped, std::string& 
     return done = true;
 }
 
+fs::path SongFolders::placeAudio(const std::string& project, const fs::path& from, const std::string& hash, const std::string& want,
+                                 std::string& error) {
+    const auto it = songs_.find(project);
+    if (it == songs_.end()) return error = "Open the project's folder first.", fs::path();
+    if (!isHash(hash)) return error = "That audio file has no hash.", fs::path();
+    Song& s = it->second;
+    const fs::path audioDir = root_ / s.folder / "Audio Files";
+    std::error_code ec;
+    if (fs::is_symlink(fs::symlink_status(audioDir, ec))) return error = "Audio Files is a link to somewhere else.", fs::path();
+    fs::create_directories(audioDir, ec);
+    const auto had = s.audio.find(hash);
+    if (had != s.audio.end() && fs::is_regular_file(audioDir / had->second, ec)) {  // the same sound made before
+        fs::remove(from, ec);
+        return audioDir / had->second;
+    }
+    const std::string base = safeName(want, "Audio");
+    std::string name = base;
+    for (int n = 2; fs::exists(audioDir / name, ec) && n < 10000; n++) name = numbered(base, n);
+    fs::rename(from, audioDir / name, ec);
+    if (ec) {  // another volume: copied, then the first one goes
+        ec.clear();
+        fs::copy_file(from, audioDir / name, ec);
+        std::error_code e2;
+        fs::remove(from, e2);
+        if (ec) return error = "Togeda can't put that audio file in place.", fs::path();
+    }
+    s.audio[hash] = name;
+    save();
+    return audioDir / name;
+}
+
 // ---------- Edits from outside the window ----------
 
 void SongFolders::markSeen(Song& s) const {

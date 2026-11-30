@@ -14,7 +14,7 @@ import { writeAaf } from "../aaf/write";
 import { writeDawproject } from "../dawproject/write";
 import { fxState, loadFxState } from "../fxstates";
 import {
-  download, exportFileName, fmtDb, formatBytes, frameSpan, m4aName, missingAudio, outName, pack, packVideo, pictureSpan, quickAudio, rangeLabel, rangeTicks, releaseExport, render,
+  download, exportFileName, fmtDb, formatBytes, frameSpan, m4aName, missingAudio, outName, pack, packFiles, packVideo, pictureSpan, quickAudio, rangeLabel, rangeTicks, releaseExport, render,
   sessionInfo, shareFrames,
   stemNames, stemSkip, withPlugins, type ExportContext, type ExportOptions,
 } from "../export";
@@ -29,6 +29,7 @@ import { chains, exportJob } from "../prints";
 import { isHardware } from "./Hardware";
 import { holdReload } from "../../update";
 import { inWinApp } from "../../app";
+import { appSaves, saveToBounced } from "../nativeExport";
 import { BRIDGE } from "../bridge/name";
 import { useApp } from "./ctx";
 import { gbText } from "./OriginalsBar";
@@ -257,6 +258,32 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
 
   const BURN_SIZE = { small: 0, medium: 1, large: 2 } as const;
 
+  // In the Togeda window what the page makes goes straight into Bounced Files (rec 5), else it downloads (`fallback`).
+  // Resolves with the line that says where it went.
+  const deliver = async (files: { name: string; data: Blob }[], folder: string | null, name: string, fallback: () => void): Promise<ReactNode> => {
+    if (appSaves(ctx.bridge) && !(window as { __pageExport?: boolean }).__pageExport) {
+      try {
+        const r = await saveToBounced(ctx.bridge, files, folder ?? undefined);
+        const token = r.saved[0]?.token;
+        return <div className="flex flex-wrap items-center gap-2" data-saved="">
+          <b className="flex-1 min-w-0">Saved {r.folder ?? r.saved[0]?.name ?? name} in Bounced Files</b>
+          {token && <Push small className={square} data-act="reveal" onPress={() => ctx.bridge?.send({ t: "exportReveal", token, folder: !!r.folder })}>
+            {inWinApp ? "Show in File Explorer" : "Show in Finder"}</Push>}
+        </div>;
+      } catch { /* the app couldn't: a download instead */ }
+    }
+    fallback();
+    return <div><b>Saved {name}</b></div>;
+  };
+  /** One file: its name in Bounced Files and its token, or null when it downloaded. */
+  const deliverOne = async (name: string, blob: Blob): Promise<{ name: string; token: string } | null> => {
+    if (appSaves(ctx.bridge) && !(window as { __pageExport?: boolean }).__pageExport) {
+      try { return (await saveToBounced(ctx.bridge, [{ name, data: blob }])).saved[0] ?? null; } catch { /* a download instead */ }
+    }
+    download(name, blob);
+    return null;
+  };
+
   // Made in the app (../nativeExport.ts): the files are already in the project's Bounced Files; stems get their
   // Session info.txt beside them, and Show in Finder points at them.
   const finishInApp = (o: ExportOptions, r: Result, miss: typeof missing) => {
@@ -302,12 +329,12 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     }
     if (o.kind === "video" && o.videoFor === "share") {
       const ctl = abort.current = new AbortController();
-      void packShare(ctx, o, r, shareSrc!, shareRange!, (d) => setProgress(0.15 + d * 0.85), ctl.signal).then((out) => {
+      void packShare(ctx, o, r, shareSrc!, shareRange!, (d) => setProgress(0.15 + d * 0.85), ctl.signal).then(async (out) => {
         abort.current = null;
-        download(out.name, out.blob);
-        held.current = out.blob.size;
+        const put = await deliverOne(out.name, out.blob);
+        held.current = put ? null : out.blob.size;
         saved.current = null;
-        videoDone(o, r, out.name, out.blob.size);
+        videoDone(o, r, put?.name ?? out.name, out.blob.size, put?.token);
         (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: r.loudness, rate: r.rate, blob: out.blob,
           files: r.files.map((f) => ({ name: f.name, channels: f.channels, frames: f.frames, peakDb: f.peakDb, overs: f.overs, gainDb: f.gainDb })) };
       }, (e: unknown) => {
@@ -319,11 +346,11 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       return;
     }
     if (o.kind === "video") {
-      void packVideo(ctx, o, r, src!).then((out) => {
-        download(out.name, out.blob);
-        held.current = out.blob.size;
+      void packVideo(ctx, o, r, src!).then(async (out) => {
+        const put = await deliverOne(out.name, out.blob);
+        held.current = put ? null : out.blob.size;
         saved.current = null;
-        videoDone(o, r, out.name, out.blob.size);
+        videoDone(o, r, put?.name ?? out.name, out.blob.size, put?.token);
         (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: r.loudness, rate: r.rate, blob: out.blob,
           files: r.files.map((f) => ({ name: f.name, channels: f.channels, frames: f.frames, peakDb: f.peakDb, overs: f.overs, gainDb: f.gainDb })) };
       }, (e: unknown) => { setStage("setup"); setDetail(<div className={warn}>Couldn't write the movie: {e instanceof Error ? e.message : String(e)}.</div>); });
@@ -331,9 +358,14 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     }
     if (r.inApp) { finishInApp(o, r, miss); return; }
     const out = pack(ctx, o, r, miss);
-    download(out.name, out.blob);
-    if (o.kind === "mix" && r.m4a) download(m4aName(ctx, o), r.m4a.data);
-    held.current = out.blob.size;
+    const each = packFiles(ctx, o, r, miss);
+    void deliver(each.files, each.folder, out.name, () => {
+      download(out.name, out.blob);
+      if (o.kind === "mix" && r.m4a) download(m4aName(ctx, o), r.m4a.data);
+      held.current = out.blob.size;
+    }).then((head) => finishPage(o, r, out, head));
+  };
+  const finishPage = (o: ExportOptions, r: Result, out: { name: string; blob: Blob }, head: ReactNode) => {
     const l = r.loudness;
     const mix = r.files.find((f) => f.key === "mix")?.data ?? null;
     const mixName = exportFileName(ctx, { ...o, kind: "mix" });
@@ -341,7 +373,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     setAdded("no");
     if (addMix && mix) void addToProject(mixName, mix);
     setDetail(<div className={ok}>
-      <b>Saved {out.name}</b>
+      {head}
       <div className="grid grid-cols-[auto_1fr] gap-x-3 mt-1 tabular-nums">
         <span className="text-text2">Integrated</span><span>{fmtDb(l.lufs, "LUFS")}</span>
         <span className="text-text2">True peak</span><span>{fmtDb(l.truePeak, "dBTP")}</span>
@@ -370,9 +402,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         audio: (h) => { const a = media.get(h); return a?.channels ? { channels: a.channels, frames: a.frames } : undefined; } });
     } finally { done(); }
     const name = outName(ctx, o);
-    download(name, r.blob);
+    const head = await deliver([{ name, data: r.blob }], null, name, () => download(name, r.blob));
     saved.current = null;
-    setDetail(<div className={ok}><b>Saved {name}</b><br />{r.files} audio file{r.files === 1 ? "" : "s"}{r.lanes ? `, ${r.lanes} automation lane${r.lanes === 1 ? "" : "s"}` : ""}.
+    setDetail(<div className={ok}>{head}{r.files} audio file{r.files === 1 ? "" : "s"}{r.lanes ? `, ${r.lanes} automation lane${r.lanes === 1 ? "" : "s"}` : ""}.
       {r.report.length > 0 && <ul className="mt-1 mb-0 pl-[18px] list-disc">{r.report.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
     setStage("done");
     (window as unknown as { __lastExport?: unknown }).__lastExport = { name, size: r.blob.size, report: r.report, files: r.files, plugins: r.plugins, lanes: r.lanes };
@@ -399,13 +431,12 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     }
     done();
     const name = outName(ctx, o);
-    download(name, blob);
-    held.current = blob.size;
+    const head = await deliver([{ name, data: blob }], null, name, () => { download(name, blob); held.current = blob.size; });
     saved.current = null;
     const clips = seq.out.tracks.reduce((n, t) => n + t.clips.length, 0);
     const notes = [...seq.report, ...(seq.missing.length ? [`Left out, still loading: ${list(seq.missing.slice(0, 4))}${seq.missing.length > 4 ? ` and ${seq.missing.length - 4} more` : ""}.`] : []),
       ...(blob.size > 2e9 ? ["It's over 2 GB, which some apps can't open. Export a shorter part of the project or fewer tracks if it won't open."] : [])];
-    setDetail(<div className={ok}><b>Saved {name}</b><br />{seq.out.tracks.length} track{seq.out.tracks.length === 1 ? "" : "s"}, {clips} clip{clips === 1 ? "" : "s"}, {mb(blob.size)}{pic ? `, starting at ${framesToTc(seq.out.tc.start, pic.rate)}` : ""}.
+    setDetail(<div className={ok}>{head}{seq.out.tracks.length} track{seq.out.tracks.length === 1 ? "" : "s"}, {clips} clip{clips === 1 ? "" : "s"}, {mb(blob.size)}{pic ? `, starting at ${framesToTc(seq.out.tc.start, pic.rate)}` : ""}.
       {notes.length > 0 && <ul className="mt-1 mb-0 pl-[18px] list-disc">{notes.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
     setStage("done");
     (window as unknown as { __lastExport?: unknown }).__lastExport = { name, size: blob.size, blob, report: notes, tracks: seq.out.tracks.length, clips, missing: seq.missing };

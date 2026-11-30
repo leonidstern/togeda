@@ -97,6 +97,30 @@ struct ExportOut {
 // then, from that thread; cancel (any thread) stops it soon after with error "cancelled".
 ExportOut runExport(const ExportJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel);
 
+// Render with Plug-in made in the app (Leo 2026-11-30, rec 4): a stretch of one file of the project's folder
+// (or one of its channels) through a plug-in chain loaded for it, as web/src/arrange/process.ts run(): the
+// same length, or with `tail` longer by where the plug-in falls silent (at most 10 s, faded off at the end);
+// a mono input comes out mono (the chain's two sides averaged). A 32-bit float WAV with a BWF stamp.
+struct ProcessJob {
+    fs::path file;
+    int ch = -1;  // a channel of the file, -1: its first two
+    int64_t from = 0, to = 0;
+    bool tail = false;
+    std::shared_ptr<Chain> chain;
+    double bpm = 120;
+    int sigNum = 4, sigDen = 4;
+    std::string description;
+    double stampAt = 0;
+    fs::path out;
+};
+struct ProcessOut {
+    std::string error;  // empty: done; "cancelled" when it was stopped
+    int channels = 0;
+    int64_t frames = 0;
+    uint64_t size = 0;
+};
+ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel);
+
 // A WAV's BWF chunk (bext, version 1: description, originator Togeda, the date and time now, the time
 // reference and a coding history line), as web/src/arrange/bwf.ts bextChunk writes it.
 std::vector<uint8_t> bextChunk(const std::string& description, double at, int rate, int channels, int bits, bool isFloat);
