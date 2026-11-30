@@ -44,6 +44,9 @@ import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { checkBrief, copyBars, matchReference, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, readCc, setCc, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
 import { parseScale, readGroove, roll, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, exportComments, heardAt, listComments, progressOn, replyTo } from "./comments";
+import { altFile, alternativesIn, fold, foldLine, lookAlikeOf, mainDirOf, newAlternative, renameAlternative } from "./alternatives";
+import { suffixName } from "../../src/arrange/lookAlikes";
+import { mergeVersions, newVersion } from "../../src/arrange/localVersions";
 import { average, centroidOf, fixesFor, maskingMap, monoOf, pitchWobble, readWav, relative, seconds, THIRD_HZ, thirdsPerSecond, vetoes } from "./spectrum";
 import { storyGaps, vibeLine, vibeOf, type Vibe } from "./vibe";
 import { heardOf, roughOf, subOf, tiltOf, type Heard as HeardBalance, type Tilt } from "./hearing";
@@ -110,10 +113,17 @@ function keyShift(from: Scale, to: Scale): number {
 // ---------- Projects on disk ----------
 
 // readOnly: the run only read (nothing to save); commentsChanged: comments.ts wrote the comments doc; read: the file as this run read it (save merges what changed since).
-type Open = { readOnly?: boolean; commentsChanged?: boolean; read?: { mtime: number; size: number }; file: string; dir: string; parts: SongParts; doc: LoroDoc; model: Model; project: string; name: string; agent?: string; what?: string };
+// dir: the project's folder (its Audio Files, Bounced Files, Picture); own: the folder its file, Backups and the
+// window's heartbeat are in, an alternative's own folder (Alternatives/<name>/, rec 3 of 2026-11-30) or dir.
+// partsChanged: a run changed the file's other parts (versions) and not the song.
+type Open = { readOnly?: boolean; commentsChanged?: boolean; partsChanged?: boolean; read?: { mtime: number; size: number }; file: string; dir: string; own: string; parts: SongParts; doc: LoroDoc; model: Model; project: string; name: string; agent?: string; what?: string };
 
-/** The .togeda of a project: the file itself, or the one in a project folder. */
+/** The .togeda of a project: the file itself, or the one in a project folder; with --alt, that alternative's. */
 function songFileOf(path: string): string {
+  const file = mainFileOf(path);
+  return altWanted ? altFile(file, altWanted) : file;
+}
+function mainFileOf(path: string): string {
   const p = resolve(path);
   if (p.endsWith(".togeda")) return p;
   if (existsSync(p) && statSync(p).isDirectory()) {
@@ -123,6 +133,8 @@ function songFileOf(path: string): string {
   }
   throw new Error(`no project at ${path} (a project folder or a .togeda file)`);
 }
+/** --alt <name> (rec 3): every command works in that alternative of the project (./alternatives.ts). */
+let altWanted: string | null = null;
 
 // ---------- The open window (Leo 2026-11-28, "do recs" 2 and 3 on syncing headless with the app) ----------
 // While the Togeda window has a project open, its folder has a heartbeat (.togeda-window: the app's process and
@@ -168,10 +180,10 @@ async function askWindow(dir: string, ask: { flush: true } | { song: Uint8Array 
 }
 /** A question for the open window (selection, show): its JSON answer, or why not. */
 async function windowAsk(o: Open, body: Record<string, unknown>): Promise<any> {
-  const st = windowState(o.dir);
+  const st = windowState(o.own);
   if (st === "old") throw new Error("Togeda's window runs an older page: click Restart on its \"New version is ready\" bar, then try again");
-  if (!windowHas(o.dir)) throw new Error("the project isn't open in the Togeda app here: open it there first");
-  const answer = await askWindow(o.dir, { ask: body }, 10_000);
+  if (!windowHas(o.own)) throw new Error("the project isn't open in the Togeda app here: open it there first");
+  const answer = await askWindow(o.own, { ask: body }, 10_000);
   if (answer === null) throw new Error("the Togeda window didn't answer (10 s)");
   if (!answer.startsWith("{")) throw new Error(`the Togeda window: ${answer}`);
   return JSON.parse(answer);
@@ -199,11 +211,12 @@ async function open(path: string, fresh = false): Promise<Open> {
   doc.import(parts.song);
   const model = new Model(doc as never, "agent");
   const name = (model.meta.get("name") as string) || parts.name || basename(file, ".togeda");
-  // A backup (Backups/ or Backups/Agents/) reads its project's Audio Files.
-  let dir = dirname(file);
-  if (basename(dir) === "Agents" && basename(dirname(dir)) === "Backups") dir = dirname(dirname(dir));
-  else if (basename(dir) === "Backups") dir = dirname(dir);
-  return { file, dir, parts, doc, model, project: parts.project ?? randomUUID(), name, read: stamp(file) };
+  // A backup (Backups/ or Backups/Agents/) reads its project's Audio Files; an alternative its Main's.
+  let own = dirname(file);
+  if (basename(own) === "Agents" && basename(dirname(own)) === "Backups") own = dirname(dirname(own));
+  else if (basename(own) === "Backups") own = dirname(own);
+  const dir = basename(dirname(own)) === "Alternatives" ? dirname(dirname(own)) : own;
+  return { file, dir, own, parts, doc, model, project: parts.project ?? randomUUID(), name, read: stamp(file) };
 }
 
 /**
@@ -251,6 +264,7 @@ async function saveLocked(o: Open) {
       o.parts = { ...o.parts, comments: c.export({ mode: "snapshot" }) };
     } else if (disk.comments && !o.parts.comments) o.parts = { ...o.parts, comments: disk.comments };
     for (const [k, v] of disk.plugins) if (!o.parts.plugins.has(k)) o.parts.plugins.set(k, v);
+    if (disk.versions?.length) o.parts = { ...o.parts, versions: mergeVersions(disk.versions, o.parts.versions ?? []) };
   }
   // Before each agent run, the file as it was (Backups/Agents, the newest 20; Leo 2026-11-28 "backups with
   // agent edits too"). Backups/ itself stays the app's: at most one every 5 minutes, the newest 10.
@@ -259,20 +273,20 @@ async function saveLocked(o: Open) {
     const stampNow = new Date().toISOString().replace(/[:T]/g, "-").replace(/\./, "-").replace(/Z$/, "");
     const stampText = `${stampNow}${(backupSeq++ % 1000).toString().padStart(3, "0")}`;
     const label = `${o.agent ?? "agent"} ${o.what ?? ""}`.replace(/[\/\\:*?"<>|\n]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
-    const agents = join(o.dir, "Backups", "Agents");
+    const agents = join(o.own, "Backups", "Agents");
     mkdirSync(agents, { recursive: true });
     copyFileSync(o.file, join(agents, `${basename(o.file, ".togeda")} ${stampText} before ${label}.togeda`));
     keepNewest(agents, AGENT_BACKUPS);
-    const backups = join(o.dir, "Backups");
+    const backups = join(o.own, "Backups");
     if (Date.now() - Math.max(0, ...backupsIn(backups).map((x) => x.t)) >= BACKUP_EVERY_MS) {
       copyFileSync(o.file, join(backups, `${basename(o.file, ".togeda")} ${stampText}.togeda`));
       keepNewest(backups, 10);
     }
   }
-  const blob = songFileBlob({ project: o.project, name: o.name, song: o.doc.export({ mode: "snapshot" }), comments: o.parts.comments, plugins: o.parts.plugins });
+  const blob = songFileBlob({ project: o.project, name: o.name, song: o.doc.export({ mode: "snapshot" }), comments: o.parts.comments, plugins: o.parts.plugins, versions: o.parts.versions });
   // The window has the project open: it brings the edits in and writes the file (one writer).
-  if (windowHas(o.dir) && basename(dirname(o.file)) !== "Backups" && basename(dirname(o.file)) !== "Agents") {
-    const answer = await askWindow(o.dir, { song: new Uint8Array(await blob.arrayBuffer()) }, 60_000);
+  if (windowHas(o.own) && basename(dirname(o.file)) !== "Backups" && basename(dirname(o.file)) !== "Agents") {
+    const answer = await askWindow(o.own, { song: new Uint8Array(await blob.arrayBuffer()) }, 60_000);
     if (answer === "ok") { o.read = stamp(o.file); return; }
     throw new Error(answer === null ? "Togeda has this project open and didn't take the edit (waited 60 s): nothing was saved" : `Togeda has this project open and didn't take the edit: ${answer}`);
   }
@@ -902,7 +916,7 @@ function streaming(l: Look) {
  */
 async function compare(o: Open, refs: string[], b: { from?: string; to?: string; before?: boolean; runs?: number; since?: string; with?: string; deep?: boolean; taste?: string }) {
   // --taste <profile> (taste ear 1): where the project falls outside a taste profile's ranges, alone or with references.
-  const tasted = b.taste ? (await tasteCheck(o.dir, b.taste))[0] as ReturnType<typeof check> : null;
+  const tasted = b.taste ? (await tasteCheck(o.own, b.taste))[0] as ReturnType<typeof check> : null;
   if (tasted && !refs.length && !b.before && !b.runs && !b.since && !b.with) return { comparedWith: `taste ${tasted.profile}`, summary: tasted.outside, taste: tasted, suggested: tasted.suggested };
   const mine = await analyze(o, b);
   const deep = b.deep && refs.length ? await compareDeep(o, home(refs[0])) : null;
@@ -942,7 +956,7 @@ async function compare(o: Open, refs: string[], b: { from?: string; to?: string;
   if (w !== null && Math.abs(w) >= 0.1) say.push(w > 0 ? "narrower (more mono)" : "wider");
   // Suggested moves (idea 9): commands to try, never run here.
   const moves: string[] = [];
-  const P = JSON.stringify(o.dir);
+  const P = JSON.stringify(o.own);
   if (lu !== null && lu <= -1 && mine.truePeak !== null) {
     const room = -1 - mine.truePeak;
     if (room >= 0.5) moves.push(`togeda mix ${P} main --volume ${r1(Math.min(-lu, room) + (o.model.masterTrack()?.volumeDb ?? 0))} --dry-run   # louder by ${r1(Math.min(-lu, room))} dB, keeping the true peak under -1 dBTP`);
@@ -985,7 +999,7 @@ async function compareDeep(o: Open, ref: string) {
   await bounce(o, { out: mix, tail: 0, tailGiven: false, stems: false, heard: false, dry: true, app: false });
   const [[mm, mf], [rm, rf]] = await Promise.all([Promise.all([music(mix), feat(mix)]), theirs]);
   rmSync(dir, { recursive: true, force: true });
-  const P = JSON.stringify(o.dir), suggested: string[] = [], say: string[] = [];
+  const P = JSON.stringify(o.own), suggested: string[] = [], say: string[] = [];
   // 1. Section by section, in order (the last ones paired from the end when the counts differ).
   const avgIn = (m: M, a: number, z: number, k: "db" | "bright" | "width" | "low") => { const v = m.energy.filter((e) => e.bar >= a && e.bar <= z).map((e) => e[k]); return v.length ? r1(v.reduce((x, y) => x + y, 0) / v.length) : null; };
   const n = Math.min(mm.sections.length, rm.sections.length);
@@ -1212,7 +1226,7 @@ async function hearProject(o: Open, full = true, given?: Music): Promise<Heard &
     }
     const hp: Heard = {
       name: o.name, kind: "project", bpm: m.bpm(), ear, sections, chords: Array.from({ length: n }, (_, i) => mu.chords[Math.max(0, Math.min(mu.chords.length - 1, Math.round(((lines[i] / RATE - mu.firstBarAt) * mu.bpm) / 240)))] ?? "N"),
-      swing: mu.swingPercent, pitched: mean0(ear.bars.map((x) => x.flat)) < 0.25, playing, repeats, project: o.dir, drumTrack,
+      swing: mu.swingPercent, pitched: mean0(ear.bars.map((x) => x.flat)) < 0.25, playing, repeats, project: o.own, drumTrack,
       clipAt: (tr, bi) => clipAt.get(`${tr}|${bi}`) ?? null, tracks, register, audioParts: m.clips().some((c) => !c.notes && !c.mute && !c.lane),
       top: full ? mu.top?.map((nt) => ({ ...nt, at: nt.at + (mu.firstBarAt * mu.bpm) / 60 })) : undefined, drumFeel: full ? mu.feel : undefined, tonic: full ? tonicOf(mu.key?.[0]?.key) : null,
       // The vibe read on the mix (its own space read rides on the project's ear).
@@ -3346,7 +3360,7 @@ async function omniCmd(o: Open, t: Track, s: FxSlot, args: string[], a: Args): P
   if (!pl) throw new Error(`no ${bits[1]} on ${bits[0]} (${places.map((x) => `${x.where} > ${x.unit}`).join(", ") || "no units"})`);
   const names = unitNames(pl.unit), pn = /^p\d+$/.test(bits[2]) ? bits[2].toUpperCase() : Object.entries(names).find(([, n]) => n.toLowerCase() === bits[2])?.[0];
   if (!pn) throw new Error(`${pl.unit} has no setting "${bits[2]}"${Object.keys(names).length ? ` (${Object.values(names).join(", ")})` : ` (not named yet: library omni-units --units "${pl.unit}")`}`);
-  await run(["fx", o.dir, t.name, "effect", String(t.fx.indexOf(s) + 1), "--slot", String(pl.slot + 1), "--to", pl.to, "--set", `${pn}=${v}`, "--part", String(part)]).catch((e) => { throw e; });
+  await run(["fx", o.own, t.name, "effect", String(t.fx.indexOf(s) + 1), "--slot", String(pl.slot + 1), "--to", pl.to, "--set", `${pn}=${v}`, "--part", String(part)]).catch((e) => { throw e; });
   return `${t.name}: ${pl.where} > ${pl.unit} > ${names[pn] ?? pn} (${pn}) → ${v}`;
 }
 
@@ -4115,7 +4129,7 @@ async function eqMatch(o: Open, a: Args): Promise<string> {
   // The bands not used stay off.
   for (let i = moves.length; i < 16; i++) m.setFxParam(target.id, key, String(1000 + i), 1);
   return [`EQ match to ${basename(ref)} on ${target.name} (AUNBandEQ):`, ...moves.map((mv) => `  ${mv.gain > 0 ? "+" : ""}${mv.gain} dB ${mv.hz < 70 ? "low shelf" : mv.hz >= 8000 ? "high shelf" : "bell, 1 octave"} at ${hzText(mv.hz)}`),
-    `then: togeda compare ${JSON.stringify(o.dir)} ${JSON.stringify(ref)} (or compare --before) to see it closer; Revert takes it out`].join("\n");
+    `then: togeda compare ${JSON.stringify(o.own)} ${JSON.stringify(ref)} (or compare --before) to see it closer; Revert takes it out`].join("\n");
 }
 
 // ---------- Frequencies (Leo 2026-11-28, "for frequencies no?"): spectra, masking, mute-one deltas ----------
@@ -4210,7 +4224,7 @@ async function maskingCmd(o: Open, a: Args): Promise<string> {
     const rank = (n: string) => { const t = o.model.tracks().find((x) => x.name === n); const g = t ? gateOf(t, t.role ?? guessRole(t.name) ?? "") : ""; const i = order.indexOf(g); return i < 0 ? order.length : i; };
     const tonal = (n: string) => { const t = o.model.tracks().find((x) => x.name === n); return !!t?.midi && !["kick", "rim", "top", "drums", "impact"].includes(gateOf(t, t.role ?? "")); };
     const max = a.flags.max ? num(a.flags.max, "max") : 3;
-    const clashes = mm.clashes.slice(0, max).map((c) => ({ ...c, fixes: fixesFor(c, rank, o.dir, tonal) }));
+    const clashes = mm.clashes.slice(0, max).map((c) => ({ ...c, fixes: fixesFor(c, rank, o.own, tonal) }));
     let deltas: { name: string; levelDb: number; lowShare: number; hits: [number, number, number]; band: string }[] | null = null;
     let hitsAll: [number, number, number] | null = null;
     if (a.flags.deltas) {
@@ -4875,6 +4889,29 @@ const num = (v: unknown, what: string) => { const n = Number(v); if (!Number.isF
 
 export const OPS: Record<string, Op> = {
   info: { usage: "info <project>", help: "the project as lines: tracks, clips (#id), sections", run: (o) => info(o) },
+  // Versions in the .togeda (Leo 2026-11-30, rec 2): the window's History lists them; a version is a mark in the
+  // song's own history, so Preview and Restore there go back to it.
+  version: {
+    usage: "version <project> \"<name>\"", write: true,
+    help: "saves a named version of the project as it is now (History in the window lists it; Restore goes back to it). Save one before a risky change instead of copying the project",
+    run: (o, a) => {
+      const name = a.pos.join(" ").trim();
+      if (!name) throw new Error('usage: togeda version <project> "<name>"');
+      const v = newVersion(o.doc, "named", name.slice(0, 200), `agent:${o.agent ?? "agent"}`);
+      o.parts = { ...o.parts, versions: mergeVersions(o.parts.versions ?? [], [v]) };
+      o.partsChanged = true;
+      return `saved version "${v.name}"`;
+    },
+  },
+  versions: {
+    usage: "versions <project>", help: "the project's saved versions, newest first (named, auto, restore), as History lists them",
+    run: (o) => {
+      const list = (o.parts.versions ?? []).filter((v) => !v.deleted).reverse();
+      if (jsonOut) return list.map(({ id, kind, name, at, by }) => ({ id, kind, name, at, by }));
+      return list.map((v) => `${new Date(v.at).toISOString().replace("T", " ").slice(0, 16)}  ${v.kind === "auto" ? "auto" : v.kind === "restore" ? "restore" : "named"}  ${v.name ?? ""}${v.by ? `  (${v.by.replace(/^agent:/, "")})` : ""}`).join("\n")
+        || "no versions yet: togeda version <project> \"<name>\" saves one";
+    },
+  },
   json: { usage: "json <project>", help: "the project as JSON", run: (o) => data(o) },
   import: {
     usage: "import <project> <files…> [--track <name|n|new>] [--at <bar>]", write: true,
@@ -6781,7 +6818,7 @@ function pinnedFrames(o: Open, dir: string, all: boolean) {
   if (!v) throw new Error("comments --frames: the project has no picture");
   const pins = listComments(o, all).filter((c) => c.spot);
   if (!pins.length) return "no comments with a pin on the picture";
-  const file = process.env.TOGEDA_PICTURE_FILE ?? join(dirname(o.file), "Picture", v.name);
+  const file = process.env.TOGEDA_PICTURE_FILE ?? join(o.dir, "Picture", v.name);
   if (!existsSync(file)) throw new Error(`comments --frames: ${v.name} isn't in the project's folder (Picture/); togeda picture <video> --to <project> --attach puts it there`);
   const exe = process.env.TOGEDA_PICTURE ?? builtTool("togeda-picture");
   if (!exe) throw new Error("no togeda-picture (Mac only): cmake --build build-bridge --target togeda-picture");
@@ -6827,7 +6864,7 @@ async function conformTo(o: Open, a: Args): Promise<string> {
   if (!old) throw new Error("the project has no picture yet: togeda picture <video> --to <project> --attach");
   const file = a.pos[0] ? home(a.pos[0]) : "";
   if (!file || !existsSync(file)) throw new Error("conform <project> <new cut video> [--from <old cut video>]");
-  const from = a.flags.from ? home(String(a.flags.from)) : join(dirname(o.file), "Picture", old.name);
+  const from = a.flags.from ? home(String(a.flags.from)) : join(o.dir, "Picture", old.name);
   if (!existsSync(from)) throw new Error(`the project's picture isn't on this computer (${from}): --from <old cut video>`);
   if (resolve(from) === resolve(file)) throw new Error("that's the cut the project has now");
   const tmp = mkdtempSync(join(tmpdir(), "togeda-conform-"));
@@ -6845,7 +6882,7 @@ async function conformTo(o: Open, a: Args): Promise<string> {
     m.doc.commit();
     // The file into Picture/, where the window links it by itself (as picture --attach).
     if (!process.argv.includes("--dry-run")) {
-      const dest = join(dirname(o.file), "Picture", basename(file));
+      const dest = join(o.dir, "Picture", basename(file));
       if (resolve(file) !== resolve(dest) && !(existsSync(dest) && statSync(dest).size === statSync(file).size)) {
         mkdirSync(dirname(dest), { recursive: true });
         copyFileSync(file, `${dest}.part`);
@@ -7065,6 +7102,15 @@ async function saveKept(o: Open) {
 
 /** One command line (without "togeda"): its output text. `stdin` is batch's "-". */
 export async function run(argv: string[], stdin?: () => string): Promise<string> {
+  // --alt <name> (rec 3): the command works in that alternative of the project (./alternatives.ts).
+  const i = argv.indexOf("--alt");
+  if (i < 0) return runCommand(argv, stdin);
+  const was = altWanted;
+  altWanted = argv[i + 1] ?? null;
+  if (!altWanted) throw new Error("--alt: the alternative's name, like --alt \"Claude cut\"");
+  try { return await runCommand([...argv.slice(0, i), ...argv.slice(i + 2)], stdin); } finally { altWanted = was; }
+}
+async function runCommand(argv: string[], stdin?: () => string): Promise<string> {
   argv = [...argv];
   // A project link (Copy Link for Agent: togeda://project/<id>/<name>, or the project's studio address) works
   // wherever a project folder does: it is the folder the Togeda app keeps for that project here (./projectLink.ts).
@@ -7101,7 +7147,9 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     return hits.length ? hits.map((l) => l.replace(/ {2,}/, "\n  ")).join("\n") : `no command "${rest[0]}": togeda help lists them all`;
   }
   if (!cmd || cmd === "help") {
-    return ["togeda new <folder> [--name <name>] [--from <project> [--sections]]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio",
+    return ["togeda new <folder> [--name <name>] [--from <project> [--sections]] [--force]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio; refuses a name like an existing project's (a variant is an alternative: togeda alt)",
+      "togeda alt <project> [list | new \"<name>\" | rename \"<name>\" \"<new name>\"]   the project's alternatives: variants inside its folder (Alternatives/<name>/) sharing its audio; --alt \"<name>\" on any command works in one",
+      "togeda fold <main project> <other project>… [--dry]   copies of a project folded in as its alternatives (sounds moved in once, old folders to the Trash); --dry says what it would do and moves nothing",
       "togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project",
       "togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading",
       "togeda help [<command>]   every command, or one command's usage and what it does",
@@ -7120,7 +7168,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda tui <project>   the project in the terminal: arrangement, mix, comments with the agent (ask Claude, pick its choices, keep or revert); live as the window or an agent edits",
       "togeda serve [--port <n>] [--idle <minutes>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command; the first togeda command starts one by itself (TOGEDA_AUTOSERVE=0 doesn't), which ends after 30 idle minutes",
       ...Object.values(OPS).map((o) => `togeda ${o.usage.padEnd(62)} ${o.help}`),
-      "", "<project> is a project folder or its .togeda, or its link (togeda://project/<id>/<name>, from Copy Link for Agent); edits save at once. --agent <name> names the edits; --dry-run says what a",
+      "", "<project> is a project folder or its .togeda, or its link (togeda://project/<id>/<name>, from Copy Link for Agent); --alt \"<name>\" works in its alternative; edits save at once. --agent <name> names the edits; --dry-run says what a",
       "write would change and saves nothing; --json answers {ok, command, result, changes} (errors: {ok: false, error, code}, exiting",
       `${Object.entries(ERROR_CODES).map(([k, v]) => `${v.exit} ${k}`).join(", ")}); togeda schema <command> gives its --json result's JSON Schema;`,
       "--icon <svg|png> (or TOGEDA_AGENT_ICON) shows your own picture for --agent in the person's toolbar."].join("\n");
@@ -7243,7 +7291,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
             o.doc.commit();
           } finally { off(); }
           if (!dry) {
-            const dest = join(dirname(o.file), "Picture", basename(file));
+            const dest = join(o.dir, "Picture", basename(file));
             if (resolve(file) !== resolve(dest)) { mkdirSync(dirname(dest), { recursive: true }); copyFileSync(file, `${dest}.part`); renameSync(`${dest}.part`, dest); }
             await saveKept(o);
           } else kept.delete(o.file);
@@ -7288,7 +7336,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
         } finally { off(); }
         // The file first, then the song: a window that takes the song in finds the file there.
         if (!dry && a.flags.attach) {
-          const dest = join(dirname(o.file), "Picture", basename(file));
+          const dest = join(o.dir, "Picture", basename(file));
           if (resolve(file) !== resolve(dest) && !(existsSync(dest) && statSync(dest).size === statSync(file).size)) {
             mkdirSync(dirname(dest), { recursive: true });
             copyFileSync(file, `${dest}.part`);
@@ -7762,11 +7810,49 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     const list = installedPlugins().filter((p) => !q || `${p.vendor} ${p.name} ${p.format} ${p.category ?? ""}`.toLowerCase().includes(q));
     return list.map((p) => `${p.name}  ${p.vendor}  ${p.format}${p.category ? `  ${p.category}` : ""}  ${p.id}`).join("\n") || "none";
   }
+  // Alternatives and folding copies in (Leo 2026-11-30, recs 3 and 5; ./alternatives.ts).
+  if (cmd === "alt") {
+    const a = parse(rest);
+    const [path, op = "list", ...names] = a.pos;
+    if (!path) throw new Error('usage: togeda alt <project> [list | new "<name>" | rename "<name>" "<new name>"]');
+    const file = songFileOf(path), main = mainDirOf(dirname(mainFileOf(path)));
+    if (op === "list") {
+      const all = alternativesIn(main);
+      if (asJson) return text(all.map((x) => ({ name: x.name, file: x.file, project: x.note?.project ?? null })));
+      return [`Main  ${mainFileOf(main)}`, ...all.map((x) => `${x.name}  ${x.file}`)].join("\n")
+        + (all.length ? `\n(--alt "<name>" on any command works in one)` : `\nno alternatives yet: togeda alt ${JSON.stringify(path)} new "<name>"`);
+    }
+    if (op === "new") {
+      if (!names[0]) throw new Error('usage: togeda alt <project> new "<name>"');
+      await freshen(file);
+      const made = await newAlternative(file, names.join(" "));
+      return text(asJson ? made : `made the alternative "${made.name}" (${made.file}); work in it with --alt ${JSON.stringify(made.name)}`);
+    }
+    if (op === "rename") {
+      if (names.length < 2) throw new Error('usage: togeda alt <project> rename "<name>" "<new name>"');
+      const name = renameAlternative(mainFileOf(path), names[0], names.slice(1).join(" "), windowHas);
+      return text(asJson ? { name } : `renamed to "${name}"`);
+    }
+    throw new Error(`togeda alt: list, new or rename, not "${op}"`);
+  }
+  if (cmd === "fold") {
+    const a = parse(rest);
+    const [into, ...others] = a.pos;
+    if (!into || !others.length) throw new Error("usage: togeda fold <main project> <other project>… [--dry]");
+    const dry = !!a.flags.dry;
+    const steps = await fold(into, others.map((p) => resolve(p)), { dry, open: windowHas });
+    if (asJson) return text(steps);
+    return [`${dry ? "Would fold" : "Folded"} into ${basename(mainDirOf(resolve(into)))}:`, ...steps.map((x) => `  ${foldLine(x, dry)}`),
+      ...(dry ? ["Nothing moved. Run again without --dry to fold."] : [])].join("\n");
+  }
   if (cmd === "new") {
     const a = parse(rest);
     const dir = resolve(a.pos[0] ?? "");
     const name = String(a.flags.name ?? basename(dir));
     if (existsSync(dir) && readdirSync(dir).some((n) => n.endsWith(".togeda"))) throw new Error(`${dir} already has a project`);
+    // A variant of a project is an alternative inside it, not a new folder beside it (Leo 2026-11-30, rec 3).
+    const like = a.flags.force ? null : lookAlikeOf(dir, basename(dir));
+    if (like) throw new Error(`"${basename(dir)}" looks like a variant of "${like}": make it an alternative inside that project (togeda alt "${join(dirname(dir), like)}" new "${suffixName(basename(dir), like) || basename(dir)}"), or save a version first (togeda version). --force makes a separate project anyway`);
     // A folder the Togeda app keeps one of its songs in (its song-folders.json), even if empty now: the app writes there.
     try {
       const sf = JSON.parse(readFileSync(join(appData(), "song-folders.json"), "utf8")) as Record<string, { folder?: string; name?: string }>;
@@ -7776,7 +7862,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     for (const sub of ["Audio Files", "Bounced Files", "Backups"]) mkdirSync(join(dir, sub), { recursive: true });
     const doc = new LoroDoc();
     genesis(doc, name);
-    const o: Open = { file: join(dir, `${basename(dir)}.togeda`), dir, parts: { project: null, name, song: new Uint8Array(), comments: null, plugins: new Map() }, doc, model: new Model(doc as never, "agent"), project: randomUUID(), name };
+    const o: Open = { file: join(dir, `${basename(dir)}.togeda`), dir, own: dir, parts: { project: null, name, song: new Uint8Array(), comments: null, plugins: new Map() }, doc, model: new Model(doc as never, "agent"), project: randomUUID(), name };
     // --from <project>: a template (idea 5): its tracks, returns, groups, faders, pans, plug-ins with their
     // settings, routing, Main's plug-ins and level, tempo and signature; no clips, audio or automation.
     // --sections brings its sections too.
@@ -7881,7 +7967,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   const before = o.doc.oplogVersion();
   const look = op.write && (dry || asJson) ? data(o) : null;
   let r: unknown;
-  o.readOnly = false; o.commentsChanged = false; // a kept project (serve) carries them from the last run
+  o.readOnly = false; o.commentsChanged = false; o.partsChanged = false; // a kept project (serve) carries them from the last run
   try {
     if (op.write) setIcon(o, agent, icon);
     const guard = op.write ? lockGuard(o) : null;
@@ -7891,7 +7977,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   const chg = look && !o.readOnly ? changes(look, data(o)) : null;
   if (op.write && !o.readOnly) {
     if (dry) { kept.delete(o.file); return text(r, chg); }
-    if (o.doc.oplogVersion().compare(before) === 0 && !o.commentsChanged) throw new Error("nothing changed (a protected track, or the same value)");
+    if (o.doc.oplogVersion().compare(before) === 0 && !o.commentsChanged && !o.partsChanged) throw new Error("nothing changed (a protected track, or the same value)");
     await saveKept(o);
   }
   return text(asJson && cmd === "info" ? data(o) : r, chg); // info's JSON is the project's data, as json gives it

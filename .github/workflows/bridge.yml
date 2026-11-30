@@ -75,6 +75,7 @@ jobs:
       - run: node bridge/tests/native-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/native-record-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/song-folders-e2e.mjs build/daw-bridge-headless
+      - run: node bridge/tests/alternatives-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/native-export-e2e.mjs build/daw-bridge-headless
       - run: |
           command -v zsh >/dev/null || sudo apt-get install -y zsh

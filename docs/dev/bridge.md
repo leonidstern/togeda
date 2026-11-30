@@ -146,6 +146,18 @@ Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`):
   server stay as they are. The save sheet starts in the song's Bounced Files.
   `tests/song-folders-e2e.mjs` (Linux CI; headless takes
   `DAW_BRIDGE_APP_ORIGIN` and `DAW_BRIDGE_SONGS`).
+- Alternatives (Leo 2026-11-30, recs 1, 5, 6): `songOpen` with `altOf` keeps
+  a project in its Main's `Alternatives/<name>/` (song file, Backups,
+  heartbeat and inbox there; `.togeda-alt.json` names it), its sounds in the
+  Main's Audio Files; Audio Files, Bounced Files and Picture are the Main's. A
+  project the index doesn't know whose note an agent wrote (`togeda alt`,
+  `togeda fold`) becomes that alternative on open (`findAlt`). `songAlts`
+  lists a Main's alternatives with read tokens, `songFold` is Combine into One
+  Project (sounds once by hash, Bounced Files into `Bounced Files/<name>/`,
+  the rest of the folder to the Trash through `Platform::trash`, else
+  `<root>/.Trash`), `songForget` is Empty Trash on an alternative, and
+  `songLatest` offers the newest project folder to an empty window instead of
+  a new Demo Song. `tests/alternatives-e2e.mjs`.
 - Quick copies and uploads from the folder (cloud upload picks 5 and 6):
   `songQuick` makes a sound's opus-v1 once (kept in `quick/` in Bridge's data
   folder) for the window to send before the originals. The window claims each
