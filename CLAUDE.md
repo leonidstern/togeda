@@ -438,9 +438,10 @@ follow, add one line here in the same PR.
   reviewing", "do it" on B1-B5; plan page Xrk5tREP6Je1mqiYxmKVPX): making happens in the Togeda app. B2 built: a project
   link in a browser opens the listen view (arrange/listen.ts, ui/Listen.tsx: the newest review mix from
   `GET /v1/projects/{id}/mix` in an <audio>, pins, sections, the editor's Chat/Pins/Notes/Versions panel; no track
-  audio loads), Edit in Browser opens the editor (remembered per project, localStorage `togeda.editIn`; Listen in its
-  toolbar comes back), Open in Togeda is `togeda-bridge://open/p/<id>`. A dev user (local stack, tests) keeps the
-  editor first; `?listen` shows the view. B1 built (Leo "merge all dont wait for me"): the window is always Native, no
+  audio loads), Open in Togeda is `togeda-bridge://open/p/<id>`. Edit in Browser was removed (Leo 2026-11-30, "1,2" on
+  the Wasm picks): no URL parameter or stored key opens the editor in a browser, and the listen view's MediaPipeline
+  has no media worker or media.wasm (`noWorker`). A dev user on localhost keeps the editor, for the e2e tests only
+  (move them to a window harness later); `?listen` shows the view there. B1 built (Leo "merge all dont wait for me"): the window is always Native, no
   Playback Engine switch; the Wasm engine plays only when Native can't start (Audio menu: why, Try Native) and while
   a microphone take or Calibrate borrows it (`borrowBrowser` in main.tsx). B3 built on the page: a browser never
   reaches the app (`PLUGINS_HERE` in arrange/bridge/name.ts: the window, or a dev user for the e2e tests), so no
