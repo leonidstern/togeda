@@ -1260,6 +1260,16 @@ auto-numbered split names, and pencil waveform repair.
   project's originals when more than 2 GB aren't here (`askAbove` in
   MediaPipeline, sizes from `/v1/blobs/status`) until Download Originals;
   test `web/scripts/stop-sharing-e2e.mjs`.
+- React and React Aria stay for the panels (Leo 2026-11-30, "do recs" on the
+  React review: no Preact, Svelte, Solid or web components rewrite; the
+  timeline, piano roll and meters already draw outside React). Panels keep
+  only what's near the view (`panels-bench.mjs` at 100 tracks): track headers
+  and the clip launcher render rows inside `rowWin` (a screen past each edge,
+  `ctx.rowWindow`), Session View its columns and scenes (`kept` in
+  Session.tsx), plus the focused, renamed or dragged one; a test or feature
+  that needs an off-screen header or slot scrolls to it or reads the model,
+  never the page. Session View's reads cache on `model.sessionStamp()`, so a
+  track edit doesn't re-read every Session clip. A track header redraws only when its `rowSig` (Headers.tsx) changes: anything new a header reads goes into it; Project Audio's list caches on `model.audioStamp()`. Session View is built hidden once the page is idle and nothing plays, so the first Tab only shows it; `ctx.others()` is read once per task.
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never

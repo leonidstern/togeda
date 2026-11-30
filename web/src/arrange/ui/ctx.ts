@@ -181,6 +181,11 @@ export type Ctx = {
   selTime: Signal;
   /** Bumped when track heights change (the headers, the comment pins), after the timeline's rows have. */
   layout: Signal;
+  /** Bumped when scrolling moves rowWin: the part of the rows (row space, px) whose headers are in the page, a screen past each edge. */
+  rowWindow: Signal;
+  rowWin(): readonly [number, number];
+  /** This page's transport is playing. */
+  playing(): boolean;
   model: Model;
   sync: SyncClient<Presence>;
   /** Undo and Redo, and named steps (../undo.ts). */

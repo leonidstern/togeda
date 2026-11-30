@@ -2,7 +2,7 @@
 // 19:04). Rows come from the canvas scene, so headers and lanes line up; the
 // frame loop scrolls #header-rows. The browser panel is ./Browser.tsx.
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useShared, useSignal } from "../../ui/store";
 import { cx, lbl, nameBreaks, Select, useTypingFocus } from "../../ui/kit";
@@ -26,6 +26,7 @@ export function Headers() {
   // Not again for a clip edit or a collaborator's selection: a clip-heavy room re-rendered every row for each.
   useShared(app.ui, () => app.model.trackStamp());
   useSignal(app.layout); // a track height being dragged
+  useSignal(app.rowWindow); // scrolled: other rows come into the page
   const { model, act } = app;
   const rows = app.rows();
   const tracks = model.tracks();
@@ -35,8 +36,18 @@ export function Headers() {
   const onTrack = new Map(rows.filter((r) => r.over).map((r) => [r.trackId, r]));
   const [drop, setDrop] = useState<{ id: string; y: number } | null>(null);
   const rowsEl = useRef<HTMLDivElement>(null);
+  // Only the rows near the view are in the page, a screen past each edge (panels-bench: every header re-rendered
+  // for each click, 124 ms at 100 tracks); the one with the keyboard's focus, one being renamed or dragged stay.
+  const focused = useRef<string | null>(null);
+  const [w0, w1] = app.rowWin();
+  const keep = (r: Row) => r.kind === "master" || r.kind === "picture" || r.kind === "tempo" || (r.y + r.h >= w0 && r.y <= w1)
+    || r.trackId === focused.current || r.trackId === app.st.renaming || r.trackId === drop?.id;
   // The timeline draws the same line across the lanes (canvas.ts trackDrop).
-  const grab = useTrackDrag(app, rows, tracks, rowsEl, (d) => { setDrop(d); app.st.trackDrop = d?.y ?? null; app.act.invalidate(); });
+  const grabNow = useTrackDrag(app, rows, tracks, rowsEl, (d) => { setDrop(d); app.st.trackDrop = d?.y ?? null; app.act.invalidate(); });
+  // One object for the rows' whole life, so a kept row (TrackRow's sig) still calls this render's drag.
+  const grabRef = useRef(grabNow);
+  grabRef.current = grabNow;
+  const [grab] = useState<Grab>(() => ({ down: (e, t) => grabRef.current.down(e, t) }));
   // Hidden behind the Session View: keep what was drawn, so launches there don't redraw 32 rows (test rerun P1).
   const shown = useRef<React.ReactElement | null>(null);
   if (app.st.view === "session" && shown.current) return shown.current;
@@ -68,9 +79,11 @@ export function Headers() {
         {app.session.overriding() && <BackToArrangement className="!px-1.5 !text-xs !font-normal" />}
       </div>}
       <div id="header-viewport" className="flex-1 overflow-hidden relative">
-        <div id="header-rows" ref={rowsEl} className="absolute inset-x-0 top-0" style={{ height: last ? last.y + last.h : 0 }}>
+        <div id="header-rows" ref={rowsEl} className="absolute inset-x-0 top-0" style={{ height: last ? last.y + last.h : 0 }}
+          onFocus={(e) => { focused.current = (e.target as HTMLElement).closest<HTMLElement>("[data-track]")?.dataset.track ?? null; }}
+          onBlur={(e) => { if (!rowsEl.current?.contains(e.relatedTarget as Node | null)) focused.current = null; }}>
           {/* Rows are rebuilt on the next frame, so a track deleted since then has none to draw. */}
-          {rows.map((r) => r.over ? null
+          {rows.map((r) => r.over || !keep(r) ? null
             : r.kind === "master" ? <MasterRow key="master" r={r} auto={onTrack.get("master")} />
             : r.kind === "picture" ? <PictureRow key="picture" r={r} />
             : r.kind === "tempo" ? <TempoRow key="tempo" r={r} />
@@ -78,7 +91,8 @@ export function Headers() {
             : !byId.has(r.trackId) ? null
             : REVIEW ? <ReviewMixRow key={r.key} r={r} t={byId.get(r.trackId)!} />
             : r.kind === "lane" ? <LaneRow key={r.key} r={r} t={byId.get(r.trackId)!} />
-            : <TrackRow key={r.key} r={r} t={byId.get(r.trackId)!} grab={grab} dragging={drop?.id === r.trackId} auto={onTrack.get(r.trackId)} />)}
+            : <TrackRow key={r.key} r={r} t={byId.get(r.trackId)!} grab={grab} dragging={drop?.id === r.trackId} auto={onTrack.get(r.trackId)}
+              sig={rowSig(app, byId.get(r.trackId)!, r, onTrack.get(r.trackId))} />)}
           {drop && <div id="track-drop" className="absolute inset-x-0 h-px -mt-px bg-accent z-10 pointer-events-none" style={{ top: drop.y }} />}
         </div>
       </div>
@@ -332,7 +346,28 @@ function ReviewMixRow({ r, t }: { r: Row; t: Track }) {
   );
 }
 
-function TrackRow({ r, t, grab, dragging, auto }: { r: Row; t: Track; grab: Grab; dragging: boolean; auto?: Row }) {
+/**
+ * What a track's header shows, as one string: the row redraws only when it changes, so a click on one header
+ * doesn't redraw every other (panels-bench, 100 tracks). The doc's part is trackStamp (anything but clips,
+ * markers and Project Audio); the rest is this person's state the row and its parts (Inserts, the compact
+ * controls, AutoControls) read. A row reading something new adds it here.
+ */
+function rowSig(app: ReturnType<typeof useApp>, t: Track, r: Row, auto?: Row): string {
+  const { st, model, bridge } = app, id = t.id;
+  const ins = st.insertEdit?.track === id ? JSON.stringify(st.insertEdit) : "";
+  const fx = st.selectedTrack === id ? st.fxSel.join() : "";
+  return [model.trackStamp(), r.key, r.y, r.h, auto ? `${auto.key}:${auto.laneId}:${auto.h}` : "", t.lanes.length,
+    app.selectedTracks().includes(id), st.selectedTrack === id, fx, ins, st.liveVol.get(id) ?? "", st.livePan.get(id) ?? "",
+    st.takesShown.has(id), st.renaming === id, st.closedGroups.has(id), st.solo.has(id), st.armed === id,
+    st.autoMode.get(id) ?? "", app.canEdit(), bridgeSig(bridge, id), app.trackColor(t)].join("|");
+}
+/** The plug-in host's part of a header: its state, this track's chain and the plug-ins it knows. */
+function bridgeSig(bridge: ReturnType<typeof useApp>["bridge"], id: string): string {
+  const c = bridge.chains.get(id);
+  return `${bridge.state}|${bridge.plugins.length}|${c ? `${c.stream}:${c.latency}:${c.slots.map((x) => `${x.key}=${x.status}:${x.plugin ?? ""}`).join(",")}` : ""}`;
+}
+
+const TrackRow = memo(function TrackRow({ r, t, grab, dragging, auto }: { r: Row; t: Track; grab: Grab; dragging: boolean; auto?: Row; sig: string }) {
   const app = useApp();
   const { st, act, canEdit } = app;
   const [renamingHere, setRenaming] = useState(false);
@@ -460,7 +495,7 @@ function TrackRow({ r, t, grab, dragging, auto }: { r: Row; t: Track; grab: Grab
       <HeightGrip id={t.id} h={r.h} />
     </div>
   );
-}
+}, (a, b) => a.sig === b.sig && a.dragging === b.dragging);
 
 /** A track's name field: Enter saves, Esc doesn't; Tab or Cmd+↓ saves and opens the next track's name, Shift+Tab or Cmd+↑ the previous one's. */
 export function RenameField({ name, onDone }: { name: string; onDone: (name: string | null, dir?: 1 | -1) => void }) {

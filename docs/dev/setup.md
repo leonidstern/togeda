@@ -73,6 +73,12 @@ RELAY_BIN=services/target/debug/relay node web/scripts/arrange-e2e.mjs http://lo
 # slowest frames for scroll, pinch, wheel zoom and deep zooms (relay on :8097)
 RELAY_BIN=services/target/debug/relay node web/scripts/zoom-bench.mjs http://localhost:4173/
 
+# The React panels at 100 tracks and 12 scenes (TRACKS, SCENES): main-thread
+# time per header click, track edit, height drag and scroll, and in Session
+# View per slot click, arrow key, fader move and edit; elements in the page
+# (relay on :8098; PROFILE=1 lists the hot functions, best on vite build --minify false)
+RELAY_BIN=services/target/debug/relay node web/scripts/panels-bench.mjs http://localhost:4173/
+
 # Publishing the song to the engine (Engine.sync) at 2,000 clips: per edit
 # and with nothing changed (relay on :8122; PROFILE=1 lists the hot functions)
 RELAY_BIN=services/target/debug/relay node web/scripts/snapshot-bench.mjs http://localhost:4173/ 2000
@@ -332,6 +338,9 @@ or a browser left open slows everything; the summary names them):
 
 - `zoom-bench.mjs`, `timeline-bench.mjs`: draw time per frame (median, p95)
   for scrolling and zooming 30 tracks.
+- `panels-bench.mjs`: the React panels at 100 tracks and 12 scenes: main
+  thread per click, edit and scroll frame in the headers and Session View,
+  the longest task, and how many elements each view puts in the page.
 - `perf-streaming.mjs`: 64 and 128 different 3-minute stereo files streamed
   from disk: frames the engine missed while playing, the disk and output
   dropout lines the app shows, underruns, silence after a jump, a switch to

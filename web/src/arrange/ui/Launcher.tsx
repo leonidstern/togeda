@@ -40,10 +40,12 @@ export function Launcher() {
   const app = useApp();
   useSignal(app.ui);
   useSignal(app.layout);
+  useSignal(app.rowWindow); // only the rows near the view, as the headers (Headers.tsx)
   const { st, session } = app;
   const scenes = session.data.scenes();
   if (!launcherShown(st, scenes.length)) return null;
   const rows = app.rows();
+  const [w0, w1] = app.rowWin();
   const last = rows.at(-1);
   const inner = Math.max(1, scenes.length) * CELL;
   return (
@@ -63,7 +65,7 @@ export function Launcher() {
                 if (r.kind === "master" && !r.over) return <div key={r.key} className="absolute inset-x-0 bg-side border-b border-line"
                   style={{ top: r.y, height: r.h, transform: "translateY(var(--pin, 0px))", zIndex: 1, boxShadow: "0 -1px 0 var(--pin-line, transparent)" }} />;
                 const t = r.kind === "track" ? app.model.track(r.trackId) : undefined;
-                if (!t || r.over) return null;
+                if (!t || r.over || r.y + r.h < w0 || r.y > w1) return null;
                 return (
                   <div key={r.key} role="row" className="absolute inset-x-0 flex border-b border-line" style={{ top: r.y, height: r.h }}>
                     {holdsClips(t) && scenes.map((sc) => <Cell key={sc.id} track={t.id} scene={sc.id} h={r.h} />)}

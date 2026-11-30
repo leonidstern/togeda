@@ -92,18 +92,43 @@ export function SessionView() {
   const { st, model, session, trackColor } = app;
   const scroller = useRef<HTMLDivElement>(null);
   const [boxH, setBoxH] = useState(0);
+  // Only the columns and scenes near the view are in the page, a screen past each edge (panels-bench: 1,300
+  // slots and 100 strips took 1.4 s to open and re-rendered on every edit); the rest are spacers.
+  const [win, setWin] = useState({ x: 0, y: 0, w: 1600, h: 1000 });
+  const focusCol = useRef<string | null>(null);
   const on = st.view === "session";
   useEffect(() => {
     const el = scroller.current;
     if (!on || !el) return;
-    const ro = new ResizeObserver(() => setBoxH(el.clientHeight));
+    const look = () => {
+      const q = (v: number) => Math.floor(v / WIN_STEP) * WIN_STEP;
+      const next = { x: q(el.scrollLeft), y: q(el.scrollTop), w: el.clientWidth, h: el.clientHeight };
+      setWin((w) => w.x === next.x && w.y === next.y && w.w === next.w && w.h === next.h ? w : next);
+    };
+    const ro = new ResizeObserver(() => { setBoxH(el.clientHeight); look(); });
     ro.observe(el);
-    return () => ro.disconnect();
+    el.addEventListener("scroll", look, { passive: true });
+    look();
+    return () => { ro.disconnect(); el.removeEventListener("scroll", look); };
   }, [on]);
   // Once opened it stays in the page, hidden, so Tab doesn't build 500 slots again (test rerun P1);
   // hidden, it keeps what it drew instead of following every change.
   const shown = useRef<React.ReactElement<{ hidden?: boolean }> | null>(null);
-  if (!on) return shown.current && cloneElement(shown.current, { hidden: true });
+  // Built once, hidden, while the page is idle and nothing plays, so even the first Tab only shows it
+  // (panels-bench: 340 ms for the first open on an M5 Max at 100 tracks, 26 ms for the next ones).
+  const [early, setEarly] = useState(false);
+  useEffect(() => {
+    if (on || early || shown.current) return;
+    let timer = 0, idle = 0;
+    const go = () => {
+      if (app.playing() || document.hidden) { timer = window.setTimeout(go, 2000); return; }
+      if ("requestIdleCallback" in window) idle = requestIdleCallback(() => setEarly(true), { timeout: 2000 });
+      else setEarly(true);
+    };
+    timer = window.setTimeout(go, 2500);
+    return () => { clearTimeout(timer); if (idle) cancelIdleCallback(idle); };
+  }, [on, early]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!on && (shown.current || !early)) return shown.current && cloneElement(shown.current, { hidden: true });
   const returns = model.returns();
   const cols: Col[] = [
     ...model.tracks().map((t, i) => ({ id: t.id, kind: "audio" as const, name: t.name, color: trackColor(t), label: String(i + 1), t }))
@@ -113,18 +138,31 @@ export function SessionView() {
   const scenes = session.data.scenes();
   const addReturn = returns.length < MAX_RETURNS;
   const width = cols.length * (COL + GAP) + (addReturn ? ADD_RETURN + GAP : 0) + MAIN + 16;
+  // The columns kept: near the view (half a screen past each edge), the focused slot's, and one holding the keyboard's focus.
+  const colOn = cols.map((c, i) => {
+    const x = 8 + i * (COL + 4);
+    return (x + COL >= win.x - win.w / 2 && x <= win.x + 1.5 * win.w + WIN_STEP) || c.id === st.slot?.track || c.id === focusCol.current;
+  });
+  const sceneOn = scenes.map((sc, i) => {
+    const y = HEAD_H + i * (SLOT_H + 4);
+    return (y + SLOT_H >= win.y - win.h / 2 && y <= win.y + 1.5 * win.h + WIN_STEP) || sc.id === st.slot?.scene || st.sessionRename === `scene:${sc.id}`;
+  });
+  const each = (f: (c: Col) => React.ReactNode) => kept(cols, colOn, (n) => n * COL + (n - 1) * 4, (c) => f(c), "w");
   // On a short window the mixer gives way, so two rows of slots always show (test rerun U4).
   const mixerH = boxH ? Math.max(MIXER_MIN, Math.min(st.sessionMixerH, boxH - HEAD_H - 2 * (SLOT_H + 3) - 5 - 29)) : st.sessionMixerH;
-  return shown.current = (
+  shown.current = (
     <section id="session" aria-label="Session View" className="flex-1 min-w-0 flex flex-col bg-lane">
       {/* One scroll box for both directions: the column heads stick to its top, the mixer to its
           bottom and the Main column to its right edge, so they stay in view however wide the set is.
           Its scroll padding is what they cover, so a slot scrolled into view (the arrows) comes out clear of them. */}
       <div ref={scroller} className="flex-1 min-h-0 overflow-auto"
+        onFocus={(e) => { const el = (e.target as HTMLElement).closest<HTMLElement>("[data-strip], [data-col], [data-slot]");
+          focusCol.current = el?.dataset.strip ?? el?.dataset.col ?? el?.dataset.slot?.split("/")[0] ?? null; }}
+        onBlur={(e) => { if (!scroller.current?.contains(e.relatedTarget as Node | null)) focusCol.current = null; }}
         style={{ scrollPaddingTop: HEAD_H, scrollPaddingBottom: (scenes.length ? 29 : 0) + 5 + mixerH, scrollPaddingRight: MAIN + 11 }}>
         <div className="min-h-full min-w-full flex flex-col" style={{ width }}>
           <Row className="sticky top-0 z-20 bg-lane pt-1.5 pb-[3px]">
-            {cols.map((c) => <ColumnHead key={c.id} c={c} selected={app.selectedTracks().includes(c.id)} />)}
+            {each((c) => <ColumnHead key={c.id} c={c} selected={app.selectedTracks().includes(c.id)} />)}
             {addReturn && <Button data-act="add-return" isDisabled={!app.canEdit()} onPress={app.act.addReturn} aria-label="New return track"
               className="h-[26px] flex-none rounded-1 border-0 bg-transparent text-text2 text-sm px-2 shadow-[inset_0_0_0_1px_var(--color-panel)] hover:bg-white/6 disabled:opacity-40"
               style={{ width: ADD_RETURN }}><span className="lbl">+ Return</span></Button>}
@@ -135,14 +173,17 @@ export function SessionView() {
           </Row>
           <div id="session-grid" role="grid" aria-label="Clip slots" className="flex-1 flex flex-col gap-1"
             onPointerLeave={() => session.hover(null)}>
-            {scenes.map((sc, i) => (
-              <Row key={sc.id} role="row">
-                {cols.map((c) => <Slot key={c.id} c={c} scene={sc.id} />)}
-                <SceneCell id={sc.id} name={sc.name || String(i + 1)} named={!!sc.name} />
-              </Row>
-            ))}
+            {kept(scenes, sceneOn, (n) => n * SLOT_H + (n - 1) * 4, (sc) => {
+              const i = scenes.indexOf(sc);
+              return (
+                <Row key={sc.id} role="row">
+                  {each((c) => <Slot key={c.id} c={c} scene={sc.id} />)}
+                  <SceneCell id={sc.id} name={sc.name || String(i + 1)} named={!!sc.name} />
+                </Row>
+              );
+            }, "h")}
             <Row role="row">
-              {cols.map((c) => <Slot key={c.id} c={c} scene={null} />)}
+              {each((c) => <Slot key={c.id} c={c} scene={null} />)}
               <MainCell className="flex">
                 <Button id="add-scene" isDisabled={!app.canEdit()} onPress={() => session.addScene()}
                   className="flex-1 h-[40px] flex items-center rounded-1 border-0 bg-transparent text-text2 text-left px-2.5 shadow-[inset_0_0_0_1px_var(--color-panel)] hover:bg-white/6 disabled:opacity-40">
@@ -154,7 +195,7 @@ export function SessionView() {
             {/* Empty slots fill the rest down to the mixer, so a track is one column from its name to its fader (Live). */}
             {scenes.length > 0 && (
               <Row className="flex-1 min-h-0">
-                {cols.map((c) => <FillCell key={c.id} c={c} />)}
+                {each((c) => <FillCell key={c.id} c={c} />)}
                 <MainCell><span /></MainCell>
               </Row>
             )}
@@ -163,7 +204,7 @@ export function SessionView() {
             {/* The Stop buttons sit on the mixer, as in Live. */}
             {scenes.length > 0 && (
               <Row className="pt-[3px]">
-                {cols.map((c) => c.kind === "audio" ? <StopButton key={c.id} id={c.id} name={c.name} /> : <div key={c.id} className="flex-none bg-lane" style={{ width: COL }} />)}
+                {each((c) => c.kind === "audio" ? <StopButton key={c.id} id={c.id} name={c.name} /> : <div key={c.id} className="flex-none bg-lane" style={{ width: COL }} />)}
                 <MainCell className="flex">
                   <Button id="stop-all-clips" data-midi="stopall" onPress={session.stopAll}
                     className="flex-1 h-[26px] rounded-1 border-0 bg-panel text-text text-sm text-left px-2.5 flex items-center gap-2 hover:bg-sel">
@@ -174,7 +215,7 @@ export function SessionView() {
             )}
             <MixerGrip />
             <Row className="pb-2 pt-[3px]" style={{ height: mixerH }}>
-              {cols.map((c) => <Strip key={c.id} c={c} compact={mixerH < COMPACT_BELOW} sig={stripSig(app, c)} />)}
+              {each((c) => <Strip key={c.id} c={c} compact={mixerH < COMPACT_BELOW} sig={stripSig(app, c)} />)}
               <MainCell className="flex"><Strip c={null} compact={mixerH < COMPACT_BELOW} sig={stripSig(app, null)} /></MainCell>
             </Row>
           </div>
@@ -182,6 +223,26 @@ export function SessionView() {
       </div>
     </section>
   );
+  return on ? shown.current : cloneElement(shown.current, { hidden: true });
+}
+
+const WIN_STEP = 256; // the view's scroll, rounded down: the kept columns and scenes change every 256 px
+
+/**
+ * The items `on` keeps, each made by `f`, and one spacer of `size(n)` px in
+ * place of each run of n items left out, so the grid keeps its size.
+ */
+function kept<T>(items: readonly T[], on: readonly boolean[], size: (n: number) => number, f: (x: T) => React.ReactNode, dir: "w" | "h"): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  for (let i = 0; i < items.length;) {
+    if (on[i]) { out.push(f(items[i])); i++; continue; }
+    let j = i;
+    while (j < items.length && !on[j]) j++;
+    const px = size(j - i);
+    out.push(<div key={`gap:${i}`} aria-hidden="true" className="flex-none" style={dir === "w" ? { width: px } : { height: px }} />);
+    i = j;
+  }
+  return out;
 }
 
 /** A row of columns; the Main column keeps to the right edge (Live). */
