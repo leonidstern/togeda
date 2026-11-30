@@ -84,23 +84,26 @@ Bridge).
 ## The Mac app around the window (Bridge redesign, Leo 2026-11-08 "do recs")
 
 - A normal app (`NSApplicationActivationPolicyRegular`): Dock icon always;
-  closing the window keeps it running for browsers; Window › Togeda (Cmd+0).
-- No Bridge menu. The menu bar icon (`_item.visible`) shows only while a
-  browser is paired (`Bridge::pairings()`, which leaves out the window's own)
-  or Settings › General › Show in the menu bar (`ShowInMenuBar` default).
+  closing the window keeps it running; Window › Togeda (Cmd+0).
+- No Bridge menu. The menu bar icon (`_item.visible`) shows only with
+  Settings › General › Show in the menu bar (`ShowInMenuBar` default).
 - One Togeda Settings window (Cmd+,) with tabs General, Plug-ins, MIDI,
-  Browsers, Places (`fillSettings`, rebuilt only when what the tab lists
-  changes; the CPU line updates in place).
-- Pairing on demand: no code at launch. A browser tab waiting for the code
-  (`tabWaiting`, which skips the window's connection `Client::app`) brings a
-  non-activating notice "<browser> wants to use Togeda's plug-ins" (the
-  browser from the WebSocket's User-Agent, `browserOf`); Show Code opens the
-  pairing window ("Pair a Browser"), as does Settings › Browsers.
+  Places (`fillSettings`, rebuilt only when what the tab lists changes; the
+  CPU line updates in place).
+- No pairing in the app's UI (Leo 2026-11-30, B3: browsers never reach the
+  app, `PLUGINS_HERE` in web/src/arrange/bridge/name.ts). The panel
+  (core/Panel.cpp) says "Plug-ins ready" with Open Togeda; it shows the code
+  only while a page waits for one (`tabWaiting`, which skips the window's
+  connection `Client::app`): a dev user's page on the local stack, seen in
+  the menu bar panel or the Windows tray flyout. Tests pair with
+  `DAW_BRIDGE_CODE`. Pairing itself (Bridge.cpp, pairings.json) stays for
+  them.
 - Wording: messages say "the Togeda app" (`kApp` in Bridge.cpp, `app` in
   Panel.cpp), on Windows too. Inside the
   window the page calls it "Plug-ins" (web/src/arrange/bridge/name.ts).
-- Snapshots: `DAW_BRIDGE_SNAPSHOT_STATE` takes `settings`,
-  `settings-plugins|midi|browsers|places` and `notice` too;
+- Snapshots: `DAW_BRIDGE_SNAPSHOT_STATE` takes Panel.cpp's states (`ready`,
+  `tab`, `connected`, …), `menu-<state>`, `settings` and
+  `settings-plugins|midi|places`;
   `DAW_BRIDGE_DATA` points the app at a made-up data folder (pairings.json,
   settings.json), so pictures never show this Mac's own.
 

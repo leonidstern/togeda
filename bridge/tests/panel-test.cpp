@@ -8,7 +8,7 @@
 using namespace bridge;
 
 int main() {
-    const char* states[] = {"waiting", "tab", "ending", "paused", "connected", "browsers", "another",
+    const char* states[] = {"ready", "tab", "ending", "paused", "connected", "browsers",
                             "scanning", "skipped", "empty", "error", "update"};
     int bad = 0;
     for (bool menu : {false, true}) {

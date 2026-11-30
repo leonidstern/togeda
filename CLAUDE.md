@@ -437,8 +437,8 @@ follow, add one line here in the same PR.
   a microphone take or Calibrate borrows it (`borrowBrowser` in main.tsx). B3 built on the page: a browser never
   reaches the app (`PLUGINS_HERE` in arrange/bridge/name.ts: the window, or a dev user for the e2e tests), so no
   pairing, Places through the app or Chrome local network prompt; its plug-in and MIDI spots say they work in the
-  Togeda app with Open in Togeda, and the guide's pairing section is gone. The app's own pairing (Settings ›
-  Browsers) goes in the clean-up. B4 built: in the Togeda window a named version of an online project gets its mix
+  Togeda app with Open in Togeda, and the guide's pairing section is gone. The app's own pairing UI is gone too
+  (Settings › Browsers, the notice, Set Up Safari; PR 5). B4 built: in the Togeda window a named version of an online project gets its mix
   (main.tsx `versionMix`, `makeMix` shared with Send for Review: made in the app, AAC, uploaded, `PUT
   /v1/projects/{id}/versions/{v}/mix`, db `versions.mix*`), Put Online saves a named version "Put Online" for it,
   and a review's mix goes on its version on the server; `GET …/mix` is the newest of both (`?version=` one), and
@@ -772,11 +772,11 @@ follow, add one line here in the same PR.
 - Bridge in the one app (Leo 2026-11-08, "do recs" on the redesign page,
   recs 1-6 and 8): Togeda is a normal
   Mac app (Dock icon always, closing the window keeps it running, Window ›
-  Togeda Cmd+0); no Bridge menu; the menu bar icon only while a browser is
-  paired or Settings › General asks; one Togeda Settings window (General,
-  Plug-ins, MIDI, Browsers, Places); no pairing code at launch, a notice
-  "<browser> wants to use Togeda's plug-ins" with Show Code when a browser
-  asks; inside the window the page says "Plug-ins" (info bar "Plug-ins ·
+  Togeda Cmd+0); no Bridge menu; the menu bar icon only when Settings ›
+  General asks; one Togeda Settings window (General, Plug-ins, MIDI, Places);
+  no pairing in the app's UI since B3 (no Browsers tab or notice; its panel
+  says "Plug-ins ready" and shows a code only while a dev user's page waits);
+  inside the window the page says "Plug-ins" (info bar "Plug-ins ·
   214", Audio menu Plug-ins section). The app never says "Togeda
   Bridge" (Mac or Windows, since 2026-11-09). Plug-ins run in their own process (rec 8,
   `core/RemoteHost.h`, Togeda Plug-ins.app in the app's Helpers): one helper

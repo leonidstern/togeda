@@ -4,12 +4,12 @@
 // ("rename app to just Togeda, without bridge").
 //
 // The Bridge redesign ("do recs" on 1-6): a normal Mac app with a Dock icon;
-// closing the window keeps it running for browsers. The menu bar icon (its
-// panel: connected browsers, plug-ins, MIDI, updates; core/Panel.h) shows
-// only while a browser is paired or Settings asks for it. Pairing comes up
-// only when a browser asks: a notice names it, and the code shows on Show
-// Code (or Settings › Browsers › Pair a Browser) in the small pairing window.
-// One Togeda Settings window has General, Plug-ins, MIDI, Browsers, Places.
+// closing the window keeps it running. The menu bar icon (its panel: plug-ins,
+// MIDI, updates; core/Panel.h) shows only when Settings asks for it. Browsers
+// don't pair any more (Leo 2026-11-30, B3: the browser is for listening), so
+// there is no Browsers tab or pairing notice; the panel shows a code only
+// while a page waits for one (a dev user's tests, the local stack).
+// One Togeda Settings window has General, Plug-ins, MIDI, Places.
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <ServiceManagement/ServiceManagement.h>
@@ -101,8 +101,8 @@ NSTextField* label(CGFloat size, NSFontWeight weight, NSColor* color, NSInteger 
 }
 
 NSString* const kGuide = @"https://togeda.app/docs/togeda-app";
-NSString* const kShowInMenuBar = @"ShowInMenuBar";  // Settings › General: the menu bar icon with no browser paired
-NSArray<NSString*>* const kSettingsTabs = @[ @"General", @"Plug-ins", @"MIDI", @"Browsers", @"Places" ];
+NSString* const kShowInMenuBar = @"ShowInMenuBar";  // Settings › General: the menu bar icon
+NSArray<NSString*>* const kSettingsTabs = @[ @"General", @"Plug-ins", @"MIDI", @"Places" ];
 
 }  // namespace
 
@@ -457,16 +457,13 @@ static CGFloat panelHeight(CGFloat top) {
     TBPanelView* _popoverPanel;
     NSWindow* _settings;
     NSStackView* _settingsStack;
-    NSString* _settingsTab;      // General, Plug-ins, MIDI, Browsers, Places
+    NSString* _settingsTab;      // General, Plug-ins, MIDI, Places
     NSTextField* _cpuLabel;      // Settings › Plug-ins, kept up to date without a rebuild
-    NSPanel* _notice;            // "Chrome wants to use Togeda's plug-ins" (rec 6)
     std::string _settingsShown;  // what Settings lists now, rebuilt when it changes
     id<NSObject> _activity;
-    BOOL _trusted;
-    BOOL _pairAnother;
     BOOL _openedByLink;
     NSString* _linkPath;  // Open in Togeda's project page, for the window once it's made
-    BOOL _shownForTab, _shownForProblem;
+    BOOL _shownForProblem;
     PanelDot _iconState;
     int _iconLevel;
     SPUStandardUpdaterController* _updater;
@@ -681,7 +678,6 @@ static NSString* projectPathIn(NSString* link) {
                                                          object:nil];
     // Main thread or audio output silent for 4 s: a line in hangs.log (AppBasics.h).
     [TBAppBasics startWatchdogIn:ns(o.dataDir.string()) seconds:4];
-    [self checkTrust];
     if (_appServer) {
         const auto [pid, token] = _bridge->appPairing();
         // DAW_BRIDGE_STUDIO_PATH opens another page first (tests: /check).
@@ -1300,8 +1296,6 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
         return w && (w.collectionBehavior & NSWindowCollectionBehaviorFullScreenNone) == 0;
     }
     if (item.action == @selector(openDocument:)) return _studio != nil;
-    if (item.action == @selector(trust:)) return !_trusted;
-    if (item.action == @selector(forget:)) return !_bridge->pairings().empty();
     if (item.action == @selector(toggleInFront:)) item.state = _bridge->pluginWindowsInFront() ? NSControlStateValueOn : NSControlStateValueOff;
     return YES;
 }
@@ -1316,7 +1310,7 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
                                                     NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskFullSizeContentView
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
-    _window.title = @"Pair a Browser";
+    _window.title = @"Togeda Plug-ins";
     _window.titleVisibility = NSWindowTitleHidden;
     _window.titlebarAppearsTransparent = YES;
     _window.movableByWindowBackground = YES;
@@ -1344,8 +1338,8 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     _item.button.target = self;
     _item.button.action = @selector(statusClicked:);
     [_item.button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
-    _item.button.toolTip = @"Togeda: your plug-ins for Togeda in the browser";
-    _item.visible = NO;  // shown by refresh while a browser is paired or Settings asks (rec 2)
+    _item.button.toolTip = @"Togeda: your plug-ins";
+    _item.visible = NO;  // shown by refresh when Settings asks (rec 2)
     _iconLevel = -1;
     _popoverPanel = [[TBPanelView alloc] initForMenu:YES];
     _popoverPanel.target = self;
@@ -1363,7 +1357,6 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     if (e.type == NSEventTypeRightMouseUp || (e.modifierFlags & NSEventModifierFlagControl)) {
         NSMenu* m = [NSMenu new];
         if (_studio) [self add:m title:@"Open Togeda" action:@selector(showStudio:) key:@""];
-        [self add:m title:@"Pair a Browser…" action:@selector(pairBrowser:) key:@""];
         [self add:m title:@"Rescan Plug-ins" action:@selector(rescan:) key:@""];
         [self add:m title:@"Settings…" action:@selector(showSettings:) key:@""];
         if (_updater) [m addItemWithTitle:@"Check for Updates…" action:@selector(checkForUpdates:) keyEquivalent:@""].target = _updater;
@@ -1427,12 +1420,10 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     switch (a) {
     case PanelAction::CopyCode: return [self copyCode];
     case PanelAction::NewCode: return [self newCode:nil];
-    case PanelAction::PairAnother: _pairAnother = YES; return [self refresh];
-    case PanelAction::Done: _pairAnother = NO; return [self refresh];
+    case PanelAction::OpenTogeda: [_popover performClose:nil]; return [self showStudio:nil];
     case PanelAction::TryAgain: _bridge->start(); return [self refresh];
     case PanelAction::ShowSkipped: return [self showSkipped];
     case PanelAction::Rescan: return [self rescan:nil];
-    case PanelAction::SetUpSafari: return [self trust:nil];
     case PanelAction::Settings: return [self showSettings:nil];
     case PanelAction::InstallUpdate: return [self installNow];
     case PanelAction::Help: return [self openGuide:nil];
@@ -1444,8 +1435,6 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     PanelInput in;
     in.st = _bridge->status();
     in.menu = menu;
-    in.pairAnother = _pairAnother;
-    in.safariTrusted = _trusted;
     in.version = [NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] UTF8String] ?: "";
     in.update = _updateVersion;
     in.installing = _installing;
@@ -1496,25 +1485,18 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     [self installWhenIdle];
     const PanelInput in = [self input:NO];
     const BridgeStatus& st = in.st;
-    if (!pairedCount(st) && _pairAnother && !in.pairAnother) _pairAnother = NO;
     const PanelView v = [self panel:NO];
     [_windowPanel show:v];
     if (_popover.shown) [_popoverPanel show:[self panel:YES]];
     const bool problem = !st.listening || st.pairingPaused || !st.skipped.empty() || !in.update.empty();
     [self setIcon:problem ? PanelDot::Problem : v.dot connected:pairedCount(st) > 0];
 
-    // The menu bar icon: only while a browser is paired, or Settings asks (rec 2).
-    _item.visible = !_bridge->pairings().empty() || [NSUserDefaults.standardUserDefaults boolForKey:kShowInMenuBar];
+    // The menu bar icon: only when Settings asks (rec 2; no browsers pair since B3).
+    _item.visible = [NSUserDefaults.standardUserDefaults boolForKey:kShowInMenuBar];
 
-    // A browser tab waits for the code: a notice names it, and the code shows
-    // only on Show Code (rec 6); once each time. Pairing that paused, or a
-    // plug-in host that can't start, still shows the pairing window quietly
-    // when browsers use it.
-    const bool tab = tabWaiting(st);
-    if (tab && !_shownForTab && !_window.visible) [self showNotice:ns(waitingBrowser(st))];
-    if (!tab) [self hideNotice];
-    _shownForTab = tab;
-    const bool stuck = (!st.listening || st.pairingPaused) && (!_bridge->pairings().empty() || tab);
+    // Pairing that paused while a page waits for the code (a dev user's)
+    // shows the panel's window quietly.
+    const bool stuck = st.pairingPaused && tabWaiting(st);
     if (stuck && !_shownForProblem) [self showWindowQuietly];
     _shownForProblem = stuck;
     if (_settings.visible) [self fillSettings:NO];
@@ -1537,18 +1519,6 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     _bridge->newCode();
 }
 - (void)rescan:(id)sender { _bridge->rescan(); }
-
-- (void)forget:(id)sender {
-    const size_t n = _bridge->pairings().size();
-    if (!n) return;
-    NSAlert* a = [NSAlert new];
-    a.messageText = n == 1 ? @"Forget the paired browser?" : [NSString stringWithFormat:@"Forget %zu paired browsers?", n];
-    a.informativeText = @"They disconnect now and need a new pairing code to connect again.";
-    [a addButtonWithTitle:@"Forget"];
-    [a addButtonWithTitle:@"Cancel"];
-    a.buttons[0].hasDestructiveAction = YES;
-    if ([a runModal] == NSAlertFirstButtonReturn) _bridge->forgetPairings();
-}
 
 - (void)showSkipped {
     const BridgeStatus st = _bridge->status();
@@ -1713,11 +1683,10 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     // What a tab lists; rebuilt only when that changes (the CPU line updates in place).
     const PanelInput in = [self input:NO];
     const BridgeStatus& st = in.st;
-    std::string key = std::string(_settingsTab.UTF8String) + std::to_string(_bridge->pluginWindowsInFront()) + (_trusted ? "t" : "f") +
-                      std::to_string(st.plugins) + (st.scanning ? "s" : "") + std::to_string(st.tls) +
+    std::string key = std::string(_settingsTab.UTF8String) + std::to_string(_bridge->pluginWindowsInFront()) +
+                      std::to_string(st.plugins) + (st.scanning ? "s" : "") +
                       ([NSUserDefaults.standardUserDefaults boolForKey:kShowInMenuBar] ? "m" : "") + in.update;
     for (const auto& f : _bridge->formats()) key += f + (_bridge->formatShown(f) ? "1" : "0");
-    for (const auto& p : _bridge->pairings()) key += p.id;
     for (const auto& p : _bridge->places()) key += p.id;
     for (const auto& m : st.midiOpen) key += m;
     for (const auto& k : st.skipped) key += k.name;
@@ -1754,13 +1723,12 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
         if (@available(macOS 13.0, *)) {
             [s addArrangedSubview:[self check:@"Open at login" on:SMAppService.mainAppService.status == SMAppServiceStatusEnabled
                                        action:@selector(loginToggled:)]];
-            [s addArrangedSubview:[self text:@"Togeda starts in the background, ready for browsers. Its window doesn't open."
-                                   secondary:YES]];
+            [s addArrangedSubview:[self text:@"Togeda starts in the background. Its window doesn't open." secondary:YES]];
             gap(10);
         }
         [s addArrangedSubview:[self check:@"Show in the menu bar" on:[NSUserDefaults.standardUserDefaults boolForKey:kShowInMenuBar]
                                    action:@selector(menuBarToggled:)]];
-        [s addArrangedSubview:[self text:@"The icon shows anyway while a browser is paired, with what's connected." secondary:YES]];
+        [s addArrangedSubview:[self text:@"Your plug-ins, MIDI and updates at a glance." secondary:YES]];
         gap(10);
         NSString* version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"";
         if (_snapshotState) version = ns(in.version);
@@ -1782,7 +1750,7 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
         [s addArrangedSubview:[self text:@"Projects that already use a format you turn off still load its plug-ins." secondary:YES]];
         gap(10);
         [s addArrangedSubview:[self check:@"Keep plug-in windows in front" on:_bridge->pluginWindowsInFront() action:@selector(inFrontToggled:)]];
-        [s addArrangedSubview:[self text:@"Plug-in windows stay above Togeda and the browser, and open where you left them." secondary:YES]];
+        [s addArrangedSubview:[self text:@"Plug-in windows stay above Togeda, and open where you left them." secondary:YES]];
         gap(10);
         NSString* found = st.scanning ? [NSString stringWithFormat:@"Looking for plug-ins… %d found", st.plugins]
                                       : [NSString stringWithFormat:@"%d plug-ins found", st.plugins];
@@ -1804,32 +1772,6 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
         for (const auto& m : st.midiOpen) [s addArrangedSubview:[self text:ns(m) secondary:NO]];
         gap(10);
         [s addArrangedSubview:[self text:@"Turn controllers on or off in Togeda's Audio menu, and map them in MIDI Map mode." secondary:YES]];
-    } else if ([_settingsTab isEqualToString:@"Browsers"]) {
-        [s addArrangedSubview:[self text:@"Togeda in a browser uses the plug-ins on this Mac once it's paired. The Togeda window needs no pairing."
-                               secondary:YES]];
-        gap(10);
-        [s addArrangedSubview:[self button:@"Pair a Browser…" action:@selector(pairBrowser:) tag:0]];
-        gap(14);
-        const auto pairings = _bridge->pairings();
-        [s addArrangedSubview:[self heading:@"Paired"]];
-        if (pairings.empty()) [s addArrangedSubview:[self text:@"No browsers paired yet." secondary:YES]];
-        NSInteger i = 0;
-        for (const auto& p : pairings) {
-            NSDateFormatter* df = [NSDateFormatter new];
-            df.dateStyle = NSDateFormatterMediumStyle;
-            NSString* when = [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:p.created]];
-            NSString* name = [NSString stringWithFormat:@"%@ · %@", ns(p.name.empty() ? "Browser" : p.name), ns(hostOf(p.origin))];
-            [s addArrangedSubview:[self row:@[ [self text:name secondary:NO], [self text:[@"paired " stringByAppendingString:when] secondary:YES],
-                                               [self button:@"Forget" action:@selector(forgetOne:) tag:i++] ]]];
-        }
-        if (pairings.size() > 1) [s addArrangedSubview:[self button:@"Forget All…" action:@selector(forget:) tag:0]];
-        if (st.tls) {
-            gap(14);
-            [s addArrangedSubview:[self heading:@"Safari"]];
-            [s addArrangedSubview:[self row:_trusted ? @[ [self text:@"Set up: Safari can use your plug-ins." secondary:NO] ]
-                                                     : @[ [self text:@"Not set up yet." secondary:NO],
-                                                          [self button:@"Set Up Safari…" action:@selector(trust:) tag:0] ]]];
-        }
     } else {
         if (_bridge->places().empty())
             [s addArrangedSubview:[self text:@"No folders. Add them from Places in Togeda's browser panel." secondary:YES]];
@@ -1838,8 +1780,7 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
             [s addArrangedSubview:[self row:@[ [self text:ns(p.path.string()) secondary:NO],
                                                [self button:@"Remove" action:@selector(removePlace:) tag:i++] ]]];
         gap(10);
-        [s addArrangedSubview:[self text:@"Folders of samples and stems Togeda lists under Places, here and in paired browsers."
-                               secondary:YES]];
+        [s addArrangedSubview:[self text:@"Folders of samples and stems Togeda lists under Places." secondary:YES]];
     }
 
     [_settings makeFirstResponder:nil];
@@ -1862,82 +1803,11 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     [_studio flushThen:^{ [self installNow]; }];
 }
 
-// ---------- Pairing on demand (rec 6) ----------
-
-// Settings › Browsers › Pair a Browser…, or Show Code on the notice: the
-// small pairing window with a fresh code.
-- (void)pairBrowser:(id)sender {
-    [self hideNotice];
-    if (!pairedCount(_bridge->status())) _pairAnother = NO;
-    else _pairAnother = YES;
-    if (_bridge->status().code.empty()) _bridge->newCode();
-    [self refresh];
-    [self showWindow:nil];
-}
-
-// "Chrome wants to use Togeda's plug-ins", top right, without taking the
-// keyboard from the browser. Show Code opens the pairing window.
-- (void)showNotice:(NSString*)browser {
-    if (!_notice) {
-        _notice = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 360, 74)
-                                             styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
-                                               backing:NSBackingStoreBuffered
-                                                 defer:NO];
-        _notice.level = NSStatusWindowLevel;
-        _notice.backgroundColor = colSheet();
-        _notice.hasShadow = YES;
-        _notice.hidesOnDeactivate = NO;
-        _notice.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
-    }
-    NSView* v = [[TBSheetView alloc] initWithFrame:NSMakeRect(0, 0, 360, 74)];
-    NSTextField* t = label(13, NSFontWeightMedium, colText(), 2);
-    t.stringValue = [NSString stringWithFormat:@"%@ wants to use Togeda's plug-ins", browser];
-    t.frame = NSMakeRect(14, 40, 332, 20);
-    [v addSubview:t];
-    TBButton* show = [TBButton new];
-    show.primary = YES;
-    [show setText:@"Show Code"];
-    show.target = self;
-    show.action = @selector(pairBrowser:);
-    show.frame = NSMakeRect(14, 12, [show fitWidth], 22);
-    TBButton* later = [TBButton new];
-    [later setText:@"Not Now"];
-    later.target = self;
-    later.action = @selector(hideNotice);
-    later.frame = NSMakeRect(NSMaxX(show.frame) + 8, 12, [later fitWidth], 22);
-    [v addSubview:show];
-    [v addSubview:later];
-    _notice.contentView = v;
-    const NSRect vis = NSScreen.mainScreen.visibleFrame;
-    [_notice setFrameOrigin:NSMakePoint(NSMaxX(vis) - 360 - 12, NSMaxY(vis) - 74 - 12)];
-    [_notice orderFrontRegardless];
-}
-
-- (void)hideNotice {
-    [_notice orderOut:nil];
-}
-
 - (void)formatToggled:(NSButton*)b {
     _bridge->setFormatShown(b.identifier.UTF8String, b.state == NSControlStateValueOn);
 }
 - (void)inFrontToggled:(NSButton*)b { [self setInFront:b.state == NSControlStateValueOn]; }
 - (void)checkUpdates:(id)sender { [_updater checkForUpdates:sender]; }
-
-- (void)forgetOne:(NSButton*)b {
-    const auto pairings = _bridge->pairings();
-    if (b.tag < 0 || b.tag >= NSInteger(pairings.size())) return;
-    const auto p = pairings[b.tag];
-    NSAlert* a = [NSAlert new];
-    a.messageText = [NSString stringWithFormat:@"Forget %@ at %@?", ns(p.name.empty() ? "this browser" : p.name), ns(hostOf(p.origin))];
-    a.informativeText = @"It disconnects now and needs a new pairing code to connect again.";
-    [a addButtonWithTitle:@"Forget"];
-    [a addButtonWithTitle:@"Cancel"];
-    a.buttons[0].hasDestructiveAction = YES;
-    [a beginSheetModalForWindow:_settings
-              completionHandler:^(NSModalResponse r) {
-                if (r == NSAlertFirstButtonReturn) self->_bridge->forgetPairing(p.id);
-              }];
-}
 
 - (void)removePlace:(NSButton*)b {
     const auto& places = _bridge->places();
@@ -1959,50 +1829,6 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     }
 }
 
-// ---------- Safari ----------
-
-- (void)checkTrust {
-    __weak AppDelegate* weakSelf = self;
-    const fs::path dir = _bridge->dataDir();
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-      const bool trusted = identityTrusted(dir);
-      dispatch_async(dispatch_get_main_queue(), ^{
-        AppDelegate* s = weakSelf;
-        if (!s) return;
-        s->_trusted = trusted;
-        [s refresh];
-      });
-    });
-}
-
-- (void)trust:(id)sender {
-    [_popover performClose:nil];
-    NSAlert* a = [NSAlert new];
-    a.messageText = @"Set up Safari?";
-    a.informativeText = @"Safari only reaches your plug-ins over an encrypted connection. Togeda adds its own "
-                        @"certificate, which works only on this Mac and can't be used for anything else.\n\nmacOS asks "
-                        @"for your password next.";
-    [a addButtonWithTitle:@"Set Up Safari"];
-    [a addButtonWithTitle:@"Cancel"];
-    [NSApp activateIgnoringOtherApps:YES];
-    if ([a runModal] != NSAlertFirstButtonReturn) return;
-    __weak AppDelegate* weakSelf = self;
-    const fs::path dir = _bridge->dataDir();
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-      std::string err;
-      const bool ok = trustAuthority(dir, err);
-      dispatch_async(dispatch_get_main_queue(), ^{
-        AppDelegate* s = weakSelf;
-        if (!s) return;
-        NSAlert* e = [NSAlert new];
-        e.messageText = ok ? @"Safari is set up" : @"Safari wasn't set up";
-        e.informativeText = ok ? @"Reload Togeda in Safari to connect." : ns(err);
-        [e runModal];
-        [s checkTrust];
-      });
-    });
-}
-
 // "Add Folder…" in a page's Places: the folder is picked here, never by the page.
 - (void)pickFolder:(std::function<void(std::string)>)done {
     auto answer = std::make_shared<std::function<void(std::string)>>(std::move(done));
@@ -2012,8 +1838,7 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
       panel.canChooseFiles = NO;
       panel.allowsMultipleSelection = NO;
       panel.prompt = @"Add to Places";
-      panel.message = @"Choose a folder of samples or stems. Togeda, and browsers paired with it, can list and read "
-                      @"the audio files in it.";
+      panel.message = @"Choose a folder of samples or stems. Togeda can list and read the audio files in it.";
       [NSApp activateIgnoringOtherApps:YES];
       const bool ok = [panel runModal] == NSModalResponseOK && panel.URL.path;
       (*answer)(ok ? std::string(panel.URL.path.UTF8String) : std::string());
@@ -2023,19 +1848,18 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
 // ---------- CI screenshots ----------
 
 // DAW_BRIDGE_SNAPSHOT=<file.png> saves a picture and quits.
-// DAW_BRIDGE_SNAPSHOT_STATE: a Panel.cpp state (waiting, connected, paused, …)
-// for the pairing window, "menu-<state>" for the menu-bar panel, "settings" or
-// "settings-<tab>" (plugins, midi, browsers, places) for Settings, or "notice"
-// for the pairing notice. DAW_BRIDGE_DATA points at a made-up data folder.
+// DAW_BRIDGE_SNAPSHOT_STATE: a Panel.cpp state (ready, connected, paused, …)
+// for the panel's window, "menu-<state>" for the menu-bar panel, or "settings"
+// or "settings-<tab>" (plugins, midi, places) for Settings. DAW_BRIDGE_DATA points at a made-up data folder.
 - (void)snapshot {
     __weak AppDelegate* weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       AppDelegate* s = weakSelf;
       if (!s) return;
-      NSString* state = s->_snapshotState ?: @"waiting";
+      NSString* state = s->_snapshotState ?: @"ready";
       NSView* v = nil;
       if ([state hasPrefix:@"settings"]) {
-          // settings (General) or settings-plugins, -midi, -browsers, -places
+          // settings (General) or settings-plugins, -midi, -places
           NSString* tab = [state hasPrefix:@"settings-"] ? [state substringFromIndex:9] : @"general";
           for (NSString* t in kSettingsTabs)
               if ([[t.lowercaseString stringByReplacingOccurrencesOfString:@"-" withString:@""] isEqualToString:
@@ -2044,9 +1868,6 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
           s->_snapshotState = [tab isEqualToString:@"plugins"] ? @"skipped" : @"connected";
           [s showSettings:nil];
           v = s->_settings.contentView.superview;
-      } else if ([state isEqualToString:@"notice"]) {
-          [s showNotice:@"Chrome"];
-          v = s->_notice.contentView;
       } else if ([state hasPrefix:@"menu-"]) {
           s->_snapshotState = [state substringFromIndex:5];
           TBPanelView* p = s->_popoverPanel;  // the panel a click on the icon opens, filled the same way

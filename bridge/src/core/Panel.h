@@ -1,13 +1,16 @@
-// What Togeda Bridge shows, worked out once from BridgeStatus so the Mac and
-// Windows apps say the same thing in every state. The same panel is the
-// pairing window and the menu-bar popover (Mac) or tray flyout (Windows):
+// What the Togeda app's plug-in panel shows, worked out once from BridgeStatus
+// so the Mac and Windows apps say the same thing in every state. The same
+// panel is the small window and the menu-bar popover (Mac) or tray flyout
+// (Windows). Browsers don't pair with the app any more (Leo 2026-11-30, B3:
+// the browser is for listening), so it says the plug-ins are ready; the
+// pairing code shows only while a page waits for it (a dev user's tests):
 //
 //   status line     a square dot and what's going on
-//   hero            the pairing code with a bar that runs down, the paired
-//                   browsers, or a message (paused, can't start)
+//   hero            a message (ready, paused, can't start), the pairing code
+//                   with a bar that runs down, or the paired browsers
 //   buttons         at most two
 //   instruction     one or two lines
-//   three rows      Plug-ins, MIDI, then Safari (Mac, not set up) or CPU
+//   three rows      Plug-ins, MIDI, CPU
 //   footer          version or update, and buttons
 //
 // Every slot keeps its place in every state, so the window never jumps.
@@ -25,12 +28,10 @@ enum class PanelDot { Idle, Attention, Ok, Problem };
 enum class PanelAction {
     CopyCode,
     NewCode,
-    PairAnother,  // shows the code while a browser is connected
-    Done,         // hides it again
+    OpenTogeda,   // the Togeda window
     TryAgain,     // the bridge couldn't start
     ShowSkipped,  // plug-ins that didn't load
     Rescan,
-    SetUpSafari,
     Settings,
     InstallUpdate,
     Help,
@@ -67,7 +68,7 @@ struct PanelView {
     std::string message;
     std::vector<PanelButton> buttons;
     std::string instruction;
-    std::vector<PanelRow> rows;  // always three
+    std::vector<PanelRow> rows;  // always three: Plug-ins, MIDI, CPU
     std::string footer;
     std::vector<PanelButton> footerButtons;
 };
@@ -76,8 +77,6 @@ struct PanelInput {
     BridgeStatus st;
     bool mac = true;
     bool menu = false;          // the menu-bar popover or tray flyout (it has Quit), not the window
-    bool pairAnother = false;   // Pair Another Browser was chosen
-    bool safariTrusted = true;  // Mac: the certificate is trusted
     std::string version;        // "0.1.130"
     std::string update;         // a downloaded version waiting to install
     bool installing = false;
@@ -102,7 +101,5 @@ bool fakePanelState(const std::string& state, PanelInput& in);
 std::string hostOf(const std::string& origin);
 // "Chrome", "Safari", "Edge", "Firefox" from a User-Agent; "" when unknown.
 std::string browserOf(const std::string& userAgent);
-// A browser tab waits for the code: the one to name in the notice ("Chrome", or "A browser").
-std::string waitingBrowser(const BridgeStatus& st);
 
 }  // namespace bridge

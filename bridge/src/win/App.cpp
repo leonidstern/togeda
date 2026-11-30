@@ -2,16 +2,14 @@
 // "Togeda Bridge"; registry keys, the data folder and window classes keep the
 // old name so settings carry over): an icon in the notification area (Leo
 // 2026-10-28, option B of the design review). Clicking it opens a flyout with
-// the pairing code or the connected browsers, plug-ins, MIDI and updates
-// (core/Panel.h); the same panel is the window that opens at start, when a
-// tab waits for the code, and when pairing pauses or the bridge can't start.
-// Closing the window hides it: plug-ins keep running until Exit (the tray
-// menu, the flyout or the window's system menu). Settings has the formats
-// Togeda lists, plug-in windows, paired browsers, Places folders, MIDI and
-// Open at Login. Dark like Togeda, square corners.
-//
-// Browsers on Windows reach ws://127.0.0.1 from https pages, so there is no
-// certificate step like Safari's.
+// plug-ins, MIDI and updates (core/Panel.h); the same panel is the window that
+// opens at start without the Togeda window, and when the bridge can't start.
+// Browsers don't pair any more (Leo 2026-11-30, B3: the browser is for
+// listening): the panel shows a code only while a page waits for one (a dev
+// user's tests). Closing the window hides it: plug-ins keep running until Exit
+// (the tray menu, the flyout or the window's system menu). Settings has the
+// formats Togeda lists, plug-in windows, Places folders, MIDI and Open at
+// Login. Dark like Togeda, square corners.
 #include <windows.h>
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -95,7 +93,7 @@ HBRUSH gBgBrush, gSheetBrush;
 UINT gTaskbarCreated = 0;
 NOTIFYICONDATAW gTrayIcon{};
 int gIconLevel = -1;
-bool gPairAnother = false, gShownForTab = false, gShownForProblem = false, gInstalling = false;
+bool gShownForProblem = false, gInstalling = false;
 ULONGLONG gCopiedUntil = 0;
 std::string gSnapshot;  // DAW_BRIDGE_SNAPSHOT_STATE
 
@@ -464,7 +462,6 @@ PanelInput input(bool menu) {
     in.st = gBridge->status();
     in.mac = false;
     in.menu = menu;
-    in.pairAnother = gPairAnother;
     in.version = DAW_BRIDGE_VERSION;
     if (gUpdater && gUpdater->ready()) in.update = gUpdater->version();
     in.installing = gInstalling;
@@ -607,11 +604,10 @@ void trayMenu(POINT at) {
     HMENU m = CreatePopupMenu();
     if (gStudio) {
         AppendMenuW(m, MF_STRING, kShowStudio, L"Open Togeda");
-        AppendMenuW(m, MF_STRING, kShowWindow, L"Pairing and Plug-ins");
+        AppendMenuW(m, MF_STRING, kShowWindow, L"Plug-ins");
     } else {
         AppendMenuW(m, MF_STRING, kShowWindow, L"Show Togeda");
     }
-    AppendMenuW(m, MF_STRING, kNewCode, L"New Pairing Code");
     AppendMenuW(m, MF_STRING, kRescan, L"Rescan Plug-ins");
     AppendMenuW(m, MF_STRING, kSettings, L"Settings…");
     AppendMenuW(m, MF_STRING, kGuideItem, L"Togeda Guide");
@@ -684,12 +680,10 @@ void act(PanelAction a) {
     switch (a) {
     case PanelAction::CopyCode: return copyCode();
     case PanelAction::NewCode: return gBridge->newCode();
-    case PanelAction::PairAnother: gPairAnother = true; return refresh();
-    case PanelAction::Done: gPairAnother = false; return refresh();
+    case PanelAction::OpenTogeda: ShowWindow(gFlyout, SW_HIDE); return showStudio();
     case PanelAction::TryAgain: gBridge->start(); return refresh();
     case PanelAction::ShowSkipped: return showSkipped();
     case PanelAction::Rescan: return gBridge->rescan();
-    case PanelAction::SetUpSafari: return;
     case PanelAction::Settings: ShowWindow(gFlyout, SW_HIDE); return showSettings();
     case PanelAction::InstallUpdate: return installNow();
     case PanelAction::Help: ShellExecuteW(nullptr, L"open", kGuide, nullptr, nullptr, SW_SHOWNORMAL); return;
@@ -701,9 +695,8 @@ void refresh() {
     if (!gBridge || !gWindow) return;
     const PanelInput in = input(false);
     const BridgeStatus& st = in.st;
-    // A downloaded update goes in when no browser is connected (Updater.h).
+    // A downloaded update goes in when nothing is connected, the Togeda window included (Updater.h).
     if (gUpdater && gUpdater->ready() && st.clients.empty() && gSnapshot.empty()) return installNow();
-    if (!pairedCount(st)) gPairAnother = false;
     const PanelView v = panel(false);
     showPanel(gWindowPanel, v);
     if (IsWindowVisible(gFlyout)) showPanel(gFlyoutPanel, panel(true));
@@ -712,12 +705,10 @@ void refresh() {
     studioRefresh(st);
     updateTrayIcon((pairedCount(st) ? 1 : 0) | (attention ? 2 : 0), w("Togeda: " + v.status));
 
-    // The window comes up, without taking focus, when a tab waits for the code
-    // or pairing paused or the bridge can't start; once each time.
-    const bool tab = tabWaiting(st);
-    if (tab && !gShownForTab) showWindowQuietly();
-    gShownForTab = tab;
-    const bool stuck = !st.listening || st.pairingPaused;
+    // The window comes up, without taking focus, when the bridge can't start
+    // or pairing paused while a page (a dev user's) waits for the code; once
+    // each time.
+    const bool stuck = !st.listening || (st.pairingPaused && tabWaiting(st));
     if (stuck && !gShownForProblem) showWindowQuietly();
     gShownForProblem = stuck;
     if (gSettings && IsWindowVisible(gSettings)) PostMessageW(gSettings, WM_APP, 0, 0);  // refill if anything changed
@@ -726,8 +717,8 @@ void refresh() {
 // ---------- Settings ----------
 
 std::string gSettingsShown;
-std::vector<std::string> gSettingsFormats, gSettingsPairings, gSettingsPlaces;
-enum : UINT { kFormatBox = 600, kInFront = 650, kLogin, kRescanButton, kForgetBase = 700, kRemoveBase = 800 };
+std::vector<std::string> gSettingsFormats, gSettingsPlaces;
+enum : UINT { kFormatBox = 600, kInFront = 650, kLogin, kRescanButton, kRemoveBase = 800 };
 
 std::wstring runCommand() {
     std::wstring exe(MAX_PATH, L'\0');
@@ -755,14 +746,12 @@ void fillSettings(bool force) {
     const BridgeStatus st = gBridge->status();
     std::string key = std::to_string(gBridge->pluginWindowsInFront()) + std::to_string(opensAtLogin());
     for (const auto& f : gBridge->formats()) key += f + (gBridge->formatShown(f) ? "1" : "0");
-    for (const auto& p : gBridge->pairings()) key += p.id;
     for (const auto& p : gBridge->places()) key += p.id;
     for (const auto& m : st.midiOpen) key += m;
     if (!force && key == gSettingsShown) return;
     gSettingsShown = key;
     while (HWND child = GetWindow(gSettings, GW_CHILD)) DestroyWindow(child);
     gSettingsFormats.clear();
-    gSettingsPairings.clear();
     gSettingsPlaces.clear();
 
     constexpr int W = 380, M = 16, inner = W - 2 * M;
@@ -814,24 +803,10 @@ void fillSettings(bool force) {
     y += 6;
     check(L"Keep plug-in windows in front", gBridge->pluginWindowsInFront(), kInFront, M, inner);
     y += 24;
-    note(L"Plug-in windows stay above the browser, and open where you left them.", 2);
+    note(L"Plug-in windows stay above Togeda, and open where you left them.", 2);
     y += 4;
     button(L"Rescan Plug-ins", kRescanButton, M);
     y += 22 + 18;
-
-    heading(L"BROWSERS");
-    const auto pairings = gBridge->pairings();
-    if (pairings.empty()) note(L"No browsers paired yet.");
-    i = 0;
-    for (const auto& p : pairings) {
-        gSettingsPairings.push_back(p.id);
-        text(w((p.name.empty() ? "Browser" : p.name) + " \xC2\xB7 " + hostOf(p.origin)), gSmallFont, cText, M, inner - 80);
-        const int bw = buttonWidth(gSettings, L"Forget", false);
-        y -= 3;
-        button(L"Forget", kForgetBase + i++, W - M - bw);
-        y += 28;
-    }
-    y += 12;
 
     heading(L"PLACES");
     if (gBridge->places().empty()) note(L"No folders. Add them from Places in Togeda's browser.");
@@ -861,7 +836,7 @@ void fillSettings(bool force) {
     heading(L"GENERAL");
     check(L"Open at sign-in", opensAtLogin(), kLogin, M, inner);
     y += 26;
-    note(w("Version " + std::string(DAW_BRIDGE_VERSION) + ". Updates install by themselves when no browser is connected."), 2);
+    note(w("Version " + std::string(DAW_BRIDGE_VERSION) + ". Updates install by themselves while the Togeda window is closed."), 2);
     y += M - 4;
 
     RECT r{0, 0, px(W), px(y)};
@@ -910,16 +885,6 @@ LRESULT CALLBACK settingsProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             setOpenAtLogin(on);
         } else if (id == kRescanButton) {
             gBridge->rescan();
-        } else if (id >= kForgetBase && id < kForgetBase + gSettingsPairings.size()) {
-            const std::string pid = gSettingsPairings[id - kForgetBase];
-            for (const auto& p : gBridge->pairings())
-                if (p.id == pid) {
-                    const std::wstring q = w("Forget " + (p.name.empty() ? std::string("this browser") : p.name) + " at " +
-                                             hostOf(p.origin) + "?\n\nIt disconnects now and needs a new pairing code to "
-                                                                "connect again.");
-                    if (MessageBoxW(hwnd, q.c_str(), L"Togeda", MB_OKCANCEL | MB_ICONWARNING) == IDOK)
-                        gBridge->forgetPairing(pid);
-                }
         } else if (id >= kRemoveBase && id < kRemoveBase + gSettingsPlaces.size()) {
             gBridge->removePlace(gSettingsPlaces[id - kRemoveBase]);
         }
@@ -969,8 +934,7 @@ void pickFolder(std::function<void(std::string)> done) {
             DWORD options = 0;
             dialog->GetOptions(&options);
             dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-            dialog->SetTitle(L"Choose a folder of samples or stems. Browsers paired with Togeda can list and "
-                             L"read the audio files in it.");
+            dialog->SetTitle(L"Choose a folder of samples or stems. Togeda can list and read the audio files in it.");
             dialog->SetOkButtonLabel(L"Add to Places");
             SetForegroundWindow(gWindow);
             IShellItem* item = nullptr;
@@ -1914,7 +1878,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     gBgBrush = CreateSolidBrush(cBg);
     gSheetBrush = CreateSolidBrush(cSheet);
     if (const char* s = std::getenv("DAW_BRIDGE_SNAPSHOT_STATE"); s && std::getenv("DAW_BRIDGE_SNAPSHOT")) gSnapshot = s;
-    if (std::getenv("DAW_BRIDGE_SNAPSHOT") && gSnapshot.empty()) gSnapshot = "waiting";
+    if (std::getenv("DAW_BRIDGE_SNAPSHOT") && gSnapshot.empty()) gSnapshot = "ready";
 
     registerClass(kClass, windowProc, gBgBrush);
     registerClass(kPanelClass, panelProc, nullptr);
@@ -2052,8 +2016,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     if (snapshot) SetTimer(gWindow, kSnapshotTimer, 2000, nullptr);
     if (!gStudio && (!background || snapshot)) showWindow();
 
-    ACCEL keys[] = {{FCONTROL | FVIRTKEY, 'N', kNewCode}, {FCONTROL | FVIRTKEY, 'R', kRescan}};
-    HACCEL accel = CreateAcceleratorTableW(keys, 2);
+    ACCEL keys[] = {{FCONTROL | FVIRTKEY, 'R', kRescan}};
+    HACCEL accel = CreateAcceleratorTableW(keys, 1);
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         // The shortcuts only in this window: plug-in editors get their own keys.

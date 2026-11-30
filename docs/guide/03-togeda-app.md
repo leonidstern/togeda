@@ -422,28 +422,25 @@ export, Togeda asks first.
 **Always there, never in the way.** Togeda runs in the background,
 like a sync app.
 
-- **Mac:** Togeda is in the **Dock**. Its icon also shows in the **menu
-  bar** while a browser is paired, or when **Show in the menu bar** is on in
-  Settings › General. Click it to see what's connected. Right-click it for a
-  menu.
+- **Mac:** Togeda is in the **Dock**. Turn on **Show in the menu bar** in
+  Settings › General and its icon shows in the **menu bar** too. Click it to
+  see your plug-ins, MIDI and updates at a glance. Right-click it for a menu.
 - **Windows:** its icon is in the **notification area** at the right of the
-  taskbar while a browser uses its plug-ins, or while the Togeda window is
-  closed. If you don't see it, click the **^** arrow. You can drag it out
-  so it always shows. Click it to see the code or what's connected.
-  Right-click it for a menu (**Open Togeda**, **Pairing and Plug-ins**,
-  **Exit**).
+  taskbar while the Togeda window is closed. If you don't see it, click the
+  **^** arrow. You can drag it out so it always shows. Click it to see your
+  plug-ins, MIDI and updates. Right-click it for a menu (**Open Togeda**,
+  **Plug-ins**, **Exit**).
 
-On a Mac, closing its window doesn't stop it, so plug-ins keep playing in
-your browser. To stop it, choose **Quit Togeda** (Mac) or **Exit**
-(Windows).
+On a Mac, closing its window doesn't stop it. To stop it, choose **Quit
+Togeda** (Mac) or **Exit** (Windows).
 
-![The Togeda menu bar panel with a connected browser](images/bridge-menu.png)
-![The Togeda panel from the Windows notification area](images/bridge-tray.png)
+![The Togeda menu bar panel](images/bridge-menu.png)
+![The Togeda panel from the Windows notification area: plug-ins ready](images/bridge-tray.png)
 
 ## Settings
 
 **Set it up your way.** On a Mac, choose **Togeda › Settings…** (**Cmd+,**).
-One window, five tabs:
+One window, four tabs:
 
 - **General:** **Open at login**, **Show in the menu bar**, the version and
   **Check for Updates…**.
@@ -451,34 +448,31 @@ One window, five tabs:
   windows in front** (on by default), how many were found with **Rescan**,
   any that didn't load with **Try Again**, and the CPU they take.
 - **MIDI:** the controllers in use.
-- **Browsers:** **Pair a Browser…**, every paired browser with **Forget**
-  (and **Forget All…**), and **Set Up Safari…**.
 - **Places:** the folders Togeda lists under Places, with **Remove**.
 
 ![Togeda Settings on a Mac, the Plug-ins tab](images/togeda-settings.png)
 
 On Windows, choose **Settings…** in the window or the icon's panel. It has
-the same plug-in formats, plug-in windows, paired browsers, Places, MIDI, and
+the same plug-in formats, plug-in windows, Places, MIDI, and
 **Open at sign-in**.
 
 Plug-in windows open where you last left them, or on the screen with your
 pointer. On a Mac they stay with Togeda: switch to another app and they
-hide, come back and they're where you left them. With Togeda in a browser,
-they show over that browser too. **Cmd+W** closes the plug-in window you're
-in.
+hide, come back and they're where you left them. **Cmd+W** closes the
+plug-in window you're in.
 
 ## Updates
 
 **Updates that never stop the music.** Togeda updates itself on both
-systems. It downloads a new version in the background, and installs it only
-when no browser is connected, so it never stops a playing project.
+systems. It downloads a new version in the background, and installs it by
+itself only while its window is closed, so it never stops a playing project.
 
 - **Mac:** with the Togeda window open, its bar says **New version is
   ready**, and **Restart** installs it. Settings › General has **Restart to
   Update** too.
 - **Windows:** with the Togeda window open, its bar says **New version is
   ready**, and **Restart** installs it. With the window closed, it installs
-  once no browser is connected. Newer versions of the Togeda page itself
+  by itself. Newer versions of the Togeda page itself
   arrive between app updates, as on a Mac.
 
 ## Use plug-ins
