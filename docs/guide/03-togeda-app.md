@@ -66,7 +66,9 @@ Everything works as on studio.togeda.app, and more:
   shows **Waiting to upload** at the top of History, and keeps the project
   exactly as it was. A project moved to Trash moves at once. A preset you
   save loads straight away. They all go up by themselves when you're back
-  online. Restoring an old version still needs the internet.
+  online. Restoring an old version of an online project still needs the
+  internet; a project only on this Mac restores any time
+  ([Alternatives and versions](#alternatives-and-versions)).
 - **New projects stay on your Mac until you share them.** A new project says
   **Only on this computer** under its name and in Projects. Nothing about
   it goes to Togeda, not its audio, comments or versions, until you choose
@@ -150,9 +152,49 @@ Everything works as on studio.togeda.app, and more:
   Other exports and **Save to Computer** start here when they ask where to
   save.
 - **Backups:** a copy at most every 5 minutes, the newest 10.
+- **Alternatives:** each alternative of the project in its own folder, with
+  its own `.togeda` and Backups. Its sounds go in the project's Audio Files.
 
 Time Machine backs it all up. **Show in Finder**, in the open project's menu
 in Projects, opens the folder. Renaming the project renames its folder.
+
+### Alternatives and versions
+
+**Try ideas without copies.** One project, one folder: a different cut or a
+darker mix is an **alternative** inside the project, as in Logic, never
+another project beside it.
+
+![The toolbar's Alternatives menu with Main and Claude cut](images/app-alternatives.png)
+
+- **New Alternative…:** click the arrow by the project's name in the toolbar
+  (or **File › Alternatives**) and name it. It starts as the project is now.
+  Edits there leave the Main as it was. The toolbar names the Main above the
+  alternative's name.
+- **Switch:** pick Main or another alternative from the same menu. The
+  playhead, the view and the loop stay where they are, and playback goes on,
+  so you hear the difference at the same spot.
+- **Use as Main:** the alternative becomes the project. Togeda saves a
+  version of the Main first ("Main before Claude cut"), so History can take
+  it back.
+- **Bring Tracks to Main…:** copy only some of its tracks to the Main.
+- **Rename Alternative…** and **Delete Alternative…** do what they say. A
+  deleted one goes to Trash first.
+- **Projects** lists alternatives under their project, folded.
+
+Alternatives stay on this Mac. To share one, use it as Main first.
+
+**Versions in the file.** Named versions (**File › Save Version…**) and auto
+versions (after two quiet minutes, the newest 50) of a project on this Mac
+are kept in its `.togeda`, so a copy on another Mac, a Time Machine restore
+and agents all see the same list in **History › Versions**. Preview and
+Restore work offline; Restore saves a version of the project as it was first.
+
+**Combine copies into one project.** Have folders like "Night Drive v2" and
+"Night Drive (copy)"? In **Projects**, Cmd-click them and the project to
+keep, right-click and choose **Combine into One Project…**. Pick the Main and
+a name for each of the others: each becomes an alternative of the Main, its
+sounds go into the Main's Audio Files once, its exports into Bounced Files ›
+(its name), and its old folder goes to the Trash.
 
 ### Open a project from the Finder
 

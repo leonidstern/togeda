@@ -123,6 +123,10 @@ shared with you show once you sign in.
 - **New Project** starts an empty project with one track, **Audio 1**. In
   the Togeda app, a new project starts on your Mac.
 - **Rename** a project: double-click its name in the toolbar.
+- **Alternatives** of a project (a different cut, a darker mix) fold under
+  it, with a count. Click its arrow to show them. Pick several copies of one
+  project and choose **Combine into One Project…** to make them one
+  ([Alternatives and versions](03-togeda-app.md#alternatives-and-versions)).
 - **Pin to Top**, in a project's right-click menu, keeps it in a **Pinned**
   group at the top. **Unpin** puts it back. Pins follow your account.
 - **Right-click a project** to open it in a new tab, rename it, move it to

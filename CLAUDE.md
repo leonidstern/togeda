@@ -1223,6 +1223,17 @@ follow, add one line here in the same PR.
   orange miss shading or word examples on the row; the heard line shows only until the next edit. Don't re-add.
   CLI follow-up (Leo 2026-11-30, "continue"): each section's `phase` in `togeda plan`, error codes on every failed
   run (`--json` `code`, exit 2 usage, 3 not_found, 4 locked, 5 busy, 1 failed; errors.ts), `togeda schema plan|error`.
+- Version control for Mac projects (Leo 2026-11-30, "do recs" 1-6 on the version control page, after 44 look-alike
+  folders in ~/Music/Togeda): one project, one folder. A variant is an **alternative** (Logic's word) inside it
+  (`<Main>/Alternatives/<name>/`, its sounds in the Main's Audio Files; local project `altOf`; arrange/alternatives.ts):
+  the toolbar's name menu and File › Alternatives switch at the same spot (playhead, view, loop, playing), New
+  Alternative…, Use as Main (a "Main before …" version first), Bring Tracks to Main…, Rename, Delete; Projects folds
+  them under the Main; alternatives stay on the Mac (Use as Main to share). Named and auto versions of a Mac project
+  are kept in its .togeda (`versions.json`, arrange/localVersions.ts: marks in the song's history, merged by id),
+  with Preview and Restore offline. Combine into One Project… in Projects and `togeda fold` fold copies in (sounds
+  once, the rest to the Trash). `togeda alt`, `version`, `versions`, `--alt`; `new` refuses look-alike names
+  (`--force`); the skill tells agents never to copy a project. The app no longer makes "<name> 2" folders for a
+  project it already keeps, and an empty window opens the newest project in the folder instead of a new Demo Song.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

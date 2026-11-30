@@ -9435,7 +9435,7 @@ let switchSerial = 0;
 // A variant of a project on this computer lives inside it, as Logic's Project Alternatives: the toolbar's name and
 // File › Alternatives list them, and switching between them keeps the spot (switchProject).
 /** Alternatives are on this computer only for now (online later, rec 8). */
-const altsHere = () => !REVIEW && !LISTEN && !version && isLocalProject(project);
+function altsHere(): boolean { return !REVIEW && !LISTEN && !version && isLocalProject(project); }
 function altItems(): MenuEntry[] {
   if (!altsHere()) return [];
   const main = altFamily(project), alt = !!mainOf(project), ed = canEdit();
