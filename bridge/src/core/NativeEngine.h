@@ -115,10 +115,10 @@ public:
         cacheLimit_.store(bytes, std::memory_order_relaxed);
         trimCache();
     }
-    // Files and renders decoded and held now (tests).
+    // Files and renders decoded and held now, once published (tests).
     std::size_t held() {
         std::lock_guard<std::mutex> l(mutex_);
-        return files_.size();
+        return dirty_ ? published_ : files_.size();
     }
 
     // Audio thread: `frames` of stereo at kRate into l and r (overwritten);
@@ -277,6 +277,11 @@ private:
     std::atomic<int> pagerWake_{0};
     void loader();
     void publish();  // a snapshot with the sources decoded so far (main or loader thread, under mutex_)
+    // Loaders' results are published together, at most every kPublishGap (publisher thread); setSong at once.
+    void publisher();
+    void publishSoon();  // under mutex_
+    static constexpr int kLoaders = 3;  // files decoded side by side
+    static constexpr auto kPublishGap = std::chrono::milliseconds(50);
     std::shared_ptr<Decoded> decode(const fs::path& file, const std::string& hash, std::string& error);
     void freeRetired();
     void joinWorkers();  // stops and joins every thread started (the destructor, or a failed construction)
@@ -299,8 +304,15 @@ private:
     std::mutex mutex_;
     std::condition_variable wake_;
     bool quit_ = false;
-    std::thread loaderThread_;
-    std::vector<uint8_t> bytes_;                              // the last snapshot from the page
+    std::vector<std::thread> loaderThreads_;
+    std::thread publisherThread_;
+    std::condition_variable publishWake_;
+    bool dirty_ = false;                                      // a loader result not published yet
+    std::size_t published_ = 0;                               // files_.size() at the last publish
+    std::chrono::steady_clock::time_point lastPublish_{};
+    std::set<std::string> busy_;                              // what a loader works on now (hash, render key, "mem:" hash)
+    daw::Snapshot base_;                                      // the last snapshot from the page, read once (publish copies it)
+    bool hasBase_ = false;
     std::vector<std::pair<int, std::string>> sourceIds_;      // its source table
     std::map<std::string, std::shared_ptr<Decoded>> files_;   // by hash
     std::map<std::string, fs::path> paths_;                   // by hash, as Locate said (empty: not there)

@@ -331,10 +331,13 @@ C++ engine as the page's Wasm (`engine/`, `daw::Player`, built natively with
 unit at 48 kHz float (Core Audio converts to the device's rate):
 
 - `core/NativeEngine.h`: takes the page's ESN1 snapshot (as
-  `daw_project_load` does) and `[engine source id, sha256]` pairs; a loader
-  thread decodes each file from the song's Audio Files
+  `daw_project_load` does, read once per `setSong`; each publish copies it)
+  and `[engine source id, sha256]` pairs; three loader threads (`kLoaders`)
+  decode files side by side from the song's Audio Files
   (`SongFolders::audioFile`, engine media decoders, resampled to 48 kHz,
-  whole in memory) and publishes a new snapshot as files arrive. Snapshot
+  whole in memory) and a publisher thread publishes a new snapshot with what
+  arrived, at most every 50 ms (`kPublishGap`). A file's place on disk is
+  looked up once (not on every edit); a missing one again at Play. Snapshot
   hand-over and transport as in `engine/src/arrange_main.cpp`. A file that
   isn't in the folder plays silent and is reported once; Play looks again.
 - `core/NativeOut.h`: the Mac output, or a real-time null clock
