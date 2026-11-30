@@ -200,12 +200,12 @@ Perc from key 84 (`KIT_MORE_KEY`). Hits as alike as `--alike` (0.88, hats and
 cymbals 0.03 more and ringing about as long; 1 keeps a pad a hit) with one
 name share the loudest as their pad, each note at a velocity from its level
 (40 log: 127 is the pad's own level) and moved so its hit lands on the pad's
-(`lineUp`: their level lines over the pad's first 10 ms, within 5 ms of the
-attacks). A pad is the loudest of its alike hits; a hit whose slot is over 20 ms longer
+(`lineUp`: their level lines over the pad's first 10 ms, correlated within
+10 ms of the attacks; levels are each hit's own, less what rang before it). A pad is the loudest of its alike hits; a hit whose slot is over 20 ms longer
 than the pad's slice gets its own pad (a pad plays only its own slice, so a
 shorter one left gaps). A low hit is a Tom only when its pitch holds and it
 rings 150 ms or more, and a Tom or Perc alike a Kick at its pitch (the same
-23 Hz bin) is a Kick. The CLI cuts pads from the file,
+23 Hz bin, or 0.88 alike with some sub under 90 Hz) is a Kick. The CLI cuts pads from the file,
 so a warped clip's pads play at the file's speed (it says so); the window
 cuts them from the clip's warp render. `--every`/`--at` keep chops in order from
 key 36; no slicing names a pad a clip. On a Mac `kit` then bounces the kit

@@ -51,7 +51,7 @@ ok(pads === "36 Kick, 38 Snare, 42 Hat, 46 Open Hat", `alike hits are one pad, o
 ok(k.of.every((x, i) => k.pads[x.pad].label === sounds[i].label), "each hit plays a pad of its own name");
 const vk = k.of[4].v, vh = k.of[3].v;
 ok(k.of[0].v === 127 && Math.abs(vk - 127 * Math.pow(10, (sounds[4].db - sounds[0].db) / 40)) < 1 && vk < 100 && vk > 80, `the soft kick is the loud kick's pad at a lower velocity (127 and ${vk}: 6 dB down)`);
-ok(Math.max(k.of[1].v, k.of[5].v) === 127 && vh < Math.min(k.of[1].v, k.of[5].v) - 10, `the soft hat too (${vh}, the others ${k.of[1].v} and ${k.of[5].v})`);
+ok(Math.max(k.of[1].v, k.of[5].v) === 127 && vh < Math.min(k.of[1].v, k.of[5].v) - 5, `the soft hat too (${vh}, the others ${k.of[1].v} and ${k.of[5].v})`);
 const each = D.sortKit(sounds, { group: false, maxKey: 120 });
 ok(each.pads.length === 8 && each.pads.map((p) => p.name).slice(0, 4).join() === "Kick,Kick 2,Snare,Snare 2" && each.of.every((x) => x.v === 127), `without grouping a pad a hit, named in turn (${each.pads.map((p) => `${p.key} ${p.name}`).join(", ")})`);
 

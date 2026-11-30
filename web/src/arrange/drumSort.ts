@@ -11,7 +11,7 @@ export type DrumLabel = "kick" | "snare" | "hat" | "openhat" | "tom" | "cymbal" 
 /** What a hit sounds like, as drumSort reads it. */
 export type HitSound = {
   label: DrumLabel;
-  /** Attack level: RMS of the first 30 ms, dB. */
+  /** Attack level: RMS of the first 30 ms less what rang before it (a hit on a loud ring isn't louder for it), dB. */
   db: number;
   /**
    * Time from the hit's peak until it is 20 dB down (or down to what already rang before it), ms; when the slice
@@ -149,7 +149,7 @@ export function hitSound(chs: Float32Array[], rate: number, before?: Float32Arra
   const all = lo + mi + hi || 1, centroid = tot > 0 ? wsum / tot : 0;
   const a = bandDb(p1, rate), b = bandDb(p2, rate), top = Math.max(...a);
   const shape = [...a, ...b].map((x) => Math.max(FLOOR, Math.round((x - top) * 10) / 10));
-  const s: Omit<HitSound, "label"> = { db: Math.round(db * 10) / 10, decayMs, ringMs, low: lo / all, mid: mi / all, high: hi / all, centroid: Math.round(centroid), noise: Math.round(noise * 1000) / 1000, sub: s300 > 0 ? Math.round((s90 / s300) * 1000) / 1000 : 0, lowAll: aa > 0 ? Math.round((la / aa) * 1000) / 1000 : 0, lowHz: Math.round(lowHz), sweep: e1 > 0 && e2 > 0 && f2 > 0 ? Math.round((f1 / e1 / (f2 / e2)) * 100) / 100 : 1, attack, frames: n, env, shape };
+  const s: Omit<HitSound, "label"> = { db: Math.round((beforeDb > -200 ? Math.max(db - 12, 10 * Math.log10(Math.max(1e-20, Math.pow(10, db / 10) - Math.pow(10, beforeDb / 10)))) : db) * 10) / 10, decayMs, ringMs, low: lo / all, mid: mi / all, high: hi / all, centroid: Math.round(centroid), noise: Math.round(noise * 1000) / 1000, sub: s300 > 0 ? Math.round((s90 / s300) * 1000) / 1000 : 0, lowAll: aa > 0 ? Math.round((la / aa) * 1000) / 1000 : 0, lowHz: Math.round(lowHz), sweep: e1 > 0 && e2 > 0 && f2 > 0 ? Math.round((f1 / e1 / (f2 / e2)) * 100) / 100 : 1, attack, frames: n, env, shape };
   return { label: drumLabel(s), ...s };
 }
 
@@ -192,28 +192,34 @@ const NOISY: ReadonlySet<DrumLabel> = new Set(["hat", "openhat", "cymbal"]);
 
 /** How much longer than its pad (frames) a hit's slice may be, 20 ms: the pad's tail is mostly quiet by then. */
 const SLACK = 960;
-/** A Tom or Perc this alike a Kick, thumping at its pitch (the same 23 Hz bin), is a Kick (a kick on the ring of the one before can read as higher; the bands alone hear a 110 Hz tom as 0.92 alike a kick). */
+/** A Tom or Perc this alike a Kick, thumping at its pitch (the same 23 Hz bin) or as alike as alike hits with some sub under 90 Hz (the fifth check's ghost kick under a hat), is a Kick (a kick on the ring of the one before can read as higher; the bands alone hear a 110 Hz tom as 0.92 alike a kick). */
 const KICK_LIKE = 0.8;
 
 /**
  * Where hit `h` sits in its slice against pad `r`'s hit in its own, frames: the lag that best lines up their level
- * lines over the pad's first 10 ms (from 1 ms before its attack), within 5 ms of where their attacks say. A level
+ * lines over the pad's first 10 ms (from 1 ms before its attack), within 10 ms of where their attacks say (the fifth check heard hits at the 5 ms edge). A level
  * line, not the waveform: two strokes of a hat are different noise. The third check heard notes moved by the
  * attacks alone still up to 5 ms off in dense loops, where a hit starts on the ring of the one before.
  */
 function lineUp(r: HitSound, h: HitSound): number {
-  const near = h.attack - r.attack, a = Math.max(0, r.attack - 48), b = Math.min(r.env.length, r.attack + 480);
-  if (b - a < 48) return near;
+  const near = h.attack - r.attack, a = Math.max(0, r.attack - 48), b = Math.min(r.env.length, r.attack + 480), w = b - a;
+  if (w < 48) return near;
+  // Pearson's correlation: what rang under either hit (a level floor) doesn't pull the match.
+  let rm = 0;
+  for (let k = a; k < b; k++) rm += r.env[k] / w;
   let rr = 0;
-  for (let k = a; k < b; k++) rr += r.env[k] * r.env[k];
-  let best = near, top = -1;
-  for (let d = near - 240; d <= near + 240; d++) {
+  for (let k = a; k < b; k++) rr += (r.env[k] - rm) ** 2;
+  const at = (j: number) => (j >= 0 && j < h.env.length ? h.env[j] : 0);
+  let best = near, top = -2;
+  for (let d = near - 480; d <= near + 480; d++) {
+    let hm = 0;
+    for (let k = a; k < b; k++) hm += at(k + d) / w;
     let xy = 0, hh = 0;
-    for (let k = a; k < b; k++) { const j = k + d, y = j >= 0 && j < h.env.length ? h.env[j] : 0; xy += r.env[k] * y; hh += y * y; }
-    const c = hh > 0 && rr > 0 ? xy / Math.sqrt(rr * hh) : -1;
+    for (let k = a; k < b; k++) { const y = at(k + d) - hm; xy += (r.env[k] - rm) * y; hh += y * y; }
+    const c = hh > 0 && rr > 0 ? xy / Math.sqrt(rr * hh) : -2;
     if (c > top + 1e-9) { top = c; best = d; }
   }
-  return Math.max(-480, Math.min(480, best));
+  return Math.max(-960, Math.min(960, best));
 }
 
 /**
@@ -249,7 +255,7 @@ export function sortKit(sounds: HitSound[], o: { group: boolean; alike?: number;
   // A low hit that sounds like one of the loop's kicks is a kick (the slice checks heard 4/4 kicks cut by the next
   // hit called Tom and Perc while sounding like the Kick pad).
   const kicks = sounds.filter((x) => x.label === "kick");
-  const label = sounds.map((h) => (h.label === "tom" || h.label === "perc") && kicks.some((k) => alikeness(k, h) >= KICK_LIKE && Math.abs(k.lowHz - h.lowHz) <= 12) ? "kick" : h.label);
+  const label = sounds.map((h) => (h.label === "tom" || h.label === "perc") && kicks.some((k) => alikeness(k, h) >= KICK_LIKE && (Math.abs(k.lowHz - h.lowHz) <= 12 || (alikeness(k, h) >= ALIKE_HITS && h.sub >= 0.1))) ? "kick" : h.label);
   for (const i of order) {
     const fits = (x: { label: DrumLabel; rep: number }) => {
       const r = sounds[x.rep], h = sounds[i];
