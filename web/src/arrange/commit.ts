@@ -8,7 +8,7 @@ import type { BridgeClient } from "./bridge/client";
 import type { Engine } from "./engine";
 import { RATE, type Media, type MediaInfo } from "./media";
 import { fxOff, type Model, type Track } from "./model";
-import { chains, printChains, SILENT, withExportEngine } from "./prints";
+import { chains, withExportEngine } from "./prints";
 import { bextChunk, withChunk } from "./bwf";
 import type { Undo } from "./undo";
 import { CONNECT_BRIDGE } from "./bridge/name";
@@ -103,7 +103,6 @@ async function commit(d: CommitDeps, trackIds: string[]): Promise<string[]> {
     const problem = commitProblem(model, t, d.bridge);
     if (problem) throw new Error(problem);
   }
-  await engine.warps.idle();
   const jobs = ids.map((id) => {
     const t = model.track(id)!;
     const [s, e] = extent(model, t);
@@ -112,50 +111,31 @@ async function commit(d: CommitDeps, trackIds: string[]): Promise<string[]> {
       id, s, start, end, before: signature(model, id), name: `${t.name} Committed`.slice(0, 64),
       // Stamped at the first clip's time, so Spot to Original Time Stamp (here or in Pro Tools) finds its place.
       stamp: model.startSeconds() + start / RATE, index: engine.exportIndexOf(id),
-      // Outboard gear plays in real time, in the page.
-      gear: t.fx.some((x) => x.plugin.startsWith("Hardware:") && !fxOff(t, x)),
     };
   });
-  const m = engine.prepareExport(model, d.media);
-  if (!m) throw new Error("Audio isn't ready yet. Try again in a moment.");
+  engine.prepareExport(model, d.media);
   // Read after prepareExport: it makes the export's track index (before it, the first commit of a page's life found none and printed in the page).
   for (const j of jobs) j.index = engine.exportIndexOf(j.id);
-  const done = new Map<string, MadeFile | { l: Float32Array; r: Float32Array }>();
+  const done = new Map<string, MadeFile>();
   const shares = new Map<string, number>();
   const tell = (id: string, p: number) => { shares.set(id, p); let sum = 0; for (const v of shares.values()) sum += v; d.progress?.(sum / jobs.length); };
-  try {
-    // In the Togeda window the app prints them, straight into Audio Files (./nativeExport.ts).
-    const inApp = appMakesAudio(d.bridge) ? jobs.filter((j) => j.index !== undefined && !j.gear) : [];
-    let next = 0, failed = false;
-    await Promise.all(Array.from({ length: Math.min(AT_ONCE, inApp.length) }, async () => {
-      for (let j; !failed && (j = inApp[next++]);) {
-        const made = (await tracksInApp({ bridge: d.bridge, engine, model }, { start: j.start, end: j.end, tail: TAIL, prints: [j.id],
-          stampAt: j.stamp, passes: [{ key: j.id, name: `${j.name}.wav`, track: j.index!, channels: 2 }] }, (p) => tell(j.id, p), d.signal)
-          .catch((e) => { failed = true; throw e; }))?.[0];
-        if (made) done.set(j.id, made);
-      }
-    }));
-    // The rest in the page, one after another (they share its export engine).
-    for (const j of jobs) {
-      if (done.has(j.id)) continue;
-      const { set, feed } = await printChains({ model, bridge: d.bridge, engine, m, start: j.start, end: j.end, tail: TAIL, only: [j.id], main: false,
-        signal: d.signal, progress: (p) => tell(j.id, p) });
-      feed.free();
-      const p = set.prints.get(engine.exportIndexOf(j.id)!)!, k = j.start - set.at;
-      // From the first clip to where the tail falls silent (ringout.ts: nothing past the end when it's silent there).
-      let last = set.frames - 1;
-      while (last >= j.end - set.at && Math.abs(p[last]) < SILENT && Math.abs(p[set.frames + last]) < SILENT) last--;
-      done.set(j.id, { l: p.slice(k, last + 1), r: p.slice(set.frames + k, set.frames + last + 1) });
+  // The app prints them, straight into Audio Files (./nativeExport.ts). Outboard gear prints in real time there too.
+  if (!appMakesAudio(d.bridge)) throw new Error("This print isn't made in the Togeda app yet.");
+  const inApp = jobs.filter((j) => j.index !== undefined);
+  if (inApp.length < jobs.length) throw new Error("That track isn't in the project's sound yet. Try again in a moment.");
+  let next = 0, failed = false;
+  await Promise.all(Array.from({ length: Math.min(AT_ONCE, inApp.length) }, async () => {
+    for (let j; !failed && (j = inApp[next++]);) {
+      const made = (await tracksInApp({ bridge: d.bridge, engine, model }, { start: j.start, end: j.end, tail: TAIL, prints: [j.id],
+        stampAt: j.stamp, passes: [{ key: j.id, name: `${j.name}.wav`, track: j.index!, channels: 2 }] }, (p) => tell(j.id, p), d.signal)
+        .catch((e) => { failed = true; throw e; }))?.[0];
+      if (!made) { failed = true; throw new Error(`${j.name} isn't in the project's folder yet. Try again in a moment.`); }
+      done.set(j.id, made);
     }
-  } finally {
-    m._daw_export_end();
-  }
+  }));
 
   const infos = new Map<string, MediaInfo>();
-  for (const j of jobs) {
-    const r = done.get(j.id)!;
-    infos.set(j.id, "l" in r ? await d.media.importFile(wav([r.l, r.r], `${j.name}.wav`, j.stamp)) : await d.media.takeMade(r));
-  }
+  for (const j of jobs) infos.set(j.id, await d.media.takeMade(done.get(j.id)!));
   for (const j of jobs) {
     const now = model.track(j.id);
     if (!now) throw new Error("That track was deleted while it committed.");

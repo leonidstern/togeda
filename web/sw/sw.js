@@ -14,7 +14,7 @@ const CACHE = `daw-${VERSION}`;
 
 // The page file each clean URL is served from (public/_redirects).
 // Keep in step with PAGES in vite.config.ts and public/_redirects: /p/<id> is the arranger, /r/<token> and /a/<album>/<code> the review page.
-const PAGES = { "/": "/index.html", "/arrange": "/arrange.html", "/check": "/check.html", "/sync": "/sync.html", "/media": "/media.html", "/review": "/review.html", "/connect": "/connect.html", "/waitlist": "/waitlist.html" };
+const PAGES = { "/": "/index.html", "/arrange": "/arrange.html", "/check": "/check.html", "/sync": "/sync.html", "/review": "/review.html", "/connect": "/connect.html", "/waitlist": "/waitlist.html" };
 const pageFor = (path) => (path.startsWith("/p/") ? "/arrange.html" : path.startsWith("/r/") || path.startsWith("/a/") ? "/review.html" : PAGES[path] ?? (path.endsWith(".html") ? path : null));
 
 self.addEventListener("install", (event) => {

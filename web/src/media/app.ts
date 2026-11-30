@@ -104,7 +104,7 @@ export class AppMedia {
     }
   }
 
-  /** One of the worker's requests (./protocol.ts), answered the way the worker answers it; `project`'s Audio Files has what the app hasn't kept yet. */
+  /** One request (./protocol.ts); `project`'s Audio Files has what the app hasn't kept yet. */
   async call<T>(req: RequestBody, project = ""): Promise<T> {
     const ws = await this.open();
     const id = this.nextId++;
@@ -133,5 +133,5 @@ export class AppMedia {
   }
 }
 
-/** The worker's results this backend gives, for the type checks of callers (./index.ts). */
+/** The results this backend gives, for the type checks of callers (./index.ts). */
 export type AppMediaResult = Meta | PcmResult | Uint8Array | Float32Array | Blob | string | boolean | null;
