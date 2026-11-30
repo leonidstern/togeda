@@ -55,7 +55,9 @@ import { BridgeClient, type AppUpload, type AppUploadState } from "./bridge/clie
 import { DropoutLog, LinkDropWatch } from "./dropouts";
 import { commitProblem, commitTrack } from "./commit";
 import { originalsFirst } from "./ui/QuickWait";
-import { clipPeaks, consolidate, reverseClips } from "./clipTools";
+import { clipPeaks, consolidate, padFiles, reverseClips } from "./clipTools";
+import { kitPlan, placeKit, type KitPiece } from "./kitMake";
+import { KIT_FIRST_KEY } from "./sampler";
 import { accountPresets, localPresets, savePresets, type FadesApi, type FadeSettings } from "./fadePresets";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "./strip";
 import { versionLabel } from "./process";
@@ -1136,13 +1138,13 @@ function alsoAt(also: number[] | undefined): string {
   return `also at ${b.length === 1 && !more ? "bar" : "bars"} ${list}${more ? ` and ${more} more` : ""}`;
 }
 
-function separateAt(how: "transients" | "grid") {
-  if (!canEdit()) return;
+/** Where the selected clips (or the range) would be cut at their hits or on the grid: source-frame pieces per clip, or null after a toast. */
+function cutPlan(how: "transients" | "grid", verb: string): { pieces: Map<string, [number, number][]>; free: Clip[]; r: typeof st.range } | null {
   const r = st.range;
   const clips = (r ? rangeClips(r) : selectedClips()).filter((c) => !c.lane && !!c.blob && !c.notes);
-  if (!clips.length) { toast(`Select audio clips, or a range of time on audio tracks, to separate ${how === "grid" ? "on the grid" : "at their hits"}.`); return; }
+  if (!clips.length) { toast(`Select audio clips, or a range of time on audio tracks, to ${verb} ${how === "grid" ? "on the grid" : "at their hits"}.`); return null; }
   const free = movable(clips);
-  if (!free.length) return;
+  if (!free.length) return null;
   const s = r?.s ?? Math.min(...free.map((c) => c.span.s)), e = r?.e ?? Math.max(...free.map((c) => model.clipEnd(c)));
   const tracks = [...new Set(free.map((c) => c.span.t))];
   let at: (c: Clip) => number[];
@@ -1152,17 +1154,69 @@ function separateAt(how: "transients" | "grid") {
     at = () => lines;
   } else {
     const { hits, waiting } = quantHits({ tracks, s, e });
-    if (waiting) { toast(`Still finding the hits in “${waiting}”. Try again in a moment.`); return; }
+    if (waiting) { toast(`Still finding the hits in “${waiting}”. Try again in a moment.`); return null; }
     const sens = (lastQuantize ?? DEFAULT_QUANTIZE).sensitivity, merge = model.ticksFor(s, RATE * 0.03), pre = model.ticksFor(s, PRE_HIT);
     const per = new Map(tracks.map((t) => [t, cuts(hits, { lead: t, sensitivity: sens, merge, s, e }).map((x) => x - pre)]));
     at = (c) => per.get(c.span.t) ?? [];
   }
   const pieces = piecesAt(model, free, at, r ?? undefined);
-  if (!pieces.size) { toast(how === "grid" ? "No grid lines cross those clips: pick a finer grid in Snap." : "No hits found in those clips. Quantize Audio… lets you turn up Sensitivity and add hits by hand."); return; }
+  if (!pieces.size) { toast(how === "grid" ? "No grid lines cross those clips: pick a finer grid in Snap." : "No hits found in those clips. Quantize Audio… lets you turn up Sensitivity and add hits by hand."); return null; }
+  return { pieces, free, r };
+}
+
+function separateAt(how: "transients" | "grid") {
+  if (!canEdit()) return;
+  const plan = cutPlan(how, "separate");
+  if (!plan) return;
+  const { pieces, r } = plan;
   let ids: string[] = [];
   undo.step(how === "grid" ? "Separate Clip on Grid" : "Separate Clip at Transients", () => { ids = model.cutInto(pieces); });
   select(ids, r);
   toast(`Separated ${plural(pieces.size, "clip")} into ${ids.length} ${how === "grid" ? "on the grid" : "at their hits"}. ${keyLabel("Mod+Z")} undoes it.`);
+}
+
+/**
+ * Slice to MIDI Track (Live's Slice to New MIDI Track) and New Drum Kit (sample cutting pick 5): the pieces become
+ * pads of an AUSampler kit on a new MIDI track, played by a MIDI clip where the audio was; the audio clips are
+ * muted. In the Togeda window on a Mac only: the app gives AUSampler the project's own slice files.
+ */
+async function makeKit(how: "transients" | "grid" | "clips") {
+  if (!canEdit()) return;
+  if (!(inApp && isMac)) { toast("Drum kits play through Apple's AUSampler: use Togeda for Mac."); return; }
+  let pieces: KitPiece[];
+  if (how === "clips") {
+    const clips = movable(selectedClips().filter((c) => !c.lane && !!c.blob && !c.notes));
+    if (!clips.length) { toast("Select the audio clips to make pads of: one pad a clip."); return; }
+    pieces = clips.map((c) => ({ clip: c, a: c.span.o, b: c.span.o + c.span.n }));
+  } else {
+    const plan = cutPlan(how, "slice");
+    if (!plan) return;
+    const r = plan.r;
+    pieces = [];
+    for (const c of plan.free) {
+      const list = plan.pieces.get(c.id) ?? [[c.span.o, c.span.o + c.span.n] as [number, number]];
+      for (const [a, b] of list) {
+        const t = c.span.s + model.srcToTicks(c, a - c.span.o);
+        if (!r || (t >= r.s - 1 && t < r.e)) pieces.push({ clip: c, a, b });
+      }
+    }
+  }
+  let plan: ReturnType<typeof kitPlan>;
+  try { plan = kitPlan(model, pieces); } catch (e) { toast((e as Error).message); return; }
+  const first = plan.pads[0].clip, name = `${first.name.replace(/ Slice \d+$/, "")} Kit`;
+  toast(`Making ${plural(plan.pads.length, "pad")}…`);
+  let hashes: string[];
+  try { hashes = await padFiles(toolDeps, plan.pads, first.name); } catch (e) { toast((e as Error).message); return; }
+  let made: ReturnType<typeof placeKit> | null = null;
+  try {
+    undo.step(how === "clips" ? "New Drum Kit" : "Slice to MIDI Track", () => {
+      made = placeKit(model, plan, hashes, { name, after: first.span.t });
+      model.setClipLook([...new Set(pieces.map((p) => p.clip.id))], { mute: true });
+    });
+  } catch (e) { toast((e as Error).message); return; }
+  if (!made) return;
+  select([(made as ReturnType<typeof placeKit>).clip]);
+  toast(`${name}: ${plural(plan.pads.length, "pad")} on keys ${KIT_FIRST_KEY} to ${KIT_FIRST_KEY + plan.pads.length - 1}, played where the audio was (now muted). ${keyLabel("Mod+Z")} undoes it.`);
 }
 
 const ctx: Ctx = {
@@ -6084,6 +6138,9 @@ commands.push(
   { id: "trim-end", label: "Trim End to Insert Line", group: "Edit", keys: ["Alt+Shift+]"], run: () => trimToEdit("end"), enabled: () => hasClips() || !!mark },
   // Pro Tools' Cmd+H hides the browser on a Mac.
   { id: "find-loop", label: "Find Loop…", group: "Edit", keys: [], run: () => void openFindLoop(), enabled: hasSel },
+  { id: "kit-hits", label: "Slice to MIDI Track at Transients", group: "Edit", keys: [], run: () => void makeKit("transients"), enabled: hasSel },
+  { id: "kit-grid", label: "Slice to MIDI Track on Grid", group: "Edit", keys: [], run: () => void makeKit("grid"), enabled: hasSel },
+  { id: "kit-clips", label: "New Drum Kit from Clips", group: "Edit", keys: [], run: () => void makeKit("clips"), enabled: hasClips },
   { id: "separate-hits", label: "Separate Clip at Transients", group: "Edit", keys: [], run: () => separateAt("transients"), enabled: hasSel },
   { id: "separate-grid", label: "Separate Clip on Grid", group: "Edit", keys: [], run: () => separateAt("grid"), enabled: hasSel },
   { id: "heal", label: "Heal", group: "Edit", keys: isMac ? ["Mod+J"] : ["Mod+H", "Mod+J"], run: heal, enabled: hasSel },
@@ -6704,6 +6761,7 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
       { id: "split-here", label: "Split Here", edit: true, disabled: !one, run: () => { if (one) splitKeep([one], at); } },
       { id: "separate-menu", label: "Separate Clip", items: [cmd("separate-hits"), cmd("separate-grid")] },
       cmd("find-loop"),
+      ...(inApp && isMac ? [{ id: "kit-menu", label: "Slice to MIDI Track", items: [cmd("kit-hits"), cmd("kit-grid"), cmd("kit-clips")] }] : []),
       { id: "trim", label: "Trim", items: [
         { id: "trim-start-here", label: "Trim Start to Here", edit: true, disabled: !one, run: () => { const x = c && movable([c]).length && trimmed(c, at, Infinity); if (one && x) setSpans([{ id: one, span: x }]); } },
         { id: "trim-end-here", label: "Trim End to Here", edit: true, disabled: !one, run: () => { const x = c && movable([c]).length && trimmed(c, -Infinity, at); if (one && x) setSpans([{ id: one, span: x }]); } },
@@ -8333,7 +8391,7 @@ const menuBar = (() => {
         cmdItem("normalize"), "-",
         cmdItem("spot"), cmdItem("spot-stamp"), cmdItem("start-to-playhead"), cmdItem("end-to-playhead"), cmdItem("quantize-starts"), cmdItem("quantize-audio"),
         sub("clip:nudge", "Nudge", [cmdItem("nudge-left"), cmdItem("nudge-right"), cmdItem("nudge-frame-left"), cmdItem("nudge-frame-right")]), "-",
-        cmdItem("reverse"), cmdItem("process"), cmdItem("measure-loudness"), cmdItem("find-loop"), "-",
+        cmdItem("reverse"), cmdItem("process"), cmdItem("measure-loudness"), cmdItem("find-loop"), sub("clip:kit", "Slice to MIDI Track", [cmdItem("kit-hits"), cmdItem("kit-grid"), cmdItem("kit-clips")]), "-",
         act("clip:save", "Save to Computer…", () => { if (c0) void saveClip(c0); }, { enabled: one.length === 1 && !!c0?.blob && !!media.get(c0.blob) }),
         // Pick 52: MIDI clips as a .mid (a part per track).
         act("clip:save-mid", "Save as MIDI File…", () => {

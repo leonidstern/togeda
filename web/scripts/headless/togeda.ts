@@ -28,6 +28,8 @@ import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { findLoops, LOOPS_VERSION, type LoopFound } from "../../src/arrange/loops";
+import { kitPlan, placeKit, type KitPiece } from "../../src/arrange/kitMake";
+import { isKit, KIT_FIRST_KEY, localKit } from "../../src/arrange/sampler";
 import { isCodeName, readCode } from "../../src/arrange/codeInfo";
 import { alikeIn, bestLoops, placeLoop } from "../../src/arrange/loopPlace";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "../../src/arrange/quantize";
@@ -1620,7 +1622,17 @@ const PREROLL = 2 * RATE; // as the page's prints.ts: reverbs and compressors al
 const hostBin = (): string | null => process.env.TOGEDA_PLUGIN_HOST ?? builtTool("daw-bridge-headless") ?? null;
 const NO_HOST = "no plug-in host: cmake --build build-bridge --target daw-bridge-headless (docs/dev/agents.md)";
 /** A slot's saved settings: inline, or stored in the file by hash. */
-const slotState = (o: Open, s: FxSlot) => s.state ?? (s.stateHash ? o.parts.plugins.get(s.stateHash) ?? null : null);
+/** A slot's settings as the project keeps them (a drum kit's with its togeda-audio: sounds). */
+const storedState = (o: Open, s: FxSlot) => s.state ?? (s.stateHash ? o.parts.plugins.get(s.stateHash) ?? null : null);
+/** The settings a plug-in gets on this computer. */
+const slotState = (o: Open, s: FxSlot) => {
+  const st = storedState(o, s);
+  if (!st || !isKit(s)) return st;
+  // A drum kit's sounds from this project folder's Audio Files (as the app does with its own folder: Bridge::localKit).
+  const files = audioFiles(o), r = localKit(st, (h) => files.get(h) ?? null);
+  if (r.missing.length) throw new Error(`${s.name}: ${r.missing.length} of its sounds aren't in ${join(o.dir, "Audio Files")}`);
+  return r.state;
+};
 
 /**
  * The headless plug-in host (daw-bridge-headless), started and paired: this
@@ -3049,6 +3061,37 @@ const barList = (o: Open, v: unknown) => (v === undefined || v === true ? [] : S
  * worker's findOnsets, with each attack's level), and the cuts they make: the lead's (else each track's own
  * when `own`, else all of them), quiet ones dropped by the sensitivity (0-1), hits within 30 ms joined.
  */
+/** Where `split` (and `kit`) cut: --at bars, --hits or --every grid line, inside --from/--to; the clips and words. */
+function cutSpec(o: Open, a: Args, cmd: string): { cs: Clip[]; at: (c: Clip) => number[]; what: string; r: { s: number; e: number } | undefined } {
+  const m = o.model, f = a.flags;
+      const cs = audioClipsOf(o, a.pos, cmd);
+      const r = f.from !== undefined || f.to !== undefined ? { s: f.from !== undefined ? tick(o, String(f.from)) : 0, e: f.to !== undefined ? tick(o, String(f.to)) : Infinity } : undefined;
+      const s = Math.max(r?.s ?? 0, Math.min(...cs.map((c) => c.span.s))), e = Math.min(r?.e ?? Infinity, Math.max(...cs.map((c) => m.clipEnd(c))));
+      if (e <= s) throw new Error(`${cmd}: --to must be after --from, inside the clips`);
+      let at: (c: Clip) => number[], what: string;
+      if (f.at !== undefined) { const ts = barList(o, f.at); at = () => ts; what = `at ${ts.map((t) => bar(o, t)).join(", ")}`; }
+      else if (f.every !== undefined) {
+        const g = String(f.every).toLowerCase(), q = g.match(/^1\/(\d+)(t?)$/);
+        const step = g === "bar" ? m.ticksPerBarAt(s) : g === "beat" ? m.beatTicksAt(s) : q ? Math.round((PPQ * 4) / Number(q[1]) * (q[2] ? 2 / 3 : 1)) : NaN;
+        if (!(step > 0)) throw new Error(`--every ${f.every}: bar, beat, 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t`);
+        const ts = gridLines(s, e, step, m.tempoMap());
+        at = () => ts; what = `on the ${g} grid`;
+      } else {
+        const tracks = [...new Set(cs.map((c) => c.span.t))], lead = f.lead ? track(o, String(f.lead)).id : null;
+        if (lead && !tracks.includes(lead)) throw new Error("--lead must be one of the tracks split");
+        const sens = f.sensitivity !== undefined ? Math.max(0, Math.min(100, num(f.sensitivity, "sensitivity"))) / 100 : 0.5;
+        const h = hitsIn(o, tracks, s, e, { sensitivity: sens, lead });
+        const fix = { add: barList(o, f.add), remove: barList(o, f.remove) }, tol = m.ticksFor(s, RATE * 0.03);
+        const pre = m.ticksFor(s, PRE_HIT);
+        const per = new Map<string, number[]>();
+        for (const t of lead ? [lead] : tracks) per.set(t, editHits(h.cutsOf(t), fix, tol).map((x) => x - pre));
+        at = (c) => per.get(lead ?? c.span.t) ?? [];
+        const n = [...per.values()].reduce((x, v) => x + v.length, 0);
+        what = `at ${n} hit${n === 1 ? "" : "s"}${lead ? ` of ${m.track(lead)?.name}, the same places on each track` : ""}`;
+      }
+  return { cs, at, what, r };
+}
+
 function hitsIn(o: Open, tracks: string[], s: number, e: number, opt: { sensitivity: number; lead?: string | null; merge?: number }) {
   const m = o.model, hits: QuantHit[] = [], frames = new Map<string, number>();
   for (const c of m.clips()) {
@@ -3073,7 +3116,7 @@ function data(o: Open) {
     plugins: t.fx.map((f) => {
       // Its preset or patch by name when its settings say (Omnisphere's PatchName…), and which settings: a change
       // made inside the plug-in's window counts in diff (Leo 2026-11-28, "its not count as changes?").
-      const st = slotState(o, f);
+      const st = storedState(o, f);
       const preset = presetName(st);
       const settings = f.stateHash ? f.stateHash.slice(0, 8) : st ? createHash("sha256").update(st).digest("hex").slice(0, 8) : null;
       return { key: f.key, name: f.name, vendor: f.vendor, format: f.format, bypass: f.bypass, params: f.params, ...(preset ? { preset } : {}), ...(settings ? { settings } : {}) };
@@ -3681,31 +3724,7 @@ export const OPS: Record<string, Op> = {
         const ids = m.split(a.pos.map((p) => clip(o, p.replace(/^#/, "")).id), tick(o, String(f.at)));
         return `new clips: ${ids.map((i) => `#${i}`).join(" ")}`;
       }
-      const cs = audioClipsOf(o, a.pos, "split");
-      const r = f.from !== undefined || f.to !== undefined ? { s: f.from !== undefined ? tick(o, String(f.from)) : 0, e: f.to !== undefined ? tick(o, String(f.to)) : Infinity } : undefined;
-      const s = Math.max(r?.s ?? 0, Math.min(...cs.map((c) => c.span.s))), e = Math.min(r?.e ?? Infinity, Math.max(...cs.map((c) => m.clipEnd(c))));
-      if (e <= s) throw new Error("split: --to must be after --from, inside the clips");
-      let at: (c: Clip) => number[], what: string;
-      if (f.at !== undefined) { const ts = barList(o, f.at); at = () => ts; what = `at ${ts.map((t) => bar(o, t)).join(", ")}`; }
-      else if (f.every !== undefined) {
-        const g = String(f.every).toLowerCase(), q = g.match(/^1\/(\d+)(t?)$/);
-        const step = g === "bar" ? m.ticksPerBarAt(s) : g === "beat" ? m.beatTicksAt(s) : q ? Math.round((PPQ * 4) / Number(q[1]) * (q[2] ? 2 / 3 : 1)) : NaN;
-        if (!(step > 0)) throw new Error(`--every ${f.every}: bar, beat, 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t`);
-        const ts = gridLines(s, e, step, m.tempoMap());
-        at = () => ts; what = `on the ${g} grid`;
-      } else {
-        const tracks = [...new Set(cs.map((c) => c.span.t))], lead = f.lead ? track(o, String(f.lead)).id : null;
-        if (lead && !tracks.includes(lead)) throw new Error("--lead must be one of the tracks split");
-        const sens = f.sensitivity !== undefined ? Math.max(0, Math.min(100, num(f.sensitivity, "sensitivity"))) / 100 : 0.5;
-        const h = hitsIn(o, tracks, s, e, { sensitivity: sens, lead });
-        const fix = { add: barList(o, f.add), remove: barList(o, f.remove) }, tol = m.ticksFor(s, RATE * 0.03);
-        const pre = m.ticksFor(s, PRE_HIT);
-        const per = new Map<string, number[]>();
-        for (const t of lead ? [lead] : tracks) per.set(t, editHits(h.cutsOf(t), fix, tol).map((x) => x - pre));
-        at = (c) => per.get(lead ?? c.span.t) ?? [];
-        const n = [...per.values()].reduce((x, v) => x + v.length, 0);
-        what = `at ${n} hit${n === 1 ? "" : "s"}${lead ? ` of ${m.track(lead)?.name}, the same places on each track` : ""}`;
-      }
+      const { cs, at, what, r } = cutSpec(o, a, "split");
       const pieces = piecesAt(m, cs, at, r);
       if (!pieces.size) throw new Error(`split: nothing to cut ${what} (cuts within 10 ms of an edge are left out)`);
       const ids = m.cutInto(pieces);
@@ -3767,6 +3786,41 @@ export const OPS: Record<string, Op> = {
         out.push(`${n.name}  ${bar(o, n.span.s)} to ${bar(o, m.clipEnd(n))}${f.slip !== undefined ? `, audio ${moved >= 0 ? "later" : "earlier"} by ${Math.abs(moved).toFixed(1)} ms${stop}` : ""}`);
       }
       return out.join("\n");
+    },
+  },
+  kit: {
+    usage: "kit <project> <#clip|track…> [--hits [--sensitivity 50] [--add …] [--remove …] | --every 1/16|beat|bar | --at <bar,…>] [--from <bar> --to <bar>] [--name …]", write: true,
+    help: "a drum kit in Apple's AUSampler (Mac): with --hits, --every or --at the clips are sliced there (Slice to MIDI Track), else each clip is one pad (New Drum Kit); the pads go on keys 36 up, each a WAV in Audio Files, on a new MIDI track whose MIDI clip plays them where the audio was (the audio clips are muted); then move, quantize or rewrite the notes (togeda notes, midi)",
+    run: (o, a) => {
+      const m = o.model, f = a.flags;
+      if (!a.pos.length) throw new Error("kit: which clips (#id) or tracks");
+      const slicing = f.hits || f.every !== undefined || f.at !== undefined;
+      let pieces: KitPiece[] = [];
+      if (slicing) {
+        const { cs, at, r } = cutSpec(o, a, "kit");
+        const cut = piecesAt(m, cs, at, r);
+        for (const c of cs) for (const [x, y] of cut.get(c.id) ?? [[c.span.o, c.span.o + c.span.n] as [number, number]]) {
+          const t = c.span.s + m.srcToTicks(c, x - c.span.o);
+          if (!r || (t >= r.s - 1 && t < r.e)) pieces.push({ clip: c, a: x, b: y });
+        }
+      } else pieces = audioClipsOf(o, a.pos, "kit").filter((c) => !c.lane).map((c) => ({ clip: c, a: c.span.o, b: c.span.o + c.span.n }));
+      const plan = kitPlan(m, pieces), first = plan.pads[0].clip;
+      const name = typeof f.name === "string" ? f.name.slice(0, 64) : `${first.name.replace(/ Slice \d+$/, "")} Kit`;
+      const tmp = mkdtempSync(join(tmpdir(), "togeda-kit-")), hashes: string[] = [];
+      try {
+        plan.pads.forEach((p, i) => {
+          const all = clipPcm(o, p.clip), src = p.clip.ch != null ? [all[p.clip.ch] ?? all[0]] : all.slice(0, 2);
+          const x = Math.max(0, p.a), y = Math.min(src[0].length, p.b), fade = Math.min(Math.round(RATE * 0.002), Math.floor((y - x) / 4));
+          const chs = src.map((ch) => { const r = ch.slice(x, y); for (let k = 0; k < fade; k++) { r[k] *= k / fade; r[r.length - 1 - k] *= k / fade; } return r; });
+          const path = join(tmp, `${first.name.slice(0, 40).replace(/[\/\\:*?"<>|]/g, " ")} Slice ${String(i + 1).padStart(2, "0")}.wav`);
+          writeFileSync(path, floatWav(chs, new Uint8Array(0)));
+          hashes.push(addAudio(o, path).hash);
+        });
+      } finally { rmSync(tmp, { recursive: true, force: true }); }
+      const made = placeKit(m, plan, hashes, { name, after: first.span.t });
+      m.setClipLook([...new Set(pieces.map((p) => p.clip.id))], { mute: true });
+      return [`${name}: ${plan.pads.length} pad${plan.pads.length === 1 ? "" : "s"} in AUSampler on ${plan.pads.length === 1 ? `key ${KIT_FIRST_KEY}` : `keys ${KIT_FIRST_KEY}-${KIT_FIRST_KEY + plan.pads.length - 1}`}, ${plan.notes.length} note${plan.notes.length === 1 ? "" : "s"} in #${made.clip} where the audio was (now muted)`,
+        ...(process.platform === "darwin" ? [] : ["  AUSampler is a Mac plug-in: the kit plays on a Mac"])].join("\n");
     },
   },
   heal: {
@@ -4060,7 +4114,7 @@ export const OPS: Record<string, Op> = {
       const t = (tname ?? "").toLowerCase() === "main" ? m.masterTrack() : track(o, tname ?? "");
       if (!t) throw new Error("no track");
       const list = () => m.track(t.id)?.fx ?? m.masterTrack()?.fx ?? [];
-      const lines = () => list().map((f, i) => { const pr = presetName(slotState(o, f)); return `${i + 1} ${f.name}${pr ? `: ${pr}` : ""}  ${f.vendor} ${f.format}${f.bypass ? "  bypassed" : ""}  [${f.key}]`; }).join("\n") || `${t.name} has no plug-ins`;
+      const lines = () => list().map((f, i) => { const pr = presetName(storedState(o, f)); return `${i + 1} ${f.name}${pr ? `: ${pr}` : ""}  ${f.vendor} ${f.format}${f.bypass ? "  bypassed" : ""}  [${f.key}]`; }).join("\n") || `${t.name} has no plug-ins`;
       if (!action) { o.readOnly = true; return lines(); }
       if (action === "add") {
         const p = findPlugin(args.join(" "));

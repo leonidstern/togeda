@@ -21,6 +21,9 @@ import type { BridgeMessage, HardwareStatus, NativeOutInfo } from "./messages";
 import type { FromWorker, LinkStats, ToWorker } from "./worker";
 import { BRIDGE, BRIDGE_START } from "./name";
 import { keepPrint, printKey, readPrint } from "./printCache";
+import { isKit, kitFiles } from "../sampler";
+import { b64ToText } from "../plist";
+import { onSongAudio, songFolderHas } from "../songFolder";
 
 // The Togeda window in a test run of the Mac app says its own Bridge's port (bridge/src/mac/Studio.mm, test mode).
 const PORT = (globalThis as { __togedaBridgePort?: number }).__togedaBridgePort ?? 47800;
@@ -199,6 +202,7 @@ export class BridgeClient {
   private stateTimers = new Map<string, number>();
   private editorPoll = 0;
   private lastSync: [Model, string, string] | null = null;
+  private kitWatch: (() => void) | null = null;
   private noState = new Set<string>();        // settings hashes that couldn't be fetched: load with defaults
   private values = new Map<string, Record<string, number>>(); // "track|key" -> parameter values the bridge has
   /** "track|key" -> the automation lanes sent (JSON), and the parameter ids they play: their moves aren't the project's. */
@@ -919,6 +923,7 @@ export class BridgeClient {
   /** Sends changed chains to the bridge. Call after model changes. */
   sync(model: Model, project: string, projectName: string) {
     this.lastSync = [model, project, projectName];
+    this.kitWatch ??= onSongAudio(() => { if (this.lastSync) this.sync(...this.lastSync); });
     this.model = model;
     this.project = { id: project, name: projectName };
     if (this.safeProject !== project) { this.safeProject = project; this.safe = false; this.safeAsk = null; this.retried = false; }
@@ -948,7 +953,9 @@ export class BridgeClient {
     const want = new Map<string, string>();
     for (const t of fx) {
       if (!this.links.has(t.id)) continue;
-      const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, fxOff(t, s)])); // off with its rack too
+      // A drum kit is sent again once its sounds are all in the project's folder here (until then the app holds it back).
+      const kitHere = (s: FxSlot) => isKit(s) && !!s.state && kitFiles(b64ToText(s.state)).every((h) => songFolderHas(project, h));
+      const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, fxOff(t, s), ...(isKit(s) ? [kitHere(s)] : [])])); // off with its rack too
       want.set(t.id, sig);
       if (this.sent.get(t.id) === sig) { this.pushStates(project, t); continue; }
       // Settings stored by hash come from the bucket first; the chain waits for them.

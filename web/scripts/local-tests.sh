@@ -432,6 +432,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
   # Sample cutting for agents (Leo 2026-11-30): split --hits/--every/--at, hits, trim and slip, heal, cut, normalize,
   # reverse, consolidate where togeda-render is built (about 8 s, silent).
   run_e2e cutting-test
+  run_e2e sampler-test
   # Render torture: extreme MIDI projects bounced through togeda-render, each WAV checked (about 20 s).
   [ "$HEADLESS_OK" = 1 ] && run_e2e render-torture-test
   # Plug-in torture: real AUs (Apple's, plus free ones if installed) through the headless host (about 1 min).

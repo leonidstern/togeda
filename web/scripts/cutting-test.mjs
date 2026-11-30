@@ -4,7 +4,10 @@
 // 1. split --at with several bars, --every (Separate on Grid), --hits (Separate at Transients, each track's own
 //    hits or --lead's on all), --add/--remove (hits fixed by hand), and `hits`;
 // 2. trim (--start, --end, in and out, --slip), heal, cut (and --close), normalize (each and --loudest), reverse
-//    (a new file, the audio backwards), consolidate (with togeda-render only: it bounces the track dry).
+//    (a new file, the audio backwards), consolidate (with togeda-render only: it bounces the track dry);
+// 3. kit (pick 5): --hits slices into AUSampler pads on a new MIDI track, notes where the hits were and as long as
+//    their slices, the audio muted; with no slicing a pad a clip (New Drum Kit). The sound itself: on a Mac
+//    (bounce through AUSampler).
 //
 // togeda-render's onsets are stood in for when it isn't built (the frames where each hit starts).
 //
@@ -160,6 +163,27 @@ console.log(JSON.stringify({ frames: ${2 * SR}, onsets: (on[k] ?? []).map((t) =>
     const cn = togeda("consolidate", R, "snare");
     ok(/2 clips from 1\.1\.1 to 2\.1\.1/.test(cn) && named(R, "snare").clips.length === 1, `consolidate makes one clip of the track (${cn})`);
   } else console.log("skip: consolidate (togeda-render isn't built)");
+
+  // ---------- 3. Drum kits (pick 5): Slice to MIDI Track and New Drum Kit ----------
+  const K = join(tmp, "Kit");
+  togeda("new", K, "--name", "Kit");
+  togeda("import", K, join(tmp, "kick.wav"));
+  togeda("import", K, join(tmp, "snare.wav"));
+  const kt = togeda("kit", K, "kick", "--hits");
+  const kj = JSON.parse(togeda("json", K)), kitTrack = kj.tracks.find((t) => t.name === "kick Kit");
+  ok(/kick Kit: 4 pads in AUSampler on keys 36-39, 4 notes/.test(kt) && !!kitTrack?.midi, `kit --hits slices the kick into 4 pads on a new MIDI track (${kt.split("\n")[0]})`);
+  ok(kj.tracks.find((t) => t.name === "kick").clips.every((c) => c.muted), "the sliced audio is muted");
+  const slices = readdirSync(join(K, "Audio Files")).filter((n) => /^kick Slice 0[1-4]\.wav$/.test(n));
+  ok(slices.length === 4, `each pad is a WAV in Audio Files (${slices.join(", ")})`);
+  const notes = JSON.parse(togeda("notes", K, "kick Kit")).sort((x, y) => x.at - y.at);
+  const beatsAt = HITS.map((t) => t * 2); // 120 BPM: 2 beats a second
+  ok(notes.length === 4 && notes.every((n, i) => n.note === 36 + i && Math.abs(n.at - Math.max(0, beatsAt[i] - 0.004)) < 0.01), `the MIDI clip plays pad n where hit n was (${notes.map((n) => `${n.note}@${n.at}`).join(" ")})`);
+  ok(notes.every((n, i) => Math.abs(n.length - ((i < 3 ? beatsAt[i + 1] : 4) - beatsAt[i])) < 0.02), `each note lasts as long as its slice (${notes.map((n) => n.length).join(", ")} beats)`);
+  const fx = togeda("fx", K, "kick Kit");
+  ok(/^1 AUSampler/.test(fx), `AUSampler is the kit's instrument (${fx})`);
+  togeda("split", K, "snare", "--at", "1.3");
+  const dk = togeda("kit", K, "snare");
+  ok(/snare Kit: 2 pads in AUSampler on keys 36-37, 2 notes/.test(dk), `kit with no slicing makes a pad of each clip (New Drum Kit: ${dk})`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

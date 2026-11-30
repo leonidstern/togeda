@@ -124,3 +124,23 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
   });
   return ids;
 }
+
+/**
+ * A kit's pads as files (Slice to MIDI Track, New Drum Kit; kitMake.ts): each piece of audio a WAV of its own in
+ * Project Audio, named "<clip> Slice 01" and on, with 2 ms fades so no pad clicks. Returns their hashes in order.
+ */
+export async function padFiles(d: ClipToolDeps, pads: { clip: Clip; a: number; b: number }[], name: string): Promise<string[]> {
+  const out: string[] = [];
+  for (let i = 0; i < pads.length; i++) {
+    const p = pads[i], src = await played(d, p.clip), a = Math.max(0, p.a), b = Math.min(src[0].length, p.b);
+    const fade = Math.min(Math.round(RATE * 0.002), Math.floor((b - a) / 4));
+    const chs = src.map((ch) => {
+      const r = ch.slice(a, b);
+      for (let k = 0; k < fade; k++) { r[k] *= k / fade; r[r.length - 1 - k] *= k / fade; }
+      return r;
+    });
+    const info = await d.media.importFile(wav(chs, `${name.slice(0, 40)} Slice ${String(i + 1).padStart(2, "0")}.wav`));
+    out.push(info.hash);
+  }
+  return out;
+}

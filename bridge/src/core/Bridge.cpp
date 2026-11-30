@@ -31,6 +31,8 @@ using nlohmann::json;
 namespace bridge {
 
 namespace {
+// AUSampler: a Togeda drum kit plays through it (web/src/arrange/sampler.ts, Bridge::localKit).
+constexpr const char* kKitPlugin = "AU:aumu:samp:appl";
 
 const char* kVersion = DAW_BRIDGE_VERSION;
 
@@ -1013,6 +1015,8 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
             if (b64.size() <= kMaxState * 4 / 3 + 4) base64Decode(b64, data);
         }
         if (data.empty()) return fail("bad-state", "Those settings are empty.");
+        if (localKit(str(ts->second.spec, "project", 100), slot->pluginId, data) > 0)
+            return fail("preset", slot->name + "'s sounds aren't on this computer yet.");
         std::vector<std::pair<int, float>> values;
         if (msg.contains("params") && msg["params"].is_object())
             for (auto& [id, v] : msg["params"].items())
@@ -2428,6 +2432,36 @@ bool Bridge::handleMidi(const SessionPtr& sp, const std::string& t, const json& 
     return true;
 }
 
+int Bridge::localKit(const std::string& project, const std::string& plugin, std::vector<uint8_t>& state) const {
+    static const std::string ref = "<string>togeda-audio:";
+    if (plugin != kKitPlugin || state.size() < ref.size()) return 0;
+    std::string xml(state.begin(), state.end());
+    if (xml.find(ref) == std::string::npos) return 0;
+    int missing = 0;
+    std::string out;
+    out.reserve(xml.size() + 4096);
+    size_t at = 0;
+    for (size_t i; (i = xml.find(ref, at)) != std::string::npos;) {
+        const size_t h = i + ref.size(), end = xml.find("</string>", h);
+        if (end == std::string::npos) break;
+        const std::string hash = xml.substr(h, end - h);
+        fs::path file = hash.size() == 64 && songs_ ? songs_->audioFile(project, hash) : fs::path();
+        out.append(xml, at, i - at);
+        if (file.empty()) {
+            ++missing;
+            out.append(xml, i, end + 9 - i);
+        } else {
+            std::string p = file.string(), esc;
+            for (char c : p) esc += c == '&' ? std::string("&amp;") : c == '<' ? std::string("&lt;") : c == '>' ? std::string("&gt;") : std::string(1, c);
+            out += "<string>" + esc + "</string>";
+        }
+        at = end + 9;
+    }
+    out.append(xml, at, std::string::npos);
+    state.assign(out.begin(), out.end());
+    return missing;
+}
+
 void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
     Session& s = *sp;
     auto tsIt = s.tracks.find(track);
@@ -2534,6 +2568,11 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
             st["status"] = "loading";
         } else if (instances + int(next.size() + ts.creating.size()) >= kMaxInstances) {
             st["status"] = "limit";
+        } else if (std::vector<uint8_t> kit; plugin == kKitPlugin && sl.contains("state") && sl["state"].is_string() &&
+                   base64Decode(sl["state"].get<std::string>(), kit) && localKit(str(spec, "project", 100), plugin, kit) > 0) {
+            // Not with AUSampler's sine in the kit's place: the page sends the chain again once the sounds are here.
+            st["status"] = "failed";
+            st["error"] = "its sounds aren't on this computer yet";
         } else if (Host* host = hostFor(plugin)) {
             st["status"] = "loading";
             const uint64_t request = ++nextRequest_;
@@ -2543,6 +2582,7 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                 const auto& b64 = sl["state"].get_ref<const std::string&>();
                 if (b64.size() <= kMaxState * 4 / 3 + 4) base64Decode(b64, state);
             }
+            localKit(str(spec, "project", 100), plugin, state);
             // Parameter values the project keeps per id; they go on top of the
             // state blob, which can be older (saved after a quiet moment).
             json values = sl.contains("params") && sl["params"].is_object() ? sl["params"] : json::object();

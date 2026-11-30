@@ -56,6 +56,14 @@ export function startSongFolder(bridge: BridgeClient, now: () => OpenSong, outsi
 let asked: ((project: string, body: Record<string, unknown>) => Promise<string>) | null = null;
 export function onAgentAsk(f: (project: string, body: Record<string, unknown>) => Promise<string>): void { asked = f; }
 
+/**
+ * Whether the open project's folder holds this sound on this Mac (a drum kit plays only once all its sounds are
+ * there: sampler.ts), and a call each time sounds land in it.
+ */
+export function songFolderHas(project: string, hash: string): boolean { return !!current && current.openFor === project && current.holds(hash); }
+const landed = new Set<() => void>();
+export function onSongAudio(f: () => void): () => void { landed.add(f); return () => landed.delete(f); }
+
 /** The open project's folder changed (songRelink): it is opened again on the next look. */
 export function refreshSongFolder(): void {
   if (current) current.openFor = null;
@@ -124,6 +132,7 @@ class SongFolder {
   openFor: string | null = null;
   private openName = "";
   private have = new Set<string>();
+  holds(hash: string): boolean { return this.have.has(hash); }
   private seen = "";         // the song's frontiers at the last look
   private written = "";      // ... when it was last written
   private changedAt = 0;
@@ -217,6 +226,7 @@ class SongFolder {
         this.openFor = s.project;
         this.openName = s.name;
         this.have = new Set(r.have);
+        for (const f of landed) f();
         this.warned = false;
         // The app keeps Lock to This Mac too, and a lock on either side holds (storage cleared, the app unreachable when it was set).
         const p = localProjects().find((x) => x.id === s.project);
@@ -353,6 +363,7 @@ class SongFolder {
       if (!file) continue; // not on this Mac yet: the next look tries again
       await this.put(s.project, "audio", file.blob, hash, file.name);
       this.have.add(hash);
+      for (const f of landed) f();
     }
   }
 
