@@ -33,7 +33,7 @@ fs.mkdirSync(tools, { recursive: true });
 const seen = path.join(tmp, "seen.txt");
 // The stand-ins: claude writes where it ran and what it was given, answers as claude -p --output-format json does.
 const fakeClaude = `#!/bin/sh
-{ echo "cwd=$(pwd)"; echo "agent=$TOGEDA_AGENT"; echo "guard=$TOGEDA_GUARD"; echo "ask=$TOGEDA_ASK"; for a in "$@"; do echo "arg=$a"; done; } > ${JSON.stringify(seen)}
+{ echo "cwd=$(pwd)"; echo "agent=$TOGEDA_AGENT"; echo "guard=$TOGEDA_GUARD"; echo "ask=$TOGEDA_ASK"; for a in "$@"; do printf 'arg=%s\\n' "$a"; done; } > ${JSON.stringify(seen)}
 case "$*" in *"--resume"*) s="11111111-2222-3333-4444-555555555555" ;; *) s="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" ;; esac
 echo "{\\"type\\":\\"result\\",\\"is_error\\":false,\\"result\\":\\"done\\",\\"session_id\\":\\"$s\\"}"
 `;
