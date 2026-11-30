@@ -5,7 +5,6 @@
 // plug-in host" in sentences, and the window never offers to download or open
 // the app it is (./../../app.ts inApp).
 
-import { devUser } from "../../account";
 import { inApp } from "../../app";
 import { isMac } from "../keys";
 
@@ -15,7 +14,14 @@ import { isMac } from "../keys";
  * prompt; a project's plug-ins and MIDI controllers work in the app. The local stack's dev users keep the old way, for
  * the browser e2e tests that drive the headless plug-in host.
  */
-export const PLUGINS_HERE = inApp || devUser() !== null;
+export const PLUGINS_HERE = inApp || devUserHere();
+
+/** account.ts devUser's read, without its import: node tests load this file, and account.ts reads the page's address. */
+function devUserHere(): boolean {
+  if (typeof location === "undefined") return false;
+  if (new URLSearchParams(location.search).has("dev_user")) return true;
+  try { return sessionStorage.getItem("dev_user") !== null; } catch { return false; }
+}
 
 /** The Togeda app opens this project (togeda-bridge://open/p/<id>: bridge/src/mac/App.mm openLink, win/App.cpp handleArgs). */
 export const appLink = (project: string) => `togeda-bridge://open/p/${project}`;
