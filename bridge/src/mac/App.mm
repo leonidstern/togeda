@@ -799,6 +799,12 @@ static NSString* projectPathIn(NSString* link) {
 
 // ---------- The Togeda window (Studio.h) ----------
 
+- (void)closeTab:(id)sender { [_studio closeFrontTab]; }
+- (void)reopenTab:(id)sender { [_studio reopenClosedTab]; }
+- (void)nextTab:(id)sender { [_studio selectTabBy:1]; }
+- (void)prevTab:(id)sender { [_studio selectTabBy:-1]; }
+- (void)selectTab:(NSMenuItem*)sender { [_studio selectTabAt:sender.tag]; }
+
 - (void)showStudio:(id)sender {
     [_popover performClose:nil];
     [_studio show];
@@ -945,7 +951,22 @@ static void shapeOf(NSArray* items, NSMutableString* out) {
     }
     if ([name isEqualToString:@"open"]) return make(@"Open…", @selector(openDocument:), @"o");
     if ([name isEqualToString:@"openRecent"]) return [[TBAppBasics shared] openRecentItemWithTarget:self action:@selector(openRecent:)];
-    if ([name isEqualToString:@"close"]) return make(@"Close Window", @selector(performClose:), @"w");
+    if ([name isEqualToString:@"close"]) {
+        // With tabs (the page draws their row), Cmd+W closes the tab and Cmd+Shift+W the window.
+        NSMenuItem* i = make(@"Close Window", @selector(performClose:), _studio.pageTabs ? @"W" : @"w");
+        return i;
+    }
+    // Project tabs (Leo 2026-11-30): Close Tab, Reopen Closed Tab, Show Next and Previous Tab as in Safari.
+    if ([name isEqualToString:@"closeTab"]) return _studio.pageTabs ? make(@"Close Tab", @selector(closeTab:), @"w") : nil;
+    if ([name isEqualToString:@"reopenTab"]) return _studio.pageTabs ? make(@"Reopen Closed Tab", @selector(reopenTab:), @"T") : nil;
+    if ([name isEqualToString:@"nextTab"] || [name isEqualToString:@"prevTab"]) {
+        if (!_studio.pageTabs) return nil;
+        const BOOL next = [name isEqualToString:@"nextTab"];
+        NSMenuItem* i = make(next ? @"Show Next Tab" : @"Show Previous Tab", next ? @selector(nextTab:) : @selector(prevTab:),
+                             next ? @"\t" : [NSString stringWithFormat:@"%C", (unichar)NSBackTabCharacter]);
+        i.keyEquivalentModifierMask = NSEventModifierFlagControl | (next ? 0 : NSEventModifierFlagShift);
+        return i;
+    }
     if ([name isEqualToString:@"fullScreen"]) {
         // Ours, not NSWindow's toggleFullScreen: (it renames the item itself: validateMenuItem: does here).
         NSMenuItem* i = make(@"Enter Full Screen", @selector(fullScreen:), @"f");
@@ -968,6 +989,20 @@ static void shapeOf(NSArray* items, NSMutableString* out) {
         if ([it isKindOfClass:NSString.class]) { gap = menu.numberOfItems > 0; continue; }
         if (![it isKindOfClass:NSDictionary.class]) continue;
         NSMenuItem* i = nil;
+        if ([it[@"native"] isKindOfClass:NSString.class] && [it[@"native"] isEqualToString:@"tabNumbers"]) {
+            // Cmd+1 to Cmd+8: the project tab at that place, not in the menu (as in Safari).
+            if (!_studio.pageTabs) continue;
+            for (int n = 1; n <= 8; n++) {
+                NSMenuItem* x = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"Tab %d", n] action:@selector(selectTab:)
+                                                    keyEquivalent:[NSString stringWithFormat:@"%d", n]];
+                x.target = self;
+                x.tag = n - 1;
+                x.hidden = YES;
+                x.allowsKeyEquivalentWhenHidden = YES;
+                [menu addItem:x];
+            }
+            continue;
+        }
         if ([it[@"native"] isKindOfClass:NSString.class]) {
             i = [self nativeItem:it[@"native"]];
             if (i) _nativeState[it[@"native"]] = it;
@@ -1195,6 +1230,7 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
 
 - (void)studioMenus:(NSArray*)menus {
     NSMutableString* shape = [NSMutableString new];
+    if (_studio.pageTabs) [shape appendString:@"tabs:"];  // the tab items come in once the page draws tabs
     for (NSDictionary* m in menus)
         if ([m isKindOfClass:NSDictionary.class] && [m[@"items"] isKindOfClass:NSArray.class]) {
             [shape appendFormat:@"%@{", m[@"title"]];
@@ -1219,6 +1255,10 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem*)item {
+    if (item.action == @selector(reopenTab:)) return _studio.open && _studio.canReopenTab;
+    if (item.action == @selector(nextTab:) || item.action == @selector(prevTab:)) return _studio.open && _studio.tabCount > 1;
+    if (item.action == @selector(selectTab:)) return _studio.open && (NSUInteger)item.tag < _studio.tabCount;
+    if (item.action == @selector(closeTab:)) return _studio.open;
     // AppKit asks as a menu opens and before a key runs it: the page's last word, no round trip.
     if (item.action == @selector(pageCommand:)) {
         NSNumber* on = _pageEnabled[item.representedObject];

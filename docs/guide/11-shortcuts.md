@@ -195,6 +195,18 @@ the slot in view, above the mixer), **Return** launches the
 selected slot or scene, **Delete** removes the selected clips and **Esc**
 deselects.
 
+In the Togeda app on a Mac, [project tabs](03-togeda-app.md#project-tabs)
+have their own keys:
+
+| Command | Key |
+| --- | --- |
+| New Project (in a new tab) | Cmd+N |
+| Close Tab | Cmd+W |
+| Close Window | Cmd+Shift+W |
+| Reopen Closed Tab | Cmd+Shift+T |
+| Show Next / Previous Tab | Control+Tab / Control+Shift+Tab |
+| Go to Tab 1 to 8 | Cmd+1 to Cmd+8 |
+
 In a plug-in card's sound list ([Surf sounds](08-mixing.md#surf-sounds)),
 **↑** and **↓** play the next sound, **Return** keeps it and **Esc** goes back
 to the sound from before.

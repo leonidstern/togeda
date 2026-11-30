@@ -136,7 +136,10 @@ Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`):
   {project, to}` hands a folder to the project Stop Sharing made on this Mac
   and `songLock {project, on}` is Lock to This Mac (`song` answers `locked`;
   a locked project's files are never uploaded or made into quick copies by
-  the app). Only the
+  the app). Each project tab's page has its own connection and its own
+  open project (`openSongs_`, a heartbeat and inbox per tab); `songFront`
+  tells Bridge which tab is in front (its folder is the one Show in Finder
+  and agents' `window` asks mean). Only the
   window's connection (`appOrigin`) may; names go through `safeName`, folders
   are kept by project id in `song-folders.json` in Bridge's data folder (a
   renamed song renames its folder when the name is free; a folder deleted in

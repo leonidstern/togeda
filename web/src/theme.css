@@ -180,7 +180,51 @@
    at the toolbar's left, so its content starts after them (not in full
    screen, where they're gone). Dragging the toolbar's empty space moves the
    window (app.ts). */
-html.in-app:not(.in-win):not(.full-screen) :is(#toolbar, #bar) { padding-left: 84px; }
+html.in-app:not(.in-win):not(.in-tabs):not(.full-screen) :is(#toolbar, #bar) { padding-left: 84px; }
+
+/* Project tabs in the Togeda window on a Mac (Leo 2026-11-30, src/tabBar.ts): a
+   32 px row above the toolbar, the window buttons at its left, one tab per open
+   project. Names in full (two lines at most, never "…"), a close button on
+   every tab, the front tab raised to the toolbar's grey. */
+html.in-tabs body { display: flex; flex-direction: column; }
+html.in-tabs #root { flex: 1 1 auto; min-height: 0; height: auto; }
+#tabbar {
+  flex: none; height: 32px; display: flex; align-items: stretch; position: relative; z-index: 101; /* over the loader (#boot): tabs switch and close while a project opens */
+  background: var(--color-well); border-bottom: 1px solid var(--color-line); color: var(--color-text2);
+  font-size: var(--text-sm); user-select: none; padding-left: 78px;
+}
+html.full-screen #tabbar { padding-left: 8px; }
+#tabbar .tabbar-tabs { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#tabbar .tabbar-tabs::-webkit-scrollbar { display: none; }
+#tabbar .tab {
+  flex: 0 1 auto; min-width: 120px; max-width: 220px; display: flex; align-items: center; gap: 6px;
+  padding: 0 4px 0 10px; border-right: 1px solid var(--color-line); cursor: default; position: relative;
+}
+#tabbar .tab:first-child { border-left: 1px solid var(--color-line); }
+#tabbar .tab:hover { background: var(--color-raised); }
+#tabbar .tab.front { background: var(--color-panel); color: var(--color-text); }
+#tabbar .tab.front::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--color-panel); }
+#tabbar .tab-name {
+  flex: 1 1 auto; min-width: 0; line-height: 13px; max-height: 26px; overflow: hidden;
+  overflow-wrap: anywhere; word-break: normal;
+}
+#tabbar .tab-play { flex: none; color: var(--color-green); display: grid; }
+#tabbar .tab-state { flex: none; font-size: var(--text-xs); color: var(--color-text3); }
+#tabbar .tab-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+#tabbar .tab-x {
+  flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 1px;
+  color: var(--color-text3); background: transparent;
+}
+#tabbar .tab.front .tab-x { color: var(--color-text2); }
+#tabbar .tab-x:hover { background: var(--color-seg); color: var(--color-text); }
+#tabbar .tabbar-new { flex: none; width: 32px; display: grid; place-items: center; color: var(--color-text2); background: transparent; border-radius: 0; }
+#tabbar .tabbar-new:hover { background: var(--color-raised); color: var(--color-text); }
+#tabbar .tabbar-more {
+  flex: none; margin-left: auto; padding: 0 10px; border-left: 1px solid var(--color-line); color: var(--color-text);
+  background: transparent; border-radius: 0; white-space: nowrap;
+}
+#tabbar .tabbar-more:hover { background: var(--color-raised); }
+#tabbar .tabbar-mark { position: absolute; top: 4px; bottom: 4px; width: 1px; background: var(--color-accent); pointer-events: none; }
 
 /* The Togeda window on Windows (bridge/src/win/Studio.cpp, Leo 2026-11-10
    rec 2a): no Windows title bar; the menu row on top is it (src/winBar.ts).

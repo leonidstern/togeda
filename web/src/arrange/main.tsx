@@ -134,7 +134,8 @@ import { type Done, partsOf, QUIET, Undo } from "./undo";
 import { BRIDGE, PLUGINS_HERE } from "./bridge/name";
 import { addLocalProject, isLocalProject, isLocked, localProjects, localSync, putOnline, renameLocalProject, reviewOnly } from "../localProjects";
 import { albumMix } from "../albumMix";
-import { checkForUpdates, inWinApp, openOutside, recentProjects, setBusy, setMenus, win, windowState, type AppMenu, type AppMenuItem } from "../app";
+import { checkForUpdates, inTabs, inWinApp, openOutside, recentProjects, setBusy, setMenus, tabs, win, windowState, type AppMenu, type AppMenuItem } from "../app";
+import { mountTabBar } from "../tabBar";
 import { mountWinBar } from "../winBar";
 import { lifted } from "./ui/ctx";
 import { menuProblems, tidy } from "./menuRules";
@@ -1507,7 +1508,8 @@ const ctx: Ctx = {
       if (ch) model.editSigs([{ id: ch.id, bar: ch.bar, n, d }]); else model.setSig(n, d);
     },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
-    openProject: (id) => void switchProject(id),
+    openProject: (id) => openProjectTab(id),
+    replaceProject: (id) => { if (inTabs && tabs.list().length > 1) tabs.close(tabs.me()); else void switchProject(id); },
     sendAlbumMix: (id) => void (async () => {
       if (id !== project) await switchProject(id);
       if (id === project) collab?.openShare("review");
@@ -2618,6 +2620,13 @@ let switched = false;                    // another project opened in this page 
 /** Listens to the project's sync and media (again for each project opened here). */
 function wireProject() {
   sync.onBlob((json) => pipe.onBlobFrame(json));
+  // A tab behind (project tabs): someone else's edit, a collaborator's or an agent's, puts a dot on it in their color.
+  if (inTabs) doc.subscribe((e) => {
+    if (e.by !== "import" || tabs.front() || tabChanged) return;
+    const p = others()[0]?.[1];
+    tabChanged = p ? PEOPLE[p.colorIdx % PEOPLE.length] : personColor("Claude");
+    reportTab();
+  });
   // Every plug-in's saved settings, read all at once as the project opens (Leo 2026-11-28, "do recs" 6): the plug-in
   // host gets each chain as soon as it's connected, instead of tracks waiting for their settings one by one.
   if (!REVIEW) for (const t of model.fxTracks()) for (const s of t.fx) if (s.stateHash) void loadFxState(project, s.stateHash).catch(() => null);
@@ -8614,7 +8623,7 @@ const menuBar = (() => {
       const names = new Set(localProjects().map((p) => p.name));
       let name = "Untitled project";
       for (let n = 2; names.has(name); n++) name = `Untitled project ${n}`;
-      void switchProject(addLocalProject(name).id);
+      openProjectTab(addLocalProject(name).id);
     },
   };
   const build = (): AppMenu[] => {
@@ -8629,7 +8638,7 @@ const menuBar = (() => {
     return [
       { title: "File", items: [
         ...(inApp ? [act("file:new", "New Project", fileActions.newProject, { own: "Mod+N" })] : []), { native: "open" }, { native: "openRecent" }, "-",
-        { native: "close" }, "-",
+        ...(inTabs ? [{ native: "closeTab" }] as AppMenuItem[] : []), { native: "close" }, ...(inTabs ? [{ native: "reopenTab" }] as AppMenuItem[] : []), "-",
         act("file:save-version", "Save Version…", () => { if (ed()) collab?.saveVersion(); }, { enabled: ed() && !!collab }), "-",
         sub("file:import", "Import", [
           act("file:import-audio", "Audio, DAWproject or AAF…", () => { if (ed()) document.getElementById("import")?.click(); }, { enabled: ed() }),
@@ -8757,6 +8766,7 @@ const menuBar = (() => {
       ] },
       { title: "Window", items: [
         { native: "minimize" }, { native: "zoom" }, "-",
+        ...(inTabs ? [{ native: "nextTab" }, { native: "prevTab" }, { native: "tabNumbers" }, "-"] as AppMenuItem[] : []),
         { native: "togeda" }, cmdItem("picture-window"), "-",
         { native: "inFront" }, "-",
         { native: "bringAll" },
@@ -8781,6 +8791,56 @@ if (inApp) {
   info.sig.subscribe(later);
   setInterval(later, 1000);
   send();
+}
+// Project tabs in the Togeda window on a Mac (Leo 2026-11-30, "tabs like in figma for projects"; ../tabBar.ts,
+// bridge/src/mac/Studio.mm). Each tab is this page for one project. Only the tab in front plays: one going behind
+// stops, gives up Native output and pauses its sound card clock; the one coming to the front takes them back, with
+// MIDI controllers and its project's folder. What the tab shows (name, playing, a dot when someone else edited the
+// project while it was behind) comes from here.
+let tabChanged = ""; // the color of whoever edited this project while its tab was behind
+let tabSent = "";
+const tabName = () => collab?.info?.name ?? localProjects().find((p) => p.id === project)?.name ?? "";
+function reportTab() {
+  if (!inTabs) return;
+  const i = { project, name: tabName(), playing: engine.playing(), ...(tabChanged ? { changed: tabChanged } : {}) };
+  const k = JSON.stringify(i);
+  if (k === tabSent) return;
+  tabSent = k;
+  tabs.info(i);
+}
+if (inTabs) {
+  let nativeBack = false;
+  tabs.onFront((front) => {
+    if (!front) {
+      if (engine.playing()) stop();
+      preview.stop();
+      nativeBack = engine.nativeOn;
+      if (nativeBack) { engine.setNative(null); bridge.nativeOff(); }
+      engine.pause(true);
+      saveView();
+    } else {
+      tabChanged = "";
+      engine.pause(false);
+      if (nativeBack) { nativeBack = false; void setPlaybackEngine("native"); }
+      bridge.midiFocus();
+      bridge.songFront();
+      dirtyModel = dirtyEngine = true;
+      invalidate();
+      ui.bump();
+    }
+    reportTab();
+  });
+  ui.subscribe(reportTab);
+  setInterval(reportTab, 1000);
+  addEventListener("togeda:renamed", reportTab);
+  mountTabBar({
+    open: (x, y, items) => openMenu(x, y, items, false, "Tab"),
+    newProject: () => menuBar.runs().get("file:new")?.(),
+    extra: (t) => t.project ? [
+      { id: "tab-finder", label: "Show in Finder", disabled: !songFolderShown(t.project), run: () => showSongInFinder(t.project) },
+      { id: "tab-agent-link", label: "Copy Link for Agent", run: () => copyAgentLink(t.project, t.name) },
+    ] : [],
+  });
 }
 // Windows: the menus are the window's own row (../winBar.ts), built as each one opens.
 if (inWinApp) {
@@ -9074,7 +9134,8 @@ bridge.onNativeError = (text) => {
 // Native from the start, once the window is paired with its app.
 if (nativeHere) {
   const again = setInterval(() => {
-    if (bridge.state !== "ready") return;
+    // A project tab opened behind (tabs coming back at launch) waits until it's in front: only the front tab plays.
+    if (bridge.state !== "ready" || !tabs.front()) return;
     clearInterval(again);
     void setPlaybackEngine("native");
   }, 500);
@@ -9102,7 +9163,7 @@ if (inApp && !REVIEW) {
       }
       return n;
     },
-    openAsNew: () => openAsNewSong(song, f, (id) => void switchProject(id)),
+    openAsNew: () => openAsNewSong(song, f, (id) => openProjectTab(id)),
     ask: (o) => askConfirm(o),
     say: toast,
   }, song, f.name);
@@ -9110,11 +9171,11 @@ if (inApp && !REVIEW) {
   // Opened from the Finder, Open Recent or the Dock: the loader shows from the moment there's a file (Leo 2026-11-28,
   // "ui feedback"), and the project opens in this page, no reload ("cant be in place?"; switchProject).
   const take = async () => {
-    if (opening || bridge.state !== "ready") return;
+    if (opening || bridge.state !== "ready" || !tabs.front()) return; // a tab behind leaves files to the one in front
     opening = true;
     const busy = (on: boolean) => { if (!switching) { st.loading = on; ui.bump(); } };
     try {
-      await takeOpens(bridge, project, (id) => { if (id !== project) void switchProject(id); }, toast,
+      await takeOpens(bridge, project, (id) => { if (id !== project) openProjectTab(id); }, toast,
         (song, f) => { busy(false); return mergeFile(song, f); }, busy);
     } finally {
       opening = false;
@@ -9220,7 +9281,7 @@ async function folderEdits(p: string, token: string, changed: boolean, audio: st
       }
       return n;
     },
-    openAsNew: () => openAsNewSong(parts, { token, name: collab?.info?.name ?? "Project", audio }, (id) => void switchProject(id)),
+    openAsNew: () => openAsNewSong(parts, { token, name: collab?.info?.name ?? "Project", audio }, (id) => openProjectTab(id)),
     ask: (o) => askConfirm(o),
     say: toast,
     agentIcon: (n) => { const v = model.meta.get(`agentIcon:${n}`); return typeof v === "string" && /^data:image\/(svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : null; },
@@ -9388,8 +9449,21 @@ const stopShare: StopSharer | undefined = inApp && isMac && !REVIEW && !version 
 
 /** Counts switches: a wait for plug-ins ends when another switch starts. */
 let switchSerial = 0;
+/**
+ * Opens a project: in the Togeda window's tabs (Leo 2026-11-30), its own tab, or a new one right of this one; a
+ * browser, or an app without tabs, opens it in this page.
+ */
+function openProjectTab(id: string) {
+  if (id === project) return;
+  if (!inTabs) { void switchProject(id); return; }
+  tabs.open(projectUrl(id), id);
+}
+
 async function switchProject(id: string, push = true) {
   if (id === project || switching) return;
+  // Already in another tab: that tab comes to the front instead of a second copy here.
+  const other = inTabs ? tabs.list().find((t) => t.project === id && t.id !== tabs.me()) : undefined;
+  if (other) { tabs.select(other.id); return; }
   // The loader covers the window at once, from the click (ui/ProjectLoader.tsx), until the new project has drawn.
   st.loading = true;
   ui.bump();

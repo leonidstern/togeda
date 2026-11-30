@@ -252,11 +252,18 @@ private:
     bool handlePlaces(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // Songs in a folder (SongFolders.h): only the Togeda window's connection.
     std::unique_ptr<SongFolders> songs_;
-    int songConn_ = 0;  // the connection whose song is the window's now
-    bool songInbox_ = false;
-    bool songDirty_ = true;     // the window's edits not in the song file yet (songDirty), in the heartbeat
-    size_t inboxSeen_ = 0;      // asks waiting at the last look (the window is told when there are new ones)  // its page answers agents' inbox (songCheck {inbox: true}): only then a heartbeat
-    std::string songProject_;
+    // The window's open projects, one per page: each tab of the window is its own page (Leo 2026-11-30, project
+    // tabs), and every open one keeps its heartbeat so agents' edits reach it live.
+    struct OpenSong {
+        std::string project;
+        bool inbox = false;    // its page answers agents' inbox (songCheck {inbox: true}): only then a heartbeat
+        bool dirty = true;     // its edits not in the song file yet (songDirty), in the heartbeat
+        size_t inboxSeen = 0;  // asks waiting at the last look (the page is told when there are new ones)
+    };
+    std::map<int, OpenSong> openSongs_;  // by connection
+    int songFront_ = 0;                  // the page in front (songFront, else the last songOpen): its folder for save sheets
+    void songEnd(int conn);              // a page's project closes: its heartbeat ends unless another page has it
+    int songConnOf(const std::string& project) const;  // the page that has the project open, 0 when none
     fs::path openedDir_;      // the folder of the last .togeda opened from the Finder (SongFolders::adopt)
     std::string openedName_;  // ... and its file's name (the project it opens has that name)
     double openedAt_ = 0;  // ... and that song (agents see a heartbeat in its folder, SongFolders::heartbeat)

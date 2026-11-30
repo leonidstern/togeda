@@ -746,6 +746,17 @@ follow, add one line here in the same PR.
   Cut/Copy/Paste/Select All go to Togeda unless a text field or a plug-in
   window has the keyboard. Cmd+H is the Mac's Hide; Cmd+S still only says
   Togeda saves by itself (PUX-2).
+- Project tabs (Leo 2026-11-30, "i think we need tabs like in figma for projects", picks "a1, no home",
+  then "d recs" = recs 7, 9, 10, 11, 14): in the Mac window a tab row above the toolbar (window buttons at
+  its left), one tab per open project (Figma's file), no Home tab; each tab is its own web view and page
+  (`Studio.mm` keeps the list, `web/src/tabBar.ts` draws it), so every feature works unchanged in a tab.
+  Full names wrap, × always shows, + and Cmd+N open a new project in a new tab, Cmd+W closes the tab,
+  Cmd+Shift+W the window, Cmd+Shift+T reopens, Control+Tab and Cmd+1-8 switch. Only the front tab plays
+  (a tab sent behind stops and suspends its audio); the front and the 2 last-used stay loaded, older ones
+  sleep (plug-ins unloaded, "Asleep") and memory pressure sleeps more. Bridge tracks each page's open
+  project (`openSongs_`, heartbeats per tab, `songFront`). A tab is never narrower than its name in two
+  lines. No tabs on Windows yet (Leo 2026-11-30, "no windows version yet"): its window stays one project.
+  The browser's listen view has no tab row: a Projects list and Open in Togeda (which opens a tab).
 - Bridge in the one app (Leo 2026-11-08, "do recs" on the redesign page,
   recs 1-6 and 8): Togeda is a normal
   Mac app (Dock icon always, closing the window keeps it running, Window ›
