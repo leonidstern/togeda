@@ -9039,14 +9039,16 @@ function newestComment(): { thread: string; by: string; text: string } | null {
   const say = (e: Record<string, unknown>) => { if (inApp && bridge.state === "ready" && songFolderShown(project)) bridge.songEvent(project, e); };
   // The selection as agents read it; `select` only when its words change (a move or rename of a selected clip too).
   const selEvent = () => { const n = selectionNow(); return { tracks: n.tracks, range: n.range, clips: n.clips.length, names: n.clips.slice(0, 6).map((c) => `${c.name} (${c.track} ${c.from})`), notes: n.notes?.count ?? 0 }; };
-  const sayWhere = () => { const e = selEvent(), words = JSON.stringify(e); if (words !== lastNames) { lastNames = words; say({ t: "select", ...e }); } };
+  // The key holds every selected clip's id too, past the six named: a seventh changing is a new selection.
+  const sayWhere = () => { const e = selEvent(), words = JSON.stringify([e, st.selection]); if (words !== lastNames) { lastNames = words; say({ t: "select", ...e }); } };
+  const playState = () => { const playing = engine.playing(); return { playing, bar: barText(playing ? playheadTick() : st.stopTick).split(".")[0] }; };
   setInterval(() => {
     if (!inApp || bridge.state !== "ready" || !sync || !songFolderShown(project)) return;
     // `open`, then `here` every 5 minutes: the whole of where the person is, so a long play's bar ticks never push
     // it out of what `togeda now` reads (headless/now.mjs).
     const name = (model.meta.get("name") as string) || projectName();
-    if (lastOpen !== project) { lastOpen = project; lastView = st.view; lastHere = Date.now(); say({ t: "open", name, view: st.view, sel: selEvent() }); }
-    else if (Date.now() - lastHere > 300_000) { lastHere = Date.now(); say({ t: "here", name, view: st.view, sel: selEvent() }); }
+    if (lastOpen !== project) { lastOpen = project; lastView = st.view; lastHere = Date.now(); say({ t: "open", name, view: st.view, sel: selEvent(), ...playState() }); }
+    else if (Date.now() - lastHere > 300_000) { lastHere = Date.now(); say({ t: "here", name, view: st.view, sel: selEvent(), ...playState() }); }
     if (lastView !== st.view) { lastView = st.view; say({ t: "view", view: st.view }); }
     // Your edits: one event a burst, with Undo's name for it.
     if (docSeen !== sync.doc) {

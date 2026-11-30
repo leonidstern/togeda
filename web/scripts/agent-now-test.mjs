@@ -44,10 +44,10 @@ try {
   ok(run(["now", "night drive"]).out.includes("Night Drive"), "now by the project's name");
   // A long play: bar ticks push the open and the selection out of what's read; the window's `here` brings them back.
   for (let i = 0; i < 6000; i++) say({ t: "position", bar: String(20 + (i % 100)) });
-  say({ t: "here", name: "Night Drive", view: "session", sel: { tracks: ["Keys"], range: null, clips: 0, names: [], notes: 0 } });
+  say({ t: "here", name: "Night Drive", view: "session", sel: { tracks: ["Keys"], range: null, clips: 0, names: [], notes: 0 }, playing: true, bar: "25" });
   for (let i = 0; i < 100; i++) say({ t: "position", bar: "30" });
   const long = run(["now"]).out;
-  ok(long.includes("Session View") && long.includes("track Keys"), "now after a long play: view and selection from the last `here`");
+  ok(long.includes("Session View") && long.includes("track Keys") && long.includes("playing at bar 30"), "now after a long play: view, selection and playing from the last `here`");
   say({ t: "stop", bar: "30" });
 
   // wait: the first wait starts from now; bar ticks don't end it; a burst of edits ends it once, settled.
@@ -102,13 +102,13 @@ try {
   ok(run(["hook", "prompt"], "{}").out === "", "hook prompt: silent with no project open");
   // Someone's own command in the same group as ours stays.
   const mixed = JSON.parse(readFileSync(env.CLAUDE_SETTINGS_FILE, "utf8"));
-  mixed.hooks.UserPromptSubmit[0].hooks.push({ type: "command", command: "echo mine" });
+  mixed.hooks.UserPromptSubmit[0].hooks.push({ type: "command", command: "echo mine" }, { type: "command", command: "echo togeda hook prompt" });
   writeFileSync(env.CLAUDE_SETTINGS_FILE, JSON.stringify(mixed));
   run(["hooks", "install"]);
   ok(JSON.parse(readFileSync(env.CLAUDE_SETTINGS_FILE, "utf8")).hooks.UserPromptSubmit.flatMap((h) => h.hooks).filter((x) => x.command === "echo mine").length === 1, "hooks install: a command beside ours stays");
   run(["hooks", "remove"]);
   const after = JSON.parse(readFileSync(env.CLAUDE_SETTINGS_FILE, "utf8"));
-  ok(!after.hooks.SessionStart && after.hooks.UserPromptSubmit?.[0]?.hooks?.[0]?.command === "echo mine" && after.hooks.Stop.length === 1, "hooks remove: only ours go");
+  ok(!after.hooks.SessionStart && after.hooks.UserPromptSubmit?.[0]?.hooks?.map((x) => x.command).join("|") === "echo mine|echo togeda hook prompt" && after.hooks.Stop.length === 1, "hooks remove: only ours go, not a command that only mentions togeda");
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

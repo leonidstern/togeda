@@ -105,8 +105,8 @@ export function stateOf(dir) {
   for (const e of from >= 0 ? ev.slice(from) : ev) {
     s.at = Math.max(s.at, e.at ?? 0);
     // `open`, and `here` every few minutes while open (main.tsx): where the person is, whole, so a long play's
-    // bar ticks never push the view and selection out of the part of the file read.
-    if (e.t === "open" || e.t === "here") { if (e.name) s.project = e.name; if (e.view) s.view = e.view; if (e.sel) s.selection = e.sel; }
+    // bar ticks never push the view, selection and play state out of the part of the file read.
+    if (e.t === "open" || e.t === "here") { if (e.name) s.project = e.name; if (e.view) s.view = e.view; if (e.sel) s.selection = e.sel; if ("playing" in e) s.playing = !!e.playing; if (e.bar) s.bar = e.bar; }
     else if (e.t === "view") s.view = e.view;
     else if (e.t === "play") { s.playing = true; s.bar = e.bar; }
     else if (e.t === "stop") { s.playing = false; s.bar = e.bar; }
@@ -223,7 +223,9 @@ export async function wait({ project, timeout, json }) {
 
 // ---------- Claude Code hooks ----------
 const settingsFile = () => process.env.CLAUDE_SETTINGS_FILE || join(homedir(), ".claude", "settings.json");
-const MINE = / hook (start|prompt)$/;
+// Only the commands `hooks install` writes: the shim, this launcher with its Node, or `togeda`; never a command
+// that only mentions it (`echo togeda hook start`).
+const MINE = /^(?:"[^"]*" )?(?:togeda|"[^"]*[\\/]togeda(?:\.m?js)?") hook (start|prompt)$/;
 const shim = () => join(home(), "bin", "togeda");
 /** Our hooks in Claude Code's settings: added (once), taken out, or listed. */
 export function hooks(op) {
@@ -231,7 +233,7 @@ export function hooks(op) {
   let s = {};
   try { s = JSON.parse(readFileSync(f, "utf8")); } catch (e) { if (existsSync(f)) throw new Error(`${f} isn't JSON this can read: ${e.message}`); }
   s.hooks ??= {};
-  const mine = (x) => typeof x.command === "string" && x.command.includes("togeda") && MINE.test(x.command);
+  const mine = (x) => typeof x.command === "string" && MINE.test(x.command);
   const ours = (h) => (h.hooks ?? []).some(mine);
   const has = ["SessionStart", "UserPromptSubmit"].filter((k) => (s.hooks[k] ?? []).some(ours));
   if (op === "show") return has.length ? `Togeda's hooks are in ${f}: ${has.join(", ")}` : `No Togeda hooks in ${f} (togeda hooks install)`;
