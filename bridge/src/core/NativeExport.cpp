@@ -1,0 +1,454 @@
+#include "NativeExport.h"
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <ctime>
+#include <deque>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <thread>
+
+#include "Decode.h"
+#include "Protocol.h"
+#include "daw/export.h"
+#include "daw/player.h"
+#include "daw/snapshot_io.h"
+
+namespace bridge {
+
+namespace {
+
+constexpr int kRate = 48000;
+constexpr int kBlock = 4096;       // frames per block into a chain (the page's RENDER_BLOCK, kMaxFrames)
+constexpr int kAhead = 16;         // blocks in flight per chain (RENDER_AHEAD)
+constexpr int64_t kPreroll = 2 * kRate;  // audio fed before a range starts, dropped (prints.ts PREROLL)
+constexpr int kPrintAtOnce = 4;    // chains of one level printing side by side (prints.ts PRINT_AT_ONCE)
+constexpr uint64_t kMaxPrintBytes = 4ull << 30;  // prints.ts MAX_PRINT_BYTES
+constexpr float kSilent = 1e-4f;   // ringout.ts SILENT
+
+// One chain printed offline: [at, at + frames) of its input in, its output (planar) out.
+// Throws std::runtime_error with a sentence.
+std::vector<float> printChain(Chain& chain, int index, const daw::Snapshot& view, const daw::Prints* prints, int64_t at,
+                              int64_t frames, double bpm, int sigNum, int sigDen, const std::atomic<bool>& cancel,
+                              std::atomic<int64_t>& done) {
+    std::vector<float> out(size_t(frames) * 2, 0.0f);
+    struct Inbox {
+        std::mutex m;
+        std::condition_variable cv;
+        std::deque<std::vector<uint8_t>> q;
+    };
+    auto inbox = std::make_shared<Inbox>();
+    const int stream = chain.stream();
+    chain.setTap(std::make_shared<const Chain::Sender>([inbox](std::vector<uint8_t> b) {
+        {
+            std::lock_guard<std::mutex> l(inbox->m);
+            inbox->q.push_back(std::move(b));
+        }
+        inbox->cv.notify_one();
+    }));
+    // Blocks still in the chain when the print is whole (the silence fed past its end) go nowhere, not to the page.
+    struct Untap {
+        Chain& c;
+        ~Untap() { c.setTap(std::make_shared<const Chain::Sender>([](std::vector<uint8_t>) {})); }
+    } untap{chain};
+
+    daw::RouteBuffers rb;
+    std::vector<float> l(kBlock), r(kBlock);
+    std::vector<daw::NoteEvent> ev(kMaxEvents);
+    const int latency = chain.latency();
+    // Input goes on (silence past the end) until every frame is back: a plug-in whose latency grows while it
+    // prints realigns and sends positions again (Chain::processBlock), the later copy wins. Cap: 10 s past.
+    const int64_t limit = frames + std::max<int64_t>(latency, 10 * kRate);
+    int64_t sent = 0, got = 0;
+    bool firstEvents = true;
+    while (got < frames) {
+        while (sent < limit && sent - got < int64_t(kAhead) * kBlock) {
+            if (cancel.load(std::memory_order_relaxed)) throw std::runtime_error("cancelled");
+            const int n = int(std::min<int64_t>(kBlock, limit - sent));
+            const int k = int(std::clamp<int64_t>(frames - sent, 0, n));  // frames of real input in this block
+            std::fill(l.begin(), l.begin() + n, 0.0f);
+            std::fill(r.begin(), r.begin() + n, 0.0f);
+            int events = 0;
+            if (k > 0) {
+                daw::printInput(view, index, at + sent, l.data(), r.data(), k, prints, rb);
+                if (index >= 0) {
+                    events = daw::noteEvents(view, index, at + sent, k, ev.data(), kMaxEvents, firstEvents);
+                    firstEvents = false;
+                }
+            }
+            BlockHeader h{};
+            h.type = kAudioIn;
+            h.channels = 2;
+            h.stream = uint16_t(stream);
+            h.epoch = 1;
+            h.pos = int32_t(sent);
+            h.frames = n;
+            h.flags = kPlaying;
+            h.sigNum = sigNum;
+            h.sigDen = sigDen;
+            h.events = events;
+            h.timeline = double(at + sent);
+            h.bpm = bpm;
+            h.sendTime = nowMs();
+            std::vector<uint8_t> block(sizeof h + size_t(n) * 2 * sizeof(float) + size_t(events) * sizeof(MidiEvent));
+            std::memcpy(block.data(), &h, sizeof h);
+            std::memcpy(block.data() + sizeof h, l.data(), size_t(n) * sizeof(float));
+            std::memcpy(block.data() + sizeof h + size_t(n) * sizeof(float), r.data(), size_t(n) * sizeof(float));
+            if (events) std::memcpy(block.data() + sizeof h + size_t(n) * 2 * sizeof(float), ev.data(), size_t(events) * sizeof(MidiEvent));
+            chain.push(std::move(block));
+            sent += n;
+        }
+        std::vector<uint8_t> b;
+        {
+            std::unique_lock<std::mutex> lock(inbox->m);
+            if (!inbox->cv.wait_for(lock, std::chrono::seconds(30), [&] { return !inbox->q.empty() || cancel.load(); }))
+                throw std::runtime_error("the plug-ins stopped sending audio back");
+            if (cancel.load()) throw std::runtime_error("cancelled");
+            b = std::move(inbox->q.front());
+            inbox->q.pop_front();
+        }
+        if (b.size() < sizeof(BlockHeader)) continue;
+        BlockHeader h;
+        std::memcpy(&h, b.data(), sizeof h);
+        if (h.type != kAudioOut || h.frames < 0 || b.size() < sizeof h + size_t(h.frames) * 2 * sizeof(float)) continue;
+        // A plug-in that stopped working sends nothing more: the 30 s wait above ends it. One that skipped:
+        if (h.pos > got) throw std::runtime_error("a plug-in skipped some audio");
+        const float* left = reinterpret_cast<const float*>(b.data() + sizeof h);
+        const float* right = left + h.frames;
+        const int64_t keep = std::min<int64_t>(h.frames, frames - h.pos);
+        if (keep > 0) {
+            std::memcpy(out.data() + h.pos, left, size_t(keep) * sizeof(float));
+            std::memcpy(out.data() + size_t(frames) + size_t(h.pos), right, size_t(keep) * sizeof(float));
+        }
+        got = std::max<int64_t>(got, int64_t(h.pos) + h.frames);
+        done.store(std::min(got, frames), std::memory_order_relaxed);
+    }
+    for (const auto& s : chain.slots())
+        if (s->stopped.load(std::memory_order_acquire))
+            throw std::runtime_error(s->name + " stopped working while it printed (" + std::string(s->why) + ")");
+    return out;
+}
+
+// Frames after `end` until every print has fallen silent (ringout.ts ringOut), at most the tail printed.
+int64_t ringOut(const std::map<int, std::vector<float>>& prints, int64_t at, int64_t frames, int64_t end) {
+    const int64_t from = end - at;
+    int64_t last = from - 1;
+    for (const auto& [i, p] : prints)
+        for (int64_t k = frames - 1; k > last; --k)
+            if (std::fabs(p[size_t(k)]) >= kSilent || std::fabs(p[size_t(frames + k)]) >= kSilent) {
+                last = k;
+                break;
+            }
+    return std::max<int64_t>(0, last + 1 - from);
+}
+
+// The data chunk's offset in a canonical header from daw::wavHeader: the bext chunk goes in before it.
+std::vector<uint8_t> withChunk(const uint8_t* head, int n, const std::vector<uint8_t>& chunk) {
+    std::vector<uint8_t> out(head, head + n);
+    int at = 12;
+    const auto u32 = [&](int o) { return uint32_t(out[o]) | uint32_t(out[o + 1]) << 8 | uint32_t(out[o + 2]) << 16 | uint32_t(out[o + 3]) << 24; };
+    while (at + 8 <= n && std::memcmp(out.data() + at, "data", 4) != 0) at += 8 + int(u32(at + 4)) + int(u32(at + 4) & 1);
+    if (at + 8 > n || std::memcmp(out.data(), "RIFF", 4) != 0) return out;
+    out.insert(out.begin() + at, chunk.begin(), chunk.end());
+    const uint32_t riff = u32(4) + uint32_t(chunk.size());
+    for (int b = 0; b < 4; ++b) out[size_t(4 + b)] = uint8_t(riff >> (8 * b));
+    return out;
+}
+
+}  // namespace
+
+std::vector<uint8_t> bextChunk(const std::string& description, double at, int rate, int channels, int bits, bool isFloat) {
+    const std::string history = std::string("A=") + (isFloat ? "PCM_FLOAT" : "PCM") + ",F=" + std::to_string(rate) + ",W=" +
+                                std::to_string(bits) + ",M=" + (channels == 1 ? "mono" : channels == 2 ? "stereo" : "multi") + ",T=Togeda\r\n";
+    const size_t size = 602 + history.size() + (history.size() % 2);
+    std::vector<uint8_t> out(8 + size, 0);
+    const auto ascii = [&](size_t o, const std::string& text, size_t max) {
+        size_t n = std::min(text.size(), max);
+        while (n > 0 && n < text.size() && (uint8_t(text[n]) & 0xc0) == 0x80) n--;  // a whole character
+        std::memcpy(out.data() + o, text.data(), n);
+    };
+    const auto u32 = [&](size_t o, uint32_t v) { for (int b = 0; b < 4; ++b) out[o + size_t(b)] = uint8_t(v >> (8 * b)); };
+    ascii(0, "bext", 4);
+    u32(4, uint32_t(size));
+    ascii(8, description, 256);
+    ascii(8 + 256, "Togeda", 32);
+    const std::time_t now = std::time(nullptr);
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &now);
+#else
+    localtime_r(&now, &tm);
+#endif
+    char date[16], clock[16];
+    std::snprintf(date, sizeof date, "%04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+    std::snprintf(clock, sizeof clock, "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
+    ascii(8 + 320, date, 10);
+    ascii(8 + 330, clock, 8);
+    const uint64_t ref = uint64_t(std::max(0.0, std::round(at * rate)));
+    u32(8 + 338, uint32_t(ref & 0xffffffffu));
+    u32(8 + 342, uint32_t(ref >> 32));
+    out[8 + 346] = 1;  // version 1: UMID (zero), no loudness fields
+    ascii(8 + 602, history, history.size());
+    return out;
+}
+
+ExportOut runExport(const ExportJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel) {
+    ExportOut res;
+    try {
+        if (job.end <= job.start) throw std::runtime_error("there is no audio to export");
+        daw::Snapshot snap;
+        if (!daw::readSnapshot(job.snapshot.data(), job.snapshot.size(), snap)) throw std::runtime_error("the project didn't arrive whole");
+
+        // ---- The files, on all cores ----
+        std::vector<Decoded> decoded(job.sources.size());
+        std::vector<char> ok(job.sources.size(), 0);
+        {
+            std::atomic<size_t> next{0};
+            const unsigned n = std::max(1u, std::min<unsigned>(std::thread::hardware_concurrency(), unsigned(job.sources.size())));
+            std::vector<std::thread> pool;
+            for (unsigned w = 0; w < n && !job.sources.empty(); ++w)
+                pool.emplace_back([&] {
+                    for (size_t i; (i = next++) < job.sources.size() && !cancel.load();) {
+                        const auto& s = job.sources[i];
+                        std::error_code ec;
+                        if (s.file.empty() || !fs::is_regular_file(s.file, ec)) continue;
+                        ok[i] = decode(s.file, decoded[i]);
+                        if (ok[i] && s.warp) ok[i] = warp(decoded[i], s.map, s.settings);
+                    }
+                });
+            for (auto& t : pool) t.join();
+        }
+        if (cancel.load()) throw std::runtime_error("cancelled");
+        int maxId = -1;
+        for (const auto& s : job.sources) maxId = std::max(maxId, s.id);
+        snap.sources.assign(size_t(std::max(0, maxId + 1)), daw::Source{});
+        for (size_t i = 0; i < job.sources.size(); ++i) {
+            if (!ok[i]) {
+                if (std::find(res.missing.begin(), res.missing.end(), job.sources[i].hash) == res.missing.end()) res.missing.push_back(job.sources[i].hash);
+                continue;
+            }
+            if (job.sources[i].id >= 0) snap.sources[size_t(job.sources[i].id)] = daw::Source{decoded[i].data(), decoded[i].frames, decoded[i].channels};
+        }
+        if (!res.missing.empty()) throw std::runtime_error("some audio files aren't in the project's folder yet");
+        const daw::Snapshot& raw = snap;  // exportView takes an unprepared snapshot
+        const daw::Snapshot view = daw::exportView(raw, -1, daw::StemMode::AsHeard, 1.0f);
+        progress(0.02);
+
+        // ---- Plug-ins: every chain, a routing level at a time ----
+        const bool printing = !job.prints.empty();
+        const int64_t at = printing ? std::max<int64_t>(0, job.start - kPreroll) : job.start;
+        const int64_t pframes = job.end - at + job.tail;
+        std::map<int, std::vector<float>> made;
+        daw::Prints prints;
+        prints.at = at;
+        prints.frames = int(std::min<int64_t>(pframes, INT32_MAX));
+        prints.tracks.assign(raw.tracks.size(), nullptr);
+        if (printing) {
+            const uint64_t bytes = uint64_t(job.prints.size()) * uint64_t(pframes) * 8;
+            if (bytes > kMaxPrintBytes)
+                throw std::runtime_error("printing " + std::to_string(job.prints.size()) + " plug-in chains over this length needs about " +
+                                         std::to_string(int(double(bytes) / double(1ull << 30) * 10) / 10.0).substr(0, 3) +
+                                         " GB of memory, more than the 4 GB it can hold. Export a shorter range, or fewer tracks at a time");
+            std::vector<int> level(raw.tracks.size(), 0);
+            for (int i : view.order)
+                for (int u = 0; u < int(raw.tracks.size()); ++u)
+                    if (i < int(level.size()) && view.feeds(u, i)) level[size_t(i)] = std::max(level[size_t(i)], level[size_t(u)] + 1);
+            const auto levelOf = [&](int i) { return i < 0 ? INT32_MAX : i < int(level.size()) ? level[size_t(i)] : 0; };
+            std::vector<ExportJob::Print> jobs = job.prints;
+            // The flow's order within a level, as the page: view.order, then Main last.
+            const auto orderOf = [&](int i) {
+                const auto it = std::find(view.order.begin(), view.order.end(), i);
+                return i < 0 ? INT32_MAX : int(it - view.order.begin());
+            };
+            std::stable_sort(jobs.begin(), jobs.end(), [&](const auto& a, const auto& b) {
+                return levelOf(a.index) != levelOf(b.index) ? levelOf(a.index) < levelOf(b.index) : orderOf(a.index) < orderOf(b.index);
+            });
+            std::vector<std::atomic<int64_t>> done(jobs.size());
+            for (auto& d : done) d.store(0);
+            std::atomic<bool> stopAll{false};
+            std::atomic<bool> stopping{false};
+            const auto tell = [&] {
+                double d = 0;
+                for (auto& x : done) d += double(x.load(std::memory_order_relaxed));
+                progress(0.02 + 0.48 * d / double(pframes) / double(jobs.size()));
+            };
+            for (size_t a = 0; a < jobs.size();) {
+                size_t b = a;
+                while (b < jobs.size() && levelOf(jobs[b].index) == levelOf(jobs[a].index)) ++b;
+                std::vector<std::vector<float>> outs(b - a);
+                std::string failed;
+                std::mutex fm;
+                std::atomic<size_t> next{a};
+                // A flag the chains watch: the person's cancel, or another chain of the level failing.
+                std::thread watcher([&] {
+                    while (!stopping.load()) {
+                        if (cancel.load()) stopAll.store(true);
+                        tell();
+                        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    }
+                });
+                std::vector<std::thread> pool;
+                const size_t n = std::min<size_t>(kPrintAtOnce, b - a);
+                for (size_t w = 0; w < n; ++w)
+                    pool.emplace_back([&] {
+                        for (size_t i; (i = next++) < b && !stopAll.load();) {
+                            try {
+                                outs[i - a] = printChain(*jobs[i].chain, jobs[i].index, view, &prints, at, pframes, job.bpm, job.sigNum,
+                                                         job.sigDen, stopAll, done[i]);
+                            } catch (const std::exception& e) {
+                                std::lock_guard<std::mutex> l(fm);
+                                if (failed.empty()) failed = e.what();
+                                stopAll.store(true);
+                            }
+                        }
+                    });
+                for (auto& t : pool) t.join();
+                stopping.store(true);
+                watcher.join();
+                stopping.store(false);
+                if (cancel.load()) throw std::runtime_error("cancelled");
+                if (!failed.empty()) throw std::runtime_error(failed);
+                // A level's prints go in together, once all of them are made: the next level hears them all.
+                for (size_t i = a; i < b; ++i) {
+                    auto& v = made[jobs[i].index] = std::move(outs[i - a]);
+                    if (jobs[i].index < 0) prints.master = v.data();
+                    else if (size_t(jobs[i].index) < prints.tracks.size()) prints.tracks[size_t(jobs[i].index)] = v.data();
+                }
+                a = b;
+            }
+        }
+        const daw::Prints* pp = printing ? &prints : nullptr;
+        res.tail = printing ? (job.untilSilent ? ringOut(made, at, pframes, job.end) : job.tail) : 0;
+        const int64_t length = job.end + res.tail - job.start;
+        const int rate = job.rate == 44100 ? 44100 : kRate;
+        res.frames = rate == kRate ? length : daw::Resampler::outFrames(length, kRate, rate);
+        const auto fmt = job.format == 1 ? daw::SampleFormat::Float32 : job.format == 2 ? daw::SampleFormat::Int16 : daw::SampleFormat::Int24;
+        const int bytesPer = job.format == 1 ? 4 : job.format == 2 ? 2 : 3;
+        if (uint64_t(res.frames) * 2 * uint64_t(bytesPer) + 4096 > 0xFFFFFFFFull)
+            throw std::runtime_error("the project is too long for one WAV file (4 GB). Export stems or a shorter loop");
+        std::error_code ec;
+        fs::create_directories(job.dir, ec);
+        if (ec) throw std::runtime_error("can't make the folder " + job.dir.string());
+        const double base = printing ? 0.5 : 0.02;
+
+        // ---- The passes, side by side ----
+        res.files.resize(job.passes.size());
+        std::vector<std::atomic<int64_t>> pdone(job.passes.size());
+        for (auto& d : pdone) d.store(0);
+        std::string failed;
+        std::mutex fm;
+        std::atomic<size_t> next{0};
+        std::atomic<bool> stop{false};
+        const auto pass = [&](size_t pi) {
+            const auto& p = job.passes[pi];
+            auto& f = res.files[pi];
+            f.key = p.key;
+            f.name = p.name;
+            f.path = job.dir / p.name;
+            daw::Exporter ex(daw::exportView(raw, p.track, job.heard ? daw::StemMode::AsHeard : daw::StemMode::ForMixing, job.masterGain),
+                             std::clamp(p.channels, 1, 2), job.end + res.tail, job.start, p.track < 0);
+            const int ch = ex.channels();
+            f.channels = ch;
+            std::unique_ptr<daw::Resampler> rs = rate < kRate ? std::make_unique<daw::Resampler>(kRate, rate, ch) : nullptr;
+            std::unique_ptr<daw::LoudnessMeter> meter = p.measure && ch == 2 ? std::make_unique<daw::LoudnessMeter>(rate) : nullptr;
+            uint8_t head[daw::kWavHeaderMax];
+            const int hn = daw::wavHeader(head, ch, rate, fmt, res.frames);
+            const std::vector<uint8_t> h = job.bext ? withChunk(head, hn, bextChunk(p.description, job.stampAt, rate, ch, bytesPer * 8, fmt == daw::SampleFormat::Float32))
+                                                    : std::vector<uint8_t>(head, head + hn);
+            std::ofstream file(f.path, std::ios::binary | std::ios::trunc);
+            if (!file) throw std::runtime_error("can't write " + f.path.string());
+            file.write(reinterpret_cast<const char*>(h.data()), std::streamsize(h.size()));
+            daw::EncodeStats stats;
+            constexpr int kChunk = 8192;
+            std::vector<float> l(kChunk), r(kChunk), rl, rr;
+            if (rs) rl.resize(size_t(rs->maxOut(kChunk)) * 2), rr.resize(rl.size());
+            std::vector<uint8_t> bytes(size_t(rs ? rl.size() : kChunk) * size_t(ch) * size_t(bytesPer));
+            int64_t written = 0;
+            bool flushed = false;
+            for (;;) {
+                if (cancel.load(std::memory_order_relaxed) || stop.load(std::memory_order_relaxed)) throw std::runtime_error("cancelled");
+                int n = ex.render(l.data(), r.data(), kChunk, pp);
+                const float *ol = l.data(), *orr = r.data();
+                if (rs) {
+                    const int room = int(rl.size());
+                    int got = n ? rs->process(l.data(), r.data(), n, rl.data(), rr.data(), room) : 0;
+                    if (!flushed && ex.position() >= ex.length()) {
+                        got += rs->flush(rl.data() + got, rr.data() + got, room - got);
+                        flushed = true;
+                    }
+                    if (n == 0 && got == 0) break;
+                    n = got, ol = rl.data(), orr = rr.data();
+                } else if (n == 0) {
+                    break;
+                }
+                if (n == 0) continue;
+                std::vector<float>* lp = rs ? &rl : &l;
+                std::vector<float>* rp = rs ? &rr : &r;
+                if (p.gain != 1.0f)
+                    for (int i = 0; i < n; ++i) (*lp)[size_t(i)] *= p.gain, (*rp)[size_t(i)] *= p.gain;
+                if (meter) meter->add(ol, orr, n);
+                const size_t nb = daw::encode(ol, orr, ch, n, fmt, 1.0f, bytes.data(), stats);
+                file.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(nb));
+                written += n;
+                pdone[pi].store(std::min(ex.position() - job.start, length), std::memory_order_relaxed);
+            }
+            if ((uint64_t(res.frames) * uint64_t(ch) * uint64_t(bytesPer)) % 2) file.put('\0');
+            file.close();  // a full disk shows here
+            if (!file) throw std::runtime_error("couldn't write " + f.name + ": is the disk full?");
+            f.peakDb = stats.peak > 0 ? 20 * std::log10(double(stats.peak)) : -INFINITY;
+            f.overs = stats.overs;
+            f.size = uint64_t(fs::file_size(f.path, ec));
+            if (meter) {
+                res.lufs = meter->integrated();
+                res.truePeak = meter->truePeakDb();
+                res.lra = meter->range();
+                res.samplePeak = meter->samplePeakDb();
+            }
+            (void)written;
+        };
+        {
+            std::atomic<bool> passing{true};
+            std::thread watcher([&] {
+                while (passing.load()) {
+                    double d = 0;
+                    for (auto& x : pdone) d += double(x.load(std::memory_order_relaxed));
+                    progress(base + (0.99 - base) * d / double(std::max<int64_t>(1, length)) / double(std::max<size_t>(1, job.passes.size())));
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                }
+            });
+            const unsigned n = std::max(1u, std::min<unsigned>({std::thread::hardware_concurrency(), 8u, unsigned(job.passes.size())}));
+            std::vector<std::thread> pool;
+            for (unsigned w = 0; w < n; ++w)
+                pool.emplace_back([&] {
+                    for (size_t i; (i = next++) < job.passes.size() && !stop.load();) {
+                        try {
+                            pass(i);
+                        } catch (const std::exception& e) {
+                            std::lock_guard<std::mutex> l(fm);
+                            if (failed.empty()) failed = e.what();
+                            stop.store(true);
+                        }
+                    }
+                });
+            for (auto& t : pool) t.join();
+            passing.store(false);
+            watcher.join();
+        }
+        if (cancel.load()) throw std::runtime_error("cancelled");
+        if (!failed.empty()) throw std::runtime_error(failed);
+        progress(1.0);
+    } catch (const std::exception& e) {
+        res.error = e.what();
+        // Nothing half written stays in Bounced Files.
+        std::error_code ec;
+        for (const auto& f : res.files)
+            if (!f.path.empty()) fs::remove(f.path, ec);
+        res.files.clear();
+    }
+    return res;
+}
+
+}  // namespace bridge

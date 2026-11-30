@@ -112,6 +112,23 @@ const message = z.discriminatedUnion("t", [
   z.object({ t: z.literal("songDownloaded"), req: z.int(), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))), size: z.optional(num), error: z.optional(z.string().check(z.maxLength(400))) }),
   z.object({ t: z.literal("songCopied"), req: z.int(), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))), name: z.optional(z.string().check(z.maxLength(500))), size: z.optional(num), error: z.optional(z.string().check(z.maxLength(400))) }),
   z.object({ t: z.literal("songCopying"), p: num }),
+  // Exports the app makes (Bridge.cpp handleExport): started; how far (0..1); the files in Bounced Files, read
+  // with openRead and their tokens. A level or peak of null is silence (-Infinity).
+  z.object({ t: z.literal("exportStarted"), req: z.int(), job: z.int(), dir: z.optional(z.string().check(z.maxLength(4096))) }),
+  z.object({ t: z.literal("exportProgress"), job: z.int(), p: num }),
+  z.object({
+    t: z.literal("exportDone"), req: z.optional(z.int()), job: z.int(), error: z.optional(z.string().check(z.maxLength(2000))),
+    dir: z.optional(z.string().check(z.maxLength(4096))), tail: z.optional(num), frames: z.optional(num),
+    files: z.array(z.object({
+      key: z.string().check(z.maxLength(100)), name: z.string().check(z.maxLength(500)), token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)),
+      channels: z.int(), peakDb: z.nullable(z.number()), overs: num, size: num,
+    })).check(z.maxLength(600)),
+    loudness: z.optional(z.object({ lufs: z.nullable(z.number()), truePeak: z.nullable(z.number()), lra: num, samplePeak: z.nullable(z.number()) })),
+    missing: z.optional(z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(5000))),
+    m4a: z.optional(z.object({ name: z.string().check(z.maxLength(500)), token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)), size: num })),
+    m4aError: z.optional(z.string().check(z.maxLength(400))),
+  }),
+  z.object({ t: z.literal("exportNoted"), req: z.int() }),
   // Ask Agent (../agentAsk.ts): Claude Code started on a comment; later how it ended.
   z.object({ t: z.literal("agentStarted"), req: z.int(), thread: str }),
   z.object({

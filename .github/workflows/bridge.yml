@@ -63,6 +63,7 @@ jobs:
       - run: build/app-server-test
       - run: build/remote-host-test
       - run: build/native-engine-test
+      - run: build/native-export-test
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless vst3,clap,test
         env:
@@ -74,6 +75,7 @@ jobs:
       - run: node bridge/tests/native-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/native-record-e2e.mjs build/daw-bridge-headless
       - run: node bridge/tests/song-folders-e2e.mjs build/daw-bridge-headless
+      - run: node bridge/tests/native-export-e2e.mjs build/daw-bridge-headless
       - run: |
           command -v zsh >/dev/null || sudo apt-get install -y zsh
           node bridge/tests/agent-ask-e2e.mjs build/daw-bridge-headless
@@ -126,6 +128,7 @@ jobs:
       - name: Native playback (W2), plug-ins in their own process, the sound output (none on CI runners)
         run: |
           build/Release/native-engine-test.exe
+          build/Release/native-export-test.exe
           build/Release/remote-host-test.exe 2000
           build/Release/native-out-test.exe
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"

@@ -37,6 +37,7 @@
 #import "WebUpdate.h"
 #import "Http.h"
 #include "PlayableCopy.h"
+#include "M4a.h"
 #import "AppBasics.h"
 
 namespace bridge {
@@ -595,6 +596,7 @@ static CGFloat panelHeight(CGFloat top) {
                         std::function<void(std::string, std::string)> done) {
         macPlayableCopy(dir, std::move(progress), std::move(done));
     };
+    p.m4a = macM4a;  // an export's AAC copy of the mix, made in the app (core/NativeExport.h)
     _bridge = std::make_unique<Bridge>(o, p);
     // Plug-ins in their own process (core/RemoteHost.h, redesign rec 8): made
     // in Togeda Plug-ins.app, so a crashing one never takes the window and the

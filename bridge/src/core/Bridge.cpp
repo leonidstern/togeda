@@ -1,5 +1,6 @@
 #include "Bridge.h"
 #include "Library.h"
+#include "NativeExport.h"
 
 #include <mbedtls/md.h>
 #ifdef _WIN32
@@ -25,6 +26,7 @@
 #include "Protocol.h"
 #if DAW_BRIDGE_NATIVE
 #include "daw/media.h"
+#include "daw/snapshot_io.h"
 #endif
 
 using nlohmann::json;
@@ -266,6 +268,34 @@ bool flag(const json& j, const char* key) {
 int indexField(const json& j, const char* key) {
     const double d = num(j, key, -1);
     return d >= 0 && d < 1e6 ? int(d) : -1;
+}
+
+// Warped clips' renders a page names ({renders: [{key, blob, map, mode, transpose, formants}]},
+// web/src/arrange/warp.ts RenderSpec): made in the app from the song's files with the same code.
+std::map<std::string, NativeEngine::Render> warpRenders(const json& msg) {
+    std::map<std::string, NativeEngine::Render> renders;
+    if (msg.contains("renders") && msg["renders"].is_array())
+        for (const auto& r : msg["renders"]) {
+            if (!r.is_object() || renders.size() >= 512) continue;
+            const std::string key = str(r, "key", 200), blob = str(r, "blob", 64);
+            if (key.rfind("warp:", 0) != 0 || blob.size() != 64 || !r.contains("map") || !r["map"].is_array()) continue;
+            const json& m = r["map"];
+            if (m.size() < 4 || m.size() > 200000 || m.size() % 2) continue;
+            NativeEngine::Render spec;
+            spec.blob = blob;
+            bool good = true;
+            for (size_t i = 0; i + 1 < m.size() && good; i += 2) {
+                good = m[i].is_number() && m[i + 1].is_number();
+                if (good) spec.map.push_back({m[i].get<double>(), m[i + 1].get<double>()});
+            }
+            if (!good) continue;
+            const int mode = int(whole(r, "mode", 0, 0, 2));
+            spec.settings.mode = mode == 1 ? daw::media::WarpMode::Repitch : mode == 2 ? daw::media::WarpMode::Beats : daw::media::WarpMode::Complex;
+            spec.settings.transpose = std::clamp(num(r, "transpose", 0), -48.0, 48.0);
+            spec.settings.formants = flag(r, "formants");
+            renders[key] = std::move(spec);
+        }
+    return renders;
 }
 
 }  // namespace
@@ -676,6 +706,8 @@ void Bridge::onOpen(Connection::Ptr c) {
 #endif
                    if (platform_.download) can.push_back("songDownload");
                    if (platform_.playableCopy) can.push_back("songPlayableCopy");
+                   if (songs_) can.push_back("exportRun");  // mixes and stems made here (NativeExport.h)
+                   if (songs_ && platform_.m4a) can.push_back("exportM4a");
                    return can;
                }()}});
     if (platform_.changed) platform_.changed();
@@ -695,6 +727,8 @@ void Bridge::onClose(Connection::Ptr c) {
         if (platform_.songFolder) platform_.songFolder("");
     }
     if (nativeConn_ == c->id) nativeOff();  // the window closed: the native engine stops
+    for (auto& [id, e] : exports_)          // ... and so do its exports
+        if (e.conn == c->id) e.cancel->store(true);
     if (uploadsPausedBy_ == c->id) {         // ... and uploads go on without it
         uploadsPausedBy_ = 0;
         if (uploads_) uploads_->setPaused(false);
@@ -816,6 +850,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     if (handleQuick(sp, t, msg)) return;
     if (handleUploads(sp, t, msg)) return;
     if (handleAgents(sp, t, msg)) return;
+    if (handleExport(sp, t, msg)) return;
     if (handleNative(sp, t, msg)) return;
     if (handleMidi(sp, t, msg)) return;
     if (handleHardware(sp, t, msg)) return;
@@ -1394,28 +1429,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         std::vector<uint8_t> bytes;
         if (!base64Decode(str(msg, "snap", 64u << 20), bytes)) return fail("native", "The project didn't arrive whole.");
         // Warped clips' renders: made in the app from the song's files (web/src/arrange/warp.ts RenderSpec).
-        std::map<std::string, NativeEngine::Render> renders;
-        if (msg.contains("renders") && msg["renders"].is_array())
-            for (const auto& r : msg["renders"]) {
-                if (!r.is_object() || renders.size() >= 512) continue;
-                const std::string key = str(r, "key", 200), blob = str(r, "blob", 64);
-                if (key.rfind("warp:", 0) != 0 || blob.size() != 64 || !r.contains("map") || !r["map"].is_array()) continue;
-                const json& m = r["map"];
-                if (m.size() < 4 || m.size() > 200000 || m.size() % 2) continue;
-                NativeEngine::Render spec;
-                spec.blob = blob;
-                bool good = true;
-                for (size_t i = 0; i + 1 < m.size() && good; i += 2) {
-                    good = m[i].is_number() && m[i + 1].is_number();
-                    if (good) spec.map.push_back({m[i].get<double>(), m[i + 1].get<double>()});
-                }
-                if (!good) continue;
-                const int mode = int(whole(r, "mode", 0, 0, 2));
-                spec.settings.mode = mode == 1 ? daw::media::WarpMode::Repitch : mode == 2 ? daw::media::WarpMode::Beats : daw::media::WarpMode::Complex;
-                spec.settings.transpose = std::clamp(num(r, "transpose", 0), -48.0, 48.0);
-                spec.settings.formants = flag(r, "formants");
-                renders[key] = std::move(spec);
-            }
+        const std::map<std::string, NativeEngine::Render> renders = warpRenders(msg);
         std::vector<std::pair<int, std::string>> sources;
         if (msg.contains("sources") && msg["sources"].is_array())
             for (const auto& e : msg["sources"]) {
@@ -2235,6 +2249,228 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
     }).detach();
     return true;
 #endif
+}
+
+// ---------- Exports made in the app (NativeExport.h; Leo 2026-11-30, "do 1 and 3 do more native") ----------
+//
+//   exportRun {project, snap (base64 ESN1 from Engine.prepareExport), sources: [[engine source id, sha256 or
+//              render key]], renders (as nativeSong), start, end, tail, untilSilent, prints: [[engine track index
+//              (-1 Main), render chain's track id]], bpm, num, den, passes: [{key, name, track, channels, measure,
+//              gain, description}], heard, master, format (0 24-bit, 1 float, 2 16-bit), rate, bext, stampAt,
+//              folder (stems: a folder of their own in Bounced Files), m4a (an AAC copy of the mix)}
+//     -> exportStarted {req, job}, exportProgress {job, p} a few times a second, then
+//        exportDone {job, error?, dir, files: [{key, name, token, channels, peakDb, overs, size}], tail, frames,
+//                    loudness: {lufs, truePeak, lra, samplePeak}, missing: [sha256], m4a?: {name, token, size}}
+//   exportCancel {job}               stops it soon after: exportDone {error: "cancelled"}
+//   exportNote {project, folder?, name, text}   a text file beside the export (Session info.txt)
+//   exportReveal {token, folder?}               Show in Finder: the file written, or its folder
+//
+// The page loads the render chains (render:<n>:<track>) first, as for its own prints, and lets them go after
+// exportDone. Only the Togeda window, into its project's Bounced Files; outboard gear stays on the page's path.
+
+namespace {
+std::string u8(const fs::path& p) {
+    const auto u = p.u8string();
+    return std::string(u.begin(), u.end());
+}
+// A file or folder name not taken in dir yet: "Name.wav", else "Name 2.wav", "Name 3.wav"...
+std::string freeName(const fs::path& dir, const std::string& name) {
+    std::error_code ec;
+    const fs::path n = fs::u8path(name);
+    const std::string stem = n.has_extension() ? u8(n.stem()) : name, ext = n.has_extension() ? u8(n.extension()) : "";
+    std::string out = name;
+    for (int k = 2; fs::exists(dir / fs::u8path(out), ec) && k < 10000; ++k) out = stem + " " + std::to_string(k) + ext;
+    return out;
+}
+double finite(double v, double def) { return std::isfinite(v) ? v : def; }
+}  // namespace
+
+bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json& msg) {
+    if (t != "exportRun" && t != "exportCancel" && t != "exportNote" && t != "exportReveal") return false;
+    Session& s = *sp;
+    const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
+    const auto fail = [&](const std::string& code, const std::string& text) {
+        send(s, {{"t", "error"}, {"code", code}, {"for", t}, {"message", text}, {"req", req}});
+        return true;
+    };
+    if (!songs_ || options_.appOrigin.empty() || s.conn->origin != options_.appOrigin)
+        return fail("unsupported", "Only the Togeda app exports into a project's folder.");
+    if (t == "exportCancel") {
+        const auto it = exports_.find(int(whole(msg, "job", 0, 0, 1 << 30)));
+        if (it != exports_.end()) it->second.cancel->store(true);
+        return true;
+    }
+    // Show in Finder: a file this app's export wrote (its token), or with `folder` the folder it's in.
+    if (t == "exportReveal") {
+        const auto it = offers_.find(str(msg, "token", 64));
+        if (it == offers_.end() || it->second.kind != "bounce") return fail("unknown", "That file isn't there any more.");
+        if (platform_.reveal) platform_.reveal(u8(flag(msg, "folder") ? it->second.file.parent_path() : it->second.file));
+        return true;
+    }
+    const std::string project = str(msg, "project", 100), folder = str(msg, "folder", 200);
+    const fs::path song = songs_->folder(project);
+    if (song.empty()) return fail("song-folder", "The project has no folder on this Mac yet.");
+    if (!folder.empty() && !plainName(folder)) return fail("bad-request", "That folder name can't be used.");
+    const fs::path bounced = song / "Bounced Files";
+    if (t == "exportNote") {
+        const std::string name = str(msg, "name", 200), text = str(msg, "text", 1u << 20);
+        if (!plainName(name)) return fail("bad-request", "That file name can't be used.");
+        std::error_code ec;
+        const fs::path dir = folder.empty() ? bounced : bounced / fs::u8path(folder);
+        fs::create_directories(dir, ec);
+        std::ofstream f(dir / fs::u8path(name), std::ios::binary | std::ios::trunc);
+        f << text;
+        if (!f) return fail("write", "Couldn't write " + name + ".");
+        return send(s, {{"t", "exportNoted"}, {"req", req}}), true;
+    }
+    if (!exports_.empty()) return fail("busy", "An export is still running. Try again when it's done.");
+    auto job = std::make_shared<ExportJob>();
+    if (!base64Decode(str(msg, "snap", 64u << 20), job->snapshot) || job->snapshot.empty())
+        return fail("native", "The project didn't arrive whole.");
+    const auto renders = warpRenders(msg);
+    // Only the files the export's clips play (the page's engine holds others too).
+    std::set<int> used;
+    {
+        daw::Snapshot snap;
+        if (!daw::readSnapshot(job->snapshot.data(), job->snapshot.size(), snap)) return fail("native", "The project didn't arrive whole.");
+        for (const auto& c : snap.clips) used.insert(c.source);
+    }
+    std::vector<std::string> missing;
+    if (msg.contains("sources") && msg["sources"].is_array())
+        for (const auto& e : msg["sources"]) {
+            if (!e.is_array() || e.size() != 2 || !e[0].is_number_integer() || !e[1].is_string()) continue;
+            const int64_t id = e[0].get<int64_t>();
+            const std::string key = e[1].get<std::string>();
+            if (id < 0 || id >= 4096 || !used.count(int(id))) continue;
+            ExportJob::Source src;
+            src.id = int(id);
+            const auto r = renders.find(key);
+            if (r != renders.end()) {
+                src.hash = r->second.blob;
+                src.warp = true;
+                src.map = r->second.map;
+                src.settings = r->second.settings;
+            } else if (key.size() == 64) {
+                src.hash = key;
+            } else {
+                continue;
+            }
+            src.file = songs_->audioFile(project, src.hash);
+            if (src.file.empty() && std::find(missing.begin(), missing.end(), src.hash) == missing.end()) missing.push_back(src.hash);
+            job->sources.push_back(std::move(src));
+        }
+    // A file not copied into the folder yet: the page's own export has it (it says so, and goes on in the page).
+    if (!missing.empty())
+        return send(s, {{"t", "exportDone"}, {"req", req}, {"job", 0}, {"error", "missing"}, {"missing", missing}, {"files", json::array()}}), true;
+    job->start = whole(msg, "start", 0, 0, kMaxFrames53);
+    job->end = whole(msg, "end", 0, 0, kMaxFrames53);
+    job->tail = whole(msg, "tail", 0, 0, 60 * 48000);
+    job->untilSilent = flag(msg, "untilSilent");
+    job->bpm = std::clamp(finite(num(msg, "bpm", 120), 120), 1.0, 999.0);
+    job->sigNum = int(whole(msg, "num", 4, 1, 64));
+    job->sigDen = int(whole(msg, "den", 4, 1, 64));
+    job->heard = flag(msg, "heard");
+    job->masterGain = float(std::clamp(finite(num(msg, "master", 1), 1), 0.0, 16.0));
+    job->format = int(whole(msg, "format", 0, 0, 2));
+    job->rate = whole(msg, "rate", 48000, 0, 48000) == 44100 ? 44100 : 48000;
+    job->bext = flag(msg, "bext");
+    job->stampAt = std::max(0.0, finite(num(msg, "stampAt", 0), 0));
+    if (msg.contains("prints") && msg["prints"].is_array())
+        for (const auto& e : msg["prints"]) {
+            if (!e.is_array() || e.size() != 2 || !e[0].is_number_integer() || !e[1].is_string()) return fail("bad-request", "A print is missing.");
+            const int64_t index = e[0].get<int64_t>();
+            const std::string track = e[1].get<std::string>();
+            const auto it = s.tracks.find(track);
+            if (index < -1 || index >= daw::kMaxTracks || track.rfind("render:", 0) != 0 || it == s.tracks.end() || !it->second.chain)
+                return fail("bad-request", "A plug-in chain to print isn't loaded.");
+            if (!it->second.creating.empty() || !it->second.errors.empty())
+                return fail("plugins", "The plug-ins to print aren't all loaded.");
+            for (const auto& slot : it->second.chain->slots()) {
+                if (dynamic_cast<HardwareControl*>(slot->plugin.get())) return fail("gear", "Outboard gear prints in real time, in the page.");
+                if (slot->stopped.load(std::memory_order_acquire)) return fail("plugins", slot->name + " stopped working.");
+            }
+            job->prints.push_back({int(index), it->second.chain});
+        }
+    if (msg.contains("passes") && msg["passes"].is_array())
+        for (const auto& p : msg["passes"]) {
+            if (!p.is_object() || job->passes.size() >= 512) continue;
+            ExportJob::Pass pass;
+            pass.key = str(p, "key", 100);
+            pass.name = str(p, "name", 250);
+            pass.track = int(whole(p, "track", -1, -1, daw::kMaxTracks - 1));
+            pass.channels = int(whole(p, "channels", 2, 1, 2));
+            pass.measure = flag(p, "measure");
+            pass.gain = float(std::clamp(finite(num(p, "gain", 1), 1), 0.0, 16.0));
+            pass.description = str(p, "description", 256);
+            const fs::path n = fs::u8path(pass.name);
+            if (!plainName(pass.name) || n.extension() != ".wav") return fail("bad-request", "That file name can't be used.");
+            job->passes.push_back(std::move(pass));
+        }
+    if (job->passes.empty() || job->end <= job->start) return fail("bad-request", "There is no audio to export.");
+    std::error_code ec;
+    fs::create_directories(bounced, ec);
+    // Stems go in a folder of their own; one file, straight into Bounced Files. Nothing already there is replaced.
+    job->dir = folder.empty() ? bounced : bounced / fs::u8path(freeName(bounced, folder));
+    if (folder.empty())
+        for (auto& p : job->passes) p.name = freeName(bounced, p.name);
+    const bool m4a = flag(msg, "m4a") && platform_.m4a;
+
+    const int id = nextExport_++;
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    exports_[id] = {s.conn->id, cancel};
+    send(s, {{"t", "exportStarted"}, {"req", req}, {"job", id}, {"dir", u8(job->dir)}});
+    auto onMain = onMain_;
+    const int conn = s.conn->id;
+    auto toM4a = platform_.m4a;
+    std::thread([this, onMain, job, cancel, id, conn, m4a, toM4a]() mutable {
+        auto last = std::make_shared<std::atomic<double>>(0);
+        const auto progress = [&, last](double p) {
+            const double now = double(nowMs());
+            if (now - last->load() < 250 && p < 1) return;
+            last->store(now);
+            onMain([this, conn, id, p] {
+                if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, {{"t", "exportProgress"}, {"job", id}, {"p", p}});
+            });
+        };
+        ExportOut out = runExport(*job, progress, *cancel);
+        json done = {{"t", "exportDone"}, {"job", id}, {"dir", u8(job->dir)}, {"tail", out.tail}, {"frames", out.frames}};
+        const auto dbJson = [](double v) { return std::isfinite(v) ? json(v) : json(nullptr); };  // -inf: null
+        if (!out.error.empty()) {
+            done["error"] = out.error;
+            if (!out.missing.empty()) done["missing"] = out.missing;
+        }
+        json files = json::array();
+        for (const auto& f : out.files)
+            files.push_back({{"key", f.key}, {"name", f.name}, {"path", u8(f.path)}, {"channels", f.channels},
+                             {"peakDb", dbJson(f.peakDb)}, {"overs", f.overs}, {"size", f.size}});
+        done["files"] = files;
+        done["loudness"] = {{"lufs", dbJson(out.lufs)}, {"truePeak", dbJson(out.truePeak)}, {"lra", out.lra}, {"samplePeak", dbJson(out.samplePeak)}};
+        // The mix's AAC copy beside it (Apple's encoder on a Mac).
+        if (out.error.empty() && m4a && toM4a)
+            for (const auto& f : out.files)
+                if (f.key == "mix") {
+                    const fs::path to = f.path.parent_path() / fs::u8path(freeName(f.path.parent_path(), u8(f.path.stem()) + ".m4a"));
+                    const std::string why = cancel->load() ? "cancelled" : toM4a(u8(f.path), u8(to));
+                    std::error_code ec;
+                    if (why.empty()) done["m4a"] = {{"name", u8(to.filename())}, {"path", u8(to)}, {"size", uint64_t(fs::file_size(to, ec))}};
+                    else done["m4aError"] = why;
+                }
+        onMain([this, conn, id, done, job = std::move(job)]() mutable {
+            exports_.erase(id);
+            // Tokens to read what was written (Add Mix to Project, the page's M4A when the app made none).
+            const auto offer = [&](json& f) {
+                Offer o{randomHex(12), "bounce", f["name"].get<std::string>(), fs::u8path(f["path"].get<std::string>())};
+                offers_[o.token] = o;
+                f["token"] = o.token;
+                f.erase("path");
+            };
+            for (auto& f : done["files"]) offer(f);
+            if (done.contains("m4a")) offer(done["m4a"]);
+            job.reset();  // the render chains' last hold here, on the main thread
+            if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, done);
+        });
+    }).detach();
+    return true;
 }
 
 // ---------- Uploads from the project's folder (Uploads.h, cloud upload pick 6) ----------

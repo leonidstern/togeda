@@ -9,7 +9,7 @@ import { DEFAULT_FADE_FRAMES, instrumentOf, isWarped, Model, playedIn, type Note
 import { dbToPos } from "./values";
 import { Media, RATE } from "./media";
 import { STREAMING } from "./features";
-import { Warps, type LiveWarp } from "./warp";
+import { Warps, type LiveWarp, type RenderSpec } from "./warp";
 import { AHEAD_S, CUE_S, SLOTS, Streamer, type DiskSpan } from "./streamer";
 import { SnapshotWriter } from "./snapshot";
 import type { NativeOut } from "./native";
@@ -539,10 +539,20 @@ export class Engine {
     const m = this.mod;
     if (!m) return null;
     // The engine turned the snapshot down: no export pass may run on whatever it held before (callers say it isn't ready).
-    if (this.publish(m, model.reading(() => this.fill(m, model, media, { solo: new Set(), audition: null, until }, (t) => dbToGain(t.volumeDb), new Map())), 1) < 0) return null;
+    const w = model.reading(() => this.fill(m, model, media, { solo: new Set(), audition: null, until }, (t) => dbToGain(t.volumeDb), new Map()));
+    if (this.publish(m, w, 1) < 0) return null;
     this.exportIndex = new Map(this.trackIndex);
+    // The same snapshot for an export the app makes (../nativeExport.ts): its bytes, which source is which file, warped renders.
+    const keys = [...this.sources.keys()];
+    this.exportSnap = {
+      snap: w.bytes().slice(),
+      sources: [...this.sources].map(([hash, v]): [number, string] => [v.id, hash]),
+      renders: keys.filter((k) => k.startsWith("warp:")).flatMap((k) => this.warps.renderSpec(media, k) ?? []),
+    };
     return m;
   }
+  /** The last prepareExport's snapshot as the app's export takes it (bridge exportRun). */
+  exportSnap: { snap: Uint8Array; sources: [number, string][]; renders: RenderSpec[] } | null = null;
   trackIndexOf(trackId: string): number | undefined { return this.trackIndex.get(trackId); }
   /** Where a track is in the export snapshot: playback rebuilds trackIndex while a long export or commit runs. */
   private exportIndex = new Map<string, number>();

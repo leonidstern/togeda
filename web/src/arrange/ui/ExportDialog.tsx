@@ -15,7 +15,7 @@ import { writeDawproject } from "../dawproject/write";
 import { fxState, loadFxState } from "../fxstates";
 import {
   download, exportFileName, fmtDb, formatBytes, frameSpan, m4aName, missingAudio, outName, pack, packVideo, pictureSpan, quickAudio, rangeLabel, rangeTicks, releaseExport, render,
-  shareFrames,
+  sessionInfo, shareFrames,
   stemNames, stemSkip, withPlugins, type ExportContext, type ExportOptions,
 } from "../export";
 import { readSource, type MovSource } from "../movwrite";
@@ -28,6 +28,7 @@ import { RATE } from "../media";
 import { chains, exportJob } from "../prints";
 import { isHardware } from "./Hardware";
 import { holdReload } from "../../update";
+import { inWinApp } from "../../app";
 import { BRIDGE } from "../bridge/name";
 import { useApp } from "./ctx";
 import { gbText } from "./OriginalsBar";
@@ -136,7 +137,8 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const [detail, setDetail] = useState<ReactNode>(null);
   const [progress, setProgress] = useState(0);
   const result = useRef<Result | null>(null);
-  const saved = useRef<{ name: string; mix: Blob | null } | null>(null);
+  // The mix to add to Project Audio: its data, or (made in the app) a token to read it from Bounced Files.
+  const saved = useRef<{ name: string; mix: Blob | null; token?: string } | null>(null);
   // The files stay while this window is open: "Add Mix to Project Audio"
   // reads the mix from them (test 2026-10-28: removed after a minute, the add
   // failed). Closing it lets them go, once the download has had time.
@@ -204,10 +206,14 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const autoName = exportFileName(ctx, opts);
 
   // ---------- Export ----------
-  const addToProject = async (name: string, blob: Blob) => {
+  const addToProject = async (name: string, blob: Blob | null, token?: string) => {
     if (!ctx.addToProject) return;
     setAdded("adding");
-    try { await ctx.addToProject(new File([blob], name, { type: "audio/wav" })); setAdded("yes"); } catch { setAdded("no"); }
+    try {
+      const data = blob ?? new Blob([await ctx.bridge!.openRead(token!) as BlobPart]);
+      await ctx.addToProject(new File([data], name, { type: "audio/wav" }));
+      setAdded("yes");
+    } catch { setAdded("no"); }
   };
 
   // After a video: its loudness against the target, with a turn-down when it's louder.
@@ -229,6 +235,40 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         Turn Down {lu(over)} and Export Again</Push>}
     </div>);
     setStage("done");
+  };
+
+  // Made in the app (../nativeExport.ts): the files are already in the project's Bounced Files; stems get their
+  // Session info.txt beside them, and Show in Finder points at them.
+  const finishInApp = (o: ExportOptions, r: Result, miss: typeof missing) => {
+    const app = r.inApp!, mix = r.files.find((f) => f.key === "mix");
+    const shown = app.folder ?? mix?.name ?? "";
+    const first = r.files[0]?.token;
+    if (o.kind === "stems" && app.folder && ctx.projectId)
+      void ctx.bridge?.exportNote(ctx.projectId, app.folder, "Session info.txt", sessionInfo(ctx, o, r.files, r.loudness, r.frames, miss, r.tail, r.rate)).catch(() => {});
+    held.current = null;
+    saved.current = mix?.token ? { name: mix.name, mix: null, token: mix.token } : null;
+    setAdded("no");
+    if (addMix && mix?.token) void addToProject(mix.name, null, mix.token);
+    const l = r.loudness;
+    setDetail(<div className={ok} data-in-app>
+      <div className="flex flex-wrap items-center gap-2">
+        <b className="flex-1 min-w-0">Saved {shown} in Bounced Files</b>
+        {first && <Push small className={square} data-act="reveal" onPress={() => ctx.bridge?.send({ t: "exportReveal", token: first, folder: !!app.folder })}>
+          {inWinApp ? "Show in File Explorer" : "Show in Finder"}</Push>}
+      </div>
+      <div className="grid grid-cols-[auto_1fr] gap-x-3 mt-1 tabular-nums">
+        <span className="text-text2">Integrated</span><span>{fmtDb(l.lufs, "LUFS")}</span>
+        <span className="text-text2">True peak</span><span>{fmtDb(l.truePeak, "dBTP")}</span>
+        <span className="text-text2">Loudness range</span><span>{l.lra.toFixed(1)} LU</span>
+        <span className="text-text2">Length</span><span>{clock(r.frames / r.rate)}{r.tail ? `, with a ${(r.tail / RATE).toFixed(1)} s tail` : ""}</span>
+      </div>
+      {app.m4aError && <p className="m-0 mt-1.5 text-xs">The M4A copy wasn't made: {app.m4aError}.</p>}
+      {o.kind === "mix" && l.truePeak > -1 && <p className="m-0 mt-1.5 text-text2 text-xs">True peak is above −1 dBTP. That is fine if the mastering engineer expects it; peaks around −6 to −3 dBFS leave them room.</p>}
+    </div>);
+    setStage("done");
+    (window as unknown as { __lastExport?: unknown }).__lastExport = { name: shown, inApp: app, loudness: l, tail: r.tail, rate: r.rate,
+      m4a: app.m4a ? { name: app.m4a.name, size: app.m4a.size } : null,
+      files: r.files.map((f) => ({ name: f.name, channels: f.channels, frames: f.frames, peakDb: f.peakDb, overs: f.overs, gainDb: f.gainDb, size: f.size, token: f.token })) };
   };
 
   const finish = (o: ExportOptions, r: Result, miss: typeof missing) => {
@@ -261,6 +301,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       }, (e: unknown) => { setStage("setup"); setDetail(<div className={warn}>Couldn't write the movie: {e instanceof Error ? e.message : String(e)}.</div>); });
       return;
     }
+    if (r.inApp) { finishInApp(o, r, miss); return; }
     const out = pack(ctx, o, r, miss);
     download(out.name, out.blob);
     if (o.kind === "mix" && r.m4a) download(m4aName(ctx, o), r.m4a.data);
@@ -616,9 +657,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             className="flex-1 h-1 rounded-1 bg-seg overflow-hidden"><div className="h-full bg-accent" style={{ width: `${progress * 100}%` }} /></div>
           <span className="text-text2 text-xs tabular-nums w-9 text-right">{Math.round(progress * 100)}%</span>
         </> : stage === "done" ? <span className="flex-1 text-sm text-text2">
-            {saved.current?.mix && canAdd && (added === "yes" ? "Added the mix to Project Audio."
+            {(saved.current?.mix || saved.current?.token) && canAdd && (added === "yes" ? "Added the mix to Project Audio."
               : added === "adding" ? "Adding the mix to Project Audio…"
-              : <Push small className={square} data-act="add-mix" onPress={() => void addToProject(saved.current!.name, saved.current!.mix!)}>Add Mix to Project Audio</Push>)}
+              : <Push small className={square} data-act="add-mix" onPress={() => void addToProject(saved.current!.name, saved.current!.mix, saved.current!.token)}>Add Mix to Project Audio</Push>)}
           </span>
           : <>
             {!asFile && !video && <Checkbox className="text-sm mr-auto" data-act="add-mix-check" isSelected={addMix && canAdd} isDisabled={busy || !canAdd} onChange={setAddMix}>

@@ -62,6 +62,9 @@ struct Platform {
     std::function<void(const std::string& dir, std::function<void(double)> progress,
                        std::function<void(std::string path, std::string error)> done)>
         playableCopy;
+    // An AAC copy (256 kbps .m4a) of a WAV, on the calling thread: "" when written, else why not. The Mac app's
+    // AudioToolbox (mac/M4a.h); unset: the page makes the M4A from the WAV itself.
+    std::function<std::string(const std::string& wav, const std::string& m4a)> m4a;
 };
 
 struct BridgeOptions {
@@ -265,6 +268,14 @@ private:
     // Ask Agent (Leo 2026-11-28, "try it"): Claude Code run headless on a project's folder for one comment.
     std::map<std::string, std::shared_ptr<std::atomic<bool>>> agentRuns_;  // thread -> its cancel flag, while it runs
     bool handleAgents(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
+    // Mixes and stems made in the app (NativeExport.h): the one running, by job id.
+    struct ExportRun {
+        int conn = 0;
+        std::shared_ptr<std::atomic<bool>> cancel;
+    };
+    std::map<int, ExportRun> exports_;
+    int nextExport_ = 1;
+    bool handleExport(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // The native engine (NativeEngine.h): the Togeda window's Playback Engine, Mac first.
 #if DAW_BRIDGE_NATIVE
     std::unique_ptr<NativeEngine> native_;

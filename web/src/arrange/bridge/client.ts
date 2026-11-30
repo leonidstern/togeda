@@ -18,6 +18,9 @@ import { fxState, loadFxState } from "../fxstates";
 import { fxOff, type FxParamInfo, type FxSlot, type Model, type Track } from "../model";
 import { catalogSeen } from "./catalog";
 import type { BridgeMessage, HardwareStatus, NativeOutInfo } from "./messages";
+
+/** How an export the app made ended (exportRun). */
+export type ExportDone = Extract<BridgeMessage, { t: "exportDone" }>;
 import type { FromWorker, LinkStats, ToWorker } from "./worker";
 import { BRIDGE, BRIDGE_START } from "./name";
 import { keepPrint, printKey, readPrint } from "./printCache";
@@ -359,6 +362,8 @@ export class BridgeClient {
       this.adding?.(null);
       this.adding = null;
       for (const r of [...this.renders.values()]) r.fail(new Error(`${BRIDGE_START} closed the connection.`));
+      // The app stops an export whose window's connection went (Bridge::onClose).
+      for (const [job, e] of [...this.exportJobs]) e.done({ t: "exportDone", job, error: `${BRIDGE_START} closed the connection.`, files: [] } as ExportDone);
       this.syncLinks();
       return this.change(undefined, was === "off" ? "" : `${BRIDGE_START} closed the connection. Tracks play without their plug-ins.`);
     }
@@ -574,6 +579,21 @@ export class BridgeClient {
         return;
       case "songCopying":
         this.onCopying(msg.p);
+        return;
+      case "exportProgress":
+        this.exportJobs.get(msg.job)?.progress(msg.p);
+        return;
+      case "exportDone": {
+        if (msg.req !== undefined && this.waiting.has(msg.req)) { this.waiting.get(msg.req)!.ok(msg); this.waiting.delete(msg.req); return; }
+        const e = this.exportJobs.get(msg.job);
+        if (e) e.done(msg);
+        else this.exportEarly.set(msg.job, msg);
+        return;
+      }
+      case "exportStarted":
+      case "exportNoted":
+        this.waiting.get(msg.req)?.ok(msg);
+        this.waiting.delete(msg.req);
         return;
       case "uploads":
         if (msg.req !== undefined) { this.waiting.get(msg.req)?.ok(msg); this.waiting.delete(msg.req); }
@@ -1143,19 +1163,7 @@ export class BridgeClient {
     const abort = () => fail(new Error("Render canceled."));
     o.signal?.addEventListener("abort", abort);
     try {
-      // Settings stored by hash come from the bucket first (fxstates.ts).
-      // Plug-in automation (the lanes in Read), at the render's timeline frames.
-      const renderAuto = t && this.model ? fxAutomation(this.model, t.id) : {};
-      // Each plug-in as it plays now (Leo 2026-11-28, "its not what in togeda"): the live chain's settings, read
-      // from the plug-in itself, so a patch loaded in its own window a moment ago prints too. Its kept parameter
-      // values stay out then (the settings hold them). Saved settings only for a plug-in not playing here.
-      const live = (key: string) => this.chains.get(trackId)?.slots.some((x) => x.key === key && x.status === "ok")
-        ? this.slotState(trackId, key).then((r) => r.data || null, () => null) : Promise.resolve(null); // an empty blob: none
-      const slots = o.chain ? o.chain.slots.map((s) => ({ ...s, bypass: false })) : await Promise.all(t!.fx.map(async (s: FxSlot) => {
-        const now = await live(s.key);
-        return { key: s.key, plugin: s.plugin, bypass: fxOff(t!, s), by: s.by, params: now !== null ? {} : s.params, auto: renderAuto[s.key] ?? {},
-          state: now ?? (s.stateHash ? (await loadFxState(this.project.id, s.stateHash)) ?? s.state : s.state) };
-      }));
+      const slots = o.chain ? o.chain.slots.map((s) => ({ ...s, bypass: false })) : await this.printSlots(t!);
       // The print cache (Leo 2026-11-29, speed recs 1 and 2): the dry input and the notes are read first, and a print
       // of this same chain with this same input comes from the browser's files without loading a plug-in. Outboard
       // gear plays in real time and is never kept; neither is a print too long to hold twice (about 11 minutes).
@@ -1265,6 +1273,92 @@ export class BridgeClient {
       if (stream >= 0) this.post({ type: "render", stream, on: false });
       this.send({ t: "unchain", track: id });
     }
+  }
+
+  /** A track's slots for a print: settings stored by hash come from the bucket first (fxstates.ts), plug-in
+   *  automation (the lanes in Read) goes along at the print's timeline frames. */
+  private printSlots(t: Track) {
+    const renderAuto = this.model ? fxAutomation(this.model, t.id) : {};
+    // Each plug-in as it plays now (Leo 2026-11-28, "its not what in togeda"): the live chain's settings, read
+    // from the plug-in itself, so a patch loaded in its own window a moment ago prints too. Its kept parameter
+    // values stay out then (the settings hold them). Saved settings only for a plug-in not playing here.
+    const live = (key: string) => this.chains.get(t.id)?.slots.some((x) => x.key === key && x.status === "ok")
+      ? this.slotState(t.id, key).then((r) => r.data || null, () => null) : Promise.resolve(null); // an empty blob: none
+    return Promise.all(t.fx.map(async (s: FxSlot) => {
+      const now = await live(s.key);
+      return { key: s.key, plugin: s.plugin, bypass: fxOff(t, s), by: s.by, params: now !== null ? {} : s.params, auto: renderAuto[s.key] ?? {},
+        state: now ?? (s.stateHash ? (await loadFxState(this.project.id, s.stateHash)) ?? s.state : s.state) };
+    }));
+  }
+
+  /**
+   * A copy of a track's (or Main's) chain for an export the app makes itself (exportRun): loaded beside the
+   * playing one as render() loads its own, but fed by the app. Resolves with its track id once every plug-in is
+   * ready; rejects naming a plug-in that isn't installed or doesn't load. unloadPrint lets it go.
+   */
+  async loadPrint(trackId: string, signal?: AbortSignal): Promise<string> {
+    const t = this.model?.fxTracks().find((x) => x.id === trackId);
+    if (!t) throw new Error("That track has no plug-ins.");
+    if (this.state !== "ready") throw new Error(`${BRIDGE_START} isn't connected, so these plug-ins can't render.`);
+    const id = `${RENDER}${this.nextRender++}:${trackId}`;
+    const slots = await this.printSlots(t);
+    try {
+      await new Promise<void>((ok, no) => {
+        const timer = setTimeout(() => no(new Error(`${BRIDGE_START} took too long to load the plug-ins.`)), 120_000);
+        const end = (e?: Error) => { clearTimeout(timer); signal?.removeEventListener("abort", abort); if (e) no(e); else ok(); };
+        const abort = () => end(new Error("cancelled"));
+        signal?.addEventListener("abort", abort);
+        this.renders.set(id, {
+          chain: (m) => {
+            const bad = m.slots.filter((x) => x.status !== "ok" && x.status !== "loading");
+            if (bad.length) return end(new Error(bad.map(notUsable).join("; ")));
+            if (m.slots.every((x) => x.status === "ok")) end();
+          },
+          block: () => {},
+          fail: (e) => end(e),
+        });
+        if (signal?.aborted) return abort();
+        this.send({ t: "chain", track: id, trackName: `${t.name} (render)`, project: this.project.id, projectName: this.project.name, rate: 48000, slots });
+      });
+    } catch (e) {
+      this.unloadPrint(id);
+      throw e;
+    }
+    return id;
+  }
+  unloadPrint(id: string) {
+    this.renders.delete(id);
+    this.send({ t: "unchain", track: id });
+  }
+
+  // ---------- Exports the app makes (bridge core/NativeExport.h, Leo 2026-11-30) ----------
+  private exportJobs = new Map<number, { progress(p: number): void; done(m: ExportDone): void }>();
+  private exportEarly = new Map<number, ExportDone>();
+  /**
+   * Renders an export in the app, from the project's folder into its Bounced Files: `body` is exportRun's
+   * (bridge Bridge.cpp handleExport). Resolves with exportDone, error included ("cancelled" after the signal).
+   */
+  async exportRun(body: Record<string, unknown>, progress: (p: number) => void, signal?: AbortSignal): Promise<ExportDone> {
+    const m = await this.request({ t: "exportRun", ...body }, 30_000);
+    if (m.t === "exportDone") return m; // nothing started (files not in the folder yet)
+    if (m.t !== "exportStarted") throw new Error(`${BRIDGE_START} sent something else.`);
+    const job = m.job;
+    const cancel = () => this.send({ t: "exportCancel", job });
+    signal?.addEventListener("abort", cancel);
+    try {
+      return await new Promise<ExportDone>((ok) => {
+        const early = this.exportEarly.get(job);
+        if (early) { this.exportEarly.delete(job); return ok(early); }
+        this.exportJobs.set(job, { progress, done: ok });
+      });
+    } finally {
+      this.exportJobs.delete(job);
+      signal?.removeEventListener("abort", cancel);
+    }
+  }
+  /** A text file beside an export in Bounced Files (Session info.txt). */
+  async exportNote(project: string, folder: string, name: string, text: string): Promise<void> {
+    await this.request({ t: "exportNote", project, folder, name, text }, 10_000);
   }
 
   /** Process Clip: a plug-in of its own, loaded but not playing, for its card and window. Returns its track id (key "p"). */

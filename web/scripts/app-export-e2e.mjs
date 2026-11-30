@@ -1,0 +1,186 @@
+// Exports made in the app (Leo 2026-11-30, "do 1 and 3 do more native"; bridge core/NativeExport.h): the
+// Togeda window's Export of a mix and of stems runs in the app and lands in the project's Bounced Files.
+// daw-bridge-headless stands in for the app (a window origin, a songs folder, its test plug-ins), Chromium for
+// its window (a stub message handler makes the page think it's in the app), offline as a project only on this
+// Mac. A track with a tone through Test Gain (x0.5): the app's mix must hold the same samples as the page's own
+// export of it (the page's path, forced), its stems go in a folder with Session info.txt, and Add the Mix to
+// Project Audio reads it back from the app. Silent (muted Chromium).
+//
+// Usage (web built with `npx vite build`, daw-bridge-headless in build-bridge/; local-tests.sh runs it):
+// node web/scripts/app-export-e2e.mjs   (BRIDGE_BIN another headless bridge)
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { connect as wsConnect } from "../../bridge/tests/ws.mjs";
+
+const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+const BIN = resolve(process.env.BRIDGE_BIN ?? join(ROOT, "build-bridge", "daw-bridge-headless"));
+if (!existsSync(BIN)) throw new Error("needs daw-bridge-headless (BRIDGE_BIN or build-bridge/)");
+const PAGE_PORT = 47977, BRIDGE_PORT = 47978, CODE = "575757";
+const WINDOW = `http://127.0.0.1:${PAGE_PORT}`;
+const API = "http://localhost:8081";
+const RATE = 48000;
+
+let failures = 0;
+const ok = (cond, what, detail = "") => { console.log(`${cond ? "ok  " : "FAIL"} ${what}${detail ? ` (${detail})` : ""}`); if (!cond) failures++; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(f, ms = 30_000) {
+  const t0 = Date.now();
+  let v;
+  while (Date.now() - t0 < ms && !(v = await f())) await sleep(200);
+  return v;
+}
+// A WAV's data chunk and whether it has bext.
+function chunks(b) {
+  let at = 12, data = null, bext = false;
+  while (at + 8 <= b.length) {
+    const id = b.toString("latin1", at, at + 4), n = b.readUInt32LE(at + 4);
+    if (id === "bext") bext = true;
+    if (id === "data") data = b.subarray(at + 8, at + 8 + n);
+    at += 8 + n + (n & 1);
+  }
+  return { data, bext };
+}
+const peak24 = (d) => { let p = 0; for (let i = 0; i + 3 <= d.length; i += 3) p = Math.max(p, Math.abs(d.readIntLE(i, 3) / 8388608)); return p; };
+
+const dir = mkdtempSync(join(tmpdir(), "app-export-"));
+const data = join(dir, "data"), songs = join(dir, "Music", "Togeda");
+mkdirSync(data, { recursive: true });
+mkdirSync(songs, { recursive: true });
+// Two seconds of a 440 Hz tone at half scale, 16-bit stereo.
+const tone = join(dir, "Tone.wav");
+{
+  const frames = 2 * RATE, b = Buffer.alloc(44 + frames * 4);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + frames * 4, 4); b.write("WAVEfmt ", 8);
+  b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22); b.writeUInt32LE(RATE, 24); b.writeUInt32LE(RATE * 4, 28);
+  b.writeUInt16LE(4, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(frames * 4, 40);
+  for (let i = 0; i < frames; i++) { const v = Math.round(16384 * Math.sin((2 * Math.PI * 440 * i) / RATE)); b.writeInt16LE(v, 44 + i * 4); b.writeInt16LE(v, 46 + i * 4); }
+  writeFileSync(tone, b);
+}
+
+const kids = [];
+const run = (cmd, args, env = {}, cwd = ROOT) => {
+  const p = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  let log = "";
+  p.stdout.on("data", (d) => { log += d; });
+  p.stderr.on("data", (d) => { log += d; });
+  kids.push(p);
+  return { p, log: () => log };
+};
+const bridge = run(BIN, [], {
+  DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(BRIDGE_PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_APP_ORIGIN: WINDOW,
+  DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test",
+});
+run(join(ROOT, "web", "node_modules", ".bin", "vite"), ["preview", "--host", "127.0.0.1", "--port", String(PAGE_PORT), "--strictPort"], {}, join(ROOT, "web"));
+
+let browser;
+try {
+  let pairing = null;
+  for (let i = 0; i < 100 && !pairing; i++) {
+    try {
+      const ws = await wsConnect({ port: BRIDGE_PORT, data, origin: WINDOW });
+      await ws.msg("hello");
+      ws.send({ t: "pair", code: CODE, name: "Togeda" });
+      const m = await ws.msg("paired");
+      pairing = { id: m.id, token: m.token };
+      ws.close();
+    } catch { await sleep(150); }
+  }
+  if (!pairing) throw new Error(`the bridge didn't start:\n${bridge.log().slice(-1500)}`);
+  await until(async () => (await fetch(WINDOW).catch(() => null))?.ok, 20_000);
+
+  const project = randomUUID(), name = "Export Test";
+  browser = await chromium.launch({ args: ["--mute-audio"] });
+  const ctx = await browser.newContext({ acceptDownloads: true });
+  await ctx.addInitScript(([pid, song, port, pair]) => {
+    window.webkit = { messageHandlers: { togeda: { postMessage() {} } } }; // in the Togeda window
+    delete window.showOpenFilePicker; delete window.showSaveFilePicker;
+    window.__togedaBridgePort = port;
+    if (sessionStorage.getItem("seeded")) return;
+    sessionStorage.setItem("seeded", "1");
+    localStorage.setItem("togeda.localProjects", JSON.stringify([{ id: pid, name: song, at: Date.now() }]));
+    localStorage.setItem("daw.bridge", JSON.stringify(pair));
+  }, [project, name, BRIDGE_PORT, pairing]);
+  await ctx.route((u) => u.href.startsWith(API), (r) => r.abort("internetdisconnected"));
+  await ctx.routeWebSocket((u) => /\/v1/.test(u.href) && u.port !== String(BRIDGE_PORT), (ws) => ws.close());
+  const A = await ctx.newPage();
+  A.on("pageerror", (e) => { failures++; console.log("page error:", e.message); });
+  await A.goto(`${WINDOW}/p/${project}?dev_user=anna`);
+  await A.waitForFunction(() => window.__arrange?.model?.masterId?.(), null, { timeout: 30_000 });
+  const folder = join(songs, name);
+  ok(await until(() => existsSync(join(folder, `${name}.togeda`)), 30_000), "the window keeps the project in its folder");
+
+  // The tone on a track through Test Gain at x0.5, its file copied into Audio Files.
+  await A.setInputFiles("#file", [tone]);
+  await A.waitForFunction(() => __arrange.model.clips().length === 1, null, { timeout: 30_000 });
+  ok(await until(() => existsSync(join(folder, "Audio Files")) && readdirSync(join(folder, "Audio Files")).some((f) => f.endsWith(".wav")), 30_000),
+    "the tone is in the folder's Audio Files");
+  await A.evaluate(() => {
+    const t = __arrange.model.clips()[0].span.t;
+    __arrange.model.addFx(t, { key: "g", plugin: "Test:Bridge:Gain:1", name: "Test Gain", vendor: "Togeda", format: "test" });
+    __arrange.model.setFxParam(t, "g", "gain", 0.25);
+  });
+  ok(await until(() => A.evaluate(() => __arrange.bridge?.state === "ready" && __arrange.bridge.can.has("exportRun")), 30_000), "the app makes exports");
+
+  const exportMix = async (page) => {
+    await A.click("#export");
+    await A.click('#export-dialog [data-group="kind"] [data-v="mix"]');
+    if (!page) await A.evaluate(() => { delete window.__pageExport; });
+    else await A.evaluate(() => { window.__pageExport = true; });
+    const dl = page ? A.waitForEvent("download", { timeout: 60_000 }) : null;
+    await A.click('#export-dialog [data-act="go"]');
+    const done = await A.waitForSelector('#export-dialog [data-act="float"], #export-dialog .ok', { timeout: 60_000 });
+    if (await done.getAttribute("data-act")) await done.click();
+    const last = await A.evaluate(() => window.__lastExport);
+    const bytes = page ? readFileSync(await (await dl).path()) : null;
+    return { last, bytes, inApp: !!(await A.$("#export-dialog [data-in-app]")) };
+  };
+
+  // ---------- The mix, made in the app ----------
+  const app = await exportMix(false);
+  ok(app.inApp && app.last?.inApp, "the window's Export runs in the app", JSON.stringify(app.last?.inApp ?? app.last));
+  const bounced = join(folder, "Bounced Files");
+  const mixName = app.last?.files?.[0]?.name;
+  ok(!!mixName && existsSync(join(bounced, mixName)), "the mix is in the project's Bounced Files", mixName);
+  const appWav = mixName ? chunks(readFileSync(join(bounced, mixName))) : { data: null };
+  ok(appWav.bext && Math.abs(peak24(appWav.data) - 0.25) < 0.01, "stamped, with the plug-in printed (half the tone)", appWav.data ? peak24(appWav.data).toFixed(3) : "");
+  ok(/Saved .* in Bounced Files/.test(await A.textContent("#export-dialog [data-in-app]")) && !!(await A.$('#export-dialog [data-act="reveal"]')),
+    "the window says where it is, with Show in Finder");
+  await A.click('#export-dialog [data-act="add-mix"]');
+  ok(await until(() => A.evaluate(() => /Added the mix/.test(document.querySelector("#export-dialog")?.textContent ?? "")), 20_000),
+    "Add Mix to Project Audio reads it back from the app");
+  await A.click('#export-dialog [data-act="close"]');
+
+  // ---------- The same mix, made by the page: the same samples ----------
+  const page = await exportMix(true);
+  const pageWav = chunks(page.bytes);
+  ok(!page.inApp && !!pageWav.data, "the page's own export, for comparison");
+  ok(!!appWav.data && !!pageWav.data && Buffer.compare(appWav.data, pageWav.data) === 0, "the app's mix holds the page's samples, every one",
+    `${appWav.data?.length} vs ${pageWav.data?.length} bytes`);
+  await A.click('#export-dialog [data-act="close"]');
+  await A.evaluate(() => { delete window.__pageExport; });
+
+  // ---------- Stems: their own folder, Session info.txt beside them ----------
+  await A.click("#export");
+  await A.click('#export-dialog [data-group="kind"] [data-v="stems"]');
+  await A.click('#export-dialog [data-act="go"]');
+  const sd = await A.waitForSelector('#export-dialog [data-act="float"], #export-dialog .ok', { timeout: 60_000 });
+  if (await sd.getAttribute("data-act")) await sd.click();
+  const stems = await A.evaluate(() => window.__lastExport);
+  const stemDir = stems?.inApp?.folder ? join(bounced, stems.inApp.folder) : "";
+  ok(!!stemDir && existsSync(stemDir) && stems.files.every((f) => existsSync(join(stemDir, f.name))), "stems go into a folder in Bounced Files",
+    stems?.inApp?.folder);
+  ok(await until(() => existsSync(join(stemDir, "Session info.txt")), 10_000), "with Session info.txt");
+} catch (e) {
+  ok(false, "ran to the end", e?.stack ?? String(e));
+} finally {
+  await browser?.close().catch(() => {});
+  for (const p of kids) p.kill();
+  rmSync(dir, { recursive: true, force: true });
+}
+console.log(failures ? `${failures} failed` : "all passed");
+process.exit(failures ? 1 : 0);

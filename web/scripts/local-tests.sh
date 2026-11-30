@@ -377,6 +377,8 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
     run_e2e preset-surf-e2e "$R" "$B" RELAY_PORT=8096
     # An agent's attached picture plays in the window without Link Video (needs togeda-picture, Mac).
     if [ "$(uname)" = Darwin ] && cmake --build build-bridge --target togeda-picture >>"$LOG" 2>&1; then run_e2e agent-picture-e2e "$B"; fi
+    # The window's Export made in the app, into Bounced Files (Leo 2026-11-30, "do 1 and 3 do more native").
+    run_e2e app-export-e2e "$B"
     # The app uploads from a project's folder (its own media edge on $EDGE).
     run_e2e app-upload-e2e "$M" "$D" "$B" "MEDIA_PORT=$EDGE"
     # The project keeps each plug-in's settings in storage: the api with the media edge for

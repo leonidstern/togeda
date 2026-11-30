@@ -1,0 +1,104 @@
+// Exports rendered in the app (Leo 2026-11-30, "do 1 and 3 do more native"):
+// the Togeda window's Export (a mix, stems, a video's sound) made here
+// instead of in the page's Wasm engine. The page still decides everything
+// (what to render, the plug-in chains and their settings, file names, the
+// BWF stamp) and loads the print chains as before (render: chains in its
+// session); the app then does the audio work in its own process:
+//
+//   1. decodes the project's files from its folder (Decode.h, as togeda-render),
+//   2. prints every plug-in chain, a routing level at a time, chains of a level
+//      side by side, through the chains themselves (Chain::push / setTap): the
+//      page's prints.ts printChains, without a block crossing the connection,
+//   3. renders the passes (the mix, each stem) side by side with the engine's
+//      own export code (daw::exportView, daw::Exporter, daw::encode), and
+//   4. writes the WAV files straight into the project's Bounced Files.
+//
+// Outboard gear prints in real time with a retry (bridge/client.ts render): a
+// job with gear in it stays on the page's path.
+#pragma once
+
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "Chain.h"
+#include "Util.h"
+#include "daw/media.h"
+
+namespace bridge {
+
+struct ExportJob {
+    // The export snapshot (ESN1, the page's Engine.prepareExport), unprepared: faders without Main.
+    std::vector<uint8_t> snapshot;
+    struct Source {
+        int id = -1;
+        fs::path file;  // empty: not in the folder (plays silent, listed as missing)
+        std::string hash;
+        bool warp = false;  // a warped clip's render made from the file
+        std::vector<daw::media::WarpPoint> map;
+        daw::media::WarpSettings settings;
+    };
+    std::vector<Source> sources;
+    int64_t start = 0, end = 0;  // timeline frames at 48 kHz, end > start
+    // Frames printed past the end so printed plug-ins ring out (0: none); untilSilent cuts the files where
+    // every print has fallen silent (ringout.ts), else they run the whole tail.
+    int64_t tail = 0;
+    bool untilSilent = false;
+    // The chains to print, by engine track index (-1: Main's), loaded and ready.
+    struct Print {
+        int index = 0;
+        std::shared_ptr<Chain> chain;
+    };
+    std::vector<Print> prints;
+    double bpm = 120;
+    int sigNum = 4, sigDen = 4;
+    // One file each.
+    struct Pass {
+        std::string key;   // "mix" or the track's id
+        std::string name;  // the file's name, in dir
+        int track = -1;    // engine track index, -1: the mix
+        int channels = 2;
+        bool measure = false;  // loudness (the mix)
+        float gain = 1;        // Turn Down
+        std::string description;  // the BWF description
+    };
+    std::vector<Pass> passes;
+    bool heard = false;      // stems As Heard (else For Mixing)
+    float masterGain = 1;
+    int format = 0;          // 0 24-bit, 1 32-bit float, 2 16-bit (dithered)
+    int rate = 48000;        // 48000 or 44100
+    bool bext = true;        // a BWF time stamp (not in a video's sound)
+    double stampAt = 0;      // seconds since midnight at the first sample
+    fs::path dir;            // where the files go (made if needed)
+};
+
+struct ExportOut {
+    std::string error;  // empty: done; "cancelled" when it was stopped
+    int64_t tail = 0;   // frames of tail the files have
+    int64_t frames = 0; // frames in each file (at its rate)
+    struct File {
+        std::string key, name;
+        fs::path path;
+        int channels = 0;
+        double peakDb = -INFINITY;
+        int64_t overs = 0;
+        uint64_t size = 0;
+    };
+    std::vector<File> files;
+    double lufs = -INFINITY, truePeak = -INFINITY, lra = 0, samplePeak = -INFINITY;
+    std::vector<std::string> missing;  // files not in the folder (sha256)
+};
+
+// Runs the export on the calling thread (a worker: it takes seconds to minutes). progress(0..1) now and
+// then, from that thread; cancel (any thread) stops it soon after with error "cancelled".
+ExportOut runExport(const ExportJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel);
+
+// A WAV's BWF chunk (bext, version 1: description, originator Togeda, the date and time now, the time
+// reference and a coding history line), as web/src/arrange/bwf.ts bextChunk writes it.
+std::vector<uint8_t> bextChunk(const std::string& description, double at, int rate, int channels, int bits, bool isFloat);
+
+}  // namespace bridge
