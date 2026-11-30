@@ -83,7 +83,7 @@ import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
 import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { agentHook, trace, traceBusy, traceProject } from "../traced";
-import { keepStorage, registerServiceWorker } from "../offline";
+import { keepStorage, registerServiceWorkerLater } from "../offline";
 import { agentLinkText } from "../agentLink";
 import { moveSongFolder, onAgentAsk, onSongFolderOpen, openSongFolderNow, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
 import { agentWorking, anyAgentWorking, askAgent, canAskAgent, startAgentAsk } from "./agentAsk";
@@ -151,10 +151,11 @@ const heardClock = new SmoothClock(); // the engine's position runs on the displ
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
 // The page's WebAssembly starts loading now, beside the project's own loading (openLink, openProject): Loro's, the
-// timeline's CanvasKit and the engine. Each is still awaited where it was (openProject, the canvas below).
+// timeline's CanvasKit and the engine (not for the listen view, which plays the mix in an <audio>). Each is still
+// awaited where it was (openProject, the canvas below).
 void loroReady().catch(() => {});
 void loadCanvasKit().catch(() => {});
-preloadEngine();
+if (!listenFirst(projectFromUrl(), { review: !!REVIEW, version: params.get("version"), dev: !!devUser }, true)) preloadEngine();
 const linked = REVIEW ? "none" : await openLink();
 if (linked === "gone" || linked === "error") {
   createRoot(document.getElementById("root")!).render(<Ended text={linked === "gone"
@@ -166,7 +167,6 @@ if (!REVIEW && !projectFromUrl() && !devUser) location.replace(homeUrl());
 // A review has no project here: its own id names this page's storage (the picture's copy).
 // `let`: another project opens in this page with no reload (switchProject below, Leo 2026-10-28).
 let project = REVIEW?.data.id ?? projectFromUrl() ?? "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql
-registerServiceWorker();
 watchForUpdates();
 // Recorded and imported audio stays on this computer: ask the browser to keep it (first click, as Firefox asks the person).
 addEventListener("pointerdown", () => void keepStorage(), { once: true, capture: true });
@@ -8676,11 +8676,15 @@ function showBootProgress(boot: HTMLElement, p: OpenProgress | null) {
 
 // ---------- Canvas, engine, layout ----------
 
+// The listen view has no engine (it plays the mix in an <audio>): nothing loads, and no plug-in host attaches.
+if (LISTEN) engine.noLoad();
 [canvas] = await Promise.all([
   ArrangeCanvas.create(canvasEl),
-  engine.load().catch((e) => console.warn("engine", e)),
+  LISTEN ? null : engine.load().catch((e) => console.warn("engine", e)),
 ]);
 if (engine.module()) bridge.attach(engine.module()!);
+// The service worker keeps the app and its engine for offline use: registered once the project shows and the page is idle.
+registerServiceWorkerLater();
 // A browser paired before reconnects by itself on every load (it needs the
 // engine, so after attach); the first time is the user's click.
 if (!REVIEW && !LISTEN && PLUGINS_HERE && localStorage.getItem("daw.bridge")) void bridge.connect(true);

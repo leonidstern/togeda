@@ -173,6 +173,8 @@ export class Engine {
   async load(): Promise<void> {
     try { await this.loadModule(); } finally { this.loadedOk(); }
   }
+  /** No engine on this page (the listen view): nothing loads, and what waits for load() goes on without it. */
+  noLoad(): void { this.loadedOk(); }
   private async loadModule(): Promise<void> {
     const made = early ?? makeModule();
     early = null;
