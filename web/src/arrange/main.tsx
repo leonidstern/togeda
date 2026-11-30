@@ -2621,10 +2621,13 @@ let stopAt: number | null = null;
 /** Play Selection is one pass: the arrangement loop waits while it runs and comes back when it ends or is canceled. */
 function endStopAt() { if (stopAt === null) return; stopAt = null; applyLoop(); }
 const RETURN_KEY = "daw.stopReturn";
-/** Stop returns to where play started: this browser's choice, else on in the Pro Tools keys (Control+N switches it). */
+/**
+ * Stop returns to where play started: this browser's choice (Control+N switches it), off to start in every key set
+ * (Leo 2026-11-30, "should be exact moment": Stop leaves the playhead where it stopped, Pro Tools keys too).
+ */
 function stopReturns(): boolean {
   try { const v = localStorage.getItem(RETURN_KEY); if (v) return v === "1"; } catch { /* private window */ }
-  return keySet === "pt";
+  return false;
 }
 function toggleStopReturn() {
   const on = !stopReturns();
@@ -2632,8 +2635,11 @@ function toggleStopReturn() {
   toast(on ? "Stop now returns the playhead to where play started." : "Stop now leaves the playhead where it stopped.");
   ui.bump();
 }
-/** Where a Stop leaves the playhead. */
-const stopPlace = () => (stopReturns() && playStart !== null ? playStart : playheadTick());
+/**
+ * Where a Stop leaves the playhead: where it is shown and heard at that moment (heardTick), not the engine's own
+ * position, which runs ahead of what's heard by the output latency (more with Bluetooth), so the playhead jumped.
+ */
+const stopPlace = () => (stopReturns() && playStart !== null ? playStart : heardTick());
 /** A Play waiting for the start of long files to be read from disk (Engine.cue); a Stop or a second Play drops it. */
 let cueing: object | null = null;
 function play() {
@@ -2902,7 +2908,7 @@ let clockChosen = false;
 function saveView() {
   const { view, scrollTick, pxPerTick, scrollY, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock } = st;
   // While playing, where it plays now: Preview of a version (a reload) then opens at the same spot, for an A/B.
-  const stopTick = engine.playing() ? playheadTick() : st.stopTick;
+  const stopTick = engine.playing() ? heardTick() : st.stopTick;
   try { localStorage.setItem(VIEW_KEY, JSON.stringify({ view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock })); } catch { /* private window */ }
 }
 addEventListener("pagehide", saveView);

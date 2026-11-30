@@ -1045,9 +1045,10 @@ with them.
 
 All of them are in [Keyboard shortcuts](11-shortcuts.md).
 
-With **Pro Tools** keys, **Stop** puts the playhead back where play started,
-as in Pro Tools. **Control+N**, or **Stop Returns to Play Start** in the
-ruler's right-click menu, turns that off. Going somewhere off screen while
+**Stop** leaves the playhead exactly where you heard it stop. To have Stop
+put it back where play started, as in Pro Tools, press **Control+N** or
+choose **Stop Returns to Play Start** in the ruler's right-click menu; the
+same again turns it off. Going somewhere off screen while
 stopped, with a section key or a typed position, scrolls the view there.
 
 Click the **Position** display in the toolbar to type where to go, in bars

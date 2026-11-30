@@ -40,7 +40,6 @@ these change and everything else stays the same:
 | Split | Cmd+E or B | Cmd+E | Cmd+E |
 | Repeat… / Render with Plug-in… | Option+R / Option+Shift+P | none / Option+R | none / Option+R |
 | Find Track… | Cmd+Option+F | none | none |
-| Stop | back to where play started (Control+N turns this off) | stays where it stopped | stays where it stopped |
 | Strip Silence… | Cmd+U | none | Control+X (Windows: none) |
 | Mute or Unmute Clips | Control+M (Windows: Ctrl+M) | 0 | Control+M (Windows: Ctrl+M) |
 | Consolidate | Option+Shift+3 | Cmd+J | Option+Shift+3 |
