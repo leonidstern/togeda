@@ -5,9 +5,10 @@
 //    hits or --lead's on all), --add/--remove (hits fixed by hand), and `hits`;
 // 2. trim (--start, --end, in and out, --slip), heal, cut (and --close), normalize (each and --loudest), reverse
 //    (a new file, the audio backwards), consolidate (with togeda-render only: it bounces the track dry);
-// 3. kit (pick 5): --hits slices into AUSampler pads on a new MIDI track, notes where the hits were and as long as
-//    their slices, the audio muted; with no slicing a pad a clip (New Drum Kit). The sound itself: on a Mac
-//    (bounce through AUSampler).
+// 3. kit (pick 5): --hits slices a bar of drums into a sorted kit (Kick, Snare, Hat, Open Hat on General MIDI's
+//    keys, alike hits one pad at their own velocities; drumSort.ts), --every keeps chops in order, no slicing a
+//    named pad a clip (New Drum Kit); notes where the audio was and as long as their slices, the audio muted.
+//    The sound itself, and `kit`'s check: on a Mac (bounce through AUSampler).
 //
 // togeda-render's onsets are stood in for when it isn't built (the frames where each hit starts).
 //
@@ -38,6 +39,20 @@ function burstWav(path, seconds, hits, amp = 0.9) {
   });
   writeFileSync(path, b);
 }
+/** A 16-bit stereo WAV of a bar of 8ths at 120 BPM made of plain DSP drums: K H S H K(soft) H S OH (as drum-sort-test). */
+function drumsWav(path) {
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32) * 2 - 1, step = SR / 4, n = step * 8, x = new Float32Array(n);
+  const kick = (a) => { let ph = 0; return (i) => { const t = i / SR; ph += (2 * Math.PI * (50 + 90 * Math.exp(-t / 0.03))) / SR; return a * Math.sin(ph) * Math.exp(-t / 0.15); }; };
+  const snare = (a) => { let lp = 0; return (i) => { const t = i / SR; lp += 0.45 * (rnd() - lp); return a * (0.7 * lp * Math.exp(-t / 0.07) + 0.4 * Math.sin(2 * Math.PI * 190 * t) * Math.exp(-t / 0.04)); }; };
+  const hat = (a, tau) => { let p1 = 0, p2 = 0; return (i) => { const r = rnd(), d1 = r - p1, d2 = d1 - p2; p1 = r; p2 = d1; return a * 0.5 * d2 * Math.exp(-i / SR / tau); }; };
+  [kick(0.9), hat(0.5, 0.02), snare(0.8), hat(0.35, 0.02), kick(0.45), hat(0.5, 0.02), snare(0.8), hat(0.5, 0.1)].forEach((g, j) => { for (let i = 0; i < step; i++) x[j * step + i] += g(i); });
+  const b = Buffer.alloc(44 + n * 4);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + n * 4, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22);
+  b.writeUInt32LE(SR, 24); b.writeUInt32LE(SR * 4, 28); b.writeUInt16LE(4, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 4, 40);
+  for (let i = 0; i < n; i++) { const v = Math.max(-32768, Math.min(32767, Math.round(x[i] * 32767))); b.writeInt16LE(v, 44 + i * 4); b.writeInt16LE(v, 46 + i * 4); }
+  writeFileSync(path, b);
+}
 /** A WAV's samples, left channel (16-bit PCM or 32-bit float). */
 function samples(path) {
   const b = readFileSync(path);
@@ -55,10 +70,11 @@ try {
   const HITS = [0, 0.52, 1.03, 1.49], QUIET = [0.75]; // 120 BPM: a beat is 0.5 s; the quiet one is a ghost note
   burstWav(join(tmp, "kick.wav"), 2, [...HITS, ...QUIET], [0.9, 0.9, 0.9, 0.9, 0.02]);
   burstWav(join(tmp, "snare.wav"), 2, [0.5, 1.5]);
+  drumsWav(join(tmp, "drums.wav"));
   const env = { TOGEDA_AGENT: "test", HOME: tmp };
   if (!built("togeda-render")) {
     const stub = join(tmp, "onsets-standin.mjs");
-    const on = { "kick.wav": [...HITS, ...QUIET], "snare.wav": [0.5, 1.5] };
+    const on = { "kick.wav": [...HITS, ...QUIET], "snare.wav": [0.5, 1.5], "drums.wav": [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75] };
     writeFileSync(stub, `#!/usr/bin/env node
 const [cmd, file] = process.argv.slice(2);
 if (cmd !== "onsets") { console.log('{"error":"stand-in"}'); process.exit(2); }
@@ -169,23 +185,30 @@ console.log(JSON.stringify({ frames: ${2 * SR}, onsets: (on[k] ?? []).map((t) =>
   togeda("new", K, "--name", "Kit");
   togeda("import", K, join(tmp, "kick.wav"));
   togeda("import", K, join(tmp, "snare.wav"));
-  const kt = togeda("kit", K, "kick", "--hits");
-  const kj = JSON.parse(togeda("json", K)), kitTrack = kj.tracks.find((t) => t.name === "kick Kit");
-  ok(/kick Kit: 4 pads in AUSampler on keys 36-39, 4 notes/.test(kt) && !!kitTrack?.midi, `kit --hits slices the kick into 4 pads on a new MIDI track (${kt.split("\n")[0]})`);
-  ok(kj.tracks.find((t) => t.name === "kick").clips.every((c) => c.muted), "the sliced audio is muted");
-  const slices = readdirSync(join(K, "Audio Files")).filter((n) => /^kick Slice 0[1-4]\.wav$/.test(n));
-  ok(slices.length === 4, `each pad is a WAV in Audio Files (${slices.join(", ")})`);
-  const head = readFileSync(join(K, "Audio Files", slices[0]));
+  togeda("import", K, join(tmp, "drums.wav"));
+  // At the hits a drum kit: named, on General MIDI's keys, alike hits one pad at their own velocities (drumSort.ts).
+  const kd = togeda("kit", K, "drums", "--hits");
+  const kj = JSON.parse(togeda("json", K)), kitTrack = kj.tracks.find((t) => t.name === "drums Kit");
+  ok(/drums Kit: 4 pads \(Kick, Snare, Hat, Open Hat\) in AUSampler on keys 36, 38, 42, 46, 8 notes/.test(kd) && !!kitTrack?.midi, `kit --hits sorts a bar of drums into 4 named pads on a new MIDI track (${kd.split("\n")[0]})`);
+  ok(kj.tracks.find((t) => t.name === "drums").clips.every((c) => c.muted), "the sliced audio is muted");
+  const pads = readdirSync(join(K, "Audio Files")).filter((n) => /^drums (Kick|Snare|Hat|Open Hat)\.wav$/.test(n));
+  ok(pads.length === 4, `each pad is a WAV in Audio Files, named by its sound (${pads.join(", ")})`);
+  const head = readFileSync(join(K, "Audio Files", pads[0]));
   ok(head.readUInt16LE(20) === 1 && head.readUInt16LE(34) === 24, "pads are 24-bit PCM (AUSampler streams 32-bit float files with gaps)");
-  const notes = JSON.parse(togeda("notes", K, "kick Kit")).sort((x, y) => x.at - y.at);
-  const beatsAt = HITS.map((t) => t * 2); // 120 BPM: 2 beats a second
-  ok(notes.length === 4 && notes.every((n, i) => n.note === 36 + i && Math.abs(n.at - Math.max(0, beatsAt[i] - 0.004)) < 0.01), `the MIDI clip plays pad n where hit n was (${notes.map((n) => `${n.note}@${n.at}`).join(" ")})`);
-  ok(notes.every((n, i) => Math.abs(n.length - ((i < 3 ? beatsAt[i + 1] : 4) - beatsAt[i])) < 0.02), `each note lasts as long as its slice (${notes.map((n) => n.length).join(", ")} beats)`);
-  const fx = togeda("fx", K, "kick Kit");
+  const dn = JSON.parse(togeda("notes", K, "drums Kit")).sort((x, y) => x.at - y.at);
+  ok(dn.map((n) => n.note).join() === "36,42,38,42,36,42,38,46" && dn.every((n, i) => Math.abs(n.at - Math.max(0, i * 0.5 - 0.004)) < 0.01), `the MIDI clip plays each hit's pad where it was (${dn.map((n) => `${n.note}@${n.at}`).join(" ")})`);
+  ok(dn[0].velocity === 127 && dn[4].velocity < 100 && dn[4].velocity > 80 && dn[3].velocity < dn[1].velocity, `soft hits play their pad softer (kicks ${dn[0].velocity} and ${dn[4].velocity}, hats ${dn[1].velocity} and ${dn[3].velocity})`);
+  ok(dn.every((n, i) => Math.abs(n.length - ((i < 7 ? (i + 1) * 0.5 - 0.004 : 4) - Math.max(0, i * 0.5 - 0.004))) < 0.02), `each note lasts as long as its slice (${dn.map((n) => n.length).join(", ")} beats)`);
+  const fx = togeda("fx", K, "drums Kit");
   ok(/^1 AUSampler/.test(fx), `AUSampler is the kit's instrument (${fx})`);
+  // On the grid the chops stay in order from key 36 (an MPC's), named Slice 01 on.
+  const kt = togeda("kit", K, "kick", "--every", "beat", "--no-check");
+  ok(/kick Kit: 4 pads in AUSampler on keys 36-39, 4 notes/.test(kt), `kit --every keeps the chops in order (${kt.split("\n")[0]})`);
+  const kn = JSON.parse(togeda("notes", K, "kick Kit")).sort((x, y) => x.at - y.at);
+  ok(kn.every((n, i) => n.note === 36 + i && n.velocity === 127 && Math.abs(n.at - i) < 0.01) && readdirSync(join(K, "Audio Files")).filter((n) => /^kick Slice 0[1-4]\.wav$/.test(n)).length === 4, `chop n plays on key 36 + n where it was (${kn.map((n) => `${n.note}@${n.at}`).join(" ")})`);
   togeda("split", K, "snare", "--at", "1.3");
   const dk = togeda("kit", K, "snare");
-  ok(/snare Kit: 2 pads in AUSampler on keys 36-37, 2 notes/.test(dk), `kit with no slicing makes a pad of each clip (New Drum Kit: ${dk})`);
+  ok(/snare Kit: 2 pads \(Perc ×2\) in AUSampler on keys 84-85, 2 notes/.test(dk), `kit with no slicing makes a named pad of each clip (New Drum Kit: ${dk.split("\n")[0]})`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

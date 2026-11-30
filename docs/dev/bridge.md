@@ -640,8 +640,10 @@ that file in the project's Audio Files on this Mac in its place, in a chain's
 new slot and in setState, by `SongFolders::audioFile`. While any sound isn't
 there the slot answers "failed" ("its sounds aren't on this computer yet")
 and isn't made: AUSampler swaps a whole kit for a sine when one file is
-missing, silently, and would hand that back as its state. The page sends the
-chain again when the sounds land (songFolder `onSongAudio`). Measured on the
+missing, silently, and would hand that back as its state. The window writes
+a kit's sounds into the song folder with the clips' audio (`Model.trackCopyNeeds`
+names them; before that the app's own kits stayed silent, slice check
+2026-11-30) and sends the chain again when they land (songFolder `onSongAudio`). Measured on the
 Mac (2026-11-30): XML is taken as it is, in process and in a helper alike;
 about 0.1 s to load in a helper; keys above 120 play out of tune; no
 one-shot, so the release is 60 s and each note lasts as long as its slice;

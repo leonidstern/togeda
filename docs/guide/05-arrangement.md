@@ -933,20 +933,38 @@ kit in Apple's AUSampler, on a new MIDI track, as Live's Slice to New MIDI
 Track does. A MIDI clip plays the pads exactly where the audio played them,
 so it sounds the same. Then move, quantize, repeat or rewrite the notes.
 
-- **At Transients**: a pad for each hit, cut just before it, with the
-  sensitivity you last used in [Quantize Audio](#quantize-audio).
-- **On Grid**: a pad for each grid line of Snap.
-- **New Drum Kit from Clips**: a pad for each selected clip. Use it for
-  one-shots: a kick, a snare and a hat you've cut by hand.
+- **At Transients**: a real drum kit. Each hit is cut just before it, with
+  the sensitivity you last used in [Quantize Audio](#quantize-audio), and
+  named by its sound: Kick, Snare, Hat, Open Hat, Tom, Cymbal or Perc. The
+  pads sit on the keys General MIDI uses for them (Kick on C1, Snare on D1,
+  Hat on F#1); a second or third sound of one kind, and any Perc, goes from
+  C5 (84) up, so no pad lands on a key that means another drum. Hits that
+  sound alike share one pad, and each note plays it at the hit's own
+  velocity and right on the hit, so a busy beat comes out as a handful of
+  pads you can swap or tweak. A hit with more room before the next one
+  than its pad's sound gets a pad of its own, so no note goes quiet before
+  the next hit. Hats and cymbals share a pad only when they
+  sound very close.
+- **On Grid**: a pad for each grid line of Snap, in order from C1 (36), as
+  an MPC chops a loop.
+- **New Drum Kit from Clips**: a pad for each selected clip, named by its
+  sound. Use it for one-shots: a kick, a snare and a hat you've cut by hand.
 
-The pads sit on keys C1 (36) and up, in order, and each note lasts as long
-as its slice. The audio clips are muted, not deleted, so you can compare
-them. One Cmd+Z takes it all back. A kit holds up to 85 pads.
+Each note lasts as long as its slice, and the pads crossfade where they
+meet, so the kit plays the loop back whole. A warped clip is cut from the
+audio as you hear it at the project's tempo, so its pads fit their places. The audio clips are muted, not
+deleted, so you can compare them. One Cmd+Z takes it all back. A kit holds
+up to 85 pads.
 
-Each pad is a WAV of its own in the project's Audio Files ("Loop Slice 01"
-and on). On someone else's Mac the kit plays once those files have come
-down with the project. Until then its plug-in card says the sounds aren't
-on this computer yet.
+**Hits hidden under other sounds.** Togeda also listens to the hits apart
+from the tones around them: a ghost note on the snare, or a soft hat on the
+ring of a loud one, counts as a hit even with a pad or a bass held under the
+drums. The same hits show in Quantize Audio and Separate at Transients.
+
+Each pad is a WAV of its own in the project's Audio Files ("Loop Kick",
+"Loop Snare 2", "Loop Slice 01"). On someone else's Mac the kit plays once
+those files have come down with the project. Until then its plug-in card
+says the sounds aren't on this computer yet.
 
 ### Agents' edits
 

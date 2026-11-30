@@ -56,10 +56,10 @@ FetchContent_MakeAvailable(opus flac)
 
 add_library(daw_media STATIC
   src/media/sha256.cpp src/media/decode.cpp src/media/peaks.cpp src/media/resample.cpp
-  src/media/proxy.cpp src/media/flac.cpp src/media/calibrate.cpp src/media/stretch.cpp src/media/beats.cpp)
+  src/media/proxy.cpp src/media/flac.cpp src/media/calibrate.cpp src/media/stretch.cpp src/media/beats.cpp src/media/hpss.cpp)
 target_include_directories(daw_media PUBLIC include PRIVATE third_party/dr_libs third_party/signalsmith)
 # Stretch is heavy number crunching: optimise it even in Debug builds.
-set_source_files_properties(src/media/stretch.cpp src/media/beats.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2>")
+set_source_files_properties(src/media/stretch.cpp src/media/beats.cpp src/media/hpss.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2>")
 target_link_libraries(daw_media PRIVATE opus FLAC)
 
 if(EMSCRIPTEN)

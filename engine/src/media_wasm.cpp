@@ -222,11 +222,11 @@ EMSCRIPTEN_KEEPALIVE float* media_warp_clip(const float* src, int frames, uint32
     return result;
 }
 
-// Transients of interleaved `src` (warp markers snap to them, Beats cuts at
-// them): a malloc'ed array of source frames and its length in *count.
+// Hits of interleaved `src` (Separate at Transients, Quantize Audio, warp markers snap to them; findHits: the
+// transients and the soft hits the percussive layer adds): a malloc'ed array of source frames, its length in *count.
 EMSCRIPTEN_KEEPALIVE uint32_t* media_onsets(const float* src, int frames, uint32_t channels, uint32_t rate,
                                             uint32_t* count) {
-    auto on = findOnsets(src, size_t(frames), channels, rate);
+    auto on = findHits(src, size_t(frames), channels, rate);
     *count = uint32_t(on.size());
     auto* out = static_cast<uint32_t*>(std::malloc(std::max<size_t>(1, on.size()) * sizeof(uint32_t)));
     if (out && !on.empty()) std::memcpy(out, on.data(), on.size() * sizeof(uint32_t));
