@@ -81,6 +81,52 @@ try {
     ok(!note(), "TOGEDA_AUTOSERVE=0 starts none");
   }
 
+  // 1b. Serves never pile up (Leo's Mac had 8 from one checkout, hours old): one that no launcher can reach ends.
+  {
+    const bundle = join(HERE, "headless", ".build", "togeda.mjs");
+    togeda(["info", P]);
+    ok(await until(() => note()?.auto && alive(note().pid), 15_000), "a serve for the pile-up checks");
+    const a = note();
+    // Another serve's note takes this bundle's place (as a serve with other settings or a race would).
+    const f = readdirSync(join(HOME, ".togeda")).find((x) => /^serve-.*\.json$/.test(x));
+    writeFileSync(join(HOME, ".togeda", f), JSON.stringify({ ...a, pid: process.pid }));
+    ok(await until(() => !alive(a.pid), 5000), "a serve whose note another took ends (no launcher reaches it)");
+    rmSync(join(HOME, ".togeda", f), { force: true });
+    togeda(["info", P]);
+    ok(await until(() => note()?.auto && alive(note().pid), 15_000), "a new one starts");
+    const b = note();
+    // The bundle rebuilt (a checkout or an edit): launchers look for a serve of the new one, this one ends.
+    const { utimesSync } = await import("node:fs");
+    const now = new Date();
+    utimesSync(bundle, now, now);
+    ok(await until(() => !alive(b.pid), 5000), "a serve ends once its bundle is rebuilt");
+    // Many commands in a row, some rebuilding: at most one serve is left.
+    const seen = new Set();
+    for (let i = 0; i < 6; i++) {
+      if (i % 2) utimesSync(bundle, new Date(), new Date(Date.now() + i * 1000));
+      togeda(["info", P]);
+      await until(() => note() && alive(note().pid), 5000);
+      if (note()) seen.add(note().pid);
+    }
+    await sleep(3000);
+    const last = note();
+    ok(!!last && alive(last.pid), "and the one launchers reach keeps running");
+    if (last) seen.add(last.pid);
+    const left = [...seen].filter(alive);
+    ok(left.length === 1 && left[0] === last?.pid, `six commands leave at most one serve (${left.length} of ${seen.size} still running)`);
+    for (const p of left) process.kill(p, "SIGTERM");
+    await until(() => left.every((p) => !alive(p)), 5000);
+    // A test's own HOME, thrown away after it (the loop and tempo benches do this): its serve ends with it.
+    const home2 = join(tmp, "home2");
+    mkdirSync(home2, { recursive: true });
+    spawnSync(process.execPath, [CLI, "info", P], { encoding: "utf8", env: { ...env, HOME: home2 }, timeout: 60_000 });
+    const n2 = join(home2, ".togeda");
+    ok(await until(() => readdirSync(n2).some((x) => /^serve-.*\.json$/.test(x)), 15_000), "a command in a throwaway HOME starts a serve there");
+    const p2 = JSON.parse(readFileSync(join(n2, readdirSync(n2).find((x) => /^serve-.*\.json$/.test(x))), "utf8")).pid;
+    rmSync(home2, { recursive: true, force: true });
+    ok(await until(() => !alive(p2), 5000), "and it ends once that HOME is deleted");
+  }
+
   // 3. The Omnisphere host queue.
   {
     const out = join(tmp, "hostQueue.mjs");
