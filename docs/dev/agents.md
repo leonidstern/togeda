@@ -43,9 +43,18 @@ One command at a time, as from a shell; a batch's lines go in `stdin`:
 
 ```sh
 pnpm togeda serve &
-curl -s 127.0.0.1:47870 -d '["mix", "~/Music/Togeda/Beat", "Bass", "--volume", "-4", "--agent", "Claude"]'
-curl -s 127.0.0.1:47870 -d '{"args": ["batch", "/Users/me/Music/Togeda/Beat", "-"], "stdin": "tempo 96\nsection 9 Hook"}'
+K=$(node -p 'require(os.homedir()+"/.togeda/serve.json").key')
+curl -s 127.0.0.1:47870 -H "X-Togeda-Key: $K" -d '["mix", "~/Music/Togeda/Beat", "Bass", "--volume", "-4", "--agent", "Claude"]'
+curl -s 127.0.0.1:47870 -H "X-Togeda-Key: $K" -d '{"args": ["batch", "/Users/me/Music/Togeda/Beat", "-"], "stdin": "tempo 96\nsection 9 Hook"}'
 ```
+
+Serve's key (guardrails rec 1, Leo 2026-11-30): 127.0.0.1 is reachable from
+every web page in a browser, so serve answers only a request with the key
+from its note (`serve.json`, mode 0600, a new key each start) in
+`X-Togeda-Key`, and refuses any request with an `Origin` or `Referer` (a
+page) or a `Host` other than 127.0.0.1/localhost on its port (DNS
+rebinding). The launcher (client.mjs) sends it, and skips a serve without
+one (from before).
 
 **Agent helpers** (Leo 2026-11-28, "do recs, 10, 9, 8"): `--json` and
 `--dry-run` on every command (`changes()` compares two looks at the project);
@@ -1133,8 +1142,7 @@ comment or reply sent with Ask Agent (`web/src/arrange/agentAsk.ts`, buttons
 in ui/Collab.tsx) writes the song file first, then asks the app
 (`agentAsk {project, thread, text, resume?}`, bridge `Bridge::handleAgents`).
 The app runs `claude -p` through the person's login zsh in the project's
-folder, `TOGEDA_AGENT=claude`, `--allowedTools 'Bash(togeda:*)'`, no
-WebFetch/WebSearch, 15 minutes at most, and answers `agentDone {ok,
+folder, `TOGEDA_AGENT=claude`, sealed (below), 15 minutes at most, and answers `agentDone {ok,
 session, message}`; the page keeps the thread's session (localStorage
 `togeda.agentSessions`) and the next ask resumes it. The task tells it to
 answer with `togeda reply . <thread>`, which comes into the window as any
@@ -1145,6 +1153,33 @@ run of togeda.mjs keeps pointing at this checkout and Node. Output in
 Mac now take comments without signing in (sync client role 0 until they go
 up). The agent hears what is in Audio Files: sounds not yet copied there
 (a Demo Song's) are silent to it.
+
+**Agent guardrails** (Leo 2026-11-30, "do recs" 1-6 on the agent access
+audit; MCP was not taken, the CLI stays). Ask Agent and `togeda tui`'s `a`
+start Claude Code sealed: `--setting-sources ''` (none of the person's
+allow rules, permission mode, hooks or plug-ins), `--strict-mcp-config` (no
+MCP servers), `--tools Bash,Read`, `--allowedTools 'Bash(togeda:*)'
+'Bash(togeda *)' 'Read(./**)'` and `--permission-mode dontAsk`: anything
+else, a pipe, `;`, `&&`, a redirect, `$(…)` or an env prefix on togeda
+included, is refused without asking (checked with Claude Code 2.1.332).
+Many edits go in `togeda batch . --lines '<line>\n<line>'`. The run's env
+has `TOGEDA_GUARD` (the project's folder) and `TOGEDA_ASK` (the person's
+newest words), passed through serve, and every togeda command of it is
+checked by `web/scripts/headless/guard.ts`:
+- writes only the asked project (`saveLocked`), or one whose togeda:// link
+  is in the ask; other projects read only;
+- path arguments only from the project, the projects folders, the sound
+  Places, ~/Music, ~/Splice and ~/.togeda; outputs (`--out`, `--save`,
+  `--csv`, `--mid`, `--frames`, export's file) only inside the project;
+- a web link only when the ask has it (`--on-request` alone no longer
+  does), Freesound only when the ask names it, never `--key`;
+- library forget, taste remove, groove remove and patterns clean only when
+  the ask is a tap ("Picked A: …"), else it says to ask with `--choice`;
+- `comments` answers `{readAsData, comments}`: bodies are quoted data; the
+  task says only the person's newest words are the ask;
+- no serve, tui or new.
+The person's own agents (their Claude Code with a shell) aren't guarded.
+Test: `web/scripts/agent-guard-test.mjs` (local-tests, about 60 s).
 
 Labit's pin manners (Leo 2026-11-28, "borrow labit patterns behaviors", "do
 recs and 6"): `togeda reply <p> <id> --progress "<what you're on>"` (thread

@@ -5,7 +5,7 @@
 // any number at once, on any computer. Docs: docs/dev/agents.md.
 //
 // Started by ./togeda.mjs (bundles this file first).
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, totalmem } from "node:os";
@@ -61,7 +61,8 @@ import { envKey as serveEnvKey, servePaths } from "./client.mjs";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { loadLinks, saveLinks, siteGate } from "./links";
-import { folderOfLink, parseAgentLink } from "./projectLink";
+import { folderOfLink, parseAgentLink, songRoots } from "./projectLink";
+import { canWrite, checkRun, COMMENTS_AS_DATA, guardOf } from "./guard";
 import { overall, tonicOf, contrast, hook, tension } from "./taste";
 import { changeText, check, tasteDir, decisions, deltaText, ENOUGH, FEATURES, heardFile, learnedText, listen, loadProfile, logDecision, measure, monotony, musicOf, profiles, regionFeatures, removeProfile, saveProfile, score, showProfile, transitions, transitionSummary, type Decision, type Ear, type Feature, type Heard, type Measures, type Music, type Song } from "./taste";
 import { Session } from "../../src/arrange/session";
@@ -221,10 +222,15 @@ const backupsIn = (dir: string) => readdirSync(dir).filter((n) => n.endsWith(".t
 const keepNewest = (dir: string, n: number) => { for (const x of backupsIn(dir).slice(n)) rmSync(join(dir, x.n)); };
 
 let backupSeq = 0;
+/** This command's project links (folder → id), for the guard's check on save. */
+let guardLinked = new Map<string, string>();
 
 /** Writes the project back: a backup of what was there first (Backups/, the newest 10), then the new file in one move. */
 async function save(o: Open) { await withLock(o.file, () => saveLocked(o)); }
 async function saveLocked(o: Open) {
+  // A run asked from a comment writes only the asked project (./guard.ts rec 3).
+  const g = guardOf();
+  if (g && !canWrite(g, o.file, guardLinked)) throw new Error(`This run was asked from a comment, so it changes only the asked project: ${o.name} is read-only here (a project link in the person's own ask opens it for changes).`);
   // Someone wrote the file since this run read it (another agent, the window): their edits merge in (it's a CRDT),
   // so neither run's edits are lost.
   if (existsSync(o.file) && o.read && (() => { const now = stamp(o.file); return now.mtime !== o.read.mtime || now.size !== o.read.size; })()) {
@@ -5203,7 +5209,11 @@ export const OPS: Record<string, Op> = {
     run: async (o, a) => {
       if (a.flags.frames) return pinnedFrames(o, resolve(String(a.flags.frames)), !!a.flags.all);
       const to = a.flags.csv ?? a.flags.mid;
-      if (!to) return listComments(o, !!a.flags.all, a.flags.for ? String(a.flags.for) : undefined);
+      if (!to) {
+        const list = listComments(o, !!a.flags.all, a.flags.for ? String(a.flags.for) : undefined);
+        // Asked from a comment: the bodies come back as quoted data (./guard.ts rec 6).
+        return guardOf() ? { readAsData: COMMENTS_AS_DATA, comments: list } : list;
+      }
       const kind = a.flags.mid ? "mid" : "csv", file = resolve(String(to));
       const r = await exportComments(o, kind, !!a.flags.all);
       writeFileSync(file, r.bytes);
@@ -6736,7 +6746,12 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   argv = [...argv];
   // A project link (Copy Link for Agent: togeda://project/<id>/<name>, or the project's studio address) works
   // wherever a project folder does: it is the folder the Togeda app keeps for that project here (./projectLink.ts).
-  for (let i = 0; i < argv.length; i++) if (parseAgentLink(argv[i])) argv[i] = await folderOfLink(argv[i]);
+  const linked = new Map<string, string>();
+  for (let i = 0; i < argv.length; i++) { const id = parseAgentLink(argv[i]); if (id) { argv[i] = await folderOfLink(argv[i]); linked.set(argv[i], id); } }
+  // A run asked from a comment keeps to the asked project (./guard.ts, agent guardrails recs 3-5).
+  const g = guardOf();
+  if (g) checkRun(g, argv, { readRoots: [...songRoots(), ...soundRoots(), KEEP], linked });
+  guardLinked = linked;
   // --agent <name> (or TOGEDA_AGENT): who's editing, in every commit's name and backup.
   const ai = argv.indexOf("--agent");
   const agent = String((ai >= 0 ? argv.splice(ai, 2)[1] : undefined) ?? process.env.TOGEDA_AGENT ?? "agent").replace(/[:\n]/g, " ").trim() || "agent";
@@ -6765,7 +6780,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   }
   if (!cmd || cmd === "help") {
     return ["togeda new <folder> [--name <name>] [--from <project> [--sections]]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio",
-      "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
+      "togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project",
       "togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading",
       "togeda help [<command>]   every command, or one command's usage and what it does",
       "togeda agent-brief [--full]   the system prompt of an agent asked from the app or togeda tui: the rules and every command's usage (--full: the whole guide and help)",
@@ -6819,7 +6834,9 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
         "You run headless on the person's Mac, in the project's folder, with one tool: the `togeda` command line (run as `togeda …`; the project is `.`).",
         "- Every command is listed below by its usage. `togeda help <command>` says what one does and its flags; `togeda guide <section>` reads a part of the guide. Read them before a command you haven't used yet; never say togeda can't do something before checking.",
         "- Answer from measurements, not guesses: listen, analyze (--at <track>/<plug-in> for what one plug-in does, --vs for what your run changed), music, compare --deep, taste check, fx … show, library search; quote their numbers.",
-        "- No web tools here. A link: `togeda taste add \"<name>\" <link> --on-request`. A file: `togeda music <file>`, `togeda compare . <file> --deep`. Never suggest installing or running another program.",
+        "- No web tools here. A link: `togeda taste add \"<name>\" <link> --on-request`, only a link in the person's own ask. A file: `togeda music <file>`, `togeda compare . <file> --deep`. Never suggest installing or running another program.",
+        "- One `togeda …` command per call: no pipes, `;`, `&&`, redirects or `$(…)` (refused). Many edits: `togeda batch . --lines '<line>\\n<line>'`.",
+        "- This run keeps to the asked project: other projects are read-only, files are read from the project, ~/Music, ~/Splice and the sound Places, and written only inside the project. Steps Undo can't take back wait for the person's tap on a --choice.",
         "- If a command fails, read its error and `togeda help <command>`, then try again before telling the person.",
         "",
         ...keep,
@@ -6836,7 +6853,9 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "- A project link the person pastes (togeda://project/<id>/<name>, from Copy Link for Agent) names another project on this computer: use it as the project in any command.",
       "- Use the commands below for everything: listening, analysis, references, sounds, plug-ins, edits. Never say togeda can't do something, or that a tool is missing, before checking `togeda help` and trying the command.",
       "- Answer from measurements, not guesses: run the command that measures it (listen, analyze, music, compare --deep, taste check, fx … show, library search) and quote its numbers.",
-      "- No web tools here. A reference given as a link: `togeda taste add \"<name>\" <link> --on-request` fetches and measures it (the person's comment asking about it counts as asking). A file: `togeda music <file>`, `togeda compare . <file> --deep`.",
+      "- No web tools here. A reference given as a link: `togeda taste add \"<name>\" <link> --on-request` fetches and measures it (only a link in the person's own ask). A file: `togeda music <file>`, `togeda compare . <file> --deep`.",
+      "- One `togeda …` command per call: no pipes, `;`, `&&`, redirects or `$(…)` (refused). Many edits: `togeda batch . --lines '<line>\\n<line>'`.",
+      "- This run keeps to the asked project: other projects are read-only (a project link in the person's own ask opens it for changes), files are read from the project, ~/Music, ~/Splice and the sound Places, and written only inside the project. Steps Undo can't take back wait for the person's tap on a --choice.",
       "- Plug-ins and their effects: `togeda fx . <track>` lists them, `togeda fx . <track> show <n>` reads a plug-in's parameters (reverb size, delay time, mix), `togeda library search` finds sounds and presets.",
       "- If a command fails, read its error and try the right form (`togeda help` has every usage) before telling the person.",
       "- Never suggest installing, allowing or running another program (yt-dlp, ffmpeg, a downloader, a browser): togeda has what you need, and only togeda commands run here. Links are played in the browser by `togeda taste add … --on-request`, never downloaded.",
@@ -7478,9 +7497,11 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     const a = parse(rest);
     const path = a.pos.shift();
     const from = a.pos.shift() ?? "-";
-    if (!path) throw new Error("usage: togeda batch <project> [<file> | -]");
-    const body = from === "-" ? (stdin ? stdin() : readFileSync(0, "utf8")) : readFileSync(resolve(from), "utf8");
-    const lines = body.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+    if (!path) throw new Error("usage: togeda batch <project> [<file> | - | --lines '<line>\n<line>…']");
+    // --lines: the lines as one argument, for an agent that runs only `togeda …` (no pipes or files: Ask Agent).
+    const body = typeof a.flags.lines === "string" ? a.flags.lines : from === "-" ? (stdin ? stdin() : readFileSync(0, "utf8")) : readFileSync(resolve(from), "utf8");
+    // --lines also takes a typed \n between lines (a shell's single quotes keep it as two characters).
+    const lines = (typeof a.flags.lines === "string" ? body.replace(/\\n/g, "\n") : body).split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
     return locked(songFileOf(path), async () => {
     const o = await openKept(path);
     o.agent = agent;
@@ -7497,6 +7518,9 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
         const [c, ...args] = words(line);
         const op2 = OPS[c];
         if (!op2 || c === "batch") throw new Error(`line ${i + 1}: no command "${c}" (nothing saved)`);
+        // Each line passes the same guard as a command of its own (./guard.ts).
+        const g = guardOf();
+        if (g) try { checkRun(g, [c, path, ...args], { readRoots: [...songRoots(), ...soundRoots(), KEEP], linked: guardLinked }); } catch (e) { throw new Error(`line ${i + 1} (${line}): ${(e as Error).message} (nothing saved)`); }
         try { results.push(plain(await op2.run(o, parse(args)))); } catch (e) { throw new Error(`line ${i + 1} (${line}): ${e instanceof Error ? e.message : e} (nothing saved)`); }
       }
     } catch (e) {
@@ -7649,7 +7673,19 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
     }
     if (!opts.auto) { try { bundleTime = statSync(bundle).mtimeMs; } catch { /* rebuilding */ } }
   }, 1000).unref();
+  // Its key (agent guardrails rec 1, Leo 2026-11-30): serve listens on 127.0.0.1, which every web page in a browser
+  // can reach too. Only a caller who can read the 0600 note (the person's own processes) has the key; a request
+  // with an Origin (any page) or another Host (DNS rebinding) is refused before its body is read.
+  const key = randomBytes(24).toString("hex"), keyBuf = Buffer.from(key);
+  const allowed = (req: import("node:http").IncomingMessage) => {
+    if (req.headers.origin !== undefined || req.headers.referer !== undefined) return false;
+    const host = String(req.headers.host ?? ""), port = (server.address() as { port: number } | null)?.port;
+    if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}` && host !== "127.0.0.1") return false;
+    const given = Buffer.from(String(req.headers["x-togeda-key"] ?? ""));
+    return given.length === keyBuf.length && timingSafeEqual(given, keyBuf);
+  };
   const server = createServer((req, res) => {
+    if (!allowed(req)) { res.writeHead(403, { "content-type": "text/plain; charset=utf-8" }).end("togeda serve: send the key from ~/.togeda/serve.json as X-Togeda-Key\n"); req.destroy(); return; }
     if (stopping) { res.writeHead(503, { "content-type": "text/plain; charset=utf-8" }).end("togeda serve is stopping\n"); return; }
     let body = "", queued = false;
     busy++; last = lastCommand = Date.now();
@@ -7679,18 +7715,21 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
           const j = JSON.parse(body || "[]");
           args = Array.isArray(j) ? j.map(String) : (j.args ?? []).map(String);
           // From the launcher (client.mjs): its folder, so relative paths mean what they did there, and its agent's name.
-          const was = { cwd: process.cwd(), agent: process.env.TOGEDA_AGENT, icon: process.env.TOGEDA_AGENT_ICON, thread: process.env.TOGEDA_THREAD };
+          const was = { cwd: process.cwd(), agent: process.env.TOGEDA_AGENT, icon: process.env.TOGEDA_AGENT_ICON, thread: process.env.TOGEDA_THREAD, guard: process.env.TOGEDA_GUARD, ask: process.env.TOGEDA_ASK };
           if (!Array.isArray(j) && typeof j.cwd === "string") process.chdir(j.cwd);
           const env = (!Array.isArray(j) && j.env) || {};
           const put = (k: string, v: string | undefined) => { if (v === undefined) delete process.env[k]; else process.env[k] = v; };
           put("TOGEDA_AGENT", typeof env.TOGEDA_AGENT === "string" ? env.TOGEDA_AGENT : undefined);
           put("TOGEDA_AGENT_ICON", typeof env.TOGEDA_AGENT_ICON === "string" ? env.TOGEDA_AGENT_ICON : undefined);
           put("TOGEDA_THREAD", typeof env.TOGEDA_THREAD === "string" ? env.TOGEDA_THREAD : undefined);
+          // A run asked from a comment keeps its guard through serve (./guard.ts).
+          put("TOGEDA_GUARD", typeof env.TOGEDA_GUARD === "string" ? env.TOGEDA_GUARD : undefined);
+          put("TOGEDA_ASK", typeof env.TOGEDA_ASK === "string" ? env.TOGEDA_ASK : undefined);
           try {
             const out = await run(args, () => String(Array.isArray(j) ? "" : j.stdin ?? ""));
             res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end(out + "\n");
           } finally {
-            process.chdir(was.cwd); put("TOGEDA_AGENT", was.agent); put("TOGEDA_AGENT_ICON", was.icon); put("TOGEDA_THREAD", was.thread);
+            process.chdir(was.cwd); put("TOGEDA_AGENT", was.agent); put("TOGEDA_AGENT_ICON", was.icon); put("TOGEDA_THREAD", was.thread); put("TOGEDA_GUARD", was.guard); put("TOGEDA_ASK", was.ask);
           }
         } catch (e) {
           // (--json asks for {ok: false, error} as when the command runs by itself.)
@@ -7706,13 +7745,15 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
   mkdirSync(KEEP, { recursive: true });
   // The bundle it runs (path and time) and the settings it runs with: launchers on the same bundle and settings hand
   // their commands over (client.mjs).
-  const me = JSON.stringify({ port: at, pid: process.pid, bundle, mtime: statSync(bundle).mtimeMs, env: serveEnvKey(givenEnv), auto: !!opts.auto });
-  writeFileSync(join(KEEP, "serve.json"), me);
+  const me = JSON.stringify({ port: at, pid: process.pid, bundle, mtime: statSync(bundle).mtimeMs, env: serveEnvKey(givenEnv), auto: !!opts.auto, key });
+  // Readable by the person only (it holds the key); chmod too, for a note an older serve left readable.
+  const note = (f: string) => { writeFileSync(f, me, { mode: 0o600 }); chmodSync(f, 0o600); };
+  note(join(KEEP, "serve.json"));
   // One per bundle as well, so a serve from another checkout or the npm package doesn't take this one's launchers.
-  writeFileSync(mine, me);
+  note(mine);
   noted = true;
   rmSync(starting, { force: true });
-  process.stdout.write(`togeda serve on http://127.0.0.1:${at}  (curl -s 127.0.0.1:${at} -d '["info","<project>"]')\n`);
+  process.stdout.write(`togeda serve on http://127.0.0.1:${at}  (curl -s 127.0.0.1:${at} -H "X-Togeda-Key: $(node -p 'require(os.homedir()+"/.togeda/serve.json").key')" -d '["info","<project>"]')\n`);
   await new Promise(() => {});
 }
 
@@ -7755,6 +7796,8 @@ async function watchWindow(path: string, opts: { once: boolean; timeout: number;
 }
 
 export async function main(argv: string[]) {
+  // serve and tui start programs of their own: not from a run asked from a comment (./guard.ts).
+  if ((argv[0] === "serve" || argv[0] === "tui") && guardOf()) throw new Error(`This run was asked from a comment, so it keeps to the asked project: \`togeda ${argv[0]}\` isn't available here.`);
   if (argv[0] === "watch") {
     const a = parse(argv.slice(1));
     if (!a.pos[0]) throw new Error("usage: togeda watch <project> [--once] [--timeout s] [--json] [--window]");

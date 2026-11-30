@@ -33,7 +33,7 @@ fs.mkdirSync(tools, { recursive: true });
 const seen = path.join(tmp, "seen.txt");
 // The stand-ins: claude writes where it ran and what it was given, answers as claude -p --output-format json does.
 const fakeClaude = `#!/bin/sh
-{ echo "cwd=$(pwd)"; echo "agent=$TOGEDA_AGENT"; for a in "$@"; do echo "arg=$a"; done; } > ${JSON.stringify(seen)}
+{ echo "cwd=$(pwd)"; echo "agent=$TOGEDA_AGENT"; echo "guard=$TOGEDA_GUARD"; echo "ask=$TOGEDA_ASK"; for a in "$@"; do echo "arg=$a"; done; } > ${JSON.stringify(seen)}
 case "$*" in *"--resume"*) s="11111111-2222-3333-4444-555555555555" ;; *) s="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" ;; esac
 echo "{\\"type\\":\\"result\\",\\"is_error\\":false,\\"result\\":\\"done\\",\\"session_id\\":\\"$s\\"}"
 `;
@@ -94,7 +94,12 @@ try {
   ok(lines.includes("agent=claude"), "edits named as claude's");
   ok(args[0] === "-p" && args[1].includes("make the hats busier") && args[1].includes("togeda reply . K9P7Rq_t-1 --done"), "the comment and its thread in the task");
   ok(args.includes("--allowedTools") && args.includes("Bash(togeda:*)") && !args.some((a) => a === "Bash" || a === "Bash(*)"), "only the togeda command line allowed");
-  ok(args.includes("--disallowedTools") && args.includes("WebFetch") && args.includes("WebSearch") && !args.includes("--resume"), "no web, a new session");
+  ok(args.includes("--tools") && args[args.indexOf("--tools") + 1] === "Bash,Read" && !args.includes("--resume"), "only Bash and Read (no web, no Edit), a new session");
+  // Guardrails rec 2: sealed from the person's own Claude Code settings and MCP servers; anything else refused.
+  ok(args.includes("--setting-sources") && args[args.indexOf("--setting-sources") + 1] === "" && args.includes("--strict-mcp-config")
+    && args[args.indexOf("--permission-mode") + 1] === "dontAsk" && args.includes("Read(./**)"), "sealed: no user settings or MCP servers, dontAsk");
+  // Recs 3-5: every togeda command of the run is guarded to this folder and checked against the person's words.
+  ok((lines.includes(`guard=${fs.realpathSync(dir)}`) || lines.includes(`guard=${dir}`)) && lines.includes("ask=make the hats busier"), "guarded to the project, with the ask");
   ok(args[args.indexOf("--append-system-prompt") + 1] === "THE BRIEF: every command", "the agent-brief (guide and every command) as its system prompt");
 
   s = await ask(app, { t: "agentAsk", project: "p1", thread: "K9P7Rq_t-1", text: "a bit less", resume: d.session });

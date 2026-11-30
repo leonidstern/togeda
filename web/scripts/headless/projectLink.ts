@@ -18,7 +18,7 @@ function dataDirs(): string[] {
 }
 
 /** Where project folders are (TOGEDA_SONGS or DAW_BRIDGE_SONGS; Music/Togeda; Windows' fallback when OneDrive syncs Music). */
-function songRoots(): string[] {
+export function songRoots(): string[] {
   const h = homedir();
   return [...new Set([process.env.TOGEDA_SONGS, process.env.DAW_BRIDGE_SONGS, join(h, "Music", "Togeda"), join(h, "Togeda")]
     .filter((d): d is string => !!d && existsSync(d)))];
