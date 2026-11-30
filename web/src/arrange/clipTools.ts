@@ -9,6 +9,7 @@ import type { Engine } from "./engine";
 import { HANDLE } from "./process";
 import { RATE, type Media } from "./media";
 import { peakDb, reversedPlace } from "./cutting";
+import { padWav } from "./sampler";
 import type { Clip, GainPt, Model } from "./model";
 import type { WarpMarker } from "./warpmap";
 import type { Undo } from "./undo";
@@ -127,7 +128,7 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
 
 /**
  * A kit's pads as files (Slice to MIDI Track, New Drum Kit; kitMake.ts): each piece of audio a WAV of its own in
- * Project Audio, named "<clip> Slice 01" and on, with 2 ms fades so no pad clicks. Returns their hashes in order.
+ * Project Audio (24-bit: sampler.ts padWav), named "<clip> Slice 01" and on, with 2 ms fades so no pad clicks. Returns their hashes in order.
  */
 export async function padFiles(d: ClipToolDeps, pads: { clip: Clip; a: number; b: number }[], name: string): Promise<string[]> {
   const out: string[] = [];
@@ -140,7 +141,8 @@ export async function padFiles(d: ClipToolDeps, pads: { clip: Clip; a: number; b
       for (let k = 0; k < fade; k++) { if (a > 0) r[k] *= k / fade; r[r.length - 1 - k] *= k / fade; }
       return r;
     });
-    const info = await d.media.importFile(wav(chs, `${name.slice(0, 40)} Slice ${String(i + 1).padStart(2, "0")}.wav`));
+    const file = `${name.slice(0, 40)} Slice ${String(i + 1).padStart(2, "0")}.wav`;
+    const info = await d.media.importFile(new File([padWav(chs, RATE)], file, { type: "audio/wav" }));
     out.push(info.hash);
   }
   return out;

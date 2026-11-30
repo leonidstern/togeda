@@ -146,3 +146,21 @@ export const isKit = (s: { plugin: string; kit?: boolean }) => s.plugin === SAMP
 export function sliceName(base: string, n: number): string {
   return `${base.slice(0, 40)} Slice ${String(n).padStart(2, "0")}`;
 }
+
+/**
+ * A pad's file: a 24-bit PCM WAV at 48 kHz. Not 32-bit float: AUSampler streams float WAVs with gaps from about
+ * 0.43 s on (measured on the Mac, 2026-11-30, in Togeda's host and in AVAudioEngine alike; 16 and 24-bit play whole).
+ */
+export function padWav(chs: Float32Array[], rate = 48000): Uint8Array {
+  const k = chs.length, n = chs[0].length, data = n * 3 * k, b = new Uint8Array(44 + data), v = new DataView(b.buffer);
+  const tag = (o: number, s: string) => { for (let i = 0; i < 4; i++) b[o + i] = s.charCodeAt(i); };
+  tag(0, "RIFF"); v.setUint32(4, 36 + data, true); tag(8, "WAVE");
+  tag(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, k, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 3 * k, true); v.setUint16(32, 3 * k, true); v.setUint16(34, 24, true);
+  tag(36, "data"); v.setUint32(40, data, true);
+  for (let i = 0, o = 44; i < n; i++) for (let c = 0; c < k; c++, o += 3) {
+    const x = Math.max(-1, Math.min(1, chs[c][i])), q = Math.round(x < 0 ? x * 0x800000 : x * 0x7fffff) & 0xffffff;
+    b[o] = q & 0xff; b[o + 1] = (q >> 8) & 0xff; b[o + 2] = (q >> 16) & 0xff;
+  }
+  return b;
+}

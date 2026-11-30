@@ -46,6 +46,10 @@ const again = S.plistXml(S.parsePlist(xml));
 ok(again === xml, "plist written, read and written again is the same text");
 ok(S.isXmlPlist(state) && !S.isXmlPlist(Buffer.from("bplist00xyz").toString("base64")), "isXmlPlist tells XML from binary");
 
+const pw = Buffer.from(S.padWav([Float32Array.from([0, 0.5, -1, 1]), Float32Array.from([0.25, -0.5, 0, 0])]));
+ok(pw.readUInt16LE(20) === 1 && pw.readUInt16LE(34) === 24 && pw.readUInt16LE(22) === 2 && pw.readUInt32LE(40) === 4 * 2 * 3, "a pad is a 24-bit PCM WAV (AUSampler streams float ones with gaps)");
+ok(pw.readIntLE(44 + 3 * 2, 3) === Math.round(0.5 * 0x7fffff) && pw.readIntLE(44 + 3 * 4, 3) === -0x800000 && pw.readIntLE(44 + 3 * 7, 3) === 0, "its samples, interleaved, full scale both ways");
+
 let threw = 0;
 for (const bad of [[], [{ key: 121, hash: h(1) }], [{ key: 36, hash: h(1) }, { key: 36, hash: h(2) }], [{ key: 36, hash: "x" }]]) try { S.kitState(bad); } catch { threw++; }
 ok(threw === 4, "no pads, a key over 120, two on one key and a file that isn't a project's are refused");

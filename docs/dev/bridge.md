@@ -644,7 +644,10 @@ missing, silently, and would hand that back as its state. The page sends the
 chain again when the sounds land (songFolder `onSongAudio`). Measured on the
 Mac (2026-11-30): XML is taken as it is, in process and in a helper alike;
 about 0.1 s to load in a helper; keys above 120 play out of tune; no
-one-shot, so the release is 60 s and each note lasts as long as its slice.
+one-shot, so the release is 60 s and each note lasts as long as its slice;
+it streams 32-bit float WAVs with gaps from about 0.43 s on (AVAudioEngine
+too), so pads are 24-bit PCM (`padWav`); at velocity 127 it plays 7.3 dB
+under the file, which each zone's gain gives back (`KIT_GAIN_DB`).
 
 ## Outboard gear (Leo 2026-11-09, "do 1-3" on the external hardware page)
 

@@ -175,6 +175,8 @@ console.log(JSON.stringify({ frames: ${2 * SR}, onsets: (on[k] ?? []).map((t) =>
   ok(kj.tracks.find((t) => t.name === "kick").clips.every((c) => c.muted), "the sliced audio is muted");
   const slices = readdirSync(join(K, "Audio Files")).filter((n) => /^kick Slice 0[1-4]\.wav$/.test(n));
   ok(slices.length === 4, `each pad is a WAV in Audio Files (${slices.join(", ")})`);
+  const head = readFileSync(join(K, "Audio Files", slices[0]));
+  ok(head.readUInt16LE(20) === 1 && head.readUInt16LE(34) === 24, "pads are 24-bit PCM (AUSampler streams 32-bit float files with gaps)");
   const notes = JSON.parse(togeda("notes", K, "kick Kit")).sort((x, y) => x.at - y.at);
   const beatsAt = HITS.map((t) => t * 2); // 120 BPM: 2 beats a second
   ok(notes.length === 4 && notes.every((n, i) => n.note === 36 + i && Math.abs(n.at - Math.max(0, beatsAt[i] - 0.004)) < 0.01), `the MIDI clip plays pad n where hit n was (${notes.map((n) => `${n.note}@${n.at}`).join(" ")})`);

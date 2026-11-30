@@ -30,7 +30,7 @@ import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { findLoops, LOOPS_VERSION, type LoopFound } from "../../src/arrange/loops";
 import { kitPlan, placeKit, type KitPiece } from "../../src/arrange/kitMake";
-import { isKit, KIT_FIRST_KEY, localKit } from "../../src/arrange/sampler";
+import { isKit, KIT_FIRST_KEY, localKit, padWav } from "../../src/arrange/sampler";
 import { isCodeName, readCode } from "../../src/arrange/codeInfo";
 import { alikeIn, bestLoops, placeLoop } from "../../src/arrange/loopPlace";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "../../src/arrange/quantize";
@@ -5431,7 +5431,7 @@ export const OPS: Record<string, Op> = {
           const x = Math.max(0, p.a), y = Math.min(src[0].length, p.b), fade = Math.min(Math.round(RATE * 0.002), Math.floor((y - x) / 4));
           const chs = src.map((ch) => { const r = ch.slice(x, y); for (let k = 0; k < fade; k++) { if (x > 0) r[k] *= k / fade; r[r.length - 1 - k] *= k / fade; } return r; });
           const path = join(tmp, `${first.name.slice(0, 40).replace(/[\/\\:*?"<>|]/g, " ")} Slice ${String(i + 1).padStart(2, "0")}.wav`);
-          writeFileSync(path, floatWav(chs, new Uint8Array(0)));
+          writeFileSync(path, padWav(chs, RATE)); // 24-bit: AUSampler streams float files with gaps
           hashes.push(addAudio(o, path).hash);
         });
       } finally { rmSync(tmp, { recursive: true, force: true }); }
