@@ -1609,8 +1609,8 @@ export class ArrangeCanvas {
       if (x1 < 0 || x0 > w) continue;
       p.setColor(hex(ck, C.text, 0.05)); c.drawRect(ck.LTRBRect(x0, RULER_H, x1, view.height), p);
       p.setColor(hex(ck, C.text, 0.25)); c.drawRect(ck.XYWHRect(x0, RULER_H, 1, view.height - RULER_H), p); c.drawRect(ck.XYWHRect(x1 - 1, RULER_H, 1, view.height - RULER_H), p);
-      // The padlock: a 7×5 body under a 5 px shackle.
-      const lx = Math.max(x0, 0) + 4, ly = BARS_END - 9;
+      // The padlock, in the markers strip (clear of the bar numbers): a 7×5 body under a 5 px shackle.
+      const lx = Math.max(x0, 0) + 4, ly = MARKERS_H - 8;
       p.setColor(hex(ck, C.text2)); c.drawRect(ck.XYWHRect(lx, ly, 7, 5), p);
       p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1);
       c.drawRect(ck.XYWHRect(lx + 1.5, ly - 3.5, 4, 4), p);
