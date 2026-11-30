@@ -76,15 +76,13 @@ export type PlanHeard = { tension: (number | null)[]; marks: Record<string, bool
 export type PlanExample = { word: string; from: number; to: number };
 /**
  * What the row's one line means (Leo 2026-11-30, "do recs": rec 7 with 1-4, "what else except tension"): the person
- * picks it per project, 0-10 from the low word to the high one, and `check --mix` hears the same thing. Stored as
+ * picks it per project (Space and Novelty dropped: Leo "can be less?", pick A), 0-10 from the low word to the high one, and `check --mix` hears the same thing. Stored as
  * `line`; the points stay in `energy` (a new kind keeps the shape, only what it means changes).
  */
 export const LINES = {
   tension: { label: "Tension", low: "calm", high: "intense", heard: "loudness and hits" },
   density: { label: "Density", low: "sparse", high: "busy", heard: "hits a second" },
   brightness: { label: "Brightness", low: "dark", high: "bright", heard: "brightness" },
-  space: { label: "Space", low: "dry", high: "wide", heard: "width" },
-  novelty: { label: "Novelty", low: "repeats", high: "new", heard: "change from the bar before" },
 } as const;
 export type LineKind = keyof typeof LINES;
 export const LINE_KINDS = Object.keys(LINES) as LineKind[];

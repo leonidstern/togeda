@@ -94,19 +94,16 @@ export function planLines(v: PlanView): string[] {
 
 /**
  * What a bounce did, for the Plan row (`check --mix`): each bar's measure for the line's kind (tension: dB + hits/s
- * ÷ 2, as check weighs them; density: hits/s; brightness; space: width; novelty: the change from the bar before in
- * the marks' units) put on the plan's own scale (the lowest bar at the plan's lowest level, the highest at its
+ * ÷ 2, as check weighs them; density: hits/s; brightness) put on the plan's own scale (the lowest bar at the plan's lowest level, the highest at its
  * highest), and each mark heard when its bar changes from the bar before (1.5 dB, 1 hit/s or 3 % brightness).
  * Null without a line in the plan.
  */
 export type HeardBar = { db: number; hits: number; bright: number; width: number };
 export function lineMeasure(kind: LineKind, bars: HeardBar[]): (number | null)[] {
-  return bars.map((b, i) => {
+  return bars.map((b) => {
     if (b.db <= -70) return null;
     if (kind === "density") return b.hits;
     if (kind === "brightness") return b.bright;
-    if (kind === "space") return b.width;
-    if (kind === "novelty") { const a = bars[i - 1]; return a ? Math.abs(b.db - a.db) / 1.5 + Math.abs(b.hits - a.hits) + Math.abs(b.bright - a.bright) / 3 : 0; }
     return b.db + b.hits / 2;
   });
 }

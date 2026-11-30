@@ -1117,8 +1117,8 @@ follow, add one line here in the same PR.
   (`togeda words`), a Words list in Notes, ask words kept with Keep/Revert (`taste words`); `togeda plan`.
   Words and intent only: no parameter mapping, vector lanes or XY pads (Leo: "automation ruined idea"), no
   who-plays ticks; chords only where the plan moves (not universal for electronic music).
-  The line means what the person picks (Leo 2026-11-30, "do recs" 7 with 1-4): Tension, Density, Brightness, Space
-  or Novelty (`line` in scorePlan, `LINES` in plan.ts; header Line menu, `togeda plan --line`); `check --mix` hears
+  The line means what the person picks (Leo 2026-11-30, "do recs" 7 with 1-4): Tension, Density or
+  Brightness (Space and Novelty dropped, "can be less?") (`line` in scorePlan, `LINES` in plan.ts; header Line menu, `togeda plan --line`); `check --mix` hears
   that measure and checks the score plan's energy only for Tension. Marks are pins with words only when they fit
   (pick A), a click opens one; the row's bottom edge is a track's line (Leo: "normal track line").
   CLI follow-up (Leo 2026-11-30, "continue"): each section's `phase` in `togeda plan`, error codes on every failed

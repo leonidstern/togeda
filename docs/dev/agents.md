@@ -53,7 +53,7 @@ failed run exits with the code's number (usage 2, not_found 3, locked 4, busy 5,
 failed 1; `web/scripts/headless/errors.ts`). A command throws `CliError(code, …)`
 where it knows why (the lock guard does); anything else is read from its words.
 A serve sends the number in `x-togeda-exit` and client.mjs exits with it.
-The Plan row's line means what the person picks (`line`: tension, density, brightness, space, novelty; `LINES`
+The Plan row's line means what the person picks (`line`: tension, density, brightness; `LINES`
 in src/arrange/plan.ts, `plan --line`): `check --mix` puts that measure on the plan's scale (`lineMeasure`: dB +
 hits/s ÷ 2, hits/s, brightness, width, or the change from the bar before) and checks the score plan's energy only
 when the line is tension. `togeda schema plan|error` prints the JSON Schema of `plan --json`'s result and of

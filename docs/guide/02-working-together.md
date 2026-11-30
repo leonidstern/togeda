@@ -283,9 +283,8 @@ length.
   Option-click removes one. The dashed line is what the mix did, and orange
   shows where it missed.
 - **Line:** pick what the line means in the header's **Line** menu:
-  **Tension** (calm to intense), **Density** (sparse to busy),
-  **Brightness** (dark to bright), **Space** (dry to wide) or **Novelty**
-  (repeats to new). Claude plans and checks the mix by the one you pick.
+  **Tension** (calm to intense), **Density** (sparse to busy)
+  or **Brightness** (dark to bright). Claude plans and checks the mix by the one you pick.
 - **Phrase:** the **Phrase** menu in the header sets 4, 8, 16 or 32 bars.
   Sections, marks and selections snap to it.
 

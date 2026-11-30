@@ -34,7 +34,7 @@ headless on their Mac with one tool, this command line, and no web tools.
   trying the command.
 - **The plan first.** `plan .` is the person's intent from the Plan row:
   each section's vibe words and the line (tension, or what the person picked:
-  density, brightness, space or novelty; `plan`'s `line` says which, and phase follows it), what changes at which bar, what
+  density or brightness; `plan`'s `line` says which, and phase follows it), what changes at which bar, what
   their words mean (Notes › Words), and bars locked from you (a run that
   changes them is refused). Asks from the Plan row name their bars. Keep to
   it; after a bounce, `check . --mix <wav>` writes what the mix did back to
