@@ -112,10 +112,10 @@ export function createPictureEdit(d: PictureDeps) {
     return {
       row, s, e, aspect: v.w && v.h ? v.w / v.h : 16 / 9, text: linkText(v),
       cuts: model.videoCuts().map((c) => tickOf(p.at + c)),
-      thumb: (tick) => {
+      thumb: (tick, w, h) => {
         // One picture per tile: the tile's first frame, rounded to a whole number of frames so scrolling reuses them.
         const f = Math.max(0, Math.floor((tick - s) * framesPerTick + FRAME_SLACK));
-        return pic.thumb(f);
+        return pic.thumb(f, w, h);
       },
     };
   }
