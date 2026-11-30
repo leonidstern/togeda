@@ -131,6 +131,24 @@ try {
     ok(await until(() => !alive(p2), 5000), "and it ends once that HOME is deleted");
   }
 
+  // 1c. A serve lets go of a file's samples after each command (Mac test 2026-11-30: 11 GB held after a loop of a
+  // 75-minute take). 10 minutes of stereo is 230 MB as float; the serve keeps well under that once the command is done.
+  {
+    const M = join(tmp, "Mem"), big = join(tmp, "big.wav");
+    togeda(["new", M, "--name", "Mem"], { TOGEDA_AUTOSERVE: "0" });
+    wav(big, 600, 0.5);
+    const id = /#([\w-]+)/.exec(togeda(["import", M, big], { TOGEDA_AUTOSERVE: "0" }).stdout)?.[1];
+    togeda(["info", M]);
+    ok(await until(() => note() && alive(note().pid), 15_000), "a serve for the memory check");
+    const pid = note().pid, rss = () => Number(spawnSync("ps", ["-o", "rss=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim()) * 1024;
+    const before = rss();
+    ok(togeda(["strip", M, `#${id}`, "--dry-run"]).status === 0, "a command that reads 10 minutes of audio through the serve");
+    await sleep(4000); // the serve collects 2 s after a command
+    const after = rss();
+    console.log(`     serve ${Math.round(before / 2 ** 20)} MB before, ${Math.round(after / 2 ** 20)} MB after`);
+    ok(note()?.pid === pid && after - before < 120 * 2 ** 20, "and lets go of its samples after it (under 120 MB more than before)");
+  }
+
   // 3. The Omnisphere host queue.
   {
     const out = join(tmp, "hostQueue.mjs");

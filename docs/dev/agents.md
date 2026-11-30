@@ -1208,7 +1208,8 @@ Args keep every flag in order (`order`) for the repeated --choice/--hint.
    container). An auto serve ends once no launcher can reach it: after 30 minutes without a command (`TOGEDA_SERVE_IDLE`;
    a warm-up doesn't count), once its bundle is rebuilt, or once its note is gone or names another serve (a test's
    throwaway HOME deleted: Leo's Mac had 8 such serves, hours old, 2026-11-30). Only a running command holds it, and no
-   plug-in host outlives it. On
+   plug-in host outlives it. Between commands it keeps the projects it opened but no file's samples (a loop of a
+   75-minute take left 11 GB, 2026-11-30): a serve idles at about 100 MB. On
    47870 being taken it takes any free port (`serve.json` says which). A launcher hands over only to a serve with
    its own `TOGEDA_*`/`DAW_*` settings (`envKey`; the agent's name, debug and log settings don't count), so a test's
    TOGEDA_FRESH_PRINTS or folders never go to the person's serve; with another serve's settings it runs here and
