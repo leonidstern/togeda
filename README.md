@@ -57,8 +57,7 @@ AGPL code is reading material only.
 - [CI and deploy](docs/dev/deploy.md), [staging setup](deploy/STAGING.md)
 - [Building the Togeda app (bridge/)](docs/dev/bridge.md)
 
-The quickest start, against the staging servers (no Postgres, Rust or
-Emscripten):
+The quickest start, against the staging servers (no Postgres or Rust):
 
 ```sh
 cd web && pnpm install && pnpm dev:staging   # http://localhost:5173/arrange

@@ -91,7 +91,7 @@ follow, add one line here in the same PR.
   on main: the Mac and Windows app release is a manual Bridge run on main
   (start it when Leo wants a Bridge change out); Deploy staging redeploys
   only the Railway services whose code changed (a manual run deploys all);
-  the engine jobs run only when engine/ changed (smoke reads the cache);
+  the engine job runs only when engine/ changed (native tests; smoke reads daw-media from the cache);
   artifacts keep 1 day (optimize baselines 30); Clean storage (manual)
   deletes old artifacts and caches.
 - CI on the Mac Studio (Leo 2026-11-30, "move ci to mac studio", then
@@ -1264,8 +1264,10 @@ follow, add one line here in the same PR.
 - No WebAssembly in the window (Leo 2026-11-30, "so can all be native instead and remove webassembly?", "1,2"): the Mac
   window does every Wasm job in the app and loads no engine or media Wasm (core/MediaStore.h, a second WebSocket;
   page `appOnly`, web/src/media/app.ts; docs/dev/bridge.md "The window's media"); if Native can't start the window
-  says why, no fallback. Step 2 (the next PR) removes the engine Wasm everywhere: browsers become listen-and-comment
-  only, Edit in Browser and the Wasm build go, the e2e tests move to the window path with daw-bridge-headless.
+  says why, no fallback. Step 2 is done (Leo 2026-11-30, "delete it dont care now about windows"): the engine and media Wasm are
+  removed everywhere (engine/ builds natively only, no emsdk, no `web/public/engine`, `pnpm dev` is plain `vite`);
+  browsers are listen-and-comment only and the e2e tests go through the window path with daw-bridge-headless. Windows
+  keeps no engine until it gets a native window.
   CanvasKit and loro-crdt stay Wasm (timeline drawing and the data layer; a native Loro would make every editor read
   a round trip: Leo kept it, 2026-11-30). GPUI spike (spike/gpui, "lets try"): a native editor is only measured, not
   decided.
@@ -1361,8 +1363,8 @@ auto-numbered split names, and pencil waveform repair.
 
 ## Engineering notes
 
-- Stack: C++20 engine to Wasm (Emscripten 4.0.10, AudioWorklet + Wasm
-  Workers), CanvasKit timeline drawn from TS, React + React Aria + Tailwind 4
+- Stack: C++20 engine, native only (the Togeda app; tests and media-jobs; no Wasm build
+  since 2026-11-30), CanvasKit timeline drawn from TS, React + React Aria + Tailwind 4
   for panels (timeline and engine stay outside React), Loro CRDT docs synced
   through the Rust relay, Postgres schema `daw`, Zod 4 Mini only at trust
   boundaries (DAWproject/AAF import, Bridge messages, API replies, peer
@@ -1480,13 +1482,12 @@ auto-numbered split names, and pencil waveform repair.
 - Repo tooling (Leo 2026-11-06, the lean option, not Turborepo): one pnpm
   workspace at the root for web, edge/media and edge/pages (one lockfile);
   CI's `changes` job runs each job only when its part changed; the engine's
-  native build and Wasm come from the Actions cache while `engine/` is
+  native build comes from the Actions cache while `engine/` is
   unchanged (key = hash of engine/), shared with Deploy staging. Code that
   reads a file in another folder needs that path in the job's filter in
   ci.yml; `.github/ci-filters-check.mjs` fails CI when it's missing.
-- Local stack: docs/dev/setup.md. `pnpm dev` rebuilds the engine Wasm when
-  the engine changed (web/scripts/engine-check.mjs, needs emsdk); without
-  emsdk a stale one gives "_daw_* is not a function". Let the api
+- Local stack: docs/dev/setup.md. `pnpm dev` is plain `vite` (no engine
+  Wasm to build). Let the api
   create schema `daw` itself (it runs the migrations; hand-applied ones land
   in `public` and the api then panics).
 - Force pushes are often blocked: after a squash merge, restart the branch

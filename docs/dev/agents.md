@@ -561,7 +561,7 @@ projects; not built.
 ## Build once
 
 ```sh
-(cd web && node scripts/engine-from-staging.mjs && npx vite build --mode staging)
+(cd web && npx vite build --mode staging)
 cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-bridge --target DawBridge
 ```

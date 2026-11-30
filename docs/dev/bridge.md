@@ -269,7 +269,7 @@ that arrives once a page runs waits for the bar's Restart (`webReady`).
 
 ```sh
 # The Mac app with the window: web build first (engine from staging)
-(cd web && node scripts/engine-from-staging.mjs && npx vite build --mode staging)
+(cd web && npx vite build --mode staging)
 cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DDAW_BRIDGE_WEB_DIR=$PWD/web/dist"
 cmake --build build --target DawBridge && open build/Togeda.app
 ```
@@ -363,15 +363,15 @@ Mac shares it; a file the store hasn't got is first taken from the project's Aud
   stems are synthesized by the page and handed to the app once; the song names them by their real hash
   (`Media.nativeHash`).
 - **Test:** `bridge/tests/media-e2e.mjs` (daw-bridge-headless with a window origin).
-- Windows keeps its window as it was. Browsers still run the Wasm until the second step removes it.
+- The engine and media Wasm are removed everywhere (Leo 2026-11-30, "delete it, don't care now about Windows"): browsers load no engine, and the Windows window has no engine or media until it gets a native one (W3 and later).
 
 ## The native engine (Mac)
 
 The Togeda window's engine (Leo 2026-11-08 "do 6"; always on since B1, Leo
-2026-11-30: no Playback Engine switch; with Leo's "remove webassembly" the Mac
-window loads no engine Wasm at all, see [The window's media](#the-windows-media-no-webassembly)).
+2026-11-30: no Playback Engine switch; with Leo's "remove webassembly" no window
+or browser loads the engine Wasm, see [The window's media](#the-windows-media-no-webassembly)).
 If Native can't start, the window says why and plays nothing. Native plays the song in the app's process with the same
-C++ engine as the page's Wasm (`engine/`, `daw::Player`, built natively with
+C++ engine the page once ran as Wasm (`engine/`, `daw::Player`, built natively with
 `-ffp-contract=off` as for the engine tests), through Apple's default output
 unit at 48 kHz float (Core Audio converts to the device's rate):
 
@@ -409,13 +409,12 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   records. No automatic step up (Leo didn't pick it).
 - The page (`web/src/arrange/native.ts`): `Engine.setNative` keeps writing
   snapshots and hands them over (when they change) with its source table;
-  transport, fader drags and meters go to the app; the Wasm engine stays
-  stopped. The playhead moves on at 48 kHz between states.
+  transport, fader drags and meters go to the app; the page has no engine of its own. The playhead moves on at 48 kHz between states.
 - Plug-ins (phase 2): the snapshot keeps its links (`TrackPlay::link`,
   `masterLink`) and `nativeSong` carries `links {track id: link}`; Bridge
   wires each to the window's own chain for that track (`wireNative`, the
   same Chain its plug-in windows and `param` messages reach). The engine runs
-  `daw::BridgeStreams` as the Wasm shell does, and a link thread in
+  `daw::BridgeStreams` (once the Wasm shell's job), and a link thread in
   NativeEngine does the page worker's job (`web/src/arrange/bridge/worker.ts`):
   send blocks go into `Chain::push`, the chain's processed blocks come back
   through `Chain::setTap` into the return rings, so latency is lined up by
@@ -525,7 +524,7 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
 - Every page the window loads carries the build's Content-Security-Policy:
   `web/vite.config.ts` writes `app-csp.txt` into each web build with only
   that build's services (api, relay, media, Supabase) plus the Togeda app on
-  the loopback, `'wasm-unsafe-eval'` and `blob:` for the engine's Wasm,
+  the loopback, `'wasm-unsafe-eval'` for CanvasKit's and Loro's Wasm and `blob:` for
   workers and worklets; `AppServer` reads it from the folder it serves
   (bundled or downloaded) and sends it. A build without the file sends none.
   Checked in Chromium: /check renders the engine, home and a song page open,

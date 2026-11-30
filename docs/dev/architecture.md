@@ -2,8 +2,8 @@
 
 | Path | What | Language |
 |---|---|---|
-| `engine/` | Audio engine: native build for tests and servers, Emscripten build for the AudioWorklet | C++20, CMake |
-| `engine/src/media`, `engine/tools` | Media library (decode, SHA-256, peaks, Opus proxies, FLAC takes, latency calibration): `media.wasm` for the browser's media worker, `daw-media` for media-jobs | C++20; dr_libs (MIT-0), libopus and libFLAC (BSD) |
+| `engine/` | Audio engine: native build for the Togeda app, tests and servers (no WebAssembly build since 2026-11-30) | C++20, CMake |
+| `engine/src/media`, `engine/tools` | Media library (decode, SHA-256, peaks, Opus proxies, FLAC takes, latency calibration): in the Togeda app's media connection, `daw-media` for media-jobs | C++20; dr_libs (MIT-0), libopus and libFLAC (BSD) |
 | `services/relay` | Sync relay: WebSocket rooms (section 6 of collab-data) | Rust |
 | `services/api` | REST API, runs `db/migrations` at start-up | Rust |
 | `services/media-jobs` | Upload verification, peaks, Opus proxies (runs `daw-media`); daily storage cleanup (trash after 30 days, unused blobs, stale uploads) | Rust |
@@ -99,7 +99,7 @@ inside `model.reading()`, so the tempo map and song settings are read once,
 not once per clip. `web/scripts/snapshot-bench.mjs` times it (2,000 clips:
 about 6 ms per edit, was 24 ms).
 Warped clips are rendered ahead in a worker (`web/src/arrange/warp.ts`,
-Signalsmith Stretch); Complex warps also stream live from two Wasm Workers
+Signalsmith Stretch); Complex warps also stream live from the app's warp workers
 while that render is made. Tracks with plug-ins send their audio to Togeda
 Bridge and play its processed audio a few blocks later, aligned to the
 sample. Rendering ahead for Bridge is bounded per quantum: each lane renders
