@@ -958,7 +958,7 @@ follow, add one line here in the same PR.
   by primitives then map fx to vibes", "do 2"): patches auditioned dry as
   primitives (`patch --audition`), FX mapped to vibe deltas (`library
   fx-vibes`), and a parameter map under them (`fx … map`, `tweak`); all kept
-  in ~/.togeda/libraries on the computer, plus a private copy for Leo's own agents (Leo 2026-11-30, pick 1: `library export --private` / `import`; numbers, names and folders, no tags or descriptions; never public). Omnisphere FX control (Leo
+  in ~/.togeda/libraries on the computer, plus a private copy for Leo's own agents (Leo 2026-11-30, pick 1: `library export --private` / `import`; numbers, names and folders; never public; private copy now includes tags and descriptions, Leo 2026-11-30: `--with-tags`). Omnisphere FX control (Leo
   2026-11-28, "1-2", not 3 the panel): its host automation named from its
   state's `<ML … Kind="16" PID>` entries; a part's FX units linked to free
   AU parameters (`PID="p<part>_E<unit>_P<n>"`, `fx … omni link`) so lanes,

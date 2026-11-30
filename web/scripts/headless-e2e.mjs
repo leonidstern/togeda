@@ -158,6 +158,14 @@ try {
     const ex = cli(LD, "export", "Omnisphere", "--private", "--out", XD);
     const exRows = gunzipSync(readFileSync(join(XD, "omnisphere-sound-map.jsonl.gz"))).toString().split("\n").filter(Boolean).map((l) => JSON.parse(l));
     ok(ex.status === 0 && exRows.some((r) => r.name === "Tagged One") && exRows.every((r) => !("tags" in r) && !("description" in r)), `library export: sounds and FX, no tags or descriptions (${exRows.length} rows)`);
+    // --with-tags (Leo 2026-11-30, "add them there"): the tag index's tags, category and description go in too.
+    writeFileSync(join(LD, "omni-index.json"), JSON.stringify({ plugin: "omni", name: "Omnisphere", vendor: "Spectrasonics", entries: [{ name: "Tagged One", folder: "Test/Pads/Warm", tags: { Mood: ["Dark"] }, description: "a dark pad", source: "files", kind: "patch" }, { name: "Long Clean", folder: "Racks/Test", tags: { Type: ["Reverb"] }, source: "files", kind: "rack" }] }));
+    writeFileSync(join(LD, "sound-map.jsonl"), readFileSync(join(LD, "sound-map.jsonl"), "utf8") + JSON.stringify({ ...rec("Tagged One"), folder: "Test/Pads/Warm" }) + "\n");
+    const XT = join(tmp, "export-tags"), ext = cli(LD, "export", "Omnisphere", "--private", "--with-tags", "--out", XT);
+    const gz = (f) => gunzipSync(readFileSync(join(XT, f))).toString().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const tagged = gz("omnisphere-sound-map.jsonl.gz").find((r) => r.folder === "Test/Pads/Warm"), fxTagged = gz("omnisphere-fx-map.jsonl.gz").find((r) => r.name === "Long Clean");
+    ok(ext.status === 0 && tagged?.tags?.Mood?.[0] === "Dark" && tagged.category === "Pads" && tagged.description === "a dark pad" && fxTagged?.tags?.Type?.[0] === "Reverb" && /1 with tags/.test(ext.stdout),
+      `library export --with-tags: tags, category and description from the tag index (${ext.stdout.trim().split("\n")[1] ?? ext.stderr})`);
     const im = cli(LD2, "import", join(XD, "omnisphere-sound-map.jsonl.gz"), join(XD, "omnisphere-fx-map.jsonl.gz"));
     const after = JSON.parse(execFileSync(process.execPath, [CLI, "library", "sounds", "Omnisphere", "closed", "hat", "--json"], { encoding: "utf8", env: { ...process.env, TOGEDA_LIBRARIES: LD2 } }));
     ok(im.status === 0 && after.top[0]?.name === "Tin HiHat Closed" && /added/.test(im.stdout), `library import: another computer's map answers lookups (${im.stdout.trim().split("\n")[0]})`);
