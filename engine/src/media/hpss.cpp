@@ -13,34 +13,12 @@
 #include <complex>
 #include <vector>
 
+#include "daw/fft.h"
 #include "daw/media.h"
 
 namespace daw::media {
 namespace {
 constexpr double kPi = 3.14159265358979323846;  // MSVC has no M_PI without _USE_MATH_DEFINES
-
-void fftInPlace(std::vector<std::complex<float>>& a, bool inverse) {
-    const size_t n = a.size();
-    for (size_t i = 1, j = 0; i < n; ++i) {
-        size_t bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) std::swap(a[i], a[j]);
-    }
-    for (size_t len = 2; len <= n; len <<= 1) {
-        const double ang = 2 * kPi / double(len) * (inverse ? 1 : -1);
-        const std::complex<float> wl(float(std::cos(ang)), float(std::sin(ang)));
-        for (size_t i = 0; i < n; i += len) {
-            std::complex<float> w(1, 0);
-            for (size_t k = 0; k < len / 2; ++k) {
-                const auto u = a[i + k], v = a[i + k + len / 2] * w;
-                a[i + k] = u + v;
-                a[i + k + len / 2] = u - v;
-                w *= wl;
-            }
-        }
-    }
-}
 
 float median(std::vector<float>& v) {
     const size_t m = v.size() / 2;
@@ -82,7 +60,7 @@ void splitLayers(const float* src, size_t frames, uint32_t channels, uint32_t ra
         auto& s = spec[t % ring];
         const int64_t at = first + int64_t(t * hop);
         for (size_t i = 0; i < n; ++i) s[i] = {mono(at + int64_t(i)) * win[i], 0.f};
-        fftInPlace(s, false);
+        fft(s);
         for (size_t k = 0; k < bins; ++k) mag[t % ring][k] = std::abs(s[k]);
     };
     auto out = [&](size_t t) {
@@ -106,7 +84,7 @@ void splitLayers(const float* src, size_t frames, uint32_t channels, uint32_t ra
         const int64_t at = first + int64_t(t * hop);
         auto add = [&](std::vector<std::complex<float>>& x, std::vector<float>* dst) {
             if (!dst) return;
-            fftInPlace(x, true);
+            fft(x, true);
             for (size_t i = 0; i < n; ++i) {
                 const int64_t f = at + int64_t(i);
                 if (f >= 0 && f < int64_t(frames)) (*dst)[size_t(f)] += x[i].real() / float(n) * win[i];

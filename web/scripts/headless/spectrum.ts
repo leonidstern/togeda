@@ -6,7 +6,7 @@
 // Since 2026-11-29 (the music perception recs 1-3, hearing.ts) the vetoes judge mud and harshness as the ear hears
 // them (their share of the loudness in sones and their bump over the mids' line) and roughness in asper; the old
 // shares and the flutter stay in each second's row for comparing.
-import { readFileSync } from "node:fs";
+import { fft } from "../../src/arrange/loops";
 import { heardOf, roughSeconds, tiltOf } from "./hearing";
 
 import { THIRD_HZ } from "./hearing";
@@ -14,43 +14,7 @@ export { THIRD_HZ };
 
 /** A spectrum's centroid (Hz) from absolute 1/3-octave levels. */
 export const centroidOf = (abs: number[]) => { let w = 0, a = 0; abs.forEach((d, b) => { const p = 10 ** (d / 10); w += p * THIRD_HZ[b]; a += p; }); return a ? w / a : 0; };
-/** A WAV's channels as floats (PCM 16, 24 or 32 bits, or 32-bit float). */
-export function readWav(file: string): { rate: number; ch: Float32Array[] } {
-  const b = readFileSync(file);
-  if (b.toString("ascii", 0, 4) !== "RIFF" || b.toString("ascii", 8, 12) !== "WAVE") throw new Error(`${file}: not a WAV`);
-  let at = 12, fmt = 1, chans = 2, rate = 48000, bits = 16;
-  while (at + 8 <= b.length) {
-    const id = b.toString("ascii", at, at + 4), len = b.readUInt32LE(at + 4), body = at + 8;
-    if (id === "fmt ") { fmt = b.readUInt16LE(body); chans = b.readUInt16LE(body + 2); rate = b.readUInt32LE(body + 4); bits = b.readUInt16LE(body + 14); if (fmt === 0xfffe) fmt = b.readUInt16LE(body + 24); }
-    if (id === "data") {
-      const bytes = bits / 8, n = Math.floor(Math.min(len, b.length - body) / (bytes * chans)), ch = Array.from({ length: chans }, () => new Float32Array(n));
-      for (let i = 0; i < n; i++) for (let c = 0; c < chans; c++) {
-        const o = body + (i * chans + c) * bytes;
-        ch[c][i] = fmt === 3 ? (bits === 64 ? b.readDoubleLE(o) : b.readFloatLE(o)) : bits === 16 ? b.readInt16LE(o) / 32768 : bits === 24 ? b.readIntLE(o, 3) / 8388608 : b.readInt32LE(o) / 2147483648;
-      }
-      return { rate, ch };
-    }
-    at = body + len + (len & 1);
-  }
-  throw new Error(`${file}: no audio`);
-}
 export const monoOf = (ch: Float32Array[]) => (ch.length === 1 ? ch[0] : Float32Array.from(ch[0], (v, i) => (v + ch[1][i]) / 2));
-
-function fft(re: Float64Array, im: Float64Array) {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) { let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
-  for (let len = 2; len <= n; len <<= 1) {
-    const a = (-2 * Math.PI) / len, wr = Math.cos(a), wi = Math.sin(a);
-    for (let i = 0; i < n; i += len) {
-      let cr = 1, ci = 0;
-      for (let k = 0; k < len / 2; k++) {
-        const ur = re[i + k], ui = im[i + k], vr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci, vi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr;
-        re[i + k] = ur + vr; im[i + k] = ui + vi; re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi;
-        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
-      }
-    }
-  }
-}
 
 /** Per 1-second window: power in each 1/3-octave band (absolute, the WAV's own scale). 8192-point frames, half overlapped. */
 export function thirdsPerSecond(x: Float32Array, rate: number): number[][] {

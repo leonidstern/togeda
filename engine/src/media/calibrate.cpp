@@ -6,6 +6,7 @@
 #include <cmath>
 #include <complex>
 
+#include "daw/fft.h"
 #include "daw/media.h"
 
 namespace daw::media {
@@ -19,31 +20,6 @@ constexpr double kMaxSpreadMs = 2.0;   // acoustic bound in ENG-77; a cable does
 constexpr double kMinPeakRatio = 8.0;  // peak over the correlation's RMS
 
 using cd = std::complex<double>;
-
-void fft(std::vector<cd>& a, bool inverse) {
-    const size_t n = a.size();
-    for (size_t i = 1, j = 0; i < n; ++i) {
-        size_t bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) std::swap(a[i], a[j]);
-    }
-    for (size_t len = 2; len <= n; len <<= 1) {
-        double ang = 2 * kPi / double(len) * (inverse ? 1 : -1);
-        cd wl(std::cos(ang), std::sin(ang));
-        for (size_t i = 0; i < n; i += len) {
-            cd w(1);
-            for (size_t j = 0; j < len / 2; ++j) {
-                cd u = a[i + j], v = a[i + j + len / 2] * w;
-                a[i + j] = u + v;
-                a[i + j + len / 2] = u - v;
-                w *= wl;
-            }
-        }
-    }
-    if (inverse)
-        for (auto& x : a) x /= double(n);
-}
 
 std::vector<float> sweep(uint32_t rate) {
     const size_t n = size_t(kSweep * rate);
@@ -95,6 +71,7 @@ Calibration calibrate(const float* rec, size_t frames, uint32_t rate) {
         fft(X, false);
         for (size_t i = 0; i < n; ++i) X[i] *= std::conj(S[i]);
         fft(X, true);  // X[lag] = sum rec[start + lag + i] * s[i]
+        for (auto& x : X) x /= double(n);
 
         size_t best = 0;
         double peak = 0, energy = 0;

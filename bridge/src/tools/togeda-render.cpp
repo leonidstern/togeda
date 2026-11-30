@@ -63,6 +63,7 @@
 #endif
 
 #include "daw/export.h"
+#include "daw/fft.h"
 #include "daw/media.h"
 #include "daw/player.h"
 #include "daw/snapshot_io.h"
@@ -83,6 +84,7 @@ using bridge::FileReader;
 using bridge::Decoded;
 using bridge::decode;
 using bridge::warp;
+using daw::media::fft;
 
 std::string esc(const std::string& s);
 // The decode cache (Fable's audit, headless speed round 2): a printed bounce ran togeda-render three or four
@@ -236,31 +238,6 @@ std::string num1(double v) { return std::isfinite(v) ? std::to_string(std::round
 // transients a second, "punch": the median peak over RMS of 50 ms pieces), the
 // tempo (daw::media::findBeats) and the key (a chroma of the spectrum against
 // the Krumhansl-Kessler profiles). A JSON fragment, starting with a comma.
-void fft(std::vector<double>& re, std::vector<double>& im) {
-    const size_t n = re.size();
-    for (size_t i = 1, j = 0; i < n; ++i) {
-        size_t bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) std::swap(re[i], re[j]), std::swap(im[i], im[j]);
-    }
-    // Twiddles once per size (the same few sizes are used over and over).
-    static thread_local std::vector<double> tc, ts;
-    if (tc.size() != n / 2) {
-        tc.resize(n / 2), ts.resize(n / 2);
-        for (size_t k = 0; k < n / 2; ++k) tc[k] = std::cos(-2 * M_PI * double(k) / double(n)), ts[k] = std::sin(-2 * M_PI * double(k) / double(n));
-    }
-    for (size_t len = 2; len <= n; len <<= 1) {
-        const size_t step = n / len;
-        for (size_t i = 0; i < n; i += len)
-            for (size_t k = 0; k < len / 2; ++k) {
-                const double wr = tc[k * step], wi = ts[k * step];
-                const size_t u = i + k, v = u + len / 2;
-                const double tr = re[v] * wr - im[v] * wi, ti = re[v] * wi + im[v] * wr;
-                re[v] = re[u] - tr, im[v] = im[u] - ti, re[u] += tr, im[u] += ti;
-            }
-    }
-}
 // fn(i) for i in [0, n) on all cores, in contiguous chunks; fn writes only its own i's results, so the
 // output is the same as one loop's.
 template <class F>
