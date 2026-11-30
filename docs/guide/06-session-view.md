@@ -46,12 +46,17 @@ column stay on the right.
 - A track playing a Session clip stops playing its arrangement clips. **Back
   to Arrangement** puts it back. It shows under Main's name here, and on its
   own line above the track headers in the arrangement.
+- While a Session clip plays, the arrangement's loop waits: its brace turns
+  grey and says "waits for Session clips". Once the clips stop, the loop
+  runs again, and the tracks they played stay silent in the arrangement
+  until you click **Back to Arrangement**.
 
 ## Scenes beside the timeline
 
-**Audition versions without leaving the arrangement.** Once a project has
-scenes, the clip launcher sits between the track headers and the timeline,
-as in Bitwig: one column per scene, a small strip per track at the top of its row.
+**Audition versions without leaving the arrangement.** Choose **View › Show
+Clip Launcher** and the clip launcher sits between the track headers and the
+timeline, as in Bitwig: one column per scene, a small strip per track at the
+top of its row. It stays hidden until you ask for it.
 When an agent posts several versions of a part as scenes, you play each one
 against the song and keep the one you like.
 
@@ -68,8 +73,7 @@ against the song and keep the one you like.
   **Undo** takes it back.
 - **Copy Scene to Arrangement at Playhead**, in a scene's right-click menu,
   does the same without dragging.
-- **View › Hide Clip Launcher** hides it for you; **Show Clip Launcher**
-  brings it back, also in a project with no scenes yet.
+- **View › Hide Clip Launcher** hides it again. Both are yours alone.
 
 **Jam on your own, in a shared project.** What you launch plays only for
 you, so each person can jam on their own. Changes to the clips and scenes themselves are

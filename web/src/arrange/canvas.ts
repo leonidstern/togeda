@@ -117,6 +117,8 @@ export type Scene = {
   /** Sections; `color` a track color's hex when one was picked (Pro Tools' marker colors). */
   markers: { tick: number; name: string; time?: boolean; color?: string }[];
   loop: { on: boolean; s: number; e: number };
+  /** The loop is on but waits while a launched Session clip plays (main.tsx applyLoop): drawn as off, and says so. */
+  loopWait?: boolean;
   playhead: number;
   others: { tick: number; color: string; initial: string }[];
   /** Dropouts heard while playing (./dropouts.ts): marked in the play strip, as Ardour marks xruns. */
@@ -1501,7 +1503,7 @@ export class ArrangeCanvas {
     if (scene.loop.e > scene.loop.s) {
       const a = this.x(view, scene.loop.s), b = this.x(view, scene.loop.e), top = BARS_END + 3, h = RULER_H - BARS_END - 7;
       // Live's brace: a dark outline with hollow triangles, filled light blue while the loop is on (Leo 2026-10-28), grey while off.
-      const on = scene.loop.on;
+      const on = scene.loop.on && !scene.loopWait;
       p.setColor(hex(ck, on ? C.selTime : C.rulerBars));
       c.drawRect(ck.LTRBRect(a, top, b, top + h), p);
       p.setStyle(ck.PaintStyle.Stroke);
@@ -1516,10 +1518,12 @@ export class ArrangeCanvas {
       }
       p.setStyle(ck.PaintStyle.Fill);
       // Whole bars in words, otherwise bars.beats.sixteenths as in the toolbar's Length.
-      const label = loopLabel(scene);
+      // Waiting for Session clips says so in the brace, not only by its color (no hover-only states).
+      const len = loopLabel(scene), wait = `${len} · waits for Session clips`;
+      const label = scene.loopWait && b - a > this.width(wait, this.smallFont) + 4 * h ? wait : len;
       const lw = this.width(label, this.smallFont);
       if (b - a > lw + 4 * h) {
-        p.setColor(hex(ck, scene.loop.on ? C.ink : C.rulerText));
+        p.setColor(hex(ck, on ? C.ink : C.rulerText));
         this.text(c, label, (a + b - lw) / 2, top + h - 2.5, Infinity, this.smallFont);
       }
     }
@@ -1661,7 +1665,7 @@ export class ArrangeCanvas {
     // The loop, while on: a dark line down the tracks at each end, no tint (as in Live, Leo 2026-10-28).
     const lastRow = scene.rows[scene.rows.length - 1];
     const contentBottom = Math.min(view.height, lastRow ? rowTop(view, lastRow) + lastRow.h : RULER_H - view.scrollY);
-    if (scene.loop.on && scene.loop.e > scene.loop.s && contentBottom > RULER_H) {
+    if (scene.loop.on && !scene.loopWait && scene.loop.e > scene.loop.s && contentBottom > RULER_H) {
       const a = this.x(view, scene.loop.s), b = this.x(view, scene.loop.e);
       p.setColor(hex(ck, C.line, 0.9));
       c.drawRect(ck.LTRBRect(Math.round(a), RULER_H, Math.round(a) + 1, contentBottom), p);

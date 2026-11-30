@@ -83,6 +83,8 @@ ok("more are needed near the end of what was made", !g.needsMore(0) && g.needsMo
 // Transport stop and Back to Arrangement.
 g.stopped();
 ok("stop: nothing plays, the tracks stay off the whole arrangement", g.pieces(0).length === 0 && g.cuts().get("t3").from === 0 && g.overriding());
+// The arrangement loop waits only while a clip plays (Leo 2026-11-30, "loop suddenly stopped working after session view").
+ok("stop: tracks left off the arrangement don't hold the loop", !g.playing() && g.active());
 g.backToArrangement(0);
 ok("Back to Arrangement gives the tracks back", !g.overriding() && !g.active());
 const h = new Launcher();
@@ -91,6 +93,17 @@ h.backToArrangement(5000);
 ok("while playing, the arrangement comes back from that frame", !h.overriding() && h.cuts().get("t5").to === 5000 && Math.max(...h.pieces(0).map((p) => p.start + p.length)) === 5000);
 h.prune(6000);
 ok("ended cuts are forgotten", !h.active());
+
+// A track stopped while the transport plays: once its clip has ended the loop runs again,
+// and the track stays off its whole arrangement, so a wrap before the launch stays silent.
+const lp = new Launcher();
+lp.launch("t7", clip("l"), 50000);
+ok("a playing clip holds the arrangement loop", lp.playing());
+lp.stopTrack("t7", 60000);
+ok("a stopped clip still holds it until it has ended", lp.playing());
+lp.prune(70000);
+ok("then the loop runs again", !lp.playing() && lp.overridden("t7"));
+ok("and the track stays off its whole arrangement", lp.cuts().get("t7").from === 0 && lp.cuts().get("t7").to === Infinity);
 
 // Arrangement clips around a cut.
 ok("a clip before the cut plays whole", JSON.stringify(uncut(0, 100, { from: 200, to: Infinity })) === "[[0,100]]");

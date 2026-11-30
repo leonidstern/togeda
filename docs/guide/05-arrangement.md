@@ -1025,8 +1025,8 @@ crash…), and agents write drums by those names. Agents read roles too, and the
 harmony check leaves drums out.
 
 **Pick from versions.** An agent can offer a few versions as scenes in the
-clip launcher beside the timeline. Launch each one to hear it, and drag the
-one you like onto the timeline. When it asks a question, it gives you choices
+clip launcher beside the timeline (View › Show Clip Launcher). Launch each
+one to hear it, and drag the one you like onto the timeline. When it asks a question, it gives you choices
 to tap under its reply.
 
 **Keep what you love.** Lock notes so agents leave them alone: right-click

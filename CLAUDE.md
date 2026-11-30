@@ -229,9 +229,11 @@ follow, add one line here in the same PR.
   Stop row and mixer (Leo 2026-10-29).
 - Scenes in the arrangement (Leo 2026-11-28, Bitwig/Logic style, for
   auditioning agents' variant scenes): the clip launcher sits between the
-  track headers and the timeline on the same rows (ui/Launcher.tsx), shown
-  while the project has scenes unless the person hides it (View, localStorage
-  `togeda.launcher`); launching overrides those tracks (their clips grey,
+  track headers and the timeline on the same rows (ui/Launcher.tsx), hidden
+  until the person shows it (View › Show Clip Launcher, localStorage
+  `togeda.launcher`; Leo 2026-11-30, "do not show session view in arrangement
+  view"); the arrangement loop waits only while a launched clip plays (its
+  brace says so), not while tracks merely stay off the arrangement; launching overrides those tracks (their clips grey,
   Back to Arrangement); a scene's head or a cell dragged onto the timeline
   becomes arrangement clips one loop long at the drop (`Session.toArrangement`,
   one undo). MIDI tracks' slots hold MIDI clips (kind "session" + `midi`,
