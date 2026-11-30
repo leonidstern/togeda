@@ -62,7 +62,7 @@ deploy workflow skips with a notice instead of failing.
 1. Sets Railway service variables from the GitHub secrets, then builds and
    deploys each service from `services/Dockerfile` (`railway up`, configs in
    `deploy/railway/`). The api applies `db/migrations` at start-up.
-2. Builds the engine (emsdk 4.0.10) and the web app with the api and relay
+2. Builds the web app with the api and relay
    URLs baked in, and deploys it to Pages. `web/public/_headers` sets
    COOP `same-origin` and COEP `require-corp` on every response (CD-93).
 3. Deploys the media edge worker with its token key. Its URL is

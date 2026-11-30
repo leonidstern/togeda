@@ -1,7 +1,7 @@
 # Frees Actions storage (Leo 2026-11-29, "clean actions storage"): deletes
 # every artifact but the newest optimize-<part> on main (the optimize check's
 # baselines), and every cache but the most recently used one of each kind on
-# main (engine builds, togeda-render, Rust, pnpm, emsdk). Pull requests' caches
+# main (engine builds, togeda-render, Rust, pnpm). Pull requests' caches
 # serve only their own branch, so they all go. Started by hand only
 # (Actions › Clean storage › Run workflow): about one minute.
 name: Clean storage
