@@ -20,7 +20,7 @@ import path from "node:path";
 import { block, connect as wsConnect, parseOut } from "./ws.mjs";
 
 const bin = process.argv[2];
-const PORT = 47916, CODE = "246802", ORIGIN = "http://localhost:5173";
+const PORT = 47916 + Number(process.env.BRIDGE_TEST_PORT_SHIFT ?? 0), CODE = "246802", ORIGIN = "http://localhost:5173";
 const LOOP = 2000, PREROLL = 12000;
 let PIPE = 0;  // a block (up to 4096 frames) and two interface cycles, on top of the round trip
 const EST = 2 * 256 + 96;  // Delay 0: the round trip estimated, two of the loop's 256-frame cycles and 96

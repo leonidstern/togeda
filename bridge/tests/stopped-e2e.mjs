@@ -16,7 +16,7 @@ import path from "node:path";
 import { block, connect as wsConnect, parseOut } from "./ws.mjs";
 
 const bin = process.argv[2];
-const PORT = 47913;
+const PORT = 47913 + Number(process.env.BRIDGE_TEST_PORT_SHIFT ?? 0);
 const ORIGIN = "http://localhost:5173";
 const CODE = "515151";
 

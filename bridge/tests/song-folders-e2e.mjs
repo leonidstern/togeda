@@ -14,7 +14,7 @@ import path from "node:path";
 import { connect as wsConnect } from "./ws.mjs";
 
 const bin = process.argv[2];
-const PORT = 47916;  // its own: midi-e2e has 47914
+const PORT = 47916 + Number(process.env.BRIDGE_TEST_PORT_SHIFT ?? 0);  // its own: midi-e2e has 47914
 const APP = "http://127.0.0.1:47801";
 const BROWSER = "http://localhost:5173";
 const CODE = "626262";

@@ -13,7 +13,7 @@ import path from "node:path";
 import { connect } from "./ws.mjs";
 
 const bin = process.argv[2];
-const PORT = 47914, CODE = "135790", ORIGIN = "http://localhost:5173", NAME = "Togeda Test Controller";
+const PORT = 47914 + Number(process.env.BRIDGE_TEST_PORT_SHIFT ?? 0), CODE = "135790", ORIGIN = "http://localhost:5173", NAME = "Togeda Test Controller";
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-midi-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

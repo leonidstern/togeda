@@ -50,6 +50,9 @@ jobs:
   linux:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    env:
+      # On the Mac Studio, Togeda and other sessions' local servers use 479xx: the tests' bridges move up 10000
+      BRIDGE_TEST_PORT_SHIFT: ${{ vars.CI_RUNNER && '10000' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
@@ -225,6 +228,7 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'macos-15' }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
+      BRIDGE_TEST_PORT_SHIFT: ${{ vars.CI_RUNNER && '10000' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - run: brew list ninja >/dev/null 2>&1 || brew install ninja
