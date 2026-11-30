@@ -16,8 +16,8 @@
 // a phrase the player came back to).
 
 /** Bumped when what findLoops finds changes, or what togeda-render music gives it (togeda keeps each file's loops by it;
- * 7: the tempo per stretch; 8: the seam's level heard at three lengths, its harmony, round 2's tempo). */
-export const LOOPS_VERSION = 8;
+ * 7: the tempo per stretch; 8: the seam's level heard at three lengths, its harmony, round 2's tempo; 9: tonal from 1.6). */
+export const LOOPS_VERSION = 9;
 /** Loop lengths tried, in bars (rec 6: jams run in 3, 6 and 12 bar phrases too). */
 export const LENGTHS = [1, 2, 3, 4, 6, 8, 12, 16];
 /** Bands for tone and tails: edges in Hz. */
