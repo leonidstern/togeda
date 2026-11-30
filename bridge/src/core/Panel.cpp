@@ -12,17 +12,8 @@ constexpr double kCodeLifetimeMs = 5 * 60 * 1000;  // Bridge.cpp
 constexpr double kEndingMs = 60 * 1000;
 const char* const kDot = " \xC2\xB7 ";  // " · "
 
-std::string plural(int n, const char* one, const char* many) {
-    return std::to_string(n) + " " + (n == 1 ? one : many);
-}
-
 std::string spacedCode(const std::string& code) {
     return code.size() == 6 ? code.substr(0, 3) + " " + code.substr(3) : code;
-}
-
-std::string browserDetail(const BridgeStatus::Client& c) {
-    if (!c.tracks) return "No plug-ins in use";
-    return plural(c.tracks, "track", "tracks") + kDot + plural(c.instances, "plug-in", "plug-ins");
 }
 
 }  // namespace
@@ -43,14 +34,6 @@ int pairedCount(const BridgeStatus& st) {
                              [](const BridgeStatus::Client& c) { return !c.app && c.authed; }));
 }
 
-std::string browserOf(const std::string& ua) {
-    if (ua.find("Edg/") != std::string::npos) return "Edge";
-    if (ua.find("Firefox/") != std::string::npos) return "Firefox";
-    if (ua.find("Chrome/") != std::string::npos || ua.find("Chromium/") != std::string::npos) return "Chrome";
-    if (ua.find("Safari/") != std::string::npos) return "Safari";
-    return "";
-}
-
 std::string skippedReport(const BridgeStatus& st) {
     std::string out;
     for (const auto& s : st.skipped) {
@@ -64,7 +47,6 @@ std::string skippedReport(const BridgeStatus& st) {
 PanelView makePanel(const PanelInput& in) {
     const BridgeStatus& st = in.st;
     PanelView v;
-    const int paired = pairedCount(st);
     // What the app is called here: Togeda, on a Mac and on Windows (Leo 2026-11-09).
     const std::string app = "Togeda";
     const PanelButton open{PanelAction::OpenTogeda, "Open Togeda", true};
@@ -103,20 +85,6 @@ PanelView makePanel(const PanelInput& in) {
             }
         }
         v.buttons = {{PanelAction::CopyCode, "Copy Code", true}, {PanelAction::NewCode, "New Code"}};
-    } else if (paired) {
-        v.dot = PanelDot::Ok;
-        v.status = paired == 1 ? "Connected" : std::to_string(paired) + " browsers connected";
-        v.hero = PanelHero::Browsers;
-        int shown = 0;
-        for (const auto& c : st.clients) {
-            if (!c.authed || c.app) continue;
-            if (shown++ == 2) break;
-            v.browsers.push_back({(c.name.empty() ? std::string("Browser") : c.name) + kDot + hostOf(c.origin),
-                                  browserDetail(c)});
-        }
-        if (paired > 2) v.moreBrowsers = "+" + plural(paired - 2, "more browser", "more browsers");
-        v.buttons = {open};
-        v.instruction = in.menu ? "" : "Plug-ins keep running when this window is closed.";
     } else {
         v.dot = PanelDot::Ok;
         v.status = "Ready";
@@ -182,13 +150,12 @@ bool fakePanelState(const std::string& state, PanelInput& in) {
     st.cpu = 4;
     st.midiOpen = {"Launchkey Mini 37"};
     in.version = "0.1.130";
-    BridgeStatus::Client chrome;
-    chrome.origin = "https://studio.togeda.app";
-    chrome.name = "Chrome";
-    chrome.authed = true;
-    chrome.tracks = 3;
-    chrome.instances = 5;
-    chrome.ageMs = 60000;
+    BridgeStatus::Client page;  // a paired page using plug-ins (a dev user's)
+    page.origin = "http://localhost:5173";
+    page.authed = true;
+    page.tracks = 3;
+    page.instances = 5;
+    page.ageMs = 60000;
     BridgeStatus::Client tab;  // a page waiting for the code
     tab.origin = "http://localhost:5173";
     tab.ageMs = 4000;
@@ -204,23 +171,15 @@ bool fakePanelState(const std::string& state, PanelInput& in) {
         st.code.clear();
         st.pairingPaused = true;
     } else if (state == "connected") {
-        st.clients = {chrome};
+        st.clients = {page};
         st.running = 5;
-    } else if (state == "browsers") {
-        BridgeStatus::Client safari = chrome, firefox = chrome;
-        safari.name = "Safari";
-        safari.tracks = 1;
-        safari.instances = 2;
-        firefox.name = "Firefox";
-        st.clients = {chrome, safari, firefox};
-        st.running = 12;
     } else if (state == "scanning") {
         st.plugins = 140;
         st.scanning = true;
-        st.clients = {chrome};
+        st.clients = {page};
     } else if (state == "skipped") {
         st.skipped = {{"Overstayer Saturator", "VST3", false}, {"Pro-R 2", "VST3", true}, {"Surge XT Effects", "CLAP", false}};
-        st.clients = {chrome};
+        st.clients = {page};
         st.running = 5;
     } else if (state == "empty") {
         st.plugins = 0;
@@ -231,7 +190,7 @@ bool fakePanelState(const std::string& state, PanelInput& in) {
         st.error = std::string("Port 47800 is in use, maybe by a second copy of ") + "the Togeda app" +
                    ". Quit it, then choose Try Again.";
     } else if (state == "update") {
-        st.clients = {chrome};
+        st.clients = {page};
         st.running = 5;
         in.update = "0.1.131";
     } else {

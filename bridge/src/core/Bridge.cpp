@@ -48,12 +48,6 @@ const std::string kApp = "the Togeda app", kAppStart = "The Togeda app";
 
 constexpr int64_t kMaxFrames53 = int64_t(1) << 50;  // far past any project, well inside a double's whole numbers
 
-// Pages origins of the DAW. Anything else is refused at the upgrade. Not
-// Pages preview addresses: every old deployment stays online at its own one.
-const std::vector<std::string> kOrigins = {
-    "https://studio.togeda.app",              // since 2026-10-27
-    "https://browser-daw-staging.pages.dev",  // the old address, still served
-};
 // Where the app uploads a project's audio (Uploads.h): Togeda's own media
 // edge and api only, so a page gone wrong can't send a project's files
 // anywhere else (security review 2026-11-09, C1). New addresses go here too;
@@ -326,7 +320,7 @@ struct Bridge::Session {
     Connection::Ptr conn;
     bool authed = false;
     double openedMs = 0;
-    std::string pairingId, name, nonce;
+    std::string nonce;
     std::map<std::string, TrackState> tracks;
     int nextStream = 1;
     std::mutex paramMutex;         // parameter changes come from any thread
@@ -490,17 +484,6 @@ void Bridge::makeCode() {
     if (platform_.changed) platform_.changed();
 }
 
-void Bridge::forgetPairings() {
-    // Browsers only: the Togeda window stays paired (appPairing).
-    pairings_.erase(std::remove_if(pairings_.begin(), pairings_.end(),
-                                   [&](const Pairing& p) { return options_.appOrigin.empty() || p.origin != options_.appOrigin; }),
-                    pairings_.end());
-    saveState();
-    for (auto& [id, s] : sessions_)
-        if (s->conn->origin != options_.appOrigin || options_.appOrigin.empty()) s->conn->close();
-    if (platform_.changed) platform_.changed();
-}
-
 std::pair<std::string, std::string> Bridge::appPairing() {
     if (options_.appOrigin.empty()) return {};
     for (const auto& p : pairings_)
@@ -512,24 +495,6 @@ std::pair<std::string, std::string> Bridge::appPairing() {
     saveState();
     if (platform_.changed) platform_.changed();
     return {p.id, p.token};
-}
-
-std::vector<Bridge::PairingInfo> Bridge::pairings() const {
-    std::vector<PairingInfo> out;  // browsers; the Togeda window isn't one
-    for (const auto& p : pairings_)
-        if (options_.appOrigin.empty() || p.origin != options_.appOrigin) out.push_back({p.id, p.name, p.origin, p.created});
-    return out;
-}
-
-void Bridge::forgetPairing(const std::string& id) {
-    const auto n = pairings_.size();
-    pairings_.erase(std::remove_if(pairings_.begin(), pairings_.end(), [&](const Pairing& p) { return p.id == id; }),
-                    pairings_.end());
-    if (pairings_.size() == n) return;
-    saveState();
-    for (auto& [cid, s] : sessions_)
-        if (s->pairingId == id) s->conn->close();
-    if (platform_.changed) platform_.changed();
 }
 
 void Bridge::setPluginWindowsInFront(bool on) {
@@ -579,7 +544,7 @@ bool Bridge::originAllowed(const std::string& origin) const {
     const auto in = [&](const std::vector<std::string>& list) {
         return std::find(list.begin(), list.end(), origin) != list.end();
     };
-    return in(kOrigins) || in(options_.extraOrigins) || (!options_.appOrigin.empty() && origin == options_.appOrigin) ||
+    return in(options_.extraOrigins) || (!options_.appOrigin.empty() && origin == options_.appOrigin) ||
            (DAW_BRIDGE_BUILD_NUMBER == 0 && in(kDevOrigins));
 }
 
@@ -886,8 +851,6 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
             throw;
         }
         s.authed = true;
-        s.pairingId = p.id;
-        s.name = p.name;
         newCode();  // one code, one pairing
         send(s, {{"t", "paired"}, {"id", p.id}, {"token", p.token}});
         send(s, {{"t", "ready"}});
@@ -901,8 +864,6 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
             if (p.id != id || p.origin != s.conn->origin || nonce.size() < 16) continue;
             if (!sameText(mac, hmacHex(p.token, "client|" + s.nonce + "|" + nonce))) break;
             s.authed = true;
-            s.pairingId = p.id;
-            s.name = p.name;
             // The page checks this to know it reached our bridge, not a squatter (critique 9).
             send(s, {{"t", "ready"}, {"mac", hmacHex(p.token, "bridge|" + nonce + "|" + s.nonce)}});
             send(s, placesMessage());
@@ -4192,9 +4153,7 @@ BridgeStatus Bridge::status() const {
     for (const auto& [id, sp] : sessions_) {
         BridgeStatus::Client c;
         c.origin = sp->conn->origin;
-        c.name = sp->name;
         c.app = !options_.appOrigin.empty() && c.origin == options_.appOrigin;  // the Togeda window
-        c.browser = browserOf(sp->conn->userAgent);
         c.authed = sp->authed;
         c.ageMs = nowMs() - sp->openedMs;
         for (const auto& [track, ts] : sp->tracks) {

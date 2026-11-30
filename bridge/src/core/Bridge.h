@@ -122,8 +122,7 @@ struct BridgeStatus {
     };
     std::vector<Skipped> skipped;  // until Rescan tries them again
     struct Client {
-        std::string origin, name;
-        std::string browser;   // "Chrome", from the page's User-Agent ("" when unknown)
+        std::string origin;
         bool app = false;      // the Togeda window's own connection: not a browser
         bool authed = false;
         double ageMs = 0;      // since the page connected
@@ -166,13 +165,6 @@ public:
     BridgeStatus status() const;
     // A new pairing code; the old one stops working at once.
     void newCode();
-    void forgetPairings();
-    struct PairingInfo {
-        std::string id, name, origin;
-        double created = 0;  // seconds since 1970
-    };
-    std::vector<PairingInfo> pairings() const;
-    void forgetPairing(const std::string& id);  // its open pages disconnect
     // The Togeda window's own pairing, made the first time: the window hands it
     // to its page, so the page needs no code (pairing stays the only trust step,
     // and the window is ours). {id, token}; empty without an appOrigin.

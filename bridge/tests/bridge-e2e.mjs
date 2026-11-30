@@ -114,8 +114,8 @@ try {
   ok((await connect({ origin: "https://evil.example" })).status?.includes("403"), "refuses a foreign Origin");
   ok((await connect({ host: `evil.example:${PORT}` })).status?.includes("421"), "refuses a foreign Host (DNS rebinding)");
   ok((await connect({ origin: "" })).status?.includes("403"), "refuses a missing Origin");
-  ok((await connect({ origin: "https://0a1b2c3d.browser-daw-staging.pages.dev" })).status?.includes("403"),
-    "refuses a Pages preview address (old deployments stay online)");
+  ok((await connect({ origin: "https://studio.togeda.app" })).status?.includes("403"),
+    "refuses the DAW's site (browsers don't use the app's plug-ins, B3)");
 
   // Pairing.
   const a = await connect();

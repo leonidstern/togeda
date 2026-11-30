@@ -88,7 +88,7 @@ HWND gFlyout = nullptr, gSettings = nullptr;
 std::unique_ptr<Bridge> gBridge;
 std::unique_ptr<Updater> gUpdater;
 int gDpi = 96;
-HFONT gStatusFont, gCodeFont, gTitleFont, gMessageFont, gBigFont, gSmallFont, gHeadFont;
+HFONT gStatusFont, gCodeFont, gMessageFont, gBigFont, gSmallFont, gHeadFont;
 HBRUSH gBgBrush, gSheetBrush;
 UINT gTaskbarCreated = 0;
 NOTIFYICONDATAW gTrayIcon{};
@@ -270,7 +270,7 @@ struct Panel {
     HWND hwnd = nullptr;
     bool menu = false;
     int top = 14;
-    HWND status, code, codeNote, b1, b1d, b2, b2d, more, message, instruction, footer;
+    HWND status, code, codeNote, message, instruction, footer;
     HWND rowLabel[3], rowValue[3], rowLink[3];
     std::vector<HWND> buttons, footerButtons;
     std::vector<PanelAction> actions;  // by control id - kButtonBase
@@ -301,11 +301,6 @@ void buildPanel(Panel& p, HWND parent, bool menu) {
     p.status = makeText(p, gStatusFont, cText, false);
     p.code = makeText(p, gCodeFont, cText, false);
     p.codeNote = makeText(p, gSmallFont, cText2, false);
-    p.b1 = makeText(p, gTitleFont, cText, false);
-    p.b1d = makeText(p, gSmallFont, cText2, false);
-    p.b2 = makeText(p, gTitleFont, cText, false);
-    p.b2d = makeText(p, gSmallFont, cText2, false);
-    p.more = makeText(p, gSmallFont, cText2, false);
     p.message = makeText(p, gMessageFont, cText, true);
     p.instruction = makeText(p, gSmallFont, cText2, true);
     p.footer = makeText(p, gSmallFont, cText2, true);
@@ -344,13 +339,9 @@ void showPanel(Panel& p, const PanelView& v) {
     p.lastStatus = v.status;
     y += kStatus + 8;
 
-    const bool code = v.hero == PanelHero::Code, browsers = v.hero == PanelHero::Browsers, message = v.hero == PanelHero::Message;
+    const bool code = v.hero == PanelHero::Code;
     for (HWND h : {p.code, p.codeNote}) ShowWindow(h, code ? SW_SHOWNA : SW_HIDE);
-    const bool two = browsers && v.browsers.size() > 1;
-    for (HWND h : {p.b1, p.b1d}) ShowWindow(h, browsers ? SW_SHOWNA : SW_HIDE);
-    for (HWND h : {p.b2, p.b2d}) ShowWindow(h, two ? SW_SHOWNA : SW_HIDE);
-    ShowWindow(p.more, two && !v.moreBrowsers.empty() ? SW_SHOWNA : SW_HIDE);
-    ShowWindow(p.message, message ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(p.message, code ? SW_HIDE : SW_SHOWNA);
     p.bar = -1;
     if (code) {
         setText(p.code, w(v.code));
@@ -363,19 +354,6 @@ void showPanel(Panel& p, const PanelView& v) {
         setText(p.codeNote, w(v.codeNote));
         SetWindowLongW(p.codeNote, GWL_STYLE, (GetWindowLongW(p.codeNote, GWL_STYLE) & ~SS_LEFTNOWORDWRAP) | SS_RIGHT);
         place(p.codeNote, kW / 2, y + 12, width / 2, 16);
-    } else if (browsers) {
-        HWND fields[] = {p.b1, p.b1d, p.b2, p.b2d};
-        for (int i = 0; i < 2; ++i) {
-            const bool has = i < int(v.browsers.size());
-            setText(fields[i * 2], has ? w(v.browsers[i].title) : L"");
-            setText(fields[i * 2 + 1], has ? w(v.browsers[i].detail) : L"");
-        }
-        place(p.b1, kM, y + (two ? 0 : 10), width, 17);
-        place(p.b1d, kM, y + (two ? 16 : 27), width, 14);
-        place(p.b2, kM, y + 30, width * 7 / 10, 17);
-        place(p.b2d, kM, y + 46, width * 7 / 10, 14);
-        setText(p.more, w(v.moreBrowsers));
-        place(p.more, kM + width * 6 / 10, y + 46, width * 4 / 10, 14);
     } else {
         setText(p.message, w(v.message));
         const bool big = v.message.size() < 24;
@@ -1870,7 +1848,6 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     // Regular weight only (Leo): sizes carry the hierarchy.
     gStatusFont = font(13);
     gCodeFont = font(30);
-    gTitleFont = font(13);
     gMessageFont = font(13);
     gBigFont = font(20);
     gSmallFont = font(11);

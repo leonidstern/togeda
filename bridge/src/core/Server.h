@@ -38,7 +38,6 @@ public:
     virtual size_t queued() const = 0;
     int id = 0;
     std::string origin;
-    std::string userAgent;  // names the browser before it pairs ("Chrome wants to use…")
 };
 
 struct ServerHandlers {

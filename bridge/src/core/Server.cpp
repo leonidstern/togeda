@@ -275,7 +275,6 @@ private:
         if (path != "/v1" || lower(hdr["upgrade"]) != "websocket" || hdr["sec-websocket-key"].empty())
             return reply("404 Not Found");
         origin = hdr["origin"];
-        userAgent = hdr["user-agent"];
         if (origin.empty() || !h.originAllowed || !h.originAllowed(origin)) return reply("403 Forbidden");
         return writeAll("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                         "Sec-WebSocket-Accept: " + acceptKey(hdr["sec-websocket-key"]) + "\r\n\r\n");
