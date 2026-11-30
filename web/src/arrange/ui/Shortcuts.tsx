@@ -42,10 +42,10 @@ const GESTURES: [string, string][] = [
   ["Draw automation freehand", `${alt}drag on a lane`],
   ["Show a clip in Clip View", "Double-click the clip"],
   ["Rename the project", "Double-click its name in the toolbar"],
-  // Project tabs in the Togeda window on a Mac (Leo 2026-11-30): the menu bar's keys and the tab row.
+  // Project tabs in the Togeda window (Leo 2026-11-30): the Mac's menu bar keys, or the tab row's on Windows.
   ...(inTabs ? [
-    ["Next or previous project tab", "⌃Tab / ⌃⇧Tab, or ⌘1 to ⌘8 for a tab's place"],
-    ["Close a project tab, or bring one back", "⌘W (⌘⇧W closes the window), ⌘⇧T reopens; or middle-click a tab"],
+    ["Next or previous project tab", isMac ? "⌃Tab / ⌃⇧Tab, or ⌘1 to ⌘8 for a tab's place" : "Ctrl+Tab / Ctrl+Shift+Tab, or Ctrl+1 to Ctrl+8 for a tab's place"],
+    ["Close a project tab, or bring one back", isMac ? "⌘W (⌘⇧W closes the window), ⌘⇧T reopens; or middle-click a tab" : "Ctrl+W, Ctrl+Shift+T reopens; or middle-click a tab"],
     ["Reorder project tabs", "Drag a tab along the row"],
   ] as [string, string][] : []),
   ["Surf a plug-in's sounds", "Click its sound line's name, then ↑ ↓ play, Return keeps, Esc goes back"],

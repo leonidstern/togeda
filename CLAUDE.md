@@ -738,8 +738,10 @@ follow, add one line here in the same PR.
   Cmd+Shift+W the window, Cmd+Shift+T reopens, Control+Tab and Cmd+1-8 switch. Only the front tab plays
   (a tab sent behind stops and suspends its audio); the front and the 2 last-used stay loaded, older ones
   sleep (plug-ins unloaded, "Asleep") and memory pressure sleeps more. Bridge tracks each page's open
-  project (`openSongs_`, heartbeats per tab, `songFront`). Windows' menu row and the browser's listen
-  view (a project list + Open in Togeda, no tab row) follow.
+  project (`openSongs_`, heartbeats per tab, `songFront`). On Windows the tabs sit in the menu row (one
+  WebView2 environment, a controller per tab, `win/Studio.cpp`; Ctrl keys caught by tabBar.ts; closing the
+  last tab is the window's Close). A tab is never narrower than its name in two lines. The browser's listen
+  view (a project list + Open in Togeda, no tab row) follows.
 - Bridge in the one app (Leo 2026-11-08, "do recs" on the redesign page,
   recs 1-6 and 8): Togeda is a normal
   Mac app (Dock icon always, closing the window keeps it running, Window ›

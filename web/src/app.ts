@@ -12,7 +12,7 @@ export type AppEvent = { t: "updateReady"; version: string }
   | { t: "window"; maximized: boolean; fullScreen: boolean }
   | { t: "recents"; list: string[] }
   | { t: "tabs"; me: string; tabs: AppTab[] };
-/** One project tab of the Togeda window (bridge/src/mac/Studio.mm): asleep tabs have no page, so no plug-ins. */
+/** One project tab of the Togeda window (bridge/src/mac/Studio.mm, bridge/src/win/Studio.cpp): asleep tabs have no page, so no plug-ins. */
 export type AppTab = { id: string; name: string; project: string; front: boolean; asleep: boolean; playing: boolean; changed: boolean; color: string };
 
 const g = globalThis as { webkit?: { messageHandlers?: { togeda?: Native } }; chrome?: { webview?: Native }; __togedaWin?: boolean };
@@ -30,7 +30,7 @@ export const inWinApp = inApp && !!webview;
  * page, and the page draws the tab row (./tabBar.ts). The app says so before the page paints (`in-tabs`); an older
  * app doesn't, and the window opens projects in place as before.
  */
-export const inTabs = inApp && !inWinApp && typeof document !== "undefined" && document.documentElement.classList.contains("in-tabs");
+export const inTabs = inApp && typeof document !== "undefined" && document.documentElement.classList.contains("in-tabs");
 
 /** Where people open shared projects and review links: never the window's own local address. */
 // No `location` outside a page (node tests that load these modules).
@@ -218,7 +218,7 @@ export const win = {
   openRecent: (path: string) => tell({ t: "openRecent", path }),
 };
 
-// ---------- Project tabs (Mac: bridge/src/mac/Studio.mm, Leo 2026-11-30) ----------
+// ---------- Project tabs (bridge/src/mac/Studio.mm, bridge/src/win/Studio.cpp; Leo 2026-11-30) ----------
 
 let tabList: AppTab[] = [];
 let tabMe = "";

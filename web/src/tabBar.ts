@@ -1,4 +1,4 @@
-// The tab row of the Togeda window on a Mac (Leo 2026-11-30, "tabs like in
+// The tab row of the Togeda window (Leo 2026-11-30, "tabs like in
 // figma for projects", picks: the row above the toolbar, no Home tab, the
 // recommended keys, sound and memory rules). One tab per open project, each
 // its own page (bridge/src/mac/Studio.mm keeps the list and sends it to
@@ -7,6 +7,11 @@
 // (app.ts). Full names, wrapping to two lines, never "…"; every tab shows its
 // close button, not only under the pointer. When the tabs don't fit they
 // shrink to 120 px, the row scrolls, and "N more" lists them all.
+//
+// On Windows the tabs sit in the window's menu row (./winBar.ts), between the
+// menus and the window's buttons, where the project's name was; the row has
+// no menu bar to hold the tab keys, so this listens for them (Ctrl+W,
+// Ctrl+Shift+T, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-8).
 //
 // Plain DOM, outside React like the timeline: it is up before the project loads.
 
@@ -20,6 +25,8 @@ type Opts = {
   newProject: () => void;
   /** A tab's own items (Show in Finder, Copy Link for Agent), for its project. */
   extra: (t: AppTab) => MenuEntry[];
+  /** Windows: the menu row's slot the tabs take, and the tab keys are this row's to catch. */
+  into?: HTMLElement;
 };
 
 const X = '<svg class="icon stroke" width="9" height="9" viewBox="0 0 9 9" fill="none" stroke="currentColor" aria-hidden="true"><path d="M1 1l7 7M8 1L1 8"/></svg>';
@@ -29,22 +36,25 @@ const PLAY = '<svg width="7" height="8" viewBox="0 0 7 8" aria-hidden="true"><pa
 export function mountTabBar(o: Opts): void {
   const bar = document.createElement("div");
   bar.id = "tabbar";
+  if (o.into) bar.className = "inline";
   bar.innerHTML = `<div class="tabbar-tabs" role="tablist" aria-label="Projects"></div>
-    <button type="button" class="tabbar-new" aria-label="New Project" data-info="New Project: a new project in a new tab (Cmd+N).">${PLUS}</button>
+    <button type="button" class="tabbar-new" aria-label="New Project" data-info="New Project: a new project in a new tab (${o.into ? "Ctrl" : "Cmd"}+N).">${PLUS}</button>
     <button type="button" class="tabbar-more" hidden></button>`;
-  document.body.prepend(bar);
+  if (o.into) o.into.replaceWith(bar);
+  else document.body.prepend(bar);
   const row = bar.querySelector<HTMLElement>(".tabbar-tabs")!;
   const more = bar.querySelector<HTMLButtonElement>(".tabbar-more")!;
   bar.querySelector<HTMLButtonElement>(".tabbar-new")!.addEventListener("click", () => o.newProject());
 
   let list: AppTab[] = [];
+  const mod = o.into ? "Ctrl" : "Cmd";
   const menuFor = (t: AppTab): MenuEntry[] => {
     const at = list.indexOf(t);
     return [
-      { id: "tab-close", label: "Close Tab", keys: "Cmd+W", run: () => tabs.close(t.id) },
+      { id: "tab-close", label: "Close Tab", keys: `${mod}+W`, run: () => tabs.close(t.id) },
       { id: "tab-close-others", label: "Close Other Tabs", disabled: list.length < 2, run: () => tabs.closeOthers(t.id) },
       { id: "tab-close-right", label: "Close Tabs to the Right", disabled: at === list.length - 1, run: () => tabs.closeRight(t.id) },
-      { id: "tab-reopen", label: "Reopen Closed Tab", keys: "Cmd+Shift+T", run: () => tabs.reopen() },
+      { id: "tab-reopen", label: "Reopen Closed Tab", keys: `${mod}+Shift+T`, run: () => tabs.reopen() },
       ...(o.extra(t).length ? ["-" as const, ...o.extra(t)] : []),
     ];
   };
@@ -69,7 +79,7 @@ export function mountTabBar(o: Opts): void {
       el.dataset.id = t.id;
       const name = t.name || "Opening…";
       el.dataset.info = `${name}${t.asleep ? ": asleep, its plug-ins unloaded. Click to open it again." : t.front ? "" : ": click to bring it to the front."}`;
-      el.innerHTML = `${t.playing ? `<span class="tab-play">${PLAY}</span>` : ""}<span class="tab-name"></span>${t.asleep ? '<span class="tab-state">Asleep</span>' : ""}${t.changed ? '<span class="tab-dot"></span>' : ""}<button type="button" class="tab-x" aria-label="Close Tab" data-info="Close Tab (Cmd+W)">${X}</button>`;
+      el.innerHTML = `${t.playing ? `<span class="tab-play">${PLAY}</span>` : ""}<span class="tab-name"></span>${t.asleep ? '<span class="tab-state">Asleep</span>' : ""}${t.changed ? '<span class="tab-dot"></span>' : ""}<button type="button" class="tab-x" aria-label="Close Tab" data-info="Close Tab (${mod}+W)">${X}</button>`;
       el.querySelector<HTMLElement>(".tab-name")!.textContent = name;
       const dot = el.querySelector<HTMLElement>(".tab-dot");
       if (dot) { dot.style.background = t.color || "var(--color-accent)"; dot.title = "Changed since you last looked"; }
@@ -107,6 +117,20 @@ export function mountTabBar(o: Opts): void {
       el.addEventListener("contextmenu", (e) => { e.preventDefault(); o.open(e.clientX, e.clientY, menuFor(t)); });
       return el;
     }));
+    // Each tab is never narrower than its name in two lines (never cut off; up to 480 px): a long name makes its tab
+    // wider, and the tabs shrink only down to that before the row scrolls.
+    for (const name of row.querySelectorAll<HTMLElement>(".tab-name")) {
+      const tab = name.parentElement!;
+      tab.style.flexShrink = "0";
+      let w = 120;
+      for (; w < 480; w += 20) {
+        tab.style.width = tab.style.maxWidth = `${w}px`;
+        if (name.scrollHeight <= name.clientHeight + 1) break;
+      }
+      tab.style.width = tab.style.flexShrink = "";
+      tab.style.minWidth = `${w}px`;
+      tab.style.maxWidth = `${Math.max(w, 220)}px`;
+    }
     // The front tab in view; the tabs out of view counted on "N more".
     row.querySelector<HTMLElement>(".tab.front")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     fit();
@@ -129,6 +153,21 @@ export function mountTabBar(o: Opts): void {
   row.addEventListener("scroll", fit, { passive: true });
   row.addEventListener("wheel", (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { row.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
   new ResizeObserver(fit).observe(row);
+
+  // Windows: the tab keys (the Mac's menu bar has them as its own items).
+  if (o.into) addEventListener("keydown", (e) => {
+    if (!e.ctrlKey || e.altKey || e.metaKey) return;
+    const me = list.findIndex((t) => t.front);
+    let run: (() => void) | null = null;
+    if (e.code === "KeyW" && !e.shiftKey) run = () => { const t = list[me]; if (t) tabs.close(t.id); };
+    else if (e.code === "KeyT" && e.shiftKey) run = tabs.reopen;
+    else if (e.key === "Tab" && list.length > 1) run = () => { const t = list[(me + (e.shiftKey ? list.length - 1 : 1)) % list.length]; if (t) tabs.select(t.id); };
+    else if (!e.shiftKey && /^Digit[1-8]$/.test(e.code)) run = () => { const t = list[Number(e.code.slice(5)) - 1]; if (t && !t.front) tabs.select(t.id); };
+    if (!run) return;
+    e.preventDefault();
+    e.stopPropagation();
+    run();
+  }, true);
 
   const refresh = () => { list = tabs.list(); draw(); };
   window.addEventListener("togeda:tabs", refresh);
