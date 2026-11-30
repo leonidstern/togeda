@@ -24,6 +24,11 @@ export const AUDIO_REF = "togeda-audio:";
 const WAVEFORM0 = 268435457; // 0x10000001
 
 export type KitZone = { key: number; hash: string; /** dB on the zone (AUSampler's zone gain). */ gainDb?: number };
+/**
+ * AUSampler plays a zone 7.3 dB under the file at velocity 127 (measured on the Mac, 2026-11-30: the same on every
+ * hit, by peak and RMS); each pad gets it back, so a kit sounds as loud as the audio it came from.
+ */
+export const KIT_GAIN_DB = 7.3;
 
 const real = (n: number) => ({ real: n });
 const stage = (n: number, time: number, curve = 20): PlistDict => ({ curve, stage: n, time: real(time) });
@@ -62,7 +67,7 @@ function samplerPlist(zones: KitZone[]): PlistDict {
         Oscillator: { ID: 0, enabled: true },
         Zones: zones.map((z, i): PlistDict => ({
           ID: i, enabled: true, "loop enabled": false, "max key": z.key, "min key": z.key, "root key": z.key, waveform: WAVEFORM0 + i,
-          ...(z.gainDb ? { gain: real(Math.round(z.gainDb * 10) / 10) } : {}),
+          gain: real(Math.round((KIT_GAIN_DB + (z.gainDb ?? 0)) * 10) / 10),
         })),
       }],
       name: "Togeda Kit",
@@ -108,8 +113,8 @@ export function kitZones(state: string): KitZone[] | null {
   for (const z of zones) {
     const ref = refs[`Sample:${z.waveform}`];
     if (typeof ref !== "string" || !ref.startsWith(AUDIO_REF)) continue;
-    const g = z.gain as { real: number } | number | undefined;
-    out.push({ key: Number(z["root key"]), hash: ref.slice(AUDIO_REF.length), ...(g ? { gainDb: typeof g === "number" ? g : g.real } : {}) });
+    const g = z.gain as { real: number } | number | undefined, db = Math.round(((g === undefined ? KIT_GAIN_DB : typeof g === "number" ? g : g.real) - KIT_GAIN_DB) * 10) / 10;
+    out.push({ key: Number(z["root key"]), hash: ref.slice(AUDIO_REF.length), ...(db ? { gainDb: db } : {}) });
   }
   return out;
 }

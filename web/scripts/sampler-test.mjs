@@ -32,6 +32,7 @@ ok(layer.Zones.map((z) => z.waveform).join() === "268435457,268435458,268435459"
 ok(layer.Envelopes[0].Stages.find((s) => s.stage === 5).time.real === 60, "the release is 60 s, so a slice plays to its end");
 ok(!/\/(Users|home|tmp)\//.test(xml), "no paths of any computer in what the project keeps");
 ok(JSON.stringify(S.kitZones(state)) === JSON.stringify([{ key: 36, hash: h(1) }, { key: 38, hash: h(2) }, { key: 42, hash: h(3), gainDb: 3 }]), "kitZones reads the pads back");
+ok(layer.Zones[0].gain.real === S.KIT_GAIN_DB && layer.Zones[2].gain.real === S.KIT_GAIN_DB + 3, `each pad gets AUSampler's ${S.KIT_GAIN_DB} dB back, plus its own`);
 ok(S.kitFiles(xml).join() === [h(1), h(2), h(3)].join(), "kitFiles names its 3 files");
 
 const here = S.localKit(state, (x) => (x === h(2) ? null : `/Users/a b/Music/Togeda/Kit & Co/Audio Files/${x.slice(0, 4)}.wav`));

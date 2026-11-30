@@ -136,7 +136,8 @@ export async function padFiles(d: ClipToolDeps, pads: { clip: Clip; a: number; b
     const fade = Math.min(Math.round(RATE * 0.002), Math.floor((b - a) / 4));
     const chs = src.map((ch) => {
       const r = ch.slice(a, b);
-      for (let k = 0; k < fade; k++) { r[k] *= k / fade; r[r.length - 1 - k] *= k / fade; }
+      // No fade-in on a slice that starts the file: a hit right at its start (the others start 2 ms before theirs).
+      for (let k = 0; k < fade; k++) { if (a > 0) r[k] *= k / fade; r[r.length - 1 - k] *= k / fade; }
       return r;
     });
     const info = await d.media.importFile(wav(chs, `${name.slice(0, 40)} Slice ${String(i + 1).padStart(2, "0")}.wav`));

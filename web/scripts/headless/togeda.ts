@@ -1687,7 +1687,10 @@ const slotState = (o: Open, s: FxSlot) => {
   if (!st || !isKit(s)) return st;
   // A drum kit's sounds from this project folder's Audio Files (as the app does with its own folder: Bridge::localKit).
   const files = audioFiles(o), r = localKit(st, (h) => files.get(h) ?? null);
-  if (r.missing.length) throw new Error(`${s.name}: ${r.missing.length} of its sounds aren't in ${join(o.dir, "Audio Files")}`);
+  if (r.missing.length) {
+    const named = r.missing.map((h) => o.model.files().find((f) => f.hash === h)?.name ?? h.slice(0, 12));
+    throw new Error(`${s.name}: ${named.length === 1 ? `its sound ${named[0]} isn't` : `${named.length} of its sounds (${named.slice(0, 5).join(", ")}${named.length > 5 ? "…" : ""}) aren't`} in ${join(o.dir, "Audio Files")} (by content: a file changed since counts as gone)`);
+  }
   return r.state;
 };
 
@@ -5426,7 +5429,7 @@ export const OPS: Record<string, Op> = {
         plan.pads.forEach((p, i) => {
           const all = clipPcm(o, p.clip), src = p.clip.ch != null ? [all[p.clip.ch] ?? all[0]] : all.slice(0, 2);
           const x = Math.max(0, p.a), y = Math.min(src[0].length, p.b), fade = Math.min(Math.round(RATE * 0.002), Math.floor((y - x) / 4));
-          const chs = src.map((ch) => { const r = ch.slice(x, y); for (let k = 0; k < fade; k++) { r[k] *= k / fade; r[r.length - 1 - k] *= k / fade; } return r; });
+          const chs = src.map((ch) => { const r = ch.slice(x, y); for (let k = 0; k < fade; k++) { if (x > 0) r[k] *= k / fade; r[r.length - 1 - k] *= k / fade; } return r; });
           const path = join(tmp, `${first.name.slice(0, 40).replace(/[\/\\:*?"<>|]/g, " ")} Slice ${String(i + 1).padStart(2, "0")}.wav`);
           writeFileSync(path, floatWav(chs, new Uint8Array(0)));
           hashes.push(addAudio(o, path).hash);
