@@ -2356,7 +2356,7 @@ async function library(a: Args, asJson: boolean, agent = "agent"): Promise<strin
   }
   if (op === "freesound") return freesound(words, a, asJson, agent);
   if (op === "forget") { const f = all().find((l) => l.name.toLowerCase() === words.join(" ").toLowerCase()); if (!f) throw new Error("no such library"); rmSync(libFile(f.plugin)); return `forgot ${f.name}`; }
-  throw new Error("library [map <plug-in> | export <plug-in> --private [--out dir] | import <file.jsonl.gz>… | fx-sounds <plug-in> <words…> | sound-map <plug-in> [--first] [--only words] [--max n] [--batch 6] | sounds <plug-in> <words…> [--role pad] [--max 5] | map-all <plug-in> | fx-vibes <plug-in> [--only words] | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in> | freesound <words> [--bpm n] [--key \"C minor\"] [--loop] [--cc0] [--max n] [--import <project> --pick 1,2] | freesound --key <api key>]");
+  throw new Error("library [map <plug-in> | export <plug-in> --private [--with-tags] [--out dir] | import <file.jsonl.gz>… | fx-sounds <plug-in> <words…> | sound-map <plug-in> [--first] [--only words] [--max n] [--batch 6] | sounds <plug-in> <words…> [--role pad] [--max 5] | map-all <plug-in> | fx-vibes <plug-in> [--only words] | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in> | freesound <words> [--bpm n] [--key \"C minor\"] [--loop] [--cc0] [--max n] [--import <project> --pick 1,2] | freesound --key <api key>]");
 }
 
 // ---------- FX to vibes (Leo 2026-11-28, "map patches by primitives then map fx to vibes") ----------
@@ -2881,18 +2881,30 @@ function fxByWords(words: string, max = 5) {
 }
 // ---------- The map's private copy (Leo 2026-11-30, pick 1: "upload map data", private, for his own agents) ----------
 // Measurements only: each row's numbers with the patch's or effect's name, folder, sound source and settings
-// fingerprint. Nothing copied from the library's own files beyond those (no tags, no descriptions), no audio.
+// fingerprint, no audio. --with-tags adds the library's own tags, category and description from its tag index
+// (Leo 2026-11-30, "add them there"): Spectrasonics' text, for his own agents, not for redistribution.
 const MAP_OUT_DROP = new Set(["tags", "description", "descr", "keywords"]);
 const mapRows = (file: string) => { const by = new Map<string, Record<string, unknown>>(); if (!existsSync(file)) return by; for (const l of readFileSync(file, "utf8").split("\n")) { try { const r = JSON.parse(l); by.set(`${r.folder}|${r.name}`, r); } catch { /* skip */ } } return by; };
 function mapExport(product: string, a: Args): string {
-  if (!a.flags.private) throw new Error("library export <plug-in> --private [--out dir]: the map stays private (Leo 2026-11-30), so say so");
-  const out = resolve(typeof a.flags.out === "string" ? a.flags.out : "."), clean = (r: Record<string, unknown>) => Object.fromEntries(Object.entries(r).filter(([k]) => !MAP_OUT_DROP.has(k)));
+  if (!a.flags.private) throw new Error("library export <plug-in> --private [--with-tags] [--out dir]: the map stays private (Leo 2026-11-30), so say so");
+  const withTags = !!a.flags["with-tags"], index = new Map<string, LibEntry>();
+  if (withTags) for (const f of existsSync(LIB_DIR) ? readdirSync(LIB_DIR).filter((x) => x.endsWith(".json")) : []) {
+    try { const l = JSON.parse(readFileSync(join(LIB_DIR, f), "utf8")) as { name?: string; entries?: LibEntry[] }; if (String(l.name).toLowerCase() === product.toLowerCase()) for (const e of l.entries ?? []) index.set(`${e.folder}|${e.name}`.toLowerCase(), e); } catch { /* skip */ }
+  }
+  const tagsOf = (r: Record<string, unknown>) => {
+    const e = index.get(`${r.folder}|${r.name}`.toLowerCase()), cat = e ? facets(e).category?.[0] : undefined;
+    return e ? { ...(e.tags && Object.keys(e.tags).length ? { tags: e.tags } : {}), ...(cat ? { category: cat } : {}), ...(e.description ? { description: e.description } : {}) } : {};
+  };
+  const out = resolve(typeof a.flags.out === "string" ? a.flags.out : "."), clean = (r: Record<string, unknown>) => ({ ...Object.fromEntries(Object.entries(r).filter(([k]) => !MAP_OUT_DROP.has(k))), ...(withTags ? tagsOf(r) : {}) });
   mkdirSync(out, { recursive: true });
   const sounds = [...mapRows(MAP_ALL).values()].filter((r) => !r.product || String(r.product).toLowerCase() === product.toLowerCase()).map(clean);
   const fxDir = join(LIB_DIR, "fx-vibes"), fx = existsSync(fxDir) ? readdirSync(fxDir).flatMap((f) => { try { const r = JSON.parse(readFileSync(join(fxDir, f), "utf8")); return !r.product || String(r.product).toLowerCase() === product.toLowerCase() ? [clean(r)] : []; } catch { return []; } }) : [];
   const files = [["sound-map.jsonl.gz", sounds], ["fx-map.jsonl.gz", fx]] as const, said: string[] = [];
-  for (const [name, rows] of files) { const f = join(out, `${product.toLowerCase()}-${name}`); writeFileSync(f, gzipSync(rows.map((r) => JSON.stringify(r)).join("\n") + "\n")); said.push(`${f}: ${rows.length} rows, ${Math.round(statSync(f).size / 1024)} KB`); }
-  return [`${product} map exported (private: measurements of your own licensed library, not for redistribution; no tags or descriptions):`, ...said.map((x) => `  ${x}`)].join("\n");
+  for (const [name, rows] of files) {
+    const f = join(out, `${product.toLowerCase()}-${name}`); writeFileSync(f, gzipSync(rows.map((r) => JSON.stringify(r)).join("\n") + "\n"));
+    said.push(`${f}: ${rows.length} rows, ${Math.round(statSync(f).size / 1024)} KB${withTags ? `, ${rows.filter((r) => r.tags).length} with tags, ${rows.filter((r) => r.description).length} with descriptions` : ""}`);
+  }
+  return [`${product} map exported (private: your own licensed library, not for redistribution; ${withTags ? "with its tags, categories and descriptions, Spectrasonics' text" : "no tags or descriptions"}):`, ...said.map((x) => `  ${x}`)].join("\n");
 }
 /** Files from `library export` into this computer's map: rows it doesn't have yet (or --replace), so `library sounds` works without the plug-in. */
 function mapImport(files: string[], a: Args): string {
@@ -6301,7 +6313,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections; an .svg or .html animation goes into the project (same name again: updated in place)",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda patterns [<words>] [--kind drums|bass|chords] [--source s] [--fill] [--bpm n] [--all] | sources | fill <source> | clean <source> | repeats   material to place (pattern) or use in a score file: real drummers' takes and fills (Groove MIDI, CC BY 4.0, fetched on request) and parts saved by hand",
-      "togeda library [map <plug-in> | export <plug-in> --private [--out dir] | import <file.jsonl.gz>… | fx-sounds <plug-in> <words…> | sound-map <plug-in> [--first] [--only words] [--max n] [--batch 6] | sounds <plug-in> <words…> [--role pad] [--max 5] | map-all <plug-in> | fx-vibes <plug-in> [--only words] | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--kind rack] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags; find by the library's own filters",
+      "togeda library [map <plug-in> | export <plug-in> --private [--with-tags] [--out dir] | import <file.jsonl.gz>… | fx-sounds <plug-in> <words…> | sound-map <plug-in> [--first] [--only words] [--max n] [--batch 6] | sounds <plug-in> <words…> [--role pad] [--max 5] | map-all <plug-in> | fx-vibes <plug-in> [--only words] | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--kind rack] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags; find by the library's own filters",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
       "togeda watch <project> --window [--once] [--timeout s] [--json]   the Togeda window live: the person's edits, comments, play, stop, the bar playing, selection",
       "togeda tui <project>   the project in the terminal: arrangement, mix, comments with the agent (ask Claude, pick its choices, keep or revert); live as the window or an agent edits",
