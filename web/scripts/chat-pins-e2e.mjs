@@ -59,8 +59,19 @@ ok("Close puts the card away", await until(page, () => !document.querySelector("
 await page.fill("#chat-body", "Love the new lead");
 await page.click("[data-chat-send]");
 ok("Send posts to the whole project", await until(page, () => window.__arrange.collab().threads().some((t) => t.anchor.k === "song" && t.body === "Love the new lead")));
-ok("…and it shows as the newest line, folded", await until(page, () => { const l = [...document.querySelectorAll("#chat-list > [data-open-thread], #chat-list > [data-agent-runs]")].at(-1);
-  return !!l && /Love the new lead/.test(l.textContent) && !l.querySelector("#reply-body"); }));
+ok("…and it shows as the newest message, on the right", await until(page, () => { const l = [...document.querySelectorAll("#chat-list [data-chat-msg]")].at(-1);
+  return !!l && /Love the new lead/.test(l.textContent) && l.hasAttribute("data-mine") && !l.querySelector("[data-answered]"); }));
+// The agent answers it (as `togeda reply` does): its own message under it, quoting what it answers, and yours ticked.
+await page.evaluate(async () => {
+  const c = window.__arrange.collab(), t = c.threads().find((x) => x.body === "Love the new lead"), me = c.myId;
+  c.myId = () => "agent:claude";
+  try { await c.reply(t.id, "Thanks! I can brighten it a little more if you like."); } finally { c.myId = me; }
+});
+ok("an answer is its own message, quoting what it answers", await until(page, () => { const l = [...document.querySelectorAll("#chat-list [data-chat-msg]")].at(-1);
+  return !!l && !l.hasAttribute("data-mine") && /Claude/.test(l.textContent) && /brighten/.test(l.textContent) && /Love the new lead/.test(l.querySelector(".quote")?.textContent ?? ""); }));
+if (SHOTS) await page.locator("#panel").screenshot({ path: `${SHOTS}/chat-answer.png` });
+ok("…and yours is ticked as answered", await until(page, () => [...document.querySelectorAll("#chat-list [data-mine]")].some((m) => /Love the new lead/.test(m.textContent) && !!m.querySelector("[data-answered]"))));
+ok("…and the box answers the agent while its answer is the newest", await page.evaluate(() => window.__arrange.collab().chatAnswering()?.body === "Love the new lead"));
 ok("…not as a pin", (await page.$$("[data-lane-pin], #pins [data-thread]")).length === 1);
 if (SHOTS) await page.locator("#panel").screenshot({ path: `${SHOTS}/chat-panel.png` });
 

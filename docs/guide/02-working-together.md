@@ -86,9 +86,10 @@ The Comments panel has three tabs:
 
 - **Chat** is the conversation about the whole project, newest at the
   bottom, as in a chat app. Type in the box at its foot and choose **Send**.
-  In the Togeda app, **Ask Agent** sends it to the agent too. Earlier
-  replies fold into "3 updates ›" or "2 earlier replies ›". Click to see
-  them all.
+  In the Togeda app, **Ask Agent** sends it to the agent too. Yours sit on
+  the right, everyone else's on the left. An answer quotes the message it
+  answers (click the quote to go there), and your message gets a ✓ once
+  someone answers it.
 - **Pins** lists the comments on a clip, a track or some bars, in timeline
   order. Its tab counts the open ones ("Pins · 7").
 - **Notes** is one text for the whole project (see [Notes](#notes)).

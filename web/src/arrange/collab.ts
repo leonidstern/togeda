@@ -221,6 +221,8 @@ export async function mountCollab(h: CollabHooks) {
     openIn: "panel" as "panel" | "pin",
     /** Bumped to put the caret in the Chat box (Comment on Whole Project). */
     chatFocus: 0,
+    /** A message's thread asked for in the Chat (a pin's link there): it comes into view and lights once. */
+    chatShow: null as { id: string; n: number } | null,
     editing: null as string | null,
     /** The Pins tab's switches (rec 4, labit's pins panel): only what's new to me, and done ones too. */
     onlyNew: false,
@@ -407,6 +409,24 @@ export async function mountCollab(h: CollabHooks) {
       return out;
     },
 
+    /** The Chat is open and in view: what's in it is read (labit: opening the chat marks its messages seen). */
+    markChatRead() {
+      const ts = c.chat().flatMap((x) => (x.kind === "thread" ? [x.t] : []));
+      if (ts.some((t) => c.newIn(t).length)) markRead(ts.map((t) => t.id), ts);
+    },
+    /**
+     * Where Ask Agent from the Chat's box goes (Leo 2026-11-30, "answer similar behaviour as in labit"): while the
+     * newest message is the agent's answer, under 20 minutes old, you answer it, in its thread, and the agent goes on
+     * in that session; otherwise it's a new message.
+     */
+    chatAnswering(): Thread | null {
+      const ts = c.chat().flatMap((x) => (x.kind === "thread" ? [x.t] : []));
+      let best: Thread | null = null, at = 0;
+      for (const t of ts) for (const m of [t, ...t.replies]) if (m.at > at) { at = m.at; best = t; }
+      const last = best?.replies[best.replies.length - 1];
+      return best && !best.resolved && last && last.at === at && last.author.startsWith("agent:") && Date.now() - at < 20 * 60_000 ? best : null;
+    },
+
     // ---------- Unread ----------
     readAt: (id: string) => Math.max(c.reads[id] ?? 0, c.reads["*"] ?? 0),
     /** Others' messages in a thread since I last opened it. */
@@ -552,6 +572,7 @@ export async function mountCollab(h: CollabHooks) {
         c.search = "";
         c.panel = "comments";
         c.commentsTab = !t || t.anchor.k === "song" || t.askedIn ? "chat" : "pins";
+        if (c.commentsTab === "chat") c.chatShow = { id, n: (c.chatShow?.n ?? 0) + 1 };
         if (t) markRead([id], [t]);
         // A comment on the picture: its frame shows with its pin (the ruler's marker, a faded pin, an agent's new
         // one), as a click on its card does; while playing the playhead stays (Leo 2026-11-29, "do it").

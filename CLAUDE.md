@@ -1127,9 +1127,13 @@ follow, add one line here in the same PR.
   Ask Agent run ends, else 10 s without a run; `arrange/agentHold.ts`), the header says "Muted while Claude works".
 - Chat and pins (Leo 2026-11-30, "do recs" 1-5 on the chat page, "whole project should be like chat in labit"): the
   Comments panel's tabs are Chat · Pins · N · Notes. Chat (`collab.chat()`, ui/Collab.tsx ChatList) is the
-  whole-project comments and asks, oldest at the top, a box at the foot (Send, Ask Agent), earlier replies folded
-  ("2 updates ›"); one ask is one entry with every run's edits as a list (EditGroup: Listen, Before/After, Revert All,
-  Keep All), and a terminal agent's runs under 20 min apart are one entry too. A comment on a track, clip or bars is
+  whole-project comments and asks, oldest at the top, a box at the foot (Send, Ask Agent). Answers as in labit (Leo
+  2026-11-30, "answer similar behaviour as in labit"): every message and reply on its own in time order (ChatMsg;
+  yours right, others left with their name), an answer quoting what it answers (click goes there), ✓ on yours once
+  answered, a New line over the first unread; while the agent's answer is the newest (under 20 min) the box's Ask Agent
+  is "Answer Claude" and replies in that thread (`chatAnswering`). An ask's edits follow its newest message as a list
+  (EditGroup: Listen, Before/After, Revert All, Keep All), and a terminal agent's runs under 20 min apart are one
+  message too. A comment on a track, clip or bars is
   a pin: the author's dot at its start on the track, its card opening in place (`openPin`, `#pin-card`; no track: on
   the ruler); an agent edit is a pin only where it changed notes or clips, and its chat entry links there. Pins
   tab: New and Show Done switches, From (people or Reviewers) instead of the old Show menu.

@@ -248,7 +248,9 @@ type in the Comments panel's **Chat** and choose **Ask Agent** instead of
 of **Comment**. Togeda starts Claude on that project: it
 listens to the bars, makes its edits and answers in the thread. The comment
 says **Agent Working…** meanwhile, with **Stop**. To ask again, write a
-reply and choose **Ask Agent**: it remembers what it did in that thread.
+reply and choose **Ask Agent**: it remembers what it did in that thread. In
+the Chat, while Claude's answer is the newest message, the button says
+**Answer Claude**: what you write answers it, and Claude goes on where it was.
 To ask about one piece, right-click it (some notes, a track, a plug-in, an
 automation lane) and choose **Ask Agent…**: the agent works on just that.
 What it changes for one ask shows as one list in your thread, with one
