@@ -160,6 +160,12 @@ private:
 void printInput(const Snapshot& view, int track, int64_t pos, float* l, float* r, int frames, const Prints* prints,
                 RouteBuffers& rb);
 
+// Each track's routing level in `view` (the mix's exportView): 0 when no other
+// track feeds it, else 1 + its deepest feeder's. A level's chains don't hear
+// each other, so they print side by side (the page's Export through
+// daw_export_levels, the app's NativeExport and togeda-render --order).
+std::vector<int> printLevels(const Snapshot& view);
+
 // Offline sample-rate conversion for exports at a lower rate (48 to 44.1
 // kHz): a rational polyphase low-pass (Kaiser-windowed sinc, 128 taps per
 // phase, about 85 dB of stop band, flat to 20 kHz at 44.1 kHz). Output frame

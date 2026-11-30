@@ -477,6 +477,16 @@ int Exporter::render(float* l, float* r, int frames, const Prints* prints) {
     return n;
 }
 
+std::vector<int> printLevels(const Snapshot& view) {
+    const int n = int(view.tracks.size());
+    std::vector<int> level(std::size_t(n), 0);
+    for (int i : view.order)
+        if (i >= 0 && i < n)
+            for (int u = 0; u < n; ++u)
+                if (view.feeds(u, i)) level[std::size_t(i)] = std::max(level[std::size_t(i)], level[std::size_t(u)] + 1);
+    return level;
+}
+
 void printInput(const Snapshot& view, int track, int64_t pos, float* l, float* r, int frames, const Prints* prints,
                 RouteBuffers& rb) {
     std::vector<float> buf;

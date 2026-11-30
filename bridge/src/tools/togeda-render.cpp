@@ -1982,11 +1982,8 @@ int main(int argc, char** argv) {
         const daw::Snapshot view = daw::exportView(raw, -1, daw::StemMode::AsHeard, 1.0f);
         std::string o;
         for (int i : view.order) o += (o.empty() ? "" : ",") + std::to_string(i);
-        // Each track's level (0: no other track feeds it; else 1 + its deepest feeder's): a level's chains print side by side.
-        std::vector<int> level(raw.tracks.size(), 0);
-        for (int i : view.order)
-            for (int u = 0; u < int(raw.tracks.size()); ++u)
-                if (view.feeds(u, i)) level[size_t(i)] = std::max(level[size_t(i)], level[size_t(u)] + 1);
+        // Each track's level (daw::printLevels): a level's chains print side by side.
+        const std::vector<int> level = daw::printLevels(view);
         std::string lv;
         for (int x : level) lv += (lv.empty() ? "" : ",") + std::to_string(x);
         std::printf("{\"order\":[%s],\"levels\":[%s],\"tracks\":%zu}\n", o.c_str(), lv.c_str(), raw.tracks.size());

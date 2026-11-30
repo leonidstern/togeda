@@ -604,17 +604,13 @@ EMSCRIPTEN_KEEPALIVE int daw_export_order(int* out) {
     std::copy(gPrintView->order.begin(), gPrintView->order.end(), out);
     return int(gPrintView->order.size());
 }
-// Each track's routing level, into out (kMaxTracks ints; returns the track count): 0 when no other
-// track feeds it, else 1 + its deepest feeder's. A level's chains don't hear each other, so they print
-// side by side (as togeda-render --order for headless bounces).
+// Each track's routing level (daw::printLevels), into out (kMaxTracks ints; returns the track count).
 EMSCRIPTEN_KEEPALIVE int daw_export_levels(int* out) {
     if (!gExportSrc) return 0;
     if (!gPrintView) gPrintView = std::make_unique<daw::Snapshot>(daw::exportView(*gExportSrc, -1, daw::StemMode::AsHeard, 1.0f));
-    const int n = int(std::min<std::size_t>(gPrintView->tracks.size(), daw::kMaxTracks));
-    std::fill(out, out + n, 0);
-    for (int i : gPrintView->order)
-        for (int u = 0; u < n; ++u)
-            if (i < n && gPrintView->feeds(u, i)) out[i] = std::max(out[i], out[u] + 1);
+    const std::vector<int> level = daw::printLevels(*gPrintView);
+    const int n = int(std::min<std::size_t>(level.size(), daw::kMaxTracks));
+    std::copy_n(level.begin(), n, out);
     return n;
 }
 // What a chain gets, for `frames` (<= the print window) from `pos`, planar

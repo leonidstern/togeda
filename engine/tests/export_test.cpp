@@ -344,6 +344,14 @@ int main() {
         const Pass busRaw = run(s, 1, daw::StemMode::ForMixing);
         check(near(src.l[100], a[100], 1e-6) && near(busRaw.l[100], a[100], 1e-6),
               "for mixing: each track's own clips at unity, routes ignored");
+        // Routing levels: the source and track 2 first, the bus after its source; a bus of the bus one later.
+        daw::Snapshot deeper = s;
+        deeper.tracks.resize(4);
+        deeper.tracks[1].out = 3;
+        check(daw::printLevels(daw::exportView(s, -1, daw::StemMode::AsHeard, 1.0f)) == std::vector<int>{0, 1, 0},
+              "print levels: a bus prints after the track playing into it");
+        check(daw::printLevels(daw::exportView(deeper, -1, daw::StemMode::AsHeard, 1.0f)) == std::vector<int>{0, 1, 0, 2},
+              "print levels: 1 + the deepest feeder's level");
     }
 
     // 48 to 44.1 kHz: length, no delay, flat in the pass band, quiet above 22.05 kHz.
