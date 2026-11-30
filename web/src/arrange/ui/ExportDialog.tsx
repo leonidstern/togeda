@@ -91,7 +91,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     return {
       channels: new Map(tracks.map((t) => {
         const i = ctx.engine.exportIndexOf(t.id);
-        return [t.id, eng && i !== undefined ? eng._daw_export_channels(i) : 2];
+        return [t.id, (eng && i !== undefined ? eng._daw_export_channels(i) : 2) || 2]; // 0: the app picks (no WebAssembly)
       })),
       songFrames: eng ? eng._daw_export_length() : model.ticksToFrames(model.songEndTick()),
     };

@@ -19,7 +19,7 @@ const MAX_HORIZON = RET - 4 * BLOCK;
 const LIVE_QUEUE = 32 * (64 + 8 * BLOCK);    // live audio the socket may hold unsent: about 0.7 s, then newer audio is worth more than older
 
 export type ToWorker =
-  | { type: "init"; buffer: SharedArrayBuffer; links: number; linkSize: number }
+  | { type: "init"; buffer: SharedArrayBuffer | null; links: number; linkSize: number } // null: no engine in the page (the window plays Native)
   | { type: "connect"; url: string }
   | { type: "close" }
   | { type: "json"; msg: unknown }

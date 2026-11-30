@@ -106,6 +106,12 @@ export class Warps {
    * Audio Files, on every core); null from it, or no hook: the worker finds them here.
    */
   inApp: ((blob: string, what: "beats" | "hits") => Promise<{ at: number[]; bpm?: number; downbeat?: number; confidence?: number } | null>) | null = null;
+  /**
+   * The window with no WebAssembly (Leo 2026-11-30): the app's engine makes every render itself from its recipe
+   * (renderSpec, bridge NativeEngine), streaming the clip meanwhile, and finds beats and hits (inApp); the page
+   * renders nothing and has no stretch worker.
+   */
+  appOnly = false;
   /** Called when a file's transients arrive or a render fails (the Clip View redraws). */
   onChange: () => void = () => {};
 
@@ -139,6 +145,12 @@ export class Warps {
     const job = this.job(c, bpm);
     if (!job) return null;
     this.wanted.set(job.key, job);
+    if (this.appOnly) { // the app makes it: its recipe is all the page keeps
+      if (!media.get(job.blob)?.frames) return null;
+      this.ready.set(job.key, job);
+      this.latest.set(job.group, job);
+      return { key: job.key, at: placer(job) };
+    }
     if (this.ready.has(job.key) && media.get(job.key)) {
       if (has(job.key)) { this.latest.set(job.group, job); return { key: job.key, at: placer(job) }; }
     } else this.request(media, job);
@@ -308,7 +320,7 @@ export class Warps {
       this.busy = `onsets:${blob}`;
       const failed = () => { this.crash = null; this.busy = null; this.onsetsOf.set(blob, new Uint32Array(0)); this.onChange(); this.next(media); };
       void (this.inApp?.(blob, "hits") ?? Promise.resolve(null)).catch(() => null).then((app) => {
-        if (!app) return copyOf(media, blob, src.frames).catch(() => null);
+        if (!app) return this.appOnly ? null : copyOf(media, blob, src.frames).catch(() => null);
         this.busy = null;
         this.onsetsOf.set(blob, Uint32Array.from(app.at));
         this.onChange();
@@ -337,7 +349,7 @@ export class Warps {
       this.busy = `beats:${want.blob}`;
       const failed = () => { this.crash = null; this.busy = null; want.done(null); this.next(media); };
       void (this.inApp?.(want.blob, "beats") ?? Promise.resolve(null)).catch(() => null).then((app) => {
-        if (!app) return copyOf(media, want.blob, src.frames).catch(() => null);
+        if (!app) return this.appOnly ? null : copyOf(media, want.blob, src.frames).catch(() => null);
         this.busy = null;
         want.done(app.at.length ? { beats: Uint32Array.from(app.at), bpm: app.bpm ?? 0, downbeat: app.downbeat ?? 0, confidence: app.confidence ?? 0 } : null);
         this.next(media);

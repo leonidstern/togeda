@@ -88,6 +88,11 @@ export interface MediaOptions {
    * a FLAC of it to import instead, or null when the app can't.
    */
   convert?(file: File): Promise<File | null>;
+  /**
+   * The Togeda window (Leo 2026-11-30, no WebAssembly in the window): the app keeps, decodes and reads the audio
+   * (./app.ts, bridge core/MediaStore.h) instead of the media worker and its media.wasm.
+   */
+  backend?: { call<T>(req: RequestBody, project: string): Promise<T> };
 }
 
 /** A claimed original the Mac app sends (bridge core/Uploads.h). */
@@ -137,7 +142,7 @@ const PARALLEL = 6;
 const POLL_MS = 2000;
 
 export class MediaPipeline extends EventTarget {
-  private worker: Worker;
+  private worker: Worker | null = null;
   private ready: Promise<void>;
   private nextId = 1;
   private calls = new Map<number, { ok(v: unknown): void; err(e: Error): void; progress?(p: { phase: string; done: number }): void }>();
@@ -163,12 +168,21 @@ export class MediaPipeline extends EventTarget {
 
   constructor(private opts: MediaOptions) {
     super();
-    this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-    this.ready = new Promise((ok, err) => {
+    if (opts.backend) this.ready = Promise.resolve();
+    else this.ready = this.startWorker();
+    addEventListener("online", () => void this.resumePending(), { signal: this.life.signal });
+    addEventListener("togeda:online", (e) => { if ((e as CustomEvent).detail === this.opts.project) void this.resumePending(); }, { signal: this.life.signal });
+    void this.ready.then(() => this.resumePending());
+    opts.app?.on((items) => this.fromApp(items));
+  }
+
+  private startWorker(): Promise<void> {
+    const worker = this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+    const ready = new Promise<void>((ok, err) => {
       this.calls.set(0, { ok: () => ok(), err });
-      this.worker.onerror = (e) => err(new Error(e.message || "media worker failed to start"));
+      worker.onerror = (e) => err(new Error(e.message || "media worker failed to start"));
     });
-    this.worker.onmessage = (ev: MessageEvent<Reply>) => {
+    worker.onmessage = (ev: MessageEvent<Reply>) => {
       const r = ev.data;
       const c = this.calls.get(r.id);
       if (!c) return;
@@ -177,10 +191,7 @@ export class MediaPipeline extends EventTarget {
       if ("error" in r) c.err(new Error(r.error));
       else c.ok(r.result);
     };
-    addEventListener("online", () => void this.resumePending(), { signal: this.life.signal });
-    addEventListener("togeda:online", (e) => { if ((e as CustomEvent).detail === this.opts.project) void this.resumePending(); }, { signal: this.life.signal });
-    void this.ready.then(() => this.resumePending());
-    opts.app?.on((items) => this.fromApp(items));
+    return ready;
   }
 
   // The app's uploads of this project: their progress is this page's (and done ones are no longer pending).
@@ -200,10 +211,11 @@ export class MediaPipeline extends EventTarget {
 
   private async call<T>(req: RequestBody, transfer: Transferable[] = [], progress?: (p: { phase: string; done: number }) => void): Promise<T> {
     await this.ready;
+    if (this.opts.backend) return this.opts.backend.call<T>(req, this.opts.project);
     const id = this.nextId++;
     return new Promise<T>((ok, err) => {
       this.calls.set(id, { ok: ok as (v: unknown) => void, err, progress });
-      this.worker.postMessage({ ...req, id }, transfer);
+      this.worker!.postMessage({ ...req, id }, transfer);
     });
   }
 
@@ -638,7 +650,7 @@ export class MediaPipeline extends EventTarget {
     this.queue = [];
     this.deferred = [];
     const t0 = Date.now();
-    const end = () => { if (!this.calls.size || Date.now() - t0 > 120_000) this.worker.terminate(); else setTimeout(end, 500); };
+    const end = () => { if (!this.calls.size || Date.now() - t0 > 120_000) this.worker?.terminate(); else setTimeout(end, 500); };
     end();
   }
 
