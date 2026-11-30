@@ -532,17 +532,23 @@ beat pick the reading, else the prior. Level rises are taken from no more
 than 40 dB under the loud level (a kick out of digital silence rose 150 dB
 and dropped every other kick of a loop file). A file under 40 s takes the
 tempo within 1.5% that makes it 1, 2, 3, 4, 6, 8, 12 or 16 whole bars,
-exactly. `BeatGrid.stretches` (`music`'s and `beats`' `stretches`: at,
+exactly. Short files get a beat at all: lags only up to a third of the
+file (a 2-bar loop at 138 had none under 4.8 s), 4 kicks to vote and one bar
+of beats are enough. Taking a whole-bar tempo the finder didn't read was
+tried and dropped: songs with a tail read the wrong bars (groove bench busy
+0.83 → 0.73). `BeatGrid.stretches` (`music`'s and `beats`' `stretches`: at,
 bpm, sure 0-1, rival): sure is 1 minus the best tempo 4% or more away over
 this one, at least 0.5 where the hits settled it; under 0.2 `music` and
 `loop` say "unsure: 87 fits almost as well", stretches under 12 s (joins)
 stay out of the words, and no steady beat reads "free time". `loop`'s
 seam level is K weighted (BS.1770) over 200 ms, a beat and 1 s, the
 largest counting, and with harmony the 12 beats each side of the seam are
-held against the take's own (`seamHarmony`, under 0.8 marked;
+held against the take's own (`seamHarmony`, under 0.8 marked; a take
+counts as tonal from a chroma peak 1.6 times its mean, was 2, which no real
+take reached;
 `LOOPS_VERSION` 8). The bench gained drum and bass, a half-time trap, a
 shuffle, a ramp inside 8 bars, bass and hats with no kick and an 8-bar loop
-file read to 0.1%: 15 of 15 (the old finder 8 of 15). Groove bench 0.87 /
+file and a 2-bar loop file read to 0.1%: 16 of 16 (the old finder 8 of 15). Groove bench 0.87 /
 0.94 / 0.76 (drum and bass now read at 174, where its rows score lower).
 
 **CLI gaps** (Leo 2026-11-29, "do recs" 1-5 on the CLI gaps page): `route

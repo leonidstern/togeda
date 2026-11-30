@@ -427,7 +427,7 @@ export function findLoops(inp: LoopInput): LoopFound[] {
     return out;
   });
   // A take with harmony to follow: its bars' chroma clearly pitched, on the whole.
-  const tonal = barChroma.filter((c) => pitched(c) > 2).length > barChroma.length / 2;
+  const tonal = barChroma.filter((c) => pitched(c) > 1.6).length > barChroma.length / 2;
   const loud = Math.max(...barDb);
   // Each section's start as the bar line nearest it.
   const sections = new Set((inp.sections ?? []).map((f) => { let b = 0; for (let k = 1; k < lines.length; k++) if (Math.abs(lines[k] - f) < Math.abs(lines[b] - f)) b = k; return b; }).filter((b) => b > 0));
