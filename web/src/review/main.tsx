@@ -1,11 +1,9 @@
 // A reviewer's link, /r/<token> (or an album's, /a/<album-name>/<code>: ./Album.tsx) (video design v9 section G; Leo 2026-10-28:
-// the viewer page in a simpler mode). Reads the review, then opens the
-// project page in review mode on a computer, or the lighter phone layout
-// (./Phone.tsx) below 700 px or on a touch screen: the project page holds the whole mix decoded
-// (about 460 MB for 20 minutes), more than a phone lets a page keep. A song
-// with no picture gets the lighter page on a computer too, laid out wide
-// (Leo 2026-11-08, song reviews): the project page's tracks and timecode are
-// for picture work.
+// the viewer page in a simpler mode). Reads the review, then opens
+// ./Phone.tsx: the lighter phone layout below 700 px or on a touch screen,
+// laid out wide on a computer, for a song and for a picture review alike
+// (Leo 2026-11-30: a browser plays no engine, so the editor's review mode is
+// no longer opened from here).
 
 import "../theme.css";
 import { createRoot } from "react-dom/client";
@@ -43,10 +41,9 @@ else {
     else {
       document.title = `${reviewTitle(r)} · ${r.project} · Togeda`;
       setReview({ token, data: r });
-      if (phone || !r.picture) {
-        const { Phone } = await import("./Phone");
-        createRoot(root).render(<Phone token={token} initial={r} wide={!phone} />);
-      } else await import("../arrange/main");
+      // Every review, with a picture or not, is this page: no engine loads in a browser.
+      const { Phone } = await import("./Phone");
+      createRoot(root).render(<Phone token={token} initial={r} wide={!phone} />);
     }
   } catch (e) {
     console.warn(e);
