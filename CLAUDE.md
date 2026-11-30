@@ -1070,6 +1070,9 @@ follow, add one line here in the same PR.
   named by its track, the sources kept in a closed, inactive "<kit> Sources" group, Update Kit prints them again
   into the same pads (track key `kitFrom`), `--pad` levels; `togeda tidy [--dry]` does both. Not taken: one
   Omnisphere with parts by MIDI channel (3, later), Live-style key-zone racks (5).
+  A kit's card (Leo 2026-11-30, "do pad grid", option 2 of the kit card designs; ui/Kit.tsx): any kit Togeda made
+  shows its pads as Live's Drum Rack grid, 4 x 4 a page, name and key in full, the picked pad's Level (zone gain,
+  `setPadLevel`, also `togeda kit <kit> --pad` on any kit) and Listen; Update Kit there for a kit from tracks.
 - Tempo recs (Leo 2026-11-29, "recs" 1, 4, 6 on the tempo page): `findBeats`
   reads the tempo per stretch (12 s windows, a Viterbi path, beats along the
   curve; `music` `tempoAt`), the low end's hits vote only between the pick,

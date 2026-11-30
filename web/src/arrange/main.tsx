@@ -1516,6 +1516,7 @@ const ctx: Ctx = {
     audioFrom(track, from) { if (canEdit() && from !== track) model.setAudioFrom(track, from); },
     pan: (id, v, commit) => relative(id, v, commit, (x) => model.track(x)?.pan ?? 0, -1, 1, setPan),
     copyToMain(track, lane) { copyToMain(track, lane); },
+    updateKit(id) { void updateKit(id); },
     toggleMono() { st.mono = !st.mono; engine.setMono(st.mono); ui.bump(); },
     toggleBypass() { st.bypass = !st.bypass; dirtyEngine = true; invalidate(false); ui.bump(); },
     toggleAuto() { st.autoShow = !st.autoShow; if (!st.autoShow) st.autoSel = null; invalidate(); },

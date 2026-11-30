@@ -416,6 +416,8 @@ export type Ctx = {
     audioTo(track: string, to: string | null): void;
     audioFrom(track: string, from: string | null): void;
     pan(id: string, v: number, commit: boolean): void;
+    /** Update Kit: prints a kit's source tracks again into its pads (../kitTracks.ts). */
+    updateKit(track: string): void;
     /** Copies the selection on take `lane` (or all of it) to the main track. */
     copyToMain(track: string, lane: string): void;
     clipGain(db: number): void;

@@ -16,7 +16,7 @@
 import { instrumentOf, PPQ, playedIn, type Clip, type KitSource, type Model, type Track } from "./model";
 import { guessRole } from "./midiOps";
 import { hitSound, sortKit } from "./drumSort";
-import { KIT_FIRST_KEY, KIT_LAST_KEY, kitState } from "./sampler";
+import { KIT_FIRST_KEY, KIT_LAST_KEY, kitState, kitZones } from "./sampler";
 import type { KitLayout, KitPiece } from "./kitMake";
 
 export type { KitSource };
@@ -258,4 +258,34 @@ export function makeGroups(m: Model, groups: { name: string; ids: string[] }[]):
     out.push(`${g.name} (group): ${ids.map((id) => m.track(id)?.name).join(", ")}`);
   }
   return out;
+}
+
+/** A pad as the kit card shows it (ui/Kit.tsx): its key, file, level, name, and the track it came from (if any). */
+export type KitPad = { key: number; hash: string; gainDb: number; name: string; from: string | null };
+
+/**
+ * A kit's pads, from its state (sampler.ts kitZones): named as Combine into Kit named them (`kitFrom`), else by
+ * their file ("Loop Kick" in "Loop Kit" → "Kick").
+ */
+export function kitPads(m: Model, trackId: string, slot: { state?: string | null }): KitPad[] {
+  const t = m.track(trackId), from = m.kitSources(trackId), files = m.files();
+  const base = (t?.name ?? "").replace(/ Kit$/, "");
+  return kitZones(slot.state).map((z) => {
+    const src = from.find((k) => k.key === z.key);
+    const file = files.find((f) => f.hash === z.hash)?.name.replace(/\.wav$/i, "") ?? `Pad ${z.key}`;
+    const name = src?.name ?? (base && file.startsWith(`${base} `) ? file.slice(base.length + 1) : file);
+    return { key: z.key, hash: z.hash, gainDb: z.gainDb ?? 0, name, from: src ? src.track : null };
+  });
+}
+
+/** One pad's level (AUSampler's zone gain, -60 to +12 dB): the kit's state written again, `kitFrom` too. */
+export function setPadLevel(m: Model, trackId: string, slotKey: string, key: number, db: number): boolean {
+  const slot = m.track(trackId)?.fx.find((x) => x.key === slotKey);
+  const zones = kitZones(slot?.state);
+  const z = zones.find((x) => x.key === key);
+  if (!slot || !z) return false;
+  z.gainDb = Math.max(-60, Math.min(12, Math.round(db * 10) / 10));
+  const from = m.kitSources(trackId), k = from.find((x) => x.key === key);
+  if (k) { k.gainDb = z.gainDb; m.setKitSources(trackId, from, false); }
+  return m.setKit(trackId, slotKey, kitState(zones));
 }

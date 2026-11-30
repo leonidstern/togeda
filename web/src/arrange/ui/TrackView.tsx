@@ -15,6 +15,8 @@ import { macroValue, newId, type FxRack, type FxSlot, type Track } from "../mode
 import { isMac } from "../keys";
 import { Knob } from "./Knob";
 import { HardwareBody, isHardware } from "./Hardware";
+import { KitBody } from "./Kit";
+import { isKit } from "../sampler";
 import { FxPicture } from "./FxPicture";
 import { IoMeter, useMeterOn } from "./meters";
 import { bandGr, kindOf, measuredEq, picture, shortName, type Kind, type Picture } from "./pluginPicture";
@@ -543,6 +545,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   const pk = `${t.id}|${s.key}`;
   const cpu = bridge.slotLoad.get(pk);
   const hwCard = isHardware(s.plugin);  // outboard gear: its own controls (./Hardware.tsx)
+  const kitCard = isKit(s);  // a kit Togeda made in AUSampler: its pads (./Kit.tsx)
   // Outboard gear's latency follows its Delay (a Ping): what the chain has now, less the other plug-ins'.
   const chainNow = bridge.chains.get(t.id);
   const slotLatency = hwCard && chainNow ? Math.max(0, chainNow.latency - chainNow.slots.reduce((n, x) => n + (x.key === s.key ? 0 : x.latency ?? 0), 0))
@@ -558,7 +561,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   // Configure can pick another kind, or none, for everyone in the project.
   const kind = s.look.kind && s.look.kind in KIND_LABEL ? s.look.kind as Kind : auto;
   // An EQ whose parameters don't say its bands still gets a curve, measured from the sound while it plays here.
-  const found = hwCard || s.look.kind === "none" ? null : (shown.length ? picture(kind, shown, s.name) : null) ?? (kind === "eq" && ok ? measuredEq() : null);
+  const found = hwCard || kitCard || s.look.kind === "none" ? null : (shown.length ? picture(kind, shown, s.name) : null) ?? (kind === "eq" && ok ? measuredEq() : null);
   // a synced LFO's length follows the project's tempo
   const pic = found?.kind === "lfo" && found.beats !== null ? { ...found, bpm: model.bpm() } : found;
   const [band, setBand] = useState<number | null>(null);
@@ -568,7 +571,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   const knobs = mine.length ? mine : !pic || (pic.kind === "eq" && sel < 0) ? shown.slice(0, pic ? 4 : KNOBS)
     : pic.kind === "eq" ? [...pic.bands[sel].knobs, ...(pic.out ? [pic.out] : [])].slice(0, 4) : pic.knobs.slice(0, 4);
   // As wide as its knobs (up to four across), as Live's devices are.
-  const cols = pic || configuring || hwCard ? 4 : Math.min(4, Math.max(3, (mine.length ? mine : shown).length));
+  const cols = kitCard && !configuring ? 8 : pic || configuring || hwCard ? 4 : Math.min(4, Math.max(3, (mine.length ? mine : shown).length));
   // Levels while the device is on screen and runs here: in/out bars, the dot on a compressor's or gate's curve,
   // a compressor's squash, an EQ's or filter's spectrum, a width's correlation.
   const cardRef = useRef<HTMLDivElement>(null);
@@ -622,7 +625,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
           <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-white/6 "><Dots /></Button>
         </ButtonMenu>
       </div>
-      {!hwCard && <SurfLine t={t} s={s} />}
+      {!hwCard && !kitCard && <SurfLine t={t} s={s} />}
       {badge && (
         <div data-fx-badge={s.key} className={cx("flex-none flex items-center gap-1 px-1.5 py-0.5 text-xs leading-[14px]", warn ? "bg-orange/14 text-orange" : "bg-white/6 text-text2")}
           data-info={stopped ? `${s.name} stopped working in ${BRIDGE} (${status?.error ?? "an error while processing"}). The track plays without it, in time. Reload makes it again from the project's settings.` : undefined}>
@@ -647,7 +650,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         : <>
       <div className="flex-1 min-h-0 flex">
       <div className={cx("flex-1 min-w-0 px-1.5 py-1.5 overflow-y-auto", s.bypass && "opacity-55")}>
-        {hwCard ? <HardwareBody t={t} s={s} params={params} ok={ok} /> : <>
+        {hwCard ? <HardwareBody t={t} s={s} params={params} ok={ok} /> : kitCard ? <KitBody t={t} s={s} /> : <>
         {pic && <FxPicture pic={pic} sel={sel} onBand={setBand} live={live} />}
         {pic?.kind === "eq" && sel >= 0 && <div className="text-xs leading-[13px] text-text3 mt-1 [overflow-wrap:anywhere]"
           data-info={pic.bands.length > 1 ? "Click a dot on the curve for another band" : undefined}>{pic.bands[sel].label} · {SHAPES[pic.bands[sel].shape]}</div>}

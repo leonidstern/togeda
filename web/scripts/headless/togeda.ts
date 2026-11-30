@@ -31,7 +31,7 @@ import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { findLoops, LOOPS_VERSION, type LoopFound } from "../../src/arrange/loops";
 import { keysText, kitLayout, kitPlan, padsText, placeKit, type KitLayout, type KitMode, type KitPiece } from "../../src/arrange/kitMake";
 import { beforeOf, hitSound } from "../../src/arrange/drumSort";
-import { familyOf, kitFromAudio, kitSourceTracks, kitStateOf, keepSources, makeGroups, MAX_RING_MS, padAgain, tidyPlan, trackHits, type SourceAudio } from "../../src/arrange/kitTracks";
+import { familyOf, kitFromAudio, kitPads, kitSourceTracks, kitStateOf, keepSources, makeGroups, MAX_RING_MS, padAgain, setPadLevel, tidyPlan, trackHits, type SourceAudio } from "../../src/arrange/kitTracks";
 import { isKit, localKit, padSlice, padWav } from "../../src/arrange/sampler";
 import { isCodeName, readCode } from "../../src/arrange/codeInfo";
 import { alikeIn, bestLoops, placeLoop } from "../../src/arrange/loopPlace";
@@ -4696,28 +4696,28 @@ async function kitFromTracks(o: Open, ids: string[], name: string, oneShots = fa
   return { lines, track: kit.track, left };
 }
 
-/** `kit <project> <kit track>` for a kit made from tracks: its pads, --pad levels, --update from the sources. */
+/** `kit <project> <kit track>`: its pads, --pad levels (any kit), --update from the sources (a kit made from tracks). */
 async function kitOfTracks(o: Open, kitTrack: Track, a: Args): Promise<string> {
   const m = o.model, f = a.flags, from = m.kitSources(kitTrack.id);
   const slot = kitTrack.fx.find((x) => isKit(x));
   if (!slot) throw new Error(`${kitTrack.name} has no kit (AUSampler with Togeda's pads)`);
-  const list = () => from.map((k) => `  ${String(k.key).padStart(3)}  ${k.name}  from ${m.track(k.track)?.name ?? "(deleted track)"}  ${k.gainDb > 0 ? "+" : ""}${k.gainDb} dB`);
+  const list = () => kitPads(m, kitTrack.id, m.track(kitTrack.id)!.fx.find((x) => x.key === slot.key)!).map((k) =>
+    `  ${String(k.key).padStart(3)}  ${k.name}${k.from ? `  from ${m.track(k.from)?.name ?? "(deleted track)"}` : ""}  ${k.gainDb > 0 ? "+" : ""}${k.gainDb} dB`);
   if (f.pad !== undefined) {
-    // --pad Tap=-3,Row=+2: each pad's level (AUSampler's zone gain), the files as they are.
+    // --pad Tap=-3,Row=+2: each pad's level (AUSampler's zone gain), the files as they are; the kit card's Level knob.
+    const pads = kitPads(m, kitTrack.id, slot);
     for (const x of String(f.pad).split(",")) {
       const r = /^(.+?)=([+-]?\d+(\.\d+)?)$/.exec(x.trim());
       if (!r) throw new Error(`--pad ${x}: <pad name>=<dB>, like Tap=-3`);
-      const k = from.find((y) => y.name.toLowerCase() === r[1].trim().toLowerCase());
-      if (!k) throw new Error(`${kitTrack.name} has no pad ${r[1]} (${from.map((y) => y.name).join(", ")})`);
-      k.gainDb = Math.max(-60, Math.min(12, Number(r[2])));
+      const k = pads.find((y) => y.name.toLowerCase() === r[1].trim().toLowerCase());
+      if (!k) throw new Error(`${kitTrack.name} has no pad ${r[1]} (${pads.map((y) => y.name).join(", ")})`);
+      setPadLevel(m, kitTrack.id, slot.key, k.key, Number(r[2]));
     }
-    m.setKitSources(kitTrack.id, from);
-    m.setKit(kitTrack.id, slot.key, kitStateOf(from));
     return [`${kitTrack.name}:`, ...list()].join("\n");
   }
   if (f.update) {
     const { ids, gone } = kitSourceTracks(m, kitTrack.id);
-    if (!ids.length) throw new Error(`${kitTrack.name}: its source tracks are gone, so there's nothing to print again`);
+    if (!ids.length) throw new Error(from.length ? `${kitTrack.name}: its source tracks are gone, so there's nothing to print again` : `${kitTrack.name} wasn't made from tracks: --update prints a kit's source tracks again`);
     const prints = await sourcePrints(o, ids);
     const fresh = from.filter((k) => ids.includes(k.track));
     const made = padHashes(o, kitTrack.name, fresh.map((k) => ({ name: k.name, chs: padAgain(m, prints.find((p) => p.track === k.track)!, k) })));
@@ -5597,7 +5597,7 @@ export const OPS: Record<string, Op> = {
       }
       if (a.pos.length === 1 && !a.pos[0].startsWith("#")) {
         const t = m.tracks().find((x) => x.name.toLowerCase() === a.pos[0].toLowerCase());
-        if (t && m.kitSources(t.id).length) return kitOfTracks(o, t, a);
+        if (t && t.fx.some((x) => isKit(x))) return kitOfTracks(o, t, a);
       }
       if (!a.pos.length) throw new Error("kit: which clips (#id) or tracks");
       const slicing = f.hits || f.every !== undefined || f.at !== undefined;

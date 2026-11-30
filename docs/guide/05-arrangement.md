@@ -989,6 +989,17 @@ Update Kit prints the sources again into the same pads. Your notes on the kit
 stay as they are, and the sources go back to inactive. One **Cmd+Z** undoes a
 Combine or an Update.
 
+### A kit's pads
+
+**Every pad in view, like a Drum Rack.** Select a kit's track and its card in
+Track View shows the pads as a 4 by 4 grid, each with its name and key, edged
+in the color of the track it came from. Click a pad to hear it and pick it:
+its name, key and source track show beside the grid, with its **Level** (−30
+to +12 dB, double-click for 0 dB) and **Listen**. A level change is one Undo
+step and everyone in the project hears it. A kit of more than 16 pads gets a
+button per page under the grid ("17-32"). A kit made from tracks has
+**Update Kit** there too, and **Plug-in Window** still opens AUSampler itself.
+
 ### Agents' edits
 
 **See what an agent changed, and take it back.** When an agent edits the
