@@ -1,5 +1,6 @@
 // Takes the Plan row's pictures (docs/guide/images: plan-row.png, plan-ask.png) on the local stack: the demo song
 // with a plan (sections' vibe words, marks, a tension line, what the mix did, a lock), then the Ask Claude sheet.
+// plan-menu.png: bars 9-16 selected by a drag and the row's right-click menu.
 // Usage: node web/scripts/plan-shots.mjs http://localhost:4173/ [out dir] (API on :8081)
 
 import { randomUUID } from "node:crypto";
@@ -12,6 +13,7 @@ const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gestur
 const page = await (await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 })).newPage();
 await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel" }));
 page.on("pageerror", (e) => console.log("error", e.message));
+page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") console.log(`console ${m.type()}`, m.text()); });
 await page.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna`);
 await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 30000 });
 await page.evaluate(() => { try { localStorage.clear(); } catch { /* fine */ } });
@@ -41,4 +43,24 @@ console.log("sections", bars);
 await page.waitForTimeout(800);
 await page.screenshot({ path: `${OUT}plan-row.png`, clip: { x: 0, y: 0, width: 1440, height: 420 } });
 console.log("saved", `${OUT}plan-row.png`);
+
+// Bars 9-16 selected by a drag across the row's empty band, then its menu (right-click inside the selection).
+// Bar lines read off the ruler at this window size (1440 wide, demo song at its opening zoom): bar 1 at x 540,
+// 47.9 px a bar; the row's marks band at y 180 (clear of "hats in" at bar 9 and the tension line).
+const barX = (bar) => 540 + (bar - 1) * 47.9, rowY = 180;
+await page.mouse.move(barX(10.2), rowY); await page.mouse.down();
+await page.mouse.move(barX(16.5), rowY, { steps: 8 }); await page.mouse.up();
+console.log("selection", await page.evaluate(() => __arrange.st.planSel));
+await page.waitForTimeout(300);
+await page.mouse.click(barX(12.5), rowY, { button: "right" });
+await page.waitForTimeout(400);
+await page.screenshot({ path: `${OUT}plan-menu.png`, clip: { x: 0, y: 0, width: 1440, height: 560 } });
+console.log("saved", `${OUT}plan-menu.png`);
+
+// The Ask Claude sheet from that item.
+await page.getByText("Ask Claude about Bars 9-16", { exact: false }).first().click();
+await page.waitForSelector('[aria-label="Quick words"]', { timeout: 5000 });
+await page.waitForTimeout(400);
+await page.screenshot({ path: `${OUT}plan-ask.png` });
+console.log("saved", `${OUT}plan-ask.png`);
 await browser.close();
