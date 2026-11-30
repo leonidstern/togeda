@@ -614,6 +614,10 @@ export class BridgeClient {
       case "listing":
       case "file":
       case "song":
+      case "songAlts":
+      case "songFolded":
+      case "songForgot":
+      case "songLatest":
       case "songMoved":
       case "songLocked":
       case "songWritten":
@@ -759,10 +763,34 @@ export class BridgeClient {
   // ---------- The Togeda window's song folder (../songFolder.ts) ----------
 
   /** Opens (or makes) the song's folder under ~/Music/Togeda: where, and the sounds already in it. */
-  async songOpen(project: string, name: string): Promise<{ folder: string; have: string[]; locked?: boolean }> {
-    const m = await this.request({ t: "songOpen", project, name }, 10_000);
+  async songOpen(project: string, name: string, altOf?: string): Promise<{ folder: string; have: string[]; locked?: boolean; altOf?: string }> {
+    const m = await this.request({ t: "songOpen", project, name, ...(altOf ? { altOf } : {}) }, 10_000);
     if (m.t !== "song") throw new Error(`${BRIDGE_START} sent something else.`);
-    return { folder: m.folder, have: m.have, locked: m.locked };
+    return { folder: m.folder, have: m.have, locked: m.locked, altOf: m.altOf || undefined };
+  }
+  // ---------- Alternatives (Leo 2026-11-30, version control recs 1-6; ../alternatives.ts) ----------
+  /** The song's alternatives in its folder, each with a token that reads its file. [] from an app that can't. */
+  async songAlts(project: string): Promise<{ project: string; name: string; token: string }[]> {
+    if (!this.can.has("songAlts")) return [];
+    const m = await this.request({ t: "songAlts", project }, 10_000).catch(() => null);
+    return m?.t === "songAlts" ? m.alts : [];
+  }
+  /** Combine into One Project: `project`'s folder becomes the alternative `name` in `into`'s. */
+  async songFold(project: string, into: string, name: string): Promise<void> {
+    const m = await this.request({ t: "songFold", project, into, name }, 60_000);
+    if (m.t !== "songFolded") throw new Error(`${BRIDGE_START} sent something else.`);
+  }
+  /** An alternative deleted for good: its folder goes to the Trash. */
+  async songForget(project: string): Promise<void> {
+    if (!this.can.has("songAlts")) return;
+    const m = await this.request({ t: "songForget", project }, 10_000);
+    if (m.t !== "songForgot") throw new Error(`${BRIDGE_START} sent something else.`);
+  }
+  /** An empty window: the newest project with a folder here is offered as a file opened from the Finder (then `opens`). */
+  async songLatest(): Promise<boolean> {
+    if (!this.can.has("songAlts")) return false;
+    const m = await this.request({ t: "songLatest" }, 10_000).catch(() => null);
+    return m?.t === "songLatest" && m.offered;
   }
   /** Stop Sharing: the project made on this Mac from `project` takes its folder (and its Audio Files). */
   async songMove(project: string, to: string): Promise<void> {

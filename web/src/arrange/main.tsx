@@ -22,7 +22,8 @@ import { Ended } from "../ui/Ended";
 import { openProject, openSnapshot } from "../sync/client";
 import { C, PEOPLE, TRACK } from "../palette";
 import { panelSignal, signal } from "../ui/store";
-import { mountCollab, type Anchor, type Collab } from "./collab";
+import { applyState, mountCollab, type Anchor, type Collab } from "./collab";
+import { adoptAlternative, alternativesOf, familyOf as altFamily, freeAltName, mainName, mainOf, makeAlternative } from "./alternatives";
 import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, contentY, MARKERS_H, RULER_H, rowTop, type DrawClip, type Hit, type Pin, type Row, type Scene, type View } from "./canvas";
 import { Overview, type OverviewData } from "./overview";
@@ -92,13 +93,15 @@ import { pluginProgress, progressText, waitForPlugins, type OpenProgress } from 
 import { openAsNewSong, runPendingOpen, takeOpens, type Offer } from "./openFile";
 import { agentsNow, bringIn, holds, placeAgent, takeOutside, type PeerOwners } from "./songMerge";
 import { readSongFile, type SongParts } from "./songFile";
+import { putKept } from "../kept";
+import { keepLocalVersions } from "./localVersions";
 import { LoroDoc } from "loro-crdt/web";
 import { BridgePlayback, BUFFER_SIZES } from "./native";
 import { inApp } from "../app";
 import { holdReload, onBeforeReload, reloadWouldStop, watchForUpdates } from "../update";
 import { blockNativeMenu } from "../ui/nativeMenu";
 import { AUDIO_FILE, DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, whenAt, type JamDrag, type LibraryFile } from "./browser";
-import { pickRows, projectComments, projectSong, readyHere, versionSong, voiceHashes, type PickState, type SaveState } from "./trackCopy";
+import { localVersionDoc, pickRows, projectComments, projectSong, readyHere, versionSong, voiceHashes, type PickState, type SaveState } from "./trackCopy";
 import { Session } from "./session";
 import { savedMixerHeight, sessionActions, sessionKey, showPeaks, showLaunches } from "./sessionActions";
 import { launcherShown } from "./ui/Launcher";
@@ -132,7 +135,7 @@ import { stopSharing } from "./stopSharing";
 import { decodeMix } from "../review/mix";
 import { type Done, partsOf, QUIET, Undo } from "./undo";
 import { BRIDGE, PLUGINS_HERE } from "./bridge/name";
-import { addLocalProject, isLocalProject, isLocked, localProjects, localSync, putOnline, renameLocalProject, reviewOnly } from "../localProjects";
+import { addLocalProject, deleteLocalProject, isLocalProject, isLocked, localProjects, localSync, putOnline, renameLocalProject, reviewOnly, trashLocalProject } from "../localProjects";
 import { albumMix } from "../albumMix";
 import { checkForUpdates, inTabs, inWinApp, openOutside, recentProjects, setBusy, setMenus, tabs, win, windowState, type AppMenu, type AppMenuItem } from "../app";
 import { mountTabBar } from "../tabBar";
@@ -189,7 +192,8 @@ const reviewFrames = REVIEW ? Math.round(REVIEW.data.duration * 48000) : 0;
 let sync = REVIEW
   ? await openSnapshot<Presence>(project, null, (d) => buildReviewDoc(d, REVIEW!.data, reviewFrames), initial, reviewTitle(REVIEW.data))
   : version
-  ? await openSnapshot<Presence>(project, devUser, new Uint8Array(await api(`/v1/projects/${project}/versions/${version}/snapshot`, { project, raw: true })), initial)
+  ? await openSnapshot<Presence>(project, devUser, isLocalProject(project) ? (await localVersionDoc(project, version)).export({ mode: "snapshot" })
+    : new Uint8Array(await api(`/v1/projects/${project}/versions/${version}/snapshot`, { project, raw: true })), initial)
   : await openProject<Presence>({ project, relayUrl, devUser, local: localSync(project) }, initial);
 let { doc, me } = sync;
 onBeforeReload(() => sync.flush());
@@ -1436,7 +1440,7 @@ const ctx: Ctx = {
   selectedTracks: () => selectedTracks(),
   inClosedGroup: (t) => inClosedGroup(t) || isHidden(t),
   parsePos: (text) => parsePos(text),
-  canEdit, myColor, others, following: () => following, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast,
+  canEdit, myColor, others, following: () => following, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, alternatives: () => { const m = mainOf(project); return { main: m && altsHere() ? mainName(m) : null, items: altItems() }; }, projectId: () => project, toast,
   warpPending: (c) => isWarped(c) && engine.warps.pending(c, warpTempoOf(c)),
   warpFailed: (c) => isWarped(c) && engine.warps.failedFor(c, warpTempoOf(c)),
   onsets: (blob) => engine.warps.onsets(media, blob),
@@ -2669,7 +2673,17 @@ function wireProject() {
       void bringBack(v);
     }
     if (params.has("demo") && !switched) {
-      if (canEdit() && !model.clips().length) loadDemo();
+      // An empty window (its storage cleared) opens the newest project this Mac keeps a folder for, as if opened from
+      // the Finder, instead of a new "Demo Song 2" (rec 6, Leo 2026-11-30); the empty Demo Song is then dropped.
+      if (folderHeld === project) void (async () => {
+        const demo = project;
+        for (let i = 0; i < 30 && bridge.state !== "ready"; i++) await new Promise((r) => setTimeout(r, 100));
+        const offered = bridge.state === "ready" && await bridge.songLatest().catch(() => false);
+        if (!offered) { folderHeld = null; if (project === demo && canEdit() && !model.clips().length) loadDemo(); return; }
+        const drop = () => { if (project !== demo) { removeEventListener("togeda:opened", drop); deleteLocalProject(demo); window.dispatchEvent(new Event("togeda:projects")); } };
+        addEventListener("togeda:opened", drop);
+      })();
+      else if (canEdit() && !model.clips().length) loadDemo();
       const url = new URL(location.href);
       url.searchParams.delete("demo");
       history.replaceState(null, "", url.pathname + url.search);
@@ -8768,7 +8782,8 @@ const menuBar = (() => {
       { title: "File", items: [
         ...(inApp ? [act("file:new", "New Project", fileActions.newProject, { own: "Mod+N" })] : []), { native: "open" }, { native: "openRecent" }, "-",
         ...(inTabs ? [{ native: "closeTab" }] as AppMenuItem[] : []), { native: "close" }, ...(inTabs ? [{ native: "reopenTab" }] as AppMenuItem[] : []), "-",
-        act("file:save-version", "Save Version…", () => { if (ed()) collab?.saveVersion(); }, { enabled: ed() && !!collab }), "-",
+        act("file:save-version", "Save Version…", () => { if (ed()) collab?.saveVersion(); }, { enabled: ed() && !!collab }),
+        ...(altsHere() ? [sub("file:alternatives", "Alternatives", entries("file:alternatives", altItems().filter((e) => e === "-" || !("header" in e && e.header))))] : []), "-",
         sub("file:import", "Import", [
           act("file:import-audio", "Audio, DAWproject or AAF…", () => { if (ed()) document.getElementById("import")?.click(); }, { enabled: ed() }),
           cmdItem("import-tracks"),
@@ -9376,10 +9391,36 @@ agentHook.bringIn = async (songB64, sounds) => {
 
 startAgentAsk(bridge, () => ui.bump(), toast);
 // The folder opens after the song: a picture an agent put in it is looked for then (./video.ts fromFolder).
-onSongFolderOpen((p) => { if (p === project && pic.state === "missing") void pic.refresh(); });
+onSongFolderOpen((p) => {
+  if (p === project && pic.state === "missing") void pic.refresh();
+  if (p === project) void findAlternatives(altFamily(p));
+});
+/**
+ * Alternatives an agent made in the folder (`togeda alt`, `togeda fold`): listed under their Main here, their history
+ * read from their file the first time (rec 3). Once per family a page.
+ */
+const altsLooked = new Set<string>();
+async function findAlternatives(main: string) {
+  if (altsLooked.has(main) || bridge.state !== "ready" || !isLocalProject(main)) return;
+  altsLooked.add(main);
+  try {
+    for (const a of await bridge.songAlts(main)) {
+      if (a.project === main) continue;
+      const known = localProjects().find((x) => x.id === a.project);
+      if (known && known.altOf === main && !known.trashed) continue;
+      const song = known ? null : await readSongFile(await bridge.openRead(a.token));
+      if (song) for (const [hash, b64] of song.plugins) await putKept(`fx:${hash}`, b64);
+      await adoptAlternative(main, a.project, a.name, song?.song ?? new Uint8Array(), song?.comments ?? null);
+      if (song?.versions?.length) await keepLocalVersions(a.project, song.versions);
+    }
+    window.dispatchEvent(new Event("togeda:projects"));
+  } catch (e) { console.warn("alternatives in the folder", e); }
+}
+/** An empty window's Demo Song gets no folder until the app says it has no project to open instead (rec 6). */
+let folderHeld: string | null = inApp && params.has("demo") && localProjects().length === 1 && localProjects()[0].id === project ? project : null;
 startSongFolder(bridge, () => {
   const name = collab?.info?.name;
-  return REVIEW || version || switching || !name ? null : { project, name, doc: sync.doc, comments: collab?.commentsDoc() ?? null, model, media };
+  return REVIEW || version || switching || !name || folderHeld === project ? null : { project, name, doc: sync.doc, comments: collab?.commentsDoc() ?? null, model, media };
 }, (p, token, changed, audio) => folderEdits(p, token, changed, audio));
 
 /**
@@ -9400,6 +9441,8 @@ async function folderEdits(p: string, token: string, changed: boolean, audio: st
     return false;
   }
   if (p !== project || !sync || switching) return false; // another project opened while the file was read
+  // Versions an agent saved (`togeda version`, rec 2) join this computer's list.
+  if (parts.versions?.length && isLocalProject(p)) void keepLocalVersions(p, parts.versions);
   await takeOutside({
     project, song: sync, comments: collab?.commentsClient() ?? null, local: isLocalProject(project), owners: peerOwners,
     saveVersion: async (n) => { await collab?.saveNamedVersion(n); },
@@ -9579,6 +9622,105 @@ const stopShare: StopSharer | undefined = inApp && isMac && !REVIEW && !version 
 
 /** Counts switches: a wait for plug-ins ends when another switch starts. */
 let switchSerial = 0;
+// ---------- Alternatives (./alternatives.ts; Leo 2026-11-30, recs 1 and 4) ----------
+// A variant of a project on this computer lives inside it, as Logic's Project Alternatives: the toolbar's name and
+// File › Alternatives list them, and switching between them keeps the spot (switchProject).
+/** Alternatives are on this computer only for now (online later, rec 8). */
+function altsHere(): boolean { return !REVIEW && !LISTEN && !version && isLocalProject(project); }
+function altItems(): MenuEntry[] {
+  if (!altsHere()) return [];
+  const main = altFamily(project), alt = !!mainOf(project), ed = canEdit();
+  const list = alternativesOf(main);
+  return [
+    { id: "alt-head", label: "Alternatives", header: true, run: () => {} },
+    { id: "alt-main", label: "Main", checked: project === main, run: () => void switchProject(main), data: { alt: "Main" } },
+    ...list.map((p): MenuEntry => ({ id: `alt-${p.id}`, label: p.name, hint: whenAt(p.at), checked: p.id === project, run: () => void switchProject(p.id), data: { alt: p.name } })),
+    "-",
+    { id: "alt-new", label: "New Alternative…", run: () => void newAlternative(), disabled: !ed, edit: true },
+    ...(alt ? [
+      { id: "alt-use", label: "Use as Main", run: () => void useAsMain(), disabled: !ed, edit: true },
+      { id: "alt-bring", label: "Bring Tracks to Main…", run: () => void bringToMain(), disabled: !ed, edit: true },
+      "-",
+      { id: "alt-rename", label: "Rename Alternative…", run: () => void renameAlternative() },
+      { id: "alt-delete", label: "Delete Alternative…", run: () => void deleteAlternative(), danger: true },
+    ] as MenuEntry[] : []),
+  ];
+}
+/** New Alternative…: the project as it is now, as an alternative that opens; the one you were in stays as it was. */
+async function newAlternative() {
+  if (!canEdit() || !altsHere()) return;
+  const main = altFamily(project);
+  const name = (await askText({ title: "New Alternative", label: "Name", value: freeAltName(main, "Alternative"), ok: "Make", max: 100 }))?.trim();
+  if (!name || !altsHere()) return;
+  try {
+    await sync.flush();
+    const id = await makeAlternative(main, doc, name);
+    await switchProject(id);
+    if (project === id) toast(`Made the alternative “${projectName()}”. Edits here leave “${mainName(main)}” as it was.`);
+  } catch (e) {
+    console.warn("new alternative", e);
+    toast("Couldn't make the alternative. Try again.");
+  }
+}
+/**
+ * Use as Main: the Main becomes this alternative's project (as new edits, so its history and links stay), and what the
+ * Main was is kept as the alternative "Main before <name>". This alternative goes to Trash: Restore brings it back.
+ */
+async function useAsMain() {
+  const alt = project, main = mainOf(alt), a = localProjects().find((p) => p.id === alt);
+  if (!main || !a || !canEdit()) return;
+  if (!(await askConfirm({ title: `Use “${a.name}” as Main?`, ok: "Use as Main",
+    message: `“${mainName(main)}” becomes this alternative. What it was now stays as the alternative “Main before ${a.name}”.` }))) return;
+  try {
+    await sync.flush();
+    doc.commit();
+    const target = new LoroDoc();
+    target.import(doc.export({ mode: "snapshot" }));
+    await switchProject(main);
+    if (project !== main) return;
+    const kept = await makeAlternative(main, doc, `Main before ${a.name}`);
+    const by = collab?.nameOf(collab.myId()) ?? sync.user;
+    undo.step(`Use “${a.name}” as Main`, () => {
+      applyState(doc, target, by);
+      doc.setNextCommitMessage(`use alternative ${a.name}`);
+      doc.commit();
+    });
+    trashLocalProject(alt, true);
+    window.dispatchEvent(new Event("togeda:projects"));
+    dirtyModel = dirtyEngine = true;
+    invalidate();
+    ui.bump();
+    toast(`“${a.name}” is the Main now. What it was is the alternative “${localProjects().find((p) => p.id === kept)?.name ?? "Main before"}”.`);
+  } catch (e) {
+    console.warn("use as main", e);
+    toast("Couldn't use the alternative as Main. Nothing changed in the Main.");
+  }
+}
+/** Bring Tracks to Main…: the Main opens with this alternative's tracks to pick (Import Tracks' picker). */
+async function bringToMain() {
+  const alt = project, main = mainOf(alt), name = projectName();
+  if (!main || !canEdit()) return;
+  await sync.flush();
+  await switchProject(main);
+  if (project === main) await importFrom(alt, name);
+}
+async function renameAlternative() {
+  if (!mainOf(project)) return;
+  const name = (await askText({ title: "Rename Alternative", label: "Name", value: projectName(), ok: "Rename", max: 100 }))?.trim();
+  if (name && name !== projectName()) await ctx.act.renameProject(freeAltName(altFamily(project), name));
+}
+/** Delete Alternative…: to Projects' Trash, the Main opens. Empty Trash deletes it and its folder. */
+async function deleteAlternative() {
+  const alt = project, main = mainOf(alt);
+  if (!main) return;
+  if (!(await askConfirm({ title: `Delete the alternative “${projectName()}”?`, ok: "Move to Trash", danger: true,
+    message: "It goes to Trash in Projects. Restore brings it back." }))) return;
+  await switchProject(main);
+  if (project !== main) return;
+  trashLocalProject(alt, true);
+  window.dispatchEvent(new Event("togeda:projects"));
+}
+
 /**
  * Opens a project: in the Togeda window's tabs (Leo 2026-11-30), its own tab, or a new one right of this one; a
  * browser, or an app without tabs, opens it in this page.
@@ -9608,6 +9750,11 @@ async function switchProject(id: string, push = true) {
   // A switch that never finishes (Leo 2026-11-28, "it hangs": a step waited for ever, the page idle under the loader)
   // loads the project's page instead, as a reload opens it from scratch.
   const stuck = setTimeout(() => { console.warn("switch project: stuck, loading the page"); location.assign(projectUrl(id)); }, 12_000);
+  // Between a project's alternatives (rec 4, Leo 2026-11-30) the same spot plays in the other: the playhead, the view
+  // and the loop come along, and it plays on if it played.
+  const spot = altFamily(id) === altFamily(project)
+    ? { tick: engine.playing() ? heardTick() : st.stopTick, scrollTick: st.scrollTick, pxPerTick: st.pxPerTick, scrollY: st.scrollY, loop: { ...st.loop }, playing: engine.playing() }
+    : null;
   try {
     saveView();
     if (engine.playing()) stop();
@@ -9661,6 +9808,7 @@ async function switchProject(id: string, push = true) {
     Object.assign(st, freshState(), { loading: true });
     clockChosen = false;
     restoreView();
+    if (spot) Object.assign(st, { stopTick: spot.tick, scrollTick: spot.scrollTick, pxPerTick: spot.pxPerTick, scrollY: spot.scrollY, loop: spot.loop });
     drag = null; fadeDraft = null; hoverClip = null; fileGhost = null; mark = null;
     importReport = null; picSeen = null; pendingPreview = null; fadesOpen = false; stripOpen = false; stripLevels.clear(); stripMemo = null; quantOpen = false; quantView = null; zoomBack = null; zoomHist = [];
     neededAudio = new Set(); arrived = false; demoQueued = false; lastBridge = ""; lastPresenceKey = "";
@@ -9685,6 +9833,7 @@ async function switchProject(id: string, push = true) {
     await new Promise<void>((r) => { requestAnimationFrame(() => requestAnimationFrame(() => r())); if (document.hidden) setTimeout(r, 250); }); // no frames in a hidden tab
     st.loading = false;
     ui.bump();
+    if (spot?.playing) queueMicrotask(() => { if (project === id && !engine.playing()) play(); }); // once the switch is over
     window.dispatchEvent(new Event("togeda:projects")); // the list's "Open now" and edit times
     queueMicrotask(() => window.dispatchEvent(new Event("togeda:opened"))); // after `switching` is off (finally)
   } catch (e) {

@@ -21,6 +21,7 @@ import { refreshSongFolder } from "./songFolder";
 import { LoroDoc } from "loro-crdt/web";
 import { api } from "../account";
 import { getKept, putKept } from "../kept";
+import { keepLocalVersions } from "./localVersions";
 import { storeFxState } from "./fxstates";
 import { addLocalProject, isLocalProject, localProjects, trashLocalProject } from "../localProjects";
 import type { BridgeClient } from "./bridge/client";
@@ -39,12 +40,15 @@ const MAX_TRIES = 3;
 export type Offer = { token: string; name: string; audio: string[] };
 
 /** A .togeda as a separate new song on this computer, with its history, comments and sounds. */
-export async function openAsNewSong(song: SongParts, f: Offer, go: (id: string) => void): Promise<void> {
+export async function openAsNewSong(song: SongParts, f: Offer, go: (id: string) => void, same?: string): Promise<void> {
   // Its history goes in first, and only then is it a project here (Leo 2026-11-28, "do recs" 0): a project listed
   // with nothing in storage opened as a new empty one named after the file, and its folder copy then replaced the
   // file. If the history can't go in, opening fails and says why (takeOpens); nothing is listed.
-  const id = crypto.randomUUID();
+  // `same`: the app keeps this folder for that project already (cleared storage, another account on this Mac), so it
+  // stays that project instead of becoming "<name> 2" beside it (rec 6, Leo 2026-11-30).
+  const id = same ?? crypto.randomUUID();
   await seed(`daw-${id}`, song.song);
+  if (song.versions?.length) await keepLocalVersions(id, song.versions);
   if (song.comments) await seed(`daw-${id}-comments`, song.comments);
   const p = addLocalProject(song.name ?? f.name, id, { seeded: true });
   await putKept(`open:${p.id}`, { token: f.token, kind: "togeda", name: f.name, audio: f.audio, plugins: [...song.plugins.keys()] } satisfies Pending);
@@ -126,13 +130,14 @@ export async function takeOpens(bridge: BridgeClient, current: string, go: (id: 
         if (!f.project && song.project === id && await haveHere(id) && await bridge.songRelink(id, f.token, f.name)) refreshSongFolder();
         // Opened again from its file: out of Trash.
         if (localProjects().find((p) => p.id === id)?.trashed) trashLocalProject(id, false);
+        if (isLocalProject(id) && song.versions?.length) await keepLocalVersions(id, song.versions); // its versions (rec 2)
         if (id === current) { await merge(song, offer); continue; }
         await putKept(`open:${id}`, { ...offer, kind: "merge" } satisfies Pending);
         go(id);
         continue;
       }
       // From another computer: a new song here with its history, comments and sounds.
-      await openAsNewSong(song, offer, go);
+      await openAsNewSong(song, offer, go, f.project && (!song.project || song.project === f.project) && !isLocalProject(f.project) ? f.project : undefined);
     } catch (e) {
       say(`Couldn't open “${f.name}”: ${e instanceof Error ? e.message : String(e)}`);
     }

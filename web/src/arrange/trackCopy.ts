@@ -11,6 +11,9 @@ import * as z from "zod/mini";
 import { api } from "../account";
 import { holdsClips, Model } from "./model";
 import { loadFxState, storeFxState } from "./fxstates";
+import { isLocalProject } from "../localProjects";
+import { readStored } from "../sync/client";
+import { loadLocalVersions, songAt } from "./localVersions";
 
 /** A song read from the api, read only. */
 export function songFrom(bytes: Uint8Array, user: string): Model {
@@ -19,14 +22,28 @@ export function songFrom(bytes: Uint8Array, user: string): Model {
   return new Model(doc, user);
 }
 export async function versionSong(project: string, version: string, user: string): Promise<Model> {
+  if (isLocalProject(project)) return new Model(await localVersionDoc(project, version), user);
   return songFrom(new Uint8Array(await api(`/v1/projects/${project}/versions/${version}/snapshot`, { project, raw: true })), user);
 }
-/** A project's song as it is now (what its people have sent). */
+/** A version of a project only on this computer (./localVersions.ts): its stored song forked at the version. */
+export async function localVersionDoc(project: string, version: string): Promise<LoroDoc> {
+  const v = (await loadLocalVersions(project)).find((x) => x.id === version && !x.deleted);
+  const doc = v ? await readStored(project) : null;
+  if (!v || !doc) throw new Error("That version isn't on this computer.");
+  return songAt(doc, v.vv);
+}
+/** A project's song as it is now (what its people have sent; one only on this computer as its storage holds it). */
 export async function projectSong(project: string, user: string): Promise<Model> {
+  if (isLocalProject(project)) {
+    const doc = await readStored(project);
+    if (!doc) throw new Error("not stored here");
+    return new Model(doc, user);
+  }
   return songFrom(new Uint8Array(await api(`/v1/projects/${project}/snapshot`, { project, raw: true })), user);
 }
 /** A project's comments doc as it is now (Save as New Project's Bring Their Comments). */
 export async function projectComments(project: string): Promise<LoroDoc> {
+  if (isLocalProject(project)) return (await readStored(project, true)) ?? new LoroDoc();
   const doc = new LoroDoc();
   doc.import(new Uint8Array(await api(`/v1/projects/${project}/snapshot?doc=comments`, { project, raw: true })));
   return doc;
@@ -109,7 +126,8 @@ export async function readyHere(src: Model, ids: string[], from: string, to: str
   // Only uploaded files have a hash (the demo song's stems are made on each computer).
   const blobs = [...new Set([...need.blobs, ...extraBlobs])].filter((h) => /^[0-9a-f]{64}$/.test(h));
   let missing = 0;
-  for (let i = 0; i < blobs.length; i += 1000) {
+  // Audio of a project only on this computer is here already (by hash); Put Online sends what the song uses.
+  if (!isLocalProject(from) && !isLocalProject(to)) for (let i = 0; i < blobs.length; i += 1000) {
     const part = blobs.slice(i, i + 1000);
     const r = await api("/v1/blobs/adopt", { method: "POST", project: to, body: { project: to, from, hashes: part }, schema: z.object({ hashes: z.array(z.string()) }) });
     missing += part.length - r.hashes.length;

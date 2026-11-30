@@ -7,14 +7,15 @@
 // space. Right-click (or Shift+F10) gives our own menus: a row's, a
 // section's, the preview bar's. Data and preview: ../browser.ts; drops: main.tsx.
 
-import { lockProject, showSongInFinder, songFolderShown } from "../songFolder";
+import { forgetSongFolder, lockProject, showSongInFinder, songFolderBridge, songFolderShown } from "../songFolder";
+import { alternativesOf, freeAltName, lookAlikes, mainName, suffixName } from "../alternatives";
 import { agentLinkText } from "../../agentLink";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { Checkbox, cx, nameBreaks, Push, Seg, segItemSm, segOn } from "../../ui/kit";
 import { accountPins, localPins, savePins } from "../pins";
-import { askConfirm, askText } from "../../ui/ask";
+import { askConfirm, askForm, askText } from "../../ui/ask";
 import { Icon, type IconName } from "../../ui/Icon";
 import {
   DRAG, addPlace, bridgeFolder, fmtLength, jamDrag, loadPlaces, matches, placeFiles, placesSupported,
@@ -31,7 +32,7 @@ import { albumCreatedReply, albumsReply, createdReply, meReply, projectsReply } 
 import { AlbumSheet, type AlbumRow } from "../../AlbumSheet";
 import { AlbumInvite } from "../../AlbumInvite";
 import { setAlbumMix } from "../../albumMix";
-import { addLocalProject, deleteLocalProject, isLocalProject, isLocked, localProjects, renameLocalProject, reviewOnly, trashLocalProject } from "../../localProjects";
+import { addLocalProject, deleteLocalProject, isLocalProject, isLocked, localProjects, renameLocalProject, reviewOnly, setLocalProject, trashLocalProject } from "../../localProjects";
 import { onOutboxSent, outboxChanged, sendOrKeep, waiting } from "../../outbox";
 import { BridgeStatus } from "./TrackView";
 import { COLLECTIONS, collectionName, inCollection, memberCount, pluginKey, useCollections } from "../collections";
@@ -330,7 +331,7 @@ export function Browser() {
       : memberCount(coll) ? "None of these plug-ins are on this computer."
       : `Nothing in ${collectionName(coll)} yet. Right-click a plug-in or a preset, or select it and press ${coll + 1}, to add it here.`;
   } else if (section === "projects") {
-    items = projects.items(isOpen("pt:trash", false), () => toggle("pt:trash"), (k) => isOpen(k, false), toggle);
+    items = projects.items(isOpen("pt:trash", false), () => toggle("pt:trash"), (k, byDefault = false) => isOpen(k, byDefault), toggle);
     empty = projects.message;
   } else if (section === "project") {
     items = projectItems();
@@ -928,13 +929,14 @@ const inFolder = (p: { id: string; name: string }) => {
 };
 
 /** Songs made on this computer that aren't on the server yet (../../localProjects.ts), as rows of My Projects or Trash. */
+// An alternative (../alternatives.ts) shows under its Main, not as a project of its own; in Trash as "Main › Alternative".
 const localRows = (mine: ProjectRow[], trashed = false): ProjectRow[] => localProjects()
-  .filter((p) => !mine.some((m) => m.id === p.id) && !!p.trashed === trashed)
-  .map((p) => ({ id: p.id, name: p.name, editedAt: p.at, trashedAt: p.trashed ?? null, owner: "", role: "owner" }));
+  .filter((p) => !mine.some((m) => m.id === p.id) && !!p.trashed === trashed && (trashed || !p.altOf))
+  .map((p) => ({ id: p.id, name: p.altOf ? `${mainName(p.altOf)} › ${p.name}` : p.name, editedAt: p.at, trashedAt: p.trashed ?? null, owner: "", role: "owner" }));
 
 /** `picked`: the projects Cmd or Shift-clicked in the list, for Move to Trash on several. */
 function useProjects(current: string, openHere: (id: string) => void, picked: string[]) {
-  const { act, copy, canEdit, toast } = useApp();
+  const { act, copy, canEdit, toast, projectId } = useApp();
   // The last list in this tab shows at once, then the fresh one replaces it.
   const [cached] = useState(() => kept<ProjectLists & { allowed: boolean }>(PROJECTS_KEY));
   const [raw, setList] = useState<ProjectLists | null>(cached);
@@ -1014,7 +1016,7 @@ function useProjects(current: string, openHere: (id: string) => void, picked: st
       message: "You can't undo this. A project only on this computer keeps its folder in Music › Togeda.", ok: "Delete", danger: true });
     if (!ok) return;
     for (const p of rows) {
-      if (isLocalProject(p.id)) deleteLocalProject(p.id);
+      if (isLocalProject(p.id)) { if (localProjects().find((x) => x.id === p.id)?.altOf) await forgetSongFolder(p.id); deleteLocalProject(p.id); }
       else await api(`/v1/projects/${p.id}`, { method: "PATCH", body: { deleted: true } });
     }
   });
@@ -1048,6 +1050,9 @@ function useProjects(current: string, openHere: (id: string) => void, picked: st
     ...(inApp && isLocalProject(p.id) ? [isLocked(p.id)
       ? { id: "b-unlock-project", label: "Unlock…", run: () => void lock(p, false)() }
       : { id: "b-lock-project", label: "Lock to This Mac…", run: () => void lock(p, true)() }] : []),
+    // Several projects on this computer picked: one project with alternatives (rec 5).
+    ...(picked.length > 1 && picked.includes(p.id) && picked.every((id) => isLocalProject(id) && !localProjects().find((x) => x.id === id)?.altOf)
+      ? [{ id: "b-combine-projects", label: `Combine ${picked.length} into One Project…`, run: () => void combine(picked)() }] : []),
     "-",
     ...(canTrash(p)
       // Several picked (Cmd or Shift-click): all of them.
@@ -1084,8 +1089,62 @@ function useProjects(current: string, openHere: (id: string) => void, picked: st
   /** My projects as the list shows them: the ones only on this computer too, so pinning one doesn't make it vanish. */
   const mineHere = (mine: ProjectRow[]) => [...localRows(mine), ...mine];
   const byEdit = (rows: ProjectRow[]) => [...rows].sort((a, b) => b.editedAt - a.editedAt);
-  const group = (name: string, rows: ProjectRow[], make: (p: ProjectRow) => Item): Item[] =>
-    rows.length ? [{ key: `g:${name}`, group: name, title: "", count: String(rows.length) }, ...rows.map(make)] : [];
+  const group = (name: string, rows: ProjectRow[], make: (p: ProjectRow) => Item | Item[]): Item[] =>
+    rows.length ? [{ key: `g:${name}`, group: name, title: "", count: String(rows.length) }, ...rows.flatMap(make)] : [];
+  /** A project with its alternatives folded under it (Leo 2026-11-30, rec 1): its arrow shows them, closed to start. */
+  const family = (p: ProjectRow, shared: boolean, isOpen: (k: string, byDefault?: boolean) => boolean, toggle: (k: string) => void): Item[] => {
+    const alts = isLocalProject(p.id) ? alternativesOf(p.id) : [];
+    if (!alts.length) return [row(p, shared)];
+    const k = `fam:${p.id}`, o = isOpen(k, alts.some((a) => a.id === current));
+    return [
+      { ...row(p, shared), open: o, toggle: () => toggle(k), count: String(alts.length + 1) },
+      ...(o ? alts.map((a): Item => {
+        const r = row({ id: a.id, name: a.name, editedAt: a.at, trashedAt: null, owner: "", role: "owner" }, false);
+        return { ...r, indent: true, sub: a.id === current ? "Alternative · Open now" : "Alternative" };
+      }) : []),
+    ];
+  };
+  /**
+   * Combine into One Project… (rec 5): projects picked in the list become alternatives of one of them, each with its
+   * history, comments and audio; the app moves their folders into the Main's and the old folders go to the Trash.
+   */
+  const combine = (ids: string[]) => run(async () => {
+    const rows = localProjects().filter((p) => ids.includes(p.id) && !p.altOf && !p.trashed && !p.online);
+    if (rows.length < 2) { toast("Pick two or more projects on this computer to combine."); return; }
+    const fam = lookAlikes(rows)[0];
+    const main = fam && fam.others.length + 1 === rows.length ? fam.main : [...rows].sort((a, b) => a.at - b.at)[0];
+    const a = await askForm({
+      title: "Combine into One Project",
+      message: "The others become alternatives of the Main, with their history, comments and audio. Their old folders go to the Trash.",
+      choice: { label: "Main", options: rows.map((r) => ({ id: r.id, label: r.name })), value: main.id },
+      fields: rows.map((r) => ({ id: r.id, label: `${r.name} as an alternative`, value: suffixName(r.name, main.name, fam?.family ?? "") || r.name })),
+      ok: "Combine",
+    });
+    if (!a?.choice) return;
+    const into = a.choice, others = rows.filter((r) => r.id !== into);
+    // The window writes the open project's folder: the Main opens first, so none of them is being written.
+    if (others.some((r) => r.id === projectId())) {
+      open(into);
+      for (let i = 0; i < 150 && others.some((r) => r.id === projectId()); i++) await new Promise((r) => setTimeout(r, 100));
+      if (others.some((r) => r.id === projectId())) { toast("Open another project first, then combine."); return; }
+    }
+    const b = songFolderBridge();
+    let done = 0;
+    const failed: string[] = [];
+    for (const r of others) {
+      const name = freeAltName(into, (a.fields[r.id] ?? "").trim() || r.name);
+      try {
+        if (b) await b.songFold(r.id, into, name);
+        // Its own alternatives go along: now the Main's.
+        for (const x of alternativesOf(r.id)) setLocalProject(x.id, { altOf: into });
+        setLocalProject(r.id, { altOf: into, name });
+        done++;
+      } catch (e) { failed.push(`${r.name}: ${e instanceof Error ? e.message : String(e)}`); }
+    }
+    window.dispatchEvent(new Event("togeda:projects"));
+    toast(`${done === 1 ? "1 project is" : `${done} projects are`} now alternatives of “${rows.find((r) => r.id === into)?.name}”.`
+      + (failed.length ? ` Couldn't combine ${failed.join("; ")}.` : ""));
+  });
   const newAlbum = async () => {
     const name = (await askText({ title: "New Album", label: "Album name", value: "", ok: "Create" }))?.trim();
     if (!name) return;
@@ -1145,13 +1204,13 @@ function useProjects(current: string, openHere: (id: string) => void, picked: st
     allowed,
     /** Trash opens and closes like a folder, closed to start (Leo 2026-10-28). */
     trashMany: (ids: string[]) => void trashMany(ids)(),
-    items: (trashOpen: boolean, toggleTrash: () => void, isOpen: (k: string) => boolean, toggle: (k: string) => void): Item[] => { const list = withWaiting(raw); if (!list) return [];
+    items: (trashOpen: boolean, toggleTrash: () => void, isOpen: (k: string, byDefault?: boolean) => boolean, toggle: (k: string) => void): Item[] => { const list = withWaiting(raw); if (!list) return [];
       const bin = [...localRows(list.mine, true), ...list.trash].sort((a, b) => (b.trashedAt ?? 0) - (a.trashedAt ?? 0));
       return [
       ...albumItems(isOpen, toggle),
       // Pinned on top, in the order they were pinned (newest first); they leave the groups below.
-      ...group("Pinned", pins.flatMap((id) => [...mineHere(list.mine), ...list.shared].filter((p) => p.id === id)), (p) => row(p, list.shared.includes(p))),
-      ...group("My Projects", byEdit(mineHere(list.mine).filter((p) => !pins.includes(p.id))), (p) => row(p, false)),
+      ...group("Pinned", pins.flatMap((id) => [...mineHere(list.mine), ...list.shared].filter((p) => p.id === id)), (p) => family(p, list.shared.includes(p), isOpen, toggle)),
+      ...group("My Projects", byEdit(mineHere(list.mine).filter((p) => !pins.includes(p.id))), (p) => family(p, false, isOpen, toggle)),
       ...group("Shared with Me", byEdit(list.shared.filter((p) => !pins.includes(p.id))), (p) => row(p, true)),
       ...(bin.length ? [
         { key: "pt:trash", title: "Trash", icon: "folder" as const, color: "var(--color-text3)", count: String(bin.length), open: trashOpen, toggle: toggleTrash,

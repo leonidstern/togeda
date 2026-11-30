@@ -10,6 +10,9 @@
 //                      the server keeps: only their references are here)
 //   plugins/<sha256>   each plug-in setting the song uses, by its hash
 //                      (./fxstates.ts), exactly as the project keeps it
+//   versions.json      its named and auto versions, a project on this computer's
+//                      (./localVersions.ts; Leo 2026-11-30, rec 2): marks in
+//                      song.loro's history
 //
 // The first .togeda files (2026-11-08, before this) are a bare song
 // snapshot: they still open, without comments or plug-in settings.
@@ -19,6 +22,7 @@
 import { Zip } from "./dawproject/zip";
 import { fromBase64 } from "./dawproject/write";
 import { crc32, zip } from "./zipwrite";
+import { cleanVersions, type LocalVersion } from "./localVersions";
 
 const FORMAT = 1;
 const HASH = /^[0-9a-f]{64}$/;
@@ -30,6 +34,8 @@ export type SongParts = {
   comments: Uint8Array | null;
   /** Plug-in settings (base64) by SHA-256. */
   plugins: Map<string, string>;
+  /** Its versions (deleted marks too); none in files from before 2026-11-30. */
+  versions?: LocalVersion[];
 };
 
 function toBase64(bytes: Uint8Array): string {
@@ -38,12 +44,13 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
-export function songFileBlob(f: { project: string; name: string; song: Uint8Array; comments: Uint8Array | null; plugins: Map<string, string> }): Blob {
+export function songFileBlob(f: { project: string; name: string; song: Uint8Array; comments: Uint8Array | null; plugins: Map<string, string>; versions?: LocalVersion[] }): Blob {
   const entry = (name: string, bytes: Uint8Array) => ({ name, data: new Blob([bytes as BlobPart]), crc: crc32(bytes) });
   const info = new TextEncoder().encode(JSON.stringify({ format: FORMAT, project: f.project, name: f.name, at: Date.now() }));
   const entries = [entry("togeda.json", info), entry("song.loro", f.song)];
   if (f.comments) entries.push(entry("comments.loro", f.comments));
   for (const [hash, b64] of f.plugins) if (HASH.test(hash)) entries.push(entry(`plugins/${hash}`, fromBase64(b64)));
+  if (f.versions?.length) entries.push(entry("versions.json", new TextEncoder().encode(JSON.stringify({ versions: f.versions }))));
   return zip(entries);
 }
 
@@ -79,5 +86,9 @@ export async function readSongFile(bytes: Uint8Array): Promise<SongParts> {
     song,
     comments: await get("comments.loro"),
     plugins,
+    versions: await (async () => {
+      const b = await get("versions.json");
+      try { return b ? cleanVersions((JSON.parse(new TextDecoder().decode(b)) as { versions?: unknown })?.versions) : []; } catch { return []; }
+    })(),
   };
 }

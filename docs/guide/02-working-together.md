@@ -523,6 +523,10 @@ it's kept. A deleted version is gone for everyone, and the project itself
 doesn't change. A version a review was sent from can't be deleted, because
 reviewers listen to it.
 
+A project only on your Mac keeps the newest 50 automatic versions and every
+named one in its `.togeda` file, so a copy on another Mac sees the same list
+([Alternatives and versions](03-togeda-app.md#alternatives-and-versions)).
+
 ![A version's menu: Bring Back Tracks…, Rename… and Delete Version…](images/version-menu.png)
 
 ### Bring back tracks from a version

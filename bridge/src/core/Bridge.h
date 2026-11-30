@@ -49,6 +49,9 @@ struct Platform {
     // Bounced Files the window's save sheet starts in.
     std::function<void(const std::string& path)> reveal;
     std::function<void(const std::string& path)> songFolder;
+    // Moves a file or folder to the system's Trash, main thread; true when it went (an alternative deleted for
+    // good, what Combine into One Project leaves of a folder). Unset: <songs>/.Trash (SongFolders::trash).
+    std::function<bool(const fs::path& path)> trash;
     // A file was opened (offerFile) with no Togeda window connected to tell:
     // the window opens and asks for it ("opens") once its page is up.
     std::function<void()> opened;
