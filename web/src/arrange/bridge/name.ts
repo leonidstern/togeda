@@ -5,7 +5,6 @@
 // plug-in host" in sentences, and the window never offers to download or open
 // the app it is (./../../app.ts inApp).
 
-import { devUser } from "../../account";
 import { inApp } from "../../app";
 import { isMac } from "../keys";
 
@@ -16,6 +15,11 @@ import { isMac } from "../keys";
  * the browser e2e tests that drive the headless plug-in host.
  */
 export const PLUGINS_HERE = inApp || devUser() !== null;
+
+/** account.ts devUser without pulling in sign-in (and the page's DOM) for Node scripts that read this file. */
+function devUser(): string | null {
+  try { return new URLSearchParams(location.search).get("dev_user") ?? sessionStorage.getItem("dev_user"); } catch { return null; }
+}
 
 /** The Togeda app opens this project (togeda-bridge://open/p/<id>: bridge/src/mac/App.mm openLink, win/App.cpp handleArgs). */
 export const appLink = (project: string) => `togeda-bridge://open/p/${project}`;
