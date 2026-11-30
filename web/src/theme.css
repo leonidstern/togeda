@@ -4,7 +4,7 @@
    Design board: https://claude.ai/artifact/Cbx4bVXe1CdE556RwaRtdR */
 @import "tailwindcss";
 
-/* Leave the dev pages (sync, media, check) and the engine spike out. */
+/* Leave the dev pages (sync, media, check) out. */
 @source not "../public";
 
 /* The Mac's own font (SF Pro) on Apple devices; everywhere else Inter, which

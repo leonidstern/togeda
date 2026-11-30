@@ -4,9 +4,9 @@
 // audio thread picks it up at the next block (ENG-110, ENG-111). Transport,
 // loop and solo arrive as local commands, never through the model (ENG-117).
 //
-// MVP simplifications, to revisit with the render-ahead workers of the spike
-// (ENG-17): clips render on the audio thread itself, and sources live whole
-// in the Wasm heap as planar float at 48 kHz. The first render-ahead workers
+// MVP simplifications, to revisit with render-ahead workers (ENG-17): clips
+// render on the audio thread itself, and sources live whole in the Wasm heap
+// as planar float at 48 kHz. The first render-ahead workers
 // are the live warp streams (daw/stream.h): Complex stretching while a
 // warped clip's new render is made.
 #include <emscripten/em_macros.h>
