@@ -1422,7 +1422,8 @@ export class ArrangeCanvas {
     const h = bottom - stripTop, tw = Math.max(16, h * pic.aspect), tt = tw / view.pxPerTick;
     // drawLanes translates by RULER_H - scrollY (not always whole pixels): snap in screen space, draw in lane space.
     const d = this.dpr, o = (RULER_H - view.scrollY) * d;
-    const dy = Math.round(stripTop * d + o) - o, dh = Math.max(1, Math.round(bottom * d + o) - o - dy), dw = Math.max(1, Math.round((tw - 1) * d));
+    // The size asked for doesn't depend on the offset, so scrolling never asks for the frames again (the clip trims a spare pixel).
+    const dy = Math.round(stripTop * d + o) - o, dh = Math.max(1, Math.round(h * d)), dw = Math.max(1, Math.round((tw - 1) * d));
     const first = Math.max(0, Math.floor((view.scrollTick - pic.s) / tt));
     c.save();
     c.clipRect(ck.LTRBRect(x0, top, x1, bottom), ck.ClipOp.Intersect, false);
