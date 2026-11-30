@@ -9,6 +9,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, totalmem } from "node:os";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -2292,6 +2293,8 @@ async function library(a: Args, asJson: boolean, agent = "agent"): Promise<strin
   if (op === "sound-map") return soundMap(words[0] ?? "Omnisphere", a);
   if (op === "sounds") return soundLookup(words[0] ?? "Omnisphere", words.slice(1), asJson ? { ...a, flags: { ...a.flags, json: true } } : a);
   if (op === "map-all") return mapAll(words[0] ?? "Omnisphere", a);
+  if (op === "export") return mapExport(words[0] ?? "Omnisphere", a);
+  if (op === "import") return mapImport(words, a);
   if (op === "fx-sounds") {
     // The FX map read by words: no rendering.
     const top = fxByWords(words.slice(1).join(" "), a.flags.max ? num(a.flags.max, "max") : 5);
@@ -2300,7 +2303,7 @@ async function library(a: Args, asJson: boolean, agent = "agent"): Promise<strin
   }
   if (op === "freesound") return freesound(words, a, asJson, agent);
   if (op === "forget") { const f = all().find((l) => l.name.toLowerCase() === words.join(" ").toLowerCase()); if (!f) throw new Error("no such library"); rmSync(libFile(f.plugin)); return `forgot ${f.name}`; }
-  throw new Error("library [map <plug-in> | fx-sounds <plug-in> <words…> | sound-map <plug-in> [--first] [--only words] [--max n] [--batch 6] | sounds <plug-in> <words…> [--role pad] [--max 5] | map-all <plug-in> | fx-vibes <plug-in> [--only words] | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in> | freesound <words> [--bpm n] [--key \"C minor\"] [--loop] [--cc0] [--max n] [--import <project> --pick 1,2] | freesound --key <api key>]");
+  throw new Error("library [map <plug-in> | export <plug-in> --private [--out dir] | import <file.jsonl.gz>… | fx-sounds <plug-in> <words…> | sound-map <plug-in> [--first] [--only words] [--max n] [--batch 6] | sounds <plug-in> <words…> [--role pad] [--max 5] | map-all <plug-in> | fx-vibes <plug-in> [--only words] | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in> | freesound <words> [--bpm n] [--key \"C minor\"] [--loop] [--cc0] [--max n] [--import <project> --pick 1,2] | freesound --key <api key>]");
 }
 
 // ---------- FX to vibes (Leo 2026-11-28, "map patches by primitives then map fx to vibes") ----------
@@ -2823,6 +2826,47 @@ function fxByWords(words: string, max = 5) {
   };
   return rows.map((r) => ({ r, s: score(r) })).sort((x, y) => y.s - x.s).slice(0, max).map((x) => x.r);
 }
+// ---------- The map's private copy (Leo 2026-11-30, pick 1: "upload map data", private, for his own agents) ----------
+// Measurements only: each row's numbers with the patch's or effect's name, folder, sound source and settings
+// fingerprint. Nothing copied from the library's own files beyond those (no tags, no descriptions), no audio.
+const MAP_OUT_DROP = new Set(["tags", "description", "descr", "keywords"]);
+const mapRows = (file: string) => { const by = new Map<string, Record<string, unknown>>(); if (!existsSync(file)) return by; for (const l of readFileSync(file, "utf8").split("\n")) { try { const r = JSON.parse(l); by.set(`${r.folder}|${r.name}`, r); } catch { /* skip */ } } return by; };
+function mapExport(product: string, a: Args): string {
+  if (!a.flags.private) throw new Error("library export <plug-in> --private [--out dir]: the map stays private (Leo 2026-11-30), so say so");
+  const out = resolve(typeof a.flags.out === "string" ? a.flags.out : "."), clean = (r: Record<string, unknown>) => Object.fromEntries(Object.entries(r).filter(([k]) => !MAP_OUT_DROP.has(k)));
+  mkdirSync(out, { recursive: true });
+  const sounds = [...mapRows(MAP_ALL).values()].filter((r) => !r.product || String(r.product).toLowerCase() === product.toLowerCase()).map(clean);
+  const fxDir = join(LIB_DIR, "fx-vibes"), fx = existsSync(fxDir) ? readdirSync(fxDir).flatMap((f) => { try { const r = JSON.parse(readFileSync(join(fxDir, f), "utf8")); return !r.product || String(r.product).toLowerCase() === product.toLowerCase() ? [clean(r)] : []; } catch { return []; } }) : [];
+  const files = [["sound-map.jsonl.gz", sounds], ["fx-map.jsonl.gz", fx]] as const, said: string[] = [];
+  for (const [name, rows] of files) { const f = join(out, `${product.toLowerCase()}-${name}`); writeFileSync(f, gzipSync(rows.map((r) => JSON.stringify(r)).join("\n") + "\n")); said.push(`${f}: ${rows.length} rows, ${Math.round(statSync(f).size / 1024)} KB`); }
+  return [`${product} map exported (private: measurements of your own licensed library, not for redistribution; no tags or descriptions):`, ...said.map((x) => `  ${x}`)].join("\n");
+}
+/** Files from `library export` into this computer's map: rows it doesn't have yet (or --replace), so `library sounds` works without the plug-in. */
+function mapImport(files: string[], a: Args): string {
+  if (!files.length) throw new Error("library import <file.jsonl.gz>… [--replace]");
+  mkdirSync(MAP_DIR, { recursive: true });
+  const fxDir = join(LIB_DIR, "fx-vibes"); mkdirSync(fxDir, { recursive: true });
+  const have = mapRows(MAP_ALL), said: string[] = [];
+  for (const file of files) {
+    const rows = gunzipSync(readFileSync(resolve(file))).toString("utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+    let added = 0, kept = 0;
+    for (const r of rows) {
+      const product = String(r.product ?? "Omnisphere");
+      if ("delta" in r || "dry" in r) {
+        const key = createHash("sha1").update(`${product}|${r.kind}|${r.folder}|${r.name}|${r.source}`).digest("hex").slice(0, 20), f = join(fxDir, `${key}.json`);
+        if (existsSync(f) && !a.flags.replace) { kept++; continue; }
+        writeFileSync(f, JSON.stringify(r)); added++;
+      } else {
+        const k = `${r.folder}|${r.name}`, f = join(MAP_DIR, `${mapKey(product, { folder: String(r.folder), name: String(r.name) })}.json`);
+        if ((have.has(k) || existsSync(f)) && !a.flags.replace) { kept++; continue; }
+        writeFileSync(f, JSON.stringify(r)); appendFileSync(MAP_ALL, JSON.stringify(r) + "\n"); added++;
+      }
+    }
+    said.push(`${basename(file)}: ${added} added, ${kept} already here`);
+  }
+  return said.join("\n");
+}
+
 /** The whole map in order (Leo 2026-11-28, "do 1-3"): every FX item on its fitting probes, then the priority patches
  * (pads, strings, keys, bass, percussion), then the rest. Meant to run on its own (nohup): see docs/dev/agents.md. */
 /** A map stopped (kill, Ctrl-C) closes its plug-in host first: a host left behind would be a second Omnisphere. */
@@ -6132,7 +6176,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda patterns [<words>] [--kind drums|bass|chords] [--source s] [--fill] [--bpm n] [--all] | sources | fill <source> | clean <source> | repeats   material to place (pattern) or use in a score file: real drummers' takes and fills (Groove MIDI, CC BY 4.0, fetched on request) and parts saved by hand",
-      "togeda library [map <plug-in> | fx-sounds <plug-in> <words…> | sound-map <plug-in> [--first] [--only words] [--max n] [--batch 6] | sounds <plug-in> <words…> [--role pad] [--max 5] | map-all <plug-in> | fx-vibes <plug-in> [--only words] | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--kind rack] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags; find by the library's own filters",
+      "togeda library [map <plug-in> | export <plug-in> --private [--out dir] | import <file.jsonl.gz>… | fx-sounds <plug-in> <words…> | sound-map <plug-in> [--first] [--only words] [--max n] [--batch 6] | sounds <plug-in> <words…> [--role pad] [--max 5] | map-all <plug-in> | fx-vibes <plug-in> [--only words] | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--kind rack] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags; find by the library's own filters",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
       "togeda watch <project> --window [--once] [--timeout s] [--json]   the Togeda window live: the person's edits, comments, play, stop, the bar playing, selection",
       "togeda tui <project>   the project in the terminal: arrangement, mix, comments with the agent (ask Claude, pick its choices, keep or revert); live as the window or an agent edits",

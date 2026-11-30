@@ -12,6 +12,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -148,6 +149,18 @@ try {
       .forEach((r, i) => writeFileSync(join(FD, `${i}.json`), JSON.stringify(r)));
     const fxTop = JSON.parse(execFileSync(process.execPath, [CLI, "library", "fx-sounds", "Omnisphere", "longer", "tail", "--json"], { encoding: "utf8", env: { ...process.env, TOGEDA_LIBRARIES: LD } }));
     ok(fxTop[0]?.name === "Long Clean" && !fxTop.some((r) => r.name === "Drum one"), `library fx-sounds: a long clean tail first, read on the pad (${fxTop.map((r) => r.name).join(", ")})`);
+    // library export --private / import (Leo 2026-11-30, pick 1): the map moves to another computer without its tags.
+    const cli = (env, ...x) => spawnSync(process.execPath, [CLI, "library", ...x], { encoding: "utf8", env: { ...process.env, TOGEDA_LIBRARIES: env } });
+    writeFileSync(join(MD, "tagged.json"), JSON.stringify({ ...rec("Tagged One"), tags: { Mood: ["Dark"] }, description: "from the library's files" }));
+    writeFileSync(join(LD, "sound-map.jsonl"), readdirSync(MD).map((f) => readFileSync(join(MD, f), "utf8")).join("\n") + "\n");
+    const XD = join(tmp, "export"), LD2 = join(tmp, "libs2");
+    ok(cli(LD, "export", "Omnisphere", "--out", XD).status !== 0, "library export: refuses without --private");
+    const ex = cli(LD, "export", "Omnisphere", "--private", "--out", XD);
+    const exRows = gunzipSync(readFileSync(join(XD, "omnisphere-sound-map.jsonl.gz"))).toString().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    ok(ex.status === 0 && exRows.some((r) => r.name === "Tagged One") && exRows.every((r) => !("tags" in r) && !("description" in r)), `library export: sounds and FX, no tags or descriptions (${exRows.length} rows)`);
+    const im = cli(LD2, "import", join(XD, "omnisphere-sound-map.jsonl.gz"), join(XD, "omnisphere-fx-map.jsonl.gz"));
+    const after = JSON.parse(execFileSync(process.execPath, [CLI, "library", "sounds", "Omnisphere", "closed", "hat", "--json"], { encoding: "utf8", env: { ...process.env, TOGEDA_LIBRARIES: LD2 } }));
+    ok(im.status === 0 && after.top[0]?.name === "Tin HiHat Closed" && /added/.test(im.stdout), `library import: another computer's map answers lookups (${im.stdout.trim().split("\n")[0]})`);
   }
 
   // Batch: one save, one name; history, diff, backups.
