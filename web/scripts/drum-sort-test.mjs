@@ -84,6 +84,19 @@ const kickHat = D.hitSound([kh.map((x, i) => x + hh[i])], SR);
 ok(kickHat.label === "kick", `a kick with a hat on it is a kick (${kickHat.label}, low ${kickHat.low.toFixed(2)} in the attack, ${kickHat.lowAll.toFixed(2)} with the body)`);
 const ride = D.hitSound([drum.hat(Math.round(0.436 * SR), 0.6, 1.5)], SR);
 ok(ride.label === "cymbal", `a ride cut at the next hit, 436 ms on, is a cymbal (${ride.label}, ${ride.decayMs} ms)`);
+// The third check: a ride's stick ping falls fast and its wash slowly; a 90 ms kick with no fall to see is a kick.
+const ping = drum.hat(Math.round(0.436 * SR), 0.9, 0.012), wash = drum.hat(Math.round(0.436 * SR), 0.2, 2);
+const ride2 = D.hitSound([ping.map((x, i) => x + wash[i])], SR);
+ok(ride2.label === "cymbal", `a ride's ping over its wash, cut at 436 ms, is a cymbal (${ride2.label}, ${ride2.decayMs} ms)`);
+const flat = D.hitSound([sweep(Math.round(0.09 * SR), 0.9, 110, 0, 0.05)], SR);
+ok(flat.label === "kick", `a 90 ms kick at 110 Hz with no fall is a kick (${flat.label}, sweep ${flat.sweep}, ${flat.decayMs} ms)`);
+// A pad plays only its own slice: a longer alike hit as loud takes over as the pad, so no note outlasts it.
+const kA = drum.kick(Math.round(0.23 * SR), 0.9), kB = drum.kick(Math.round(0.44 * SR), 0.85);
+const longest = D.sortKit([D.hitSound([kA], SR), D.hitSound([kB], SR)], { group: true, maxKey: 120 });
+ok(longest.pads.length === 1 && longest.pads[0].piece === 1, `the longer of two alike kicks is the pad (piece ${longest.pads[0].piece} of ${longest.pads.length} pad)`);
+const softLong = D.sortKit([D.hitSound([kA], SR), D.hitSound([drum.kick(Math.round(0.44 * SR), 0.3)], SR)], { group: true, maxKey: 120 });
+ok(softLong.pads.length === 2, `a longer one 9 dB softer gets its own pad (${softLong.pads.map((p) => p.name).join(", ")})`);
+
 // A closed hat over an open hat still ringing is a hat: only what it adds rings.
 const ring = drum.hat(SR, 0.25, 0.4), ch = drum.hat(SR / 4, 0.6);
 const over = D.hitSound([ch.map((x, i) => x + ring[SR / 2 + i])], SR, [ring.slice(SR / 2 - 2048, SR / 2)]);

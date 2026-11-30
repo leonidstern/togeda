@@ -19,6 +19,8 @@ export type HitSound = {
    * would take to reach 20 dB down.
    */
   decayMs: number;
+  /** As decayMs, but down 20 dB whatever rang before it. */
+  ringMs: number;
   /** Shares of the attack's energy under 150 Hz, 150 Hz-6 kHz and over 6 kHz. */
   low: number; mid: number; high: number;
   /** The share under 150 Hz of the attack and the body after it (a kick's weight is in its body, a hat's crack up front). */
@@ -29,6 +31,10 @@ export type HitSound = {
   sweep: number;
   /** Where the hit starts in its slice, frames: alike hits sharing a pad are played this much apart. */
   attack: number;
+  /** The slice's length, frames. */
+  frames: number;
+  /** The first 60 ms's level line (rectified, 0.25 ms mean): shared pads line up on it. */
+  env: Float32Array;
   /** The attack's spectral centroid, Hz. */
   centroid: number;
   /** How noisy the attack is, from 150 Hz to 12 kHz or from 4 to 16 kHz, whichever is noisier: spectral flatness, 0 (a pure tone) to 1 (white noise). */
@@ -99,21 +105,27 @@ export function hitSound(chs: Float32Array[], rate: number, before?: Float32Arra
     for (const ch of before) for (let i = bn - m; i < bn; i++) e += (ch[i] * ch[i]) / before.length;
     beforeDb = 10 * Math.log10(e / m + 1e-20);
   }
-  const loudest = mean(peakAt, peakAt + 10), target = Math.max(loudest - 20, beforeDb + 3);
-  let decayMs = -1;
-  for (let i = peakAt; i + 10 <= blocks.length; i += 2) if (mean(i, i + 10) <= target) { decayMs = i - peakAt; break; }
-  if (decayMs < 0) {
-    // Cut before it fell that far: from its fall between 20 and 60 ms after the peak and the slice's last 40 ms.
-    const endAt = blocks.length - 4, early = mean(peakAt + 20, peakAt + 60), late = mean(endAt - 40, endAt);
-    const dt = endAt - 20 - (peakAt + 40);
-    decayMs = blocks.length - peakAt;
-    if (dt >= 60 && early > late) decayMs = Math.max(decayMs, Math.round(40 + (20 - (loudest - early)) / ((early - late) / dt)));
-    else if (dt >= 60) decayMs = Math.max(decayMs, 2000);
-  }
+  const loudest = mean(peakAt, peakAt + 10);
+  const decayTo = (target: number) => {
+    for (let i = peakAt; i + 10 <= blocks.length; i += 2) if (mean(i, i + 10) <= target) return i - peakAt;
+    // Cut before it fell that far: from its fall to the slice's last 40 ms, from 20 ms after the peak, or in a slice
+    // of 300 ms or more from 100 ms (a ride's stick ping falls fast, its wash slowly: the slice check of 2026-11-30
+    // heard rides cut at the next hit, 436 ms on, called Open Hat).
+    const endAt = blocks.length - 4, e0 = endAt - peakAt >= 300 ? peakAt + 100 : peakAt + 20;
+    const early = mean(e0, e0 + 40), late = mean(endAt - 40, endAt), dt = endAt - 20 - (e0 + 20);
+    const cut = blocks.length - peakAt;
+    if (dt >= 60 && early > late) return Math.max(cut, Math.round(e0 + 20 - peakAt + (20 - (loudest - early)) / ((early - late) / dt)));
+    return dt >= 60 ? Math.max(cut, 2000) : cut;
+  };
+  // Down to what rang before it (a closed hat on an open hat's ring is short), and as it rings whatever is under it
+  // (a tom on the ring of the one before still rings).
+  const decayMs = decayTo(Math.max(loudest - 20, beforeDb + 3)), ringMs = beforeDb + 3 > loudest - 20 ? decayTo(loudest - 20) : decayMs;
   // Where the hit starts: its first sample a quarter of the way to its loudest in the first 50 ms.
   let amax = 0, attack = 0;
   for (let i = 0; i < Math.min(n, blk * 50); i++) amax = Math.max(amax, Math.abs(mono[i]));
   while (attack < n && Math.abs(mono[attack]) < amax / 4) attack++;
+  const sm = Math.max(1, Math.round(rate / 4000)), env = new Float32Array(Math.min(n, Math.round(rate * 0.06)));
+  for (let i = 0, acc = 0; i < env.length; i++) { acc += Math.abs(mono[i]) - (i >= sm ? Math.abs(mono[i - sm]) : 0); env[i] = acc / sm; }
   // The two views: the attack and what follows.
   const raw = power(mono, 0), p1 = Float64Array.from(raw), p2 = power(mono, N);
   if (under) for (let k = 0; k < N / 2; k++) { p1[k] = Math.max(p1[k] * 0.01, p1[k] - under[k]); p2[k] = Math.max(p2[k] * 0.01, p2[k] - under[k]); }
@@ -137,7 +149,7 @@ export function hitSound(chs: Float32Array[], rate: number, before?: Float32Arra
   const all = lo + mi + hi || 1, centroid = tot > 0 ? wsum / tot : 0;
   const a = bandDb(p1, rate), b = bandDb(p2, rate), top = Math.max(...a);
   const shape = [...a, ...b].map((x) => Math.max(FLOOR, Math.round((x - top) * 10) / 10));
-  const s: Omit<HitSound, "label"> = { db: Math.round(db * 10) / 10, decayMs, low: lo / all, mid: mi / all, high: hi / all, centroid: Math.round(centroid), noise: Math.round(noise * 1000) / 1000, sub: s300 > 0 ? Math.round((s90 / s300) * 1000) / 1000 : 0, lowAll: aa > 0 ? Math.round((la / aa) * 1000) / 1000 : 0, lowHz: Math.round(lowHz), sweep: e1 > 0 && e2 > 0 && f2 > 0 ? Math.round((f1 / e1 / (f2 / e2)) * 100) / 100 : 1, attack, shape };
+  const s: Omit<HitSound, "label"> = { db: Math.round(db * 10) / 10, decayMs, ringMs, low: lo / all, mid: mi / all, high: hi / all, centroid: Math.round(centroid), noise: Math.round(noise * 1000) / 1000, sub: s300 > 0 ? Math.round((s90 / s300) * 1000) / 1000 : 0, lowAll: aa > 0 ? Math.round((la / aa) * 1000) / 1000 : 0, lowHz: Math.round(lowHz), sweep: e1 > 0 && e2 > 0 && f2 > 0 ? Math.round((f1 / e1 / (f2 / e2)) * 100) / 100 : 1, attack, frames: n, env, shape };
   return { label: drumLabel(s), ...s };
 }
 
@@ -145,13 +157,14 @@ export function hitSound(chs: Float32Array[], rate: number, before?: Float32Arra
 export const beforeOf = (src: Float32Array[], a: number): Float32Array[] => src.map((ch) => ch.slice(Math.max(0, a - N), Math.max(0, a)));
 
 /** A hit's name from where its energy sits and how long it rings. */
-export function drumLabel(s: Omit<HitSound, "label" | "shape" | "attack">): DrumLabel {
+export function drumLabel(s: Omit<HitSound, "label" | "shape" | "attack" | "frames" | "env">): DrumLabel {
   // Low and deep is a kick, its attack and body together (a hat on top of it is loud only in the first few ms); a
   // floor tom sits over 90 Hz and rings at its pitch. The slice check of 2026-11-30 heard house kicks (80-96% of
   // them under 150 Hz) called Tom by their share under 90 Hz alone: a kick's pitch falls (its sweep), so a hit over
-  // 90 Hz is a tom only when its pitch holds.
+  // 90 Hz is a tom only when its pitch holds and it rings (the third check: 90 ms house kicks with no fall to see
+  // were still Tom).
   const low = Math.max(s.low, s.lowAll);
-  if (low >= 0.5 || (low >= 0.3 && s.centroid < 300)) return s.sub < 0.2 && s.sweep < 1.3 ? "tom" : "kick";
+  if (low >= 0.5 || (low >= 0.3 && s.centroid < 300)) return s.sub < 0.2 && s.sweep < 1.3 && s.ringMs >= 150 ? "tom" : "kick";
   // Hats and cymbals are noise up high; a high tone (a bell, a blip) is a perc.
   if ((s.high >= 0.45 || (s.centroid > 5000 && s.low < 0.05)) && s.noise >= 0.05) return s.decayMs >= 450 ? "cymbal" : s.decayMs >= 120 ? "openhat" : "hat";
   if (s.centroid < 900 && (s.low >= 0.08 || s.lowHz >= 120)) return "tom";
@@ -176,6 +189,30 @@ export const ALIKE_HITS = 0.88;
  */
 const ALIKE_NOISE = 0.03;
 const NOISY: ReadonlySet<DrumLabel> = new Set(["hat", "openhat", "cymbal"]);
+
+/** How much longer than its pad (frames) a slice may be: the pad's crossfade. */
+const SLACK = 96;
+
+/**
+ * Where hit `h` sits in its slice against pad `r`'s hit in its own, frames: the lag that best lines up their level
+ * lines over the pad's first 10 ms (from 1 ms before its attack), within 5 ms of where their attacks say. A level
+ * line, not the waveform: two strokes of a hat are different noise. The third check heard notes moved by the
+ * attacks alone still up to 5 ms off in dense loops, where a hit starts on the ring of the one before.
+ */
+function lineUp(r: HitSound, h: HitSound): number {
+  const near = h.attack - r.attack, a = Math.max(0, r.attack - 48), b = Math.min(r.env.length, r.attack + 480);
+  if (b - a < 48) return near;
+  let rr = 0;
+  for (let k = a; k < b; k++) rr += r.env[k] * r.env[k];
+  let best = near, top = -1;
+  for (let d = near - 240; d <= near + 240; d++) {
+    let xy = 0, hh = 0;
+    for (let k = a; k < b; k++) { const j = k + d, y = j >= 0 && j < h.env.length ? h.env[j] : 0; xy += r.env[k] * y; hh += y * y; }
+    const c = hh > 0 && rr > 0 ? xy / Math.sqrt(rr * hh) : -1;
+    if (c > top + 1e-9) { top = c; best = d; }
+  }
+  return Math.max(-480, Math.min(480, best));
+}
 
 /**
  * General MIDI's keys for each name, in the order they are taken. A name's further pads ("Kick 3") and every Perc
@@ -215,8 +252,12 @@ export function sortKit(sounds: HitSound[], o: { group: boolean; alike?: number;
       const long = Math.max(r.decayMs, h.decayMs);
       return alikeness(r, h) >= Math.min(1, alike + ALIKE_NOISE) && (long < 120 || long <= 1.5 * Math.min(r.decayMs, h.decayMs));
     };
-    const g = o.group ? groups.find(fits) : undefined;
-    if (g) g.members.push(i); else groups.push({ label: sounds[i].label, rep: i, members: [i] });
+    // A pad plays only as long as its own slice: a note in a longer slot would go quiet at the pad's end (the third
+    // check heard gaps where a 0.23 s kick stood in for 0.44 s ones). A longer alike hit within 3 dB takes over as
+    // the pad; one softer than that gets its own.
+    const longer = (x: { rep: number }) => sounds[i].frames > sounds[x.rep].frames + SLACK;
+    const g = o.group ? groups.find((x) => fits(x) && (!longer(x) || sounds[i].db >= sounds[x.rep].db - 3)) : undefined;
+    if (g) { g.members.push(i); if (longer(g)) g.rep = i; } else groups.push({ label: sounds[i].label, rep: i, members: [i] });
   }
   // Pads by name (Kick first), then each name's pads loudest first.
   groups.sort((a, b) => ORDER.indexOf(a.label) - ORDER.indexOf(b.label) || sounds[b.rep].db - sounds[a.rep].db);
@@ -234,8 +275,8 @@ export function sortKit(sounds: HitSound[], o: { group: boolean; alike?: number;
     for (const i of g.members) {
       const v = Math.round(127 * Math.pow(10, (sounds[i].db - sounds[g.rep].db) / 40));
       // The pad's hit sits `attack` into its own slice; this piece's hit sat its own way in (the slice check heard
-      // shared pads 3-5 ms off): the note moves by the difference, at most 10 ms.
-      const lag = Math.max(-480, Math.min(480, (sounds[i].attack ?? 0) - (sounds[g.rep].attack ?? 0)));
+      // shared pads 3-5 ms off): the note moves by the difference, lined up on their level lines.
+      const lag = i === g.rep ? 0 : lineUp(sounds[g.rep], sounds[i]);
       of[i] = { pad, v: Math.max(1, Math.min(127, v)), lag };
     }
   }

@@ -1048,6 +1048,9 @@ follow, add one line here in the same PR.
   stem is stereo (`trackChannels`), a hit over 90 Hz is a Tom only when its
   pitch holds, extra pads and Perc go from key 84, shared pads' notes move
   to their hits, and the window slices a warped clip from its render.
+  After the third: a shared pad is the longest of its hits within 3 dB (the
+  gaps), notes line up on level lines, a Tom must ring 150 ms, and a ride
+  cut at the next hit is read from its wash.
 - Tempo recs (Leo 2026-11-29, "recs" 1, 4, 6 on the tempo page): `findBeats`
   reads the tempo per stretch (12 s windows, a Viterbi path, beats along the
   curve; `music` `tempoAt`), the low end's hits vote only between the pick,

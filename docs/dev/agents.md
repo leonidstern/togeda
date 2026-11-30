@@ -199,8 +199,12 @@ Cymbal); names go on General MIDI's keys, a name's further pads and every
 Perc from key 84 (`KIT_MORE_KEY`). Hits as alike as `--alike` (0.88, hats and
 cymbals 0.03 more and ringing about as long; 1 keeps a pad a hit) with one
 name share the loudest as their pad, each note at a velocity from its level
-(40 log: 127 is the pad's own level) and moved by where its hit sits in its
-slice against the pad's (`attack`, `lag`). The CLI cuts pads from the file,
+(40 log: 127 is the pad's own level) and moved so its hit lands on the pad's
+(`lineUp`: their level lines over the pad's first 10 ms, within 5 ms of the
+attacks). A pad is the longest of its alike hits within 3 dB of the loudest
+(a pad plays only its own slice, so a shorter one left gaps); a longer hit
+softer than that gets its own pad. A low hit is a Tom only when its pitch
+holds and it rings 150 ms or more. The CLI cuts pads from the file,
 so a warped clip's pads play at the file's speed (it says so); the window
 cuts them from the clip's warp render. `--every`/`--at` keep chops in order from
 key 36; no slicing names a pad a clip. On a Mac `kit` then bounces the kit
