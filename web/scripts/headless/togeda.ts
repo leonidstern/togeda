@@ -7149,7 +7149,7 @@ async function runCommand(argv: string[], stdin?: () => string): Promise<string>
   if (!cmd || cmd === "help") {
     return ["togeda new <folder> [--name <name>] [--from <project> [--sections]] [--force]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio; refuses a name like an existing project's (a variant is an alternative: togeda alt)",
       "togeda alt <project> [list | new \"<name>\" | rename \"<name>\" \"<new name>\"]   the project's alternatives: variants inside its folder (Alternatives/<name>/) sharing its audio; --alt \"<name>\" on any command works in one",
-      "togeda fold <main project> <other project>… [--dry]   copies of a project folded in as its alternatives (sounds moved in once, old folders to the Trash); --dry says what it would do and moves nothing",
+      "togeda fold <main project> <other project>… [--names \"<folder>=<name>;…\"] [--dry]   copies of a project folded in as its alternatives, named after their folders (sounds moved in once, old folders to the Trash; a copy with the main's project id gets its own); --dry says what it would do and moves nothing",
       "togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project",
       "togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading",
       "togeda help [<command>]   every command, or one command's usage and what it does",
@@ -7838,11 +7838,19 @@ async function runCommand(argv: string[], stdin?: () => string): Promise<string>
   if (cmd === "fold") {
     const a = parse(rest);
     const [into, ...others] = a.pos;
-    if (!into || !others.length) throw new Error("usage: togeda fold <main project> <other project>… [--dry]");
+    if (!into || !others.length) throw new Error("usage: togeda fold <main project> <other project>… [--names \"<folder>=<name>;…\"] [--dry]");
     const dry = !!a.flags.dry;
-    const steps = await fold(into, others.map((p) => resolve(p)), { dry, open: windowHas });
+    // --names "Windhover v4d=v4d;labit demo score 7=7": an alternative's name by hand (else from its folder's name).
+    const names: Record<string, string> = {};
+    for (const pair of typeof a.flags.names === "string" ? a.flags.names.split(";") : []) {
+      const at = pair.lastIndexOf("=");
+      if (at > 0 && pair.slice(at + 1).trim()) names[basename(pair.slice(0, at).trim())] = pair.slice(at + 1).trim();
+    }
+    const main = mainDirOf(resolve(into));
+    const steps = await fold(into, others.map((p) => resolve(p)), { dry, names, open: windowHas });
     if (asJson) return text(steps);
-    return [`${dry ? "Would fold" : "Folded"} into ${basename(mainDirOf(resolve(into)))}:`, ...steps.map((x) => `  ${foldLine(x, dry)}`),
+    return [`${dry ? "Would fold" : "Folded"} into ${basename(main)}:`, ...steps.map((x) => `  ${foldLine(x, dry)}`),
+      ...(dry && windowHas(main) ? [`${basename(main)} is open in Togeda: close it there before folding.`] : []),
       ...(dry ? ["Nothing moved. Run again without --dry to fold."] : [])].join("\n");
   }
   if (cmd === "new") {

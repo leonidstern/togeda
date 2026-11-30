@@ -146,7 +146,11 @@ function toTrash(path: string): string {
   return to;
 }
 
-export type FoldStep = { from: string; name: string; project: string | null; audio: { moved: number; same: number }; bounced: number; picture: number; alts: number; trash: string };
+export type FoldStep = { from: string; name: string; project: string | null; audio: { moved: number; same: number }; bounced: number; picture: number; alts: number; trash: string;
+  /** It had the id of the main or of another project folded here (a folder copied by hand): it gets a new one. */
+  newId?: boolean;
+  /** The window has it open (a dry run only says so; folding refuses). */
+  open?: boolean };
 
 /**
  * togeda fold <main> <other>… [--dry] (rec 5): each other project becomes an alternative of the main, as the app's
@@ -159,16 +163,20 @@ export async function fold(mainPath: string, others: string[], o: { dry: boolean
   const main = dirname(mainFile);
   const mainParts = await readSongFile(new Uint8Array(readFileSync(mainFile)));
   if (!mainParts.project) throw new Error(`${basename(main)} has no project id (an old .togeda): open it in Togeda once, then try again`);
-  if (o.open(main)) throw new Error(`Togeda has ${basename(main)} open: close it there (or open another project), then fold`);
+  const mainOpen = o.open(main);
+  if (mainOpen && !o.dry) throw new Error(`Togeda has ${basename(main)} open: close it there (or open another project), then fold`);
   const dirs = others.map((p) => { const d = existsSync(p) && statSync(p).isDirectory() ? p : dirname(p); return mainDirOf(d) === d ? d : ""; });
   for (const [i, d] of dirs.entries()) {
     if (!d) throw new Error(`${others[i]} is an alternative already: fold takes projects with folders of their own`);
     if (d === main) throw new Error(`${others[i]} is the main project itself`);
-    if (o.open(d)) throw new Error(`Togeda has ${basename(d)} open: open another project there, then fold`);
+    if (!o.dry && o.open(d)) throw new Error(`Togeda has ${basename(d)} open: open another project there, then fold`);
   }
-  // Names: what follows the main's name ("labit kinetic v4 plain" → "v4 plain"), else the whole name.
-  const mainName = mainParts.name ?? basename(main);
+  // Names from the folders, as the person sees them in the Finder (a copied folder's file often still carries its
+  // original's name inside): what follows the main's ("labit kinetic v4 plain" → "v4 plain"), else the whole name.
+  const mainName = basename(main);
   const fam = lookAlikes([{ id: main, name: mainName, at: 0 }, ...dirs.map((d, i) => ({ id: d, name: basename(d), at: i + 1 }))]).find((f) => f.main.id === main || f.others.some((x) => x.id === main));
+  // Ids taken: the main's, its alternatives', and each folded one's as it is planned.
+  const ids = new Set<string>([mainParts.project, ...alternativesIn(main).map((a) => a.note?.project ?? "").filter(Boolean)]);
   const mainHashes = new Map<string, string>();
   const audioDir = join(main, "Audio Files");
   if (existsSync(audioDir)) for (const n of readdirSync(audioDir)) {
@@ -181,10 +189,14 @@ export async function fold(mainPath: string, others: string[], o: { dry: boolean
     const file = mainFileIn(d);
     const parts = await readSongFile(new Uint8Array(readFileSync(file)));
     const given = o.names?.[d] ?? o.names?.[basename(d)];
-    let name = freeName(main, given ?? (suffixName(parts.name ?? basename(d), mainName, fam?.family ?? "") || parts.name || basename(d)));
+    let name = freeName(main, given ?? (suffixName(basename(d), mainName, fam?.family ?? "") || basename(d)));
     for (let n = 2; planned.has(name.toLowerCase()); n++) name = `${name.replace(/ \d+$/, "")} ${n}`;
     planned.add(name.toLowerCase());
-    const step: FoldStep = { from: d, name, project: parts.project, audio: { moved: 0, same: 0 }, bounced: 0, picture: 0, alts: alternativesIn(d).length, trash: "" };
+    const newId = !parts.project || ids.has(parts.project);
+    const project = newId ? randomUUID() : parts.project!;
+    ids.add(project);
+    const step: FoldStep = { from: d, name, project, audio: { moved: 0, same: 0 }, bounced: 0, picture: 0, alts: alternativesIn(d).length, trash: "",
+      ...(newId && parts.project ? { newId: true } : {}), ...(o.dry && o.open(d) ? { open: true } : {}) };
     const audio = join(d, "Audio Files");
     const sounds = existsSync(audio) ? readdirSync(audio).filter((n) => !n.startsWith(".") && statSync(join(audio, n)).isFile()) : [];
     const bounced = join(d, "Bounced Files"), picture = join(d, "Picture");
@@ -198,10 +210,14 @@ export async function fold(mainPath: string, others: string[], o: { dry: boolean
     if (!parts.project) throw new Error(`${basename(d)} has no project id (an old .togeda): open it in Togeda once, then fold`);
     const alt = join(main, "Alternatives", name);
     mkdirSync(alt, { recursive: true });
-    renameSync(file, join(alt, `${name}.togeda`));
+    if (newId) {
+      // Same history, its own id: written anew, the old file to the Trash with the rest of its folder.
+      const blob = songFileBlob({ project, name, song: parts.song, comments: parts.comments, plugins: parts.plugins, versions: parts.versions });
+      writeFileSync(join(alt, `${name}.togeda`), new Uint8Array(await blob.arrayBuffer()));
+    } else renameSync(file, join(alt, `${name}.togeda`));
     if (existsSync(join(d, "Backups"))) renameSync(join(d, "Backups"), join(alt, "Backups"));
     else mkdirSync(join(alt, "Backups"));
-    writeNote(alt, { project: parts.project, altOf: mainParts.project, name });
+    writeNote(alt, { project, altOf: mainParts.project, name });
     mkdirSync(audioDir, { recursive: true });
     for (const n of sounds) {
       const p = join(audio, n), h = await hashFile(p);
@@ -225,7 +241,10 @@ export async function fold(mainPath: string, others: string[], o: { dry: boolean
       const an = freeName(main, a.name), to = join(main, "Alternatives", an);
       renameSync(a.dir, to);
       if (basename(a.file) !== `${an}.togeda`) renameSync(join(to, basename(a.file)), join(to, `${an}.togeda`));
-      writeNote(to, { project: a.note?.project ?? (await projectIdOf(join(to, `${an}.togeda`))) ?? randomUUID(), altOf: mainParts.project, name: an });
+      const had = a.note?.project ?? (await projectIdOf(join(to, `${an}.togeda`)));
+      const aid = had && !ids.has(had) ? had : randomUUID();
+      ids.add(aid);
+      writeNote(to, { project: aid, altOf: mainParts.project, name: an });
     }
     step.trash = toTrash(d);
     steps.push(step);
@@ -237,7 +256,8 @@ export async function fold(mainPath: string, others: string[], o: { dry: boolean
 export function foldLine(s: FoldStep, dry: boolean): string {
   const bits = [`${s.audio.moved} sound${s.audio.moved === 1 ? "" : "s"} ${dry ? "to move" : "moved"}`, ...(s.audio.same ? [`${s.audio.same} already there`] : []),
     ...(s.bounced ? [`${s.bounced} bounce${s.bounced === 1 ? "" : "s"}`] : []), ...(s.picture ? [`${s.picture} picture file${s.picture === 1 ? "" : "s"}`] : []),
-    ...(s.alts ? [`${s.alts} alternative${s.alts === 1 ? "" : "s"} along`] : [])];
+    ...(s.alts ? [`${s.alts} alternative${s.alts === 1 ? "" : "s"} along`] : []),
+    ...(s.newId ? [`a new project id (it had another project's)`] : []), ...(s.open ? ["open in Togeda now: close it first"] : [])];
   return `${basename(s.from)} → alternative "${s.name}" (${bits.join(", ")})${dry ? "" : `; the rest of its folder is in the Trash`}`;
 }
 

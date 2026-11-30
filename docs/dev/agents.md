@@ -307,7 +307,11 @@ existing project's copy ("v2", "(copy)", " 2") unless `--force`. `togeda fold
 <main> <copy>… [--dry]` folds copies in as alternatives: the song file and
 Backups into Alternatives/, each sound into the Main's Audio Files once (by
 SHA-256), Bounced Files into `Bounced Files/<name>/`, Picture moved, the rest
-to the Trash (web/scripts/headless/alternatives.ts); the app's Combine into
+to the Trash (web/scripts/headless/alternatives.ts). Each alternative is named
+after its folder (a copied folder's file often still carries its original's
+name inside; `--names "<folder>=<name>;…"` names them by hand), and a copy with
+the main's or another folded copy's project id is written anew with an id of
+its own; a dry run works with the project open and says to close it; the app's Combine into
 One Project is the same through Bridge's `songFold`. Always show `--dry` to
 the person before folding their folders.
 
