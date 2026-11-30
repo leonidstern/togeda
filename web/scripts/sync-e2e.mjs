@@ -274,6 +274,9 @@ const lane = (p, i) => p.page.locator(".lane").nth(i).boundingBox();
   const t0 = (await A.page.evaluate(() => __daw.tracks()))[0].id;
   const id = await A.page.evaluate((t) => __daw.addClip(t, 960 * 4 * 300), t0);
   const got = await B.page.waitForFunction((id) => !!__daw.clips()[id], id, { timeout: 15000 }).then(() => true, () => false);
+  // A's ack waits for the relay's write of the big change, so it can trail B seeing the edit (1 run in 3 read
+  // "Saving 1 change…" at once, 2026-11-30): give it up to 5 s.
+  await A.page.waitForFunction(() => __daw.status().unacked === 0, null, { timeout: 5000 }).catch(() => {});
   const st = await status(A);
   ok("a change over 256 KiB saves in pieces", (await B.page.evaluate(() => __daw.doc.getMap("bigtest").size)) >= before + 5000, `${Math.round(bytes / 1024)} KiB`);
   ok("an edit after the big change still saves", got && st.unacked === 0, st.text);
