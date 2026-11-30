@@ -96,17 +96,17 @@ void macVoiceStart(const std::string& m4a, double most, std::function<void(std::
             done("");
         });
     };
-    switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]) {
-        case AVAuthorizationStatusAuthorized: go(); return;
-        case AVAuthorizationStatusNotDetermined:
-            [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL ok) {
-                if (ok) go();
-                else dispatch_async(dispatch_get_main_queue(), ^{ done("Togeda isn't allowed to use the microphone. Allow it in System Settings › Privacy & Security › Microphone."); });
-            }];
-            return;
-        default:
-            done("Togeda isn't allowed to use the microphone. Allow it in System Settings › Privacy & Security › Microphone.");
+    // if, not switch: a case label can't jump into the lifetime of go's block captures.
+    const AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+    if (status == AVAuthorizationStatusAuthorized) return go();
+    if (status == AVAuthorizationStatusNotDetermined) {
+        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL ok) {
+            if (ok) go();
+            else dispatch_async(dispatch_get_main_queue(), ^{ done("Togeda isn't allowed to use the microphone. Allow it in System Settings › Privacy & Security › Microphone."); });
+        }];
+        return;
     }
+    done("Togeda isn't allowed to use the microphone. Allow it in System Settings › Privacy & Security › Microphone.");
 }
 
 std::pair<float, double> macVoiceLevel() {
