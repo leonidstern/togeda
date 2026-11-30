@@ -1135,17 +1135,12 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, C.text2)); this.text(c, "Locked from Claude", Math.max(x0, 0) + 5, r.y + r.h - 8, x1 - Math.max(x0, 0) - 10, this.smallFont);
     }
     // Selected bars: light blue thin enough that the phrase lines, words and line stay readable through it.
-    if (t.sel) { p.setColor(hex(ck, C.selTime, 0.22)); c.drawRect(ck.LTRBRect(X(t.sel.s), r.y, X(t.sel.e), r.y + r.h - 1), p); }
+    if (t.sel) { p.setColor(hex(ck, C.selTime, 0.3)); c.drawRect(ck.LTRBRect(X(t.sel.s), r.y, X(t.sel.e), r.y + r.h - 1), p); }
     for (const m of t.misses) { p.setColor(hex(ck, C.orange, 0.22)); c.drawRect(ck.LTRBRect(X(m.s), b.top - 2, X(m.e), b.bottom + 4), p); }
     // The tension line: filled under, points as squares.
     if (t.line.length) {
-      const line = new ck.PathBuilder(), fill = new ck.PathBuilder();
-      t.line.forEach(([tk, lv], i) => { const x = X(tk), yy = y(lv); if (i) { line.lineTo(x, yy); fill.lineTo(x, yy); } else { line.moveTo(x, yy); fill.moveTo(x, b.bottom + 4); fill.lineTo(x, yy); } });
-      fill.lineTo(X(t.line[t.line.length - 1][0]), b.bottom + 4); fill.close();
-      const fp = fill.detachAndDelete(), lp = line.detachAndDelete();
-      p.setColor(hex(ck, scene.accent, 0.12)); c.drawPath(fp, p);
-      p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1.5); p.setColor(hex(ck, scene.accent)); c.drawPath(lp, p);
-      fp.delete(); lp.delete();
+      // What the mix did first (dashed, grey), so the planned line stays on top where they agree.
+      p.setStyle(ck.PaintStyle.Stroke);
       if (t.heard && t.heard.length > 1) {
         const hl = new ck.PathBuilder();
         t.heard.forEach(([tk, lv], i) => (i ? hl.lineTo(X(tk), y(lv)) : hl.moveTo(X(tk), y(lv))));
@@ -1153,6 +1148,14 @@ export class ArrangeCanvas {
         p.setPathEffect(dash); p.setStrokeWidth(1); p.setColor(hex(ck, C.text, 0.55)); c.drawPath(hp, p); p.setPathEffect(null);
         dash.delete(); hp.delete();
       }
+      p.setStyle(ck.PaintStyle.Fill);
+      const line = new ck.PathBuilder(), fill = new ck.PathBuilder();
+      t.line.forEach(([tk, lv], i) => { const x = X(tk), yy = y(lv); if (i) { line.lineTo(x, yy); fill.lineTo(x, yy); } else { line.moveTo(x, yy); fill.moveTo(x, b.bottom + 4); fill.lineTo(x, yy); } });
+      fill.lineTo(X(t.line[t.line.length - 1][0]), b.bottom + 4); fill.close();
+      const fp = fill.detachAndDelete(), lp = line.detachAndDelete();
+      p.setColor(hex(ck, scene.accent, 0.12)); c.drawPath(fp, p);
+      p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(2); p.setColor(hex(ck, scene.accent)); c.drawPath(lp, p);
+      fp.delete(); lp.delete();
       p.setStyle(ck.PaintStyle.Fill);
       for (const q of t.pts) {
         const x = X(q.tick);

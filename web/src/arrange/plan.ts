@@ -8,6 +8,10 @@
 // - phrase: the phrase length in bars (8, 16 or 32; 4 for short loops): sections, marks and asks snap to it
 // - locks: bars agents leave alone ("Locked from Claude"; `togeda` refuses an agent's edit there)
 // - heard: what the mix did when an agent last checked (`togeda check`): tension per bar and each mark heard or not
+// - examples: bars the person marked "This Is What <word> Means" (Leo 2026-11-30, "do recs" on teaching words):
+//   `togeda words` measures them into the person's taste folder and `check` holds sections with that word to it
+// The Words list (rec 3) lives in the project's Notes, not here: a "Words" line, then "word: what it means" lines
+// (`notesWords`), read before every ask.
 // Pure apart from `writePlan`.
 import type { Model } from "./model";
 
@@ -68,7 +72,9 @@ export type PlanMark = { bar: number; text: string };
 export type PlanLock = { from: number; to: number };
 /** What an agent's `togeda check` heard: tension per bar (index 0 is bar 1; null where silent), marks heard by bar. */
 export type PlanHeard = { tension: (number | null)[]; marks: Record<string, boolean>; at: number };
-export type PlanExtra = { vibes: Record<string, string>; marks: PlanMark[]; phrase: number; locks: PlanLock[]; heard: PlanHeard | null };
+/** Bars that show what a word means to the person (both 1-based, inclusive); the word in lower case. */
+export type PlanExample = { word: string; from: number; to: number };
+export type PlanExtra = { vibes: Record<string, string>; marks: PlanMark[]; phrase: number; locks: PlanLock[]; heard: PlanHeard | null; examples: PlanExample[] };
 export const PHRASES = [4, 8, 16, 32] as const;
 export const DEFAULT_PHRASE = 16;
 
@@ -85,7 +91,34 @@ export function readExtra(v: unknown): PlanExtra {
   const h = p.heard as Partial<PlanHeard> | undefined;
   const heard = h && Array.isArray(h.tension) && typeof h.at === "number"
     ? { tension: h.tension.map((x) => (typeof x === "number" && Number.isFinite(x) ? x : null)), marks: h.marks && typeof h.marks === "object" ? { ...h.marks } as Record<string, boolean> : {}, at: h.at } : null;
-  return { vibes, marks, phrase, locks: mergeLocks(locks), heard };
+  const examples = Array.isArray(p.examples) ? (p.examples as PlanExample[]).filter((x) => typeof x?.word === "string" && wordOf(x.word) && Number.isInteger(x.from) && Number.isInteger(x.to) && x.from >= 1 && x.to >= x.from)
+    .map((x) => ({ word: wordOf(x.word), from: x.from, to: x.to })) : [];
+  return { vibes, marks, phrase, locks: mergeLocks(locks), heard, examples };
+}
+
+/** A word as kept: trimmed, lower case, at most 40 characters ("Driving " and "driving" are one word). */
+export const wordOf = (w: string) => w.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 40);
+/** Adds an example of a word (the same bars again replace it). */
+export function addExample(list: PlanExample[], word: string, from: number, to: number): PlanExample[] {
+  const w = wordOf(word);
+  return [...list.filter((x) => !(x.word === w && x.from === from && x.to === to)), { word: w, from, to }].sort((a, b) => a.from - b.from || a.word.localeCompare(b.word));
+}
+
+/**
+ * The Words list in the project's Notes (rec 3): from a line that is just "Words" (or "Words:", "## Words") to the
+ * next blank line, each "word: what it means" (a leading "-" or "•" is fine). What the person means by each word,
+ * read by agents before every ask.
+ */
+export function notesWords(notes: string): { word: string; means: string }[] {
+  const lines = notes.split(/\r?\n/), at = lines.findIndex((l) => /^\s*(#+\s*)?words\s*:?\s*$/i.test(l));
+  if (at < 0) return [];
+  const out: { word: string; means: string }[] = [];
+  for (const l of lines.slice(at + 1)) {
+    if (!l.trim()) { if (out.length) break; continue; }
+    const m = /^\s*(?:[-•*]\s*)?([^:]{1,40}):\s*(.+)$/.exec(l);
+    if (m && wordOf(m[1])) out.push({ word: wordOf(m[1]), means: m[2].trim() });
+  }
+  return out;
 }
 
 /** Overlapping or touching locks joined. */
@@ -116,7 +149,7 @@ export const locksIn = (ls: PlanLock[], from: number, to: number) => ls.filter((
 export function planEmpty(v: unknown): boolean {
   const p = (v && typeof v === "object" ? v : {}) as Record<string, unknown>, x = readExtra(v);
   const any = (k: string) => Array.isArray(p[k]) && (p[k] as unknown[]).length > 0;
-  return !any("chords") && !any("energy") && !any("cues") && !Object.keys(x.vibes).length && !x.marks.length && !x.locks.length
+  return !any("chords") && !any("energy") && !any("cues") && !Object.keys(x.vibes).length && !x.marks.length && !x.locks.length && !x.examples.length
     && (p.phrase === undefined || x.phrase === DEFAULT_PHRASE);
 }
 

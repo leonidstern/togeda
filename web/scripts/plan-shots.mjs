@@ -36,18 +36,20 @@ const bars = await page.evaluate(() => {
   });
   m.doc.commit();
   __arrange.st.planShow = true;
-  __arrange.invalidate?.(true);
-  return mk.map((x) => x.name);
+    return mk.map((x) => x.name);
 });
 console.log("sections", bars);
+// The first 44 bars in view, so the build, the miss and the lock all show.
+const cv = await page.locator("#canvas").boundingBox();
+await page.evaluate(() => __arrange.zoomTo(0, 44 * 4 * 960));
 await page.waitForTimeout(800);
-await page.screenshot({ path: `${OUT}plan-row.png`, clip: { x: 0, y: 0, width: 1440, height: 420 } });
+const geo = await page.evaluate(() => { const st = __arrange.st, r = __arrange.rows().find((x) => x.kind === "plan"); return { ppt: st.pxPerTick, scroll: st.scrollTick, top: r.y + __arrange.rulerH - st.scrollY }; });
+await page.screenshot({ path: `${OUT}plan-row.png`, clip: { x: 0, y: 0, width: 1440, height: 440 } });
 console.log("saved", `${OUT}plan-row.png`);
 
 // Bars 9-16 selected by a drag across the row's empty band, then its menu (right-click inside the selection).
-// Bar lines read off the ruler at this window size (1440 wide, demo song at its opening zoom): bar 1 at x 540,
-// 47.9 px a bar; the row's marks band at y 180 (clear of "hats in" at bar 9 and the tension line).
-const barX = (bar) => 540 + (bar - 1) * 47.9, rowY = 180;
+// Bar lines from the view (st.pxPerTick); the row's marks band, clear of the words and the tension line.
+const barX = (bar) => cv.x + ((bar - 1) * 4 * 960 - geo.scroll) * geo.ppt, rowY = cv.y + geo.top + 24;
 await page.mouse.move(barX(10.2), rowY); await page.mouse.down();
 await page.mouse.move(barX(16.5), rowY, { steps: 8 }); await page.mouse.up();
 console.log("selection", await page.evaluate(() => __arrange.st.planSel));

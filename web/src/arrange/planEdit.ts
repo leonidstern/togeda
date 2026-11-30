@@ -28,7 +28,7 @@ export type PlanDeps = {
 };
 
 /** The Plan row's height: sections, marks, then the tension line. */
-export const PLAN_H = 72;
+export const PLAN_H = 88;
 const GRAB = 6;
 /** An ask's usual time (measured on a Mac Studio 2026-11-30: 17-30 s on Sonnet): for "lands at bar". */
 const ASK_S = 25;
