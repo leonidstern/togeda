@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "
 import {
   Button, Checkbox as AriaCheckbox, Dialog, ListBox, ListBoxItem, Modal, ModalOverlay, Popover, Radio as AriaRadio, RadioGroup,
   Select as AriaSelect, SelectValue, ToggleButton,
-  type ButtonProps, type CheckboxProps, type RadioGroupProps, type RadioProps, type ToggleButtonProps,
+  type ButtonProps, type CheckboxProps, type RadioProps, type ToggleButtonProps,
 } from "react-aria-components";
 import { Icon } from "./Icon";
 import { trace } from "../traced";
@@ -97,17 +97,6 @@ export function Avatar({ name, color, size = 24, className, title, ring }: { nam
       className={cx("avatar rounded-full inline-grid place-items-center font-medium text-ink flex-none", className)}
       style={{ width: size, height: size, fontSize: size <= 22 ? 10 : 11, background: color, ...(ring ? { border: `2px solid ${ring}` } : {}) }}
     >{(name[0] ?? "?").toUpperCase()}</span>
-  );
-}
-
-/** Who reacted, as their avatar icons overlapping (Telegram-style); past `max`, "+N". */
-export function Faces({ people, max = 3, size = 16, ring = "var(--color-ctl)" }: { people: { name: string; color: string }[]; max?: number; size?: number; ring?: string }) {
-  const shown = people.slice(0, max);
-  return (
-    <span className="faces inline-flex items-center">
-      {shown.map((p, i) => <Avatar key={i} name={p.name} color={p.color} size={size} ring={ring} className={i ? "-ml-1.5" : ""} />)}
-      {people.length > max && <span className="ml-1 text-xs tabular-nums">+{people.length - max}</span>}
-    </span>
   );
 }
 
@@ -300,4 +289,3 @@ export function Radio({ className, children, ...p }: Omit<RadioProps, "children"
     </AriaRadio>
   );
 }
-export type { RadioGroupProps };

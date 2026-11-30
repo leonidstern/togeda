@@ -61,7 +61,7 @@ export function parseChords(text: string, first = 1): { bar: number; chord: stri
 
 // ---------- Energy ----------
 // The energy marks moved to the page's plan (src/arrange/plan.ts, the Plan row draws them as tension).
-export { type EnergyMark, parseEnergy, energyBars, energySections } from "../src/arrange/plan";
+export { type EnergyMark, parseEnergy, energySections } from "../src/arrange/plan";
 import { planEmpty, type EnergyMark, type PlanExtra } from "../src/arrange/plan";
 
 // ---------- Cues ----------

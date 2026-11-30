@@ -239,7 +239,3 @@ export function stepFrom(trackId: string, s: FxSlot, list: SurfItem[], dir: 1 | 
   return list[at < 0 ? (dir > 0 ? 0 : list.length - 1) : (at + dir + list.length) % list.length];
 }
 
-/** The slots surfing now. */
-export function surfing(): { track: string; key: string }[] {
-  return [...surfs.keys()].map((x) => { const [track, key] = x.split("|"); return { track, key }; });
-}

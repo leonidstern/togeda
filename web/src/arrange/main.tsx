@@ -657,7 +657,8 @@ const rec = {
 function recordingDraw(rowOf: Map<string, number>) {
   if (!rec.on || !rowOf.has(rec.track)) return null;
   return { row: rowOf.get(rec.track)!, s: rec.tick0, loop: rec.loop ? { s: model.framesToTicks(rec.loop.s), e: model.framesToTicks(rec.loop.e) } : null };
-}const commands: Command[] = []; // filled under "Commands" below; the panels read it
+}
+const commands: Command[] = []; // filled under "Commands" below; the panels read it
 let keySet: KeySet = localKeySet(); // Pro Tools or Live keys (LIVE_KEYS below); the panels read it from the first paint
 
 // Browser panel state (see "Browser panel" below).

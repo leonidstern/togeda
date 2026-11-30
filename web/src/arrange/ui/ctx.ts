@@ -78,7 +78,6 @@ export type LocalState = {
   rollDraw: boolean;
   /** The clip selection when a track's header was last clicked: while it's still the selection, the Clip View follows that track. */
   trackClick: string[] | null;
-  /** A drum track's clip in the Clip View: the step sequencer (pick 4) or the piano roll. */
   /** The lanes under the roll, top first (at most two, Leo 2026-11-29 pick 74): velocity, chance, or a controller lane `cc:<id>` (ccLanes.ts); none hides them. */
   rollLanes: RollLane[];
   /** Each lane's height in px (pick 74), the roll's row height (pick 71) and Expand (pick 72): per person, kept in localStorage. */
