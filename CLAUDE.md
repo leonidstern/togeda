@@ -1117,6 +1117,8 @@ follow, add one line here in the same PR.
   (`togeda words`), a Words list in Notes, ask words kept with Keep/Revert (`taste words`); `togeda plan`.
   Words and intent only: no parameter mapping, vector lanes or XY pads (Leo: "automation ruined idea"), no
   who-plays ticks; chords only where the plan moves (not universal for electronic music).
+  CLI follow-up (Leo 2026-11-30, "continue"): each section's `phase` in `togeda plan`, error codes on every failed
+  run (`--json` `code`, exit 2 usage, 3 not_found, 4 locked, 5 busy, 1 failed; errors.ts), `togeda schema plan|error`.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

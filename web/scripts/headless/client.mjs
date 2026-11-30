@@ -81,13 +81,15 @@ export async function viaServe(argv, bundle) {
       const status = Number(raw.slice(9, 12));
       if (cut < 0 || !status) return ok(null);
       let rest = raw.slice(cut + 4);
+      // A failed command's exit code (errors.ts) rides in x-togeda-exit; 1 from a serve that doesn't send it.
+      const exit = status === 200 ? 0 : Number(/\r\nx-togeda-exit: (\d+)/i.exec(raw.slice(0, cut))?.[1] ?? 1);
       // Node answers chunked: join the chunks.
       if (/\r\ntransfer-encoding: chunked/i.test(raw.slice(0, cut))) {
         let outText = "";
         for (;;) { const nl = rest.indexOf("\r\n"), n = parseInt(rest.slice(0, nl), 16); if (!n) break; const start = nl + 2; outText += Buffer.from(rest.slice(start)).subarray(0, n).toString("utf8"); rest = Buffer.from(rest.slice(start)).subarray(n + 2).toString("utf8"); }
-        return ok({ code: status === 200 ? 0 : 1, out: outText });
+        return ok({ code: exit, out: outText });
       }
-      ok({ code: status === 200 ? 0 : 1, out: rest });
+      ok({ code: exit, out: rest });
     });
   });
 }

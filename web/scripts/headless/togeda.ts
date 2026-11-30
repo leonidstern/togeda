@@ -60,7 +60,8 @@ import { othersWant, releaseTurn, takesTurns, takeTurn } from "./hostQueue";
 import { envKey as serveEnvKey, servePaths } from "./client.mjs";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
 import { addExample, lockedPrint, readExtra, readPagePlan, setLock, wordOf, writePlan, PHRASES } from "../../src/arrange/plan";
-import { planHeard, planLines, planView } from "./plan";
+import { planHeard, planLines, planSchema, planView } from "./plan";
+import { CliError, ERROR_CODES, errorEnvelope, errorSchema } from "./errors";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { loadLinks, saveLinks, siteGate } from "./links";
 import { folderOfLink, parseAgentLink } from "./projectLink";
@@ -6867,8 +6868,16 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda serve [--port <n>] [--idle <minutes>]   keeps projects open: POST [\"<command>\", \"<project>\", …] as JSON to it (curl), a few ms a command; the first togeda command starts one by itself (TOGEDA_AUTOSERVE=0 doesn't), which ends after 30 idle minutes",
       ...Object.values(OPS).map((o) => `togeda ${o.usage.padEnd(62)} ${o.help}`),
       "", "<project> is a project folder or its .togeda, or its link (togeda://project/<id>/<name>, from Copy Link for Agent); edits save at once. --agent <name> names the edits; --dry-run says what a",
-      "write would change and saves nothing; --json answers {ok, command, result, changes} (errors: {ok: false, error});",
+      "write would change and saves nothing; --json answers {ok, command, result, changes} (errors: {ok: false, error, code}, exiting",
+      `${Object.entries(ERROR_CODES).map(([k, v]) => `${v.exit} ${k}`).join(", ")}); togeda schema <command> gives its --json result's JSON Schema;`,
       "--icon <svg|png> (or TOGEDA_AGENT_ICON) shows your own picture for --agent in the person's toolbar."].join("\n");
+  }
+  if (cmd === "schema") {
+    // JSON Schema of a command's --json answer (Leo 2026-11-30, the Plan row's CLI follow-up): plan, and error for
+    // the envelope every failed command answers with.
+    const known: Record<string, unknown> = { plan: planSchema, error: errorSchema };
+    if (!rest[0] || !known[rest[0]]) throw new CliError(rest[0] ? "not_found" : "usage", `usage: togeda schema ${Object.keys(known).join("|")}${rest[0] ? ` (no schema for "${rest[0]}" yet)` : ""}`);
+    return JSON.stringify(known[rest[0]], null, 2);
   }
   if (cmd === "guide") {
     // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header; `guide <word>`
@@ -7636,7 +7645,7 @@ function lockGuard(o: Open): (() => void) | null {
   if (!locks.length) return null;
   const before = lockedPrint(o.model, locks);
   return () => {
-    if (lockedPrint(o.model, locks) !== before) throw new Error(`bars ${locks.map((l) => `${l.from}-${l.to}`).join(", ")} are locked from Claude in the Plan row: leave them as they are (edit around them, or ask the person to unlock them); nothing saved`);
+    if (lockedPrint(o.model, locks) !== before) throw new CliError("locked", `bars ${locks.map((l) => `${l.from}-${l.to}`).join(", ")} are locked from Claude in the Plan row: leave them as they are (edit around them, or ask the person to unlock them); nothing saved`);
   };
 }
 
@@ -7796,7 +7805,8 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
         } catch (e) {
           // (--json asks for {ok: false, error} as when the command runs by itself.)
           const msg = e instanceof Error ? e.message : String(e), asked = args.includes("--json");
-          res.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end(asked ? `${JSON.stringify({ ok: false, command: args[0], error: msg })}\n` : `${msg}\n`);
+          const env = errorEnvelope(args[0], e);
+          res.writeHead(400, { "content-type": "text/plain; charset=utf-8", "x-togeda-exit": String(ERROR_CODES[env.code].exit) }).end(asked ? `${JSON.stringify(env)}\n` : `${msg}\n`);
         }
     };
   });
@@ -7875,8 +7885,9 @@ export async function main(argv: string[]) {
   try {
     process.stdout.write((await run(argv)) + "\n");
   } catch (e) {
-    if (!argv.includes("--json")) throw e;
-    process.stdout.write(JSON.stringify({ ok: false, command: argv[0], error: e instanceof Error ? e.message : String(e) }) + "\n");
-    process.exitCode = 1;
+    const env = errorEnvelope(argv[0], e);
+    if (!argv.includes("--json")) { if (e instanceof Error) Object.assign(e, { exitCode: ERROR_CODES[env.code].exit }); throw e; }
+    process.stdout.write(JSON.stringify(env) + "\n");
+    process.exitCode = ERROR_CODES[env.code].exit;
   }
 }

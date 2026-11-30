@@ -47,6 +47,17 @@ curl -s 127.0.0.1:47870 -d '["mix", "~/Music/Togeda/Beat", "Bass", "--volume", "
 curl -s 127.0.0.1:47870 -d '{"args": ["batch", "/Users/me/Music/Togeda/Beat", "-"], "stdin": "tempo 96\nsection 9 Hook"}'
 ```
 
+**Error codes, phase, schema** (Leo 2026-11-30, the Plan row's CLI follow-up):
+a failed `--json` command answers `{ok: false, command, error, code}` and every
+failed run exits with the code's number (usage 2, not_found 3, locked 4, busy 5,
+failed 1; `web/scripts/headless/errors.ts`). A command throws `CliError(code, …)`
+where it knows why (the lock guard does); anything else is read from its words.
+A serve sends the number in `x-togeda-exit` and client.mjs exits with it.
+`togeda schema plan|error` prints the JSON Schema of `plan --json`'s result and of
+the error envelope. `plan` gives each section a `phase` from the plan's tension
+(`phaseOf` in scripts/headless/plan.ts): build (a build runs through it), peak,
+lift or drop (2 or more above or below the section before), low, steady.
+
 **Agent helpers** (Leo 2026-11-28, "do recs, 10, 9, 8"): `--json` and
 `--dry-run` on every command (`changes()` compares two looks at the project);
 `togeda diff` (Loro `forkAt` before the last runs or a time); `togeda analyze`
