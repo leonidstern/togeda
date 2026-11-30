@@ -82,7 +82,12 @@ export type FxSlot = {
    * plug-in hands back never replaces it (it holds this Mac's paths, or AUSampler's default after a missing file).
    */
   kit?: boolean;
+  /** Before surfing (Leo 2026-11-30, "save state if was changed by user so i can return to it"): its settings from
+   *  before the last preset surf that kept another sound, tweaks and all; one per slot, not a preset. */
+  was?: SurfWas | null;
 };
+/** A slot's settings as they were (preset surfing's Before surfing): by hash, else inline; its kept values; its name then. */
+export type SurfWas = { sh: string | null; st: string | null; p: Record<string, number>; name: string | null };
 /**
  * Plug-ins grouped together, as Live's Audio Effect Rack (Leo 2026-10-27;
  * macros come later). Its own map under the track key `rack:<id>` holds the
@@ -134,7 +139,9 @@ export type PresetBody = { v: 1; slots: PresetSlot[]; rack: PresetRack | null };
  * it and Compare and Back To bring it back, for collaborators too. `id` is
  * the owner's preset (null for a plug-in's own factory preset).
  */
-export type PresetRef = { id: string | null; name: string; by: string; factory?: boolean; base: PresetBody | null };
+export type PresetRef = { id: string | null; name: string; by: string; factory?: boolean; base: PresetBody | null;
+  /** A plug-in's own or library sound's folder (preset surfing opens its list there). */
+  folder?: string };
 /** Parameter values as Changed compares them: to three places. */
 const print = (b: PresetBody) => JSON.stringify([
   b.slots.map((s) => [s.plugin, s.bypass, s.look.kind, s.look.knobs,
@@ -2209,6 +2216,20 @@ export class Model {
     if (ref) m.set("preset", { ...ref, base: ref.base && { ...ref.base, slots: ref.base.slots.map((x) => ({ ...x, info: null })) } } as never);
     else m.delete("preset");
     this.doc.commit();
+  }
+  /**
+   * Preset surfing's Keep (Leo 2026-11-30): which sound the slot has now (`ref`: one of the person's presets, or a
+   * plug-in's own or library sound with `factory`) and Before surfing (`was`; undefined leaves it). No commit: the
+   * settings written next commit with it, as one step.
+   */
+  setSurfed(trackId: string, key: string, ref: PresetRef | null, was: SurfWas | null | undefined) {
+    if (this.shut(trackId)) return;
+    const m = this.fxSlot(trackId, key);
+    if (!m) return;
+    if (ref) m.set("preset", { ...ref, base: ref.base && { ...ref.base, slots: ref.base.slots.map((x) => ({ ...x, info: null })) } } as never);
+    else m.delete("preset");
+    if (was === null) m.delete("was");
+    else if (was) m.set("was", was as never);
   }
   /** One parameter, as it changes. `commit` false while a drag goes on. */
   setFxParam(trackId: string, key: string, paramId: string, v: number, commit = true) {
@@ -4352,10 +4373,11 @@ function readFx(d: LoroMap): FxSlot[] {
       folded: !!m.get("folded"),
       ...(m.get("inst") === true ? { inst: true } : {}),
       ...(m.get("kit") === true ? { kit: true } : {}),
+      was: peer.or(peer.surfWas, m.get("was"), null),
     });
   }
   const legacy = out.length ? null : peer.or(peer.legacyFx, d.get("fx"), null);
-  if (legacy) return legacy.map((s, i) => ({ ...s, stateHash: null, pos: i, params: {}, info: null, rack: null, look: { kind: null, knobs: null }, preset: null, folded: false }));
+  if (legacy) return legacy.map((s, i) => ({ ...s, stateHash: null, pos: i, params: {}, info: null, rack: null, look: { kind: null, knobs: null }, preset: null, folded: false, was: null }));
   // A slot naming a rack that is gone plays on its own.
   for (const s of out) {
     const r = s.rack ? d.get(`rack:${s.rack}`) : null;

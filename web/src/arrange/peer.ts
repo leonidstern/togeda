@@ -97,7 +97,12 @@ export const presetBody = z.object({
   rack: z.nullable(z.object({ name: z.string(), bypass: z.boolean(), showMacros: z.boolean(), macros: z.array(presetMacro).check(z.maxLength(8)) })),
 });
 export const presetRef = z.object({
-  id: z.nullable(z.string()), name: z.string(), by: z.string(), factory: z.optional(z.boolean()), base: z.nullable(presetBody),
+  id: z.nullable(z.string()), name: z.string(), by: z.string(), factory: z.optional(z.boolean()), base: z.nullable(presetBody), folder: z.optional(z.string()),
+});
+/** Before surfing (model.ts SurfWas): a slot's settings from before its last preset surf, by hash or inline. */
+export const surfWas = z.object({
+  sh: z.nullable(z.string().check(z.regex(/^[0-9a-f]{64}$/))), st: z.nullable(z.string()),
+  p: z.record(z.string(), z.number().check(z.gte(0), z.lte(1))), name: z.nullable(z.string()),
 });
 export const legacyFx = z.array(z.object({
   key: z.string(), plugin: z.string(), name: z.string(), vendor: z.string(), format: z.string(),

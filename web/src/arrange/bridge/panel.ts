@@ -103,6 +103,8 @@ export function createPluginPanel(h: PanelHost) {
   function setParam(track: string, key: string, index: number, v: number) {
     if (!h.canEdit()) return;
     const id = h.bridge.setParam(track, key, index, v);
+    // Surfing presets: a knob moves the sound only this person hears; Keep takes it with the sound (../surf.ts).
+    if (h.bridge.isSurfing(track, key)) return;
     if (id && h.autoMove?.(track, key, id, v, !ui.dragging)) {
       if (ui.dragging) dragged = { track, key, id, v };
       return;

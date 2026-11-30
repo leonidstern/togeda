@@ -142,6 +142,7 @@ endif()
 add_library(daw_bridge_core STATIC
   src/core/Bridge.cpp
   src/core/Places.cpp
+  src/core/Library.cpp
   src/core/Midi.cpp
   src/core/Chain.cpp
   src/core/Hardware.cpp
@@ -195,6 +196,8 @@ add_executable(remote-host-test tests/remote-host-test.cpp)
 target_link_libraries(remote-host-test PRIVATE daw_bridge_core)
 add_executable(uploads-test tests/uploads-test.cpp)
 target_link_libraries(uploads-test PRIVATE daw_bridge_core)
+add_executable(library-test tests/library-test.cpp)
+target_link_libraries(library-test PRIVATE daw_bridge_core)
 if(NOT WIN32)
   add_executable(app-server-test tests/app-server-test.cpp)
   target_link_libraries(app-server-test PRIVATE daw_bridge_core)

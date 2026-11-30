@@ -43,8 +43,14 @@ const message = z.discriminatedUnion("t", [
   z.object({ t: z.literal("param"), track: id, key: id, i: z.int(), id: z.optional(str), v: num, text: str, echo: z.optional(z.boolean()) }),
   z.object({ t: z.literal("dirty"), track: id, key: id }),
   z.object({ t: z.literal("state"), track: id, key: id, plugin: id, data: z.string(), params: z.optional(z.array(info)), req: z.optional(z.int()) }),
+  // Preset surfing on a card (Leo 2026-11-30): the plug-in's own presets (factory and preset files, by number), one
+  // of them or a library patch loaded into the plug-in that plays (its settings, as with "state"), and a
+  // Spectrasonics library's patches ([folder, name]) read from the library files.
+  z.object({ t: z.literal("presets"), track: id, key: id, list: z.array(z.object({ name: str, folder: str, file: z.boolean() })).check(z.maxLength(2000)), req: z.optional(z.int()) }),
+  z.object({ t: z.literal("presetLoaded"), track: id, key: id, plugin: id, data: z.string(), params: z.optional(z.array(info)), req: z.optional(z.int()) }),
+  z.object({ t: z.literal("library"), product: id, list: z.array(z.tuple([str, str])).check(z.maxLength(200_000)), req: z.optional(z.int()) }),
   // A setState the plug-in took: settings it reports after this are the new ones.
-  z.object({ t: z.literal("stateSet"), track: id, key: id }),
+  z.object({ t: z.literal("stateSet"), track: id, key: id, ok: z.optional(z.boolean()), latency: z.optional(z.number()) }),
   z.object({ t: z.literal("editor"), track: id, key: id, open: z.boolean() }),
   z.object({
     t: z.literal("stats"), cpu: num, net: z.optional(num),
