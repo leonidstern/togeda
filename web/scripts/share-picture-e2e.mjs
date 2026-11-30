@@ -106,18 +106,13 @@ await anna.click("#share-later");
 await sleep(500);
 ok("Not Now uploads nothing", await anna.evaluate(() => !__arrange.model.videoCopy() && !__arrange.pic.sharing));
 
-// Ben has no file: he can ask Anna for it.
+// Ben has no file: he can link his own (no asking Anna: Leo 2026-11-30, "remove this ask someone to share").
 const ben = await open("ben");
-await ben.waitForSelector("#picture-ask", { timeout: 15000 });
-ok("a collaborator without the file can ask for it", (await ben.textContent("#picture-ask")).startsWith("Ask "));
-await ben.click("#picture-ask");
-await ben.waitForSelector("[data-picture-asked]");
-ok("after asking, the track says so", (await ben.textContent("[data-picture-asked]")).startsWith("Asked "));
+await ben.waitForSelector("#picture-link", { timeout: 15000 });
+ok("a collaborator without the file sees Link Video… and no ask", !(await ben.isVisible("#picture-ask")) && (await ben.textContent("#picture-link")).startsWith("Link Video"));
 
-// Anna sees the ask and shares.
-await anna.waitForSelector("[data-picture-asks]", { timeout: 10000 });
-ok("the person with the file sees who asked", (await anna.textContent("[data-picture-asks]")).includes("asked for it"));
-await anna.click("#picture-share-asked");
+// Anna shares from the track's menu.
+await anna.evaluate(() => __arrange.picEdit.openShare());
 await anna.waitForSelector("#share-copy");
 const t0 = Date.now();
 await anna.click("#share-copy");

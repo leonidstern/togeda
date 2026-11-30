@@ -276,27 +276,6 @@ export function createPictureEdit(d: PictureDeps) {
     const yes = await askConfirm({ title: "Stop sharing the picture?", message: "Collaborators who don't have the video file stop seeing the picture. Their audio plays as normal. You can share it again later.", ok: "Stop Sharing", danger: true });
     if (yes) { model.setVideoCopy(null); d.invalidate(); }
   }
-  /** Ask Ana to Share: puts this person on the video's list of askers. */
-  function askToShare() {
-    if (!d.canEdit()) return;
-    model.askForVideoCopy(d.user());
-    d.invalidate();
-  }
-  /** People who asked for the picture, for someone who can share it and hasn't said Not Now to them. */
-  function asking(): string[] {
-    const v = model.video(), asks = model.videoAsks();
-    if (!v || !asks.length || !d.canEdit() || !pic.canShare() || model.videoCopy() || pic.sharing) return [];
-    let seen = 0;
-    try { seen = Number(localStorage.getItem(`daw.pictureAsks.${v.id}`) ?? 0); } catch { /* private window */ }
-    return asks.length > seen ? asks.filter((u) => u !== d.user()) : [];
-  }
-  function notNowToAsks() {
-    const v = model.video();
-    if (!v) return;
-    try { localStorage.setItem(`daw.pictureAsks.${v.id}`, String(model.videoAsks().length)); } catch { /* private window */ }
-    d.invalidate();
-  }
-
   /** Link Video…: this person's copy of the project's video. A different file can replace it, for everyone. */
   async function link() {
     const v = model.video();
@@ -891,7 +870,7 @@ export function createPictureEdit(d: PictureDeps) {
     addRow, draw, rulerTc, add, addFromLink, makePlayable, link, replace, remove, setOffset, spotVideo, goTo, openSpot, closeSpot, spotInfo, spot,
     nudgeFrame, snapFrame, nearCut, menu, setupItems, rateItems, setRate, toggleWindow, sheet, secOf, tickOf,
     versions, useVersion, versionItems, toggleLock, addGuide,
-    openShare, closeShare, shareInfo, shareCopy, stopSharing, askToShare, asking, notNowToAsks,
+    openShare, closeShare, shareInfo, shareCopy, stopSharing,
     me: () => d.user(), nameOf: d.nameOf,
     spotting: () => spotting,
   };

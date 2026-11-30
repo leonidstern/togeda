@@ -66,8 +66,6 @@ export const videoCopy = z.object({
   id: z.string(), hash: z.string().check(z.regex(/^[0-9a-f]{64}$/)), size: z.number().check(z.gt(0), z.lte(2e9)),
   w: z.int().check(z.gt(0), z.lte(4096)), h: z.int().check(z.gt(0), z.lte(4096)), by: z.string(),
 });
-/** Who asked for the copy of a video (model.ts videoAsks), at most 100 people. */
-export const videoAsk = z.object({ id: z.string(), by: z.array(z.string()).check(z.maxLength(100)) });
 /** The picture's cuts kept side by side (model.ts videoVersions), at most 50, each with its marks and copy. */
 export const videoVersions = z.array(z.object({
   v: video, cuts: z.nullable(z.array(z.number().check(z.gte(0))).check(z.maxLength(5000))), copy: z.nullable(videoCopy),

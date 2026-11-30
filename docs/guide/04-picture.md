@@ -62,8 +62,6 @@ frame-accurate. Your original stays on your computer.
 
 - **Not Now** uploads nothing. Stop sharing later with **Stop Sharing the
   Picture…** in the track's menu.
-- A collaborator without the file sees **Ask Ana to Share** on the picture
-  track. You then see who asked, with **Share…** and **Not Now**.
 - A collaborator downloads the copy once. The browser keeps it, so the next
   time the project opens the picture is there at once. The track says who
   shared it, such as **720p copy from Ana**.

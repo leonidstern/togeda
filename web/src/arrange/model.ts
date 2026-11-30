@@ -656,8 +656,8 @@ export type Video = { id: string; name: string; size: number; dur: number; w: nu
 /**
  * The 720p copy of the video that collaborators play (video design, section
  * B), uploaded only when someone with the file chose Share Copy. `id` is the
- * video it was made from; `hash` its SHA-256 in the media store. Meta keys:
- * `videoCopy` (this) and `videoAsk` (who asked for one, cleared by a copy).
+ * video it was made from; `hash` its SHA-256 in the media store. Meta key
+ * `videoCopy`.
  */
 export type VideoCopy = { id: string; hash: string; size: number; w: number; h: number; by: string };
 /**
@@ -4120,11 +4120,11 @@ export class Model {
   }
   /** Adds or replaces the project's video (null removes the picture track). One undo step. */
   setVideo(v: Video | null, rate?: Rate) {
-    if (!v) { for (const k of ["video", "videoRate", "videoAt", "videoCuts", "videoCopy", "videoAsk", "videoVersions", "videoLock", "videoGuide", "videoPops"]) this.meta.delete(k); }
+    if (!v) { for (const k of ["video", "videoRate", "videoAt", "videoCuts", "videoCopy", "videoVersions", "videoLock", "videoGuide", "videoPops"]) this.meta.delete(k); }
     else {
       this.meta.set("video", v);
       if (rate) this.meta.set("videoRate", [rate.fps, rate.df]);
-      for (const k of ["videoCuts", "videoCopy", "videoAsk"]) this.meta.delete(k);
+      for (const k of ["videoCuts", "videoCopy"]) this.meta.delete(k);
     }
     this.doc.commit();
   }
@@ -4157,18 +4157,7 @@ export class Model {
   /** Share Copy (with the copy) or Stop Sharing (null). */
   setVideoCopy(c: VideoCopy | null) {
     if (c && this.video()?.id !== c.id) return;
-    if (c) { this.meta.set("videoCopy", c); this.meta.delete("videoAsk"); } else this.meta.delete("videoCopy");
-    this.doc.commit();
-  }
-  /** Who asked for a copy of the project's video. */
-  videoAsks(): string[] {
-    const v = this.video(), a = peer.or(peer.videoAsk, this.meta.get("videoAsk"), null);
-    return v && a && a.id === v.id ? a.by : [];
-  }
-  askForVideoCopy(user: string) {
-    const v = this.video();
-    if (!v || this.videoAsks().includes(user)) return;
-    this.meta.set("videoAsk", { id: v.id, by: [...this.videoAsks(), user].slice(-100) });
+    if (c) this.meta.set("videoCopy", c); else this.meta.delete("videoCopy");
     this.doc.commit();
   }
   /** Every cut of the picture, oldest first, the playing one as it is now. */
@@ -4185,7 +4174,7 @@ export class Model {
     this.meta.set("videoVersions", [...all, { v, cuts: null, copy: null }]);
     this.meta.set("video", v);
     if (rate) this.meta.set("videoRate", [rate.fps, rate.df]);
-    for (const k of ["videoCuts", "videoCopy", "videoAsk"]) this.meta.delete(k);
+    for (const k of ["videoCuts", "videoCopy"]) this.meta.delete(k);
     this.doc.commit();
   }
   /** Plays another cut from the list, with its own cut marks and shared copy. One undo step. */
@@ -4196,7 +4185,6 @@ export class Model {
     this.meta.set("video", to.v);
     if (to.cuts) this.meta.set("videoCuts", { id: to.v.id, at: to.cuts }); else this.meta.delete("videoCuts");
     if (to.copy) this.meta.set("videoCopy", to.copy); else this.meta.delete("videoCopy");
-    this.meta.delete("videoAsk");
     this.doc.commit();
   }
   /** Lock: the picture can't be moved or re-timed until it is unlocked (Spot Video, frame rate). Shared. */
