@@ -1512,7 +1512,7 @@ let canvas!: ArrangeCanvas; // set once CanvasKit has loaded (end of this file)
 const OVERVIEW_KEY = "daw.overview";
 /** Show or hide the clip launcher beside the timeline (ui/Launcher.tsx), mine; the frame loop sees the width change. */
 function toggleLauncher() {
-  st.launcher = !launcherShown({ ...st, view: "arrange" }, sessionData.scenes().length);
+  st.launcher = !launcherShown({ ...st, view: "arrange" });
   try { localStorage.setItem(LAUNCHER_KEY, st.launcher ? "1" : "0"); } catch { /* private window */ }
   if (st.view === "session") setView("arrange");
   ui.bump();
@@ -1707,8 +1707,8 @@ function heardTick(): number {
   const L = st.loop;
   let t = model.framesToTicks(pos - lag);
   // The glide runs a little ahead of a stepping engine: it waits at the loop's end for the wrap.
-  if (L.on && L.e > L.s && !launcher.active() && model.framesToTicks(raw) < L.e) t = Math.min(t, L.e);
-  if (L.on && L.e > L.s && !launcher.active() && t < L.s && model.framesToTicks(raw) >= L.s) t = L.e - (L.s - t); // just after a wrap: still the loop's end
+  if (L.on && L.e > L.s && !launcher.playing() && model.framesToTicks(raw) < L.e) t = Math.min(t, L.e);
+  if (L.on && L.e > L.s && !launcher.playing() && t < L.s && model.framesToTicks(raw) >= L.s) t = L.e - (L.s - t); // just after a wrap: still the loop's end
   return Math.max(0, t);
 }
 
@@ -2215,6 +2215,7 @@ function frame() {
   if (playing) autoRec.tick(heard);
   scene.playhead = heard;
   scene.loop = st.loop; // a loop drag or the toolbar's loop fields move it without rebuilding the scene
+  scene.loopWait = st.loop.on && launcher.playing();
   if (playing && stopAt !== null && ph >= stopAt) { const back = playStart ?? ph; togglePlay(); locate(back); } // Play Selection's end
   if (playing) {
     // Follow (Pro Tools' Page or Continuous scrolling): page along when the playhead leaves the view, or keep it in the middle.
@@ -2794,8 +2795,9 @@ function locate(tick: number) {
   invalidate(false);
 }
 function applyLoop() {
-  // Launched clips keep their own loops, so the arrangement loop waits until Back to Arrangement.
-  engine.setLoop(st.loop.on && st.loop.e > st.loop.s && !launcher.active() && stopAt === null, model.ticksToFrames(st.loop.s), model.ticksToFrames(st.loop.e));
+  // Launched clips keep their own loops, so the arrangement loop waits while one plays; tracks the
+  // Session only left off the arrangement don't stop it (Leo 2026-11-30, "loop suddenly stopped working").
+  engine.setLoop(st.loop.on && st.loop.e > st.loop.s && !launcher.playing() && stopAt === null, model.ticksToFrames(st.loop.s), model.ticksToFrames(st.loop.e));
   invalidate(false);
 }
 
@@ -3042,7 +3044,7 @@ async function beginRecording(origin: string) {
   // Loop recording (Pro Tools, Logic, Ardour): with Loop on, each pass round
   // the loop becomes a take on its own lane; a play that starts after the loop
   // runs straight on, as playback does.
-  const looping = st.loop.on && st.loop.e > st.loop.s && !launcher.active();
+  const looping = st.loop.on && st.loop.e > st.loop.s && !launcher.playing();
   play();
   rec.tick0 = playheadTick();
   rec.loop = looping && rec.tick0 < st.loop.e ? { s: model.ticksToFrames(st.loop.s), e: model.ticksToFrames(st.loop.e) } : null;
@@ -6415,7 +6417,7 @@ const MENU_WORDS: Record<string, Pick<Command, "menuLabel" | "checked">> = {
   "tempo-track": { menuLabel: () => (tempoEdit.shown() ? "Hide Tempo Track" : "Show Tempo Track") },
   "detail-view": { menuLabel: () => (st.detailHidden ? "Show Detail View" : "Hide Detail View") },
   "overview": { menuLabel: () => (overviewOn ? "Hide Overview" : "Show Overview") },
-  "clip-launcher": { menuLabel: () => (launcherShown({ ...st, view: "arrange" }, sessionData.scenes().length) ? "Hide Clip Launcher" : "Show Clip Launcher") },
+  "clip-launcher": { menuLabel: () => (launcherShown({ ...st, view: "arrange" }) ? "Hide Clip Launcher" : "Show Clip Launcher") },
   "detail": { menuLabel: () => (st.fx ? "Show Clip View" : "Show Track View") },
   "detail-expand": { menuLabel: () => (st.rollExpanded ? "Collapse Clip View" : "Expand Clip View") },
   "view": { menuLabel: () => (st.view === "session" ? "Show Arrangement View" : "Show Session View") },
