@@ -24,6 +24,7 @@ import { ButtonMenu } from "./ContextMenu";
 import { leaveVoice, RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
 import { spoken, type Take } from "../voice";
 import { newerUrl } from "../../review/data";
+import { LISTEN } from "../listen";
 import { isLocalProject } from "../../localProjects";
 import { agentAsked, agentFailed, agentWorking, askAgent, canAskAgent, stopAgent } from "../agentAsk";
 
@@ -148,7 +149,9 @@ export function SidePanel() {
   const c = collab();
   if (!c || !c.panel) return null;
   return (
-    <aside id="panel" className="w-[300px] flex-none flex flex-col bg-side border-l border-line min-h-0 max-[699px]:absolute max-[699px]:inset-0 max-[699px]:w-auto max-[699px]:z-30 max-[699px]:border-l-0">
+    // In the listen view a phone has it under the mix, not over it (./Listen.tsx).
+    <aside id="panel" className={cx("w-[300px] flex-none flex flex-col bg-side border-l border-line min-h-0 max-[699px]:w-auto max-[699px]:border-l-0",
+      LISTEN ? "max-[699px]:flex-1 max-[699px]:border-t" : "max-[699px]:absolute max-[699px]:inset-0 max-[699px]:z-30")}>
       {c.panel === "comments" ? (c.commentsTab === "notes" ? <Notes c={c} /> : <Comments c={c} />) : <History c={c} />}
     </aside>
   );

@@ -239,7 +239,7 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
           </div>
           {r.newer && <a id="review-newer" className="text-accent no-underline" href={newerUrl(r) ?? ""}>A newer version is here: v{r.newer.n}. Open it</a>}
           <div>
-            <Scrub r={r} peaks={peaks} time={time} threads={threads} open={open} onSeek={seek} onPin={go} sections={sections} height={112} />
+            <Scrub duration={r.duration} peaks={peaks} time={time} threads={threads} open={open} onSeek={seek} onPin={go} sections={sections} height={112} />
             <div className="flex items-center justify-between pt-1 text-sm text-text3 tabular-nums">
               <span>{fmtTime(r, 0)}</span><span>{fmtTime(r, r.duration)}</span>
             </div>
@@ -279,7 +279,7 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
             <video ref={video} id="review-video" className="w-full h-full object-contain" src={mediaSrc(MEDIA, r.picture, media.picture)} muted playsInline preload="auto" crossOrigin="anonymous" />
           </div>
         )}
-        <Scrub r={r} peaks={peaks} time={time} threads={threads} open={open} onSeek={seek} onPin={go} sections={sections} height={56} />
+        <Scrub duration={r.duration} peaks={peaks} time={time} threads={threads} open={open} onSeek={seek} onPin={go} sections={sections} height={56} />
         <div className="flex items-center justify-between px-4 pt-1 tabular-nums">
           <span id="review-time" className="font-medium">{fmtTime(r, time)}{here && <span className="font-normal text-text2"> · {here}</span>}</span>
           <span className={small}>{fmtTime(r, r.duration)}</span>
@@ -368,9 +368,12 @@ function Message({ name, at, body, team, voice, voices, children }: {
   );
 }
 
-/** The mix as a scrub bar: its waveform, the comment pins above it and the playhead. Drag or tap to move. */
-function Scrub({ r, peaks, time, threads, open, onSeek, onPin, sections, height: H }: {
-  r: ReviewView; peaks: Float32Array; time: number; threads: Thread[]; open: string | null; onSeek: (s: number) => void; onPin: (t: Thread) => void;
+/** A comment's pin on the scrub bar: its number, seconds into the mix (null: the whole song) and who wrote it. */
+export type ScrubPin = { id: string; n: number; at: number | null; done: boolean; name: string; color?: string };
+
+/** The mix as a scrub bar (here, and the listen view: ../arrange/ui/Listen.tsx): its waveform, the comment pins above it and the playhead. Drag or tap to move. */
+export function Scrub<T extends ScrubPin>({ duration, peaks, time, threads, open, onSeek, onPin, sections, height: H }: {
+  duration: number; peaks: Float32Array; time: number; threads: T[]; open: string | null; onSeek: (s: number) => void; onPin: (t: T) => void;
   /** The song's sections, named under the waveform. */
   sections: { s: number; name: string }[];
   height: number;
@@ -394,7 +397,7 @@ function Scrub({ r, peaks, time, threads, open, onSeek, onPin, sections, height:
     g.scale(dpr, dpr);
     g.clearRect(0, 0, w, H);
     const css = getComputedStyle(document.documentElement);
-    const played = time / r.duration;
+    const played = time / duration;
     for (let x = 0; x < w; x += 2) {
       const i0 = Math.floor((x / w) * peaks.length), i1 = Math.max(i0 + 1, Math.floor(((x + 2) / w) * peaks.length));
       let v = 0;
@@ -403,10 +406,10 @@ function Scrub({ r, peaks, time, threads, open, onSeek, onPin, sections, height:
       g.fillStyle = x / w < played ? css.getPropertyValue("--color-track-7") : css.getPropertyValue("--color-sel");
       g.fillRect(x, (H - h) / 2, 1.5, h);
     }
-  }, [w, time, peaks, r.duration, H]);
+  }, [w, time, peaks, duration, H]);
   const toTime = (clientX: number) => {
     const rect = box.current!.getBoundingClientRect();
-    return ((clientX - rect.left) / rect.width) * r.duration;
+    return ((clientX - rect.left) / rect.width) * duration;
   };
   return (
     <div className={H > 60 ? "pt-6" : "px-4 pt-6 pb-1"}>
@@ -414,19 +417,19 @@ function Scrub({ r, peaks, time, threads, open, onSeek, onPin, sections, height:
         onPointerDown={(e) => { (e.target as HTMLElement).setPointerCapture(e.pointerId); onSeek(toTime(e.clientX)); }}
         onPointerMove={(e) => { if (e.buttons) onSeek(toTime(e.clientX)); }}>
         <canvas ref={canvas} className="block w-full" style={{ height: H }} />
-        <span className="absolute top-0 bottom-0 w-[2px] -ml-px bg-white pointer-events-none" style={{ left: `${(time / r.duration) * 100}%` }} />
+        <span className="absolute top-0 bottom-0 w-[2px] -ml-px bg-white pointer-events-none" style={{ left: `${(time / duration) * 100}%` }} />
         {threads.filter((t) => t.at !== null && !t.done).map((t) => (
           <Button key={t.id} data-pin={t.id} aria-label={`Comment ${t.n} by ${t.name}`} onPress={() => onPin(t)}
             className={cx("absolute -top-6 -translate-x-1/2 min-w-[22px] h-ctl-sm px-1 border-0 rounded-[11px_11px_11px_2px] text-ink text-xs font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
               open === t.id && "outline-2 outline-solid outline-white")}
-            style={{ left: `${((t.at ?? 0) / r.duration) * 100}%`, background: personColor(t.name) }}>{t.n}</Button>
+            style={{ left: `${((t.at ?? 0) / duration) * 100}%`, background: t.color ?? personColor(t.name) }}>{t.n}</Button>
         ))}
       </div>
       {sections.length > 0 && (
         // Each name gets its section's width, on up to two lines; one too narrow for a word shows only its line.
         <div id="review-sections" className="relative h-[30px] mt-1 overflow-hidden">
           {sections.map((x, i) => {
-            const a = x.s / r.duration, b = (sections[i + 1]?.s ?? r.duration) / r.duration;
+            const a = x.s / duration, b = (sections[i + 1]?.s ?? duration) / duration;
             return (
               <span key={i} data-section={x.name} className="absolute top-0 h-full pl-1 border-l border-sel text-micro leading-[13px] text-text2 overflow-hidden break-words"
                 style={{ left: `${a * 100}%`, width: `${(b - a) * 100}%` }}>{(b - a) * w >= 28 ? x.name : ""}</span>

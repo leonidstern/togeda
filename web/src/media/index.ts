@@ -634,6 +634,12 @@ export class MediaPipeline extends EventTarget {
     for (const [h, token] of Object.entries(tokens)) this.tokens.set(h, { token, expires });
   }
 
+  /** An address the browser's own <audio> can stream `hash` from (the listen view's mix); null without access. */
+  async streamUrl(hash: string): Promise<string | null> {
+    const token = await this.token(hash);
+    return token ? `${this.opts.media}/${hash}?t=${encodeURIComponent(token)}` : null;
+  }
+
   private async token(hash: string): Promise<string | null> {
     const t = this.tokens.get(hash);
     if (t && t.expires * 1000 > Date.now() + 60_000) return t.token;
