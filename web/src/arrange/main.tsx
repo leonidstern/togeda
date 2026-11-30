@@ -1227,7 +1227,10 @@ async function makeKit(how: "transients" | "grid" | "clips") {
   const mode = how === "transients" ? "drums" : how === "clips" ? "clips" : "chops";
   let layout: ReturnType<typeof kitLayout>, hashes: string[];
   try {
-    const audio = await Promise.all(plan.pieces.map((p) => pieceAudio(toolDeps, p)));
+    // Warped clips: their renders at the song's tempo, made first if they aren't yet.
+    const warpOf = (c: Clip) => (isWarped(c) ? engine.warps.play(media, c, warpTempoOf(c)) : null);
+    if (plan.pieces.some((p) => isWarped(p.clip))) { plan.pieces.forEach((p) => warpOf(p.clip)); await engine.warps.idle(); }
+    const audio = await Promise.all(plan.pieces.map((p) => pieceAudio(toolDeps, p, warpOf(p.clip))));
     layout = kitLayout(plan, mode, mode === "chops" ? undefined : audio.map((x) => hitSound(x.chs, RATE, x.before)));
     toast(`Making ${plural(layout.pads.length, "pad")}…`);
     hashes = await padFiles(toolDeps, layout.pads.map((p) => ({ chs: audio[plan.pieces.indexOf(p.piece)].chs, name: p.name })), first.name);

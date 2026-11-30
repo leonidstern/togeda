@@ -208,7 +208,7 @@ console.log(JSON.stringify({ frames: ${2 * SR}, onsets: (on[k] ?? []).map((t) =>
   ok(kn.every((n, i) => n.note === 36 + i && n.velocity === 127 && Math.abs(n.at - i) < 0.01) && readdirSync(join(K, "Audio Files")).filter((n) => /^kick Slice 0[1-4]\.wav$/.test(n)).length === 4, `chop n plays on key 36 + n where it was (${kn.map((n) => `${n.note}@${n.at}`).join(" ")})`);
   togeda("split", K, "snare", "--at", "1.3");
   const dk = togeda("kit", K, "snare");
-  ok(/snare Kit: 2 pads \(Perc ×2\) in AUSampler on keys 54, 56, 2 notes/.test(dk), `kit with no slicing makes a named pad of each clip (New Drum Kit: ${dk.split("\n")[0]})`);
+  ok(/snare Kit: 2 pads \(Perc ×2\) in AUSampler on keys 84-85, 2 notes/.test(dk), `kit with no slicing makes a named pad of each clip (New Drum Kit: ${dk.split("\n")[0]})`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

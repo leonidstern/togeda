@@ -40,7 +40,8 @@ pattern.forEach(([k, a], j) => {
 const clip = { span: { o: 0, n: len } };
 const pieces = pattern.map((_, j) => ({ clip, a: Math.max(0, j * step - 96), b: j + 1 < pattern.length ? (j + 1) * step - 96 : len }));
 const audio = pieces.map((p) => D.padSlice([mono], p));
-const sounds = audio.map((chs) => D.hitSound(chs, SR));
+const sounds = audio.map((chs, j) => D.hitSound(chs, SR, D.beforeOf([mono], pieces[j].a)));
+if (process.env.DEBUG) for (const s of sounds) console.log(s.label, s.db, s.decayMs, s.sweep, s.attack);
 
 const labels = sounds.map((s) => s.label).join(" ");
 ok(labels === "kick hat snare hat kick hat snare openhat", `each hit named by its sound (${labels})`);
@@ -70,6 +71,32 @@ for (let i = 0; i < len - D.PAD_FADE; i++) worst = Math.max(worst, Math.abs(sum[
 ok(worst < 1e-6, `pads back to back are the audio again, no dip at the cuts (largest difference ${worst.toExponential(1)})`);
 ok(audio[0][0].length === pieces[0].b - pieces[0].a + D.PAD_FADE && audio[7][0].length === pieces[7].b - pieces[7].a, "a pad runs PAD_FADE past its cut, the last one ends at its clip's end");
 ok(audio[0][0][0] === mono[0], "a pad on the file's start keeps its first sample (no fade-in over a hit right there)");
+
+// The slice check of 2026-11-30 on real loops: a house kick thumping at 100 Hz is a kick (not a tom), a tom at 200 Hz
+// a tom, a kick with a hat on it still a kick, and a ride cut at the next hit (436 ms on) a cymbal.
+const sweep = (n, a, f0, f1, tau) => { let ph = 0; return Float32Array.from({ length: n }, (_, i) => { const t = i / SR; ph += (2 * Math.PI * (f0 + f1 * Math.exp(-t / 0.02))) / SR; return a * Math.sin(ph) * Math.exp(-t / tau); }); };
+const house = D.hitSound([sweep(SR / 2, 0.9, 100, 120, 0.12)], SR);
+ok(house.label === "kick", `a house kick thumping at 100 Hz is a kick (${house.label}, ${house.lowHz} Hz, sub ${house.sub})`);
+const tom = D.hitSound([sweep(SR / 2, 0.8, 200, 60, 0.25)], SR);
+ok(tom.label === "tom", `a tom at 200 Hz is a tom (${tom.label}, ${tom.lowHz} Hz)`);
+const kh = sweep(SR / 2, 0.8, 60, 120, 0.15), hh = drum.hat(SR / 2, 0.9);
+const kickHat = D.hitSound([kh.map((x, i) => x + hh[i])], SR);
+ok(kickHat.label === "kick", `a kick with a hat on it is a kick (${kickHat.label}, low ${kickHat.low.toFixed(2)} in the attack, ${kickHat.lowAll.toFixed(2)} with the body)`);
+const ride = D.hitSound([drum.hat(Math.round(0.436 * SR), 0.6, 1.5)], SR);
+ok(ride.label === "cymbal", `a ride cut at the next hit, 436 ms on, is a cymbal (${ride.label}, ${ride.decayMs} ms)`);
+// A closed hat over an open hat still ringing is a hat: only what it adds rings.
+const ring = drum.hat(SR, 0.25, 0.4), ch = drum.hat(SR / 4, 0.6);
+const over = D.hitSound([ch.map((x, i) => x + ring[SR / 2 + i])], SR, [ring.slice(SR / 2 - 2048, SR / 2)]);
+ok(over.label === "hat", `a closed hat over an open hat's ring is a hat (${over.label}, ${over.decayMs} ms)`);
+
+// Alike hits cut a little differently: each note moves so its hit lands where the piece's did.
+const k1 = new Float32Array(9600), k2 = new Float32Array(9600), kk = drum.kick(9000, 0.9);
+k1.set(kk, 96); k2.set(kk.map((x) => x * 0.7), 300);
+const lagged = D.sortKit([D.hitSound([k1], SR), D.hitSound([k2], SR)], { group: true, maxKey: 120 });
+ok(lagged.pads.length === 1 && Math.abs(lagged.of[1].lag - 204) <= 2 && lagged.of[0].lag === 0, `a shared pad's note moves by its hit's place in its slice (${lagged.of[1].lag} frames, cut 204 apart)`);
+// A name's third pad and every Perc go past General MIDI's drums, on no key that names another sound.
+const kicks = D.sortKit([0, 1, 2].map((j) => ({ ...sounds[0], shape: sounds[0].shape.map((v, i) => (i === j * 5 ? v - 60 : v)) })).concat([{ ...blip }]), { group: false, maxKey: 120 });
+ok(kicks.pads.map((p) => `${p.key} ${p.name}`).join(", ") === "36 Kick, 35 Kick 2, 84 Kick 3, 85 Perc", `further pads from key ${D.KIT_MORE_KEY} (${kicks.pads.map((p) => `${p.key} ${p.name}`).join(", ")})`);
 
 // Too many sounds for the keys: a clear error, not a kit that plays wrong.
 let threw = "";

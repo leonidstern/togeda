@@ -193,10 +193,16 @@ web/src/arrange/drumSort.ts): with `--hits` (At Transients) each hit is read
 in two views, its attack and what follows (band levels of two 43 ms frames),
 less what sounded just before it (`beforeOf`: a chord or a ring under the
 hit), and named Kick, Snare, Hat, Open Hat, Tom, Cymbal or Perc from where
-its energy sits, how noisy and how long it is; names go on General MIDI's
-keys. Hits as alike as `--alike` (0.88; 1 keeps a pad a hit) with one name
-share the loudest as their pad, each note at a velocity from its level (40
-log: 127 is the pad's own level). `--every`/`--at` keep chops in order from
+its energy sits, how noisy and how long it is (a kick's pitch falls, a tom's
+holds: `sweep`; a ring cut at the next hit is extrapolated, so a ride is a
+Cymbal); names go on General MIDI's keys, a name's further pads and every
+Perc from key 84 (`KIT_MORE_KEY`). Hits as alike as `--alike` (0.88, hats and
+cymbals 0.03 more and ringing about as long; 1 keeps a pad a hit) with one
+name share the loudest as their pad, each note at a velocity from its level
+(40 log: 127 is the pad's own level) and moved by where its hit sits in its
+slice against the pad's (`attack`, `lag`). The CLI cuts pads from the file,
+so a warped clip's pads play at the file's speed (it says so); the window
+cuts them from the clip's warp render. `--every`/`--at` keep chops in order from
 key 36; no slicing names a pad a clip. On a Mac `kit` then bounces the kit
 silently and prints a check: each hit's timing (best lag within 5 ms), its
 level (first 30 ms), the whole level and the null against the audio laid
@@ -392,7 +398,8 @@ The bounce is the same audio as the app's Export (sample for sample on a
 plain mix), without plug-ins (dry) and with warped clips unwarped for now.
 `togeda-render` renders as the page's Export does (`exportView`,
 `daw::Exporter`, `daw::encode`: the mix and every stem sample for sample the
-same as the app's, mono stems for mono tracks), decodes the files on all
+same as the app's, mono stems for mono tracks without plug-ins or an
+instrument), decodes the files on all
 cores, renders stems side by side, and Audio Files' hashes are kept in
 `Bounced Files/.render/hashes.json`: 20 × 3 min, the mix in 0.9 s, all 21
 stems in 1.0 s. `TOGEDA_RENDER_TIMES=1` says where the time went.

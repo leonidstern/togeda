@@ -13,10 +13,22 @@ export type HitSound = {
   label: DrumLabel;
   /** Attack level: RMS of the first 30 ms, dB. */
   db: number;
-  /** Time from the hit's peak until it is 20 dB down, ms (the slice's length when it never is). */
+  /**
+   * Time from the hit's peak until it is 20 dB down (or down to what already rang before it), ms; when the slice
+   * ends first (a ride cut at the next hit), how long its fall from 20 to 60 ms after the peak to the slice's end
+   * would take to reach 20 dB down.
+   */
   decayMs: number;
   /** Shares of the attack's energy under 150 Hz, 150 Hz-6 kHz and over 6 kHz. */
   low: number; mid: number; high: number;
+  /** The share under 150 Hz of the attack and the body after it (a kick's weight is in its body, a hat's crack up front). */
+  lowAll: number;
+  /** Where the energy under 300 Hz peaks (attack and body), Hz. */
+  lowHz: number;
+  /** The low end's pitch fall: its mean frequency under 300 Hz in the attack over that in the body (a kick's sweep falls far, a tom rings at its pitch). */
+  sweep: number;
+  /** Where the hit starts in its slice, frames: alike hits sharing a pad are played this much apart. */
+  attack: number;
   /** The attack's spectral centroid, Hz. */
   centroid: number;
   /** How noisy the attack is, from 150 Hz to 12 kHz or from 4 to 16 kHz, whichever is noisier: spectral flatness, 0 (a pure tone) to 1 (white noise). */
@@ -68,7 +80,7 @@ export function hitSound(chs: Float32Array[], rate: number, before?: Float32Arra
     for (const ch of before) for (let i = 0; i < Math.min(N, bn); i++) bm[off + i] += ch[bn - Math.min(N, bn) + i] / before.length;
     under = power(bm, 0);
   }
-  // Level and decay from 1 ms blocks.
+  // Level from 1 ms blocks.
   const blk = Math.max(1, Math.round(rate / 1000)), blocks: number[] = [];
   for (let i = 0; i + blk <= n || (i < n && !blocks.length); i += blk) {
     let s = 0;
@@ -78,18 +90,41 @@ export function hitSound(chs: Float32Array[], rate: number, before?: Float32Arra
   const first = blocks.slice(0, 30), db = 10 * Math.log10(first.reduce((a, x) => a + Math.pow(10, x / 10), 0) / Math.max(1, first.length) + 1e-20);
   let peakAt = 0;
   for (let i = 1; i < Math.min(blocks.length, 50); i++) if (blocks[i] > blocks[peakAt]) peakAt = i;
-  let down = peakAt;
-  while (down < blocks.length && blocks[down] > blocks[peakAt] - 20) down++;
-  const decayMs = down - peakAt;
+  // Decay on 10 ms means (noise dips one block deep don't end it), down 20 dB or to what rang before the hit.
+  const mean = (a: number, b: number) => { const x = blocks.slice(Math.max(0, a), Math.max(a + 1, Math.min(blocks.length, b))); return 10 * Math.log10(x.reduce((s, v) => s + Math.pow(10, v / 10), 0) / Math.max(1, x.length) + 1e-20); };
+  let beforeDb = -200;
+  if (before && bn >= blk * 10) {
+    let e = 0;
+    const m = Math.min(bn, blk * 20);
+    for (const ch of before) for (let i = bn - m; i < bn; i++) e += (ch[i] * ch[i]) / before.length;
+    beforeDb = 10 * Math.log10(e / m + 1e-20);
+  }
+  const loudest = mean(peakAt, peakAt + 10), target = Math.max(loudest - 20, beforeDb + 3);
+  let decayMs = -1;
+  for (let i = peakAt; i + 10 <= blocks.length; i += 2) if (mean(i, i + 10) <= target) { decayMs = i - peakAt; break; }
+  if (decayMs < 0) {
+    // Cut before it fell that far: from its fall between 20 and 60 ms after the peak and the slice's last 40 ms.
+    const endAt = blocks.length - 4, early = mean(peakAt + 20, peakAt + 60), late = mean(endAt - 40, endAt);
+    const dt = endAt - 20 - (peakAt + 40);
+    decayMs = blocks.length - peakAt;
+    if (dt >= 60 && early > late) decayMs = Math.max(decayMs, Math.round(40 + (20 - (loudest - early)) / ((early - late) / dt)));
+    else if (dt >= 60) decayMs = Math.max(decayMs, 2000);
+  }
+  // Where the hit starts: its first sample a quarter of the way to its loudest in the first 50 ms.
+  let amax = 0, attack = 0;
+  for (let i = 0; i < Math.min(n, blk * 50); i++) amax = Math.max(amax, Math.abs(mono[i]));
+  while (attack < n && Math.abs(mono[attack]) < amax / 4) attack++;
   // The two views: the attack and what follows.
   const raw = power(mono, 0), p1 = Float64Array.from(raw), p2 = power(mono, N);
   if (under) for (let k = 0; k < N / 2; k++) { p1[k] = Math.max(p1[k] * 0.01, p1[k] - under[k]); p2[k] = Math.max(p2[k] * 0.01, p2[k] - under[k]); }
-  let lo = 0, mi = 0, hi = 0, wsum = 0, tot = 0, lg = 0, ar = 0, nb = 0, s90 = 0, s300 = 0, lgh = 0, arh = 0, nbh = 0;
+  let lo = 0, mi = 0, hi = 0, wsum = 0, tot = 0, lg = 0, ar = 0, nb = 0, s90 = 0, s300 = 0, lgh = 0, arh = 0, nbh = 0, la = 0, aa = 0, lowTop = 0, lowHz = 0, f1 = 0, e1 = 0, f2 = 0, e2 = 0;
   for (let k = 1; k < N / 2; k++) {
     const f = (k * rate) / N, x = p1[k];
     // The low end's weight from the attack and the body after it (a kick's sweep starts high and falls).
     if (f < 90) s90 += x + p2[k];
-    if (f < 300) s300 += x + p2[k];
+    if (f < 300) { s300 += x + p2[k]; if (x + p2[k] > lowTop) { lowTop = x + p2[k]; lowHz = f; } f1 += f * x; e1 += x; f2 += f * p2[k]; e2 += p2[k]; }
+    if (f < 150) la += x + p2[k];
+    aa += x + p2[k];
     if (f < 150) lo += x; else if (f < 6000) mi += x; else hi += x;
     wsum += f * x; tot += x;
     // Noisiness from the attack as heard (a subtracted spectrum's holes would read as tone).
@@ -102,7 +137,7 @@ export function hitSound(chs: Float32Array[], rate: number, before?: Float32Arra
   const all = lo + mi + hi || 1, centroid = tot > 0 ? wsum / tot : 0;
   const a = bandDb(p1, rate), b = bandDb(p2, rate), top = Math.max(...a);
   const shape = [...a, ...b].map((x) => Math.max(FLOOR, Math.round((x - top) * 10) / 10));
-  const s: Omit<HitSound, "label"> = { db: Math.round(db * 10) / 10, decayMs, low: lo / all, mid: mi / all, high: hi / all, centroid: Math.round(centroid), noise: Math.round(noise * 1000) / 1000, sub: s300 > 0 ? Math.round((s90 / s300) * 1000) / 1000 : 0, shape };
+  const s: Omit<HitSound, "label"> = { db: Math.round(db * 10) / 10, decayMs, low: lo / all, mid: mi / all, high: hi / all, centroid: Math.round(centroid), noise: Math.round(noise * 1000) / 1000, sub: s300 > 0 ? Math.round((s90 / s300) * 1000) / 1000 : 0, lowAll: aa > 0 ? Math.round((la / aa) * 1000) / 1000 : 0, lowHz: Math.round(lowHz), sweep: e1 > 0 && e2 > 0 && f2 > 0 ? Math.round((f1 / e1 / (f2 / e2)) * 100) / 100 : 1, attack, shape };
   return { label: drumLabel(s), ...s };
 }
 
@@ -110,12 +145,16 @@ export function hitSound(chs: Float32Array[], rate: number, before?: Float32Arra
 export const beforeOf = (src: Float32Array[], a: number): Float32Array[] => src.map((ch) => ch.slice(Math.max(0, a - N), Math.max(0, a)));
 
 /** A hit's name from where its energy sits and how long it rings. */
-export function drumLabel(s: Omit<HitSound, "label" | "shape">): DrumLabel {
-  // Low and deep is a kick; low with its weight over 90 Hz a tom.
-  if (s.low >= 0.5 || (s.low >= 0.3 && s.centroid < 300)) return s.sub >= 0.2 ? "kick" : "tom";
+export function drumLabel(s: Omit<HitSound, "label" | "shape" | "attack">): DrumLabel {
+  // Low and deep is a kick, its attack and body together (a hat on top of it is loud only in the first few ms); a
+  // floor tom sits over 90 Hz and rings at its pitch. The slice check of 2026-11-30 heard house kicks (80-96% of
+  // them under 150 Hz) called Tom by their share under 90 Hz alone: a kick's pitch falls (its sweep), so a hit over
+  // 90 Hz is a tom only when its pitch holds.
+  const low = Math.max(s.low, s.lowAll);
+  if (low >= 0.5 || (low >= 0.3 && s.centroid < 300)) return s.sub < 0.2 && s.sweep < 1.3 ? "tom" : "kick";
   // Hats and cymbals are noise up high; a high tone (a bell, a blip) is a perc.
-  if ((s.high >= 0.45 || (s.centroid > 5000 && s.low < 0.05)) && s.noise >= 0.05) return s.decayMs >= 400 ? "cymbal" : s.decayMs >= 120 ? "openhat" : "hat";
-  if (s.centroid < 900 && s.low >= 0.08) return "tom";
+  if ((s.high >= 0.45 || (s.centroid > 5000 && s.low < 0.05)) && s.noise >= 0.05) return s.decayMs >= 450 ? "cymbal" : s.decayMs >= 120 ? "openhat" : "hat";
+  if (s.centroid < 900 && (s.low >= 0.08 || s.lowHz >= 120)) return "tom";
   // A snare (or a clap) is a crack of noise over a short tone.
   if (s.centroid >= 900 && s.mid >= 0.4 && s.noise >= 0.05) return "snare";
   return "perc";
@@ -130,39 +169,59 @@ export function alikeness(x: HitSound, y: HitSound): number {
 
 /** Hits at least this alike, with the same name, are one pad (`togeda kit --alike`). */
 export const ALIKE_HITS = 0.88;
+/**
+ * Hats and cymbals are noise, so two strokes always look a little apart, and one played for another rarely nulls:
+ * they share a pad only a little more alike than drums with a tone (the slice check of 2026-11-30 heard 53 hats
+ * on 3 pads, 5 of them 3 dB off), and, when one rings past 120 ms, only when they ring about as long.
+ */
+const ALIKE_NOISE = 0.03;
+const NOISY: ReadonlySet<DrumLabel> = new Set(["hat", "openhat", "cymbal"]);
 
-/** General MIDI's keys for each name, in the order they are taken; the rest go on the first free key from 52. */
+/**
+ * General MIDI's keys for each name, in the order they are taken. A name's further pads ("Kick 3") and every Perc
+ * (no General MIDI key means "some other hit") go from key 84 up, past General MIDI's drums, so none lands on a
+ * key that names another sound (the slice check heard Kick 3 on 52, Chinese Cymbal).
+ */
 const GM: Record<DrumLabel, number[]> = {
-  kick: [36, 35], snare: [38, 40, 37, 39], hat: [42, 44], openhat: [46], tom: [45, 47, 48, 50, 43, 41],
-  cymbal: [49, 57, 51, 59, 55, 52], perc: [56, 54, 39, 37, 53, 58],
+  kick: [36, 35], snare: [38, 40], hat: [42, 44], openhat: [46], tom: [45, 47, 48, 50, 43, 41],
+  cymbal: [49, 57, 51, 59, 55, 52], perc: [],
 };
+/** The first key past General MIDI's drums. */
+export const KIT_MORE_KEY = 84;
 const WORD: Record<DrumLabel, string> = { kick: "Kick", snare: "Snare", hat: "Hat", openhat: "Open Hat", tom: "Tom", cymbal: "Cymbal", perc: "Perc" };
 const ORDER: DrumLabel[] = ["kick", "snare", "hat", "openhat", "tom", "cymbal", "perc"];
 
 export type SortedKit = {
   /** Each pad: the piece it plays (an index into the pieces given), its key, label and name ("Snare 2"). */
   pads: { piece: number; key: number; label: DrumLabel; name: string }[];
-  /** Each piece's pad and velocity. */
-  of: { pad: number; v: number }[];
+  /** Each piece's pad, velocity, and how many frames after its piece's start the pad plays so its hit lands where the piece's did. */
+  of: { pad: number; v: number; lag: number }[];
 };
 
 /**
  * Pads from the pieces' sounds: with `group`, hits as alike as `alike` (and with one name) share the loudest of
  * them as their pad, each played at a velocity from its level (40 log, AUSampler's velocity curve: 127 is the
- * pad's own level); without, a pad a piece. Keys by name on General MIDI's, beyond them the first free from 52.
+ * pad's own level); without, a pad a piece. Keys by name on General MIDI's, beyond them the first free from KIT_MORE_KEY.
  */
 export function sortKit(sounds: HitSound[], o: { group: boolean; alike?: number; maxKey: number }): SortedKit {
   const alike = o.alike ?? ALIKE_HITS;
   const groups: { label: DrumLabel; rep: number; members: number[] }[] = [];
   const order = sounds.map((_, i) => i).sort((a, b) => sounds[b].db - sounds[a].db || a - b);
   for (const i of order) {
-    const g = o.group ? groups.find((x) => x.label === sounds[i].label && alikeness(sounds[x.rep], sounds[i]) >= alike) : undefined;
+    const fits = (x: { label: DrumLabel; rep: number }) => {
+      const r = sounds[x.rep], h = sounds[i];
+      if (x.label !== h.label) return false;
+      if (!NOISY.has(h.label)) return alikeness(r, h) >= alike;
+      const long = Math.max(r.decayMs, h.decayMs);
+      return alikeness(r, h) >= Math.min(1, alike + ALIKE_NOISE) && (long < 120 || long <= 1.5 * Math.min(r.decayMs, h.decayMs));
+    };
+    const g = o.group ? groups.find(fits) : undefined;
     if (g) g.members.push(i); else groups.push({ label: sounds[i].label, rep: i, members: [i] });
   }
   // Pads by name (Kick first), then each name's pads loudest first.
   groups.sort((a, b) => ORDER.indexOf(a.label) - ORDER.indexOf(b.label) || sounds[b.rep].db - sounds[a.rep].db);
   const used = new Set<number>(), count = new Map<DrumLabel, number>();
-  const nextFree = () => { for (let k = 52; k <= o.maxKey; k++) if (!used.has(k)) return k; for (let k = 36; k < 52; k++) if (!used.has(k)) return k; return -1; };
+  const nextFree = () => { for (let k = KIT_MORE_KEY; k <= o.maxKey; k++) if (!used.has(k)) return k; for (let k = 36; k < KIT_MORE_KEY; k++) if (!used.has(k)) return k; return -1; };
   const pads: SortedKit["pads"] = [], of: SortedKit["of"] = new Array(sounds.length);
   for (const g of groups) {
     const key = GM[g.label].find((k) => !used.has(k)) ?? nextFree();
@@ -174,7 +233,10 @@ export function sortKit(sounds: HitSound[], o: { group: boolean; alike?: number;
     pads.push({ piece: g.rep, key, label: g.label, name: n === 1 ? WORD[g.label] : `${WORD[g.label]} ${n}` });
     for (const i of g.members) {
       const v = Math.round(127 * Math.pow(10, (sounds[i].db - sounds[g.rep].db) / 40));
-      of[i] = { pad, v: Math.max(1, Math.min(127, v)) };
+      // The pad's hit sits `attack` into its own slice; this piece's hit sat its own way in (the slice check heard
+      // shared pads 3-5 ms off): the note moves by the difference, at most 10 ms.
+      const lag = Math.max(-480, Math.min(480, (sounds[i].attack ?? 0) - (sounds[g.rep].attack ?? 0)));
+      of[i] = { pad, v: Math.max(1, Math.min(127, v)), lag };
     }
   }
   return { pads, of };

@@ -5491,6 +5491,9 @@ export const OPS: Record<string, Op> = {
       const made = placeKit(m, layout, hashes, { name, after: first.span.t });
       const what = padsText(layout);
       const out = [`${name}: ${layout.pads.length} pad${layout.pads.length === 1 ? "" : "s"}${what ? ` (${what})` : ""} in AUSampler ${keysText(layout)}, ${layout.notes.length} note${layout.notes.length === 1 ? "" : "s"} in #${made.clip} where the audio was (now muted)`];
+      // Pads are cut from the file as it is: a warped clip's pads play at the file's own speed (the window cuts them from its render).
+      const warped = [...new Set(plan.pieces.map((p) => p.clip))].filter((c) => c.warp?.on && c.wb && Math.abs(m.tempoMap().bpmAt(c.span.s) - c.wb) > 0.01);
+      if (warped.length) out.push(`  ${warped.map((c) => c.name).join(", ")}: warped (${warped.map((c) => `${c.wb} BPM`).join(", ")}), the pads play at the file's own speed, so hits may leave gaps or cut early; set the project's tempo to the file's first for a kit that fits`);
       if (mode !== "chops") out.push(...layout.pads.map((p) => `  ${String(p.key).padStart(3)}  ${p.name}  ${layout.notes.filter((n) => layout.pads[n.pad] === p).length} hit${layout.notes.filter((n) => layout.pads[n.pad] === p).length === 1 ? "" : "s"}`));
       // The check (Leo 2026-11-30, "recs" 3 on the Demucs page): the kit bounced, silently, against the audio it came from.
       if (f["no-check"]) out.push("  check skipped (--no-check)");

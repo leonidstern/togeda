@@ -1043,7 +1043,11 @@ follow, add one line here in the same PR.
   hit adds over what sounded before it), alike hits share a pad at their own
   velocities (`--alike`), `togeda kit` checks the kit against the audio,
   hits come from findHits (HPSS: findOnsets plus soft hits), and hits-bench
-  scores them on made-up drums and ~/.togeda/hits-takes.json.
+  scores them on made-up drums and ~/.togeda/hits-takes.json. After the
+  second Mac slice check (2026-11-30): an instrument's or plug-in track's
+  stem is stereo (`trackChannels`), a hit over 90 Hz is a Tom only when its
+  pitch holds, extra pads and Perc go from key 84, shared pads' notes move
+  to their hits, and the window slices a warped clip from its render.
 - Tempo recs (Leo 2026-11-29, "recs" 1, 4, 6 on the tempo page): `findBeats`
   reads the tempo per stretch (12 s windows, a Viterbi path, beats along the
   curve; `music` `tempoAt`), the low end's hits vote only between the pick,

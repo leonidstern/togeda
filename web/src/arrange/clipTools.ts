@@ -129,7 +129,17 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
 }
 
 /** A kit piece's audio as its pad plays it (sampler.ts padSlice: fades that cross at the cuts) and what sounded just before it (drumSort.ts beforeOf). */
-export async function pieceAudio(d: ClipToolDeps, p: KitPiece): Promise<{ chs: Float32Array[]; before: Float32Array[] }> {
+export async function pieceAudio(d: ClipToolDeps, p: KitPiece, warped?: { key: string; at: (srcFrame: number) => number } | null): Promise<{ chs: Float32Array[]; before: Float32Array[] }> {
+  if (warped) {
+    // A warped clip's pads are cut from its render at the song's tempo, so each plays as long as its hit lasts on the
+    // timeline (the slice check of 2026-11-30: an Apple Loop warped 135 to 120 BPM left gaps between unwarped pads).
+    const all = await d.media.pcm(warped.key);
+    if (all?.length) {
+      const src = p.clip.ch != null ? [all[p.clip.ch] ?? all[0]] : all.slice(0, 2), at = (f: number) => Math.round(warped.at(f));
+      const o = at(p.clip.span.o), q = { clip: { span: { o, n: at(p.clip.span.o + p.clip.span.n) - o } }, a: at(p.a), b: at(p.b) };
+      return { chs: padSlice(src, q), before: beforeOf(src, q.a) };
+    }
+  }
   const src = await played(d, p.clip);
   return { chs: padSlice(src, p), before: beforeOf(src, p.a) };
 }

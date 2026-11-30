@@ -937,16 +937,20 @@ so it sounds the same. Then move, quantize, repeat or rewrite the notes.
   the sensitivity you last used in [Quantize Audio](#quantize-audio), and
   named by its sound: Kick, Snare, Hat, Open Hat, Tom, Cymbal or Perc. The
   pads sit on the keys General MIDI uses for them (Kick on C1, Snare on D1,
-  Hat on F#1). Hits that sound alike share one pad, and each note plays it
-  at the hit's own velocity, so a busy beat comes out as a handful of pads
-  you can swap or tweak.
+  Hat on F#1); a second or third sound of one kind, and any Perc, goes from
+  C5 (84) up, so no pad lands on a key that means another drum. Hits that
+  sound alike share one pad, and each note plays it at the hit's own
+  velocity and right on the hit, so a busy beat comes out as a handful of
+  pads you can swap or tweak. Hats and cymbals share a pad only when they
+  sound very close.
 - **On Grid**: a pad for each grid line of Snap, in order from C1 (36), as
   an MPC chops a loop.
 - **New Drum Kit from Clips**: a pad for each selected clip, named by its
   sound. Use it for one-shots: a kick, a snare and a hat you've cut by hand.
 
 Each note lasts as long as its slice, and the pads crossfade where they
-meet, so the kit plays the loop back whole. The audio clips are muted, not
+meet, so the kit plays the loop back whole. A warped clip is cut from the
+audio as you hear it at the project's tempo, so its pads fit their places. The audio clips are muted, not
 deleted, so you can compare them. One Cmd+Z takes it all back. A kit holds
 up to 85 pads.
 
