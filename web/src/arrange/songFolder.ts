@@ -21,6 +21,9 @@ import { localProjects, setLocalProject } from "../localProjects";
 import { songAudioFrom, songAudioLanded } from "./songAudio";
 
 /** The song open now; null while there's none to copy (a version, a review, no name yet). */
+/** The Main a project here is an alternative of: the app keeps it in that folder's Alternatives/. */
+const altOfHere = (project: string): string | undefined => localProjects().find((p) => p.id === project)?.altOf;
+
 export type OpenSong = { project: string; name: string; doc: LoroDoc; comments: LoroDoc | null; model: Model; media: Media } | null;
 
 const PIECE = 4 << 20;       // bytes per message (bridge kSongChunk)
@@ -159,7 +162,7 @@ export class SongFolder {
   rename(project: string, name: string): Promise<void> {
     this.renamed = { project, name };
     return this.run(async () => {
-      await this.bridge.songOpen(project, name);
+      await this.bridge.songOpen(project, name, altOfHere(project));
       if (this.openFor === project) this.openName = name;
     });
   }
@@ -222,7 +225,7 @@ export class SongFolder {
     const t = Date.now();
     if (this.openFor !== s.project || this.openName !== s.name) {
       void this.run(async () => {
-        const r = await this.bridge.songOpen(s.project, s.name);
+        const r = await this.bridge.songOpen(s.project, s.name, altOfHere(s.project));
         if (this.openFor !== s.project) { this.seen = this.written = ""; this.audioAt = 0; this.held = null; }
         this.openFor = s.project;
         this.openName = s.name;
@@ -236,6 +239,8 @@ export class SongFolder {
         if (p && folderName && p.folder !== folderName) setLocalProject(s.project, { folder: folderName });
         if (p && r.locked === true && !p.locked) setLocalProject(s.project, { locked: true });
         if (p?.locked && r.locked === false) await this.bridge.songLock(s.project, true).catch(() => {});
+        // An alternative the app found by its note (an agent's `togeda alt`, a fold) is listed under its Main here too.
+        if (p && r.altOf && p.altOf !== r.altOf) setLocalProject(s.project, { altOf: r.altOf });
         opened(s.project);
       });
       return;
@@ -289,7 +294,7 @@ export class SongFolder {
       const took = await this.outside!(project, r.token, r.changed, r.audio).catch((e) => { console.warn("song folder: outside edits", e); return false; });
       // (A file whose history the song doesn't hold now isn't written over: live agent edits, "do recs" 0.)
       if (r.changed) this.held = took ? null : project;
-      if (r.audio.length) for (const h of (await this.bridge.songOpen(project, this.openName).catch(() => null))?.have ?? []) this.have.add(h);
+      if (r.audio.length) for (const h of (await this.bridge.songOpen(project, this.openName, altOfHere(project)).catch(() => null))?.have ?? []) this.have.add(h);
     }
     // Agents while the window has the project open (Leo 2026-11-28, "do recs" 2 and 3): "flush" asks for the song
     // as it is now, unsaved edits and plug-in settings included; "edit" is an agent's edits, brought in here (the
@@ -378,4 +383,19 @@ export class SongFolder {
       if (r.skipped || r.done) return;
     }
   }
+}
+
+/**
+ * Empty Trash on an alternative (rec 1): its folder in the Main's Alternatives/ goes to the Trash too. A project with
+ * a folder of its own keeps it, as before. Nothing without the app.
+ */
+export async function forgetSongFolder(project: string): Promise<void> {
+  const b = current?.bridgeNow();
+  if (b?.state === "ready") await b.songForget(project).catch(() => {});
+}
+
+/** The app here, ready: Combine into One Project (rec 5) and the folder's alternatives need it. */
+export function songFolderBridge(): BridgeClient | null {
+  const b = current?.bridgeNow();
+  return b?.state === "ready" ? b : null;
 }

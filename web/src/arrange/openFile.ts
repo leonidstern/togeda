@@ -39,11 +39,13 @@ const MAX_TRIES = 3;
 export type Offer = { token: string; name: string; audio: string[] };
 
 /** A .togeda as a separate new song on this computer, with its history, comments and sounds. */
-export async function openAsNewSong(song: SongParts, f: Offer, go: (id: string) => void): Promise<void> {
+export async function openAsNewSong(song: SongParts, f: Offer, go: (id: string) => void, same?: string): Promise<void> {
   // Its history goes in first, and only then is it a project here (Leo 2026-11-28, "do recs" 0): a project listed
   // with nothing in storage opened as a new empty one named after the file, and its folder copy then replaced the
   // file. If the history can't go in, opening fails and says why (takeOpens); nothing is listed.
-  const id = crypto.randomUUID();
+  // `same`: the app keeps this folder for that project already (cleared storage, another account on this Mac), so it
+  // stays that project instead of becoming "<name> 2" beside it (rec 6, Leo 2026-11-30).
+  const id = same ?? crypto.randomUUID();
   await seed(`daw-${id}`, song.song);
   if (song.comments) await seed(`daw-${id}-comments`, song.comments);
   const p = addLocalProject(song.name ?? f.name, id, { seeded: true });
@@ -132,7 +134,7 @@ export async function takeOpens(bridge: BridgeClient, current: string, go: (id: 
         continue;
       }
       // From another computer: a new song here with its history, comments and sounds.
-      await openAsNewSong(song, offer, go);
+      await openAsNewSong(song, offer, go, f.project && (!song.project || song.project === f.project) && !isLocalProject(f.project) ? f.project : undefined);
     } catch (e) {
       say(`Couldn't open “${f.name}”: ${e instanceof Error ? e.message : String(e)}`);
     }
