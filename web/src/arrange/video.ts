@@ -679,6 +679,8 @@ export class PictureTrack {
     this.thumbs.clear();
     this.thumbPixels = 0;
     this.thumbTries.clear();
+    this.thumbWait.clear();
+    this.wanted = [];
     this.worker?.terminate();
     this.worker = null;
     this.cutsDone = null;
@@ -901,6 +903,8 @@ export class PictureTrack {
   private thumbPixels = 0;
   /** Failed tries per frame (seeks or pictures that didn't come). */
   private thumbTries = new Map<number, number>();
+  /** When a frame that failed four times may be asked again (performance.now() ms). */
+  private thumbWait = new Map<number, number>();
   private wanted: number[] = [];
   private making = false;
   /** The size the timeline draws a tile at, in device pixels: pictures are made at it, so they are drawn 1:1. */
@@ -916,7 +920,7 @@ export class PictureTrack {
     const b = this.thumbs.get(f);
     if (b) { this.thumbs.delete(f); this.thumbs.set(f, b); } // the newest drawn go last
     const fits = b && (!w || (b.width === this.thumbW && b.height === this.thumbH));
-    if (!fits && this.state === "linked" && (this.thumbTries.get(f) ?? 0) < 8 && !this.wanted.includes(f)) {
+    if (!fits && this.state === "linked" && (this.thumbTries.get(f) ?? 0) < 8 && !((this.thumbWait.get(f) ?? 0) > performance.now()) && !this.wanted.includes(f)) {
       // What the timeline drew last is made first; older asks are dropped when it moves on.
       if (this.wanted.push(f) > 120) this.wanted.shift();
       void this.makeThumbs();
@@ -931,20 +935,21 @@ export class PictureTrack {
     let missed = false;
     try {
       while (this.wanted.length && this.url) {
-        const f = this.wanted.pop()!, w = this.thumbW, h = this.thumbH;
+        const f = this.wanted.pop()!, w = this.thumbW, h = this.thumbH, url = this.url;
         const had = this.thumbs.get(f);
         if (had && had.width === w && had.height === h) continue;
         const b = await this.grab(v, Math.max(0, (f + 0.5) / rate), 0.4 / rate, w, h);
-        if (!this.url) break;
+        if (this.url !== url) { b?.close(); break; } // the video was let go or replaced meanwhile
         if (!b) {
           // Seeks after a while paused can be slow or come back without a picture (the browser let the
           // decoder go): try again a few times rather than leave the tile empty until the next scroll.
           const n = (this.thumbTries.get(f) ?? 0) + 1;
           this.thumbTries.set(f, n);
-          if (n < 4) this.wanted.unshift(f); else missed = true;
+          if (n < 4) this.wanted.unshift(f); else { missed = true; this.thumbWait.set(f, performance.now() + 1000); }
           continue;
         }
         this.thumbTries.delete(f);
+        this.thumbWait.delete(f);
         const old = this.thumbs.get(f);
         if (old) { this.thumbs.delete(f); this.thumbPixels -= old.width * old.height; old.close(); }
         this.thumbs.set(f, b);
@@ -957,7 +962,7 @@ export class PictureTrack {
       }
     } finally { this.making = false; }
     // Frames that failed four times in a row are asked again by a draw a second from now, up to 8 tries in all.
-    if (missed) setTimeout(() => this.onThumb(), 1000);
+    if (missed) setTimeout(() => this.onThumb(), 1010);
   }
   /** The frame at `t` seconds of `v` as a w x h picture, or null when the seek or its picture didn't come. */
   private async grab(v: HTMLVideoElement, t: number, near: number, w: number, h: number): Promise<ImageBitmap | null> {
