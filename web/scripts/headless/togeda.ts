@@ -5389,12 +5389,16 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
       clearInterval(done);
       for (const x of liveHosts) { try { x.kill("SIGKILL"); } catch { /* gone */ } }
       for (const d of liveScratch) { try { rmSync(d, { recursive: true, force: true }); } catch { /* gone */ } }
-      process.exit(0);
+      process.exit(process.exitCode ?? 0);
     }, 50);
   };
   let stopping = false;
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
+  // A crash takes the same way out, so its plug-in hosts get the bounded wait and SIGKILL too.
+  const crashed = (e: unknown) => { console.error(e); process.exitCode = 1; stop(); };
+  process.on("uncaughtException", crashed);
+  process.on("unhandledRejection", crashed);
   const { createServer } = await import("node:http");
   let queue: Promise<unknown> = Promise.resolve(); // one command at a time, as from a shell
   let busy = 0, last = Date.now(), lastCommand = Date.now(), warming = false, dirty = false, noted = false;
