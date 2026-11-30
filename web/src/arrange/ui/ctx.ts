@@ -95,6 +95,8 @@ export type LocalState = {
    * project. `at`: the doc's frontiers it was made from, so later edits come into it too.
    */
   tryEdit: { edit: import("../agentEdits").AgentEdit; model: Model; at: string } | null;
+  /** Tracks and plug-ins an agent added and is still building: muted and bypassed for this person (../agentHold.ts). */
+  held: import("../agentHold").Held;
   stopTick: number;
   snap: string;
   /** What the arrows move by (Pro Tools' Nudge): "grid", a note ("16"), milliseconds ("10ms") or "frame". */

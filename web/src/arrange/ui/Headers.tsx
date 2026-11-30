@@ -359,7 +359,14 @@ function rowSig(app: ReturnType<typeof useApp>, t: Track, r: Row, auto?: Row): s
   return [model.trackStamp(), r.key, r.y, r.h, auto ? `${auto.key}:${auto.laneId}:${auto.h}` : "", t.lanes.length,
     app.selectedTracks().includes(id), st.selectedTrack === id, fx, ins, st.liveVol.get(id) ?? "", st.livePan.get(id) ?? "",
     st.takesShown.has(id), st.renaming === id, st.closedGroups.has(id), st.solo.has(id), st.armed === id,
-    st.autoMode.get(id) ?? "", app.canEdit(), bridgeSig(bridge, id), app.trackColor(t)].join("|");
+    st.autoMode.get(id) ?? "", app.canEdit(), bridgeSig(bridge, id), app.trackColor(t), heldBy(st, id)].join("|");
+}
+/** The agent still building this track (muted for now) or a plug-in it added here (bypassed for now): ../agentHold.ts. */
+function heldBy(st: ReturnType<typeof useApp>["st"], id: string): string {
+  const t = st.held.tracks.get(id);
+  if (t) return `t:${t}`;
+  for (const [k, by] of st.held.slots) if (k.startsWith(`${id}|`)) return `s:${by}`;
+  return "";
 }
 /** The plug-in host's part of a header: its state, this track's chain and the plug-ins it knows. */
 function bridgeSig(bridge: ReturnType<typeof useApp>["bridge"], id: string): string {
@@ -466,6 +473,15 @@ const TrackRow = memo(function TrackRow({ r, t, grab, dragging, auto }: { r: Row
             {/* Pro Tools' Make Inactive: the header greys out; the chip says why it's silent. */}
             {t.off && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap text-text2" data-inactive={t.id}
               data-info="Inactive: plays nothing and its plug-ins don't run, for everyone · right-click the header: Make Active">Inactive</span>}
+            {/* Something an agent added and is still building (Leo 2026-11-30): quiet for you until it's done. */}
+            {(() => {
+              const h = heldBy(st, t.id);
+              if (!h) return null;
+              const who = h.slice(2), track = h.startsWith("t:");
+              return <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px text-text2" data-held={t.id}
+                data-info={track ? `New from ${who}: muted for you while ${who} works on it, back on when it's done` : `A plug-in ${who} added: off for you while ${who} works on it, on when it's done`}>
+                {track ? `Muted while ${who} works` : `New plug-in off while ${who} works`}</span>;
+            })()}
             {/* MIDI and audio tracks hold different clips (Leo 2026-11-28): the chip says which this is. */}
             {t.midi && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-midi-track={t.id}
               data-info="MIDI track: holds MIDI clips (notes) and plays them through its instrument · audio goes on audio tracks">MIDI</span>}

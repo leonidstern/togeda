@@ -994,6 +994,12 @@ The bars an agent changed are also tinted in its color on the tracks until
 you keep or revert them, so you know where to listen. An agent's edit never lands in the middle of what you're
 doing: while you drag something or type, it waits until you let go.
 
+**Hear it when it's ready.** A track an agent adds plays muted for you while
+the agent is still working on it, and a plug-in it adds to one of your tracks
+stays off. The track's header says **Muted while Claude works**. Both come on
+when the agent is done: when its Ask Agent run ends, or once it has sent nothing
+for 10 seconds. Nobody else's playback changes and nothing is saved.
+
 **Keep playing while the agent works.** An agent's edit comes into the
 project as it plays, the way a collaborator's does: playback doesn't stop
 and nothing reloads. While it plays, the edit waits for the next bar line,

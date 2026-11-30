@@ -849,13 +849,15 @@ export async function mountCollab(h: CollabHooks) {
     if (c.reviewer || h.version) return [];
     return openAgentEdits(model.doc, project).filter((e) => !askedIn(e)).map((e) => {
       const places = editPlaces(model.doc, model, e);
-      const map = model.tempoMap(), p0 = places[0];
+      // A fader or plug-in change has the track's bars to listen to, but no pin there: pins at bar 1 piled up (Leo
+      // 2026-11-30, "why comments cluttered here").
+      const map = model.tempoMap(), p0 = places.find((x) => !x.whole);
       const where = places.slice(0, 3).map((x) => {
         const a = Math.round(map.barAt(x.s)) + 1, b = Math.round(map.barAt(x.e));
         return `${model.track(x.track)?.name ?? "a track"}, ${b > a ? `bars ${a}–${b}` : `bar ${a}`}`;
       }).join("; ");
       if (!firstSeen.has(e.id)) firstSeen.set(e.id, e.at || Date.now());
-      const anchor: Anchor = p0 ? { k: "time", s: p0.s, e: Math.max(...places.filter((x) => x.track === p0.track).map((x) => x.e)), track: p0.track } : { k: "song" };
+      const anchor: Anchor = p0 ? { k: "time", s: p0.s, e: Math.max(...places.filter((x) => x.track === p0.track && !x.whole).map((x) => x.e)), track: p0.track } : { k: "song" };
       // A project the agent made (foldBuild): one line for what it is, not every step.
       let body = `${sayEdit(e.what, model).say}${where ? `\n${where}` : ""}`;
       if (e.build) {

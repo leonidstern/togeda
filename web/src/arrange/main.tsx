@@ -81,7 +81,8 @@ import { agentHook, trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { agentLinkText } from "../agentLink";
 import { moveSongFolder, onAgentAsk, onSongFolderOpen, openSongFolderNow, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
-import { startAgentAsk } from "./agentAsk";
+import { anyAgentWorking, startAgentAsk } from "./agentAsk";
+import { heldByAgents, NOTHING_HELD } from "./agentHold";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
 import { pluginProgress, progressText, waitForPlugins, type OpenProgress } from "./openWait";
@@ -290,6 +291,7 @@ const freshState = (): LocalState => ({
   rollFocus: null,
   notesOver: null,
   tryEdit: null,
+  held: NOTHING_HELD,
   stopTick: 0,
   snap: "16",
   nudge: "grid",
@@ -1949,7 +1951,7 @@ function sceneNow(): Scene {
     strip: stripDraw(rowOf),
     // Bars an agent changed that nobody kept or reverted yet (ui/AgentBar.tsx), in the agent's color.
     tints: canEdit() ? recentAgentEdits().flatMap((e) => editPlaces(model.doc, model, e).flatMap((x) => {
-      const row = rowOf.get(x.track); return row === undefined ? [] : [{ row, s: x.s, e: x.e, color: personColor(e.by) }];
+      const row = rowOf.get(x.track); return row === undefined || x.whole ? [] : [{ row, s: x.s, e: x.e, color: personColor(e.by) }];
     })) : [],
     quant: quantDraw(rows),
     range: st.range ? { s: st.range.s, e: st.range.e, rows: rows.flatMap((r, i) => (r.kind === "track" && st.range!.tracks.includes(r.trackId) ? [i] : [])) }
@@ -2142,6 +2144,22 @@ function afterFrame() {
 /** Playing or not, as last put in the feedback trace. */
 let tracedPlay = false;
 /**
+ * What an agent added and is still building plays muted (tracks) or bypassed (plug-ins) for this person until it's
+ * done (Leo 2026-11-30, ../agentHold.ts). Read again when the project changes and every second while an agent works;
+ * true when that changed what's heard.
+ */
+function readHeld(): boolean {
+  const now = Date.now();
+  const busy = anyAgentWorking() || agentsNow().some((a) => now - a.at <= 10_000);
+  const next = busy || st.held.key ? heldByAgents(model, project, now) : NOTHING_HELD;
+  if (next.key === st.held.key) return false;
+  st.held = next;
+  bridge.held = new Set(next.slots.keys());
+  dirtyEngine = true;
+  return true;
+}
+setInterval(() => { if (readHeld()) { dirtyModel = true; ui.bump(); invalidate(); } }, 1000);
+/**
  * The project as it's heard: without an agent's edit while its card's Before is on (take A), made again when the
  * project changed since. The engine and the plug-ins both play it (Leo 2026-11-30, "not sure if before after
  * works": plug-in settings an agent changed kept playing their new values on Before).
@@ -2154,7 +2172,7 @@ function heardModel(): Model {
 function frame() {
   frameQueued = false;
   if (!canvas) return;
-  if (dirtyModel) bridge.sync(heardModel(), project, projectName());
+  if (dirtyModel) { if (readHeld()) ui.bump(); bridge.sync(heardModel(), project, projectName()); }
   if (dirtyModel) {
     dirtyModel = dirtyPresence = dirtyScene = false;
     if (canEdit() && !version && sessionData.settle()) return void invalidate(); // two clips in one slot (CD-35)
@@ -2691,7 +2709,8 @@ function frameLaunches(playing: boolean) {
 }
 /** What this browser alone hears: solo, the auditioned take, launched Session clips from `pos` on. */
 function localPlay(pos = engine.playing() ? engine.position() : model.ticksToFrames(st.stopTick)): LocalPlayState {
-  return { solo: st.solo, audition: st.audition, launch: { pieces: launcher.pieces(pos), cuts: launcher.cuts() }, notesOver: st.notesOver?.map ?? null };
+  return { solo: st.solo, audition: st.audition, launch: { pieces: launcher.pieces(pos), cuts: launcher.cuts() }, notesOver: st.notesOver?.map ?? null,
+    held: st.held.tracks.size ? new Set(st.held.tracks.keys()) : undefined };
 }
 function stop() {
   ownTransport();
