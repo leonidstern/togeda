@@ -2803,7 +2803,7 @@ export class Model {
     const node = this.trackNode(trackId), t = this.track(trackId);
     if (!node || !t || !(e > s)) return;
     for (const c of t.comps) if (c.s >= s && c.e <= e) node.data.delete(`cmp:${c.id}`);
-    node.data.set(`cmp:${newId()}`, { s: Math.max(0, Math.round(s)), e: Math.round(e), lane: laneId, at: Date.now() });
+    node.data.set(`cmp:${newId()}`, { s: Math.max(0, Math.round(s)), e: Math.round(e), lane: laneId, at: this.compStamp(trackId) });
     // The copy replaces what the track played there, its own clips too (copies a take edit kept), as Pro Tools' main playlist.
     if (laneId) { const work = this.workingClips(); this.indexWork(work, new Set()); this.clearSpan(trackId, null, s, e, new Set(), work); }
     if (commit) this.doc.commit();
@@ -2819,7 +2819,7 @@ export class Model {
     const t = this.track(track), node = this.trackNode(track);
     if (!t || !node || !(e > s)) return [];
     const used = this.compPlan(t).filter((p) => p.lane === lane && p.e > s && p.s < e).map((p) => ({ s: Math.max(p.s, s), e: Math.min(p.e, e) }));
-    for (const u of this.copyUsed(track, lane, used)) node.data.set(`cmp:${newId()}`, { s: Math.round(u.s), e: Math.round(u.e), lane: "", at: Date.now() });
+    for (const u of this.copyUsed(track, lane, used)) node.data.set(`cmp:${newId()}`, { s: Math.round(u.s), e: Math.round(u.e), lane: "", at: this.compStamp(track) });
     return used;
   }
   /** The track's own copies of a lane's audio in these ranges (fades off: the comp had none there). */
@@ -2847,7 +2847,19 @@ export class Model {
   /** No take plays between s and e: what the track has there of its own plays alone (a take dropped onto it). No commit. */
   silenceTakes(track: string, s: number, e: number) {
     const node = this.trackNode(track), t = this.track(track);
-    if (node && t?.lanes.length && e > s) node.data.set(`cmp:${newId()}`, { s: Math.round(s), e: Math.round(e), lane: "", at: Date.now() });
+    if (node && t?.lanes.length && e > s) node.data.set(`cmp:${newId()}`, { s: Math.round(s), e: Math.round(e), lane: "", at: this.compStamp(track) });
+  }
+  /**
+   * The `at` of a new take copy (`cmp:`): later than every copy the track has, and than the last one made here, even
+   * within one millisecond. Copies apply in `at` order with the id breaking ties, so two made in the same millisecond
+   * (Copy to Main, then a take edit's keepComp) applied in a random order and a take could play over its own kept
+   * copy (takes-edit-test failed about 1 run in 3, 2026-11-30).
+   */
+  private compClock = 0;
+  private compStamp(track: string): number {
+    const t = this.track(track);
+    this.compClock = Math.max(Date.now(), this.compClock + 1, ...(t?.comps ?? []).map((c) => c.at + 1));
+    return this.compClock;
   }
 
   addClip(c: { track: string; tick: number; blob: string | null; frames: number; name: string;
