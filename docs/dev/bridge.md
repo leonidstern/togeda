@@ -50,6 +50,16 @@ opened every plug-in again and iLok ran its checks for each protected one.
 asks for real ones, and helpers (scan and plug-in) end when the bridge that
 started them is gone, even with their main thread stuck in a licence window.
 
+At launch (speed fix, 2026-11-30) a project's plug-ins don't wait for the
+scan: the last scan's list is kept in the data folder's `plugin-list.json`
+(each plug-in's `Host::recipe`, so VST3 and CLAP can be made without their
+scan; `Bridge::loadKnownPlugins` `learn()`s them) and loaded before the scan
+starts; each format's results replace its part as they come (`scanning`
+stays true until the last), and a slot that failed from the old list is
+tried again then. The formats are listed side by side (a thread each), the
+first scan at user-initiated QoS, Rescan in the background. Nothing is
+opened to make the list.
+
 Offline rendering (exports, Commit) goes through `bridge.render()` in
 `web/src/arrange/bridge/client.ts`: the app loads its own copy of the
 track's chain (track id `render:<n>:<track>`) and the page streams blocks
@@ -111,7 +121,11 @@ Bridge).
 
 The Mac app is **Togeda** (Leo 2026-11-08: one app, the window inside Bridge,
 on Apple's web view; Electron was turned down for its LGPL FFmpeg). It opens
-Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`):
+Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`). On a plain
+launch or Open in Togeda's project link the window and its page are made at
+once, hidden (`TBStudio prepare`), and shown 0.3 s later as before; at login
+or for other launches nothing is made until it's shown. A newer web build
+that arrives once a page runs waits for the bar's Restart (`webReady`).
 
 - `core/AppServer.cpp` serves `Contents/Resources/web` on
   `http://127.0.0.1:47801` with `web/public/_headers`' isolation headers and
@@ -331,10 +345,13 @@ C++ engine as the page's Wasm (`engine/`, `daw::Player`, built natively with
 unit at 48 kHz float (Core Audio converts to the device's rate):
 
 - `core/NativeEngine.h`: takes the page's ESN1 snapshot (as
-  `daw_project_load` does) and `[engine source id, sha256]` pairs; a loader
-  thread decodes each file from the song's Audio Files
+  `daw_project_load` does, read once per `setSong`; each publish copies it)
+  and `[engine source id, sha256]` pairs; three loader threads (`kLoaders`)
+  decode files side by side from the song's Audio Files
   (`SongFolders::audioFile`, engine media decoders, resampled to 48 kHz,
-  whole in memory) and publishes a new snapshot as files arrive. Snapshot
+  whole in memory) and a publisher thread publishes a new snapshot with what
+  arrived, at most every 50 ms (`kPublishGap`). A file's place on disk is
+  looked up once (not on every edit); a missing one again at Play. Snapshot
   hand-over and transport as in `engine/src/arrange_main.cpp`. A file that
   isn't in the folder plays silent and is reported once; Play looks again.
 - `core/NativeOut.h`: the Mac output, or a real-time null clock
@@ -453,7 +470,15 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   slots fade in and removed ones fade out (`leaving`, `Chain::sweep`).
   Stopped in Native, the `midiThru` track's chain plays live through
   `Chain::playLive` each output block (epoch `kLiveEpoch`); live MIDI older
-  than 250 ms without blocks is dropped.
+  than 250 ms without blocks is dropped. Only while it's of use (speed fix,
+  2026-11-30): from a controller's event until 3 s after the last one
+  (`kLiveIdleMs`), and on while a note is held or the output still sounds;
+  idle, the plug-ins aren't run at all (no reset on waking: the live position
+  just waits). On the output's thread a plug-in in a helper process waits at
+  most half the output cycle (`BlockTime::deadlineNs`): a block not back by
+  then plays silence for that slot and its late answer is dropped before the
+  next block goes; MIDI and automation wait in `RemotePlugin` and go with the
+  next block sent.
 - Tests (Linux CI): `tests/native-engine-test.cpp` renders a song through
   NativeEngine in a sound card's odd buffer sizes against `daw::Player` in
   its own blocks (every sample equal) and, paced in real time, a track
@@ -808,6 +833,12 @@ page checks and a fallback to the page's own way:
   `songWritten`. core/Zip.h writes the same stored ZIP as zipwrite.ts, taking
   kept plug-in entries from the old file without reading them into the page.
   Both answer "song-changed" when the file changed outside, as `songWrite`.
+  The zip is written on the songs' worker thread (`SongWorker`, in order,
+  user-initiated QoS; `SongFolders::startAssemble`/`buildAssembly`/
+  `finishAssemble`) and a sound's last `songWrite` piece is hashed there too
+  (`placeWritten`); the main thread puts the file in place and answers when
+  it's done, and an assembly whose song file changed outside meanwhile is
+  dropped with "song-changed".
 - **Microphone in Native** (18): `setMic` gives the Bridge a HardwareHub on
   the Mac's default input (mac/HardwareMac.cpp `CoreAudioMic`, inputs only,
   its own `hardware.json` in the data folder's `mic/`; headless

@@ -42,9 +42,12 @@ extern TBStudioTest* gStudioTest;
 @interface TBStudio : NSObject
 - (instancetype)initWithURL:(NSURL*)url pairingId:(NSString*)pid token:(NSString*)token host:(id<TBStudioHost>)host;
 - (void)show;
+// The window and its front tab's page made now, not shown: the page loads while the launch goes on, so it's
+// ready when show comes. Like a closed window until then.
+- (void)prepare;
 @property(readonly) BOOL open;
-@property(readonly) NSWindow* window;    // nil until shown (tests)
-@property(readonly) WKWebView* webView;  // nil until shown (tests)
+@property(readonly) NSWindow* window;    // nil until shown or prepared (tests)
+@property(readonly) WKWebView* webView;  // nil until shown or prepared (tests)
 // Test mode: the user scripts again, with gStudioTest.scripts (next load).
 - (void)reloadScripts;
 @property(readonly) BOOL key;  // the Togeda window is the key window

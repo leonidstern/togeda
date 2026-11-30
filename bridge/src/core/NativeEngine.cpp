@@ -61,7 +61,8 @@ NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move
     // A thread that can't start leaves the ones already running joinable, and the destructor of a half-made
     // engine never runs: stop and join them here before the error goes on.
     try {
-        loaderThread_ = std::thread([this] { loader(); });
+        for (int i = 0; i < kLoaders; ++i) loaderThreads_.emplace_back([this] { loader(); });
+        publisherThread_ = std::thread([this] { publisher(); });
         linkThread_ = std::thread([this] { linkThread(); });
         pagerThread_ = std::thread([this] { pager(); });
         trimCache();  // what an earlier session left past the cap, or half written
@@ -95,7 +96,10 @@ void NativeEngine::joinWorkers() {
         quit_ = true;
     }
     wake_.notify_all();
-    if (loaderThread_.joinable()) loaderThread_.join();
+    publishWake_.notify_all();
+    for (auto& t : loaderThreads_)
+        if (t.joinable()) t.join();
+    if (publisherThread_.joinable()) publisherThread_.join();
 }
 
 NativeEngine::~NativeEngine() {
@@ -111,22 +115,34 @@ NativeEngine::~NativeEngine() {
 
 bool NativeEngine::setSong(const std::vector<uint8_t>& snapshot, const std::vector<std::pair<int, std::string>>& sources,
                            const std::map<std::string, Render>& renders) {
-    daw::Snapshot check;
-    if (!daw::readSnapshot(snapshot.data(), snapshot.size(), check)) return false;
+    // Read once: publish copies it with the sources decoded so far.
+    daw::Snapshot parsed;
+    if (!daw::readSnapshot(snapshot.data(), snapshot.size(), parsed)) return false;
     // The files it plays: its sources that are files, and the files its renders are made from.
     std::set<std::string> files;
     for (const auto& [id, key] : sources) {
         if (auto r = renders.find(key); r != renders.end()) files.insert(r->second.blob);
         else files.insert(key);
     }
+    // Looked for on disk only when not decoded, not found before and not known missing (Play looks for those
+    // again): an edit doesn't check every file of the song.
+    std::vector<std::string> look;
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        for (const auto& hash : files) {
+            if (renders.count(hash) || files_.count(hash) || failed_.count(hash)) continue;
+            if (const auto p = paths_.find(hash); p != paths_.end() && !p->second.empty()) continue;
+            look.push_back(hash);
+        }
+    }
     std::map<std::string, fs::path> found;
-    for (const auto& hash : files)
-        if (!renders.count(hash)) found[hash] = locate_ ? locate_(hash) : fs::path();
+    for (const auto& hash : look) found[hash] = locate_ ? locate_(hash) : fs::path();
     bool released = false;  // a disk-played file the song let go of: the cache may be over its cap with nothing protecting it now
     {
         std::lock_guard<std::mutex> l(mutex_);
         songGen_.fetch_add(1, std::memory_order_relaxed);
-        bytes_ = snapshot;
+        base_ = std::move(parsed);
+        hasBase_ = true;
         sourceIds_ = sources;
         renders_ = renders;
         for (auto& [hash, path] : found)
@@ -157,18 +173,22 @@ bool NativeEngine::setSong(const std::vector<uint8_t>& snapshot, const std::vect
 }
 
 void NativeEngine::publish() {
+    dirty_ = false;
+    published_ = files_.size();
+    lastPublish_ = std::chrono::steady_clock::now();
+    if (!hasBase_) return;
     auto* song = new Song();
-    if (!daw::readSnapshot(bytes_.data(), bytes_.size(), song->snapshot)) {
-        delete song;
-        return;
-    }
+    song->snapshot = base_;
     int most = -1;
     for (const auto& [id, hash] : sourceIds_) most = std::max(most, id);
     song->snapshot.sources.assign(std::size_t(most + 1), daw::Source{});
+    std::vector<std::vector<std::shared_ptr<Decoded>>> byId(std::size_t(most + 1));  // the decoded files of each source id
     for (const auto& [id, hash] : sourceIds_) {
         if (id < 0) continue;
         const auto it = files_.find(hash);
-        if (it == files_.end() || !it->second) continue;
+        if (it == files_.end()) continue;
+        if (it->second) byId[std::size_t(id)].push_back(it->second);
+        if (!it->second) continue;
         Decoded& d = *it->second;
         if (!d.pages.empty())  // from disk: the pager keeps its pages in the pool
             song->snapshot.sources[std::size_t(id)] =
@@ -182,9 +202,7 @@ void NativeEngine::publish() {
     for (const auto& c : song->snapshot.clips) {
         if (c.source < 0 || std::size_t(c.source) >= song->snapshot.sources.size() || !song->snapshot.sources[std::size_t(c.source)].pages)
             continue;
-        for (const auto& [id, key] : sourceIds_)
-            if (id == c.source)
-                if (const auto it = files_.find(key); it != files_.end()) uses_.push_back({it->second, c.start, c.length, c.offset});
+        for (const auto& d : byId[std::size_t(c.source)]) uses_.push_back({d, c.start, c.length, c.offset});
     }
     // Warped clips whose render isn't made yet play a live stream of it.
     planStreams(*song);
@@ -709,24 +727,53 @@ void NativeEngine::reclaimSlots(bool ready) {
     }
 }
 
+void NativeEngine::publishSoon() {
+    dirty_ = true;
+    publishWake_.notify_one();
+}
+
+// The loaders' results, together: at most every kPublishGap, the last one at most kPublishGap after it came.
+void NativeEngine::publisher() {
+    audio_priority::utility();
+    std::unique_lock<std::mutex> l(mutex_);
+    while (!quit_) {
+        if (!dirty_) {
+            publishWake_.wait(l);
+            continue;
+        }
+        const auto due = lastPublish_ + kPublishGap;
+        if (std::chrono::steady_clock::now() < due) {
+            publishWake_.wait_until(l, due);
+            continue;
+        }
+        publish();  // the clips with what came in play from the next block
+    }
+}
+
+// kLoaders of these, each on its own file (busy_).
 void NativeEngine::loader() {
     audio_priority::utility();  // decoding, renders and the cache: never before sound
     std::unique_lock<std::mutex> l(mutex_);
     while (!quit_) {
-        // The next file the song uses that isn't decoded or known missing; a
+        // The next file the song uses that isn't decoded, known missing or being decoded by another loader; a
         // render once the file it's made from is in.
         std::string next;
         const Render* spec = nullptr;
         for (const auto& [id, key] : sourceIds_) {
-            if (files_.count(key) || failed_.count(key)) continue;
+            if (files_.count(key) || failed_.count(key) || busy_.count(key)) continue;
             const auto r = renders_.find(key);
             if (r == renders_.end()) {
                 next = key;
                 break;
             }
             if (failed_.count(r->second.blob)) continue;  // its file isn't there: silent
-            next = files_.count(r->second.blob) ? key : r->second.blob;
-            spec = files_.count(r->second.blob) ? &r->second : nullptr;
+            if (files_.count(r->second.blob)) {
+                next = key;
+                spec = &r->second;
+                break;
+            }
+            if (busy_.count(r->second.blob)) continue;  // being decoded: its render comes after
+            next = r->second.blob;
             break;
         }
         if (!memWanted_.empty() && (next.empty() || spec)) {
@@ -735,14 +782,17 @@ void NativeEngine::loader() {
             const std::string hash = *memWanted_.begin();
             memWanted_.erase(memWanted_.begin());
             const auto it = files_.find(hash);
-            if (it == files_.end() || !it->second || memCopies_.count(hash)) continue;
+            const std::string job = "mem:" + hash;
+            if (it == files_.end() || !it->second || memCopies_.count(hash) || busy_.count(job)) continue;
             const std::shared_ptr<Decoded> d = it->second;
+            busy_.insert(job);
             l.unlock();
             auto copy = memoryCopy(*d);
             l.lock();
+            busy_.erase(job);
             if (copy && files_.count(hash)) {
                 memCopies_[hash] = std::move(copy);
-                publish();  // its streams start now
+                publishSoon();  // its streams start now
             }
             continue;
         }
@@ -757,12 +807,15 @@ void NativeEngine::loader() {
             job = *spec;
             from = files_[job.blob];
         }
+        busy_.insert(next);
         l.unlock();
         std::string error;
         std::shared_ptr<Decoded> d;
         if (spec) d = from ? render(job, error) : nullptr;
         else d = file.empty() ? nullptr : decode(file, next, error);
         l.lock();
+        busy_.erase(next);
+        wake_.notify_all();  // a loader that skipped this one (a render waiting for its file) looks again
         // The song may have changed while this ran: a result nobody asks for any more (another song's file, or a
         // render made another way) is dropped, neither kept nor counted as missing.
         bool wanted = false;
@@ -778,7 +831,7 @@ void NativeEngine::loader() {
         if (!wanted) continue;
         if (d) {
             files_[next] = std::move(d);
-            publish();  // the clips with it play from the next block
+            publishSoon();  // the clips with it play from the next block (with others that came in meanwhile)
         } else {
             failed_.insert(next);
             if (!spec) newlyMissing_.push_back(next);  // a file not in the folder (a render that fails just plays silent)
@@ -1040,6 +1093,13 @@ NativeEngine::State NativeEngine::take() {
 void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
     constexpr int B = daw::Player::kMaxBlock;
     int done = 0;
+    // Plug-ins played live while stopped (playLive) wait for their helper process at most half this cycle's time;
+    // past it they play silence for the block rather than make the whole output late.
+    int64_t liveDeadline = 0;
+    {
+        const auto half = std::chrono::nanoseconds(int64_t(5e8 * double(std::max(frames, B)) / kRate));
+        liveDeadline = std::chrono::duration_cast<std::chrono::nanoseconds>((std::chrono::steady_clock::now() + half).time_since_epoch()).count();
+    }
     // What's left of the last block first.
     while (done < frames && leftAt_ < leftN_) {
         l[done] = leftL_[leftAt_];
@@ -1176,7 +1236,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
             for (const auto& x : s.tracks)
                 if (x.link == k && k >= 0) tp = &x;
             float il[B], ir[B];
-            if (c && tp && c->playLive(il, ir, B)) {
+            if (c && tp && c->playLive(il, ir, B, liveDeadline)) {
                 // A fader or pan dragged now counts, as while playing (live drags over this snapshot).
                 const int ti0 = int(tp - s.tracks.data());
                 auto live = [&](const std::atomic<float>& x, int t, float v) {

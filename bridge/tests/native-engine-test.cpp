@@ -125,6 +125,8 @@ int main() {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     expect(missing.size() == 1 && missing[0] == kGone, "a file that isn't there is reported");
+    // Files decode side by side: the missing one can be reported before the other is in.
+    for (int i = 0; i < 400 && engine.held() < 1; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
     engine.setLoop(true, 100000, 150000);
     engine.play(0);
 
@@ -563,6 +565,7 @@ int main() {
         fx.setLinks({{0, trackChain}, {1, mainChain}});
         fx.setSong(fxSnap, {{0, kHash}, {1, kGone}});
         for (int i = 0; i < 400 && fx.take().missing.empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        for (int i = 0; i < 400 && fx.held() < 1; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         fx.setTempo(120, 4, 4);
         fx.play(0);
 
