@@ -1134,7 +1134,8 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, C.text3)); c.drawRect(ck.LTRBRect(x0, r.y, x1, r.y + 2), p);
       p.setColor(hex(ck, C.text2)); this.text(c, "Locked from Claude", Math.max(x0, 0) + 5, r.y + r.h - 8, x1 - Math.max(x0, 0) - 10, this.smallFont);
     }
-    if (t.sel) this.drawSelTime(c, t.sel.s, t.sel.e, r.y, r.y + r.h - 1, view);
+    // Selected bars: light blue thin enough that the phrase lines, words and line stay readable through it.
+    if (t.sel) { p.setColor(hex(ck, C.selTime, 0.22)); c.drawRect(ck.LTRBRect(X(t.sel.s), r.y, X(t.sel.e), r.y + r.h - 1), p); }
     for (const m of t.misses) { p.setColor(hex(ck, C.orange, 0.22)); c.drawRect(ck.LTRBRect(X(m.s), b.top - 2, X(m.e), b.bottom + 4), p); }
     // The tension line: filled under, points as squares.
     if (t.line.length) {

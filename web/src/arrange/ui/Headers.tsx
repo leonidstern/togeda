@@ -184,12 +184,12 @@ function PlanRow({ r }: { r: Row }) {
       <div className="body flex-1 min-w-0 pl-2 pr-2 pt-1 pb-1 flex flex-col gap-1">
         <div className="h-ctl-xs flex-none flex items-center gap-2 min-w-0">
           <span className="name text-sm font-medium whitespace-nowrap">Plan</span>
-          <span className="text-xs text-text2 whitespace-nowrap tabular-nums" data-plan-key>{sc ? `${scaleName(sc)} · ` : ""}{Math.round(model.bpm())}</span>
+          <span className="text-xs text-text2 whitespace-nowrap tabular-nums" data-plan-key>{sc ? `${scaleName(sc)} · ` : ""}{Math.round(model.bpm())} BPM</span>
         </div>
         <div className="flex items-center gap-2 min-w-0">
           <Select small label="Phrase" value={String(p.phrase)} isDisabled={!canEdit()} data-plan-phrase=""
             options={PHRASES.map((n) => ({ id: String(n), label: `Phrase ${n}` }))} onChange={(v) => app.plan.setPhrase(Number(v))} />
-          <span className="text-xs text-text3 whitespace-nowrap">tension</span>
+          <span className="text-xs text-text2 whitespace-nowrap">tension</span>
         </div>
       </div>
     </div>
