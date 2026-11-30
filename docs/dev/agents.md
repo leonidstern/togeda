@@ -319,7 +319,8 @@ also for one closed in the last 2 hours; names and comment words in them are
 marked as data. A run asked from a comment can't install or remove them. The
 window also says `here` (view, selection) every 5 minutes, so a long play's
 bar ticks never push them out of the tail `now` reads, and a `select` again
-when an edit moves or renames a selected clip. All of it is
+when an edit moves or renames a selected clip; a locate while stopped is a
+`position` (the playhead, never a move). All of it is
 `web/scripts/headless/now.mjs`, plain Node the launcher runs before any bundle
 or serve (about 30 ms); the window's new event fields (`open`, `here`, `view`, comment
 `by`/`text`/`thread`, select `names`) come with the web build, no app release.

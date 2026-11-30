@@ -9067,7 +9067,7 @@ function newestComment(): { thread: string; by: string; text: string } | null {
     }
     const playing = engine.playing(), at = barText(playing ? playheadTick() : st.stopTick).split(".")[0];
     if (playing !== lastPlay) { say({ t: playing ? "play" : "stop", bar: at }); lastPlay = playing; lastBar = at; }
-    else if (playing && at !== lastBar) { say({ t: "position", bar: at }); lastBar = at; }
+    else if (at !== lastBar) { say({ t: "position", bar: at }); lastBar = at; } // while stopped too: a locate
     const sel = JSON.stringify([st.selection, st.range, st.noteSel.ids.length, selectedTracks()]);
     if (sel !== lastSel) { lastSel = sel; sayWhere(); }
   }, 250);
