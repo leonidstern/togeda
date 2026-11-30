@@ -3,15 +3,14 @@
 **Get your hands on the mix.** Map the knobs, faders, buttons and pads of
 your MIDI controller to volume, pan, sends, mutes, solos, rack macros,
 plug-in knobs, clip slots, scenes and transport. With feedback on, buttons
-light up and motor faders move to match the screen. Controllers come in
-through [the Togeda app](03-togeda-app.md), so they work the same in
-Chrome, Edge, Safari and Firefox, on Mac and Windows.
+light up and motor faders move to match the screen. Controllers work in
+[the Togeda app](03-togeda-app.md), on Mac and Windows.
 
 ## Connect your controller
 
 **Plug in and play.**
 
-1. Open the Togeda app and pair it. See [The Togeda app](03-togeda-app.md).
+1. Open your project in the Togeda app. See [The Togeda app](03-togeda-app.md).
 2. Plug in your controller. It shows up by itself under **MIDI Controllers**
    in the **Audio** menu at the top right.
 

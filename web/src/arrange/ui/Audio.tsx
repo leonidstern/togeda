@@ -15,7 +15,7 @@ import { missingPlugins, songPluginCount } from "../missingPlugins";
 import { RECORDING } from "../features";
 import { isMac, keyLabel } from "../keys";
 import { dropText } from "../dropouts";
-import { BRIDGE } from "../bridge/name";
+import { BRIDGE, PLUGINS_HERE } from "../bridge/name";
 import { inApp } from "../../app";
 import { BUFFER_SIZES } from "../native";
 import type { NativeOutInfo } from "../bridge/messages";
@@ -314,7 +314,9 @@ function Plugins() {
       <section id="audio-plugins" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
         {head}
         <p className="m-0 text-text2">
-          {inApp ? "The plug-in host isn't running. Quit and open Togeda again." : `Open ${BRIDGE} to hear this project's ${n === 1 ? "plug-in" : `${n} plug-ins`}.`}
+          {inApp ? "The plug-in host isn't running. Quit and open Togeda again."
+            : PLUGINS_HERE ? `Open ${BRIDGE} to hear this project's ${n === 1 ? "plug-in" : `${n} plug-ins`}.`
+            : `This project's ${n === 1 ? "plug-in plays" : `${n} plug-ins play`} in the Togeda app. Here the tracks play without ${n === 1 ? "it" : "them"}.`}
         </p>
       </section>
     );
@@ -368,7 +370,7 @@ function MidiPorts() {
   return (
     <section id="midi-ports" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
       <span className="font-medium text-base">MIDI Controllers</span>
-      {bridge.state !== "ready" ? <p className="m-0 text-text2">Open {BRIDGE} to use them.</p>
+      {bridge.state !== "ready" ? <p className="m-0 text-text2">{PLUGINS_HERE ? `Open ${BRIDGE} to use them.` : "They work in the Togeda app."}</p>
         : !names.length ? <p className="m-0 text-text2">None connected.</p>
         : <div className="grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-1 items-center">
             <span className="text-text3">Controller</span><span className="text-text3">Use</span><span className="text-text3">Feedback</span>

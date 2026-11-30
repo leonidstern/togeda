@@ -28,7 +28,7 @@ import { RATE } from "../media";
 import { chains, exportJob } from "../prints";
 import { isHardware } from "./Hardware";
 import { holdReload } from "../../update";
-import { BRIDGE } from "../bridge/name";
+import { BRIDGE, CONNECT_BRIDGE } from "../bridge/name";
 import { useApp } from "./ctx";
 import { gbText } from "./OriginalsBar";
 import { stillQuick } from "./QuickWait";
@@ -483,7 +483,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         <span className={label}>Plug-ins</span>{seg("plugins", [["printed", "Printed", !bridgeOn], ["off", "Left Out"]], opts.plugins)}
         <span className={subRow}>{opts.plugins === "printed"
           ? `Through ${BRIDGE} first, as fast as the plug-ins go${gear ? `; ${gear} through your outboard gear in real time, so the export takes as long as the project plays` : ""}.${stems ? ` Each stem has its own track's plug-ins${fx.includes("Main") ? "; only the reference mix has Main's" : ""}.` : ""}`
-          : `Every file is dry, as if the plug-ins were off.${bridgeOn ? "" : ` Connect ${BRIDGE} to print them.`}`}</span>
+          : `Every file is dry, as if the plug-ins were off.${bridgeOn ? "" : ` ${CONNECT_BRIDGE} to print them.`}`}</span>
       </>}
       <span className={label}>{toShare ? "Sound" : "Format"}</span>{aaf
         ? segOf("format", [["int24", "24-bit WAV"]], "int24", () => {})

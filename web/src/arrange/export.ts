@@ -17,7 +17,7 @@ import type { BridgeClient } from "./bridge/client";
 import { writeMov, type MovSource } from "./movwrite";
 import { bextChunk, withChunk } from "./bwf";
 import type { Rate } from "./timecode";
-import { BRIDGE } from "./bridge/name";
+import { BRIDGE, CONNECT_BRIDGE } from "./bridge/name";
 
 export { crc32, zip };
 
@@ -375,7 +375,7 @@ async function renderFiles(ctx: ExportContext, opts: ExportOptions,
   let feed: PrintFeed | null = null;
   let tail = 0;
   if (printing) {
-    if (!ctx.bridge || ctx.bridge.state !== "ready") throw new Error(`Connect ${BRIDGE} to print the plug-ins, or choose Plug-ins: Left Out.`);
+    if (!ctx.bridge || ctx.bridge.state !== "ready") throw new Error(`${CONNECT_BRIDGE} to print the plug-ins, or choose Plug-ins: Left Out.`);
     // A video ends with the picture.
     const most = video ? 0 : opts.tail === "silent" ? TAIL_MAX : opts.tail === "2s" ? 2 * RATE : 0;
     try {

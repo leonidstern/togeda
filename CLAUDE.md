@@ -434,8 +434,11 @@ follow, add one line here in the same PR.
   toolbar comes back), Open in Togeda is `togeda-bridge://open/p/<id>`. A dev user (local stack, tests) keeps the
   editor first; `?listen` shows the view. B1 built (Leo "merge all dont wait for me"): the window is always Native, no
   Playback Engine switch; the Wasm engine plays only when Native can't start (Audio menu: why, Try Native) and while
-  a microphone take or Calibrate borrows it (`borrowBrowser` in main.tsx). Still to build: B3
-  browsers stop running plug-ins (no pairing, no Places through the app, no Chrome local network), B4 the app uploads
+  a microphone take or Calibrate borrows it (`borrowBrowser` in main.tsx). B3 built on the page: a browser never
+  reaches the app (`PLUGINS_HERE` in arrange/bridge/name.ts: the window, or a dev user for the e2e tests), so no
+  pairing, Places through the app or Chrome local network prompt; its plug-in and MIDI spots say they work in the
+  Togeda app with Open in Togeda, and the guide's pairing section is gone. The app's own pairing (Settings ›
+  Browsers) goes in the clean-up. Still to build: B4 the app uploads
   a mix with each named version, Put Online and Send for Review; B5: the browser engine gets fixes only, no features.
   Not picked (need his word): B6 new projects only in the app, B7 hiding studio tools in browsers, B8 docs leading
   with Download.
@@ -1247,8 +1250,8 @@ auto-numbered split names, and pencil waveform repair.
   bridge.yml's web job inside) signed and notarized in CI, Sparkle auto-update;
   Windows unsigned for now (SmartScreen "Run anyway"), own updater. A new DAW
   domain must also be added to `kOrigins` in `bridge/src/core/Bridge.cpp`.
-- Chrome needs Local Network Access ("Apps on device") granted for the page
-  to reach Bridge on 127.0.0.1.
+- Chrome needs Local Network Access ("Apps on device") granted for a page
+  to reach Bridge on 127.0.0.1: since B3 only the local stack's dev users do.
 
 ## Engineering notes
 
