@@ -737,7 +737,11 @@ export function behind(el: Element | null): [number, number, number, number] {
 }
 /** The first solid thing drawn over an element's middle that isn't part of it, a menu or a backdrop; null when nothing covers it. */
 function coverOf(el: Element, r: DOMRect): Element | null {
-  for (const c of document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2)) {
+  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  // Most controls are on top: the one hit test answers, without the whole stack under the point (panels-bench).
+  const top = document.elementFromPoint(x, y);
+  if (!top || top === el || el.contains(top) || top.contains(el)) return null;
+  for (const c of document.elementsFromPoint(x, y)) {
     if (c === el || el.contains(c) || c.contains(el)) return null;
     if (c.closest(POPUP)) return null;
     const cr = c.getBoundingClientRect();

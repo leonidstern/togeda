@@ -1182,7 +1182,7 @@ auto-numbered split names, and pencil waveform repair.
   Session.tsx), plus the focused, renamed or dragged one; a test or feature
   that needs an off-screen header or slot scrolls to it or reads the model,
   never the page. Session View's reads cache on `model.sessionStamp()`, so a
-  track edit doesn't re-read every Session clip. A track header redraws only when its `rowSig` (Headers.tsx) changes: anything new a header reads goes into it; Project Audio's list caches on `model.audioStamp()`.
+  track edit doesn't re-read every Session clip. A track header redraws only when its `rowSig` (Headers.tsx) changes: anything new a header reads goes into it; Project Audio's list caches on `model.audioStamp()`. Session View is built hidden once the page is idle and nothing plays, so the first Tab only shows it; `ctx.others()` is read once per task.
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never

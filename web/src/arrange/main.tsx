@@ -539,7 +539,15 @@ let hereKey = "";
 const toastListeners = new Set<(text: string) => void>();
 
 const myColor = () => PEOPLE[sync.colorIdx() % PEOPLE.length];
-const others = () => Object.entries(sync.presence.getAllStates()).filter(([k, v]) => k !== me && v) as [string, Presence][];
+// Kept until the current task ends: Session View asks once per slot (300 slots read presence 300 times, 14 ms; panels-bench).
+let othersNow: [string, Presence][] | null = null;
+const others = () => {
+  if (!othersNow) {
+    othersNow = Object.entries(sync.presence.getAllStates()).filter(([k, v]) => k !== me && v) as [string, Presence][];
+    queueMicrotask(() => { othersNow = null; });
+  }
+  return othersNow;
+};
 const trackColor = (t: { color: number }) => TRACK[((t.color % 12) + 12) % 12];
 /** A clip's color on the timeline: grey when muted (Pro Tools), its own color, else its track's. */
 const clipLook = (c: Clip, t: { color: number }) => (c.mute ? MUTED_CLIP : c.color !== undefined ? TRACK[c.color] : trackColor(t));
@@ -980,7 +988,7 @@ function openQuantize() {
 }
 
 const ctx: Ctx = {
-  ui, here, selTime, layout, rowWindow, rowWin: () => rowWin, model, sync, undo, media, bridge, fxPanel, st, rec, midi, // model, sync, undo and media change with the project (switchProject)
+  ui, here, selTime, layout, rowWindow, rowWin: () => rowWin, playing: () => engine.playing(), model, sync, undo, media, bridge, fxPanel, st, rec, midi, // model, sync, undo and media change with the project (switchProject)
   undoTo,
   collab: () => collab,
   rows: () => rows,

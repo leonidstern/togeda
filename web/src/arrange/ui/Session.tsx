@@ -114,7 +114,21 @@ export function SessionView() {
   // Once opened it stays in the page, hidden, so Tab doesn't build 500 slots again (test rerun P1);
   // hidden, it keeps what it drew instead of following every change.
   const shown = useRef<React.ReactElement<{ hidden?: boolean }> | null>(null);
-  if (!on) return shown.current && cloneElement(shown.current, { hidden: true });
+  // Built once, hidden, while the page is idle and nothing plays, so even the first Tab only shows it
+  // (panels-bench: 340 ms for the first open on an M5 Max at 100 tracks, 26 ms for the next ones).
+  const [early, setEarly] = useState(false);
+  useEffect(() => {
+    if (on || early || shown.current) return;
+    let timer = 0, idle = 0;
+    const go = () => {
+      if (app.playing() || document.hidden) { timer = window.setTimeout(go, 2000); return; }
+      if ("requestIdleCallback" in window) idle = requestIdleCallback(() => setEarly(true), { timeout: 2000 });
+      else setEarly(true);
+    };
+    timer = window.setTimeout(go, 2500);
+    return () => { clearTimeout(timer); if (idle) cancelIdleCallback(idle); };
+  }, [on, early]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!on && (shown.current || !early)) return shown.current && cloneElement(shown.current, { hidden: true });
   const returns = model.returns();
   const cols: Col[] = [
     ...model.tracks().map((t, i) => ({ id: t.id, kind: "audio" as const, name: t.name, color: trackColor(t), label: String(i + 1), t }))
@@ -124,19 +138,19 @@ export function SessionView() {
   const scenes = session.data.scenes();
   const addReturn = returns.length < MAX_RETURNS;
   const width = cols.length * (COL + GAP) + (addReturn ? ADD_RETURN + GAP : 0) + MAIN + 16;
-  // The columns kept: near the view, the focused slot's, and one holding the keyboard's focus.
+  // The columns kept: near the view (half a screen past each edge), the focused slot's, and one holding the keyboard's focus.
   const colOn = cols.map((c, i) => {
     const x = 8 + i * (COL + 4);
-    return (x + COL >= win.x - win.w && x <= win.x + 2 * win.w + WIN_STEP) || c.id === st.slot?.track || c.id === focusCol.current;
+    return (x + COL >= win.x - win.w / 2 && x <= win.x + 1.5 * win.w + WIN_STEP) || c.id === st.slot?.track || c.id === focusCol.current;
   });
   const sceneOn = scenes.map((sc, i) => {
     const y = HEAD_H + i * (SLOT_H + 4);
-    return (y + SLOT_H >= win.y - win.h && y <= win.y + 2 * win.h + WIN_STEP) || sc.id === st.slot?.scene || st.sessionRename === `scene:${sc.id}`;
+    return (y + SLOT_H >= win.y - win.h / 2 && y <= win.y + 1.5 * win.h + WIN_STEP) || sc.id === st.slot?.scene || st.sessionRename === `scene:${sc.id}`;
   });
   const each = (f: (c: Col) => React.ReactNode) => kept(cols, colOn, (n) => n * COL + (n - 1) * 4, (c) => f(c), "w");
   // On a short window the mixer gives way, so two rows of slots always show (test rerun U4).
   const mixerH = boxH ? Math.max(MIXER_MIN, Math.min(st.sessionMixerH, boxH - HEAD_H - 2 * (SLOT_H + 3) - 5 - 29)) : st.sessionMixerH;
-  return shown.current = (
+  shown.current = (
     <section id="session" aria-label="Session View" className="flex-1 min-w-0 flex flex-col bg-lane">
       {/* One scroll box for both directions: the column heads stick to its top, the mixer to its
           bottom and the Main column to its right edge, so they stay in view however wide the set is.
@@ -209,6 +223,7 @@ export function SessionView() {
       </div>
     </section>
   );
+  return on ? shown.current : cloneElement(shown.current, { hidden: true });
 }
 
 const WIN_STEP = 256; // the view's scroll, rounded down: the kept columns and scenes change every 256 px

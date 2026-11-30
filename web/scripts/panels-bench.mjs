@@ -34,6 +34,8 @@ await page.evaluate(([n, scenes]) => {
   m.doc.commit();
 }, [TRACKS, SCENES]);
 await page.waitForFunction((n) => document.querySelectorAll("#header-rows .th[data-track]").length >= Math.min(n, 8), TRACKS, { timeout: 30000 });
+// Session View builds itself hidden once the page is idle (Session.tsx): out of the cases' way.
+await page.waitForFunction(() => !!document.querySelector("#session[hidden]"), null, { timeout: 30000 }).catch(() => console.log("Session View wasn't built ahead"));
 await page.waitForTimeout(1500);
 
 const cdp = await page.context().newCDPSession(page);
@@ -129,7 +131,20 @@ await measure("scroll the tracks (wheel) over the headers", "frame", () => wheel
 // ---------- Session View ----------
 await page.mouse.click(5, 5);
 await page.evaluate(() => document.activeElement?.blur?.());
-await measure("open Session View (first time)", "press", async () => { await page.evaluate(() => __arrange.act.setView("session")); await sleep(800); return 1; });
+// Also the time you wait: from the press to the frame that shows it.
+let shownIn = 0;
+await measure("open Session View (first time)", "press", async () => {
+  shownIn = await page.evaluate(async () => {
+    const t0 = performance.now();
+    __arrange.act.setView("session");
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return performance.now() - t0;
+  });
+  await sleep(800);
+  return 1;
+});
+console.log(`  shown after ${shownIn.toFixed(0)} ms`);
+results["open Session View (first time), shown after"] = { per: "press", n: 1, busy: shownIn, longest: 0 };
 await page.waitForSelector("#session [data-slot]");
 const sessionNodes = await nodes();
 console.log(`Session View: ${sessionNodes} elements, ${await page.evaluate(() => document.querySelectorAll("#session [data-slot]").length)} slots in the page`);
