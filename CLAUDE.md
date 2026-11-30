@@ -94,6 +94,14 @@ follow, add one line here in the same PR.
   the engine jobs run only when engine/ changed (smoke reads the cache);
   artifacts keep 1 day (optimize baselines 30); Clean storage (manual)
   deletes old artifacts and caches.
+- CI on the Mac Studio (Leo 2026-11-30, "move ci to mac studio", then
+  "do recs": option 1): GitHub's self-hosted runner under its own hidden
+  user `togeda-ci` (`.github/runner/install-mac.sh`); jobs go there while the
+  repo variable `CI_RUNNER` is `togeda-mac` (`runs-on: ${{ vars.CI_RUNNER ||
+  'ubuntu-latest' }}`), else GitHub. Windows, the CLI's Linux tools and
+  optimize.yml stay on GitHub. Workflow steps stay portable (no apt-get
+  without a check, `shasum -a 256`, no `stat -c` / `base64 -w0`) and a native
+  build's cache key names `runner.os` (docs/dev/setup.md).
 - **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
   keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests and
   the 43 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)

@@ -19,7 +19,8 @@ use tokio::sync::{Mutex, RwLock};
 
 pub enum Auth {
     Dev,
-    Jwt(Jwks),
+    // boxed: on macOS Jwks takes the enum past clippy's 200-byte large_enum_variant limit
+    Jwt(Box<Jwks>),
 }
 
 /// Why `identify` failed: the caller's token (sign in again), or our side
@@ -177,10 +178,10 @@ impl Auth {
         match std::env::var("SUPABASE_URL") {
             Ok(url) if !url.is_empty() => {
                 let url = url.trim_end_matches('/').to_string();
-                Auth::Jwt(Jwks::new(
+                Auth::Jwt(Box::new(Jwks::new(
                     format!("{url}/auth/v1/.well-known/jwks.json"),
                     format!("{url}/auth/v1"),
-                ))
+                )))
             }
             _ => {
                 // Dev sign-in trusts a URL parameter: never on a deployed service.
