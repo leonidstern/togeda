@@ -136,9 +136,9 @@ function WordsBody({ q, close }: { q: Extract<Question, { kind: "words" }>; clos
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (v.trim()) close(v.trim()); }}>
       <h2 className="m-0 text-title font-medium">{q.title}</h2>
-      <div className="flex flex-wrap gap-1" role="group" aria-label="Quick words">
+      {q.words.length > 0 && <div className="flex flex-wrap gap-1" role="group" aria-label="Quick words">
         {q.words.map((w) => <Push key={w} small data-word={w} onPress={() => close(w)}>{w}</Push>)}
-      </div>
+      </div>}
       <label className="flex flex-col gap-1 text-sm text-text2">
         <span>{q.label}</span>
         <input name="answer" autoFocus value={v} maxLength={400} className={cx(fieldClass, "w-full")} onChange={(e) => setV(e.target.value)} />

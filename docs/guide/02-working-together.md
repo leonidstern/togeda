@@ -296,8 +296,8 @@ right-click.
 
 ![The Plan row's menu](images/plan-menu.png)
 
-- **Ask Claude about Bars…** opens quick words (**More energy**,
-  **Simpler**, **Like the reference**, **Try another**) or a line you type.
+- **Ask Claude about Bars…** opens a line where you type what you want
+  there.
   In the Togeda app the ask goes straight to Claude. While Claude works, the
   bars glow in its color and show where the edit will land. In a browser,
   the ask is a comment for **@Claude**.

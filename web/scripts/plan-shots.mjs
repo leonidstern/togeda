@@ -61,7 +61,7 @@ console.log("saved", `${OUT}plan-menu.png`);
 
 // The Ask Claude sheet from that item.
 await page.getByText("Ask Claude about Bars 9-16", { exact: false }).first().click();
-await page.waitForSelector('[aria-label="Quick words"]', { timeout: 5000 });
+await page.waitForSelector('input[name="answer"]', { timeout: 5000 });
 await page.waitForTimeout(400);
 await page.screenshot({ path: `${OUT}plan-ask.png` });
 console.log("saved", `${OUT}plan-ask.png`);

@@ -431,7 +431,7 @@ let planEdit = newPlanEdit();
 /** Ask Claude about bars (the Plan row): quick words or a line, posted as a comment on those bars and, in the Togeda app, sent to the agent. */
 async function askClaude(from: number, to: number): Promise<string | null> {
   if (!collab) return null;
-  const words = await askWords({ title: `Ask Claude about Bars ${from}-${to}`, words: ["More energy", "Simpler", "Like the reference", "Try another"], label: "Or type what you want there" });
+  const words = await askWords({ title: `Ask Claude about Bars ${from}-${to}`, words: [], label: "What you want there" }); // no quick words (Leo 2026-11-30, "no need")
   if (!words) return null;
   const map = model.tempoMap(), s = map.tickOfBar(from - 1), e = map.tickOfBar(to);
   const app = canAskAgent(), body = app ? words : `@Claude ${words}`;

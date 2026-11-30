@@ -1113,7 +1113,7 @@ follow, add one line here in the same PR.
   teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
   `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),
   one tension line (dashed: what `check --mix` heard), Phrase 4/8/16/32, Locked from Claude (`togeda` refuses
-  an agent's run there), select bars → Ask Claude about Bars… (quick words), This Is What a Word Means…
+  an agent's run there), select bars → Ask Claude about Bars… (a typed line; quick words dropped, Leo "no need"), This Is What a Word Means…
   (`togeda words`), a Words list in Notes, ask words kept with Keep/Revert (`taste words`); `togeda plan`.
   Words and intent only: no parameter mapping, vector lanes or XY pads (Leo: "automation ruined idea"), no
   who-plays ticks; chords only where the plan moves (not universal for electronic music).
