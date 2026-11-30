@@ -16,6 +16,16 @@ possibility"): docs, README and intro pages present Togeda as working on your
 computer first (the Mac app: no account, projects on the Mac) and online when
 you share (Share › Put Online and Share); studio.togeda.app in a browser is
 the other way in, where projects are online from the start.
+Mac first (Leo 2026-11-30, "focus on mac version for now, no need windows and
+linux, linux only cli"): the Togeda app is Mac only for now. The Windows app
+is paused: its code stays (`bridge/src/win`, WASAPI, `web/src/winBar.ts`) but
+nobody builds, releases, fixes or extends it unless Leo asks (the Bridge run's
+`windows` box builds it as a check, never published; bridge.togeda.app keeps
+serving the last Windows build with no updates). There is no Linux app; Linux
+is only for the `togeda` CLI (its npm tools for linux-x64/arm64, cli-package.yml)
+and the core tests those tools need (bridge.yml's Linux job). Docs, the
+download page and the page's download link offer the Mac app only; Windows
+keys in the guide stay for browsers on Windows.
 
 Keep this file current: when Leo makes a decision that later work must
 follow, add one line here in the same PR.
@@ -30,7 +40,7 @@ follow, add one line here in the same PR.
   and `Togeda-windows.zip`, guide chapter 03-togeda-app.md). "Bridge" stays
   only as the code's name (folder, classes, `togeda-bridge://`,
   bridge.togeda.app, Windows registry and data folder). Page text says "the
-  Togeda app" ("Open Togeda App", "Download Togeda for Mac/Windows") through
+  Togeda app" ("Open Togeda App", "Download Togeda for Mac") through
   `web/src/arrange/bridge/name.ts`; the Togeda window never offers to
   download or open the app it is, and calls the part that runs plug-ins
   "Plug-ins" ("the plug-in host" in sentences).
@@ -88,7 +98,7 @@ follow, add one line here in the same PR.
 - Smallest Actions use (Leo 2026-11-29, "cut it to smallest possible", "and
   clean actions storage"): open pull requests as **drafts** (they run
   nothing), push freely, mark ready once when done; nothing of Bridge runs
-  on main: the Mac and Windows app release is a manual Bridge run on main
+  on main: the Mac app release is a manual Bridge run on main
   (start it when Leo wants a Bridge change out); Deploy staging redeploys
   only the Railway services whose code changed (a manual run deploys all);
   the engine jobs run only when engine/ changed (smoke reads the cache);
@@ -807,7 +817,7 @@ follow, add one line here in the same PR.
   writes `hangs.log` in Bridge's data folder (`bridge/src/mac/AppBasics.mm`).
   Files of 30 s or more stream from disk (OPFS, a 192 MB page cache, see
   docs/dev/architecture.md); warped and Session View clips stay in memory.
-- Togeda for Windows (Leo 2026-11-10, Windows spec page 1xmZ2NTWVfCHM7XthLX9kn):
+- Togeda for Windows (paused 2026-11-30, see Mac first at the top; Leo 2026-11-10, Windows spec page 1xmZ2NTWVfCHM7XthLX9kn):
   no code signing and no ASIO, ever unless he asks ("dont want sign any";
   picks 9c, 4d, 5b). W1 ("go recs"): the window is WebView2 (1a), the
   page's own menu row is the title bar with minimize, maximize and close
@@ -1297,7 +1307,7 @@ auto-numbered split names, and pencil waveform repair.
   pause: wait, don't change code.
 - The Togeda app (bridge/): Mac build (Togeda.app, with the web build from
   bridge.yml's web job inside) signed and notarized in CI, Sparkle auto-update;
-  Windows unsigned for now (SmartScreen "Run anyway"), own updater. A new DAW
+  Windows paused (unsigned, own updater; last build stays on the site). A new DAW
   domain must also be added to `kOrigins` in `bridge/src/core/Bridge.cpp`.
 - Chrome needs Local Network Access ("Apps on device") granted for a page
   to reach Bridge on 127.0.0.1: since B3 only the local stack's dev users do.

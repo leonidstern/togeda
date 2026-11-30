@@ -1,7 +1,11 @@
 # Building the Togeda app (bridge/)
 
-`bridge/` is the desktop app, called just **Togeda** on Mac and Windows (Leo
-2026-11-09, "rename app to just Togeda, without bridge"; it was Togeda Bridge).
+`bridge/` is the desktop app, called just **Togeda** (Leo 2026-11-09, "rename
+app to just Togeda, without bridge"; it was Togeda Bridge). It ships for the Mac
+only for now (Leo 2026-11-30): the Windows app's code stays but isn't built or
+released (bridge.yml's `windows` box builds it as a check), and Linux builds
+only the `togeda` CLI's tools (`togeda-render`, `daw-bridge-headless`) and the
+headless tests.
 "Bridge" stays the code's name for the part that hosts plug-ins for the
 browser: the folder, class names, `togeda-bridge://`, bridge.togeda.app, the
 Windows registry key and data folder `Togeda Bridge` (so settings carry over). The
@@ -23,7 +27,7 @@ wrong type reads as its default and never ends the process.
 |---|---|
 | Server, pairing, chains, plug-in scan, Places, updates | `bridge/src/core` (shared by every platform) |
 | Mac app (AU, VST3, CLAP; Sparkle updates; scan helper) | `bridge/src/mac` |
-| Windows app (VST3, CLAP; own updater) | `bridge/src/win` |
+| Windows app (VST3, CLAP; own updater), paused | `bridge/src/win` |
 | Headless build for tests and CI | `bridge/src/headless` |
 
 Plug-in scanning (`core/Scan.cpp`): VST3 bundles with a

@@ -280,7 +280,8 @@ variable decides where jobs go:
   `@claude`, `/review` and Clean storage run on the Mac Studio.
 - Empty or deleted: everything runs on GitHub as before, no code change.
 
-Always on GitHub: the Bridge's Windows build, the CLI's Linux tools
+Always on GitHub: the Bridge's Windows build (paused: only when its box is
+ticked), the CLI's Linux tools
 (`cli-package.yml` linux and try-linux) and `optimize.yml` (valgrind's
 instruction counts need Linux). With the Mac off or asleep, jobs wait in the
 queue until it's back (up to a day); clear the variable to send them to
@@ -311,7 +312,7 @@ CI runs only the quick checks (unit tests, builds, smoke, two-browser sync and
 the audio pipeline), so Actions minutes go further. Draft pull requests run
 nothing: push to a draft while you work and mark it ready once, which runs CI
 one time. Deploy staging sends only the Railway services whose code changed;
-the Mac and Windows apps build only in a manual Bridge run (docs/dev/bridge.md);
+the Mac app builds only in a manual Bridge run (docs/dev/bridge.md; Windows is paused);
 Actions › Clean storage › Run workflow deletes old artifacts and caches. Everything heavier runs on
 your own Mac with one command:
 

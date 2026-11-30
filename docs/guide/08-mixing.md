@@ -538,9 +538,9 @@ Audio menu then says when it did. Dropouts while nothing plays don't count.
 
 ### Native playback (Togeda app)
 
-**Play straight to your sound output.** The Togeda app on a Mac or Windows
-plays your project in the app itself, straight to your computer's sound
-output: Core Audio on a Mac, WASAPI on Windows. There's nothing to set up.
+**Play straight to your sound output.** The Togeda app plays your project
+in the app itself, straight to your Mac's sound output through Core Audio.
+There's nothing to set up.
 
 - If Native can't start (no sound output, say), the window plays the project
   in its web engine instead, and the Audio menu says why with **Try Native**.
@@ -592,20 +592,6 @@ and Safe, as Pro Tools' H/W Buffer Size. It's in the Audio menu, and in
 The Audio menu shows the latency it makes, the output device, and the
 dropouts the app heard while playing: the computer running out of time,
 plug-ins coming back late, and long files not read in time.
-
-**Low Latency on Windows.** Windows shares your output with every other app
-by default, and so does Togeda. Turn on **Low Latency (Exclusive)** in the
-Audio menu to give the output to Togeda alone, as a DAW's exclusive mode
-does:
-
-- Smaller Buffer Sizes open up, down to what your output allows.
-- Other apps go quiet while Togeda has the output. Turn it off to hear them
-  again.
-- When the output can't do it, Togeda plays shared and says why: another
-  app has it to itself, Windows' Sound settings don't allow it (the
-  output's **Advanced** tab, **Exclusive Mode**), or the output can't run
-  at 48 kHz.
-- Togeda remembers it on this PC. It starts off.
 
 ### Record from your interface
 

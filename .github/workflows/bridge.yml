@@ -8,10 +8,18 @@
 # notarized when the signing secrets are set); on Windows the same test and a
 # zipped "Togeda.exe" (not code signed yet: SmartScreen asks first).
 #
+# Mac first (Leo 2026-11-30, "focus on mac version for now, no need windows and
+# linux, linux only cli"): the release is the Mac app only. The Windows job
+# runs only when a hand-started run ticks `windows` (a check, never
+# published), and the publish job carries the last Windows build and its feed
+# over unchanged, so old links and installed Windows apps keep working without
+# updates. The Linux job stays: it tests the core that the togeda CLI's Linux
+# tools (togeda-render, daw-bridge-headless) are built from.
+#
 # Updates: with the SPARKLE_PRIVATE_KEY secret both apps get the matching
 # public key; the Mac app checks https://bridge.togeda.app/appcast.xml
 # (Sparkle) and the Windows app windows.json there (src/win/Updater.cpp). On
-# main the publish job signs both builds with the key (Ed25519, as Sparkle's
+# main the publish job signs the Mac build with the key (Ed25519, as Sparkle's
 # sign_update does) and puts them there with the feeds. The site also keeps
 # the latest builds at /Togeda-macos.zip and /Togeda-windows.zip,
 # with a download page (bridge/site/index.html) at its root; the old
@@ -26,9 +34,9 @@
 #
 # Smallest Actions use (Leo 2026-11-29, "cut it to smallest possible"; macOS
 # minutes count 10x, Windows 2x): a pull request that is ready (not a draft)
-# gets the Linux job, and nothing runs on a push to main. The macOS and
-# Windows apps are built and published only when started by hand (Actions ›
-# Bridge › Run workflow, on main): that is the app release.
+# gets the Linux job, and nothing runs on a push to main. The Mac app is built
+# and published only when started by hand (Actions › Bridge › Run workflow, on
+# main): that is the app release.
 name: Bridge
 
 on:
@@ -37,8 +45,8 @@ on:
     paths: ["bridge/**", ".github/workflows/bridge.yml"]
   workflow_dispatch:
     inputs:
-      windows_only:
-        description: Build and check only the Windows app (no macOS build)
+      windows:
+        description: Also build and check the Windows app (paused, never published)
         type: boolean
         default: false
 
@@ -101,7 +109,7 @@ jobs:
           rm -f seed key.der
 
   windows:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && inputs.windows
     needs: [key, web]
     runs-on: windows-2022
     defaults:
@@ -221,7 +229,7 @@ jobs:
           retention-days: 1
 
   macos:
-    if: github.event_name != 'pull_request' && !inputs.windows_only
+    if: github.event_name != 'pull_request'
     needs: [key, web]
     runs-on: ${{ vars.CI_RUNNER || 'macos-15' }}
     env:
@@ -371,10 +379,11 @@ jobs:
           path: dist/Togeda-macos.zip
           retention-days: 1
 
-  # main only: sign both builds and publish them with their feeds.
+  # main only: sign the Mac build and publish it with its feed; the last
+  # Windows build and windows.json are carried over as they are.
   publish:
     if: github.ref == 'refs/heads/main' && needs.key.outputs.ed != ''
-    needs: [key, linux, macos, windows]
+    needs: [key, linux, macos]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -383,10 +392,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Togeda-macos
-          path: dl
-      - uses: actions/download-artifact@v4
-        with:
-          name: Togeda-windows
           path: dl
       - name: Sign, publish and check
         env:
@@ -411,12 +416,14 @@ jobs:
           mkdir -p site
           cp dl/Togeda-macos.zip "site/Togeda-$VERSION.zip"
           cp dl/Togeda-macos.zip site/Togeda-macos.zip
-          cp dl/Togeda-windows.zip site/Togeda-windows.zip
-          unzip -j -o dl/Togeda-windows.zip "*Togeda.exe" -d win
-          cp "win/Togeda.exe" "site/Togeda-$VERSION.exe"
+          # Windows is paused: keep what the site serves now (no new build, no update).
+          curl -fsSo site/Togeda-windows.zip "$SITE/Togeda-windows.zip" || rm -f site/Togeda-windows.zip
+          if curl -fsSo site/windows.json "$SITE/windows.json"; then
+            EXE="$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' site/windows.json)"
+            curl -fsSo "site/${EXE##*/}" "$EXE" || rm -f site/windows.json
+          else rm -f site/windows.json; fi
           sed "s/__VERSION__/$VERSION/" bridge/site/index.html > site/index.html
           MAC_SIG="$(sign "site/Togeda-$VERSION.zip")"
-          WIN_SIG="$(sign "site/Togeda-$VERSION.exe")"
           rm -f "$KEY" sig.bin
           cat > site/appcast.xml <<XML
           <?xml version="1.0" encoding="utf-8"?>
@@ -435,16 +442,13 @@ jobs:
             </channel>
           </rss>
           XML
-          printf '{"build":%s,"version":"%s","url":"%s","size":%s,"sig":"%s"}\n' "$BUILD" "$VERSION" \
-            "$SITE/Togeda-$VERSION.exe" "$(wc -c < "site/Togeda-$VERSION.exe" | tr -d ' ')" "$WIN_SIG" > site/windows.json
           printf '/appcast.xml\n  Cache-Control: no-cache\n/windows.json\n  Cache-Control: no-cache\n/Togeda-macos.zip\n  Cache-Control: no-cache\n/Togeda-windows.zip\n  Cache-Control: no-cache\n' > site/_headers
           printf '/Togeda-Bridge-macos.zip /Togeda-macos.zip 301\n/Togeda-Bridge-windows.zip /Togeda-windows.zip 301\n' > site/_redirects
-          cat site/appcast.xml site/windows.json
+          cat site/appcast.xml
           npx --yes wrangler@4.153.0 pages project create togeda-bridge --production-branch main || true
           npx --yes wrangler@4.153.0 pages deploy site --project-name togeda-bridge --branch main --commit-dirty=true
           for i in 1 2 3 4 5 6; do
-            if curl -fsS "$SITE/appcast.xml" | grep -q "<sparkle:version>$BUILD</sparkle:version>" &&
-               curl -fsS "$SITE/windows.json" | grep -q "\"build\":$BUILD,"; then exit 0; fi
+            if curl -fsS "$SITE/appcast.xml" | grep -q "<sparkle:version>$BUILD</sparkle:version>"; then exit 0; fi
             sleep 10
           done
           echo "$SITE doesn't list build $BUILD"; exit 1

@@ -1,12 +1,11 @@
-// What the page calls the plug-in host: the Togeda app, on a Mac and on
-// Windows (Leo 2026-11-08, one Mac app; 2026-11-09, "rename app to just
+// What the page calls the plug-in host: the Togeda app, Mac only for now (Leo
+// 2026-11-30; 2026-11-08, one Mac app; 2026-11-09, "rename app to just
 // Togeda, without bridge"). Inside the Togeda window it's simply the app's
 // plug-ins (Bridge redesign rec 5): "Plug-ins · 214" in the info bar, "the
 // plug-in host" in sentences, and the window never offers to download or open
 // the app it is (./../../app.ts inApp).
 
 import { inApp } from "../../app";
-import { isMac } from "../keys";
 
 /**
  * Plug-ins run only in the Togeda app (B3, Leo 2026-11-30, "browser will be now just for listening mostly or
@@ -36,8 +35,11 @@ export const BRIDGE_TITLE = inApp ? "Plug-ins" : "Togeda App";
 export const CONNECT_BRIDGE = PLUGINS_HERE ? `Connect ${BRIDGE}` : "Open the project in the Togeda app";
 /** After "… runs in the Togeda app.": how to get there. */
 export const REACH_BRIDGE = PLUGINS_HERE ? "Connect to it in Track View." : "Open the project there with Open in Togeda.";
-/** Where to get it (docs/guide/03-togeda-app.md). The old Togeda-Bridge-*.zip links redirect here. */
-export const BRIDGE_ZIP = `https://bridge.togeda.app/Togeda-${isMac ? "macos" : "windows"}.zip`;
+/**
+ * Where to get it (docs/guide/03-togeda-app.md): the Mac app, on every system (Leo 2026-11-30, "focus on mac version
+ * for now, no need windows"). The old Togeda-Bridge-*.zip links redirect here.
+ */
+export const BRIDGE_ZIP = "https://bridge.togeda.app/Togeda-macos.zip";
 /** The download link's words. */
-export const BRIDGE_DOWNLOAD = isMac ? "Download Togeda for Mac" : "Download Togeda for Windows";
-export const BRIDGE_GET = isMac ? "Get Togeda for Mac" : "Get Togeda for Windows";
+export const BRIDGE_DOWNLOAD = "Download Togeda for Mac";
+export const BRIDGE_GET = "Get Togeda for Mac";

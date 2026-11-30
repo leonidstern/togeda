@@ -25,9 +25,9 @@ play it. After that, Togeda opens the project you had open last. Your
 plug-ins are ready to use. See [Togeda on your
 Mac](03-togeda-app.md#togeda-on-your-mac).
 
-**In a browser, on Windows or any other computer:** open
-**https://studio.togeda.app** and sign in. See [Sign in](#sign-in). On
-Windows, [the Togeda app](03-togeda-app.md) runs your plug-ins.
+**In a browser, on any computer:** open **https://studio.togeda.app** and
+sign in. See [Sign in](#sign-in). Plug-ins run in [the Togeda
+app](03-togeda-app.md) on a Mac.
 
 ## On your computer first, online when you share
 
