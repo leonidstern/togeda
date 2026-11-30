@@ -10,7 +10,7 @@
 import { askText, askWords } from "../ui/ask";
 import { PIN, RULER_H, planBox, type PlanDraw, type Row } from "./canvas";
 import type { Model } from "./model";
-import { addExample, energyBars, LINE_KINDS, LINES, type LineKind, locksIn, notesWords, wordOf, misses, phraseCeil, phraseFloor, PHRASES, readPagePlan, setLock, writePlan, type EnergyMark, type PagePlan } from "./plan";
+import { addExample, energyBars, LINE_KINDS, LINES, type LineKind, phraseCeilIn, phraseFloorIn, setLinePoints, locksIn, notesWords, wordOf, misses, PHRASES, readPagePlan, setLock, writePlan, type EnergyMark, type PagePlan } from "./plan";
 import type { LocalState, MenuEntry } from "./ui/ctx";
 import { C } from "../palette";
 
@@ -30,7 +30,7 @@ export type PlanDeps = {
 };
 
 /** The Plan row's height: sections, marks, then the tension line. */
-export const PLAN_H = 88;
+export const PLAN_H = 100; // 88 + a second line for vibe words that don't fit beside the name (critics' rec 4)
 const GRAB = 6;
 /** An ask's usual time (measured on a Mac Studio 2026-11-30: 17-30 s on Sonnet): for "lands at bar". */
 const ASK_S = 25;
@@ -64,12 +64,34 @@ export function createPlanEdit(d: PlanDeps) {
   const map = () => model.tempoMap();
   const tickOf = (bar: number) => map().tickOfBar(bar - 1);
   const barOf = (tick: number) => Math.floor(map().barAt(Math.max(0, tick)) + 1e-9) + 1;
+  /** Phrase lines from each section's start (rec 6). */
+  const starts = () => model.markers().map((m) => barOf(m.tick));
+  const pFloor = (bar: number) => phraseFloorIn(bar, starts(), plan().phrase);
+  const pCeil = (bar: number) => phraseCeilIn(bar, starts(), plan().phrase);
+  /**
+   * Whether the project changed since the mix was heard (critics' rec 7): the doc's heads when a new `heard` first
+   * shows here, against the heads now. A reload counts the heard as fresh.
+   */
+  let heardBase: { at: number; heads: string } | null = null;
+  const heads = () => JSON.stringify(model.doc.frontiers());
+  function heardState(): { at: number; stale: boolean } | null {
+    const h = plan().heard;
+    if (!h) { heardBase = null; return null; }
+    if (!heardBase || heardBase.at !== h.at) heardBase = { at: h.at, heads: heads() };
+    return { at: h.at, stale: heads() !== heardBase.heads };
+  }
+  /** The song's last bar: the clips' end, or the plan's last point or mark (rec 10: the line stops there). */
+  function songBar(p: PagePlan): number {
+    let end = 0;
+    for (const c of model.clips()) end = Math.max(end, model.clipEnd(c));
+    return Math.max(1, end > 0 ? barOf(end - 1) : 0, ...p.energy.map((e) => e.to ?? e.from), ...p.marks.map((m) => m.bar));
+  }
   /** The last bar to draw: past the clips, the plan's points and marks, and a phrase or two beyond. */
   function lastBar(p: PagePlan): number {
     let end = 0;
     for (const c of model.clips()) end = Math.max(end, model.clipEnd(c));
     const bars = Math.max(barOf(end), ...p.energy.map((e) => e.to ?? e.from), ...p.marks.map((m) => m.bar), ...p.locks.map((l) => l.to), p.phrase);
-    return phraseCeil(bars + 1, p.phrase) + p.phrase - 1;
+    return pCeil(bars + 1) + p.phrase - 1;
   }
   /** The energy marks as the line's points: a mark with a level (a build has none of its own). */
   const points = (p: PagePlan) => p.energy.map((e, i) => ({ i, e })).filter((x) => x.e.level !== "build");
@@ -83,8 +105,10 @@ export function createPlanEdit(d: PlanDeps) {
   function draw(rows: Row[]): PlanDraw | null {
     const row = rows.findIndex((r) => r.kind === "plan");
     if (row < 0) return null;
-    const p = plan(), n = lastBar(p), energy = shownEnergy(p);
-    const { level } = energyBars(energy, n);
+    const p = plan(), n = songBar(p), energy = shownEnergy(p);
+    const { level, build } = energyBars(energy, n);
+    const builds: { s: number; e: number }[] = [];
+    build.forEach((on, i) => { if (!on) return; const last = builds[builds.length - 1]; if (last && last.e === tickOf(i + 1)) last.e = tickOf(i + 2); else builds.push({ s: tickOf(i + 1), e: tickOf(i + 2) }); });
     const line: [number, number][] = [];
     if (energy.length) for (let b = 1; b <= n; b++) {
       const lv = level[b - 1];
@@ -95,14 +119,14 @@ export function createPlanEdit(d: PlanDeps) {
     }
     const heard = p.heard ? p.heard.tension.flatMap((v, i): [number, number][] => (v === null ? [] : [[tickOf(i + 1), v], [tickOf(i + 2), v]])) : null;
     const phraseTicks: number[] = [];
-    for (let b = 1; b <= n; b += p.phrase) phraseTicks.push(tickOf(b));
+    for (let b = 1, last = lastBar(p); b <= last; b++) if (pFloor(b) === b) phraseTicks.push(tickOf(b));
     const sections = model.markers().map((m, i, all) => ({ s: m.tick, e: all[i + 1]?.tick ?? tickOf(n + 1), name: m.name, vibe: p.vibes[m.id] ?? "" }));
     const work = (st.planAsks as PlanAsk[]).filter((a) => d.working(a.thread)).map((a) => {
       const secs = Math.round((Date.now() - a.at) / 1000), left = Math.max(1, ASK_S - secs);
       let land: number | null = null;
       if (d.playing()) {
         const now = d.playhead(), [sn, sd] = model.sigAt(now), bps = map().bpmAt(now) / 60 / ((sn * 4) / sd);
-        land = tickOf(phraseCeil(barOf(now) + Math.ceil(left * bps) + 1, p.phrase));
+        land = tickOf(pCeil(barOf(now) + Math.ceil(left * bps) + 1));
       }
       return { s: tickOf(a.from), e: tickOf(a.to + 1), color: d.agentColor(), land,
         label: land !== null ? `Claude working · lands at bar ${barOf(land)} · about ${left} s` : `Claude working · ${secs} s` };
@@ -110,6 +134,8 @@ export function createPlanEdit(d: PlanDeps) {
     keepTicking(work.length > 0);
     return {
       row, sections, phraseTicks, heard,
+      stale: heardState()?.stale ?? false,
+      look: { color: d.agentColor(), low: LINES[p.line].low, high: LINES[p.line].high, builds },
       marks: p.marks.map((m) => ({ tick: tickOf(m.bar), text: m.text, miss: p.heard?.marks[String(m.bar)] === false })),
       line, pts: points({ ...p, energy }).map(({ i, e }) => ({ i, tick: tickOf(e.from), level: e.level as number })),
       misses: misses(energyBars(p.energy, n).level, p.heard).map((m) => ({ s: tickOf(m.from), e: tickOf(m.to + 1) })),
@@ -141,11 +167,11 @@ export function createPlanEdit(d: PlanDeps) {
     }
     return best;
   }
-  const snapBar = (bar: number, free: boolean) => (free ? bar : phraseFloor(bar, plan().phrase));
+  const snapBar = (bar: number, free: boolean) => (free ? bar : pFloor(bar));
   const sectionAt = (tick: number) => [...model.markers()].reverse().find((m) => m.tick <= tick) ?? null;
   /** The mark whose pin is under x (the square and a few px round it). */
   const pinAt = (x: number) => plan().marks.find((m) => { const px = xOf(tickOf(m.bar)); return x >= px - 3 && x <= px + PIN + 3; }) ?? null;
-  const markAt = (bar: number) => { const p = plan(); return p.marks.find((m) => m.bar === phraseFloor(bar, p.phrase) || m.bar === bar) ?? null; };
+  const markAt = (bar: number) => { const p = plan(); return p.marks.find((m) => m.bar === pFloor(bar) || m.bar === bar) ?? null; };
 
   // ---------- Pointer ----------
 
@@ -165,8 +191,8 @@ export function createPlanEdit(d: PlanDeps) {
     const pin = !ev.shiftKey && zone(r, y) === "marks" ? pinAt(x) : null;
     if (pin) { if (d.canEdit()) void editMark(pin.bar); else d.toast(`Bar ${pin.bar}: ${pin.text}`); return true; }
     // Anything else selects bars, on phrase lines (Shift: any bar).
-    const bar = barOf(tick), p = plan();
-    const a = ev.shiftKey ? bar : phraseFloor(bar, p.phrase), b = ev.shiftKey ? bar : phraseCeil(bar + 1, p.phrase) - 1;
+    const bar = barOf(tick);
+    const a = ev.shiftKey ? bar : pFloor(bar), b = ev.shiftKey ? bar : pCeil(bar + 1) - 1;
     sel = { a, b, x0: x, moved: false };
     st.planSel = { from: a, to: b };
     d.invalidate(false);
@@ -189,9 +215,9 @@ export function createPlanEdit(d: PlanDeps) {
     if (sel) {
       if (!sel.moved && Math.abs(x - sel.x0) < 3) return null;
       sel.moved = true;
-      const p = plan(), bar = barOf(tick);
+      const bar = barOf(tick);
       const lo = Math.min(sel.a, bar), hi = Math.max(sel.b, bar);
-      st.planSel = shift ? { from: lo, to: hi } : { from: phraseFloor(lo, p.phrase), to: phraseCeil(hi + 1, p.phrase) - 1 };
+      st.planSel = shift ? { from: lo, to: hi } : { from: pFloor(lo), to: pCeil(hi + 1) - 1 };
       d.invalidate(false);
       return `Bars ${st.planSel.from}-${st.planSel.to} selected: right-click to ask Claude about them or lock them`;
     }
@@ -208,12 +234,12 @@ export function createPlanEdit(d: PlanDeps) {
   const dragging = () => drag !== null || sel !== null;
 
   /** Double-click: a section's name edits its vibe words, the marks strip a mark, the line adds or removes a point. */
-  function dblclick(row: number, tick: number, x: number, y: number) {
+  function dblclick(row: number, tick: number, x: number, y: number, shift = false) {
     const r = d.rows()[row];
     if (!r || !d.canEdit()) return;
     const z = zone(r, y), bar = barOf(tick);
     if (z === "secs") { const m = sectionAt(tick); if (m) void editVibe(m.id, m.name); else d.toast("Add a section (a marker) first: its vibe words go on it."); return; }
-    if (z === "marks") { void editMark(bar); return; }
+    if (z === "marks") { void editMark(bar, shift); return; }
     const i = pointAt(r, x, y);
     if (i !== null) { removePoint(i); return; }
     const at = snapBar(bar, false), lv = Math.max(0, Math.min(10, Math.round(levelAt(r, y) * 2) / 2));
@@ -235,7 +261,7 @@ export function createPlanEdit(d: PlanDeps) {
     if (z === "marks") {
       const m = markAt(bar), miss = m && p.heard?.marks[String(m.bar)] === false;
       if (m) return `Plan · bar ${m.bar}: "${m.text}"${miss ? ", not heard in the mix when Claude last checked" : ""}${d.canEdit() ? " · double-click to change it" : ""}${locked}`;
-      return `Plan · what changes at bar ${phraseFloor(bar, p.phrase)}${d.canEdit() ? ": double-click to write it (hats in, filter opens)" : ""}${locked}`;
+      return `Plan · what changes at bar ${pFloor(bar)}${d.canEdit() ? ": double-click to write it (hats in, filter opens; Shift: this bar)" : ""}${locked}`;
     }
     const n = lastBar(p), want = energyBars(p.energy, n).level[bar - 1], got = p.heard?.tension[bar - 1];
     const heard = got !== null && got !== undefined ? `, heard ${fmt(got)}` : "";
@@ -249,7 +275,8 @@ export function createPlanEdit(d: PlanDeps) {
 
   function setEnergy(energy: EnergyMark[]) {
     if (!d.canEdit()) return;
-    writePlan(model, (p) => { p.energy = [...energy].sort((a, b) => a.from - b.from); });
+    const kind = plan().line;
+    writePlan(model, (p) => { setLinePoints(p, kind, [...energy].sort((a, b) => a.from - b.from)); });
     d.invalidate();
   }
   function removePoint(i: number) { setEnergy(plan().energy.filter((_, j) => j !== i)); }
@@ -259,8 +286,9 @@ export function createPlanEdit(d: PlanDeps) {
     writePlan(model, (p) => { const vb = { ...((p.vibes as Record<string, string>) ?? {}) }; if (v.trim()) vb[id] = v.trim(); else delete vb[id]; p.vibes = vb; });
     d.invalidate();
   }
-  async function editMark(bar: number) {
-    const cur = markAt(bar), at = cur?.bar ?? phraseFloor(bar, plan().phrase);
+  /** A mark at the phrase line, or with Shift at that very bar (critics' rec 9: a fill on bar 16). */
+  async function editMark(bar: number, free = false) {
+    const cur = free ? plan().marks.find((m) => m.bar === bar) ?? null : markAt(bar), at = cur?.bar ?? (free ? bar : pFloor(bar));
     const v = await askText({ title: `What Changes at Bar ${at}`, label: "hats in, filter opens, kick out", value: cur?.text ?? "", max: 60 });
     if (v === null && cur) return;
     writePlan(model, (p) => {
@@ -294,7 +322,7 @@ export function createPlanEdit(d: PlanDeps) {
   function menu(tick: number, x: number, y: number): MenuEntry[] {
     const r = d.rows().find((q) => q.kind === "plan"), p = plan(), bar = barOf(tick);
     const s = st.planSel && bar >= st.planSel.from && bar <= st.planSel.to ? st.planSel
-      : { from: phraseFloor(bar, p.phrase), to: phraseCeil(bar + 1, p.phrase) - 1 };
+      : { from: pFloor(bar), to: pCeil(bar + 1) - 1 };
     const bars = `Bars ${s.from}-${s.to}`, locked = locksIn(p.locks, s.from, s.to).length > 0;
     const i = r && zone(r, y) === "line" ? pointAt(r, x, y) : null, m = r && zone(r, y) === "marks" ? markAt(bar) : null, sec = sectionAt(tick);
     const items: MenuEntry[] = [
@@ -308,7 +336,7 @@ export function createPlanEdit(d: PlanDeps) {
     ];
     if (i !== null) items.push({ id: "plan-point-delete", label: `Delete ${LINES[p.line].label} Point`, edit: true, run: () => removePoint(i) });
     items.push(m ? { id: "plan-mark", label: `Edit "${m.text}"…`, edit: true, run: () => void editMark(m.bar) }
-      : { id: "plan-mark", label: `Write What Changes at Bar ${phraseFloor(bar, p.phrase)}…`, edit: true, run: () => void editMark(bar) });
+      : { id: "plan-mark", label: `Write What Changes at Bar ${pFloor(bar)}…`, edit: true, run: () => void editMark(bar) });
     if (m) items.push({ id: "plan-mark-delete", label: `Delete "${m.text}"`, edit: true, run: () => writePlan(model, (q) => { q.marks = p.marks.filter((k) => k.bar !== m.bar); }) });
     if (sec) items.push({ id: "plan-vibe", label: `Vibe Words for ${sec.name}…`, edit: true, run: () => void editVibe(sec.id, sec.name) });
     items.push("-",
@@ -338,6 +366,6 @@ export function createPlanEdit(d: PlanDeps) {
   /** Delete with bars selected on the row clears the selection only (the plan stays). */
   function clearSel(): boolean { if (!st.planSel) return false; st.planSel = null; d.invalidate(false); return true; }
 
-  return { addRow, draw, down, move, up, cancel, dragging, dblclick, hoverText, menu, toggle, shown, setPhrase, setLine, askAbout, lock, clearSel, plan };
+  return { addRow, draw, down, move, up, cancel, dragging, dblclick, hoverText, menu, toggle, shown, setPhrase, setLine, heardState, askAbout, lock, clearSel, plan };
 }
 export type PlanEdit = ReturnType<typeof createPlanEdit>;

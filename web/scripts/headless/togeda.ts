@@ -59,7 +59,7 @@ import { tui } from "./tui";
 import { othersWant, releaseTurn, takesTurns, takeTurn } from "./hostQueue";
 import { envKey as serveEnvKey, servePaths } from "./client.mjs";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
-import { addExample, LINE_KINDS, lineKind, lockedPrint, readExtra, readPagePlan, setLock, wordOf, writePlan, PHRASES } from "../../src/arrange/plan";
+import { addExample, LINE_KINDS, lineKind, lockedPrint, readExtra, setLinePoints, readPagePlan, setLock, wordOf, writePlan, PHRASES } from "../../src/arrange/plan";
 import { planHeard, planLines, planSchema, planView } from "./plan";
 import { CliError, ERROR_CODES, errorEnvelope, errorSchema } from "./errors";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
@@ -5118,8 +5118,10 @@ export const OPS: Record<string, Op> = {
             const [b, text] = eq(mark, "mark"), [bar] = bars(b, "mark");
             q.marks = [...p.marks.filter((x) => x.bar !== bar), ...(text ? [{ bar, text: text.slice(0, 60) }] : [])].sort((x, y) => x.bar - y.bar);
           }
-          if (tension) q.energy = SC.parseEnergy(tension);
-          if (line && lineKind(line) !== p.line) { if (line === "tension") delete q.line; else q.line = line; delete q.heard; }
+          const kind = line ? lineKind(line) : p.line;
+          if (line && kind !== p.line) { if (kind === "tension") delete q.line; else q.line = kind; delete q.heard; }
+          // --tension writes the points of the line picked (each kind keeps its own, critics' rec 2).
+          if (tension) setLinePoints(q, kind, SC.parseEnergy(tension));
           if (phrase !== undefined) q.phrase = phrase;
           if (lock) { const [f, t] = bars(lock, "lock"); q.locks = setLock(p.locks, f, t, true); }
           if (means) { const [w, b] = eq(means, "means"), [f, t] = bars(b, "means"); if (!wordOf(w)) throw new Error("--means: word=9-16"); q.examples = addExample(p.examples, w, f, t); }

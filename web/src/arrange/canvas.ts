@@ -74,6 +74,10 @@ export type PlanDraw = { row: number;
   sections: { s: number; e: number; name: string; vibe: string }[];
   marks: { tick: number; text: string; miss: boolean }[];
   line: [number, number][]; pts: { i: number; tick: number; level: number }[]; heard: [number, number][] | null;
+  /** The line's look apart from automation (preview of 1c recs 1-3): Claude's color, the scale's words, builds named. */
+  look: { color: string; low: string; high: string; builds: { s: number; e: number }[] };
+  /** The project changed since the mix was heard (critics' rec 7): the heard line and misses fade. */
+  stale: boolean;
   misses: { s: number; e: number }[]; locks: { s: number; e: number }[];
   /** Bars kept as what a word means ("This Is What … Means"): a line in the vibe color along the bottom. */
   examples: { s: number; e: number; word: string }[];
@@ -82,7 +86,7 @@ export type PlanDraw = { row: number;
 /** The Plan row's parts: sections strip, marks strip, then the tension line. */
 /** A mark's pin: a square this many px on the marks strip (planEdit's click finds it by the same size). */
 export const PIN = 7;
-export const planBox = (r: { y: number; h: number }) => ({ secs: r.y + 13, marks: r.y + 27, top: r.y + 33, bottom: r.y + r.h - 5 });
+export const planBox = (r: { y: number; h: number }) => ({ secs: r.y + 25, marks: r.y + 39, top: r.y + 45, bottom: r.y + r.h - 5 });
 /** The tempo track's line area, under its signature strip. */
 export const tempoBox = (r: { y: number; h: number }) => ({ top: r.y + 20, bottom: r.y + r.h - 6 });
 export type DrawClip = {
@@ -459,6 +463,7 @@ export class ArrangeCanvas {
       c.drawRect(this.ck.XYWHRect(0, band - 1, view.width, 1), this.paint);
     } else this.drawLanes(c, scene, view);
     this.drawRuler(c, scene, view);
+    this.drawPlanLocks(c, scene, view);
     this.drawOverlay(c, scene, view);
     c.restore();
     s.flush();
@@ -599,7 +604,7 @@ export class ArrangeCanvas {
     const tr = scene.tempo && scene.rows[scene.tempo.row];
     if (scene.tempo && tr && tr.y + tr.h >= visibleTop && tr.y <= visibleBottom) this.drawTempo(c, scene.tempo, tr, scene, view);
     const pr = scene.plan && scene.rows[scene.plan.row];
-    if (scene.plan && pr && pr.y + pr.h >= visibleTop && pr.y <= visibleBottom) this.drawPlan(c, scene.plan, pr, scene, view);
+    if (scene.plan && pr && pr.y + pr.h >= visibleTop && pr.y <= visibleBottom) this.drawPlan(c, scene.plan, pr, view);
     p.setStyle(ck.PaintStyle.Fill);
     // Quantize Audio's preview, over the lit selection: a yellow line at each hit, and a dark line from it to where it goes.
     if (scene.quant) for (const i of scene.quant.rows) {
@@ -1125,7 +1130,7 @@ export class ArrangeCanvas {
    * missed it, the heard line dashed and faint), my selection, and an agent's work glowing in its color with where
    * it lands.
    */
-  private drawPlan(c: Canvas, t: PlanDraw, r: Row, scene: Scene, view: View) {
+  private drawPlan(c: Canvas, t: PlanDraw, r: Row, view: View) {
     const ck = this.ck, p = this.paint, w = view.width, b = planBox(r);
     const X = (tick: number) => this.x(view, tick);
     const y = (lv: number) => b.bottom - (Math.max(0, Math.min(10, lv)) / 10) * (b.bottom - b.top);
@@ -1140,7 +1145,7 @@ export class ArrangeCanvas {
     }
     // Selected bars: light blue thin enough that the phrase lines, words and line stay readable through it.
     if (t.sel) { p.setColor(hex(ck, C.selTime, 0.3)); c.drawRect(ck.LTRBRect(X(t.sel.s), r.y, X(t.sel.e), r.y + r.h - 1), p); }
-    for (const m of t.misses) { p.setColor(hex(ck, C.orange, 0.22)); c.drawRect(ck.LTRBRect(X(m.s), b.top - 2, X(m.e), b.bottom + 4), p); }
+    for (const m of t.misses) { p.setColor(hex(ck, C.orange, t.stale ? 0.08 : 0.22)); c.drawRect(ck.LTRBRect(X(m.s), b.top - 2, X(m.e), b.bottom + 4), p); }
     // The tension line: filled under, points as squares.
     if (t.line.length) {
       // What the mix did first (dashed, grey), so the planned line stays on top where they agree.
@@ -1149,7 +1154,7 @@ export class ArrangeCanvas {
         const hl = new ck.PathBuilder();
         t.heard.forEach(([tk, lv], i) => (i ? hl.lineTo(X(tk), y(lv)) : hl.moveTo(X(tk), y(lv))));
         const hp = hl.detachAndDelete(), dash = ck.PathEffect.MakeDash([3, 2]);
-        p.setPathEffect(dash); p.setStrokeWidth(1); p.setColor(hex(ck, C.text, 0.55)); c.drawPath(hp, p); p.setPathEffect(null);
+        p.setPathEffect(dash); p.setStrokeWidth(1); p.setColor(hex(ck, C.text, t.stale ? 0.22 : 0.55)); c.drawPath(hp, p); p.setPathEffect(null);
         dash.delete(); hp.delete();
       }
       p.setStyle(ck.PaintStyle.Fill);
@@ -1157,27 +1162,45 @@ export class ArrangeCanvas {
       t.line.forEach(([tk, lv], i) => { const x = X(tk), yy = y(lv); if (i) { line.lineTo(x, yy); fill.lineTo(x, yy); } else { line.moveTo(x, yy); fill.moveTo(x, b.bottom + 4); fill.lineTo(x, yy); } });
       fill.lineTo(X(t.line[t.line.length - 1][0]), b.bottom + 4); fill.close();
       const fp = fill.detachAndDelete(), lp = line.detachAndDelete();
-      p.setColor(hex(ck, scene.accent, 0.12)); c.drawPath(fp, p);
-      p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(2); p.setColor(hex(ck, scene.accent)); c.drawPath(lp, p);
+      p.setColor(hex(ck, t.look.color, 0.12)); c.drawPath(fp, p);
+      p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(2); p.setColor(hex(ck, t.look.color)); c.drawPath(lp, p);
       fp.delete(); lp.delete();
       p.setStyle(ck.PaintStyle.Fill);
       for (const q of t.pts) {
         const x = X(q.tick);
         if (x < -6 || x > w + 6) continue;
         const big = q.i === t.hover || q.i === t.drag, s = big ? 7 : 5;
-        p.setColor(hex(ck, q.i === t.drag ? C.text : scene.accent));
+        p.setColor(hex(ck, q.i === t.drag ? C.text : t.look.color));
         c.drawRect(ck.XYWHRect(Math.round(x - s / 2), Math.round(y(q.level) - s / 2), s, s), p);
+        // While dragging, its value beside it (critics' rec 1): "7 / 10".
+        if (q.i === t.drag) { p.setColor(hex(ck, C.text)); this.text(c, `${Math.round(q.level * 10) / 10} / 10`, x + 8, y(q.level) - 6, 60, this.smallFont); }
       }
+      // A build says so, along its ramp; the scale's words sit at the row's left edge, always.
+      p.setColor(hex(ck, t.look.color));
+      for (const g of t.look.builds) { const x0 = Math.max(X(g.s), 0) + 4, x1 = X(g.e); if (x1 - x0 > 30) this.text(c, "build", x0, b.bottom - 2, x1 - x0 - 4, this.smallFont); }
+      p.setColor(hex(ck, C.text3));
+      this.text(c, t.look.high, 4, b.top + 9, 80, this.smallFont);
+      this.text(c, t.look.low, 4, b.bottom - 2, 80, this.smallFont);
     }
     // Sections and vibe words, then the marks.
     for (const s of t.sections) {
       const x0 = X(s.s), x1 = Math.min(X(s.e), w);
       if (x1 < 0 || x0 > w) continue;
-      p.setColor(hex(ck, C.text2)); c.drawRect(ck.XYWHRect(Math.round(x0), r.y + 2, 1, 12), p);
-      const at = Math.max(x0, 0) + 5, room = x1 - at - 6;
-      p.setColor(hex(ck, C.text)); this.text(c, s.name, at, b.secs - 1, room, this.smallFont);
+      p.setColor(hex(ck, C.text2)); c.drawRect(ck.XYWHRect(Math.round(x0), r.y + 2, 1, 24), p);
+      const at = Math.max(x0, 0) + 5, room = x1 - at - 6, l1 = r.y + 12, l2 = b.secs - 1;
+      p.setColor(hex(ck, C.text)); this.text(c, s.name, at, l1, room, this.smallFont);
       const nw = this.width(s.name, this.smallFont);
-      if (s.vibe && room - nw > 24) { p.setColor(hex(ck, C.vibe)); this.text(c, `· ${s.vibe}`, at + nw + 4, b.secs - 1, room - nw - 4, this.smallFont); }
+      // Vibe words beside the name when they fit whole, else wrapped onto the second line between words (rec 4).
+      if (s.vibe) {
+        p.setColor(hex(ck, C.vibe));
+        if (this.width(`· ${s.vibe}`, this.smallFont) <= room - nw - 4) this.text(c, `· ${s.vibe}`, at + nw + 4, l1, room - nw - 4, this.smallFont);
+        else {
+          const ws = s.vibe.split(" "), one: string[] = [];
+          while (ws.length && this.width(`· ${[...one, ws[0]].join(" ")}`, this.smallFont) <= room - nw - 4) one.push(ws.shift()!);
+          if (one.length) this.text(c, `· ${one.join(" ")}`, at + nw + 4, l1, room - nw - 4, this.smallFont);
+          if (ws.length) this.text(c, ws.join(" "), at, l2, room, this.smallFont);
+        }
+      }
     }
     // Marks are pins (Leo 2026-11-30, pick A on "should this be pins? could be cluttered easily"): a 7 px square on
     // its bar line, its words beside it only when they fit whole before the next pin; a click opens it.
@@ -1571,6 +1594,28 @@ export class ArrangeCanvas {
     c.drawPath(shackle, p);
     shackle.delete();
     p.setStyle(ck.PaintStyle.Fill);
+  }
+  /**
+   * Bars locked from Claude, seen where they matter (critics' rec 5): a faint shade down every track under the
+   * ruler, edges at both ends, and a padlock on the ruler's bar numbers at the lock's start.
+   */
+  private drawPlanLocks(c: Canvas, scene: Scene, view: View) {
+    const locks = scene.plan?.locks;
+    if (!locks?.length) return;
+    const ck = this.ck, p = this.paint, w = view.width;
+    p.setStyle(ck.PaintStyle.Fill);
+    for (const l of locks) {
+      const x0 = Math.round(this.x(view, l.s)), x1 = Math.round(this.x(view, l.e));
+      if (x1 < 0 || x0 > w) continue;
+      p.setColor(hex(ck, C.text, 0.05)); c.drawRect(ck.LTRBRect(x0, RULER_H, x1, view.height), p);
+      p.setColor(hex(ck, C.text, 0.25)); c.drawRect(ck.XYWHRect(x0, RULER_H, 1, view.height - RULER_H), p); c.drawRect(ck.XYWHRect(x1 - 1, RULER_H, 1, view.height - RULER_H), p);
+      // The padlock: a 7×5 body under a 5 px shackle.
+      const lx = Math.max(x0, 0) + 4, ly = BARS_END - 9;
+      p.setColor(hex(ck, C.text2)); c.drawRect(ck.XYWHRect(lx, ly, 7, 5), p);
+      p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1);
+      c.drawRect(ck.XYWHRect(lx + 1.5, ly - 3.5, 4, 4), p);
+      p.setStyle(ck.PaintStyle.Fill);
+    }
   }
   private drawRuler(c: Canvas, scene: Scene, view: View) {
     const ck = this.ck, p = this.paint, w = view.width;

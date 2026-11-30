@@ -109,7 +109,7 @@ import { readPcm, soundTracks } from "./mov";
 import { spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
 import { createTempoEdit } from "./tempoEdit";
-import { notesWords } from "./plan";
+import { energyBars, LINES, locksIn, notesWords, readPagePlan } from "./plan";
 import { createPlanEdit } from "./planEdit";
 import { alikeIn, bestLoops, placeLoop } from "./loopPlace";
 import type { LoopFound } from "./loops";
@@ -428,10 +428,26 @@ function openWords() {
   collab.setCommentsTab("notes");
 }
 let planEdit = newPlanEdit();
+/** What the plan already says for bars `from`-`to`, shown above the Ask box (critics' rec 3): vibe words, marks, the line, locks. */
+function planHere(from: number, to: number): string[] {
+  const p = readPagePlan(model), map = model.tempoMap(), barOf = (t: number) => Math.floor(map.barAt(t) + 1e-9) + 1;
+  const ms = model.markers(), out: string[] = [];
+  ms.forEach((m, i) => {
+    const a = barOf(m.tick), z = ms[i + 1] ? barOf(ms[i + 1].tick) - 1 : Infinity, v = p.vibes[m.id];
+    if (v && a <= to && z >= from) out.push(`${m.name}: ${v}`);
+  });
+  for (const k of p.marks) if (k.bar >= from && k.bar <= to) out.push(`Bar ${k.bar}: ${k.text}`);
+  if (p.energy.length) {
+    const lv = energyBars(p.energy, to).level.slice(from - 1, to).filter(Number.isFinite), L = LINES[p.line];
+    if (lv.length) { const lo = Math.min(...lv), hi = Math.max(...lv), f = (x: number) => Math.round(x * 10) / 10; out.push(`${L.label} ${lo === hi ? f(lo) : `${f(lo)} to ${f(hi)}`} of 10 (0 ${L.low}, 10 ${L.high})`); }
+  }
+  for (const l of locksIn(p.locks, from, to)) out.push(`Bars ${Math.max(l.from, from)}-${Math.min(l.to, to)} locked from Claude`);
+  return out;
+}
 /** Ask Claude about bars (the Plan row): quick words or a line, posted as a comment on those bars and, in the Togeda app, sent to the agent. */
 async function askClaude(from: number, to: number): Promise<string | null> {
   if (!collab) return null;
-  const words = await askWords({ title: `Ask Claude about Bars ${from}-${to}`, words: [], label: "What you want there" }); // no quick words (Leo 2026-11-30, "no need")
+  const words = await askWords({ title: `Ask Claude about Bars ${from}-${to}`, words: [], label: "What you want there", context: planHere(from, to) }); // no quick words (Leo 2026-11-30, "no need")
   if (!words) return null;
   const map = model.tempoMap(), s = map.tickOfBar(from - 1), e = map.tickOfBar(to);
   const app = canAskAgent(), body = app ? words : `@Claude ${words}`;
@@ -4244,7 +4260,7 @@ canvasEl.addEventListener("dblclick", (ev) => {
   if (h.area === "play" && st.loop.e > st.loop.s && h.tick >= st.loop.s && h.tick <= st.loop.e) { toggleLoop(); return; }
   if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "auto") { autoEdit.dblclick(h.row, x, y); return; }
   if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "tempo") { tempoEdit.dblclick(h.row, h.tick, x, y); return; }
-  if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "plan") { planEdit.dblclick(h.row, h.tick, x, y); return; }
+  if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "plan") { planEdit.dblclick(h.row, h.tick, x, y, ev.shiftKey); return; }
   // A clip (not a take): its Clip View, even with Track View showing or the Detail View hidden.
   if (h.area === "lane" && h.clip && (h.part === "body" || h.part === "select") && !(h.row !== null && rows[h.row]?.kind === "lane")) {
     st.fx = false; st.process = false; st.detailHidden = false;

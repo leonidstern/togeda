@@ -21,18 +21,18 @@ export type PlanView = {
 
 /**
  * Where a section stands in the plan's tension, so an agent knows what it is for without reading numbers: build
- * (a build runs through it), peak (at the plan's highest), lift or drop (2 or more above or below the section
+ * (a build runs through it), peak (at the plan's highest), lift or fall (2 or more above or below the section
  * before), low (at the plan's lowest), steady (none of these). Null without tension in the plan.
  */
-export type Phase = "build" | "peak" | "lift" | "drop" | "low" | "steady";
-export const PHASES: readonly Phase[] = ["build", "peak", "lift", "drop", "low", "steady"];
+export type Phase = "build" | "peak" | "lift" | "fall" | "low" | "steady";
+export const PHASES: readonly Phase[] = ["build", "peak", "lift", "fall", "low", "steady"];
 
 export function phaseOf(tension: number | null, before: number | null, building: boolean, lo: number, hi: number): Phase | null {
   if (tension === null) return null;
   if (building) return "build";
   if (hi - lo >= 1 && tension >= hi - 0.5) return "peak";
   if (before !== null && tension - before >= 2) return "lift";
-  if (before !== null && before - tension >= 2) return "drop";
+  if (before !== null && before - tension >= 2) return "fall"; // not "drop": a techno drop is the kick coming back (critics' rec 8)
   if (hi - lo >= 1 && tension <= lo + 0.5) return "low";
   return "steady";
 }
@@ -144,7 +144,7 @@ export const planSchema = {
           name: { type: "string" }, bars,
           vibe: { type: ["string", "null"], description: "the person's words for it" },
           tension: { type: ["number", "null"], minimum: 0, maximum: 10, description: "the line's mean over the section (tension, or what line.kind says)" },
-          phase: { enum: [...PHASES, null], description: "build: a build runs through it; peak: at the plan's highest; lift/drop: 2 or more above/below the section before; low: at the plan's lowest; steady: none of these; null without tension" },
+          phase: { enum: [...PHASES, null], description: "build: a build runs through it; peak: at the plan's highest; lift/fall: 2 or more above/below the section before; low: at the plan's lowest; steady: none of these; null without tension" },
         },
       },
     },

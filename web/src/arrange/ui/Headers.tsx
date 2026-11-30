@@ -174,8 +174,8 @@ function TempoRow({ r }: { r: Row }) {
 function PlanRow({ r }: { r: Row }) {
   const app = useApp();
   const { model, act, canEdit } = app;
-  useShared(app.ui, () => JSON.stringify(model.meta.get("scorePlan") ?? null) + JSON.stringify(model.scale()) + model.bpm());
-  const p = readPagePlan(model), sc = model.scale();
+  useShared(app.ui, () => JSON.stringify(model.meta.get("scorePlan") ?? null) + JSON.stringify(model.scale()) + model.bpm() + (model.meta.get("scorePlan") ? JSON.stringify(model.doc.frontiers()) : ""));
+  const p = readPagePlan(model), sc = model.scale(), heard = app.plan.heardState();
   const menu = (e: { clientX: number; clientY: number }) => act.openMenu(e.clientX, e.clientY, app.plan.menu(app.playhead(), -1, -1));
   return (
     <div className={cx(th, "plan border-line bg-side select-none")} style={{ top: r.y, height: r.h }} data-track="plan"
@@ -186,6 +186,9 @@ function PlanRow({ r }: { r: Row }) {
           <span className="name text-sm font-medium whitespace-nowrap">Plan</span>
           <span className="text-xs text-text2 whitespace-nowrap tabular-nums" data-plan-key>{sc ? `${scaleName(sc)} · ` : ""}{Math.round(model.bpm())} BPM</span>
         </div>
+        {heard && <div className="text-xs text-text2 whitespace-nowrap tabular-nums" data-plan-heard>
+          Heard {new Date(heard.at).toTimeString().slice(0, 5)}{heard.stale ? " · changed since" : ""}
+        </div>}
         <div className="flex items-center gap-2 min-w-0">
           <Select small label="Phrase" value={String(p.phrase)} isDisabled={!canEdit()} data-plan-phrase=""
             options={PHRASES.map((n) => ({ id: String(n), label: `Phrase ${n}` }))} onChange={(v) => app.plan.setPhrase(Number(v))} />

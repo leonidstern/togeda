@@ -138,7 +138,7 @@ and `--json` (one answer: `{ok, command, result, changes}`, or
 2), `not_found` (3), `locked` (4: bars locked in the Plan row, nothing saved;
 work around them), `busy` (5: try again shortly), `failed` (1). `togeda schema
 plan` and `togeda schema error` give the JSON Schema of those answers. Each
-section in `plan` has a `phase` from the tension: build, peak, lift, drop, low
+section in `plan` has a `phase` from the tension: build, peak, lift, fall, low
 or steady.
 
 MIDI tracks, notes and comments come with the piano roll (`togeda help`

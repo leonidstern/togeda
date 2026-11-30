@@ -71,7 +71,7 @@ export type PlanMark = { bar: number; text: string };
 /** Bars agents leave alone: `from` to `to`, both 1-based and inclusive. */
 export type PlanLock = { from: number; to: number };
 /** What an agent's `togeda check` heard: tension per bar (index 0 is bar 1; null where silent), marks heard by bar. */
-export type PlanHeard = { tension: (number | null)[]; marks: Record<string, boolean>; at: number };
+export type PlanHeard = { tension: (number | null)[]; marks: Record<string, boolean>; at: number; kind?: string };
 /** Bars that show what a word means to the person (both 1-based, inclusive); the word in lower case. */
 export type PlanExample = { word: string; from: number; to: number };
 /**
@@ -171,10 +171,20 @@ export const storedPlan = (m: Model): Record<string, unknown> => {
   const v = m.meta.get("scorePlan");
   return v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) as Record<string, unknown> : {};
 };
-/** The page's view of the plan: tension marks and its own fields. */
+/** The page's view of the plan: the line's marks (of the kind picked) and its own fields. */
 export type PagePlan = PlanExtra & { energy: EnergyMark[] };
+/**
+ * Each kind keeps its own points (critics' rec 2, Leo 2026-11-30): Tension in `energy` (the score plan's, which
+ * `check` reads), the others in `lines.<kind>`. Switching kinds swaps the line; nothing is relabeled.
+ */
+export function setLinePoints(q: Record<string, unknown>, kind: LineKind, e: EnergyMark[]) {
+  if (kind === "tension") { q.energy = e; return; }
+  const ls = { ...((q.lines && typeof q.lines === "object" ? q.lines : {}) as Record<string, unknown>) };
+  if (e.length) ls[kind] = e; else delete ls[kind];
+  if (Object.keys(ls).length) q.lines = ls; else delete q.lines;
+}
 export function readPagePlan(m: Model): PagePlan {
-  const v = storedPlan(m), e = v.energy;
+  const v = storedPlan(m), kind = lineKind(v.line), e = kind === "tension" ? v.energy : ((v.lines ?? {}) as Record<string, unknown>)[kind];
   const energy = Array.isArray(e) ? (e as EnergyMark[]).filter((x) => typeof x?.from === "number" && (x.level === "build" || (typeof x.level === "number" && x.level >= 0 && x.level <= 10))).sort((a, b) => a.from - b.from) : [];
   return { ...readExtra(v), energy };
 }
@@ -187,6 +197,21 @@ export function writePlan(m: Model, change: (p: Record<string, unknown>) => void
   m.doc.commit();
 }
 
+/**
+ * Phrase lines counted from each section's start (critics' rec 6, Leo 2026-11-30): a section starting at bar 5
+ * with phrases of 8 has lines at 5, 13, … until the next section. `starts` are the sections' first bars.
+ */
+export function phraseFloorIn(bar: number, starts: number[], phrase: number): number {
+  const s0 = Math.max(1, ...starts.filter((s) => s <= bar));
+  return s0 + Math.floor((bar - s0) / phrase) * phrase;
+}
+/** The next phrase line (from sections) at or after `bar`. */
+export function phraseCeilIn(bar: number, starts: number[], phrase: number): number {
+  const f = phraseFloorIn(bar, starts, phrase);
+  if (f === bar) return bar;
+  const next = starts.filter((s) => s > bar);
+  return Math.min(f + phrase, ...next);
+}
 /** The next phrase line at or after `bar` (1-based; lines at 1, 1+phrase, …). */
 export const phraseCeil = (bar: number, phrase: number) => 1 + Math.ceil((bar - 1) / phrase) * phrase;
 export const phraseFloor = (bar: number, phrase: number) => 1 + Math.floor((bar - 1) / phrase) * phrase;

@@ -11,7 +11,7 @@ type Question =
   | { kind: "text"; title: string; label?: string; value: string; ok: string; max?: number; done: (v: string | null) => void }
   | { kind: "confirm"; title: string; message?: string; ok: string; cancel: string | null; danger?: boolean; other?: string; done: (v: boolean | "other") => void }
   | { kind: "form"; title: string; message?: string; fields: FormField[]; choice?: FormChoice; ok: string; done: (v: FormAnswer | null) => void }
-  | { kind: "words"; title: string; words: string[]; label: string; ok: string; done: (v: string | null) => void };
+  | { kind: "words"; title: string; words: string[]; label: string; ok: string; context?: string[]; done: (v: string | null) => void };
 
 /** A labeled line in askForm; the label shows above it. */
 export type FormField = { id: string; label: string; value: string };
@@ -42,7 +42,7 @@ export function askForm(o: { title: string; message?: string; fields: FormField[
  * Quick words to send at a tap, or a line to type (the Plan row's Ask Claude, Leo 2026-11-30): the word or the
  * line, null when cancelled.
  */
-export function askWords(o: { title: string; words: string[]; label: string; ok?: string }): Promise<string | null> {
+export function askWords(o: { title: string; words: string[]; label: string; ok?: string; context?: string[] }): Promise<string | null> {
   return new Promise((done) => show({ kind: "words", ok: "Ask", ...o, done }));
 }
 /** Asks a yes/no question. With cancel: null it is a notice with one button. */
@@ -136,6 +136,9 @@ function WordsBody({ q, close }: { q: Extract<Question, { kind: "words" }>; clos
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (v.trim()) close(v.trim()); }}>
       <h2 className="m-0 text-title font-medium">{q.title}</h2>
+      {!!q.context?.length && <ul className="m-0 pl-0 list-none flex flex-col gap-0.5 text-sm text-text2" aria-label="The plan here" data-plan-context>
+        {q.context.map((l) => <li key={l}>{l}</li>)}
+      </ul>}
       {q.words.length > 0 && <div className="flex flex-wrap gap-1" role="group" aria-label="Quick words">
         {q.words.map((w) => <Push key={w} small data-word={w} onPress={() => close(w)}>{w}</Push>)}
       </div>}

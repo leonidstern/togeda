@@ -59,7 +59,7 @@ hits/s ÷ 2, hits/s, brightness, width, or the change from the bar before) and c
 when the line is tension. `togeda schema plan|error` prints the JSON Schema of `plan --json`'s result and of
 the error envelope. `plan` gives each section a `phase` from the plan's tension
 (`phaseOf` in scripts/headless/plan.ts): build (a build runs through it), peak,
-lift or drop (2 or more above or below the section before), low, steady.
+lift or fall (2 or more above or below the section before), low, steady.
 
 **Agent helpers** (Leo 2026-11-28, "do recs, 10, 9, 8"): `--json` and
 `--dry-run` on every command (`changes()` compares two looks at the project);
