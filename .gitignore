@@ -4,7 +4,6 @@ dist/
 build*/
 .wrangler/
 .env.local
-web/public/engine/
 web/ui-shots*/
 docs/site/dist/
 web/test-results/

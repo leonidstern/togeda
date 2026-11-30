@@ -23,9 +23,7 @@
 #   web/scripts/local-tests.sh --nightly-off
 #
 # Needs (docs/dev/setup.md, "Tests on your computer"): Postgres 16, Rust,
-# Node 22 with pnpm, CMake and Ninja, ffmpeg (the picture fixtures); emsdk
-# 4.0.10 to build the engine (else it comes from staging, which can be
-# behind this branch). Settings: DATABASE_URL (default: a togeda_tests
+# Node 22 with pnpm, CMake and Ninja, ffmpeg (the picture fixtures). Settings: DATABASE_URL (default: a togeda_tests
 # database on the local Postgres as you), CHROME=1 runs the scenarios in
 # Google Chrome (AAC and M4A work there, not in Chromium), STACK_RELAY_PORT
 # moves the stack's relay off 8080 (another app's dev server there).
@@ -241,16 +239,6 @@ if say "togeda-render (agents' headless bounce)" && cmake -S bridge -B build-bri
 else say "  togeda-render didn't build: the headless test is skipped (see run.log)"; fi
 say "services (api, relay, media-jobs)"
 (cd services && cargo build --locked -p relay -p api -p media-jobs >>"$LOG" 2>&1)
-mkdir -p web/public/engine
-if command -v emcmake >/dev/null; then
-  say "engine for the browser (Emscripten)"
-  emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1
-  cmake --build build-wasm >>"$LOG" 2>&1
-  cp build-wasm/daw_{engine,media,arrange}.{js,wasm} web/public/engine/
-else
-  say "  no emcmake: the engine comes from staging (main's last deploy), so engine changes on this branch aren't tested"
-  (cd web && node scripts/engine-from-staging.mjs --force >>"$LOG" 2>&1)
-fi
 say "web app"
 # The workspace (web, edge/media, edge/pages) in one install.
 (cd web && pnpm install --frozen-lockfile >>"$LOG" 2>&1 \
@@ -315,10 +303,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   R="RELAY_BIN=$S/relay"; M="MEDIA_JOBS_BIN=$S/media-jobs"; D="DAW_MEDIA=$ROOT/build/daw-media"
   run_e2e arrange-e2e "$R" "$M" "$D"
   run_e2e dawproject-e2e "$R"
-  run_e2e warp-e2e "$R"
   run_e2e piano-roll-e2e "$R"
-  run_e2e engine-memory-e2e "$R"
-  run_e2e streaming-e2e "$R"
   run_e2e clip-gain-e2e "$R"
   run_e2e main-checks-e2e "$R"
   run_e2e inserts-e2e "$R"

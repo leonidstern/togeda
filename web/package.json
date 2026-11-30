@@ -4,8 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "node scripts/engine-check.mjs && vite",
-    "dev:staging": "node scripts/engine-from-staging.mjs && vite --mode staging --port 5173 --strictPort",
+    "dev": "vite",
+    "dev:staging": "vite --mode staging --port 5173 --strictPort",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",

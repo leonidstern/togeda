@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { defineConfig, type Connect, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { PROTOCOL } from "./src/protocol";
 
-// The engine needs SharedArrayBuffer, so every response must be
-// cross-origin isolated (CD-93). Production gets the same headers
-// from public/_headers on Cloudflare Pages.
+// Every response is cross-origin isolated (CD-93), kept from when the Wasm
+// engine needed SharedArrayBuffer; dropping it is a separate decision.
+// Production gets the same headers from public/_headers on Cloudflare Pages.
 const isolation = {
   "Cross-Origin-Opener-Policy": "same-origin",
   "Cross-Origin-Embedder-Policy": "require-corp",
@@ -31,23 +31,12 @@ const cleanUrlsPlugin: Plugin = {
   configurePreviewServer: (server) => { server.middlewares.use(cleanUrls); },
 };
 
-// A build serves the engine from /engine/<hash of its files>/, so a cached
-// page never loads another build's engine, and writes the service worker
-// (sw/sw.js) with the list of files to keep for offline use. The same hash
-// of that list is the build's id: written into the pages' togeda-build meta
-// and into /version.json, which open pages check for a newer deploy
-// (src/update.ts). /version.json also names the api, for the Pages
-// Functions that fill in a link's preview tags (edge/pages/cards.ts).
-const ENGINE_FILES = ["engine", "media", "arrange"].flatMap((n) => [`daw_${n}.js`, `daw_${n}.wasm`]);
-const engineDir = new URL("public/engine/", import.meta.url);
-function engineHash(): string | null {
-  const files = ENGINE_FILES.map((f) => new URL(f, engineDir)).filter((u) => existsSync(u));
-  if (files.length === 0) return null;
-  const h = createHash("sha256");
-  for (const u of files) h.update(readFileSync(u));
-  return h.digest("hex").slice(0, 12);
-}
-const hash = process.argv.includes("build") ? engineHash() : null;
+// A build writes the service worker (sw/sw.js) with the list of files to
+// keep for offline use. The same hash of that list is the build's id: written
+// into the pages' togeda-build meta and into /version.json, which open pages
+// check for a newer deploy (src/update.ts). /version.json also names the api,
+// for the Pages Functions that fill in a link's preview tags
+// (edge/pages/cards.ts).
 let buildEnv: Record<string, string | undefined> = {}; // the env of the mode being built (vite build --mode staging reads .env.staging)
 const offlinePlugin: Plugin = {
   name: "offline",
@@ -56,14 +45,6 @@ const offlinePlugin: Plugin = {
   writeBundle(opts, bundle) {
     const out = opts.dir!;
     const files = ["/", "/arrange.html", ...Object.keys(bundle).filter((f) => f.startsWith("assets/")).map((f) => `/${f}`)];
-    if (hash) {
-      mkdirSync(`${out}/engine/${hash}`, { recursive: true });
-      for (const f of ENGINE_FILES) {
-        if (!existsSync(new URL(f, engineDir))) continue;
-        copyFileSync(new URL(f, engineDir), `${out}/engine/${hash}/${f}`);
-        files.push(`/engine/${hash}/${f}`);
-      }
-    }
     if (existsSync(`${out}/fonts`)) files.push(...readdirSync(`${out}/fonts`).map((f) => `/fonts/${f}`));
     // The build's id covers the cached files' names and contents, and every page's: a deploy that changes only a
     // page or a font under an unchanged name is a new build. Taken before the id is written into the pages.
@@ -96,8 +77,8 @@ let appFilesOut = new URL("dist/", import.meta.url).pathname;
 let appEnv: Record<string, string | undefined> = {};
 // The Togeda window's Content-Security-Policy (bridge/src/core/AppServer.cpp
 // sends it with every page; Leo 2026-11-08, "best practices"): only this
-// build's own files and the services it was built for. The engine compiles
-// Wasm and runs workers and worklets from blob: URLs; styles use inline
+// build's own files and the services it was built for. CanvasKit and Loro compile
+// Wasm; workers and worklets from blob: URLs; styles use inline
 // attributes; Togeda Bridge listens on the loopback (its port is the test
 // driver's choice, so any port).
 function appCsp(env: Record<string, string | undefined>): string {
@@ -174,7 +155,6 @@ const sizesPlugin: Plugin = {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), cleanUrlsPlugin, offlinePlugin, appFilesPlugin, sizesPlugin],
-  define: { __ENGINE__: JSON.stringify(hash ? `/engine/${hash}/` : "/engine/") },
   server: { headers: isolation },
   preview: { headers: isolation },
   build: {
@@ -183,6 +163,5 @@ export default defineConfig({
   },
   // loro-crdt loads its own .wasm; keep it out of dependency pre-bundling.
   optimizeDeps: { exclude: ["loro-crdt", "canvaskit-wasm"] },
-  // The media worker imports /engine/daw_media.js at run time.
   worker: { format: "es", plugins: () => [sizesPlugin] },
 });

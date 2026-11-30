@@ -2,12 +2,11 @@
 // vite.config.ts fills in VERSION and FILES at build time and writes this
 // file to dist/sw.js.
 //
-// Everything a page loads has a unique URL per build (hashed /assets/*, the
-// engine under /engine/<hash>/), so those are served from the cache and
-// never revalidated. Pages (HTML) go to the network first, so a deploy shows
+// Everything a page loads has a unique URL per build (hashed /assets/*), so
+// those are served from the cache and never revalidated. Pages (HTML) go to the network first, so a deploy shows
 // up on the next open, and come from the cache when offline. Cached
 // responses keep their COOP/COEP headers, so pages stay cross-origin
-// isolated (the engine needs SharedArrayBuffer).
+// isolated.
 
 const VERSION = "__VERSION__";
 const FILES = __FILES__;
@@ -67,7 +66,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/fonts/") || /^\/engine\/[0-9a-f]+\//.test(url.pathname)) {
+  if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/fonts/")) {
     event.respondWith((async () => {
       const hit = await caches.match(req);
       if (hit) return hit;
