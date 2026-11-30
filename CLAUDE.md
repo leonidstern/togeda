@@ -1122,7 +1122,8 @@ follow, add one line here in the same PR.
   (`arrange/agentSay.ts`: "Whoosh volume −9 dB", "Whoosh AUFilter: Cutoff, Resonance"), the commands behind
   Show Steps; a track's fader or plug-in edit places the card on its clips' bars, so Listen plays them; Before
   plays the plug-ins' old settings too (main.tsx `heardModel` feeds the engine and Bridge); a fader or plug-in edit
-  has no pin and no tint (bar-1 pile-up, "why comments cluttered here"). New from an agent (Leo 2026-11-30, "do
+  has no pin and no tint (bar-1 pile-up, "why comments cluttered here"). A track an agent added has no tint either (Leo 2026-11-30, "why
+  its all green": every clip on its new tracks came out in Claude's green). New from an agent (Leo 2026-11-30, "do
   recs" 1-2): a track it adds plays muted and a plug-in it adds bypassed, for this person only, until it's done (its
   Ask Agent run ends, else 10 s without a run; `arrange/agentHold.ts`), the header says "Muted while Claude works".
 - Chat and pins (Leo 2026-11-30, "do recs" 1-5 on the chat page, "whole project should be like chat in labit"): the

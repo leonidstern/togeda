@@ -32,8 +32,9 @@ const run = (kind) => page.evaluate(async ([k, t]) => {
   const { model } = window.__arrange, D = model.doc.constructor, M = model.constructor, bar = model.ticksPerBarAt(0);
   const d = new D(); d.import(model.doc.export({ mode: "snapshot" })); d.setPeerId(4321n);
   const m = new M(d, "agent");
-  const off = d.subscribePreCommit((e) => e.modifier.setMessage(k === "clip" ? "Claude: midi Lead --at 5" : "Claude: mix Pad --volume -6"));
-  if (k === "clip") m.addMidiClip({ track: t.lead, tick: bar * 4, ticks: bar * 4, name: "Lead", notes: [{ p: 72, t: 0, d: bar / 2, v: 100 }] });
+  const off = d.subscribePreCommit((e) => e.modifier.setMessage(k === "track" ? "Claude: track add Tick v2 --midi" : k === "clip" ? "Claude: midi Lead --at 5" : "Claude: mix Pad --volume -6"));
+  if (k === "track") { const nt = m.addMidiTrack("Tick v2"); m.addMidiClip({ track: nt, tick: 0, ticks: bar * 8, name: "Tick", notes: [{ p: 72, t: 0, d: bar / 2, v: 100 }] }); }
+  else if (k === "clip") m.addMidiClip({ track: t.lead, tick: bar * 4, ticks: bar * 4, name: "Lead", notes: [{ p: 72, t: 0, d: bar / 2, v: 100 }] });
   else m.setTrack(t.pad, { volumeDb: -6 });
   d.commit(); off();
   return window.__arrange.folderEdit(new Uint8Array(d.export({ mode: "snapshot" })));
@@ -81,6 +82,10 @@ await page.click("#comments-tab-chat");
 await page.click("[data-agent-runs] [data-agent-revert]");
 ok("Revert All takes back both runs", await until(page, (t) => { const m = window.__arrange.model; return m.track(t.pad).volumeDb === 0 && !m.clips().some((c) => c.span.t === t.lead); }, tracks));
 ok("…and the entry and the pin go", await until(page, () => !document.querySelector("[data-agent-runs]") && !document.querySelector("[data-lane-pin]")));
+// A track the agent adds is new as a whole: its clips keep their own color, no tint over them (Leo, "why its all green").
+ok("a track the agent adds comes in", await run("track"));
+ok("…with no agent tint over its clips", await until(page, () => window.__arrange.model.tracks().some((t) => t.name === "Tick v2") && !(window.__arrange.scene().tints ?? []).length),
+  JSON.stringify(await page.evaluate(() => window.__arrange.scene().tints)));
 await browser.close();
 console.log(failures ? `${failures} failed` : "all passed");
 process.exit(failures ? 1 : 0);

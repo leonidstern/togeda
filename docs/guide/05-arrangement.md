@@ -993,7 +993,8 @@ back to where it started. After your first edit, each agent edit has its own
 line again.
 
 The bars an agent changed are also tinted in its color on the tracks until
-you keep or revert them, so you know where to listen. An agent's edit never lands in the middle of what you're
+you keep or revert them, so you know where to listen. A track an agent adds isn't tinted: all of it is new, and
+its clips keep the track's own color. An agent's edit never lands in the middle of what you're
 doing: while you drag something or type, it waits until you let go.
 
 **Hear it when it's ready.** A track an agent adds plays muted for you while

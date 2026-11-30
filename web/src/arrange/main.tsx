@@ -39,7 +39,7 @@ import { ScratchRecorder } from "../media/recorder";
 import { RECORDING, STREAMING } from "./features";
 import { ENGINE_RATE, HIGH_LATENCY_MS } from "./latency";
 import { MIC, inputPair, interfacePairs, pairInput, pairName } from "./inputs";
-import { editPlaces, openAgentEdits } from "./agentEdits";
+import { editAdds, editPlaces, openAgentEdits } from "./agentEdits";
 import { exportMid, importMid, readNotes } from "./midiOps";
 import { revertAgentEdits, withoutEdit } from "./ui/agentRevert";
 import { playedIn, TRACK_ROLES, type TrackRole } from "./model";
@@ -1949,10 +1949,15 @@ function sceneNow(): Scene {
     picture: picEdit.draw(rows), rulerTc: picEdit.rulerTc(),
     xfades: xfades.flatMap((x) => { const row = rowOf.get(x.b.span.t); return row === undefined ? [] : [{ row, s: x.s, e: x.e, lin: x.lin }]; }),
     strip: stripDraw(rowOf),
-    // Bars an agent changed that nobody kept or reverted yet (ui/AgentBar.tsx), in the agent's color.
-    tints: canEdit() ? recentAgentEdits().flatMap((e) => editPlaces(model.doc, model, e).flatMap((x) => {
-      const row = rowOf.get(x.track); return row === undefined || x.whole ? [] : [{ row, s: x.s, e: x.e, color: personColor(e.by) }];
-    })) : [],
+    // Bars an agent changed that nobody kept or reverted yet (ui/AgentBar.tsx), in the agent's color. Not on a track
+    // an agent added: all of it is new, and every clip on it came out in Claude's green (Leo 2026-11-30, "why its all
+    // green"); its header says it's new.
+    tints: canEdit() ? (() => {
+      const open = recentAgentEdits(), added = new Set(open.flatMap((e) => editAdds(model.doc, model, e).tracks));
+      return open.flatMap((e) => editPlaces(model.doc, model, e).flatMap((x) => {
+        const row = rowOf.get(x.track); return row === undefined || x.whole || added.has(x.track) ? [] : [{ row, s: x.s, e: x.e, color: personColor(e.by) }];
+      }));
+    })() : [],
     quant: quantDraw(rows),
     range: st.range ? { s: st.range.s, e: st.range.e, rows: rows.flatMap((r, i) => (r.kind === "track" && st.range!.tracks.includes(r.trackId) ? [i] : [])) }
       : st.laneSel ? { s: st.laneSel.s, e: st.laneSel.e, rows: rows.flatMap((r, i) => (r.key === `${st.laneSel!.track}/${st.laneSel!.lane}` ? [i] : [])) } : null,
