@@ -148,9 +148,10 @@ follow, add one line here in the same PR.
   `docs/guide/11-shortcuts.md` together.
 - Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R
   is Repeat (Render with Plug-in on Option+Shift+P; other sets keep Option+R
-  for Render), Cmd+Option+F is Find Track (Crossfade on F), and Stop returns
-  the playhead to where play started (Control+N toggles; other sets don't).
-  Point edits (split, paste, fades, trims) use the insert line while stopped.
+  for Render) and Cmd+Option+F is Find Track (Crossfade on F). Stop leaves
+  the playhead exactly where it was heard in every key set (Leo 2026-11-30,
+  "should be exact moment"); Control+N turns on Pro Tools' return to where
+  play started. Point edits (split, paste, fades, trims) use the insert line while stopped.
 - Tab switches Arrangement and Session View in every key set (Leo
   2026-11-28, "tab switch to session view"); Pro Tools' Tab to Transients is
   on Option+→ (Option+Tab still goes back). A control someone tabbed to keeps
