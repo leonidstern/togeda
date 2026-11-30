@@ -86,6 +86,8 @@ const CASES = [
   { name: "bass and hats, no kick", bpm: 122, make: () => take(40, () => 122, (k, f, s) => { if (k % 4 === 0 || k % 16 === 6) s.bass(f, k % 32 < 16 ? 55 : 49, 0.15, 0.5); if (k % 2 === 1) s.hat(f, 0.07); if (k % 4 === 2) s.hat(f, 0.03); }) },
   // A loop file cut to 8 whole bars at 133 (rec 2): read exactly, to 0.1%.
   { name: "8-bar loop file", bpm: 133, exact: true, make: () => take((60 / 133) * 32, () => 133, (k, f, s) => { four(k, s, f, { snare: true }); if (k % 5 === 0) s.stab(f, chordAt(k), 0.2, 0.12); }, 3, 0) },
+  // A 2-bar loop at 138 (3.5 s): files under 4.8 s had no beat at all (Loopcloud exports, Mac test 2026-11-30).
+  { name: "2-bar loop file", bpm: 138, exact: true, make: () => take((60 / 138) * 8, () => 138, (k, f, s) => { four(k, s, f, { snare: true }); }, 5, 0) },
   { name: "no drums (chords every bar)", bpm: 90, soft: true, make: () => take(60, () => 90, (k, f, s) => { if (k % 16 === 0) s.swell(f, chordAt(k, 16), (60 / 90) * 4, 0.07); if (k % 4 === 0) s.bass(f, 55, 0.3, 0.2); }) },
 ];
 

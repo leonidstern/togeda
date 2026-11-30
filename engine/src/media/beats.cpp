@@ -128,8 +128,11 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
     // or changes, paying for each jump, so a stretch holds its tempo unless the playing clearly moves.
     // TOGEDA_TEMPO_DEBUG=1 prints each window's tempo (native builds).
     const double hopsPerSec = double(rate) / kHop;
-    const size_t lagMin = size_t(std::floor(hopsPerSec * 60 / 220)), lagMax = size_t(std::ceil(hopsPerSec * 60 / 50));
-    if (hops < lagMax * 4) return grid;
+    // Lags of 50-220 BPM; a short file (a loop of a bar or two) only up to a third of its length, so a 1.7 s loop
+    // at 138 still has its beat (it had none under 4.8 s).
+    const size_t lagMin = size_t(std::floor(hopsPerSec * 60 / 220)), lagMax = std::min(size_t(std::ceil(hopsPerSec * 60 / 50)), hops / 3);
+    if (lagMax < lagMin * 2) return grid;
+    const bool shortFile = double(frames) / rate < 40;
     const double lag120 = hopsPerSec * 60 / 120;
     // The low end's hits: a rise of 6 dB or more from one hop to the next (10.7 ms), the strongest within 43 ms,
     // loud in the low end (within 15 dB of its 95th percentile) and at least half the 90th percentile's rise.
@@ -237,7 +240,7 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
             if (d < 0 && lag > lagMin) p += std::clamp(0.5 * (l - r) / d, -0.5, 0.5);
             refined[w * nL + lag - lagMin] = p;
         }
-        if (nh < 8) return;
+        if (nh < (shortFile ? 4u : 8u)) return;
         // The low end's vote, only between the autocorrelation's pick and its slips (2/3, 3/4, 4/5 and back): the
         // hits gather on the sixteenths of the right tempo and spread at a slip, where most fall between. Octaves
         // stay the autocorrelation's and the prior's: a finer grid always gathers at least as well.
@@ -365,7 +368,7 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
     // A loop file (under 40 s) is almost always a whole number of bars long: a tempo within 1.5% of the one
     // found that makes it 1, 2, 3, 4, 6, 8, 12 or 16 bars is taken exactly (bars of perBar beats).
     double wholeBars = 0;
-    if (const double secs = double(frames) / rate; secs < 40) {
+    if (const double secs = double(frames) / rate; shortFile) {
         std::vector<double> ps(windowPeriod);
         std::sort(ps.begin(), ps.end());
         const double found = 60 * hopsPerSec / ps[ps.size() / 2];
@@ -430,7 +433,7 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
     while (first < last && env[size_t(first)] < strong) ++first;
     while (last > first && env[size_t(last)] < strong) --last;
     std::erase_if(beats, [&](int64_t b) { return double(b) < double(first) - period / 2 || double(b) > double(last) + period / 2; });
-    if (beats.size() < size_t(2 * perBar)) return grid;
+    if (beats.size() < size_t((shortFile ? 1 : 2) * perBar)) return grid;
 
     // Confidence: the envelope on the beats against everywhere.
     double on = 0;
@@ -471,7 +474,7 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
         if (!grid.beats.empty() && f <= grid.beats.back()) continue;
         grid.beats.push_back(uint32_t(std::llround(f)));
     }
-    if (grid.beats.size() < size_t(2 * perBar)) return BeatGrid{};
+    if (grid.beats.size() < size_t((shortFile ? 1 : 2) * perBar)) return BeatGrid{};
 
     // Tempo from the beats themselves: the median spacing.
     std::vector<double> gaps;
