@@ -19,15 +19,15 @@ import { createRoot } from "react-dom/client";
 import { api, ApiError, signedIn, signInWithGoogle, devUser as savedDevUser, knownUserId, displayName, homeUrl, openLink, projectFromUrl, projectUrl, rememberProject } from "../account";
 import { clock, reviewCard, songCard, type CardTrack } from "../shareCard";
 import { Ended } from "../ui/Ended";
-import { openProject, openSnapshot } from "../sync/client";
+import { loroReady, openProject, openSnapshot } from "../sync/client";
 import { C, PEOPLE, TRACK } from "../palette";
 import { panelSignal, signal } from "../ui/store";
 import { applyState, mountCollab, type Anchor, type Collab } from "./collab";
 import { adoptAlternative, alternativesOf, familyOf as altFamily, freeAltName, mainName, mainOf, makeAlternative } from "./alternatives";
 import { SIZE } from "../ui/sizes";
-import { ArrangeCanvas, contentY, MARKERS_H, RULER_H, rowTop, type DrawClip, type Hit, type Pin, type Row, type Scene, type View } from "./canvas";
+import { ArrangeCanvas, loadCanvasKit, contentY, MARKERS_H, RULER_H, rowTop, type DrawClip, type Hit, type Pin, type Row, type Scene, type View } from "./canvas";
 import { Overview, type OverviewData } from "./overview";
-import { Engine, dbToGain, type LocalPlayState } from "./engine";
+import { Engine, dbToGain, preloadEngine, type LocalPlayState } from "./engine";
 import { LOCATE_CUE_S } from "./streamer";
 import { fmtDb as fmtLoud, render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions, type ExportPicture } from "./export";
 import { loadFxState, storeFxState } from "./fxstates";
@@ -150,6 +150,11 @@ const heardClock = new SmoothClock(); // the engine's position runs on the displ
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
+// The page's WebAssembly starts loading now, beside the project's own loading (openLink, openProject): Loro's, the
+// timeline's CanvasKit and the engine. Each is still awaited where it was (openProject, the canvas below).
+void loroReady().catch(() => {});
+void loadCanvasKit().catch(() => {});
+preloadEngine();
 const linked = REVIEW ? "none" : await openLink();
 if (linked === "gone" || linked === "error") {
   createRoot(document.getElementById("root")!).render(<Ended text={linked === "gone"

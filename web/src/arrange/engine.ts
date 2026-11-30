@@ -104,6 +104,27 @@ export type LocalPlayState = {
   held?: Set<string>;
 };
 
+async function makeModule(): Promise<DawArrange> {
+  const w = window as unknown as { createDawArrange?: () => Promise<DawArrange> };
+  if (!w.createDawArrange) {
+    await new Promise<void>((ok, err) => {
+      const s = document.createElement("script");
+      s.src = `${__ENGINE__}daw_arrange.js`;
+      s.onload = () => ok();
+      s.onerror = () => err(new Error("engine files missing"));
+      document.head.append(s);
+    });
+  }
+  return w.createDawArrange!();
+}
+let early: Promise<DawArrange> | null = null;
+/** Starts fetching and compiling the engine now (main.tsx, at the page's start); the first Engine.load() takes it. */
+export function preloadEngine(): void {
+  if (early) return;
+  early = makeModule();
+  early.catch(() => {}); // load() says it
+}
+
 export class Engine {
   private mod: DawArrange | null = null;
   /**
@@ -153,17 +174,9 @@ export class Engine {
     try { await this.loadModule(); } finally { this.loadedOk(); }
   }
   private async loadModule(): Promise<void> {
-    const w = window as unknown as { createDawArrange?: () => Promise<DawArrange> };
-    if (!w.createDawArrange) {
-      await new Promise<void>((ok, err) => {
-        const s = document.createElement("script");
-        s.src = `${__ENGINE__}daw_arrange.js`;
-        s.onload = () => ok();
-        s.onerror = () => err(new Error("engine files missing"));
-        document.head.append(s);
-      });
-    }
-    this.mod = await w.createDawArrange!();
+    const made = early ?? makeModule();
+    early = null;
+    this.mod = await made;
     // Streaming from disk: the page cache, made once (an older engine build has none).
     if (STREAMING && this.mod._daw_pages_new) {
       const pool = this.mod._daw_pages_new(SLOTS);

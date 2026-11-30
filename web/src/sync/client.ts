@@ -137,6 +137,15 @@ type Meta = { ackedOwn: number };
  * A project's doc as this computer's storage holds it, read only (Bring Tracks to Main and Import Tracks from a
  * project only on this computer, arrange/trackCopy.ts localSong). Null when nothing is stored.
  */
+let loroInit: Promise<unknown> | null = null;
+/**
+ * Loro's WebAssembly, fetched and compiled once: arrange/main.tsx starts it at the page's start, beside the
+ * project's own loading, and the docs below wait for it. (Two inits at once would make two instances.)
+ */
+export function loroReady(): Promise<unknown> {
+  return (loroInit ??= init({ module_or_path: wasmUrl }).catch((e: unknown) => { loroInit = null; throw e; }));
+}
+
 export async function readStored(project: string, comments = false): Promise<LoroDoc | null> {
   const db = await new Promise<IDBDatabase>((ok, err) => {
     const r = indexedDB.open(`daw-${project}${comments ? "-comments" : ""}`, 1);
@@ -237,7 +246,7 @@ export async function openProject<P extends { colorIdx: number }>(
   const legacyPeer = retired[0] ?? peers[0];
 
   // ---------- Doc load ----------
-  await init({ module_or_path: wasmUrl });
+  await loroReady();
   const doc = new LoroDoc();
   const t0 = performance.now();
   let meta: Meta = { ackedOwn: 0 };
@@ -785,7 +794,7 @@ export async function openSnapshot<P extends { colorIdx: number }>(
   project: string, devUser: string | null, bytes: Uint8Array | ((doc: LoroDoc) => void), initial: Omit<P, "colorIdx" | "user">,
   status = "Earlier version, read-only",
 ): Promise<SyncClient<P>> {
-  await init({ module_or_path: wasmUrl });
+  await loroReady();
   const doc = new LoroDoc();
   // Bytes of a saved version, or a doc made here (a review: ../review/doc.ts).
   if (typeof bytes === "function") bytes(doc); else doc.import(bytes);
