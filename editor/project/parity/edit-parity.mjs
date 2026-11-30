@@ -2,7 +2,7 @@
 // on the same starting file; both outputs are read by both readers and the four dumps must be equal (empty diff). That also
 // shows each side loads the other's file. Usage: node edit-parity.mjs [fixture.togeda ...]   (cargo build --release first)
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, mkdirSync, mkdtempSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -90,7 +90,7 @@ export async function both(lib, file, steps, dir, tag, peer = 1000) {
   writeFileSync(sc, JSON.stringify(steps));
   const t = await applyFile(lib, file, steps, ts, peer);
   execFileSync(APPLY, [file, sc, rs, String(peer)], { stdio: ["ignore", "inherit", "inherit"] });
-  return { ts, rs, tsVars: t.vars };
+  return { ts, rs, tsVars: t.vars, rsVars: JSON.parse(readFileSync(`${rs}.vars.json`, "utf8")) };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

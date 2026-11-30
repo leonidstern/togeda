@@ -9,11 +9,13 @@ fn main() {
     let run = || -> anyhow::Result<()> {
         let inp = std::path::Path::new(&a[0]);
         let parts = togeda_project::file::read_parts(inp)?;
-        let mut ed = Editor::open(inp, "u1", Env::fixed(now))?;
+        let mut ed = Editor::open(inp, "u1", Env::fixed_from(now, peer * 1000))?;
         ed.doc.set_peer_id(peer)?;
         if let Some(c) = &ed.comments { c.set_peer_id(peer)?; }
         let steps: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(&a[1])?)?;
-        Runner::new().run(&mut ed, &steps)?;
+        let mut r = Runner::new();
+        r.run(&mut ed, &steps)?;
+        std::fs::write(format!("{}.vars.json", a[2]), serde_json::to_string(&r.vars)?)?;
         ed.save(std::path::Path::new(&a[2]), Some(parts.project.as_deref().unwrap_or("00000000-0000-0000-0000-000000000000")), parts.name.as_deref().unwrap_or_else(|| inp.file_stem().and_then(|x| x.to_str()).unwrap_or("")), now, parts.plugins, parts.versions)
     };
     if let Err(e) = run() { eprintln!("{e:#}"); std::process::exit(1) }

@@ -6,7 +6,7 @@ use loro::{LoroDoc, LoroValue};
 const BODY_MAX: usize = 4000;
 
 impl Editor {
-    fn comments_doc(&mut self) -> &LoroDoc {
+    pub(crate) fn comments_doc(&mut self) -> &LoroDoc {
         if self.comments.is_none() { self.comments = Some(LoroDoc::new()); }
         self.comments.as_ref().unwrap()
     }

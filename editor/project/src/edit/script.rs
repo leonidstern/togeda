@@ -48,7 +48,9 @@ impl Runner {
             }
             "next" => json!(ed.undo.next(a["redo"].as_bool().unwrap_or(false))),
             "steps" => { let (u, r) = ed.undo.steps(); json!([u.len(), r.len()]) }
-            "import" => { let p = crate::file::read_parts(std::path::Path::new(&s(&a, "file")))?; ed.import(&p.song)?; Value::Null }
+            "import" => { let p = crate::file::read_parts(std::path::Path::new(&s(&a, "file")))?; ed.import(&p.song)?;
+                if let Some(c) = &p.comments { ed.comments_doc().import(c).map_err(|e| anyhow!("comments: {e}"))?; }
+                Value::Null }
             "addTrack" => json!(ed.add_track(&s(&a, "name"), a["color"].as_i64(), os(&a, "after").as_deref())),
             "addMidiTrack" => json!(ed.add_midi_track(&s(&a, "name"), a["color"].as_i64(), os(&a, "after").as_deref())),
             "addReturn" => json!(ed.add_return(&s(&a, "name"))),

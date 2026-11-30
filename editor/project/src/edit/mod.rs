@@ -62,8 +62,10 @@ impl Env {
         }
     }
     /// A fixed clock and counting ids: id n is the 12 bytes `0 0 0 0` + n big-endian (the parity script's stub).
-    pub fn fixed(now: f64) -> Env {
-        let mut n = 0u64;
+    pub fn fixed(now: f64) -> Env { Env::fixed_from(now, 0) }
+    /// Like `fixed`, with the id counter starting at `start` (two replicas must not mint the same ids).
+    pub fn fixed_from(now: f64, start: u64) -> Env {
+        let mut n = start;
         Env {
             now: Box::new(move || now),
             id: Box::new(move || { n += 1; let mut b = [0u8; 12]; b[4..].copy_from_slice(&n.to_be_bytes()); b64url(&b) }),

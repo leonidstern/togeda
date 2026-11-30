@@ -5,9 +5,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { load } from "./lib.mjs";
 
 /** Stubs Date.now and crypto.getRandomValues like Env::fixed: the clock stands still, ids count (12 bytes, big-endian counter at the end). */
-export function fix(now) {
+export function fix(now, start = 0) {
   const realNow = Date.now, realCrypto = Object.getOwnPropertyDescriptor(globalThis, "crypto");
-  let n = 0;
+  let n = start;
   globalThis.__realCrypto = globalThis.crypto;
   Date.now = () => now;
   Object.defineProperty(globalThis, "crypto", { configurable: true, value: { ...realCrypto?.value, getRandomValues(a) { if (a.byteLength !== 12) return globalThis.__realCrypto.getRandomValues(a); n++; a.fill(0); new DataView(a.buffer, a.byteOffset, a.byteLength).setBigUint64(a.byteLength - 8, BigInt(n)); return a; } } });
@@ -47,6 +47,7 @@ export class Runner {
     const p = await this.lib.songFile.readSongFile(new Uint8Array(readFileSync(file)));
     this.doc.commit();
     this.doc.import(p.song);
+    if (p.comments) this.cdoc().import(p.comments);
     await new Promise((r) => setTimeout(r, 0)); // Loro's import event reaches Undo in a microtask
   }
   step(raw) {
@@ -154,7 +155,7 @@ export class Runner {
 
 export async function applyFile(lib, inp, steps, outp, peer = 1000, now = 1_700_000_000_000) {
   const parts = await lib.songFile.readSongFile(new Uint8Array(readFileSync(inp)));
-  const restore = fix(now);
+  const restore = fix(now, peer * 1000);
   try {
     const doc = new lib.loro.LoroDoc();
     doc.import(parts.song);
