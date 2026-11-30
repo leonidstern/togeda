@@ -61,7 +61,7 @@ const routes = await page.evaluate(() => Object.fromEntries([...__arrange.model.
 ok("its tracks play into it, and it plays to Main", routes[ids.Drums] === group && routes[ids.Bass] === group && !routes[group], JSON.stringify(routes));
 ok("the header says how many tracks it holds", (await page.locator(`[data-group-count="${group}"]`).textContent())?.includes("2 tracks"));
 ok("its tracks are indented under it", await page.locator(`#headers .th[data-track="${ids.Drums}"] [data-in-group="${group}"]`).count() === 1);
-ok("no Audio To line on the tracks inside", !(await page.locator(`#headers .th[data-track="${ids.Drums}"]`).textContent()).includes("Group 1"));
+ok("no Output line on the tracks inside", !(await page.locator(`#headers .th[data-track="${ids.Drums}"]`).textContent()).includes("Group 1"));
 if (SHOTS) await page.screenshot({ path: join(SHOTS, "group-tracks.png"), clip: { x: 0, y: 40, width: 900, height: 420 } });
 
 // 2. The group has a fader of its own: its volume is the group's, its tracks keep theirs.
