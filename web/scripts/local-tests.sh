@@ -449,6 +449,9 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
   run_e2e cutting-test
   run_e2e sampler-test
   run_e2e drum-sort-test
+  # Sound groups (Leo 2026-11-30, "do recs" 1, 2, 4): score groups, tidy, kit --tracks/--pad/--update (kit parts
+  # where togeda-render is built; about 15 s, silent).
+  run_e2e sound-groups-test
   # Render torture: extreme MIDI projects bounced through togeda-render, each WAV checked (about 20 s).
   [ "$HEADLESS_OK" = 1 ] && run_e2e render-torture-test
   [ "$HEADLESS_OK" = 1 ] && run_e2e sound-map-test   # kept Omnisphere chains read as new copies do (Mac with Omnisphere, about 1 min)

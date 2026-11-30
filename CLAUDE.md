@@ -1063,6 +1063,13 @@ follow, add one line here in the same PR.
   pad gets its own pad (the gaps), notes line up on level lines, a Tom must
   ring 150 ms and differ in pitch from the Kick, and a ride cut at the next
   hit is read from its wash.
+- Sound groups (Leo 2026-11-30, "do recs" 1, 2, 4 on the sound groups page; arrange/kitTracks.ts): beds go
+  into group tracks that start closed (score parts' `group:`; `score` groups by name family itself at 8+ loose
+  tracks, `--no-tidy` not), short one-shots on their own instruments become one AUSampler kit (Combine N Tracks
+  into Kit in the Mac app, `togeda kit --tracks`): each source printed and cut at its own notes, a pad per sound
+  named by its track, the sources kept in a closed, inactive "<kit> Sources" group, Update Kit prints them again
+  into the same pads (track key `kitFrom`), `--pad` levels; `togeda tidy [--dry]` does both. Not taken: one
+  Omnisphere with parts by MIDI channel (3, later), Live-style key-zone racks (5).
 - Tempo recs (Leo 2026-11-29, "recs" 1, 4, 6 on the tempo page): `findBeats`
   reads the tempo per stretch (12 s windows, a Viterbi path, beats along the
   curve; `music` `tempoAt`), the low end's hits vote only between the pick,

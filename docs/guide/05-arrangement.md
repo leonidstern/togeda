@@ -966,6 +966,29 @@ Each pad is a WAV of its own in the project's Audio Files ("Loop Kick",
 those files have come down with the project. Until then its plug-in card
 says the sounds aren't on this computer yet.
 
+### One kit from many one-shots
+
+**Twelve instruments for twelve clicks? One kit plays them all.** When a
+project has a track for every short sound (a tick, a tap, a chime, each with
+its own instrument), select those MIDI tracks in Togeda for Mac, right-click
+one and choose **Combine 5 Tracks into Kit**. Togeda prints each track
+through its instrument, cuts the print at its own notes, and puts the sounds
+on the pads of one AUSampler kit on a new MIDI track. Each pad is named after
+its track ("Tap" from UI Tap), and one MIDI clip plays every hit where it
+was, so it sounds the same with one instrument loaded instead of twelve.
+
+The source tracks aren't deleted. They go into a closed group, "UI Kit
+Sources", made inactive, so their instruments don't load or play. To change a
+sound:
+
+1. Open the group and choose **Make Active** on the group and on the track.
+2. Pick another patch or tweak the instrument.
+3. Right-click the kit's track and choose **Update Kit**.
+
+Update Kit prints the sources again into the same pads. Your notes on the kit
+stay as they are, and the sources go back to inactive. One **Cmd+Z** undoes a
+Combine or an Update.
+
 ### Agents' edits
 
 **See what an agent changed, and take it back.** When an agent edits the
