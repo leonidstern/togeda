@@ -970,9 +970,12 @@ says the sounds aren't on this computer yet.
 
 **See what an agent changed, and take it back.** When an agent edits the
 project (through Togeda's command line), the edit shows in the Comments
-panel as a thread under the agent's name: what it did and where ("Add Notes
-on Bass · Bass, bars 5–8"), with a pin on those bars. **Listen** loops those
-bars and plays them. **Before** and **After** switch what you hear between
+panel as a thread under the agent's name: what it did, in a few words, and
+where ("Whoosh AUFilter: Cutoff, Resonance · Whoosh, bars 1–8"), with a pin on
+those bars. A change to a track's fader or plug-ins counts as the bars its clips
+play in. **Show Steps** lists the commands the agent ran, one a line, for when you
+want the detail. **Listen** loops those bars and plays them (an edit to Main plays
+from where you are). **Before** and **After** switch what you hear between
 the project without the agent's edit and with it, like two takes: notes,
 levels, plug-ins and tempo alike, in place and without saving anything. Flip
 them while it plays; playback never stops. Changed notes show as they were

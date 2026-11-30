@@ -1358,7 +1358,7 @@ const ctx: Ctx = {
         else await api(`/v1/projects/${project}`, { method: "PATCH", body: { name: n }, project });
         info.name = n;
         document.title = `${n} · Togeda`;
-        bridge.sync(model, project, n);
+        bridge.sync(heardModel(), project, n);
         window.dispatchEvent(new Event("togeda:projects")); // the Projects list in the browser shows the new name
         ui.bump();
       } catch {
@@ -2141,10 +2141,20 @@ function afterFrame() {
 }
 /** Playing or not, as last put in the feedback trace. */
 let tracedPlay = false;
+/**
+ * The project as it's heard: without an agent's edit while its card's Before is on (take A), made again when the
+ * project changed since. The engine and the plug-ins both play it (Leo 2026-11-30, "not sure if before after
+ * works": plug-in settings an agent changed kept playing their new values on Before).
+ */
+function heardModel(): Model {
+  const tried = st.tryEdit;
+  if (tried) { const at = JSON.stringify(model.doc.frontiers()); if (at !== tried.at) st.tryEdit = { ...tried, model: withoutEdit(model, tried.edit), at }; }
+  return st.tryEdit?.model ?? model;
+}
 function frame() {
   frameQueued = false;
   if (!canvas) return;
-  if (dirtyModel) bridge.sync(model, project, projectName());
+  if (dirtyModel) bridge.sync(heardModel(), project, projectName());
   if (dirtyModel) {
     dirtyModel = dirtyPresence = dirtyScene = false;
     if (canEdit() && !version && sessionData.settle()) return void invalidate(); // two clips in one slot (CD-35)
@@ -2177,10 +2187,7 @@ function frame() {
   if (ak !== autoSelSeen) { autoSelSeen = ak; ui.bump(); } // the Detail View shows the selected points
   if (dirtyEngine && engine.ready) {
     dirtyEngine = false;
-    // Before on an agent's edit (take A): the project without it, made again when the project changed since.
-    const tried = st.tryEdit;
-    if (tried) { const at = JSON.stringify(doc.frontiers()); if (at !== tried.at) st.tryEdit = { ...tried, model: withoutEdit(model, tried.edit), at }; }
-    engine.sync(st.tryEdit?.model ?? model, media, localPlay(), st.liveVol, st.livePan, linkFor);
+    engine.sync(heardModel(), media, localPlay(), st.liveVol, st.livePan, linkFor);
   }
   const playing = engine.playing();
   if (playing !== tracedPlay) { tracedPlay = playing; trace.event("play", { to: playing ? "start" : "stop" }); }
@@ -8192,7 +8199,7 @@ function traceBridge() {
 bridge.onChange = () => {
   // Chains switching on or off change what the engine plays; the rest is panel and header text.
   const now = `${bridge.state}|${[...bridge.chains.values()].map((c) => c.slots.map((s) => s.status).join()).join()}`;
-  if (now !== lastBridge) { lastBridge = now; dirtyEngine = true; bridge.sync(model, project, projectName()); traceBridge(); }
+  if (now !== lastBridge) { lastBridge = now; dirtyEngine = true; bridge.sync(heardModel(), project, projectName()); traceBridge(); }
   ui.bump();
   invalidate(false);
 };

@@ -18,6 +18,7 @@ import { commentKey } from "../keySet";
 import { lifted, useApp } from "./ctx";
 import { notesBefore, revertAgentEdits, withoutEdit } from "./agentRevert";
 import { editPlaces, keepEdits, noteDecision, type AgentEdit } from "../agentEdits";
+import { sayEdit } from "../agentSay";
 import { albumMix, albumMixChanged, setAlbumMix } from "../../albumMix";
 import { ButtonMenu } from "./ContextMenu";
 import { leaveVoice, RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
@@ -779,7 +780,7 @@ function AskedEdit({ e, thread }: { e: AgentEdit; thread: string }) {
   }).join("; ");
   return (
     <div className="agent-edit flex flex-col gap-1" data-agent-edit={e.id}>
-      <div className={cx("pl-7 [overflow-wrap:anywhere]", small)}><b className="font-medium">{agentName(`agent:${e.by}`)}</b> changed: {e.what}{where ? ` · ${where}` : ""}</div>
+      <div className={cx("pl-7 [overflow-wrap:anywhere]", small)}><b className="font-medium">{agentName(`agent:${e.by}`)}</b> changed: {sayEdit(e.what, model).say}{where ? ` · ${where}` : ""}</div>
       <AgentActions e={e} comment={thread} />
     </div>
   );
@@ -796,14 +797,25 @@ function AgentActions({ e, comment }: { e: AgentEdit; comment?: string }) {
     act.invalidate(); ui.bump();
   };
   const listen = () => {
-    if (!places.length) return;
+    // Main's or a return's settings have no bars of their own: Listen plays from where you are.
+    if (!places.length) { if (!app.playing()) act.play(); return; }
     const a = Math.min(...places.map((x) => x.s)), b = Math.max(...places.map((x) => x.e));
     act.setLoop(a, b); act.locate(a); act.play();
   };
   const done = () => { if (before) { st.notesOver = null; st.tryEdit = null; } act.invalidate(); ui.bump(); };
+  // The command lines behind its short line (Leo 2026-11-30, "no need to say each detail"): only when asked for.
+  const { say, steps, n } = sayEdit(e.what, model);
+  const [showSteps, setShowSteps] = useState(false);
+  const hasSteps = steps.length > 1 || steps[0] !== say;
   return (
+    <>
+    {hasSteps && <div className="agent-steps flex flex-col items-start gap-0.5 pl-7">
+      <Button className={linkBtn} data-agent-steps={e.id} aria-expanded={showSteps} onPress={() => setShowSteps(!showSteps)}
+        data-info="The commands the agent ran for this edit">{showSteps ? "Hide Steps" : n > 1 ? `Show ${n} Steps` : "Show Step"}</Button>
+      {showSteps && <ol className={cx("m-0 p-0 list-none text-text2 [overflow-wrap:anywhere]", small)}>{steps.map((x, i) => <li key={i}>{x}</li>)}</ol>}
+    </div>}
     <div className="acts flex flex-wrap items-center gap-1.5 pl-7">
-      <Push small data-agent-listen={e.id} isDisabled={!places.length} onPress={listen}>Listen</Push>
+      <Push small data-agent-listen={e.id} onPress={listen}>Listen</Push>
       <Seg role="radiogroup" aria-label="Hear before or after the agent's edit" className="w-fit">
         {[false, true].map((prior) => (
           <button key={String(prior)} type="button" role="radio" aria-checked={before === prior} data-agent-hear={prior ? "before" : "after"}
@@ -816,5 +828,6 @@ function AgentActions({ e, comment }: { e: AgentEdit; comment?: string }) {
         <Push small data-agent-keep={e.id} onPress={() => { keepEdits(app.projectId(), [e.id]); noteDecision(model.doc, { kind: "keep", edit: e.id, by: e.by, what: e.what, at: Date.now(), ...(comment ? { comment } : {}) }); model.doc.commit(); done(); }}>Keep</Push>
       </>}
     </div>
+    </>
   );
 }

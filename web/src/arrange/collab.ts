@@ -52,6 +52,7 @@ function keptInfo(project: string): { name: string; role: z.output<typeof projec
 import type { Row, View } from "./canvas";
 import { Model } from "./model";
 import { agentStamp, editPlaces, openAgentEdits, type AgentEdit } from "./agentEdits";
+import { sayEdit } from "./agentSay";
 import { keyLabel, matches } from "./keys";
 import type { MediaPipeline } from "../media";
 import { sha256, spoken, VoiceRecorder, type Take, type Voice } from "./voice";
@@ -856,7 +857,7 @@ export async function mountCollab(h: CollabHooks) {
       if (!firstSeen.has(e.id)) firstSeen.set(e.id, e.at || Date.now());
       const anchor: Anchor = p0 ? { k: "time", s: p0.s, e: Math.max(...places.filter((x) => x.track === p0.track).map((x) => x.e)), track: p0.track } : { k: "song" };
       // A project the agent made (foldBuild): one line for what it is, not every step.
-      let body = `${e.what}${where ? `\n${where}` : ""}`;
+      let body = `${sayEdit(e.what, model).say}${where ? `\n${where}` : ""}`;
       if (e.build) {
         const ts = model.tracks().filter((x) => x.fx.length || x.midi);
         const plugs = new Map<string, number>();

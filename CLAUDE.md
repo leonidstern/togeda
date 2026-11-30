@@ -1118,6 +1118,10 @@ follow, add one line here in the same PR.
   exact piece (anchor `piece`) and keep the version heard (`heard`, `togeda
   diff --comment`); an asked agent's Revert/Keep shows in the asking thread
   (TOGEDA_THREAD). Quick-word chips and several pieces in one ask: later.
+- Agent edit cards (Leo 2026-11-30, "no need to say each detail"): a card says what changed in a few words
+  (`arrange/agentSay.ts`: "Whoosh volume −9 dB", "Whoosh AUFilter: Cutoff, Resonance"), the commands behind
+  Show Steps; a track's fader or plug-in edit places the card on its clips' bars, so Listen plays them; Before
+  plays the plug-ins' old settings too (main.tsx `heardModel` feeds the engine and Bridge).
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128

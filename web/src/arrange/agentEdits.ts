@@ -165,6 +165,14 @@ export function editPlaces(doc: LoroDoc, model: Model, e: AgentEdit): { track: s
   for (const id of model.clipMap.keys()) { const m = model.clipMap.get(id); if (isContainer(m)) byCid.set((m as Container).id, id); }
   const out: { track: string; s: number; e: number }[] = [];
   const whole = (id: string) => { const c = model.clipById(id); if (c) out.push({ track: c.span.t, s: c.span.s, e: model.clipEnd(c) }); };
+  const tracksDone = new Set<string>();
+  const trackWhole = (node: string) => {
+    const id = model.node(node)?.data.get("id"), t = typeof id === "string" ? id : node;
+    if (tracksDone.has(t) || !model.track(t)) return; // Main and returns play everything: no bars of their own
+    tracksDone.add(t);
+    const cs = model.clips().filter((c) => c.span.t === t && !c.lane);
+    if (cs.length) out.push({ track: t, s: Math.min(...cs.map((c) => c.span.s)), e: Math.max(...cs.map((c) => model.clipEnd(c))) });
+  };
   for (const ch of e.changes) {
     const to: OpId[] = [{ peer: ch.peer, counter: ch.counter + ch.length - 1 }];
     for (const [cid, d] of doc.diff(ch.deps, to, false) as [ContainerID, Diff][]) {
@@ -172,7 +180,13 @@ export function editPlaces(doc: LoroDoc, model: Model, e: AgentEdit): { track: s
       if (cid === model.clipMap.id) { for (const k of Object.keys(d.updated)) whole(k); continue; }
       const clipId = byCid.get(cid);
       const c = clipId ? model.clipById(clipId) : undefined;
-      if (!c) continue;
+      if (!c) {
+        // A track's own settings (fader, pan, mute, plug-ins and their settings: Leo 2026-11-30, "not sure if before
+        // after works" on a fader edit): the bars its clips play in, so Listen and the card's place have something.
+        const path = doc.getPathToContainer(cid);
+        if (path?.[0] === "structure" && typeof path[1] === "string") trackWhole(path[1]);
+        continue;
+      }
       for (const [k, v] of Object.entries(d.updated)) {
         if (k.startsWith("n:") && Array.isArray(v) && c.notes) {
           const [, t, len] = v as number[];
