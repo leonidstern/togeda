@@ -972,6 +972,11 @@ export class BridgeClient {
   songClose() { this.send({ t: "songClose" }); }
 
   /** Sends changed chains to the bridge. Call after model changes. */
+  /**
+   * Plug-ins an agent added and is still building ("<track>|<slot key>", ../agentHold.ts): bypassed for this person
+   * until it's done, as if their own bypass were on.
+   */
+  held = new Set<string>();
   sync(model: Model, project: string, projectName: string) {
     this.lastSync = [model, project, projectName];
     this.kitWatch ??= onSongAudio(() => { if (this.lastSync) this.sync(...this.lastSync); });
@@ -1006,7 +1011,8 @@ export class BridgeClient {
       if (!this.links.has(t.id)) continue;
       // A drum kit is sent again once its sounds are all in the project's folder here (until then the app holds it back).
       const kitHere = (s: FxSlot) => isKit(s) && !!s.state && kitFiles(b64ToText(s.state)).every((h) => songFolderHas(project, h));
-      const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, fxOff(t, s), ...(isKit(s) ? [kitHere(s)] : [])])); // off with its rack too
+      const off = (s: FxSlot) => fxOff(t, s) || this.held.has(`${t.id}|${s.key}`);
+      const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, off(s), ...(isKit(s) ? [kitHere(s)] : [])])); // off with its rack too
       want.set(t.id, sig);
       if (this.sent.get(t.id) === sig) { this.pushStates(project, t); continue; }
       // Settings stored by hash come from the bucket first; the chain waits for them.
@@ -1027,7 +1033,7 @@ export class BridgeClient {
       const state = (s: FxSlot) => (s.stateHash ? (fxState(s.stateHash) ?? null) : s.state);
       const auto = fxAutomation(model, t.id);
       this.send({ t: "chain", track: t.id, trackName: t.name, project, projectName, rate: 48000,
-        slots: t.fx.map((s: FxSlot) => ({ key: s.key, plugin: s.plugin, bypass: fxOff(t, s), state: state(s), by: s.by, params: s.params, auto: auto[s.key] ?? {} })) });
+        slots: t.fx.map((s: FxSlot) => ({ key: s.key, plugin: s.plugin, bypass: off(s), state: state(s), by: s.by, params: s.params, auto: auto[s.key] ?? {} })) });
       for (const s of t.fx) this.autoSent.set(`${t.id}|${s.key}`, JSON.stringify(auto[s.key] ?? {}));
       // A chain sent again keeps the plug-ins it has (with their settings): new settings for those go with setState.
       this.pushStates(project, t);

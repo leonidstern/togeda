@@ -6661,11 +6661,13 @@ function whatOf(cmd: string, args: string[]): string {
  * the window's version before it brings them in and Edit's Revert Agent Edit read it.
  * Returns the unsubscribe (a project kept open by `serve` runs many).
  */
+/** How long a run's name may be: a batch lists its lines up to this (each commit carries the name). */
+const NAME_MAX = 1200;
 function nameCommits(o: Open, agent: string, what: string): () => void {
   // Asked from a comment (the app's Ask Agent sets TOGEDA_THREAD): the run's edit shows in that thread, with
   // Revert and Keep, rather than as a thread of its own (rec 4 of the comment menu page; agentEdits.ts threadOf).
   const t = process.env.TOGEDA_THREAD, re = t && /^[\w-]{1,64}$/.test(t) ? ` (re: comment ${t})` : "";
-  const msg = `${`${agent}: ${what}`.slice(0, 300 - re.length)}${re}`;
+  const msg = `${`${agent}: ${what}`.slice(0, NAME_MAX + 50 - re.length)}${re}`;
   o.doc.setRecordTimestamp(true); // when, for history and the window's versions
   return o.doc.subscribePreCommit((e) => { e.modifier.setMessage(msg); });
 }
@@ -7572,7 +7574,10 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     o.what = lines.length === 1 ? lines[0] : `batch of ${lines.length}`;
     // One name for the whole batch: Revert takes it back as one.
     const said = lines.map((l) => { const [c, ...r] = l.split(/\s+/); return whatOf(c, r); });
-    const off = nameCommits(o, agent, said.length === 1 ? said[0] : `batch of ${said.length}: ${said.slice(0, 3).join("; ")}${said.length > 3 ? "; …" : ""}`);
+    // Every line, as far as the name holds (the card shows a short line, the lines behind Show Steps: agentSay.ts).
+    let all = said.length === 1 ? said[0] : `batch of ${said.length}: ${said.join("; ")}`;
+    if (all.length > NAME_MAX) { let k = said.length; while (k > 1 && `batch of ${said.length}: ${said.slice(0, k).join("; ")}; …`.length > NAME_MAX) k--; all = `batch of ${said.length}: ${said.slice(0, k).join("; ")}; …`; }
+    const off = nameCommits(o, agent, all);
     const before = o.doc.oplogVersion();
     setIcon(o, agent, icon);
     const look = dry || asJson ? data(o) : null;

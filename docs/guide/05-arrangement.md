@@ -969,27 +969,38 @@ says the sounds aren't on this computer yet.
 ### Agents' edits
 
 **See what an agent changed, and take it back.** When an agent edits the
-project (through Togeda's command line), the edit shows in the Comments
-panel as a thread under the agent's name: what it did and where ("Add Notes
-on Bass · Bass, bars 5–8"), with a pin on those bars. **Listen** loops those
-bars and plays them. **Before** and **After** switch what you hear between
-the project without the agent's edit and with it, like two takes: notes,
-levels, plug-ins and tempo alike, in place and without saving anything. Flip
-them while it plays; playback never stops. Changed notes show as they were
-too. **Revert** takes the edit back and **Keep** keeps it; either one clears
-the thread. Edit ›
-**Revert Last Agent Edit** reverts the newest one. Anything you changed after
-the agent stays as you left it, and **Cmd+Z** brings the agent's edit back.
+project (through Togeda's command line), its runs show in the Comments
+panel's **Chat** as one entry under the agent's name, for as long as they keep
+coming: what changed, in a few words, one thing a line ("New MIDI clip on Lead
+at bar 5", "Pad volume −6 dB"). An edit that changed notes or clips also leaves a
+pin on its track, and the entry links to it ("Lead, bars 5–8 ›"). A change to a
+fader or a plug-in has no pin: it's only in the Chat. **Show Steps** lists the
+commands the agent ran, one a line, for when you want the detail. **Listen**
+loops the bars they changed and plays them (an edit to Main plays from where you
+are). **Before** and **After** switch what you hear between the project without
+the agent's edits and with them, like two takes: notes, levels, plug-ins and
+tempo alike, in place and without saving anything. Flip them while it plays;
+playback never stops. Changed notes show as they were too. **Revert All** takes
+the edits back and **Keep All** keeps them; either one clears the entry and its
+pins. To keep one sound and revert another, open its pin: its card has
+**Revert** and **Keep** for that edit alone. Edit › **Revert Last Agent Edit**
+reverts the newest one. Anything you changed after the agent stays as you left
+it, and **Cmd+Z** brings the agent's edit back.
 
-A project an agent made for you shows as one thread until you edit it: "made
-Windhover test: 4 tracks (Drums, Bass, Chords, Melody), Omnisphere on 4", not a
-thread for each track and plug-in it added. **Revert** takes the whole project
+A project an agent made for you shows as one line until you edit it: "Made the
+project (12 steps)", not a line for each track and plug-in it added. **Revert** takes the whole project
 back to where it started. After your first edit, each agent edit has its own
-thread again.
+line again.
 
 The bars an agent changed are also tinted in its color on the tracks until
 you keep or revert them, so you know where to listen. An agent's edit never lands in the middle of what you're
 doing: while you drag something or type, it waits until you let go.
+
+**Hear it when it's ready.** A track an agent adds plays muted for you while
+the agent is still working on it, and a plug-in it adds to one of your tracks
+stays off. The track's header says **Muted while Claude works**. Both come on
+when the agent is done: when its Ask Agent run ends, or once it has sent nothing
+for 10 seconds. Nobody else's playback changes and nothing is saved.
 
 **Keep playing while the agent works.** An agent's edit comes into the
 project as it plays, the way a collaborator's does: playback doesn't stop

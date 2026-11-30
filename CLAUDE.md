@@ -1118,6 +1118,21 @@ follow, add one line here in the same PR.
   exact piece (anchor `piece`) and keep the version heard (`heard`, `togeda
   diff --comment`); an asked agent's Revert/Keep shows in the asking thread
   (TOGEDA_THREAD). Quick-word chips and several pieces in one ask: later.
+- Agent edit cards (Leo 2026-11-30, "no need to say each detail"): a card says what changed in a few words
+  (`arrange/agentSay.ts`: "Whoosh volume −9 dB", "Whoosh AUFilter: Cutoff, Resonance"), the commands behind
+  Show Steps; a track's fader or plug-in edit places the card on its clips' bars, so Listen plays them; Before
+  plays the plug-ins' old settings too (main.tsx `heardModel` feeds the engine and Bridge); a fader or plug-in edit
+  has no pin and no tint (bar-1 pile-up, "why comments cluttered here"). New from an agent (Leo 2026-11-30, "do
+  recs" 1-2): a track it adds plays muted and a plug-in it adds bypassed, for this person only, until it's done (its
+  Ask Agent run ends, else 10 s without a run; `arrange/agentHold.ts`), the header says "Muted while Claude works".
+- Chat and pins (Leo 2026-11-30, "do recs" 1-5 on the chat page, "whole project should be like chat in labit"): the
+  Comments panel's tabs are Chat · Pins · N · Notes. Chat (`collab.chat()`, ui/Collab.tsx ChatList) is the
+  whole-project comments and asks, oldest at the top, a box at the foot (Send, Ask Agent), earlier replies folded
+  ("2 updates ›"); one ask is one entry with every run's edits as a list (EditGroup: Listen, Before/After, Revert All,
+  Keep All), and a terminal agent's runs under 20 min apart are one entry too. A comment on a track, clip or bars is
+  a pin: the author's dot at its start on the track, its card opening in place (`openPin`, `#pin-card`; no track: on
+  the ruler); an agent edit is a pin only where it changed notes or clips, and its chat entry links there. Pins
+  tab: New and Show Done switches, From (people or Reviewers) instead of the old Show menu.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128

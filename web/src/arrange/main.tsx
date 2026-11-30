@@ -81,7 +81,8 @@ import { agentHook, trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { agentLinkText } from "../agentLink";
 import { moveSongFolder, onAgentAsk, onSongFolderOpen, openSongFolderNow, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
-import { startAgentAsk } from "./agentAsk";
+import { anyAgentWorking, startAgentAsk } from "./agentAsk";
+import { heldByAgents, NOTHING_HELD } from "./agentHold";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
 import { pluginProgress, progressText, waitForPlugins, type OpenProgress } from "./openWait";
@@ -290,6 +291,7 @@ const freshState = (): LocalState => ({
   rollFocus: null,
   notesOver: null,
   tryEdit: null,
+  held: NOTHING_HELD,
   stopTick: 0,
   snap: "16",
   nudge: "grid",
@@ -1358,7 +1360,7 @@ const ctx: Ctx = {
         else await api(`/v1/projects/${project}`, { method: "PATCH", body: { name: n }, project });
         info.name = n;
         document.title = `${n} · Togeda`;
-        bridge.sync(model, project, n);
+        bridge.sync(heardModel(), project, n);
         window.dispatchEvent(new Event("togeda:projects")); // the Projects list in the browser shows the new name
         ui.bump();
       } catch {
@@ -1949,7 +1951,7 @@ function sceneNow(): Scene {
     strip: stripDraw(rowOf),
     // Bars an agent changed that nobody kept or reverted yet (ui/AgentBar.tsx), in the agent's color.
     tints: canEdit() ? recentAgentEdits().flatMap((e) => editPlaces(model.doc, model, e).flatMap((x) => {
-      const row = rowOf.get(x.track); return row === undefined ? [] : [{ row, s: x.s, e: x.e, color: personColor(e.by) }];
+      const row = rowOf.get(x.track); return row === undefined || x.whole ? [] : [{ row, s: x.s, e: x.e, color: personColor(e.by) }];
     })) : [],
     quant: quantDraw(rows),
     range: st.range ? { s: st.range.s, e: st.range.e, rows: rows.flatMap((r, i) => (r.kind === "track" && st.range!.tracks.includes(r.trackId) ? [i] : [])) }
@@ -2141,10 +2143,36 @@ function afterFrame() {
 }
 /** Playing or not, as last put in the feedback trace. */
 let tracedPlay = false;
+/**
+ * What an agent added and is still building plays muted (tracks) or bypassed (plug-ins) for this person until it's
+ * done (Leo 2026-11-30, ../agentHold.ts). Read again when the project changes and every second while an agent works;
+ * true when that changed what's heard.
+ */
+function readHeld(): boolean {
+  const now = Date.now();
+  const busy = anyAgentWorking() || agentsNow().some((a) => now - a.at <= 10_000);
+  const next = busy || st.held.key ? heldByAgents(model, project, now) : NOTHING_HELD;
+  if (next.key === st.held.key) return false;
+  st.held = next;
+  bridge.held = new Set(next.slots.keys());
+  dirtyEngine = true;
+  return true;
+}
+setInterval(() => { if (readHeld()) { dirtyModel = true; ui.bump(); invalidate(); } }, 1000);
+/**
+ * The project as it's heard: without an agent's edit while its card's Before is on (take A), made again when the
+ * project changed since. The engine and the plug-ins both play it (Leo 2026-11-30, "not sure if before after
+ * works": plug-in settings an agent changed kept playing their new values on Before).
+ */
+function heardModel(): Model {
+  const tried = st.tryEdit;
+  if (tried) { const at = JSON.stringify(model.doc.frontiers()); if (at !== tried.at) st.tryEdit = { ...tried, model: withoutEdit(model, tried.edit), at }; }
+  return st.tryEdit?.model ?? model;
+}
 function frame() {
   frameQueued = false;
   if (!canvas) return;
-  if (dirtyModel) bridge.sync(model, project, projectName());
+  if (dirtyModel) { if (readHeld()) ui.bump(); bridge.sync(heardModel(), project, projectName()); }
   if (dirtyModel) {
     dirtyModel = dirtyPresence = dirtyScene = false;
     if (canEdit() && !version && sessionData.settle()) return void invalidate(); // two clips in one slot (CD-35)
@@ -2177,10 +2205,7 @@ function frame() {
   if (ak !== autoSelSeen) { autoSelSeen = ak; ui.bump(); } // the Detail View shows the selected points
   if (dirtyEngine && engine.ready) {
     dirtyEngine = false;
-    // Before on an agent's edit (take A): the project without it, made again when the project changed since.
-    const tried = st.tryEdit;
-    if (tried) { const at = JSON.stringify(doc.frontiers()); if (at !== tried.at) st.tryEdit = { ...tried, model: withoutEdit(model, tried.edit), at }; }
-    engine.sync(st.tryEdit?.model ?? model, media, localPlay(), st.liveVol, st.livePan, linkFor);
+    engine.sync(heardModel(), media, localPlay(), st.liveVol, st.livePan, linkFor);
   }
   const playing = engine.playing();
   if (playing !== tracedPlay) { tracedPlay = playing; trace.event("play", { to: playing ? "start" : "stop" }); }
@@ -2684,7 +2709,8 @@ function frameLaunches(playing: boolean) {
 }
 /** What this browser alone hears: solo, the auditioned take, launched Session clips from `pos` on. */
 function localPlay(pos = engine.playing() ? engine.position() : model.ticksToFrames(st.stopTick)): LocalPlayState {
-  return { solo: st.solo, audition: st.audition, launch: { pieces: launcher.pieces(pos), cuts: launcher.cuts() }, notesOver: st.notesOver?.map ?? null };
+  return { solo: st.solo, audition: st.audition, launch: { pieces: launcher.pieces(pos), cuts: launcher.cuts() }, notesOver: st.notesOver?.map ?? null,
+    held: st.held.tracks.size ? new Set(st.held.tracks.keys()) : undefined };
 }
 function stop() {
   ownTransport();
@@ -8192,7 +8218,7 @@ function traceBridge() {
 bridge.onChange = () => {
   // Chains switching on or off change what the engine plays; the rest is panel and header text.
   const now = `${bridge.state}|${[...bridge.chains.values()].map((c) => c.slots.map((s) => s.status).join()).join()}`;
-  if (now !== lastBridge) { lastBridge = now; dirtyEngine = true; bridge.sync(model, project, projectName()); traceBridge(); }
+  if (now !== lastBridge) { lastBridge = now; dirtyEngine = true; bridge.sync(heardModel(), project, projectName()); traceBridge(); }
   ui.bump();
   invalidate(false);
 };
@@ -8345,11 +8371,11 @@ const menuBar = (() => {
     setTimeout(() => document.getElementById(section)?.scrollIntoView({ block: "nearest" }), 100);
   };
   const panel = panelOn;
-  const showPanel = (p: "comments" | "history", tab: "comments" | "notes" | "undo" | "versions") => {
+  const showPanel = (p: "comments" | "history", tab: "chat" | "pins" | "notes" | "undo" | "versions") => {
     if (!collab) return;
     if (panel(p, tab)) { collab.closePanel(); return; }
     if (collab.panel !== p) collab.togglePanel(p);
-    if (p === "comments") collab.setCommentsTab(tab as "comments" | "notes"); else collab.setHistoryTab(tab as "undo" | "versions");
+    if (p === "comments") collab.setCommentsTab(tab as "chat" | "pins" | "notes"); else collab.setHistoryTab(tab as "undo" | "versions");
   };
   const fileActions = {
     newProject: () => {
@@ -8449,7 +8475,8 @@ const menuBar = (() => {
       { title: "View", items: [
         cmdItem("view"), cmdItem("clip-launcher"), cmdItem("detail-view"), cmdItem("detail"), cmdItem("detail-expand"), cmdItem("overview"),
         act("view:browser", st.sidebar ? "Hide Browser" : "Show Browser", () => ctx.act.toggleSidebar()), "-",
-        act("view:comments", panel("comments", "comments") ? "Hide Comments" : "Show Comments", () => showPanel("comments", "comments"), { enabled: !!collab }),
+        act("view:comments", collab?.panel === "comments" && collab.commentsTab !== "notes" ? "Hide Comments" : "Show Comments",
+          () => showPanel("comments", collab?.commentsTab === "pins" ? "pins" : "chat"), { enabled: !!collab }),
         act("view:notes", panel("comments", "notes") ? "Hide Notes" : "Show Notes", () => showPanel("comments", "notes"), { enabled: !!collab && !REVIEW }),
         act("view:versions", panel("history", "versions") ? "Hide Version History" : "Show Version History", () => showPanel("history", "versions"), { enabled: !!collab && !REVIEW }),
         cmdItem("undo-history", { enabled: !!collab && !REVIEW }), "-",

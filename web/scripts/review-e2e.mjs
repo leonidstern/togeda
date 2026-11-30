@@ -220,7 +220,8 @@ await anna.waitForFunction(() => window.__arrange?.status().text === "Saved", nu
 await anna.click("#comments-toggle");
 // Reviewers in the panel's Show menu, once the reviews have loaded.
 await anna.waitForFunction(() => window.__arrange.collab()?.reviews.length > 0, null, { timeout: 10000 });
-await anna.click("[data-cfilter]");
+await anna.click("#comments-tab-pins");
+await anna.click("[data-cperson]");
 await anna.getByRole("option", { name: "Reviewers", exact: true }).click({ timeout: 10000 });
 const card = anna.locator("[data-open-thread^='rv:']");
 ok("the team sees the reviewer's comment in the Reviewers tab", (await card.textContent()).includes("The score swells too early here.") && (await card.textContent()).includes("Review v1"));
@@ -237,8 +238,8 @@ ok("the reply and Resolve are saved with the review", after.length === 2 && afte
 // Priya sees the reply.
 await priya.reload();
 await priya.waitForFunction(() => window.__arrange?.collab()?.reviewer, null, { timeout: 20000 });
-await priya.click("[data-cfilter]");
-await priya.getByRole("option", { name: "Resolved", exact: true }).click();
+await priya.click("#comments-tab-pins");
+await priya.click("[data-pins-done]");
 ok("the reviewer sees the team's reply and that it's done", await until(priya, () => document.querySelector("[data-open-thread]")?.textContent.includes("1 reply")));
 
 // A voice note from Priya: no account, so it uploads through her link in the sender's name.
@@ -257,8 +258,7 @@ ok("a reviewer's voice-only comment posts once the file is checked", await until
 const spoken = (await api("anna", `/v1/projects/${project}/reviews`)).reviews[0].comments.find((c) => c.voice);
 ok("it's kept with the review as a voice note, with no text", !!spoken && spoken.body === "" && spoken.voice.s > 1 && /^[0-9a-f]{64}$/.test(spoken.voice.h)
   && spoken.reviewer === rv.reviewers[0].id, JSON.stringify(spoken));
-await priya.click("[data-cfilter]");
-await priya.getByRole("option", { name: "Open", exact: true }).click();
+await priya.click("[data-pins-done]");
 await priya.locator("[data-open-thread^='rv:']").first().click();
 ok("Priya plays her note back", await until(priya, () => !!document.querySelector("[data-voice-note]"), null, 10000));
 // Anna gets it in the Reviewers tab and plays it from the project's own media.
@@ -374,7 +374,8 @@ await annaSong.reload();
 await annaSong.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
 await annaSong.click("#comments-toggle");
 await annaSong.waitForFunction(() => window.__arrange.collab()?.reviews.length > 0, null, { timeout: 10000 });
-await annaSong.click("[data-cfilter]");
+await annaSong.click("#comments-tab-pins");
+await annaSong.click("[data-cperson]");
 await annaSong.getByRole("option", { name: "Reviewers", exact: true }).click({ timeout: 10000 });
 ok("the team's panel names the section", await until(annaSong, (n) => [...document.querySelectorAll("[data-open-thread^='rv:']")].some((x) => x.textContent.includes(`Review v1 · ${n}`)), chorus.name, 30000));
 

@@ -82,9 +82,26 @@ clip, and everyone sees exactly what you mean.
 
 ![Ben comments on two bars of the Bass and names Anna](videos/comment.mp4)
 
-To write a comment:
+The Comments panel has three tabs:
 
-1. Choose **New Comment…** at the foot of the Comments panel.
+- **Chat** is the conversation about the whole project, newest at the
+  bottom, as in a chat app. Type in the box at its foot and choose **Send**.
+  In the Togeda app, **Ask Agent** sends it to the agent too. Earlier
+  replies fold into "3 updates ›" or "2 earlier replies ›". Click to see
+  them all.
+- **Pins** lists the comments on a clip, a track or some bars, in timeline
+  order. Its tab counts the open ones ("Pins · 7").
+- **Notes** is one text for the whole project (see [Notes](#notes)).
+
+**Pins sit on the track.** A comment on a track, a clip or a selection is a
+dot with the author's initial at its start on that track, with a line to
+its end for a range. Click it and its card opens right there, beside the
+dot. **✕** or Esc puts it away. A comment with no track has its pin on the
+ruler.
+
+To pin a comment:
+
+1. In the **Pins** tab, choose **New Comment…** at the foot of the panel.
 2. Check where it goes in the box's pop-up. The spot shows on the timeline
    while you type.
 3. Type the comment and choose **Comment**.
@@ -140,10 +157,11 @@ send emails about comments yet.
 
 **Find the one you need.** **Find** at the top of the panel lists only the
 comments with those words, in the comment, its replies or the author's
-name. **✕** or Esc clears it. The row under it picks what the panel shows:
-**Open**, **New**, **Mine** (yours, and the ones that name you) or
-**Resolved**, from everyone or one person. **Copy Link** in an open thread
-copies a link that opens the project at that comment.
+name. **✕** or Esc clears it. In the Pins tab, **New** shows only the pins
+with something you haven't read, **Show Done** adds the resolved ones, and
+**From** picks one person (choose yourself for yours and the ones that name
+you) or **Reviewers**. **Copy Link** in an open thread copies a link that
+opens the project at that comment.
 
 With a picture, **Pin** in the picture window comments on a spot of the
 frame. See [Pins on the picture](04-picture.md#pins-on-the-picture).
@@ -158,7 +176,7 @@ Comment** in the panel's **···** menu do the same.
 
 Each one goes to the comment, selects its bars on its track or its clip, and
 opens it. Press **Space** to hear what it's about. They step through the
-comments the panel shows, so resolved ones are skipped, and **From** or
+pins the Pins tab shows, so resolved ones are skipped, and **From** or
 **Find** narrow the walk.
 
 ### Notes
@@ -359,9 +377,9 @@ open its thread.
 
 **Feedback lands where you work.** Reviewer comments show in your
 **Comments** panel with the others. Each is marked with the version and the
-section, such as "Review v1 · Chorus", and pinned on the ruler at its time.
+section, such as "Review v1 · Chorus", and pinned at its time.
 
-- Choose **Reviewers** in the panel's Show menu to see only them.
+- Choose **Reviewers** in the Pins tab's **From** menu to see only them.
 - When you reply, the reviewer sees your reply. A reply can be a voice
   note, and theirs play in the panel like your team's.
 - **Resolve** marks it done for them too.
