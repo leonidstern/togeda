@@ -189,9 +189,9 @@ await page.evaluate((id) => {
 }, clip);
 await page.evaluate(() => { const col = __arrange.collab(); if (col.panel !== "comments") col.togglePanel("comments"); __arrange.act.invalidate(); });
 await sleep(500);
-const agentCard = page.locator('[data-open-thread^="ag:"]').first();
+const agentCard = page.locator("[data-agent-runs]").first();
 const barText = await agentCard.innerText().catch(() => "");
-ok("the Comments panel shows the agent's edit as a thread: who, what and where", barText.includes("Claude") && barText.includes("Add Notes on MIDI 1") && barText.includes("MIDI 1, bar 2"), barText.replace(/\n/g, " | "));
+ok("the Chat shows the agent's edit: who, what and where", barText.includes("Claude") && /MIDI 1/.test(barText) && barText.includes("bar 2"), barText.replace(/\n/g, " | "));
 if (SHOTS) await page.screenshot({ path: join(SHOTS, "agent-bar.png") });
 // Listen loops the bars it changed; Before plays (and draws) them as they were, After as they are, nothing saved.
 await page.locator("[data-agent-listen]").first().click();
@@ -212,7 +212,7 @@ await page.evaluate(() => __arrange.stop());
 const before = (await notes()).length;
 await page.locator("[data-agent-revert]").first().click();
 await sleep(300);
-ok("Revert takes the agent's notes out, and its thread goes", (await notes()).length === before - 2 && (await page.locator('[data-open-thread^="ag:"]').count()) === 0, `${before} -> ${(await notes()).length}`);
+ok("Revert takes the agent's notes out, and its thread goes", (await notes()).length === before - 2 && (await page.locator("[data-agent-runs]").count()) === 0, `${before} -> ${(await notes()).length}`);
 await page.locator("#piano-roll canvas").focus();
 await page.keyboard.press(`${mod}+z`);
 await sleep(300);

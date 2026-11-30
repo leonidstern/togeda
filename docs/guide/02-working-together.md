@@ -82,27 +82,28 @@ clip, and everyone sees exactly what you mean.
 
 ![Ben comments on two bars of the Bass and names Anna](videos/comment.mp4)
 
-The Comments panel has three tabs:
+The Comments panel has two tabs:
 
-- **Chat** is the conversation about the whole project, newest at the
-  bottom, as in a chat app. Type in the box at its foot and choose **Send**.
-  In the Togeda app, **Ask Agent** sends it to the agent too. Yours sit on
-  the right, everyone else's on the left. An answer quotes the message it
-  answers (click the quote to go there), and your message gets a ✓ once
-  someone answers it.
-- **Pins** lists the comments on a clip, a track or some bars, in timeline
-  order. Its tab counts the open ones ("Pins · 7").
+- **Chat** is every comment in the project, newest at the bottom, as in a
+  chat app: the ones about the whole project and the pins on a clip, a
+  track or some bars. A pin's message says where it is ("5.1.1 to 9.1.1 ·
+  Bass"); click it to open the pin's card on the track. Type in the box at
+  its foot and choose **Send**. In the Togeda app, **Ask Agent** sends it to
+  the agent too. Yours sit on the right, everyone else's on the left. An
+  answer quotes the message it answers (click the quote to go there), and
+  your message gets a ✓ once someone answers it.
 - **Notes** is one text for the whole project (see [Notes](#notes)).
 
 **Pins sit on the track.** A comment on a track, a clip or a selection is a
 dot with the author's initial at its start on that track, with a line to
 its end for a range. Click it and its card opens right there, beside the
-dot. **✕** or Esc puts it away. A comment with no track has its pin on the
-ruler.
+dot, where you reply. **✕** or Esc puts it away. A comment with no track has
+its pin on the ruler. Its messages and replies show in the Chat too.
 
 To pin a comment:
 
-1. In the **Pins** tab, choose **New Comment…** at the foot of the panel.
+1. Choose the pin button beside the microphone in the Chat's box (**Pin a
+   Comment…**).
 2. Check where it goes in the box's pop-up. The spot shows on the timeline
    while you type.
 3. Type the comment and choose **Comment**.
@@ -150,19 +151,18 @@ Everyone who can comment can also:
 
 ![Comments](images/comments.png)
 
-**Never miss a comment.** Comments you haven't read show **New**, and the
-Comments button counts the threads with something new. Opening a thread
-reads it and shows its latest reply, right above the reply field. **Mark All Read** in the panel's **⋯** menu clears them all.
+**Never miss a comment.** The Comments button counts the threads with
+something new, and a **New** line in the Chat sits over the first message
+you haven't read. Opening the Chat reads them. **Mark All Read** in the panel's **⋯** menu clears them all.
 Togeda remembers this for your account, on any computer. Togeda doesn't
 send emails about comments yet.
 
 **Find the one you need.** **Find** at the top of the panel lists only the
 comments with those words, in the comment, its replies or the author's
-name. **✕** or Esc clears it. In the Pins tab, **New** shows only the pins
-with something you haven't read, **Show Done** adds the resolved ones, and
-**From** picks one person (choose yourself for yours and the ones that name
-you) or **Reviewers**. **Copy Link** in an open thread copies a link that
-opens the project at that comment.
+name. **✕** or Esc clears it. **From** picks one person (choose yourself for
+yours and the ones that name you) or **Reviewers**. Resolved comments stay
+in the Chat, marked Resolved. **Copy Link** in a pin's card copies a link
+that opens the project at that comment.
 
 With a picture, **Pin** in the picture window comments on a spot of the
 frame. See [Pins on the picture](04-picture.md#pins-on-the-picture).
@@ -170,15 +170,15 @@ frame. See [Pins on the picture](04-picture.md#pins-on-the-picture).
 ### Go from comment to comment
 
 **Work through the notes one by one.** An open comment has **‹ Previous**
-and **Next ›**, and shows where it is in the list ("2 of 14"). From
+and **Next ›**, and shows where it is in the list ("2/14"). From
 anywhere, press **Control+Option+.** and **Control+Option+,** (on Windows,
 Ctrl+Alt+. and Ctrl+Alt+,). **Go to Next Comment** and **Go to Previous
 Comment** in the panel's **···** menu do the same.
 
 Each one goes to the comment, selects its bars on its track or its clip, and
-opens it. Press **Space** to hear what it's about. They step through the
-pins the Pins tab shows, so resolved ones are skipped, and **From** or
-**Find** narrow the walk.
+opens its card. Press **Space** to hear what it's about. They step through
+the pins in timeline order, skipping resolved ones, and **From** or **Find**
+narrow the walk.
 
 ### Notes
 
@@ -380,7 +380,7 @@ open its thread.
 **Comments** panel with the others. Each is marked with the version and the
 section, such as "Review v1 · Chorus", and pinned at its time.
 
-- Choose **Reviewers** in the Pins tab's **From** menu to see only them.
+- Choose **Reviewers** in the Chat's **From** menu to see only them.
 - When you reply, the reviewer sees your reply. A reply can be a voice
   note, and theirs play in the panel like your team's.
 - **Resolve** marks it done for them too.

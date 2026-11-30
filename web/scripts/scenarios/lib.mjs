@@ -201,8 +201,7 @@ export async function heads(page, list) {
  * (a range on tracks, ticks) or at the playhead. Returns the thread's id.
  */
 export async function comment(page, { s, e = null, tracks = [], body }) {
-  if (!(await page.locator("#comments-tab-pins").count())) await page.click("#comments-toggle");
-  await page.click("#comments-tab-pins");
+  if (!(await page.locator("#chat-list").count())) await page.click("#comments-toggle");
   if (e !== null) await range(page, s, e, tracks);
   else { await page.evaluate(() => __arrange.act.selectRange(null)); await locate(page, s); }
   await page.click("[data-new-comment]");

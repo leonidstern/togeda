@@ -170,12 +170,10 @@ const panelBody = "pb flex-1 overflow-auto px-2.5 pt-1.5 pb-4 flex flex-col gap-
 const card = "rounded-2 bg-panel px-[9px] py-2 flex flex-col";
 
 function Comments({ c }: { c: Collab }) {
-  const { keySet } = useApp();
-  const all = c.threads();
   const list = c.visible();
   const unread = c.unreadCount();
-  const chat = c.commentsTab === "chat";
-  const pins = c.pins();
+  // A pin being placed on the timeline: its box at the panel's foot, in place of the Chat's.
+  const placing = !!c.draft && c.draft.k !== "song" && !c.newComment;
   return (
     <>
       <PanelHead c={c} title="Comments" fill={
@@ -202,48 +200,34 @@ function Comments({ c }: { c: Collab }) {
         </ButtonMenu>
       </PanelHead>
       <CommentsTabs c={c} />
-      {chat ? <ChatList c={c} /> : <>
-        <PinFilters c={c} />
-        <div className={panelBody}>
-          {!c.canComment() && <p className={cx(small, "my-3")}>{c.signed ? "You can read comments. Ask for comment access to add yours." : "Sign in to add comments."}</p>}
-          {c.draft && c.draft.k !== "song" && !c.newComment && <Draft c={c} />}
-          {pins.map((t) => <ThreadCard key={t.id} c={c} t={t} n={all.findIndex((x) => x.id === t.id) + 1} />)}
-          {!pins.length && (!c.draft || c.newComment) && <p className={cx(small, "my-3")}>{c.person || c.search.trim() ? "No pins match. Choose Everyone, or clear Find." : c.onlyNew ? "Nothing new. You've read every pin." : c.reviewer ? "No comments yet. Press C, or + Comment, then click the mix where something should change." : `No pins${c.showDone ? "" : " open"}. Press ${keyLabel(commentKey(keySet()))} and click a clip, a track or some bars to pin a comment there.`}</p>}
-        </div>
-      </>}
-      {/* At the foot, as Frame.io's comment box; in Chat the chat's own box (rec 1). */}
-      {c.canComment() && (c.newComment ? <NewComment key={`${c.newBox}|${c.newComment.map((s) => s.label).join()}`} c={c} spots={c.newComment} /> : chat ? <ChatBox c={c} /> : (
-        <div className="flex-none border-t border-line px-2.5 py-2">
-          <Push data-new-comment className="w-full" onPress={() => c.openNewComment()}>New Comment…</Push>
-        </div>
-      ))}
+      <ChatFrom c={c} />
+      <ChatList c={c} />
+      {/* At the foot, as Frame.io's comment box: New Comment…'s box, a pin's being placed, else the Chat's own (rec 1). */}
+      {c.canComment() && (c.newComment ? <NewComment key={`${c.newBox}|${c.newComment.map((s) => s.label).join()}`} c={c} spots={c.newComment} />
+        : placing ? <Draft c={c} /> : <ChatBox c={c} />)}
     </>
   );
 }
 
-/** The Pins tab's switches (rec 4, as labit's pins panel): New and Show Done; From picks a person or the reviewers. */
-function PinFilters({ c }: { c: Collab }) {
+/** From (rec 4, kept when Chat and Pins became one): a person's messages or the reviewers'; only once others wrote. */
+function ChatFrom({ c }: { c: Collab }) {
   const all = c.threads();
-  const unread = all.filter((t) => t.anchor.k !== "song" && c.newIn(t).length > 0).length;
   const people = c.people().filter((p) => all.some((t) => [t, ...t.replies].some((m) => m.author === p.id)));
-  const toggle = (on: boolean, label: string, data: string, set: (on: boolean) => void, info: string) => (
-    <Button aria-pressed={on} {...{ [`data-pins-${data}`]: "" }} onPress={() => set(!on)} data-info={info}
-      className={cx(segItemSm, "border border-line flex-none", on && segOn)}>{label}</Button>
-  );
+  const reviewers = !c.reviewer && c.reviews.length > 0;
+  if (!c.person && !people.some((p) => p.id !== c.myId()) && !reviewers) return null;
   return (
     <div className="flex items-center gap-1.5 mx-2.5 mb-1.5">
-      {toggle(c.onlyNew, unread ? `New (${unread})` : "New", "new", c.setOnlyNew, "Only pins with something you haven't read")}
-      {toggle(c.showDone, "Show Done", "done", c.setShowDone, "Resolved pins too, and agent edits kept or reverted")}
       <Select label="From" data-cperson="" className="flex-1 min-w-0" prefix={<Icon name="person" className="flex-none text-text2" />} value={c.person} onChange={(v) => c.setPerson(v)}
-        options={[{ id: "", label: "Everyone" }, ...(!c.reviewer && c.reviews.length ? [{ id: "reviewers", label: "Reviewers" }] : []),
+        options={[{ id: "", label: "Everyone" }, ...(reviewers ? [{ id: "reviewers", label: "Reviewers" }] : []),
           ...people.map((p) => ({ id: p.id, label: p.id === c.myId() ? `${p.name} (You)` : p.name }))]} />
     </div>
   );
 }
 
 /**
- * The Chat tab (Leo 2026-11-30, recs 1, 3 and 5 of the chat page, then "answer similar behaviour as in labit"): the
- * whole project's conversation as labit's chat has it, every message on its own in time order (yours on the right),
+ * The Chat (Leo 2026-11-30, recs 1, 3 and 5 of the chat page, "answer similar behaviour as in labit", then "merge chat
+ * and pins": pins too, each saying where it is, a click opening its card on the track): the project's conversation as
+ * labit's chat has it, every message on its own in time order (yours on the right),
  * an answer quoting what it answers (a click there goes to it), your message ticked once it's answered, a New line
  * over the first one you haven't read. An ask's edits and the agent's line while it works come after its newest
  * message; a terminal agent's runs are one entry at their time.
@@ -285,7 +269,7 @@ function ChatList({ c }: { c: Collab }) {
       {!c.canComment() && <p className={cx(small, "my-3")}>{c.signed ? "You can read the chat. Ask for comment access to write." : "Sign in to write."}</p>}
       <span className="flex-1" />
       {rows.map((r) => r.k === "runs" ? <AgentRuns key={r.x.id} c={c} x={r.x} /> : <ChatMsg key={r.m.id} c={c} t={r.t} m={r.m} end={r.end} fresh={r.m.id === newFrom} app={app} />)}
-      {!rows.length && <p className={cx(small, "my-3")}>{c.search.trim() ? "Nothing in the chat matches Find." : "Talk about the whole project here, or ask the agent. Comments on a clip, a track or some bars go there as pins (the Pins tab)."}</p>}
+      {!rows.length && <p className={cx(small, "my-3")}>{c.search.trim() || c.person ? "Nothing in the chat matches. Choose Everyone, or clear Find." : c.reviewer ? "No comments yet. Press C, or + Comment, then click the mix where something should change." : `Talk about the whole project here, or ask the agent. Press ${keyLabel(commentKey(app.keySet()))} and click a clip, a track or some bars to pin a comment there: it shows here too.`}</p>}
     </div>
   );
 }
@@ -345,10 +329,18 @@ function ChatMsg({ c, t, m, end, fresh, app }: { c: Collab; t: Thread; m: Thread
     if (await c.reply(t.id, text)) await askAgent(app.projectId(), t.id, text).catch((e) => app.toast(`Couldn't ask the agent: ${(e as Error).message}`));
   };
   const time = chatTime(m.at);
+  // A pin's messages say where it is (Leo 2026-11-30, "merge chat and pins"); a click opens its card on the track.
+  const pin = t.anchor.k !== "song";
   return <>
     {fresh && <div className="chat-new flex items-center gap-1.5 text-micro text-accent before:flex-1 before:h-px before:bg-accent after:flex-1 after:h-px after:bg-accent" data-chat-new>New</div>}
-    <div data-chat-msg={m.id} {...(root ? { "data-open-thread": t.id } : {})} data-mine={mine || undefined}
-      className={cx("chat-msg rounded-2 px-[9px] py-1.5 flex flex-col gap-0.5 max-w-[88%] min-w-0", mine ? "self-end bg-ctl" : "self-start bg-panel", t.resolved && "opacity-80")}>
+    <div data-chat-msg={m.id} {...(root ? { "data-chat-thread": t.id } : {})} data-mine={mine || undefined} data-pin={pin ? t.id : undefined}
+      className={cx("chat-msg rounded-2 px-[9px] py-1.5 flex flex-col gap-0.5 max-w-[88%] min-w-0", mine ? "self-end bg-ctl" : "self-start bg-panel", t.resolved && "opacity-80",
+        pin && c.openThread === t.id && c.openIn === "pin" && "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]")}
+      onClick={(e) => { if (pin && !isEditing && !(e.target as HTMLElement).closest("button, textarea, a, [role=listbox], [role=group]")) c.openPin(t.id); }}>
+      {pin && <Button className="where self-stretch flex items-center gap-1 text-left border-0 bg-transparent p-0 text-xs text-text2 min-w-0" data-chat-where={t.id}
+        onPress={() => c.openPin(t.id)} data-info="Opens this comment on its track (or on the ruler), where you can reply">
+        <Icon name="pin" className="flex-none" /><span className="min-w-0 [overflow-wrap:anywhere]">{placeOf(c, t)}{t.resolved ? " · Resolved" : ""}</span>
+      </Button>}
       <div className="mh flex items-center gap-1.5 min-h-4">
         {!mine && <b className="font-medium min-w-0 truncate">{who(c, m.author)}</b>}
         <small className={cx(small, "flex-none", mine && "ml-auto")} title={new Date(m.at).toLocaleString()}>{time}{root && (m as Thread).editedAt ? " · edited" : ""}</small>
@@ -436,7 +428,11 @@ function ChatBox({ c }: { c: Collab }) {
         placeholder={voice ? "Add a line (optional)…" : answering ? `Message the project, or answer ${who}…` : asks ? "Message the project, or ask the agent…" : "Message the project… Type @ to name someone."}
         value={body} onChange={setBody} onSend={() => void send()} onCancel={() => { setBody(""); rec.discard(); (document.activeElement as HTMLElement | null)?.blur(); }} />
       <div className="acts flex flex-wrap items-center justify-end gap-1.5">
-        {c.canVoice() && <span className="mr-auto"><RecordButton rec={rec} disabled={!!c.sending} icon /></span>}
+        {c.canVoice() && <RecordButton rec={rec} disabled={!!c.sending} icon />}
+        {/* New Comment… with its Where list, from the Chat's foot (the Pins tab's button before Chat and Pins became one). */}
+        <Tool dim small data-new-comment aria-label="Pin a Comment…" data-info={`Pin a Comment…: on the selection, a clip or the playhead (or press ${keyLabel(commentKey(app.keySet()))} and click the timeline)`}
+          onPress={() => c.openNewComment()}><Icon name="pin" /></Tool>
+        <span className="mr-auto" />
         <Push small primary={!asks} data-chat-send isDisabled={!ready} onPress={() => void send()}>{c.sending === "new" ? "Sending…" : "Send"}</Push>
         {asks && <Push small primary data-chat-ask data-answering={answering?.id} isDisabled={!ready || !body.trim() || busy} onPress={() => void ask()}
           data-info={answering ? `Answer ${who}: sends it to ${who}, who goes on where it was` : "Ask Agent: sends it and starts Claude Code on this project to answer (its edits come in here, to Revert or Keep)"}>
@@ -558,13 +554,18 @@ const tag = "h-4 px-1 rounded-2 text-micro font-medium leading-4 whitespace-nowr
 /** "agent:claude" as people read it: Claude. */
 const agentName = (author: string) => { const n = author.replace(/^agent:/, ""); return n.charAt(0).toUpperCase() + n.slice(1); };
 
-/** A comment's card: in the Pins tab, or beside its pin on the track (`inPlace`, rec 2: always open, with Close). */
-function ThreadCard({ c, t, n, inPlace }: { c: Collab; t: Thread; n: number; inPlace?: boolean }) {
+/** Where a comment is, in words: "9.1.1 to 11.1.1 · Bass", or a reviewer's "1:02 · Review v2 · Chorus". */
+function placeOf(c: Collab, t: Thread): string {
+  if (t.review && !c.reviewer) return `${c.whereOf(t.anchor)} · Review v${t.review.n}${c.sectionOf(t.anchor) ? ` · ${c.sectionOf(t.anchor)}` : ""}${c.albumOf(t.review) ? ` · ${c.albumOf(t.review)}` : ""}`;
+  return `${c.whereOf(t.anchor)}${c.trackName(c.trackOf(t.anchor))}`;
+}
+
+/** A comment's card beside its pin on the track (rec 2: always open, with Close); the Chat lists its messages. */
+function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
   const app = useApp();
-  const open = inPlace || (c.openThread === t.id && c.openIn === "panel");
   const canResolve = c.canResolve(t);
   const [reply, setReply] = useState("");
-  const rec = useRecorder(`t:${t.id}`, `on comment ${n}`, open);
+  const rec = useRecorder(`t:${t.id}`, `on comment ${n}`, true);
   const ready = (!!reply.trim() || rec.state === "done") && rec.state !== "recording" && !c.sending;
   const send = async () => {
     if (ready && (await c.reply(t.id, reply, rec.take))) { setReply(""); rec.discard(); }
@@ -591,28 +592,13 @@ function ThreadCard({ c, t, n, inPlace }: { c: Collab; t: Thread; n: number; inP
   // A thread you're having with the agent (it answered here, or you asked it here): a plain Reply goes to it too, as
   // a reply to a person would (Leo 2026-11-28, "why agent not answered?" after a Reply on its thread).
   const withAgent = agentOk && (agentAsked(t.id) || t.replies.some((r) => r.author.startsWith("agent:")));
-  // Opening a thread shows its latest reply and the reply field (Leo 2026-11-28, "when click unpack with replies
-  // show last message not first"): the list scrolls so the card's foot is in view; a card taller than the panel
-  // shows its end, the first message above it.
-  const box = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = box.current, list = el?.closest<HTMLElement>(".pb");
-    if (!open || !el || !list) return;
-    const r = el.getBoundingClientRect(), l = list.getBoundingClientRect();
-    const pad = parseFloat(getComputedStyle(list).paddingBottom) || 0;
-    if (r.bottom > l.bottom - pad || r.top < l.top) list.scrollTop += r.bottom - (l.bottom - pad);
-  }, [open]);
   return (
-    <div ref={box} data-open-thread={t.id}
-      className={cx(card, "thread gap-1.5", inPlace && "in-place shadow-pop", open ? "open shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.resolved && "resolved opacity-70", fresh.length > 0 && "unread")}
-      onClick={(e) => { if (!inPlace && !(e.target as HTMLElement).closest("button, textarea, a, [role=listbox], [role=group], .acts, .agent-run, .agent-edits")) c.toggleThread(t.id); }}>
+    <div data-open-thread={t.id}
+      className={cx(card, "thread in-place open gap-1.5 shadow-pop shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]", t.resolved && "resolved opacity-70", fresh.length > 0 && "unread")}>
       <div className={cx("where flex items-center gap-1.5", small)}>
-        {/* The card opens with a click; this is the same thing for the keyboard and screen readers. */}
-        {!inPlace && <Button data-toggle-thread={t.id} aria-expanded={open} aria-label={`Comment ${n}, ${open ? "close" : "open"} the thread`} onPress={() => c.toggleThread(t.id)}
-          className="num flex-none min-w-4 h-4 p-0 border-0 rounded-2 bg-ctl text-text grid place-items-center text-micro font-medium">{n}</Button>}
-        <span className="flex-1 min-w-0 [overflow-wrap:normal]">{c.whereOf(t.anchor)}{t.review && !c.reviewer ? ` · Review v${t.review.n}${c.sectionOf(t.anchor) ? ` · ${c.sectionOf(t.anchor)}` : ""}${c.albumOf(t.review) ? ` · ${c.albumOf(t.review)}` : ""}` : c.trackName(c.trackOf(t.anchor))}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
+        <span className="flex-1 min-w-0 [overflow-wrap:normal]">{placeOf(c, t)}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
         {/* Previous and Next (Leo 2026-10-29), as small arrows in this line (2026-11-28: a row of their own took room); only with more than one. */}
-        {open && !inPlace && t.anchor.k !== "song" && (() => {
+        {t.anchor.k !== "song" && (() => {
           const [at, of] = c.threadPlace();
           if (of <= 1) return null;
           return <span className="steps flex-none inline-flex items-center">
@@ -623,8 +609,8 @@ function ThreadCard({ c, t, n, inPlace }: { c: Collab; t: Thread; n: number; inP
               data-info={`Go to Next Comment (${keyLabel(COMMENT_NEXT)}): goes there and selects its bars`}><Icon name="chevron" className="-rotate-90" /></Tool>
           </span>;
         })()}
-        {open && canResolve && !t.agent && <Button className={linkBtn} data-resolve={t.id} onPress={() => c.resolve(t.id)}>{t.resolved ? "Reopen" : "Resolve"}</Button>}
-        {open && c.inDoc(t) && (
+        {canResolve && !t.agent && <Button className={linkBtn} data-resolve={t.id} onPress={() => c.resolve(t.id)}>{t.resolved ? "Reopen" : "Resolve"}</Button>}
+        {c.inDoc(t) && (
           <ButtonMenu label="More for this thread" placement="bottom end" items={[
             { id: "link", label: "Copy Link", data: { "copy-link": t.id }, run: () => void c.copyLink(t.id) },
           ]}>
@@ -632,7 +618,7 @@ function ThreadCard({ c, t, n, inPlace }: { c: Collab; t: Thread; n: number; inP
           </ButtonMenu>
         )}
         {!canResolve && t.resolved && <small>Resolved</small>}
-        {inPlace && <Tool dim small data-close-pin aria-label="Close" className="!h-5 !min-w-5 !px-0.5 -my-0.5" onPress={() => c.closePin()}><Icon name="close" /></Tool>}
+        <Tool dim small data-close-pin aria-label="Close" className="!h-5 !min-w-5 !px-0.5 -my-0.5" onPress={() => c.closePin()}><Icon name="close" /></Tool>
       </div>
       {/* A pin on the picture: its frame, small, with the pin on it (picture pins rec 3). */}
       {t.anchor.piece?.k === "spot" && <FrameStill tick={c.tickOf(t.anchor)} spot={t.anchor.piece} />}
@@ -642,13 +628,13 @@ function ThreadCard({ c, t, n, inPlace }: { c: Collab; t: Thread; n: number; inP
         {fresh.length > 0 && <span className={cx(tag, "new-tag bg-accent text-white")}>New</span>}
         {c.mentionsMe(t) && <span className={cx(tag, "mention-tag bg-ctl text-text")}>Mentions You</span>}
       </div>}
-      <Message c={c} t={t} m={t} kind="c" open={open} />
-      {open && t.replies.map((r) => <Message key={r.id} c={c} t={t} m={r} kind="r" open />)}
+      <Message c={c} t={t} m={t} kind="c" open />
+      {t.replies.map((r) => <Message key={r.id} c={c} t={t} m={r} kind="r" open />)}
       {/* Part of an ask in the Chat (rec 3): the entry there lists the whole ask. */}
-      {inPlace && t.askedIn && <Button className={cx(linkBtn, "self-start ml-[26px]")} data-pin-chat={t.askedIn} onPress={() => c.showThread(t.askedIn!)}>Part of an ask in the Chat ›</Button>}
-      {inPlace && t.agent && !t.askedIn && <Button className={cx(linkBtn, "self-start ml-[26px]")} data-pin-chat="" onPress={() => c.showChat()}>{agentName(t.author)}'s edits in the Chat ›</Button>}
+      {t.askedIn && <Button className={cx(linkBtn, "self-start ml-[26px]")} data-pin-chat={t.askedIn} onPress={() => c.showThread(t.askedIn!)}>Part of an ask in the Chat ›</Button>}
+      {t.agent && !t.askedIn && <Button className={cx(linkBtn, "self-start ml-[26px]")} data-pin-chat="" onPress={() => c.showChat()}>{agentName(t.author)}'s edits in the Chat ›</Button>}
       {/* Its choices to tap (labit's --choice): the tap is a reply and the next ask. */}
-      {open && pick && (
+      {pick && (
         <div className="agent-choices flex flex-col gap-1 pl-[26px]" role="group" aria-label="The agent's choices">
           {pick.choices!.map((ch, i) => (
             <Push key={i} small primary={i === pick.recommend} data-agent-choice={String.fromCharCode(65 + i)} isDisabled={busy || !agentOk}
@@ -669,7 +655,7 @@ function ThreadCard({ c, t, n, inPlace }: { c: Collab; t: Thread; n: number; inP
           {busy && <Push small data-agent-stop={t.id} onPress={() => stopAgent(t.id)}>Stop</Push>}
         </div>
       )}
-      {open && !busy && whyNot && <div className={cx("agent-run pl-7", small)}>The agent stopped: {whyNot}</div>}
+      {!busy && whyNot && <div className={cx("agent-run pl-7", small)}>The agent stopped: {whyNot}</div>}
       {/* An agent's suggestion on a spot (labit's own pins): Do It asks it to make the change. */}
       {t.suggest && !t.resolved && agentOk && !busy && (
         <div className="acts flex items-center gap-1.5 pl-7">
@@ -682,7 +668,7 @@ function ThreadCard({ c, t, n, inPlace }: { c: Collab; t: Thread; n: number; inP
       {t.edits?.length ? <EditGroup c={c} edits={t.edits} pins={c.threads().filter((x) => x.askedIn === t.id)} comment={t.id} /> : null}
       {t.agent ? <AgentActions edits={[t.agent]} {...(() => { const x = sayEdit(t.agent.what, app.model); return { steps: x.steps, n: x.n }; })()} comment={t.askedIn} /> :
       /* Resolve sits at the foot of the card (Leo 2026-10-28); open, beside Reply under the reply field. */
-      open ? (c.canComment() || canResolve) && <>
+      (c.canComment() || canResolve) && <>
         {c.canVoice(t) && <TakeBar rec={rec} />}
         {/* The field, the mic and Reply in one row (Leo 2026-11-28); Resolve is in the top line. With Ask Agent
             the field takes the whole width and the buttons one row under it, as in the new comment box
@@ -705,13 +691,7 @@ function ThreadCard({ c, t, n, inPlace }: { c: Collab; t: Thread; n: number; inP
             </div>
           </>;
         })()}
-      </> : (t.replies.length > 0 || canResolve) && (
-        <div className="foot flex items-center gap-1.5 pl-7">
-          {t.replies.length > 0 && <span className="more text-xs text-accent">{t.replies.length} repl{t.replies.length === 1 ? "y" : "ies"}{fresh.some((m) => m !== t) ? ", new" : ""}</span>}
-          <span className="flex-1" />
-          {canResolve && <Button className={linkBtn} data-resolve={t.id} onPress={() => c.resolve(t.id)}>{t.resolved ? "Reopen" : "Resolve"}</Button>}
-        </div>
-      )}
+      </>}
     </div>
   );
 }
@@ -767,19 +747,18 @@ function withMentions(body: string, names: string[], find = "") {
 }
 
 /**
- * Chat | Pins · N | Notes under the panel's title (Leo 2026-11-30, the chat page's recs 1 and 4; Notes 2026-10-29,
- * Logic's Project Notes). N counts the open pins.
+ * Chat | Notes under the panel's title (Leo 2026-11-30: the chat page's rec 1, then "merge chat and pins": the Pins
+ * tab went into the Chat; Notes 2026-10-29, Logic's Project Notes).
  */
 function CommentsTabs({ c }: { c: Collab }) {
-  const open = c.threads().filter((t) => !t.resolved && !t.askedIn && t.anchor.k !== "song").length;
-  const info = { chat: "The whole project's conversation, and asking the agent", pins: "Comments and agent edits on a clip, a track or some bars, in timeline order",
+  const info = { chat: "Every comment and pin, and asking the agent, in the order they were written",
     notes: "One text for the whole project that everyone edits: lyrics, credits, mics, delivery specs, to-dos" };
   return (
-    <Seg role="group" aria-label="Chat, Pins or Notes" className="mx-2.5 mb-1.5">
-      {(["chat", "pins", "notes"] as const).map((t) => (
+    <Seg role="group" aria-label="Chat or Notes" className="mx-2.5 mb-1.5">
+      {(["chat", "notes"] as const).map((t) => (
         <Button key={t} id={`comments-tab-${t}`} aria-pressed={c.commentsTab === t} onPress={() => c.setCommentsTab(t)} className={cx("flex-1", segItemSm, c.commentsTab === t && segOn)}
           data-info={info[t]}>
-          {t === "chat" ? "Chat" : t === "pins" ? (open ? `Pins · ${open}` : "Pins") : "Notes"}
+          {t === "chat" ? "Chat" : "Notes"}
         </Button>
       ))}
     </Seg>
@@ -1088,7 +1067,7 @@ function PinCard({ c, t, n, at }: { c: Collab; t: Thread; n: number; at: { x: nu
   return (
     <div ref={ref} id="pin-card" className="absolute w-[300px] overflow-auto pointer-events-auto rounded-2 shadow-pop" style={{ left, top, maxHeight: max, visibility: h ? undefined : "hidden" }}
       onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); c.closePin(); } }}>
-      <ThreadCard c={c} t={t} n={n} inPlace />
+      <ThreadCard c={c} t={t} n={n} />
     </div>
   );
 }

@@ -177,7 +177,7 @@ export async function mountCollab(h: CollabHooks) {
   // Collab.threads and pinTicks as last read, and what they were read from.
   let threadMemo: { key: string; reviews: TeamReview[]; reviewer: ReviewView | null; list: Thread[] } | null = null;
   let pinMemo: { of: Thread[]; ticks: number[] } | null = null;
-  let chatMemo: { of: Thread[]; search: string; list: ChatEntry[] } | null = null;
+  let chatMemo: { of: Thread[]; search: string; person: string; list: ChatEntry[] } | null = null;
 
   const c = {
     /** Another project opens in this page: comments, timers and listeners let go. */
@@ -224,8 +224,7 @@ export async function mountCollab(h: CollabHooks) {
     /** A message's thread asked for in the Chat (a pin's link there): it comes into view and lights once. */
     chatShow: null as { id: string; n: number } | null,
     editing: null as string | null,
-    /** The Pins tab's switches (rec 4, labit's pins panel): only what's new to me, and done ones too. */
-    onlyNew: false,
+    /** Resolved pins too, in Next and Previous Comment and in exports (no switch since Chat and Pins became one tab). */
     showDone: false,
     /** Only this person's threads ("" everyone, "reviewers" the reviewers' comments), and only threads with these words. */
     person: "",
@@ -241,8 +240,11 @@ export async function mountCollab(h: CollabHooks) {
     namedOnly: false,
     /** The History panel's tab: this tab's undo steps, or the saved versions. */
     historyTab: "undo" as "undo" | "versions",
-    /** The Comments panel's tabs: Chat (the whole project), Pins (comments on a place), the project's Notes (Leo 2026-10-29). */
-    commentsTab: (h.review ? "pins" : "chat") as "chat" | "pins" | "notes",
+    /**
+     * The Comments panel's tabs: the Chat (every comment, pins too: Leo 2026-11-30, "merge chat and pins") and the
+     * project's Notes (Leo 2026-10-29).
+     */
+    commentsTab: "chat" as "chat" | "notes",
     view,
     lastView: () => lastView,
     rows: h.rows,
@@ -373,27 +375,24 @@ export async function mountCollab(h: CollabHooks) {
         if (t.askedIn) return false; // listed in its Chat entry; its pin shows still (Collab.tsx Pins)
         const msgs = [t, ...t.replies];
         if (t.resolved && !c.showDone) return false;
-        if (c.onlyNew && !c.newIn(t).length) return false;
         if (c.person === "reviewers" ? !t.review : c.person && !msgs.some((m) => m.author === c.person || (c.person === me && m.mentions.includes(me)))) return false;
         return !words || msgs.some((m) => spoken(m.body, m.voice).toLowerCase().includes(words) || c.nameOf(m.author).toLowerCase().includes(words));
       });
     },
 
-    /** Comments and agent edits with a place in the project (the Pins tab and the timeline's pins), in timeline order. */
-    pins(): Thread[] {
-      return c.visible().filter((t) => t.anchor.k !== "song");
-    },
     /**
-     * The Chat tab, oldest first (rec 1): whole-project comments and asks, each with its replies and the edits made
-     * for it (rec 5: one ask, one entry), and an agent's runs from a terminal, one entry while they keep coming.
-     * Find applies; the Pins tab's switches don't (a chat keeps its history).
+     * The Chat, oldest first (rec 1): every comment and ask with its replies, pins included (Leo 2026-11-30, "merge
+     * chat and pins": each says where it's pinned), the edits made for an ask (rec 5: one ask, one entry), and an
+     * agent's runs from a terminal, one entry while they keep coming. Find and From apply; resolved ones stay (a chat
+     * keeps its history).
      */
     chat(): ChatEntry[] {
       const all = c.threads();
-      if (chatMemo?.of === all && chatMemo.search === c.search) return chatMemo.list;
-      const words = c.search.trim().toLowerCase();
+      if (chatMemo?.of === all && chatMemo.search === c.search && chatMemo.person === c.person) return chatMemo.list;
+      const words = c.search.trim().toLowerCase(), me = c.myId();
+      const from = (t: Thread) => c.person === "reviewers" ? !!t.review : !c.person || [t, ...t.replies].some((m) => m.author === c.person || (c.person === me && m.mentions.includes(me)));
       const hit = (t: Thread) => !words || [t, ...t.replies].some((m) => spoken(m.body, m.voice).toLowerCase().includes(words) || c.nameOf(m.author).toLowerCase().includes(words));
-      const list: ChatEntry[] = all.filter((t) => t.anchor.k === "song" && !t.agent && hit(t)).map((t) => ({ kind: "thread", t, at: t.at }));
+      const list: ChatEntry[] = all.filter((t) => !t.agent && !t.askedIn && from(t) && hit(t)).map((t) => ({ kind: "thread", t, at: t.at }));
       // A terminal's agent: its runs in a row (under 20 minutes apart) are one entry; the pinned ones link to their pins.
       const runs = all.filter((t) => t.agent && !t.askedIn).sort((a, b) => a.agent!.order - b.agent!.order);
       let cur: (ChatEntry & { kind: "agent" }) | null = null;
@@ -403,9 +402,9 @@ export async function mountCollab(h: CollabHooks) {
         cur.edits.push(e);
         if (t.anchor.k !== "song") cur.pins.push(t);
       }
-      const out = list.filter((x) => x.kind === "thread" || !words || x.edits.some((e) => e.what.toLowerCase().includes(words) || e.by.toLowerCase().includes(words)))
+      const out = list.filter((x) => x.kind === "thread" || (!c.person && (!words || x.edits.some((e) => e.what.toLowerCase().includes(words) || e.by.toLowerCase().includes(words)))))
         .sort((a, b) => a.at - b.at);
-      chatMemo = { of: all, search: c.search, list: out };
+      chatMemo = { of: all, search: c.search, person: c.person, list: out };
       return out;
     },
 
@@ -448,7 +447,7 @@ export async function mountCollab(h: CollabHooks) {
     },
     closePanel() { void leaveVoice(() => { c.panel = null; h.changed(); }, inComments); },
     setHistoryTab(t: "undo" | "versions") { c.historyTab = t; h.changed(); },
-    setCommentsTab(t: "chat" | "pins" | "notes") { c.commentsTab = t; h.changed(); },
+    setCommentsTab(t: "chat" | "notes") { c.commentsTab = t; h.changed(); },
     /** The Notes tab's text; editors write it (15a), everyone reads it. */
     notes: () => model.notes(),
     setNotes(text: string) {
@@ -483,10 +482,9 @@ export async function mountCollab(h: CollabHooks) {
     setReviewSent(s: { id: string; ids: string[] } | null) { c.reviewSent = s; h.changed(); },
     setShareOpen(open: boolean) { c.shareOpen = open; h.changed(); },
     setSignInOpen(open: boolean) { c.signInOpen = open; h.changed(); },
-    setOnlyNew(on: boolean) { void leaveVoice(() => { c.onlyNew = on; h.changed(); }, hiddenBy({ onlyNew: on })); },
-    setShowDone(on: boolean) { void leaveVoice(() => { c.showDone = on; h.changed(); }, hiddenBy({ showDone: on })); },
-    setPerson(id: string) { void leaveVoice(() => { c.person = id; h.changed(); }, hiddenBy({ person: id })); },
-    setSearch(text: string) { void leaveVoice(() => { c.search = text; h.changed(); }, hiddenBy({ search: text })); },
+    // The Chat's filters hide no reply box: those are in the pins' cards on the tracks.
+    setPerson(id: string) { c.person = id; h.changed(); },
+    setSearch(text: string) { c.search = text; h.changed(); },
     reloadReviews: () => loadReviews(),
     /** Turns one reviewer's link off or on again. */
     async setReviewerOff(id: string, off: boolean) {
@@ -556,23 +554,26 @@ export async function mountCollab(h: CollabHooks) {
       if (!c.canComment()) return;
       void leaveVoice(() => {
         c.draft = { k: "time", s: Math.round(tick), e: null, track: mixTrack() };
-        c.openThread = null; c.panel = "comments"; c.commentsTab = "pins"; c.showDone = false;
+        c.openThread = null; c.panel = "comments"; c.commentsTab = "chat";
         h.changed();
       }, (o) => o.startsWith("t:"));
     },
-    /** Opens a thread in the panel (PUX-131): its Chat entry, or its card in Pins. Filters that would hide it are cleared. */
+    /**
+     * Shows a thread (PUX-131): its message in the Chat comes into view and lights, and a pin's card opens beside it
+     * on its track. Find and From are cleared.
+     */
     showThread(id: string) {
       void leaveVoice(() => {
-        c.openThread = id;
-        c.openIn = "panel";
         const t = c.threads().find((x) => x.id === id);
-        if (t?.resolved) c.showDone = true;
-        c.onlyNew = false;
+        const pin = !!t && t.anchor.k !== "song" && !t.askedIn;
+        c.openThread = id;
+        c.openIn = pin ? "pin" : "panel";
         c.person = "";
         c.search = "";
         c.panel = "comments";
-        c.commentsTab = !t || t.anchor.k === "song" || t.askedIn ? "chat" : "pins";
-        if (c.commentsTab === "chat") c.chatShow = { id, n: (c.chatShow?.n ?? 0) + 1 };
+        c.commentsTab = "chat";
+        c.chatShow = { id, n: (c.chatShow?.n ?? 0) + 1 };
+        if (pin && t.anchor.piece?.k !== "spot") h.reveal(c.tickOf(t.anchor), { keepPlaying: true });
         if (t) markRead([id], [t]);
         // A comment on the picture: its frame shows with its pin (the ruler's marker, a faded pin, an agent's new
         // one), as a click on its card does; while playing the playhead stays (Leo 2026-11-29, "do it").
@@ -633,9 +634,9 @@ export async function mountCollab(h: CollabHooks) {
       if (i < 0 || i >= list.length) { h.toast(dir > 0 ? "That was the last comment." : "That was the first comment."); return; }
       const t = list[i];
       c.panel = "comments";
-      c.commentsTab = "pins";
+      c.commentsTab = "chat";
       c.openThread = t.id;
-      c.openIn = "panel";
+      c.openIn = "pin";
       h.reveal(c.tickOf(t.anchor));
       h.selectFor?.(t.anchor);
       markRead([t.id], [t]);
@@ -855,18 +856,6 @@ export async function mountCollab(h: CollabHooks) {
 
   /** Any box: the Comments panel closes or turns to History. */
   function inComments() { return c.panel === "comments"; }
-  /** A reply's box: its thread no longer shows with this filter, person or Find. */
-  function hiddenBy(change: { onlyNew?: boolean; showDone?: boolean; person?: string; search?: string }) {
-    return (owner: string) => {
-      if (!owner.startsWith("t:")) return false;
-      if (c.commentsTab === "chat") return false; // Chat ignores the Pins switches
-      const was = { onlyNew: c.onlyNew, showDone: c.showDone, person: c.person, search: c.search };
-      Object.assign(c, change);
-      const gone = !c.visible().some((t) => `t:${t.id}` === owner);
-      Object.assign(c, was);
-      return gone;
-    };
-  }
   /** New Comment…'s box, with the spots it offers: the piece right-clicked first, when there is one. */
   function newComment(piece: Anchor | null = null, ask = false) {
     const here = h.here();
@@ -891,12 +880,11 @@ export async function mountCollab(h: CollabHooks) {
     c.newComment = spots;
     c.asking = ask;
     c.newBox++;
-    c.panel = "comments"; c.commentsTab = spots[0].anchor.k === "song" ? "chat" : "pins";
+    c.panel = "comments"; c.commentsTab = "chat";
     c.newSpot = spots[0].id;
     // The pin shows on the timeline while you write.
     c.draft = spots[0].anchor;
     c.openThread = null;
-    c.showDone = false;
     h.changed();
   }
 
@@ -1296,8 +1284,7 @@ export async function mountCollab(h: CollabHooks) {
         place(null);
         c.openThread = null;
         c.panel = "comments";
-        c.commentsTab = "pins";
-        c.showDone = false;
+        c.commentsTab = "chat";
         h.changed();
       };
       if (asking) { void leaveVoice(begin); return; }

@@ -166,7 +166,6 @@ await A.screenshot({ path: `${OUT}comments.png` });
 await A.click("#pin-card [data-close-pin]");
 // New Comment… with the Bass clip selected: the box at the panel's foot, its pin on the clip.
 await A.mouse.click(bass.x, bass.y);
-await A.click("#comments-tab-pins");
 await A.click("[data-new-comment]");
 await A.waitForSelector("#new-comment");
 await A.keyboard.type("Could we double this bass line an octave up?");

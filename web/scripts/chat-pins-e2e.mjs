@@ -1,7 +1,8 @@
 // Chat and pins (Leo 2026-11-30, "do recs" 1-5 of the chat page): the Comments panel opens on Chat, where an agent's
 // runs from a terminal are one entry (what changed, a link to the pin it left, Revert All and Keep All) and Send
 // posts a comment on the whole project; an edit that changed clips is a pin on its track whose card opens in place;
-// the Pins tab counts and lists the pins.
+// the Chat holds the pins too (Leo 2026-11-30, "merge chat and pins"): a pin's messages say where it is, and a
+// click opens its card on the track, where a reply comes back into the Chat.
 //
 // Usage, with the page built and served: node scripts/chat-pins-e2e.mjs http://localhost:4173/ [shots dir]
 import { randomUUID } from "node:crypto";
@@ -46,7 +47,7 @@ const entry = await page.textContent("[data-agent-runs]").catch(() => "");
 ok("…saying what changed on each track", /New MIDI clip on Lead at bar 5/.test(entry) && /Pad volume −6 dB/.test(entry) && /2 runs/.test(entry), entry.slice(0, 160));
 ok("…with Revert All and Keep All", !!(await page.$("[data-agent-runs] [data-agent-revert]")) && /Revert All/.test(entry) && /Keep All/.test(entry));
 ok("the clip edit left one pin, on its track", (await page.$$("[data-lane-pin]")).length === 1);
-ok("the Pins tab counts it", (await page.textContent("#comments-tab-pins")) === "Pins · 1");
+ok("Chat and Notes are the only tabs", !(await page.$("#comments-tab-pins")) && !!(await page.$("#comments-tab-notes")));
 const link = await page.textContent("[data-pin-link]").catch(() => "");
 ok("the entry links to it", /Lead, bars 5–8 ›/.test(link), link);
 await page.click("[data-pin-link]");
@@ -73,14 +74,31 @@ if (SHOTS) await page.locator("#panel").screenshot({ path: `${SHOTS}/chat-answer
 ok("…and yours is ticked as answered", await until(page, () => [...document.querySelectorAll("#chat-list [data-mine]")].some((m) => /Love the new lead/.test(m.textContent) && !!m.querySelector("[data-answered]"))));
 ok("…and the box answers the agent while its answer is the newest", await page.evaluate(() => window.__arrange.collab().chatAnswering()?.body === "Love the new lead"));
 ok("…not as a pin", (await page.$$("[data-lane-pin], #pins [data-thread]")).length === 1);
-if (SHOTS) await page.locator("#panel").screenshot({ path: `${SHOTS}/chat-panel.png` });
 
-await page.click("#comments-tab-pins");
-ok("Pins lists the pin", await until(page, () => document.querySelectorAll("#panel [data-open-thread]").length === 1));
-await page.click("#comments-tab-chat");
+// A pin from a person: in the Chat at its time, saying where it is; a click opens its card on the track.
+await page.evaluate(async (t) => {
+  const c = window.__arrange.collab(), bar = window.__arrange.model.ticksPerBarAt(0), me = c.myId;
+  c.myId = () => "ben";
+  try { c.draft = { k: "time", s: bar * 4, e: bar * 8, track: t.lead }; await c.post("The lead is a bit loud from here"); } finally { c.myId = me; }
+}, tracks);
+ok("a pin shows in the Chat as the newest message", await until(page, () => { const l = [...document.querySelectorAll("#chat-list [data-chat-msg]")].at(-1);
+  return !!l && /a bit loud/.test(l.textContent) && l.hasAttribute("data-pin"); }));
+const where = await page.locator("#chat-list [data-chat-where]").last().textContent();
+ok("…saying where it's pinned", /Lead/.test(where) && /^5/.test(where), where);
+ok("…and on its track", (await page.$$("[data-lane-pin]")).length === 2);
+await page.locator("#chat-list [data-chat-where]").last().click();
+ok("a click opens its card beside the pin", await until(page, () => /a bit loud/.test(document.querySelector("#pin-card")?.textContent ?? "")));
+await page.fill("#pin-card #reply-body", "Taking it down 2 dB");
+await page.click("#pin-card [data-reply]");
+ok("a reply there comes into the Chat, quoting the pin", await until(page, () => { const l = [...document.querySelectorAll("#chat-list [data-chat-msg]")].at(-1);
+  return !!l && /Taking it down/.test(l.textContent) && l.hasAttribute("data-mine") && /a bit loud/.test(l.querySelector(".quote")?.textContent ?? "") && !!l.querySelector("[data-chat-where]"); }));
+if (SHOTS) await page.screenshot({ path: `${SHOTS}/chat-pin-merged.png` });
+if (SHOTS) await page.locator("#panel").screenshot({ path: `${SHOTS}/chat-panel.png` });
+await page.click("#pin-card [data-close-pin]");
+
 await page.click("[data-agent-runs] [data-agent-revert]");
 ok("Revert All takes back both runs", await until(page, (t) => { const m = window.__arrange.model; return m.track(t.pad).volumeDb === 0 && !m.clips().some((c) => c.span.t === t.lead); }, tracks));
-ok("…and the entry and the pin go", await until(page, () => !document.querySelector("[data-agent-runs]") && !document.querySelector("[data-lane-pin]")));
+ok("…and the entry and the agent's pin go", await until(page, () => !document.querySelector("[data-agent-runs]") && document.querySelectorAll("[data-lane-pin]").length === 1));
 await browser.close();
 console.log(failures ? `${failures} failed` : "all passed");
 process.exit(failures ? 1 : 0);
