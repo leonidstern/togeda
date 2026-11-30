@@ -97,6 +97,7 @@ inline bool decode(const std::filesystem::path& path, Decoded& d) {
         for (std::size_t c = 1; c < ch; ++c) std::copy_n(d.planar.data() + c * cap, pos, d.planar.data() + c * pos);
         d.planar.resize(pos * ch);
     }
+    if (pos == 0 && info.frames > 0) return false;  // a header with sound and none after it: cut short
     d.channels = channels;
     d.frames = int64_t(pos);
     return true;

@@ -381,10 +381,12 @@ fs::path SongFolders::placeAudio(const std::string& project, const fs::path& fro
     Song& s = it->second;
     const fs::path audioDir = root_ / s.folder / "Audio Files";
     std::error_code ec;
-    if (fs::is_symlink(fs::symlink_status(audioDir, ec))) return error = "Audio Files is a link to somewhere else.", fs::path();
+    if (fs::is_symlink(fs::symlink_status(root_ / s.folder, ec)) || fs::is_symlink(fs::symlink_status(audioDir, ec)))
+        return error = "The project's folder is a link to somewhere else.", fs::path();
     fs::create_directories(audioDir, ec);
     const auto had = s.audio.find(hash);
-    if (had != s.audio.end() && fs::is_regular_file(audioDir / had->second, ec)) {  // the same sound made before
+    // The same sound made before: only a real file there, never a link.
+    if (had != s.audio.end() && fs::is_regular_file(fs::symlink_status(audioDir / had->second, ec))) {
         fs::remove(from, ec);
         return audioDir / had->second;
     }

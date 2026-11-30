@@ -421,6 +421,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         audio: (h) => { const a = media.get(h); return a?.channels ? { channels: a.channels, frames: a.frames } : undefined; } });
     } finally { done(); }
     const name = outName(ctx, o);
+    setStage("running"); // while it saves: Export can't start another, Cancel stops this one
     const head = await deliver([{ name, data: r.blob }], null, name, () => download(name, r.blob));
     if (head === CANCELED) return;
     saved.current = null;

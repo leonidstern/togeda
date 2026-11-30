@@ -108,7 +108,9 @@ GuideOut readGuide(const PictureSound& sound, const std::string& movie, const fs
                       progress, cancel);
     if (out.error.empty() && failed) out.error = "couldn't write the guide track: is the disk full?";
     if (out.error.empty() && (out.rate <= 0 || out.frames == 0)) out.error = "none";
-    const uint32_t data = uint32_t(std::min<uint64_t>(uint64_t(out.frames) * uint64_t(std::max(1, out.channels)) * 3, 0xffffffffu - 36));
+    const uint64_t bytes = uint64_t(out.frames) * uint64_t(std::max(1, out.channels)) * 3;
+    if (out.error.empty() && bytes > 0xffffffffull - 36) out.error = "the guide track is too long for one WAV file (4 GB)";
+    const uint32_t data = uint32_t(std::min<uint64_t>(bytes, 0xffffffffu - 36));
     std::memcpy(head, "RIFF", 4), put32(head + 4, 36 + data), std::memcpy(head + 8, "WAVEfmt ", 8);
     put32(head + 16, 16), head[20] = 1, head[22] = uint8_t(out.channels), put32(head + 24, uint32_t(out.rate));
     put32(head + 28, uint32_t(out.rate * out.channels * 3)), head[32] = uint8_t(out.channels * 3), head[34] = 24;

@@ -364,6 +364,7 @@ export class BridgeClient {
       for (const r of [...this.renders.values()]) r.fail(new Error(`${BRIDGE_START} closed the connection.`));
       // The app stops an export whose window's connection went (Bridge::onClose).
       for (const [job, e] of [...this.exportJobs]) e.done({ t: "exportDone", job, error: `${BRIDGE_START} closed the connection.`, files: [] } as ExportDone);
+      this.exportEarly.clear(); // a job number means nothing on the next connection
       this.syncLinks();
       return this.change(undefined, was === "off" ? "" : `${BRIDGE_START} closed the connection. Tracks play without their plug-ins.`);
     }
@@ -1314,7 +1315,7 @@ export class BridgeClient {
     const slots = chain ? chain.slots.map((s) => ({ ...s, bypass: false })) : await this.printSlots(t!);
     try {
       await new Promise<void>((ok, no) => {
-        const timer = setTimeout(() => no(new Error(`${BRIDGE_START} took too long to load the plug-ins.`)), 120_000);
+        const timer = setTimeout(() => end(new Error(`${BRIDGE_START} took too long to load the plug-ins.`)), 120_000);
         const end = (e?: Error) => { clearTimeout(timer); signal?.removeEventListener("abort", abort); if (e) no(e); else ok(); };
         const abort = () => end(new Error("cancelled"));
         signal?.addEventListener("abort", abort);

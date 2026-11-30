@@ -228,19 +228,23 @@ export async function saveToBounced(bridge: BridgeClient, files: { name: string;
   let into = folder ?? "";
   const project = bridge.projectId;
   const saved: { name: string; token: string }[] = [];
+  let sending: string | null = null; // a file part-way across, whose unfinished piece the app drops on a Cancel
   try {
     for (const [i, f] of files.entries()) {
       const size = f.data.size;
       for (let offset = 0; offset === 0 || offset < size; offset += PIECE) {
         if (signal?.aborted) throw new Error("cancelled");
         if (bridge.projectId !== project) throw new Error("Another project was opened during the export.");
+        sending = f.name;
         const r = await bridge.exportSave({ project, folder: into || undefined, fresh: !!into && i === 0 && offset === 0,
           name: f.name, offset, size, data: await pieceBase64(f.data.slice(offset, offset + PIECE)) });
         if (r.folder) into = r.folder;
-        if (r.done) { saved.push({ name: r.name ?? f.name, token: r.token ?? "" }); break; }
+        if (r.done) { sending = null; saved.push({ name: r.name ?? f.name, token: r.token ?? "" }); break; }
       }
     }
+    if (signal?.aborted) throw new Error("cancelled"); // canceled during the last piece: nothing kept
   } catch (e) {
+    if (sending) bridge.send({ t: "exportSave", project, folder: into || undefined, name: sending, drop: true });
     const tokens = saved.map((s) => s.token).filter(Boolean);
     if (tokens.length) bridge.send({ t: "exportDiscard", tokens });
     throw e;

@@ -7771,6 +7771,13 @@ async function sendReviewIn(o: Parameters<ReviewSender["send"]>[0]) {
       { kind: "mix", mode: "mixing", format: "float32", tracks: [], range: "song", plugins: printing ? "printed" : "off", tail: "silent", notes: "", gainDb: new Map() },
       (d) => step(`Making the mix… ${Math.round(d * 50)}%`, d * 0.5), ctl.signal);
     stop();
+    // Made in the app, the mix is a file in Bounced Files: read back, then gone (a review's mix isn't an export).
+    const inAppMix = r.inApp ? r.files[0]?.token : undefined;
+    let mixWav = r.files[0].data;
+    if (inAppMix && bridge) {
+      try { mixWav = new Blob([await bridge.openRead(inAppMix) as BlobPart], { type: "audio/wav" }); } finally { bridge.send({ t: "exportDiscard", tokens: [inAppMix] }); }
+      stop();
+    }
     const mix = await new Promise<ReviewMix>((ok, err) => {
       const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
       const cancel = () => { w.terminate(); err(new Error("canceled")); };
@@ -7783,7 +7790,7 @@ async function sendReviewIn(o: Parameters<ReviewSender["send"]>[0]) {
         if (m.kind === "mix") ok(m.mix); else err(new Error(m.kind === "error" ? m.error : "unexpected answer"));
       };
       w.onerror = (e) => { end(); err(new Error(e.message || "the mix stopped")); };
-      w.postMessage({ kind: "mix", wav: r.files[0].data });
+      w.postMessage({ kind: "mix", wav: mixWav });
     });
     const mb = (n: number) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0);
     await pipe.uploadFile(mix.blob, mix.hash, "video", (p) => { stop(); step(p >= 1 ? "Checking the upload…" : `Uploading the mix… ${mb(mix.blob.size * p)} of ${mb(mix.blob.size)} MB`, 0.9 + p * 0.08); });

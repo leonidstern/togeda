@@ -605,15 +605,18 @@ bool isMovie(const fs::path& f) {
 
 void Bridge::picked(const std::vector<fs::path>& files) {
     bool any = false;
+    std::string last;
     for (const auto& f : files) {
         std::error_code ec;
         if (!isMovie(f) || !fs::is_regular_file(f, ec)) continue;
         // Kept per project (the window's, when one is open), so two projects' Cut.mov stay apart.
-        picked_[songProject_.empty() ? u8(f.filename()) : songProject_ + "/" + u8(f.filename())] = f;
+        last = songProject_.empty() ? u8(f.filename()) : songProject_ + "/" + u8(f.filename());
+        picked_[last] = f;
         any = true;
     }
     if (!any) return;
-    while (picked_.size() > 500) picked_.erase(picked_.begin());
+    for (auto it = picked_.begin(); picked_.size() > 500 && it != picked_.end();)  // room for more, never the one just picked
+        it = it->first == last ? std::next(it) : picked_.erase(it);
     json out = json::object();
     for (const auto& [name, path] : picked_) out[name] = u8(path);
     writeFile(options_.dataDir / "picked-pictures.json", out.dump(1), true);
@@ -2342,13 +2345,20 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
 // exportDone. Only the Togeda window, into its project's Bounced Files; outboard gear stays on the page's path.
 
 namespace {
-// A file or folder name not taken in dir yet: "Name.wav", else "Name 2.wav", "Name 3.wav"...
-std::string freeName(const fs::path& dir, const std::string& name) {
-    std::error_code ec;
+// A file or folder name not taken in dir yet (nor in `taken`): "Name.wav", else "Name 2.wav", "Name 3.wav"...
+// Any entry counts as taken, a dangling link too. "" when there is none up to 9999.
+std::string freeName(const fs::path& dir, const std::string& name, const std::set<std::string>* taken = nullptr) {
     const fs::path n = fs::u8path(name);
     const std::string stem = n.has_extension() ? u8(n.stem()) : name, ext = n.has_extension() ? u8(n.extension()) : "";
+    const auto used = [&](const std::string& o) {
+        std::error_code ec;
+        return fs::exists(fs::symlink_status(dir / fs::u8path(o), ec)) || (taken && taken->count(o));
+    };
     std::string out = name;
-    for (int k = 2; fs::exists(dir / fs::u8path(out), ec) && k < 10000; ++k) out = stem + " " + std::to_string(k) + ext;
+    for (int k = 2; used(out); ++k) {
+        if (k >= 10000) return "";
+        out = stem + " " + std::to_string(k) + ext;
+    }
     return out;
 }
 double finite(double v, double def) { return std::isfinite(v) ? v : def; }
@@ -2415,6 +2425,12 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     if (t == "exportSave") {
         const std::string name = str(msg, "name", 250);
         if (!plainName(name)) return fail("bad-request", "That file name can't be used.");
+        if (flag(msg, "drop")) {  // a Cancel between pieces: the unfinished file goes (no answer)
+            std::error_code ec;
+            const fs::path part = (folder.empty() ? bounced : bounced / fs::u8path(folder)) / fs::u8path("." + name + "." + std::to_string(s.conn->id) + ".part");
+            if (auto p = parts_.find(s.conn->id); p != parts_.end() && p->second.erase(part)) fs::remove(part, ec);
+            return true;
+        }
         const double offset = num(msg, "offset", -1), size = num(msg, "size", -1);
         if (offset < 0 || size < 0 || offset > size || size > double(64ull << 30)) return fail("bad-request", "That piece doesn't fit the file.");
         std::vector<uint8_t> data;
@@ -2427,6 +2443,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         fs::create_directories(bounced, ec);
         std::string into = folder;
         if (!folder.empty() && flag(msg, "fresh") && offset == 0) into = freeName(bounced, folder);
+        if (!folder.empty() && into.empty()) return fail("write", "Bounced Files has no free name for " + folder + ".");
         const fs::path dir = into.empty() ? bounced : bounced / fs::u8path(into);
         fs::create_directories(dir, ec);
         const fs::path part = dir / fs::u8path("." + name + "." + std::to_string(s.conn->id) + ".part");
@@ -2447,9 +2464,10 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         json r = {{"t", "exportSaved"}, {"req", req}, {"offset", uint64_t(offset) + data.size()}};
         if (!into.empty()) r["folder"] = into;
         if (offset + double(data.size()) >= size) {
-            const fs::path to = dir / fs::u8path(freeName(dir, name));
-            fs::rename(part, to, ec);
-            const bool placed = !ec;
+            const std::string free = freeName(dir, name);
+            const fs::path to = dir / fs::u8path(free);
+            if (!free.empty()) fs::rename(part, to, ec);
+            const bool placed = !free.empty() && !ec;
             if (!placed) fs::remove(part, ec);
             parts_[s.conn->id].erase(part);
             if (!placed) return fail("write", "Couldn't put " + name + " in place.");
@@ -2512,6 +2530,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
                 continue;
             }
             src.file = songs_->audioFile(project, src.hash);
+            if (!src.file.empty() && !inAudioFiles(src.file.parent_path(), src.file)) src.file.clear();  // a link out: as if missing
             if (src.file.empty() && std::find(missing.begin(), missing.end(), src.hash) == missing.end()) missing.push_back(src.hash);
             job->sources.push_back(std::move(src));
         }
@@ -2568,9 +2587,9 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         if (!unlinked(song, bounced)) return fail("write", "Bounced Files is a link to somewhere else.");
         fs::create_directories(bounced, ec);
         // Stems go in a folder of their own; one file, straight into Bounced Files. Nothing already there is replaced.
-        job->dir = folder.empty() ? bounced : bounced / fs::u8path(freeName(bounced, folder));
-        if (folder.empty())
-            for (auto& p : job->passes) p.name = freeName(bounced, p.name);
+        const std::string into = folder.empty() ? "" : freeName(bounced, folder);
+        if (!folder.empty() && into.empty()) return fail("write", "Bounced Files has no free name for " + folder + ".");
+        job->dir = folder.empty() ? bounced : bounced / fs::u8path(into);
     }
     const bool m4a = flag(msg, "m4a") && platform_.m4a && !toAudio;
     // To Share (ShareVideo.h): the mix, 32-bit float with no stamp, goes into the .mp4 and then away.
@@ -2584,7 +2603,9 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         if (!plainName(name) || fs::u8path(name).extension() != ".mp4") return fail("bad-request", "That file name can't be used.");
         video = std::make_shared<ShareVideoJob>();
         video->picture = u8(pic->second.file);
-        video->out = u8(bounced / fs::u8path(freeName(bounced, name)));
+        const std::string free = freeName(bounced, name);
+        if (free.empty()) return fail("write", "Bounced Files has no free name for " + name + ".");
+        video->out = u8(bounced / fs::u8path(free));
         video->first = whole(v, "first", 0, 0, kMaxFrames53);
         video->count = whole(v, "count", 0, 0, 24 * 3600 * 120);
         video->fps = std::clamp(finite(num(v, "fps", 24), 24), 1.0, 240.0);
@@ -2613,6 +2634,14 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     if (video || toAudio) {  // made aside, then moved where it goes
         job->dir = options_.dataDir / "export-tmp" / std::to_string(id);
         fs::remove_all(job->dir, ec);
+    }
+    {  // Each pass its own file: nothing already there is replaced, and two passes never share a name.
+        std::set<std::string> taken;
+        for (auto& p : job->passes) {
+            p.name = freeName(job->dir, p.name, &taken);
+            if (p.name.empty()) return fail("write", "Bounced Files has no free name for the export.");
+            taken.insert(p.name);
+        }
     }
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     exports_[id] = {s.conn->id, cancel};
@@ -2652,7 +2681,10 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
                 video->wav = u8(out.files[0].path);
                 const std::string why = toVideo(*video, [&](double p) { progress(0.2 + 0.8 * std::clamp(p, 0.0, 1.0)); }, *cancel);
                 std::error_code ec;
-                if (why.empty()) {
+                if (why.empty() && cancel->load()) {  // canceled while the movie was finished
+                    fs::remove(fs::u8path(video->out), ec);
+                    done["error"] = "cancelled";
+                } else if (why.empty()) {
                     const fs::path to = fs::u8path(video->out);
                     done["video"] = {{"name", u8(to.filename())}, {"path", video->out}, {"size", uint64_t(fs::file_size(to, ec))}};
                 } else {
@@ -2667,16 +2699,28 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         if (out.error.empty() && m4a && toM4a && !video)
             for (const auto& f : out.files)
                 if (f.key == "mix") {
-                    const fs::path to = f.path.parent_path() / fs::u8path(freeName(f.path.parent_path(), u8(f.path.stem()) + ".m4a"));
-                    const std::string why = cancel->load() ? "cancelled" : toM4a(u8(f.path), u8(to));
+                    const std::string free = freeName(f.path.parent_path(), u8(f.path.stem()) + ".m4a");
+                    const fs::path to = f.path.parent_path() / fs::u8path(free);
+                    const std::string why = cancel->load() ? "cancelled" : free.empty() ? "no free name" : toM4a(u8(f.path), u8(to));
                     std::error_code ec;
                     if (why.empty()) done["m4a"] = {{"name", u8(to.filename())}, {"path", u8(to)}, {"size", uint64_t(fs::file_size(to, ec))}};
                     else done["m4aError"] = why;
                 }
         onMain([this, conn, id, done, toAudio, project, cancel, job = std::move(job)]() mutable {
             exports_.erase(id);
+            if (!done.contains("error") && cancel->load()) {  // a Cancel (or a closed window) after the render: nothing is kept
+                done["error"] = "cancelled";
+                std::error_code ec;
+                if (!toAudio) {
+                    for (const auto& f : done["files"])
+                        if (f.contains("path")) fs::remove(fs::u8path(f["path"].get<std::string>()), ec);
+                    if (done.contains("m4a")) fs::remove(fs::u8path(done["m4a"]["path"].get<std::string>()), ec);
+                    if (job->dir.filename() != "Bounced Files") fs::remove(job->dir, ec);  // a stems folder, now empty
+                }
+                done.erase("m4a");
+                done["files"] = json::array();
+            }
             if (toAudio) {
-                if (!done.contains("error") && cancel->load()) done["error"] = "cancelled";  // a Cancel (or a closed window) after the render
                 if (!done.contains("error"))
                     for (auto& f : done["files"]) {
                         std::string error;
@@ -2876,9 +2920,10 @@ bool Bridge::pictureRead(const SessionPtr& sp, const json& msg, const json& req,
                                          {"peakDb", nullptr}, {"overs", 0}});
             }
         }
-        onMain([this, conn, id, done, project, dir, file, hash, what]() mutable {
+        onMain([this, conn, id, done, project, dir, file, hash, what, cancel]() mutable {
             exports_.erase(id);
             std::error_code ec;
+            if (!done.contains("error") && cancel->load()) done["error"] = "cancelled", done["files"] = json::array();
             if (!done.contains("error")) {
                 json& f = done["files"][0];
                 if (what == "sound") {
