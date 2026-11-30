@@ -229,6 +229,8 @@ to the sound from before.
 | Move or delete a section | Drag it, or Option+click it |
 | Move a section with its music | Drag it in the browser's Sections list |
 | Copy a section with its music | Option-drag it in the browser's Sections list |
+| Pick several projects | Cmd-click or Shift-click them in Projects |
+| Move picked projects to Trash | Delete (or Cmd+Delete) in Projects |
 | Draw automation freehand | Option+drag on a lane |
 | Show a clip in Clip View | Double-click the clip |
 | Rename the project | Double-click its name in the toolbar |

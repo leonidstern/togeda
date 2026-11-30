@@ -36,6 +36,8 @@ const GESTURES: [string, string][] = [
   ["Move or delete a section", `Drag it, or ${alt}click it`],
   ["Move a section with its music", "Drag it in the browser's Sections list"],
   ["Copy a section with its music", `${alt}drag it in the browser's Sections list`],
+  ["Pick several projects", `${mod}click or ${shift}click them in Projects`],
+  ["Move picked projects to Trash", "Delete in Projects"],
   ["Draw automation freehand", `${alt}drag on a lane`],
   ["Show a clip in Clip View", "Double-click the clip"],
   ["Rename the project", "Double-click its name in the toolbar"],

@@ -23,7 +23,9 @@ import { createdReply } from "./replies";
  */
 export type LocalProject = { id: string; name: string; at: number; online?: boolean; sharedAs?: string; reviews?: boolean; locked?: boolean; seeded?: boolean;
   /** Its folder's name in ~/Music/Togeda (the app says it on opening); Projects shows it when it isn't the name. */
-  folder?: string };
+  folder?: string;
+  /** In Projects' Trash since then (Leo 2026-11-30): Restore takes it out, Empty Trash deletes it from this computer. */
+  trashed?: number };
 
 /** Locked to this Mac: Put Online, Import Tracks into an online project and the app's uploads refuse it. */
 export function isLocked(id: string): boolean {
@@ -64,6 +66,21 @@ export function addLocalProject(name: string, id: string = crypto.randomUUID(), 
 /** Takes a project off this computer's list (Stop Sharing that didn't finish). */
 export function forgetLocalProject(id: string): void {
   save(localProjects().filter((p) => p.id !== id));
+}
+
+/** Moves it to Trash or back (Projects); nothing is deleted. */
+export function trashLocalProject(id: string, on: boolean): void {
+  save(localProjects().map((p) => (p.id === id ? { ...p, trashed: on ? Date.now() : undefined } : p)));
+}
+
+/**
+ * Empty Trash: off the list, and its doc and comments out of this
+ * computer's storage (sync/client.ts `daw-<id>`). Its folder in
+ * ~/Music/Togeda stays: opening its .togeda again brings it back.
+ */
+export function deleteLocalProject(id: string): void {
+  forgetLocalProject(id);
+  for (const db of [`daw-${id}`, `daw-${id}-comments`]) try { indexedDB.deleteDatabase(db); } catch { /* none here */ }
 }
 
 export function renameLocalProject(id: string, name: string): void {

@@ -60,8 +60,8 @@ test("menu builders take keys from the key set, never typed by hand", () => {
   const dir = new URL("../src/arrange/", import.meta.url);
   const files = [...readdirSync(dir).map((f) => new URL(f, dir)), ...readdirSync(new URL("ui/", dir)).map((f) => new URL(`ui/${f}`, dir))]
     .filter((u) => /\.tsx?$/.test(u.pathname));
-  // Keys that aren't a command's (the same in every key set): the History panel's Option+H.
-  const allowed = new Set(["Alt+H"]);
+  // Keys that aren't a command's (the same in every key set): the History panel's Option+H, Projects' Delete (Move to Trash).
+  const allowed = new Set(["Alt+H", "Delete"]);
   const bad = [];
   for (const u of files) {
     readFileSync(u, "utf8").split("\n").forEach((line, i) => {

@@ -22,7 +22,7 @@ import { LoroDoc } from "loro-crdt/web";
 import { api } from "../account";
 import { getKept, putKept } from "../kept";
 import { storeFxState } from "./fxstates";
-import { addLocalProject, isLocalProject } from "../localProjects";
+import { addLocalProject, isLocalProject, localProjects, trashLocalProject } from "../localProjects";
 import type { BridgeClient } from "./bridge/client";
 import { readSongFile, type SongParts } from "./songFile";
 
@@ -124,6 +124,8 @@ export async function takeOpens(bridge: BridgeClient, current: string, go: (id: 
         // Opened from a folder no project keeps (an agent's copy of this one's): the project moves to that folder
         // instead of the app writing elsewhere, so what you opened is what you edit (Leo 2026-11-28).
         if (!f.project && song.project === id && await haveHere(id) && await bridge.songRelink(id, f.token, f.name)) refreshSongFolder();
+        // Opened again from its file: out of Trash.
+        if (localProjects().find((p) => p.id === id)?.trashed) trashLocalProject(id, false);
         if (id === current) { await merge(song, offer); continue; }
         await putKept(`open:${id}`, { ...offer, kind: "merge" } satisfies Pending);
         go(id);
