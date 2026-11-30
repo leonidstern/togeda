@@ -155,6 +155,7 @@ add_library(daw_bridge_core STATIC
   src/core/RemoteHost.cpp
   src/core/ShmWait.cpp
   src/core/SongFolders.cpp
+  src/core/PictureRead.cpp
   src/core/Uploads.cpp
   src/core/TestHost.cpp
   src/core/Scan.cpp
@@ -170,7 +171,7 @@ target_link_libraries(daw_bridge_core PUBLIC mbedtls mbedx509 mbedcrypto nlohman
 # only what the bridge links is built. Windows plays it through WASAPI
 # (src/core/NativeOutWasapi.cpp, W2 of the Windows spec).
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../engine ${CMAKE_BINARY_DIR}/engine EXCLUDE_FROM_ALL)
-target_sources(daw_bridge_core PRIVATE src/core/NativeEngine.cpp src/core/NativeOut.cpp)
+target_sources(daw_bridge_core PRIVATE src/core/NativeEngine.cpp src/core/NativeOut.cpp src/core/NativeExport.cpp)
 target_link_libraries(daw_bridge_core PUBLIC daw_core daw_media)
 target_compile_definitions(daw_bridge_core PUBLIC DAW_BRIDGE_NATIVE=1)
 if(WIN32)
@@ -204,6 +205,8 @@ if(NOT WIN32)
 endif()
 add_executable(native-engine-test tests/native-engine-test.cpp)
 target_link_libraries(native-engine-test PRIVATE daw_bridge_core)
+add_executable(native-export-test tests/native-export-test.cpp)
+target_link_libraries(native-export-test PRIVATE daw_bridge_core)
 # togeda-render: a project's mix with no app (headless agents, web/scripts/headless/togeda.ts bounce).
 add_executable(togeda-render src/tools/togeda-render.cpp)
 target_link_libraries(togeda-render PRIVATE daw_core daw_media)
@@ -245,6 +248,8 @@ if(WIN32)
 elseif(APPLE)
   target_link_libraries(daw_bridge_core PUBLIC "-framework AudioToolbox" "-framework CoreAudio")  # audio work intervals (core/Realtime.cpp), output device (core/NativeOut.cpp)
   target_sources(daw_bridge_core PRIVATE src/mac/HardwareMac.cpp)  # the audio interface for hardware plug-ins (core/Hardware.h)
+  target_sources(daw_bridge_core PRIVATE src/mac/M4a.cpp)  # an export's M4A copy, made in the app (core/NativeExport.h)
+  target_link_libraries(daw_bridge_core PUBLIC "-framework CoreFoundation")
 endif()
 if(DAW_BRIDGE_VST3)
   target_sources(daw_bridge_core PRIVATE src/core/Vst3Host.cpp)
@@ -302,10 +307,11 @@ if(APPLE)
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
   set_source_files_properties(src/mac/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/Http.mm src/mac/PlayableCopy.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
+  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/Http.mm src/mac/PlayableCopy.mm src/mac/ShareVideo.mm src/mac/ReadPicture.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
     src/mac/ClapEditor.mm src/mac/MidiMac.mm src/mac/AppIcon.icns)
   target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework ServiceManagement" "-framework SystemConfiguration"
-    "-framework WebKit" "-framework AuthenticationServices" "-framework UniformTypeIdentifiers")
+    "-framework WebKit" "-framework AuthenticationServices" "-framework UniformTypeIdentifiers"
+    "-framework CoreText" "-framework CoreVideo" "-framework CoreMedia")
   target_compile_options(DawBridge PRIVATE -fobjc-arc)
   set_target_properties(DawBridge PROPERTIES
     OUTPUT_NAME "Togeda"

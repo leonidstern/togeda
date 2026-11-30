@@ -373,6 +373,42 @@ bool SongFolders::write(const Chunk& c, bool& done, bool& skipped, std::string& 
     return done = true;
 }
 
+fs::path SongFolders::placeAudio(const std::string& project, const fs::path& from, const std::string& hash, const std::string& want,
+                                 std::string& error) {
+    const auto it = songs_.find(project);
+    if (it == songs_.end()) return error = "Open the project's folder first.", fs::path();
+    if (!isHash(hash)) return error = "That audio file has no hash.", fs::path();
+    Song& s = it->second;
+    const fs::path audioDir = root_ / s.folder / "Audio Files";
+    std::error_code ec;
+    if (fs::is_symlink(fs::symlink_status(root_ / s.folder, ec)) || fs::is_symlink(fs::symlink_status(audioDir, ec)))
+        return error = "The project's folder is a link to somewhere else.", fs::path();
+    fs::create_directories(audioDir, ec);
+    const auto had = s.audio.find(hash);
+    // The same sound made before: only a real file there, never a link, and still the same bytes.
+    if (had != s.audio.end() && fs::is_regular_file(fs::symlink_status(audioDir / had->second, ec)) &&
+        sha256File(audioDir / had->second) == hash) {
+        fs::remove(from, ec);
+        return audioDir / had->second;
+    }
+    const std::string base = safeName(want, "Audio");
+    std::string name = base;
+    const auto taken = [&](const std::string& n) { return fs::symlink_status(audioDir / n, ec).type() != fs::file_type::not_found; };
+    for (int n = 2; taken(name) && n < 10000; n++) name = numbered(base, n);
+    if (taken(name)) return error = "Audio Files has no free name for " + base + ".", fs::path();
+    fs::rename(from, audioDir / name, ec);
+    if (ec) {  // another volume: copied, then the first one goes
+        ec.clear();
+        fs::copy_file(from, audioDir / name, ec);
+        if (ec) return error = "Togeda can't put that audio file in place.", fs::path();  // the render stays where it was
+        std::error_code e2;
+        fs::remove(from, e2);
+    }
+    s.audio[hash] = name;
+    save();
+    return audioDir / name;
+}
+
 // ---------- Edits from outside the window ----------
 
 void SongFolders::markSeen(Song& s) const {

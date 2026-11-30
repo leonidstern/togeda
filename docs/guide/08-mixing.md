@@ -200,6 +200,8 @@ group track in Live: one fader, pan, plug-ins and sends for all of them.
 - Click the arrow by the group's name to close it. Its tracks are hidden, in
   Session View too, and their clips show dimmed on the group's lane. Click it
   again to open it. Closing is yours alone. Others keep their own view.
+  A group an agent makes for a pile of similar sounds (Whoosh A to D in
+  Whooshes) starts closed for everyone; open it as any other.
 - Drag a track between the tracks of an open group to put it in, or out of
   the group to take it out. **Move Out of Group** in its menu does the same.
 - A group holds no clips of its own. Soloing a track keeps its group playing.
@@ -401,6 +403,10 @@ same plug-ins, or to save CPU.
   **Commit When Ready** waits for the original.
 - If someone edits the track while it commits, the Commit stops and asks you
   to commit it again, so the new track always sounds like the track now.
+- In the Togeda app, Commit Track, Render with Plug-in and Consolidate are
+  made by the app itself, straight into the project's **Audio Files**, the
+  same sample for sample as in a browser. Outboard gear still prints in real
+  time.
 
 ### Render a plug-in onto a clip
 
@@ -530,30 +536,29 @@ Audio menu then says when it did. Dropouts while nothing plays don't count.
 
 ![Audio menu with dropouts and plug-ins](images/audio-menu.png)
 
-### Playback Engine (Togeda app)
+### Native playback (Togeda app)
 
-**Play straight to your sound output.** In the Togeda app on a Mac or
-Windows, the Audio menu has **Playback Engine**, as in Pro Tools:
+**Play straight to your sound output.** The Togeda app on a Mac or Windows
+plays your project in the app itself, straight to your computer's sound
+output: Core Audio on a Mac, WASAPI on Windows. There's nothing to set up.
 
-- **Browser**, the default, plays the project in the window's web engine.
-- **Native** plays it in the Togeda app itself, straight to your computer's
-  sound output: Core Audio on a Mac, WASAPI on Windows.
-
-Togeda remembers your choice.
+- If Native can't start (no sound output, say), the window plays the project
+  in its web engine instead, and the Audio menu says why with **Try Native**.
+- A take from the microphone and its **Calibrate** use the window's web
+  engine for that moment, then Native carries on.
 
 Native plays the audio in the project's folder, Music › Togeda › (project
 name) › Audio Files. A file Togeda hasn't copied there yet plays silent, and
 Togeda says so. It's there within a minute.
 
-- Plug-ins run in the Togeda app too, lined up exactly as in Browser, and
-  their windows and knobs work as always.
+- Plug-ins run in the Togeda app, lined up exactly, and their windows and
+  knobs work as always.
 - **Hear your tweaks right away.** The track you've selected, the one your
   MIDI controller plays and any track with a plug-in window open play live,
   as Logic's live track: a knob, a preset or a note there is heard about
   0.1 s later instead of 0.3 s. The other tracks keep a safe lead so heavy
   sessions don't drop out. A track that drops out goes back to the safe lead
-  until you select it again. This works in both Playback Engines, and it
-  reaches the plug-ins your track plays into: move a fader into a return's
+  until you select it again. It reaches the plug-ins your track plays into: move a fader into a return's
   reverb or a limiter on Main and you hear it right away, smoothly.
 - **Tails ring on.** Jump or change the loop while the project plays and
   reverbs, delays and held notes carry on instead of cutting off. With no
@@ -632,8 +637,8 @@ while you're stopped, playing or recording. Its plug-ins don't run on it
 yet. To hear yourself with no delay at all, turn it off and use your
 interface's direct monitoring.
 
-- The microphone (your Mac's input) records in Browser. In Native, a
-  track records from the interface or from another track.
+- The microphone (your computer's own input) records too: Togeda plays that
+  take through the window's web engine, then goes back to Native.
 
 ![In 1-2 to In 7-8 in a track's Input](images/input-pairs.png)
 

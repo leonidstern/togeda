@@ -426,6 +426,8 @@ export type Ctx = {
     audioTo(track: string, to: string | null): void;
     audioFrom(track: string, from: string | null): void;
     pan(id: string, v: number, commit: boolean): void;
+    /** Update Kit: prints a kit's source tracks again into its pads (../kitTracks.ts). */
+    updateKit(track: string): void;
     /** Copies the selection on take `lane` (or all of it) to the main track. */
     copyToMain(track: string, lane: string): void;
     clipGain(db: number): void;
@@ -453,8 +455,10 @@ export type Ctx = {
     calibration(): Calibration & { takeMs: number | null; source: "calibrated" | "estimate" | "default" | null };
     /** The Togeda window (Mac, Windows): play through the web view's engine or the app's own (../native.ts). */
     setPlaybackEngine(which: "browser" | "native"): void;
-    /** Which plays now; null where there's no choice (a browser, a review). */
+    /** Which plays now in the Togeda window; null in a browser or a review. Native always, unless it couldn't start. */
     playbackEngine(): "browser" | "native" | null;
+    /** Why Native couldn't start in the Togeda window (the Audio menu says it, with Try Native); null otherwise. */
+    nativeWhy(): string | null;
     /** Native's Mac output (Buffer Size, its range, rate, latency, name); null in Browser or with an app too old to say. */
     nativeOut(): NativeOutInfo | null;
     /** Buffer Size in Native: frames per cycle at the Mac's output (64 to 2048), remembered on this Mac. */

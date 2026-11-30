@@ -9,6 +9,7 @@ import type { Model } from "../../src/arrange/model";
 import { midiClip, midiTrack, pitchOf, type NoteIn } from "../../src/arrange/midiOps";
 import { allPatterns, makeNotes, score as S, vary, withFeel, type FeelPiece, type Vary } from "../../generative";
 import { getPlan, kitOf, setPlan, tickOfSecond } from "./score";
+import { makeGroups, SCORE_TIDY_AT, tidyPlan } from "../../src/arrange/kitTracks";
 
 type Pitch = string | number;
 type Pattern = { at: number[]; pitch?: Pitch | Pitch[]; length?: number | number[]; velocity?: number | number[] };
@@ -16,6 +17,8 @@ type Note = { at: Pitch | Pitch[]; pitch?: Pitch; length?: number; velocity?: nu
 type Generate = { pattern: string; at: Pitch; bars?: number; from?: number; loop?: boolean; feel?: string; amount?: number };
 type ScorePart = {
   track?: string; role?: string; swing?: number; velocity?: number;
+  /** A group track the part's track goes into (closed; one there of that name is used). */
+  group?: string;
   bars?: string; rest?: string[];
   pattern?: Pattern | Pattern[];
   at?: Record<string, Pattern | Pattern[] | null>;
@@ -42,7 +45,7 @@ const asList = <T,>(v: T | T[] | undefined): T[] => (v === undefined ? [] : Arra
 const pick = <T,>(v: T | T[] | undefined, i: number, d: T): T => (v === undefined ? d : Array.isArray(v) ? (v.length ? v[i % v.length] : d) : v);
 
 /** Renders a score file into the project: one clip per part over the whole song (what was on those tracks goes). */
-export function renderScore(m: Model, f: ScoreFile, opts: { by: string; replace?: boolean }): string[] {
+export function renderScore(m: Model, f: ScoreFile, opts: { by: string; replace?: boolean; tidy?: boolean }): string[] {
   if (!f || typeof f !== "object" || !f.parts) throw new Error("a score file is JSON with parts (see togeda guide: score files)");
   const map = m.tempoMap(), beatTicks = m.ticksPerBar() / ((m.sig()[0] * 4) / m.sig()[1]), barBeats = m.ticksPerBar() / beatTicks;
   // Cues by name, in beats from the song's start.
@@ -164,10 +167,26 @@ export function renderScore(m: Model, f: ScoreFile, opts: { by: string; replace?
     const id = midiClip(m, t, 0, songBars, notes.sort((a, b) => a.at - b.at), { name: `score: ${track}`, by: opts.by });
     out.push(`${track}: ${notes.length} notes  #${id}`);
   }
+  // Groups (Leo 2026-11-30, sound groups recs 1 and 4): the parts' own `group`, else, with many tracks, by name.
+  const asked = new Map<string, string[]>();
+  for (const [name, p] of Object.entries(f.parts)) {
+    if (!p.group) continue;
+    const id = m.tracks().find((t) => t.midi && t.name.toLowerCase() === (p.track ?? name).toLowerCase())?.id;
+    if (id && !m.track(id)?.parent) (asked.get(p.group) ?? asked.set(p.group, []).get(p.group)!).push(id);
+  }
+  const grouped: string[] = [];
+  if (asked.size) grouped.push(...makeGroups(m, [...asked].map(([name, ids]) => ({ name, ids: [...new Set(ids)] }))));
+  else if (opts.tidy !== false) {
+    const plan = tidyPlan(m), loose = (plan.kit?.ids.length ?? 0) + plan.groups.reduce((n, g) => n + g.ids.length, 0) + plan.kept.length;
+    if (loose >= SCORE_TIDY_AT) {
+      grouped.push(...makeGroups(m, plan.groups));
+      if (plan.kit) grouped.push(`${plan.kit.ids.map((id) => m.track(id)?.name).join(", ")} sound like one-shots: togeda tidy <project> makes them one kit`);
+    }
+  }
   // The plan: chords, sections' energy and markers, cues.
   const energy = (f.sections ?? []).filter((s) => s.energy !== undefined).map((s) => { const b = barList(s.bars); return { from: b[0], ...(s.energy === "build" ? { to: b[b.length - 1] } : {}), level: s.energy! } as S.EnergyMark; });
   const cueList = [...cues.entries()].flatMap(([k, v]) => v.map((beat) => ({ at: Math.round((m.ticksToFrames(beat * beatTicks) / 48000) * 1000) / 1000, label: k })));
   setPlan(m, { chords: plan.chords, energy: energy.length ? energy : plan.energy, cues: cueList.length ? cueList.sort((a, b) => a.at - b.at) : plan.cues });
   for (const s of f.sections ?? []) { const b = barList(s.bars)[0]; if (!m.markers().some((k) => Math.round(map.barAt(k.tick)) === b - 1)) m.addMarker(map.tickOfBar(b - 1), s.name); }
-  return [`${songBars} bars, ${out.length} tracks:`, ...out.map((x) => `  ${x}`), ...said];
+  return [`${songBars} bars, ${out.length} tracks:`, ...out.map((x) => `  ${x}`), ...said, ...grouped];
 }

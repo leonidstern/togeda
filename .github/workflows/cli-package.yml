@@ -50,7 +50,7 @@ jobs:
       - name: The version
         run: echo "VERSION=${VERSION#cli-v}" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
-      - run: brew list ninja >/dev/null 2>&1 || brew install ninja
+      - run: command -v ninja >/dev/null || brew install ninja
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:

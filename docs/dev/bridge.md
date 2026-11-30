@@ -307,8 +307,10 @@ the Mac window's twin:
 
 ## The native engine (Mac)
 
-The Togeda window's Playback Engine switch (Audio menu: Browser, Native; Leo
-2026-11-08 "do 6"). Native plays the song in the app's process with the same
+The Togeda window's engine (Leo 2026-11-08 "do 6"; always on since B1, Leo
+2026-11-30: no Playback Engine switch; the page falls back to its Wasm engine
+only when `nativeOn` fails, and hands the output to it for a microphone take
+or Calibrate, `borrowBrowser` in main.tsx). Native plays the song in the app's process with the same
 C++ engine as the page's Wasm (`engine/`, `daw::Player`, built natively with
 `-ffp-contract=off` as for the engine tests), through Apple's default output
 unit at 48 kHz float (Core Audio converts to the device's rate):
@@ -633,6 +635,94 @@ wraps each format's Host: listing and scanning stay as they were, but
   (they run in their own real-time interval); a plug-in window asking to
   come in front over Togeda may be refused by macOS 14's cooperative
   activation (it's still ordered front).
+
+## Exports made in the app (Leo 2026-11-30, "do 1 and 3 do more native")
+
+In the Togeda window, Export's mix and stems (Mac and Windows) and To Share
+(Mac) are made in the app's process and written straight into the project's
+Bounced Files (`core/NativeExport.h`, `core/ShareVideo.h`;
+web/src/arrange/nativeExport.ts). The page still decides everything as for
+its own export: the ESN1 snapshot of `prepareExport` (mode 1), the passes and
+file names, Turn Down, the BWF stamp. It loads each plug-in chain's print
+copy (`render:<n>:<track>`) one at a time, as its own prints do, then sends
+`exportRun`; the app decodes the files from the folder's Audio Files (warped
+clips from the renders the window made), prints a routing level's chains side
+by side with the chains tapped (`Chain::setTap`: no block crosses the
+connection), and renders the passes with the engine's own export code, so a
+mix is the page's export sample for sample (app-export-e2e checks it).
+
+- `exportRun {project, snap (base64), sources [[id, sha]], renders, start,
+  end, tail, untilSilent, prints [[index, render id]], bpm, num, den, passes
+  [{key, name, track, channels, measure, gain, description}], heard, master,
+  format (0 int24, 1 float, 2 int16), rate, bext, stampAt, folder, m4a,
+  video?}` answers `exportStarted {job, dir}`, then `exportProgress {job, p}`
+  and `exportDone {job, files [{key, name, token, channels, peakDb, overs,
+  size}], loudness, tail, frames, m4a?, m4aError?, video?}`. A source not in
+  the folder answers `exportDone {error: "missing", missing}` at once and the
+  page makes the export itself; so does a job with outboard gear (real time).
+  One export at a time; `exportCancel {job}`; closing the connection cancels.
+- `exportNote {project, folder, name, text}` writes Session info.txt beside
+  stems; `exportReveal {token, folder?}` shows a file (or its folder) in the
+  Finder or File Explorer. Tokens read back with `openRead` (Add Mix to
+  Project Audio).
+- M4A of the mix (`exportM4a`): Apple's AAC at 256 kbps (`mac/M4a.cpp`).
+- To Share (`exportVideo`, `video {picture, name, first, count, fps, w, h,
+  bitrate, tc {start, df, top, size}}`): only when the original is in the
+  folder's Picture (its `songPicture` token, same size as the linked file).
+  The mix is made as 32-bit float into `export-tmp/` in the data folder, then
+  `mac/ShareVideo.mm` decodes the picture with AVAssetReader, scales each
+  frame and draws the burn-in with Core Graphics and Core Text, and writes
+  H.264 (the Mac's encoder, keyframes every 2 s) and AAC 256 kbps with
+  AVAssetWriter, following the page's worker (video-worker.ts `share`) frame
+  for frame. `timecode()` matches timecode.ts `framesToTc`.
+- Tests: `native-export-test` (the engine's export, prints, 44.1 kHz, bext,
+  stems, missing, cancel, timecode), `tests/native-export-e2e.mjs` (the
+  messages; `DAW_BRIDGE_TEST_VIDEO=1` gives the headless app a To Share
+  stand-in that writes its job as text) and `web/scripts/app-export-e2e.mjs`
+  (local-tests: the window's Export, the page's samples, stems, To Share).
+  The AVFoundation code is only built on a Mac (the Bridge workflow).
+
+### Commit, Consolidate, Render with Plug-in, straight to disk, picked pictures (recs 4, 5, 7)
+
+- `exportRun {…, to: "audio"}` (`exportAudio`): Commit Track (one track, its
+  chain printed, the tail cut where it falls silent) and Consolidate (no
+  prints): 32-bit float, stamped, written to `export-tmp/<job>`, hashed and
+  moved into the project's Audio Files (`SongFolders::placeAudio`: a free
+  name, or the file already there with that sha256). `exportDone` files carry
+  `hash` and `frames`; the page reads them back (`openRead`) and imports them
+  as usual (songWrite skips them). commit.ts, clipTools.ts.
+- `processRun {project, chain (render:…), hash, ch?, from, to, tail, name,
+  description, stampAt, bpm, num, den}`: Render with Plug-in
+  (`NativeExport.h runProcess`, process.ts): a stretch of one file through a
+  chain loaded for it, the page's length and tail rules, mono in mono out.
+- `exportSave {project, folder?, fresh?, name, offset, size, data}`
+  (`exportSave`): what the page still makes (AAF, DAWproject, M4A, gear
+  prints, video) into Bounced Files a piece at a time (`.<name>.<conn>.part`,
+  then a free name); `exportSaved {offset, folder?, done, name, token}`.
+  nativeExport.ts saveToBounced, ExportDialog `deliver`.
+- A video picked in the window's open panel (Link Video, Add Video) is kept by
+  name (`Bridge::picked`, `picked-pictures.json`, 500 at most), so
+  `songPicture` finds it outside Picture/ and To Share and picture reading
+  work for it. `DAW_BRIDGE_TEST_PICKED` does the same in the headless app.
+
+### Picture reading (rec 6)
+
+`pictureRead {project, picture (songPicture's token), read: cuts | prints |
+sound, from?, to?, name?}` (`pictureRead`; `core/PictureRead.h`,
+`mac/ReadPicture.mm`): AVAssetReader decodes the frames (asked at 256×144,
+each frame's 32×18 cell means) and the first sound track (float, its own
+rate and channels, at most 8), at play times. `scanPicture` finds cuts and
+fingerprints exactly as video-worker.ts `cuts` and `printer` (and
+togeda-picture); `readGuide` writes the 24-bit guide WAV with silence before
+a late start. Cuts and prints answer `exportDone {cuts?, files [{key
+"prints", token, frames}]}` with togeda-picture's prints file (per frame a
+float64 second, 144 bytes), read with `openRead` and dropped with
+`exportDiscard`; sound goes into Audio Files like Commit (`error "none"`: no
+sound). Reads run beside an export. The page (video.ts `appRead`, main.tsx,
+nativeExport.ts `pictureInApp`, `guideInApp`) falls back to its worker when
+the app can't. `DAW_BRIDGE_TEST_PICTURE=1` gives the headless app an ffmpeg
+stand-in for tests (native-export-e2e, app-export-e2e); nothing that ships
+runs ffmpeg.
 
 ## Drum kits in AUSampler (Leo 2026-11-30, sample cutting pick 5)
 

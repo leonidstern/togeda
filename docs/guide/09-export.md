@@ -22,6 +22,24 @@ its [quick copy](02-working-together.md#quick-copies), the window says so.
 
 ![Export waits for the originals](images/export-quick-copies.png)
 
+### In the Togeda app
+
+**Straight into your project.** In the Togeda app a mix and stems (and on a
+Mac a video **To Share**) are made by the app itself, with its own copies of your
+plug-ins, and saved in the project's **Bounced Files** folder. Nothing to
+download, nothing to save. Stems get a folder of their own with
+`Session info.txt` beside them, and a new export never replaces an old one
+(it adds " 2"). **Show in Finder** (**Show in File Explorer** on Windows)
+opens the folder. The files are the same,
+sample for sample, as the ones a browser makes.
+
+What the window still makes itself, such as an AAF, a DAWproject, an M4A
+copy or a print through outboard gear, goes into **Bounced Files** too, with
+**Show in Finder**, instead of a download. A **To Share** video works with any
+picture you linked in the app, wherever the file is.
+
+![An export made in the Togeda app](images/export-in-app.png)
+
 **Export**, at the top left, gives these choices. **Video** shows only when
 the project has a picture.
 
@@ -191,7 +209,8 @@ it. **For** picks who it's for:
 
 - **The picture is made on your computer**: H.264 at **1080p** or **720p**,
   never bigger than the picture you have. That's about 8 Mbps at 1080p and 4
-  Mbps at 720p. It works from your linked original or the shared 720p copy,
+  Mbps at 720p, or less when your picture uses less, so the copy is never
+  much bigger than the file it comes from. It works from your linked original or the shared 720p copy,
   so collaborators without the original can make it too. A 20-minute cut
   takes several minutes. The bar shows how far along it is, and **Cancel**
   stops it.
@@ -206,3 +225,7 @@ it. **For** picks who it's for:
 - **Loudness** works as for the editor.
 - Firefox can't make AAC, so it offers **For the Editor** only. Chrome, Edge
   and Safari make both.
+- **In the Mac app**, when the original is in the project folder's
+  **Picture** (Video from Link…, Make Playable Copy… and agents put it
+  there), the Mac's own video encoder makes it and saves it in **Bounced
+  Files**.

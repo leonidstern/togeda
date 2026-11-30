@@ -14,8 +14,8 @@ import { writeAaf } from "../aaf/write";
 import { writeDawproject } from "../dawproject/write";
 import { fxState, loadFxState } from "../fxstates";
 import {
-  download, exportFileName, fmtDb, formatBytes, frameSpan, m4aName, missingAudio, outName, pack, packVideo, pictureSpan, quickAudio, rangeLabel, rangeTicks, releaseExport, render,
-  shareFrames,
+  download, exportFileName, fmtDb, formatBytes, frameSpan, m4aName, missingAudio, outName, pack, packFiles, packVideo, pictureSpan, quickAudio, rangeLabel, rangeTicks, releaseExport, render,
+  sessionInfo, shareFrames,
   stemNames, stemSkip, withPlugins, type ExportContext, type ExportOptions,
 } from "../export";
 import { readSource, type MovSource } from "../movwrite";
@@ -28,7 +28,9 @@ import { RATE } from "../media";
 import { chains, exportJob } from "../prints";
 import { isHardware } from "./Hardware";
 import { holdReload } from "../../update";
-import { BRIDGE } from "../bridge/name";
+import { inWinApp } from "../../app";
+import { appSaves, saveToBounced } from "../nativeExport";
+import { BRIDGE, CONNECT_BRIDGE } from "../bridge/name";
 import { useApp } from "./ctx";
 import { gbText } from "./OriginalsBar";
 import { stillQuick } from "./QuickWait";
@@ -60,6 +62,8 @@ function save(ctx: ExportContext, o: ExportOptions, addMix: boolean, target: num
 const clock = (sec: number) => `${Math.floor(sec / 60)}:${(sec % 60).toFixed(1).padStart(4, "0")}`;
 const mb = (bytes: number) => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 const list = (names: string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+/** A save into Bounced Files the person canceled (deliver, deliverOne): nothing more to show. */
+const CANCELED = Symbol("canceled");
 /** Loudness targets for a video's mix (integrated LUFS), or Off. */
 const TARGETS: [number, string, string][] = [[-24, "−24", "ATSC A/85 (US broadcast)"], [-23, "−23", "EBU R128 (European broadcast)"],
   [-16, "−16", "Apple Music and podcasts"], [-14, "−14", "YouTube and streaming"]];
@@ -128,6 +132,17 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     return () => { live = false; };
   }, [ctx.picture?.shareFile]);
   const [aacOk, setAacOk] = useState<boolean | null>(null);
+  // In the Togeda window To Share is made by the app (../nativeExport.ts) when the original is in the project
+  // folder's Picture: Apple's decoders and encoders then, whatever this page can do itself.
+  const [appPic, setAppPic] = useState(false);
+  const bridgeReady = ctx.bridge?.state === "ready" && ctx.bridge.can.has("exportVideo");
+  useEffect(() => {
+    const p = ctx.picture;
+    if (!p || p.shareFrom !== "original" || !p.shareFile || !ctx.projectId || !bridgeReady) { setAppPic(false); return; }
+    let live = true;
+    void ctx.bridge!.songPicture(ctx.projectId, p.name).then((f) => { if (live) setAppPic(!!f && f.size === p.shareFile!.size); });
+    return () => { live = false; };
+  }, [ctx.picture?.name, ctx.picture?.shareFile, ctx.projectId, bridgeReady]);
   useEffect(() => { let live = true; void shareAac().then((v) => { if (live) setAacOk(v || !!(window as unknown as { __shareOpus?: boolean }).__shareOpus); }); return () => { live = false; }; }, []);
   const [added, setAdded] = useState<"no" | "adding" | "yes">("no");
   const [missing, setMissing] = useState(() => missingAudio(model, media));
@@ -136,7 +151,8 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const [detail, setDetail] = useState<ReactNode>(null);
   const [progress, setProgress] = useState(0);
   const result = useRef<Result | null>(null);
-  const saved = useRef<{ name: string; mix: Blob | null } | null>(null);
+  // The mix to add to Project Audio: its data, or (made in the app) a token to read it from Bounced Files.
+  const saved = useRef<{ name: string; mix: Blob | null; token?: string } | null>(null);
   // The files stay while this window is open: "Add Mix to Project Audio"
   // reads the mix from them (test 2026-10-28: removed after a minute, the add
   // failed). Closing it lets them go, once the download has had time.
@@ -162,6 +178,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const gearTracks = chains(model).filter((t) => t.fx.some((x) => isHardware(x.plugin) && !fxOff(t, x))).map((t) => t.name);
   const gear = gearTracks.length ? gearTracks.join(", ") : "";
   const printing = opts.plugins === "printed" && fx.length > 0;
+  // The app takes To Share only without gear to print (../nativeExport.ts inAppExport); else the page makes it.
+  const appShare = appPic && !(printing && gear);
+  const aac = appShare || aacOk;
   const busy = stage !== "setup";
   const set = (patch: Partial<ExportOptions>) => { setOpts((o) => ({ ...o, ...patch, gainDb: new Map() })); setStage("setup"); setDetail(null); };
 
@@ -171,7 +190,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const span = !video || !picture ? null : toShare ? (shareRange ? frameSpan(picture, shareRange.first, shareRange.count) : [0, 0] as [number, number])
     : pictureSpan(picture, src?.dur || picture.dur);
   const shareDims = shareSrc ? shareSize(shareSrc, opts.lines ?? 1080) : null;
-  const shareRate = shareDims ? shareBitrate(shareDims.w, shareDims.h) : 0;
+  const shareRate = shareDims ? shareBitrate(shareDims.w, shareDims.h, { size: picture?.shareFile?.size ?? 0, ...shareSrc! }) : 0;
   const frames = span ? span[1] - span[0] : range ? model.ticksToFrames(range[1]) - model.ticksToFrames(range[0]) : songFrames;
   const seconds = frames / RATE;
   const bytes = formatBytes(opts.format) * (rate / RATE); // per engine frame
@@ -185,9 +204,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const shareTc = (f: number) => picture ? framesToTc(picture.tcFrames + f, picture.r) : "";
   const noVideo = !video ? null : toShare
     ? !picture?.shareFile ? `Link your video first. To Share is made from ${picture?.name ?? "the picture"} or its shared copy, on this computer.`
-      : aacOk === false ? "This browser can't make AAC, so To Share isn't here. Chrome, Edge and Safari can; For the Editor works in every browser."
+      : aac === false ? "This browser can't make AAC, so To Share isn't here. Chrome, Edge and Safari can; For the Editor works in every browser."
       : shareSrc === null ? `Can't read ${picture.shareFrom === "copy" ? "the shared copy" : picture.name}.`
-      : shareSrc && !shareSrc.decodable ? `This browser can't decode ${picture.name}'s picture (${src?.codec ?? shareSrc.codec.split(".")[0]}), so it can't make To Share from it. For the Editor copies it as it is.`
+      : shareSrc && !shareSrc.decodable && !appShare ? `This browser can't decode ${picture.name}'s picture (${src?.codec ?? shareSrc.codec.split(".")[0]}), so it can't make To Share from it. For the Editor copies it as it is.`
       : !shareRange ? `The ${opts.range === "loop" ? "loop" : "selection"} is outside the picture, which runs ${picture.tc} to ${picture.endTc}.`
       : null
     : !picture?.file
@@ -204,18 +223,26 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const autoName = exportFileName(ctx, opts);
 
   // ---------- Export ----------
-  const addToProject = async (name: string, blob: Blob) => {
+  const addToProject = async (name: string, blob: Blob | null, token?: string) => {
     if (!ctx.addToProject) return;
     setAdded("adding");
-    try { await ctx.addToProject(new File([blob], name, { type: "audio/wav" })); setAdded("yes"); } catch { setAdded("no"); }
+    try {
+      const data = blob ?? new Blob([await ctx.bridge!.openRead(token!) as BlobPart]);
+      await ctx.addToProject(new File([data], name, { type: "audio/wav" }));
+      setAdded("yes");
+    } catch { setAdded("no"); }
   };
 
   // After a video: its loudness against the target, with a turn-down when it's louder.
-  const videoDone = (o: ExportOptions, r: Result, name: string, size: number) => {
+  const videoDone = (o: ExportOptions, r: Result, name: string, size: number, token?: string) => {
     const l = r.loudness, t = TARGETS.find(([v]) => v === target);
     const over = t ? Math.round((l.lufs - t[0]) * 10) / 10 : 0;
-    setDetail(<div className={over > 0 ? warn : ok}>
-      <b>Saved {name}</b>
+    setDetail(<div className={over > 0 ? warn : ok} data-in-app={token ? "" : undefined}>
+      {token ? <div className="flex flex-wrap items-center gap-2">
+        <b className="flex-1 min-w-0">Saved {name} in Bounced Files</b>
+        <Push small className={square} data-act="reveal" onPress={() => ctx.bridge?.send({ t: "exportReveal", token })}>
+          {inWinApp ? "Show in File Explorer" : "Show in Finder"}</Push>
+      </div> : <b>Saved {name}</b>}
       <div className="grid grid-cols-[auto_1fr] gap-x-3 mt-1 tabular-nums">
         <span className="text-text2">Integrated</span><span>{fmtDb(l.lufs, "LUFS")}</span>
         <span className="text-text2">True peak</span><span>{fmtDb(l.truePeak, "dBTP")}</span>
@@ -231,15 +258,101 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     setStage("done");
   };
 
+  const BURN_SIZE = { small: 0, medium: 1, large: 2 } as const;
+
+  // In the Togeda window what the page makes goes straight into Bounced Files (rec 5), else it downloads (`fallback`).
+  // Saving is part of the export: Cancel stops it, leaves nothing behind and downloads nothing (CANCELED).
+  const saving = async <T,>(save: (signal: AbortSignal) => Promise<T>): Promise<T | null | typeof CANCELED> => {
+    const ctl = abort.current = new AbortController();
+    try { return await save(ctl.signal); }
+    catch { if (!ctl.signal.aborted) return null; } // the app couldn't: a download instead
+    finally { if (abort.current === ctl) abort.current = null; }
+    setStage("setup");
+    setDetail(<div className={warn}>Export canceled.</div>);
+    return CANCELED;
+  };
+  // Resolves with the line that says where it went.
+  const deliver = async (files: { name: string; data: Blob }[], folder: string | null, name: string, fallback: () => void): Promise<ReactNode | typeof CANCELED> => {
+    const bridge = ctx.bridge;
+    if (appSaves(bridge) && !(window as { __pageExport?: boolean }).__pageExport) {
+      const r = await saving((signal) => saveToBounced(bridge, files, folder ?? undefined, signal));
+      if (r === CANCELED) return r;
+      if (r) {
+        const token = r.saved[0]?.token;
+        return <div className="flex flex-wrap items-center gap-2" data-saved="">
+          <b className="flex-1 min-w-0">Saved {r.folder ?? r.saved[0]?.name ?? name} in Bounced Files</b>
+          {token && <Push small className={square} data-act="reveal" onPress={() => ctx.bridge?.send({ t: "exportReveal", token, folder: !!r.folder })}>
+            {inWinApp ? "Show in File Explorer" : "Show in Finder"}</Push>}
+        </div>;
+      }
+    }
+    fallback();
+    return <div><b>Saved {name}</b></div>;
+  };
+  /** One file: its name in Bounced Files and its token, or null when it downloaded. */
+  const deliverOne = async (name: string, blob: Blob): Promise<{ name: string; token: string } | null | typeof CANCELED> => {
+    const bridge = ctx.bridge;
+    if (appSaves(bridge) && !(window as { __pageExport?: boolean }).__pageExport) {
+      const r = await saving((signal) => saveToBounced(bridge, [{ name, data: blob }], undefined, signal));
+      if (r === CANCELED) return r;
+      if (r?.saved[0]) return r.saved[0];
+    }
+    download(name, blob);
+    return null;
+  };
+
+  // Made in the app (../nativeExport.ts): the files are already in the project's Bounced Files; stems get their
+  // Session info.txt beside them, and Show in Finder points at them.
+  const finishInApp = (o: ExportOptions, r: Result, miss: typeof missing) => {
+    const app = r.inApp!, mix = r.files.find((f) => f.key === "mix");
+    const shown = app.folder ?? mix?.name ?? "";
+    const first = r.files[0]?.token;
+    if (o.kind === "stems" && app.folder && ctx.projectId)
+      void ctx.bridge?.exportNote(ctx.projectId, app.folder, "Session info.txt", sessionInfo(ctx, o, r.files, r.loudness, r.frames, miss, r.tail, r.rate)).catch(() => {});
+    held.current = null;
+    saved.current = mix?.token ? { name: mix.name, mix: null, token: mix.token } : null;
+    setAdded("no");
+    if (addMix && mix?.token) void addToProject(mix.name, null, mix.token);
+    const l = r.loudness;
+    setDetail(<div className={ok} data-in-app>
+      <div className="flex flex-wrap items-center gap-2">
+        <b className="flex-1 min-w-0">Saved {shown} in Bounced Files</b>
+        {first && <Push small className={square} data-act="reveal" onPress={() => ctx.bridge?.send({ t: "exportReveal", token: first, folder: !!app.folder })}>
+          {inWinApp ? "Show in File Explorer" : "Show in Finder"}</Push>}
+      </div>
+      <div className="grid grid-cols-[auto_1fr] gap-x-3 mt-1 tabular-nums">
+        <span className="text-text2">Integrated</span><span>{fmtDb(l.lufs, "LUFS")}</span>
+        <span className="text-text2">True peak</span><span>{fmtDb(l.truePeak, "dBTP")}</span>
+        <span className="text-text2">Loudness range</span><span>{l.lra.toFixed(1)} LU</span>
+        <span className="text-text2">Length</span><span>{clock(r.frames / r.rate)}{r.tail ? `, with a ${(r.tail / RATE).toFixed(1)} s tail` : ""}</span>
+      </div>
+      {app.m4aError && <p className="m-0 mt-1.5 text-xs">The M4A copy wasn't made: {app.m4aError}.</p>}
+      {o.kind === "mix" && l.truePeak > -1 && <p className="m-0 mt-1.5 text-text2 text-xs">True peak is above −1 dBTP. That is fine if the mastering engineer expects it; peaks around −6 to −3 dBFS leave them room.</p>}
+    </div>);
+    setStage("done");
+    (window as unknown as { __lastExport?: unknown }).__lastExport = { name: shown, inApp: app, loudness: l, tail: r.tail, rate: r.rate,
+      m4a: app.m4a ? { name: app.m4a.name, size: app.m4a.size } : null,
+      files: r.files.map((f) => ({ name: f.name, channels: f.channels, frames: f.frames, peakDb: f.peakDb, overs: f.overs, gainDb: f.gainDb, size: f.size, token: f.token })) };
+  };
+
   const finish = (o: ExportOptions, r: Result, miss: typeof missing) => {
+    const made = r.inApp?.video;
+    if (made) { // To Share made in the app, in Bounced Files
+      held.current = null;
+      saved.current = null;
+      videoDone(o, r, made.name, made.size, made.token);
+      (window as unknown as { __lastExport?: unknown }).__lastExport = { name: made.name, size: made.size, loudness: r.loudness, rate: r.rate, inApp: r.inApp, files: [] };
+      return;
+    }
     if (o.kind === "video" && o.videoFor === "share") {
       const ctl = abort.current = new AbortController();
-      void packShare(ctx, o, r, shareSrc!, shareRange!, (d) => setProgress(0.15 + d * 0.85), ctl.signal).then((out) => {
+      void packShare(ctx, o, r, shareSrc!, shareRange!, (d) => setProgress(0.15 + d * 0.85), ctl.signal).then(async (out) => {
         abort.current = null;
-        download(out.name, out.blob);
-        held.current = out.blob.size;
+        const put = await deliverOne(out.name, out.blob);
+        if (put === CANCELED) return;
+        held.current = put ? null : out.blob.size;
         saved.current = null;
-        videoDone(o, r, out.name, out.blob.size);
+        videoDone(o, r, put?.name ?? out.name, out.blob.size, put?.token);
         (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: r.loudness, rate: r.rate, blob: out.blob,
           files: r.files.map((f) => ({ name: f.name, channels: f.channels, frames: f.frames, peakDb: f.peakDb, overs: f.overs, gainDb: f.gainDb })) };
       }, (e: unknown) => {
@@ -251,20 +364,27 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       return;
     }
     if (o.kind === "video") {
-      void packVideo(ctx, o, r, src!).then((out) => {
-        download(out.name, out.blob);
-        held.current = out.blob.size;
+      void packVideo(ctx, o, r, src!).then(async (out) => {
+        const put = await deliverOne(out.name, out.blob);
+        if (put === CANCELED) return;
+        held.current = put ? null : out.blob.size;
         saved.current = null;
-        videoDone(o, r, out.name, out.blob.size);
+        videoDone(o, r, put?.name ?? out.name, out.blob.size, put?.token);
         (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: r.loudness, rate: r.rate, blob: out.blob,
           files: r.files.map((f) => ({ name: f.name, channels: f.channels, frames: f.frames, peakDb: f.peakDb, overs: f.overs, gainDb: f.gainDb })) };
       }, (e: unknown) => { setStage("setup"); setDetail(<div className={warn}>Couldn't write the movie: {e instanceof Error ? e.message : String(e)}.</div>); });
       return;
     }
+    if (r.inApp) { finishInApp(o, r, miss); return; }
     const out = pack(ctx, o, r, miss);
-    download(out.name, out.blob);
-    if (o.kind === "mix" && r.m4a) download(m4aName(ctx, o), r.m4a.data);
-    held.current = out.blob.size;
+    const each = packFiles(ctx, o, r, miss);
+    void deliver(each.files, each.folder, out.name, () => {
+      download(out.name, out.blob);
+      if (o.kind === "mix" && r.m4a) download(m4aName(ctx, o), r.m4a.data);
+      held.current = out.blob.size;
+    }).then((head) => { if (head !== CANCELED) finishPage(o, r, out, head); });
+  };
+  const finishPage = (o: ExportOptions, r: Result, out: { name: string; blob: Blob }, head: ReactNode) => {
     const l = r.loudness;
     const mix = r.files.find((f) => f.key === "mix")?.data ?? null;
     const mixName = exportFileName(ctx, { ...o, kind: "mix" });
@@ -272,7 +392,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     setAdded("no");
     if (addMix && mix) void addToProject(mixName, mix);
     setDetail(<div className={ok}>
-      <b>Saved {out.name}</b>
+      {head}
       <div className="grid grid-cols-[auto_1fr] gap-x-3 mt-1 tabular-nums">
         <span className="text-text2">Integrated</span><span>{fmtDb(l.lufs, "LUFS")}</span>
         <span className="text-text2">True peak</span><span>{fmtDb(l.truePeak, "dBTP")}</span>
@@ -301,9 +421,11 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         audio: (h) => { const a = media.get(h); return a?.channels ? { channels: a.channels, frames: a.frames } : undefined; } });
     } finally { done(); }
     const name = outName(ctx, o);
-    download(name, r.blob);
+    setStage("running"); // while it saves: Export can't start another, Cancel stops this one
+    const head = await deliver([{ name, data: r.blob }], null, name, () => download(name, r.blob));
+    if (head === CANCELED) return;
     saved.current = null;
-    setDetail(<div className={ok}><b>Saved {name}</b><br />{r.files} audio file{r.files === 1 ? "" : "s"}{r.lanes ? `, ${r.lanes} automation lane${r.lanes === 1 ? "" : "s"}` : ""}.
+    setDetail(<div className={ok}>{head}{r.files} audio file{r.files === 1 ? "" : "s"}{r.lanes ? `, ${r.lanes} automation lane${r.lanes === 1 ? "" : "s"}` : ""}.
       {r.report.length > 0 && <ul className="mt-1 mb-0 pl-[18px] list-disc">{r.report.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
     setStage("done");
     (window as unknown as { __lastExport?: unknown }).__lastExport = { name, size: r.blob.size, report: r.report, files: r.files, plugins: r.plugins, lanes: r.lanes };
@@ -330,13 +452,13 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     }
     done();
     const name = outName(ctx, o);
-    download(name, blob);
-    held.current = blob.size;
+    const head = await deliver([{ name, data: blob }], null, name, () => { download(name, blob); held.current = blob.size; });
+    if (head === CANCELED) return;
     saved.current = null;
     const clips = seq.out.tracks.reduce((n, t) => n + t.clips.length, 0);
     const notes = [...seq.report, ...(seq.missing.length ? [`Left out, still loading: ${list(seq.missing.slice(0, 4))}${seq.missing.length > 4 ? ` and ${seq.missing.length - 4} more` : ""}.`] : []),
       ...(blob.size > 2e9 ? ["It's over 2 GB, which some apps can't open. Export a shorter part of the project or fewer tracks if it won't open."] : [])];
-    setDetail(<div className={ok}><b>Saved {name}</b><br />{seq.out.tracks.length} track{seq.out.tracks.length === 1 ? "" : "s"}, {clips} clip{clips === 1 ? "" : "s"}, {mb(blob.size)}{pic ? `, starting at ${framesToTc(seq.out.tc.start, pic.rate)}` : ""}.
+    setDetail(<div className={ok}>{head}{seq.out.tracks.length} track{seq.out.tracks.length === 1 ? "" : "s"}, {clips} clip{clips === 1 ? "" : "s"}, {mb(blob.size)}{pic ? `, starting at ${framesToTc(seq.out.tc.start, pic.rate)}` : ""}.
       {notes.length > 0 && <ul className="mt-1 mb-0 pl-[18px] list-disc">{notes.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
     setStage("done");
     (window as unknown as { __lastExport?: unknown }).__lastExport = { name, size: blob.size, blob, report: notes, tracks: seq.out.tracks.length, clips, missing: seq.missing };
@@ -371,11 +493,19 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     setStage("running");
     setDetail(null);
     setProgress(0);
-    abort.current = new AbortController();
+    const ctl = abort.current = new AbortController();
     let r: Result;
     try {
-      const part = o.kind === "video" && o.videoFor === "share" ? 0.15 : 1; // To Share: the picture is most of the work
-      r = await render(ctx, o, (d) => setProgress(d * part), abort.current.signal);
+      // To Share made in the Togeda app (../nativeExport.ts), when the original is the project folder's Picture.
+      if (toShare && appShare && picture && shareSrc && shareRange && shareDims && ctx.projectId && ctx.bridge) {
+        const pic = await ctx.bridge.songPicture(ctx.projectId, picture.name);
+        if (ctl.signal.aborted) throw new Error("cancelled");
+        if (pic && pic.size === picture.shareFile?.size)
+          o = { ...o, appVideo: { picture: pic.token, name: outName(ctx, o), ...shareRange, fps: picture.r.fps, ...shareDims, bitrate: shareRate,
+            tc: o.burnIn === false ? null : { start: picture.tcFrames + shareRange.first, df: picture.r.df, top: picture.burn.top, size: BURN_SIZE[picture.burn.size] } } };
+      }
+      const part = o.kind === "video" && o.videoFor === "share" && !o.appVideo ? 0.15 : 1; // To Share: the picture is most of the work
+      r = await render(ctx, o, (d) => setProgress(d * part), ctl.signal);
     } catch (e) {
       setStage("setup");
       setDetail(<div className={warn}>{(e as Error).message === "cancelled" ? "Export canceled." : (e as Error).message}</div>);
@@ -390,7 +520,18 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       32-bit Float keeps the overs. Turn Down lowers only these files and says so in Session info.txt.</div>);
   };
 
-  const close = () => { if (abort.current) abort.current.abort(); else onClose(); };
+  // Made in the app, a clip warning's files are already in Bounced Files: they go unless Export Clipped keeps them.
+  const dropClipped = () => {
+    const r = result.current;
+    if (stage !== "clipped" || !r?.inApp) return;
+    const tokens = [...r.files.map((f) => f.token), r.inApp.m4a?.token].filter((t): t is string => !!t); // the mix's M4A goes with it
+    if (tokens.length) ctx.bridge?.send({ t: "exportDiscard", tokens });
+    result.current = null;
+  };
+  const dropRef = useRef(dropClipped);
+  dropRef.current = dropClipped;
+  useEffect(() => () => dropRef.current(), []);
+  const close = () => { if (abort.current) abort.current.abort(); else { dropClipped(); onClose(); } };
 
   // Our own segmented control, square (Leo 2026-10-27: Live-like corners).
   const seg = (group: "kind" | "mode" | "format" | "rate" | "range" | "plugins" | "tail", items: [string, string, boolean?][], value: string | undefined, off = false) =>
@@ -445,11 +586,11 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         : aaf ? `One .aaf file for Pro Tools, Media Composer, Premiere Pro and Resolve: each track's clips with their audio inside, clip gain, fades and crossfades, volume and pan, and markers${picture ? `, starting at the picture's timecode` : ""}. Tracks go dry: plug-ins and sends stay here.`
         : `One stereo WAV. No limiter, no normalizing${opts.format === "int16" ? "; 16-bit is dithered" : ", no dither"}.`}</span>
       {video && picture && <>
-        <span className={label}>For</span>{segOf("for", [["editor", "For the Editor"], ["share", "To Share", aacOk === false]], opts.videoFor ?? "editor",
+        <span className={label}>For</span>{segOf("for", [["editor", "For the Editor"], ["share", "To Share", aac === false]], opts.videoFor ?? "editor",
           (v) => set({ videoFor: v as "editor" | "share" }))}
         <span className={subRow}>{toShare ? "A smaller .mp4 that plays anywhere, for a director or client. Made on this computer."
           : "A .mov the editor drops into the timeline: your picture copied frame for frame, not re-encoded, with the mix as PCM."}
-          {aacOk === false ? " This browser can't make AAC, so it offers For the Editor only." : ""}</span>
+          {aac === false ? " This browser can't make AAC, so it offers For the Editor only." : ""}</span>
         {toShare && <>
           <span className={label}>Picture</span>{segOf("lines", [["1080", "1080p", !!shareSrc && shareSrc.h <= 720], ["720", "720p"]],
             shareSrc && shareSrc.h <= 720 ? "720" : String(opts.lines ?? 1080), (v) => set({ lines: Number(v) as 1080 | 720 }))}
@@ -483,7 +624,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         <span className={label}>Plug-ins</span>{seg("plugins", [["printed", "Printed", !bridgeOn], ["off", "Left Out"]], opts.plugins)}
         <span className={subRow}>{opts.plugins === "printed"
           ? `Through ${BRIDGE} first, as fast as the plug-ins go${gear ? `; ${gear} through your outboard gear in real time, so the export takes as long as the project plays` : ""}.${stems ? ` Each stem has its own track's plug-ins${fx.includes("Main") ? "; only the reference mix has Main's" : ""}.` : ""}`
-          : `Every file is dry, as if the plug-ins were off.${bridgeOn ? "" : ` Connect ${BRIDGE} to print them.`}`}</span>
+          : `Every file is dry, as if the plug-ins were off.${bridgeOn ? "" : ` ${CONNECT_BRIDGE} to print them.`}`}</span>
       </>}
       <span className={label}>{toShare ? "Sound" : "Format"}</span>{aaf
         ? segOf("format", [["int24", "24-bit WAV"]], "int24", () => {})
@@ -581,7 +722,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   );
 
   const canAdd = !!ctx.addToProject;
-  const cantGo = stage === "running" || (stems && !picked.length) || (video && (!!noVideo || (toShare ? !shareSrc || aacOk === null : !src)));
+  const cantGo = stage === "running" || (stems && !picked.length) || (video && (!!noVideo || (toShare ? !shareSrc || aac === null : !src)));
   const summary = asFile ? "" : toShare ? (shareRate && shareRange ? `1 file, ${clock(seconds)}, about ${mb(totalBytes)}` : "")
     : video ? (picture?.file ? `1 file, ${clock(seconds)}, about ${mb(totalBytes)}` : "")
     : `${fileCount} file${fileCount === 1 ? "" : "s"}, ${clock(seconds)} each${printing && opts.tail !== "none" ? " plus the tail" : ""}, about ${mb(totalBytes)}`;
@@ -616,9 +757,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             className="flex-1 h-1 rounded-1 bg-seg overflow-hidden"><div className="h-full bg-accent" style={{ width: `${progress * 100}%` }} /></div>
           <span className="text-text2 text-xs tabular-nums w-9 text-right">{Math.round(progress * 100)}%</span>
         </> : stage === "done" ? <span className="flex-1 text-sm text-text2">
-            {saved.current?.mix && canAdd && (added === "yes" ? "Added the mix to Project Audio."
+            {(saved.current?.mix || saved.current?.token) && canAdd && (added === "yes" ? "Added the mix to Project Audio."
               : added === "adding" ? "Adding the mix to Project Audio…"
-              : <Push small className={square} data-act="add-mix" onPress={() => void addToProject(saved.current!.name, saved.current!.mix!)}>Add Mix to Project Audio</Push>)}
+              : <Push small className={square} data-act="add-mix" onPress={() => void addToProject(saved.current!.name, saved.current!.mix, saved.current!.token)}>Add Mix to Project Audio</Push>)}
           </span>
           : <>
             {!asFile && !video && <Checkbox className="text-sm mr-auto" data-act="add-mix-check" isSelected={addMix && canAdd} isDisabled={busy || !canAdd} onChange={setAddMix}>
@@ -630,9 +771,10 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           <Push className={square} data-act="down" onPress={() => {
             const gainDb = new Map(opts.gainDb);
             for (const f of result.current!.files) if (f.overs > 0) gainDb.set(f.key, (f.gainDb - Math.ceil((f.peakDb + 0.1) * 10) / 10));
+            dropClipped();
             void go({ ...opts, gainDb });
           }}>Turn Down and Export</Push>
-          {!video && <Push primary className={square} data-act="float" onPress={() => void go(opts, { format: "float32" })}>Export as 32-bit Float</Push>}
+          {!video && <Push primary className={square} data-act="float" onPress={() => { dropClipped(); void go(opts, { format: "float32" }); }}>Export as 32-bit Float</Push>}
         </> : stage === "done" ? <Push primary className={square} data-act="close" onPress={close}>Done</Push>
           : <>
             <Push className={square} data-act="close" onPress={close}>Cancel</Push>

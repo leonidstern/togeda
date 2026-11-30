@@ -17,7 +17,8 @@ import type { BridgeClient } from "./bridge/client";
 import { writeMov, type MovSource } from "./movwrite";
 import { bextChunk, withChunk } from "./bwf";
 import type { Rate } from "./timecode";
-import { BRIDGE } from "./bridge/name";
+import { BRIDGE, CONNECT_BRIDGE } from "./bridge/name";
+import { inAppExport, renderInApp, type AppPass } from "./nativeExport";
 
 export { crc32, zip };
 
@@ -57,12 +58,20 @@ export type ExportOptions = {
   /** To Share: at most this many lines (never more than the picture has), and the timecode drawn on it. */
   lines?: 1080 | 720;
   burnIn?: boolean;
+  /** To Share made in the app (../nativeExport.ts): the picture's token in the project folder's Picture and the job. */
+  appVideo?: AppVideo;
   /** The file name typed in the dialog (the extension is added); empty: the automatic one. */
   name?: string;
   notes: string;
   gainDb: Map<string, number>;    // per file key ("mix" or track id): turn-down after a clip warning
   /** Files it was printed from as quick copies (Export with Quick Copies): named in Session info.txt. */
   quick?: string[];
+};
+
+/** To Share for the app (bridge core/ShareVideo.h): as the page's worker gets it (./mp4share.ts packShare). */
+export type AppVideo = {
+  picture: string; name: string; first: number; count: number; fps: number; w: number; h: number; bitrate: number;
+  tc: { start: number; df: boolean; top: boolean; size: 0 | 1 | 2 } | null;
 };
 
 export type ExportContext = {
@@ -143,9 +152,14 @@ export function rangeLabel(model: Model, [s, e]: [number, number]): string {
 export type Rendered = {
   key: string; name: string; channels: number; frames: number;
   peakDb: number; overs: number; gainDb: number; data: Blob; crc: number;
+  /** Made in the app (./nativeExport.ts): the file is in Bounced Files, read with openRead and this token. */
+  token?: string; size?: number;
 };
 /** What render() makes: the files, the mix's loudness, their length in file frames at `rate`, the tail in engine frames. */
-export type RenderResult = { files: Rendered[]; loudness: Loudness; frames: number; rate: number; tail: number; m4a?: { data: Blob; crc: number } };
+export type RenderResult = { files: Rendered[]; loudness: Loudness; frames: number; rate: number; tail: number; m4a?: { data: Blob; crc: number };
+  /** Made in the app (./nativeExport.ts): written into the project's Bounced Files (dir), stems in their own folder. */
+  inApp?: { dir: string; folder: string | null; m4a: { name: string; token: string; size: number } | null; m4aError: string | null;
+    video?: { name: string; token: string; size: number } | null } };
 export type Loudness = { lufs: number; truePeak: number; lra: number; samplePeak: number };
 export type Missing = { track: string; clip: string; bar: number };
 
@@ -212,6 +226,14 @@ async function exportDir(): Promise<FileSystemDirectoryHandle | null> {
   } catch {
     return null;
   }
+}
+/**
+ * Where exportFile(name) is, as folder names from the storage root, for a
+ * worker to open itself: Safari and the Mac app can't send a worker a file
+ * handle ("The object can not be cloned"). Null: no export folder.
+ */
+export function exportFilePath(name: string): string[] | null {
+  return current && currentDir ? [EXPORT_DIR, current, name] : null;
 }
 /** A new file in the folder of the export just rendered, or null to keep it in memory. */
 export async function exportFile(name: string): Promise<FileSystemFileHandle | null> {
@@ -370,12 +392,29 @@ async function renderFiles(ctx: ExportContext, opts: ExportOptions,
   const end = video ? opts.span![1] : range ? ctx.model.ticksToFrames(range[1]) : m._daw_export_length();
   if (end <= start) throw new Error("There is no audio to export.");
 
+  // In the Togeda window the app makes it, straight into the project's Bounced Files (./nativeExport.ts).
+  if (inAppExport(ctx, opts, printing)) {
+    const mainId = ctx.model.masterTrack()?.id;
+    const printed = new Set(printing ? chains(ctx.model).flatMap((t) => t.id === mainId ? [] : [ctx.engine.exportIndexOf(t.id) ?? -1]) : []);
+    let r: RenderResult | null;
+    try {
+      r = await renderInApp(ctx, opts, { start, end, printing, tail: printing && opts.tail === "silent" ? TAIL_MAX : printing && opts.tail === "2s" ? 2 * RATE : 0,
+        passes: exportPasses(ctx, opts, (i) => printed.has(i), (i) => m._daw_export_channels(i)),
+        master: dbToGain(ctx.model.master().volumeDb), stemsFolder: opts.kind === "stems" ? outName(ctx, opts).replace(/\.zip$/i, "") : "" }, progress, signal);
+    } catch (e) {
+      m._daw_export_end();
+      if (signal.aborted) throw new Error("cancelled");
+      throw e;
+    }
+    if (r) { m._daw_export_end(); return r; }
+  }
+
   // Plug-ins first: every chain through Togeda Bridge, then the passes play the prints.
   // Only printed plug-ins ring on past the end, so only they get a tail.
   let feed: PrintFeed | null = null;
   let tail = 0;
   if (printing) {
-    if (!ctx.bridge || ctx.bridge.state !== "ready") throw new Error(`Connect ${BRIDGE} to print the plug-ins, or choose Plug-ins: Left Out.`);
+    if (!ctx.bridge || ctx.bridge.state !== "ready") throw new Error(`${CONNECT_BRIDGE} to print the plug-ins, or choose Plug-ins: Left Out.`);
     // A video ends with the picture.
     const most = video ? 0 : opts.tail === "silent" ? TAIL_MAX : opts.tail === "2s" ? 2 * RATE : 0;
     try {
@@ -397,20 +436,8 @@ async function renderFiles(ctx: ExportContext, opts: ExportOptions,
   const share = printing ? 0.5 : 0; // of the progress bar, for the prints
   const printed = new Set<number>(feed ? feed.indices() : []);
 
-  const tracks = ctx.model.allTracks();
-  const names = stemNames(tracks);
   const master = dbToGain(ctx.model.master().volumeDb);
-  const passes: { key: string; name: string; track: number; channels: number; measure: boolean }[] = [
-    { key: "mix", name: opts.kind === "stems" ? "00 Reference Mix.wav" : outName(ctx, opts), track: -1, channels: 2, measure: true },
-  ];
-  if (opts.kind === "stems") {
-    for (const t of tracks) {
-      if (!opts.tracks.includes(t.id) || stemSkip(ctx.model, t, opts.mode)) continue;
-      const i = ctx.engine.exportIndexOf(t.id)!;
-      passes.push({ key: t.id, name: names.get(t.id)!, track: i,
-        channels: opts.mode === "heard" || printed.has(i) ? 2 : m._daw_export_channels(i), measure: false });
-    }
-  }
+  const passes = exportPasses(ctx, opts, (i) => printed.has(i), (i) => m._daw_export_channels(i));
 
   const fmt = FORMAT_CODE[opts.format];
   const bytes = formatBytes(opts.format);
@@ -481,6 +508,23 @@ async function renderFiles(ctx: ExportContext, opts: ExportOptions,
     m4a = { data, crc: crc32(new Uint8Array(await data.arrayBuffer())) };
   }
   return { files, loudness, frames, rate, tail, m4a };
+}
+
+/** One file each: the mix, then the stems picked (a printed track's stem is stereo). */
+function exportPasses(ctx: ExportContext, opts: ExportOptions, printed: (index: number) => boolean, channels: (index: number) => number): AppPass[] {
+  const tracks = ctx.model.allTracks();
+  const names = stemNames(tracks);
+  const passes: AppPass[] = [
+    { key: "mix", name: opts.kind === "stems" ? "00 Reference Mix.wav" : outName(ctx, opts), track: -1, channels: 2, measure: true },
+  ];
+  if (opts.kind === "stems") {
+    for (const t of tracks) {
+      if (!opts.tracks.includes(t.id) || stemSkip(ctx.model, t, opts.mode)) continue;
+      const i = ctx.engine.exportIndexOf(t.id)!;
+      passes.push({ key: t.id, name: names.get(t.id)!, track: i, channels: opts.mode === "heard" || printed(i) ? 2 : channels(i), measure: false });
+    }
+  }
+  return passes;
 }
 
 // ---------- Session info.txt (review item 13) ----------
@@ -632,6 +676,21 @@ export function pack(ctx: ExportContext, opts: ExportOptions, r: Omit<RenderResu
   if (r.m4a) entries.splice(1, 0, { name: m4aName(ctx, opts), data: r.m4a.data, crc: r.m4a.crc });
   entries.push({ name: "Session info.txt", data: new Blob([info]), crc: crc32(info) });
   return { name: outName(ctx, opts), blob: zip(entries) };
+}
+
+/** What pack() zips, as files: into a folder for stems (named as the zip without .zip), else beside each other. */
+export function packFiles(ctx: ExportContext, opts: ExportOptions, r: Omit<RenderResult, "rate"> & { rate?: number },
+  missing: Missing[]): { folder: string | null; files: { name: string; data: Blob }[] } {
+  if (opts.kind === "mix") {
+    const files = [{ name: outName(ctx, opts), data: r.files[0].data }];
+    if (r.m4a) files.push({ name: m4aName(ctx, opts), data: r.m4a.data });
+    return { folder: null, files };
+  }
+  const info = sessionInfo(ctx, opts, r.files, r.loudness, r.frames, missing, r.tail, r.rate);
+  const files = r.files.map((f) => ({ name: f.name, data: f.data }));
+  if (r.m4a) files.splice(1, 0, { name: m4aName(ctx, opts), data: r.m4a.data });
+  files.push({ name: "Session info.txt", data: new Blob([info]) });
+  return { folder: outName(ctx, opts).replace(/\.zip$/i, ""), files };
 }
 
 export function download(name: string, blob: Blob) {

@@ -17,6 +17,7 @@
 
 namespace daw::media {
 namespace {
+constexpr double kPi = 3.14159265358979323846;  // MSVC has no M_PI without _USE_MATH_DEFINES
 
 void fftInPlace(std::vector<std::complex<float>>& a, bool inverse) {
     const size_t n = a.size();
@@ -27,7 +28,7 @@ void fftInPlace(std::vector<std::complex<float>>& a, bool inverse) {
         if (i < j) std::swap(a[i], a[j]);
     }
     for (size_t len = 2; len <= n; len <<= 1) {
-        const double ang = 2 * M_PI / double(len) * (inverse ? 1 : -1);
+        const double ang = 2 * kPi / double(len) * (inverse ? 1 : -1);
         const std::complex<float> wl(float(std::cos(ang)), float(std::sin(ang)));
         for (size_t i = 0; i < n; i += len) {
             std::complex<float> w(1, 0);
@@ -59,7 +60,7 @@ void splitLayers(const float* src, size_t frames, uint32_t channels, uint32_t ra
     while (n < size_t(rate) * 21 / 1000) n <<= 1;
     const size_t hop = n / 4, bins = n / 2 + 1, span = 8;
     std::vector<float> win(n);
-    for (size_t i = 0; i < n; ++i) win[i] = float(0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(n)));
+    for (size_t i = 0; i < n; ++i) win[i] = float(0.5 - 0.5 * std::cos(2 * kPi * double(i) / double(n)));
     // Frames from -n + hop so the first samples are covered by full overlap.
     const int64_t first = -int64_t(n) + int64_t(hop);
     const size_t count = size_t((int64_t(frames) - first + int64_t(hop) - 1) / int64_t(hop));

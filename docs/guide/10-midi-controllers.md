@@ -3,15 +3,14 @@
 **Get your hands on the mix.** Map the knobs, faders, buttons and pads of
 your MIDI controller to volume, pan, sends, mutes, solos, rack macros,
 plug-in knobs, clip slots, scenes and transport. With feedback on, buttons
-light up and motor faders move to match the screen. Controllers come in
-through [the Togeda app](03-togeda-app.md), so they work the same in
-Chrome, Edge, Safari and Firefox, on Mac and Windows.
+light up and motor faders move to match the screen. Controllers work in
+[the Togeda app](03-togeda-app.md), on Mac and Windows.
 
 ## Connect your controller
 
 **Plug in and play.**
 
-1. Open the Togeda app and pair it. See [The Togeda app](03-togeda-app.md).
+1. Open your project in the Togeda app. See [The Togeda app](03-togeda-app.md).
 2. Plug in your controller. It shows up by itself under **MIDI Controllers**
    in the **Audio** menu at the top right.
 
@@ -110,10 +109,10 @@ inside a MIDI clip, it goes into that clip with its notes.
 you played it. Played while stopped, it starts on the playhead's bar at the
 project's tempo.
 
-**Play anytime.** In Playback Engine: Native the instrument also plays while
-the project is stopped, at your interface's buffer size. While the project
+**Play anytime.** In the Togeda app the instrument also plays while the
+project is stopped, at your interface's buffer size. While the project
 plays, it sounds a moment behind your keys, because plug-ins work a little
-ahead of what you hear: about 0.1 s for the track you play. In Browser it
+ahead of what you hear: about 0.1 s for the track you play. In a browser it
 plays only while the project plays. The take is still placed where you
 played it.
 

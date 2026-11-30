@@ -15,10 +15,14 @@ import { beforeOf } from "./drumSort";
 import type { Clip, GainPt, Model } from "./model";
 import type { WarpMarker } from "./warpmap";
 import type { Undo } from "./undo";
+import type { BridgeClient } from "./bridge/client";
+import { appMakesAudio, tracksInApp } from "./nativeExport";
 
 export type ClipToolDeps = {
   model: Model; media: Media; engine: Engine;
   undo: Pick<Undo, "step">;
+  /** In the Togeda window the app renders Consolidate (./nativeExport.ts). */
+  bridge?: BridgeClient | null;
 };
 
 /** The channels a clip plays from its file: one when it picks a channel. */
@@ -81,10 +85,30 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
   const m = engine.prepareExport(model, d.media);
   if (!m) throw new Error("Audio isn't ready yet. Try again in a moment.");
   const start = model.ticksToFrames(s), end = model.ticksToFrames(e);
-  const rendered = new Map<string, Float32Array[]>();
+  const rendered = new Map<string, Float32Array[] | File>();
+  const nameOf = (t: string) => {
+    const inside = model.clips().filter((c) => c.span.t === t && !c.lane && !c.mute && c.span.s < e && c.span.s + model.lengthTicks(c) > s)
+      .sort((a, b) => a.span.s - b.span.s);
+    return { inside, name: (inside[0]?.name || model.track(t)?.name || "Audio").slice(0, 64) };
+  };
+  // In the Togeda window the app renders them, straight into Audio Files (./nativeExport.ts).
+  if (appMakesAudio(d.bridge)) {
+    const passes = todo.flatMap((t) => {
+      const i = engine.exportIndexOf(t);
+      return i === undefined ? [] : [{ key: t, name: `${nameOf(t).name.slice(0, 50)} Consolidated.wav`, track: i, channels: m._daw_export_channels(i) }];
+    });
+    try {
+      const made = await tracksInApp({ bridge: d.bridge, engine, model }, { start, end, tail: 0, prints: [], passes, stampAt: model.startSeconds() + start / RATE }, () => {});
+      for (const f of made ?? []) rendered.set(f.key, f.file);
+    } catch (err) {
+      m._daw_export_end();
+      throw err;
+    }
+  }
   const CHUNK = 1 << 15;
   const out = m._malloc(CHUNK * 2 * 4);
-  try {
+  if (rendered.size) { m._free(out); m._daw_export_end(); }
+  else try {
     m._daw_export_range(start, end);
     for (const t of todo) {
       const i = engine.trackIndexOf(t);
@@ -107,10 +131,8 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
   }
   const placed: { t: string; hash: string; frames: number; name: string; color?: number }[] = [];
   for (const [t, chs] of rendered) {
-    const inside = model.clips().filter((c) => c.span.t === t && !c.lane && !c.mute && c.span.s < e && c.span.s + model.lengthTicks(c) > s)
-      .sort((a, b) => a.span.s - b.span.s);
-    const name = (inside[0]?.name || model.track(t)?.name || "Audio").slice(0, 64);
-    const info = await d.media.importFile(wav(chs, `${name.slice(0, 50)} Consolidated.wav`, model.startSeconds() + start / RATE)); // stamped at s (bwf.ts)
+    const { inside, name } = nameOf(t);
+    const info = await d.media.importFile(chs instanceof File ? chs : wav(chs, `${name.slice(0, 50)} Consolidated.wav`, model.startSeconds() + start / RATE)); // stamped at s (bwf.ts)
     const colors = new Set(inside.map((c) => c.color));
     placed.push({ t, hash: info.hash, frames: info.frames, name, ...(colors.size === 1 && inside[0]?.color !== undefined ? { color: inside[0].color } : {}) });
   }

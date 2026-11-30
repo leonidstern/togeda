@@ -704,7 +704,7 @@ or on its strip in Session View, is one of:
   synth while you play with its knobs (see
   [Outboard gear](03-togeda-app.md#outboard-gear)).
 - **In 1-2**, **In 3-4** and so on: your audio interface's inputs, in stereo,
-  in the Togeda app on a Mac with **Playback Engine: Native** (see
+  in the Togeda app on a Mac (see
   [Record from your interface](08-mixing.md#record-from-your-interface)).
   They show once the Audio menu's Hardware Interface has an interface.
 
@@ -965,6 +965,49 @@ Each pad is a WAV of its own in the project's Audio Files ("Loop Kick",
 "Loop Snare 2", "Loop Slice 01"). On someone else's Mac the kit plays once
 those files have come down with the project. Until then its plug-in card
 says the sounds aren't on this computer yet.
+
+### One kit from many one-shots
+
+**Twelve instruments for twelve clicks? One kit plays them all.** When a
+project has a track for every short sound (a tick, a tap, a chime, each with
+its own instrument), select those MIDI tracks in Togeda for Mac, right-click
+one and choose **Combine 5 Tracks into Kit**. Togeda prints each track
+through its instrument, cuts the print at its own notes, and puts the sounds
+on the pads of one AUSampler kit on a new MIDI track. Each pad is named after
+its track ("Tap" from UI Tap), and one MIDI clip plays every hit where it
+was, so it sounds the same with one instrument loaded instead of twelve.
+
+The source tracks aren't deleted. They go into a closed group, "UI Kit
+Sources", made inactive, so their instruments don't load or play. To change a
+sound:
+
+1. Open the group and choose **Make Active** on the group and on the track.
+2. Pick another patch or tweak the instrument.
+3. Right-click the kit's track and choose **Update Kit**.
+
+Update Kit prints the sources again into the same pads. Your notes on the kit
+stay as they are, and the sources go back to inactive. One **Cmd+Z** undoes a
+Combine or an Update.
+
+### A kit's pads
+
+**Every pad in view, like a Drum Rack.** Select a kit's track and its card in
+Track View shows 16 pads at a time, 4 by 4, with the lowest key at the bottom
+left. Each pad has its name and key, an edge in the color of the track it came
+from, and **M** (Mute), **S** (Solo) and ▶ (Play) on it. A pad lights up as
+its notes play. An empty pad shows its key and the General MIDI drum that key
+usually plays, so you can see where a new sound would go.
+
+The strip on the left maps all 128 keys, with the pads in color and a box
+around the 16 in view. Drag or click the strip, or press ↑ and ↓ (Cmd+↑ and
+Cmd+↓ for one row), to see other pads.
+
+Click a pad to pick it. It shows beside the grid with its own **M** and **S**,
+its **Level** knob (−30 to +12 dB, double-click for 0 dB) and **Listen**.
+Mute and Solo work like a track's: they're saved in the project, so everyone
+hears them, and a muted pad's notes don't play in exports either. Each change
+is one Undo step. A kit made from tracks has **Update Kit** under the grid, and
+**Plug-in Window** still opens AUSampler itself.
 
 ### Agents' edits
 

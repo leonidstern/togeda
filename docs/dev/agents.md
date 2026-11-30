@@ -246,6 +246,42 @@ made-up drums with known hits and names, and your own multitracks listed in
 ~/.togeda/hits-takes.json (each drum track's own hits are the truth;
 reported, never failed).
 
+**Sound groups** (Leo 2026-11-30, "do recs" 1, 2 and 4 on the sound groups
+page; web/src/arrange/kitTracks.ts): a project with many tracks of one kind
+gets tidier in two ways.
+
+- Groups for beds: a score file's part takes `group: "Rain"` (a closed group
+  track; one of that name is used). With no `group:` asked, `score` groups by
+  name family by itself once there are 8 or more loose tracks (Whoosh A-D →
+  Whooshes, UI Tap and UI Row → UI) and leaves one-shots loose for a kit,
+  saying so; `--no-tidy` leaves the tracks as written.
+- A kit for one-shots: `kit <p> --tracks "UI Tap,UI Row,Tick" [--name "UI
+  Kit"]` prints each MIDI track through its instrument (stems, only those
+  tracks' chains printed: `printOnly`), cuts it at its own notes (no hit
+  finding: a beat before the first note to 6 s after the last, each hit to
+  -60 dB or the next note), sorts alike hits per pitch into one pad at their
+  own velocities (drumSort.ts), and puts the pads in AUSampler on a new MIDI
+  track (keys from 36, a pad named after its track without the family word:
+  "Tap"). The kit track keeps where each pad came from (track key `kitFrom`:
+  key, track, tick, frames, dB, name, sound), and the sources go into a closed,
+  inactive "<kit> Sources" group: their plug-ins don't load. `kit <p> "UI Kit"`
+  lists the pads, `--pad Tap=-3,Row=+2` sets their levels (AUSampler zone gain,
+  -60 to +12; any kit, a drum kit sliced from audio too, as the kit card's Level
+  knob in Track View does: `setPadLevel`), `--mute Tap` / `--solo Row,Tick` (and
+  `--unmute`, `--unsolo`) the card's M and S on pads (slot keys `padMute`/`padSolo`; the engine leaves out
+  those notes for everyone), `--update` prints the sources again into the same pads (they're
+  active only for the print), notes and levels as they were.
+- `tidy <p> [--dry] [--no-kit]`: the loose top-level tracks' one-shots (a MIDI
+  track whose notes are at most 2 beats and 2 a beat, an instrument and nothing
+  after it, not bass, chords or pad) into one kit when there are 3 or more
+  (a source ringing over 1.5 s stays a track), then the rest by family into
+  groups of 2 or more. `--dry` says the plan and writes nothing.
+
+In the Mac app a track's menu has Combine N Tracks into Kit (two or more
+selected MIDI tracks) and Update Kit (a kit made from tracks), printing as
+Commit Track does (kitPrint.ts, prints.ts). Test:
+web/scripts/sound-groups-test.mjs.
+
 **Named edits, versions and backups** (Leo 2026-11-28, "backups with agent
 edits too, versioning, smart undo"): every commit of a run is named
 "<agent>: <command>" (a batch: "<agent>: batch of N: …"), with its time;

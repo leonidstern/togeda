@@ -57,10 +57,13 @@ import { commitProblem, commitTrack } from "./commit";
 import { originalsFirst } from "./ui/QuickWait";
 import { clipPeaks, consolidate, padFiles, pieceAudio, reverseClips } from "./clipTools";
 import { keysText, kitLayout, kitPlan, padsText, placeKit, type KitPiece } from "./kitMake";
+import { familyOf, keepSources, kitFromAudio, kitSourceTracks, kitStateOf, padAgain, tidyPlan } from "./kitTracks";
+import { combineProblem, printSources } from "./kitPrint";
+import { isKit } from "./sampler";
 import { hitSound } from "./drumSort";
 import { accountPresets, localPresets, savePresets, type FadesApi, type FadeSettings } from "./fadePresets";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "./strip";
-import { versionLabel } from "./process";
+import { processClips, versionLabel } from "./process";
 import { chains } from "./prints";
 import { createPluginPanel } from "./bridge/panel";
 import { catalog } from "./bridge/catalog";
@@ -102,6 +105,8 @@ import { launcherShown } from "./ui/Launcher";
 const LAUNCHER_KEY = "togeda.launcher";
 import { Launcher } from "./launcher";
 import { PictureTrack } from "./video";
+import { appReadsPictures, guideInApp, pictureInApp } from "./nativeExport";
+import type { Video } from "./model";
 import { framesToTc, rateLabel } from "./timecode";
 import { stampFromFile } from "./bwf";
 import { readSource, type MovSource } from "./movwrite";
@@ -126,7 +131,7 @@ import type { CopyOnline, ReviewSender, StopSharer } from "../ShareDialog";
 import { stopSharing } from "./stopSharing";
 import { decodeMix } from "../review/mix";
 import { type Done, partsOf, QUIET, Undo } from "./undo";
-import { BRIDGE } from "./bridge/name";
+import { BRIDGE, PLUGINS_HERE } from "./bridge/name";
 import { addLocalProject, isLocalProject, isLocked, localProjects, localSync, putOnline, renameLocalProject, reviewOnly } from "../localProjects";
 import { albumMix } from "../albumMix";
 import { checkForUpdates, inTabs, inWinApp, openOutside, recentProjects, setBusy, setMenus, tabs, win, windowState, type AppMenu, type AppMenuItem } from "../app";
@@ -208,8 +213,12 @@ let undo = newUndo();
 let sessionData = new Session(model, sync.user);
 // Launched Session clips: this browser's, like the transport (./launcher.ts).
 let launcher = new Launcher();
-// Native playback (Playback Engine) in the Togeda window, on a Mac and on Windows (W2, 2026-11-10).
+// Native playback in the Togeda window, on a Mac and on Windows (W2, 2026-11-10); always on since B1 (2026-11-30).
 const nativeHere = inApp && (isMac || inWinApp) && !REVIEW;
+/** Why Native isn't playing in the Togeda window (it couldn't start); null while it plays or hasn't tried yet. */
+let nativeWhy: string | null = null;
+/** Native handed the output to the browser engine for a microphone take or Calibrate, and comes back after (B1). */
+let handBack = false;
 // The engine asks for 48 kHz, so that is the device rate (ENG-87 later).
 // In the Togeda window on a Mac the app makes each file's quick copy from the song's folder (cloud upload pick 5).
 const quickCopies = inApp && isMac && !REVIEW ? {
@@ -496,6 +505,19 @@ function newPic() {
     if (!f || (!v.code && v.size && f.size !== v.size)) return null; // another file by that name: not this cut
     return new File([await bridge.openRead(f.token) as BlobPart], v.name, { type: v.code === "svg" ? "image/svg+xml" : v.code ? "text/html" : /\.webm$/i.test(v.name) ? "video/webm" : /\.mov$/i.test(v.name) ? "video/quicktime" : "video/mp4" });
   };
+  // The picture read by the app (rec 6, ./nativeExport.ts): the cut in Picture/ or picked in Link Video, this very file.
+  if (inApp && !REVIEW) {
+    const token = async (v: Video) => {
+      if (v.code || !appReadsPictures(bridge) || !songFolderShown(project)) return null;
+      const f = await bridge.songPicture(project, v.name);
+      return f && (!v.size || f.size === v.size) ? f.token : null;
+    };
+    p.appRead = {
+      cuts: async (v, progress) => { const t = await token(v); return t ? pictureInApp(bridge, project, t, "cuts", undefined, progress) : undefined; },
+      prints: async (v, range, progress) => { const t = await token(v); return t ? (await pictureInApp(bridge, project, t, "prints", range, progress)).prints : undefined; },
+      sound: async (v, name, progress) => { const t = await token(v); return t ? guideInApp(bridge, project, t, name, progress) : undefined; },
+    };
+  }
   // A video from a link and Make Playable Copy… (recs 12 and 11): the app downloads and copies into Picture/.
   if (inApp && !REVIEW) {
     const read = async (token: string, name: string) => new File([await bridge.openRead(token) as BlobPart], name, { type: /\.webm$/i.test(name) ? "video/webm" : /\.mkv$/i.test(name) ? "video/x-matroska" : /\.mov$/i.test(name) ? "video/quicktime" : "video/mp4" });
@@ -1323,6 +1345,71 @@ async function makeKit(how: "transients" | "grid" | "clips") {
   toast(`${name}: ${plural(layout.pads.length, "pad")}${what ? ` (${what})` : ""} ${keysText(layout)}, played where the audio was (now muted). ${keyLabel("Mod+Z")} undoes it.`);
 }
 
+/**
+ * Combine into Kit (sound groups rec 2, kitTracks.ts): the selected MIDI tracks printed through their instruments,
+ * cut at their own notes into pads of one AUSampler kit on a new MIDI track, a pad a sound named after its track;
+ * the sources go into a closed, inactive "<kit> Sources" group. One undo step. Togeda for Mac only, as kits are.
+ */
+const kitBusy = new Set<string>();
+async function combineKit(ids: string[]) {
+  if (!canEdit()) return;
+  if (!(inApp && isMac)) { toast("Kits play through Apple's AUSampler: use Togeda for Mac."); return; }
+  const problem = combineProblem(model, ids, bridge);
+  if (problem) { toast(problem); return; }
+  if (ids.some((id) => kitBusy.has(id))) return;
+  ids.forEach((id) => kitBusy.add(id));
+  const release = holdReload("Combine into Kit");
+  const plan = tidyPlan(model, { notKit: [] });
+  const name = plan.kit && plan.kit.ids.every((id) => ids.includes(id)) ? plan.kit.name : `${familyOf(model.track(ids[0])!.name)?.name ?? "One-Shots"} Kit`;
+  try {
+    toast(`Printing ${plural(ids.length, "track")} for ${name}…`);
+    const prints = await printSources({ model, media, engine, bridge }, ids, (fn) => undo.quiet("kit", fn));
+    const made = kitFromAudio(model, prints, name, RATE);
+    toast(`Making ${plural(made.layout.pads.length, "pad")}…`);
+    const hashes = await padFiles(toolDeps, made.layout.pads.map((p, i) => ({ chs: made.audio[i], name: p.name })), name);
+    const first = model.track(ids[0])!;
+    let kit: ReturnType<typeof placeKit> | null = null;
+    undo.step("Combine into Kit", () => {
+      kit = placeKit(model, made.layout, hashes, { name, after: first.id, drums: false, color: first.color });
+      keepSources(model, kit.track, kit.key, made.from, hashes);
+    });
+    if (!kit) return;
+    st.trackSel = [];
+    st.selectedTrack = (kit as ReturnType<typeof placeKit>).track;
+    toast(`${name}: ${plural(made.layout.pads.length, "pad")} ${keysText(made.layout)} from ${ids.map((id) => model.track(id)?.name).join(", ")}. The sources are kept, inactive, in ${name} Sources; ${keyLabel("Mod+Z")} undoes it.`);
+  } catch (e) {
+    toast(`Couldn't make ${name}: ${(e as Error).message}`);
+  } finally { ids.forEach((id) => kitBusy.delete(id)); release(); }
+}
+
+/** Update Kit: a kit made from tracks prints its sources again into the same pads; notes and pad levels stay. */
+async function updateKit(kitId: string) {
+  if (!canEdit()) return;
+  if (!(inApp && isMac)) { toast("Kits play through Apple's AUSampler: use Togeda for Mac."); return; }
+  const t = model.track(kitId), slot = t?.fx.find((x) => isKit(x));
+  if (!t || !slot) return;
+  const { ids, gone } = kitSourceTracks(model, kitId);
+  if (!ids.length) { toast(`${t.name}'s source tracks are gone, so there's nothing to print again.`); return; }
+  if (bridge.state !== "ready") { toast(`Connect ${BRIDGE} to update the kit: it prints the instruments.`); return; }
+  if (kitBusy.has(kitId)) return;
+  kitBusy.add(kitId);
+  const release = holdReload("Update Kit");
+  try {
+    toast(`Printing ${plural(ids.length, "source")} of ${t.name}…`);
+    const prints = await printSources({ model, media, engine, bridge }, ids, (fn) => undo.quiet("kit", fn));
+    const from = model.kitSources(kitId), fresh = from.filter((k) => ids.includes(k.track));
+    const hashes = await padFiles(toolDeps, fresh.map((k) => ({ name: k.name, chs: padAgain(model, prints.find((p) => p.track === k.track)!, k) })), t.name);
+    fresh.forEach((k, i) => { k.hash = hashes[i]; });
+    undo.step("Update Kit", () => {
+      model.setKitSources(kitId, from, false);
+      model.setKit(kitId, slot.key, kitStateOf(from));
+    });
+    toast(`${t.name}: ${plural(fresh.length, "pad")} printed again${gone.length ? `; ${from.filter((k) => gone.includes(k.track)).map((k) => k.name).join(", ")} kept as they were (source deleted)` : ""}.`);
+  } catch (e) {
+    toast(`Couldn't update ${t.name}: ${(e as Error).message}`);
+  } finally { kitBusy.delete(kitId); release(); }
+}
+
 const ctx: Ctx = {
   ui, here, selTime, layout, rowWindow, rowWin: () => rowWin, playing: () => engine.playing(), model, sync, undo, media, bridge, fxPanel, st, rec, midi, // model, sync, undo and media change with the project (switchProject)
   undoTo,
@@ -1523,6 +1610,7 @@ const ctx: Ctx = {
     audioFrom(track, from) { if (canEdit() && from !== track) model.setAudioFrom(track, from); },
     pan: (id, v, commit) => relative(id, v, commit, (x) => model.track(x)?.pan ?? 0, -1, 1, setPan),
     copyToMain(track, lane) { copyToMain(track, lane); },
+    updateKit(id) { void updateKit(id); },
     toggleMono() { st.mono = !st.mono; engine.setMono(st.mono); ui.bump(); },
     toggleBypass() { st.bypass = !st.bypass; dirtyEngine = true; invalidate(false); ui.bump(); },
     toggleAuto() { st.autoShow = !st.autoShow; if (!st.autoShow) st.autoSel = null; invalidate(); },
@@ -1547,6 +1635,7 @@ const ctx: Ctx = {
     },
     setPlaybackEngine: (which) => void setPlaybackEngine(which),
     playbackEngine: () => (nativeHere ? (engine.nativeOn ? "native" : "browser") : null),
+    nativeWhy: () => (nativeHere && !engine.nativeOn && !handBack ? nativeWhy : null),
     nativeOut: () => (engine.nativeOn ? bridge.nativeOutInfo : null),
     setNativeBuffer: (frames) => setNativeBuffer(frames),
     nativeExclusive: () => nativeExclusive(),
@@ -1811,6 +1900,8 @@ function hideTracks(ids: string[], hide: boolean) {
   }
   invalidate();
 }
+/** Groups made closed that this screen has seen (main.tsx rows): after that, opening them is the person's own. */
+const seenClosed = new Set<string>();
 /** Whether a track is inside a group that's closed (folded) on this screen. */
 function inClosedGroup(t: Track): boolean {
   for (let p = t.parent, k = 0; p && k < 16; p = model.track(p)?.parent, k++) if (st.closedGroups.has(p)) return true;
@@ -1867,6 +1958,8 @@ function sceneNow(): Scene {
   if (!REVIEW) y = planEdit.addRow(rows, y);
   const rowOf = new Map<string, number>();
   const foldedInto = new Map<string, number>(); // a track in a closed group -> the row its clips show on, dimmed (Logic)
+  // A group made closed (tidy, Combine into Kit) starts closed here the first time this screen sees it.
+  for (const t of tracks) if (t.closed && !seenClosed.has(t.id)) { seenClosed.add(t.id); st.closedGroups.add(t.id); }
   for (const t of tracks) {
     if (isHidden(t)) continue; // hidden for me (the Tracks list)
     if (inClosedGroup(t)) { // a closed group shows only its own row
@@ -3082,9 +3175,10 @@ async function openRecorder(input: boolean): Promise<boolean> {
  */
 let calibration: Calibration = { state: "idle" };
 async function calibrateLatency() {
-  if (!canEdit() || rec.on || rec.saving || calibration.state === "running" || engine.nativeOn) return;
+  if (!canEdit() || rec.on || rec.saving || calibration.state === "running") return;
   if (engine.playing()) stop();
   calibration = { state: "running" };
+  borrowBrowser(); // the microphone's round trip, through the web view's engine (B1)
   ui.bump();
   try {
     if (!(await openRecorder(true))) { calibration = { state: "idle" }; return; }
@@ -3093,6 +3187,7 @@ async function calibrateLatency() {
   } catch (e) {
     calibration = { state: "error", text: e instanceof Error ? e.message : String(e) };
   } finally {
+    giveBackNative();
     ui.bump();
   }
 }
@@ -3102,7 +3197,10 @@ async function startRecording() {
   if (!canEdit() || rec.on || rec.saving || recStarting || !engine.ready) return;
   recStarting = true;
   const origin = project;
-  try { await beginRecording(origin); } finally { recStarting = false; }
+  try { await beginRecording(origin); } finally {
+    recStarting = false;
+    if (!rec.on) giveBackNative(); // the take didn't start
+  }
 }
 async function beginRecording(origin: string) {
   const mt = midiTarget();
@@ -3122,14 +3220,16 @@ async function beginRecording(origin: string) {
   }
   setArmed(track);
   reveal(track, null);
+  // The microphone is the web view's input: the browser engine plays while it records (B1), Native again after.
+  if (input === MIC && from === null) borrowBrowser();
   // Native (recording recs 1 and 2): the app records, from the interface or a track's output, on the interface's clock.
   if (engine.nativeOn) {
     const src = from === null ? undefined : engine.trackIndexOf(from);
-    if (pair === null && src === undefined) { toast("The microphone records in Playback Engine: Browser. In Native, pick your interface's In 1-2… or another track as the Input."); return; }
+    if (pair === null && src === undefined) { toast(`${model.track(from ?? "")?.name ?? "That track"} isn't playing yet: try again in a moment.`); return; }
     try { await bridge.nativeRecord(pair !== null ? { pair } : { track: src! }); } catch (e) { toast(`Can't record: ${e instanceof Error ? e.message : e}`); return; }
     if (project !== origin) { void bridge.nativeRecordStop().catch(() => {}); return; } // another project opened while the input started
   } else if (pair !== null) {
-    toast(`${pairName(pair)} records in Playback Engine: Native (Audio menu), where takes from the interface land exactly.`);
+    toast(nativeHere ? `${pairName(pair)} records through Native, which isn't playing: Audio menu › Try Native.` : `${pairName(pair)} records only in the Togeda app.`);
     return;
   } else if (!(await openRecorder(!from))) return;
   if (project !== origin || !engine.ready) return; // another project opened while the input opened
@@ -3293,6 +3393,7 @@ async function stopRecording() {
     toast(`Recording not saved: ${e instanceof Error ? e.message : e}`);
   } finally {
     rec.saving = false;
+    giveBackNative();
     ui.bump();
     invalidate();
   }
@@ -6159,6 +6260,10 @@ function ungroupFx(only?: string) {
 const fxGrouping = () => !!fxTrack() && st.fxSel.length > 0;
 const fxUngrouping = () => { const t = fxTrack(); return !!t && fxUnits(t, st.fxSel).some((s) => s.rack); };
 /** Cmd+G on tracks: a group track (Logic's summing stack) with the selected tracks in it. */
+/** The selected MIDI tracks that could become pads (Combine into Kit). */
+function kitPicks(): string[] {
+  return selectedTracks().filter((x) => { const t = model.track(x); return !!t?.midi && !t.group && !t.vca && !model.kitSources(x).length; });
+}
 function groupSelectedTracks() {
   const ids = selectedTracks().filter((x) => model.track(x)?.kind === "audio" && !model.track(x)?.vca);
   if (!ids.length || !canEdit()) return;
@@ -6206,7 +6311,7 @@ const audioTrackSelected = () => !!st.selectedTrack && model.tracks().some((t) =
 
 // ---------- Clip Mute, color, Reverse, Consolidate (./clipTools.ts) ----------
 
-const toolDeps = { get model() { return model; }, get media() { return media; }, engine, get undo() { return undo; } };
+const toolDeps = { get model() { return model; }, get media() { return media; }, engine, get undo() { return undo; }, bridge };
 /** The clips Reverse and Mute act on: the selected ones, or with a range, the pieces in it (split off first). */
 function clipsHere(splitRange: boolean): Clip[] {
   const r = st.range;
@@ -6444,6 +6549,11 @@ commands.push(
     checked: () => !!st.selectedTrack && !!model.protectedBy(st.selectedTrack), enabled: () => trackIs((t) => !t.group && !t.vca) },
   { id: "commit-track", label: "Commit Track", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) void commit(st.selectedTrack); },
     enabled: () => trackIs((t) => !t.group && chains(model).some((x) => x.id === t.id) && !committing.has(t.id)) },
+  { id: "combine-kit", label: "Combine into Kit", group: "Tracks", keys: [], run: () => void combineKit(kitPicks()),
+    menuLabel: () => (kitPicks().length > 1 ? `Combine ${kitPicks().length} Tracks into Kit` : "Combine into Kit"),
+    enabled: () => inApp && isMac && kitPicks().length > 1 && !kitPicks().some((id) => kitBusy.has(id)) },
+  { id: "update-kit", label: "Update Kit", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) void updateKit(st.selectedTrack); },
+    enabled: () => inApp && isMac && trackIs((t) => model.kitSources(t.id).length > 0 && !kitBusy.has(t.id)) },
   { id: "save-as-project", label: "Save as New Project…", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) saveAsProject(st.selectedTrack); },
     enabled: () => trackIs((t) => holdsClips(t) && !t.group && !t.vca) },
   { id: "start-to-playhead", label: "Move Clip Start to Playhead", group: "Edit", keys: [], enabled: hasClips,
@@ -7265,6 +7375,9 @@ function trackMenu(id: string): MenuEntry[] {
     "-",
     ...(t.group ? [] : [cmd("duplicate-track", { run: () => duplicateTrack(id) })]),
     ...(!t.group && chains(model).some((x) => x.id === id) ? [cmd("commit-track")] : []),
+    // Sound groups rec 2: two or more selected MIDI tracks, or a kit made from tracks (Togeda for Mac).
+    ...(inApp && isMac && t.midi && !t.group && selectedTracks().includes(id) && kitPicks().length > 1 ? [cmd("combine-kit")] : []),
+    ...(inApp && isMac && model.kitSources(id).length ? [cmd("update-kit")] : []),
     // Tracks between projects (CLAUDE.md, package 2): from the track headers.
     ...(t.group ? [] : [cmd("save-as-project")]),
     { id: "hide-here", label: `Hide${many}`, run: () => hideTracks(sel, true) },
@@ -7765,6 +7878,13 @@ async function sendReviewIn(o: Parameters<ReviewSender["send"]>[0]) {
       { kind: "mix", mode: "mixing", format: "float32", tracks: [], range: "song", plugins: printing ? "printed" : "off", tail: "silent", notes: "", gainDb: new Map() },
       (d) => step(`Making the mix… ${Math.round(d * 50)}%`, d * 0.5), ctl.signal);
     stop();
+    // Made in the app, the mix is a file in Bounced Files: read back, then gone (a review's mix isn't an export).
+    const inAppMix = r.inApp ? r.files[0]?.token : undefined;
+    let mixWav = r.files[0].data;
+    if (inAppMix && bridge) {
+      try { mixWav = new Blob([await bridge.openRead(inAppMix) as BlobPart], { type: "audio/wav" }); } finally { bridge.send({ t: "exportDiscard", tokens: [inAppMix] }); }
+      stop();
+    }
     const mix = await new Promise<ReviewMix>((ok, err) => {
       const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
       const cancel = () => { w.terminate(); err(new Error("canceled")); };
@@ -7777,7 +7897,7 @@ async function sendReviewIn(o: Parameters<ReviewSender["send"]>[0]) {
         if (m.kind === "mix") ok(m.mix); else err(new Error(m.kind === "error" ? m.error : "unexpected answer"));
       };
       w.onerror = (e) => { end(); err(new Error(e.message || "the mix stopped")); };
-      w.postMessage({ kind: "mix", wav: r.files[0].data });
+      w.postMessage({ kind: "mix", wav: mixWav });
     });
     const mb = (n: number) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0);
     await pipe.uploadFile(mix.blob, mix.hash, "video", (p) => { stop(); step(p >= 1 ? "Checking the upload…" : `Uploading the mix… ${mb(mix.blob.size * p)} of ${mb(mix.blob.size)} MB`, 0.9 + p * 0.08); });
@@ -8377,7 +8497,7 @@ function showBootProgress(boot: HTMLElement, p: OpenProgress | null) {
 if (engine.module()) bridge.attach(engine.module()!);
 // A browser paired before reconnects by itself on every load (it needs the
 // engine, so after attach); the first time is the user's click.
-if (!REVIEW && !LISTEN && localStorage.getItem("daw.bridge")) void bridge.connect(true);
+if (!REVIEW && !LISTEN && PLUGINS_HERE && localStorage.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 // The page's own loader (arrange.html, ./boot.ts) stays until the project's plug-ins have loaded (in the Mac app,
 // ./openWait.ts), then the whole arrangement shows at once.
@@ -8591,7 +8711,7 @@ const menuBar = (() => {
         cmdItem("solo"), cmdItem("mute"), cmdItem("solo-safe"), cmdItem("make-inactive"), cmdItem("protect-track"), "-",
         cmdItem("fold"), cmdItem("copy-to-main"), cmdItem("track-clips"), "-",
         cmdItem("find-track"), cmdItem("hide-track"), cmdItem("show-all-tracks"), cmdItem("track-move-up"), cmdItem("track-move-down"), "-",
-        cmdItem("commit-track"), cmdItem("save-as-project"),
+        cmdItem("commit-track"), cmdItem("combine-kit"), cmdItem("update-kit"), cmdItem("save-as-project"),
       ] },
       { title: "View", items: [
         cmdItem("view"), cmdItem("clip-launcher"), cmdItem("detail-view"), cmdItem("detail"), cmdItem("detail-expand"), cmdItem("overview"),
@@ -8629,10 +8749,7 @@ const menuBar = (() => {
         cmdItem("loop"), cmdItem("stop-return"),
       ] },
       { title: "Audio", items: [
-        ...(pe ? [sub("audio:engine", "Playback Engine", [
-          act("audio:engine:browser", "Browser", () => void setPlaybackEngine("browser"), { checked: pe === "browser" }),
-          act("audio:engine:native", "Native", () => void setPlaybackEngine("native"), { checked: pe === "native" }),
-        ])] : []),
+        ...(pe === "browser" && nativeWhy !== null && !handBack ? [act("audio:native", "Try Native", () => void setPlaybackEngine("native")), "-" as const] : []),
         ...(nout ? [sub("audio:buffer", "Buffer Size", BUFFER_SIZES.map((n) =>
           act(`audio:buffer:${n}`, `${n} Samples`, () => setNativeBuffer(n), { checked: nout.buffer === n, enabled: n >= nout.min && n <= nout.max }))),
           ...(nout.canExclusive ? [act("audio:exclusive", "Low Latency (Exclusive)", () => setNativeExclusive(!nativeExclusive()), { checked: nativeExclusive() })] : [])]
@@ -8785,6 +8902,14 @@ function browserMenus(inWin = false): MenuEntry[] {
   get pic() { return pic; }, get picEdit() { return picEdit; }, get tempoEdit() { return tempoEdit; }, get planEdit() { return planEdit; }, zoomTo, quantize: quantizeApi, project: () => project,
   copy: ctx.copy,
   reviewLag: () => reviewLag,
+  /** Tests: Commit Track, Consolidate and Render with Plug-in as their commands run them (in the window the app makes them). */
+  tools: {
+    commit: (id: string) => commitTrack({ model, media, engine, bridge, undo }, id),
+    consolidate: (tracks: string[], s: number, e: number) => consolidate(toolDeps, tracks, s, e),
+    process: (ids: string[], plugin: { id: string; name: string }, params: Record<string, number>) =>
+      processClips({ model, media, bridge, project, undo }, model.clips().filter((c) => ids.includes(c.id)),
+        { plugin: { ...plugin, vendor: "", format: "test" } as never, state: null, params }, sync.user),
+  },
   // Tests: one export's files, as the dialog would make them (./export.ts).
   lastLoudness: () => lastLoudness,
   exportRender: (o: ExportOptions) => renderExport({ model, media, engine, bridge, user: sync.user, project: "Test", projectId: project },
@@ -8925,25 +9050,47 @@ if (LISTEN) collab?.showChat(); // the listen view opens on the project's Chat
 if (albumMix()?.project === project) collab?.openShare("review");
 invalidate();
 sweepExportFiles();
-// ---------- Playback Engine (./native.ts) ----------
-// The Togeda window can play the song through the app's own engine (Pro
-// Tools' Playback Engine; Leo 2026-11-08 "do 6", phase 1 on a Mac; Windows
-// since W2, 2026-11-10, through WASAPI). Per person, remembered; Browser
-// stays the default.
-const PLAYBACK_KEY = "togeda.playbackEngine";
+// ---------- Native, always (./native.ts) ----------
+// The Togeda window plays the project through the app's own engine (Leo
+// 2026-11-08 "do 6" on a Mac, Windows since W2 through WASAPI). Since B1 (Leo
+// 2026-11-30, "browser will be now just for listening mostly or reviewing",
+// "merge all dont wait for me") it is always Native: no Playback Engine choice.
+// The browser engine plays only when Native can't start (the Audio menu says
+// why and offers Try Native) and for a microphone take or Calibrate, which use
+// the web view's input: Native hands over for them and comes back after.
 async function setPlaybackEngine(which: "browser" | "native") {
   if (which === "native") {
     if (!nativeHere || engine.nativeOn) return;
     exclusiveAsked = inWinApp && nativeExclusive();
-    if (!(await bridge.nativeOn(project, nativeBuffer(), exclusiveAsked))) return;
+    const on = bridge.state === "ready" && await bridge.nativeOn(project, nativeBuffer(), exclusiveAsked).catch(() => false);
+    if (!on) {
+      nativeWhy ??= bridge.state === "ready" ? "the app didn't start its engine" : "the window isn't connected to the app yet";
+      ui.bump();
+      return;
+    }
+    nativeWhy = null;
     engine.setNative(new BridgePlayback(bridge));
   } else {
     if (!engine.nativeOn) return;
     engine.setNative(null);
     bridge.nativeOff();
   }
-  try { localStorage.setItem(PLAYBACK_KEY, which); } catch { /* storage blocked: this visit only */ }
   ui.bump();
+}
+/** A microphone take or Calibrate: the browser engine plays meanwhile (it has the web view's input). */
+function borrowBrowser() {
+  if (!engine.nativeOn) return;
+  if (engine.playing()) stop();
+  engine.setNative(null);
+  bridge.nativeOff();
+  handBack = true;
+  ui.bump();
+}
+/** Native again after a borrow, once the app has let the output go. */
+function giveBackNative() {
+  if (!handBack) return;
+  handBack = false;
+  setTimeout(() => void setPlaybackEngine("native"), 1500);
 }
 // Buffer Size in Native (Leo 2026-11-09, picks 1-3; Pro Tools' H/W Buffer Size): frames per cycle at the Mac's
 // output, 256 to start (5.3 ms), remembered on this Mac. The browser engine can't pick one (Web Audio): Low and Safe there.
@@ -8980,12 +9127,15 @@ bridge.onNativeOut = (out) => {
 bridge.onNativeMissing = (hashes) => toast(`${hashes.length === 1 ? "A file of this project isn't" : `${hashes.length} files of this project aren't`} in its folder yet, so ${hashes.length === 1 ? "it plays" : "they play"} silent in Native. Togeda copies them there within a minute.`);
 bridge.onNativeError = (text) => {
   toast(text);
-  if (engine.nativeOn) { engine.setNative(null); bridge.nativeOff(); ui.bump(); }
+  nativeWhy = text;
+  if (engine.nativeOn) { engine.setNative(null); bridge.nativeOff(); }
+  ui.bump();
 };
-// Native again on the next visit, once the window is paired with its Bridge.
-if (nativeHere && (() => { try { return localStorage.getItem(PLAYBACK_KEY) === "native"; } catch { return false; } })()) {
+// Native from the start, once the window is paired with its app.
+if (nativeHere) {
   const again = setInterval(() => {
-    if (bridge.state !== "ready") return;
+    // A project tab opened behind (tabs coming back at launch) waits until it's in front: only the front tab plays.
+    if (bridge.state !== "ready" || !tabs.front()) return;
     clearInterval(again);
     void setPlaybackEngine("native");
   }, 500);
