@@ -525,12 +525,11 @@ function snapshot(o: Open): { bytes: Uint8Array; sources: [number, string][]; re
   const frames = new Map(m.files().map((f) => [f.hash, f.frames]));
   const renderFrames = new Map<string, number>(); // warped clips' renders (warp.ts), by key
   let ids = new Map<string, number>();
-  const warps = new Warps() as unknown as { ready: Map<string, unknown>; request: (media: unknown, job: { key: string }) => void; renderSpec: (media: unknown, key: string) => RenderSpec | null };
-  // A render asked for is made by togeda-render (as the app's engine makes it): here it counts as ready at once.
-  warps.request = (_media, job) => { warps.ready.set(job.key, job); };
+  // A render asked for is made by togeda-render (as the app's engine makes it): Warps.play counts it ready at once.
+  const warps = new Warps() as unknown as { ready: Map<string, unknown>; renderSpec: (media: unknown, key: string) => RenderSpec | null };
   const eng = Object.create(Engine.prototype) as Record<string, unknown>;
   Object.assign(eng, {
-    writer: new SnapshotWriter(), warps, trackIndex: new Map(), returnIndex: new Map(), pagedIds: new Set(), exportSpans: [], diskSpans: [],
+    writer: new SnapshotWriter(), warps, trackIndex: new Map(), returnIndex: new Map(),
     source: (_media: unknown, key: string | null) => {
       if (!key || !(frames.get(key) || renderFrames.get(key))) return -1;
       if (!ids.has(key)) ids.set(key, ids.size);
@@ -540,10 +539,9 @@ function snapshot(o: Open): { bytes: Uint8Array; sources: [number, string][]; re
   });
   const media = {
     get: (h: string) => (frames.has(h) ? { frames: frames.get(h)!, version: 1 } : renderFrames.has(h) ? { frames: renderFrames.get(h)!, version: 1 } : undefined),
-    keep: () => {}, dropRender: () => {},
   };
   const fill = (Engine.prototype as unknown as { fill: (...a: unknown[]) => SnapshotWriter }).fill;
-  const pass = () => m.reading(() => fill.call(eng, null, m, media, { solo: new Set(), audition: null }, (t: Track) => dbToGain(t.volumeDb), new Map()));
+  const pass = () => m.reading(() => fill.call(eng, m, media, { solo: new Set(), audition: null }, (t: Track) => dbToGain(t.volumeDb), new Map()));
   let w = pass();
   // Warped clips: the first pass asked for their renders; their lengths known, the second plays them.
   const renders = [...warps.ready.keys()].map((k) => warps.renderSpec(media, k)).filter((r): r is RenderSpec => !!r);

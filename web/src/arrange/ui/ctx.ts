@@ -26,7 +26,6 @@ import type { Command } from "../keys";
 import type { KeySet } from "../keySet";
 import type { Engine } from "../engine";
 import type { DropoutLog } from "../dropouts";
-import type { LatencyMode } from "../latency";
 import type { LibraryFile, Preview } from "../browser";
 import type { Session } from "../session";
 import type { PictureTrack } from "../video";
@@ -235,8 +234,6 @@ export type Ctx = {
   audioState: (blob: string | null) => string;
   /** A warped clip whose render at the current tempo is still on the way (./warp.ts). */
   warpPending: (c: Clip) => boolean;
-  /** Its render at the project tempo failed (shown in the Clip View). */
-  warpFailed: (c: Clip) => boolean;
   /** A file's transients (source frames) once found; asks for them the first time (./warp.ts). */
   onsets: (blob: string) => Uint32Array | null;
   fxTrouble: (t: Track) => boolean;
@@ -247,7 +244,7 @@ export type Ctx = {
   toast: (text: string) => void;
   toasts: { listen(f: (text: string) => void): () => void };
   exporting: () => ExportContext | null;
-  audio: () => ReturnType<Engine["audioStatus"]> & { started: boolean; recording: boolean };
+  audio: () => { recording: boolean };
   /** In a browser: the Mac menu bar's menus, for the toolbar's More menu (main.tsx browserMenus). */
   menuTree: () => MenuEntry[];
   /** Dropouts heard while playing, with where and why (../dropouts.ts). */
@@ -451,7 +448,6 @@ export type Ctx = {
     /** A lane row's right-click menu. */
     autoMenu(track: string, target: AutoTarget, x: number, y: number): void;
     closeExport(): void;
-    setLatency(mode: LatencyMode): void;
     /** Input Monitoring in Native: an armed track whose Input is the interface plays it into Main (this Mac's choice). */
     inputMonitoring(): boolean;
     setInputMonitoring(on: boolean): void;
@@ -459,10 +455,6 @@ export type Ctx = {
     calibrate(): void;
     /** The last calibration, and how far a take from the input moves back now (null until the input has opened). */
     calibration(): Calibration & { takeMs: number | null; source: "calibrated" | "estimate" | "default" | null };
-    /** The Togeda window (Mac, Windows): play through the app's own engine again (Try Native; ../native.ts). */
-    startNative(): void;
-    /** Which plays now in the Togeda window; null in a browser or a review. Native always, unless it couldn't start. */
-    playbackEngine(): "browser" | "native" | null;
     /** Why Native couldn't start in the Togeda window (the Audio menu says it, with Try Native); null otherwise. */
     nativeWhy(): string | null;
     /** Native's Mac output (Buffer Size, its range, rate, latency, name); null in Browser or with an app too old to say. */

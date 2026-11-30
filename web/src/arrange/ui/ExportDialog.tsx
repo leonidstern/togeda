@@ -14,7 +14,7 @@ import { writeAaf } from "../aaf/write";
 import { writeDawproject } from "../dawproject/write";
 import { fxState, loadFxState } from "../fxstates";
 import {
-  download, exportFileName, fmtDb, formatBytes, frameSpan, m4aName, missingAudio, outName, pack, packFiles, packVideo, pictureSpan, quickAudio, rangeLabel, rangeTicks, releaseExport, render,
+  download, exportFileName, fmtDb, formatBytes, frameSpan, m4aName, missingAudio, outName, pack, packFiles, packVideo, pictureSpan, quickAudio, rangeLabel, rangeTicks, render,
   sessionInfo, shareFrames,
   stemNames, stemSkip, withPlugins, type ExportContext, type ExportOptions,
 } from "../export";
@@ -25,7 +25,7 @@ import { framesToTc } from "../timecode";
 import type { Probe } from "../video-worker";
 import { fxOff, type Track } from "../model";
 import { RATE } from "../media";
-import { chains, exportJob } from "../prints";
+import { chains } from "../prints";
 import { isHardware } from "./Hardware";
 import { holdReload } from "../../update";
 import { inWinApp } from "../../app";
@@ -85,17 +85,11 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   }), [media, model]);
   const [tracks] = useState(() => model.allTracks());
   const [names] = useState(() => stemNames(tracks));
-  const [{ channels, songFrames }] = useState(() => {
-    // A Commit Track holds the export snapshot: estimate from the model until it's done.
-    const eng = exportJob() ? null : ctx.engine.prepareExport(model, media);
-    return {
-      channels: new Map(tracks.map((t) => {
-        const i = ctx.engine.exportIndexOf(t.id);
-        return [t.id, (eng && i !== undefined ? eng._daw_export_channels(i) : 2) || 2]; // 0: the app picks (no WebAssembly)
-      })),
-      songFrames: eng ? eng._daw_export_length() : model.ticksToFrames(model.songEndTick()),
-    };
-  });
+  // The app picks each stem's channels; the estimate is stereo.
+  const [{ channels, songFrames }] = useState(() => ({
+    channels: new Map(tracks.map((t) => [t.id, 2])),
+    songFrames: model.ticksToFrames(model.songEndTick()),
+  }));
   const bridgeOn = ctx.bridge?.state === "ready";
   const [opts, setOpts] = useState<ExportOptions>(() => {
     const s = loadSaved(ctx);
@@ -156,8 +150,6 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   // The files stay while this window is open: "Add Mix to Project Audio"
   // reads the mix from them (test 2026-10-28: removed after a minute, the add
   // failed). Closing it lets them go, once the download has had time.
-  const held = useRef<number | null>(null);
-  useEffect(() => () => { if (held.current !== null) releaseExport(held.current); }, []);
   const abort = useRef<AbortController | null>(null);
 
   // Reload (the update bar) asks first while this renders.
@@ -274,7 +266,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   // Resolves with the line that says where it went.
   const deliver = async (files: { name: string; data: Blob }[], folder: string | null, name: string, fallback: () => void): Promise<ReactNode | typeof CANCELED> => {
     const bridge = ctx.bridge;
-    if (appSaves(bridge) && !(window as { __pageExport?: boolean }).__pageExport) {
+    if (appSaves(bridge)) {
       const r = await saving((signal) => saveToBounced(bridge, files, folder ?? undefined, signal));
       if (r === CANCELED) return r;
       if (r) {
@@ -292,7 +284,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   /** One file: its name in Bounced Files and its token, or null when it downloaded. */
   const deliverOne = async (name: string, blob: Blob): Promise<{ name: string; token: string } | null | typeof CANCELED> => {
     const bridge = ctx.bridge;
-    if (appSaves(bridge) && !(window as { __pageExport?: boolean }).__pageExport) {
+    if (appSaves(bridge)) {
       const r = await saving((signal) => saveToBounced(bridge, [{ name, data: blob }], undefined, signal));
       if (r === CANCELED) return r;
       if (r?.saved[0]) return r.saved[0];
@@ -309,7 +301,6 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     const first = r.files[0]?.token;
     if (o.kind === "stems" && app.folder && ctx.projectId)
       void ctx.bridge?.exportNote(ctx.projectId, app.folder, "Session info.txt", sessionInfo(ctx, o, r.files, r.loudness, r.frames, miss, r.tail, r.rate)).catch(() => {});
-    held.current = null;
     saved.current = mix?.token ? { name: mix.name, mix: null, token: mix.token } : null;
     setAdded("no");
     if (addMix && mix?.token) void addToProject(mix.name, null, mix.token);
@@ -338,8 +329,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const finish = (o: ExportOptions, r: Result, miss: typeof missing) => {
     const made = r.inApp?.video;
     if (made) { // To Share made in the app, in Bounced Files
-      held.current = null;
-      saved.current = null;
+        saved.current = null;
       videoDone(o, r, made.name, made.size, made.token);
       (window as unknown as { __lastExport?: unknown }).__lastExport = { name: made.name, size: made.size, loudness: r.loudness, rate: r.rate, inApp: r.inApp, files: [] };
       return;
@@ -350,7 +340,6 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         abort.current = null;
         const put = await deliverOne(out.name, out.blob);
         if (put === CANCELED) return;
-        held.current = put ? null : out.blob.size;
         saved.current = null;
         videoDone(o, r, put?.name ?? out.name, out.blob.size, put?.token);
         (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: r.loudness, rate: r.rate, blob: out.blob,
@@ -367,7 +356,6 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       void packVideo(ctx, o, r, src!).then(async (out) => {
         const put = await deliverOne(out.name, out.blob);
         if (put === CANCELED) return;
-        held.current = put ? null : out.blob.size;
         saved.current = null;
         videoDone(o, r, put?.name ?? out.name, out.blob.size, put?.token);
         (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: r.loudness, rate: r.rate, blob: out.blob,
@@ -381,7 +369,6 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     void deliver(each.files, each.folder, out.name, () => {
       download(out.name, out.blob);
       if (o.kind === "mix" && r.m4a) download(m4aName(ctx, o), r.m4a.data);
-      held.current = out.blob.size;
     }).then((head) => { if (head !== CANCELED) finishPage(o, r, out, head); });
   };
   const finishPage = (o: ExportOptions, r: Result, out: { name: string; blob: Blob }, head: ReactNode) => {
@@ -452,7 +439,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     }
     done();
     const name = outName(ctx, o);
-    const head = await deliver([{ name, data: blob }], null, name, () => { download(name, blob); held.current = blob.size; });
+    const head = await deliver([{ name, data: blob }], null, name, () => download(name, blob));
     if (head === CANCELED) return;
     saved.current = null;
     const clips = seq.out.tracks.reduce((n, t) => n + t.clips.length, 0);

@@ -106,34 +106,20 @@ export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boole
 function BridgeMenu() {
   const { bridge: b, canEdit, fxPanel } = useApp();
   const [share, setShare] = useState(catalogOn);
-  const s = b.stats();
-  const warn = !!s && s.dropouts > 0;
-  const ms = (v: number) => `${v.toFixed(1)} ms`;
   const row = (k: string, v: ReactNode) => <><dt className="text-text2 whitespace-nowrap">{k}</dt><dd className="m-0 tabular-nums">{v}</dd></>;
   return (
     <DialogTrigger>
       <Button data-fx="bridge" className={cx("h-ctl-sm px-2 flex-none flex items-center gap-1.5 text-sm whitespace-nowrap rounded-2 bg-ctl data-hovered:bg-sel data-pressed:bg-sel",
-        warn ? "text-yellow" : "text-text")}>
-        {dot(true, warn)}{BRIDGE_TITLE}{warn && ` · ${s.dropouts} dropout${s.dropouts === 1 ? "" : "s"}`}<Icon name="chevron" />
+        "text-text")}>
+        {dot(true, false)}{BRIDGE_TITLE}<Icon name="chevron" />
       </Button>
       <Popover placement="bottom end" offset={6} containerPadding={8}
         className={cx("w-[300px] text-sm leading-[1.35]", popPanel)}>
         <Dialog id="bridge-menu" aria-label={BRIDGE_TITLE} className="outline-none p-3.5 flex flex-col gap-3">
           {({ close }) => <>
-            <div className="flex items-center gap-2 text-base font-medium">{dot(true, warn)}{BRIDGE_TITLE}{inApp ? "" : ` ${b.version}`} · connected</div>
+            <div className="flex items-center gap-2 text-base font-medium">{dot(true, false)}{BRIDGE_TITLE}{inApp ? "" : ` ${b.version}`} · connected</div>
             <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
               {row("Plug-ins", <>{b.plugins.length} found{b.scanning && <span className="text-text3"> (looking for more…)</span>}</>)}
-              {s ? <>
-                {row("Round trip", <>{ms(s.rtt50)} <span className="text-text3">(p95 {s.rtt95.toFixed(1)}, max {s.rttMax.toFixed(1)})</span></>)}
-                {row("Dropouts", `${s.dropouts} since Play, ${s.warmup} at start`)}
-                {s.ahead !== null && row("Headroom", `${s.ahead.toFixed(0)} ms ahead of playback`)}
-                {s.cpu !== null && row("CPU", `${s.cpu.toFixed(0)}% of one core`)}
-                {s.cpu !== null && s.net !== null && s.load !== null && row("Where it goes",
-                  `Plug-ins ${(s.load * 100).toFixed(1)}%, streaming ${s.net.toFixed(1)}%, the app and plug-in windows ${Math.max(0, s.cpu - s.load * 100 - s.net).toFixed(1)}%`)}
-                {s.load !== null && row("Plug-in load", `${(s.load * 100).toFixed(1)}% of real time, ${s.chains} track${s.chains === 1 ? "" : "s"}`)}
-                {s.resets > 0 && row("Resets", `Plug-ins reset ${s.resets} time${s.resets === 1 ? "" : "s"} in the last second`)}
-                {row("Traffic", `${s.outMBs.toFixed(1)} MB/s out, ${s.backMBs.toFixed(1)} MB/s back`)}
-              </> : row("Performance", "Shown while plug-in tracks play")}
             </dl>
             <p className="m-0 text-text3">Collaborators who don't have these plug-ins running hear tracks without them for now.</p>
             <div className="flex flex-col gap-1">

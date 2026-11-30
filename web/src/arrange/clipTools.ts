@@ -81,59 +81,27 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
   const has = (t: string) => model.clips().some((c) => c.span.t === t && !c.mute && c.span.s < e && c.span.s + model.lengthTicks(c) > s);
   const todo = tracks.filter(has);
   if (!todo.length || e <= s) throw new Error("There's no audio in the selection to consolidate.");
-  await engine.warps.idle();
-  const m = engine.prepareExport(model, d.media);
-  if (!m) throw new Error("Audio isn't ready yet. Try again in a moment.");
+  engine.prepareExport(model, d.media);
   const start = model.ticksToFrames(s), end = model.ticksToFrames(e);
-  const rendered = new Map<string, Float32Array[] | MadeFile>();
   const nameOf = (t: string) => {
     const inside = model.clips().filter((c) => c.span.t === t && !c.lane && !c.mute && c.span.s < e && c.span.s + model.lengthTicks(c) > s)
       .sort((a, b) => a.span.s - b.span.s);
     return { inside, name: (inside[0]?.name || model.track(t)?.name || "Audio").slice(0, 64) };
   };
-  // In the Togeda window the app renders them, straight into Audio Files (./nativeExport.ts).
-  if (appMakesAudio(d.bridge)) {
-    const passes = todo.flatMap((t) => {
-      const i = engine.exportIndexOf(t);
-      return i === undefined ? [] : [{ key: t, name: `${nameOf(t).name.slice(0, 50)} Consolidated.wav`, track: i, channels: m._daw_export_channels(i) }];
-    });
-    try {
-      const made = await tracksInApp({ bridge: d.bridge, engine, model }, { start, end, tail: 0, prints: [], passes, stampAt: model.startSeconds() + start / RATE }, () => {});
-      for (const f of made ?? []) rendered.set(f.key, f);
-    } catch (err) {
-      m._daw_export_end();
-      throw err;
-    }
-  }
-  const CHUNK = 1 << 15;
-  const out = m._malloc(CHUNK * 2 * 4);
-  if (rendered.size) { m._free(out); m._daw_export_end(); }
-  else try {
-    m._daw_export_range(start, end);
-    for (const t of todo) {
-      const i = engine.trackIndexOf(t);
-      if (i === undefined) continue;
-      const ch = m._daw_export_begin(i, 0, 1, m._daw_export_channels(i), 0, RATE, RATE);
-      const n = end - start, chs = Array.from({ length: ch }, () => new Float32Array(n));
-      for (let pos = 0; ;) {
-        await engine.cueExport(start + pos, CHUNK);
-        const got = m._daw_export_render(CHUNK, 1, 1, out); // Float32, interleaved
-        if (!got) break;
-        const heap = m.HEAPF32, base = out >> 2; // read after the call: memory may have grown
-        for (let k = 0; k < got && pos + k < n; k++) for (let c = 0; c < ch; c++) chs[c][pos + k] = heap[base + k * ch + c];
-        pos += got;
-      }
-      rendered.set(t, chs);
-    }
-  } finally {
-    m._free(out);
-    m._daw_export_end();
-  }
+  // The app renders them, straight into Audio Files (./nativeExport.ts).
+  if (!appMakesAudio(d.bridge)) throw new Error("Consolidate needs the Togeda app.");
+  const passes = todo.flatMap((t) => {
+    const i = engine.exportIndexOf(t);
+    return i === undefined ? [] : [{ key: t, name: `${nameOf(t).name.slice(0, 50)} Consolidated.wav`, track: i, channels: 0 }]; // 0: the app picks the track's channels
+  });
+  const rendered = new Map<string, MadeFile>();
+  const made = await tracksInApp({ bridge: d.bridge, engine, model }, { start, end, tail: 0, prints: [], passes, stampAt: model.startSeconds() + start / RATE }, () => {});
+  if (!made) throw new Error("The audio isn't in the project's folder yet. Try again in a moment.");
+  for (const f of made) rendered.set(f.key, f);
   const placed: { t: string; hash: string; frames: number; name: string; color?: number }[] = [];
   for (const [t, chs] of rendered) {
     const { inside, name } = nameOf(t);
-    const info = Array.isArray(chs) ? await d.media.importFile(wav(chs, `${name.slice(0, 50)} Consolidated.wav`, model.startSeconds() + start / RATE)) // stamped at s (bwf.ts)
-      : await d.media.takeMade(chs);
+    const info = await d.media.takeMade(chs);
     const colors = new Set(inside.map((c) => c.color));
     placed.push({ t, hash: info.hash, frames: info.frames, name, ...(colors.size === 1 && inside[0]?.color !== undefined ? { color: inside[0].color } : {}) });
   }

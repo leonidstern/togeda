@@ -1,9 +1,8 @@
 // Audio for the arrangement view: a thin adapter over the project's
 // MediaPipeline (web/src/media/), which imports, uploads, caches and fetches
 // sources by content hash. This keeps what the canvas and the engine need:
-// whole decoded sources at the device rate (MVP: the engine holds sources in
-// its heap; render-ahead workers come later) and a mono overview for the
-// waveform, from the pipeline's peaks before the audio itself arrives.
+// the waveform's mono overview, from the pipeline's peaks (the app holds, decodes and plays every file: bridge
+// core/MediaStore.h), and samples read from the app when a job needs them (pcm()).
 // `gen:` blobs are synthesized demo stems that every client can rebuild.
 
 import type { BlobStatus, MediaPipeline, Meta, OpenItem } from "../media";
@@ -13,28 +12,22 @@ export { PEAK_FRAMES, RATE };
 
 export type MediaInfo = { hash: string; name: string; rate: number; channels: number; frames: number };
 export type Audio = {
-  /** The samples, per channel; null when the file plays from disk (`disk`): read it with Media.pcm(). */
+  /** The samples, per channel; null when the app holds them: read them with Media.pcm(). */
   channels: Float32Array[] | null;
   /** How many channels it plays (at most 2). */
   count: number;
   frames: number;
-  /** A long file this browser has decoded on disk: the engine streams it (./streamer.ts), nothing holds it all. */
-  disk?: DiskFile;
   /** Bumped when better audio replaces it (proxy, then original). */
   version: number;
   /**
-   * Made by the Togeda app in the project's folder (rec 1): Native plays it from there, this page has only its
-   * waveform until its own copy comes in behind it (Media.takeMade). The browser engine hears silence meanwhile.
+   * Held by the Togeda app (in the project's folder): Native plays it from there, this page has only its
+   * waveform (Media.takeMade).
    */
   app?: boolean;
 };
 
 /** A file the app made in the project's Audio Files (./nativeExport.ts MadeFile): what it said, and a reader. */
 export type Made = { hash: string; name: string; frames: number; channels: number; size: number; peaks: Uint8Array | null; read(): Promise<File> };
-/** A decoded file in this browser's storage (web/src/media/worker.ts layout): interleaved float32, `stride` channels. */
-export type DiskFile = { path: string; stride: number };
-/** Files at least this long (device frames, 30 s) play from disk once decoded there, when streaming is on. */
-export const DISK_FRAMES = 30 * RATE;
 /** Mono overview: max |sample| per `perPeak` device frames, 0..1. */
 export type Wave = { peaks: Float32Array; perPeak: number };
 
@@ -120,25 +113,9 @@ export class Media {
   }
 
   /**
-   * The engine copied this audio into its heap (engine.ts source): use its
-   * copy and let the JS one go, so decoded audio is held once.
-   */
-  useEngineCopy(hash: string, version: number, channels: Float32Array[]) {
-    const a = this.audio.get(hash);
-    if (a && a.version === version && a.channels) { a.channels = channels; this.notify(hash); }
-  }
-
-  /**
-   * Streaming from disk (./streamer.ts): asked whether a long decoded file
-   * can play from disk here; false keeps it in memory (no storage, or the
-   * file can't be opened). Unset: everything stays in memory.
-   */
-  diskOk: ((hash: string, f: DiskFile, frames: number) => Promise<boolean>) | null = null;
-
-  /**
    * The samples of `hash` from `start` for `frames` (all by default), per
-   * channel, from memory or, for a file that plays from disk, read from
-   * there (a fresh copy: let it go when done). Null when it isn't here.
+   * channel, from memory or, for a file the app holds, read from
+   * the app (a fresh copy: let it go when done). Null when it isn't here.
    */
   async pcm(hash: string, start = 0, frames?: number): Promise<Float32Array[] | null> {
     const a = this.audio.get(hash);
@@ -177,8 +154,8 @@ export class Media {
   /** Files whose decoded audio is held (not warp renders). */
   files(): string[] { return [...this.audio.keys()].filter((k) => !this.renders.has(k) && !this.held.has(k)); }
   /**
-   * Lets a file's decoded audio go (engine.ts prune): nothing uses it. The
-   * waveform stays; ensure() loads the audio again, from this browser's cache.
+   * Lets a file's audio go (engine.ts prune): nothing uses it. The
+   * waveform stays; ensure() loads it again.
    */
   drop(hash: string) {
     this.audio.delete(hash);
@@ -211,8 +188,8 @@ export class Media {
           this.synthWaiting.get(blob)?.();
           this.synthWaiting.delete(blob);
         };
-        // With no WebAssembly the app plays it: it keeps the stem by its real hash, which the song's sources name.
-        if (!this.appOnly || !pcm) return done();
+        // The app plays it: it keeps the stem by its real hash, which the song's sources name.
+        if (!pcm) return done();
         void this.pipe.importFiles([floatWav(pcm, `${blob.slice(4)}.wav`)])
           .then(([r]) => { if (r && !("error" in r)) this.aliases.set(blob, r.meta.hash); }, () => {})
           .finally(done);
@@ -242,42 +219,22 @@ export class Media {
     this.notify(hash);
   }
 
-  /**
-   * The window with no WebAssembly (Leo 2026-11-30): the app holds and plays every file (bridge core/MediaStore.h);
-   * this page keeps only the waveform and reads samples from the app when a job needs them (pcm()).
-   */
-  appOnly = false;
-
   private async loadPcm(hash: string) {
     let meta = await this.pipe.meta(hash);
     if (!meta) return;
     this.remember(meta);
-    if (this.appOnly) {
-      // Decoded at the device rate first (one frame's read does it), so its length is known and Native's copy is ready.
-      if (!meta.decoded.includes(RATE) && !meta.proxies.includes(RATE)) {
-        const r = await this.pipe.pcm(hash, 0, 1);
-        meta = (await this.pipe.meta(hash)) ?? meta;
-        if (!r) return;
-      }
-      const frames = meta.rate > 0 && Number.isFinite(meta.frames) ? Math.ceil((meta.frames * RATE) / meta.rate) : 0;
-      if (!frames) return;
-      this.audio.set(hash, { channels: null, count: Math.min(2, meta.channels), frames, version: (this.audio.get(hash)?.version ?? 0) + 1, app: true });
-      if (!this.waves.has(hash)) await this.loadPeaks(hash);
-      this.notify(hash);
-      this.played(hash, !meta.decoded.includes(RATE));
-      return;
+    // Decoded at the device rate first (one frame's read does it), so its length is known and Native's copy is ready.
+    if (!meta.decoded.includes(RATE) && !meta.proxies.includes(RATE)) {
+      const r = await this.pipe.pcm(hash, 0, 1);
+      meta = (await this.pipe.meta(hash)) ?? meta;
+      if (!r) return;
     }
-    // A length the meta doesn't know (a proxy stored by an older page) reads to the end.
-    const known = meta.rate > 0 && Number.isFinite(meta.frames);
-    const frames = known ? Math.ceil((meta.frames * RATE) / meta.rate) : undefined;
-    if (frames !== undefined && frames >= DISK_FRAMES && this.diskOk && await this.toDisk(hash, meta, frames)) {
-      this.played(hash, !!this.audio.get(hash)?.disk?.path.endsWith(".pxy"));
-      return;
-    }
-    const r = await this.pipe.pcm(hash, 0, frames ?? 2 ** 31);
-    if (!r?.channels[0]?.length) return;
-    this.putPcm(hash, r.channels.slice(0, 2));
-    this.played(hash, r.quality === "proxy");
+    const frames = meta.rate > 0 && Number.isFinite(meta.frames) ? Math.ceil((meta.frames * RATE) / meta.rate) : 0;
+    if (!frames) return;
+    this.audio.set(hash, { channels: null, count: Math.min(2, meta.channels), frames, version: (this.audio.get(hash)?.version ?? 0) + 1, app: true });
+    if (!this.waves.has(hash)) await this.loadPeaks(hash);
+    this.notify(hash);
+    this.played(hash, !meta.decoded.includes(RATE));
   }
   /** Files playing from their Opus proxy, until the original is in. */
   private proxied = new Set<string>();
@@ -307,19 +264,17 @@ export class Media {
   }
 
   /**
-   * Reads files that play from disk into memory for a job that wants every
-   * file's samples at once (DAWproject and AAF exports): get() has their
-   * channels until the returned function lets them go.
+   * Reads the samples of files the app holds into memory for a job that wants every file's samples at once
+   * (DAWproject and AAF exports): get() has their channels until the returned function lets them go.
    */
   async inMemory(hashes: Iterable<string>): Promise<() => void> {
     const held: string[] = [];
     for (const h of new Set(hashes)) {
       const a = this.audio.get(h);
-      if (!a || (a.channels && !a.disk)) continue;
+      if (!a || a.channels) continue;
       // Each caller holds the file itself, so a later release can't take the samples from an export still using them.
       this.memHolds.set(h, (this.memHolds.get(h) ?? 0) + 1);
       held.push(h);
-      if (a.channels) continue;
       const pcm = await this.pcm(h);
       if (pcm && this.audio.get(h) === a && !a.channels) a.channels = pcm;
     }
@@ -332,44 +287,11 @@ export class Media {
         if (n > 0) { this.memHolds.set(h, n); continue; }
         this.memHolds.delete(h);
         const a = this.audio.get(h);
-        if (a?.disk) a.channels = null;
+        if (a?.app) a.channels = null;
       }
     };
   }
   private memHolds = new Map<string, number>();
-
-  /**
-   * Files that must be in memory whole (warped clips, Session clips): one
-   * that plays from disk is read in, and plays from memory from then on.
-   */
-  keep(hashes: Set<string>) {
-    for (const h of hashes) {
-      const a = this.audio.get(h);
-      if (!a?.disk || this.keeping.has(h)) continue;
-      this.keeping.add(h);
-      void this.pcm(h).then((pcm) => {
-        this.keeping.delete(h);
-        if (pcm && this.audio.get(h) === a) this.putPcm(h, pcm);
-      });
-    }
-  }
-  private keeping = new Set<string>();
-
-  /** A long file plays from its decoded copy on disk: no samples held, the waveform from its peaks. */
-  private async toDisk(hash: string, meta: Meta, frames: number): Promise<boolean> {
-    // Not decoded at this rate yet: one frame's read decodes it (worker.ts pcm).
-    if (!meta.decoded.includes(RATE) && !meta.proxies.includes(RATE)) {
-      await this.pipe.pcm(hash, 0, 1);
-      meta = (await this.pipe.meta(hash)) ?? meta;
-    }
-    const kind = meta.decoded.includes(RATE) ? "f32" : meta.proxies.includes(RATE) ? "pxy" : null;
-    if (!kind) return false;
-    const disk: DiskFile = { path: `cache/${hash}@${RATE}.${kind}`, stride: meta.channels };
-    if (!await this.diskOk!(hash, disk, frames)) return false;
-    this.audio.set(hash, { channels: null, count: Math.min(2, meta.channels), frames, disk, version: (this.audio.get(hash)?.version ?? 0) + 1 });
-    this.notify(hash);
-    return true;
-  }
 
   private remember(meta: Meta) {
     const name = meta.name.replace(/\.[^.]+$/, "");
@@ -404,8 +326,7 @@ export class Media {
 
   /**
    * A file the Togeda app made in the project's folder (Leo 2026-11-30, rec 1): with its hash, length and
-   * waveform it is the project's at once (Native plays it from the folder), and this page's own copy is read and
-   * kept behind it. Without them (an older app) it is read and imported first, as before.
+   * waveform it is the project's at once (Native plays it from the folder),  Without them (an older app) it is read and imported first.
    */
   async takeMade(m: Made): Promise<MediaInfo> {
     const have = this.audio.get(m.hash);
@@ -418,7 +339,6 @@ export class Media {
       this.audio.set(m.hash, { channels: null, count: Math.min(2, m.channels), frames: m.frames, version: 1, app: true });
       await this.loadPeaks(m.hash);
       this.notify(m.hash);
-      if (!this.appOnly) void this.copyMade(m); // with no WebAssembly the app's store reads it from Audio Files when asked
     }
     const info = this.infoOf(m.hash, m.channels, m.frames);
     for (const cb of this.addedListeners) cb(info);
@@ -427,23 +347,9 @@ export class Media {
   private infoOf(hash: string, channels: number, frames: number): MediaInfo {
     return { hash, name: this.names.get(hash) ?? "Audio", rate: RATE, channels, frames: this.audio.get(hash)?.frames ?? frames };
   }
-  /** The page's own copy of a file the app made: read, kept and loaded as an import's, then it replaces the stand-in. */
-  private async copyMade(m: Made) {
-    for (let tries = 0; tries < 3; tries++) {
-      try {
-        await this.pipe.importKnown(await m.read(), m.hash);
-        await this.loadPcm(m.hash);
-        return;
-      } catch (e) {
-        console.warn("media: the app's file didn't come in", m.hash, e);
-        await new Promise((ok) => setTimeout(ok, 2000 * (tries + 1)));
-      }
-    }
-  }
-
   /** A warped clip rendered at its stretched length (MediaPipeline.importWarped). */
-  async importWarped(blob: Blob, map: number[], name: string, onProgress?: (done: number) => void): Promise<MediaInfo> {
-    return this.added(await this.pipe.importWarped(blob, map, name, onProgress));
+  async importWarped(blob: Blob, map: number[], name: string): Promise<MediaInfo> {
+    return this.added(await this.pipe.importWarped(blob, map, name));
   }
 
   /** My Library: makes a verified file from another project usable here, without uploading (MediaPipeline.adopt). */

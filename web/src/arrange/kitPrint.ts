@@ -5,7 +5,7 @@ import type { BridgeClient } from "./bridge/client";
 import type { Engine } from "./engine";
 import { RATE, type Media } from "./media";
 import { instrumentOf, PPQ, type Model } from "./model";
-import { chains, printChains, withExportEngine } from "./prints";
+import { chains, withExportEngine } from "./prints";
 import { trackHits, type SourceAudio } from "./kitTracks";
 import { BRIDGE } from "./bridge/name";
 import { appMakesAudio, tracksInApp } from "./nativeExport";
@@ -42,40 +42,25 @@ export function printSources(d: KitPrintDeps, ids: string[], quiet: (fn: () => v
       const s = Math.max(0, Math.min(...hits.map((h) => h.tick)) - PPQ), e = Math.max(...hits.map((h) => h.end));
       const start = model.ticksToFrames(s), end = model.ticksToFrames(e) + 6 * RATE;
       for (const id of ids) if (!chains(model).some((t) => t.id === id)) throw new Error(`${model.track(id)?.name} has no plug-in on to print.`);
-      await engine.warps.idle();
-      const m = engine.prepareExport(model, d.media);
-      if (!m) throw new Error("Audio isn't ready yet. Try again in a moment.");
-      // In the Togeda window the app prints each source pre-fader into Audio Files (as Commit Track does) and
-      // the page reads its samples back: the window has no engine of its own to print with (no WebAssembly).
-      if (appMakesAudio(d.bridge)) {
-        try {
-          const out: SourceAudio[] = [];
-          for (const [i, id] of ids.entries()) {
-            const index = engine.exportIndexOf(id);
-            if (index === undefined) throw new Error(`${model.track(id)?.name} didn't print.`);
-            const made = await tracksInApp({ bridge: d.bridge, engine, model }, {
-              start, end, tail: 0, prints: [id], stampAt: model.startSeconds() + start / RATE,
-              passes: [{ key: id, name: `${model.track(id)?.name ?? "Source"} Kit Source.wav`, track: index, channels: 2 }],
-            }, (p) => d.progress?.((i + p) / ids.length));
-            const f = made?.[0];
-            if (!f) throw new Error(`${model.track(id)?.name} didn't print.`);
-            const info = await d.media.takeMade(f);
-            const chs = await d.media.pcm(info.hash, 0, end - start);
-            if (!chs?.length) throw new Error(`${model.track(id)?.name} didn't print.`);
-            out.push({ track: id, at: start, chs: [chs[0], chs[1] ?? chs[0]] });
-          }
-          return out;
-        } finally { m._daw_export_end(); }
+      engine.prepareExport(model, d.media);
+      // The app prints each source pre-fader into Audio Files (as Commit Track does) and the page reads its samples back.
+      if (!appMakesAudio(d.bridge)) throw new Error("Making a kit needs the Togeda app.");
+      const out: SourceAudio[] = [];
+      for (const [i, id] of ids.entries()) {
+        const index = engine.exportIndexOf(id);
+        if (index === undefined) throw new Error(`${model.track(id)?.name} didn't print.`);
+        const made = await tracksInApp({ bridge: d.bridge, engine, model }, {
+          start, end, tail: 0, prints: [id], stampAt: model.startSeconds() + start / RATE,
+          passes: [{ key: id, name: `${model.track(id)?.name ?? "Source"} Kit Source.wav`, track: index, channels: 2 }],
+        }, (p) => d.progress?.((i + p) / ids.length));
+        const f = made?.[0];
+        if (!f) throw new Error(`${model.track(id)?.name} didn't print.`);
+        const info = await d.media.takeMade(f);
+        const chs = await d.media.pcm(info.hash, 0, end - start);
+        if (!chs?.length) throw new Error(`${model.track(id)?.name} didn't print.`);
+        out.push({ track: id, at: start, chs: [chs[0], chs[1] ?? chs[0]] });
       }
-      try {
-        const { set, feed } = await printChains({ model, bridge: d.bridge, engine, m, start, end, tail: 0, only: ids, main: false, progress: d.progress });
-        feed.free();
-        return ids.map((id) => {
-          const p = set.prints.get(engine.exportIndexOf(id)!);
-          if (!p) throw new Error(`${model.track(id)?.name} didn't print.`);
-          return { track: id, at: set.at, chs: [p.slice(0, set.frames), p.slice(set.frames, 2 * set.frames)] };
-        });
-      } finally { m._daw_export_end(); }
+      return out;
     } finally {
       if (off.length) quiet(() => model.setInactive(off, true));
     }

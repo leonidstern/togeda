@@ -99,8 +99,7 @@ export async function importDawproject(file: File, h: {
     h.progress(label);
     try {
       const map = c.warp!.flatMap(([o, s]) => [o * rate, s * rate]);
-      rendered.set(c, await media.importWarped(await blobOf(c.file), map, `${c.name} (stretched).flac`,
-        (p) => h.progress(`${label} ${Math.round(p * 100)}%`)));
+      rendered.set(c, await media.importWarped(await blobOf(c.file), map, `${c.name} (stretched).flac`));
     } catch (e) {
       failed.set(c.file, e instanceof Error ? e.message : String(e));
     }
