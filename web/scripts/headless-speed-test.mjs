@@ -103,9 +103,12 @@ try {
     // Many commands in a row, some rebuilding: at most one serve is left.
     const seen = new Set();
     for (let i = 0; i < 6; i++) {
-      if (i % 2) utimesSync(bundle, new Date(), new Date(Date.now() + i * 1000));
+      const before = note()?.pid;
+      const rebuilt = i % 2 === 1;
+      if (rebuilt) utimesSync(bundle, new Date(), new Date(Date.now() + i * 1000));
       togeda(["info", P]);
-      await until(() => note() && alive(note().pid), 5000);
+      // After a rebuild only the replacement's note counts (the old serve's may still be there for a moment).
+      await until(() => note() && alive(note().pid) && (!rebuilt || note().pid !== before), 5000);
       if (note()) seen.add(note().pid);
     }
     await sleep(3000);

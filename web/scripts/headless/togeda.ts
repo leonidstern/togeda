@@ -5372,9 +5372,21 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
   // The warm plug-in host ends with the server, never left behind; so does this serve's note for launchers.
   const stop = () => {
     try { if (JSON.parse(readFileSync(mine, "utf8")).pid === process.pid) rmSync(mine, { force: true }); } catch { /* gone */ }
-    const h = warmHost; warmHost = null; void h?.close(true).finally(() => process.exit(0)); if (!h) process.exit(0);
-    setTimeout(() => process.exit(0), 5000).unref(); // a host that won't close doesn't keep it
+    if (stopping) return;
+    stopping = true;
+    // Every host is asked to go, waited for up to 3 s, then killed: a plug-in that blocks a host's own shutdown
+    // never leaves it running after the serve.
+    const h = warmHost; warmHost = null; void h?.close(true);
+    for (const x of liveHosts) { try { x.kill(); } catch { /* gone */ } }
+    const t0 = Date.now();
+    const done = setInterval(() => {
+      if (liveHosts.size && Date.now() - t0 < 3000) return;
+      clearInterval(done);
+      for (const x of liveHosts) { try { x.kill("SIGKILL"); } catch { /* gone */ } }
+      process.exit(0);
+    }, 50);
   };
+  let stopping = false;
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
   const { createServer } = await import("node:http");
