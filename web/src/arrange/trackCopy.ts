@@ -13,6 +13,7 @@ import { holdsClips, Model } from "./model";
 import { loadFxState, storeFxState } from "./fxstates";
 import { isLocalProject } from "../localProjects";
 import { readStored } from "../sync/client";
+import { loadLocalVersions, songAt } from "./localVersions";
 
 /** A song read from the api, read only. */
 export function songFrom(bytes: Uint8Array, user: string): Model {
@@ -21,7 +22,15 @@ export function songFrom(bytes: Uint8Array, user: string): Model {
   return new Model(doc, user);
 }
 export async function versionSong(project: string, version: string, user: string): Promise<Model> {
+  if (isLocalProject(project)) return new Model(await localVersionDoc(project, version), user);
   return songFrom(new Uint8Array(await api(`/v1/projects/${project}/versions/${version}/snapshot`, { project, raw: true })), user);
+}
+/** A version of a project only on this computer (./localVersions.ts): its stored song forked at the version. */
+export async function localVersionDoc(project: string, version: string): Promise<LoroDoc> {
+  const v = (await loadLocalVersions(project)).find((x) => x.id === version && !x.deleted);
+  const doc = v ? await readStored(project) : null;
+  if (!v || !doc) throw new Error("That version isn't on this computer.");
+  return songAt(doc, v.vv);
 }
 /** A project's song as it is now (what its people have sent; one only on this computer as its storage holds it). */
 export async function projectSong(project: string, user: string): Promise<Model> {

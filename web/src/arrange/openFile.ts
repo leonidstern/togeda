@@ -21,6 +21,7 @@ import { refreshSongFolder } from "./songFolder";
 import { LoroDoc } from "loro-crdt/web";
 import { api } from "../account";
 import { getKept, putKept } from "../kept";
+import { keepLocalVersions } from "./localVersions";
 import { storeFxState } from "./fxstates";
 import { addLocalProject, isLocalProject, localProjects, trashLocalProject } from "../localProjects";
 import type { BridgeClient } from "./bridge/client";
@@ -47,6 +48,7 @@ export async function openAsNewSong(song: SongParts, f: Offer, go: (id: string) 
   // stays that project instead of becoming "<name> 2" beside it (rec 6, Leo 2026-11-30).
   const id = same ?? crypto.randomUUID();
   await seed(`daw-${id}`, song.song);
+  if (song.versions?.length) await keepLocalVersions(id, song.versions);
   if (song.comments) await seed(`daw-${id}-comments`, song.comments);
   const p = addLocalProject(song.name ?? f.name, id, { seeded: true });
   await putKept(`open:${p.id}`, { token: f.token, kind: "togeda", name: f.name, audio: f.audio, plugins: [...song.plugins.keys()] } satisfies Pending);
@@ -128,6 +130,7 @@ export async function takeOpens(bridge: BridgeClient, current: string, go: (id: 
         if (!f.project && song.project === id && await haveHere(id) && await bridge.songRelink(id, f.token, f.name)) refreshSongFolder();
         // Opened again from its file: out of Trash.
         if (localProjects().find((p) => p.id === id)?.trashed) trashLocalProject(id, false);
+        if (isLocalProject(id) && song.versions?.length) await keepLocalVersions(id, song.versions); // its versions (rec 2)
         if (id === current) { await merge(song, offer); continue; }
         await putKept(`open:${id}`, { ...offer, kind: "merge" } satisfies Pending);
         go(id);

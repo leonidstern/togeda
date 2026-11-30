@@ -94,13 +94,14 @@ import { openAsNewSong, runPendingOpen, takeOpens, type Offer } from "./openFile
 import { agentsNow, bringIn, holds, placeAgent, takeOutside, type PeerOwners } from "./songMerge";
 import { readSongFile, type SongParts } from "./songFile";
 import { putKept } from "../kept";
+import { keepLocalVersions } from "./localVersions";
 import { LoroDoc } from "loro-crdt/web";
 import { BridgePlayback, BUFFER_SIZES } from "./native";
 import { inApp } from "../app";
 import { holdReload, onBeforeReload, reloadWouldStop, watchForUpdates } from "../update";
 import { blockNativeMenu } from "../ui/nativeMenu";
 import { AUDIO_FILE, DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, whenAt, type JamDrag, type LibraryFile } from "./browser";
-import { pickRows, projectComments, projectSong, readyHere, versionSong, voiceHashes, type PickState, type SaveState } from "./trackCopy";
+import { localVersionDoc, pickRows, projectComments, projectSong, readyHere, versionSong, voiceHashes, type PickState, type SaveState } from "./trackCopy";
 import { Session } from "./session";
 import { savedMixerHeight, sessionActions, sessionKey, showPeaks, showLaunches } from "./sessionActions";
 import { launcherShown } from "./ui/Launcher";
@@ -190,7 +191,8 @@ const reviewFrames = REVIEW ? Math.round(REVIEW.data.duration * 48000) : 0;
 let sync = REVIEW
   ? await openSnapshot<Presence>(project, null, (d) => buildReviewDoc(d, REVIEW!.data, reviewFrames), initial, reviewTitle(REVIEW.data))
   : version
-  ? await openSnapshot<Presence>(project, devUser, new Uint8Array(await api(`/v1/projects/${project}/versions/${version}/snapshot`, { project, raw: true })), initial)
+  ? await openSnapshot<Presence>(project, devUser, isLocalProject(project) ? (await localVersionDoc(project, version)).export({ mode: "snapshot" })
+    : new Uint8Array(await api(`/v1/projects/${project}/versions/${version}/snapshot`, { project, raw: true })), initial)
   : await openProject<Presence>({ project, relayUrl, devUser, local: localSync(project) }, initial);
 let { doc, me } = sync;
 onBeforeReload(() => sync.flush());
@@ -9218,6 +9220,7 @@ async function findAlternatives(main: string) {
       const song = known ? null : await readSongFile(await bridge.openRead(a.token));
       if (song) for (const [hash, b64] of song.plugins) await putKept(`fx:${hash}`, b64);
       await adoptAlternative(main, a.project, a.name, song?.song ?? new Uint8Array(), song?.comments ?? null);
+      if (song?.versions?.length) await keepLocalVersions(a.project, song.versions);
     }
     window.dispatchEvent(new Event("togeda:projects"));
   } catch (e) { console.warn("alternatives in the folder", e); }
@@ -9247,6 +9250,8 @@ async function folderEdits(p: string, token: string, changed: boolean, audio: st
     return false;
   }
   if (p !== project || !sync || switching) return false; // another project opened while the file was read
+  // Versions an agent saved (`togeda version`, rec 2) join this computer's list.
+  if (parts.versions?.length && isLocalProject(p)) void keepLocalVersions(p, parts.versions);
   await takeOutside({
     project, song: sync, comments: collab?.commentsClient() ?? null, local: isLocalProject(project), owners: peerOwners,
     saveVersion: async (n) => { await collab?.saveNamedVersion(n); },

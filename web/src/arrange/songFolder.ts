@@ -17,7 +17,8 @@ import type { Media } from "./media";
 import type { Model } from "./model";
 import { loadFxState } from "./fxstates";
 import { songFileBlob } from "./songFile";
-import { localProjects, setLocalProject } from "../localProjects";
+import { isLocalProject, localProjects, setLocalProject } from "../localProjects";
+import { localVersionsNow } from "./localVersions";
 import { songAudioFrom, songAudioLanded } from "./songAudio";
 
 /** The song open now; null while there's none to copy (a version, a review, no name yet). */
@@ -329,7 +330,7 @@ export class SongFolder {
 
   /** The song's frontiers and its comments': what the song file holds. */
   private key(s: NonNullable<OpenSong>) {
-    return JSON.stringify([s.doc.frontiers(), s.comments?.frontiers() ?? null]);
+    return JSON.stringify([s.doc.frontiers(), s.comments?.frontiers() ?? null, localVersionsNow(s.project).map((v) => `${v.id}${v.ed ?? ""}`).join()]);
   }
 
   private async writeSong(s: NonNullable<OpenSong>) {
@@ -349,6 +350,8 @@ export class SongFolder {
     }
     const blob = songFileBlob({
       project: s.project, name: s.name, song, comments, plugins,
+      // A project on this computer keeps its versions in the file too (rec 2); an online one's are the server's.
+      ...(isLocalProject(s.project) ? { versions: localVersionsNow(s.project) } : {}),
     });
     try {
       await this.put(s.project, "song", blob);
