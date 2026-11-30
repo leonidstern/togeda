@@ -177,7 +177,7 @@ RELAY="${STACK_RELAY_PORT:-8080}"
 # media-jobs on. With the lock held no other run is going, so a Togeda process
 # there (anything started from this repo) was left by a stopped run and is
 # stopped; another app's is reported.
-for p in "$RELAY" 8081 8082 4173 8120 8086 8089 8091 8092 8093 8094 8095 8096 8097 8098 8099 8100 8101 8102 8103 8104 8105 8106 8107 8108 8109 8110 8111; do
+for p in "$RELAY" 47971 47972 8081 8082 4173 8120 8086 8089 8091 8092 8093 8094 8095 8096 8097 8098 8099 8100 8101 8102 8103 8104 8105 8106 8107 8108 8109 8110 8111; do
   up "$p" || continue
   for pid in $(lsof -tiTCP:"$p" -sTCP:LISTEN 2>/dev/null); do
     case "$(ps -o command= -p "$pid")" in *"$ROOT/"*) echo "Port $p: stopping a Togeda process left by an earlier run (PID $pid)"; kill "$pid" 2>/dev/null ;; esac
@@ -272,7 +272,7 @@ EDGE_PID=""
 edge_up() {
   [ -n "$EDGE_PID" ] && return 0
   (cd "$ROOT/edge/media" && exec pnpm exec wrangler dev --local --port "$EDGE" --persist-to "$RUN_TMP/r2" \
-    --var "APP_ORIGIN:http://localhost:4173" --var "MEDIA_TOKEN_SECRET:$MEDIA_TOKEN_SECRET" >>"$OUT/edge.log" 2>&1) & EDGE_PID=$!; PIDS+=($EDGE_PID)
+    --var "APP_ORIGIN:http://localhost:4173,http://127.0.0.1:47971" --var "MEDIA_TOKEN_SECRET:$MEDIA_TOKEN_SECRET" >>"$OUT/edge.log" 2>&1) & EDGE_PID=$!; PIDS+=($EDGE_PID)
   wait_http "http://localhost:$EDGE/healthz" 90 || true
 }
 
@@ -301,10 +301,7 @@ run_e2e() { # name, then env assignments
 if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   step "Browser tests"
   R="RELAY_BIN=$S/relay"; M="MEDIA_JOBS_BIN=$S/media-jobs"; D="DAW_MEDIA=$ROOT/build/daw-media"
-  run_e2e arrange-e2e "$R" "$M" "$D"
   run_e2e dawproject-e2e "$R"
-  run_e2e piano-roll-e2e "$R"
-  run_e2e clip-gain-e2e "$R"
   run_e2e main-checks-e2e "$R"
   run_e2e inserts-e2e "$R"
   run_e2e collections-e2e "$R"
@@ -328,7 +325,6 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   # and on Grid, Find Loop's list and Make Loop (silent, about 15 s).
   run_e2e cutting-e2e "$R"
   run_e2e waitlist-e2e "API_BIN=$S/api"
-  run_e2e picture-e2e "$R"
   run_e2e picture-pins-e2e "$R"
   run_e2e picture-tools-e2e "$R"
   run_e2e share-picture-e2e "$R" "$M" "$D"
@@ -386,6 +382,14 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
     run_e2e app-export-e2e "$B"
     # The Mac window with no WebAssembly engine: import, waveform, Native play, Commit Track, no engine requests (Leo 2026-11-30).
     run_e2e window-nowasm-e2e "$B"
+    # The editor tests ported to the window harness (window-harness.mjs: daw-bridge-headless as the Togeda window, no Wasm).
+    # piano-roll-e2e and clip-gain-e2e need no server; arrange-e2e and picture-e2e put two windows on one online
+    # project through the relay (the rest of the ~65 browser tests above are still on the old dev-user page: they wait
+    # for the same swap, "To port a test" in window-harness.mjs; collab-e2e is browser-only and needs a rewrite).
+    run_e2e piano-roll-e2e "$B"
+    run_e2e clip-gain-e2e "$B"
+    run_e2e arrange-e2e "$R" "$M" "$D" "$B"
+    run_e2e picture-e2e "$R" "$B"
     # The app uploads from a project's folder (its own media edge on $EDGE).
     run_e2e app-upload-e2e "$M" "$D" "$B" "MEDIA_PORT=$EDGE"
     # The project keeps each plug-in's settings in storage: the api with the media edge for

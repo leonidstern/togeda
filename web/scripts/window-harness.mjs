@@ -44,6 +44,11 @@
 //   3. Replace reads of the Wasm engine: `engine.module()`, `engine.prepareExport`, `_daw_*`, `HEAPF32`, `engine.warps`,
 //      `engine.quanta()`, `engine.ready`, `status().engine` are gone. For audio: `__arrange.exportRender({...})` (the
 //      app renders it), or `__arrange.tools.commit`. `engine.playing()/position()` still work (Native). Play/Stop with Space.
+//      Sample data lives in the app: `__arrange.media.get(blob).channels` is null, read it with `await __arrange.media.pcm(blob)`.
+//      An export/Commit writes into the project's folder (Bounced Files / Audio Files); `exportRender(...)` returns
+//      `{ inApp: { dir }, files: [{ key, name }] }` with empty `data`: read `join(dir, name)` in Node (piano-roll-e2e.mjs,
+//      clip-gain-e2e.mjs). No `download` events. Keys: the page thinks it is on a Mac, so Undo is "Meta+z", not Control.
+//      Gone with the engine: Low/Safe latency, the browser microphone/ScratchRecorder, `engine.audioStatus`, `status().quanta`.
 //   4. A test of the relay/api (two users, comments, versions, reviews) needs `startWindow({ stack: true })`, a local
 //      project is not enough: `open({ local: false, project })`; start the relay and api as before (RELAY_BIN, DATABASE_URL).
 //   5. At the end: `await w.cleanup()` before `process.exit`. Keep `process.on("exit")` kills out; cleanup does them.
@@ -194,9 +199,9 @@ export async function startWindow(opts = {}) {
       await page.waitForFunction((n) => __arrange.scene().clips.filter((c) => !c.pending && c.wave).length >= n, clips, { timeout: 60_000 });
     },
 
-    /** Nothing loading and the project saved. */
+    /** Nothing loading and (online) every edit acknowledged. */
     async idle(page, ms = 20_000) {
-      await page.waitForFunction(() => { return __arrange.status().unacked === 0 && !__arrange.scene().clips.some((c) => c.pending); }, null, { timeout: ms });
+      await page.waitForFunction(() => { const s = __arrange.status(); return (!s.joined || s.unacked === 0) && !__arrange.scene().clips.some((c) => c.pending); }, null, { timeout: ms });
     },
   };
   return w;
