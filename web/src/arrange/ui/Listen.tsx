@@ -1,6 +1,6 @@
 // The listen view's bar and stage (../listen.ts; Leo 2026-11-30, B2 of "browser
 // will be now just for listening mostly or reviewing"): the project's name,
-// Edit in Browser, Share and Open in Togeda on top; the newest mix as one big
+// Share and Open in Togeda on top; the newest mix as one big
 // waveform with the comments' pins and the sections under it, and the
 // transport. The comments, versions and Notes are the editor's own panel
 // (./Collab.tsx SidePanel), beside it on a computer and under it on a phone.
@@ -17,16 +17,10 @@ import { cx, Push, ToolToggle } from "../../ui/kit";
 import { useSignal } from "../../ui/store";
 import { sectionAt } from "../../review/data";
 import { Scrub, usePhone, type ScrubPin } from "../../review/mixView";
-import { LISTEN, openInEditor } from "../listen";
+import { LISTEN } from "../listen";
 import { useApp, type MenuEntry } from "./ctx";
 import { appLink } from "../bridge/name";
 import { clock } from "../voice";
-
-/** Edit in Browser: the full editor, for this project from now on in this browser (Listen in its toolbar comes back). */
-function editInBrowser(project: string) {
-  openInEditor(project, true);
-  location.reload();
-}
 
 /** Projects: yours and the ones shared with you, newest edit first, each opening in this listen view. */
 async function projectsMenu(here: string): Promise<MenuEntry[]> {
@@ -59,8 +53,6 @@ export function ListenBar() {
       {/* The panel's ✕ closes it; these bring it back (Chat, Pins and Notes; Versions). */}
       {c && <ToolToggle id="comments-toggle" isSelected={c.panel === "comments"} onChange={() => c.togglePanel("comments")}>Comments</ToolToggle>}
       {c && <ToolToggle id="history-toggle" className="max-[699px]:hidden" isSelected={c.panel === "history"} onChange={() => c.togglePanel("history")}>Versions</ToolToggle>}
-      <Push id="edit-in-browser" className="max-[699px]:hidden" data-info="Edit in Browser: the full editor in this browser, for this project from now on. Plug-ins play only in the Togeda app."
-        onPress={() => editInBrowser(project())}>Edit in Browser</Push>
       {c && !c.preview && <Push id="share" className="max-[699px]:hidden" onPress={() => c.openShare()}>Share</Push>}
       <a id="open-in-togeda" href={appLink(project())} data-info="Open in Togeda: this project in the Togeda app, where you make music with your plug-ins"
         className="h-ctl px-3 rounded-2 bg-accent text-white inline-flex items-center whitespace-nowrap no-underline hover:brightness-110">Open in Togeda</a>
@@ -138,12 +130,11 @@ export function ListenStage() {
           <div id="listen-none" className="rounded-2 bg-well px-4 py-8 flex flex-col items-center gap-3 text-center">
             <span className="text-text2 max-w-[44ch]">{p.problem ? "" : "No mix yet. Save a version of the project in the Togeda app, and its mix plays here for everyone in the project."}</span>
             <div className="flex gap-2 flex-wrap justify-center">
-              <Push onPress={() => editInBrowser(project())}>Edit in Browser</Push>
               <a href={appLink(project())} className={cx("h-ctl px-3 rounded-2 bg-accent text-white inline-flex items-center no-underline hover:brightness-110")}>Open in Togeda</a>
             </div>
           </div>
         )}
-        <p className="m-0 text-xs text-text3 max-[699px]:hidden">Plug-ins, tracks and edits are in the Togeda app, or in the browser with Edit in Browser.</p>
+        <p className="m-0 text-xs text-text3 max-[699px]:hidden">Plug-ins, tracks and edits are in the Togeda app.</p>
       </div>
     </div>
   );
