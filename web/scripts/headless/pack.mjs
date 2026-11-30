@@ -105,7 +105,7 @@ writeFileSync(join(out, "package.json"), `${JSON.stringify({
   name: "@leonidstern/togeda", version,
   description: "Togeda's headless command line: make, edit, mix and bounce Togeda projects from a terminal or an AI agent, no app or window",
   type: "module", bin: { togeda: "togeda.mjs" },
-  files: ["togeda.mjs", "togeda-main.mjs", "client.mjs", "vendor/", "SKILL.md", "README.md", "LICENSE"],
+  files: ["togeda.mjs", "togeda-main.mjs", "client.mjs", "vendor/", "guide.md", "skills/", "README.md", "LICENSE"],
   optionalDependencies: Object.fromEntries(bins.map(([p]) => [`@leonidstern/togeda-${p}`, version])),
   os: [...new Set(bins.map(([p]) => p.split("-")[0]))], engines: { node: ">=20" },
   keywords: ["togeda", "daw", "music", "audio", "agent", "cli", "headless", "mix", "midi"],
@@ -115,7 +115,11 @@ writeFileSync(join(out, "package.json"), `${JSON.stringify({
   publishConfig: { access: "public" },
 }, null, 2)}\n`);
 
-copyFileSync(join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), join(out, "SKILL.md"));
+// The agents' guide (`togeda guide`) and the skill (`togeda skill install`). skills/<name>/SKILL.md is the Agent
+// Skills layout, so the public repo also installs with `npx skills add leonidstern/togeda-cli` or `gh skill install`.
+copyFileSync(join(HERE, "guide.md"), join(out, "guide.md"));
+mkdirSync(join(out, "skills", "togeda"), { recursive: true });
+copyFileSync(join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), join(out, "skills", "togeda", "SKILL.md"));
 copyFileSync(join(HERE, "client.mjs"), join(out, "client.mjs"));
 copyFileSync(join(HERE, "package", "README.md"), join(out, "README.md"));
 copyFileSync(join(HERE, "package", "LICENSE"), join(out, "LICENSE"));

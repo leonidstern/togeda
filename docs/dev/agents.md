@@ -15,9 +15,21 @@ agents", "trully headless fast access", "no mcp"). Two ways:
 
 ## togeda
 
-Agents' own guide (notation, commands, checking a bounce): the repo's Claude
-skill `.claude/skills/togeda/SKILL.md`, also printed by `togeda guide`. Keep it
-current with the commands.
+Agents' own guide (notation, commands, checking a bounce):
+`web/scripts/headless/guide.md`, printed by `togeda guide` (`togeda guide
+<section>` one part). The agent skill `.claude/skills/togeda/SKILL.md` is its
+short version (Leo 2026-11-30, "do recs" on the npm skill): when to use togeda,
+the rules (name yourself, one project one folder with versions and
+alternatives, dry runs, error codes, measure before you judge, respect locks
+and shared projects) and a table pointing at the guide's sections, so it stays
+right across releases while the CLI serves the long part for its own version.
+`togeda skill install` copies it to `~/.claude/skills/togeda` and
+`~/.agents/skills/togeda` (`--for claude|agents`, `--project` for this folder,
+`remove`, `show`; a run asked from a comment may only `show`). The npm package
+has it at `skills/togeda/SKILL.md`, the Agent Skills layout, so the public repo
+also installs with `npx skills add leonidstern/togeda-cli` or `gh skill install
+leonidstern/togeda-cli`. Keep both current with the commands: a new rule goes in
+the skill, a new command in the guide.
 
 ```sh
 cmake --build build-bridge --target togeda-render       # bounce, and imports of files that aren't WAV
@@ -1401,7 +1413,7 @@ parameters.
 and labit's licence): `web/scripts/headless/pack.mjs <version>` writes the
 package `@leonidstern/togeda`, command `togeda` (as labit; the bundle built with `TOGEDA_PACKAGED=1`, so its paths
 are the package's: bin/ for togeda-render, the plug-in host and
-togeda-picture, SKILL.md for `guide`; `bounce --app` needs the repo),
+togeda-picture, guide.md for `guide`, skills/togeda/SKILL.md for `skill install`; `bounce --app` needs the repo),
 loro-crdt's Node build in vendor/ (no npm dependencies; Leo "ok": 26 → 8.4 MB installed), PolyForm Small Business 1.0.0 (as labit),
 Mac (Apple Silicon only, Leo "no need intel") and Linux x64 and arm64 (Leo, "linux build for ci machines
 or claude cloud"), each platform's tools in their own package @leonidstern/togeda-<platform> (darwin-arm64, linux-x64, linux-arm64; Leo "go"), optionalDependencies with os and cpu so npm installs only this computer's. About 2 MB a

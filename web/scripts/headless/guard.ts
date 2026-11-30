@@ -73,6 +73,8 @@ export function checkRun(g: Guard, argv: string[], opts: { readRoots: string[]; 
   const [cmd, ...rest] = argv;
   if (!cmd) return;
   if (cmd === "serve" || cmd === "tui" || cmd === "new") throw new Error(`${GUARD_HELP}: \`togeda ${cmd}\` isn't available here.`);
+  // The agent skill is the person's to install: a run asked from a comment only reads it.
+  if (cmd === "skill" && rest[0] !== "show") throw new Error(`${GUARD_HELP}: \`togeda skill ${rest[0] ?? ""}\` isn't available here (togeda skill show reads it).`);
   // 5: a step Undo can't take back runs only on the person's tap.
   const what = lasting(argv);
   if (what && !/^Picked [A-F]: /.test(g.ask)) {

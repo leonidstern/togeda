@@ -25,8 +25,12 @@ Togeda window can revert any agent's run or keep it. No MCP server is needed:
 agents such as Claude Code, Codex or Cursor call `togeda` like any other
 command.
 
-- `togeda guide` prints how to work as an agent: notation, commands, checking
-  a bounce. Give it to your agent once.
+- `togeda skill install` gives your agents the togeda skill: Claude Code
+  (`~/.claude/skills`) and Codex, Cursor, Copilot, Gemini and others that read
+  `~/.agents/skills`. Or `npx skills add leonidstern/togeda-cli`. Run it again
+  after an update.
+- `togeda guide` prints the whole agents' guide (notation, commands, checking
+  a bounce) for the version you have installed; the skill points agents to it.
 - `--json` on every command, `--dry-run` on every edit.
 - `togeda serve` keeps projects open for fast runs over HTTP on 127.0.0.1.
 

@@ -1154,6 +1154,10 @@ follow, add one line here in the same PR.
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
   this repo stays private (docs/dev/agents.md). Publishing waits for Leo.
+- The agent skill on npm (Leo 2026-11-30, "do recs" 1-4): `.claude/skills/togeda/SKILL.md` is short (rules and
+  where to read on); the long guide is `web/scripts/headless/guide.md`, served by `togeda guide` for the installed
+  version. The package ships it as `skills/togeda/SKILL.md` (`npx skills add` / `gh skill install` work on the public
+  repo), `togeda skill install` copies it to ~/.claude/skills and ~/.agents/skills; never installed by npm itself.
 - Agent guardrails (Leo 2026-11-30, "do recs" 1-6; MCP not taken, the CLI stays): serve needs the key in its 0600
   note and refuses web pages (Origin, Host); Ask Agent and tui run Claude Code sealed (no user settings or MCP,
   dontAsk, only togeda and reads in the folder); a run asked from a comment (`TOGEDA_GUARD`, `TOGEDA_ASK`) writes

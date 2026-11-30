@@ -7,7 +7,7 @@
 // Started by ./togeda.mjs (bundles this file first).
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, totalmem } from "node:os";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { createServer } from "node:net";
@@ -82,7 +82,8 @@ let jsonOut = false;
 const BACKUP_EVERY_MS = 5 * 60_000;
 const AGENT_BACKUPS = 20;
 // The npm package (pack.mjs, `npm i -g togeda`) builds with TOGEDA_PACKAGED=1: its files sit beside the bundle
-// (bin/ for the native tools, SKILL.md for the guide); from the repo they are found from the checkout.
+// (bin/ for the native tools, guide.md for the guide, skills/togeda/SKILL.md for `skill install`); from the repo
+// they are found from the checkout.
 const PACKAGED = process.env.TOGEDA_PACKAGED === "1";
 const ROOT = PACKAGED ? dirname(fileURLToPath(import.meta.url)) : resolve(dirname(process.argv[1]), "../../..");
 /** What togeda keeps on this computer (plug-in host data, libraries, Freesound, serve.json). */
@@ -7103,7 +7104,8 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   if (!cmd || cmd === "help") {
     return ["togeda new <folder> [--name <name>] [--from <project> [--sections]]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio",
       "togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project",
-      "togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading",
+      "togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce; one section by a word of its heading",
+      "togeda skill install|remove|show [--project] [--for claude|agents]   the agent skill (SKILL.md, the short rules that point at guide and help) for Claude Code (~/.claude/skills) and other agents (~/.agents/skills: Codex, Cursor, Copilot, Gemini…); --project puts it in this folder's .claude/ and .agents/ instead",
       "togeda help [<command>]   every command, or one command's usage and what it does",
       "togeda agent-brief [--full]   the system prompt of an agent asked from the app or togeda tui: the rules and every command's usage (--full: the whole guide and help)",
       "togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]   the closest files in your library (sound places, ~/Music, Freesound downloads) by sound, rhythm and harmony",
@@ -7133,9 +7135,10 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     return JSON.stringify(known[rest[0]], null, 2);
   }
   if (cmd === "guide") {
-    // The agents' guide: the repo's Claude skill (.claude/skills/togeda/SKILL.md), without its header; `guide <word>`
-    // gives only the sections whose heading has that word (speed rec 10), `guide --sections` their headings.
-    const all = readFileSync(PACKAGED ? join(ROOT, "SKILL.md") : join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), "utf8").replace(/^---[\s\S]*?---\n+/, "").trim();
+    // The agents' guide (guide.md beside this file; the skill is its short version, Leo 2026-11-30 "do recs" on the
+    // npm skill: the CLI serves the long part so it always matches the installed version); `guide <word>` gives only
+    // the sections whose heading has that word (speed rec 10), `guide --sections` their headings.
+    const all = readFileSync(PACKAGED ? join(ROOT, "guide.md") : join(ROOT, "web", "scripts", "headless", "guide.md"), "utf8").trim();
     const parts = all.split(/\n(?=## )/);
     if (rest[0] === "--sections") return parts.slice(1).map((x) => x.split("\n")[0].replace(/^## /, "")).join("\n");
     if (rest[0]) {
@@ -7143,6 +7146,38 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       return hit.length ? hit.join("\n\n") : `no section with "${rest.join(" ")}"; togeda guide --sections lists them`;
     }
     return all;
+  }
+  if (cmd === "skill") {
+    // The agent skill (Leo 2026-11-30, "do recs" on the npm skill, rec 4): copied, never linked, so an npm update
+    // doesn't change it under a running agent; run install again after an update (it says when it's older).
+    const sub = rest[0], src = PACKAGED ? join(ROOT, "skills", "togeda", "SKILL.md") : join(ROOT, ".claude", "skills", "togeda", "SKILL.md");
+    const text = readFileSync(src, "utf8");
+    if (sub === "show") return text.trim();
+    if (sub !== "install" && sub !== "remove") throw new CliError("usage", "usage: togeda skill install|remove|show [--project] [--for claude|agents]");
+    const base = rest.includes("--project") ? process.cwd() : homedir();
+    const fi = rest.indexOf("--for"), forWho = fi >= 0 ? rest[fi + 1] : undefined;
+    if (forWho && forWho !== "claude" && forWho !== "agents") throw new CliError("usage", "--for claude (Claude Code) or agents (Codex, Cursor, Copilot, Gemini and others that read .agents/skills)");
+    const dirs = [["claude", join(base, ".claude", "skills", "togeda")], ["agents", join(base, ".agents", "skills", "togeda")]].filter(([w]) => !forWho || w === forWho).map(([, d]) => d);
+    const done: string[] = [];
+    for (const d of dirs) {
+      const f = join(d, "SKILL.md");
+      if (sub === "remove") {
+        if (!existsSync(f)) continue;
+        if (dry) { done.push(`would remove ${f}`); continue; }
+        rmSync(f);
+        try { rmdirSync(d); } catch { /* something else in it: leave the folder */ }
+        done.push(`removed ${f}`);
+      } else {
+        const was = existsSync(f) ? readFileSync(f, "utf8") : null;
+        if (was === text) { done.push(`${f} is up to date`); continue; }
+        if (dry) { done.push(`would ${was === null ? "install" : "update"} ${f}`); continue; }
+        mkdirSync(d, { recursive: true });
+        writeFileSync(f, text);
+        done.push(`${was === null ? "installed" : "updated"} ${f}`);
+      }
+    }
+    if (!done.length) return "no togeda skill installed there";
+    return [...done, ...(sub === "install" ? ["Agents load it in their next session; it points them at `togeda guide` and `togeda help`."] : [])].join("\n");
   }
   if (cmd === "agent-brief") {
     // What an agent started from the app (Ask Agent) or togeda tui gets as its system prompt (Leo 2026-11-28, "claude
