@@ -127,6 +127,7 @@ pub struct Picture {
 pub struct SceneRow { pub id: String, pub name: String }
 /// A Session View clip (session.ts SessionClip).
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionClip {
     pub id: String, pub track: String, pub scene: String, pub o: f64, pub n: f64, pub name: String, pub blob: Option<String>,
     pub ch: Option<i64>, pub gain_db: f64, pub ct: f64, pub by: String, pub len: f64, pub r#loop: bool, pub lq: String,
