@@ -54,6 +54,8 @@ extern TBStudioTest* gStudioTest;
 - (void)runCommand:(NSString*)commandId;
 // Loads the page again (a newer Togeda is being served).
 - (void)reloadPage;
+// A browser's Open in Togeda (togeda-bridge://open/p/<id>): that page of the window ("/p/<id>"), the open project saved first.
+- (void)openPath:(NSString*)path;
 // Tells the page that an update is downloaded (its bar shows Restart).
 - (void)updateReady:(NSString*)version;
 // Project tabs (Leo 2026-11-30): each its own page; the page draws the tab row.

@@ -126,6 +126,7 @@ bool outsideScheme(NSURL* u) {
     NSMutableArray<TBTab*>* _tabs;     // in the tab row's order
     TBTab* _front;
     NSMutableArray<NSDictionary*>* _closed;  // {url, name, project}, newest last
+    NSArray<NSString*>* _pendingOpen;        // Open in Togeda before the window was made: address, project
     dispatch_source_t _pressure;       // macOS running low on memory: tabs behind fall asleep
     ASWebAuthenticationSession* _auth;
     BOOL _closing;
@@ -209,6 +210,8 @@ bool outsideScheme(NSURL* u) {
     if (!_tabs.count) [_tabs addObject:[self newTab:_url.absoluteString]];
     NSInteger front = [NSUserDefaults.standardUserDefaults integerForKey:kFrontTabKey];
     [self bringToFront:_tabs[front >= 0 && front < (NSInteger)_tabs.count && saved ? front : 0]];
+    if (_pendingOpen) [self openTab:_pendingOpen[0] project:_pendingOpen[1]];
+    _pendingOpen = nil;
     // macOS short of memory: the tabs behind fall asleep, oldest first (all of them when it's critical).
     _pressure = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
                                        DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL, dispatch_get_main_queue());
@@ -582,6 +585,15 @@ bool outsideScheme(NSURL* u) {
 // A newer Togeda is served: every awake tab loads it (asleep ones get it when they wake).
 - (void)reloadPage {
     for (WKWebView* w in self.pages) [w reload];
+}
+
+// Open in Togeda: the project's tab if it has one, else a new tab right of the front one.
+- (void)openPath:(NSString*)path {
+    NSURL* u = [NSURL URLWithString:path relativeToURL:_url];
+    if (!u) return;
+    NSString* project = [path hasPrefix:@"/p/"] ? [path substringFromIndex:3] : @"";
+    if (!_window) { _pendingOpen = @[ u.absoluteString, project ]; return; }  // not built yet: opened once the tabs are back
+    [self openTab:u.absoluteString project:project];
 }
 
 - (void)updateReady:(NSString*)version {

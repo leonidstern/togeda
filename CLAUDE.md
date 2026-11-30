@@ -426,6 +426,17 @@ follow, add one line here in the same PR.
   for now", "delete"): drum clips open in the piano roll.
   MIDI *controllers* work through Togeda Bridge (not Web MIDI);
   mappings are private per user.
+- **The browser is for listening and reviewing** (Leo 2026-11-30, "browser will be now just for listening mostly or
+  reviewing", "do it" on B1-B5; plan page Xrk5tREP6Je1mqiYxmKVPX): making happens in the Togeda app. B2 built: a project
+  link in a browser opens the listen view (arrange/listen.ts, ui/Listen.tsx: the newest review mix from
+  `GET /v1/projects/{id}/mix` in an <audio>, pins, sections, the editor's Chat/Pins/Notes/Versions panel; no track
+  audio loads), Edit in Browser opens the editor (remembered per project, localStorage `togeda.editIn`; Listen in its
+  toolbar comes back), Open in Togeda is `togeda-bridge://open/p/<id>`. A dev user (local stack, tests) keeps the
+  editor first; `?listen` shows the view. Still to build: B1 the app always Native (no Playback Engine choice), B3
+  browsers stop running plug-ins (no pairing, no Places through the app, no Chrome local network), B4 the app uploads
+  a mix with each named version, Put Online and Send for Review; B5: the browser engine gets fixes only, no features.
+  Not picked (need his word): B6 new projects only in the app, B7 hiding studio tools in browsers, B8 docs leading
+  with Download.
 - **No master limiter** and nothing applied to stems or mix by default.
   Exports: 24-bit/16-bit dithered/32-bit float WAV, 48 or 44.1 kHz, M4A AAC
   256k of the mix, Tail Until Silent by default, DAWproject, plug-ins printed

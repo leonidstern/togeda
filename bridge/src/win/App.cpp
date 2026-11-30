@@ -1411,6 +1411,23 @@ void openDialog() {
     dlg->Release();
 }
 
+// A project's page from a browser's Open in Togeda (the listen view, web/src/arrange/ui/Listen.tsx):
+// togeda-bridge://open/p/<project id> is "/p/<id>"; anything else is "".
+static std::string projectPage(const std::string& a) {
+    const std::string pre = "togeda-bridge://open/p/";
+    if (a.rfind(pre, 0) != 0) return "";
+    std::string id = a.substr(pre.size());
+    while (!id.empty() && id.back() == '/') id.pop_back();
+    if (id.size() != 36) return "";
+    for (size_t i = 0; i < id.size(); i++) {
+        char& c = id[i];
+        if (c >= 'A' && c <= 'F') c = char(c - 'A' + 'a');
+        const bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+        if (dash ? c != '-' : !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return "";
+    }
+    return "/p/" + id;
+}
+
 // What a start was asked to do (its own arguments, or a second start's): open
 // files, finish Google sign-in, New Project from the Jump List, or show the
 // window (not for a browser's Open Togeda App or Open at Login).
@@ -1428,6 +1445,8 @@ void handleArgs(const std::vector<std::string>& args) {
         } else if (songFile(a)) {
             gPendingOpens.push_back(a);
             quiet = true;
+        } else if (const std::string page = projectPage(a); !page.empty()) {
+            if (gStudio) gStudio->openPage(page);  // and the window shows (not quiet)
         } else if (a.rfind("togeda-bridge:", 0) == 0 || a == "--background" || a == "--updated") {
             quiet = quiet || a != "--updated";  // a browser's Open Togeda App, or Open at Login: nothing comes up
         }

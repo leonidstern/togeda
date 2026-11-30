@@ -212,6 +212,7 @@ struct Studio::Impl {
     bool closing = false;
     bool startMax = false;  // the kept place was maximized
     std::vector<std::string> commands;  // menu commands for the front page, until it has loaded
+    std::pair<std::string, std::string> pendingOpen;  // Open in Togeda before the window was made: {address, project}
 
     Impl(Studio& s) : self(s) {}
 
@@ -327,6 +328,16 @@ void Studio::show() {
 void Studio::reloadPage() {
     for (const auto& t : impl_->tabs)
         if (t->web) t->web->Reload();
+}
+
+void Studio::openPage(const std::string& path) {
+    // Its tab if it has one, else a new tab right of the front one; the other tabs keep their projects.
+    const std::string to = impl_->origin + path, project = path.rfind("/p/", 0) == 0 ? path.substr(3) : std::string();
+    if (!hwnd_) {  // not built yet: the window opens it once its tabs are back
+        impl_->pendingOpen = {to, project};
+        return;
+    }
+    impl_->openTab(to, project);
 }
 
 void Studio::updateReady(const std::string& version) { impl_->eventAll({{"t", "updateReady"}, {"version", version}}); }
@@ -714,6 +725,8 @@ void Studio::Impl::build() {
         frontAt = 0;
     front = tabs[frontAt];
     front->used = ++useClock;
+    if (!pendingOpen.first.empty()) openTab(pendingOpen.first, pendingOpen.second);
+    pendingOpen = {};
     startEnvironment();
     SetTimer(hwnd, kMemoryTimer, kMemoryCheckMs, nullptr);
 }

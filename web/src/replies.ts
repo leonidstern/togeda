@@ -109,6 +109,13 @@ export const reviewCreatedReply = z.object({
   id: z.string(), n: z.number(), version: z.nullable(z.string()),
   reviewers: z.array(z.object({ id: z.string(), name: z.string(), token: z.string(), code: z.optional(z.string()) })),
 });
+/** The newest mix sent for review (GET /v1/projects/<id>/mix), for the listen view (arrange/listen.ts). */
+export const newestMixReply = z.object({
+  mix: z.nullable(z.object({
+    review: z.string(), n: z.number(), label: text, version: z.nullable(z.string()), hash: z.string(), duration: z.number(),
+    peaks: text, info: z.nullable(reviewInfo), cover: z.boolean(), at: z.number(), by: text,
+  })),
+});
 export const reviewersAddedReply = z.object({ reviewers: z.array(z.object({ id: z.string(), name: z.string(), token: z.string(), code: z.optional(z.string()) })) });
 
 /** A voice note on a review comment: the blob's hash, seconds, media type and wave digits (arrange/voice.ts). */
