@@ -62,7 +62,7 @@ export function PictureRow({ r }: { r: Row }) {
   if (!v) return null;
   const at = (e: { target: EventTarget }) => (e.target as HTMLElement).getBoundingClientRect();
   const menu = (x: number, y: number, keyboard = false) => act.openMenu(x, y, edit.menu(), keyboard);
-  const asks = edit.asking(), me = edit.me(), copy = model.videoCopy(), lock = model.videoLocked(), ro = !canEdit();
+  const me = edit.me(), copy = model.videoCopy(), lock = model.videoLocked(), ro = !canEdit();
   const cut = edit.versions().find((x) => x.playing);
   const shownCopy = pic.source === "copy" ? copy : null;
   const guide = model.videoGuide(), pops = edit.popInfo(), comparing = edit.comparing();
@@ -72,13 +72,6 @@ export function PictureRow({ r }: { r: Row }) {
       return <span className={dim} data-picture-sharing={s.step}>{s.step === "making" ? `Making the shared copy ${Math.round(s.done * 100)}%`
         : s.step === "uploading" ? `Uploading the shared copy ${Math.round(s.done * 100)}%` : "Checking the shared copy…"}</span>;
     }
-    if (asks.length) return <>
-      <span className={cx(dim, "!text-text")} data-picture-asks>{asks.map((u) => edit.nameOf(u)).join(", ")} asked for it</span>
-      <span className="flex-none flex gap-1">
-        <Push small primary id="picture-share-asked" onPress={() => edit.openShare()}>Share…</Push>
-        <Push small id="picture-asks-later" onPress={() => edit.notNowToAsks()}>Not Now</Push>
-      </span>
-    </>;
     if (pic.state === "linked") return <>
       {pic.cutsDone !== null ? <span className={dim} data-picture-cuts>Finding cuts {Math.round(pic.cutsDone * 100)}%</span>
         : pic.guiding !== null ? <span className={dim} data-picture-guiding>Reading the sound {Math.round(pic.guiding * 100)}%</span>
@@ -87,12 +80,7 @@ export function PictureRow({ r }: { r: Row }) {
     </>;
     if (pic.fetching !== null) return <span className={dim} data-picture-fetching>Downloading the picture {Math.round(pic.fetching * 100)}%</span>;
     if (pic.state === "permission") return <Push small primary id="picture-allow" onPress={() => void pic.allow()} className="self-start">Allow Access</Push>;
-    if (!copy && v.by !== me && !ro) return <>
-      {model.videoAsks().includes(me)
-        ? <span className={dim} data-picture-asked>Asked {edit.nameOf(v.by)}</span>
-        : <Push small primary id="picture-ask" className="self-start" onPress={() => edit.askToShare()}>Ask {edit.nameOf(v.by)} to Share</Push>}
-      <Button id="picture-link" className={lineBtn} onPress={() => void edit.link()}>Link Video…</Button>
-    </>;
+    if (!copy && v.by !== me && !ro) return <Button id="picture-link" className={lineBtn} onPress={() => void edit.link()}>Link Video…</Button>;
     return <>
       <span className={dim}>{ro ? "Not on this computer" : "Not on this computer yet"}</span>
       <Push small primary id="picture-link" className="self-start" onPress={() => void edit.link()}>Link Video…</Push>
@@ -397,7 +385,7 @@ export function ToolbarFrameRate() {
   );
 }
 
-/** Share the Picture with Collaborators? From the track's menu, or Share… when someone asked. Nothing uploads before Share Copy. */
+/** Share the Picture with Collaborators? From the track's menu. Nothing uploads before Share Copy. */
 export function ShareSheet() {
   const app = useApp();
   const edit = app.picture.edit;

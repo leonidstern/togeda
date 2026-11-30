@@ -1275,7 +1275,7 @@ follow, add one line here in the same PR.
 
 ### Parked or dropped (don't raise again)
 
-Capture/BPM-detect-when-stopped (dropped), Togeda's own pattern generators, rhythm algorithms, `arrange`
+Capture/BPM-detect-when-stopped (dropped), asking the picture's owner to share it (Ask … to Share, Leo 2026-11-30: removed; Link Video… stays), Togeda's own pattern generators, rhythm algorithms, `arrange`
 and `arrange --like` (removed 2026-11-28: the agent writes the parts), the Strum, Arpeggiate, Ornament and Connect note tools, A/B/C takes on replies, clip Alternatives and Agents Propose (removed 2026-11-29, same reason), Togeda's own MIDI instruments (parked; plug-in instruments and MIDI
 tracks are back, see above), the timeline playhead layer, meters on the Clip FX card, Apple
 track colors, the Mixer panel, edit summaries in History, FLAC for Clip FX
