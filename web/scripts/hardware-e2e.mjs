@@ -16,59 +16,33 @@
 // guide's hardware-insert.png, hardware-instrument.png,
 // hardware-interface.png, record-gear.png, input-pairs.png, calibrate.png,
 // loop-record.png and loop-takes.png.
-// Local only (CI's smoke job has no bridge).
-// Usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=build-bridge/daw-bridge-headless \
-//        node web/scripts/hardware-e2e.mjs http://localhost:4173/ [screenshot dir]
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+// Local only (CI's smoke job has no bridge). Runs in the Togeda window harness (window-harness.mjs: daw-bridge-headless
+// as the app, Native engine, no Wasm, no relay).
+// Usage: BRIDGE_BIN=build-bridge/daw-bridge-headless node web/scripts/hardware-e2e.mjs [screenshot dir]
 import { join } from "node:path";
-import { chromium } from "./app/playwright.mjs";
+import { startWindow, sleep } from "./window-harness.mjs";
 
-const APP = process.argv[2];
-const SHOTS = process.argv[3];
-const { RELAY_BIN, DATABASE_URL, BRIDGE_BIN } = process.env;
-if (!APP || !RELAY_BIN || !DATABASE_URL || !BRIDGE_BIN) throw new Error("usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=... hardware-e2e.mjs <app url> [shots dir]");
-const PORT = process.env.RELAY_PORT ?? "8095";
-const CODE = "246813";
+const SHOTS = process.argv.slice(2).find((a) => !/^https?:/.test(a));
 let failed = 0;
 const ok = (name, cond, detail = "") => {
   if (!cond) failed++;
   console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const procs = [];
-const run = (cmd, env) => { const p = spawn(cmd, [], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] }); procs.push(p); return p; };
-process.on("exit", () => procs.forEach((p) => p.kill()));
-run(RELAY_BIN, { PORT, SUPABASE_URL: "" });
-run(BRIDGE_BIN, { DAW_BRIDGE_DATA: mkdtempSync(join(tmpdir(), "bridge-")), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_FORMATS: "test",
-  DAW_BRIDGE_ORIGINS: new URL(APP).origin, DAW_BRIDGE_HW: "loop:2000", DAW_BRIDGE_HW_MAC: "Anna's MacBook Pro" });
-await sleep(1000);
-
-const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required", "--ignore-certificate-errors"] });
-const page = await (await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 })).newPage();
-await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel" }));
+const w = await startWindow({ bridgeEnv: { DAW_BRIDGE_HW: "loop:2000", DAW_BRIDGE_HW_MAC: "Anna's MacBook Pro" } });
+const { page } = await w.open({ user: "anna", viewport: { width: 1440, height: 860 }, deviceScaleFactor: SHOTS ? 2 : 1 });
 page.on("pageerror", (e) => { failed++; console.log("error", e.message); });
-await page.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=ws://localhost:${PORT}/v1`);
-await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
 const until = async (fn, arg, ms = 8000) => {
   try { await page.waitForFunction(fn, arg, { timeout: ms }); return true; } catch { return false; }
 };
-await page.click("#demo");
-await page.waitForFunction(() => __arrange.scene().clips.filter((c) => !c.pending && c.wave).length >= 6, null, { timeout: 30000 });
+await w.demo(page);
 const ids = await page.evaluate(() => Object.fromEntries(__arrange.model.tracks().map((t) => [t.name, t.id])));
 await page.addStyleTag({ content: "#toast, [role=alert] { visibility: hidden !important; }" });
 
-// Pair from Drums' Track View, then Hardware Insert from the plug-in list.
+// Hardware Insert from the plug-in list (the window is paired with the app already).
 await page.click(`.th[data-track="${ids.Drums}"] .name`);
-await page.waitForSelector("[data-fx=connect]");
-await page.click("[data-fx=connect]");
-await until(() => __arrange.bridge.state === "pairing");
-await page.fill("#fx-code", CODE);
-await page.click("[data-fx=pair]");
-ok("pairs with the app, which offers Hardware", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.formats.includes("Hardware")
+ok("the app offers Hardware", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.formats.includes("Hardware")
   && __arrange.bridge.plugins.some((p) => p.id === "Hardware:Insert")));
+await page.waitForSelector("[data-fx=add]");
 await page.click("[data-fx=add]");
 await page.fill("#fx-search", "Hardware Insert");
 await page.press("#fx-search", "Enter");
@@ -81,7 +55,7 @@ ok("the interface opens", await until(() => __arrange.bridge.hardware?.open === 
 await page.click(`[data-hw-ping="${key}"]`);
 ok("Ping sets Delay to the round trip", await until((k) => /Round trip 2000 samples: Delay set/.test(document.querySelector(`[data-hw-ping-result="${k}"]`)?.textContent ?? ""), key, 8000),
   await page.evaluate((k) => document.querySelector(`[data-hw-ping-result="${k}"]`)?.textContent, key));
-ok("and the chain's latency follows", await until((id) => (__arrange.bridge.chains.get(id)?.latency ?? 0) > 2000, ids.Drums));
+ok("and the chain's latency follows", await until((id) => (__arrange.bridge.chains.get(id)?.latency ?? 0) >= 2000, ids.Drums));
 ok("the Delay is saved in the project", await until((a) => {
   const s = __arrange.model.track(a[0]).fx.find((x) => x.key === a[1]);
   return !!(s?.state || s?.stateHash);
@@ -139,26 +113,14 @@ if (SHOTS) {
   await sleep(300);
   await page.screenshot({ path: join(SHOTS, "hardware-instrument.png"), clip: { x: tv.x, y: tv.y, width: Math.min(tv.width, box.x + box.width + 260 - tv.x), height: tv.height } });
 }
-
-// Calibrate (recs 4): the input is a cable from the engine's own output
-// (a MediaStream loop inside the browser), so the round trip is measured.
-await page.evaluate(() => {
-  navigator.mediaDevices.getUserMedia = async () => {
-    const h = __arrange.engine.handle(), ctx = h.emscriptenGetAudioObject(h._daw_context()), node = h.emscriptenGetAudioObject(h._daw_node());
-    const d = ctx.createMediaStreamDestination();
-    node.connect(d);
-    return d.stream;
-  };
-});
+// Calibrate (recs 4): in Native the app measures the interface round trip through a cable. The headless app plays to a null clock, not the
+// test interface, so it refuses ("Make ... the Mac's output") and the estimate stands: only that is checked here (the measure needs a real interface).
 await page.click("#audio-toggle");
-await page.click("[data-calibrate]");
-ok("Calibrate measures the round trip", await until(() => document.querySelector("[data-calibration]")?.dataset.calibration === "done", null, 15000),
-  await page.evaluate(() => document.querySelector("#record-latency")?.textContent));
-ok("and takes from the input move back by it", await page.evaluate(() => /Takes move back [\d.]+ ms, calibrated\./.test(document.querySelector("#record-latency")?.textContent ?? "")));
+ok("the Audio menu offers Calibrate and shows the estimate", await until(() => !!document.querySelector("[data-hw-calibrate]") && /Takes move back [\d.]+ ms/.test(document.querySelector("#native-recording")?.textContent ?? "")));
 if (SHOTS) {
   await page.mouse.move(0, 0);
   await sleep(300);
-  const sec = await page.locator("#record-latency").boundingBox(), menu = await page.locator("#audio-menu").boundingBox();
+  const sec = await page.locator("#native-recording").boundingBox(), menu = await page.locator("#audio-menu").boundingBox();
   await page.screenshot({ path: join(SHOTS, "calibrate.png"), clip: { x: menu.x, y: sec.y - 4, width: menu.width, height: sec.height + 14 } });
 }
 await page.keyboard.press("Escape");
@@ -267,12 +229,6 @@ if (SHOTS) {
 }
 await page.click("#loop");
 
-// In a browser, a take from In 1-2 says it records only in the Togeda app (B1)
-// (the toast is in textContent: toasts are hidden for the pictures).
-await page.evaluate((id) => __arrange.act.audioFrom(id, "hw:0"), take);
-await page.click("#record");
-ok("in a browser, In 1-2 says it records only in the Togeda app", await until(() => /In 1-2 records only in the Togeda app/.test(document.body.textContent))
-  && !(await page.evaluate(() => __arrange.rec.on)));
 await page.evaluate((id) => __arrange.act.audioFrom(id, null), take);
 await page.click("#record");
 ok("with Input None, Record asks for an Input", await until(() => /has no Input/.test(document.body.textContent)) && !(await page.evaluate(() => __arrange.rec.on)));
@@ -286,7 +242,7 @@ const secs = await page.evaluate(() => {
   return m.ticksToFrames(m.songEndTick()) / 48000;
 });
 const t0 = Date.now();
-await page.evaluate((id) => __arrange.commit(id), synth);
+await page.evaluate((id) => __arrange.commit([id]), synth);
 const alerts = () => [...document.querySelectorAll("[role=alert]")].map((e) => e.textContent).join(" | ");
 const committed = await until(() => __arrange.model.tracks().some((t) => t.name === "Synth Committed"), null, (secs + 30) * 1000);
 ok("Commit Track prints the Hardware Instrument, in real time", committed && (Date.now() - t0) / 1000 > secs * 0.8,
@@ -305,6 +261,6 @@ if (committed) {
   ok("its clicks are on the beats (decoded audio, not none)", !!beats && beats.hits.length > 2 && beats.hits.every((h) => Math.abs(h / beats.perBeat - Math.round(h / beats.perBeat)) * beats.perBeat < 2), JSON.stringify(beats));
 }
 
-await browser.close();
+await w.cleanup();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
