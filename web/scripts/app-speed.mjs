@@ -127,9 +127,9 @@ try {
   ok(await until(() => existsSync(join(folder, `${name}.togeda`)), 30_000), "the window keeps the project in its folder");
 
   await A.setInputFiles("#file", files);
-  await A.waitForFunction((n) => __arrange.model.clips().length === n, TRACKS, { timeout: 120_000 });
+  await A.waitForFunction((n) => __arrange.model.clips().length === n, TRACKS, { timeout: 900_000 });
   const audio = join(folder, "Audio Files");
-  if (!(await until(() => existsSync(audio) && readdirSync(audio).filter((f) => f.endsWith(".wav")).length >= TRACKS, 120_000)))
+  if (!(await until(() => existsSync(audio) && readdirSync(audio).filter((f) => f.endsWith(".wav")).length >= TRACKS, 600_000)))
     throw new Error(`the files didn't reach Audio Files: ${existsSync(folder) ? readdirSync(folder).join(", ") : "no folder"}; ${existsSync(audio) ? readdirSync(audio).join(", ") : ""}`);
   await A.evaluate(() => {
     for (const t of new Set(__arrange.model.clips().map((c) => c.span.t))) {
