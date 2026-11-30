@@ -176,7 +176,8 @@ export async function fold(mainPath: string, others: string[], o: { dry: boolean
   const mainName = basename(main);
   const fam = lookAlikes([{ id: main, name: mainName, at: 0 }, ...dirs.map((d, i) => ({ id: d, name: basename(d), at: i + 1 }))]).find((f) => f.main.id === main || f.others.some((x) => x.id === main));
   // Ids taken: the main's, its alternatives', and each folded one's as it is planned.
-  const ids = new Set<string>([mainParts.project, ...alternativesIn(main).map((a) => a.note?.project ?? "").filter(Boolean)]);
+  const ids = new Set<string>([mainParts.project]);
+  for (const a of alternativesIn(main)) { const had = a.note?.project ?? (await projectIdOf(a.file)); if (had) ids.add(had); }
   const mainHashes = new Map<string, string>();
   const audioDir = join(main, "Audio Files");
   if (existsSync(audioDir)) for (const n of readdirSync(audioDir)) {
@@ -241,9 +242,12 @@ export async function fold(mainPath: string, others: string[], o: { dry: boolean
       const an = freeName(main, a.name), to = join(main, "Alternatives", an);
       renameSync(a.dir, to);
       if (basename(a.file) !== `${an}.togeda`) renameSync(join(to, basename(a.file)), join(to, `${an}.togeda`));
-      const had = a.note?.project ?? (await projectIdOf(join(to, `${an}.togeda`)));
+      const file = join(to, `${an}.togeda`), ap = await readSongFile(new Uint8Array(readFileSync(file)));
+      const had = a.note?.project ?? ap.project;
       const aid = had && !ids.has(had) ? had : randomUUID();
       ids.add(aid);
+      // A new id goes in the file too, so the note and the .togeda name the same project.
+      if (ap.project !== aid) writeFileSync(file, new Uint8Array(await songFileBlob({ project: aid, name: an, song: ap.song, comments: ap.comments, plugins: ap.plugins, versions: ap.versions }).arrayBuffer()));
       writeNote(to, { project: aid, altOf: mainParts.project, name: an });
     }
     step.trash = toTrash(d);

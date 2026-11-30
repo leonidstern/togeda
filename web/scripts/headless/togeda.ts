@@ -7846,7 +7846,7 @@ async function runCommand(argv: string[], stdin?: () => string): Promise<string>
       const at = pair.lastIndexOf("=");
       if (at > 0 && pair.slice(at + 1).trim()) names[basename(pair.slice(0, at).trim())] = pair.slice(at + 1).trim();
     }
-    const main = mainDirOf(resolve(into));
+    const main = mainDirOf(dirname(mainFileOf(into)));
     const steps = await fold(into, others.map((p) => resolve(p)), { dry, names, open: windowHas });
     if (asJson) return text(steps);
     return [`${dry ? "Would fold" : "Folded"} into ${basename(main)}:`, ...steps.map((x) => `  ${foldLine(x, dry)}`),
