@@ -51,6 +51,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 try { enableCompileCache?.(join(homedir(), ".togeda", "cache", "v8")); } catch { /* an older Node */ }
+// Where the person is (now.mjs): no bundle, no serve.
+if (["now", "wait", "hooks", "hook"].includes(process.argv[2])) {
+  const { main } = await import("./now.mjs");
+  try { const out = await main(process.argv.slice(2)); if (out) process.stdout.write(out + "\\n"); }
+  catch (e) { process.stderr.write(\`\${e?.message ?? e}\\n\`); process.exitCode = 1; }
+  process.exit(process.exitCode ?? 0);
+}
 // A running \`togeda serve\` of this same package takes the command (client.mjs): no start, projects already open.
 {
   const { viaServe, startServe } = await import("./client.mjs");
@@ -105,7 +112,7 @@ writeFileSync(join(out, "package.json"), `${JSON.stringify({
   name: "@leonidstern/togeda", version,
   description: "Togeda's headless command line: make, edit, mix and bounce Togeda projects from a terminal or an AI agent, no app or window",
   type: "module", bin: { togeda: "togeda.mjs" },
-  files: ["togeda.mjs", "togeda-main.mjs", "client.mjs", "vendor/", "SKILL.md", "README.md", "LICENSE"],
+  files: ["togeda.mjs", "togeda-main.mjs", "client.mjs", "now.mjs", "vendor/", "SKILL.md", "README.md", "LICENSE"],
   optionalDependencies: Object.fromEntries(bins.map(([p]) => [`@leonidstern/togeda-${p}`, version])),
   os: [...new Set(bins.map(([p]) => p.split("-")[0]))], engines: { node: ">=20" },
   keywords: ["togeda", "daw", "music", "audio", "agent", "cli", "headless", "mix", "midi"],
@@ -117,6 +124,7 @@ writeFileSync(join(out, "package.json"), `${JSON.stringify({
 
 copyFileSync(join(ROOT, ".claude", "skills", "togeda", "SKILL.md"), join(out, "SKILL.md"));
 copyFileSync(join(HERE, "client.mjs"), join(out, "client.mjs"));
+copyFileSync(join(HERE, "now.mjs"), join(out, "now.mjs"));
 copyFileSync(join(HERE, "package", "README.md"), join(out, "README.md"));
 copyFileSync(join(HERE, "package", "LICENSE"), join(out, "LICENSE"));
 // The public repo's issue forms (not in the npm package: `files` leaves .github out).

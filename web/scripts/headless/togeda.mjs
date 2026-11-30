@@ -14,6 +14,17 @@ const meta = join(HERE, ".build", "inputs.json");
 // a new bundle compiles again): about 7 ms off each command's start.
 enableCompileCache?.(join(HERE, ".build", "cache"));
 
+// Where the person is (now.mjs: now, wait, hooks, hook): plain Node, no bundle and no serve, so Claude Code's
+// hooks and a waiting agent start in milliseconds.
+if (["now", "wait", "hooks", "hook"].includes(process.argv[2])) {
+  const { main } = await import("./now.mjs");
+  try {
+    const out = await main(process.argv.slice(2));
+    if (out) process.stdout.write(out + "\n");
+  } catch (e) { process.stderr.write(`${e?.message ?? e}\n`); process.exitCode = 1; }
+  process.exit(process.exitCode ?? 0);
+}
+
 async function fresh() {
   if (!existsSync(out) || !existsSync(meta)) return false;
   const { inputs } = JSON.parse((await import("node:fs")).readFileSync(meta, "utf8"));

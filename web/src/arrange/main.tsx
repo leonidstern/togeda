@@ -9019,11 +9019,28 @@ onAgentAsk(async (p, body) => {
   }
   throw new Error(`no ask "${String(body.op)}"`);
 });
+// Agents keep up (Leo 2026-11-30, "do recs" on keeping Claude in sync): `open` when a project comes up here, `view`,
+// comments with their words, selections with clip names, so `togeda now` and `togeda wait` (headless/now.mjs) can
+// say where the person is without asking.
+function newestComment(): { thread: string; by: string; text: string } | null {
+  let best: { at: number; thread: string; by: string; text: string } | null = null;
+  for (const t of collab?.threads() ?? []) {
+    for (const x of [t, ...t.replies]) {
+      if (x.deleted) continue;
+      const at = ("editedAt" in x && x.editedAt) || x.at;
+      if (!best || at > best.at) best = { at, thread: t.id, by: x.author, text: x.body.slice(0, 400) };
+    }
+  }
+  return best && { thread: best.thread, by: best.by, text: best.text };
+}
 {
   let lastSel = "", lastPlay = false, lastBar = "", editTimer = 0, docSeen: unknown = null, commentsSeen: unknown = null, commentTimer = 0;
+  let lastOpen = "", lastView = "";
   const say = (e: Record<string, unknown>) => { if (inApp && bridge.state === "ready" && songFolderShown(project)) bridge.songEvent(project, e); };
   setInterval(() => {
     if (!inApp || bridge.state !== "ready" || !sync || !songFolderShown(project)) return;
+    if (lastOpen !== project) { lastOpen = project; lastView = st.view; say({ t: "open", name: (model.meta.get("name") as string) || projectName(), view: st.view }); }
+    if (lastView !== st.view) { lastView = st.view; say({ t: "view", view: st.view }); }
     // Your edits: one event a burst, with Undo's name for it.
     if (docSeen !== sync.doc) {
       docSeen = sync.doc;
@@ -9038,14 +9055,14 @@ onAgentAsk(async (p, body) => {
       commentsSeen = cdoc;
       (cdoc as unknown as { subscribeLocalUpdates?: (f: () => void) => unknown }).subscribeLocalUpdates?.(() => {
         clearTimeout(commentTimer);
-        commentTimer = window.setTimeout(() => say({ t: "comment" }), 400);
+        commentTimer = window.setTimeout(() => say({ t: "comment", ...(newestComment() ?? {}) }), 400);
       });
     }
     const playing = engine.playing(), at = barText(playing ? playheadTick() : st.stopTick).split(".")[0];
     if (playing !== lastPlay) { say({ t: playing ? "play" : "stop", bar: at }); lastPlay = playing; lastBar = at; }
     else if (playing && at !== lastBar) { say({ t: "position", bar: at }); lastBar = at; }
     const sel = JSON.stringify([st.selection, st.range, st.noteSel.ids.length, selectedTracks()]);
-    if (sel !== lastSel) { lastSel = sel; const n = selectionNow(); say({ t: "select", tracks: n.tracks, range: n.range, clips: n.clips.length, notes: n.notes?.count ?? 0 }); }
+    if (sel !== lastSel) { lastSel = sel; const n = selectionNow(); say({ t: "select", tracks: n.tracks, range: n.range, clips: n.clips.length, names: n.clips.slice(0, 6).map((c) => `${c.name} (${c.track} ${c.from})`), notes: n.notes?.count ?? 0 }); }
   }, 250);
 }
 

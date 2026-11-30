@@ -76,7 +76,15 @@ headless on their Mac with one tool, this command line, and no web tools.
   `togeda show <project> 17-25 [--track Bass] [--play]` selects bars in their
   window, scrolls there and plays them: say "listen here" with it. `togeda
   watch <project> --window` streams their edits, comments, play and stop and
-  selection as they happen. Your edits mark where you are in their window in
+  selection as they happen.
+- **Keep up with the person:** `togeda now` (no project needed) says which
+  project is open, the view, the selection, the playhead and their last moves;
+  read it first and again whenever you're unsure where they are. Run `togeda
+  wait --bg` in the background: it ends with their next move (an edit, a
+  comment with its words, a selection, play or stop, another project) and says
+  `now` with it; run it again after each. `togeda hooks install` (once, on
+  their Mac) makes Claude Code read `now` at every session start and
+  compaction and add a line of it to each of their messages. Your edits mark where you are in their window in
   your color.
 
 ## How things are written
@@ -121,7 +129,7 @@ headless on their Mac with one tool, this command line, and no web tools.
 | Find sounds | `sounds kick 808` (your Places, ~/Music, ~/Splice) · `--bpm 124 --key Am --max 8` · `--tempo` (as heard: the name's tempo only when the audio doesn't say) · `--import <p> --pick 1,3 --at 9` (loops follow the project's tempo and key as heard, not as named, and say when the name was wrong; the key when Project Settings has a scale (`scale <p> "E minor"`); `--no-warp`, `--no-key` keep them as they are) |
 | Loops from recordings | `loop jam.wav` (a long recording's 1-16 bar loops, best seam first: beat 1 by where chords and kicks change, bar lines moved onto the hits, seams lined up; tail cut or carried in, level, tone, chord, click, drift, repeats; `--beats 3` for 3/4) · `loop --in recs --save Loops` (every take's best loops as seamless WAVs named with bars, BPM and key, then `sounds --in Loops`) · `loop jam.wav --import <p> --pick 2` · `loop <p> '#id'` and `loop <p> '#id' --pick 1 [--times 4 \| --to 33] [--xf 15] [--track …] [--at …]` (the loop as a clip on its own track, warped to exactly its bars with a marker on each bar line, repeats crossfaded from the audio before it; `--wrap` lets a ringing tail play on over each seam). Use this, not split and copy by hand, for any loop cut from a take |
 | Look back | `diff <p>` (what the last run changed) · `--runs 3` · `--since 10m` · `history <p>` |
-| Follow the person | `watch <p>` (their edits and other agents' as they happen) · `watch <p> --once --timeout 600` (wait for their next edit) |
+| Follow the person | `now` (where they are) · `wait --bg` (their next move) · `watch <p>` (their edits and other agents' as they happen) · `watch <p> --once --timeout 600` (wait for their next edit) |
 
 Every command takes `--dry-run` (says what it would change, saves nothing)
 and `--json` (one answer: `{ok, command, result, changes}`, or

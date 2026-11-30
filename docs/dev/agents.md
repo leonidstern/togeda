@@ -299,6 +299,27 @@ Its Revert takes the whole build back. Runs after that are an edit each (Leo
 Bars are written as the page writes them (5, 5.1.1); tracks by name, number
 or id; clips by `#id`.
 
+**Keeping up** (Leo 2026-11-30, "do recs" on "it lost almost immediately where
+we were"): an agent beside the window knows where the person is without asking.
+`togeda now` (no project: the one open in the window, else the one last open)
+reads the folder's heartbeat and `.togeda-events.jsonl` from the window's last
+`open`: the project, view, selection in words (track and clip names), playhead,
+unsaved edits and the last 12 moves. `togeda wait [--bg]` ends with the person's
+next move (`open`, `view`, `edit`, `comment` with its words, `select`, `play`,
+`stop`; never the bar ticking by), once 0.6 s pass with nothing newer, and
+follows another project the window opens; a mark per Claude Code session (or
+`TOGEDA_WAIT_KEY`) in `~/.togeda/seen/` keeps a move made between two waits from
+being lost or said twice. `--bg` has no time limit (run it in the background,
+as labit's `wait --bg`); without it a wait ends after 50 s. `togeda hooks
+install` puts two Claude Code hooks in `~/.claude/settings.json` (`remove`,
+`show`): SessionStart (start, resume, clear, compact) adds `now` and how to keep
+up, UserPromptSubmit adds one line ("Togeda now: … · since your last turn: 2
+edits (Split, Fade In)"), both silent while no project is open. All of it is
+`web/scripts/headless/now.mjs`, plain Node the launcher runs before any bundle
+or serve (about 30 ms); the window's new event fields (`open`, `view`, comment
+`by`/`text`/`thread`, select `names`) come with the web build, no app release.
+Test: `web/scripts/agent-now-test.mjs` (local-tests).
+
 The bounce is the same audio as the app's Export: sample for sample on a
 mix without plug-ins, warped clips included (their renders made with
 `daw::media::renderClip`, as the app's engine makes them).

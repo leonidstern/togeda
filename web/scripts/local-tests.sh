@@ -426,6 +426,8 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
   # MIDI torture (Leo 2026-11-28): random edits by the thousand, merges, aliases, big clips, .mid fuzz, 16 agents
   # writing one project at once; no browser or server (about 40 s).
   run_e2e midi-torture-test
+  # Keeping up (Leo 2026-11-30): togeda now, wait and the Claude Code hooks on a made-up window (about 3 s).
+  run_e2e agent-now-test
   # CLI gaps (Leo 2026-11-29): route, group, VCA, mix groups, tempo map, Insert/Delete Time, conform; commit where
   # togeda-render and the plug-in host are built (about 10 s).
   run_e2e cli-gaps-test

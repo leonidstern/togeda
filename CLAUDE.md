@@ -922,6 +922,10 @@ follow, add one line here in the same PR.
   person selected), `togeda show <bars> [--track] [--play]`, `togeda watch
   --window` (their edits, comments, play, selection live) and an agent cursor
   in its color where it last changed something.
+  Keeping up (Leo 2026-11-30, "do recs": "it lost almost immediately where we were"): `togeda now` (where
+  the person is: project, view, selection, playhead, last moves), `togeda wait --bg` (ends with their next move,
+  as labit's wait), `togeda hooks install` (Claude Code reads `now` at session start and compaction, a line with
+  each message); headless/now.mjs, no app change.
   docs/dev/agents.md.
   An agent's picture shows by itself (Leo 2026-11-28, "build it"): `togeda
   picture --attach` copies the video into the project folder's Picture/ and
