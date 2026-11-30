@@ -407,6 +407,17 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   `setState {track, key, data, params}` gives new settings to the playing
   plug-in (Load Preset of the same plug-in, Compare, Undo); the hello's
   `can` lists it and `liveTrack` for the page to check.
+- Preset surfing (Leo 2026-11-30, web/src/arrange/surf.ts): `presets` lists
+  a slot's own presets (factory and preset files), `loadPreset {i}` loads one
+  into the playing copy and answers `presetLoaded` (its settings, as `state`),
+  and `setState` answers `stateSet {ok, latency}` (one handler, for live edits,
+  surfing's steps and Back, and the sound map's kept chains). On a Mac,
+  `library {product}` lists a Spectrasonics library's patches from its own
+  files (`core/Library.h`, `[folder, name]`, read once on a thread) and
+  `libraryPatch {track, key, product, folder, name}` puts one into part 1 of
+  the playing Audio Unit's settings (data0 of its property list); the hello's
+  `can` lists `library`. No sound map is read. Tests: `library-test`,
+  bridge-e2e, web/scripts/preset-surf-e2e.mjs.
 - Live edits 2 (Leo 2026-11-29, "do recs" 1-9 on the second page): the
   page's focus adds every track a touched one plays or sends into
   (`Engine.downstream`), and the Browser worker leads focused links by

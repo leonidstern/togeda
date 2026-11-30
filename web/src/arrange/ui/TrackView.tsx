@@ -25,6 +25,7 @@ import { DRAG } from "../browser";
 import { collectionsOf, useCollections } from "../collections";
 import { collectionEntries, collectionKey, CollectionDots } from "./Collections";
 import { chainDrag, dropOnChain, PresetLine, useCardPresets, usePresetHost } from "./Presets";
+import { SurfLine } from "./Surf";
 import { fmtLatency } from "../latency";
 import { BRIDGE, BRIDGE_DOWNLOAD, BRIDGE_GET, BRIDGE_START, BRIDGE_TITLE, BRIDGE_ZIP } from "../bridge/name";
 import { inApp } from "../../app";
@@ -621,6 +622,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
           <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-white/6 "><Dots /></Button>
         </ButtonMenu>
       </div>
+      {!hwCard && <SurfLine t={t} s={s} />}
       {badge && (
         <div data-fx-badge={s.key} className={cx("flex-none flex items-center gap-1 px-1.5 py-0.5 text-xs leading-[14px]", warn ? "bg-orange/14 text-orange" : "bg-white/6 text-text2")}
           data-info={stopped ? `${s.name} stopped working in ${BRIDGE} (${status?.error ?? "an error while processing"}). The track plays without it, in time. Reload makes it again from the project's settings.` : undefined}>

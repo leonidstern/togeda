@@ -1,9 +1,9 @@
 // Presets on the device (Leo 2026-10-29: design A of the UX round, as Pro
 // Tools' and Logic's headers): in each rack's title bar, ‹ and › step
 // through your rack presets, the name opens the preset menu, Compare plays
-// the preset as loaded and back, and the arrow saves it. A plug-in card has
-// no preset line (Leo 2026-10-29, "keep only ability to save users presets
-// there"): its ··· menu loads your presets for it and saves a new one.
+// the preset as loaded and back, and the arrow saves it. A plug-in card's
+// ··· menu loads your presets for it and saves a new one; its sound line
+// (./Surf.tsx, Leo 2026-11-30) surfs its sounds.
 // Data: ../presets.ts.
 
 import { useState, type ReactNode } from "react";

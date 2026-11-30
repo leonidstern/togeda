@@ -196,6 +196,10 @@ the slot in view, above the mixer), **Return** launches the
 selected slot or scene, **Delete** removes the selected clips and **Esc**
 deselects.
 
+In a plug-in card's sound list ([Surf sounds](08-mixing.md#surf-sounds)),
+**↑** and **↓** play the next sound, **Return** keeps it and **Esc** goes back
+to the sound from before.
+
 ## Mouse
 
 | Action | How |
@@ -229,6 +233,7 @@ deselects.
 | Draw automation freehand | Option+drag on a lane |
 | Show a clip in Clip View | Double-click the clip |
 | Rename the project | Double-click its name in the toolbar |
+| Surf a plug-in's sounds | Click its sound line's name, then ↑ ↓ play, Return keeps, Esc goes back |
 | Change a knob, fader or box | Drag up or down (Shift or Cmd: fine), or scroll over it |
 | Reset a knob, fader or box | Double-click or Option-click it |
 | More actions | Right-click (or Control-click on a Mac) |

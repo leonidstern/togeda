@@ -191,6 +191,26 @@ try {
     ok(p.id === "gain", "parameter changes carry the parameter's id");
     ok(st.params?.some((x) => x.id === "gain" && x.name === "Gain" && x.text === "1.00x"),
       `state comes with parameter names and shown values: ${JSON.stringify(st.params)}`);
+    // Preset surfing (Leo 2026-11-30): the plug-in's own presets, one loaded into the playing copy (its settings come
+    // back), the settings from before put back with setState (one handler: it answers ok and the latency), and a
+    // library ask that names no patch fails with a message, by its request.
+    b.send({ t: "presets", track: "t1", key: "b", req: 71 });
+    const pl = await b.next((m) => (m.t === "presets" && m.req === 71) || m.t === "error");
+    ok(pl.list?.map((x) => x.name).join(",") === "Unity,Half", `its own presets listed: ${JSON.stringify(pl.list ?? pl)}`);
+    b.send({ t: "loadPreset", track: "t1", key: "b", i: 1, req: 72 });
+    const ld = await b.next((m) => (m.t === "presetLoaded" && m.req === 72) || m.t === "error");
+    ok(ld.t === "presetLoaded" && ld.data && ld.data !== st.data, `a preset loads into the playing copy: ${ld.t}`);
+    b.send({ t: "setState", track: "t1", key: "b", data: st.data, params: { gain: 0.5 } });
+    const ss = await b.next((m) => (m.t === "stateSet" && m.key === "b") || m.t === "error");
+    ok(ss.t === "stateSet" && ss.ok === true && typeof ss.latency === "number", `back to the settings before: ${JSON.stringify(ss)}`);
+    b.send({ t: "state", track: "t1", key: "b" });
+    ok((await b.msg("state")).data === st.data, "the settings before are back");
+    b.send({ t: "library", product: "Omnisphere", req: 73 });
+    const lib = await b.next((m) => (m.t === "library" && m.req === 73) || m.t === "error");
+    ok(Array.isArray(lib.list), `a library lists (empty without one): ${lib.list?.length ?? lib.message}`);
+    b.send({ t: "libraryPatch", track: "t1", key: "b", product: "Omnisphere", folder: "None", name: "Nothing", req: 74 });
+    const lp = await b.next((m) => (m.t === "error" && m.req === 74) || (m.t === "presetLoaded" && m.req === 74));
+    ok(lp.t === "error" && /isn't in Omnisphere's library/.test(lp.message ?? ""), `a patch not there fails: ${lp.message}`);
     // Values from the project, by id: live, and on top of the state blob at load.
     b.send({ t: "set", track: "t1", key: "b", id: "gain", v: 0.75 });
     const byId = await b.next((m) => (m.t === "param" && m.v === 0.75) || m.t === "error");

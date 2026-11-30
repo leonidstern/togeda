@@ -1,4 +1,5 @@
 #include "Bridge.h"
+#include "Library.h"
 
 #include <mbedtls/md.h>
 #ifdef _WIN32
@@ -668,6 +669,9 @@ void Bridge::onOpen(Connection::Ptr c) {
               // What this app does that older ones don't, for the page to check.
               {"can", [this] {
                    json can = json::array({"setState", "liveTrack"});
+#ifdef __APPLE__
+                   can.push_back("library");  // Spectrasonics patches from the library files (core/Library.h)
+#endif
                    if (platform_.download) can.push_back("songDownload");
                    if (platform_.playableCopy) can.push_back("songPlayableCopy");
                    return can;
@@ -813,6 +817,27 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     if (handleNative(sp, t, msg)) return;
     if (handleMidi(sp, t, msg)) return;
     if (handleHardware(sp, t, msg)) return;
+
+    // A Spectrasonics library's patches, read from the person's own library files (preset surfing on a card, Leo
+    // 2026-11-30; core/Library.h): folder and name of each, read once on a thread and kept.
+    if (t == "library") {
+        const std::string product = str(msg, "product", 40);
+        if (!library::known(product)) return fail("no-library", product + " has no library Togeda reads.");
+        const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json();
+        std::weak_ptr<Session> weak = sp;
+        std::thread([this, weak, onMain = onMain_, product, req] {
+            auto all = library::patches(product);
+            auto m = std::make_shared<json>(json{{"t", "library"}, {"product", product}});
+            json list = json::array();
+            for (const auto& p : *all) list.push_back(json::array({p.folder, p.name}));
+            (*m)["list"] = std::move(list);
+            if (!req.is_null()) (*m)["req"] = req;
+            onMain([this, weak, m] {
+                if (auto s2 = weak.lock()) send(*s2, *m);
+            });
+        }).detach();
+        return;
+    }
 
     const std::string track = str(msg, "track", 100);
     if (track.empty()) return fail("bad-request", "missing track");
@@ -995,19 +1020,24 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
             return m;
         });
     }
-    // Settings put into a plug-in already loaded (the sound map, Leo 2026-11-29 "speed up"): a new Omnisphere
-    // patch into a chain kept open between prints, so the plug-in isn't made again for each one. Between prints
-    // only: nothing plays through the chain while it loads.
-    if (t == "setState") {
-        std::vector<uint8_t> st;
-        if (msg.contains("data") && msg["data"].is_string()) {
-            const auto& b64 = msg["data"].get_ref<const std::string&>();
-            if (b64.size() <= kMaxState * 4 / 3 + 4) base64Decode(b64, st);
-        }
-        const bool ok = !st.empty() && p.setState(st);
-        json m = {{"t", "stateSet"}, {"track", track}, {"key", key}, {"ok", ok}, {"latency", p.latency()}};
-        if (msg.contains("req") && msg["req"].is_number_integer()) m["req"] = msg["req"];
-        return send(s, m);
+    // A patch from the person's Spectrasonics library into the plug-in that plays (part 1, the others as they were):
+    // its settings come back as with Load Preset. The page keeps them only when the person keeps the sound.
+    if (t == "libraryPatch") {
+        const std::string product = str(msg, "product", 40), folder = str(msg, "folder", 1000), name = str(msg, "name", 300);
+        const int part = int(whole(msg, "part", 1, 1, 8));
+        return answer([&p, stateMessage, req, product, folder, name, part, slotName = slot->name] {
+            const auto fails = [&](const std::string& why) {
+                json e = {{"t", "error"}, {"code", "preset"}, {"for", "libraryPatch"}, {"message", why}};
+                if (!req.is_null()) e["req"] = req;
+                return e;
+            };
+            const std::string eng = library::engine(product, folder, name);
+            if (eng.empty()) return fails(name + " isn't in " + product + "'s library on this computer.");
+            auto st = p.state();
+            if (!library::editAuState(st, [&](const std::string& xml) { return library::withPatch(xml, part, eng); }) || !p.setState(st))
+                return fails(slotName + " didn't take " + name + ".");
+            return stateMessage("presetLoaded");
+        });
     }
     if (t == "loadPreset") {
         const int i = indexField(msg, "i");
@@ -1018,8 +1048,9 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
             return e;
         });
     }
-    // New settings for the plug-in that plays (Load Preset, Compare, Undo; Leo 2026-11-29, live edits): the same
-    // plug-in takes them, no new copy and no gap. The project keeps them already; only a failure answers.
+    // New settings for the plug-in that plays (Load Preset, Compare, Undo, preset surfing; Leo 2026-11-29, live
+    // edits): the same plug-in takes them, no new copy and no gap. Also the sound map's kept chains (a new Omnisphere
+    // patch between prints, web/scripts/headless/printChain.mjs), which wait for "stateSet" and its latency.
     if (t == "setState") {
         std::vector<uint8_t> data;
         if (msg.contains("data") && msg["data"].is_string()) {
@@ -1038,7 +1069,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
                 return json{{"t", "error"}, {"code", "preset"}, {"for", "setState"}, {"track", track}, {"key", key},
                             {"message", name + " didn't take those settings."}};
             for (const auto& [i, v] : values) p.setParam(i, v);
-            return json{{"t", "stateSet"}, {"track", track}, {"key", key}};
+            return json{{"t", "stateSet"}, {"track", track}, {"key", key}, {"ok", true}, {"latency", p.latency()}};
         });
     }
     if (t == "editor") {

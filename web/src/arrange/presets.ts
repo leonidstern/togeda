@@ -281,3 +281,17 @@ export async function deletePreset(e: PresetEntry) {
   void keepList();
   await sendOrKeep({ kind: "preset", method: "DELETE", path: `/v1/presets/${e.id}`, what: `Delete preset “${e.name}”` });
 }
+
+/**
+ * One of the person's plug-in presets as settings for the plug-in that plays (preset surfing, ./surf.ts): its
+ * settings (into the project's storage too, for Keep), its kept values, and the body a PresetRef keeps. Null for a rack preset or one without settings.
+ */
+export async function presetSettings(h: PresetHost, e: PresetEntry): Promise<{ data: string; values: Record<string, number>; body: PresetBody } | null> {
+  const b = await body(e);
+  const s = b.slots[0];
+  if (b.rack || b.slots.length !== 1 || !s.sh) return null;
+  await toProject(h.project(), b);
+  const data = await loadFxState(h.project(), s.sh);
+  if (!data) return null;
+  return { data, values: s.params, body: b };
+}

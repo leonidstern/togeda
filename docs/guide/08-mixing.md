@@ -330,6 +330,27 @@ settings the same way.
 
 ![A plug-in's ··· menu with its presets](images/presets-menu.png)
 
+#### Surf sounds
+
+**Hear every sound while it plays.** Under each plug-in card's title, the
+sound line steps through the plug-in's sounds and plays each one at once, with
+no gap, while the project plays. Only you hear them until you keep one.
+
+![Surfing a plug-in's sounds](images/surf-list.png)
+
+- **‹** and **›** play the previous and next sound. The name opens the list.
+- The list shows **Its Presets** (the plug-in's own presets and preset files)
+  and **Mine** (your presets for it). Omnisphere, Keyscape and Trilian in the
+  Togeda app on a Mac also show **Library**: every patch in your own library,
+  by folder, read straight from its files.
+- Type to search. **↑** and **↓** play the next sound, **Return** keeps it,
+  **Esc** goes back, and a click outside keeps it.
+- **Keep** puts the sound into the project for everyone, as one Undo step.
+  **Back** plays the sound from before, and the project never changed.
+- **Before surfing**, at the top of the list, is the plug-in as it was when
+  you started, your own changes included. It stays after you keep another
+  sound, so you can always go back to it.
+
 - A rack preset keeps every plug-in's settings and the macros with their
   names, values and mappings. A preset never holds the track's volume, sends
   or automation.
