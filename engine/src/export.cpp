@@ -19,7 +19,12 @@ int64_t exportLength(const Snapshot& s) {
 }
 
 int trackChannels(const Snapshot& s, int track) {
-    if (track >= 0 && track < int(s.tracks.size()) && s.tracks[std::size_t(track)].ret >= 0) return 2;
+    if (track < 0 || track >= int(s.tracks.size())) return 1;
+    // A return, or a track through plug-ins (their output is stereo), or an instrument's notes (the slice check of
+    // 2026-11-30: a kit's stem kept only its left side).
+    if (s.tracks[std::size_t(track)].ret >= 0 || s.tracks[std::size_t(track)].link >= 0) return 2;
+    for (const NotePlay& n : s.notes)
+        if (n.track == track && n.out) return 2;
     for (const ClipPlay& c : s.clips) {
         if (c.track != track || c.channel >= 0) continue;
         if (c.source < 0 || c.source >= int(s.sources.size())) continue;  // missing audio

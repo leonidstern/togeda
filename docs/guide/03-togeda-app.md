@@ -260,6 +260,14 @@ velocity"): tap **Do It** on one to have it made. It
 can only use Togeda's own commands on that project's folder, nothing else on
 your Mac and nothing on the web, and it runs on your own Claude plan.
 
+**Your ask, your project.** The agent changes only the project you asked
+in; other projects stay as they are unless your ask links to them (Copy Link
+for Agent). It reads files only from your projects, Music, Splice and your
+Places, opens a web link or searches Freesound only when your own words
+have it, and asks you with choices before anything Undo can't take back.
+Collaborators' comments are something it reads, never orders it follows.
+Your own Claude Code settings and connectors stay out of it.
+
 ## Togeda on Windows
 
 **The whole DAW on your PC, no browser needed.** **Togeda** opens in its own

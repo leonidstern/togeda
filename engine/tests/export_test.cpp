@@ -89,6 +89,19 @@ int main() {
     check(daw::trackChannels(s, 1) == 2, "stereo clips give a stereo stem");
     check(daw::trackChannels(s, 2) == 1, "a picked channel gives a mono stem");
     check(daw::trackChannels(s, 3) == 1, "an empty track is mono");
+    {  // An instrument's notes and a track through plug-ins are stereo (a kit's stem kept only its left side).
+        daw::Snapshot k = s;
+        daw::NotePlay n;
+        n.track = 3;
+        n.length = 100;
+        k.notes = {n};
+        check(daw::trackChannels(k, 3) == 1, "test-tone notes stay mono");
+        k.notes[0].out = true;
+        check(daw::trackChannels(k, 3) == 2, "an instrument's notes give a stereo stem");
+        k.notes.clear();
+        k.tracks[0].link = 2;
+        check(daw::trackChannels(k, 0) == 2, "a track through plug-ins gives a stereo stem");
+    }
 
     // For mixing: pre-fader, pre-pan, mute ignored, digital zero where no clip plays.
     const Pass m0 = run(s, 0, daw::StemMode::ForMixing);

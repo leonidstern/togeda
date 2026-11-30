@@ -16,8 +16,8 @@
 // a phrase the player came back to).
 
 /** Bumped when what findLoops finds changes, or what togeda-render music gives it (togeda keeps each file's loops by it;
- * 7: the tempo per stretch; 8: the seam's level heard at three lengths, its harmony, round 2's tempo; 10: tonal from 1.6). */
-export const LOOPS_VERSION = 10;
+ * 7: the tempo per stretch; 8: the seam's level heard at three lengths, its harmony, round 2's tempo; 10: tonal from 1.6; 11: chroma of the tonal part only). */
+export const LOOPS_VERSION = 11;
 /** Loop lengths tried, in bars (rec 6: jams run in 3, 6 and 12 bar phrases too). */
 export const LENGTHS = [1, 2, 3, 4, 6, 8, 12, 16];
 /** Bands for tone and tails: edges in Hz. */
@@ -97,8 +97,8 @@ function fftTables(n: number) {
   return t;
 }
 
-/** In-place radix-2 FFT (the length a power of 2). */
-function fft(re: Float64Array, im: Float64Array) {
+/** In-place radix-2 FFT (the length a power of 2); drumSort.ts uses it too. */
+export function fft(re: Float64Array, im: Float64Array) {
   const n = re.length, { rev, cos, sin } = fftTables(n);
   for (let i = 0; i < n; i++) { const j = rev[i]; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
   for (let len = 2; len <= n; len <<= 1) {
@@ -162,7 +162,7 @@ function bandPower(mid: Float32Array, a: number, b: number, rate: number, hop = 
 // Chroma: the 12 pitch classes' energy, 110 Hz to 2 kHz, from one 8192-point frame (5.9 Hz a bin).
 const CN = 8192;
 const chromaBins = new Map<number, Int8Array>();
-const cre = new Float64Array(CN), cim = new Float64Array(CN);
+const cre = new Float64Array(CN), cim = new Float64Array(CN), mag = new Float64Array(CN / 2);
 const chann = (() => { const w = new Float64Array(CN); for (let i = 0; i < CN; i++) w[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (CN - 1)); return w; })();
 function chromaAt(mid: Float32Array, center: number, rate: number): Float64Array {
   let bins = chromaBins.get(rate);
@@ -174,7 +174,20 @@ function chromaAt(mid: Float32Array, center: number, rate: number): Float64Array
   const out = new Float64Array(12), a = Math.round(center - CN / 2);
   for (let i = 0; i < CN; i++) { const f = a + i; cre[i] = f >= 0 && f < mid.length ? mid[f] * chann[i] : 0; cim[i] = 0; }
   fft(cre, cim);
-  for (let k = 1; k < CN / 2; k++) { const c = bins[k]; if (c >= 0) out[c] += Math.sqrt(cre[k] * cre[k] + cim[k] * cim[k]); }
+  // The tonal part only (Leo 2026-11-30, "recs" 4 on the Demucs page: hits and tones apart): a hit spreads over
+  // every frequency, so each bin keeps only what it has over the median of the 17 bins around it (the percussive
+  // estimate of harmonic-percussive separation, across frequency), and drums no longer smear the chord.
+  const lo = Math.floor((110 * CN) / rate) - 8, hi = Math.ceil((2000 * CN) / rate) + 8;
+  for (let k = Math.max(1, lo); k <= Math.min(CN / 2 - 1, hi); k++) mag[k] = Math.sqrt(cre[k] * cre[k] + cim[k] * cim[k]);
+  const win: number[] = [];
+  for (let k = 1; k < CN / 2; k++) {
+    const c = bins[k];
+    if (c < 0) continue;
+    win.length = 0;
+    for (let j = k - 8; j <= k + 8; j++) win.push(mag[j] ?? 0);
+    win.sort((x, y) => x - y);
+    out[c] += Math.max(0, mag[k] - win[8]);
+  }
   return out;
 }
 /** Two chromas alike, 0-1 (cosine). */

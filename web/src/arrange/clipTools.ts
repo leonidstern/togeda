@@ -9,7 +9,9 @@ import type { Engine } from "./engine";
 import { HANDLE } from "./process";
 import { RATE, type Media } from "./media";
 import { peakDb, reversedPlace } from "./cutting";
-import { padWav } from "./sampler";
+import { padSlice, padWav } from "./sampler";
+import type { KitPiece } from "./kitMake";
+import { beforeOf } from "./drumSort";
 import type { Clip, GainPt, Model } from "./model";
 import type { WarpMarker } from "./warpmap";
 import type { Undo } from "./undo";
@@ -126,23 +128,27 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
   return ids;
 }
 
-/**
- * A kit's pads as files (Slice to MIDI Track, New Drum Kit; kitMake.ts): each piece of audio a WAV of its own in
- * Project Audio (24-bit: sampler.ts padWav), named "<clip> Slice 01" and on, with 2 ms fades so no pad clicks. Returns their hashes in order.
- */
-export async function padFiles(d: ClipToolDeps, pads: { clip: Clip; a: number; b: number }[], name: string): Promise<string[]> {
+/** A kit piece's audio as its pad plays it (sampler.ts padSlice: fades that cross at the cuts) and what sounded just before it (drumSort.ts beforeOf). */
+export async function pieceAudio(d: ClipToolDeps, p: KitPiece, warped?: { key: string; at: (srcFrame: number) => number } | null): Promise<{ chs: Float32Array[]; before: Float32Array[] }> {
+  if (warped) {
+    // A warped clip's pads are cut from its render at the song's tempo, so each plays as long as its hit lasts on the
+    // timeline (the slice check of 2026-11-30: an Apple Loop warped 135 to 120 BPM left gaps between unwarped pads).
+    const all = await d.media.pcm(warped.key);
+    if (all?.length) {
+      const src = p.clip.ch != null ? [all[p.clip.ch] ?? all[0]] : all.slice(0, 2), at = (f: number) => Math.round(warped.at(f));
+      const o = at(p.clip.span.o), q = { clip: { span: { o, n: at(p.clip.span.o + p.clip.span.n) - o } }, a: at(p.a), b: at(p.b) };
+      return { chs: padSlice(src, q), before: beforeOf(src, q.a) };
+    }
+  }
+  const src = await played(d, p.clip);
+  return { chs: padSlice(src, p), before: beforeOf(src, p.a) };
+}
+
+/** A kit's pads as files in Project Audio (24-bit: sampler.ts padWav), named "<clip> Kick", "<clip> Slice 01". Returns their hashes in order. */
+export async function padFiles(d: ClipToolDeps, pads: { chs: Float32Array[]; name: string }[], base: string): Promise<string[]> {
   const out: string[] = [];
-  for (let i = 0; i < pads.length; i++) {
-    const p = pads[i], src = await played(d, p.clip), a = Math.max(0, p.a), b = Math.min(src[0].length, p.b);
-    const fade = Math.min(Math.round(RATE * 0.002), Math.floor((b - a) / 4));
-    const chs = src.map((ch) => {
-      const r = ch.slice(a, b);
-      // No fade-in on a slice that starts the file: a hit right at its start (the others start 2 ms before theirs).
-      for (let k = 0; k < fade; k++) { if (a > 0) r[k] *= k / fade; r[r.length - 1 - k] *= k / fade; }
-      return r;
-    });
-    const file = `${name.slice(0, 40)} Slice ${String(i + 1).padStart(2, "0")}.wav`;
-    const info = await d.media.importFile(new File([padWav(chs, RATE)], file, { type: "audio/wav" }));
+  for (const p of pads) {
+    const info = await d.media.importFile(new File([padWav(p.chs, RATE)], `${base.slice(0, 40)} ${p.name}.wav`, { type: "audio/wav" }));
     out.push(info.hash);
   }
   return out;

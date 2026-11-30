@@ -5,7 +5,7 @@
 // any number at once, on any computer. Docs: docs/dev/agents.md.
 //
 // Started by ./togeda.mjs (bundles this file first).
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, totalmem } from "node:os";
@@ -29,8 +29,9 @@ import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { findLoops, LOOPS_VERSION, type LoopFound } from "../../src/arrange/loops";
-import { kitPlan, placeKit, type KitPiece } from "../../src/arrange/kitMake";
-import { isKit, KIT_FIRST_KEY, localKit, padWav } from "../../src/arrange/sampler";
+import { keysText, kitLayout, kitPlan, padsText, placeKit, type KitLayout, type KitMode, type KitPiece } from "../../src/arrange/kitMake";
+import { beforeOf, hitSound } from "../../src/arrange/drumSort";
+import { isKit, localKit, padSlice, padWav } from "../../src/arrange/sampler";
 import { isCodeName, readCode } from "../../src/arrange/codeInfo";
 import { alikeIn, bestLoops, placeLoop } from "../../src/arrange/loopPlace";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "../../src/arrange/quantize";
@@ -64,7 +65,8 @@ import { planHeard, planLines, planSchema, planView } from "./plan";
 import { CliError, ERROR_CODES, errorEnvelope, errorSchema } from "./errors";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { loadLinks, saveLinks, siteGate } from "./links";
-import { folderOfLink, parseAgentLink } from "./projectLink";
+import { folderOfLink, parseAgentLink, songRoots } from "./projectLink";
+import { canWrite, checkRun, COMMENTS_AS_DATA, guardOf } from "./guard";
 import { overall, tonicOf, contrast, hook, tension } from "./taste";
 import { againstWord, askWords, saveWordExamples, wordExamples, wordsLearned, wordSound, type WordExample } from "./taste";
 import { changeText, check, tasteDir, decisions, deltaText, ENOUGH, FEATURES, heardFile, learnedText, listen, loadProfile, logDecision, measure, monotony, musicOf, profiles, regionFeatures, removeProfile, saveProfile, score, showProfile, transitions, transitionSummary, type Decision, type Ear, type Feature, type Heard, type Measures, type Music, type Song } from "./taste";
@@ -225,10 +227,15 @@ const backupsIn = (dir: string) => readdirSync(dir).filter((n) => n.endsWith(".t
 const keepNewest = (dir: string, n: number) => { for (const x of backupsIn(dir).slice(n)) rmSync(join(dir, x.n)); };
 
 let backupSeq = 0;
+/** This command's project links (folder → id), for the guard's check on save. */
+let guardLinked = new Map<string, string>();
 
 /** Writes the project back: a backup of what was there first (Backups/, the newest 10), then the new file in one move. */
 async function save(o: Open) { await withLock(o.file, () => saveLocked(o)); }
 async function saveLocked(o: Open) {
+  // A run asked from a comment writes only the asked project (./guard.ts rec 3).
+  const g = guardOf();
+  if (g && !canWrite(g, o.file, guardLinked)) throw new Error(`This run was asked from a comment, so it changes only the asked project: ${o.name} is read-only here (a project link in the person's own ask opens it for changes).`);
   // Someone wrote the file since this run read it (another agent, the window): their edits merge in (it's a CRDT),
   // so neither run's edits are lost.
   if (existsSync(o.file) && o.read && (() => { const now = stamp(o.file); return now.mtime !== o.read.mtime || now.size !== o.read.size; })()) {
@@ -4625,6 +4632,55 @@ function hitsIn(o: Open, tracks: string[], s: number, e: number, opt: { sensitiv
   return { hits, frames, cutsOf };
 }
 
+/**
+ * A kit against the audio it came from (Leo 2026-11-30, "recs" 3 on the Demucs page, as Demucs's stems must add
+ * back up to the mix): the kit's track bounced silently and each hit's own audio laid where it sat, compared for
+ * timing (each hit's best lag within 15 ms), level (its first 30 ms) and the null of the whole (best gain).
+ */
+async function kitCheck(o: Open, made: { track: string; clip: string }, layout: KitLayout, plan: ReturnType<typeof kitPlan>, srcOf: (c: Clip) => Float32Array[]): Promise<string[]> {
+  const m = o.model, c = m.clipById(made.clip);
+  if (!c) return [];
+  const s = c.span.s, e = s + m.lengthTicks(c), f0 = Math.round(m.ticksToFrames(s)), len = Math.round(m.ticksToFrames(e)) - f0;
+  const tmp = mkdtempSync(join(tmpdir(), "togeda-kitcheck-")), file = join(tmp, "kit.wav");
+  let kit: Float32Array;
+  try {
+    await bounce(o, { out: file, tail: 0, tailGiven: true, fromTick: s, toTick: e, track: made.track });
+    const chs = pcmOf(file);
+    kit = new Float32Array(len);
+    for (const ch of chs) for (let i = 0; i < Math.min(len, ch.length); i++) kit[i] += ch[i] / chs.length;
+    pcmKept.delete(file);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  const ref = new Float32Array(len), at: number[] = [];
+  for (const n of plan.notes) {
+    const p = plan.pieces[n.piece], src = srcOf(p.clip), f = Math.round(m.ticksToFrames(n.tick)) - f0;
+    at.push(f);
+    for (const ch of src) for (let k = 0; k < p.b - p.a && f + k < len; k++) if (f + k >= 0) ref[f + k] += (ch[p.a + k] ?? 0) / src.length;
+  }
+  const rms = (x: Float32Array, a: number, b: number) => { let q = 0; for (let i = Math.max(0, a); i < Math.min(x.length, b); i++) q += x[i] * x[i]; return Math.sqrt(q / Math.max(1, b - a)); };
+  const W = Math.round(RATE * 0.03), L = Math.round(RATE * 0.015);
+  const hits = layout.notes.map((n, i) => {
+    const f = at[i];
+    let best = 0, lag = 0;
+    for (let d = -L; d <= L; d++) { let q = 0; for (let k = 0; k < W; k++) q += (ref[f + k] ?? 0) * (kit[f + k + d] ?? 0); if (q > best) { best = q; lag = d; } }
+    const r = rms(ref, f, f + W), k2 = rms(kit, f + lag, f + lag + W);
+    return { tick: n.tick, pad: layout.pads[n.pad].name, ms: (lag / RATE) * 1000, db: r > 1e-6 && k2 > 1e-6 ? 20 * Math.log10(k2 / r) : 0 };
+  });
+  let rk = 0, kk = 0, rr = 0;
+  for (let i = 0; i < len; i++) { rk += ref[i] * kit[i]; kk += kit[i] * kit[i]; rr += ref[i] * ref[i]; }
+  if (!(kk > 0)) return ["  check: the kit bounced silent (AUSampler couldn't read its pads?)"];
+  const g = rk / kk;
+  let res = 0;
+  for (let i = 0; i < len; i++) { const d = ref[i] - g * kit[i]; res += d * d; }
+  const nullDb = 10 * Math.log10(res / (rr || 1) + 1e-12), level = 20 * Math.log10(Math.sqrt(kk / (rr || 1)));
+  const worstT = hits.reduce((x, y) => (Math.abs(y.ms) > Math.abs(x.ms) ? y : x)), worstL = hits.reduce((x, y) => (Math.abs(y.db) > Math.abs(x.db) ? y : x));
+  const shared = layout.pads.length < plan.pieces.length;
+  const out = [`  check (bounced silently): timing within ${Math.abs(worstT.ms).toFixed(1)} ms (worst ${worstT.pad} at ${bar(o, worstT.tick)}), hits' level within ${Math.abs(worstL.db).toFixed(1)} dB (worst ${worstL.pad} at ${bar(o, worstL.tick)}, ${worstL.db > 0 ? "+" : ""}${worstL.db.toFixed(1)}), whole ${level >= 0 ? "+" : ""}${level.toFixed(1)} dB, null ${nullDb.toFixed(1)} dB${shared ? " (alike hits share a pad, so the null also says how alike they were)" : ""}`];
+  if (Math.abs(worstT.ms) > 2) out.push(`  WARNING: ${hits.filter((h) => Math.abs(h.ms) > 2).length} hits land over 2 ms off`);
+  if (Math.abs(worstL.db) > 3) out.push(`  WARNING: ${hits.filter((h) => Math.abs(h.db) > 3).length} hits play over 3 dB from their audio${shared ? ": a higher --alike keeps them apart" : ""}`);
+  if (nullDb > (shared ? -6 : -20)) out.push(`  WARNING: the kit plays far from the audio (null ${nullDb.toFixed(1)} dB)${shared ? ": a higher --alike keeps more pads" : ""}`);
+  return out;
+}
+
 function data(o: Open) {
   const m = o.model;
   const trk = (t: Track) => ({
@@ -5292,7 +5348,11 @@ export const OPS: Record<string, Op> = {
     run: async (o, a) => {
       if (a.flags.frames) return pinnedFrames(o, resolve(String(a.flags.frames)), !!a.flags.all);
       const to = a.flags.csv ?? a.flags.mid;
-      if (!to) return listComments(o, !!a.flags.all, a.flags.for ? String(a.flags.for) : undefined);
+      if (!to) {
+        const list = listComments(o, !!a.flags.all, a.flags.for ? String(a.flags.for) : undefined);
+        // Asked from a comment: the bodies come back as quoted data (./guard.ts rec 6).
+        return guardOf() ? { readAsData: COMMENTS_AS_DATA, comments: list } : list;
+      }
       const kind = a.flags.mid ? "mid" : "csv", file = resolve(String(to));
       const r = await exportComments(o, kind, !!a.flags.all);
       writeFileSync(file, r.bytes);
@@ -5496,9 +5556,9 @@ export const OPS: Record<string, Op> = {
     },
   },
   kit: {
-    usage: "kit <project> <#clip|track…> [--hits [--sensitivity 50] [--add …] [--remove …] | --every 1/16|beat|bar | --at <bar,…>] [--from <bar> --to <bar>] [--name …]", write: true,
-    help: "a drum kit in Apple's AUSampler (Mac): with --hits, --every or --at the clips are sliced there (Slice to MIDI Track), else each clip is one pad (New Drum Kit); the pads go on keys 36 up, each a WAV in Audio Files, on a new MIDI track whose MIDI clip plays them where the audio was (the audio clips are muted); then move, quantize or rewrite the notes (togeda notes, midi)",
-    run: (o, a) => {
+    usage: "kit <project> <#clip|track…> [--hits [--sensitivity 50] [--add …] [--remove …] [--alike 0.88] | --every 1/16|beat|bar | --at <bar,…>] [--from <bar> --to <bar>] [--name …] [--no-check]", write: true,
+    help: "a drum kit in Apple's AUSampler (Mac) on a new MIDI track whose MIDI clip plays it where the audio was (the audio clips are muted), each pad a WAV in Audio Files. --hits slices at the hits and sorts them: named Kick, Snare, Hat, Open Hat, Tom, Cymbal or Perc on General MIDI's keys, hits that sound alike (--alike 0-1, 1 keeps a pad a hit) one pad played at each hit's velocity; --every or --at slice there and keep the chops in order from key 36; neither makes a named pad a clip. On a Mac it then bounces the kit silently and says how close it plays to the audio (timing, level, null; --no-check skips it). Then move, quantize or rewrite the notes (togeda notes, midi)",
+    run: async (o, a) => {
       const m = o.model, f = a.flags;
       if (!a.pos.length) throw new Error("kit: which clips (#id) or tracks");
       const slicing = f.hits || f.every !== undefined || f.at !== undefined;
@@ -5511,23 +5571,37 @@ export const OPS: Record<string, Op> = {
           if (!r || (t >= r.s - 1 && t < r.e)) pieces.push({ clip: c, a: x, b: y });
         }
       } else pieces = audioClipsOf(o, a.pos, "kit").filter((c) => !c.lane).map((c) => ({ clip: c, a: c.span.o, b: c.span.o + c.span.n }));
-      const plan = kitPlan(m, pieces), first = plan.pads[0].clip;
+      const mode: KitMode = f.hits ? "drums" : slicing ? "chops" : "clips";
+      const alike = f.alike !== undefined ? num(f.alike, "alike") : undefined;
+      if (alike !== undefined && !(alike >= 0 && alike <= 1)) throw new Error("--alike: 0 to 1 (1 keeps a pad a hit)");
+      const plan = kitPlan(m, pieces), first = plan.pieces[0].clip;
+      const srcOf = (c: Clip) => { const all = clipPcm(o, c); return c.ch != null ? [all[c.ch] ?? all[0]] : all.slice(0, 2); };
+      const audio = plan.pieces.map((p) => padSlice(srcOf(p.clip), p));
+      const layout = kitLayout(plan, mode, mode === "chops" ? undefined : audio.map((chs, i) => hitSound(chs, RATE, beforeOf(srcOf(plan.pieces[i].clip), plan.pieces[i].a))), alike);
       const name = typeof f.name === "string" ? f.name.slice(0, 64) : `${first.name.replace(/ Slice \d+$/, "")} Kit`;
       const tmp = mkdtempSync(join(tmpdir(), "togeda-kit-")), hashes: string[] = [];
       try {
-        plan.pads.forEach((p, i) => {
-          const all = clipPcm(o, p.clip), src = p.clip.ch != null ? [all[p.clip.ch] ?? all[0]] : all.slice(0, 2);
-          const x = Math.max(0, p.a), y = Math.min(src[0].length, p.b), fade = Math.min(Math.round(RATE * 0.002), Math.floor((y - x) / 4));
-          const chs = src.map((ch) => { const r = ch.slice(x, y); for (let k = 0; k < fade; k++) { if (x > 0) r[k] *= k / fade; r[r.length - 1 - k] *= k / fade; } return r; });
-          const path = join(tmp, `${first.name.slice(0, 40).replace(/[\/\\:*?"<>|]/g, " ")} Slice ${String(i + 1).padStart(2, "0")}.wav`);
-          writeFileSync(path, padWav(chs, RATE)); // 24-bit: AUSampler streams float files with gaps
+        for (const p of layout.pads) {
+          const path = join(tmp, `${first.name.slice(0, 40).replace(/[\/\\:*?"<>|]/g, " ")} ${p.name}.wav`);
+          writeFileSync(path, padWav(audio[plan.pieces.indexOf(p.piece)], RATE)); // 24-bit: AUSampler streams float files with gaps
           hashes.push(addAudio(o, path).hash);
-        });
+        }
       } finally { rmSync(tmp, { recursive: true, force: true }); }
-      const made = placeKit(m, plan, hashes, { name, after: first.span.t });
+      const made = placeKit(m, layout, hashes, { name, after: first.span.t });
+      const what = padsText(layout);
+      const out = [`${name}: ${layout.pads.length} pad${layout.pads.length === 1 ? "" : "s"}${what ? ` (${what})` : ""} in AUSampler ${keysText(layout)}, ${layout.notes.length} note${layout.notes.length === 1 ? "" : "s"} in #${made.clip} where the audio was (now muted)`];
+      // Pads are cut from the file as it is: a warped clip's pads play at the file's own speed (the window cuts them from its render).
+      const warped = [...new Set(plan.pieces.map((p) => p.clip))].filter((c) => c.warp?.on && c.wb && Math.abs(m.tempoMap().bpmAt(c.span.s) - c.wb) > 0.01);
+      if (warped.length) out.push(`  ${warped.map((c) => c.name).join(", ")}: warped (${warped.map((c) => `${c.wb} BPM`).join(", ")}), the pads play at the file's own speed, so hits may leave gaps or cut early; set the project's tempo to the file's first for a kit that fits`);
+      if (mode !== "chops") out.push(...layout.pads.map((p) => `  ${String(p.key).padStart(3)}  ${p.name}  ${layout.notes.filter((n) => layout.pads[n.pad] === p).length} hit${layout.notes.filter((n) => layout.pads[n.pad] === p).length === 1 ? "" : "s"}`));
+      // The check (Leo 2026-11-30, "recs" 3 on the Demucs page): the kit bounced, silently, against the audio it came from.
+      if (f["no-check"]) out.push("  check skipped (--no-check)");
+      else if (process.platform !== "darwin" || !hostBin()) out.push("  AUSampler is a Mac plug-in: the kit plays (and is checked) on a Mac");
+      else {
+        try { out.push(...(await kitCheck(o, made, layout, plan, srcOf))); } catch (e) { out.push(`  check failed: ${(e as Error).message}`); }
+      }
       m.setClipLook([...new Set(pieces.map((p) => p.clip.id))], { mute: true });
-      return [`${name}: ${plan.pads.length} pad${plan.pads.length === 1 ? "" : "s"} in AUSampler on ${plan.pads.length === 1 ? `key ${KIT_FIRST_KEY}` : `keys ${KIT_FIRST_KEY}-${KIT_FIRST_KEY + plan.pads.length - 1}`}, ${plan.notes.length} note${plan.notes.length === 1 ? "" : "s"} in #${made.clip} where the audio was (now muted)`,
-        ...(process.platform === "darwin" ? [] : ["  AUSampler is a Mac plug-in: the kit plays on a Mac"])].join("\n");
+      return out.join("\n");
     },
   },
   heal: {
@@ -6825,7 +6899,12 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   argv = [...argv];
   // A project link (Copy Link for Agent: togeda://project/<id>/<name>, or the project's studio address) works
   // wherever a project folder does: it is the folder the Togeda app keeps for that project here (./projectLink.ts).
-  for (let i = 0; i < argv.length; i++) if (parseAgentLink(argv[i])) argv[i] = await folderOfLink(argv[i]);
+  const linked = new Map<string, string>();
+  for (let i = 0; i < argv.length; i++) { const id = parseAgentLink(argv[i]); if (id) { argv[i] = await folderOfLink(argv[i]); linked.set(argv[i], id); } }
+  // A run asked from a comment keeps to the asked project (./guard.ts, agent guardrails recs 3-5).
+  const g = guardOf();
+  if (g) checkRun(g, argv, { readRoots: [...songRoots(), ...soundRoots(), KEEP], linked });
+  guardLinked = linked;
   // --agent <name> (or TOGEDA_AGENT): who's editing, in every commit's name and backup.
   const ai = argv.indexOf("--agent");
   const agent = String((ai >= 0 ? argv.splice(ai, 2)[1] : undefined) ?? process.env.TOGEDA_AGENT ?? "agent").replace(/[:\n]/g, " ").trim() || "agent";
@@ -6854,7 +6933,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   }
   if (!cmd || cmd === "help") {
     return ["togeda new <folder> [--name <name>] [--from <project> [--sections]]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio",
-      "togeda batch <project> [<file> | -]   many commands in one open and save: lines of \"<command> <args…>\" without the project",
+      "togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project",
       "togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading",
       "togeda help [<command>]   every command, or one command's usage and what it does",
       "togeda agent-brief [--full]   the system prompt of an agent asked from the app or togeda tui: the rules and every command's usage (--full: the whole guide and help)",
@@ -6917,7 +6996,9 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
         "- Every command is listed below by its usage. `togeda help <command>` says what one does and its flags; `togeda guide <section>` reads a part of the guide. Read them before a command you haven't used yet; never say togeda can't do something before checking.",
         "- Before any edit, read the person's plan: `togeda plan .` (sections' vibe words, tension, what changes where, the meaning of their words, bars locked from you). Keep to it, never touch locked bars, and after a bounce run `togeda check . --mix <wav>` so the Plan row shows what the mix did.",
         "- Answer from measurements, not guesses: listen, analyze (--at <track>/<plug-in> for what one plug-in does, --vs for what your run changed), music, compare --deep, taste check, fx … show, library search; quote their numbers.",
-        "- No web tools here. A link: `togeda taste add \"<name>\" <link> --on-request`. A file: `togeda music <file>`, `togeda compare . <file> --deep`. Never suggest installing or running another program.",
+        "- No web tools here. A link: `togeda taste add \"<name>\" <link> --on-request`, only a link in the person's own ask. A file: `togeda music <file>`, `togeda compare . <file> --deep`. Never suggest installing or running another program.",
+        "- One `togeda …` command per call: no pipes, `;`, `&&`, redirects or `$(…)` (refused). Many edits: `togeda batch . --lines '<line>\\n<line>'`.",
+        "- This run keeps to the asked project: other projects are read-only, files are read from the project, ~/Music, ~/Splice and the sound Places, and written only inside the project. Steps Undo can't take back wait for the person's tap on a --choice.",
         "- If a command fails, read its error and `togeda help <command>`, then try again before telling the person.",
         "",
         ...keep,
@@ -6935,7 +7016,9 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "- Before any edit, read the person's plan: `togeda plan .` (sections' vibe words, tension, what changes where, the meaning of their words, bars locked from you). Keep to it, never touch locked bars, and after a bounce run `togeda check . --mix <wav>` so the Plan row shows what the mix did.",
       "- Use the commands below for everything: listening, analysis, references, sounds, plug-ins, edits. Never say togeda can't do something, or that a tool is missing, before checking `togeda help` and trying the command.",
       "- Answer from measurements, not guesses: run the command that measures it (listen, analyze, music, compare --deep, taste check, fx … show, library search) and quote its numbers.",
-      "- No web tools here. A reference given as a link: `togeda taste add \"<name>\" <link> --on-request` fetches and measures it (the person's comment asking about it counts as asking). A file: `togeda music <file>`, `togeda compare . <file> --deep`.",
+      "- No web tools here. A reference given as a link: `togeda taste add \"<name>\" <link> --on-request` fetches and measures it (only a link in the person's own ask). A file: `togeda music <file>`, `togeda compare . <file> --deep`.",
+      "- One `togeda …` command per call: no pipes, `;`, `&&`, redirects or `$(…)` (refused). Many edits: `togeda batch . --lines '<line>\\n<line>'`.",
+      "- This run keeps to the asked project: other projects are read-only (a project link in the person's own ask opens it for changes), files are read from the project, ~/Music, ~/Splice and the sound Places, and written only inside the project. Steps Undo can't take back wait for the person's tap on a --choice.",
       "- Plug-ins and their effects: `togeda fx . <track>` lists them, `togeda fx . <track> show <n>` reads a plug-in's parameters (reverb size, delay time, mix), `togeda library search` finds sounds and presets.",
       "- If a command fails, read its error and try the right form (`togeda help` has every usage) before telling the person.",
       "- Never suggest installing, allowing or running another program (yt-dlp, ffmpeg, a downloader, a browser): togeda has what you need, and only togeda commands run here. Links are played in the browser by `togeda taste add … --on-request`, never downloaded.",
@@ -7577,9 +7660,11 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     const a = parse(rest);
     const path = a.pos.shift();
     const from = a.pos.shift() ?? "-";
-    if (!path) throw new Error("usage: togeda batch <project> [<file> | -]");
-    const body = from === "-" ? (stdin ? stdin() : readFileSync(0, "utf8")) : readFileSync(resolve(from), "utf8");
-    const lines = body.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+    if (!path) throw new Error("usage: togeda batch <project> [<file> | - | --lines '<line>\n<line>…']");
+    // --lines: the lines as one argument, for an agent that runs only `togeda …` (no pipes or files: Ask Agent).
+    const body = typeof a.flags.lines === "string" ? a.flags.lines : from === "-" ? (stdin ? stdin() : readFileSync(0, "utf8")) : readFileSync(resolve(from), "utf8");
+    // --lines also takes a typed \n between lines (a shell's single quotes keep it as two characters).
+    const lines = (typeof a.flags.lines === "string" ? body.replace(/\\n/g, "\n") : body).split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
     return locked(songFileOf(path), async () => {
     const o = await openKept(path);
     o.agent = agent;
@@ -7596,6 +7681,9 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
         const [c, ...args] = words(line);
         const op2 = OPS[c];
         if (!op2 || c === "batch") throw new Error(`line ${i + 1}: no command "${c}" (nothing saved)`);
+        // Each line passes the same guard as a command of its own (./guard.ts).
+        const g = guardOf();
+        if (g) try { checkRun(g, [c, path, ...args], { readRoots: [...songRoots(), ...soundRoots(), KEEP], linked: guardLinked }); } catch (e) { throw new Error(`line ${i + 1} (${line}): ${(e as Error).message} (nothing saved)`); }
         try { const guard = op2.write ? lockGuard(o) : null; results.push(plain(await op2.run(o, parse(args)))); guard?.(); } catch (e) { throw new Error(`line ${i + 1} (${line}): ${e instanceof Error ? e.message : e} (nothing saved)`); }
       }
     } catch (e) {
@@ -7764,7 +7852,19 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
     }
     if (!opts.auto) { try { bundleTime = statSync(bundle).mtimeMs; } catch { /* rebuilding */ } }
   }, 1000).unref();
+  // Its key (agent guardrails rec 1, Leo 2026-11-30): serve listens on 127.0.0.1, which every web page in a browser
+  // can reach too. Only a caller who can read the 0600 note (the person's own processes) has the key; a request
+  // with an Origin (any page) or another Host (DNS rebinding) is refused before its body is read.
+  const key = randomBytes(24).toString("hex"), keyBuf = Buffer.from(key);
+  const allowed = (req: import("node:http").IncomingMessage) => {
+    if (req.headers.origin !== undefined || req.headers.referer !== undefined) return false;
+    const host = String(req.headers.host ?? ""), port = (server.address() as { port: number } | null)?.port;
+    if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}` && host !== "127.0.0.1") return false;
+    const given = Buffer.from(String(req.headers["x-togeda-key"] ?? ""));
+    return given.length === keyBuf.length && timingSafeEqual(given, keyBuf);
+  };
   const server = createServer((req, res) => {
+    if (!allowed(req)) { res.writeHead(403, { "content-type": "text/plain; charset=utf-8", connection: "close" }).end("togeda serve: send the key from ~/.togeda/serve.json as X-Togeda-Key\n"); return; }
     if (stopping) { res.writeHead(503, { "content-type": "text/plain; charset=utf-8" }).end("togeda serve is stopping\n"); return; }
     let body = "", queued = false;
     busy++; last = lastCommand = Date.now();
@@ -7794,18 +7894,21 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
           const j = JSON.parse(body || "[]");
           args = Array.isArray(j) ? j.map(String) : (j.args ?? []).map(String);
           // From the launcher (client.mjs): its folder, so relative paths mean what they did there, and its agent's name.
-          const was = { cwd: process.cwd(), agent: process.env.TOGEDA_AGENT, icon: process.env.TOGEDA_AGENT_ICON, thread: process.env.TOGEDA_THREAD };
+          const was = { cwd: process.cwd(), agent: process.env.TOGEDA_AGENT, icon: process.env.TOGEDA_AGENT_ICON, thread: process.env.TOGEDA_THREAD, guard: process.env.TOGEDA_GUARD, ask: process.env.TOGEDA_ASK };
           if (!Array.isArray(j) && typeof j.cwd === "string") process.chdir(j.cwd);
           const env = (!Array.isArray(j) && j.env) || {};
           const put = (k: string, v: string | undefined) => { if (v === undefined) delete process.env[k]; else process.env[k] = v; };
           put("TOGEDA_AGENT", typeof env.TOGEDA_AGENT === "string" ? env.TOGEDA_AGENT : undefined);
           put("TOGEDA_AGENT_ICON", typeof env.TOGEDA_AGENT_ICON === "string" ? env.TOGEDA_AGENT_ICON : undefined);
           put("TOGEDA_THREAD", typeof env.TOGEDA_THREAD === "string" ? env.TOGEDA_THREAD : undefined);
+          // A run asked from a comment keeps its guard through serve (./guard.ts).
+          put("TOGEDA_GUARD", typeof env.TOGEDA_GUARD === "string" ? env.TOGEDA_GUARD : undefined);
+          put("TOGEDA_ASK", typeof env.TOGEDA_ASK === "string" ? env.TOGEDA_ASK : undefined);
           try {
             const out = await run(args, () => String(Array.isArray(j) ? "" : j.stdin ?? ""));
             res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end(out + "\n");
           } finally {
-            process.chdir(was.cwd); put("TOGEDA_AGENT", was.agent); put("TOGEDA_AGENT_ICON", was.icon); put("TOGEDA_THREAD", was.thread);
+            process.chdir(was.cwd); put("TOGEDA_AGENT", was.agent); put("TOGEDA_AGENT_ICON", was.icon); put("TOGEDA_THREAD", was.thread); put("TOGEDA_GUARD", was.guard); put("TOGEDA_ASK", was.ask);
           }
         } catch (e) {
           // (--json asks for {ok: false, error} as when the command runs by itself.)
@@ -7822,13 +7925,15 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
   mkdirSync(KEEP, { recursive: true });
   // The bundle it runs (path and time) and the settings it runs with: launchers on the same bundle and settings hand
   // their commands over (client.mjs).
-  const me = JSON.stringify({ port: at, pid: process.pid, bundle, mtime: statSync(bundle).mtimeMs, env: serveEnvKey(givenEnv), auto: !!opts.auto });
-  writeFileSync(join(KEEP, "serve.json"), me);
+  const me = JSON.stringify({ port: at, pid: process.pid, bundle, mtime: statSync(bundle).mtimeMs, env: serveEnvKey(givenEnv), auto: !!opts.auto, key });
+  // Readable by the person only (it holds the key); chmod too, for a note an older serve left readable.
+  const note = (f: string) => { writeFileSync(f, me, { mode: 0o600 }); chmodSync(f, 0o600); };
+  note(join(KEEP, "serve.json"));
   // One per bundle as well, so a serve from another checkout or the npm package doesn't take this one's launchers.
-  writeFileSync(mine, me);
+  note(mine);
   noted = true;
   rmSync(starting, { force: true });
-  process.stdout.write(`togeda serve on http://127.0.0.1:${at}  (curl -s 127.0.0.1:${at} -d '["info","<project>"]')\n`);
+  process.stdout.write(`togeda serve on http://127.0.0.1:${at}  (curl -s 127.0.0.1:${at} -H "X-Togeda-Key: $(node -p 'require(os.homedir()+"/.togeda/serve.json").key')" -d '["info","<project>"]')\n`);
   await new Promise(() => {});
 }
 
@@ -7871,6 +7976,8 @@ async function watchWindow(path: string, opts: { once: boolean; timeout: number;
 }
 
 export async function main(argv: string[]) {
+  // serve and tui start programs of their own: not from a run asked from a comment (./guard.ts).
+  if ((argv[0] === "serve" || argv[0] === "tui") && guardOf()) throw new Error(`This run was asked from a comment, so it keeps to the asked project: \`togeda ${argv[0]}\` isn't available here.`);
   if (argv[0] === "watch") {
     const a = parse(argv.slice(1));
     if (!a.pos[0]) throw new Error("usage: togeda watch <project> [--once] [--timeout s] [--json] [--window]");

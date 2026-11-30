@@ -94,6 +94,14 @@ follow, add one line here in the same PR.
   the engine jobs run only when engine/ changed (smoke reads the cache);
   artifacts keep 1 day (optimize baselines 30); Clean storage (manual)
   deletes old artifacts and caches.
+- CI on the Mac Studio (Leo 2026-11-30, "move ci to mac studio", then
+  "do recs": option 1): GitHub's self-hosted runner under its own hidden
+  user `togeda-ci` (`.github/runner/install-mac.sh`); jobs go there while the
+  repo variable `CI_RUNNER` is `togeda-mac` (`runs-on: ${{ vars.CI_RUNNER ||
+  'ubuntu-latest' }}`), else GitHub. Windows, the CLI's Linux tools and
+  optimize.yml stay on GitHub. Workflow steps stay portable (no apt-get
+  without a check, `shasum -a 256`, no `stat -c` / `base64 -w0`) and a native
+  build's cache key names `runner.os` (docs/dev/setup.md).
 - **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
   keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests and
   the 43 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)
@@ -1038,6 +1046,20 @@ follow, add one line here in the same PR.
   AUSampler on a new MIDI track (keys 36-120, notes as long as their slices,
   the audio muted); the kit's state holds `togeda-audio:<sha256>`, never a
   path, made local by Bridge::localKit or `togeda` (sampler.ts, model `kit`).
+  Demucs ideas (Leo 2026-11-30, "recs" 1-5; no model, agents only for real
+  stems): At Transients kits name hits (Kick, Snare, Hat… on GM keys, what a
+  hit adds over what sounded before it), alike hits share a pad at their own
+  velocities (`--alike`), `togeda kit` checks the kit against the audio,
+  hits come from findHits (HPSS: findOnsets plus soft hits), and hits-bench
+  scores them on made-up drums and ~/.togeda/hits-takes.json. After the
+  second Mac slice check (2026-11-30): an instrument's or plug-in track's
+  stem is stereo (`trackChannels`), a hit over 90 Hz is a Tom only when its
+  pitch holds, extra pads and Perc go from key 84, shared pads' notes move
+  to their hits, and the window slices a warped clip from its render.
+  After the third and fourth: a hit whose slot is over 20 ms longer than its
+  pad gets its own pad (the gaps), notes line up on level lines, a Tom must
+  ring 150 ms and differ in pitch from the Kick, and a ride cut at the next
+  hit is read from its wash.
 - Tempo recs (Leo 2026-11-29, "recs" 1, 4, 6 on the tempo page): `findBeats`
   reads the tempo per stretch (12 s windows, a Viterbi path, beats along the
   curve; `music` `tempoAt`), the low end's hits vote only between the pick,
@@ -1078,6 +1100,12 @@ follow, add one line here in the same PR.
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
   this repo stays private (docs/dev/agents.md). Publishing waits for Leo.
+- Agent guardrails (Leo 2026-11-30, "do recs" 1-6; MCP not taken, the CLI stays): serve needs the key in its 0600
+  note and refuses web pages (Origin, Host); Ask Agent and tui run Claude Code sealed (no user settings or MCP,
+  dontAsk, only togeda and reads in the folder); a run asked from a comment (`TOGEDA_GUARD`, `TOGEDA_ASK`) writes
+  only its project, reads only the music places, opens links and Freesound only from the person's words, waits for a
+  tap before steps Undo can't take back, and reads comments as data (web/scripts/headless/guard.ts,
+  docs/dev/agents.md).
 - Ask Agent (Leo 2026-11-28, "try it"): in the Mac app a comment or reply
   can go to an agent: the app starts the person's Claude Code headless on
   the project's folder, only `togeda` commands allowed, one run per ask,

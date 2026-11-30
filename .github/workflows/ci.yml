@@ -25,7 +25,7 @@ jobs:
   # runs everything, and so does a manual run.
   changes:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # A pull request's changed files come from the API.
     permissions:
       contents: read
@@ -46,6 +46,7 @@ jobs:
           filters: |
             all: &all
               - .github/workflows/ci.yml
+              - .github/runner/**
               - package.json
               - pnpm-lock.yaml
               - pnpm-workspace.yaml
@@ -79,16 +80,16 @@ jobs:
   engine-native:
     needs: changes
     if: needs.changes.outputs.engine == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - id: cache
         uses: actions/cache@v4
         with:
           path: build/daw-media
-          key: engine-native-${{ hashFiles('engine/**') }}
+          key: engine-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/**') }}
       - if: steps.cache.outputs.cache-hit != 'true'
-        run: sudo apt-get install -y ninja-build
+        run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
       - if: steps.cache.outputs.cache-hit != 'true'
         run: cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - if: steps.cache.outputs.cache-hit != 'true'
@@ -101,7 +102,7 @@ jobs:
   engine-wasm:
     needs: changes
     if: needs.changes.outputs.engine == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - id: cache
@@ -117,7 +118,7 @@ jobs:
           version: ${{ env.EMSDK_VERSION }}
           actions-cache-folder: emsdk-cache
       - if: steps.cache.outputs.cache-hit != 'true'
-        run: sudo apt-get install -y ninja-build
+        run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
       - if: steps.cache.outputs.cache-hit != 'true'
         run: emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
       - if: steps.cache.outputs.cache-hit != 'true'
@@ -126,10 +127,13 @@ jobs:
   services:
     needs: changes
     if: needs.changes.outputs.services == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # On the Mac Studio (CI_RUNNER set) there is no Docker: the runner's own
+    # Postgres stands in (.github/runner/postgres.sh), and an empty image
+    # leaves the service out.
     services:
       postgres:
-        image: postgres:16
+        image: ${{ vars.CI_RUNNER == '' && 'postgres:16' || '' }}
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
@@ -137,7 +141,7 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 15
     env:
       # Relay tests run against it (they skip when it is unset).
-      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      DATABASE_URL: ${{ vars.CI_RUNNER && 'postgres://postgres:postgres@localhost:5433/togeda_ci' || 'postgres://postgres:postgres@localhost:5432/postgres' }}
     defaults:
       run:
         working-directory: services
@@ -149,6 +153,9 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v4
+      - if: runner.environment == 'self-hosted'
+        working-directory: .
+        run: bash .github/runner/postgres.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -189,7 +196,7 @@ jobs:
   web:
     needs: changes
     if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # The optimize check reads main's numbers (actions) and writes the PR comment.
     permissions:
       contents: read
@@ -362,17 +369,32 @@ jobs:
     if: >-
       !cancelled() && needs.changes.outputs.smoke == 'true' &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # On the Mac Studio (CI_RUNNER set) there is no Docker: the runner's own
+    # Postgres stands in (.github/runner/postgres.sh), and an empty image
+    # leaves the service out.
     services:
       postgres:
-        image: postgres:16
+        image: ${{ vars.CI_RUNNER == '' && 'postgres:16' || '' }}
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 15
+    env:
+      DATABASE_URL: ${{ vars.CI_RUNNER && 'postgres://postgres:postgres@localhost:5433/togeda_ci' || 'postgres://postgres:postgres@localhost:5432/postgres' }}
+      # On the Mac Studio the dev api, relay and edge may already be up on 8081/8080/8787,
+      # so the smoke test takes ports of its own there (1xxxx).
+      API_PORT: ${{ vars.CI_RUNNER && '18081' || '8081' }}
+      MAIN_RELAY_PORT: ${{ vars.CI_RUNNER && '18080' || '8080' }}
+      RELAY_PORT: ${{ vars.CI_RUNNER && '18090' || '8090' }}
+      MEDIA_PORT: ${{ vars.CI_RUNNER && '18787' || '8787' }}
+      MEDIA_JOBS_PORT: ${{ vars.CI_RUNNER && '18092' || '8092' }}
+      PREVIEW_PORT: ${{ vars.CI_RUNNER && '14173' || '4173' }}
     steps:
       - uses: actions/checkout@v4
+      - if: runner.environment == 'self-hosted'
+        run: bash .github/runner/postgres.sh
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -388,7 +410,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: build/daw-media
-          key: engine-native-${{ hashFiles('engine/**') }}
+          key: engine-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/**') }}
       - id: wasm
         uses: actions/cache/restore@v4
         with:
@@ -397,7 +419,7 @@ jobs:
             build-wasm/daw_*.wasm
           key: engine-wasm-${{ env.EMSDK_VERSION }}-${{ hashFiles('engine/**', '!engine/tests/**', '!engine/tools/**', '!engine/**/*.md') }}
       - if: steps.native.outputs.cache-hit != 'true' || steps.wasm.outputs.cache-hit != 'true'
-        run: sudo apt-get install -y ninja-build
+        run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
       - if: steps.native.outputs.cache-hit != 'true'
         run: cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target daw-media
       - if: steps.wasm.outputs.cache-hit != 'true'
@@ -432,36 +454,33 @@ jobs:
       - name: Start api (migrations), seed dev data, start relay
         working-directory: services
         env:
-          DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
           MEDIA_TOKEN_SECRET: ci-media-secret
         run: |
-          PORT=8081 ./target/debug/api > api.log 2>&1 &
-          for i in $(seq 30); do curl -sf localhost:8081/healthz && break; sleep 1; done
+          PORT=$API_PORT ./target/debug/api > api.log 2>&1 &
+          for i in $(seq 30); do curl -sf "localhost:$API_PORT/healthz" && break; sleep 1; done
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ../db/seeds/dev.sql
-          PORT=8080 ./target/debug/relay > relay.log 2>&1 &
+          PORT=$MAIN_RELAY_PORT ./target/debug/relay > relay.log 2>&1 &
       - run: pnpm install --frozen-lockfile && pnpm build
         working-directory: web
         env:
-          VITE_API_URL: http://localhost:8081
-          VITE_RELAY_URL: ws://localhost:8080/v1
-          VITE_MEDIA_URL: http://localhost:8787
+          VITE_API_URL: http://localhost:${{ env.API_PORT }}
+          VITE_RELAY_URL: ws://localhost:${{ env.MAIN_RELAY_PORT }}/v1
+          VITE_MEDIA_URL: http://localhost:${{ env.MEDIA_PORT }}
       - run: pnpm exec playwright install --with-deps chromium
         working-directory: web
       - name: Smoke test
         working-directory: web
         run: |
-          npx vite preview --port 4173 --strictPort &
+          npx vite preview --port "$PREVIEW_PORT" --strictPort &
           sleep 3
-          node scripts/smoke.mjs http://localhost:4173/
+          node scripts/smoke.mjs "http://localhost:$PREVIEW_PORT/"
           # Two browsers co-editing; starts and kills its own relay on :8090.
           RELAY_BIN=../services/target/debug/relay \
-          DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
-          node scripts/sync-e2e.mjs http://localhost:4173/
+          node scripts/sync-e2e.mjs "http://localhost:$PREVIEW_PORT/"
           # Audio pipeline; starts and kills media-jobs and the edge (wrangler dev).
           MEDIA_JOBS_BIN=../services/target/debug/media-jobs DAW_MEDIA=../build/daw-media \
-          DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
-          MEDIA_TOKEN_SECRET=ci-media-secret \
-          node scripts/media-e2e.mjs http://localhost:4173/
+          MEDIA_TOKEN_SECRET=ci-media-secret API_URL="http://localhost:$API_PORT" \
+          node scripts/media-e2e.mjs "http://localhost:$PREVIEW_PORT/"
           # The other 17 browser tests and the 36 workflow scenarios run on our own computers,
           # not here (Leo 2026-10-29): web/scripts/local-tests.sh, docs/dev/setup.md.
       - if: failure()

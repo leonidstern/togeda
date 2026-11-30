@@ -26,7 +26,8 @@ its [quick copy](02-working-together.md#quick-copies), the window says so.
 the project has a picture.
 
 - **Stems**: one ZIP with a WAV per track, all from the same start and the
-  same length, mono tracks as mono files, plus the reference mix and
+  same length, mono tracks as mono files (a track with plug-ins or an
+  instrument is stereo), plus the reference mix and
   `Session info.txt` (with the project's
   [Notes](02-working-together.md#notes)). **For Mixing**
   stems are pre-fader and pre-pan at unity gain, for an engineer. **As

@@ -1996,14 +1996,14 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc == 3 && std::string(argv[1]) == "onsets") {
-        // A file's transients in 48 kHz frames (daw::media::findOnsets, as the page's warp worker finds them for
+        // A file's hits in 48 kHz frames (daw::media::findHits, as the page's warp worker finds them for cutting,
         // Quantize Audio and warp markers): {"frames","onsets":[…]}.
         Decoded d;
         if (!decode(argv[2], d)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
         std::vector<float> inter(size_t(d.frames) * size_t(d.channels));
         for (int64_t i = 0; i < d.frames; ++i)
             for (int c = 0; c < d.channels; ++c) inter[size_t(i) * size_t(d.channels) + size_t(c)] = d.planar[size_t(c) * size_t(d.frames) + size_t(i)];
-        const auto on = daw::media::findOnsets(inter.data(), size_t(d.frames), uint32_t(d.channels), uint32_t(kRate));
+        const auto on = daw::media::findHits(inter.data(), size_t(d.frames), uint32_t(d.channels), uint32_t(kRate));
         std::string out = "{\"frames\":" + std::to_string(d.frames) + ",\"onsets\":[";
         for (size_t i = 0; i < on.size(); ++i) out += (i ? "," : "") + std::to_string(on[i]);
         std::printf("%s]}\n", out.c_str());
@@ -2227,7 +2227,9 @@ int main(int argc, char** argv) {
     const auto render = [&](int track, const std::string& out) -> std::string {
         const auto t0 = std::chrono::steady_clock::now();
         const auto mode = heard ? daw::StemMode::AsHeard : daw::StemMode::ForMixing;
-        const int channels = track < 0 || heard ? 2 : daw::trackChannels(raw, track);
+        // A printed track (its plug-ins' output) is stereo, as the page's export where the track's link is set.
+        const bool printed = pp && track >= 0 && size_t(track) < pp->tracks.size() && pp->tracks[size_t(track)];
+        const int channels = track < 0 || heard || printed ? 2 : daw::trackChannels(raw, track);
         daw::Exporter ex(daw::exportView(raw, track, mode, raw.master), channels, from + frames, from, track < 0);
         const int ch = ex.channels();
         if (uint64_t(frames) * uint64_t(ch) * 3 + 64 > 0xFFFFFFFFull) {  // a WAV's size fields are 32 bits
