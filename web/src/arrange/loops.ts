@@ -16,8 +16,8 @@
 // a phrase the player came back to).
 
 /** Bumped when what findLoops finds changes, or what togeda-render music gives it (togeda keeps each file's loops by it;
- * 7: the tempo per stretch; 8: the seam's level heard at three lengths, its harmony, round 2's tempo). */
-export const LOOPS_VERSION = 9;
+ * 7: the tempo per stretch; 8: the seam's level heard at three lengths, its harmony, round 2's tempo; 10: tonal from 1.6). */
+export const LOOPS_VERSION = 10;
 /** Loop lengths tried, in bars (rec 6: jams run in 3, 6 and 12 bar phrases too). */
 export const LENGTHS = [1, 2, 3, 4, 6, 8, 12, 16];
 /** Bands for tone and tails: edges in Hz. */
@@ -427,7 +427,7 @@ export function findLoops(inp: LoopInput): LoopFound[] {
     return out;
   });
   // A take with harmony to follow: its bars' chroma clearly pitched, on the whole.
-  const tonal = barChroma.filter((c) => pitched(c) > 2).length > barChroma.length / 2;
+  const tonal = barChroma.filter((c) => pitched(c) > 1.6).length > barChroma.length / 2;
   const loud = Math.max(...barDb);
   // Each section's start as the bar line nearest it.
   const sections = new Set((inp.sections ?? []).map((f) => { let b = 0; for (let k = 1; k < lines.length; k++) if (Math.abs(lines[k] - f) < Math.abs(lines[b] - f)) b = k; return b; }).filter((b) => b > 0));

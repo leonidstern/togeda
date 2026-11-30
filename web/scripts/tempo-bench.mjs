@@ -18,8 +18,9 @@ const TOGEDA = join(HERE, "headless", "togeda.mjs");
 const R = 48000;
 const args = process.argv.slice(2), flag = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
 const dir = mkdtempSync(join(tmpdir(), "togeda-tempo-bench-"));
-const env = { ...process.env, TOGEDA_NO_WINDOW: "1", HOME: dir };
-const music = (f) => JSON.parse(execFileSync(process.execPath, [TOGEDA, "music", f, "--json"], { encoding: "utf8", env, maxBuffer: 256 << 20 })).result;
+// No serve of its own (a serve started for a throwaway HOME waited on with nothing running: a Mac run hung at 0% CPU).
+const env = { ...process.env, TOGEDA_NO_WINDOW: "1", TOGEDA_AUTOSERVE: "0", HOME: dir };
+const music = (f) => JSON.parse(execFileSync(process.execPath, [TOGEDA, "music", f, "--json"], { encoding: "utf8", env, maxBuffer: 256 << 20, timeout: 10 * 60_000 })).result;
 
 function wav(path, L, Rr) {
   const n = L.length, b = Buffer.alloc(44 + n * 8);
@@ -74,6 +75,9 @@ const CASES = [
   { name: "swing hats", bpm: 96, make: () => take(40, () => 96, (k, f, s) => {
     const beat = (60 / 96) * R; if (k % 4 === 0) s.kick(f); if (k % 8 === 4) s.snare(f); if (k % 2 === 0) s.hat(f, 0.07); if (k % 4 === 2) s.hat(f + beat * 0.08, 0.05); }) },
   { name: "tempo change 136 → 110", tempo: [[0, 136], [60, 110]], make: () => take(120, (t) => (t < 60 ? 136 : 110), (k, f, s) => { four(k, s, f, { snare: true }); if (k % 8 === 6) s.bass(f, 55, 0.1); }) },
+  // live_jam's last minutes (Mac test 2026-11-30): the drums thin out under the 5-step part and 4/5 read 108.8.
+  { name: "5-step tail", bpm: 136, make: () => take(140, () => 136, (k, f, s) => { if (f < 100 * R) { four(k, s, f, { snare: true }); return; } four(k, s, f, { kick: 0.3, hats: false }); if (k % 5 === 0) s.stab(f, chordAt(k), 0.2, 0.25); }) },
+  { name: "late change 136 → 110", tempo: [[0, 136], [100, 110]], make: () => take(140, (t) => (t < 100 ? 136 : 110), (k, f, s) => { four(k, s, f, { snare: true }); if (k % 8 === 6) s.bass(f, 55, 0.1); }) },
   { name: "drift 120 → 128", tempo: [[0, 120], [75, 124], [120, 126.4]], drift: true, make: () => take(150, (t) => 120 + (8 * t) / 150, (k, f, s) => { four(k, s, f, { snare: true }); }) },
   // Round 2 (Leo 2026-11-30, "recs" 6): drum and bass, its kick on 1 and the and of 2 with the snare on 2 and 4
   // (read 87, half, before the snare's vote); a half-time trap beat (the snare only on 3, hats in 8ths); a shuffle
@@ -86,6 +90,8 @@ const CASES = [
   { name: "bass and hats, no kick", bpm: 122, make: () => take(40, () => 122, (k, f, s) => { if (k % 4 === 0 || k % 16 === 6) s.bass(f, k % 32 < 16 ? 55 : 49, 0.15, 0.5); if (k % 2 === 1) s.hat(f, 0.07); if (k % 4 === 2) s.hat(f, 0.03); }) },
   // A loop file cut to 8 whole bars at 133 (rec 2): read exactly, to 0.1%.
   { name: "8-bar loop file", bpm: 133, exact: true, make: () => take((60 / 133) * 32, () => 133, (k, f, s) => { four(k, s, f, { snare: true }); if (k % 5 === 0) s.stab(f, chordAt(k), 0.2, 0.12); }, 3, 0) },
+  // A 2-bar loop at 138 (3.5 s): files under 4.8 s had no beat at all (Loopcloud exports, Mac test 2026-11-30).
+  { name: "2-bar loop file", bpm: 138, exact: true, make: () => take((60 / 138) * 8, () => 138, (k, f, s) => { four(k, s, f, { snare: true }); }, 5, 0) },
   { name: "no drums (chords every bar)", bpm: 90, soft: true, make: () => take(60, () => 90, (k, f, s) => { if (k % 16 === 0) s.swell(f, chordAt(k, 16), (60 / 90) * 4, 0.07); if (k % 4 === 0) s.bass(f, 55, 0.3, 0.2); }) },
 ];
 

@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <numeric>
+#include <string>
 
 #include "daw/media.h"
 
@@ -126,10 +127,13 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
     // and back): they gather on the sixteenths of the right tempo and spread at a slip, where most fall between; a
     // slip must gather 2.5 times better to win. A path through the windows (Viterbi) follows the tempo as it drifts
     // or changes, paying for each jump, so a stretch holds its tempo unless the playing clearly moves.
-    // TOGEDA_TEMPO_DEBUG=1 prints each window's tempo (native builds).
+    // TOGEDA_TEMPO_DEBUG=1 prints each window's tempo, =2 also each window's votes (native builds).
     const double hopsPerSec = double(rate) / kHop;
-    const size_t lagMin = size_t(std::floor(hopsPerSec * 60 / 220)), lagMax = size_t(std::ceil(hopsPerSec * 60 / 50));
-    if (hops < lagMax * 4) return grid;
+    // Lags of 50-220 BPM; a short file (a loop of a bar or two) only up to a third of its length, so a 1.7 s loop
+    // at 138 still has its beat (it had none under 4.8 s).
+    const size_t lagMin = size_t(std::floor(hopsPerSec * 60 / 220)), lagMax = std::min(size_t(std::ceil(hopsPerSec * 60 / 50)), hops / 3);
+    if (lagMax < lagMin * 2) return grid;
+    const bool shortFile = double(frames) / rate < 40;
     const double lag120 = hopsPerSec * 60 / 120;
     // The low end's hits: a rise of 6 dB or more from one hop to the next (10.7 ms), the strongest within 43 ms,
     // loud in the low end (within 15 dB of its 95th percentile) and at least half the 90th percentile's rise.
@@ -208,6 +212,10 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
     std::vector<double> local(nW * nL, 0), refined(nW * nL, 0);
     // The lag the low end's hits settled in each window (a rule fired, or kept the pick against a slip), or none.
     std::vector<size_t> settled(nW, SIZE_MAX);
+    // TOGEDA_TEMPO_DEBUG=2: each window's pick, its hits and every slip's vote, printed in order after.
+    const char* dbgEnv = std::getenv("TOGEDA_TEMPO_DEBUG");
+    const bool dbg = dbgEnv && dbgEnv[0] == '2';
+    std::vector<std::string> dbgLines(dbg ? nW : 0);
     parallel()(nW, [&](size_t w) {
         const size_t a = w + 1 == nW && nW > 1 ? hops - W : w * S, e = std::min(hops, a + W);
         std::vector<double> ac(lagMax + 2, 0);
@@ -237,7 +245,7 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
             if (d < 0 && lag > lagMin) p += std::clamp(0.5 * (l - r) / d, -0.5, 0.5);
             refined[w * nL + lag - lagMin] = p;
         }
-        if (nh < 8) return;
+        if (nh < (shortFile ? 4u : 8u)) return;
         // The low end's vote, only between the autocorrelation's pick and its slips (2/3, 3/4, 4/5 and back): the
         // hits gather on the sixteenths of the right tempo and spread at a slip, where most fall between. Octaves
         // stay the autocorrelation's and the prior's: a finer grid always gathers at least as well.
@@ -287,6 +295,12 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
             }
         }
         const double pv = vote(refined[w * nL + pick - lagMin]), pb = base[pick - lagMin];
+        char line[256];
+        if (dbg) {
+            const size_t ns = size_t(std::lower_bound(snares.begin(), snares.end(), double(e)) - std::lower_bound(snares.begin(), snares.end(), double(a)));
+            std::snprintf(line, sizeof line, "%7.1f s  ac %.1f  pick %.1f  vote %.2f  kicks %zu  snares %zu |", double(a) / hopsPerSec, 60 * hopsPerSec / double(std::max_element(base, base + nL) - base + lagMin), 60 * hopsPerSec / double(pick), pv, nh, ns);
+            dbgLines[w] = line;
+        }
         size_t win = pick;
         double winScore = pv, others = 0;
         for (const double r : {2.0 / 3, 3.0 / 4, 4.0 / 5, 5.0 / 4, 4.0 / 3, 3.0 / 2}) {
@@ -317,13 +331,15 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
                 }
                 if ((0.15 + trip) * (0.15 + trip) > 0.6 * v && keep) v = 0, settled[w] = pick - lagMin;
             }
+            if (dbg) { std::snprintf(line, sizeof line, " %.1f(%.2f, %.2f)", 60 * hopsPerSec / double(c), base[c - lagMin] / pb, v); dbgLines[w] += line; }
             if (v > 2.5 * pv && v > winScore) win = c, winScore = v;
             others = std::max(others, v);
         }
         // The pick's hits gather twice as well as at any slip: confirmed.
         if (win == pick && others > 0 && pv >= 2 * others && settled[w] == SIZE_MAX) settled[w] = pick - lagMin;
+        if (dbg) { std::snprintf(line, sizeof line, " -> %.1f", 60 * hopsPerSec / double(win)); dbgLines[w] += line; }
         if (win != pick) settled[w] = win - lagMin;
-        if (win != size_t(std::max_element(base, base + nL) - base) + lagMin) base[win - lagMin] = std::max(base[win - lagMin], 1.25 * top0);
+        if (win != size_t(std::max_element(base, base + nL) - base) + lagMin) base[win - lagMin] = std::max(base[win - lagMin], 2 * top0);
     });
     // The path: log scores, minus a jump's cost (squared log2 change, times 40: 136 to 110 costs 3.6, a 2% drift 0.02).
     std::vector<double> pathScore(nL), next(nL);
@@ -344,6 +360,7 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
         pathScore.swap(next);
     }
     std::vector<double> windowPeriod(nW), windowSure(nW, 0), windowRival(nW, 0);
+    std::vector<size_t> pathLag(nW, 0);
     {
         size_t l = size_t(std::max_element(pathScore.begin(), pathScore.end()) - pathScore.begin());
         for (size_t w = nW; w-- > 0;) {
@@ -359,13 +376,63 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
             // The hits settled it: as sure as a clear margin.
             if (settled[w] == l) windowSure[w] = std::max(windowSure[w], 0.5);
             windowRival[w] = refined[w * nL + rival];
+            pathLag[w] = l;
             if (w) l = prevOf[w * nL + l];
         }
     }
+    // A stretch at a slip of the take's own tempo (4/5, 2/3, 3/4 and back) while that tempo still fits it well is
+    // the hits thinning out, not the playing moving: a jam read 108.8 for its last minutes at 136, its snares
+    // sparse and 136 still fitting 0.6 of 108.8. A real change leaves the old tempo far behind there.
+    if (nW >= 8) {
+        size_t mainLag = 0, mainCount = 0;
+        for (size_t w = 0; w < nW; ++w) {
+            size_t n = 0;
+            for (size_t k = 0; k < nW; ++k) n += std::abs(std::log2(double(pathLag[k] + lagMin) / double(pathLag[w] + lagMin))) < 0.03;
+            if (n > mainCount) mainCount = n, mainLag = pathLag[w];
+        }
+        if (mainCount * 5 >= nW * 3)
+            for (size_t w0 = 0; w0 < nW;) {
+                size_t w1 = w0 + 1;
+                while (w1 < nW && std::abs(std::log2(double(pathLag[w1] + lagMin) / double(pathLag[w1 - 1] + lagMin))) < 0.03) ++w1;
+                std::vector<size_t> run(pathLag.begin() + long(w0), pathLag.begin() + long(w1));
+                std::nth_element(run.begin(), run.begin() + long(run.size() / 2), run.end());
+                const double r = double(run[run.size() / 2] + lagMin) / double(mainLag + lagMin);
+                bool slip = false;
+                for (const double q : {2.0 / 3, 3.0 / 4, 4.0 / 5, 5.0 / 4, 4.0 / 3, 3.0 / 2}) slip |= std::abs(std::log2(r / q)) < 0.03;
+                if (slip) {
+                    double fit = 0;
+                    std::vector<size_t> at(w1 - w0);
+                    for (size_t w = w0; w < w1; ++w) {
+                        size_t best = mainLag;
+                        for (size_t k = 0; k < nL; ++k)
+                            if (std::abs(std::log2(double(k + lagMin) / double(mainLag + lagMin))) < 0.03 && local[w * nL + k] > local[w * nL + best]) best = k;
+                        at[w - w0] = best;
+                        fit += local[w * nL + best] / std::max(local[w * nL + pathLag[w]], 1e-9);
+                    }
+                    fit /= double(w1 - w0);
+                    if (dbg) std::fprintf(stderr, "slip stretch %zu-%zu at %.1f: the take's %.1f fits %.2f\n", w0, w1 - 1, 60 * hopsPerSec / double(run[run.size() / 2] + lagMin), 60 * hopsPerSec / double(mainLag + lagMin), fit);
+                    if (fit >= 0.4)
+                        for (size_t w = w0; w < w1; ++w) windowPeriod[w] = refined[w * nL + at[w - w0]], windowSure[w] = std::min(windowSure[w], 0.3), windowRival[w] = refined[w * nL + pathLag[w]], pathLag[w] = at[w - w0];
+                }
+                w0 = w1;
+            }
+    }
+    // One or two windows off between two that agree are the switch between readings, not the playing (live_jam
+    // read 132.4, 111.4 for 8 s between 136 and 136): they take their neighbours' tempo.
+    for (size_t w = 1; w + 1 < nW; ++w)
+        for (size_t n = 1; n <= 2 && w + n < nW; ++n) {
+            const double before = windowPeriod[w - 1], after = windowPeriod[w + n];
+            if (std::abs(std::log(after / before)) >= std::log(1.02)) continue;
+            bool off = false;
+            for (size_t k = w; k < w + n; ++k) off |= std::abs(std::log(windowPeriod[k] / before)) >= std::log(1.02);
+            if (!off) continue;
+            for (size_t k = w; k < w + n; ++k) windowPeriod[k] = before + (after - before) * double(k - w + 1) / double(n + 1);
+            break;
+        }
     // A loop file (under 40 s) is almost always a whole number of bars long: a tempo within 1.5% of the one
     // found that makes it 1, 2, 3, 4, 6, 8, 12 or 16 bars is taken exactly (bars of perBar beats).
     double wholeBars = 0;
-    if (const double secs = double(frames) / rate; secs < 40) {
+    if (const double secs = double(frames) / rate; shortFile) {
         std::vector<double> ps(windowPeriod);
         std::sort(ps.begin(), ps.end());
         const double found = 60 * hopsPerSec / ps[ps.size() / 2];
@@ -376,6 +443,7 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
         }
         if (wholeBars > 0) for (double& p : windowPeriod) p = 60 * hopsPerSec / wholeBars;
     }
+    for (const auto& l : dbgLines) std::fprintf(stderr, "%s\n", l.c_str());
     if (std::getenv("TOGEDA_TEMPO_DEBUG")) {
         std::fprintf(stderr, "windows:");
         for (size_t w = 0; w < nW; ++w) std::fprintf(stderr, " %.1f", 60 * hopsPerSec / windowPeriod[w]);
@@ -430,7 +498,7 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
     while (first < last && env[size_t(first)] < strong) ++first;
     while (last > first && env[size_t(last)] < strong) --last;
     std::erase_if(beats, [&](int64_t b) { return double(b) < double(first) - period / 2 || double(b) > double(last) + period / 2; });
-    if (beats.size() < size_t(2 * perBar)) return grid;
+    if (beats.size() < size_t((shortFile ? 1 : 2) * perBar)) return grid;
 
     // Confidence: the envelope on the beats against everywhere.
     double on = 0;
@@ -471,7 +539,7 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
         if (!grid.beats.empty() && f <= grid.beats.back()) continue;
         grid.beats.push_back(uint32_t(std::llround(f)));
     }
-    if (grid.beats.size() < size_t(2 * perBar)) return BeatGrid{};
+    if (grid.beats.size() < size_t((shortFile ? 1 : 2) * perBar)) return BeatGrid{};
 
     // Tempo from the beats themselves: the median spacing.
     std::vector<double> gaps;
