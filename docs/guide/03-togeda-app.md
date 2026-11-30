@@ -145,8 +145,10 @@ Everything works as on studio.togeda.app, and more:
 - The project file, `.togeda`: the project with its whole history, its
   comments and every plug-in setting.
 - **Audio Files:** every sound the project uses that's on this Mac.
-- **Bounced Files:** your exports. Exports and **Save to Computer** start
-  here when they ask where to save.
+- **Bounced Files:** your exports. A mix, stems and **To Share** are made by
+  the app and saved straight here ([Export](09-export.md#in-the-togeda-app)).
+  Other exports and **Save to Computer** start here when they ask where to
+  save.
 - **Backups:** a copy at most every 5 minutes, the newest 10.
 
 Time Machine backs it all up. **Show in Finder**, in the open project's menu

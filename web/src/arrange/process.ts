@@ -14,7 +14,8 @@ import { SILENT } from "./ringout";
 import { RATE, type Media } from "./media";
 import { procAt, type Clip, type ClipProc, type Model, type ProcStep } from "./model";
 import type { Undo } from "./undo";
-import { BRIDGE, CONNECT_BRIDGE } from "./bridge/name";
+import { BRIDGE, BRIDGE_START, CONNECT_BRIDGE } from "./bridge/name";
+import { appMakesAudio, processInApp } from "./nativeExport";
 
 /** Audio around the clip processed too, so it can still be trimmed and faded (Pro Tools' handles). */
 export const HANDLE = 2 * RATE;
@@ -114,6 +115,27 @@ async function save(d: ProcDeps, audio: Float32Array[], name: string, c: Clip, p
 /** A rendered file and its time stamp, which apply() writes in the step (nothing waits unsaved across a render). */
 type Saved = { b: string; stamp: number };
 
+const inAppRender = (d: ProcDeps, s: ProcSettings) => appMakesAudio(d.bridge) && !s.plugin.id.startsWith("Hardware:");
+/** A stretch of a file of the project: what a step renders from. */
+type Src = { hash: string; ch: number | null; from: number; to: number };
+/**
+ * In the Togeda window (Leo 2026-11-30, rec 4): the app renders the step from the file in the project's folder
+ * into its Audio Files (./nativeExport.ts processInApp), and it comes into Project Audio from there. Null: the
+ * page renders it (not the window, outboard gear, the file not in the folder yet).
+ */
+async function runInApp(d: ProcDeps, src: Src, at: number, s: ProcSettings, share: [number, number], tail: boolean, name: string,
+  c: Clip, pv: ClipProc | null): Promise<{ saved: Saved; n: number } | null> {
+  if (!inAppRender(d, s)) return null;
+  // As save(): stamped where its first frame (`at` in the original) plays in the song.
+  const stamp = Math.max(0, d.model.startSeconds() + (d.model.ticksToFrames(c.span.s) - (c.span.o + procAt(pv) - at)) / RATE);
+  const made = await processInApp(d.bridge, d.model, { ...src, tail, name: name.slice(0, 60), stampAt: stamp,
+    chain: { name: s.plugin.name, slots: [{ key: "p", plugin: s.plugin.id, state: s.state, params: s.params, by: "" }] } },
+    (p) => d.progress?.(share[0] + p * (share[1] - share[0])), d.signal);
+  if (!made) return null;
+  const info = await d.media.importFile(made.file);
+  return { saved: { b: info.hash, stamp }, n: info.frames };
+}
+
 /** A step's settings for the project: by hash in the bucket, else inline when small. */
 async function keep(d: ProcDeps, state: string | null): Promise<{ sh: string | null; st: string | null }> {
   if (!state) return { sh: null, st: null };
@@ -163,6 +185,21 @@ export async function processClips(d: ProcDeps, clips: Clip[], s: ProcSettings, 
   if (problem) throw new Error(problem);
   const c = clips[0], pv = c.pv;
   const ob = pv?.ob ?? c.blob!, ch = pv ? pv.ch ?? null : c.ch;
+  if (inAppRender(d, s)) {
+    const top = pv && pv.on > 0 ? pv.steps[pv.on - 1] : null, end = await fileFrames(d, ob);
+    const [lo, hi] = top ? [0, top.n] : region(clips, end, 0);
+    const src: Src = { hash: top ? top.b : ob, ch: top ? null : ch, from: lo, to: hi };
+    const at = top ? top.at : lo;
+    const kept = await keep(d, s.state);
+    const made = await runInApp(d, src, at, s, [0, 0.9], at + (hi - lo) >= end, `${c.name} ${s.plugin.name}`, c, pv ?? null);
+    if (made) {
+      d.progress?.(1);
+      const step: ProcStep = { b: made.saved.b, at, n: made.n, p: s.plugin, ...kept, v: s.params, by, t: Date.now() };
+      const steps = [...(pv ? pv.steps.slice(0, pv.on) : []), step];
+      apply(d, "Render with Plug-in", clips, pv, { ob, ch, on: steps.length, steps }, [made.saved]);
+      return;
+    }
+  }
   let input: Float32Array[], at: number;
   if (!pv || pv.on === 0) {
     const orig = await channels(d, ob, ch);
@@ -231,7 +268,37 @@ async function rerender(d: ProcDeps, clips: Clip[], from: number, first: ProcSet
   const jobs: { s: ProcSettings; by: string; t: number }[] = [];
   if (first && !drop) jobs.push({ s: first, by, t: Date.now() });
   for (const s of todo) jobs.push({ s: await stepSettings(d.project, s), by: s.by, t: s.t });
-  const steps = [...kept];
+  let steps = [...kept];
+  const saved: Saved[] = [];
+  const done = () => {
+    d.progress?.(1);
+    // The same version keeps playing: one step fewer above a removed one.
+    const on = Math.min(drop && pv.on >= from ? pv.on - 1 : pv.on, steps.length);
+    if (!steps.length) { removeLater(d, clips, true); return; }
+    apply(d, drop ? "Remove Plug-in Step" : "Change Plug-in Settings", clips, pv, { ...pv, on, steps }, saved);
+  };
+  // In the Togeda window the app renders each step from the one before, file to file (runInApp).
+  if (jobs.length && jobs.every((j) => inAppRender(d, j.s))) {
+    const end = await fileFrames(d, pv.ob);
+    const prev = kept[kept.length - 1];
+    const [lo, hi] = from === 1 ? region(clips, end, procAt(pv)) : [0, prev.n];
+    let src: Src = from === 1 ? { hash: pv.ob, ch: pv.ch ?? null, from: lo, to: hi } : { hash: prev.b, ch: null, from: 0, to: prev.n };
+    const at = from === 1 ? lo : prev.at;
+    for (const [i, j] of jobs.entries()) {
+      const keptState = await keep(d, j.s.state);
+      const made = await runInApp(d, src, at, j.s, [i / jobs.length, (i + 0.9) / jobs.length], at + (src.to - src.from) >= end,
+        `${clips[0].name} ${j.s.plugin.name}`, clips[0], pv);
+      if (!made) {
+        if (i > 0) throw new Error(`${BRIDGE_START} lost a version it had just made. Try again.`);
+        break; // the page renders them all
+      }
+      saved.push(made.saved);
+      steps.push({ b: made.saved.b, at, n: made.n, p: j.s.plugin, ...keptState, v: j.s.params, by: j.by, t: j.t });
+      src = { hash: made.saved.b, ch: null, from: 0, to: made.n };
+    }
+    if (saved.length === jobs.length) return done();
+    steps = [...kept];
+  }
   let input: Float32Array[] = [], at = 0;
   if (!jobs.length) { /* the last step removed: nothing to render */ }
   else if (from === 1) {
@@ -245,7 +312,6 @@ async function rerender(d: ProcDeps, clips: Clip[], from: number, first: ProcSet
     at = prev.at;
   }
   const end = jobs.length ? await fileFrames(d, pv.ob) : Infinity;
-  const saved: Saved[] = [];
   for (const [i, j] of jobs.entries()) {
     input = await run(d, input, j.s, [i / jobs.length, ((i + 0.9) / jobs.length)], at + input[0].length >= end);
     const kept = await keep(d, j.s.state); // before the render is saved: a refusal leaves no file behind
@@ -253,11 +319,7 @@ async function rerender(d: ProcDeps, clips: Clip[], from: number, first: ProcSet
     saved.push(x);
     steps.push({ b: x.b, at, n: input[0].length, p: j.s.plugin, ...kept, v: j.s.params, by: j.by, t: j.t });
   }
-  d.progress?.(1);
-  // The same version keeps playing: one step fewer above a removed one.
-  const on = Math.min(drop && pv.on >= from ? pv.on - 1 : pv.on, steps.length);
-  if (!steps.length) { removeLater(d, clips, true); return; }
-  apply(d, drop ? "Remove Plug-in Step" : "Change Plug-in Settings", clips, pv, { ...pv, on, steps }, saved);
+  done();
 }
 
 /** Change: step `k` with new settings, and the steps after it again. */

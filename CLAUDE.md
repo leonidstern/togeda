@@ -1176,6 +1176,16 @@ follow, add one line here in the same PR.
   reports (model.ts `syncParams`, lanes excepted), so a patch loaded in a plug-in's own window prints,
   bounces and reopens as heard. The M4A copy writes its own AudioSpecificConfig (WebKit's encoder hands
   an esds) and an edit list for the encoder's priming (measured once, 2112 on Apple); scripts/m4a-test.mjs.
+- Exports made in the app (Leo 2026-11-30, "can export be native", then "do 1 and 3"): in the Togeda window
+  a mix and stems render in the app's process (the page's snapshot and passes, prints tapped, the engine's export
+  code, same samples) straight into the project's Bounced Files with Show in Finder, and To Share is made with
+  AVFoundation on a Mac when the original is in the folder's Picture (docs/dev/bridge.md); outboard gear, audio
+  not in the folder yet and browsers keep the page's path.
+  More in the app (Leo 2026-11-30, "recs" 4-7): Commit Track, Consolidate and Render with Plug-in render in the app
+  into Audio Files (same samples); what the window still makes (AAF, DAWproject, M4A, gear prints) saves straight
+  into Bounced Files, no download; a video picked in the app's panel is remembered, so To Share works for it
+  anywhere; the app reads the picture with AVFoundation (cut marks, Conform's fingerprints, guide audio:
+  core/PictureRead.h), the page's worker only when it can't.
 - The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
   teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
   `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),

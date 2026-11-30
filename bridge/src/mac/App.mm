@@ -37,6 +37,9 @@
 #import "WebUpdate.h"
 #import "Http.h"
 #include "PlayableCopy.h"
+#include "M4a.h"
+#include "ReadPictureMac.h"
+#include "ShareVideoMac.h"
 #import "AppBasics.h"
 
 namespace bridge {
@@ -611,6 +614,10 @@ static NSString* projectPathIn(NSString* link) {
                         std::function<void(std::string, std::string)> done) {
         macPlayableCopy(dir, std::move(progress), std::move(done));
     };
+    p.m4a = macM4a;  // an export's AAC copy of the mix, made in the app (core/NativeExport.h)
+    p.shareVideo = macShareVideo;  // Export Video, To Share, made in the app (core/ShareVideo.h)
+    p.pictureCells = macPictureCells;  // cut marks and fingerprints read in the app (core/PictureRead.h)
+    p.pictureSound = macPictureSound;  // ... and the guide track
     _bridge = std::make_unique<Bridge>(o, p);
     // Plug-ins in their own process (core/RemoteHost.h, redesign rec 8): made
     // in Togeda Plug-ins.app, so a crashing one never takes the window and the
@@ -825,6 +832,12 @@ static NSString* projectPathIn(NSString* link) {
     [_webUpdater serving:root];
 }
 - (NSString*)studioSongFolder { return _songFolder; }
+- (void)studioPicked:(NSArray<NSURL*>*)urls {
+    std::vector<fs::path> files;
+    for (NSURL* u in urls)
+        if (u.isFileURL && u.path) files.push_back(fs::path(u.path.UTF8String));
+    if (_bridge) _bridge->picked(files);
+}
 
 // ---------- Menus (HIG: app, Bridge, Edit, Window, Help) ----------
 

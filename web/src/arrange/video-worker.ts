@@ -69,8 +69,13 @@ export type ShareJob = {
   file: File; wav: Blob; first: number; count: number; fps: number; w: number; h: number; bitrate: number;
   /** Burn-in: the first frame's timecode (a frame count) and its rate, at the top or bottom, three sizes; null: none. */
   tc: { start: number; rate: Rate; top?: boolean; size?: "small" | "medium" | "large" } | null;
-  /** The file in the export folder to write; null: in memory (a private window). */
-  out: FileSystemFileHandle | null;
+  /**
+   * The file in the export folder to write, as folder names from the storage
+   * root (export.ts exportFilePath); null: in memory (a private window). Never
+   * the file's handle: WebKit (Safari, the Mac app) can't clone one into a
+   * worker, and Export Video failed with "The object can not be cloned".
+   */
+  out: string[] | null;
   /** Opus instead of AAC: only for tests in browsers that can't make AAC (headless Chromium). */
   opus?: boolean;
 };
@@ -657,6 +662,31 @@ async function reviewMix(wav: Blob, post: (m: FromWorker) => void) {
   } });
 }
 
+type SyncHandle = { write(b: Uint8Array, o: { at: number }): number; flush(): void; close(): void };
+/**
+ * The export folder's file at `path`, opened here: a writable stream where
+ * the worker has one, else a sync access handle (Safari before 26 has only
+ * that in a worker). Null when it can't be opened: the .mp4 is made in memory.
+ */
+async function diskTarget(path: string[]) {
+  try {
+    let dir = await navigator.storage.getDirectory();
+    for (const d of path.slice(0, -1)) dir = await dir.getDirectoryHandle(d);
+    const fh = await dir.getFileHandle(path[path.length - 1], { create: true });
+    if ("createWritable" in fh) {
+      const s = await fh.createWritable();
+      return { target: new FileSystemWritableFileStreamTarget(s), close: () => s.close(), abort: () => s.abort() };
+    }
+    const h = await (fh as unknown as { createSyncAccessHandle(): Promise<SyncHandle> }).createSyncAccessHandle();
+    return {
+      target: new StreamTarget({ onData: (data, at) => { h.write(data, { at }); } }),
+      close: async () => { h.flush(); h.close(); }, abort: async () => h.close(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Where muxed bytes go without the disk: in order, with the few later writes (box sizes) patched into what's there. */
 function memoryTarget() {
   const parts: Uint8Array[] = [];
@@ -695,9 +725,9 @@ async function share(j: ShareJob, post: (m: FromWorker) => void) {
     : { codec: "mp4a.40.2", sampleRate: rate, numberOfChannels: channels, bitrate: 256_000 };
   if (!(await AudioEncoder.isConfigSupported(audio).catch(() => null))?.supported) throw new Error("this browser can't make AAC");
 
-  const stream = j.out ? await j.out.createWritable() : null;
-  const mem = stream ? null : memoryTarget();
-  const muxer = new Muxer({ target: stream ? new FileSystemWritableFileStreamTarget(stream) : mem!.target, fastStart: false,
+  const disk = j.out ? await diskTarget(j.out) : null;
+  const mem = disk ? null : memoryTarget();
+  const muxer = new Muxer({ target: disk ? disk.target : mem!.target, fastStart: false,
     video: { codec: "avc", width: w, height: h }, audio: { codec: j.opus ? "opus" : "aac", sampleRate: rate, numberOfChannels: channels } });
   let failed: unknown = null;
   const fail = (e: unknown) => { failed ??= e; };
@@ -767,9 +797,9 @@ async function share(j: ShareJob, post: (m: FromWorker) => void) {
   if (!failed) await venc.flush().catch(fail);
   if (!failed) await aenc.flush().catch(fail);
   for (const e of [venc, aenc]) { try { e.close(); } catch { /* already closed */ } }
-  if (failed) { await stream?.abort().catch(() => {}); throw failed instanceof Error ? failed : new Error(String(failed)); }
+  if (failed) { await disk?.abort().catch(() => {}); throw failed instanceof Error ? failed : new Error(String(failed)); }
   muxer.finalize();
-  await stream?.close();
+  await disk?.close();
   post({ kind: "share", blob: mem ? mem.blob() : null, codec: pick });
 }
 

@@ -60,7 +60,7 @@ import { keysText, kitLayout, kitPlan, padsText, placeKit, type KitPiece } from 
 import { hitSound } from "./drumSort";
 import { accountPresets, localPresets, savePresets, type FadesApi, type FadeSettings } from "./fadePresets";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "./strip";
-import { versionLabel } from "./process";
+import { processClips, versionLabel } from "./process";
 import { chains } from "./prints";
 import { createPluginPanel } from "./bridge/panel";
 import { catalog } from "./bridge/catalog";
@@ -102,6 +102,8 @@ import { launcherShown } from "./ui/Launcher";
 const LAUNCHER_KEY = "togeda.launcher";
 import { Launcher } from "./launcher";
 import { PictureTrack } from "./video";
+import { appReadsPictures, guideInApp, pictureInApp } from "./nativeExport";
+import type { Video } from "./model";
 import { framesToTc, rateLabel } from "./timecode";
 import { stampFromFile } from "./bwf";
 import { readSource, type MovSource } from "./movwrite";
@@ -499,6 +501,19 @@ function newPic() {
     if (!f || (!v.code && v.size && f.size !== v.size)) return null; // another file by that name: not this cut
     return new File([await bridge.openRead(f.token) as BlobPart], v.name, { type: v.code === "svg" ? "image/svg+xml" : v.code ? "text/html" : /\.webm$/i.test(v.name) ? "video/webm" : /\.mov$/i.test(v.name) ? "video/quicktime" : "video/mp4" });
   };
+  // The picture read by the app (rec 6, ./nativeExport.ts): the cut in Picture/ or picked in Link Video, this very file.
+  if (inApp && !REVIEW) {
+    const token = async (v: Video) => {
+      if (v.code || !appReadsPictures(bridge) || !songFolderShown(project)) return null;
+      const f = await bridge.songPicture(project, v.name);
+      return f && (!v.size || f.size === v.size) ? f.token : null;
+    };
+    p.appRead = {
+      cuts: async (v, progress) => { const t = await token(v); return t ? pictureInApp(bridge, project, t, "cuts", undefined, progress) : undefined; },
+      prints: async (v, range, progress) => { const t = await token(v); return t ? (await pictureInApp(bridge, project, t, "prints", range, progress)).prints : undefined; },
+      sound: async (v, name, progress) => { const t = await token(v); return t ? guideInApp(bridge, project, t, name, progress) : undefined; },
+    };
+  }
   // A video from a link and Make Playable Copy… (recs 12 and 11): the app downloads and copies into Picture/.
   if (inApp && !REVIEW) {
     const read = async (token: string, name: string) => new File([await bridge.openRead(token) as BlobPart], name, { type: /\.webm$/i.test(name) ? "video/webm" : /\.mkv$/i.test(name) ? "video/x-matroska" : /\.mov$/i.test(name) ? "video/quicktime" : "video/mp4" });
@@ -6210,7 +6225,7 @@ const audioTrackSelected = () => !!st.selectedTrack && model.tracks().some((t) =
 
 // ---------- Clip Mute, color, Reverse, Consolidate (./clipTools.ts) ----------
 
-const toolDeps = { get model() { return model; }, get media() { return media; }, engine, get undo() { return undo; } };
+const toolDeps = { get model() { return model; }, get media() { return media; }, engine, get undo() { return undo; }, bridge };
 /** The clips Reverse and Mute act on: the selected ones, or with a range, the pieces in it (split off first). */
 function clipsHere(splitRange: boolean): Clip[] {
   const r = st.range;
@@ -7769,6 +7784,13 @@ async function sendReviewIn(o: Parameters<ReviewSender["send"]>[0]) {
       { kind: "mix", mode: "mixing", format: "float32", tracks: [], range: "song", plugins: printing ? "printed" : "off", tail: "silent", notes: "", gainDb: new Map() },
       (d) => step(`Making the mix… ${Math.round(d * 50)}%`, d * 0.5), ctl.signal);
     stop();
+    // Made in the app, the mix is a file in Bounced Files: read back, then gone (a review's mix isn't an export).
+    const inAppMix = r.inApp ? r.files[0]?.token : undefined;
+    let mixWav = r.files[0].data;
+    if (inAppMix && bridge) {
+      try { mixWav = new Blob([await bridge.openRead(inAppMix) as BlobPart], { type: "audio/wav" }); } finally { bridge.send({ t: "exportDiscard", tokens: [inAppMix] }); }
+      stop();
+    }
     const mix = await new Promise<ReviewMix>((ok, err) => {
       const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
       const cancel = () => { w.terminate(); err(new Error("canceled")); };
@@ -7781,7 +7803,7 @@ async function sendReviewIn(o: Parameters<ReviewSender["send"]>[0]) {
         if (m.kind === "mix") ok(m.mix); else err(new Error(m.kind === "error" ? m.error : "unexpected answer"));
       };
       w.onerror = (e) => { end(); err(new Error(e.message || "the mix stopped")); };
-      w.postMessage({ kind: "mix", wav: r.files[0].data });
+      w.postMessage({ kind: "mix", wav: mixWav });
     });
     const mb = (n: number) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0);
     await pipe.uploadFile(mix.blob, mix.hash, "video", (p) => { stop(); step(p >= 1 ? "Checking the upload…" : `Uploading the mix… ${mb(mix.blob.size * p)} of ${mb(mix.blob.size)} MB`, 0.9 + p * 0.08); });
@@ -8735,6 +8757,14 @@ function browserMenus(inWin = false): MenuEntry[] {
   get pic() { return pic; }, get picEdit() { return picEdit; }, get tempoEdit() { return tempoEdit; }, get planEdit() { return planEdit; }, zoomTo, quantize: quantizeApi, project: () => project,
   copy: ctx.copy,
   reviewLag: () => reviewLag,
+  /** Tests: Commit Track, Consolidate and Render with Plug-in as their commands run them (in the window the app makes them). */
+  tools: {
+    commit: (id: string) => commitTrack({ model, media, engine, bridge, undo }, id),
+    consolidate: (tracks: string[], s: number, e: number) => consolidate(toolDeps, tracks, s, e),
+    process: (ids: string[], plugin: { id: string; name: string }, params: Record<string, number>) =>
+      processClips({ model, media, bridge, project, undo }, model.clips().filter((c) => ids.includes(c.id)),
+        { plugin: { ...plugin, vendor: "", format: "test" } as never, state: null, params }, sync.user),
+  },
   // Tests: one export's files, as the dialog would make them (./export.ts).
   lastLoudness: () => lastLoudness,
   exportRender: (o: ExportOptions) => renderExport({ model, media, engine, bridge, user: sync.user, project: "Test", projectId: project },

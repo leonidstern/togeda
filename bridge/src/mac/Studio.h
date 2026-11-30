@@ -35,6 +35,8 @@ extern TBStudioTest* gStudioTest;
 // The song open in the window now (its folder under ~/Music/Togeda), or nil:
 // exports offer its Bounced Files.
 - (NSString*)studioSongFolder;
+// Files the person picked in the window's open panel (Bridge::picked).
+- (void)studioPicked:(NSArray<NSURL*>*)urls;
 @end
 
 @interface TBStudio : NSObject

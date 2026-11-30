@@ -80,6 +80,9 @@ frame-accurate. Your original stays on your computer.
 - A video an agent attached to a project on your Mac is linked already: the
   agent puts it in the project's folder, in **Picture**, and Togeda plays it
   from there.
+- In the Togeda app on a Mac, the video you pick with **Link Video…** or **Add
+  Video…** stays where it is. The app remembers it, so it can make **To Share**
+  and read the picture without a copy in the project's folder.
 - The picture track says **Link Video…** until you do. Choose your copy of
   the file. If its name or size differs from the project's video, Togeda asks
   before using it, since frames may not line up.
@@ -196,6 +199,12 @@ The sound comes from your linked file. Shared copies have no sound, so link
 your original first. AAC, Opus and the uncompressed
 sound in an editor's .mov (16, 24 and 32-bit, and float) all work, however
 long the film.
+
+**Any file your Mac plays.** In the Togeda app on a Mac, the app reads the
+picture itself with the Mac's own decoders: cut marks, the frames Add New Cut
+compares, and the guide audio. So an editor's ProRes .mov, HEVC and any sound
+the Mac plays work too, and a long film is read in a fraction of the time. The
+guide audio goes straight into the project's **Audio Files**.
 
 ## The editor's tracks (AAF)
 
