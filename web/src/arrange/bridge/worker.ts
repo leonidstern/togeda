@@ -66,6 +66,7 @@ function views() {
 }
 
 function setLatency(k: number, samples: number, realign = false, lead = 0) {
+  if (!buf) return;
   // Outboard gear (bridge/src/core/Hardware.h): play waits this long for it.
   Atomics.store(i32, word(k, W.cue), Math.max(0, lead | 0));
   const old = Atomics.load(i32, word(k, W.latency));
@@ -218,7 +219,7 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
   switch (m.type) {
     case "init":
       buf = m.buffer; linksPtr = m.links; linkSize = m.linkSize;
-      views();
+      if (buf) views(); // no WebAssembly in the window: no shared memory, the app plays (arrange/main.tsx appOnly)
       break;
     case "connect": {
       if (ws) { ws.close(); streamOfLink.clear(); linkOfStream.clear(); renderStreams.clear(); } // the old bridge's stream ids mean nothing to the new one
