@@ -79,7 +79,8 @@ import { flushOutbox, onOutboxRefused, sendOrKeep, waiting } from "../outbox";
 import { askAndSave } from "./ui/Presets";
 import type { Calibration, Ctx, LocalState, LoopApi, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
 import { keepRollPrefs, rollPrefs } from "./rollPrefs";
-import { fmtBars, meterPct } from "./values";
+import { fmtBars, meterPct, plural } from "./values";
+import { fromBase64 } from "../bytes";
 import { info } from "./info";
 import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
 import { agentHook, trace, traceProject } from "../traced";
@@ -126,7 +127,7 @@ import type { LoopFound } from "./loops";
 import { editHits, gridLines, normalGains, piecesAt, PRE_HIT, type HitEdits } from "./cutting";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "./quantize";
 import { MidiControl } from "./midi/control";
-import { fmtTime, REVIEW, reviewTitle } from "../review/data";
+import { fmtTime, peaksOf, REVIEW, reviewTitle } from "../review/data";
 import { LISTEN, ListenPlayer, listenFirst, setListen } from "./listen";
 import { buildReviewDoc, reviewInfo } from "../review/doc";
 import { createdReply, meReply, projectsReply, reviewCreatedReply, reviewersAddedReply, versionsReply } from "../replies";
@@ -273,7 +274,7 @@ if (listenFirst(project, { review: !!REVIEW, version, dev: !!devUser })) {
 if (REVIEW) {
   const r = REVIEW.data;
   pipe.useTokens({ ...r.media.voices, [r.mix]: r.media.mix, ...(r.picture && r.media.picture ? { [r.picture]: r.media.picture } : {}) }, r.media.expires);
-  const b = atob(r.peaks), peaks = Float32Array.from(b, (c) => c.charCodeAt(0) / 255);
+  const peaks = peaksOf(r);
   media.hold(r.mix, peaks, reviewFrames / Math.max(1, peaks.length));
 }
 const engine = new Engine();
@@ -6376,7 +6377,6 @@ function colorClips(color: number | null) {
   const sel = clipsHere(false);
   if (sel.length && canEdit()) model.setClipLook(sel.map((c) => c.id), { color });
 }
-const plural = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`);
 async function reverse() {
   if (!canEdit()) return;
   const sel = clipsHere(true);
@@ -9368,15 +9368,14 @@ async function untilFree() {
 // as edits from the project's folder are (the bounce app keeps one project open and takes each change).
 agentHook.bringIn = async (songB64, sounds) => {
   if (!sync) return "no project open";
-  const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-  const parts = await readSongFile(bytes(songB64));
+  const parts = await readSongFile(fromBase64(songB64));
   const r = await takeOutside({
     project, song: sync, comments: collab?.commentsClient() ?? null, local: true, owners: peerOwners,
     saveVersion: async () => {}, // a throwaway copy (the bounce app): the project's own versions are in its file's window
     storeSetting: (b64) => storeFxState(project, b64),
     importSounds: async () => {
       let n = 0;
-      for (const f of sounds) { try { await media.importFile(new File([bytes(f.data) as BlobPart], f.name)); n++; } catch { /* the rest still come */ } }
+      for (const f of sounds) { try { await media.importFile(new File([fromBase64(f.data) as BlobPart], f.name)); n++; } catch { /* the rest still come */ } }
       return n;
     },
     openAsNew: async () => {}, ask: async () => true, say: () => {},

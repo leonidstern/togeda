@@ -20,9 +20,7 @@ import { Scrub, usePhone, type ScrubPin } from "../../review/mixView";
 import { LISTEN, openInEditor } from "../listen";
 import { useApp, type MenuEntry } from "./ctx";
 import { appLink } from "../bridge/name";
-
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-
+import { clock } from "../voice";
 
 /** Edit in Browser: the full editor, for this project from now on in this browser (Listen in its toolbar comes back). */
 function editInBrowser(project: string) {

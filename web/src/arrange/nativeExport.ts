@@ -16,16 +16,11 @@ import { fxOff, type Model } from "./model";
 import { chains } from "./prints";
 import { BRIDGE_START } from "./bridge/name";
 import type { Prints } from "./video-worker";
+import { toBase64 } from "../bytes";
 
 /** Audio fed before a range starts so reverbs and compressors are going (./prints.ts PREROLL). */
 const PREROLL = 2 * RATE;
 const FORMAT_CODE = { int24: 0, float32: 1, int16: 2 } as const;
-
-function base64(b: Uint8Array): string {
-  let s = "";
-  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
-  return btoa(s);
-}
 
 /** This export can be made in the app: the window, an app that makes them, a mix, stems or To Share, no outboard gear. */
 export function inAppExport(ctx: ExportContext, opts: ExportOptions, printing: boolean): boolean {
@@ -79,7 +74,7 @@ export async function renderInApp(ctx: ExportContext, opts: ExportOptions, o: {
     const base = o.printing ? 0.1 : 0;
     const rate = opts.rate ?? RATE;
     const done = await bridge.exportRun({
-      project: ctx.projectId, snap: base64(snap.snap), sources: snap.sources, renders: snap.renders,
+      project: ctx.projectId, snap: toBase64(snap.snap), sources: snap.sources, renders: snap.renders,
       start: o.start, end: o.end, tail: o.tail, untilSilent: o.printing && opts.tail === "silent", prints,
       bpm: model.bpmAt(tick), num, den,
       // To Share: the mix only goes into the video (the app names it).
@@ -159,7 +154,7 @@ export async function tracksInApp(d: { bridge: BridgeClient; engine: Engine; mod
     const base = o.prints.length ? 0.1 : 0;
     progress(base);
     const done = await bridge.exportRun({
-      to: "audio", project: bridge.projectId, snap: base64(snap.snap), sources: snap.sources, renders: snap.renders,
+      to: "audio", project: bridge.projectId, snap: toBase64(snap.snap), sources: snap.sources, renders: snap.renders,
       start: o.start, end: o.end, tail: o.tail, untilSilent: o.tail > 0, prints, bpm: model.bpmAt(tick), num, den,
       passes: o.passes.map((p) => ({ ...p, gain: 1, description: p.name.replace(/\.wav$/i, "") })),
       heard: false, master: 1, format: FORMAT_CODE.float32, rate: RATE, bext: true, stampAt: o.stampAt, folder: "", m4a: false,

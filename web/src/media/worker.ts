@@ -12,6 +12,7 @@
 // A .f32 or .pxy counts only once its meta says it is complete.
 
 import type { Meta, PcmResult, Reply, Request } from "./protocol";
+import { hex } from "../bytes";
 
 declare class FileReaderSync {
   readAsArrayBuffer(blob: Blob): ArrayBuffer;
@@ -209,7 +210,6 @@ async function writeMeta(meta: Meta): Promise<void> {
 
 // ---------- Operations ----------
 
-const toHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
 function hashBlob(blob: Blob, progress: (d: number) => void): string {
   const src = nextSource++;
@@ -218,7 +218,7 @@ function hashBlob(blob: Blob, progress: (d: number) => void): string {
   try {
     current = { onInfo() {}, onPcm() {}, onPeaks() {}, onError() {}, onProgress: progress };
     if (mod._media_hash(src, blob.size, out)) throw new Error("could not read the file");
-    return toHex(mod.HEAPU8.slice(out, out + 32));
+    return hex(mod.HEAPU8.slice(out, out + 32));
   } finally {
     current = null;
     mod._free(out);

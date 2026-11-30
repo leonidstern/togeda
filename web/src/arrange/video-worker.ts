@@ -19,6 +19,7 @@ import { ArrayBufferTarget, FileSystemWritableFileStreamTarget, Muxer, StreamTar
 import { hiding, readPcm, soundTracks, type SoundTrack } from "./mov";
 import { isMatroska, mkvFrames, mkvInfo, mkvRate } from "./mkv";
 import { framesToTc, type Rate } from "./timecode";
+import { hex, toBase64 } from "../bytes";
 
 // TypeScript 5.6's DOM lib has WebCodecs' video half only; the audio half
 // the guide track reads with, as far as it's used here.
@@ -460,8 +461,7 @@ async function copy(file: File, post: (m: FromWorker) => void) {
   if (failed) throw failed;
   muxer.finalize();
   const buf = muxer.target.buffer;
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", buf));
-  const hash = Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+  const hash = hex(await crypto.subtle.digest("SHA-256", buf));
   post({ kind: "copy", copy: { blob: new Blob([buf], { type: "video/mp4" }), hash, size: buf.byteLength, w, h, codec: pick.codec } });
 }
 
@@ -652,10 +652,9 @@ async function reviewMix(wav: Blob, post: (m: FromWorker) => void) {
     for (let i = 0; i < SYNC_FRAMES; i++) top = Math.max(top, Math.abs(src[i * ch]));
     const bytes = new Uint8Array(SYNC_FRAMES);
     for (let i = 0; i < SYNC_FRAMES; i++) bytes[i] = Math.round((src[i * ch] / top) * 127) & 0xff;
-    sync = { at, data: btoa(String.fromCharCode(...bytes)) };
+    sync = { at, data: toBase64(bytes) };
   }
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", buf));
-  const hash = Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+  const hash = hex(await crypto.subtle.digest("SHA-256", buf));
   post({ kind: "mix", mix: {
     blob: new Blob([buf], { type: "audio/mp4" }), hash, codec: useAac ? "aac" : "opus", dur: frames / rate,
     peaks: Array.from(peaks, (p) => Math.round(Math.min(1, p) * 255)), sync,

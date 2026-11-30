@@ -20,7 +20,7 @@ import { Icon } from "../ui/Icon";
 import { Avatar, cx, fieldClass, Push } from "../ui/kit";
 import { leaveVoice, RecordButton, TakeBar, TakePlayer, useRecorder } from "../arrange/ui/VoiceNote";
 import { AskHost } from "../ui/ask";
-import type { VoiceRecorder } from "../arrange/voice";
+import { clock, type VoiceRecorder } from "../arrange/voice";
 import { Ended } from "../ui/Ended";
 import { Scrub } from "./mixView";
 import { coverSrc, fmtTime, loadReview, mediaSrc, newerUrl, peaksOf, postComment, reviewTitle, sectionAt, sectionsOf, sendVoice, whereIn, type ReviewComment, type ReviewView } from "./data";
@@ -43,7 +43,6 @@ async function withVoice(token: string, rec: VoiceRecorder, post: (voice: Note |
   rec.discard();
 }
 
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 /** `wide`: the computer's layout for a song (no picture), with the comments beside the waveform. */
 export function Phone({ token, initial, wide = false, autoPlay = false, onEnded, back }: {

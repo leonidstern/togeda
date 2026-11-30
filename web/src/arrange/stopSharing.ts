@@ -21,6 +21,7 @@ import { versionsReply } from "../replies";
 import { storeFxState } from "./fxstates";
 import { seed } from "./openFile";
 import { playedAudio, usedSettings, voiceNotes } from "./shareCopy";
+import { vvHex } from "./localVersions";
 
 const HASH = /^[0-9a-f]{64}$/;
 
@@ -59,8 +60,6 @@ export function projectAudio(song: LoroDoc): Map<string, string> {
   return out;
 }
 
-const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
-
 /** Resolves to the new project's id, or null when the person stopped (missing files). Throws with the reason. */
 export async function stopSharing(d: StopSharingDeps): Promise<string | null> {
   const missing: string[] = [];
@@ -98,7 +97,7 @@ export async function stopSharing(d: StopSharingDeps): Promise<string | null> {
   /** Everything the project uses right now has been gathered (read without waiting, so it is true for one revision). */
   const stable = () => [...projectAudio(d.song).keys()].every((h) => have.has(h))
     && [...voiceNotes(d.comments)].every((h) => tried.voice.has(h)) && [...usedSettings(d.song)].every((h) => tried.setting.has(h));
-  const revision = () => `${hex(d.song.oplogVersion().encode())}|${d.comments ? hex(d.comments.oplogVersion().encode()) : ""}`;
+  const revision = () => `${vvHex(d.song)}|${d.comments ? vvHex(d.comments) : ""}`;
 
   // Named versions come along as versions saved here (each as the project was then). One that can't be read is tried
   // again, and if it still can't, the person decides before anything closes: the history doesn't recreate its name.
@@ -111,7 +110,7 @@ export async function stopSharing(d: StopSharingDeps): Promise<string | null> {
       try {
         const doc = new LoroDoc();
         doc.import(new Uint8Array(await api(`/v1/projects/${d.project}/versions/${v.id}/snapshot`, { project: d.project, raw: true })));
-        versions.push({ name: v.name!, at: v.at, vv: hex(doc.oplogVersion().encode()) });
+        versions.push({ name: v.name!, at: v.at, vv: vvHex(doc) });
         got = true;
       } catch { /* tried again */ }
     }

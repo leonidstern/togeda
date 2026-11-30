@@ -3,6 +3,8 @@
 // `togeda`, with no Mac tools: AUSampler drum kits (sampler.ts). Binary plists aren't read here (the app reads
 // both; `togeda` turns binary into XML with plutil first).
 
+import { fromBase64, toBase64 } from "../bytes";
+
 export type PlistValue = string | number | boolean | Uint8Array | Date | PlistValue[] | PlistDict | { real: number };
 export type PlistDict = { [key: string]: PlistValue };
 
@@ -12,17 +14,7 @@ const unescape = (s: string) => s.replace(/&(lt|gt|amp|quot|apos|#\d+|#x[0-9a-f]
 });
 const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-function b64decode(s: string): Uint8Array {
-  const bin = atob(s.replace(/\s+/g, ""));
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-function b64encode(b: Uint8Array): string {
-  let s = "";
-  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
-  return btoa(s);
-}
+const b64decode = (s: string) => fromBase64(s.replace(/\s+/g, ""));
 
 /** Reads an XML plist's top value. Throws on anything else. */
 export function parsePlist(xml: string): PlistValue {
@@ -85,7 +77,7 @@ export function plistXml(v: PlistValue): string {
     if (typeof x === "string") out.push(`${pad}<string>${escape(x)}</string>`);
     else if (typeof x === "boolean") out.push(`${pad}<${x}/>`);
     else if (typeof x === "number") out.push(Number.isInteger(x) ? `${pad}<integer>${x}</integer>` : `${pad}<real>${x}</real>`);
-    else if (x instanceof Uint8Array) out.push(`${pad}<data>${b64encode(x)}</data>`);
+    else if (x instanceof Uint8Array) out.push(`${pad}<data>${toBase64(x)}</data>`);
     else if (x instanceof Date) out.push(`${pad}<date>${x.toISOString().replace(/\.\d+Z$/, "Z")}</date>`);
     else if (Array.isArray(x)) {
       if (!x.length) { out.push(`${pad}<array/>`); return; }
@@ -105,5 +97,5 @@ export function plistXml(v: PlistValue): string {
 }
 
 /** UTF-8 text to base64 and back (plug-in states travel as base64). */
-export function textToB64(s: string): string { return b64encode(new TextEncoder().encode(s)); }
+export function textToB64(s: string): string { return toBase64(new TextEncoder().encode(s)); }
 export function b64ToText(s: string): string { return new TextDecoder().decode(b64decode(s)); }
