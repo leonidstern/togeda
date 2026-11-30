@@ -695,7 +695,7 @@ void refresh() {
     if (!gBridge || !gWindow) return;
     const PanelInput in = input(false);
     const BridgeStatus& st = in.st;
-    // A downloaded update goes in when no browser is connected (Updater.h).
+    // A downloaded update goes in when nothing is connected, the Togeda window included (Updater.h).
     if (gUpdater && gUpdater->ready() && st.clients.empty() && gSnapshot.empty()) return installNow();
     const PanelView v = panel(false);
     showPanel(gWindowPanel, v);
@@ -803,7 +803,7 @@ void fillSettings(bool force) {
     y += 6;
     check(L"Keep plug-in windows in front", gBridge->pluginWindowsInFront(), kInFront, M, inner);
     y += 24;
-    note(L"Plug-in windows stay above the browser, and open where you left them.", 2);
+    note(L"Plug-in windows stay above Togeda, and open where you left them.", 2);
     y += 4;
     button(L"Rescan Plug-ins", kRescanButton, M);
     y += 22 + 18;
@@ -836,7 +836,7 @@ void fillSettings(bool force) {
     heading(L"GENERAL");
     check(L"Open at sign-in", opensAtLogin(), kLogin, M, inner);
     y += 26;
-    note(w("Version " + std::string(DAW_BRIDGE_VERSION) + ". Updates install by themselves when no browser is connected."), 2);
+    note(w("Version " + std::string(DAW_BRIDGE_VERSION) + ". Updates install by themselves while the Togeda window is closed."), 2);
     y += M - 4;
 
     RECT r{0, 0, px(W), px(y)};

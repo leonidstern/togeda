@@ -369,7 +369,7 @@ On a Mac, closing its window doesn't stop it. To stop it, choose **Quit
 Togeda** (Mac) or **Exit** (Windows).
 
 ![The Togeda menu bar panel](images/bridge-menu.png)
-![The Togeda panel from the Windows notification area](images/bridge-tray.png)
+![The Togeda panel from the Windows notification area: plug-ins ready](images/bridge-tray.png)
 
 ## Settings
 

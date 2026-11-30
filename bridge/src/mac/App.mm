@@ -1736,7 +1736,7 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
         [s addArrangedSubview:[self text:@"Projects that already use a format you turn off still load its plug-ins." secondary:YES]];
         gap(10);
         [s addArrangedSubview:[self check:@"Keep plug-in windows in front" on:_bridge->pluginWindowsInFront() action:@selector(inFrontToggled:)]];
-        [s addArrangedSubview:[self text:@"Plug-in windows stay above Togeda and the browser, and open where you left them." secondary:YES]];
+        [s addArrangedSubview:[self text:@"Plug-in windows stay above Togeda, and open where you left them." secondary:YES]];
         gap(10);
         NSString* found = st.scanning ? [NSString stringWithFormat:@"Looking for plug-ins… %d found", st.plugins]
                                       : [NSString stringWithFormat:@"%d plug-ins found", st.plugins];
