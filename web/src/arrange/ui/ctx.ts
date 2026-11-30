@@ -278,6 +278,8 @@ export type Ctx = {
   };
   /** Quantize Audio (ui/QuantizeSheet.tsx, ../quantize.ts). */
   quantize: QuantizeApi;
+  /** Find Loop (ui/LoopSheet.tsx, ../loops.ts). */
+  loops: LoopApi;
   /** Session View (clip launcher): data and what its grid does. */
   session: {
     data: Session;
@@ -484,14 +486,29 @@ export function useApp(): Ctx {
 }
 
 /** What the Quantize Audio sheet asks of the page (main.tsx). */
+export type LoopApi = {
+  /** Open with: the clip's name, how far finding got, and the loops found, best first. */
+  info(): { name: string; status: "finding" | "ready" | "error"; text: string;
+    rows: { n: number; bars: number; where: string; time: string; bpm: number; score: number; notes: string[]; tail: boolean; also: string }[] } | null;
+  /** Loops that stretch on the timeline and plays it. */
+  listen(n: number): void;
+  /** Makes loop n on a new track, `times` times (one undo step); `ring`: the take plays on over each seam. */
+  make(n: number, o: { times: number; ring: boolean }): { ok: boolean; text: string };
+  close(): void;
+};
+
 export type QuantizeApi = {
   /** Open with: the tracks, where, and the settings to start from. */
-  info(): { tracks: { id: string; name: string }[]; where: string; start: QuantizeSettings } | null;
+  info(): { tracks: { id: string; name: string }[]; where: string; start: QuantizeSettings; edits: { added: number; removed: number }; alt: string } | null;
   /** Shows the cuts and moves on the timeline; returns how many. */
   preview(v: QuantizeSettings): { hits: number; cuts: number; moving: number; waiting: string };
   close(): void;
   /** Quantizes (one undo step); returns what it did, or why it couldn't. */
   apply(v: QuantizeSettings): { ok: boolean; text: string };
+  /** Beat Detective's Separate: cuts at the hits on every track without moving them (one undo step). */
+  separate(v: QuantizeSettings): { ok: boolean; text: string };
+  /** Forgets the hits added and taken out by hand. */
+  clearEdits(): void;
 };
 
 export type RollLane = "vel" | "chance" | `cc:${string}`;

@@ -18,7 +18,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { LoroDoc, VersionVector } from "loro-crdt";
 import { presetName } from "../../src/arrange/presetName";
-import { DEFAULT_FADE_FRAMES, fxOff, isWarped, macroValue, MAX_FX_STATE, Model, procAt, type ClipProc, type ProcStep, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FadeShape, type Fades, type FxParamInfo, type FxSlot, type Note, type Takes, type Track, type TrackRole } from "../../src/arrange/model";
+import { DEFAULT_FADE_FRAMES, fxOff, isWarped, macroValue, MAX_FX_STATE, Model, procAt, type ClipProc, type ProcStep, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FadeShape, type Fades, type FxParamInfo, type FxSlot, type Note, type Takes, type Track, type TrackRole, type WarpMode } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
 import { bextChunk } from "../../src/arrange/bwf";
@@ -28,8 +28,13 @@ import { connect as bridgeConnect } from "../../../bridge/tests/ws.mjs";
 import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
+import { findLoops, LOOPS_VERSION, type LoopFound } from "../../src/arrange/loops";
+import { kitPlan, placeKit, type KitPiece } from "../../src/arrange/kitMake";
+import { isKit, KIT_FIRST_KEY, localKit, padWav } from "../../src/arrange/sampler";
 import { isCodeName, readCode } from "../../src/arrange/codeInfo";
+import { alikeIn, bestLoops, placeLoop } from "../../src/arrange/loopPlace";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "../../src/arrange/quantize";
+import { editHits, gridLines, normalGains, peakDb, piecesAt, PRE_HIT, reversedPlace } from "../../src/arrange/cutting";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "../../src/arrange/strip";
 import { applyConform, compareCuts, unchanged } from "../../src/arrange/conform";
 import type { Prints } from "../../src/arrange/video-worker";
@@ -391,9 +396,17 @@ function renderJsonAsync<T = any>(args: string[], maxBuffer?: number): Promise<T
   }));
 }
 /** A file's samples through togeda-render decode (planar float32 in `out`), a view per channel. */
+/** A whole file, also past readFileSync's 2 GiB (a 2 h 15 min take; Mac test 2026-11-29): read in 1 GiB parts. */
+function readBig(path: string): Buffer {
+  const size = statSync(path).size;
+  if (size < 2 ** 31 - 1) return readFileSync(path);
+  const b = Buffer.allocUnsafe(size), fd = openSync(path, "r");
+  try { for (let at = 0; at < size;) { const n = readSync(fd, b, at, Math.min(2 ** 30, size - at), at); if (n <= 0) break; at += n; } } finally { closeSync(fd); }
+  return b;
+}
 function decodeF32(file: string, out: string): { frames: number; channels: Float32Array[] } {
   const info = renderJson<{ frames: number; channels: number }>(["decode", file, out]);
-  const buf = readFileSync(out), all = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
+  const buf = readBig(out), all = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
   return { frames: info.frames, channels: Array.from({ length: info.channels }, (_, c) => all.subarray(c * info.frames, (c + 1) * info.frames)) };
 }
 /**
@@ -404,9 +417,13 @@ const pcmKept = new Map<string, Float32Array[]>();
 function clipPcm(o: Open, c: Clip): Float32Array[] {
   const path = c.blob ? audioFiles(o).get(c.blob) : undefined;
   if (!path) throw new Error(`${c.name}: its audio isn't in Audio Files`);
+  return pcmOf(path);
+}
+/** A file's audio as 48 kHz float channels (see clipPcm), kept per file for the run. */
+function pcmOf(path: string): Float32Array[] {
   const had = pcmKept.get(path);
   if (had) return had;
-  const b = readFileSync(path), v = new DataView(b.buffer, b.byteOffset, b.byteLength), tag = (at: number) => b.toString("ascii", at, at + 4);
+  const b = readBig(path), v = new DataView(b.buffer, b.byteOffset, b.byteLength), tag = (at: number) => b.toString("ascii", at, at + 4);
   let out: Float32Array[] | null = null;
   if (b.length > 12 && tag(0) === "RIFF" && tag(8) === "WAVE") {
     let fmt = 0, ch = 0, rate = 0, bits = 0;
@@ -416,6 +433,13 @@ function clipPcm(o: Open, c: Clip): Float32Array[] {
       if (id === "data" && rate === RATE && ch && ((fmt === 1 && [16, 24, 32].includes(bits)) || (fmt === 3 && bits === 32))) {
         const bytes = bits / 8, frames = Math.floor(Math.min(size, b.length - at - 8) / (bytes * ch));
         out = Array.from({ length: ch }, () => new Float32Array(frames));
+        // 16-bit and float as typed arrays (a DataView read a sample was most of a long take's read).
+        const start = b.byteOffset + at + 8;
+        if ((fmt === 1 && bits === 16 && start % 2 === 0) || (fmt === 3 && start % 4 === 0)) {
+          const src = fmt === 3 ? new Float32Array(b.buffer, start, frames * ch) : new Int16Array(b.buffer, start, frames * ch), k = fmt === 3 ? 1 : 1 / 32768;
+          for (let c = 0; c < ch; c++) { const d = out[c]; for (let f = 0, q = c; f < frames; f++, q += ch) d[f] = src[q] * k; }
+          break;
+        }
         for (let f = 0, q = at + 8; f < frames; f++) for (let k = 0; k < ch; k++, q += bytes)
           out[k][f] = fmt === 3 ? v.getFloat32(q, true) : bits === 16 ? v.getInt16(q, true) / 32768 : bits === 24 ? ((b[q] | (b[q + 1] << 8) | (b[q + 2] << 16)) << 8 >> 8) / 8388608 : v.getInt32(q, true) / 2147483648;
         break;
@@ -429,6 +453,21 @@ function clipPcm(o: Open, c: Clip): Float32Array[] {
   }
   pcmKept.set(path, out);
   return out;
+}
+
+/** findBeats' stretches (togeda-render music and beats): where a tempo holds, how sure (0..1) and the next best. */
+type Stretch = { at: number; bpm: number; sure: number; rival: number };
+/** Under this a stretch is "unsure" (tempo recs round 2, Leo 2026-11-30; tempo-bench's made-up takes read 0.36 or more). */
+const UNSURE = 0.2;
+const minSec = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+/** A tempo in words: "136 BPM", "136 BPM (unsure: 87 fits almost as well)", the stretches when it changes, or free time. */
+function tempoWords(bpm: number | null, stretches: Stretch[] = []): string {
+  if (!bpm) return "free time (no steady beat)";
+  const one = (x: Stretch) => `${r1(x.bpm)} BPM${x.sure < UNSURE ? ` (unsure: ${r1(x.rival)} fits almost as well)` : ""}`;
+  // Stretches under 12 s are the joins between two tempos: left out of the words, kept in the JSON.
+  const long = stretches.filter((x, i) => (stretches[i + 1]?.at ?? Infinity) - x.at >= 12 || i === stretches.length - 1);
+  if (long.length <= 1) return long[0] ? one({ ...long[0], bpm }) : `${bpm} BPM`;
+  return long.map((x) => `${one(x)} from ${minSec(x.at)}`).join(", ");
 }
 
 /** A file's tempo from its audio (Auto-Warp's beat finder, togeda-render beats), when it's sure enough. */
@@ -1640,7 +1679,20 @@ const PREROLL = 2 * RATE; // as the page's prints.ts: reverbs and compressors al
 const hostBin = (): string | null => process.env.TOGEDA_PLUGIN_HOST ?? builtTool("daw-bridge-headless") ?? null;
 const NO_HOST = "no plug-in host: cmake --build build-bridge --target daw-bridge-headless (docs/dev/agents.md)";
 /** A slot's saved settings: inline, or stored in the file by hash. */
-const slotState = (o: Open, s: FxSlot) => s.state ?? (s.stateHash ? o.parts.plugins.get(s.stateHash) ?? null : null);
+/** A slot's settings as the project keeps them (a drum kit's with its togeda-audio: sounds). */
+const storedState = (o: Open, s: FxSlot) => s.state ?? (s.stateHash ? o.parts.plugins.get(s.stateHash) ?? null : null);
+/** The settings a plug-in gets on this computer. */
+const slotState = (o: Open, s: FxSlot) => {
+  const st = storedState(o, s);
+  if (!st || !isKit(s)) return st;
+  // A drum kit's sounds from this project folder's Audio Files (as the app does with its own folder: Bridge::localKit).
+  const files = audioFiles(o), r = localKit(st, (h) => files.get(h) ?? null);
+  if (r.missing.length) {
+    const named = r.missing.map((h) => o.model.files().find((f) => f.hash === h)?.name ?? h.slice(0, 12));
+    throw new Error(`${s.name}: ${named.length === 1 ? `its sound ${named[0]} isn't` : `${named.length} of its sounds (${named.slice(0, 5).join(", ")}${named.length > 5 ? "…" : ""}) aren't`} in ${join(o.dir, "Audio Files")} (by content: a file changed since counts as gone)`);
+  }
+  return r.state;
+};
 
 /**
  * The headless plug-in host (daw-bridge-headless), started and paired: this
@@ -2084,6 +2136,57 @@ async function bounce(o: Open, b: BounceOpts) {
   }
 }
 
+// ---------- Loops from recordings (Leo 2026-11-29, "yes") ----------
+
+/**
+ * The loops in an audio file (or in frames [from, to) of it, a clip's span), best first: the beat finder's bars
+ * (togeda-render music, along its tempo per stretch), snapped onto the hits (onsets), each 1, 2, 4 and 8 bar
+ * run judged at its seam (web/src/arrange/loops.ts).
+ */
+type LoopsRead = { loops: LoopFound[]; bpm: number; stretches: Stretch[]; keyAt: (frame: number) => string | null };
+/**
+ * The loops in a file, with music, onsets and the audio read side by side; what's found is kept by the file's path,
+ * size and time and the options (~/.togeda/cache/loops), so a list and the --pick after it read once.
+ */
+async function loopsIn(path: string, o: { from?: number; to?: number; lengths?: number[]; xfMs?: number; beatsPerBar?: number }): Promise<LoopsRead> {
+  type Mu = { barsAreBeats: boolean; barStarts?: number[]; beatStarts?: number[]; downbeat?: number; bpm: number; stretches?: Stretch[]; sections: { fromBar: number }[]; key?: { fromBar: number; key: string }[] };
+  const [mu, on] = await Promise.all([renderJsonAsync<Mu>(["music", path], 64 << 20), renderJsonAsync<{ onsets: number[] }>(["onsets", path], 64 << 20)]);
+  if (!mu.barStarts) throw new Error("loop: this togeda-render is older than togeda: cmake --build build-bridge --target togeda-render (docs/dev/agents.md)");
+  if (!mu.barsAreBeats || mu.barStarts.length < 2) throw new Error(`${basename(path)}: free time (no steady beat found in it), so no bars to loop`);
+  const bars = mu.barStarts, keys = mu.key ?? [];
+  const keyAt = (f: number) => { let k: string | null = null; for (const x of keys) if ((bars[x.fromBar - 1] ?? Infinity) <= f) k = x.key; return k; };
+  let kept: string | null = null;
+  try {
+    const st = statSync(path);
+    if (!resolve(path).startsWith(resolve(tmpdir()))) kept = join(KEEP, "cache", "loops", `${createHash("sha1").update(JSON.stringify([LOOPS_VERSION, resolve(path), st.size, st.mtimeMs, o])).digest("hex")}.json`);
+  } catch { /* not kept */ }
+  if (kept) { try { return { loops: JSON.parse(readFileSync(kept, "utf8")), bpm: mu.bpm, stretches: mu.stretches ?? [], keyAt }; } catch { /* not yet */ } }
+  const loops = findLoops({ ch: pcmOf(path), rate: RATE, bars, beats: mu.beatStarts, downbeat: mu.downbeat, beatsPerBar: o.beatsPerBar, onsets: on.onsets,
+    from: o.from, to: o.to, lengths: o.lengths, sections: mu.sections.map((x) => bars[x.fromBar - 1]).filter((f) => f !== undefined && f > 0), xfMs: o.xfMs });
+  if (kept) { try { mkdirSync(dirname(kept), { recursive: true }); writeFileSync(kept, JSON.stringify(loops)); } catch { /* a full disk */ } }
+  return { loops, bpm: mu.bpm, stretches: mu.stretches ?? [], keyAt };
+}
+/** Beats to a bar: --beats, else the project's signature (6/8 is 3 beats of dotted quarters... as quarter beats: n * 4 / d), else 4. */
+const beatsOf = (a: Args, sig?: [number, number]) => {
+  if (a.flags.beats !== undefined) { const b = num(a.flags.beats, "beats"); if (!(b >= 2 && b <= 12 && Number.isInteger(b))) throw new Error("--beats: whole beats a bar, 2 to 12"); return b; }
+  return sig ? Math.max(2, Math.round((sig[0] * 4) / sig[1])) : 4;
+};
+const clock = (frames: number) => { const t = frames / RATE, m = Math.floor(t / 60); return `${m}:${(t - m * 60).toFixed(2).padStart(5, "0")}`; };
+/** One candidate as a line: its bars in the recording, its time, tempo, score and what's wrong at its seam. */
+function loopLine(x: LoopFound, n: number, where?: string): string {
+  const s = x.seam;
+  return `${n}  ${x.bars === 1 ? `bar ${x.bar + 1}` : `bars ${x.bar + 1}-${x.bar + x.bars}`} (${x.bars} bar${x.bars === 1 ? "" : "s"})  ${clock(x.s)}-${clock(x.e)}  ${x.bpm} BPM  score ${x.score}  repeats ${x.repeats}${where ? `  ${where}` : ""}${x.also?.length ? `  also at bar${x.also.length === 1 ? "" : "s"} ${x.also.map((b) => b + 1).join(", ")}` : ""}\n` +
+    `   seam${x.shift ? ` (end moved ${r1((x.shift / RATE) * 1000)} ms to line up, ${Math.round(x.match * 100)}% alike)` : ""}: tail ${s.cutTailDb} dB, carry-in ${s.carryInDb} dB, level ${s.levelDb > 0 ? "+" : ""}${s.levelDb} dB, tone ${s.toneDb} dB, drift ${x.driftMs} ms  ${x.notes.length ? x.notes.join("; ") : "clean"}`;
+}
+/** A warning when most loops' bar lines miss the playing (the tempo found is wrong, or it changes). */
+const offGridWarning = (loops: LoopFound[]) => {
+  const off = loops.filter((x) => x.notes.some((n) => n.startsWith("its kicks drift"))).length;
+  return off > loops.length / 3 ? [`WARNING: ${off} of ${loops.length} loops have kicks drifting across their beats: the tempo found may be wrong for this take, or it changes. Look at a steady part (a clip of it, or --bars), or check the tempo.`] : [];
+};
+/** A loop as JSON, its bars counted from 1 as the text says them. */
+const loopJson = (x: LoopFound, n: number, more: Record<string, unknown> = {}) => ({ n, ...x, bar: x.bar + 1, ...(x.also ? { also: x.also.map((b) => b + 1) } : {}), ...more });
+const loopLengths = (a: Args) => a.flags.bars !== undefined ? String(a.flags.bars).split(",").map((x) => { const n = num(x, "bars"); if (!(n >= 1 && n <= 64 && Number.isInteger(n))) throw new Error(`--bars ${x}: whole bars, 1 to 64`); return n; }) : undefined;
+
 // ---------- Sounds (idea 5) ----------
 
 const AUDIO_EXT = /\.(wav|wave|aif|aiff|flac|mp3|m4a|ogg|caf)$/i;
@@ -2101,11 +2204,58 @@ function soundRoots(extra?: string): string[] {
 /** Tempo and key a sound's name says ("Kick_124bpm", "Pad Amin 90 BPM", "loop_C#m"). */
 function fromName(name: string): { bpm: number | null; key: string | null } {
   // "124bpm" first; else the first separate number of 50-220 ("TM_124_…", "…_Seq_B_134").
-  const said = /(?:^|[^\d])(\d{2,3})\s*-?\s*bpm/i.exec(name);
+  const said = /(?:^|[^\d.])(\d{2,3}(?:\.\d+)?)\s*-?\s*bpm/i.exec(name);
   const loose = [...` ${name} `.matchAll(/[_\s-](\d{2,3})(?=[_\s-])/g)].map((x) => Number(x[1])).find((n) => n >= 50 && n <= 220);
   const key = /(?:^|[\s_-])([A-G](?:#|b)?)\s*(maj|major|min|minor|m)?(?=[\s_.-]|$)/.exec(name);
   const b = said ? Number(said[1]) : loose ?? NaN;
   return { bpm: b >= 50 && b <= 220 ? b : null, key: key ? `${key[1]}${key[2] ? (/^m(in|inor)?$/i.test(key[2]) ? "m" : "") : ""}` : null };
+}
+
+/**
+ * A sound's tempo as heard: the beat finder's, else its name's. A loop is whole bars, so the tempo is the one its
+ * length makes for 1, 2, 4, 8 or 16 bars of 4 nearest that (exact: the warped loop is exactly its bars). A name
+ * that says half or double what's heard keeps its own octave (the beat finder's usual slip); one that says another
+ * tempo altogether is wrong (Loopcloud's exports, Leo 2026-11-29). A loop too short for the beat finder whose name
+ * makes no whole bars takes the whole-bar tempo nearest its name.
+ */
+function soundTempo(x: Sound): number | null {
+  // Its length to the frame (the list's seconds are rounded).
+  let secs = x.seconds;
+  try { secs = probe(x.path).frames / RATE; } catch { /* the list's */ }
+  const loop = !!secs && secs >= 1 && secs <= 40;
+  // The whole-bar tempo (1-16 bars of 4) within 2% of a tempo, for a loop: a loop is whole bars.
+  const whole = (b: number) => loop ? [1, 2, 3, 4, 6, 8, 12, 16].map((bars) => (bars * 4 * 60) / secs!).find((w) => Math.abs(w - b) <= b * 0.02) ?? null : null;
+  // Two ears: music's (its kick-and-snare check catches the beat finder's 2/3 and 3/4 slips: weloop2 read 92 for 138)
+  // and the beat finder's. A loop takes the first that makes whole bars of it (music heard 4/3 on a busy 8 bar loop).
+  let mu: number | null = null;
+  try { const j = renderJson<{ bpm: number; beatConfidence: number }>(["music", x.path], 64 << 20); if (j.bpm > 0 && j.beatConfidence > 2) mu = r1(j.bpm); } catch { /* none */ }
+  const beats = measuredBpm(x.path), ears = [mu, beats].filter((b): b is number => b !== null);
+  const heard = ears.find((b) => whole(b) !== null) ?? ears[0] ?? null, named = x.bpm;
+  let bpm = heard ?? named;
+  // A name half or double what's heard keeps its own octave.
+  if (heard !== null && named !== null) for (const k of [1, 0.5, 2]) if (Math.abs(heard * k - named) <= Math.max(1.5, named * 0.02)) { bpm = named; break; }
+  if (bpm === null) return null;
+  const w = whole(bpm);
+  if (w !== null) return round(w, 2);
+  // Too short for either ear and a name that makes no whole bars: the whole-bar tempo nearest it, 60 to 200.
+  if (heard === null && loop) {
+    const all = [1, 2, 4, 8, 16].map((bars) => (bars * 4 * 60) / secs!).filter((b) => b >= 60 && b <= 200);
+    if (all.length) return round(all.sort((p, q) => Math.abs(p - bpm!) - Math.abs(q - bpm!))[0], 2);
+  }
+  return r1(bpm);
+}
+/** A sound's key as heard (analyze-wav, when sure), else its name's. */
+const keyHeard = new Map<string, string | null>();
+function soundKey(x: Sound): string | null {
+  if (!keyHeard.has(x.path)) {
+    let k: string | null = null;
+    try { const j = renderJson(["analyze-wav", x.path]); if (j.key?.confidence > 0.6) k = j.key.name; } catch { /* none */ }
+    keyHeard.set(x.path, k);
+  }
+  const k = keyHeard.get(x.path) ?? null;
+  // The same key in other words (Am and A minor) is the name's.
+  const same = k && x.key && parseScale(k) && parseScale(x.key) && JSON.stringify(parseScale(k)) === JSON.stringify(parseScale(x.key));
+  return same ? x.key : k ?? x.key;
 }
 
 /** Sound files under the roots whose path has every word (case-insensitive), up to `limit`, shortest name first. */
@@ -2121,7 +2271,12 @@ function findSounds(words: string[], o: { in?: string; limit: number; min?: numb
       const p = join(dir, n);
       let st;
       try { st = statSync(p); } catch { continue; }
-      if (st.isDirectory()) { walk(p, depth + 1); continue; }
+      if (st.isDirectory()) {
+        // A project's own copies (its Audio Files, Bounced Files) aren't sounds to find: importing one put a copy
+        // there, and it shifted the list's numbers so the next --pick took another file (Leo 2026-11-29).
+        if (n === "Audio Files" && (() => { try { return readdirSync(dir).some((f) => f.endsWith(".togeda")); } catch { return false; } })()) continue;
+        walk(p, depth + 1); continue;
+      }
       if (!AUDIO_EXT.test(n)) continue;
       const hay = p.toLowerCase();
       if (!want.every((w) => hay.includes(w))) continue;
@@ -2132,7 +2287,7 @@ function findSounds(words: string[], o: { in?: string; limit: number; min?: numb
     }
   };
   for (const r of soundRoots(o.in)) walk(r, 0);
-  hits.sort((x, y) => x.name.length - y.name.length || x.name.localeCompare(y.name));
+  hits.sort((x, y) => x.name.length - y.name.length || x.name.localeCompare(y.name) || x.path.localeCompare(y.path));
   // Lengths for the ones shown (a WAV's header here; others through togeda-render probe).
   const out: Sound[] = [];
   for (const h of hits) {
@@ -4386,6 +4541,73 @@ function clip(o: Open, ref: string) {
   if (!c) throw new Error(`no clip "${ref}"`);
   return c;
 }
+/** Audio clips from refs: #clip ids (or names) and tracks (all their clips, takes left out). */
+function audioClipsOf(o: Open, refs: string[], what: string): Clip[] {
+  const m = o.model, cs = new Map<string, Clip>();
+  for (const ref of refs) {
+    if (ref.startsWith("#") || m.clipById(ref)) { const c = clip(o, ref.replace(/^#/, "")); cs.set(c.id, c); continue; }
+    const t = track(o, ref);
+    for (const c of m.lane(t.id, null).items) if (c.blob && !c.notes) cs.set(c.id, c);
+  }
+  const out = [...cs.values()];
+  for (const c of out) if (c.notes || !c.blob) throw new Error(`${c.name}: ${what} is for audio clips`);
+  if (!out.length) throw new Error(`${what}: which clips (#id) or tracks`);
+  return out;
+}
+/** Bar lists like 5,9.3,13 (sample cutting picks 1 and 3). */
+const barList = (o: Open, v: unknown) => (v === undefined || v === true ? [] : String(v).split(",").map((x) => x.trim()).filter(Boolean).map((x) => tick(o, x)));
+/**
+ * The hits in tracks' audio between ticks s and e, as the window finds them (togeda-render onsets, the warp
+ * worker's findOnsets, with each attack's level), and the cuts they make: the lead's (else each track's own
+ * when `own`, else all of them), quiet ones dropped by the sensitivity (0-1), hits within 30 ms joined.
+ */
+/** Where `split` (and `kit`) cut: --at bars, --hits or --every grid line, inside --from/--to; the clips and words. */
+function cutSpec(o: Open, a: Args, cmd: string): { cs: Clip[]; at: (c: Clip) => number[]; what: string; r: { s: number; e: number } | undefined } {
+  const m = o.model, f = a.flags;
+      const cs = audioClipsOf(o, a.pos, cmd);
+      const r = f.from !== undefined || f.to !== undefined ? { s: f.from !== undefined ? tick(o, String(f.from)) : 0, e: f.to !== undefined ? tick(o, String(f.to)) : Infinity } : undefined;
+      const s = Math.max(r?.s ?? 0, Math.min(...cs.map((c) => c.span.s))), e = Math.min(r?.e ?? Infinity, Math.max(...cs.map((c) => m.clipEnd(c))));
+      if (e <= s) throw new Error(`${cmd}: --to must be after --from, inside the clips`);
+      let at: (c: Clip) => number[], what: string;
+      if (f.at !== undefined) { const ts = barList(o, f.at); at = () => ts; what = `at ${ts.map((t) => bar(o, t)).join(", ")}`; }
+      else if (f.every !== undefined) {
+        const g = String(f.every).toLowerCase(), q = g.match(/^1\/(\d+)(t?)$/);
+        const step = g === "bar" ? m.ticksPerBarAt(s) : g === "beat" ? m.beatTicksAt(s) : q ? Math.round((PPQ * 4) / Number(q[1]) * (q[2] ? 2 / 3 : 1)) : NaN;
+        if (!(step > 0)) throw new Error(`--every ${f.every}: bar, beat, 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t`);
+        const ts = gridLines(s, e, step, m.tempoMap());
+        at = () => ts; what = `on the ${g} grid`;
+      } else {
+        const tracks = [...new Set(cs.map((c) => c.span.t))], lead = f.lead ? track(o, String(f.lead)).id : null;
+        if (lead && !tracks.includes(lead)) throw new Error("--lead must be one of the tracks split");
+        const sens = f.sensitivity !== undefined ? Math.max(0, Math.min(100, num(f.sensitivity, "sensitivity"))) / 100 : 0.5;
+        const h = hitsIn(o, tracks, s, e, { sensitivity: sens, lead });
+        const fix = { add: barList(o, f.add), remove: barList(o, f.remove) }, tol = m.ticksFor(s, RATE * 0.03);
+        const pre = m.ticksFor(s, PRE_HIT);
+        const per = new Map<string, number[]>();
+        for (const t of lead ? [lead] : tracks) per.set(t, editHits(h.cutsOf(t), fix, tol).map((x) => x - pre));
+        at = (c) => per.get(lead ?? c.span.t) ?? [];
+        const n = [...per.values()].reduce((x, v) => x + v.length, 0);
+        what = `at ${n} hit${n === 1 ? "" : "s"}${lead ? ` of ${m.track(lead)?.name}, the same places on each track` : ""}`;
+      }
+  return { cs, at, what, r };
+}
+
+function hitsIn(o: Open, tracks: string[], s: number, e: number, opt: { sensitivity: number; lead?: string | null; merge?: number }) {
+  const m = o.model, hits: QuantHit[] = [], frames = new Map<string, number>();
+  for (const c of m.clips()) {
+    if (c.lane || !c.blob || c.mute || c.notes || !tracks.includes(c.span.t)) continue;
+    const c0 = c.span.s, c1 = c0 + m.lengthTicks(c);
+    if (c1 <= s || c0 >= e) continue;
+    const path = audioFiles(o).get(c.blob);
+    if (!path) throw new Error(`${c.name}: its audio isn't in Audio Files`);
+    const on = renderJson<{ onsets: number[]; frames: number }>(["onsets", path]), pcm = clipPcm(o, c);
+    frames.set(c.blob, on.frames);
+    for (const f of on.onsets) if (f >= c.span.o && f < c.span.o + c.span.n) hits.push({ track: c.span.t, tick: c0 + m.srcToTicks(c, f - c.span.o), db: hitDb(pcm, f, RATE) });
+  }
+  const merge = opt.merge ?? m.ticksFor(s, RATE * 0.03);
+  const cutsOf = (lead: string | null) => cuts(hits, { lead, sensitivity: opt.sensitivity, merge, s, e });
+  return { hits, frames, cutsOf };
+}
 
 function data(o: Open) {
   const m = o.model;
@@ -4394,13 +4616,14 @@ function data(o: Open) {
     plugins: t.fx.map((f) => {
       // Its preset or patch by name when its settings say (Omnisphere's PatchName…), and which settings: a change
       // made inside the plug-in's window counts in diff (Leo 2026-11-28, "its not count as changes?").
-      const st = slotState(o, f);
+      const st = storedState(o, f);
       const preset = presetName(st);
       const settings = f.stateHash ? f.stateHash.slice(0, 8) : st ? createHash("sha256").update(st).digest("hex").slice(0, 8) : null;
       return { key: f.key, name: f.name, vendor: f.vendor, format: f.format, bypass: f.bypass, params: f.params, ...(preset ? { preset } : {}), ...(settings ? { settings } : {}) };
     }),
     clips: m.clips().filter((c) => c.span.t === t.id).map((c) => ({ id: c.id, name: c.name, at: bar(o, c.span.s), to: bar(o, m.clipEnd(c)), seconds: +(c.span.n / RATE).toFixed(3), gainDb: c.gainDb, ...(c.notes ? { notes: c.notes.length } : {}),
       ...(c.fades && (c.fades[0] || c.fades[1]) ? { fades: [+(c.fades[0] / RATE).toFixed(3), +(c.fades[1] / RATE).toFixed(3)] } : {}),
+      ...(c.fades && c.xf !== null ? { crossfade: +(c.xf / RATE).toFixed(3), ...(c.xf === 0 ? { crossfadeAfter: +(c.fades[0] / RATE).toFixed(3) } : {}) } : {}),
       ...(c.warp?.on ? { warp: { mode: c.warp.mode, bpm: c.wb, transpose: c.warp.transpose } } : {}),
       ...(c.mute ? { muted: true } : {}), ...(c.lane ? { take: c.lane } : {}) })),
     automation: Object.fromEntries([...m.autoLanes().values()].filter((l) => l.node === t.id && l.pts.length)
@@ -5100,20 +5323,216 @@ export const OPS: Record<string, Op> = {
       const c = clip(o, a.pos[0].replace(/^#/, ""));
       const t = a.flags.track ? track(o, String(a.flags.track)).id : c.span.t;
       if (!o.model.fitsAt(c.id, t)) throw new Error(kindClash(c, o.model.track(t)));
-      // A MIDI clip's copy keeps its notes (copyClip copies them over what's there; addClip makes an audio clip).
-      if (c.notes) {
-        const id = o.model.copyClip(c.id, { ...c.span, t, s: tick(o, String(a.flags.at)) });
-        if (!id) throw new Error(`${o.model.track(t)?.name} is protected`);
-        return `${c.name} copied to ${o.model.track(t)?.name} at ${a.flags.at}  #${id}`;
-      }
-      const id = o.model.addClip({ track: t, tick: tick(o, String(a.flags.at)), blob: c.blob, frames: c.span.n, name: c.name, offset: c.span.o, ch: c.ch });
-      if (c.gainDb) o.model.setClip(id, { gainDb: c.gainDb });
+      // The copy sounds as the clip does: notes, warp and its markers, clip gain and its line, fades, Clip FX
+      // (copyClip; it used to keep only the gain, so a copied loop lost its warp, Leo 2026-11-29).
+      const id = o.model.copyClip(c.id, { ...c.span, t, s: tick(o, String(a.flags.at)) });
+      if (!id) throw new Error(`${o.model.track(t)?.name} is protected`);
       return `${c.name} copied to ${o.model.track(t)?.name} at ${a.flags.at}  #${id}`;
     },
   },
   split: {
-    usage: "split <project> <#clip…> --at <bar>", write: true, help: "splits clips at a bar",
-    run: (o, a) => { const ids = o.model.split(a.pos.map((p) => clip(o, p.replace(/^#/, "")).id), tick(o, String(a.flags.at))); return `new clips: ${ids.map((i) => `#${i}`).join(" ")}`; },
+    usage: "split <project> <#clip|track…> (--at <bar>[,<bar>…] | --hits [--sensitivity 50] [--lead <track>] [--add <bar,…>] [--remove <bar,…>] | --every 1/16|1/8t|beat|bar) [--from <bar> --to <bar>]", write: true,
+    help: "Split and Pro Tools' Separate Clip: at bars, --hits at every hit in each track's own audio (Separate at Transients; --lead: one track's hits on all, so a kit stays in phase; --add/--remove fix hits by hand, as Quantize Audio's preview), or --every grid line counted from each bar (Separate on Grid); nothing moves, a track means all its clips, --from/--to only inside those bars",
+    run: (o, a) => {
+      const m = o.model, f = a.flags;
+      if (!a.pos.length) throw new Error("split: which clips (#id) or tracks");
+      const modes = [f.at !== undefined, !!f.hits, f.every !== undefined].filter(Boolean).length;
+      if (modes !== 1) throw new Error("split: one of --at <bar>, --hits or --every <grid>");
+      if (f.at !== undefined && f.from === undefined && f.to === undefined && !String(f.at).includes(",")) {
+        const ids = m.split(a.pos.map((p) => clip(o, p.replace(/^#/, "")).id), tick(o, String(f.at)));
+        return `new clips: ${ids.map((i) => `#${i}`).join(" ")}`;
+      }
+      const { cs, at, what, r } = cutSpec(o, a, "split");
+      const pieces = piecesAt(m, cs, at, r);
+      if (!pieces.size) throw new Error(`split: nothing to cut ${what} (cuts within 10 ms of an edge are left out)`);
+      const ids = m.cutInto(pieces);
+      return `separated ${pieces.size} clip${pieces.size === 1 ? "" : "s"} into ${ids.length} ${what}: ${ids.map((i) => `#${i}`).join(" ")}`;
+    },
+  },
+  hits: {
+    usage: "hits <project> <#clip|track…> [--from <bar> --to <bar>] [--sensitivity 50] [--lead <track>]",
+    help: "the hits Separate at Transients and Quantize Audio find: per track (or the lead's), each as bar, seconds and attack level; read-only",
+    run: (o, a) => {
+      o.readOnly = true;
+      const m = o.model, f = a.flags, cs = audioClipsOf(o, a.pos, "hits"), tracks = [...new Set(cs.map((c) => c.span.t))];
+      const s = f.from !== undefined ? tick(o, String(f.from)) : Math.min(...cs.map((c) => c.span.s)), e = f.to !== undefined ? tick(o, String(f.to)) : Math.max(...cs.map((c) => m.clipEnd(c)));
+      const sens = f.sensitivity !== undefined ? Math.max(0, Math.min(100, num(f.sensitivity, "sensitivity"))) / 100 : 0.5;
+      // From just before the first clip, so a hit on its very start counts here (a cut there would do nothing).
+      const lead = f.lead ? track(o, String(f.lead)).id : null, h = hitsIn(o, tracks, s - 1, e, { sensitivity: sens, lead });
+      const out: string[] = [];
+      for (const t of lead ? [lead] : tracks) {
+        const ts = h.cutsOf(t), dbAt = (x: number) => h.hits.find((y) => y.track === t && Math.abs(y.tick - x) < 2)?.db;
+        out.push(`${m.track(t)?.name}: ${ts.length} hit${ts.length === 1 ? "" : "s"} (sensitivity ${Math.round(sens * 100)}%)`);
+        for (const x of ts) { const db = dbAt(x); out.push(`  ${bar(o, x)}  ${(m.ticksToFrames(x) / RATE).toFixed(3)} s${db !== undefined ? `  ${r1(db)} dB` : ""}`); }
+      }
+      return out.join("\n");
+    },
+  },
+  trim: {
+    usage: "trim <project> <#clip…> [--start <bar>] [--end <bar>] [--slip <ms>]", write: true,
+    help: "trims clips: --start and --end move an edge to a bar (in or out, as far as the file has audio; both is Trim to Selection), --slip moves the audio inside the clip by ms (later is +, Pro Tools' slip: edges and fades stay)",
+    run: (o, a) => {
+      const m = o.model, f = a.flags, out: string[] = [];
+      if (f.start === undefined && f.end === undefined && f.slip === undefined) throw new Error("trim: --start, --end or --slip");
+      const files = audioFiles(o);
+      for (const ref of a.pos) {
+        const c = clip(o, ref.replace(/^#/, ""));
+        if (c.lock) throw new Error(`${c.name} is locked (Lock Clip): unlock it first`);
+        const total = c.blob ? (() => { const p = files.get(c.blob!); try { return p ? probe(p, readFileSync(p)).frames : Infinity; } catch { return Infinity; } })() : Infinity;
+        let span = { ...c.span };
+        const c0 = c.span.s, c1 = m.clipEnd(c);
+        if (f.start !== undefined) {
+          const t = tick(o, String(f.start));
+          if (t >= c1) throw new Error(`--start ${f.start} is at or after ${c.name}'s end (${bar(o, c1)})`);
+          const off = m.ticksToSrc({ ...c, span }, t - c0), o2 = Math.max(0, span.o + off);
+          const s2 = o2 === span.o + off ? t : c0 + m.srcToTicks({ ...c, span }, o2 - span.o);
+          span = { ...span, s: Math.round(s2), o: o2, n: span.n - (o2 - span.o) };
+        }
+        if (f.end !== undefined) {
+          const t = tick(o, String(f.end));
+          if (t <= span.s) throw new Error(`--end ${f.end} is at or before ${c.name}'s start`);
+          span.n = Math.max(1, Math.min(total - span.o, m.ticksToSrc({ ...c, span }, t - span.s)));
+        }
+        const before = span.o;
+        if (f.slip !== undefined) {
+          const d = Math.round((num(f.slip, "slip") / 1000) * RATE); // later audio: the clip starts earlier in its file
+          span.o = Math.max(0, Math.min(total - span.n, span.o - d));
+        }
+        m.setSpan(c.id, span);
+        const n = m.clipById(c.id)!, moved = ((before - n.span.o) / RATE) * 1000;
+        const stop = f.slip !== undefined && Math.abs(moved - num(f.slip, "slip")) > 0.05 ? (n.span.o === 0 ? " (the file starts there)" : " (the file ends there)") : "";
+        out.push(`${n.name}  ${bar(o, n.span.s)} to ${bar(o, m.clipEnd(n))}${f.slip !== undefined ? `, audio ${moved >= 0 ? "later" : "earlier"} by ${Math.abs(moved).toFixed(1)} ms${stop}` : ""}`);
+      }
+      return out.join("\n");
+    },
+  },
+  kit: {
+    usage: "kit <project> <#clip|track…> [--hits [--sensitivity 50] [--add …] [--remove …] | --every 1/16|beat|bar | --at <bar,…>] [--from <bar> --to <bar>] [--name …]", write: true,
+    help: "a drum kit in Apple's AUSampler (Mac): with --hits, --every or --at the clips are sliced there (Slice to MIDI Track), else each clip is one pad (New Drum Kit); the pads go on keys 36 up, each a WAV in Audio Files, on a new MIDI track whose MIDI clip plays them where the audio was (the audio clips are muted); then move, quantize or rewrite the notes (togeda notes, midi)",
+    run: (o, a) => {
+      const m = o.model, f = a.flags;
+      if (!a.pos.length) throw new Error("kit: which clips (#id) or tracks");
+      const slicing = f.hits || f.every !== undefined || f.at !== undefined;
+      let pieces: KitPiece[] = [];
+      if (slicing) {
+        const { cs, at, r } = cutSpec(o, a, "kit");
+        const cut = piecesAt(m, cs, at, r);
+        for (const c of cs) for (const [x, y] of cut.get(c.id) ?? [[c.span.o, c.span.o + c.span.n] as [number, number]]) {
+          const t = c.span.s + m.srcToTicks(c, x - c.span.o);
+          if (!r || (t >= r.s - 1 && t < r.e)) pieces.push({ clip: c, a: x, b: y });
+        }
+      } else pieces = audioClipsOf(o, a.pos, "kit").filter((c) => !c.lane).map((c) => ({ clip: c, a: c.span.o, b: c.span.o + c.span.n }));
+      const plan = kitPlan(m, pieces), first = plan.pads[0].clip;
+      const name = typeof f.name === "string" ? f.name.slice(0, 64) : `${first.name.replace(/ Slice \d+$/, "")} Kit`;
+      const tmp = mkdtempSync(join(tmpdir(), "togeda-kit-")), hashes: string[] = [];
+      try {
+        plan.pads.forEach((p, i) => {
+          const all = clipPcm(o, p.clip), src = p.clip.ch != null ? [all[p.clip.ch] ?? all[0]] : all.slice(0, 2);
+          const x = Math.max(0, p.a), y = Math.min(src[0].length, p.b), fade = Math.min(Math.round(RATE * 0.002), Math.floor((y - x) / 4));
+          const chs = src.map((ch) => { const r = ch.slice(x, y); for (let k = 0; k < fade; k++) { if (x > 0) r[k] *= k / fade; r[r.length - 1 - k] *= k / fade; } return r; });
+          const path = join(tmp, `${first.name.slice(0, 40).replace(/[\/\\:*?"<>|]/g, " ")} Slice ${String(i + 1).padStart(2, "0")}.wav`);
+          writeFileSync(path, padWav(chs, RATE)); // 24-bit: AUSampler streams float files with gaps
+          hashes.push(addAudio(o, path).hash);
+        });
+      } finally { rmSync(tmp, { recursive: true, force: true }); }
+      const made = placeKit(m, plan, hashes, { name, after: first.span.t });
+      m.setClipLook([...new Set(pieces.map((p) => p.clip.id))], { mute: true });
+      return [`${name}: ${plan.pads.length} pad${plan.pads.length === 1 ? "" : "s"} in AUSampler on ${plan.pads.length === 1 ? `key ${KIT_FIRST_KEY}` : `keys ${KIT_FIRST_KEY}-${KIT_FIRST_KEY + plan.pads.length - 1}`}, ${plan.notes.length} note${plan.notes.length === 1 ? "" : "s"} in #${made.clip} where the audio was (now muted)`,
+        ...(process.platform === "darwin" ? [] : ["  AUSampler is a Mac plug-in: the kit plays on a Mac"])].join("\n");
+    },
+  },
+  heal: {
+    usage: "heal <project> <#clip|track…>", write: true, help: "Heal (Pro Tools' Heal Separation): joins pieces of one clip that still sit end to end with the same gain",
+    run: (o, a) => {
+      const ids = o.model.heal(audioClipsOf(o, a.pos, "heal").map((c) => c.id));
+      return ids.length ? `healed into ${ids.length} clip${ids.length === 1 ? "" : "s"}: ${ids.map((i) => `#${i}`).join(" ")}` : "nothing to heal: no pieces of one clip end to end with the same gain";
+    },
+  },
+  cut: {
+    usage: "cut <project> <track…> --from <bar> --to <bar> [--close]", write: true,
+    help: "Delete on a range: the audio between the bars goes from those tracks only, clips cut at its edges; --close also moves their later clips up (Delete and Close Gap, Pro Tools' Shuffle). For the whole project: time delete",
+    run: (o, a) => {
+      const m = o.model, ts = a.pos.map((r) => track(o, r).id);
+      if (!ts.length || a.flags.from === undefined || a.flags.to === undefined) throw new Error("cut <project> <track…> --from <bar> --to <bar>");
+      const s = tick(o, String(a.flags.from)), e = tick(o, String(a.flags.to));
+      if (e <= s) throw new Error("cut: --to must be after --from");
+      const shut = ts.filter((t) => m.shut(t));
+      if (shut.length) throw new Error(`${shut.map((t) => m.track(t)?.name).join(", ")}: protected`);
+      if (a.flags.close) m.deleteTimeOn(ts, s, e); else m.clearRange(ts, s, e);
+      return `${a.flags.close ? "deleted and closed the gap" : "cleared"} ${bar(o, s)} to ${bar(o, e)} on ${ts.map((t) => m.track(t)?.name).join(", ")}`;
+    },
+  },
+  normalize: {
+    usage: "normalize <project> <#clip|track…> [--peak -1] [--loudest]", write: true,
+    help: "Normalize: clip gain so each clip peaks at --peak dBFS (or, --loudest, the loudest of them, the rest keeping their balance); the file stays as it is",
+    run: (o, a) => {
+      const m = o.model, cs = audioClipsOf(o, a.pos, "normalize"), target = a.flags.peak !== undefined ? num(a.flags.peak, "peak") : -1;
+      if (target > 0 || target < -60) throw new Error("--peak: -60 to 0 dBFS");
+      const chans = (c: Clip) => { const all = clipPcm(o, c); return c.ch != null ? [all[c.ch] ?? all[0]] : all.slice(0, 2); };
+      const peaks = cs.map((c) => peakDb(chans(c), c));
+      if (!peaks.some(Number.isFinite)) throw new Error("those clips are silent: nothing to normalize");
+      const gains = normalGains(cs, peaks, target, !a.flags.loudest);
+      cs.forEach((c, i) => { if (gains[i] !== c.gainDb) m.setClip(c.id, { gainDb: gains[i] }); });
+      return cs.map((c, i) => `${c.name}  clip gain ${gains[i] > 0 ? "+" : ""}${gains[i].toFixed(1)} dB${Number.isFinite(peaks[i]) ? ` (peaks at ${r1(peaks[i] + gains[i])} dBFS)` : " (silent)"}`).join("\n");
+    },
+  },
+  reverse: {
+    usage: "reverse <project> <#clip…>", write: true,
+    help: "Reverse: the clips play their audio backwards from a new file in Audio Files (2 s handles either side, so they still trim); where they sit and how long they last stay",
+    run: (o, a) => {
+      const m = o.model, cs = audioClipsOf(o, a.pos, "reverse").filter((c) => !c.lane), groups = new Map<string, Clip[]>();
+      for (const c of cs) { const k = `${c.blob}:${c.ch ?? ""}`; groups.set(k, [...(groups.get(k) ?? []), c]); }
+      const tmp = mkdtempSync(join(tmpdir(), "togeda-reverse-")), done: string[] = [];
+      try {
+        for (const list of groups.values()) {
+          const all = clipPcm(o, list[0]), src = list[0].ch != null ? [all[list[0].ch!] ?? all[0]] : all.slice(0, 2), frames = src[0].length;
+          let lo = Infinity, hi = 0;
+          for (const c of list) { lo = Math.min(lo, c.span.o); hi = Math.min(frames, Math.max(hi, c.span.o + c.span.n)); }
+          lo = Math.max(0, lo - 2 * RATE); hi = Math.min(frames, hi + 2 * RATE);
+          const outCh = src.map((ch) => { const r = new Float32Array(hi - lo); for (let i = 0; i < r.length; i++) r[i] = ch[hi - 1 - i]; return r; });
+          const path = join(tmp, `${list[0].name.slice(0, 50).replace(/[\/\\:*?"<>|]/g, " ")} Reversed.wav`);
+          writeFileSync(path, floatWav(outCh, new Uint8Array(0)));
+          const file = addAudio(o, path);
+          for (const c of list) { const p = reversedPlace(c, lo, hi); m.reverseClip(c.id, file.hash, p.o, p.gp, p.wm); done.push(`${c.name} #${c.id}`); }
+        }
+      } finally { rmSync(tmp, { recursive: true, force: true }); }
+      return `reversed ${done.length} clip${done.length === 1 ? "" : "s"}: ${done.join(", ")}`;
+    },
+  },
+  consolidate: {
+    usage: "consolidate <project> <track…> [--from <bar> --to <bar>]", write: true,
+    help: "Consolidate: what plays on each track between the bars (its clips' gain, fades, crossfades and warping; not the fader or plug-ins) becomes one new clip there, gaps as silence; whole clips' span when no bars are given; tracks with takes are left out",
+    run: async (o, a) => {
+      const m = o.model, out: string[] = [];
+      const tmp = mkdtempSync(join(tmpdir(), "togeda-consolidate-"));
+      try {
+        for (const ref of a.pos) {
+          const t = track(o, ref);
+          if (t.kind !== "audio" || t.midi || t.group || t.vca) throw new Error(`${t.name}: Consolidate is for audio tracks`);
+          if (t.lanes.length) throw new Error(`${t.name} has takes: use the takes you want, then commit the track`);
+          if (m.shut(t.id)) throw new Error(`${t.name} is protected`);
+          const own = m.clips().filter((c) => c.span.t === t.id && !c.lane && !c.mute && c.blob);
+          if (!own.length) throw new Error(`${t.name} has no audio clips`);
+          const s = a.flags.from !== undefined ? tick(o, String(a.flags.from)) : Math.min(...own.map((c) => c.span.s));
+          const e = a.flags.to !== undefined ? tick(o, String(a.flags.to)) : Math.max(...own.map((c) => m.clipEnd(c)));
+          const inside = own.filter((c) => c.span.s < e && m.clipEnd(c) > s).sort((x, y) => x.span.s - y.span.s);
+          if (!inside.length || e <= s) throw new Error(`${t.name}: no audio between ${bar(o, s)} and ${bar(o, e)}`);
+          // The track alone, before its fader and plug-ins: a copy of the project with the track at unity, centered, unmuted, unsoloed and no automation.
+          const name = (inside[0].name || t.name).slice(0, 50);
+          const file = join(tmp, `${name.replace(/[\/\\:*?"<>|]/g, " ")} Consolidated.wav`);
+          const doc = o.doc.fork(), copy: Open = { ...o, doc, model: new Model(doc as never, "agent") };
+          copy.model.setTrack(t.id, { volumeDb: 0, pan: 0, mute: false });
+          for (const target of ["vol", "pan"]) if (copy.model.autoLane(t.id, target)) copy.model.setAutoRead(t.id, target, false);
+          await bounce(copy, { out: file, tail: 0, tailGiven: true, fromTick: s, toTick: e, from: bar(o, s), to: bar(o, e), track: t.id, dry: true });
+          const got = addAudio(o, file);
+          m.clearRange([t.id], s, e, false);
+          const id = m.addClip({ track: t.id, tick: s, blob: got.hash, frames: got.frames, name: inside[0].name || t.name }, false);
+          m.doc.commit();
+          out.push(`${t.name}: ${inside.length} clip${inside.length === 1 ? "" : "s"} from ${bar(o, s)} to ${bar(o, e)} → #${id} (Audio Files/${basename(file)})`);
+        }
+      } finally { rmSync(tmp, { recursive: true, force: true }); }
+      return out.join("\n");
+    },
   },
   gain: {
     usage: "gain <project> <#clip…> <dB>", write: true, help: "clip gain",
@@ -5323,7 +5742,7 @@ export const OPS: Record<string, Op> = {
       const t = (tname ?? "").toLowerCase() === "main" ? m.masterTrack() : track(o, tname ?? "");
       if (!t) throw new Error("no track");
       const list = () => m.track(t.id)?.fx ?? m.masterTrack()?.fx ?? [];
-      const lines = () => list().map((f, i) => { const pr = presetName(slotState(o, f)); return `${i + 1} ${f.name}${pr ? `: ${pr}` : ""}  ${f.vendor} ${f.format}${f.bypass ? "  bypassed" : ""}  [${f.key}]`; }).join("\n") || `${t.name} has no plug-ins`;
+      const lines = () => list().map((f, i) => { const pr = presetName(storedState(o, f)); return `${i + 1} ${f.name}${pr ? `: ${pr}` : ""}  ${f.vendor} ${f.format}${f.bypass ? "  bypassed" : ""}  [${f.key}]`; }).join("\n") || `${t.name} has no plug-ins`;
       if (!action) { o.readOnly = true; return lines(); }
       if (action === "add") {
         const p = findPlugin(args.join(" "));
@@ -5571,8 +5990,8 @@ export const OPS: Record<string, Op> = {
     },
   },
   "quantize-audio": {
-    usage: "quantize-audio <project> <track…> [--from <bar> --to <bar>] [--lead <track>] [--grid 1/16] [--strength 100] [--swing 0] [--sensitivity 50] [--warp] [--no-fill] [--xfade 5]", write: true,
-    help: "Quantize Audio (Beat Detective): the hits in those tracks' audio (the lead track's, else all of them) moved onto the grid, the same cuts on every track so a kit stays in phase; slices with the gaps filled and crossfaded, or --warp for warp markers; strength, swing and sensitivity in percent; whole clips' span when no bars are given",
+    usage: "quantize-audio <project> <track…> [--from <bar> --to <bar>] [--lead <track>] [--grid 1/16] [--strength 100] [--swing 0] [--sensitivity 50] [--add <bar,…>] [--remove <bar,…>] [--warp] [--no-fill] [--xfade 5]", write: true,
+    help: "Quantize Audio (Beat Detective): the hits in those tracks' audio (the lead track's, else all of them) moved onto the grid, the same cuts on every track so a kit stays in phase; slices with the gaps filled and crossfaded, or --warp for warp markers; strength, swing and sensitivity in percent; --add/--remove fix the hits by hand (as the window's preview; `hits` lists them); whole clips' span when no bars are given",
     run: (o, a) => {
       if (!a.pos.length) throw new Error("quantize-audio: which tracks");
       const m = o.model, ts = a.pos.map((r) => track(o, r));
@@ -5601,7 +6020,7 @@ export const OPS: Record<string, Op> = {
         for (const f of on.onsets) if (f >= c.span.o && f < c.span.o + c.span.n) hits.push({ track: c.span.t, tick: c0 + m.srcToTicks(c, f - c.span.o), db: hitDb(pcm, f, RATE) });
       }
       const tm = m.tempoMap(), merge = Math.max(m.ticksFor(s, RATE * 0.03), v.grid / 2);
-      const points = cuts(hits, { lead: v.lead, sensitivity: v.sensitivity, merge, s, e });
+      const points = editHits(cuts(hits, { lead: v.lead, sensitivity: v.sensitivity, merge, s, e }), { add: barList(o, a.flags.add).filter((t) => t > s && t < e), remove: barList(o, a.flags.remove) }, m.ticksFor(s, RATE * 0.03));
       const mv = quantMoves(points, (t) => tm.barStart(t), v);
       if (!mv.length) throw new Error("quantize-audio: no hits found there (raise --sensitivity, or pick another --lead)");
       if (v.method === "warp") {
@@ -5627,6 +6046,51 @@ export const OPS: Record<string, Op> = {
       }
       const n = mv.filter((x) => x.to !== x.from).length;
       return `quantized ${n} hit${n === 1 ? "" : "s"} of ${hits.length} found on ${ts.map((t) => t.name).join(", ")} (${m.barsText(s)} to ${m.barsText(e)}), ${v.method === "warp" ? "with warp markers" : "cut in the same places on each"}`;
+    },
+  },
+  loop: {
+    usage: "loop <project> <#clip> | loop <audio file> [--import <project>] | loop --in <folder> --save <folder> [--per 2] [--min 85] … [--bars 1,2,3,4,6,8,12,16] [--beats 4] [--max 8] [--pick <n> [--track <name|new>] [--at <bar>] [--times 4 | --to <bar>] [--xf 15 | --wrap [ms]] [--mode complex|repitch|beats] [--no-warp]]", write: true,
+    help: "a clean loop from a long recording: the take's bars (the beat finder's, beat 1 chosen by where chords, sound and kicks change, each line moved onto its hit), its 1-16 bar loops ranked by how clean the seam is (no cut tail, no tail carried in, no level, tone, chord or click jump, steady tempo, kicks on its beats, a phrase that comes round again), the seam's waveforms lined up; --pick makes one: the loop as a clip on a new track (or --track), warped to exactly its bars at the project's tempo with a warp marker on each bar line, repeated --times (or to --to) with a --xf ms crossfade into each repeat from the take's own audio before the loop, or --wrap: the take plays on past each seam and crossfades into the repeat over a beat (or ms), so a tail rings over instead of being cut; --in/--save: the best clean loops of every take in a folder saved as WAVs that loop seamlessly, named with their bars, tempo and key, for sounds to find",
+    run: async (o, a) => {
+      const m = o.model, c = clip(o, String(a.pos[0] ?? "").replace(/^#/, ""));
+      if (c.notes || !c.blob) throw new Error(`${c.name}: loop is for audio clips (a MIDI clip's loop: midi --loop)`);
+      const path = audioFiles(o).get(c.blob);
+      if (!path) throw new Error(`${c.name}: its audio isn't in Audio Files`);
+      const xfMs = a.flags.xf !== undefined ? num(a.flags.xf, "xf") : 15;
+      const { loops } = await loopsIn(path, { from: c.span.o, to: c.span.o + c.span.n, lengths: loopLengths(a), xfMs, beatsPerBar: beatsOf(a, m.sig()) });
+      if (!loops.length) throw new Error(`${c.name}: no loop found (too short for a whole bar, or quiet)`);
+      // Where each candidate plays now on the timeline.
+      const nowAt = (x: LoopFound) => bar(o, c.span.s + m.srcToTicks(c, x.s - c.span.o));
+      const max = a.flags.max !== undefined ? num(a.flags.max, "max") : 8;
+      const top = bestLoops(loops, max);
+      if (a.flags.pick === undefined) {
+        o.readOnly = true;
+        if (jsonOut) return top.map((x, i) => loopJson(x, i + 1, { at: nowAt(x) }));
+        return [`${c.name}: ${loops.length} loops found; best:`, ...offGridWarning(loops), ...top.map((x, i) => loopLine(x, i + 1, `now at ${nowAt(x)}`)), `make one: togeda loop <project> #${c.id} --pick <n>`].join("\n");
+      }
+      const pick = top[num(a.flags.pick, "pick") - 1];
+      if (!pick) throw new Error(`--pick ${a.flags.pick}: 1 to ${top.length}`);
+      const mode = String(a.flags.mode ?? "complex");
+      if (!["complex", "repitch", "beats"].includes(mode)) throw new Error("--mode complex, repitch or beats");
+      const t = a.flags.track && a.flags.track !== "new" ? track(o, String(a.flags.track)).id : undefined;
+      if (t && !m.fitsAt(c.id, t, true)) throw new Error(kindClash(c, m.track(t)));
+      const wrap = a.flags.wrap !== undefined;
+      const placed = placeLoop(m, c, pick, {
+        at: a.flags.at !== undefined ? tick(o, String(a.flags.at)) : undefined, track: t,
+        times: a.flags.times !== undefined ? num(a.flags.times, "times") : undefined, to: a.flags.to !== undefined ? tick(o, String(a.flags.to)) : undefined,
+        xfMs, wrap: !wrap ? undefined : a.flags.wrap === true ? true : (num(a.flags.wrap, "wrap") / 1000) * RATE,
+        alike: wrap ? (s0, e0, n0) => { try { return alikeIn(pcmOf(path))(s0, e0, n0); } catch { return 0; } } : undefined, // equal power when unread
+        mode: mode as WarpMode, noWarp: !!a.flags["no-warp"], beatsPerBar: beatsOf(a, m.sig()), rate: RATE,
+      });
+      const { id, reps } = placed, at = m.clipById(id)!.span.s, proj = m.bpmAt(at);
+      const lines = [`${c.name} ${pick.bars === 1 ? `bar ${pick.bar + 1}` : `bars ${pick.bar + 1}-${pick.bar + pick.bars}`} → ${m.track(placed.track)?.name} at ${bar(o, at)}  #${id}`];
+      if (placed.warped) lines.push(`  warped (${mode}) from its own ${pick.bpm} BPM to ${r1(proj)}${pick.driftMs > 1 ? `, its ${pick.bars + 1} bar lines on the grid` : ""}`);
+      const last = reps.length ? reps[reps.length - 1] : id;
+      const endAt = bar(o, Math.round(m.clipEnd(m.clipById(last)!)));
+      lines.push(`  ${reps.length + 1} time${reps.length ? "s" : ""} to ${endAt}${reps.length ? wrap ? ", the take playing on over each seam into the repeat" : xfMs > 0 ? `, ${xfMs} ms crossfade into each repeat` : "" : ""}`);
+      if (!wrap && pick.notes.some((x) => x.startsWith("cuts a tail"))) lines.push("  it cuts a tail: --wrap lets the take ring on over each seam");
+      if (pick.notes.length) lines.push(`  seam: ${pick.notes.join("; ")}`);
+      return lines.join("\n");
     },
   },
   process: {
@@ -6489,6 +6953,110 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       ...((v.frames as string[]).length ? [`stills: ${(v.frames as string[]).join("  ")}`] : []),
       ...(out.attached ? [`attached: ${out.attached}`] : [])].join("\n");
   }
+  if (cmd === "loop" && rest.includes("--in")) {
+    // togeda loop --in <folder> --save <folder> [--per 2] [--min 85] [--bars …] [--beats 4] (rec 8): the best clean
+    // loops of every take in a folder, each saved as a WAV exactly its bars long whose last --xf ms crossfades
+    // from the take's audio before the loop, so it loops seamlessly anywhere; named "<take> · bars a-b · N bars ·
+    // BPM · key" so sounds finds them by tempo and key. A file already saved is left alone, so a rerun adds only
+    // what's new (the analysis is kept too).
+    const a = parse(rest), from = home(String(a.flags.in));
+    if (!a.flags.save || a.flags.save === true) throw new Error("loop --in: say where the loops go with --save <folder>");
+    const to = home(String(a.flags.save));
+    if (!existsSync(from) || !statSync(from).isDirectory()) throw new Error(`no folder ${a.flags.in}`);
+    const per = a.flags.per !== undefined ? num(a.flags.per, "per") : 2, min = a.flags.min !== undefined ? num(a.flags.min, "min") : 85;
+    const xfMs = a.flags.xf !== undefined ? num(a.flags.xf, "xf") : 15, beats = beatsOf(a);
+    const takes: string[] = [];
+    const walk = (d: string) => {
+      if (resolve(d) === resolve(to)) return;
+      for (const e of readdirSync(d, { withFileTypes: true }).sort((x, y) => x.name.localeCompare(y.name))) {
+        if (e.name.startsWith(".")) continue;
+        const f = join(d, e.name);
+        if (e.isDirectory()) walk(f); else if (AUDIO_EXT.test(e.name)) takes.push(f);
+      }
+    };
+    walk(from);
+    if (!takes.length) throw new Error(`no audio files in ${a.flags.in}`);
+    if (!dry) mkdirSync(to, { recursive: true });
+    // What each take gave last time, by its size and time and the options (in the save folder): a rerun reads only
+    // takes that are new or changed (a rerun of 1,587 takes analysed them all again, 24 min; Mac test 2026-11-29).
+    const indexFile = join(to, ".togeda-loops.json"), opts = JSON.stringify([LOOPS_VERSION, loopLengths(a) ?? null, beats, per, min, xfMs]);
+    let index: Record<string, { size: number; mtime: number; opts: string; files: string[]; said?: string }> = {};
+    try { index = JSON.parse(readFileSync(indexFile, "utf8")); } catch { /* first run */ }
+    const keep = () => { if (!dry) try { writeFileSync(indexFile, JSON.stringify(index)); } catch { /* a full disk */ } };
+    // A take kept as WAV and MP3 (or any two formats) is one take: the first in this order is read, the rest skipped.
+    const rank = (f: string) => [".wav", ".wave", ".aif", ".aiff", ".flac", ".caf", ".m4a", ".mp3", ".ogg"].indexOf(extname(f).toLowerCase());
+    const byTake = new Map<string, string>();
+    for (const f of [...takes].sort((x, y) => rank(x) - rank(y))) { const k = join(dirname(f), basename(f).replace(/\.[^.]+$/, "")).toLowerCase(); if (!byTake.has(k)) byTake.set(k, f); }
+    const lines: string[] = [];
+    let saved = 0, had = 0, same = 0, unchanged = 0;
+    for (const f of takes) {
+      const take = basename(f).replace(/\.[^.]+$/, "");
+      if (byTake.get(join(dirname(f), take).toLowerCase()) !== f) { same++; continue; }
+      const st = statSync(f), was = index[resolve(f)];
+      if (was && was.size === st.size && was.mtime === st.mtimeMs && was.opts === opts && was.files.every((x) => existsSync(join(to, x)))) { unchanged++; had += was.files.length; continue; }
+      const made: string[] = [];
+      try {
+        const { loops, keyAt } = await loopsIn(f, { lengths: loopLengths(a), xfMs, beatsPerBar: beats });
+        const good = bestLoops(loops, per).filter((x) => x.score >= min && !x.notes.some((n) => n.startsWith("its kicks drift")));
+        if (!good.length) {
+          lines.push(`${take}: no loop scores ${min} or more${loops.length ? ` (best ${Math.round(Math.max(...loops.map((x) => x.score)))})` : ""}`);
+          index[resolve(f)] = { size: st.size, mtime: st.mtimeMs, opts, files: [] }; continue;
+        }
+        const ch = pcmOf(f);
+        for (const x of good) {
+          const k = keyAt(x.s)?.replace(/\s*major$/i, "").replace(/\s*minor$/i, "m");
+          const bpmText = Number.isInteger(r1(x.bpm)) ? String(r1(x.bpm)) : r1(x.bpm).toFixed(1);
+          const name = `${take} · ${x.bars === 1 ? `bar ${x.bar + 1}` : `bars ${x.bar + 1}-${x.bar + x.bars}`} · ${x.bars} bar${x.bars > 1 ? "s" : ""} · ${bpmText} BPM${k ? ` · ${k}` : ""}.wav`;
+          const out = join(to, name.replace(/[/\\:]/g, "-"));
+          made.push(basename(out));
+          if (existsSync(out)) { had++; continue; }
+          if (dry) { lines.push(`would save ${basename(out)}  (score ${Math.round(x.score)})`); continue; }
+          // The end's last xf frames fade into the audio before the start, which plays on into the start itself.
+          const len = x.e - x.s, xf = Math.min(Math.round((xfMs / 1000) * RATE), x.s, Math.floor(len / 4));
+          const chs = ch.map((c) => {
+            const o2 = c.slice(x.s, x.e);
+            for (let i = 0; i < xf; i++) {
+              const t = (i + 0.5) / xf, out2 = Math.cos((t * Math.PI) / 2), in2 = Math.sin((t * Math.PI) / 2);
+              o2[len - xf + i] = c[x.e - xf + i] * out2 + c[x.s - xf + i] * in2;
+            }
+            return o2;
+          });
+          writeFileSync(out, floatWav(chs, bextChunk({ at: 0, rate: RATE, description: `${take} bars ${x.bar + 1}-${x.bar + x.bars}`, channels: chs.length, bits: 32, float: true })));
+          lines.push(`saved ${basename(out)}  (score ${Math.round(x.score)})`); saved++;
+        }
+        index[resolve(f)] = { size: st.size, mtime: st.mtimeMs, opts, files: made };
+      } catch (e) {
+        lines.push(`${take}: ${e instanceof Error ? e.message.replace(/^[^:]*: /, "") : e}`);
+        if (/no steady beat|free time|too short/.test(String(e))) index[resolve(f)] = { size: st.size, mtime: st.mtimeMs, opts, files: [] };
+      } finally { pcmKept.delete(f); }
+      if (!dry && (saved + unchanged) % 20 === 0) keep();
+    }
+    keep();
+    lines.push(`${takes.length} take${takes.length > 1 ? "s" : ""}: ${dry ? "nothing saved (--dry-run)" : `${saved} loop${saved === 1 ? "" : "s"} saved to ${a.flags.save}`}${had ? `, ${had} already there` : ""}${unchanged ? `, ${unchanged} take${unchanged > 1 ? "s" : ""} unchanged since the last run` : ""}${same ? `, ${same} other format${same > 1 ? "s" : ""} of the same take${same > 1 ? "s" : ""} skipped` : ""}; find them: togeda sounds --in ${JSON.stringify(String(a.flags.save))}`);
+    return lines.join("\n");
+  }
+  if (cmd === "loop" && rest[0] && AUDIO_EXT.test(rest[0]) && !rest[0].endsWith(".togeda")) {
+    // togeda loop <audio file> [--bars 1,2,4,8] [--max 8] [--import <project> --pick n …]: a recording's loops
+    // before it is in a project; --import brings it in and makes the picked one (loop <project> #clip --pick n).
+    const a = parse(rest), file = home(a.pos[0]);
+    if (!existsSync(file)) throw new Error(`no file ${a.pos[0]}`);
+    if (a.flags.import) {
+      if (a.flags.pick === undefined) throw new Error("loop --import: say which loop with --pick <n> (togeda loop <file> lists them)");
+      const project = String(a.flags.import);
+      const done = await run(["import", project, file, "--track", "new", "--agent", agent, ...(dry ? ["--dry-run"] : [])]);
+      const id = /#([\w-]+)/.exec(done)?.[1];
+      if (dry || !id) return done;
+      const pass = rest.slice(1).flatMap((x, i, all) => (x === "--import" ? [] : all[i - 1] === "--import" ? [] : [x]));
+      const made = await run(["loop", project, `#${id}`, ...pass, "--agent", agent]);
+      return `${done}\n${made}`;
+    }
+    const max = a.flags.max !== undefined ? num(a.flags.max, "max") : 8;
+    const { loops, bpm, stretches } = await loopsIn(file, { lengths: loopLengths(a), xfMs: a.flags.xf !== undefined ? num(a.flags.xf, "xf") : 15, beatsPerBar: beatsOf(a) });
+    const top = bestLoops(loops, max);
+    if (asJson) return text({ bpm, stretches, loops: top.map((x, i) => loopJson(x, i + 1)) });
+    return [`${basename(file)}: ${tempoWords(bpm, stretches)}, ${loops.length} loops found; best:`, ...offGridWarning(loops), ...top.map((x, i) => loopLine(x, i + 1)),
+      `make one: togeda loop ${a.pos[0]} --import <project> --pick <n>`].join("\n") || "no loops";
+  }
   if (cmd === "music") {
     // togeda music <file> [--bars] [--sections-to <project>]: a reference as music: tempo, key, chords by bar, sections (Leo 2026-11-28).
     const a = parse(rest);
@@ -6511,6 +7079,10 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       file: basename(file), seconds: r.seconds, bpm: r.beatConfidence > 2 ? r1(r.bpm) : null, bars: r.bars, barsAreBeats: r.barsAreBeats, firstBarAt: r.firstBarAt,
       key: changes(r.key as { fromBar: number; key: string }[], (x) => x.key).map((x) => `${x.key} from bar ${x.fromBar}`),
       tempo: changes(r.tempo as { fromBar: number; bpm: number }[], (x) => String(Math.round(x.bpm))).map((x) => `${x.bpm} BPM from bar ${x.fromBar}`),
+      // Each stretch's tempo by the second it starts (every 8 bars), for a reader that times them.
+      tempoAt: (r.tempo as { fromBar: number; bpm: number }[]).map((x) => ({ at: r.barStarts?.[x.fromBar - 1] !== undefined ? +(r.barStarts[x.fromBar - 1] / RATE).toFixed(2) : null, bpm: x.bpm })).filter((x) => x.at !== null),
+      // Where the tempo holds (findBeats' windows joined), how sure (0..1, under 0.2 "unsure") and the next best tempo.
+      stretches: ((r.stretches ?? []) as Stretch[]).map((x) => ({ ...x, unsure: x.sure < UNSURE })),
       sections: r.sections.map((x: { label: string; fromBar: number; toBar: number; start: number; end: number; levelDb: number }) => `${x.label}  bars ${x.fromBar}-${x.toBar}  ${x.start.toFixed(1)}-${x.end.toFixed(1)} s  ${x.levelDb} dB`),
       chords: r.chords,
     };
@@ -6530,7 +7102,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       if (a.flags.build || a.flags["groove-to"]) throw new Error("--bars leaves out the groove and the lines: --build and --groove-to need the full read (no --bars)");
       await sectionsTo();
       if (asJson) return text({ ...out, barsOnly: true });
-      return [`${out.file}  ${out.seconds} s  ${out.bpm ?? "no steady"} BPM  key ${out.key.join(", ") || "?"}${out.tempo.length > 1 ? `  tempo ${out.tempo.join(", ")}` : ""}`,
+      return [`${out.file}  ${out.seconds} s  ${tempoWords(out.bpm, out.stretches)}  key ${out.key.join(", ") || "?"}`,
         `sections: ${out.sections.join(" · ")}`, "chords (4 bars a row):", ...rows, "(bars only: no --bars for the groove, energy, motifs, bass and top line)"].join("\n");
     }
     // The rest of the answer, added below in this order (the JSON keeps it).
@@ -6717,7 +7289,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     }
     await sectionsTo();
     if (asJson) return text(out);
-    return [`${out.file}  ${out.seconds} s  ${out.bpm ?? "no steady"} BPM  key ${out.key.join(", ") || "?"}${out.tempo.length > 1 ? `  tempo ${out.tempo.join(", ")}` : ""}`,
+    return [`${out.file}  ${out.seconds} s  ${tempoWords(out.bpm, out.stretches)}  key ${out.key.join(", ") || "?"}`,
       `sections: ${out.sections.join(" · ")}`, "chords (4 bars a row):", ...rows,
       ...groove.flatMap((g) => [`groove ${g.section} (bars ${g.bars}), accents 1-9 under each:`, `  kick  ${g.kick}`, `        ${g.kickAccents}`, `  snare ${g.snare}`, `        ${g.snareAccents}`, `  hats  ${g.hats}`, `        ${g.hatsAccents}`]),
       ...(drumChanges.length ? [`drum changes: ${drumChanges.map((c) => `bar ${c.bar} ${c.what}`).join(", ")}`] : []),
@@ -6795,8 +7367,8 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       const order = new Map(rank(rf, feats, (String(a.flags.by ?? "all")) as By).map((r, i) => [r.file, i]));
       list.sort((x, y) => (order.get(x.path) ?? 1e9) - (order.get(y.path) ?? 1e9));
     }
-    // --tempo: the tempo from the audio itself (Auto-Warp's beat finder) where the name doesn't say it.
-    if (a.flags.tempo) for (const x of list) if (x.bpm === null) x.bpm = measuredBpm(x.path);
+    // --tempo: the tempo as heard (soundTempo), where the name says none or another.
+    if (a.flags.tempo) for (const x of list) x.bpm = soundTempo(x);
     if (a.flags.import) {
       const pick = a.flags.pick ? String(a.flags.pick).split(",").map((x) => num(x, "pick") - 1) : [0];
       const files = pick.map((i) => list[i]?.path).filter(Boolean) as string[];
@@ -6813,14 +7385,17 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       const projScale = (await openKept(String(a.flags.import))).model.scale();
       ids.forEach((id, i) => {
         const x = list[pick[i]];
-        const bpm = x ? x.bpm ?? measuredBpm(x.path) : null;
+        // The tempo and key as heard, not as named (Leo 2026-11-29: Loopcloud's exports say other tempos and keys than they
+        // play, 138 BPM in G): soundTempo and soundKey, the name only where the audio doesn't say.
+        const bpm = x ? soundTempo(x) : null;
         let shift = 0;
         if (projScale && x && !a.flags["no-key"] && (x.seconds ?? 0) >= 1) {
-          let key = x.key;
-          if (!key) { try { const j = renderJson(["analyze-wav", x.path]); if (j.key?.confidence > 0.6) key = j.key.name; } catch { /* none */ } }
+          const key = soundKey(x);
           const ls = key ? parseScale(key) : null;
           if (ls) shift = keyShift(ls, projScale);
         }
+        if (x && bpm !== null && x.bpm !== null && Math.abs(bpm - x.bpm) >= 0.5) lines.push(`  ${x.name}: its name says ${x.bpm} BPM, it plays ${bpm}`);
+        if (x && x.key && soundKey(x) !== x.key) lines.push(`  ${x.name}: its name says ${x.key}, it sounds in ${soundKey(x)}`);
         const tempoOff = bpm !== null && Math.abs(bpm - proj) >= 0.5 && (x?.seconds ?? 0) >= 1;
         if (!tempoOff && !shift) return;
         lines.push(run(["warp", String(a.flags.import), `#${id}`, "on", "--bpm", String(bpm ?? proj), ...(shift ? ["--transpose", String(shift)] : []), "--agent", agent]) as unknown as string);

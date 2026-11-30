@@ -271,11 +271,18 @@ void setParallelFor(ParallelFor f);
 // Follows a drifting tempo beat by beat. Empty when there is no steady beat
 // (confidence: the onset strength on the beats over its average; a clear
 // beat is above 2).
+// Stretches (tempo per stretch, Leo 2026-11-29/30): where the tempo holds, from `frame` (the first at 0), with how
+// sure it is (0..1: 1 minus the best other tempo's score over this one's, 4% or more away) and that rival tempo.
+struct TempoStretch {
+    uint32_t frame = 0;
+    double bpm = 0, sure = 0, rivalBpm = 0;
+};
 struct BeatGrid {
     std::vector<uint32_t> beats;
     double bpm = 0;
     uint32_t downbeat = 0;  // index of the first downbeat in `beats`
     double confidence = 0;
+    std::vector<TempoStretch> stretches;
 };
 BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t rate, int perBar = 4);
 

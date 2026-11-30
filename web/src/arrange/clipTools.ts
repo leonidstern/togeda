@@ -8,7 +8,9 @@ import { wav } from "./commit";
 import type { Engine } from "./engine";
 import { HANDLE } from "./process";
 import { RATE, type Media } from "./media";
-import { gainLineDb, type Clip, type GainPt, type Model } from "./model";
+import { peakDb, reversedPlace } from "./cutting";
+import { padWav } from "./sampler";
+import type { Clip, GainPt, Model } from "./model";
 import type { WarpMarker } from "./warpmap";
 import type { Undo } from "./undo";
 
@@ -31,21 +33,7 @@ async function played(d: ClipToolDeps, c: Clip): Promise<Float32Array[]> {
  */
 export async function clipPeaks(d: ClipToolDeps, clips: Clip[]): Promise<number[]> {
   const out: number[] = [];
-  for (const c of clips) {
-    const chans = await played(d, c);
-    const line = { gainDb: 0, gp: c.gp };
-    let peak = 0;
-    const end = Math.min(c.span.o + c.span.n, chans[0]?.length ?? 0);
-    for (let f0 = Math.max(0, c.span.o); f0 < end; f0 += 256) { // the line in dB per 256 frames, the louder end
-      const f1 = Math.min(end, f0 + 256);
-      let m = 0;
-      for (const ch of chans) for (let f = f0; f < f1; f++) { const v = Math.abs(ch[f]); if (v > m) m = v; }
-      if (!m) continue;
-      const g = c.gp.length ? 10 ** (Math.max(gainLineDb(line, f0), gainLineDb(line, f1)) / 20) : 1;
-      if (m * g > peak) peak = m * g;
-    }
-    out.push(peak > 0 ? 20 * Math.log10(peak) : -Infinity);
-  }
+  for (const c of clips) out.push(peakDb(await played(d, c), c));
   return out;
 }
 
@@ -70,14 +58,7 @@ export async function reverseClips(d: ClipToolDeps, clips: Clip[]): Promise<numb
     const out = src.map((ch) => { const r = new Float32Array(hi - lo); for (let i = 0; i < r.length; i++) r[i] = ch[hi - 1 - i]; return r; });
     const info = await d.media.importFile(wav(out, `${list[0].name.slice(0, 50)} Reversed.wav`));
     // A place in the old file, f, is at hi - f in the reversed one (counted from lo there).
-    const at = (f: number) => hi - f;
-    for (const c of list) {
-      const gp = c.gp.filter(([f]) => f >= lo && f <= hi).map(([f, db]): GainPt => [at(f), db]).sort((a, b) => a[0] - b[0]);
-      const inside = c.wm.filter((w) => w.f >= lo && w.f <= hi);
-      const k = inside.length ? inside[0].b + inside[inside.length - 1].b : 0;
-      const wm = inside.map((w) => ({ f: at(w.f), b: k - w.b })).sort((a, b) => a.f - b.f);
-      edits.push({ c, blob: info.hash, o: at(c.span.o + c.span.n), gp, wm });
-    }
+    for (const c of list) edits.push({ c, blob: info.hash, ...reversedPlace(c, lo, hi) });
   }
   d.undo.step("Reverse", () => { for (const e of edits) d.model.reverseClip(e.c.id, e.blob, e.o, e.gp, e.wm); });
   return edits.length;
@@ -143,4 +124,26 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
     model.doc.commit();
   });
   return ids;
+}
+
+/**
+ * A kit's pads as files (Slice to MIDI Track, New Drum Kit; kitMake.ts): each piece of audio a WAV of its own in
+ * Project Audio (24-bit: sampler.ts padWav), named "<clip> Slice 01" and on, with 2 ms fades so no pad clicks. Returns their hashes in order.
+ */
+export async function padFiles(d: ClipToolDeps, pads: { clip: Clip; a: number; b: number }[], name: string): Promise<string[]> {
+  const out: string[] = [];
+  for (let i = 0; i < pads.length; i++) {
+    const p = pads[i], src = await played(d, p.clip), a = Math.max(0, p.a), b = Math.min(src[0].length, p.b);
+    const fade = Math.min(Math.round(RATE * 0.002), Math.floor((b - a) / 4));
+    const chs = src.map((ch) => {
+      const r = ch.slice(a, b);
+      // No fade-in on a slice that starts the file: a hit right at its start (the others start 2 ms before theirs).
+      for (let k = 0; k < fade; k++) { if (a > 0) r[k] *= k / fade; r[r.length - 1 - k] *= k / fade; }
+      return r;
+    });
+    const file = `${name.slice(0, 40)} Slice ${String(i + 1).padStart(2, "0")}.wav`;
+    const info = await d.media.importFile(new File([padWav(chs, RATE)], file, { type: "audio/wav" }));
+    out.push(info.hash);
+  }
+  return out;
 }

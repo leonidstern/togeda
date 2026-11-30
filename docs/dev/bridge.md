@@ -631,6 +631,24 @@ wraps each format's Host: listing and scanning stay as they were, but
   come in front over Togeda may be refused by macOS 14's cooperative
   activation (it's still ordered front).
 
+## Drum kits in AUSampler (Leo 2026-11-30, sample cutting pick 5)
+
+A Togeda kit is Apple's AUSampler (`AU:aumu:samp:appl`) whose state is an XML
+plist the page wrote (web/src/arrange/sampler.ts), each sound as
+`<string>togeda-audio:<sha256></string>`. `Bridge::localKit` puts the path of
+that file in the project's Audio Files on this Mac in its place, in a chain's
+new slot and in setState, by `SongFolders::audioFile`. While any sound isn't
+there the slot answers "failed" ("its sounds aren't on this computer yet")
+and isn't made: AUSampler swaps a whole kit for a sine when one file is
+missing, silently, and would hand that back as its state. The page sends the
+chain again when the sounds land (songFolder `onSongAudio`). Measured on the
+Mac (2026-11-30): XML is taken as it is, in process and in a helper alike;
+about 0.1 s to load in a helper; keys above 120 play out of tune; no
+one-shot, so the release is 60 s and each note lasts as long as its slice;
+it streams 32-bit float WAVs with gaps from about 0.43 s on (AVAudioEngine
+too), so pads are 24-bit PCM (`padWav`); at velocity 127 it plays 7.3 dB
+under the file, which each zone's gain gives back (`KIT_GAIN_DB`).
+
 ## Outboard gear (Leo 2026-11-09, "do 1-3" on the external hardware page)
 
 Hardware Insert and Hardware Instrument are plug-ins of the built-in format

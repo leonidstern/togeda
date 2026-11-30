@@ -179,6 +179,13 @@ signature changes along.
 - **Split**: **Cmd+E** or **B** at the insert line (or the playhead), or
   right-click and choose **Split Here**. **Cmd+D** duplicates, and
   **Delete** removes.
+- **Separate at every hit or grid line**: right-click a clip or a range and
+  choose **Separate Clip › At Transients** or **On Grid**. At Transients cuts
+  just before each hit, as Pro Tools' Separate Clip at Transients does, with
+  the sensitivity you last used in [Quantize Audio](#quantize-audio). On Grid
+  cuts on every line of the grid you snap to, or on every beat when Snap is
+  off. Nothing moves and no audio is lost, so the pieces play as before.
+  With a range, only the range is cut. One Cmd+Z puts the clip back.
 - **Repeat**: **Option+R** asks how many times, then places that many copies
   end to end after the selected clips or range, in one undo step.
 - **Spot**: **Option+P** (or **Spot Clip…** in the right-click menu) asks for
@@ -458,6 +465,42 @@ hit as a yellow line, and a dark line where it will go. The count is under
 the settings. **Apply** is one undo step.
 
 ![Quantize Audio](images/quantize-audio.png)
+
+**Fix the hits by hand.** A hit Togeda missed, or one it found in bleed, is a
+click away. While the dialog is open:
+
+1. To take a hit away, click its yellow line.
+2. To add one, Option-click where it should be.
+
+The count says how many you changed ("By hand: 1 added, 2 removed"), and
+**Reset Hits** throws your changes away. They stay while you change the
+other settings. **Separate** cuts the clips at the hits, as they stand,
+without moving anything, so you can move or delete the pieces yourself.
+
+![Quantize Audio with a hit added by hand](images/quantize-hits.png)
+
+### Find Loop
+
+**The best loop in a long take, in one click.** Right-click a clip and choose
+**Find Loop…** (also in the Clip menu). Togeda reads the take's beats and
+lists its cleanest 1 to 16 bar loops, best first. Each says where it starts,
+its length and tempo, and what is wrong at its seam, if anything: a tail cut
+off at the end, a jump in level or tone, a click, or bars that drift.
+
+To make a loop:
+
+1. Pick a loop in the list. **Listen** loops it on the timeline, so you hear
+   the seam.
+2. Set how many times it plays.
+3. Click **Make Loop**.
+
+The loop goes on its own track, warped to exactly its bars at the project's
+tempo, and repeats end to end. Each repeat crossfades in from the audio just
+before the loop, so the seam doesn't click. **Ring Over Seams** lets the take
+play on past each seam into the repeat instead, for a loop whose last chord
+rings. One Cmd+Z takes it all away.
+
+![Find Loop](images/find-loop.png)
 
 ## Clip gain
 
@@ -881,6 +924,29 @@ makes a clip its own again, with its notes as they are.
 clip loop in Live. Drag the brace on the piano roll's ruler to move the loop
 or change its length. The clip itself moves, trims, splits, copies and
 repeats like any audio clip, and its notes go with it.
+
+### Drum kits from audio
+
+**Play your own loop from the keys.** In Togeda for Mac, right-click an audio
+clip and choose **Slice to MIDI Track**. Each piece becomes a pad of a drum
+kit in Apple's AUSampler, on a new MIDI track, as Live's Slice to New MIDI
+Track does. A MIDI clip plays the pads exactly where the audio played them,
+so it sounds the same. Then move, quantize, repeat or rewrite the notes.
+
+- **At Transients**: a pad for each hit, cut just before it, with the
+  sensitivity you last used in [Quantize Audio](#quantize-audio).
+- **On Grid**: a pad for each grid line of Snap.
+- **New Drum Kit from Clips**: a pad for each selected clip. Use it for
+  one-shots: a kick, a snare and a hat you've cut by hand.
+
+The pads sit on keys C1 (36) and up, in order, and each note lasts as long
+as its slice. The audio clips are muted, not deleted, so you can compare
+them. One Cmd+Z takes it all back. A kit holds up to 85 pads.
+
+Each pad is a WAV of its own in the project's Audio Files ("Loop Slice 01"
+and on). On someone else's Mac the kit plays once those files have come
+down with the project. Until then its plug-in card says the sounds aren't
+on this computer yet.
 
 ### Agents' edits
 

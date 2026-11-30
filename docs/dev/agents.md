@@ -155,6 +155,38 @@ bounce (the mix, `--from`/`--to` bars, `--track <t>` for one stem or
 against 1.3 s one by one). `--agent <name>` (or `TOGEDA_AGENT`) names the
 run.
 
+**Cutting samples** (Leo 2026-11-30, "do recs" on the sample cutting page,
+picks 1-3): `split` takes several bars (`--at 5,9,13`), every hit
+(`--hits`, the page's Separate Clip at Transients: just before each hit,
+with `--sensitivity`, `--lead`, `--add`/`--remove`) or every grid line
+(`--every 1/16|1/8t|beat|bar`), inside `--from`/`--to`; `hits` lists the
+hits as bars; `trim` (`--start`/`--end` in or out, `--slip` ms), `heal`,
+`cut` (`--close` is Delete Time on those tracks), `normalize` (`--peak`,
+`--loudest` keeps clips' levels apart), `reverse` (writes the reversed WAV,
+as the page's Reverse) and `consolidate` (bounces a track's range dry, at
+unity, into one new file). The page and the CLI share
+web/src/arrange/cutting.ts (pieces from cut points, hits added and
+removed by hand, grid lines, reverse and normalize gains) and
+loopPlace.ts (Find Loop in the page and `loop --pick`). Test:
+web/scripts/cutting-test.mjs (a stand-in onsets finder without
+togeda-render), cutting-e2e.mjs for the page.
+
+**Drum kits** (pick 5): `kit <p> <clips|tracks> [--hits|--every|--at]`
+slices clips (else a pad a clip) into WAVs in Audio Files and puts them in
+Apple's AUSampler on a new MIDI track, keys 36 up, with a MIDI clip playing
+them where the audio was, each note as long as its slice (AUSampler has no
+one-shot; its release is 60 s); the audio is muted. The kit's state is
+Togeda's own XML (web/src/arrange/sampler.ts: AUSampler's default as read on
+a Mac, one zone a pad) with each sound as `togeda-audio:<sha256>`; the
+project never holds a path. `togeda` puts the project folder's paths in when
+it sends the chain (`slotState`, `localKit`) and fails naming the missing
+sounds, as the app does with its own folder (Bridge::localKit, which holds
+the slot back as "failed" until the page sends it again when the sounds
+land: songFolder `onSongAudio`). What AUSampler hands back is never kept
+(model `kit`: setFxState keeps the slot's state). The page and the CLI share
+kitMake.ts. Test: web/scripts/sampler-test.mjs (the state, no Mac),
+cutting-test.mjs's kit section.
+
 **Named edits, versions and backups** (Leo 2026-11-28, "backups with agent
 edits too, versioning, smart undo"): every commit of a run is named
 "<agent>: <command>" (a batch: "<agent>: batch of N: …"), with its time;
@@ -468,6 +500,51 @@ tempo right or double/half 32 of 88, from 21 (most misses are pads, vocals
 and FX with no steady beat, or a 4/5 reading); a mix of 5 of them: 138 BPM
 right, the drums-out bars found.
 
+**Tempo per stretch** (Leo 2026-11-29, tempo recs 1, 4 and 6): the engine's
+`findBeats` (engine/src/media/beats.cpp; music, sounds, loop and the app's
+Auto-Warp) reads the tempo in windows of 12 s every 4 s: autocorrelation of a
+slightly smoothed onset envelope (each peak's top by a parabola) times a
+log-normal around 120 BPM. The low end's hits (a 6 dB rise under 150 Hz) then
+vote between that pick, its double and its slips (2/3, 3/4, 4/5 and back): a
+slip wins when the hits gather on its sixteenths 2.5 times better (phases'
+circular mean at the best period within half a lag); the double only with
+about a kick a beat whose phases cancel at the slow beat; the 2/3 slip not
+when the slow beat's triplets hold the hits as well (swing). Octaves stay the
+autocorrelation's and the prior's, since a finer grid always gathers at least
+as well. A Viterbi path through the windows (jump cost 40 times the squared
+log2 change) gives a tempo curve, the beats are laid along it, and `music
+--json` has `tempoAt` (every 8 bars). The busy-track check in togeda-render's
+music (above) is gone: it turned a right 136 into 108.8. Bench:
+`web/scripts/tempo-bench.mjs` (local-tests): made-up takes with the 2/3, 3/4
+and 4/5 traps, off-sixteenth bass, swing, a change 136 to 110, a drift 120 to
+126.4 and no drums, within 2% (3% drift); `--takes <json>` (default
+~/.togeda/tempo-takes.json, `[{file, bpm}]`) adds real takes, reported only.
+Before: 6 of 9 failed; now all pass. Groove bench 0.88 / 0.96 / 0.78 clean
+(was 0.81 / 0.83 / 0.79), 0.83 / 0.86 / 0.87 busy, 0.78 / 0.74 / 0.86
+electronic; hip-hop at 96 and swung 124 now read right.
+
+**Tempo round 2** (Leo 2026-11-30, "recs" 1, 2, 3, 6, 9): snares and claps
+(crack 1.5-5 kHz rising with the body 150 Hz-1 kHz, loud, no kick under
+them) vote too: at half the tempo a backbeat lands on the slow beat's
+off-beats, so the double wins (drum and bass 87 → 174); where a slip is
+the beat's own triplets (swing at 2/3, a shuffle at 4/3) the snares on the
+beat pick the reading, else the prior. Level rises are taken from no more
+than 40 dB under the loud level (a kick out of digital silence rose 150 dB
+and dropped every other kick of a loop file). A file under 40 s takes the
+tempo within 1.5% that makes it 1, 2, 3, 4, 6, 8, 12 or 16 whole bars,
+exactly. `BeatGrid.stretches` (`music`'s and `beats`' `stretches`: at,
+bpm, sure 0-1, rival): sure is 1 minus the best tempo 4% or more away over
+this one, at least 0.5 where the hits settled it; under 0.2 `music` and
+`loop` say "unsure: 87 fits almost as well", stretches under 12 s (joins)
+stay out of the words, and no steady beat reads "free time". `loop`'s
+seam level is K weighted (BS.1770) over 200 ms, a beat and 1 s, the
+largest counting, and with harmony the 12 beats each side of the seam are
+held against the take's own (`seamHarmony`, under 0.8 marked;
+`LOOPS_VERSION` 8). The bench gained drum and bass, a half-time trap, a
+shuffle, a ramp inside 8 bars, bass and hats with no kick and an 8-bar loop
+file read to 0.1%: 15 of 15 (the old finder 8 of 15). Groove bench 0.87 /
+0.94 / 0.76 (drum and bass now read at 174, where its rows score lower).
+
 **CLI gaps** (Leo 2026-11-29, "do recs" 1-5 on the CLI gaps page): `route
 <t> --output <track|group|return|main>` (Output, Model.setAudioTo), `group
 <name> <tracks>` and `--ungroup` (summing groups), `vca <name> <tracks>`,
@@ -484,6 +561,60 @@ the original muted, its plug-ins off; audio tracks only); `conform <project>
 window does (conform.ts `compareCuts`, `applyConform`, one named step), the new
 cut copied into Picture/). `TOGEDA_PICTURE` points at another picture tool (the test's ffmpeg stand-in).
 Checked by `web/scripts/cli-gaps-test.mjs` (local-tests).
+
+**Loops from recordings** (Leo 2026-11-29, "yes"): `loop <audio file>` or
+`loop <p> <#clip>` lists a recording's 1, 2, 3, 4, 6, 8, 12 and 16 bar loops (`--bars`;
+`--beats n` beats a bar, else the project's signature, else 4),
+best first; `--pick n` makes one (`--import <p>` for a file). The bars are
+`togeda-render music`'s (`barStarts`, along the tempo curve), shifted
+together onto the low end's hits when the beat finder locked onto a sixteenth
+(`phaseFix`), then each line onto its hit (onsets, 1 ms ahead, the quietest
+sample within 0.5 ms). Each seam is judged against the recording's own audio
+around both bar lines (web/src/arrange/loops.ts): a tail ringing past the end
+that the start lacks, a tail carried in at the start, the last beat's level and
+tone against the beat before the start, the hard cut's click; over the loop the
+bars' drift and how much the next loop's length sounds like it (repeats);
+starting on a section line counts as a phrase, running from inside a section
+into the next is marked, and so is a loop whose low-end hits (kicks, bass
+notes) fit a sixteenth grid at one of the beat finder's usual slips (x 2/3,
+3/4, 4/5, 5/4, 4/3, 3/2) clearly better than at the tempo found (the phases'
+circular mean length, 0.25 more and under 0.3 at the tempo found: a 23-minute
+jam read 108.8 for 136, a choir loop 94.7 for 142); held against eighths alone,
+bass on the off-sixteenths marked 10 of 12 real takes. When a third of the
+loops are marked, the list starts with a warning. Beat 1 is a vote over the take's beats (do recs, Leo
+2026-11-29): which beat of 4 the chord changes (chroma), sound changes and
+kicks land on most (`chooseDownbeat`). With pitched material "repeats" also
+compares each bar's chroma, and a seam whose next chord isn't its first is
+marked. The best seams' ends move up to ±2 ms to where the waveform before the
+end lines up with the one before the start (`alignSeam`, cross-correlation),
+so the crossfade has nothing to cancel. A take's loops are kept by its path,
+size, time and the options (~/.togeda/cache/loops, `LOOPS_VERSION`), and
+music, onsets and the audio are read side by side. The list's order doesn't depend on
+`--max` (each length's best first, then the rest), so `--pick n` is the n-th
+line of any list; JSON bars count from 1. The warp is set at the loop's exact
+tempo: a length a part of a tick off whole bars put the first repeat 12
+frames before the loop's end, too far apart for the engine's crossfade. A made loop is a copy of the clip on its own track
+(`--track`), warped at its own tempo with a warp marker on each bar line (so
+it is exactly its bars at the project's tempo; none when it already fits to a
+millisecond, `--no-warp`), repeated with `loopClip` (`--times`, `--to`), each
+repeat crossfaded in (`--xf`, 15 ms) from the audio before the loop, the last
+with a 10 ms fade-out. `--wrap [ms]` instead lets the take play on past each
+seam under the repeat, which fades in over a beat (equal gain when what follows
+the end is what the start plays, else equal power), so a ringing tail isn't
+cut; a pick that "cuts a tail" suggests it. `loop --in <folder> --save
+<folder>` saves each take's best clean loops (`--per 2`, `--min 85`, none with
+drifting kicks) as float WAVs exactly their bars long, the last 15 ms faded
+into the audio before the start so the file loops by itself, named "<take> ·
+bars a-b · N bars · 121.3 BPM · Am" for `sounds` (decimal BPM in names is
+read); the save folder's `.togeda-loops.json` keeps what each take gave (its
+size, time and the options), so a rerun reads only new or changed takes; a
+take kept in two formats (WAV and MP3) is read once, the WAV; takes over 2 GiB
+are read in parts. Test: `web/scripts/loop-test.mjs`. Also: `copy` keeps
+a clip's warp, markers, gain line, fades and Clip FX (`Model.copyClip`);
+`sounds` takes a loop's tempo and key as heard (`soundTempo`: music's or the
+beat finder's, whichever makes whole bars of the loop, the name's only on a
+half or double slip, then the whole-bar tempo its length makes; `soundKey`: analyze-wav when sure) and leaves projects'
+Audio Files out of its list, so `--pick` numbers stay put after an import.
 
 **UI trim round 2** (Leo 2026-11-29, "do recs" 8-12 on the UI trim page): the
 window's editing tools agents now run too. `comments <p> --csv <file> | --mid

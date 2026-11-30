@@ -326,6 +326,9 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e automation-e2e "$R"
   run_e2e bitwig-recs-e2e "$R"
   run_e2e scenes-arrange-e2e "$R"
+  # Sample cutting (Leo 2026-11-30): Quantize Audio's hits fixed by hand and Separate, Separate Clip at Transients
+  # and on Grid, Find Loop's list and Make Loop (silent, about 15 s).
+  run_e2e cutting-e2e "$R"
   run_e2e waitlist-e2e "API_BIN=$S/api"
   run_e2e picture-e2e "$R"
   run_e2e picture-pins-e2e "$R"
@@ -409,6 +412,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
     # With the app: the open window's pickup and the agent in its toolbar too.
     run_e2e headless-e2e ${APP_BUNDLE:+"TOGEDA_APP=$APP_BUNDLE" "DAW_BRIDGE_WEB_DIR=$WEB/dist"}
     run_e2e groove-bench  # togeda music's drum groove on songs with a known answer
+    run_e2e tempo-bench   # the tempo finder on made-up takes (slips, swing, a change, drift) and ~/.togeda/tempo-takes.json
     run_e2e melody-bench  # togeda music's top line and motifs on tunes with a known answer
     run_e2e hearing-bench # the measures that follow the ear (roughness in asper, tilt and bumps, loudness heard, consonance from notes) on sounds with a known answer
     run_e2e techno-bench  # repetitive electronic music: changes on the phrase lines, breakdown, build and drop, the low end's timing, club level and very low bass
@@ -430,6 +434,13 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
   # Comments on pieces for agents (Leo 2026-11-29, comment menu recs 1-4): notes, plug-ins, the version heard,
   # an asked agent's thread on its commits (about 5 s).
   run_e2e comment-pieces-test
+  # Loops from recordings (Leo 2026-11-29): a made-up jam's bars and seams, a picked loop bounced and its seams
+  # checked (never played), copy keeping warp, sounds hearing a loop's tempo over its name (about 6 s).
+  [ "$HEADLESS_OK" = 1 ] && run_e2e loop-test
+  # Sample cutting for agents (Leo 2026-11-30): split --hits/--every/--at, hits, trim and slip, heal, cut, normalize,
+  # reverse, consolidate where togeda-render is built (about 8 s, silent).
+  run_e2e cutting-test
+  run_e2e sampler-test
   # Render torture: extreme MIDI projects bounced through togeda-render, each WAV checked (about 20 s).
   [ "$HEADLESS_OK" = 1 ] && run_e2e render-torture-test
   [ "$HEADLESS_OK" = 1 ] && run_e2e sound-map-test   # kept Omnisphere chains read as new copies do (Mac with Omnisphere, about 1 min)

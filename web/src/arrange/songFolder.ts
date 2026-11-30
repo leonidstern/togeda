@@ -18,6 +18,7 @@ import type { Model } from "./model";
 import { loadFxState } from "./fxstates";
 import { songFileBlob } from "./songFile";
 import { localProjects, setLocalProject } from "../localProjects";
+import { songAudioFrom, songAudioLanded } from "./songAudio";
 
 /** The song open now; null while there's none to copy (a version, a review, no name yet). */
 export type OpenSong = { project: string; name: string; doc: LoroDoc; comments: LoroDoc | null; model: Model; media: Media } | null;
@@ -58,6 +59,8 @@ export function startSongFolder(bridge: BridgeClient, now: () => OpenSong, outsi
  */
 let asked: ((project: string, body: Record<string, unknown>) => Promise<string>) | null = null;
 export function onAgentAsk(f: (project: string, body: Record<string, unknown>) => Promise<string>): void { asked = f; }
+
+songAudioFrom((project, hash) => !!current && current.openFor === project && current.holds(hash));
 
 /** The open project's folder changed (songRelink): it is opened again on the next look. */
 export function refreshSongFolder(): void {
@@ -128,6 +131,7 @@ export class SongFolder {
   openFor: string | null = null;
   private openName = "";
   private have = new Set<string>();
+  holds(hash: string): boolean { return this.have.has(hash); }
   private seen = "";         // the song's frontiers at the last look
   private written = "";      // ... when it was last written
   private changedAt = 0;
@@ -223,6 +227,7 @@ export class SongFolder {
         this.openFor = s.project;
         this.openName = s.name;
         this.have = new Set(r.have);
+        songAudioLanded();
         this.warned = false;
         // The app keeps Lock to This Mac too, and a lock on either side holds (storage cleared, the app unreachable when it was set).
         const p = localProjects().find((x) => x.id === s.project);
@@ -361,6 +366,7 @@ export class SongFolder {
       if (!file) continue; // not on this Mac yet: the next look tries again
       await this.put(s.project, "audio", file.blob, hash, file.name);
       this.have.add(hash);
+      songAudioLanded();
     }
   }
 

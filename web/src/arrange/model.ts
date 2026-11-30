@@ -76,6 +76,12 @@ export type FxSlot = {
   folded: boolean;
   /** An instrument (Leo 2026-11-28, "just instrument on track"): first on a MIDI track it plays the notes. */
   inst?: boolean;
+  /**
+   * A drum kit Togeda made (AUSampler, Leo 2026-11-30, sample cutting pick 5): its state is Togeda's own XML with
+   * the slices as `togeda-audio:<hash>` (sampler.ts), which each Mac's app points at its own Audio Files; what the
+   * plug-in hands back never replaces it (it holds this Mac's paths, or AUSampler's default after a missing file).
+   */
+  kit?: boolean;
   /** Before surfing (Leo 2026-11-30, "save state if was changed by user so i can return to it"): its settings from
    *  before the last preset surf that kept another sound, tweaks and all; one per slot, not a preset. */
   was?: SurfWas | null;
@@ -1825,6 +1831,18 @@ export class Model {
       bypass: false, pos, by: this.user, ...(slot.inst ? { inst: true } : {}) })) m.set(k, v as never);
     if (commit) this.doc.commit();
   }
+  /** A drum kit's state (sampler.ts kitState, base64 XML), written as Togeda's: setFxState leaves it from then on. */
+  setKit(trackId: string, key: string, state: string, commit = true): boolean {
+    if (this.shut(trackId)) return false;
+    const m = this.fxSlot(trackId, key);
+    if (!m || state.length > MAX_FX_STATE) return false;
+    m.set("state", state);
+    if (m.get("sh") != null) m.set("sh", null);
+    m.set("kit", true);
+    m.set("by", this.user);
+    if (commit) this.doc.commit();
+    return true;
+  }
   removeFx(trackId: string, key: string) {
     if (this.shut(trackId)) return;
     const m = this.fxSlot(trackId, key);
@@ -2241,8 +2259,10 @@ export class Model {
     if (this.shut(trackId)) return true;
     const m = this.fxSlot(trackId, key);
     if (!m || m.get("plugin") !== plugin) return true;
-    const fits = state.length <= MAX_FX_STATE;
-    const blob = fits ? state : ((m.get("state") as string) ?? null);
+    // A drum kit keeps Togeda's state: only its parameters follow the plug-in.
+    const kit = m.get("kit") === true;
+    const fits = kit || state.length <= MAX_FX_STATE;
+    const blob = kit ? ((m.get("state") as string) ?? null) : fits ? state : ((m.get("state") as string) ?? null);
     const info = fxInfo(params);
     const synced = syncParams(m, params, new Set([...this.lanedParams(trackId, key), ...(lanedThen ?? [])]), kept);
     if (!synced && m.get("state") === blob && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return fits;
@@ -2265,6 +2285,7 @@ export class Model {
     if (!m || m.get("plugin") !== plugin) return;
     const info = fxInfo(params);
     const synced = syncParams(m, params, new Set([...this.lanedParams(trackId, key), ...(lanedThen ?? [])]), kept);
+    if (m.get("kit") === true) { if (synced || JSON.stringify(m.get("info") ?? null) !== JSON.stringify(info)) { m.set("info", info); this.doc.commit(); } return; }
     if (!synced && m.get("sh") === hash && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return;
     const changed = m.get("sh") !== hash;
     if (changed) m.set("sh", hash);
@@ -4351,6 +4372,7 @@ function readFx(d: LoroMap): FxSlot[] {
       preset: peer.or(peer.presetRef, m.get("preset"), null),
       folded: !!m.get("folded"),
       ...(m.get("inst") === true ? { inst: true } : {}),
+      ...(m.get("kit") === true ? { kit: true } : {}),
       was: peer.or(peer.surfWas, m.get("was"), null),
     });
   }

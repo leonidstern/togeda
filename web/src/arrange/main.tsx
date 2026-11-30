@@ -55,7 +55,9 @@ import { BridgeClient, type AppUpload, type AppUploadState } from "./bridge/clie
 import { DropoutLog, LinkDropWatch } from "./dropouts";
 import { commitProblem, commitTrack } from "./commit";
 import { originalsFirst } from "./ui/QuickWait";
-import { clipPeaks, consolidate, reverseClips } from "./clipTools";
+import { clipPeaks, consolidate, padFiles, reverseClips } from "./clipTools";
+import { kitPlan, placeKit, type KitPiece } from "./kitMake";
+import { KIT_FIRST_KEY } from "./sampler";
 import { accountPresets, localPresets, savePresets, type FadesApi, type FadeSettings } from "./fadePresets";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "./strip";
 import { versionLabel } from "./process";
@@ -70,7 +72,7 @@ import { loadAccountCollections } from "./collections";
 import { loadPreset, loadPresets, presets, presetsFor, presetsLoaded, presetState, rackPresets, unitIndex, type PresetHost } from "./presets";
 import { flushOutbox, onOutboxRefused, sendOrKeep, waiting } from "../outbox";
 import { askAndSave } from "./ui/Presets";
-import type { Calibration, Ctx, LocalState, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
+import type { Calibration, Ctx, LocalState, LoopApi, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
 import { keepRollPrefs, rollPrefs } from "./rollPrefs";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
@@ -107,6 +109,9 @@ import { readPcm, soundTracks } from "./mov";
 import { spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
 import { createTempoEdit } from "./tempoEdit";
+import { alikeIn, bestLoops, placeLoop } from "./loopPlace";
+import type { LoopFound } from "./loops";
+import { editHits, gridLines, normalGains, piecesAt, PRE_HIT, type HitEdits } from "./cutting";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "./quantize";
 import { MidiControl } from "./midi/control";
 import { fmtTime, REVIEW, reviewTitle } from "../review/data";
@@ -885,8 +890,43 @@ function quantPlan(v: QuantizeSettings) {
   const { hits, waiting } = quantHits(q);
   const tm = model.tempoMap();
   const merge = Math.max(model.ticksFor(q.s, RATE * 0.03), v.grid / 2);
-  const points = cuts(hits, { lead: v.lead && q.tracks.includes(v.lead) ? v.lead : null, sensitivity: v.sensitivity, merge, s: q.s, e: q.e });
-  return { q, waiting, hits: hits.length, moves: quantMoves(points, (t) => tm.barStart(t), v) };
+  const found = cuts(hits, { lead: v.lead && q.tracks.includes(v.lead) ? v.lead : null, sensitivity: v.sensitivity, merge, s: q.s, e: q.e });
+  // Hits fixed by hand (pick 3) hold while the panel is open on the same selection.
+  const key = `${q.tracks.join(",")}:${q.s}:${q.e}`;
+  if (key !== quantKey) { quantKey = key; quantEdits = { add: [], remove: [] }; }
+  const points = editHits(found, { add: quantEdits.add.filter((t) => t > q.s && t < q.e), remove: quantEdits.remove }, 1);
+  return { q, waiting, hits: hits.length, points, moves: quantMoves(points, (t) => tm.barStart(t), v) };
+}
+/**
+ * Hits you fix by hand in the preview (Beat Detective's Edit, sample cutting pick 3): a click on a
+ * yellow line takes that hit out, an Option-click puts one in. Kept until the selection changes.
+ */
+let quantEdits: HitEdits = { add: [], remove: [] }, quantKey = "", quantLast: QuantizeSettings | null = null;
+/** The hit line under the pointer while Quantize Audio is open (within 4 px), on one of its tracks. */
+function quantHitAt(row: Row | null, tick: number): number | null | undefined {
+  if (!quantOpen || !quantView || row?.kind !== "track" || !quantView.tracks.includes(row.trackId)) return undefined;
+  const q = quantTarget();
+  if (!q || tick <= q.s || tick >= q.e) return undefined;
+  let best: number | null = null;
+  for (const m of quantView.moves) if (Math.abs(m.from - tick) * st.pxPerTick <= 4 && (best === null || Math.abs(m.from - tick) < Math.abs(best - tick))) best = m.from;
+  return best;
+}
+/** A press on the preview: takes a hit out or (Option) puts one in. True when it did. */
+function quantClick(row: Row | null, tick: number, alt: boolean): boolean {
+  const at = quantHitAt(row, tick);
+  if (at === undefined || !canEdit() || (at === null && !alt)) return false;
+  if (alt) quantEdits.add.push(Math.round(snap(tick, true)));
+  else if (quantEdits.add.some((t) => Math.abs(t - at!) <= 1)) quantEdits.add = quantEdits.add.filter((t) => Math.abs(t - at!) > 1);
+  else quantEdits.remove.push(at!);
+  if (quantLast) quantizeApi.preview(quantLast);
+  ui.bump();
+  return true;
+}
+/** The info bar over the preview. */
+function quantHover(row: Row | null, tick: number): string {
+  const at = quantHitAt(row, tick);
+  if (at === undefined) return "";
+  return at !== null ? `Hit at ${fmtPos(at)}: click to take it out · ${ALT}-click: add a hit` : `Quantize Audio's hits: ${ALT}-click to add a hit here · click a yellow line to take one out`;
 }
 const quantizeApi: QuantizeApi = {
   info() {
@@ -894,9 +934,11 @@ const quantizeApi: QuantizeApi = {
     const q = quantTarget();
     if (!q) return null;
     const names = q.tracks.map((t) => model.track(t)?.name ?? "Track");
-    return { tracks: q.tracks.map((id, i) => ({ id, name: names[i] })), where: `${fmtPos(q.s)} to ${fmtPos(q.e)}`, start: lastQuantize ?? { ...DEFAULT_QUANTIZE, grid: snapTicks() && snapTicks() <= PPQ ? snapTicks() : PPQ / 4 } };
+    return { tracks: q.tracks.map((id, i) => ({ id, name: names[i] })), where: `${fmtPos(q.s)} to ${fmtPos(q.e)}`, start: lastQuantize ?? { ...DEFAULT_QUANTIZE, grid: snapTicks() && snapTicks() <= PPQ ? snapTicks() : PPQ / 4 },
+      edits: { added: quantEdits.add.length, removed: quantEdits.remove.length }, alt: ALT };
   },
   preview(v) {
+    quantLast = v;
     const p = quantPlan(v);
     quantView = p && { tracks: p.q.tracks, moves: p.moves };
     if (scene) scene.quant = quantDraw(rows); // a redraw only: the scene isn't built again for this
@@ -904,7 +946,27 @@ const quantizeApi: QuantizeApi = {
     if (!p) return { hits: 0, cuts: 0, moving: 0, waiting: "" };
     return { hits: p.hits, cuts: p.moves.length, moving: p.moves.filter((m) => m.to !== m.from).length, waiting: p.waiting };
   },
-  close() { quantOpen = false; quantView = null; if (scene) scene.quant = null; invalidate(false); ui.bump(); },
+  close() { quantOpen = false; quantView = null; quantEdits = { add: [], remove: [] }; quantKey = ""; if (scene) scene.quant = null; invalidate(false); ui.bump(); },
+  clearEdits() { quantEdits = { add: [], remove: [] }; if (quantLast) quantizeApi.preview(quantLast); ui.bump(); },
+  separate(v) {
+    // Beat Detective's Separate: the same hits cut on every track, nothing moved.
+    const p = quantPlan(v);
+    if (!p || !canEdit()) return { ok: false, text: "Select a range of time, or clips, to separate." };
+    if (p.waiting) return { ok: false, text: `Still finding the hits in “${p.waiting}”. Try again in a moment.` };
+    if (!p.points.length) return { ok: false, text: "No hits found here. Turn up Sensitivity, or pick another track to find the hits in." };
+    const pre = model.ticksFor(p.q.s, PRE_HIT), at = p.points.map((t) => t - pre);
+    const clips = model.clips().filter((c) => !c.lane && !!c.blob && !c.notes && p.q.tracks.includes(c.span.t));
+    const pieces = piecesAt(model, clips, () => at, p.q);
+    if (!pieces.size) return { ok: false, text: "The hits are too close to the clips' edges to cut." };
+    let ids: string[] = [];
+    undo.step("Separate Clip at Transients", () => { ids = model.cutInto(pieces); });
+    lastQuantize = v;
+    quantizeApi.close();
+    select(ids);
+    const text = `Separated ${plural(pieces.size, "clip")} into ${ids.length} at ${plural(p.points.length, "hit")}, the same places on each track. ${keyLabel("Mod+Z")} undoes it.`;
+    toast(text);
+    return { ok: true, text };
+  },
   apply(v) {
     const p = quantPlan(v);
     if (!p || !canEdit()) return { ok: false, text: "Select a range of time, or clips, to quantize." };
@@ -972,6 +1034,193 @@ function openQuantize() {
   ui.bump();
 }
 
+// ---------- Find Loop (./loops.ts, ./loopPlace.ts, ui/LoopSheet.tsx; sample cutting pick 4) ----------
+
+/** What Find Loop shows: the clip, how far it got, and the loops found (best of each length first). */
+let loopState: { clip: string; name: string; status: "finding" | "ready" | "error"; text: string; loops: LoopFound[]; ch: Float32Array[]; bpb: number } | null = null;
+let loopWorker: Worker | null = null, loopAsk = 0;
+const LOOP_MAX = 8;
+/** The bars and hits of the selected clip's take, then its loops, found in a worker. */
+async function openFindLoop() {
+  if (!canEdit()) return;
+  const c = selectedClips().find((x) => !x.lane && !!x.blob && !x.notes);
+  if (!c) { toast("Select an audio clip of a long take first: Find Loop finds the cleanest 1 to 16 bar loops in it."); return; }
+  const sig = model.sig(), bpb = Math.max(2, Math.round((sig[0] * 4) / sig[1]));
+  const me = ++loopAsk;
+  loopState = { clip: c.id, name: c.name, status: "finding", text: `Finding the bars in “${c.name}”…`, loops: [], ch: [], bpb };
+  if (stripOpen) stripApi.close();
+  if (quantOpen) quantizeApi.close();
+  ui.bump();
+  const fail = (text: string) => { if (me === loopAsk && loopState) { loopState = { ...loopState, status: "error", text }; ui.bump(); } };
+  try {
+    await media.ensure(c.blob!);
+    const all = await media.pcm(c.blob!);
+    if (!all?.length) return fail(`The audio of “${c.name}” isn't loaded yet. Try again in a moment.`);
+    const ch = c.ch != null ? [all[c.ch] ?? all[0]] : all.slice(0, 2);
+    const grid = await engine.warps.beats(media, c.blob!);
+    let on = engine.warps.onsets(media, c.blob!);
+    for (let i = 0; !on && i < 150 && me === loopAsk; i++) { await new Promise((r) => setTimeout(r, 200)); on = engine.warps.onsets(media, c.blob!); }
+    if (me !== loopAsk) return;
+    if (!grid || grid.beats.length < bpb * 2) return fail(`No steady beat in “${c.name}”, so there are no bars to loop.`);
+    const beats = Array.from(grid.beats), bars: number[] = [];
+    for (let j = grid.downbeat % bpb; j < beats.length; j += bpb) bars.push(beats[j]);
+    loopWorker ??= new Worker(new URL("./loops-worker.ts", import.meta.url), { type: "module" });
+    const found = await new Promise<{ loops?: LoopFound[]; error?: string }>((done) => {
+      const w = loopWorker!;
+      w.onmessage = (e: MessageEvent<{ id: number; loops?: LoopFound[]; error?: string }>) => { if (e.data.id === me) done(e.data); };
+      w.onerror = () => done({ error: "Find Loop stopped working. Try again." });
+      w.postMessage({ id: me, input: { ch, rate: RATE, bars, beats, downbeat: grid.downbeat, onsets: on ? Array.from(on) : [], beatsPerBar: bpb, from: c.span.o, to: c.span.o + c.span.n, xfMs: 15 } });
+    });
+    if (me !== loopAsk || !loopState) return;
+    if (found.error) return fail(found.error);
+    const loops = bestLoops(found.loops ?? [], LOOP_MAX);
+    if (!loops.length) return fail(`No loop found in “${c.name}”: it's shorter than a whole bar, or quiet.`);
+    loopState = { ...loopState, status: "ready", text: "", loops, ch };
+    ui.bump();
+  } catch (e) { fail((e as Error).message); }
+}
+/** A loop's place on the timeline now (it's found in the clip's audio). */
+function loopTicks(x: LoopFound): { s: number; e: number } | null {
+  const c = loopState && model.clipById(loopState.clip);
+  if (!c) return null;
+  return { s: c.span.s + model.srcToTicks(c, x.s - c.span.o), e: c.span.s + model.srcToTicks(c, x.e - c.span.o) };
+}
+const loopApi: LoopApi = {
+  info() {
+    if (!loopState) return null;
+    const clock = (f: number) => { const t = f / RATE, m = Math.floor(t / 60); return `${m}:${(t - m * 60).toFixed(1).padStart(4, "0")}`; };
+    return {
+      name: loopState.name, status: loopState.status, text: loopState.text,
+      rows: loopState.loops.map((x, i) => ({
+        n: i + 1, bars: x.bars, where: x.bars === 1 ? `Bar ${x.bar + 1}` : `Bars ${x.bar + 1}–${x.bar + x.bars}`,
+        time: `${clock(x.s)}–${clock(x.e)}`, bpm: Math.round(x.bpm * 10) / 10, score: Math.round(x.score), notes: x.notes, tail: x.notes.some((t) => t.startsWith("cuts a tail")),
+        also: alsoAt(x.also),
+      })),
+    };
+  },
+  listen(n) {
+    const x = loopState?.loops[n - 1], t = x && loopTicks(x);
+    if (!t) return;
+    st.loop = { on: true, s: t.s, e: t.e };
+    applyLoop();
+    locate(t.s);
+    if (!engine.playing()) play();
+    ui.bump();
+  },
+  make(n, o) {
+    const x = loopState?.loops[n - 1], c = loopState && model.clipById(loopState.clip);
+    if (!x || !c || !loopState || !canEdit()) return { ok: false, text: "The clip isn't there any more." };
+    const ch = loopState.ch, bpb = loopState.bpb;
+    let got: ReturnType<typeof placeLoop> | null = null;
+    try {
+      undo.step("Make Loop", () => { got = placeLoop(model, c, x, { times: o.times, wrap: o.ring ? true : undefined, alike: alikeIn(ch), beatsPerBar: bpb, rate: RATE }); });
+    } catch (e) { return { ok: false, text: (e as Error).message }; }
+    const made = got as ReturnType<typeof placeLoop> | null;
+    if (!made) return { ok: false, text: "Couldn't make the loop." };
+    loopApi.close();
+    select([made.id, ...made.reps]);
+    reveal(made.track, model.clipById(made.id)?.span.s ?? null);
+    const text = `Made a ${plural(x.bars, "bar")} loop of “${c.name}” on ${model.track(made.track)?.name ?? "a new track"}, ${plural(made.reps.length + 1, "time")}. ${keyLabel("Mod+Z")} undoes it.`;
+    toast(text);
+    return { ok: true, text };
+  },
+  close() { loopAsk++; loopState = null; ui.bump(); },
+};
+
+/**
+ * Pro Tools' Edit › Separate Clip › At Transients and On Grid (sample cutting pick 1): the selected
+ * clips, or the range, cut at every hit in each track's own audio (Quantize Audio's sensitivity) or
+ * at every grid line (Snap's grid, else beats). Nothing moves; one undo step; the pieces stay selected.
+ */
+/** Where else the same loop plays, in words ("also at bars 9 and 13"), or "". */
+function alsoAt(also: number[] | undefined): string {
+  if (!also?.length) return "";
+  const b = also.slice(0, 6).map((x) => x + 1), more = also.length - b.length;
+  const list = b.length === 1 ? `${b[0]}` : `${b.slice(0, -1).join(", ")}${more ? ", " + b[b.length - 1] : ` and ${b[b.length - 1]}`}`;
+  return `also at ${b.length === 1 && !more ? "bar" : "bars"} ${list}${more ? ` and ${more} more` : ""}`;
+}
+
+/** Where the selected clips (or the range) would be cut at their hits or on the grid: source-frame pieces per clip, or null after a toast. */
+function cutPlan(how: "transients" | "grid", verb: string): { pieces: Map<string, [number, number][]>; free: Clip[]; r: typeof st.range } | null {
+  const r = st.range;
+  const clips = (r ? rangeClips(r) : selectedClips()).filter((c) => !c.lane && !!c.blob && !c.notes);
+  if (!clips.length) { toast(`Select audio clips, or a range of time on audio tracks, to ${verb} ${how === "grid" ? "on the grid" : "at their hits"}.`); return null; }
+  const free = movable(clips);
+  if (!free.length) return null;
+  const s = r?.s ?? Math.min(...free.map((c) => c.span.s)), e = r?.e ?? Math.max(...free.map((c) => model.clipEnd(c)));
+  const tracks = [...new Set(free.map((c) => c.span.t))];
+  let at: (c: Clip) => number[];
+  if (how === "grid") {
+    const step = st.snap === "off" || st.snap === "frame" ? model.beatTicksAt(s) : snapTicks();
+    const lines = gridLines(s, e, step, model.tempoMap());
+    at = () => lines;
+  } else {
+    const { hits, waiting } = quantHits({ tracks, s, e });
+    if (waiting) { toast(`Still finding the hits in “${waiting}”. Try again in a moment.`); return null; }
+    const sens = (lastQuantize ?? DEFAULT_QUANTIZE).sensitivity, merge = model.ticksFor(s, RATE * 0.03), pre = model.ticksFor(s, PRE_HIT);
+    const per = new Map(tracks.map((t) => [t, cuts(hits, { lead: t, sensitivity: sens, merge, s, e }).map((x) => x - pre)]));
+    at = (c) => per.get(c.span.t) ?? [];
+  }
+  const pieces = piecesAt(model, free, at, r ?? undefined);
+  if (!pieces.size) { toast(how === "grid" ? "No grid lines cross those clips: pick a finer grid in Snap." : "No hits found in those clips. Quantize Audio… lets you turn up Sensitivity and add hits by hand."); return null; }
+  return { pieces, free, r };
+}
+
+function separateAt(how: "transients" | "grid") {
+  if (!canEdit()) return;
+  const plan = cutPlan(how, "separate");
+  if (!plan) return;
+  const { pieces, r } = plan;
+  let ids: string[] = [];
+  undo.step(how === "grid" ? "Separate Clip on Grid" : "Separate Clip at Transients", () => { ids = model.cutInto(pieces); });
+  select(ids, r);
+  toast(`Separated ${plural(pieces.size, "clip")} into ${ids.length} ${how === "grid" ? "on the grid" : "at their hits"}. ${keyLabel("Mod+Z")} undoes it.`);
+}
+
+/**
+ * Slice to MIDI Track (Live's Slice to New MIDI Track) and New Drum Kit (sample cutting pick 5): the pieces become
+ * pads of an AUSampler kit on a new MIDI track, played by a MIDI clip where the audio was; the audio clips are
+ * muted. In the Togeda window on a Mac only: the app gives AUSampler the project's own slice files.
+ */
+async function makeKit(how: "transients" | "grid" | "clips") {
+  if (!canEdit()) return;
+  if (!(inApp && isMac)) { toast("Drum kits play through Apple's AUSampler: use Togeda for Mac."); return; }
+  let pieces: KitPiece[];
+  if (how === "clips") {
+    const clips = movable(selectedClips().filter((c) => !c.lane && !!c.blob && !c.notes));
+    if (!clips.length) { toast("Select the audio clips to make pads of: one pad a clip."); return; }
+    pieces = clips.map((c) => ({ clip: c, a: c.span.o, b: c.span.o + c.span.n }));
+  } else {
+    const plan = cutPlan(how, "slice");
+    if (!plan) return;
+    const r = plan.r;
+    pieces = [];
+    for (const c of plan.free) {
+      const list = plan.pieces.get(c.id) ?? [[c.span.o, c.span.o + c.span.n] as [number, number]];
+      for (const [a, b] of list) {
+        const t = c.span.s + model.srcToTicks(c, a - c.span.o);
+        if (!r || (t >= r.s - 1 && t < r.e)) pieces.push({ clip: c, a, b });
+      }
+    }
+  }
+  let plan: ReturnType<typeof kitPlan>;
+  try { plan = kitPlan(model, pieces); } catch (e) { toast((e as Error).message); return; }
+  const first = plan.pads[0].clip, name = `${first.name.replace(/ Slice \d+$/, "")} Kit`;
+  toast(`Making ${plural(plan.pads.length, "pad")}…`);
+  let hashes: string[];
+  try { hashes = await padFiles(toolDeps, plan.pads, first.name); } catch (e) { toast((e as Error).message); return; }
+  let made: ReturnType<typeof placeKit> | null = null;
+  try {
+    undo.step(how === "clips" ? "New Drum Kit" : "Slice to MIDI Track", () => {
+      made = placeKit(model, plan, hashes, { name, after: first.span.t });
+      model.setClipLook([...new Set(pieces.map((p) => p.clip.id))], { mute: true });
+    });
+  } catch (e) { toast((e as Error).message); return; }
+  if (!made) return;
+  select([(made as ReturnType<typeof placeKit>).clip]);
+  toast(`${name}: ${plural(plan.pads.length, "pad")} on keys ${KIT_FIRST_KEY} to ${KIT_FIRST_KEY + plan.pads.length - 1}, played where the audio was (now muted). ${keyLabel("Mod+Z")} undoes it.`);
+}
+
 const ctx: Ctx = {
   ui, here, selTime, layout, model, sync, undo, media, bridge, fxPanel, st, rec, midi, // model, sync, undo and media change with the project (switchProject)
   undoTo,
@@ -1017,6 +1266,7 @@ const ctx: Ctx = {
   fades: fadesApi,
   strip: stripApi,
   quantize: quantizeApi,
+  loops: loopApi,
   session: newSession(),
   browse: {
     preview,
@@ -3137,6 +3387,7 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   }
   if (h.area !== "lane") return;
   const row = h.row !== null ? rows[h.row] : null;
+  if (quantClick(row, h.tick, ev.altKey)) { ev.preventDefault(); return; } // Quantize Audio's hits, fixed by hand
   if (row?.kind === "auto") {
     if (row.over && row.trackId !== "master") st.selectedTrack = row.trackId; // the lane is the track's own row
     if (autoEdit.down(h.row!, h.tick, x, y, ev)) { canvasEl.setPointerCapture(ev.pointerId); dragStarted(() => autoEdit.cancel()); }
@@ -3849,6 +4100,8 @@ function hoverText(h: Hit, x: number, y: number): string {
   }
   if (h.area !== "lane") return "";
   const row = h.row !== null ? rows[h.row] : null;
+  const qh = quantHover(row, h.tick);
+  if (qh) return qh;
   if (row?.kind === "auto") return autoEdit.hoverText(h.row!, h.tick, x, y);
   if (row?.kind === "tempo") return tempoEdit.hoverText(h.row!, h.tick, x, y);
   if (row?.kind === "picture") return model.video() ? `Picture ${pic.tc(picEdit.secOf(h.tick))}: click to see this frame · right-click for the picture track's menu` : "";
@@ -5127,10 +5380,8 @@ async function normalize() {
   normTarget = a.fields.peak; normEach = a.choice !== "all";
   let peaks: number[];
   try { peaks = await clipPeaks(toolDeps, sel); } catch (e) { toast((e as Error).message); return; }
-  const clamp = (db: number) => Math.round(Math.max(-60, Math.min(36, db)) * 10) / 10;
-  const loud = Math.max(...peaks.map((p, i) => p + sel[i].gainDb));
-  if (!Number.isFinite(loud)) { toast("Those clips are silent: there's nothing to normalize."); return; }
-  const gains = sel.map((c, i) => (!Number.isFinite(peaks[i]) ? c.gainDb : clamp(normEach ? target - peaks[i] : c.gainDb + target - loud)));
+  if (!peaks.some(Number.isFinite)) { toast("Those clips are silent: there's nothing to normalize."); return; }
+  const gains = normalGains(sel, peaks, target, normEach);
   undo.step("Normalize", () => sel.forEach((c, i) => { if (gains[i] !== c.gainDb) model.setClip(c.id, { gainDb: gains[i] }); }));
   toast(sel.length === 1 ? `Clip gain ${fmtDb(gains[0])}: the clip peaks at ${target} dBFS.` : `Normalized ${sel.length} clips to ${target} dBFS${normEach ? " each" : " at the loudest"}.`);
 }
@@ -5891,6 +6142,12 @@ commands.push(
   { id: "trim-start", label: "Trim Start to Insert Line", group: "Edit", keys: ["Alt+Shift+["], run: () => trimToEdit("start"), enabled: () => hasClips() || !!mark },
   { id: "trim-end", label: "Trim End to Insert Line", group: "Edit", keys: ["Alt+Shift+]"], run: () => trimToEdit("end"), enabled: () => hasClips() || !!mark },
   // Pro Tools' Cmd+H hides the browser on a Mac.
+  { id: "find-loop", label: "Find Loop…", group: "Edit", keys: [], run: () => void openFindLoop(), enabled: hasSel },
+  { id: "kit-hits", label: "Slice to MIDI Track at Transients", group: "Edit", keys: [], run: () => void makeKit("transients"), enabled: hasSel },
+  { id: "kit-grid", label: "Slice to MIDI Track on Grid", group: "Edit", keys: [], run: () => void makeKit("grid"), enabled: hasSel },
+  { id: "kit-clips", label: "New Drum Kit from Clips", group: "Edit", keys: [], run: () => void makeKit("clips"), enabled: hasClips },
+  { id: "separate-hits", label: "Separate Clip at Transients", group: "Edit", keys: [], run: () => separateAt("transients"), enabled: hasSel },
+  { id: "separate-grid", label: "Separate Clip on Grid", group: "Edit", keys: [], run: () => separateAt("grid"), enabled: hasSel },
   { id: "heal", label: "Heal", group: "Edit", keys: isMac ? ["Mod+J"] : ["Mod+H", "Mod+J"], run: heal, enabled: hasSel },
   // Cmd+Option+F is Pro Tools' Scroll to Track (Leo 2026-10-29); the Mac's Control+Cmd+F is full screen, so Crossfade stays on F.
   { id: "crossfade", label: "Crossfade", group: "Edit", keys: ["F"], run: crossfade, enabled: hasSel },
@@ -6507,6 +6764,9 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
     return [
       ...takeItems,
       { id: "split-here", label: "Split Here", edit: true, disabled: !one, run: () => { if (one) splitKeep([one], at); } },
+      { id: "separate-menu", label: "Separate Clip", items: [cmd("separate-hits"), cmd("separate-grid")] },
+      cmd("find-loop"),
+      ...(inApp && isMac ? [{ id: "kit-menu", label: "Slice to MIDI Track", items: [cmd("kit-hits"), cmd("kit-grid"), cmd("kit-clips")] }] : []),
       { id: "trim", label: "Trim", items: [
         { id: "trim-start-here", label: "Trim Start to Here", edit: true, disabled: !one, run: () => { const x = c && movable([c]).length && trimmed(c, at, Infinity); if (one && x) setSpans([{ id: one, span: x }]); } },
         { id: "trim-end-here", label: "Trim End to Here", edit: true, disabled: !one, run: () => { const x = c && movable([c]).length && trimmed(c, -Infinity, at); if (one && x) setSpans([{ id: one, span: x }]); } },
@@ -6541,7 +6801,7 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
     { id: "loop-selection", label: "Loop Selection", run: loopSelection },
     { id: "playhead-here", label: "Move Playhead Here", run: () => locate(tick) },
     "-",
-    cmd("split"), cmd("heal"), cmd("trim-sel"), fades, process([cmd("measure-loudness")]),
+    cmd("split"), { id: "separate-menu", label: "Separate Clip", items: [cmd("separate-hits"), cmd("separate-grid")] }, cmd("heal"), cmd("trim-sel"), fades, process([cmd("measure-loudness")]),
     "-",
     cmd("cut"), cmd("copy"), cmd("paste-fill"), cmd("duplicate"), cmd("repeat"), cmd("delete"),
     "-",
@@ -8109,7 +8369,7 @@ const menuBar = (() => {
         { native: "redo", label: undo.next(true) ? `Redo ${undo.next(true)}` : "Redo", enabled: undo.canRedo() }, cmdItem("revert-agent"), "-",
         { native: "cut", enabled: hasSel() }, { native: "copy", enabled: hasSel() }, { native: "paste" }, cmdItem("paste-fill"), cmdItem("delete"), "-",
         cmdItem("duplicate"), cmdItem("repeat"), "-",
-        cmdItem("split"), cmdItem("heal"), cmdItem("consolidate"), cmdItem("strip-silence"),
+        cmdItem("split"), sub("edit:separate", "Separate Clip", [cmdItem("separate-hits"), cmdItem("separate-grid")]), cmdItem("heal"), cmdItem("consolidate"), cmdItem("strip-silence"),
         sub("edit:trim", "Trim Clip", [cmdItem("trim-sel"), cmdItem("trim-start"), cmdItem("trim-end"), "-", cmdItem("trim-prev"), cmdItem("trim-next")]),
         sub("edit:fades", "Fades", [cmdItem("fades"), cmdItem("fade-in"), cmdItem("fade-out"), cmdItem("crossfade"), "-", cmdItem("remove-crossfade")]),
         "-",
@@ -8136,7 +8396,7 @@ const menuBar = (() => {
         cmdItem("normalize"), "-",
         cmdItem("spot"), cmdItem("spot-stamp"), cmdItem("start-to-playhead"), cmdItem("end-to-playhead"), cmdItem("quantize-starts"), cmdItem("quantize-audio"),
         sub("clip:nudge", "Nudge", [cmdItem("nudge-left"), cmdItem("nudge-right"), cmdItem("nudge-frame-left"), cmdItem("nudge-frame-right")]), "-",
-        cmdItem("reverse"), cmdItem("process"), cmdItem("measure-loudness"), "-",
+        cmdItem("reverse"), cmdItem("process"), cmdItem("measure-loudness"), cmdItem("find-loop"), sub("clip:kit", "Slice to MIDI Track", [cmdItem("kit-hits"), cmdItem("kit-grid"), cmdItem("kit-clips")]), "-",
         act("clip:save", "Save to Computer…", () => { if (c0) void saveClip(c0); }, { enabled: one.length === 1 && !!c0?.blob && !!media.get(c0.blob) }),
         // Pick 52: MIDI clips as a .mid (a part per track).
         act("clip:save-mid", "Save as MIDI File…", () => {
@@ -8340,6 +8600,8 @@ function browserMenus(inWin = false): MenuEntry[] {
   /** Tests: the toolbar's More menu tree in a browser (the menu bar's menus). */
   menuTree: () => browserMenus(),
   menus: () => menuReport(),
+  /** Tests: selects clips (by id), as a click would. */
+  select: (ids: string[]) => select(ids),
   /** Tests: runs a command by id, as its menu item would (a command without a key). */
   command: (id: string) => { const c = commands.find((x) => x.id === id); if (c) { cmdFrom = "panel"; c.run(); } },
   rulerH: RULER_H,

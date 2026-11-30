@@ -124,9 +124,27 @@ export function Sheet({ isOpen, onOpenChange, children, id, label, className, di
     was.current = isOpen;
     trace.event("sheet", { id: id ?? label, open: isOpen });
   }, [isOpen, id, label]);
+  // A side sheet isn't modal: the timeline beside it takes clicks and keys (Quantize Audio's hits fixed by hand,
+  // Find Loop's Listen), as Strip Silence's panel does. Esc still closes it, unless a field or menu has it.
+  useEffect(() => {
+    if (!side || !isOpen || !dismissable) return;
+    const esc = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key !== "Escape" || t?.closest?.("input, textarea, [role=menu], [role=listbox]")) return;
+      e.preventDefault(); e.stopPropagation(); onOpenChange(false);
+    };
+    addEventListener("keydown", esc, true);
+    return () => removeEventListener("keydown", esc, true);
+  }, [side, isOpen, dismissable, onOpenChange]);
+  if (side) return isOpen ? (
+    <div className="fixed bottom-12 right-3 z-40">
+      <Dialog id={id} aria-label={label} className={cx("max-h-[86vh] overflow-auto rounded-2 bg-panel text-text text-base leading-[1.35] outline-none select-text",
+        "shadow-sheet", className)}>{children}</Dialog>
+    </div>
+  ) : null;
   return (
     <ModalOverlay isOpen={isOpen} onOpenChange={onOpenChange} isDismissable={dismissable}
-      className={cx("fixed inset-0 z-40 grid", side ? "place-items-end p-3 pb-12" : "place-items-center bg-black/45")}>
+      className="fixed inset-0 z-40 grid place-items-center bg-black/45">
       <Modal className="outline-none">
         <Dialog id={id} aria-label={label} className={cx("max-h-[86vh] overflow-auto rounded-2 bg-panel text-text text-base leading-[1.35] outline-none select-text",
           "shadow-sheet", className)}>{children}</Dialog>
