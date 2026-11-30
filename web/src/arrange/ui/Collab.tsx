@@ -19,6 +19,7 @@ import { lifted, useApp } from "./ctx";
 import { notesBeforeAll, revertAgentEdits, withoutEdit } from "./agentRevert";
 import { editPlaces, keepEdits, noteDecision, type AgentEdit } from "../agentEdits";
 import { sayEdit } from "../agentSay";
+import { barsOf, findPlace, offersAt, type OfferPlace } from "../offers";
 import { albumMix, albumMixChanged, setAlbumMix } from "../../albumMix";
 import { ButtonMenu } from "./ContextMenu";
 import { leaveVoice, RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
@@ -1075,6 +1076,18 @@ function AgentActions({ edits, steps, n, comment }: { edits: AgentEdit[]; steps:
     act.setLoop(a, b); act.locate(a); act.play();
   };
   const done = () => { if (before) { st.notesOver = null; st.tryEdit = null; } act.invalidate(); ui.bump(); };
+  // Sounds offered to try (`togeda offer`, ../offers.ts; sound options rec 5): Open goes to them instead of Before /
+  // After (nothing heard changed yet): the clip or the plug-in card is picked, its bars loop and play, and you pick
+  // on its ‹ › line.
+  const offered = offerPlaces(model, steps);
+  const open = () => {
+    const p = offered[0];
+    if (p.kind === "clip") { app.browse.selectClips([p.clip]); act.setDetail("clip"); }
+    else { act.showTrack(p.track); act.setDetail("track"); act.selectFx(p.key); }
+    const bars = barsOf(model, p);
+    if (bars) { act.setLoop(bars[0], bars[1]); act.locate(bars[0]); if (!app.playing()) act.play(); }
+    else listen();
+  };
   // The command lines behind the short lines (Leo 2026-11-30, "no need to say each detail"): only when asked for.
   const [showSteps, setShowSteps] = useState(false);
   const hasSteps = steps.length > 1 || edits.length > 1 || steps[0] !== sayEdit(edits[0].what, model).say;
@@ -1092,13 +1105,14 @@ function AgentActions({ edits, steps, n, comment }: { edits: AgentEdit[]; steps:
       {showSteps && <ol className={cx("m-0 p-0 list-none text-text2 [overflow-wrap:anywhere]", small)}>{steps.map((x, i) => <li key={i}>{x}</li>)}</ol>}
     </div>}
     <div className="acts indent flex flex-wrap items-center gap-1.5 pl-[26px]">
+      {offered.length ? <Push small data-agent-open={key} onPress={open}>Open</Push> : <>
       <Push small data-agent-listen={key} onPress={listen}>Listen</Push>
       <Seg role="radiogroup" aria-label="Hear before or after the agent's edit" className="w-fit">
         {[false, true].map((prior) => (
           <button key={String(prior)} type="button" role="radio" aria-checked={before === prior} data-agent-hear={prior ? "before" : "after"}
             className={cx(segItemSm, before === prior && segOn)} onClick={() => hear(prior)}>{prior ? "Before" : "After"}</button>
         ))}
-      </Seg>
+      </Seg></>}
       <span className="flex-1" />
       {app.canEdit() && <>
         <Push small data-agent-revert={key} onPress={() => { app.toast(revertAgentEdits(app, [...edits].sort((a, b) => b.order - a.order))); done(); }}>{many ? "Revert All" : "Revert"}</Push>
@@ -1107,4 +1121,16 @@ function AgentActions({ edits, steps, n, comment }: { edits: AgentEdit[]; steps:
     </div>
     </>
   );
+}
+
+/** Places a run offered sounds for that still have them (its `offer` lines, not --keep or --clear). */
+function offerPlaces(model: import("../model").Model, steps: string[]): OfferPlace[] {
+  const out: OfferPlace[] = [];
+  for (const line of steps) {
+    const m = /^offer\s+("([^"]+)"|(\S+))/.exec(line);
+    if (!m || /\s--(keep|clear|list)\b/.test(line)) continue;
+    const p = findPlace(model, m[2] ?? m[3]);
+    if (p && offersAt(model, p).length > 1 - (p.kind === "fx" ? 1 : 0)) out.push(p);
+  }
+  return out;
 }

@@ -118,6 +118,8 @@ export type DrawClip = {
   quick?: boolean;
   /** A MIDI clip linked to others (Clip Aliases, pick 69): the name bar says "Alias". */
   alias?: boolean;
+  /** Sounds an agent offered for it (offers.ts): the name bar says which plays, "2 of 4". */
+  offers?: string;
   /** Logic's loop pointer: the name bar's right corner drags out repeats (main.tsx loopClip). */
   loop?: boolean;
   /** A MIDI clip's notes in timeline ticks, drawn as short bars from its lowest to its highest pitch. */
@@ -1438,7 +1440,7 @@ export class ArrangeCanvas {
       const ink = grey || clip.muted || dark(clip.color) ? C.text : C.ink;
       const corner = !!clip.loop && x1 - x0 >= LOOP_MIN;
       // How far the audio is, or "Quick copy", at the name bar's right end (before the loop corner).
-      const note = clip.loading?.text ?? (clip.quick ? "Quick copy" : clip.alias ? "Alias" : ""), noteW = note ? this.width(note, this.smallFont) + 12 : 0;
+      const note = clip.loading?.text ?? (clip.quick ? "Quick copy" : clip.alias ? "Alias" : clip.offers ?? ""), noteW = note ? this.width(note, this.smallFont) + 12 : 0;
       // The note sits at the visible right end, so a clip running off the screen still says it.
       const xr = Math.min(x1, view.width) - (corner && x1 <= view.width ? LOOP_GRAB : 0);
       const room = xr - nx - 12;

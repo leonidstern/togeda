@@ -352,6 +352,9 @@ no gap, while the project plays. Only you hear them until you keep one.
 - **Before surfing**, at the top of the list, is the plug-in as it was when
   you started, your own changes included. It stays after you keep another
   sound, so you can always go back to it.
+- **Claude**, at the top when an agent offered sounds for this plug-in, lists
+  them with a line on why each one. Step through them like any other sound and
+  keep the one you like.
 
 - A rack preset keeps every plug-in's settings and the macros with their
   names, values and mappings. A preset never holds the track's volume, sends

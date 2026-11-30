@@ -102,6 +102,26 @@ export const surfWas = z.object({
   sh: z.nullable(z.string().check(z.regex(/^[0-9a-f]{64}$/))), st: z.nullable(z.string()),
   p: z.record(z.string(), z.number().check(z.gte(0), z.lte(1))), name: z.nullable(z.string()),
 });
+/**
+ * Sound options an agent offered (offers.ts, Leo 2026-11-30 "do recs" on the sound options page): on a plug-in slot
+ * (settings inline or by hash, with values), a kit pad (`pad`, a file) or a clip (a file and where in it), at most 9
+ * a place (8 and the original). Levels and places are checked; names are short text.
+ */
+const sha = z.string().check(z.regex(/^[0-9a-f]{64}$/));
+export const soundOffer = z.object({
+  id: z.string().check(z.maxLength(64)), name: z.string().check(z.maxLength(120)), by: z.string().check(z.maxLength(120)), at: finite,
+  why: z.optional(z.string().check(z.maxLength(300))), credit: z.optional(z.string().check(z.maxLength(300))),
+  st: z.optional(z.string()), sh: z.optional(sha), p: z.optional(z.record(z.string(), z.number().check(z.gte(0), z.lte(1)))),
+  pad: z.optional(z.int().check(z.gte(0), z.lte(127))),
+  b: z.optional(sha), o: z.optional(z.number().check(z.gte(0))),
+  wb: z.optional(z.nullable(z.number().check(z.gte(20), z.lte(999)))), ch: z.optional(z.nullable(z.int().check(z.gte(0)))),
+  wm: z.optional(z.array(z.object({ f: z.number().check(z.gte(0)), b: finite })).check(z.maxLength(1000))),
+  db: z.optional(z.number().check(z.gte(-60), z.lte(60))),
+  bars: z.optional(z.tuple([finite, finite])),
+});
+export const soundOffers = z.array(soundOffer).check(z.maxLength(9));
+/** A kit's pads and which offered sound each plays (offers.ts): pad key → offer id. */
+export const padOn = z.record(z.string(), z.string());
 export const legacyFx = z.array(z.object({
   key: z.string(), plugin: z.string(), name: z.string(), vendor: z.string(), format: z.string(),
   bypass: z.boolean(), state: z.nullable(z.string()), by: z.string(),

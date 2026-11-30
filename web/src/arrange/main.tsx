@@ -43,6 +43,7 @@ import { MIC, inputPair, interfacePairs, pairInput, pairName } from "./inputs";
 import { editPlaces, openAgentEdits } from "./agentEdits";
 import { exportMid, importMid, readNotes } from "./midiOps";
 import { revertAgentEdits, withoutEdit } from "./ui/agentRevert";
+import { withOffer } from "./offers";
 import { playedIn, TRACK_ROLES, type TrackRole } from "./model";
 import { autoValueAt, DEFAULT_FADE_FRAMES, Points, fitsTrack, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, fxNames, fxTarget, lanePts, parseFxTarget, replaceRange, TARGETS, targetName } from "./automation";
@@ -313,6 +314,7 @@ const freshState = (): LocalState => ({
   rollFocus: null,
   notesOver: null,
   tryEdit: null,
+  tryOffer: null,
   held: NOTHING_HELD,
   stopTick: 0,
   snap: "16",
@@ -2094,6 +2096,7 @@ function sceneNow(): Scene {
       && old.map === map && old.zoom === waveZoom && old.edit === editing && old.over === over && old.ld === ldKey && old.no === st.notesOver) {
       const dc = old.dc;
       dc.ring = ring(c.id); dc.sel = mine.has(c.id); dc.tag = tag(c.id);
+      if (c.offers) dc.offers = offerCount(c); // a sound tried changes no clip
       if (dc.fade) { dc.fade.handles = handles; dc.fade.xin = xin.has(c.id); dc.fade.xout = xout.has(c.id); }
       memoNext.set(c.id, old);
       out.push(dc);
@@ -2105,7 +2108,7 @@ function sceneNow(): Scene {
       // A processed clip says which version plays, in full (ui/ProcessView.tsx).
       key: c.id, clipId: c.id, row, s, e, name: `${c.lock ? "Locked · " : ""}${c.mute ? "Muted · " : ""}${c.pv?.on ? `${c.name} (${versionLabel(c.pv)})` : c.name}`,
       color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || !!t.off || over || !!c.mute,
-      pending: missing(c.blob), loading: ld, quick, alias: !!c.alias, wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
+      pending: missing(c.blob), loading: ld, quick, alias: !!c.alias, offers: offerCount(c), wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? (usedBy.get(c.id) ?? []).filter((h) => h.e - h.s > sliver) : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && editing && (!!c.blob || !!c.notes),
       notes: c.notes ? midiDraw(st.notesOver?.map.has(c.id) ? { ...c, notes: st.notesOver.map.get(c.id)! } : c, span) : undefined,
       fade: fades ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
@@ -2352,10 +2355,22 @@ setInterval(() => { if (readHeld()) { dirtyModel = true; ui.bump(); invalidate()
  * project changed since. The engine and the plug-ins both play it (Leo 2026-11-30, "not sure if before after
  * works": plug-in settings an agent changed kept playing their new values on Before).
  */
+/** "2 of 4" on a clip with offered sounds (../offers.ts): the one this person tries, else the one it plays. */
+function offerCount(c: Clip): string | undefined {
+  if (!c.offers || c.offers.length < 2) return undefined;
+  const tried = st.tryOffer?.place.kind === "clip" && st.tryOffer.place.clip === c.id ? st.tryOffer.id : null;
+  const at = c.offers.findIndex((x) => x.id === (tried ?? c.offerOn));
+  return `${Math.max(0, at) + 1} of ${c.offers.length}${tried ? " (trying)" : ""}`;
+}
 function heardModel(): Model {
   const tried = st.tryEdit;
   if (tried) { const at = JSON.stringify(model.doc.frontiers()); if (at !== tried.at) st.tryEdit = { ...tried, model: withoutEdit(model, tried.edit), at }; }
-  return st.tryEdit?.model ?? model;
+  const base = st.tryEdit?.model ?? model, off = st.tryOffer;
+  if (!off) return base;
+  // A clip's or pad's option tried (ui/Offers.tsx): on top of what's heard, made again after any change.
+  const at = `${JSON.stringify(base.doc.frontiers())}|${st.tryEdit?.key ?? ""}`;
+  if (!off.model || off.at !== at) st.tryOffer = { ...off, model: withOffer(base, off.place, off.id), at };
+  return st.tryOffer!.model!;
 }
 function frame() {
   frameQueued = false;
@@ -2600,11 +2615,15 @@ function openMedia() {
   const items = new Map<string, { hash: string; distance: number; visible: boolean }>();
   for (const c of model.clips()) {
     if (!c.blob) continue;
+    // Its offered sounds (../offers.ts): ready to play the moment ‹ › reaches them, as near as the clip.
+    const also = c.offers?.flatMap((x) => (x.b && x.b !== c.blob ? [x.b] : [])) ?? [];
+    for (const b of also) media.ensure(b);
     media.ensure(c.blob);
     const s = c.span.s, e = s + model.lengthTicks(c);
     const distance = model.ticksToFrames(s <= ph && ph < e ? 0 : Math.min(Math.abs(s - ph), Math.abs(e - ph))) / 48000;
     const prev = items.get(c.blob);
     items.set(c.blob, { hash: c.blob, distance: Math.min(distance, prev?.distance ?? Infinity), visible: (prev?.visible ?? false) || (e > v0 && s < v1) });
+    for (const b of also) { const was = items.get(b); items.set(b, { hash: b, distance: Math.min(distance, was?.distance ?? Infinity), visible: false }); }
   }
   for (const c of sessionData.clips()) { // Session clips: shown in the grid, so needed on screen there
     if (!c.blob || items.has(c.blob)) continue;
@@ -9042,8 +9061,8 @@ function browserMenus(inWin = false): MenuEntry[] {
 
 (window as unknown as { __arrange: unknown }).__arrange = {
   get model() { return model; }, get undo() { return undo; }, get media() { return media; }, get pipe() { return pipe; }, engine, st, get sync() { return sync; }, rec, bridge, midi, fxPanel, drops,
-  get session() { return ctx.session; }, canvas: () => canvas, act: ctx.act, get autoEdit() { return autoEdit; }, commit,
-  get pic() { return pic; }, get picEdit() { return picEdit; }, get tempoEdit() { return tempoEdit; }, get planEdit() { return planEdit; }, zoomTo, quantize: quantizeApi, project: () => project,
+  get session() { return ctx.session; }, canvas: () => canvas, act: ctx.act, get browse() { return ctx.browse; }, get autoEdit() { return autoEdit; }, commit,
+  heardModel: () => heardModel(), get pic() { return pic; }, get picEdit() { return picEdit; }, get tempoEdit() { return tempoEdit; }, get planEdit() { return planEdit; }, zoomTo, quantize: quantizeApi, project: () => project,
   copy: ctx.copy,
   reviewLag: () => reviewLag,
   /** Tests: Commit Track, Consolidate and Render with Plug-in as their commands run them (in the window the app makes them). */

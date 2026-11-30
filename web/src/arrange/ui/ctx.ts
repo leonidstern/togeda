@@ -96,6 +96,11 @@ export type LocalState = {
    * project. `at`: the doc's frontiers it was made from, so later edits come into it too.
    */
   tryEdit: { edit: import("../agentEdits").AgentEdit[]; key: string; model: Model; at: string } | null;
+  /**
+   * A clip's or kit pad's offered sound playing for this person only (../offers.ts, ui/Offers.tsx): the engine and
+   * plug-ins play `model`, the project with option `id` in, made again when the project changes (`at`).
+   */
+  tryOffer: { place: import("../offers").OfferPlace; id: string; model: Model | null; at: string } | null;
   /** Tracks and plug-ins an agent added and is still building: muted and bypassed for this person (../agentHold.ts). */
   held: import("../agentHold").Held;
   stopTick: number;

@@ -5,7 +5,8 @@
 // key and General MIDI drum; the picked pad gets a strip as in Bitwig's Drum Machine (M, S, Level knob, Listen; "all
 // controls like this not sliders"); Update Kit for a kit made from tracks. No pan: AUSampler's zones aren't known to
 // take one (not checked on a Mac yet).
-// Pads, names and levels: ../kitTracks.ts (kitPads, setPadLevel); mute and solo: model.ts setPadSwitch.
+// Pads, names and levels: ../kitTracks.ts (kitPads, setPadLevel); mute and solo: model.ts setPadSwitch; sounds an
+// agent offered for a pad: ./Offers.tsx under the grid.
 
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Button } from "react-aria-components";
@@ -18,6 +19,7 @@ import { DRAG } from "../browser";
 import { Knob } from "./Knob";
 import { noteName } from "./PianoRoll";
 import { useApp } from "./ctx";
+import { OfferLine } from "./Offers";
 
 /** Pads in view, 4 across, the lowest key bottom left (Live, MPCs). */
 const PAGE = 16, ROW = 4, TOP = 128 - PAGE;
@@ -173,6 +175,8 @@ export function KitBody({ t, s }: { t: Track; s: FxSlot }) {
           <Push small data-kit-listen={pad.key} onPress={() => hear(pad)}>Listen</Push>
         </div>
       </div>
+      {/* Sounds an agent offered for the picked pad (../offers.ts, `togeda offer <kit>/<pad>`): ‹ › in place, for you only. */}
+      {(s.offers?.filter((x) => x.pad === pad.key).length ?? 0) > 1 && <OfferLine key={pad.key} place={{ kind: "pad", track: t.id, key: s.key, pad: pad.key }} />}
       <div className="flex items-center gap-1 text-xs text-text2">
         <span className="tabular-nums whitespace-nowrap">{noteName(at)}–{noteName(at + PAGE - 1)}</span>
         <span className="flex-1" />

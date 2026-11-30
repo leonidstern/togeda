@@ -360,6 +360,8 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e live-agent-e2e
   # New from an agent plays muted until it's done (Leo 2026-11-30).
   run_e2e agent-hold-e2e
+  # Sounds to try (Leo 2026-11-30, sound options recs 1-6): the clip's line, a step heard only here, Keep, Undo.
+  run_e2e sound-offers-e2e
   run_e2e chat-pins-e2e
   run_e2e offline-project-e2e
   run_e2e share-copy-e2e
@@ -454,6 +456,9 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
   # Sound groups (Leo 2026-11-30, "do recs" 1, 2, 4): score groups, tidy, kit --tracks/--pad/--update (kit parts
   # where togeda-render is built; about 15 s, silent).
   run_e2e sound-groups-test
+  # Sound options (Leo 2026-11-30, "do recs" 1-6): `offer` on a clip and a kit's pad, matched levels, keep, replace,
+  # clear, refusals (about 10 s, silent).
+  run_e2e sound-offers-test
   # Render torture: extreme MIDI projects bounced through togeda-render, each WAV checked (about 20 s).
   [ "$HEADLESS_OK" = 1 ] && run_e2e render-torture-test
   [ "$HEADLESS_OK" = 1 ] && run_e2e sound-map-test   # kept Omnisphere chains read as new copies do (Mac with Omnisphere, about 1 min)

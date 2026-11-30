@@ -18,6 +18,7 @@ import { ClipEditor, fadesOf } from "./ClipEditor";
 import { PianoRoll } from "./PianoRoll";
 import { NoteTools } from "./NoteTools";
 import { useApp } from "./ctx";
+import { OfferLine } from "./Offers";
 import { keyLabel } from "../keys";
 import { BridgeStatus, Chain, TrackView } from "./TrackView";
 import { ScrubField } from "./ScrubField";
@@ -253,6 +254,8 @@ function ClipProps({ c }: { c: Clip }) {
     // then Clip FX. No headings; fits the panel's height.
     <div className="inspector flex-none flex border-r border-line text-sm">
       <div className="w-[244px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
+        {/* Sounds an agent offered for this clip (../offers.ts): ‹ › in place, for you only, until Keep. */}
+        {(c.offers?.length ?? 0) > 1 && <OfferLine place={{ kind: "clip", clip: c.id }} />}
         <div className={grid}>
           <label htmlFor="clip-start" className={rowLabel}>Start</label>
           <span className="flex items-center gap-1.5"><BarsField id="clip-start" label="Start, bar.beat.sixteenth: trims the clip's start" value={c.span.s} disabled={!edit} onSet={trimStart} />
