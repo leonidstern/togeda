@@ -938,6 +938,8 @@ export class PictureTrack {
         const f = this.wanted.pop()!, w = this.thumbW, h = this.thumbH, url = this.url;
         const had = this.thumbs.get(f);
         if (had && had.width === w && had.height === h) continue;
+        // Asked again while its last try ran: it waits for its second like the rest.
+        if ((this.thumbTries.get(f) ?? 0) >= 8 || (this.thumbWait.get(f) ?? 0) > performance.now()) continue;
         const b = await this.grab(v, Math.max(0, (f + 0.5) / rate), 0.4 / rate, w, h);
         if (this.url !== url) { b?.close(); break; } // the video was let go or replaced meanwhile
         if (!b) {
@@ -963,6 +965,8 @@ export class PictureTrack {
     } finally { this.making = false; }
     // Frames that failed four times in a row are asked again by a draw a second from now, up to 8 tries in all.
     if (missed) setTimeout(() => this.onThumb(), 1010);
+    // A run that stopped for a replaced video leaves the new one's asks: start on them.
+    if (this.wanted.length && this.url) void this.makeThumbs();
   }
   /** The frame at `t` seconds of `v` as a w x h picture, or null when the seek or its picture didn't come. */
   private async grab(v: HTMLVideoElement, t: number, near: number, w: number, h: number): Promise<ImageBitmap | null> {
