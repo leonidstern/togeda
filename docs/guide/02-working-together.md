@@ -313,7 +313,7 @@ right-click.
 **Teach it your words.** "Dark" or "more energy" means something different to
 everyone, so show Claude what it means to you.
 
-- **Edit What Words Mean…** opens a **Words** list in Notes. Write one word
+- **Define Words for Claude…** opens a **Words** list in Notes. Write one word
   a line, such as "dark: low end up, nothing bright over 8 kHz".
 - **Keep** and **Revert** on Claude's edits teach it too. Togeda remembers the
   words you asked with, so "more energy" learns from what you kept.

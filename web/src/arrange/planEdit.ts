@@ -341,7 +341,7 @@ export function createPlanEdit(d: PlanDeps) {
     items.push("-",
       { id: "plan-line", label: "Line", items: LINE_KINDS.map((k) => ({ id: `plan-line-${k}`, label: LINES[k].label, checked: p.line === k, edit: true, run: () => setLine(k) })) },
       { id: "plan-phrase", label: "Phrase", items: PHRASES.map((n) => ({ id: `plan-phrase-${n}`, label: `${n} Bars`, checked: p.phrase === n, edit: true, run: () => setPhrase(n) })) },
-      { id: "plan-words", label: "Edit What Words Mean…", run: d.words },
+      { id: "plan-words", label: "Define Words for Claude…", run: d.words },
       { id: "plan-hide", label: "Hide Plan", run: toggle });
     return items;
   }
