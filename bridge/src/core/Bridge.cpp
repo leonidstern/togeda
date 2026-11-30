@@ -2715,9 +2715,11 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
                     for (const auto& f : done["files"])
                         if (f.contains("path")) fs::remove(fs::u8path(f["path"].get<std::string>()), ec);
                     if (done.contains("m4a")) fs::remove(fs::u8path(done["m4a"]["path"].get<std::string>()), ec);
+                    if (done.contains("video")) fs::remove(fs::u8path(done["video"]["path"].get<std::string>()), ec);
                     if (job->dir.filename() != "Bounced Files") fs::remove(job->dir, ec);  // a stems folder, now empty
                 }
                 done.erase("m4a");
+                done.erase("video");
                 done["files"] = json::array();
             }
             if (toAudio) {
