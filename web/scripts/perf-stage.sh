@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The performance stage of local-tests.sh (--perf, and every night): the
-# timeline benches, streaming 64 and 128 files from disk, two collaboration
+# timeline benches, the panels' bench, streaming 64 and 128 files from disk, two collaboration
 # probes, the relay with a slow database, the agents' headless command line
 # (perf-headless) and the Bridge's plug-in stress test. Each writes its numbers to <out>/perf.json with the computer's load
 # and busiest processes at that moment; then perf-compare.mjs compares them
@@ -12,7 +12,7 @@
 #   RELAY_BIN=... DATABASE_URL=... [BRIDGE_BIN=...] [PERF_PORT=8106] \
 #     web/scripts/perf-stage.sh http://localhost:4173/ <out dir>
 #
-# Ports: PERF_PORT to PERF_PORT+5 for its relays and the database proxy; the
+# Ports: PERF_PORT to PERF_PORT+6 for its relays and the database proxy; the
 # Bridge test needs 47800 free (it is skipped without BRIDGE_BIN).
 
 set -o pipefail
@@ -50,6 +50,8 @@ T0=$(date +%s)
 # zoom): all ten take 5 to 10 minutes on a busy Mac. ZOOM_ONLY=ABCDEFGHIJ for all.
 run_perf zoom-bench 420 "RELAY_PORT=$P" "ONLY=${ZOOM_ONLY:-ADEHI}"
 run_perf timeline-bench 240 "RELAY_PORT=$P"
+# The React panels at 100 tracks and 12 scenes: track headers and Session View (main thread per click, edit, scroll).
+run_perf panels-bench 240 "RELAY_PORT=$((P + 6))"
 run_perf perf-streaming 720 "RELAY_PORT=$((P + 1))"
 run_perf perf-collab 360 "RELAY_PORT=$((P + 2))"
 run_perf perf-relay 180 "RELAY_PORT=$((P + 3))" "PROXY_PORT=$((P + 4))"

@@ -526,6 +526,15 @@ const ui = panelSignal();
 const here = signal();
 const selTime = signal();
 const layout = signal();
+/** The rows the headers and the clip launcher keep in the page (rowWin, in row space), bumped when scrolling moves it. */
+const rowWindow = signal();
+let rowWin: readonly [number, number] = [-1e9, 1e9]; // all of them until the first frame
+const ROW_STEP = 240;
+function moveRowWindow() {
+  const b = Math.floor(st.scrollY / ROW_STEP), h = Math.ceil(size.h / ROW_STEP);
+  const w0 = (b - h) * ROW_STEP, w1 = (b + 2 * h + 1) * ROW_STEP;
+  if (w0 !== rowWin[0] || w1 !== rowWin[1]) { rowWin = [w0, w1]; rowWindow.bump(); }
+}
 let hereKey = "";
 const toastListeners = new Set<(text: string) => void>();
 
@@ -971,7 +980,7 @@ function openQuantize() {
 }
 
 const ctx: Ctx = {
-  ui, here, selTime, layout, model, sync, undo, media, bridge, fxPanel, st, rec, midi, // model, sync, undo and media change with the project (switchProject)
+  ui, here, selTime, layout, rowWindow, rowWin: () => rowWin, model, sync, undo, media, bridge, fxPanel, st, rec, midi, // model, sync, undo and media change with the project (switchProject)
   undoTo,
   collab: () => collab,
   rows: () => rows,
@@ -1943,6 +1952,7 @@ function frame() {
   $("#play").classList.toggle("on", playing);
   updateMeters();
   $("#header-rows").style.transform = `translateY(${-st.scrollY}px)`;
+  moveRowWindow();
   const lr = document.getElementById("launcher-rows"); // the clip launcher's cells follow the rows (ui/Launcher.tsx)
   if (lr) lr.style.transform = `translateY(${-st.scrollY}px)`;
   const pin = pinOf(), hr = $("#header-rows"); // Main's headers follow its rows (Headers.tsx)

@@ -327,8 +327,13 @@ export function sessionKey(ev: KeyboardEvent, s: Ctx["session"], st: LocalState,
     const clip = track !== "main" ? s.data.at(track, scene) : undefined;
     s.select(clip ? [clip.id] : [], { track, scene });
     // The grid follows the slot, down past the mixer too (the grid's scroll padding keeps it clear).
-    document.querySelector(track === "main" ? `#session [data-scene="${scene}"]` : `#session [data-slot="${track}/${scene}"]`)
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // A slot far off the view is in the page only once the grid has drawn it again (Session.tsx keeps the focused slot's).
+    const show = () => {
+      const el = document.querySelector(track === "main" ? `#session [data-scene="${scene}"]` : `#session [data-slot="${track}/${scene}"]`);
+      el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      return !!el;
+    };
+    if (!show()) requestAnimationFrame(() => { show(); });
   };
   switch (ev.key) {
     case "ArrowLeft": move(-1, 0); return true;

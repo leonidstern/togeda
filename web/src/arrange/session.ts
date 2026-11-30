@@ -62,7 +62,7 @@ export class Session {
   private memoAt = "";
   private cached<T>(name: string, make: () => T): T {
     if (this.model.doc.getPendingTxnLength() > 0) return make();
-    const at = this.model.stamp();
+    const at = this.model.sessionStamp();
     if (at !== this.memoAt) { this.memo.clear(); this.memoAt = at; }
     if (!this.memo.has(name)) this.memo.set(name, make());
     return this.memo.get(name) as T;

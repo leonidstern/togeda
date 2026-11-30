@@ -26,6 +26,7 @@ export function Headers() {
   // Not again for a clip edit or a collaborator's selection: a clip-heavy room re-rendered every row for each.
   useShared(app.ui, () => app.model.trackStamp());
   useSignal(app.layout); // a track height being dragged
+  useSignal(app.rowWindow); // scrolled: other rows come into the page
   const { model, act } = app;
   const rows = app.rows();
   const tracks = model.tracks();
@@ -35,6 +36,12 @@ export function Headers() {
   const onTrack = new Map(rows.filter((r) => r.over).map((r) => [r.trackId, r]));
   const [drop, setDrop] = useState<{ id: string; y: number } | null>(null);
   const rowsEl = useRef<HTMLDivElement>(null);
+  // Only the rows near the view are in the page, a screen past each edge (panels-bench: every header re-rendered
+  // for each click, 124 ms at 100 tracks); the one with the keyboard's focus, one being renamed or dragged stay.
+  const focused = useRef<string | null>(null);
+  const [w0, w1] = app.rowWin();
+  const keep = (r: Row) => r.kind === "master" || r.kind === "picture" || r.kind === "tempo" || (r.y + r.h >= w0 && r.y <= w1)
+    || r.trackId === focused.current || r.trackId === app.st.renaming || r.trackId === drop?.id;
   // The timeline draws the same line across the lanes (canvas.ts trackDrop).
   const grab = useTrackDrag(app, rows, tracks, rowsEl, (d) => { setDrop(d); app.st.trackDrop = d?.y ?? null; app.act.invalidate(); });
   // Hidden behind the Session View: keep what was drawn, so launches there don't redraw 32 rows (test rerun P1).
@@ -68,9 +75,11 @@ export function Headers() {
         {app.session.overriding() && <BackToArrangement className="!px-1.5 !text-xs !font-normal" />}
       </div>}
       <div id="header-viewport" className="flex-1 overflow-hidden relative">
-        <div id="header-rows" ref={rowsEl} className="absolute inset-x-0 top-0" style={{ height: last ? last.y + last.h : 0 }}>
+        <div id="header-rows" ref={rowsEl} className="absolute inset-x-0 top-0" style={{ height: last ? last.y + last.h : 0 }}
+          onFocus={(e) => { focused.current = (e.target as HTMLElement).closest<HTMLElement>("[data-track]")?.dataset.track ?? null; }}
+          onBlur={(e) => { if (!rowsEl.current?.contains(e.relatedTarget as Node | null)) focused.current = null; }}>
           {/* Rows are rebuilt on the next frame, so a track deleted since then has none to draw. */}
-          {rows.map((r) => r.over ? null
+          {rows.map((r) => r.over || !keep(r) ? null
             : r.kind === "master" ? <MasterRow key="master" r={r} auto={onTrack.get("master")} />
             : r.kind === "picture" ? <PictureRow key="picture" r={r} />
             : r.kind === "tempo" ? <TempoRow key="tempo" r={r} />

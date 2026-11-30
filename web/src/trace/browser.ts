@@ -172,7 +172,7 @@ export function watchPresses(t: Trace, idleMs = 500): () => void {
     // After every listener has run: only a press that logged nothing else that says what caused it (no cmd, no step).
     setTimeout(() => { if (n === before) t.event("press", { what: name, on: regionOf(what), bare: bare || undefined }, at); }, 0);
   };
-  let roll: { el: Element; on?: string; dy: number; from: number; at: number; timer: number; mods?: string } | null = null;
+  let roll: { el: Element; target: Element; on?: string; dy: number; from: number; at: number; timer: number; mods?: string } | null = null;
   const flush = () => {
     if (!roll) return;
     const { el, on, dy, from, at, mods } = roll;
@@ -181,11 +181,17 @@ export function watchPresses(t: Trace, idleMs = 500): () => void {
   };
   const onWheel = (e: WheelEvent) => {
     if (!(e.target instanceof Element) || e.target.closest("canvas") || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
-    let el: Element | null = e.target;
-    while (el && !(el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
-    const box = el ?? e.target.closest("[id]") ?? e.target;
+    // The scroll box is looked for once a roll: getComputedStyle after the page moved something (the
+    // headers' transform) restyles the whole page, 50 ms a wheel event on 100 tracks (panels-bench).
+    let box: Element;
+    if (roll && roll.target === e.target) box = roll.el;
+    else {
+      let el: Element | null = e.target;
+      while (el && !(el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
+      box = el ?? e.target.closest("[id]") ?? e.target;
+    }
     if (roll && roll.el !== box) { clearTimeout(roll.timer); flush(); }
-    if (!roll) roll = { el: box, on: ownId(box) ? `#${box.id}` : regionOf(box) ?? pressName(box), dy: 0, from: box.scrollTop, at: Date.now(), timer: 0 };
+    if (!roll) roll = { el: box, target: e.target, on: ownId(box) ? `#${box.id}` : regionOf(box) ?? pressName(box), dy: 0, from: box.scrollTop, at: Date.now(), timer: 0 };
     roll.dy += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
     const mods = [e.shiftKey && "Shift", e.ctrlKey && "Ctrl", e.altKey && "Alt", e.metaKey && "Meta"].filter(Boolean).join("+");
     if (mods) roll.mods = mods;
@@ -206,14 +212,16 @@ export function watchPresses(t: Trace, idleMs = 500): () => void {
  */
 export function watchLayout(t: Trace, gapMs = 4000, read: () => string[] = layoutLines): () => void {
   const seen = new Set<string>();
-  let playing = false, timer = 0, last = 0, total = 0;
+  let playing = false, timer = 0, last = 0, total = 0, took = 0;
   const idle = (f: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(f, { timeout: 2000 }) : setTimeout(f, 0));
   const run = () => {
     timer = 0;
     if (document.hidden || playing || total >= 40) return;
     last = Date.now();
     let fresh = 0;
-    for (const l of read()) {
+    const t0 = performance.now(), lines = read();
+    took = performance.now() - t0;
+    for (const l of lines) {
       if (!PROBLEM.test(l)) continue;
       const key = l.replace(/-?\d+/g, "#");
       if (seen.has(key)) continue;
@@ -224,7 +232,9 @@ export function watchLayout(t: Trace, gapMs = 4000, read: () => string[] = layou
   const unsink = t.sink((e) => {
     if (e.k === "play") playing = e.d.to === "start";
     if (timer || e.k === "looks" || !/^(open|popup|view|sheet|press|cmd|step|key|scroll|undo|redo|toast)$/.test(e.k)) return;
-    timer = window.setTimeout(() => idle(run), Math.max(800, last + gapMs - Date.now()));
+    // A big page's check is one long task (0.5 s for 5,000 elements on a slow CPU, panels-bench): it runs at most
+    // 5% of the time, so a slower check waits longer.
+    timer = window.setTimeout(() => idle(run), Math.max(800, last + Math.max(gapMs, took * 20) - Date.now()));
   });
   return () => { unsink(); clearTimeout(timer); };
 }

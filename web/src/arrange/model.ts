@@ -899,9 +899,10 @@ export class Model {
   private nodeObjs = new Map<string, Track>();
   private heard(b: LoroEventBatch) {
     const n = this.news;
-    let sound = false, tracks = false;
+    let sound = false, tracks = false, session = false;
     for (const e of b.events) {
       const [root, child] = e.path;
+      if (!session && !(typeof root === "string" && Model.NOT_SESSION.has(root))) session = true;
       if (!sound && !Model.quiet(e)) sound = true;
       if (!tracks && !(typeof root === "string" && (Model.CLIP_ROOTS.has(root) || root.startsWith("dt:")))) tracks = true;
       if (typeof root !== "string") { n.all = true; continue; }
@@ -922,6 +923,16 @@ export class Model {
     this.batches++;
     if (sound) this.sounds++;
     if (tracks) this.trackEdits++;
+    if (session) this.sessionEdits++;
+  }
+  /** Roots Session View's reads (session.ts) don't look at: a track's mute or name keeps its clips as read (panels-bench). */
+  private static readonly NOT_SESSION = new Set(["structure", "comments", "notes", "files", "folders", "markers"]);
+  private sessionEdits = 0;
+  /** Changes whenever something but the track tree, comments, notes, Project Audio or markers changed, or there are uncommitted writes. */
+  sessionStamp(): string {
+    // Ops not heard yet (a commit's event comes after it): anything may have changed.
+    if (this.doc.opCount() !== this.heardOps) return `?${this.stamp()}`;
+    return `${this.sessionEdits}+${this.doc.getPendingTxnLength()}`;
   }
   /** Roots the track headers don't read (with Delete Time's counters). */
   private static readonly CLIP_ROOTS = new Set(["clips", "markers", "files", "folders", "comments", "notes"]);
