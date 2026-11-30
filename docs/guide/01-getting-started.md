@@ -106,8 +106,9 @@ shared with you show once you sign in.
   go to Trash too. Trash the open project and your newest other one opens.
 - **Trash** is a folder at the bottom of the list. Click its arrow to open
   it. Right-click a project in it and choose **Restore** to bring it back,
-  or **Delete Immediately…** to delete it now. Right-click **Trash** itself
-  and choose **Empty Trash…** to delete everything in it. Deleting can't be
+  or **Delete Immediately…** to delete it now. **Empty Trash…**, under the
+  projects in Trash and in Trash's own right-click menu, deletes everything
+  in it. Deleting can't be
   undone. A project only on this computer keeps its folder in Music ›
   Togeda, so opening its .togeda file brings it back.
 - After 30 days in Trash, a project is deleted with its history and

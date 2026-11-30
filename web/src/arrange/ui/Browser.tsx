@@ -1157,6 +1157,8 @@ function useProjects(current: string, openHere: (id: string) => void, picked: st
         { key: "pt:trash", title: "Trash", icon: "folder" as const, color: "var(--color-text3)", count: String(bin.length), open: trashOpen, toggle: toggleTrash,
           menu: [{ id: "b-empty-trash", label: "Empty Trash…", danger: true, run: () => void deleteNow(bin)() }] },
         ...(trashOpen ? bin.map((p) => ({ ...trashed(p), indent: true })) : []),
+        // In sight under what's in Trash, as New Album… is under the albums (Leo 2026-11-30, "also add empty trash").
+        ...(trashOpen ? [{ key: "pt:empty", title: "Empty Trash…", indent: true, dim: true, go: () => void deleteNow(bin)() }] : []),
       ] : []),
     ]; },
     create,
