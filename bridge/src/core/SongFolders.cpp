@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 #include <set>
 
+#include "AudioPriority.h"
 #include "Uploads.h"  // sha256File
 #include "Zip.h"
 
@@ -662,7 +663,40 @@ void SongFolders::backup(Song& s) {
     for (size_t i = kBackupsKept; i < all.size(); i++) fs::remove(all[i].path(), ec);
 }
 
-bool SongFolders::write(const Chunk& c, bool& done, bool& skipped, std::string& error) {
+SongWorker::SongWorker() {
+    thread_ = std::thread([this] {
+        audio_priority::userInitiated();  // the window waits for it, but never before sound
+        std::unique_lock<std::mutex> l(mutex_);
+        for (;;) {
+            cv_.wait(l, [this] { return quit_ || !jobs_.empty(); });
+            if (quit_) return;
+            auto job = std::move(jobs_.front());
+            jobs_.pop_front();
+            l.unlock();
+            job();
+            l.lock();
+        }
+    });
+}
+
+SongWorker::~SongWorker() {
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        quit_ = true;
+    }
+    cv_.notify_all();
+    if (thread_.joinable()) thread_.join();
+}
+
+void SongWorker::post(std::function<void()> job) {
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        jobs_.push_back(std::move(job));
+    }
+    cv_.notify_one();
+}
+
+bool SongFolders::write(const Chunk& c, bool& done, bool& skipped, std::string& error, Written* verify) {
     done = skipped = false;
     const auto it = songs_.find(c.project);
     if (it == songs_.end()) return error = "Open the project's folder first.", false;
@@ -705,20 +739,32 @@ bool SongFolders::write(const Chunk& c, bool& done, bool& skipped, std::string& 
     fs::create_directories(audioDir, ec);
     if (!appendTo(part, c.offset, c.data)) return error = "Togeda can't write that audio file.", false;
     if (c.offset + c.data.size() < c.size) return true;
+    const Written w{c.project, c.hash, c.name, part};
+    if (verify) return *verify = w, true;  // hashed elsewhere, then placeWritten
+    return done = placeWritten(w, sha256File(part) == c.hash, error);
+}
+
+bool SongFolders::placeWritten(const Written& w, bool matched, std::string& error) {
+    std::error_code ec;
     // The bytes must be the file the hash names; else a later upload would be told "skipped".
-    if (sha256File(part) != c.hash) {
-        fs::remove(part, ec);
+    if (!matched) {
+        fs::remove(w.part, ec);
         return error = "That audio file doesn't match its hash. Send it again.", false;
     }
+    const auto it = songs_.find(w.project);
+    if (it == songs_.end()) return fs::remove(w.part, ec), error = "Open the project's folder first.", false;
+    const fs::path audioDir = root_ / base(it->second) / "Audio Files";
+    if (w.part.parent_path() != audioDir) return fs::remove(w.part, ec), error = "The project's folder moved. Send it again.", false;
+    Song& pl = pool(it->second);  // an alternative's sounds are its song's
     // A free name: "Kick.wav", else "Kick 2.wav", ...
-    const std::string base = safeName(c.name, "Audio");
+    const std::string base = safeName(w.name, "Audio");
     std::string name = base;
     for (int n = 2; fs::exists(audioDir / name, ec) && n < 10000; n++) name = numbered(base, n);
-    fs::rename(part, audioDir / name, ec);
+    fs::rename(w.part, audioDir / name, ec);
     if (ec) return error = "Togeda can't put that audio file in place.", false;
-    pl.audio[c.hash] = name;
+    pl.audio[w.hash] = name;
     save();
-    return done = true;
+    return true;
 }
 
 fs::path SongFolders::placeAudio(const std::string& project, const fs::path& from, const std::string& hash, const std::string& want,
@@ -789,11 +835,30 @@ std::vector<std::string> SongFolders::partsNeed(const std::string& project, cons
 
 bool SongFolders::assemble(const std::string& project, const std::string& name, bool comments, const std::vector<std::string>& plugins,
                            std::string& error) {
+    Assembly a;
+    return startAssemble(project, name, comments, plugins, a, error) && buildAssembly(a, error) && finishAssemble(a, error);
+}
+
+bool SongFolders::startAssemble(const std::string& project, const std::string& name, bool comments, const std::vector<std::string>& plugins,
+                                Assembly& a, std::string& error) {
     const auto it = songs_.find(project);
     if (it == songs_.end()) return error = "Open the project's folder first.", false;
-    Song& s = it->second;
-    const fs::path dir = dirOf(s), parts = dir / ".togeda-parts", old = songFile(s),
-                   part = dir / ("." + (s.alt.empty() ? s.folder : s.alt) + ".togeda.part");
+    const Song& s = it->second;
+    const fs::path dir = dirOf(s);
+    a.project = project;
+    a.parts = dir / ".togeda-parts";
+    a.old = songFile(s);
+    a.part = dir / ("." + (s.alt.empty() ? s.folder : s.alt) + ".togeda.part");
+    a.comments = comments;
+    a.plugins = plugins;
+    a.kept = s.kept;
+    a.head = nlohmann::json{{"format", 1}, {"project", project}, {"name", name}, {"at", int64_t(now() * 1000)}}.dump();
+    return true;
+}
+
+bool SongFolders::buildAssembly(const Assembly& a, std::string& error) {
+    const fs::path &parts = a.parts, &old = a.old, &part = a.part;
+    const bool comments = a.comments;
     std::error_code ec;
     if (!fs::is_regular_file(parts / "song.loro", ec)) return error = "The project file's parts didn't all come.", false;
     if (comments && !fs::is_regular_file(parts / "comments.loro", ec)) return error = "The project file's parts didn't all come.", false;
@@ -803,16 +868,14 @@ bool SongFolders::assemble(const std::string& project, const std::string& name, 
     bool ok;
     {
         ZipWriter zip(part);
-        nlohmann::json info = {{"format", 1}, {"project", project}, {"name", name},
-                               {"at", int64_t(now() * 1000)}};
-        const std::string head = info.dump();
+        const std::string& head = a.head;
         ok = zip.add("togeda.json", std::vector<uint8_t>(head.begin(), head.end())) &&
              zip.addFile("song.loro", parts / "song.loro", 0, size(parts / "song.loro")) &&
              (!comments || zip.addFile("comments.loro", parts / "comments.loro", 0, size(parts / "comments.loro")));
         // Its versions (a project on this computer, localVersions.ts): sent with each write when there are any.
         if (ok && fs::is_regular_file(parts / "versions.json", ec))
             ok = zip.addFile("versions.json", parts / "versions.json", 0, size(parts / "versions.json"));
-        for (const auto& h : plugins) {
+        for (const auto& h : a.plugins) {
             if (!ok) break;
             if (!isHash(h)) continue;
             const fs::path sent = parts / ("plugins_" + h);
@@ -822,12 +885,23 @@ bool SongFolders::assemble(const std::string& project, const std::string& name, 
                 continue;
             }
             const auto e = std::find_if(entries.begin(), entries.end(), [&](const ZipEntry& x) { return x.name == "plugins/" + h; });
-            if (e == entries.end() || !s.kept.count(h)) return fs::remove(part, ec), error = "A plug-in setting is missing. Save again.", false;
+            if (e == entries.end() || !a.kept.count(h)) return fs::remove(part, ec), error = "A plug-in setting is missing. Save again.", false;
             ok = zip.addFile("plugins/" + h, old, e->at, e->size);
         }
         ok = ok && zip.finish();
     }
     if (!ok) return fs::remove(part, ec), error = "Togeda can't write the project file.", false;
+    return true;
+}
+
+bool SongFolders::finishAssemble(const Assembly& a, std::string& error) {
+    std::error_code ec;
+    const auto it = songs_.find(a.project);
+    // Renamed, moved or closed meanwhile: the new file isn't put where the song isn't any more.
+    if (it == songs_.end() || songFile(it->second) != a.old) return fs::remove(a.part, ec), error = "The project's folder moved. Save again.", false;
+    Song& s = it->second;
+    const fs::path &parts = a.parts, &old = a.old, &part = a.part;
+    const auto& plugins = a.plugins;
     fs::rename(part, old, ec);
     if (ec) return fs::remove(part, ec), error = "Togeda can't put the project file in place.", false;
     fs::remove_all(parts, ec);

@@ -273,6 +273,10 @@ private:
     bool handlePlaces(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // Songs in a folder (SongFolders.h): only the Togeda window's connection.
     std::unique_ptr<SongFolders> songs_;
+    // Zipping song files and hashing sounds, in order, off the main thread (made when first needed).
+    std::unique_ptr<SongWorker> songWork_;
+    // A job on songWork_ whose answer (made on the main thread) goes to connection `conn`, if it's still there.
+    void songJob(int conn, std::function<std::function<nlohmann::json()>()> job);
     // The window's open projects, one per page: each tab of the window is its own page (Leo 2026-11-30, project
     // tabs), and every open one keeps its heartbeat so agents' edits reach it live.
     struct OpenSong {

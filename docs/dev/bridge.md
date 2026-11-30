@@ -819,6 +819,12 @@ page checks and a fallback to the page's own way:
   `songWritten`. core/Zip.h writes the same stored ZIP as zipwrite.ts, taking
   kept plug-in entries from the old file without reading them into the page.
   Both answer "song-changed" when the file changed outside, as `songWrite`.
+  The zip is written on the songs' worker thread (`SongWorker`, in order,
+  user-initiated QoS; `SongFolders::startAssemble`/`buildAssembly`/
+  `finishAssemble`) and a sound's last `songWrite` piece is hashed there too
+  (`placeWritten`); the main thread puts the file in place and answers when
+  it's done, and an assembly whose song file changed outside meanwhile is
+  dropped with "song-changed".
 - **Microphone in Native** (18): `setMic` gives the Bridge a HardwareHub on
   the Mac's default input (mac/HardwareMac.cpp `CoreAudioMic`, inputs only,
   its own `hardware.json` in the data folder's `mic/`; headless

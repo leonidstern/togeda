@@ -2156,8 +2156,25 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
                 if (h.is_string() && h.get_ref<const std::string&>().size() == 64 && plugins.size() < 10000) plugins.push_back(h.get<std::string>());
         if (t == "songParts") return send(s, {{"t", "songNeed"}, {"req", req}, {"need", songs_->partsNeed(project, plugins)}}), true;
         std::string error;
-        if (!songs_->assemble(project, str(msg, "name", 500), flag(msg, "comments"), plugins, error)) return fail("song-folder", error);
-        return send(s, {{"t", "songWritten"}, {"req", req}, {"offset", 0}, {"done", true}}), true;
+        SongFolders::Assembly a;
+        if (!songs_->startAssemble(project, str(msg, "name", 500), flag(msg, "comments"), plugins, a, error)) return fail("song-folder", error);
+        // Zipped on the songs' worker, put in place back here; the answer when it's done.
+        songJob(s.conn->id, [this, a, req] {
+            std::string err;
+            const bool built = SongFolders::buildAssembly(a, err);
+            return std::function<json()>([this, a, req, built, err]() mutable {
+                const auto failed = [&](const char* code) { return json{{"t", "error"}, {"code", code}, {"for", "songAssemble"}, {"message", err}, {"req", req}}; };
+                std::error_code ec;
+                if (!built) return failed("song-folder");
+                if (!songs_) return fs::remove(a.part, ec), err = "Togeda can't write the project file.", failed("song-folder");
+                // Another writer changed the song file while it was zipped (its settings were read from it).
+                if (songs_->changedOutside(a.project))
+                    return fs::remove(a.part, ec), err = "The project file changed outside Togeda.", failed("song-changed");
+                if (!songs_->finishAssemble(a, err)) return failed("song-folder");
+                return json{{"t", "songWritten"}, {"req", req}, {"offset", 0}, {"done", true}};
+            });
+        });
+        return true;
     }
     SongFolders::Chunk c;
     c.project = project;
@@ -2177,11 +2194,42 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         return fail("song-changed", "The project file changed outside Togeda.");
     bool done = false, skipped = false;
     std::string error;
-    if (!songs_->write(c, done, skipped, error)) return fail("song-folder", error);
+    SongFolders::Written check;
+    if (!songs_->write(c, done, skipped, error, &check)) return fail("song-folder", error);
+    if (!check.part.empty()) {  // a sound's last piece: hashed on the songs' worker, placed back here, then answered
+        const uint64_t end = c.offset + c.data.size();
+        songJob(s.conn->id, [this, check, req, end] {
+            const bool matched = sha256File(check.part) == check.hash;
+            return std::function<json()>([this, check, req, end, matched] {
+                std::string err = "Togeda can't write that audio file.";
+                if (!songs_ || !songs_->placeWritten(check, matched, err))
+                    return json{{"t", "error"}, {"code", "song-folder"}, {"for", "songWrite"}, {"message", err}, {"req", req}};
+                return json{{"t", "songWritten"}, {"req", req}, {"offset", end}, {"done", true}};
+            });
+        });
+        return true;
+    }
     json r = {{"t", "songWritten"}, {"req", req}, {"offset", c.offset + c.data.size()}};
     if (done) r["done"] = true;
     if (skipped) r["skipped"] = true;
     return send(s, r), true;
+}
+
+void Bridge::songJob(int conn, std::function<std::function<json()>()> job) {
+    if (!platform_.postMain) {  // nothing to post the answer back with: here, as before
+        const json m = job()();
+        if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, m);
+        return;
+    }
+    if (!songWork_) songWork_ = std::make_unique<SongWorker>();
+    auto onMain = onMain_;
+    songWork_->post([this, onMain, conn, job = std::move(job)] {
+        auto answer = job();
+        onMain([this, conn, answer = std::move(answer)] {
+            const json m = answer();  // also when the page is gone: the file is put in place (or cleaned up) anyway
+            if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, m);
+        });
+    });
 }
 
 // ---------- Song files opened from the Finder ----------
