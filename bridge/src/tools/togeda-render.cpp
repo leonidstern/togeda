@@ -203,25 +203,6 @@ std::vector<uint8_t> readAll(const char* path) {
     return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
-bool writeWav(const char* path, const std::vector<float>& l, const std::vector<float>& r) {
-    const uint32_t frames = uint32_t(l.size()), data = frames * 6;
-    std::vector<uint8_t> b(44 + size_t(data));
-    uint8_t* p = b.data();
-    const auto put = [&](uint32_t v, int n) { for (int i = 0; i < n; ++i) *p++ = uint8_t(v >> (8 * i)); };
-    const auto tag = [&](const char* s) { for (int i = 0; i < 4; ++i) *p++ = uint8_t(s[i]); };
-    tag("RIFF"), put(36 + data, 4), tag("WAVE"), tag("fmt "), put(16, 4), put(1, 2), put(2, 2), put(kRate, 4), put(kRate * 6, 4), put(6, 2), put(24, 2);
-    tag("data"), put(data, 4);
-    for (uint32_t i = 0; i < frames; ++i)
-        for (float s : {l[i], r[i]}) {
-            const double c = std::max(-1.0, std::min(1.0, double(s)));
-            put(uint32_t(int32_t(std::lround(c * 8388607.0))), 3);
-        }
-    std::ofstream f(path, std::ios::binary);
-    f.write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
-    f.close();  // the last buffered bytes are written here: look at the state after it
-    return bool(f);
-}
-
 std::string esc(const std::string& s) {
     std::string o;
     for (char c : s) o += (c == '"' || c == '\\') ? std::string("\\") + c : std::string(1, c);

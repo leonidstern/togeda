@@ -167,8 +167,8 @@ add_library(daw_bridge_core STATIC
   src/core/Util.cpp)
 target_include_directories(daw_bridge_core PUBLIC src/core)
 target_link_libraries(daw_bridge_core PUBLIC mbedcrypto nlohmann_json::nlohmann_json monocypher)
-# The native engine (src/core/NativeEngine.h, the Togeda window's Playback
-# Engine): Togeda's own C++ engine and media code (engine/), built natively;
+# The native engine (src/core/NativeEngine.h, how the Togeda window plays:
+# always Native since B1): Togeda's own C++ engine and media code (engine/), built natively;
 # only what the bridge links is built. Windows plays it through WASAPI
 # (src/core/NativeOutWasapi.cpp, W2 of the Windows spec).
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../engine ${CMAKE_BINARY_DIR}/engine EXCLUDE_FROM_ALL)

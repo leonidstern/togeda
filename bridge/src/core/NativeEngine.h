@@ -73,9 +73,6 @@ public:
     bool setSong(const std::vector<uint8_t>& snapshot, const std::vector<std::pair<int, std::string>>& sources,
                  const std::map<std::string, Render>& renders = {});
     void play(int64_t from);
-    // Offline renders (tools/togeda-render) start at full level, as an export does: no fade in at Play.
-    // Before play, from the thread that renders.
-    void setDeclick(bool on) { player_.declick = on; }
     void stop();
     void setLoop(bool on, int64_t start, int64_t end);
     // The song's tempo where play starts, for the plug-ins (their host tempo).
@@ -146,10 +143,9 @@ public:
     // track `track`'s fader and pan (its gain, pan and mute as the snapshot
     // says), as soon as it comes in. track < 0: off.
     void monitor(int track, int pair, std::shared_ptr<HardwareHub> hub);
-    // Calibrate for the microphone in Native (rec 18): a click goes out at the start of the next output cycle;
-    // clickHost() is then the host time it went out at (0 until it has).
+    // Calibrate for the microphone in Native (rec 18): a click goes out at the start of the next output cycle.
     // The click is a short beep (5 ms of 1 kHz, falling): a speaker plays it, so a microphone hears it too. Main
-    // thread; `heard` gets the host time it went out at (the engine keeps it alive).
+    // thread; `heard` gets the host time it went out at, 0 until it has (the engine keeps it alive).
     void click(std::shared_ptr<std::atomic<uint64_t>> heard) {
         clickKeep_.push_back(heard);
         if (clickKeep_.size() > 8) clickKeep_.erase(clickKeep_.begin());

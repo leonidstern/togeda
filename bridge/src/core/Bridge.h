@@ -1,8 +1,10 @@
 // The bridge core: pairing and authentication, the plug-in catalogue, track
-// chains and their audio streams. Plug-ins load without a local prompt (Leo,
-// 2026-10-27): pairing is the trust step. Platform code (mac/ or headless/)
-// supplies the main thread and the plug-in hosts; everything here except the I/O callbacks runs
-// on that main thread.
+// chains and their audio streams, for the Togeda window's page (and the CLI's
+// headless host). Browsers don't connect since B3. Plug-ins load without a
+// local prompt (Leo, 2026-10-27): the window pairs by itself (appPairing),
+// tests and the CLI with a fixed code. Platform code (mac/, win/ or headless/)
+// supplies the main thread and the plug-in hosts; everything here except the
+// I/O callbacks runs on that main thread.
 #pragma once
 
 #include <atomic>
@@ -323,7 +325,7 @@ private:
     bool handleExport(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     bool processRun(const SessionPtr& s, const nlohmann::json& msg, const nlohmann::json& req, const std::string& project);
     bool pictureRead(const SessionPtr& s, const nlohmann::json& msg, const nlohmann::json& req, const std::string& project);
-    // The native engine (NativeEngine.h): the Togeda window's Playback Engine, Mac first.
+    // The native engine (NativeEngine.h): how the Togeda window always plays (Native since B1).
 #if DAW_BRIDGE_NATIVE
     std::unique_ptr<NativeEngine> native_;
     std::unique_ptr<NativeOut> nativeOut_;

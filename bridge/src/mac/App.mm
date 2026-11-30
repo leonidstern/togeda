@@ -1,7 +1,7 @@
 // Togeda for macOS (Leo 2026-11-08, one app, offline first): Togeda opens in
-// its own window (Studio.h) and the app runs the plug-ins, for that window and
-// for Togeda in browsers. Just "Togeda" on Windows too since Leo 2026-11-09
-// ("rename app to just Togeda, without bridge").
+// its own window (Studio.h) and the app runs the plug-ins for that window.
+// Just "Togeda" on Windows too since Leo 2026-11-09 ("rename app to just
+// Togeda, without bridge").
 //
 // The Bridge redesign ("do recs" on 1-6): a normal Mac app with a Dock icon;
 // closing the window keeps it running. The menu bar icon (its panel: plug-ins,
@@ -826,7 +826,7 @@ static NSString* projectPathIn(NSString* link) {
     if (_bridge) _bridge->picked(files);
 }
 
-// ---------- Menus (HIG: app, Bridge, Edit, Window, Help) ----------
+// ---------- Menus: the Togeda menu, then the page's nine (ten in all; no Bridge menu) ----------
 
 - (NSMenuItem*)add:(NSMenu*)m title:(NSString*)t action:(SEL)a key:(NSString*)k {
     NSMenuItem* i = [m addItemWithTitle:t action:a keyEquivalent:k];
@@ -1556,7 +1556,7 @@ static NSString* keyGlyphs(NSString* k, NSEventModifierFlags m) {
     install();
 }
 
-// ---------- Settings (redesign rec 3: one window, five tabs) ----------
+// ---------- Settings (redesign rec 3: one window, four tabs: kSettingsTabs) ----------
 
 - (void)showSettings:(id)sender {
     [_popover performClose:nil];
