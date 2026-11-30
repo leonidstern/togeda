@@ -1,0 +1,289 @@
+//! The arrangement painter: headers, ruler, clips, waveforms, MIDI notes, playhead.
+//! Everything is painted from one canvas; only what is in view is touched.
+use crate::{BEATS_PER_BAR, Data, HEADER_W, LAUNCH, RULER_H, TRACK_H, View};
+use gpui::{
+    App, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, TextAlign, TextRun, Window, fill,
+    font, point, px, quad, size, transparent_black, BorderStyle,
+};
+use std::sync::Mutex;
+use std::time::Instant;
+
+/// (paint start, paint duration in ms) of every frame; read by the bench.
+pub static FRAMES: Mutex<Vec<(Instant, f64)>> = Mutex::new(Vec::new());
+pub static FIRST_FRAME: Mutex<Option<f64>> = Mutex::new(None);
+
+pub fn hex(h: u32) -> Hsla {
+    gpui::rgb(h).into()
+}
+
+/// Mix two 0xRRGGBB colors, t = 0 is a, t = 1 is b.
+fn mix(a: u32, b: u32, t: f32) -> Hsla {
+    let ch = |s: u32| ((a >> s) & 255) as f32 * (1.0 - t) + ((b >> s) & 255) as f32 * t;
+    let (r, g, bl) = (ch(16) as u32, ch(8) as u32, ch(0) as u32);
+    hex((r << 16) | (g << 8) | bl)
+}
+
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+    Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+}
+
+fn text_font() -> Font {
+    font(".SystemUIFont")
+}
+
+fn text(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32, color: Hsla) {
+    if s.is_empty() {
+        return;
+    }
+    let run = TextRun {
+        len: s.len(),
+        font: text_font(),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None);
+    line.paint(point(px(x), px(y)), px(sz + 4.0), TextAlign::Left, None, window, cx).ok();
+}
+
+/// Cheap min/max shape seeded by the clip id: value noise on a 1/4-beat lattice.
+fn lattice(seed: u32, k: i64) -> f32 {
+    let mut h = seed ^ (k as u32).wrapping_mul(0x9E37_79B1);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x85EB_CA6B);
+    h ^= h >> 13;
+    (h & 0xFFFF) as f32 / 65535.0
+}
+fn synth_col(seed: u32, beat: f64) -> (f32, f32) {
+    let u = beat * 4.0;
+    let k = u.floor();
+    let f = (u - k) as f32;
+    let a = lattice(seed, k as i64);
+    let b = lattice(seed, k as i64 + 1);
+    let v = 0.15 + 0.8 * (a + (b - a) * f);
+    let w = 0.6 + 0.4 * lattice(seed ^ 0x55, k as i64);
+    (-v * w, v)
+}
+fn fnv(s: &str) -> u32 {
+    s.bytes().fold(0x811C_9DC5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
+}
+
+pub fn paint_all(data: &Data, v: View, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    let t_start = Instant::now();
+    let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+    let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let (ax, ay) = (ox + HEADER_W, oy + RULER_H); // arrangement origin
+    let (aw, ah) = ((w - HEADER_W).max(0.0), (h - RULER_H).max(0.0));
+    let ppb = v.ppb as f32;
+    let left = v.x_beats;
+    let right = left + aw as f64 / v.ppb;
+    let x_of = |beat: f64| ax + ((beat - left) * v.ppb) as f32;
+    let tracks = &data.project.tracks;
+    let first = (v.y_px / TRACK_H).floor().max(0.0) as usize;
+    let last = (((v.y_px + ah) / TRACK_H).ceil() as usize).min(tracks.len());
+
+    window.paint_quad(fill(bounds, hex(0x1c1c1e)));
+
+    // Arrangement area: lanes, grid, clips.
+    let arr = rect(ax, ay, aw, ah);
+    window.with_content_mask(Some(ContentMask { bounds: arr }), |window| {
+        // Lanes
+        for i in first..last {
+            let y = ay + i as f32 * TRACK_H - v.y_px;
+            let bg = if i % 2 == 0 { 0x1c1c1e } else { 0x1f1f21 };
+            window.paint_quad(fill(rect(ax, y, aw, TRACK_H), hex(bg)));
+        }
+        // Grid: bar lines (and beat lines when there is room).
+        let bar_px = ppb * BEATS_PER_BAR as f32;
+        let bar_step = if bar_px >= 8.0 { 1.0 } else { (8.0 / bar_px).ceil() as f64 };
+        let step = BEATS_PER_BAR * bar_step;
+        let mut b = (left / step).floor() * step;
+        while b <= right {
+            let x = x_of(b);
+            window.paint_quad(fill(rect(x, ay, 1.0, ah), hex(0x2c2c2e)));
+            b += step;
+        }
+        if ppb >= 18.0 {
+            let mut b = left.floor();
+            while b <= right {
+                if (b % BEATS_PER_BAR).abs() > 1e-9 {
+                    window.paint_quad(fill(rect(x_of(b), ay, 1.0, ah), hex(0x222224)));
+                }
+                b += 1.0;
+            }
+        }
+        for i in first..last {
+            let y = ay + i as f32 * TRACK_H - v.y_px;
+            window.paint_quad(fill(rect(ax, y + TRACK_H - 1.0, aw, 1.0), hex(0x000000)));
+        }
+        // Clips
+        for i in first..last {
+            let t = &tracks[i];
+            let y = ay + i as f32 * TRACK_H - v.y_px;
+            let from = t.clips.partition_point(|c| c.start_beats + data.max_len[i] < left);
+            for c in &t.clips[from..] {
+                if c.start_beats > right {
+                    break;
+                }
+                let x0 = x_of(c.start_beats) + 1.0;
+                let cw = (c.len_beats * v.ppb) as f32 - 1.0;
+                if cw < 0.5 || x0 + cw < ax {
+                    continue;
+                }
+                paint_clip(data, t.color, t.midi, c, x0, y + 1.0, cw, TRACK_H - 2.0, ax, aw, ppb, v.ppb, left, window, cx);
+            }
+        }
+        // Playhead
+        let px_ = x_of(v.playhead);
+        window.paint_quad(fill(rect(px_, ay, 1.0, ah), hex(0xe5e5e7)));
+    });
+
+    // Ruler
+    window.paint_quad(fill(rect(ox, oy, w, RULER_H), hex(0x262628)));
+    window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, w, 1.0), hex(0x000000)));
+    window.with_content_mask(Some(ContentMask { bounds: rect(ax, oy, aw, RULER_H) }), |window| {
+        let bar_px = ppb * BEATS_PER_BAR as f32;
+        let bar_step = (56.0 / bar_px).ceil().max(1.0) as f64;
+        let step = BEATS_PER_BAR * bar_step;
+        let mut b = (left / step).floor() * step;
+        while b <= right {
+            let x = x_of(b);
+            window.paint_quad(fill(rect(x, oy + RULER_H - 8.0, 1.0, 7.0), hex(0x636366)));
+            if b >= 0.0 {
+                text(window, cx, &format!("{}", (b / BEATS_PER_BAR) as i64 + 1), x + 4.0, oy + 6.0, 11.0, hex(0xa1a1a6));
+            }
+            b += step;
+        }
+        let px_ = x_of(v.playhead);
+        window.paint_quad(fill(rect(px_ - 3.0, oy + RULER_H - 6.0, 7.0, 5.0), hex(0xe5e5e7)));
+    });
+
+    // Headers
+    window.with_content_mask(Some(ContentMask { bounds: rect(ox, ay, HEADER_W, ah) }), |window| {
+        for i in first..last {
+            let t = &tracks[i];
+            let y = ay + i as f32 * TRACK_H - v.y_px;
+            window.paint_quad(fill(rect(ox, y, HEADER_W, TRACK_H), hex(0x2c2c2e)));
+            window.paint_quad(fill(rect(ox, y, 3.0, TRACK_H), hex(t.color)));
+            window.paint_quad(fill(rect(ox, y + TRACK_H - 1.0, HEADER_W, 1.0), hex(0x000000)));
+            window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, TRACK_H), hex(0x000000)));
+            text(window, cx, &t.name, ox + 12.0, y + 8.0, 13.0, hex(0xe5e5e7));
+            if t.midi {
+                text(window, cx, "MIDI", ox + 12.0, y + 28.0, 11.0, hex(0xa1a1a6));
+            }
+            for (k, label) in ["M", "S"].iter().enumerate() {
+                let bx = ox + HEADER_W - 52.0 + 24.0 * k as f32;
+                window.paint_quad(quad(
+                    rect(bx, y + 8.0, 20.0, 18.0),
+                    Corners::all(px(2.0)),
+                    hex(0x48484a),
+                    Edges::all(px(0.0)),
+                    transparent_black(),
+                    BorderStyle::default(),
+                ));
+                text(window, cx, label, bx + 6.0, y + 10.0, 11.0, hex(0xe5e5e7));
+            }
+        }
+    });
+    // Corner above the headers
+    window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(0x262628)));
+    window.paint_quad(fill(rect(ox + HEADER_W - 1.0, oy, 1.0, RULER_H), hex(0x000000)));
+    window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, HEADER_W, 1.0), hex(0x000000)));
+
+    let dt = t_start.elapsed().as_secs_f64() * 1e3;
+    FRAMES.lock().unwrap().push((t_start, dt));
+    let mut ff = FIRST_FRAME.lock().unwrap();
+    if ff.is_none() {
+        *ff = Some(LAUNCH.get().map_or(0.0, |l| l.elapsed().as_secs_f64() * 1e3));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_clip(
+    data: &Data,
+    color: u32,
+    midi: bool,
+    c: &project::Clip,
+    x0: f32,
+    y0: f32,
+    cw: f32,
+    ch: f32,
+    ax: f32,
+    aw: f32,
+    ppb: f32,
+    ppb64: f64,
+    left: f64,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    const NAME_H: f32 = 16.0;
+    let clip = rect(x0, y0, cw, ch);
+    window.paint_quad(quad(
+        clip,
+        Corners::all(px(2.0)),
+        mix(color, 0x000000, 0.12),
+        Edges::all(px(0.0)),
+        transparent_black(),
+        BorderStyle::default(),
+    ));
+    window.paint_quad(fill(rect(x0, y0, cw, NAME_H), hex(color)));
+    // Visible slice of the clip, in px.
+    let vx0 = x0.max(ax);
+    let vx1 = (x0 + cw).min(ax + aw);
+    if vx1 <= vx0 {
+        return;
+    }
+    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+        if cw > 28.0 {
+            let lum = ((color >> 16) & 255) * 3 + ((color >> 8) & 255) * 6 + (color & 255);
+            text(window, cx, &c.name, vx0 + 4.0, y0 + 1.0, 11.0, hex(if lum < 1000 { 0xe5e5e7 } else { 0x161617 }));
+        }
+        let by = y0 + NAME_H;
+        let bh = ch - NAME_H;
+        let mid = by + bh * 0.5;
+        let dark = mix(color, 0x000000, 0.55);
+        if midi {
+            if c.notes.is_empty() {
+                return;
+            }
+            let (lo, hi) = c.notes.iter().fold((127u8, 0u8), |(l, h), n| (l.min(n.0), h.max(n.0)));
+            let rows = (hi - lo) as f32 + 1.0;
+            let rh = (bh - 4.0) / rows;
+            let rh = rh.min(8.0);
+            let top = mid - rh * rows * 0.5;
+            let bright = mix(color, 0xffffff, 0.55);
+            for &(p, s, l) in &c.notes {
+                let nx = x0 + (s * ppb64) as f32;
+                let nw = ((l * ppb64) as f32).max(1.0);
+                if nx + nw < vx0 || nx > vx1 {
+                    continue;
+                }
+                let ny = top + (hi - p) as f32 * rh;
+                window.paint_quad(fill(rect(nx, ny, nw, rh.max(1.0) - 0.5), bright));
+            }
+            return;
+        }
+        // Audio: columns every 2 px (more for very wide clips), real peaks if we have them.
+        let step = 2.0f32;
+        let ncols = (((vx1 - vx0) / step).ceil() as usize).max(1);
+        let beat0 = (vx0 - x0) as f64 / ppb64; // beats from the clip's start
+        let real = c.hash.as_ref().and_then(|h| data.peaks.get(h)).map(|pk| {
+            let fpb = pk.rate as f64 * 60.0 / data.project.bpm;
+            pk.columns((beat0 * fpb) as u64, fpb / ppb64 * step as f64, ncols)
+        });
+        let seed = fnv(&c.id);
+        let amp = bh * 0.5 - 2.0;
+        for k in 0..ncols {
+            let (mn, mx) = match &real {
+                Some(cols) => cols[k],
+                None => synth_col(seed, beat0 + (k as f64 * step as f64) / ppb64),
+            };
+            let x = vx0 + k as f32 * step;
+            let top = mid - mx * amp;
+            let bot = mid - mn * amp;
+            window.paint_quad(fill(rect(x, top, step - 0.5, (bot - top).max(1.0)), dark));
+        }
+        let _ = (ppb, left);
+    });
+}
