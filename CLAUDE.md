@@ -1207,6 +1207,10 @@ follow, add one line here in the same PR.
   are found in the app; Save to Computer copies into Bounced Files and shows it in the Finder; an AAF's linked media
   is read from disk; M4A/AAC/ALAC/CAF imports are turned into FLAC with Apple's decoders; voice notes are recorded by
   the app (AVAudioRecorder, no echo cancellation). docs/dev/bridge.md "More in the app".
+  More in the app 3 (Leo 2026-11-30, "17,18,19,21,22"; 20 Freesound and Video from Link not taken): files the
+  window was handed go into Audio Files from disk (`songAdopt`), the app writes the .togeda from parts
+  (`songAssemble`, core/Zip.h), the Mac's microphone records and calibrates in Native (`nativeMic`, a beep out of
+  the speakers), Share Copy is made with AVFoundation (`pictureRead` copy); Main's meters were already Native's.
 - The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
   teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
   `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),

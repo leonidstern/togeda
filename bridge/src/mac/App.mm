@@ -656,6 +656,10 @@ static NSString* projectPathIn(NSString* link) {
         } else {
             _bridge->setHardware(std::make_shared<HardwareHub>(makeSystemDuplex(), makeHardwareMidi(makeSystemMidi()), o.dataDir,
                                                                mac.UTF8String));
+            // The microphone in Native (rec 18): a hub of its own on the Mac's input, its round trip kept apart.
+            std::error_code ec;
+            fs::create_directories(o.dataDir / "mic", ec);
+            _bridge->setMic(std::make_shared<HardwareHub>(makeSystemMic(), nullptr, o.dataDir / "mic", mac.UTF8String));
         }
     }
     gPluginWindowsInFront = _bridge->pluginWindowsInFront();

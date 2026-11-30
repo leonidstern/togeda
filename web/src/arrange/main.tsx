@@ -105,7 +105,7 @@ import { launcherShown } from "./ui/Launcher";
 const LAUNCHER_KEY = "togeda.launcher";
 import { Launcher } from "./launcher";
 import { PictureTrack } from "./video";
-import { appReadsPictures, appSaves, guideInApp, pictureInApp, saveToBounced } from "./nativeExport";
+import { appReadsPictures, appSaves, guideInApp, copyInApp, pictureInApp, saveToBounced } from "./nativeExport";
 import type { Video } from "./model";
 import { framesToTc, rateLabel } from "./timecode";
 import { stampFromFile } from "./bwf";
@@ -515,6 +515,7 @@ function newPic() {
       cuts: async (v, progress) => { const t = await token(v); return t ? pictureInApp(bridge, project, t, "cuts", undefined, progress) : undefined; },
       prints: async (v, range, progress) => { const t = await token(v); return t ? (await pictureInApp(bridge, project, t, "prints", range, progress)).prints : undefined; },
       sound: async (v, name, progress) => { const t = await token(v); return t ? guideInApp(bridge, project, t, name, progress) : undefined; },
+      copy: async (v, o, progress) => { const t = await token(v); return t ? copyInApp(bridge, project, t, o, progress) : undefined; },
     };
   }
   // A video from a link and Make Playable Copy… (recs 12 and 11): the app downloads and copies into Picture/.
@@ -665,6 +666,7 @@ const rec = {
   // MIDI from a controller (pick 1): the take's messages at the ticks they were heard.
   midi: false, played: [] as { tick: number; d: number[] }[],
   native: false, pair: null as number | null,  // the app records (Native), and from which interface input pair
+  mic: false,  // the app records the microphone (rec 18): a mono take
   // Loop recording: the loop in frames while it runs.
   loop: null as { s: number; e: number } | null,
 };
@@ -3185,6 +3187,17 @@ async function calibrateLatency() {
   if (!canEdit() || rec.on || rec.saving || calibration.state === "running") return;
   if (engine.playing()) stop();
   calibration = { state: "running" };
+  ui.bump();
+  // Native (rec 18): the app beeps out of the Mac's output into its microphone and keeps the round trip.
+  if (engine.nativeOn && bridge.can.has("nativeMic")) {
+    try {
+      calibration = { state: "done", ms: (await bridge.nativeMicCalibrate()) / ENGINE_RATE * 1000 };
+    } catch (e) {
+      calibration = { state: "error", text: e instanceof Error ? e.message : String(e) };
+    }
+    ui.bump();
+    return;
+  }
   borrowBrowser(); // the microphone's round trip, through the web view's engine (B1)
   ui.bump();
   try {
@@ -3227,13 +3240,15 @@ async function beginRecording(origin: string) {
   }
   setArmed(track);
   reveal(track, null);
-  // The microphone is the web view's input: the browser engine plays while it records (B1), Native again after.
-  if (input === MIC && from === null) borrowBrowser();
+  // The microphone: recorded by the app in Native (rec 18); else it is the web view's input, and the browser engine
+  // plays while it records (B1), Native again after.
+  const micInApp = input === MIC && from === null && engine.nativeOn && bridge.can.has("nativeMic");
+  if (input === MIC && from === null && !micInApp) borrowBrowser();
   // Native (recording recs 1 and 2): the app records, from the interface or a track's output, on the interface's clock.
   if (engine.nativeOn) {
     const src = from === null ? undefined : engine.trackIndexOf(from);
-    if (pair === null && src === undefined) { toast(`${model.track(from ?? "")?.name ?? "That track"} isn't playing yet: try again in a moment.`); return; }
-    try { await bridge.nativeRecord(pair !== null ? { pair } : { track: src! }); } catch (e) { toast(`Can't record: ${e instanceof Error ? e.message : e}`); return; }
+    if (!micInApp && pair === null && src === undefined) { toast(`${model.track(from ?? "")?.name ?? "That track"} isn't playing yet: try again in a moment.`); return; }
+    try { await bridge.nativeRecord(micInApp ? { mic: true } : pair !== null ? { pair } : { track: src! }); } catch (e) { toast(`Can't record: ${e instanceof Error ? e.message : e}`); return; }
     if (project !== origin) { void bridge.nativeRecordStop().catch(() => {}); return; } // another project opened while the input started
   } else if (pair !== null) {
     toast(nativeHere ? `${pairName(pair)} records through Native, which isn't playing: Audio menu › Try Native.` : `${pairName(pair)} records only in the Togeda app.`);
@@ -3242,6 +3257,7 @@ async function beginRecording(origin: string) {
   if (project !== origin || !engine.ready) return; // another project opened while the input opened
   rec.on = true;
   rec.native = engine.nativeOn;
+  rec.mic = micInApp;
   rec.track = track;
   rec.from = from;
   rec.pair = pair;
@@ -3295,14 +3311,16 @@ async function nativeTake(name: string) {
   const t = await bridge.nativeRecordStop();
   if (!t.pcm.length || t.start < 0) throw new Error("Nothing was recorded");
   if (t.lost) toast("The take lost some audio: the Mac was too busy. Try a larger Buffer Size (Audio menu).");
-  const meta = await pipe.importTake(t.pcm, 2, name);
+  // The microphone's take is mono (its first channel), as the browser records it.
+  const pcm = rec.mic ? t.pcm.filter((_, i) => i % 2 === 0) : t.pcm;
+  const meta = await pipe.importTake(pcm, rec.mic ? 1 : 2, name);
   return { meta, startFrame: t.start, frames: meta.frames, rate: ENGINE_RATE, latency: { frames: 0, source: "calibrated" as const } };
 }
 /** Record on a MIDI track (pick 1): what the controller plays while the song plays becomes notes and lanes. */
 function beginMidiRecording(track: string) {
   setArmed(track);
   reveal(track, null);
-  rec.on = true; rec.midi = true; rec.native = false; rec.track = track; rec.from = null; rec.pair = null; rec.played = [];
+  rec.on = true; rec.midi = true; rec.native = false; rec.mic = false; rec.track = track; rec.from = null; rec.pair = null; rec.played = [];
   play();
   rec.tick0 = playheadTick();
   rec.loop = null;

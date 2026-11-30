@@ -926,7 +926,7 @@ export class Engine {
   private monoOn = false;
   /** Peak since the last call, linear. null id is the master. */
   peak(trackId: string | null): number {
-    if (!this.mod) return 0;
+    if (!this.mod && !this.native) return 0; // Native's meters come from the app's engine (rec 22), even without the Wasm one
     const take = (i: number) => (this.native ? this.native.peak(i) : this.mod!._daw_take_peak(i));
     if (trackId === null) return take(-1);
     const i = this.trackIndex.get(trackId);

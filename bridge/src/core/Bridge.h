@@ -149,9 +149,16 @@ public:
     // rec 7): a video among them can be read by name as the window's picture (songPicture), so To Share is made
     // here from any linked original, not only one in the project folder's Picture. Kept across launches.
     void picked(const std::vector<fs::path>& files);
+    // Files the window got from the disk (dropped from the Finder, picked in File › Import, read from Places; rec 17):
+    // where each one is, by name and size, so the project's Audio Files gets its copy straight from there
+    // (songAdopt) instead of the page sending the bytes back. In memory only, the newest 500.
+    void seenLocal(const fs::path& file);
     // Outboard gear (Hardware.h): adds the built-in "Hardware" plug-ins and
     // the Audio menu's Hardware Interface. Before start().
     void setHardware(std::shared_ptr<HardwareHub> hub);
+    // The microphone in Native (Leo 2026-11-30, rec 18): the Mac's own input (its default input device, inputs
+    // only), recorded by the app like an interface pair, on the host clock. Before start().
+    void setMic(std::shared_ptr<HardwareHub> mic) { mic_ = std::move(mic); }
     bool start();
     void stop();
 
@@ -311,7 +318,9 @@ private:
         bool read = false;  // a picture read (pictureRead): runs beside an export
     };
     std::map<int, ExportRun> exports_;
+    std::shared_ptr<HardwareHub> mic_;  // setMic
     std::map<std::string, fs::path> picked_;  // "<project>/<file name>" (or the name alone) -> where it is (picked())
+    std::vector<std::pair<std::string, fs::path>> local_;  // "<file name>\n<size>" -> where it is (seenLocal), oldest first
     std::map<int, std::set<fs::path>> parts_;  // a connection's exportSave files still coming (.part)
     void loadPicked();
     int nextExport_ = 1;

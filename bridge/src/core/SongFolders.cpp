@@ -10,6 +10,9 @@
 #include <set>
 
 #include "Uploads.h"  // sha256File
+#include "Zip.h"
+
+#include <mbedtls/sha256.h>
 #ifdef _WIN32
 #include <process.h>
 #else
@@ -91,6 +94,27 @@ std::string storedName(const std::string& name, const std::string& fallback) {
     for (unsigned char c : name)
         if (c < 0x20 || c == 0x7f || c == '/' || c == '\\' || c == ':') ok = false;
     return ok ? name : safeName(name, fallback);
+}
+
+// A part's file in .togeda-parts: "song.loro", "comments.loro" or "plugins_<sha256>"; "" for any other name.
+std::string partName(const std::string& name) {
+    if (name == "song.loro" || name == "comments.loro") return name;
+    if (name.rfind("plugins/", 0) == 0 && isHash(name.substr(8))) return "plugins_" + name.substr(8);
+    return "";
+}
+
+std::string sha256Of(const std::vector<uint8_t>& b) {
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+    mbedtls_sha256_starts(&ctx, 0);
+    mbedtls_sha256_update(&ctx, b.data(), b.size());
+    unsigned char out[32];
+    mbedtls_sha256_finish(&ctx, out);
+    mbedtls_sha256_free(&ctx);
+    static const char* hex = "0123456789abcdef";
+    std::string s;
+    for (unsigned char c : out) s += {hex[c >> 4], hex[c & 15]};
+    return s;
 }
 
 }  // namespace
@@ -347,6 +371,15 @@ bool SongFolders::write(const Chunk& c, bool& done, bool& skipped, std::string& 
         return done = true;
     }
 
+    if (c.kind == "part") {
+        const std::string flat = partName(c.name);
+        if (flat.empty()) return error = "Togeda doesn't know that part of a project file.", false;
+        const fs::path parts = dir / ".togeda-parts";
+        fs::create_directories(parts, ec);
+        if (!appendTo(parts / flat, c.offset, c.data)) return error = "Togeda can't write the project file.", false;
+        if (c.offset + c.data.size() == c.size) done = true;
+        return true;
+    }
     if (c.kind != "audio" || !isHash(c.hash)) return error = "Togeda doesn't know that kind of file.", false;
     const fs::path audioDir = dir / "Audio Files";
     if (c.offset == 0) {
@@ -407,6 +440,86 @@ fs::path SongFolders::placeAudio(const std::string& project, const fs::path& fro
     s.audio[hash] = name;
     save();
     return audioDir / name;
+}
+
+// ---------- The .togeda written by the app (rec 21) ----------
+
+std::vector<std::string> SongFolders::partsNeed(const std::string& project, const std::vector<std::string>& plugins) {
+    const auto it = songs_.find(project);
+    if (it == songs_.end()) return plugins;
+    Song& s = it->second;
+    std::error_code ec;
+    fs::remove_all(root_ / s.folder / ".togeda-parts", ec);
+    const fs::path f = songFile(s);
+    const auto t = fs::last_write_time(f, ec);
+    const int64_t time = ec ? 0 : int64_t(t.time_since_epoch().count());
+    const uint64_t size = ec ? 0 : uint64_t(fs::file_size(f, ec));
+    if (!time || time != s.keptTime || size != s.keptSize) {
+        // Not the file this app last wrote: what's in it, each setting checked against its name.
+        s.kept.clear();
+        std::vector<ZipEntry> entries;
+        if (time && zipList(f, entries))
+            for (const auto& e : entries) {
+                std::vector<uint8_t> b;
+                if (e.name.rfind("plugins/", 0) == 0 && isHash(e.name.substr(8)) && zipRead(f, e, b) && sha256Of(b) == e.name.substr(8))
+                    s.kept.insert(e.name.substr(8));
+            }
+        s.keptTime = time, s.keptSize = size;
+    }
+    std::vector<std::string> need;
+    for (const auto& h : plugins)
+        if (isHash(h) && !s.kept.count(h)) need.push_back(h);
+    return need;
+}
+
+bool SongFolders::assemble(const std::string& project, const std::string& name, bool comments, const std::vector<std::string>& plugins,
+                           std::string& error) {
+    const auto it = songs_.find(project);
+    if (it == songs_.end()) return error = "Open the project's folder first.", false;
+    Song& s = it->second;
+    const fs::path dir = root_ / s.folder, parts = dir / ".togeda-parts", old = songFile(s), part = dir / ("." + s.folder + ".togeda.part");
+    std::error_code ec;
+    if (!fs::is_regular_file(parts / "song.loro", ec)) return error = "The project file's parts didn't all come.", false;
+    if (comments && !fs::is_regular_file(parts / "comments.loro", ec)) return error = "The project file's parts didn't all come.", false;
+    std::vector<ZipEntry> entries;
+    if (fs::is_regular_file(old, ec)) zipList(old, entries);
+    const auto size = [&](const fs::path& p) { std::error_code e2; return uint64_t(fs::file_size(p, e2)); };
+    bool ok;
+    {
+        ZipWriter zip(part);
+        nlohmann::json info = {{"format", 1}, {"project", project}, {"name", name},
+                               {"at", int64_t(now() * 1000)}};
+        const std::string head = info.dump();
+        ok = zip.add("togeda.json", std::vector<uint8_t>(head.begin(), head.end())) &&
+             zip.addFile("song.loro", parts / "song.loro", 0, size(parts / "song.loro")) &&
+             (!comments || zip.addFile("comments.loro", parts / "comments.loro", 0, size(parts / "comments.loro")));
+        for (const auto& h : plugins) {
+            if (!ok) break;
+            if (!isHash(h)) continue;
+            const fs::path sent = parts / ("plugins_" + h);
+            if (fs::is_regular_file(sent, ec)) {
+                if (sha256File(sent) != h) return fs::remove(part, ec), error = "A plug-in setting didn't match its hash. Save again.", false;
+                ok = zip.addFile("plugins/" + h, sent, 0, size(sent));
+                continue;
+            }
+            const auto e = std::find_if(entries.begin(), entries.end(), [&](const ZipEntry& x) { return x.name == "plugins/" + h; });
+            if (e == entries.end() || !s.kept.count(h)) return fs::remove(part, ec), error = "A plug-in setting is missing. Save again.", false;
+            ok = zip.addFile("plugins/" + h, old, e->at, e->size);
+        }
+        ok = ok && zip.finish();
+    }
+    if (!ok) return fs::remove(part, ec), error = "Togeda can't write the project file.", false;
+    fs::rename(part, old, ec);
+    if (ec) return fs::remove(part, ec), error = "Togeda can't put the project file in place.", false;
+    fs::remove_all(parts, ec);
+    markSeen(s);
+    s.kept.clear();
+    for (const auto& h : plugins)
+        if (isHash(h)) s.kept.insert(h);
+    s.keptTime = s.seenTime, s.keptSize = s.seenSize;
+    backup(s);
+    save();
+    return true;
 }
 
 // ---------- Edits from outside the window ----------

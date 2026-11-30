@@ -301,6 +301,24 @@ export async function pictureInApp(bridge: BridgeClient, project: string, pictur
   }
 }
 
+/**
+ * Share Copy made by the app (rec 19, mac/ShareVideo.mm): the picture at w×h, H.264 at `bitrate`, a keyframe each
+ * second, every frame at its own time, no sound, as ./video-worker.ts copy makes it.
+ */
+export async function copyInApp(bridge: BridgeClient, project: string, picture: string, o: { w: number; h: number; bitrate: number; fps: number },
+  progress: (p: number) => void): Promise<{ blob: Blob; hash: string; size: number; w: number; h: number; codec: string }> {
+  const done = await bridge.exportRun({ t: "pictureRead", project, picture, read: "copy", ...o }, progress);
+  if (done.error) throw new Error(done.error);
+  const f = done.files[0];
+  if (!f?.hash) throw new Error("the app sent no copy");
+  try {
+    const b = await bridge.openRead(f.token);
+    return { blob: new Blob([b as BlobPart], { type: "video/mp4" }), hash: f.hash, size: b.length, w: f.w ?? o.w, h: f.h ?? o.h, codec: "avc1.640028" };
+  } finally {
+    bridge.send({ t: "exportDiscard", tokens: [f.token] });
+  }
+}
+
 /** The picture's guide track, made by the app in the project's Audio Files; null when it has no sound. */
 export async function guideInApp(bridge: BridgeClient, project: string, picture: string, name: string, progress: (p: number) => void): Promise<File | null> {
   const done = await bridge.exportRun({ t: "pictureRead", project, picture, read: "sound", name }, progress);

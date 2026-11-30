@@ -58,9 +58,14 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
         AVURLAsset* picture = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:ns(j.picture)] options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
         AVAssetTrack* vtrack = [picture tracksWithMediaType:AVMediaTypeVideo].firstObject;
         if (!vtrack) return fail("the picture has no video the Mac can read");
-        AVURLAsset* mix = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:ns(j.wav)] options:nil];
-        AVAssetTrack* atrack = [mix tracksWithMediaType:AVMediaTypeAudio].firstObject;
-        if (!atrack) return fail("the mix can't be read");
+        // Share Copy (rec 19) has no sound: the song is the sound.
+        const bool withAudio = !j.wav.empty();
+        AVURLAsset* mix = withAudio ? [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:ns(j.wav)] options:nil] : nil;
+        AVAssetTrack* atrack = withAudio ? [mix tracksWithMediaType:AVMediaTypeAudio].firstObject : nil;
+        if (withAudio && !atrack) return fail("the mix can't be read");
+        // Every frame (count 0): as many as the picture has, as far as its length says.
+        const int64_t count = j.count > 0 ? j.count : INT64_MAX;
+        const double expected = j.count > 0 ? double(j.count) : std::max(1.0, std::ceil(CMTimeGetSeconds(picture.duration) * j.fps));
 
         NSError* e = nil;
         // The picture from a little before the stretch (the decoder starts at the keyframe before anyway).
@@ -73,14 +78,17 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
                              outputSettings:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)}];
         vout.alwaysCopiesSampleData = NO;
         [vread addOutput:vout];
-        AVAssetReader* aread = [AVAssetReader assetReaderWithAsset:mix error:&e];
-        if (!aread) return fail("can't read the mix");
+        AVAssetReader* aread = withAudio ? [AVAssetReader assetReaderWithAsset:mix error:&e] : nil;
+        if (withAudio && !aread) return fail("can't read the mix");
         const double rate = 48000;
-        AVAssetReaderTrackOutput* aout = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:atrack outputSettings:@{
-            AVFormatIDKey : @(kAudioFormatLinearPCM), AVLinearPCMIsFloatKey : @YES, AVLinearPCMBitDepthKey : @32,
-            AVLinearPCMIsNonInterleaved : @NO, AVLinearPCMIsBigEndianKey : @NO, AVSampleRateKey : @(rate), AVNumberOfChannelsKey : @2,
-        }];
-        [aread addOutput:aout];
+        AVAssetReaderTrackOutput* aout = nil;
+        if (withAudio) {
+            aout = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:atrack outputSettings:@{
+                AVFormatIDKey : @(kAudioFormatLinearPCM), AVLinearPCMIsFloatKey : @YES, AVLinearPCMBitDepthKey : @32,
+                AVLinearPCMIsNonInterleaved : @NO, AVLinearPCMIsBigEndianKey : @NO, AVSampleRateKey : @(rate), AVNumberOfChannelsKey : @2,
+            }];
+            [aread addOutput:aout];
+        }
 
         AVAssetWriter* writer = [AVAssetWriter assetWriterWithURL:outUrl fileType:AVFileTypeMPEG4 error:&e];
         if (!writer) return fail("can't write the video");
@@ -90,7 +98,7 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
             AVVideoHeightKey : @(j.h),
             AVVideoCompressionPropertiesKey : @{
                 AVVideoAverageBitRateKey : @(j.bitrate),
-                AVVideoMaxKeyFrameIntervalKey : @(std::max(1L, std::lround(j.fps * 2))),
+                AVVideoMaxKeyFrameIntervalKey : @(std::max(1L, std::lround(j.fps * j.keySecs))),
                 AVVideoProfileLevelKey : AVVideoProfileLevelH264HighAutoLevel,
                 AVVideoExpectedSourceFrameRateKey : @(j.fps),
             },
@@ -105,15 +113,17 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
                                        }];
         AudioChannelLayout stereo{};
         stereo.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo;
-        AVAssetWriterInput* ain = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio outputSettings:@{
+        AVAssetWriterInput* ain = withAudio ? [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio outputSettings:@{
             AVFormatIDKey : @(kAudioFormatMPEG4AAC), AVSampleRateKey : @(rate), AVNumberOfChannelsKey : @2, AVEncoderBitRateKey : @256000,
             AVChannelLayoutKey : [NSData dataWithBytes:&stereo length:sizeof stereo],
-        }];
+        }] : nil;
         ain.expectsMediaDataInRealTime = NO;
-        if (![writer canAddInput:vin] || ![writer canAddInput:ain]) return fail("the Mac can't make H.264 and AAC at this size");
+        if (![writer canAddInput:vin] || (ain && ![writer canAddInput:ain])) return fail("the Mac can't make H.264 and AAC at this size");
         [writer addInput:vin];
-        [writer addInput:ain];
-        if (![vread startReading] || ![aread startReading]) return fail("can't read the picture or the mix");
+        if (ain) [writer addInput:ain];
+        // Fast start: the index first, so a copy streams from the start (the page's muxer does the same).
+        writer.shouldOptimizeForNetworkUse = YES;
+        if (![vread startReading] || (aread && ![aread startReading])) return fail("can't read the picture or the mix");
         if (![writer startWriting]) return fail("can't write the video");
         [writer startSessionAtSourceTime:kCMTimeZero];
 
@@ -142,7 +152,7 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
         };
 
         int64_t made = 0;
-        bool have = false, audioDone = false;
+        bool have = false, audioDone = !withAudio;
         std::string failed;
         // One slot of the file: the picture now, the burn-in on it, at frame `at`'s time.
         const auto slot = [&](int64_t at) -> bool {
@@ -197,14 +207,14 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
         };
         double lastTold = 0;
         int64_t shownUntil = 0;  // the slot after the last frame read stops showing
-        while (made < j.count && failed.empty()) {
+        while (made < count && failed.empty()) {
             if (cancel.load()) break;
             CMSampleBufferRef s = [vout copyNextSampleBuffer];
             if (!s) {
                 if (vread.status == AVAssetReaderStatusFailed) failed = "can't read the picture";
                 // The last frame shows for its own length: fill its slots.
                 else if (have)
-                    while (made < std::min(shownUntil, j.count) && slot(made)) ++made;
+                    while (made < std::min(shownUntil, count) && slot(made)) ++made;
                 break;
             }
             const double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(s));
@@ -221,7 +231,7 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
                 continue;
             }
             if (have && !late)
-                while (made < n && made < j.count && slot(made)) ++made;
+                while (made < n && made < count && slot(made)) ++made;
             // This frame, scaled into the picture.
             CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
             CGContextRef src = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(image), CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image), 8,
@@ -234,12 +244,12 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
             CFRelease(s);
             have = true;
             if (late) continue;
-            while (made <= n && made < j.count && slot(made)) ++made;  // its own slot (the first also fills any before it)
-            const double p = double(made) / double(j.count);
+            while (made <= n && made < count && slot(made)) ++made;  // its own slot (the first also fills any before it)
+            const double p = double(made) / expected;
             if (p - lastTold > 0.01) progress(std::min(0.99, lastTold = p));
         }
         if (cancel.load()) failed = "cancelled";
-        else if (failed.empty() && made < j.count)
+        else if (failed.empty() && j.count > 0 && made < j.count)
             failed = "the picture ended after " + std::to_string(made) + " of " + std::to_string(j.count) + " frames";
         [vread cancelReading];
         [vin markAsFinished];
@@ -267,7 +277,7 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
             CFRelease(a);
             if (!ok) failed = "the AAC encoder stopped";
         }
-        [aread cancelReading];
+        if (aread) [aread cancelReading];
         cleanup();
         if (!failed.empty()) {
             [writer cancelWriting];

@@ -58,7 +58,9 @@ from the same link: Togeda asks each of them first, naming who added it and the 
 computer and uploads it. That's about 180 MB for 20 minutes. Everyone in the
 project then sees the picture without hunting for the file. The copy keeps every frame,
 the frame rate and the start timecode, so spotting and sync stay
-frame-accurate. Your original stays on your computer.
+frame-accurate. Your original stays on your computer. In the Togeda app on
+a Mac, the app makes the copy with the Mac's own video encoder, so it's
+quick and works for any picture the Mac plays.
 
 - **Not Now** uploads nothing. Stop sharing later with **Stop Sharing the
   Picture…** in the track's menu.

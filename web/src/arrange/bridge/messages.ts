@@ -124,6 +124,8 @@ const message = z.discriminatedUnion("t", [
       channels: z.int(), peakDb: z.nullable(z.number()), overs: num, size: num,
       // Made for the project's Audio Files (Commit Track, Consolidate, Render with Plug-in in the app).
       hash: z.optional(z.string().check(z.regex(/^[0-9a-f]{64}$/))), frames: z.optional(num),
+      // Share Copy made in the app (pictureRead "copy"): its picture size.
+      w: z.optional(z.int()), h: z.optional(z.int()),
     })).check(z.maxLength(600)),
     loudness: z.optional(z.object({ lufs: z.nullable(z.number()), truePeak: z.nullable(z.number()), lra: num, samplePeak: z.nullable(z.number()) })),
     missing: z.optional(z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(5000))),
@@ -141,6 +143,9 @@ const message = z.discriminatedUnion("t", [
   // A file converted with Apple's decoders (rec 9): each piece taken (job), the last answers with the FLAC's token.
   z.object({ t: z.literal("audioConverted"), req: z.int(), job: z.int(), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))), size: z.optional(num) }),
   // Save to Computer in the window (rec 14): the sound copied into Bounced Files.
+  z.object({ t: z.literal("nativeMicCalibrated"), req: z.int(), ok: z.boolean(), frames: z.int(), error: z.optional(z.string().check(z.maxLength(400))) }),
+  z.object({ t: z.literal("songNeed"), req: z.int(), need: z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(10000)) }),
+  z.object({ t: z.literal("songAdopted"), req: z.int(), done: z.boolean() }),
   z.object({ t: z.literal("exportCopied"), req: z.int(), token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)), name: z.string().check(z.maxLength(500)) }),
   // An AAF's linked media found on disk (rec 15): read with openRead.
   z.object({ t: z.literal("linkedFile"), req: z.int(), token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)), name: z.string().check(z.maxLength(500)), size: num }),

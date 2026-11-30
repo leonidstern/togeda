@@ -772,6 +772,41 @@ page checks and a fallback to the page's own way:
   with openRead and dropped with exportDiscard. voice.ts `VoiceRecorder.app`.
   No echo cancellation (the page's getUserMedia had it): headphones.
 
+### More in the app, part 3 (Leo 2026-11-30, "17,18,19,21,22")
+
+- **Imports from disk** (17): the app remembers every file the window was
+  handed (Import's picker, a drop on the web view through `TBWebView.dropped`,
+  folders 2 levels and 2000 entries deep, Places reads) by name and size
+  (`seenLocal`, newest 500). `songAdopt {project, hash, name, size}`
+  (`songAdopt`) copies a match into `.adopt-<hex>.part` in the folder,
+  checks its SHA-256 and places it like `songWrite` → `songAdopted {done}`;
+  `done: false` and songFolder.ts `writeAudio` sends the bytes as before. The
+  page still reads and decodes the file for its own storage and waveforms.
+- **The app writes the .togeda** (21): `songParts {project, plugins}`
+  (`songAssemble`) → `songNeed {need}`: the plug-in settings the current file
+  doesn't hold (checked by SHA-256 when the file changed since the app last
+  wrote it). The page sends those, song.loro and comments.loro as `songWrite`
+  kind `part`, then `songAssemble {project, name, comments, plugins}` →
+  `songWritten`. core/Zip.h writes the same stored ZIP as zipwrite.ts, taking
+  kept plug-in entries from the old file without reading them into the page.
+  Both answer "song-changed" when the file changed outside, as `songWrite`.
+- **Microphone in Native** (18): `setMic` gives the Bridge a HardwareHub on
+  the Mac's default input (mac/HardwareMac.cpp `CoreAudioMic`, inputs only,
+  its own `hardware.json` in the data folder's `mic/`; headless
+  `DAW_BRIDGE_MIC=hw` uses the loop hub). `nativeRec {mic: true}` records
+  it as `in` -1 (`nativeMic`); the page keeps one channel. `nativeMicCalibrate`
+  → `nativeMicCalibrated {frames}`: NativeEngine `click` plays a 5 ms 1 kHz
+  beep (`kClickFrames`) at a known host time, the hub's `frameAt` maps it,
+  and the first threshold crossing, refined against the beep, sets
+  `setRoundTrip`.
+- **Share Copy** (19): `pictureRead {read: "copy", w, h, bitrate, fps}`
+  runs ShareVideo with no WAV (`wav` empty: picture only, `count` 0: every
+  frame, `keySecs` 1) into `copy.mp4` → a `temp` offer with `w`, `h`, `size`,
+  `hash`; nativeExport.ts `copyInApp`, video.ts `shareCopy` (the worker's
+  WebCodecs only when the app can't).
+- **Main's meters** (22) were already the app's in Native (`nativeMeters`);
+  engine.ts `peak()` no longer answers 0 while the web engine isn't loaded.
+
 ## Drum kits in AUSampler (Leo 2026-11-30, sample cutting pick 5)
 
 A Togeda kit is Apple's AUSampler (`AU:aumu:samp:appl`) whose state is an XML

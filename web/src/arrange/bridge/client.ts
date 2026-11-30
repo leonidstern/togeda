@@ -130,6 +130,15 @@ const ASKING_MS = 120_000; // the prompt is open: the socket waits for the answe
 export interface AppUpload { project: string; hash: string; upload: string; token: string; size: number; multipart: boolean; partSize: number; edge: string; api: string }
 export type AppUploadState = Extract<BridgeMessage, { t: "uploads" }>["items"][number];
 
+/** Base64 to bytes: the browser's own decoder where it has one (Safari 18.2, Chrome 140), else atob. */
+function fromB64(s: string): Uint8Array {
+  const native = (Uint8Array as unknown as { fromBase64?: (s: string) => Uint8Array }).fromBase64;
+  if (native) return native(s);
+  const bin = atob(s), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
 export class BridgeClient {
   state: BridgeState = "off";
   message = "";
@@ -738,8 +747,7 @@ export class BridgeClient {
     for (let offset = 0, size = 1; offset < size;) {
       const m = await this.request({ t: "read", place, path, offset });
       if (m.t !== "file" || m.offset !== offset) throw new Error(`${BRIDGE_START} sent the wrong part of the file.`);
-      const bin = atob(m.data), bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const bytes = fromB64(m.data);
       parts.push(bytes);
       size = m.size;
       offset += bytes.length;
@@ -842,7 +850,31 @@ export class BridgeClient {
     this.send({ t: "agentStop", thread });
   }
   /** One piece of a file in the song's folder; whether the file is now in place, or was there already. */
-  async songWrite(piece: { project: string; kind: "song" | "audio"; hash?: string; name?: string; offset: number; size: number; data: string }): Promise<{ done: boolean; skipped: boolean }> {
+  /**
+   * Imports straight from disk (rec 17): a sound the window took from the Finder, File › Import or Places goes into
+   * the project's Audio Files from where it is on disk. False when the app can't (not seen there, an older app):
+   * the page sends it with songWrite then.
+   */
+  async songAdopt(project: string, hash: string, name: string, size: number): Promise<boolean> {
+    if (this.state !== "ready" || !this.can.has("songAdopt")) return false;
+    const m = await this.request({ t: "songAdopt", project, hash, name, size }, 300_000).catch(() => null);
+    return m?.t === "songAdopted" && m.done;
+  }
+  /**
+   * The .togeda written by the app (rec 21): which of the song's plug-in settings it must be sent (the rest are in
+   * the song file now). Starts a new set of parts. Throws with code "song-changed" when another writer changed it.
+   */
+  async songParts(project: string, plugins: string[]): Promise<string[]> {
+    const m = await this.request({ t: "songParts", project, plugins }, 30_000);
+    if (m.t !== "songNeed") throw new Error(`${BRIDGE_START} sent something else.`);
+    return m.need;
+  }
+  /** The parts sent (songWrite kind "part"): the app writes the song file from them and the settings it holds. */
+  async songAssemble(project: string, name: string, comments: boolean, plugins: string[]): Promise<void> {
+    const m = await this.request({ t: "songAssemble", project, name, comments, plugins }, 60_000);
+    if (m.t !== "songWritten" || !m.done) throw new Error(`${BRIDGE_START} sent something else.`);
+  }
+  async songWrite(piece: { project: string; kind: "song" | "audio" | "part"; hash?: string; name?: string; offset: number; size: number; data: string }): Promise<{ done: boolean; skipped: boolean }> {
     const m = await this.request({ t: "songWrite", ...piece }, 30_000);
     // A refusal comes as an error with its code: "song-changed" when the file changed outside the window (songCheck first).
     if (m.t !== "songWritten") throw new Error(`${BRIDGE_START} sent something else.`);
@@ -863,8 +895,7 @@ export class BridgeClient {
     for (let offset = 0, size = 1; offset < size;) {
       const m = await this.request({ t: "openRead", token, ...(audio ? { audio } : {}), offset }, 30_000);
       if (m.t !== "openFile" || m.offset !== offset) throw new Error(`${BRIDGE_START} sent the wrong part of the file.`);
-      const bin = atob(m.data), bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const bytes = fromB64(m.data);
       parts.push(bytes);
       total += bytes.length;
       size = m.size;
@@ -887,8 +918,7 @@ export class BridgeClient {
     for (let offset = 0, size = 1; offset < size;) {
       const m = await this.request({ t: "songQuick", project, hash, offset }, 120_000).catch(() => null);
       if (m?.t !== "songQuick" || m.offset !== offset) return null;
-      const bin = atob(m.data), bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const bytes = fromB64(m.data);
       parts.push(bytes);
       total += bytes.length;
       size = m.size;
@@ -958,9 +988,19 @@ export class BridgeClient {
     });
   }
   /** Recording in Native: a take of an engine track's output ({track}) or an interface input pair ({pair}) from the next block that plays. */
-  async nativeRecord(from: { track: number } | { pair: number }): Promise<void> {
+  async nativeRecord(from: { track: number } | { pair: number } | { mic: true }): Promise<void> {
     const m = await this.request({ t: "nativeRec", ...from }, 5000);
     if (m.t !== "nativeRec") throw new Error(m.t === "error" && m.message ? m.message : `${BRIDGE_START} didn't start recording.`);
+  }
+  /**
+   * Calibrate for the microphone in Native (rec 18): a beep out of the Mac's output into its microphone; the round
+   * trip in frames, kept by the app for that input and buffer. Throws the app's sentence when it couldn't hear it.
+   */
+  async nativeMicCalibrate(): Promise<number> {
+    const m = await this.request({ t: "nativeMicCalibrate" }, 10_000);
+    if (m.t !== "nativeMicCalibrated") throw new Error(`${BRIDGE_START} didn't calibrate.`);
+    if (!m.ok) throw new Error(m.error ?? "it didn't hear the beep");
+    return m.frames;
   }
   /** Stops it: where the take starts in the song (frames) and its stereo samples, interleaved. */
   async nativeRecordStop(): Promise<{ start: number; pcm: Float32Array; lost: boolean }> {

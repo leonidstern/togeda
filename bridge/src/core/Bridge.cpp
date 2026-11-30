@@ -604,11 +604,32 @@ bool isMovie(const fs::path& f) {
 }
 }  // namespace
 
+void Bridge::seenLocal(const fs::path& file) {
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec)) return;
+    const uint64_t size = fs::file_size(file, ec);
+    if (ec || size == 0) return;
+    const std::string key = u8(file.filename()) + "\n" + std::to_string(size);
+    local_.erase(std::remove_if(local_.begin(), local_.end(), [&](const auto& e) { return e.second == file; }), local_.end());
+    local_.emplace_back(key, file);
+    if (local_.size() > 500) local_.erase(local_.begin(), local_.begin() + std::ptrdiff_t(local_.size() - 500));
+}
+
 void Bridge::picked(const std::vector<fs::path>& files) {
     bool any = false;
     std::string last;
     for (const auto& f : files) {
         std::error_code ec;
+        if (fs::is_directory(f, ec)) {  // a dropped folder: the sounds in it (two levels, as the page reads them)
+            int n = 0;
+            for (auto it = fs::recursive_directory_iterator(f, fs::directory_options::skip_permission_denied, ec);
+                 !ec && it != fs::recursive_directory_iterator() && n < 2000; it.increment(ec), n++) {
+                if (it.depth() > 1) it.disable_recursion_pending();
+                if (it->is_regular_file(ec)) seenLocal(it->path());
+            }
+            continue;
+        }
+        seenLocal(f);
         if (!isMovie(f) || !fs::is_regular_file(f, ec)) continue;
         // Kept per project (the window's, when one is open), so two projects' Cut.mov stay apart.
         last = songProject_.empty() ? u8(f.filename()) : songProject_ + "/" + u8(f.filename());
@@ -761,6 +782,9 @@ void Bridge::onOpen(Connection::Ptr c) {
                    if (songs_) can.push_back("exportCopy");     // Save to Computer into Bounced Files (rec 14)
                    if (songs_ && platform_.decodeAudio) can.push_back("audioConvert");  // Apple's decoders (rec 9)
                    if (songs_ && platform_.voiceStart) can.push_back("voiceRecord");    // voice notes by the app (rec 16)
+                   if (songs_) can.push_back("songAdopt");    // imports copied into Audio Files from the disk (rec 17)
+                   if (songs_) can.push_back("songAssemble"); // the .togeda written here from its parts (rec 21)
+                   if (mic_ && native_) can.push_back("nativeMic");  // the microphone recorded in Native (rec 18)
                    return can;
                }()}});
     if (platform_.changed) platform_.changed();
@@ -1388,6 +1412,7 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
     }
     // One chunk per request, so a big file never piles up in the socket.
     const double offset = num(msg, "offset", 0);
+    if (offset == 0) seenLocal(real);  // the project's copy comes straight from here (songAdopt, rec 17)
     std::vector<uint8_t> data;
     uint64_t size = 0;
     if (offset < 0 || offset > double(kMaxPlaceFile) || !readPlaceChunk(real, uint64_t(offset), kPlaceChunk, data, size))
@@ -1548,6 +1573,13 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeRec") {
         const int track = int(whole(msg, "track", -1, -1, 1 << 20)), pair = int(whole(msg, "pair", -1, -1, 1 << 20));
         std::string error;
+        // The microphone (rec 18): the Mac's input, its first channel the take (the page keeps it mono).
+        if (flag(msg, "mic")) {
+            if (!mic_) return fail("native", "This version of the app can't record the microphone."), true;
+            if (!native_->recordStart(-1, 0, mic_, mic_->roundTrip(), error))
+                return send(s, {{"t", "error"}, {"code", "native"}, {"for", t}, {"message", error}, {"req", req}}), true;
+            return send(s, {{"t", "nativeRec"}, {"on", true}, {"req", req}}), true;
+        }
         if (track < 0 && !hardware_) return fail("native", "Recording from the interface needs its Hardware Interface (Audio menu)."), true;
         if (!native_->recordStart(track, pair, track < 0 ? hardware_ : nullptr, hardware_ ? hardware_->roundTrip() : 0, error))
             return send(s, {{"t", "error"}, {"code", "native"}, {"for", t}, {"message", error}, {"req", req}}), true;
@@ -1577,6 +1609,71 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         return true;
     }
     if (t == "nativeLoudReset") return native_->resetLoudness(), true;
+    // Calibrate for the microphone in Native (rec 18): a beep out of the Mac's output (Native plays it) into the
+    // microphone, its round trip kept for that input and buffer size, as Calibrate keeps the interface's.
+    //   nativeMicCalibrate  ->  nativeMicCalibrated {ok, frames, error?}
+    if (t == "nativeMicCalibrate") {
+        if (!mic_) return fail("native", "This version of the app can't record the microphone."), true;
+        auto mic = mic_;
+        mic->retain();
+        std::weak_ptr<Session> weak = sp;
+        std::thread([weak, onMain = onMain_, mic, req, this] {
+            int frames = 0;
+            std::string error;
+            for (int i = 0; i < 150 && !mic->running(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            if (!mic->running()) error = "The microphone didn't open.";
+            else {
+                constexpr int kRate = HardwareHub::kRate, quiet = kRate / 20, span = kRate;
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));  // a little of the room first
+                auto heard = std::make_shared<std::atomic<uint64_t>>(0);
+                onMain([this, heard] {
+                    if (native_) native_->click(heard);
+                });
+                uint64_t host = 0;
+                for (int i = 0; i < 100 && !(host = heard->load()); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                if (!host) error = "Native isn't playing: Audio menu › Try Native.";
+                else {
+                    const int64_t x = mic->frameAt(host);
+                    if (!mic->waitUntil(x + span, 3000)) error = "The microphone stopped.";
+                    else {
+                        std::vector<float> l(size_t(span + quiet)), r(size_t(span + quiet));
+                        mic->read(0, x - quiet, l.data(), r.data(), span + quiet);
+                        float noise = 0, peak = 0;
+                        for (int i = 0; i < quiet; ++i) noise = std::max(noise, std::fabs(l[size_t(i)]));
+                        for (int i = quiet; i < span + quiet; ++i) peak = std::max(peak, std::fabs(l[size_t(i)]));
+                        if (peak < std::max(0.003f, noise * 4)) error = "The microphone didn't hear the beep. Turn the speakers up, or connect the output to the input with a cable.";
+                        else {
+                            const float threshold = std::max(noise * 3, peak * 0.25f);
+                            int first = quiet;
+                            while (first < span + quiet && std::fabs(l[size_t(first)]) < threshold) ++first;
+                            // To the sample: where the beep (NativeEngine::click) lines up best around that crossing.
+                            constexpr int kBeep = NativeEngine::kClickFrames;
+                            float beep[kBeep];
+                            for (int i = 0; i < kBeep; ++i)
+                                beep[i] = (1.0f - float(i) / kBeep) * std::sin(6.2831853f * 1000.0f * float(i) / float(kRate));
+                            double best = -1;
+                            frames = first - quiet;
+                            for (int at = std::max(0, first - 2 * kBeep); at <= first && at + kBeep <= span + quiet; ++at) {
+                                double c = 0;
+                                for (int i = 0; i < kBeep; ++i) c += double(beep[i]) * l[size_t(at + i)];
+                                if (std::fabs(c) > best) best = std::fabs(c), frames = at - quiet;
+                            }
+                            mic->setRoundTrip(std::max(0, frames));
+                        }
+                    }
+                }
+            }
+            mic->release();
+            onMain([this, weak, frames, error, req] {
+                auto s2 = weak.lock();
+                if (!s2) return;
+                json m = {{"t", "nativeMicCalibrated"}, {"ok", error.empty()}, {"frames", frames}, {"req", req}};
+                if (!error.empty()) m["error"] = error;
+                send(*s2, m);
+            });
+        }).detach();
+        return true;
+    }
     return fail("unsupported", kAppStart + " doesn't know " + t + ".");
 }
 
@@ -1705,7 +1802,8 @@ bool plainName(const std::string& n) {
 
 bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json& msg) {
     if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose" && t != "songMove" && t != "songLock" &&
-        t != "songCheck" && t != "songPicture" && t != "songDownload" && t != "songPlayableCopy" && t != "songInboxDone" && t != "songRelink" && t != "songDirty" && t != "songEvent")
+        t != "songCheck" && t != "songPicture" && t != "songDownload" && t != "songPlayableCopy" && t != "songInboxDone" && t != "songRelink" && t != "songDirty" && t != "songEvent" &&
+        t != "songAdopt" && t != "songParts" && t != "songAssemble")
         return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
@@ -1927,6 +2025,53 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
             });
         return true;
     }
+    // Imports straight from disk (Leo 2026-11-30, rec 17): a sound the window took from the Finder, File › Import or
+    // Places goes into Audio Files from where it is, not back through the page. Only a file seen there (seenLocal)
+    // with that name and size, and only when its bytes are the hash.
+    //   songAdopt {project, hash, name, size}  ->  songAdopted {done}  (false: send it as songWrite pieces)
+    if (t == "songAdopt") {
+        const std::string hash = str(msg, "hash", 64), name = str(msg, "name", 500);
+        const double size = num(msg, "size", -1);
+        const fs::path folder = songs_->folder(project);
+        json r = {{"t", "songAdopted"}, {"req", req}, {"done", false}};
+        const bool sha = hash.size() == 64 && std::all_of(hash.begin(), hash.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+        if (folder.empty() || !sha || size <= 0) return send(s, r), true;
+        const auto have = songs_->have(project);
+        if (std::find(have.begin(), have.end(), hash) != have.end()) return r["done"] = true, send(s, r), true;
+        std::vector<fs::path> from;
+        const std::string key = name + "\n" + std::to_string(uint64_t(size));
+        for (auto it = local_.rbegin(); it != local_.rend(); ++it)
+            if (it->first == key) from.push_back(it->second);
+        if (from.empty()) return send(s, r), true;
+        auto onMain = onMain_;
+        const int conn = s.conn->id;
+        std::thread([this, onMain, conn, from, folder, hash, name, project, req] {
+            audio_priority::userInitiated();
+            fs::path tmp;
+            for (const auto& f : from) {
+                std::error_code ec;
+                tmp = folder / (".adopt-" + randomHex(8) + ".part");
+                // A copy first (a clone on APFS: instant), then its hash: the file can't change between the two.
+                if (!fs::copy_file(f, tmp, fs::copy_options::overwrite_existing, ec) || ec || sha256File(tmp) != hash) {
+                    fs::remove(tmp, ec);
+                    tmp.clear();
+                    continue;
+                }
+                break;
+            }
+            onMain([this, conn, tmp, hash, name, project, req] {
+                json m = {{"t", "songAdopted"}, {"req", req}, {"done", false}};
+                std::error_code ec;
+                if (!tmp.empty()) {
+                    std::string error;
+                    if (songs_ && !songs_->placeAudio(project, tmp, hash, name, error).empty()) m["done"] = true;
+                    else fs::remove(tmp, ec);
+                }
+                if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, m);
+            });
+        }).detach();
+        return true;
+    }
     if (t == "songReveal") {
         const fs::path dir = songs_->folder(project);
         if (!dir.empty() && platform_.reveal) platform_.reveal(dir.string());
@@ -1950,6 +2095,24 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         return send(s, {{"t", "song"}, {"req", req}, {"project", project}, {"folder", dir.string()}, {"have", songs_->have(project)},
                         {"locked", songs_->locked(project)}}),
                true;
+    }
+    // The .togeda written by the app (Leo 2026-11-30, rec 21): the window sends the song and its comments as parts,
+    // and only the plug-in settings the song file here doesn't hold yet; the app writes the file from them.
+    //   songParts {project, plugins: [sha256...]}  ->  songNeed {need: [sha256...]}  (starts a new set of parts)
+    //   songWrite {kind: "part", name: "song.loro" | "comments.loro" | "plugins/<sha256>", ...pieces}
+    //   songAssemble {project, name, comments, plugins}  ->  songWritten {done}
+    if (t == "songParts" || t == "songAssemble") {
+        if (songs_->folder(project).empty()) return fail("song-folder", "Open the project's folder first.");
+        // Another writer changed the song file: the window brings that in first (songCheck), then writes.
+        if (songs_->changedOutside(project)) return fail("song-changed", "The project file changed outside Togeda.");
+        std::vector<std::string> plugins;
+        if (msg.contains("plugins") && msg["plugins"].is_array())
+            for (const auto& h : msg["plugins"])
+                if (h.is_string() && h.get_ref<const std::string&>().size() == 64 && plugins.size() < 10000) plugins.push_back(h.get<std::string>());
+        if (t == "songParts") return send(s, {{"t", "songNeed"}, {"req", req}, {"need", songs_->partsNeed(project, plugins)}}), true;
+        std::string error;
+        if (!songs_->assemble(project, str(msg, "name", 500), flag(msg, "comments"), plugins, error)) return fail("song-folder", error);
+        return send(s, {{"t", "songWritten"}, {"req", req}, {"offset", 0}, {"done", true}}), true;
     }
     SongFolders::Chunk c;
     c.project = project;
@@ -3137,6 +3300,9 @@ bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, 
 //        [{key "prints", name, token, size, frames}] (togeda-picture --prints' file, read with openRead, then
 //        exportDiscard); sound puts the guide into the project's Audio Files: [{key "sound", name, token, hash,
 //        channels, rate, frames, size}], or error "none" when the picture has no sound. Runs beside an export.
+//   read "copy" (Share Copy, rec 19): the 720p copy collaborators play, made with the platform's encoder (ShareVideo.h:
+//   the picture only, every frame at its own time, a keyframe each second), {w, h, bitrate, fps} as the page's
+//   worker picks them: [{key "copy", name, token, hash, size}] (read with openRead, then exportDiscard).
 bool Bridge::pictureRead(const SessionPtr& sp, const json& msg, const json& req, const std::string& project) {
     Session& s = *sp;
     const auto fail = [&](const std::string& code, const std::string& text) {
@@ -3147,8 +3313,17 @@ bool Bridge::pictureRead(const SessionPtr& sp, const json& msg, const json& req,
     const auto pic = offers_.find(str(msg, "picture", 64));
     if (pic == offers_.end() || pic->second.kind != "picture") return fail("unknown", "The picture isn't in the project's folder.");
     const std::string what = str(msg, "read", 10);
-    if (what != "cuts" && what != "prints" && what != "sound") return fail("bad-request", "Read what?");
+    if (what != "cuts" && what != "prints" && what != "sound" && what != "copy") return fail("bad-request", "Read what?");
     if (what == "sound" && !platform_.pictureSound) return fail("unsupported", "This version of the app can't read a picture's sound.");
+    if (what == "copy" && !platform_.shareVideo) return fail("unsupported", "This version of the app can't make videos.");
+    ShareVideoJob copy;
+    if (what == "copy") {
+        copy.fps = std::clamp(finite(num(msg, "fps", 24), 24), 1.0, 240.0);
+        copy.w = int(whole(msg, "w", 1280, 16, 8192)) & ~1;
+        copy.h = int(whole(msg, "h", 720, 16, 8192)) & ~1;
+        copy.bitrate = int(whole(msg, "bitrate", 1200000, 100000, 50000000));
+        copy.keySecs = 1;
+    }
     std::string name;
     if (what == "sound") {
         name = str(msg, "name", 250);
@@ -3169,8 +3344,8 @@ bool Bridge::pictureRead(const SessionPtr& sp, const json& msg, const json& req,
     auto onMain = onMain_;
     const int conn = s.conn->id;
     const std::string movie = u8(pic->second.file);
-    std::thread([this, onMain, cancel, id, conn, project, dir, movie, what, name, from, to, cells = platform_.pictureCells,
-                 sound = platform_.pictureSound]() {
+    std::thread([this, onMain, cancel, id, conn, project, dir, movie, what, name, from, to, copy, cells = platform_.pictureCells,
+                 sound = platform_.pictureSound, encode = platform_.shareVideo]() mutable {
         audio_priority::utility();  // never takes time from sound (AudioPriority.h)
         auto last = std::make_shared<std::atomic<double>>(0);
         const auto progress = [&, last](double p) {
@@ -3184,7 +3359,19 @@ bool Bridge::pictureRead(const SessionPtr& sp, const json& msg, const json& req,
         json done = {{"t", "exportDone"}, {"job", id}, {"files", json::array()}};
         fs::path file;
         std::string hash;
-        if (what == "sound") {
+        if (what == "copy") {
+            file = dir / "copy.mp4";
+            copy.picture = movie;
+            copy.out = u8(file);
+            const std::string error = encode(copy, progress, *cancel);
+            if (!error.empty()) done["error"] = error;
+            else {
+                hash = sha256File(file, cancel.get());
+                std::error_code fec;
+                done["files"].push_back({{"key", "copy"}, {"w", copy.w}, {"h", copy.h}, {"size", uint64_t(fs::file_size(file, fec))},
+                                         {"hash", hash}, {"channels", 0}, {"peakDb", nullptr}, {"overs", 0}});
+            }
+        } else if (what == "sound") {
             file = dir / fs::u8path(name);
             const GuideOut g = readGuide(sound, movie, file, progress, *cancel);
             if (!g.error.empty()) done["error"] = g.error;
@@ -3225,7 +3412,7 @@ bool Bridge::pictureRead(const SessionPtr& sp, const json& msg, const json& req,
                         f["name"] = o.name, f["token"] = o.token, f["hash"] = hash;
                     }
                 } else {
-                    Offer o{randomHex(12), "temp", "prints.bin", file};
+                    Offer o{randomHex(12), "temp", u8(file.filename()), file};
                     offers_[o.token] = o;
                     f["name"] = o.name, f["token"] = o.token;
                 }

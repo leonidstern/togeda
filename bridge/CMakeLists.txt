@@ -155,6 +155,7 @@ add_library(daw_bridge_core STATIC
   src/core/RemoteHost.cpp
   src/core/ShmWait.cpp
   src/core/SongFolders.cpp
+  src/core/Zip.cpp
   src/core/PictureRead.cpp
   src/core/Uploads.cpp
   src/core/TestHost.cpp
