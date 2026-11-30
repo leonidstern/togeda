@@ -89,7 +89,15 @@ const message = z.discriminatedUnion("t", [
     have: z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(100_000)),
     /** Lock to This Mac (cloud upload pick 8); an older app says nothing. */
     locked: z.optional(z.boolean()),
+    /** The song this project is an alternative of (Alternatives/<name>/ in its folder), "" for none. */
+    altOf: z.optional(z.string().check(z.maxLength(100))),
   }),
+  // A song's alternatives, each with a token that reads its file (openRead); Combine into One Project; an
+  // alternative's folder to the Trash; the newest project offered to an empty window.
+  z.object({ t: z.literal("songAlts"), req: z.int(), alts: z.array(z.object({ project: id, name: str, token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)) })).check(z.maxLength(1000)) }),
+  z.object({ t: z.literal("songFolded"), req: z.int() }),
+  z.object({ t: z.literal("songForgot"), req: z.int() }),
+  z.object({ t: z.literal("songLatest"), req: z.int(), offered: z.boolean() }),
   // Stop Sharing's project took the folder; Lock to This Mac as it is now.
   z.object({ t: z.literal("songMoved"), req: z.int() }),
   z.object({ t: z.literal("songLocked"), req: z.int(), locked: z.boolean() }),

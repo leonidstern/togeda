@@ -337,8 +337,10 @@ struct Bridge::Session {
 
 Bridge::Bridge(BridgeOptions options, Platform platform)
     : options_(std::move(options)), platform_(std::move(platform)) {
-    if (!options_.songsDir.empty() && !options_.appOrigin.empty())
+    if (!options_.songsDir.empty() && !options_.appOrigin.empty()) {
         songs_ = std::make_unique<SongFolders>(options_.songsDir, options_.dataDir / "song-folders.json");
+        if (platform_.trash) songs_->trash = platform_.trash;  // the system's Trash (else <root>/.Trash)
+    }
     loadState();
     newCode();
     auto post = std::make_shared<std::function<void(std::function<void()>)>>(platform_.postMain);
@@ -753,6 +755,7 @@ void Bridge::onOpen(Connection::Ptr c) {
                    if (songs_ && platform_.shareVideo) can.push_back("exportVideo");
                    if (songs_) can.push_back("exportAudio");  // Commit, Consolidate, Render with Plug-in made here
                    if (songs_) can.push_back("exportSave");   // the page's own exports straight into Bounced Files
+                   if (songs_) can.push_back("songAlts");     // alternatives in a project's folder, Combine into One Project
                    if (songs_ && platform_.pictureCells) can.push_back("pictureRead");  // cuts, prints, guide (PictureRead.h)
                    return can;
                }()}});
@@ -1686,7 +1689,8 @@ bool plainName(const std::string& n) {
 
 bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json& msg) {
     if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose" && t != "songMove" && t != "songLock" &&
-        t != "songCheck" && t != "songPicture" && t != "songDownload" && t != "songPlayableCopy" && t != "songInboxDone" && t != "songRelink" && t != "songDirty" && t != "songEvent")
+        t != "songCheck" && t != "songPicture" && t != "songDownload" && t != "songPlayableCopy" && t != "songInboxDone" && t != "songRelink" && t != "songDirty" && t != "songEvent" &&
+        t != "songAlts" && t != "songFold" && t != "songForget" && t != "songLatest")
         return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
@@ -1920,7 +1924,8 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         if (!openedDir_.empty() && double(nowMs()) / 1000 - openedAt_ < 600 && songs_->folder(project).empty() &&
             (named == openedName_ || dirName.rfind(named, 0) == 0) && songs_->adopt(project, openedDir_, named))
             openedDir_.clear();
-        const fs::path dir = songs_->open(project, str(msg, "name", 500), error);
+        // An alternative (Leo 2026-11-30, version control recs): kept in its song's folder, Alternatives/<name>/.
+        const fs::path dir = songs_->open(project, str(msg, "name", 500), error, str(msg, "altOf", 100));
         if (dir.empty()) return fail("song-folder", error);
         songConn_ = s.conn->id;
         if (!songProject_.empty() && songProject_ != project) songs_->heartbeatEnd(songProject_);
@@ -1929,8 +1934,50 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         songDirty_ = true;   // until the window says it wrote
         if (platform_.songFolder) platform_.songFolder(dir.string());
         return send(s, {{"t", "song"}, {"req", req}, {"project", project}, {"folder", dir.string()}, {"have", songs_->have(project)},
-                        {"locked", songs_->locked(project)}}),
+                        {"locked", songs_->locked(project)}, {"altOf", songs_->altOf(project)}}),
                true;
+    }
+    //   songAlts {project}  ->  songAlts {alts: [{project, name, token}]}: the song's alternatives with a token that
+    //   reads each one's file (one an agent made there opens from it).
+    if (t == "songAlts") {
+        json alts = json::array();
+        for (const auto& a : songs_->alternatives(project)) {
+            Offer o{randomHex(12), "togeda", a.file.stem().string(), a.file};
+            offers_[o.token] = o;
+            alts.push_back({{"project", a.project}, {"name", a.name}, {"token", o.token}});
+        }
+        return send(s, {{"t", "songAlts"}, {"req", req}, {"alts", alts}}), true;
+    }
+    //   songFold {project, into, name}  ->  songFolded {}: Combine into One Project (SongFolders::fold).
+    if (t == "songFold") {
+        std::string error;
+        if (songProject_ == project) return fail("song-folder", "Open another project first: this one is open.");
+        if (!songs_->fold(project, str(msg, "into", 100), str(msg, "name", 500), error)) return fail("song-folder", error);
+        return send(s, {{"t", "songFolded"}, {"req", req}}), true;
+    }
+    //   songForget {project}  ->  songForgot {}: an alternative deleted for good: its folder to the Trash.
+    if (t == "songForget") {
+        std::string error;
+        if (!songs_->forget(project, error)) return fail("song-folder", error);
+        return send(s, {{"t", "songForgot"}, {"req", req}}), true;
+    }
+    //   songLatest {}  ->  songLatest {offered}: an empty window (no projects in its storage) opens the newest
+    //   project this Mac keeps a folder for, as a file opened from the Finder, instead of a new "Demo Song 2".
+    if (t == "songLatest") {
+        std::error_code ec;
+        fs::path best;
+        fs::file_time_type bestAt{};
+        for (const auto& top : fs::directory_iterator(songs_->root(), ec)) {
+            std::error_code e2;
+            const std::string name = top.path().filename().string();
+            if (name.empty() || name[0] == '.' || !top.is_directory(e2)) continue;
+            const fs::path f = top.path() / (name + ".togeda");
+            if (!fs::is_regular_file(f, e2)) continue;
+            const auto at = fs::last_write_time(f, e2);
+            if (!e2 && (best.empty() || at > bestAt)) best = f, bestAt = at;
+        }
+        if (!best.empty()) offerFile(best);
+        return send(s, {{"t", "songLatest"}, {"req", req}, {"offered", !best.empty()}}), true;
     }
     SongFolders::Chunk c;
     c.project = project;
@@ -1984,6 +2031,14 @@ bool readOpenedChunk(const fs::path& file, uint64_t offset, std::vector<uint8_t>
 }
 // A file the song's own Audio Files folder holds (directlyIn, above).
 bool inAudioFiles(const fs::path& dir, const fs::path& file) { return directlyIn(dir, file); }
+// The Audio Files beside a .togeda: an alternative's (<song>/Alternatives/<alt>/<alt>.togeda) are its song's.
+fs::path audioFilesOf(const fs::path& songFile) {
+    const fs::path dir = songFile.parent_path();
+    std::error_code ec;
+    if (dir.parent_path().filename() == "Alternatives" && fs::is_regular_file(dir / ".togeda-alt.json", ec))
+        return dir.parent_path().parent_path() / "Audio Files";
+    return dir / "Audio Files";
+}
 }  // namespace
 
 void Bridge::offerFile(const fs::path& given) {
@@ -2025,7 +2080,7 @@ bool Bridge::handleOpens(const SessionPtr& sp, const std::string& t, const json&
             const Offer& o = it->second;
             json audio = json::array();
             if (o.kind == "togeda") {
-                const fs::path dir = o.file.parent_path() / "Audio Files";
+                const fs::path dir = audioFilesOf(o.file);
                 size_t n = 0;
                 if (fs::is_directory(fs::symlink_status(dir, ec)))
                 for (const auto& e : fs::directory_iterator(dir, ec)) {
@@ -2052,7 +2107,7 @@ bool Bridge::handleOpens(const SessionPtr& sp, const std::string& t, const json&
         if (audio.find('/') != std::string::npos || audio.find('\\') != std::string::npos || audio == "." || audio == ".." ||
             audio[0] == '.' || it->second.kind != "togeda")
             return fail("unreadable", "Togeda can't read that file.");
-        const fs::path dir = file.parent_path() / "Audio Files";
+        const fs::path dir = audioFilesOf(file);
         file = dir / audio;
         if (!inAudioFiles(dir, file)) return fail("unreadable", "That audio file isn't there.");
     }

@@ -601,6 +601,11 @@ static NSString* projectPathIn(NSString* link) {
     p.reveal = [](const std::string& path) {
         [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:ns(path)] ]];
     };
+    // An alternative deleted for good, what Combine into One Project leaves of a folder: the Mac's Trash (Put Back works).
+    p.trash = [](const fs::path& path) {
+        NSError* error = nil;
+        return bool([NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:ns(path.string())] resultingItemURL:nil error:&error]);
+    };
     p.songFolder = [weakSelf](const std::string& path) {
         if (AppDelegate* s = weakSelf) s->_songFolder = path.empty() ? nil : ns(path);
         if (!path.empty()) [TBAppBasics noteSongFolder:ns(path)];  // File › Open Recent, the Dock menu

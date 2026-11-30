@@ -1553,6 +1553,17 @@ void reveal(const std::string& path) {
     }
 }
 
+// Platform::trash: the Recycle Bin (an alternative deleted for good, what Combine into One Project leaves).
+bool toRecycleBin(const fs::path& path) {
+    std::wstring from = path.wstring();
+    from.push_back(L'\0');  // a list of paths, ended by an empty one
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = FO_DELETE;
+    op.pFrom = from.c_str();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
+    return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
+}
+
 // The main thread didn't answer for 4 s: a line in hangs.log (as the Mac's watchdog).
 // Stopped and joined at exit (stopWatchdog): its wait ends at once on the event.
 std::thread gWatchdog;
@@ -1979,6 +1990,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     p.changed = [] { refresh(); };
     p.pickFolder = pickFolder;
     p.reveal = reveal;
+    p.trash = toRecycleBin;
     p.songFolder = [](const std::string& path) {
         gSongFolder = path;
         if (path.empty() || !gWindow) return;
