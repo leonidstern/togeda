@@ -1312,6 +1312,7 @@ dependencies = [
  "anyhow",
  "libc",
  "loro",
+ "serde",
  "serde_json",
  "sha2",
  "zip",

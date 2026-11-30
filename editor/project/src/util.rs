@@ -1,0 +1,74 @@
+//! Small helpers for reading Loro values the way the page does (JavaScript's rules for truthiness,
+//! rounding and the validators in peer.ts).
+use crate::peer::PEER;
+use crate::schema::{self, S};
+use loro::LoroValue;
+use serde_json::Value;
+
+pub type V = LoroValue;
+
+pub fn mget<'a>(v: &'a V, k: &str) -> Option<&'a V> {
+    if let V::Map(m) = v { m.get(k) } else { None }
+}
+pub fn mkeys(v: &V) -> Vec<&String> {
+    if let V::Map(m) = v { m.iter().map(|(k, _)| k).collect() } else { vec![] }
+}
+pub fn is_map(v: Option<&V>) -> bool { matches!(v, Some(V::Map(_))) }
+pub fn json(v: &V) -> Value { serde_json::to_value(v).unwrap_or(Value::Null) }
+pub fn num(v: Option<&V>) -> Option<f64> {
+    match v? { V::Double(d) => Some(*d), V::I64(i) => Some(*i as f64), _ => None }
+}
+pub fn text(v: Option<&V>) -> Option<String> {
+    if let V::String(s) = v? { Some(s.to_string()) } else { None }
+}
+/// `x === true`.
+pub fn is_true(v: Option<&V>) -> bool { matches!(v, Some(V::Bool(true))) }
+/// JavaScript truthiness.
+pub fn truthy(v: Option<&V>) -> bool {
+    match v {
+        None | Some(V::Null) => false,
+        Some(V::Bool(b)) => *b,
+        Some(V::Double(d)) => *d != 0.0 && !d.is_nan(),
+        Some(V::I64(i)) => *i != 0,
+        Some(V::String(s)) => !s.to_string().is_empty(),
+        Some(_) => true,
+    }
+}
+pub fn js_round(x: f64) -> f64 { (x + 0.5).floor() }
+/// `peer.or(schema, value, fallback)`: the checked value, or None for the fallback.
+pub fn or(s: &S, v: Option<&V>) -> Option<Value> {
+    match v? { V::Null => None, x => schema::or(s, Some(&json(x))) }
+}
+pub fn or_str(v: Option<&V>) -> Option<String> {
+    match v? { V::String(s) => Some(s.to_string()), _ => None }
+}
+pub fn or_num(v: Option<&V>) -> Option<f64> { num(v) }
+pub fn or_int(v: Option<&V>) -> Option<i64> {
+    let f = num(v)?;
+    if f.fract() == 0.0 && f.abs() < 9e15 { Some(f as i64) } else { None }
+}
+pub fn or_bool(v: Option<&V>) -> Option<bool> { if let V::Bool(b) = v? { Some(*b) } else { None } }
+pub fn or_unit(v: Option<&V>) -> Option<f64> {
+    let f = num(v)?;
+    (0.0..=1.0).contains(&f).then_some(f)
+}
+pub fn or_pan(v: Option<&V>) -> Option<f64> {
+    let f = num(v)?;
+    (-1.0..=1.0).contains(&f).then_some(f)
+}
+pub fn or_bpm(v: Option<&V>) -> Option<f64> {
+    let f = num(v)?;
+    (20.0..=999.0).contains(&f).then_some(f)
+}
+pub fn or_sha(v: Option<&V>) -> Option<String> {
+    let s = or_str(v)?;
+    schema::is_sha(&s).then_some(s)
+}
+pub fn peer() -> &'static crate::peer::Peer { &PEER }
+pub fn vnum(v: &Value) -> Option<f64> { v.as_f64() }
+pub fn utf16_prefix(s: &str, n: usize) -> String {
+    if s.encode_utf16().count() <= n { return s.to_string(); }
+    let units: Vec<u16> = s.encode_utf16().take(n).collect();
+    String::from_utf16_lossy(&units)
+}
+pub fn sorted_cmp(a: f64, b: f64) -> std::cmp::Ordering { a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal) }

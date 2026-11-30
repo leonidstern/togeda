@@ -1,14 +1,26 @@
-//! Native read side of a Togeda project (spike). Opens a `.togeda` zip, loads `song.loro`
-//! with the `loro` crate and reads what a timeline needs: tracks (tree order), clips
-//! (`span` {t track, s start tick, o offset, n source frames}), MIDI notes (`n:<id>` =
-//! [pitch, tick, len, vel]), tempo (`meta.bpm`). Layout: web/src/arrange/songFile.ts, model.ts.
-//! Not read: warp markers, Delete Time counters (`dt:`), automation, plug-ins, comments.
-use anyhow::{anyhow, Context, Result};
-use loro::{LoroDoc, LoroValue};
-use std::{collections::HashMap, fs::File, io::Read, path::Path};
+//! Native read side of a Togeda project. Opens a `.togeda` zip (or a doc already loaded) and reads
+//! everything the TypeScript model reads (web/src/arrange/model.ts, session.ts, collab.ts) into
+//! plain data: `Song` (see `types`), with an `extra` map where a key is not modeled. `Project` is
+//! the small timeline view the GPUI spike draws, built from a `Song`.
+//! Parity with the TypeScript model: `parity/README` in editor/project/README.md.
+pub mod canon;
+pub mod comments;
+pub mod file;
+pub mod peer;
+pub mod read;
+pub mod schema;
+pub mod tempo;
+pub mod types;
+pub mod util;
 
-pub const PPQ: f64 = 960.0; // ticks per beat (web/src/arrange/quantize.ts)
-const MIDI_BPM: f64 = 120.0; // a MIDI clip's source is a steady 120 BPM
+pub use file::{open_song, read_parts, Parts};
+pub use types::Song;
+
+use anyhow::Result;
+use loro::LoroDoc;
+use std::path::Path;
+
+pub const PPQ: f64 = tempo::PPQ; // ticks per beat (web/src/arrange/quantize.ts)
 /// Track colors by the model's color index (web/src/theme.css --color-track-N).
 pub const PALETTE: [u32; 12] = [
     0xf18701, 0x7678ed, 0xf7b801, 0x3d348b, 0xf35b04, 0x2ec4b6, 0xe05780, 0x4ea8de, 0xe9c46a, 0x9d4edd, 0xb8b8ff, 0x8d99ae,
@@ -29,105 +41,38 @@ impl Project {
     pub fn clip_count(&self) -> usize { self.tracks.iter().map(|t| t.clips.len()).sum() }
 }
 
-fn get<'a>(v: &'a LoroValue, k: &str) -> Option<&'a LoroValue> {
-    if let LoroValue::Map(m) = v { m.get(k) } else { None }
-}
-fn num(v: Option<&LoroValue>) -> Option<f64> {
-    match v? { LoroValue::Double(d) => Some(*d), LoroValue::I64(i) => Some(*i as f64), _ => None }
-}
-fn string(v: Option<&LoroValue>) -> Option<String> {
-    if let LoroValue::String(s) = v? { Some(s.to_string()) } else { None }
-}
-
-/// Reads the project out of an already loaded song doc.
-pub fn read_doc(doc: &LoroDoc, name: String) -> Result<Project> {
-    let meta = doc.get_map("meta").get_deep_value();
-    let bpm = num(get(&meta, "bpm")).filter(|b| *b > 0.0).unwrap_or(120.0);
-
-    // Tracks: the tree in order; groups are walked into, not listed (a Logic summing stack).
-    let tree = doc.get_tree("structure").get_value_with_meta();
-    let mut tracks: Vec<Track> = vec![];
-    let mut index: HashMap<String, usize> = HashMap::new();
-    fn walk(nodes: &LoroValue, out: &mut Vec<Track>, index: &mut HashMap<String, usize>, depth: u32) {
-        let LoroValue::List(l) = nodes else { return };
-        for n in l.iter() {
-            let m = get(n, "meta").cloned().unwrap_or(LoroValue::Null);
-            if get(&m, "deleted").is_some_and(|d| !matches!(d, LoroValue::Null | LoroValue::Bool(false))) { continue; }
-            let id = string(get(n, "id")).unwrap_or_default();
-            if matches!(get(&m, "group"), Some(LoroValue::Bool(true))) {
-                if depth < 8 { if let Some(c) = get(n, "children") { walk(c, out, index, depth + 1); } }
-                continue;
-            }
-            if string(get(&m, "kind")).as_deref() != Some("audio") { continue; }
-            let color = num(get(&m, "color")).unwrap_or(0.0).max(0.0) as usize;
-            index.insert(id.clone(), out.len());
-            out.push(Track {
-                id, name: string(get(&m, "name")).unwrap_or_else(|| "Track".into()),
-                color: PALETTE[color % 12], midi: matches!(get(&m, "midi"), Some(LoroValue::Bool(true))), clips: vec![],
-            });
+impl Song {
+    /// The timeline's view of the song: tracks that hold clips (not groups or VCAs), their arrangement clips
+    /// with start and length in beats (length under the tempo map and the clip's warp), and MIDI notes.
+    pub fn timeline(&self) -> Project {
+        let mut tracks: Vec<Track> = vec![];
+        let mut index = std::collections::HashMap::new();
+        for t in self.tracks.iter().filter(|t| !t.group && !t.vca) {
+            index.insert(t.id.clone(), tracks.len());
+            tracks.push(Track { id: t.id.clone(), name: t.name.clone(), color: PALETTE[t.color.rem_euclid(12) as usize], midi: t.midi, clips: vec![] });
         }
-    }
-    walk(&tree, &mut tracks, &mut index, 0);
-
-    // Clips.
-    let clips = doc.get_map("clips").get_deep_value();
-    if let LoroValue::Map(all) = &clips {
-        let mut rows: Vec<(f64, &String, &LoroValue)> = all.iter()
-            .filter(|(_, c)| string(get(c, "kind")).as_deref() == Some("audio") && matches!(get(c, "deleted"), None | Some(LoroValue::Null) | Some(LoroValue::Bool(false))))
-            .map(|(id, c)| (num(get(c, "ct")).unwrap_or(0.0), id, c)).collect();
-        rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(b.1))); // creation order, then id
-        for (_, id, c) in rows {
-            let Some(span) = get(c, "span") else { continue };
-            let (Some(t), Some(s), Some(n)) = (string(get(span, "t")), num(get(span, "s")), num(get(span, "n"))) else { continue };
-            let Some(&ti) = index.get(&t) else { continue };
-            let midi = matches!(get(c, "midi"), Some(LoroValue::Bool(true)));
-            // Source frames -> ticks at the clip's tempo (warped: its `wb`, else the song's).
-            let rate = num(get(&meta, "rate")).unwrap_or(48000.0);
-            let wb = if midi { MIDI_BPM } else { num(get(c, "wb")).filter(|_| get(c, "warp").is_some()).unwrap_or(bpm) };
-            let frames_per_beat = 60.0 / wb * rate;
-            let mut notes = vec![];
-            if midi {
-                if let LoroValue::Map(m) = c {
-                    for (k, v) in m.iter().filter(|(k, _)| k.starts_with("n:")) {
-                        let _ = k;
-                        if let LoroValue::List(a) = v {
-                            let f: Vec<f64> = a.iter().take(4).filter_map(|x| num(Some(x))).collect();
-                            if f.len() == 4 && f[2] > 0.0 { notes.push((f[0] as u8, f[1] / PPQ, f[2] / PPQ)); }
-                        }
-                    }
-                    notes.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap().then(a.0.cmp(&b.0)));
-                }
-            }
+        for c in &self.clips {
+            let Some(&ti) = index.get(&c.span.t) else { continue };
+            let notes = c.notes.iter().flatten().map(|n| (n.p as u8, n.t / PPQ, n.d / PPQ)).collect();
             tracks[ti].clips.push(Clip {
-                id: id.clone(), name: string(get(c, "name")).unwrap_or_default(),
-                start_beats: s / PPQ, len_beats: n / frames_per_beat, hash: string(get(c, "blob")), notes,
+                id: c.id.clone(), name: c.name.clone(), start_beats: c.span.s / PPQ, len_beats: (c.end_tick - c.span.s) / PPQ,
+                hash: c.blob.clone(), notes,
             });
         }
+        for t in &mut tracks { t.clips.sort_by(|a, b| a.start_beats.partial_cmp(&b.start_beats).unwrap()); }
+        Project { name: self.name.clone(), bpm: self.bpm, tracks }
     }
-    for t in &mut tracks { t.clips.sort_by(|a, b| a.start_beats.partial_cmp(&b.start_beats).unwrap()); }
-    Ok(Project { name, bpm, tracks })
 }
 
-/// Opens a `.togeda` (the zip with `song.loro`, or a first-version bare snapshot).
+/// Reads the timeline view out of an already loaded song doc.
+pub fn read_doc(doc: &LoroDoc, name: String) -> Result<Project> {
+    let song = read::read_song(read::Inputs { doc, project_id: None, name_hint: name, comments: None, versions: vec![], plugins: Default::default() });
+    Ok(song.timeline())
+}
+
+/// Opens a `.togeda` (the zip with `song.loro`, or a first-version bare snapshot) as the timeline view.
 pub fn open(path: &Path) -> Result<Project> {
-    let mut f = File::open(path).with_context(|| format!("open {}", path.display()))?;
-    let mut head = [0u8; 4];
-    f.read_exact(&mut head)?;
-    let (song, name) = if head == [0x50, 0x4b, 3, 4] {
-        let mut z = zip::ZipArchive::new(File::open(path)?)?;
-        let name = z.by_name("togeda.json").ok().and_then(|mut e| {
-            let mut s = String::new(); e.read_to_string(&mut s).ok()?;
-            serde_json::from_str::<serde_json::Value>(&s).ok()?.get("name")?.as_str().map(str::to_string)
-        });
-        let mut song = vec![];
-        z.by_name("song.loro").map_err(|_| anyhow!("This .togeda has no project in it."))?.read_to_end(&mut song)?;
-        (song, name)
-    } else {
-        (std::fs::read(path)?, None)
-    };
-    let doc = LoroDoc::new();
-    doc.import(&song).map_err(|e| anyhow!("song.loro: {e}"))?;
-    read_doc(&doc, name.unwrap_or_else(|| path.file_stem().map(|s| s.to_string_lossy().into()).unwrap_or_default()))
+    Ok(open_song(path)?.timeline())
 }
 
 /// A made-up project (no file needed): `tracks` tracks, `clips_per_track` clips each, every tenth track MIDI.
