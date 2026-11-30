@@ -38,7 +38,7 @@ import { COLLECTIONS, collectionName, inCollection, memberCount, pluginKey, useC
 import { askRename, collectionEntries, collectionKey, CollectionDots } from "./Collections";
 import type { PluginInfo } from "../bridge/client";
 import { deletePreset, presets, presetsFor, presetsLoaded, rackPresets, renamePreset, setPresetColors, usePresets, type PresetEntry } from "../presets";
-import { BRIDGE, BRIDGE_START, BRIDGE_TITLE } from "../bridge/name";
+import { BRIDGE, BRIDGE_START, BRIDGE_TITLE, PLUGINS_HERE } from "../bridge/name";
 import { inApp } from "../../app";
 
 // ---------- Rows ----------
@@ -326,7 +326,7 @@ export function Browser() {
         .map((p): Item => ({ key: `x:${p.id}`, title: p.name, sub: p.vendor, tag: p.format, type: DRAG.plugin, data: p.id, plugin: p })) : []),
       ...presets().filter((e) => e.colors & (1 << coll)).map((e) => presetItem(e, false)),
     ];
-    empty = bridge.state !== "ready" && memberCount(coll) ? `Connect to ${BRIDGE} to see the plug-ins in this collection.`
+    empty = bridge.state !== "ready" && memberCount(coll) ? (PLUGINS_HERE ? `Connect to ${BRIDGE} to see the plug-ins in this collection.` : "Plug-ins are in the Togeda app.")
       : memberCount(coll) ? "None of these plug-ins are on this computer."
       : `Nothing in ${collectionName(coll)} yet. Right-click a plug-in or a preset, or select it and press ${coll + 1}, to add it here.`;
   } else if (section === "projects") {
@@ -458,9 +458,9 @@ export function Browser() {
       : s === "recordings" ? ([["all", "All Recordings"], ["jams", "Jams Only"], ["takes", "Takes Only"]] as const)
         .map(([v, label]) => ({ id: `b-rec-${v}`, label, checked: recFilter === v, run: () => setRecFilter(v) }))
       : s === "library" ? [{ id: "b-reload", label: "Reload Library", disabled: lib.loading, run: browse.loadLibrary }]
-      : s === "plugins" ? (bridge.state === "ready" ? [{ id: "b-rescan", label: "Rescan Plug-ins", run: () => bridge.rescan() }] : [connectBridge])
+      : s === "plugins" ? (bridge.state === "ready" ? [{ id: "b-rescan", label: "Rescan Plug-ins", run: () => bridge.rescan() }] : PLUGINS_HERE ? [connectBridge] : [])
       : places.canAdd ? [{ id: "b-add-place", label: "Add Folder…", disabled: !canEdit(), gesture: true, run: () => void places.add(expand) }]
-      : !places.available ? [connectBridge] : [];
+      : !places.available && PLUGINS_HERE ? [connectBridge] : [];
     return [...own, ...(own.length ? ["-" as const] : []), ...panelMenu()];
   };
   const collMenu = (i: number): MenuEntry[] => [{ id: "b-rename-coll", label: "Rename Collection…", run: () => void askRename(i) }, "-", ...panelMenu()];
@@ -1186,7 +1186,7 @@ function PlacesUnsupported() {
   return (
     <div className="flex flex-col gap-2 px-2 py-2 text-sm">
       <p className="m-0 text-xs leading-[1.4] text-text3">
-        This browser can’t open folders on your computer. Connect {BRIDGE} and add folders there, or use Chrome or Edge. You can still drag files from Finder or Explorer onto a track or this panel.
+        This browser can’t open folders on your computer. {PLUGINS_HERE ? <>Connect {BRIDGE} and add folders there, or use Chrome or Edge.</> : "Use Chrome or Edge, or the Togeda app."} You can still drag files from Finder or Explorer onto a track or this panel.
       </p>
       <BridgeStatus stacked />
     </div>

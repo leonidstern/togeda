@@ -126,7 +126,7 @@ import type { CopyOnline, ReviewSender, StopSharer } from "../ShareDialog";
 import { stopSharing } from "./stopSharing";
 import { decodeMix } from "../review/mix";
 import { type Done, partsOf, QUIET, Undo } from "./undo";
-import { BRIDGE } from "./bridge/name";
+import { BRIDGE, PLUGINS_HERE } from "./bridge/name";
 import { addLocalProject, isLocalProject, isLocked, localProjects, localSync, putOnline, renameLocalProject, reviewOnly } from "../localProjects";
 import { albumMix } from "../albumMix";
 import { checkForUpdates, inWinApp, openOutside, recentProjects, setBusy, setMenus, win, windowState, type AppMenu, type AppMenuItem } from "../app";
@@ -8381,7 +8381,7 @@ function showBootProgress(boot: HTMLElement, p: OpenProgress | null) {
 if (engine.module()) bridge.attach(engine.module()!);
 // A browser paired before reconnects by itself on every load (it needs the
 // engine, so after attach); the first time is the user's click.
-if (!REVIEW && !LISTEN && localStorage.getItem("daw.bridge")) void bridge.connect(true);
+if (!REVIEW && !LISTEN && PLUGINS_HERE && localStorage.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 // The page's own loader (arrange.html, ./boot.ts) stays until the project's plug-ins have loaded (in the Mac app,
 // ./openWait.ts), then the whole arrangement shows at once.

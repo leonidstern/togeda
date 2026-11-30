@@ -27,7 +27,7 @@ import { collectionEntries, collectionKey, CollectionDots } from "./Collections"
 import { chainDrag, dropOnChain, PresetLine, useCardPresets, usePresetHost } from "./Presets";
 import { SurfLine } from "./Surf";
 import { fmtLatency } from "../latency";
-import { BRIDGE, BRIDGE_DOWNLOAD, BRIDGE_GET, BRIDGE_START, BRIDGE_TITLE, BRIDGE_ZIP } from "../bridge/name";
+import { appLink, BRIDGE, BRIDGE_DOWNLOAD, BRIDGE_GET, BRIDGE_START, BRIDGE_TITLE, BRIDGE_ZIP, PLUGINS_HERE } from "../bridge/name";
 import { inApp } from "../../app";
 
 const STATUS: Record<string, string> = {
@@ -52,8 +52,18 @@ function GetBridge({ short = false }: { short?: boolean }) {
  * narrow panel, with a line on what Bridge is.
  */
 export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boolean; stacked?: boolean }) {
-  const { bridge: b } = useApp();
+  const { bridge: b, projectId } = useApp();
   const [code, setCode] = useState("");
+  // A browser (B3, Leo 2026-11-30): plug-ins and controllers are the app's; this page doesn't reach it.
+  if (!PLUGINS_HERE) {
+    return (
+      <span data-plugins-in-app className={cx("flex gap-2 text-sm text-text2", stacked ? "flex-col items-start" : "items-center min-w-0")}>
+        <span className={stacked ? "leading-[1.4]" : "min-w-0"}>Plug-ins and MIDI controllers work in the Togeda app.</span>
+        <a href={appLink(projectId())} className={linkCls}>Open in Togeda</a>
+        <GetBridge short={!stacked} />
+      </span>
+    );
+  }
   const pair = () => { if (code.replace(/\D/g, "").length === 6) void b.pair(code); };
   if (b.state === "ready") return <BridgeMenu />;
   if (b.state === "connecting") return <span className="flex items-center gap-2 text-sm text-text2">{dot(false)}{b.message || `Looking for ${BRIDGE}…`}</span>;

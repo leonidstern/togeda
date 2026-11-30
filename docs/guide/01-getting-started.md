@@ -325,8 +325,8 @@ Studio One and other DAWs.
 - Clip launcher scenes go to [Session View](06-session-view.md).
 - A group track comes in as a [group](08-mixing.md#group-tracks), with its
   tracks inside.
-- VST3, AU and CLAP plug-ins come across with their settings, and play
-  through the Togeda app.
+- VST3, AU and CLAP plug-ins come across with their settings, and play in
+  the Togeda app.
 - MIDI and the other DAW's own devices are left out. A short report lists
   what was skipped.
 
