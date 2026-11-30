@@ -1,0 +1,32 @@
+{
+ "audio-fades-gain": {
+  "bytes": 910,
+  "gaps": []
+ },
+ "sends-returns": {
+  "bytes": 441,
+  "gaps": []
+ },
+ "midi-notes": {
+  "bytes": 476,
+  "gaps": []
+ },
+ "tempo-map": {
+  "bytes": 630,
+  "gaps": []
+ },
+ "automation": {
+  "bytes": 504,
+  "gaps": []
+ },
+ "groups-vca-solo": {
+  "bytes": 672,
+  "gaps": []
+ },
+ "warp-gap": {
+  "bytes": 225,
+  "gaps": [
+   "warped clip"
+  ]
+ }
+}
