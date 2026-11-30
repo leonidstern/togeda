@@ -196,7 +196,13 @@ export async function fold(mainPath: string, others: string[], o: { dry: boolean
     const newId = !parts.project || ids.has(parts.project);
     const project = newId ? randomUUID() : parts.project!;
     ids.add(project);
-    const step: FoldStep = { from: d, name, project, audio: { moved: 0, same: 0 }, bounced: 0, picture: 0, alts: alternativesIn(d).length, trash: "",
+    // Its own alternatives, read now: one that can't be read stops the fold before anything moves (--dry says so too).
+    const carried = [];
+    for (const a of alternativesIn(d)) {
+      if (lstatSync(a.file).isSymbolicLink()) throw new Error(`${basename(d)}: its alternative ${a.name} is a link, not a file: fold takes real files only`);
+      carried.push({ a, parts: await readSongFile(new Uint8Array(readFileSync(a.file))) });
+    }
+    const step: FoldStep = { from: d, name, project, audio: { moved: 0, same: 0 }, bounced: 0, picture: 0, alts: carried.length, trash: "",
       ...(newId && parts.project ? { newId: true } : {}), ...(o.dry && o.open(d) ? { open: true } : {}) };
     const audio = join(d, "Audio Files");
     const sounds = existsSync(audio) ? readdirSync(audio).filter((n) => !n.startsWith(".") && statSync(join(audio, n)).isFile()) : [];
@@ -238,11 +244,11 @@ export async function fold(mainPath: string, others: string[], o: { dry: boolean
       for (const n of readdirSync(picture).filter((x) => !x.startsWith("."))) renameSync(join(picture, n), freePath(join(main, "Picture"), n));
     }
     // Its own alternatives: the main's now.
-    for (const a of alternativesIn(d)) {
+    for (const { a, parts: ap } of carried) {
       const an = freeName(main, a.name), to = join(main, "Alternatives", an);
       renameSync(a.dir, to);
       if (basename(a.file) !== `${an}.togeda`) renameSync(join(to, basename(a.file)), join(to, `${an}.togeda`));
-      const file = join(to, `${an}.togeda`), ap = await readSongFile(new Uint8Array(readFileSync(file)));
+      const file = join(to, `${an}.togeda`);
       const had = a.note?.project ?? ap.project;
       const aid = had && !ids.has(had) ? had : randomUUID();
       ids.add(aid);
