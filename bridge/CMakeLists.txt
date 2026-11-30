@@ -306,10 +306,11 @@ if(APPLE)
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
   set_source_files_properties(src/mac/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/Http.mm src/mac/PlayableCopy.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
+  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/Http.mm src/mac/PlayableCopy.mm src/mac/ShareVideo.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
     src/mac/ClapEditor.mm src/mac/MidiMac.mm src/mac/AppIcon.icns)
   target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework ServiceManagement" "-framework SystemConfiguration"
-    "-framework WebKit" "-framework AuthenticationServices" "-framework UniformTypeIdentifiers")
+    "-framework WebKit" "-framework AuthenticationServices" "-framework UniformTypeIdentifiers"
+    "-framework CoreText" "-framework CoreVideo" "-framework CoreMedia")
   target_compile_options(DawBridge PRIVATE -fobjc-arc)
   set_target_properties(DawBridge PROPERTIES
     OUTPUT_NAME "Togeda"

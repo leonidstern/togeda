@@ -58,12 +58,20 @@ export type ExportOptions = {
   /** To Share: at most this many lines (never more than the picture has), and the timecode drawn on it. */
   lines?: 1080 | 720;
   burnIn?: boolean;
+  /** To Share made in the app (../nativeExport.ts): the picture's token in the project folder's Picture and the job. */
+  appVideo?: AppVideo;
   /** The file name typed in the dialog (the extension is added); empty: the automatic one. */
   name?: string;
   notes: string;
   gainDb: Map<string, number>;    // per file key ("mix" or track id): turn-down after a clip warning
   /** Files it was printed from as quick copies (Export with Quick Copies): named in Session info.txt. */
   quick?: string[];
+};
+
+/** To Share for the app (bridge core/ShareVideo.h): as the page's worker gets it (./mp4share.ts packShare). */
+export type AppVideo = {
+  picture: string; name: string; first: number; count: number; fps: number; w: number; h: number; bitrate: number;
+  tc: { start: number; df: boolean; top: boolean; size: 0 | 1 | 2 } | null;
 };
 
 export type ExportContext = {
@@ -150,7 +158,8 @@ export type Rendered = {
 /** What render() makes: the files, the mix's loudness, their length in file frames at `rate`, the tail in engine frames. */
 export type RenderResult = { files: Rendered[]; loudness: Loudness; frames: number; rate: number; tail: number; m4a?: { data: Blob; crc: number };
   /** Made in the app (./nativeExport.ts): written into the project's Bounced Files (dir), stems in their own folder. */
-  inApp?: { dir: string; folder: string | null; m4a: { name: string; token: string; size: number } | null; m4aError: string | null } };
+  inApp?: { dir: string; folder: string | null; m4a: { name: string; token: string; size: number } | null; m4aError: string | null;
+    video?: { name: string; token: string; size: number } | null } };
 export type Loudness = { lufs: number; truePeak: number; lra: number; samplePeak: number };
 export type Missing = { track: string; clip: string; bar: number };
 

@@ -708,6 +708,7 @@ void Bridge::onOpen(Connection::Ptr c) {
                    if (platform_.playableCopy) can.push_back("songPlayableCopy");
                    if (songs_) can.push_back("exportRun");  // mixes and stems made here (NativeExport.h)
                    if (songs_ && platform_.m4a) can.push_back("exportM4a");
+                   if (songs_ && platform_.shareVideo) can.push_back("exportVideo");
                    return can;
                }()}});
     if (platform_.changed) platform_.changed();
@@ -2257,10 +2258,13 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
 //              render key]], renders (as nativeSong), start, end, tail, untilSilent, prints: [[engine track index
 //              (-1 Main), render chain's track id]], bpm, num, den, passes: [{key, name, track, channels, measure,
 //              gain, description}], heard, master, format (0 24-bit, 1 float, 2 16-bit), rate, bext, stampAt,
-//              folder (stems: a folder of their own in Bounced Files), m4a (an AAC copy of the mix)}
+//              folder (stems: a folder of their own in Bounced Files), m4a (an AAC copy of the mix),
+//              video (To Share: {picture: songPicture's token, name, first, count, fps, w, h, bitrate,
+//                     tc?: {start, df, top, size}}; the mix goes into it, not into Bounced Files)}
 //     -> exportStarted {req, job}, exportProgress {job, p} a few times a second, then
 //        exportDone {job, error?, dir, files: [{key, name, token, channels, peakDb, overs, size}], tail, frames,
-//                    loudness: {lufs, truePeak, lra, samplePeak}, missing: [sha256], m4a?: {name, token, size}}
+//                    loudness: {lufs, truePeak, lra, samplePeak}, missing: [sha256], m4a?: {name, token, size},
+//                    video?: {name, token, size}}
 //   exportCancel {job}               stops it soon after: exportDone {error: "cancelled"}
 //   exportNote {project, folder?, name, text}   a text file beside the export (Session info.txt)
 //   exportReveal {token, folder?}               Show in Finder: the file written, or its folder
@@ -2414,15 +2418,54 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     if (folder.empty())
         for (auto& p : job->passes) p.name = freeName(bounced, p.name);
     const bool m4a = flag(msg, "m4a") && platform_.m4a;
+    // To Share (ShareVideo.h): the mix, 32-bit float with no stamp, goes into the .mp4 and then away.
+    std::shared_ptr<ShareVideoJob> video;
+    if (msg.contains("video") && msg["video"].is_object()) {
+        const json& v = msg["video"];
+        if (!platform_.shareVideo) return fail("unsupported", "This version of the app can't make videos.");
+        const auto pic = offers_.find(str(v, "picture", 64));
+        if (pic == offers_.end() || pic->second.kind != "picture") return fail("unknown", "The picture isn't in the project's folder.");
+        const std::string name = str(v, "name", 250);
+        if (!plainName(name) || fs::u8path(name).extension() != ".mp4") return fail("bad-request", "That file name can't be used.");
+        video = std::make_shared<ShareVideoJob>();
+        video->picture = u8(pic->second.file);
+        video->out = u8(bounced / fs::u8path(freeName(bounced, name)));
+        video->first = whole(v, "first", 0, 0, kMaxFrames53);
+        video->count = whole(v, "count", 0, 0, 24 * 3600 * 120);
+        video->fps = std::clamp(finite(num(v, "fps", 24), 24), 1.0, 240.0);
+        video->w = int(whole(v, "w", 1920, 16, 8192)) & ~1;
+        video->h = int(whole(v, "h", 1080, 16, 8192)) & ~1;
+        video->bitrate = int(whole(v, "bitrate", 8000000, 100000, 200000000));
+        if (v.contains("tc") && v["tc"].is_object()) {
+            const json& tc = v["tc"];
+            video->burn = true;
+            video->tcStart = whole(tc, "start", 0, 0, kMaxFrames53);
+            video->df = flag(tc, "df");
+            video->top = flag(tc, "top");
+            video->size = int(whole(tc, "size", 1, 0, 2));
+        }
+        if (video->count <= 0) return fail("bad-request", "The stretch of picture is empty.");
+        job->format = 1, job->rate = 48000, job->bext = false, job->tail = 0;
+        job->passes.resize(1);
+        job->passes[0].key = "mix";
+        job->passes[0].name = "mix.wav";
+        job->passes[0].measure = true;
+        job->passes[0].channels = 2;
+    }
 
     const int id = nextExport_++;
+    if (video) {
+        job->dir = options_.dataDir / "export-tmp" / std::to_string(id);
+        fs::remove_all(job->dir, ec);
+    }
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     exports_[id] = {s.conn->id, cancel};
     send(s, {{"t", "exportStarted"}, {"req", req}, {"job", id}, {"dir", u8(job->dir)}});
     auto onMain = onMain_;
     const int conn = s.conn->id;
     auto toM4a = platform_.m4a;
-    std::thread([this, onMain, job, cancel, id, conn, m4a, toM4a]() mutable {
+    auto toVideo = platform_.shareVideo;
+    std::thread([this, onMain, job, cancel, id, conn, m4a, toM4a, video, toVideo]() mutable {
         auto last = std::make_shared<std::atomic<double>>(0);
         const auto progress = [&, last](double p) {
             const double now = double(nowMs());
@@ -2432,7 +2475,8 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
                 if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, {{"t", "exportProgress"}, {"job", id}, {"p", p}});
             });
         };
-        ExportOut out = runExport(*job, progress, *cancel);
+        // With a video the sound is the first fifth of the work.
+        ExportOut out = runExport(*job, [&](double p) { progress(video ? p * 0.2 : p); }, *cancel);
         json done = {{"t", "exportDone"}, {"job", id}, {"dir", u8(job->dir)}, {"tail", out.tail}, {"frames", out.frames}};
         const auto dbJson = [](double v) { return std::isfinite(v) ? json(v) : json(nullptr); };  // -inf: null
         if (!out.error.empty()) {
@@ -2445,8 +2489,24 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
                              {"peakDb", dbJson(f.peakDb)}, {"overs", f.overs}, {"size", f.size}});
         done["files"] = files;
         done["loudness"] = {{"lufs", dbJson(out.lufs)}, {"truePeak", dbJson(out.truePeak)}, {"lra", out.lra}, {"samplePeak", dbJson(out.samplePeak)}};
+        if (video) {
+            if (out.error.empty() && !out.files.empty()) {
+                video->wav = u8(out.files[0].path);
+                const std::string why = toVideo(*video, [&](double p) { progress(0.2 + 0.8 * std::clamp(p, 0.0, 1.0)); }, *cancel);
+                std::error_code ec;
+                if (why.empty()) {
+                    const fs::path to = fs::u8path(video->out);
+                    done["video"] = {{"name", u8(to.filename())}, {"path", video->out}, {"size", uint64_t(fs::file_size(to, ec))}};
+                } else {
+                    done["error"] = why;
+                }
+            }
+            done["files"] = json::array();  // the mix went into the video
+            std::error_code ec;
+            fs::remove_all(job->dir, ec);
+        }
         // The mix's AAC copy beside it (Apple's encoder on a Mac).
-        if (out.error.empty() && m4a && toM4a)
+        if (out.error.empty() && m4a && toM4a && !video)
             for (const auto& f : out.files)
                 if (f.key == "mix") {
                     const fs::path to = f.path.parent_path() / fs::u8path(freeName(f.path.parent_path(), u8(f.path.stem()) + ".m4a"));
@@ -2466,6 +2526,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
             };
             for (auto& f : done["files"]) offer(f);
             if (done.contains("m4a")) offer(done["m4a"]);
+            if (done.contains("video")) offer(done["video"]);
             job.reset();  // the render chains' last hold here, on the main thread
             if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, done);
         });

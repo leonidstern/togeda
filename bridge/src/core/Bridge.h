@@ -28,6 +28,7 @@
 #include "NativeEngine.h"
 #include "NativeOut.h"
 #endif
+#include "ShareVideo.h"
 #include "SongFolders.h"
 #include "Uploads.h"
 #include "Util.h"
@@ -65,6 +66,11 @@ struct Platform {
     // An AAC copy (256 kbps .m4a) of a WAV, on the calling thread: "" when written, else why not. The Mac app's
     // AudioToolbox (mac/M4a.h); unset: the page makes the M4A from the WAV itself.
     std::function<std::string(const std::string& wav, const std::string& m4a)> m4a;
+    // Export Video, To Share, made in the app (ShareVideo.h), on the calling thread: "" when written, else why
+    // not ("cancelled" once `cancel` is set; nothing is left at job.out then). progress(0..1) now and then.
+    // The Mac app's AVFoundation (mac/ShareVideo.mm); unset: the page makes it with WebCodecs.
+    std::function<std::string(const ShareVideoJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel)>
+        shareVideo;
 };
 
 struct BridgeOptions {

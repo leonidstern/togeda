@@ -631,6 +631,52 @@ wraps each format's Host: listing and scanning stay as they were, but
   come in front over Togeda may be refused by macOS 14's cooperative
   activation (it's still ordered front).
 
+## Exports made in the app (Leo 2026-11-30, "do 1 and 3 do more native")
+
+In the Togeda window, Export's mix and stems (Mac and Windows) and To Share
+(Mac) are made in the app's process and written straight into the project's
+Bounced Files (`core/NativeExport.h`, `core/ShareVideo.h`;
+web/src/arrange/nativeExport.ts). The page still decides everything as for
+its own export: the ESN1 snapshot of `prepareExport` (mode 1), the passes and
+file names, Turn Down, the BWF stamp. It loads each plug-in chain's print
+copy (`render:<n>:<track>`) one at a time, as its own prints do, then sends
+`exportRun`; the app decodes the files from the folder's Audio Files (warped
+clips from the renders the window made), prints a routing level's chains side
+by side with the chains tapped (`Chain::setTap`: no block crosses the
+connection), and renders the passes with the engine's own export code, so a
+mix is the page's export sample for sample (app-export-e2e checks it).
+
+- `exportRun {project, snap (base64), sources [[id, sha]], renders, start,
+  end, tail, untilSilent, prints [[index, render id]], bpm, num, den, passes
+  [{key, name, track, channels, measure, gain, description}], heard, master,
+  format (0 int24, 1 float, 2 int16), rate, bext, stampAt, folder, m4a,
+  video?}` answers `exportStarted {job, dir}`, then `exportProgress {job, p}`
+  and `exportDone {job, files [{key, name, token, channels, peakDb, overs,
+  size}], loudness, tail, frames, m4a?, m4aError?, video?}`. A source not in
+  the folder answers `exportDone {error: "missing", missing}` at once and the
+  page makes the export itself; so does a job with outboard gear (real time).
+  One export at a time; `exportCancel {job}`; closing the connection cancels.
+- `exportNote {project, folder, name, text}` writes Session info.txt beside
+  stems; `exportReveal {token, folder?}` shows a file (or its folder) in the
+  Finder or File Explorer. Tokens read back with `openRead` (Add Mix to
+  Project Audio).
+- M4A of the mix (`exportM4a`): Apple's AAC at 256 kbps (`mac/M4a.cpp`).
+- To Share (`exportVideo`, `video {picture, name, first, count, fps, w, h,
+  bitrate, tc {start, df, top, size}}`): only when the original is in the
+  folder's Picture (its `songPicture` token, same size as the linked file).
+  The mix is made as 32-bit float into `export-tmp/` in the data folder, then
+  `mac/ShareVideo.mm` decodes the picture with AVAssetReader, scales each
+  frame and draws the burn-in with Core Graphics and Core Text, and writes
+  H.264 (the Mac's encoder, keyframes every 2 s) and AAC 256 kbps with
+  AVAssetWriter, following the page's worker (video-worker.ts `share`) frame
+  for frame. `timecode()` matches timecode.ts `framesToTc`.
+- Tests: `native-export-test` (the engine's export, prints, 44.1 kHz, bext,
+  stems, missing, cancel, timecode), `tests/native-export-e2e.mjs` (the
+  messages; `DAW_BRIDGE_TEST_VIDEO=1` gives the headless app a To Share
+  stand-in that writes its job as text) and `web/scripts/app-export-e2e.mjs`
+  (local-tests: the window's Export, the page's samples, stems, To Share).
+  The AVFoundation code is only built on a Mac (the Bridge workflow).
+
 ## Drum kits in AUSampler (Leo 2026-11-30, sample cutting pick 5)
 
 A Togeda kit is Apple's AUSampler (`AU:aumu:samp:appl`) whose state is an XML

@@ -19,7 +19,9 @@
 #include <condition_variable>
 #include <csignal>
 #include <cstdio>
+#include <atomic>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <sstream>
@@ -163,6 +165,21 @@ int main(int argc, char** argv) {
     Platform p;
     p.postMain = post;
     p.changed = [] {};
+    // To Share's stand-in for tests (tests/native-export-e2e.mjs): writes the job it got, as text, instead of a
+    // video; the Mac's is mac/ShareVideo.mm.
+    if (!env("DAW_BRIDGE_TEST_VIDEO").empty())
+        p.shareVideo = [](const ShareVideoJob& j, const std::function<void(double)>& progress, const std::atomic<bool>&) {
+            std::error_code ec;
+            const auto wav = std::filesystem::file_size(std::filesystem::u8path(j.wav), ec);
+            FILE* f = std::fopen(j.out.c_str(), "w");
+            if (!f) return std::string("can't write");
+            std::fprintf(f, "first=%lld count=%lld fps=%.4f w=%d h=%d bitrate=%d burn=%d tc=%s top=%d size=%d wav=%llu\n", (long long)j.first,
+                         (long long)j.count, j.fps, j.w, j.h, j.bitrate, int(j.burn), timecode(j.tcStart, j.fps, j.df).c_str(), int(j.top), j.size,
+                         (unsigned long long)(ec ? 0 : wav));
+            std::fclose(f);
+            progress(1);
+            return std::string();
+        };
     if (const std::string pick = env("DAW_BRIDGE_PICK"); !pick.empty())
         p.pickFolder = [pick](std::function<void(std::string)> done) { post([done, pick] { done(pick); }); };
 

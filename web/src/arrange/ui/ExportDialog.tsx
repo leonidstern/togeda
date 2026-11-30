@@ -129,6 +129,18 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     return () => { live = false; };
   }, [ctx.picture?.shareFile]);
   const [aacOk, setAacOk] = useState<boolean | null>(null);
+  // In the Togeda window To Share is made by the app (../nativeExport.ts) when the original is in the project
+  // folder's Picture: Apple's decoders and encoders then, whatever this page can do itself.
+  const [appPic, setAppPic] = useState(false);
+  const bridgeReady = ctx.bridge?.state === "ready" && ctx.bridge.can.has("exportVideo");
+  useEffect(() => {
+    const p = ctx.picture;
+    if (!p || p.shareFrom !== "original" || !p.shareFile || !ctx.projectId || !bridgeReady) { setAppPic(false); return; }
+    let live = true;
+    void ctx.bridge!.songPicture(ctx.projectId, p.name).then((f) => { if (live) setAppPic(!!f && f.size === p.shareFile!.size); });
+    return () => { live = false; };
+  }, [ctx.picture?.name, ctx.picture?.shareFile, ctx.projectId, bridgeReady]);
+  const aac = appPic || aacOk;
   useEffect(() => { let live = true; void shareAac().then((v) => { if (live) setAacOk(v || !!(window as unknown as { __shareOpus?: boolean }).__shareOpus); }); return () => { live = false; }; }, []);
   const [added, setAdded] = useState<"no" | "adding" | "yes">("no");
   const [missing, setMissing] = useState(() => missingAudio(model, media));
@@ -187,9 +199,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const shareTc = (f: number) => picture ? framesToTc(picture.tcFrames + f, picture.r) : "";
   const noVideo = !video ? null : toShare
     ? !picture?.shareFile ? `Link your video first. To Share is made from ${picture?.name ?? "the picture"} or its shared copy, on this computer.`
-      : aacOk === false ? "This browser can't make AAC, so To Share isn't here. Chrome, Edge and Safari can; For the Editor works in every browser."
+      : aac === false ? "This browser can't make AAC, so To Share isn't here. Chrome, Edge and Safari can; For the Editor works in every browser."
       : shareSrc === null ? `Can't read ${picture.shareFrom === "copy" ? "the shared copy" : picture.name}.`
-      : shareSrc && !shareSrc.decodable ? `This browser can't decode ${picture.name}'s picture (${src?.codec ?? shareSrc.codec.split(".")[0]}), so it can't make To Share from it. For the Editor copies it as it is.`
+      : shareSrc && !shareSrc.decodable && !appPic ? `This browser can't decode ${picture.name}'s picture (${src?.codec ?? shareSrc.codec.split(".")[0]}), so it can't make To Share from it. For the Editor copies it as it is.`
       : !shareRange ? `The ${opts.range === "loop" ? "loop" : "selection"} is outside the picture, which runs ${picture.tc} to ${picture.endTc}.`
       : null
     : !picture?.file
@@ -217,11 +229,15 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   };
 
   // After a video: its loudness against the target, with a turn-down when it's louder.
-  const videoDone = (o: ExportOptions, r: Result, name: string, size: number) => {
+  const videoDone = (o: ExportOptions, r: Result, name: string, size: number, token?: string) => {
     const l = r.loudness, t = TARGETS.find(([v]) => v === target);
     const over = t ? Math.round((l.lufs - t[0]) * 10) / 10 : 0;
-    setDetail(<div className={over > 0 ? warn : ok}>
-      <b>Saved {name}</b>
+    setDetail(<div className={over > 0 ? warn : ok} data-in-app={token ? "" : undefined}>
+      {token ? <div className="flex flex-wrap items-center gap-2">
+        <b className="flex-1 min-w-0">Saved {name} in Bounced Files</b>
+        <Push small className={square} data-act="reveal" onPress={() => ctx.bridge?.send({ t: "exportReveal", token })}>
+          {inWinApp ? "Show in File Explorer" : "Show in Finder"}</Push>
+      </div> : <b>Saved {name}</b>}
       <div className="grid grid-cols-[auto_1fr] gap-x-3 mt-1 tabular-nums">
         <span className="text-text2">Integrated</span><span>{fmtDb(l.lufs, "LUFS")}</span>
         <span className="text-text2">True peak</span><span>{fmtDb(l.truePeak, "dBTP")}</span>
@@ -236,6 +252,8 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     </div>);
     setStage("done");
   };
+
+  const BURN_SIZE = { small: 0, medium: 1, large: 2 } as const;
 
   // Made in the app (../nativeExport.ts): the files are already in the project's Bounced Files; stems get their
   // Session info.txt beside them, and Show in Finder points at them.
@@ -272,6 +290,14 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   };
 
   const finish = (o: ExportOptions, r: Result, miss: typeof missing) => {
+    const made = r.inApp?.video;
+    if (made) { // To Share made in the app, in Bounced Files
+      held.current = null;
+      saved.current = null;
+      videoDone(o, r, made.name, made.size, made.token);
+      (window as unknown as { __lastExport?: unknown }).__lastExport = { name: made.name, size: made.size, loudness: r.loudness, rate: r.rate, inApp: r.inApp, files: [] };
+      return;
+    }
     if (o.kind === "video" && o.videoFor === "share") {
       const ctl = abort.current = new AbortController();
       void packShare(ctx, o, r, shareSrc!, shareRange!, (d) => setProgress(0.15 + d * 0.85), ctl.signal).then((out) => {
@@ -404,6 +430,13 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     const shownOpts = o;
     if (oneOff) o = { ...o, ...oneOff };
     if (o.kind === "aaf") { await goAaf(o); return; }
+    // To Share made in the Togeda app (../nativeExport.ts), when the original is the project folder's Picture.
+    if (toShare && appPic && picture && shareSrc && shareRange && shareDims && ctx.projectId && ctx.bridge) {
+      const pic = await ctx.bridge.songPicture(ctx.projectId, picture.name);
+      if (pic && pic.size === picture.shareFile?.size)
+        o = { ...o, appVideo: { picture: pic.token, name: outName(ctx, o), ...shareRange, fps: picture.r.fps, ...shareDims, bitrate: shareRate,
+          tc: o.burnIn === false ? null : { start: picture.tcFrames + shareRange.first, df: picture.r.df, top: picture.burn.top, size: BURN_SIZE[picture.burn.size] } } };
+    }
     // the Notes tab (Leo 2026-10-29) replaces the window's own notes box; Session info.txt names quick copies printed
     o = { ...o, notes: model.notes(), quick: quickAudio(model, media).map((h) => media.name(h) ?? h.slice(0, 8)) };
     const miss = missingAudio(model, media);
@@ -415,7 +448,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     abort.current = new AbortController();
     let r: Result;
     try {
-      const part = o.kind === "video" && o.videoFor === "share" ? 0.15 : 1; // To Share: the picture is most of the work
+      const part = o.kind === "video" && o.videoFor === "share" && !o.appVideo ? 0.15 : 1; // To Share: the picture is most of the work
       r = await render(ctx, o, (d) => setProgress(d * part), abort.current.signal);
     } catch (e) {
       setStage("setup");
@@ -486,11 +519,11 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         : aaf ? `One .aaf file for Pro Tools, Media Composer, Premiere Pro and Resolve: each track's clips with their audio inside, clip gain, fades and crossfades, volume and pan, and markers${picture ? `, starting at the picture's timecode` : ""}. Tracks go dry: plug-ins and sends stay here.`
         : `One stereo WAV. No limiter, no normalizing${opts.format === "int16" ? "; 16-bit is dithered" : ", no dither"}.`}</span>
       {video && picture && <>
-        <span className={label}>For</span>{segOf("for", [["editor", "For the Editor"], ["share", "To Share", aacOk === false]], opts.videoFor ?? "editor",
+        <span className={label}>For</span>{segOf("for", [["editor", "For the Editor"], ["share", "To Share", aac === false]], opts.videoFor ?? "editor",
           (v) => set({ videoFor: v as "editor" | "share" }))}
         <span className={subRow}>{toShare ? "A smaller .mp4 that plays anywhere, for a director or client. Made on this computer."
           : "A .mov the editor drops into the timeline: your picture copied frame for frame, not re-encoded, with the mix as PCM."}
-          {aacOk === false ? " This browser can't make AAC, so it offers For the Editor only." : ""}</span>
+          {aac === false ? " This browser can't make AAC, so it offers For the Editor only." : ""}</span>
         {toShare && <>
           <span className={label}>Picture</span>{segOf("lines", [["1080", "1080p", !!shareSrc && shareSrc.h <= 720], ["720", "720p"]],
             shareSrc && shareSrc.h <= 720 ? "720" : String(opts.lines ?? 1080), (v) => set({ lines: Number(v) as 1080 | 720 }))}
@@ -622,7 +655,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   );
 
   const canAdd = !!ctx.addToProject;
-  const cantGo = stage === "running" || (stems && !picked.length) || (video && (!!noVideo || (toShare ? !shareSrc || aacOk === null : !src)));
+  const cantGo = stage === "running" || (stems && !picked.length) || (video && (!!noVideo || (toShare ? !shareSrc || aac === null : !src)));
   const summary = asFile ? "" : toShare ? (shareRate && shareRange ? `1 file, ${clock(seconds)}, about ${mb(totalBytes)}` : "")
     : video ? (picture?.file ? `1 file, ${clock(seconds)}, about ${mb(totalBytes)}` : "")
     : `${fileCount} file${fileCount === 1 ? "" : "s"}, ${clock(seconds)} each${printing && opts.tail !== "none" ? " plus the tail" : ""}, about ${mb(totalBytes)}`;

@@ -24,12 +24,12 @@ function base64(b: Uint8Array): string {
   return btoa(s);
 }
 
-/** This export can be made in the app: the window, an app that makes them, a mix or stems, no outboard gear. */
+/** This export can be made in the app: the window, an app that makes them, a mix, stems or To Share, no outboard gear. */
 export function inAppExport(ctx: ExportContext, opts: ExportOptions, printing: boolean): boolean {
   const b = ctx.bridge;
   if (!inApp || (globalThis as { __pageExport?: boolean }).__pageExport) return false;
   if (!b || b.state !== "ready" || !b.can.has("exportRun") || !ctx.projectId || !ctx.engine.exportSnap) return false;
-  if (opts.kind !== "mix" && opts.kind !== "stems") return false;
+  if (opts.kind === "video" ? opts.videoFor !== "share" || !opts.appVideo || !b.can.has("exportVideo") : opts.kind !== "mix" && opts.kind !== "stems") return false;
   if (opts.m4a && !b.can.has("exportM4a")) return false; // the page's own AAC encoder needs the WAV in the page
   return !printing || !chains(ctx.model).some((t) => t.fx.some((x) => x.plugin.startsWith("Hardware:") && !fxOff(t, x)));
 }
@@ -72,9 +72,11 @@ export async function renderInApp(ctx: ExportContext, opts: ExportOptions, o: {
       project: ctx.projectId, snap: base64(snap.snap), sources: snap.sources, renders: snap.renders,
       start: o.start, end: o.end, tail: o.tail, untilSilent: o.printing && opts.tail === "silent", prints,
       bpm: model.bpmAt(tick), num, den,
-      passes: o.passes.map((p) => ({ ...p, gain: 10 ** ((opts.gainDb.get(p.key) ?? 0) / 20), description: p.name.replace(/\.wav$/i, "") })),
+      // To Share: the mix only goes into the video (the app names it).
+      passes: (opts.kind === "video" ? o.passes.slice(0, 1).map((p) => ({ ...p, name: "mix.wav" })) : o.passes).map((p) => ({ ...p, gain: 10 ** ((opts.gainDb.get(p.key) ?? 0) / 20), description: p.name.replace(/\.wav$/i, "") })),
       heard: opts.mode === "heard", master: o.master, format: FORMAT_CODE[opts.format], rate,
       bext: true, stampAt: model.startSeconds() + o.start / RATE, folder: o.stemsFolder, m4a: !!opts.m4a,
+      ...(opts.kind === "video" ? { video: opts.appVideo } : {}),
     }, (p) => progress(base + (1 - base) * p), signal);
     if (done.error === "missing") return null;
     if (done.error === "cancelled" || signal.aborted) throw new Error("cancelled");
@@ -88,7 +90,8 @@ export async function renderInApp(ctx: ExportContext, opts: ExportOptions, o: {
     return {
       files, frames: done.frames ?? 0, rate, tail: done.tail ?? 0,
       loudness: { lufs: db(l?.lufs), truePeak: db(l?.truePeak), lra: l?.lra ?? 0, samplePeak: db(l?.samplePeak) },
-      inApp: { dir: done.dir ?? "", folder: o.stemsFolder || null, m4a: done.m4a ?? null, m4aError: done.m4aError ?? null },
+      inApp: { dir: done.dir ?? "", folder: o.stemsFolder || null, m4a: done.m4a ?? null, m4aError: done.m4aError ?? null,
+        video: done.video ?? null },
     };
   } finally {
     for (const id of loaded) bridge.unloadPrint(id);

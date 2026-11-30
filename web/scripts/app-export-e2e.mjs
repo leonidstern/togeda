@@ -7,10 +7,10 @@
 // Project Audio reads it back from the app. Silent (muted Chromium).
 //
 // Usage (web built with `npx vite build`, daw-bridge-headless in build-bridge/; local-tests.sh runs it):
-// node web/scripts/app-export-e2e.mjs   (BRIDGE_BIN another headless bridge)
+// node web/scripts/app-export-e2e.mjs   (BRIDGE_BIN another headless bridge; SHOTS=docs/guide/images for the guide's picture)
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,7 +73,7 @@ const run = (cmd, args, env = {}, cwd = ROOT) => {
 };
 const bridge = run(BIN, [], {
   DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(BRIDGE_PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_APP_ORIGIN: WINDOW,
-  DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test",
+  DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_TEST_VIDEO: "1", // To Share's stand-in: the job as text
 });
 run(join(ROOT, "web", "node_modules", ".bin", "vite"), ["preview", "--host", "127.0.0.1", "--port", String(PAGE_PORT), "--strictPort"], {}, join(ROOT, "web"));
 
@@ -95,7 +95,7 @@ try {
 
   const project = randomUUID(), name = "Export Test";
   browser = await chromium.launch({ args: ["--mute-audio"] });
-  const ctx = await browser.newContext({ acceptDownloads: true });
+  const ctx = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
   await ctx.addInitScript(([pid, song, port, pair]) => {
     window.webkit = { messageHandlers: { togeda: { postMessage() {} } } }; // in the Togeda window
     delete window.showOpenFilePicker; delete window.showSaveFilePicker;
@@ -150,6 +150,8 @@ try {
   ok(appWav.bext && Math.abs(peak24(appWav.data) - 0.25) < 0.01, "stamped, with the plug-in printed (half the tone)", appWav.data ? peak24(appWav.data).toFixed(3) : "");
   ok(/Saved .* in Bounced Files/.test(await A.textContent("#export-dialog [data-in-app]")) && !!(await A.$('#export-dialog [data-act="reveal"]')),
     "the window says where it is, with Show in Finder");
+  // The guide's picture of it (docs/guide/09-export.md): SHOTS=<dir>.
+  if (process.env.SHOTS) await A.locator("#export-dialog").screenshot({ path: join(process.env.SHOTS, "export-in-app.png") });
   await A.click('#export-dialog [data-act="add-mix"]');
   ok(await until(() => A.evaluate(() => /Added the mix/.test(document.querySelector("#export-dialog")?.textContent ?? "")), 20_000),
     "Add Mix to Project Audio reads it back from the app");
@@ -175,6 +177,36 @@ try {
   ok(!!stemDir && existsSync(stemDir) && stems.files.every((f) => existsSync(join(stemDir, f.name))), "stems go into a folder in Bounced Files",
     stems?.inApp?.folder);
   ok(await until(() => existsSync(join(stemDir, "Session info.txt")), 10_000), "with Session info.txt");
+  await A.click('#export-dialog [data-act="close"]');
+
+  // ---------- To Share: made by the app from the folder's Picture ----------
+  // The picture as Add Video links it, and in Picture/ as an agent or Video from Link puts it (fixtures/picture.mp4:
+  // 23.976 fps, 480×270, from 01:00:00:00). The headless app's stand-in writes the job it was given.
+  const cut = join(dir, "Cut.mp4");
+  copyFileSync(fileURLToPath(new URL("./fixtures/picture.mp4", import.meta.url)), cut);
+  mkdirSync(join(folder, "Picture"), { recursive: true });
+  copyFileSync(cut, join(folder, "Picture", "Cut.mp4"));
+  const [fc] = await Promise.all([A.waitForEvent("filechooser"), A.click("#add-video")]);
+  await fc.setFiles(cut);
+  await A.waitForFunction(() => !!__arrange.model.video() && __arrange.pic.state === "linked", null, { timeout: 20_000 });
+  await A.evaluate(() => {
+    const m = __arrange.model, at = m.videoAt(), t = (s) => m.framesToTicks(Math.round((at + s) * m.rate()));
+    __arrange.act.setLoop(t(1), t(3));
+  });
+  await A.click("#export");
+  await A.click('#export-dialog [data-group="kind"] [data-v="video"]');
+  await A.click('#export-dialog [data-group="for"] [data-v="share"]');
+  await A.click('#export-dialog [data-group="range"] [data-v="loop"]').catch(() => {});
+  // Chromium here has no AAC encoder: To Share is open only because the app makes it.
+  ok(await until(() => A.evaluate(() => !document.querySelector('#export-dialog [data-act="go"]')?.disabled), 15_000), "To Share is offered (the app encodes it)");
+  await A.click('#export-dialog [data-act="go"]');
+  await A.waitForSelector("#export-dialog [data-in-app]", { timeout: 60_000 });
+  const share = await A.evaluate(() => window.__lastExport);
+  const mp4 = share?.inApp?.video?.name ? join(bounced, share.inApp.video.name) : "";
+  const job = mp4 && existsSync(mp4) ? readFileSync(mp4, "utf8") : "";
+  ok(/\.mp4$/.test(mp4) && /Saved .*\.mp4 in Bounced Files/.test(await A.textContent("#export-dialog [data-in-app]")), "the .mp4 is in Bounced Files, and the window says so", mp4);
+  ok(/^first=24 count=47 fps=23\.9760 w=480 h=270 .*burn=1 tc=01:00:01:00 /.test(job), "the loop's whole frames, at the picture's size, the timecode burnt in", job.trim());
+  ok(Number(/wav=(\d+)/.exec(job)?.[1] ?? 0) > 47 / (24000 / 1001) * RATE * 8, "with the mix for it", /wav=\d+/.exec(job)?.[0]);
 } catch (e) {
   ok(false, "ran to the end", e?.stack ?? String(e));
 } finally {

@@ -1137,6 +1137,11 @@ follow, add one line here in the same PR.
   reports (model.ts `syncParams`, lanes excepted), so a patch loaded in a plug-in's own window prints,
   bounces and reopens as heard. The M4A copy writes its own AudioSpecificConfig (WebKit's encoder hands
   an esds) and an edit list for the encoder's priming (measured once, 2112 on Apple); scripts/m4a-test.mjs.
+- Exports made in the app (Leo 2026-11-30, "can export be native", then "do 1 and 3"): in the Togeda window
+  a mix and stems render in the app's process (the page's snapshot and passes, prints tapped, the engine's export
+  code, same samples) straight into the project's Bounced Files with Show in Finder, and To Share is made with
+  AVFoundation on a Mac when the original is in the folder's Picture (docs/dev/bridge.md); outboard gear, audio
+  not in the folder yet and browsers keep the page's path.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

@@ -32,7 +32,7 @@ const data = path.join(tmp, "data"), songs = path.join(tmp, "Music", "Togeda");
 fs.mkdirSync(data, { recursive: true });
 const proc = spawn(bin, [], {
   env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_ORIGINS: BROWSER,
-    DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test" },
+    DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_TEST_VIDEO: "1" },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let log = "";
@@ -170,6 +170,33 @@ try {
   ok(miss.t === "exportDone" && miss.error === "missing" && miss.missing?.[0] === gone, "a file not in the folder: missing, at once");
   const bad = await ask(app, body({ passes: [{ key: "mix", name: "../out.wav", track: -1, channels: 2 }] }));
   ok(bad.t === "error", "a name with a folder in it is refused");
+
+  // To Share (ShareVideo.h): the picture from the folder's Picture, the mix made for it and then gone. The
+  // headless app's stand-in writes the job it got instead of a video (the Mac's is mac/ShareVideo.mm).
+  ok(hello.can?.includes("exportVideo"), "the app says it makes To Share");
+  fs.mkdirSync(path.join(folder, "Picture"), { recursive: true });
+  fs.writeFileSync(path.join(folder, "Picture", "Cut 3.mov"), Buffer.alloc(1000));
+  const pic = await ask(app, { t: "songPicture", project: "px", name: "Cut 3.mov" });
+  const share = (v) => body({ format: 0, bext: true, tail: 48000, video: { picture: pic.token, name: "Export Test - Cut 3.mp4", first: 12, count: 48,
+    fps: 24000 / 1001, w: 1280, h: 720, bitrate: 4000000, tc: { start: 86400 + 12, df: false, top: true, size: 2 }, ...v } });
+  const vs = await ask(app, share());
+  const vd = await app.next((m) => m.t === "exportDone" && m.job === vs.job, false, 30000);
+  const mp4 = path.join(folder, "Bounced Files", "Export Test - Cut 3.mp4");
+  const got = fs.existsSync(mp4) ? fs.readFileSync(mp4, "utf8") : "";
+  ok(!vd.error && vd.video?.name === "Export Test - Cut 3.mp4" && vd.files.length === 0, `the video goes into Bounced Files, alone (${vd.error ?? JSON.stringify(vd.video)})`);
+  ok(got.startsWith("first=12 count=48 fps=23.9760 w=1280 h=720 bitrate=4000000 burn=1 tc=01:00:00:12 top=1 size=2"), `with the picture's frames and the burn-in (${got.trim()})`);
+  // The mix for it: 32-bit float, 2 s, no stamp, no tail, whatever was asked.
+  const wavBytes = Number(/wav=(\d+)/.exec(got)?.[1] ?? 0);
+  ok(wavBytes > 2 * RATE * 8 && wavBytes < 2 * RATE * 8 + 200, `from a float mix of the stretch, no stamp (${wavBytes} bytes)`);
+  ok(!fs.existsSync(path.join(data, "export-tmp", String(vs.job))), "the mix for it is gone afterwards");
+  const vback = await ask(app, { t: "openRead", token: vd.video?.token, offset: 0 });
+  ok(vback.t === "openFile" && vback.size === fs.statSync(mp4).size, "a token reads the video back");
+  const noPic = await ask(app, share({ picture: "f".repeat(24) }));
+  ok(noPic.t === "error", "a picture not in the folder is refused");
+  const plain = await ask(app, share({ tc: null }));
+  const pd = await app.next((m) => m.t === "exportDone" && m.job === plain.job, false, 30000);
+  ok(pd.video?.name === "Export Test - Cut 3 2.mp4" && /burn=0/.test(fs.readFileSync(path.join(folder, "Bounced Files", pd.video.name), "utf8")),
+    "no burn-in when not asked, and nothing replaced");
 
   // Cancel: a long range, stopped at once; nothing half written stays.
   const before = fs.readdirSync(path.join(folder, "Bounced Files")).length;

@@ -1,0 +1,264 @@
+// To Share made in the app (core/ShareVideo.h) with AVFoundation: AVAssetReader decodes the picture (BGRA) and
+// the mix (float), Core Graphics scales each frame and draws the burn-in, AVAssetWriter encodes H.264 (the Mac's
+// hardware encoder) and AAC at 256 kbps into an .mp4. The page's worker (web/src/arrange/video-worker.ts share)
+// is the reference for what goes where: frame N of the file is frame first + N of the picture, at exact frame
+// times; a frame the file skips repeats the one before; keyframes every two seconds; the burn-in white on a
+// dark box at the bottom (or top), about 28 px of type at 1080 lines (medium).
+#import <AVFoundation/AVFoundation.h>
+#import <AppKit/AppKit.h>
+#import <CoreText/CoreText.h>
+
+#include "ShareVideoMac.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace bridge {
+
+namespace {
+
+NSString* ns(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()]; }
+
+// A frame's time in the file: n / fps exactly, on a 90 kHz clock.
+CMTime frameTime(int64_t n, double fps) { return CMTimeMake(int64_t(std::llround(double(n) * 90000.0 / fps)), 90000); }
+
+struct Burn {
+    CTFontRef font = nullptr;
+    double px = 28, boxW = 0, boxH = 0;
+    ~Burn() {
+        if (font) CFRelease(font);
+    }
+};
+
+void drawText(CGContextRef g, const std::string& text, CTFontRef font, double cx, double cy) {
+    NSDictionary* attrs = @{
+        (id)kCTFontAttributeName : (__bridge id)font,
+        (id)kCTForegroundColorAttributeName : (__bridge id)CGColorGetConstantColor(kCGColorWhite),
+    };
+    NSAttributedString* s = [[NSAttributedString alloc] initWithString:ns(text) attributes:attrs];
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)s);
+    CGFloat ascent = 0, descent = 0;
+    const double width = CTLineGetTypographicBounds(line, &ascent, &descent, nullptr);
+    CGContextSetTextPosition(g, cx - width / 2, cy - (ascent - descent) / 2);
+    CTLineDraw(line, g);
+    CFRelease(line);
+}
+
+}  // namespace
+
+std::string macShareVideo(const ShareVideoJob& j, const std::function<void(double)>& progress, const std::atomic<bool>& cancel) {
+    @autoreleasepool {
+        NSURL* outUrl = [NSURL fileURLWithPath:ns(j.out)];
+        [NSFileManager.defaultManager removeItemAtURL:outUrl error:nil];
+        const auto fail = [&](std::string why) {
+            [NSFileManager.defaultManager removeItemAtURL:outUrl error:nil];
+            return why;
+        };
+        AVURLAsset* picture = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:ns(j.picture)] options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
+        AVAssetTrack* vtrack = [picture tracksWithMediaType:AVMediaTypeVideo].firstObject;
+        if (!vtrack) return fail("the picture has no video the Mac can read");
+        AVURLAsset* mix = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:ns(j.wav)] options:nil];
+        AVAssetTrack* atrack = [mix tracksWithMediaType:AVMediaTypeAudio].firstObject;
+        if (!atrack) return fail("the mix can't be read");
+
+        NSError* e = nil;
+        // The picture from a little before the stretch (the decoder starts at the keyframe before anyway).
+        AVAssetReader* vread = [AVAssetReader assetReaderWithAsset:picture error:&e];
+        if (!vread) return fail("can't read the picture");
+        const CMTime from = CMTimeSubtract(CMTimeMakeWithSeconds(double(j.first) / j.fps, 600000), CMTimeMakeWithSeconds(1.0 / j.fps, 600000));
+        vread.timeRange = CMTimeRangeMake(CMTimeMaximum(kCMTimeZero, from), kCMTimePositiveInfinity);
+        AVAssetReaderTrackOutput* vout = [AVAssetReaderTrackOutput
+            assetReaderTrackOutputWithTrack:vtrack
+                             outputSettings:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)}];
+        vout.alwaysCopiesSampleData = NO;
+        [vread addOutput:vout];
+        AVAssetReader* aread = [AVAssetReader assetReaderWithAsset:mix error:&e];
+        if (!aread) return fail("can't read the mix");
+        const double rate = 48000;
+        AVAssetReaderTrackOutput* aout = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:atrack outputSettings:@{
+            AVFormatIDKey : @(kAudioFormatLinearPCM), AVLinearPCMIsFloatKey : @YES, AVLinearPCMBitDepthKey : @32,
+            AVLinearPCMIsNonInterleaved : @NO, AVLinearPCMIsBigEndianKey : @NO, AVSampleRateKey : @(rate), AVNumberOfChannelsKey : @2,
+        }];
+        [aread addOutput:aout];
+
+        AVAssetWriter* writer = [AVAssetWriter assetWriterWithURL:outUrl fileType:AVFileTypeMPEG4 error:&e];
+        if (!writer) return fail("can't write the video");
+        AVAssetWriterInput* vin = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:@{
+            AVVideoCodecKey : AVVideoCodecTypeH264,
+            AVVideoWidthKey : @(j.w),
+            AVVideoHeightKey : @(j.h),
+            AVVideoCompressionPropertiesKey : @{
+                AVVideoAverageBitRateKey : @(j.bitrate),
+                AVVideoMaxKeyFrameIntervalKey : @(std::max(1L, std::lround(j.fps * 2))),
+                AVVideoProfileLevelKey : AVVideoProfileLevelH264HighAutoLevel,
+                AVVideoExpectedSourceFrameRateKey : @(j.fps),
+            },
+        }];
+        vin.expectsMediaDataInRealTime = NO;
+        AVAssetWriterInputPixelBufferAdaptor* adaptor = [AVAssetWriterInputPixelBufferAdaptor
+            assetWriterInputPixelBufferAdaptorWithAssetWriterInput:vin
+                                       sourcePixelBufferAttributes:@{
+                                           (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+                                           (id)kCVPixelBufferWidthKey : @(j.w),
+                                           (id)kCVPixelBufferHeightKey : @(j.h),
+                                       }];
+        AudioChannelLayout stereo{};
+        stereo.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo;
+        AVAssetWriterInput* ain = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio outputSettings:@{
+            AVFormatIDKey : @(kAudioFormatMPEG4AAC), AVSampleRateKey : @(rate), AVNumberOfChannelsKey : @2, AVEncoderBitRateKey : @256000,
+            AVChannelLayoutKey : [NSData dataWithBytes:&stereo length:sizeof stereo],
+        }];
+        ain.expectsMediaDataInRealTime = NO;
+        if (![writer canAddInput:vin] || ![writer canAddInput:ain]) return fail("the Mac can't make H.264 and AAC at this size");
+        [writer addInput:vin];
+        [writer addInput:ain];
+        if (![vread startReading] || ![aread startReading]) return fail("can't read the picture or the mix");
+        if (![writer startWriting]) return fail("can't write the video");
+        [writer startSessionAtSourceTime:kCMTimeZero];
+
+        // Frames go into a picture of the file's size (the one before stays for a frame the file skips), then
+        // the burn-in on a copy of it.
+        const size_t w = size_t(j.w), h = size_t(j.h);
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        const CGBitmapInfo bgra = CGBitmapInfo(kCGImageAlphaPremultipliedFirst) | kCGBitmapByteOrder32Little;
+        CGContextRef pic = CGBitmapContextCreate(nullptr, w, h, 8, 0, space, bgra);
+        CGContextSetInterpolationQuality(pic, kCGInterpolationHigh);
+        Burn burn;
+        if (j.burn) {
+            const double share[] = {0.019, 0.026, 0.036};
+            burn.px = std::max(12.0, std::round(double(h) * share[std::clamp(j.size, 0, 2)]));
+            burn.font = (__bridge_retained CTFontRef)[NSFont monospacedSystemFontOfSize:burn.px weight:NSFontWeightMedium];
+            NSAttributedString* probe = [[NSAttributedString alloc] initWithString:@"00:00:00:00"
+                                                                        attributes:@{(id)kCTFontAttributeName : (__bridge id)burn.font}];
+            CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)probe);
+            burn.boxW = std::ceil(CTLineGetTypographicBounds(line, nullptr, nullptr, nullptr) + burn.px);
+            CFRelease(line);
+            burn.boxH = std::round(burn.px * 1.5);
+        }
+        const auto cleanup = [&] {
+            CGContextRelease(pic);
+            CGColorSpaceRelease(space);
+        };
+
+        int64_t made = 0;
+        bool have = false, audioDone = false;
+        std::string failed;
+        // One slot of the file: the picture now, the burn-in on it, at frame `at`'s time.
+        const auto slot = [&](int64_t at) -> bool {
+            while (!vin.readyForMoreMediaData) {
+                if (cancel.load()) return false;
+                // The audio input may be what the writer waits on: feed it meanwhile.
+                CMSampleBufferRef a = !audioDone && ain.readyForMoreMediaData ? [aout copyNextSampleBuffer] : nullptr;
+                if (a) {
+                    [ain appendSampleBuffer:a];
+                    CFRelease(a);
+                } else {
+                    // The mix ended: say so, or the writer keeps waiting for it to interleave.
+                    if (!audioDone && ain.readyForMoreMediaData) {
+                        audioDone = true;
+                        [ain markAsFinished];
+                    }
+                    [NSThread sleepForTimeInterval:0.002];
+                }
+            }
+            CVPixelBufferRef px = nullptr;
+            if (CVPixelBufferPoolCreatePixelBuffer(nullptr, adaptor.pixelBufferPool, &px) != kCVReturnSuccess || !px) {
+                failed = "the Mac ran out of video memory";
+                return false;
+            }
+            CVPixelBufferLockBaseAddress(px, 0);
+            CGContextRef g = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(px), w, h, 8, CVPixelBufferGetBytesPerRow(px), space, bgra);
+            CGImageRef img = CGBitmapContextCreateImage(pic);
+            CGContextDrawImage(g, CGRectMake(0, 0, w, h), img);
+            CGImageRelease(img);
+            if (j.burn) {
+                const double x = std::round((double(w) - burn.boxW) / 2), margin = std::round(burn.px * 0.8);
+                // Core Graphics counts from the bottom.
+                const double y = j.top ? double(h) - margin - burn.boxH : margin;
+                CGContextSetRGBFillColor(g, 0, 0, 0, 0.75);
+                CGContextFillRect(g, CGRectMake(x, y, burn.boxW, burn.boxH));
+                drawText(g, timecode(j.tcStart + at, j.fps, j.df), burn.font, double(w) / 2, y + burn.boxH / 2);
+            }
+            CGContextRelease(g);
+            CVPixelBufferUnlockBaseAddress(px, 0);
+            const BOOL ok = [adaptor appendPixelBuffer:px withPresentationTime:frameTime(at, j.fps)];
+            CVPixelBufferRelease(px);
+            if (!ok) failed = "the video encoder stopped";
+            return ok;
+        };
+        double lastTold = 0;
+        while (made < j.count && failed.empty()) {
+            if (cancel.load()) break;
+            CMSampleBufferRef s = [vout copyNextSampleBuffer];
+            if (!s) break;
+            const double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(s));
+            const int64_t n = int64_t(std::llround(t * j.fps)) - j.first;  // this frame's place in the stretch
+            CVImageBufferRef image = CMSampleBufferGetImageBuffer(s);
+            if (n < made || !image) {  // before the stretch, or a repeat
+                CFRelease(s);
+                continue;
+            }
+            if (have)
+                while (made < n && made < j.count && slot(made)) ++made;
+            // This frame, scaled into the picture.
+            CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
+            CGContextRef src = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(image), CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image), 8,
+                                                     CVPixelBufferGetBytesPerRow(image), space, bgra);
+            CGImageRef img = src ? CGBitmapContextCreateImage(src) : nullptr;
+            if (img) CGContextDrawImage(pic, CGRectMake(0, 0, w, h), img);
+            CGImageRelease(img);
+            CGContextRelease(src);
+            CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
+            CFRelease(s);
+            have = true;
+            while (made <= n && made < j.count && slot(made)) ++made;  // its own slot (the first also fills any before it)
+            const double p = double(made) / double(j.count);
+            if (p - lastTold > 0.01) progress(std::min(0.99, lastTold = p));
+        }
+        if (cancel.load()) failed = "cancelled";
+        else if (failed.empty() && made < j.count)
+            failed = "the picture ended after " + std::to_string(made) + " of " + std::to_string(j.count) + " frames";
+        [vread cancelReading];
+        [vin markAsFinished];
+        // The rest of the mix.
+        while (failed.empty() && !audioDone) {
+            if (cancel.load()) {
+                failed = "cancelled";
+                break;
+            }
+            if (!ain.readyForMoreMediaData) {
+                [NSThread sleepForTimeInterval:0.002];
+                continue;
+            }
+            CMSampleBufferRef a = [aout copyNextSampleBuffer];
+            if (!a) {
+                audioDone = true;
+                [ain markAsFinished];
+                break;
+            }
+            const BOOL ok = [ain appendSampleBuffer:a];
+            CFRelease(a);
+            if (!ok) failed = "the AAC encoder stopped";
+        }
+        [aread cancelReading];
+        cleanup();
+        if (!failed.empty()) {
+            [writer cancelWriting];
+            return fail(failed);
+        }
+        dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+        [writer finishWritingWithCompletionHandler:^{
+          dispatch_semaphore_signal(finished);
+        }];
+        dispatch_semaphore_wait(finished, DISPATCH_TIME_FOREVER);
+        if (writer.status != AVAssetWriterStatusCompleted) {
+            NSLog(@"To Share: %@", writer.error);
+            return fail("the video couldn't be finished");
+        }
+        progress(1.0);
+        return "";
+    }
+}
+
+}  // namespace bridge

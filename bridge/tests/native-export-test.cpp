@@ -15,6 +15,7 @@
 #include "Chain.h"
 #include "Host.h"
 #include "NativeExport.h"
+#include "ShareVideo.h"
 #include "daw/export.h"
 #include "daw/snapshot_io.h"
 
@@ -306,6 +307,17 @@ int main() {
         std::error_code ec;
         expect(out.error == "cancelled" && out.files.empty() && (!fs::exists(dir / "cancel", ec) || fs::is_empty(dir / "cancel", ec)),
                "Cancel stops it and leaves no half-written file (" + out.error + ")");
+    }
+
+    // ---- To Share's burn-in reads as the page's (web/src/arrange/timecode.ts framesToTc) ----
+    {
+        const struct { int64_t f; double fps; bool df; const char* tc; } cases[] = {
+            {0, 24, false, "00:00:00:00"},           {90000, 25, false, "01:00:00:00"},       {1800, 30000.0 / 1001, true, "00:01:00;02"},
+            {17982, 30000.0 / 1001, true, "00:10:00;00"}, {24, 24000.0 / 1001, false, "00:00:01:00"}, {107892, 30000.0 / 1001, true, "01:00:00;00"},
+            {3600, 60000.0 / 1001, true, "00:01:00;04"},
+        };
+        for (const auto& c : cases)
+            expect(timecode(c.f, c.fps, c.df) == c.tc, "timecode " + std::to_string(c.f) + " = " + c.tc + " (" + timecode(c.f, c.fps, c.df) + ")");
     }
 
     std::error_code ec;

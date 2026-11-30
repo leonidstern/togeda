@@ -127,6 +127,7 @@ const message = z.discriminatedUnion("t", [
     missing: z.optional(z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(5000))),
     m4a: z.optional(z.object({ name: z.string().check(z.maxLength(500)), token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)), size: num })),
     m4aError: z.optional(z.string().check(z.maxLength(400))),
+    video: z.optional(z.object({ name: z.string().check(z.maxLength(500)), token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)), size: num })),
   }),
   z.object({ t: z.literal("exportNoted"), req: z.int() }),
   // Ask Agent (../agentAsk.ts): Claude Code started on a comment; later how it ended.
