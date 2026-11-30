@@ -154,6 +154,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - if: runner.environment == 'self-hosted'
+        working-directory: .
         run: bash .github/runner/postgres.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -382,6 +383,14 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 15
     env:
       DATABASE_URL: ${{ vars.CI_RUNNER && 'postgres://postgres:postgres@localhost:5433/togeda_ci' || 'postgres://postgres:postgres@localhost:5432/postgres' }}
+      # On the Mac Studio the dev api, relay and edge may already be up on 8081/8080/8787,
+      # so the smoke test takes ports of its own there (1xxxx).
+      API_PORT: ${{ vars.CI_RUNNER && '18081' || '8081' }}
+      MAIN_RELAY_PORT: ${{ vars.CI_RUNNER && '18080' || '8080' }}
+      RELAY_PORT: ${{ vars.CI_RUNNER && '18090' || '8090' }}
+      MEDIA_PORT: ${{ vars.CI_RUNNER && '18787' || '8787' }}
+      MEDIA_JOBS_PORT: ${{ vars.CI_RUNNER && '18092' || '8092' }}
+      PREVIEW_PORT: ${{ vars.CI_RUNNER && '14173' || '4173' }}
     steps:
       - uses: actions/checkout@v4
       - if: runner.environment == 'self-hosted'
@@ -447,31 +456,31 @@ jobs:
         env:
           MEDIA_TOKEN_SECRET: ci-media-secret
         run: |
-          PORT=8081 ./target/debug/api > api.log 2>&1 &
-          for i in $(seq 30); do curl -sf localhost:8081/healthz && break; sleep 1; done
+          PORT=$API_PORT ./target/debug/api > api.log 2>&1 &
+          for i in $(seq 30); do curl -sf "localhost:$API_PORT/healthz" && break; sleep 1; done
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ../db/seeds/dev.sql
-          PORT=8080 ./target/debug/relay > relay.log 2>&1 &
+          PORT=$MAIN_RELAY_PORT ./target/debug/relay > relay.log 2>&1 &
       - run: pnpm install --frozen-lockfile && pnpm build
         working-directory: web
         env:
-          VITE_API_URL: http://localhost:8081
-          VITE_RELAY_URL: ws://localhost:8080/v1
-          VITE_MEDIA_URL: http://localhost:8787
+          VITE_API_URL: http://localhost:${{ env.API_PORT }}
+          VITE_RELAY_URL: ws://localhost:${{ env.MAIN_RELAY_PORT }}/v1
+          VITE_MEDIA_URL: http://localhost:${{ env.MEDIA_PORT }}
       - run: pnpm exec playwright install --with-deps chromium
         working-directory: web
       - name: Smoke test
         working-directory: web
         run: |
-          npx vite preview --port 4173 --strictPort &
+          npx vite preview --port "$PREVIEW_PORT" --strictPort &
           sleep 3
-          node scripts/smoke.mjs http://localhost:4173/
+          node scripts/smoke.mjs "http://localhost:$PREVIEW_PORT/"
           # Two browsers co-editing; starts and kills its own relay on :8090.
           RELAY_BIN=../services/target/debug/relay \
-          node scripts/sync-e2e.mjs http://localhost:4173/
+          node scripts/sync-e2e.mjs "http://localhost:$PREVIEW_PORT/"
           # Audio pipeline; starts and kills media-jobs and the edge (wrangler dev).
           MEDIA_JOBS_BIN=../services/target/debug/media-jobs DAW_MEDIA=../build/daw-media \
-          MEDIA_TOKEN_SECRET=ci-media-secret \
-          node scripts/media-e2e.mjs http://localhost:4173/
+          MEDIA_TOKEN_SECRET=ci-media-secret API_URL="http://localhost:$API_PORT" \
+          node scripts/media-e2e.mjs "http://localhost:$PREVIEW_PORT/"
           # The other 17 browser tests and the 36 workflow scenarios run on our own computers,
           # not here (Leo 2026-10-29): web/scripts/local-tests.sh, docs/dev/setup.md.
       - if: failure()
