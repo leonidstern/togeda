@@ -94,15 +94,32 @@ export async function signedIn(): Promise<boolean> {
   return Boolean(devUser() || (await accessToken()));
 }
 
+type NamedUser = { email?: string; user_metadata?: { full_name?: string; name?: string } };
+const nameOf = (u: NamedUser) => u.user_metadata?.full_name || u.user_metadata?.name || (u.email ?? "").split("@")[0] || "Guest";
+
 /** Name shown to others: Google name, else the part of the email before @. */
 export async function displayName(): Promise<string> {
   const dev = devUser();
   if (dev) return dev;
   const { data } = (await supabase()?.auth.getSession()) ?? { data: { session: null } };
   const u = data.session?.user;
-  if (!u) return "Guest";
-  const meta = u.user_metadata as { full_name?: string; name?: string } | undefined;
-  return meta?.full_name || meta?.name || (u.email ?? "").split("@")[0] || "Guest";
+  return u ? nameOf(u) : "Guest";
+}
+
+/**
+ * The same name from the session this browser keeps (Supabase's own storage key), at once and offline too:
+ * getSession() first refreshes an expired token, which offline retries for up to about 30 s, and a project
+ * opens without waiting for that (sync/client.ts openProject). Null when no session is kept here (a sign-in
+ * that just came back from Google is still in the address): ask displayName() then.
+ */
+export function knownDisplayName(): string | null {
+  const dev = devUser();
+  if (dev) return dev;
+  if (!SUPABASE_URL) return "Guest";
+  try {
+    const kept = JSON.parse(store("local")?.getItem(`sb-${new URL(SUPABASE_URL).hostname.split(".")[0]}-auth-token`) ?? "null") as { user?: NamedUser } | null;
+    return kept?.user ? nameOf(kept.user) : null;
+  } catch { return null; }
 }
 
 /**

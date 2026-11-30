@@ -6,7 +6,7 @@
 import { EphemeralStore, LoroDoc, UndoManager, VersionVector } from "loro-crdt/web";
 import init from "loro-crdt/web/loro_wasm.js";
 import wasmUrl from "loro-crdt/web/loro_wasm_bg.wasm?url";
-import { accessToken, displayName, linkToken } from "../account";
+import { accessToken, displayName, knownDisplayName, linkToken } from "../account";
 import { PROTOCOL } from "../protocol";
 import { needReload } from "../update";
 
@@ -110,10 +110,6 @@ export interface SyncClient<P extends { colorIdx: number }> {
   close(): Promise<void>;
 }
 
-async function signIn(opts: SyncOptions): Promise<{ token: string; user: string }> {
-  if (opts.devUser) return { token: "", user: opts.devUser };
-  return { token: await accessToken(), user: await displayName() };
-}
 
 // ---------- IndexedDB (CD-61, CD-62) ----------
 
@@ -184,9 +180,10 @@ function lockPeer(name: string): Promise<(() => void) | null> {
 export async function openProject<P extends { colorIdx: number }>(
   opts: SyncOptions, initial: Omit<P, "colorIdx" | "user">,
 ): Promise<SyncClient<P>> {
-  const signedIn = await signIn(opts);
-  const user = signedIn.user;
-  let token = signedIn.token;
+  // Who I am from what this browser knows (the dev user, else the kept session's name): the doc opens from
+  // IndexedDB without waiting for a token, which only the relay's join needs (fetched fresh there, sock.onopen).
+  const user = opts.devUser ?? knownDisplayName() ?? (await displayName());
+  let token = "";
   const idb: IDBDatabase = await new Promise((ok, err) => {
     const comments = opts.doc === "comments";
     const r = indexedDB.open(`daw-${opts.project}${comments ? "-comments" : ""}`, 1);
