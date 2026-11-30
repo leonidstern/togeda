@@ -462,6 +462,8 @@ export class BridgeClient {
         }
         // Read before it took new settings (a reply that crossed a Load Preset): not the project's any more.
         if (this.pushing.has(`${msg.track}|${msg.key}`)) return;
+        // Surfing: what it plays is only this person's until Keep.
+        if (this.surfing.has(`${msg.track}|${msg.key}`)) return;
         this.inPlugin.set(`${msg.track}|${msg.key}`, msg.data); // what it holds: never sent back to it
         return this.onState(msg.track, msg.key, msg.plugin, msg.data, msg.params ?? []);
       case "editor": {
@@ -596,6 +598,12 @@ export class BridgeClient {
       case "nativeTakeData":
         if (msg.req !== undefined) { this.waiting.get(msg.req)?.ok(msg); this.waiting.delete(msg.req); }
         return;
+      case "presets":
+      case "presetLoaded":
+      case "library":
+        if (msg.t === "presetLoaded") this.inPlugin.set(`${msg.track}|${msg.key}`, msg.data);
+        if (msg.req !== undefined) { this.waiting.get(msg.req)?.ok(msg); this.waiting.delete(msg.req); }
+        return;
       case "stateSet":
         this.pushing.delete(`${msg.track}|${msg.key}`);
         return;
@@ -643,6 +651,47 @@ export class BridgeClient {
     if (m.t !== "state") throw new Error(`${BRIDGE_START} sent something else.`);
     return { data: m.data, params: m.params ?? [] };
   }
+  // ---------- Preset surfing (Leo 2026-11-30, "surf options for fx/vst presets right away") ----------
+  // A slot being surfed plays sounds only this person hears: the project keeps its settings until Keep (../surf.ts),
+  // so the settings it reports meanwhile aren't saved and the project's aren't pushed back into it.
+  private surfing = new Set<string>(); // "track|key"
+  /** Starts or ends a surf on a slot. Ending it with `now` (the settings it plays) tells pushStates what it holds. */
+  surf(track: string, key: string, on: boolean, now?: string) {
+    const k = `${track}|${key}`;
+    if (on) this.surfing.add(k);
+    else { this.surfing.delete(k); if (now !== undefined) this.inPlugin.set(k, now); }
+  }
+  isSurfing(track: string, key: string) { return this.surfing.has(`${track}|${key}`); }
+  /** The plug-in's own presets (factory and preset files), in the plug-in's order: load one by its place. */
+  async pluginPresets(track: string, key: string): Promise<{ name: string; folder: string; file: boolean }[]> {
+    const m = await this.request({ t: "presets", track, key }, 30_000);
+    return m.t === "presets" ? m.list : [];
+  }
+  /** One of the plug-in's own presets into the plug-in that plays; its settings. */
+  async loadPluginPreset(track: string, key: string, i: number): Promise<{ data: string; params: (FxParamInfo & { v: number })[] }> {
+    const m = await this.request({ t: "loadPreset", track, key, i }, 30_000);
+    if (m.t !== "presetLoaded") throw new Error(`${BRIDGE_START} sent something else.`);
+    return { data: m.data, params: m.params ?? [] };
+  }
+  /** A Spectrasonics library's patches ([folder, name]) from the library files on this computer (Mac app only). */
+  async library(product: string): Promise<[string, string][]> {
+    const m = await this.request({ t: "library", product }, 120_000);
+    return m.t === "library" ? m.list : [];
+  }
+  /** A library patch into the plug-in that plays (part 1); its settings. */
+  async loadLibraryPatch(track: string, key: string, product: string, folder: string, name: string): Promise<{ data: string; params: (FxParamInfo & { v: number })[] }> {
+    const m = await this.request({ t: "libraryPatch", track, key, product, folder, name }, 30_000);
+    if (m.t !== "presetLoaded") throw new Error(`${BRIDGE_START} sent something else.`);
+    return { data: m.data, params: m.params ?? [] };
+  }
+  /** Settings into the plug-in that plays, without the project (a surf step, or back to where it started). */
+  playSettings(track: string, key: string, data: string, params: Record<string, number>) {
+    const k = `${track}|${key}`;
+    this.inPlugin.set(k, data);
+    this.pushing.add(k);
+    this.send({ t: "setState", track, key, data, params });
+  }
+
   /** Shows Togeda Bridge's folder dialog; the new place's id, or null if cancelled. */
   addPlace(): Promise<string | null> {
     this.adding?.(null);
@@ -997,6 +1046,7 @@ export class BridgeClient {
       const k = `${t.id}|${s.key}`;
       const had = this.inPlugin.get(k);
       if (had === undefined) continue; // not in a chain the app has yet: it gets the project's settings with it
+      if (this.surfing.has(k)) continue; // a sound only this person hears, until Keep or Back
       let now: string | null | undefined = s.state;
       if (s.stateHash) {
         now = fxState(s.stateHash);

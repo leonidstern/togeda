@@ -39,6 +39,7 @@ const GESTURES: [string, string][] = [
   ["Draw automation freehand", `${alt}drag on a lane`],
   ["Show a clip in Clip View", "Double-click the clip"],
   ["Rename the project", "Double-click its name in the toolbar"],
+  ["Surf a plug-in's sounds", "Click its sound line's name, then ↑ ↓ play, Return keeps, Esc goes back"],
   ["Change a knob, fader or box", `Drag up or down (${isMac ? "⇧ or ⌘" : "Shift or Ctrl"}: fine), or scroll over it`],
   ["Reset a knob, fader or box", `Double-click or ${alt}click it`],
   ["More actions", isMac ? "Right-click or Control-click" : "Right-click"],
