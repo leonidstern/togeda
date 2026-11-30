@@ -1293,7 +1293,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
                 }
             }
         }
-        // Main's loudness, measured on the mix before Mono folds it (as arrange_main.cpp).
+        // Main's loudness, measured on the mix before Mono folds it (as the engine always did).
         if (restart) loudness_.clear();
         if (loudReset_.exchange(0, std::memory_order_relaxed)) loudness_.reset();
         if (transport_.playing) {

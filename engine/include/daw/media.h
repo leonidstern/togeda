@@ -1,7 +1,7 @@
 // Media library (engine-media.md sections 10, 11 and 15; collab-data.md
 // section 9): hashing, decoding, peaks, rate conversion, Opus proxies, FLAC
-// takes and latency calibration. One code base for the browser's media
-// worker (media.wasm) and the server's media-jobs (daw-media tool), so both
+// takes and latency calibration. One code base for the Togeda app's media
+// and the server's media-jobs (daw-media tool), so both
 // build identical peaks and proxies.
 #pragma once
 
