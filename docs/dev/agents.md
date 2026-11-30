@@ -155,6 +155,22 @@ bounce (the mix, `--from`/`--to` bars, `--track <t>` for one stem or
 against 1.3 s one by one). `--agent <name>` (or `TOGEDA_AGENT`) names the
 run.
 
+**Cutting samples** (Leo 2026-11-30, "do recs" on the sample cutting page,
+picks 1-3): `split` takes several bars (`--at 5,9,13`), every hit
+(`--hits`, the page's Separate Clip at Transients: just before each hit,
+with `--sensitivity`, `--lead`, `--add`/`--remove`) or every grid line
+(`--every 1/16|1/8t|beat|bar`), inside `--from`/`--to`; `hits` lists the
+hits as bars; `trim` (`--start`/`--end` in or out, `--slip` ms), `heal`,
+`cut` (`--close` is Delete Time on those tracks), `normalize` (`--peak`,
+`--loudest` keeps clips' levels apart), `reverse` (writes the reversed WAV,
+as the page's Reverse) and `consolidate` (bounces a track's range dry, at
+unity, into one new file). The page and the CLI share
+web/src/arrange/cutting.ts (pieces from cut points, hits added and
+removed by hand, grid lines, reverse and normalize gains) and
+loopPlace.ts (Find Loop in the page and `loop --pick`). Test:
+web/scripts/cutting-test.mjs (a stand-in onsets finder without
+togeda-render), cutting-e2e.mjs for the page.
+
 **Named edits, versions and backups** (Leo 2026-11-28, "backups with agent
 edits too, versioning, smart undo"): every commit of a run is named
 "<agent>: <command>" (a batch: "<agent>: batch of N: …"), with its time;

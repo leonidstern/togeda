@@ -100,7 +100,7 @@ await page.mouse.click(cv.x + (await xOf(BAR + 480)), cv.y + y0); // an added hi
 await page.keyboard.up("Alt");
 await page.waitForTimeout(200);
 ok("an Option-click puts a hit in", (await count()) === n0 && /1 added, 1 taken out/.test(await page.locator("#quantize-count").innerText()), await page.locator("#quantize-count").innerText());
-if (OUT) { await page.waitForTimeout(1500); await page.screenshot({ path: `${OUT}/quantize-hits.png`, clip: { x: 0, y: 0, width: 1440, height: 860 } }); console.log("saved", `${OUT}/quantize-hits.png`); }
+if (OUT) { await page.waitForTimeout(5000); await page.screenshot({ path: `${OUT}/quantize-hits.png`, clip: { x: 0, y: 0, width: 1440, height: 860 } }); console.log("saved", `${OUT}/quantize-hits.png`); }
 await page.click("#quantize-reset-hits");
 await page.waitForTimeout(200);
 ok("Reset Hits forgets both", (await count()) === n0 && !/By hand/.test(await page.locator("#quantize-count").innerText()));
@@ -138,7 +138,7 @@ await page.waitForSelector("#find-loop");
 await page.waitForFunction(() => document.querySelector("#find-loop-1") || document.querySelector("#find-loop-status[role=alert]"), null, { timeout: 30000 });
 const rows = await page.locator("[id^=find-loop-][role=radio]").count();
 ok("Find Loop lists the loops in the take, best first", rows >= 3, `${rows} rows; first: ${await page.locator("#find-loop-1").innerText().catch(() => (page.locator("#find-loop-status").innerText()))}`);
-if (OUT) { await page.screenshot({ path: `${OUT}/find-loop.png`, clip: { x: 0, y: 0, width: 1440, height: 860 } }); console.log("saved", `${OUT}/find-loop.png`); }
+if (OUT) { await page.waitForTimeout(5000); await page.screenshot({ path: `${OUT}/find-loop.png`, clip: { x: 0, y: 0, width: 1440, height: 860 } }); console.log("saved", `${OUT}/find-loop.png`); }
 const tracksBefore = await page.evaluate(() => __arrange.model.tracks().length);
 await page.click("#find-loop-ok");
 await page.waitForSelector("#find-loop", { state: "detached" });

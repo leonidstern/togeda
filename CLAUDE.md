@@ -975,6 +975,14 @@ follow, add one line here in the same PR.
   bars and `--beats`, `loop --in … --save …` (a loop library of WAVs). Not
   taken: overlap-add seams, a self-similarity map, a bars-only read, beat
   warp markers, Find Loops in the app (mockups first), learning picks.
+- Sample cutting (Leo 2026-11-30, "do recs" on the sample cutting page): Separate
+  Clip › At Transients / On Grid (clip and range menus, Edit menu; cuts just
+  before each hit, `PRE_HIT`, nothing moves), hits fixed by hand in Quantize
+  Audio (click a yellow line removes, Option-click adds; Separate there cuts
+  without moving), Find Loop… in the clip menu (the `loop` list, Listen, Make
+  Loop through `loopPlace.ts`), and the CLI's split --hits/--every, hits, trim,
+  heal, cut, normalize, reverse, consolidate (web/src/arrange/cutting.ts).
+  Side sheets (`Sheet side`) are non-modal so the timeline stays clickable.
 - Tempo recs (Leo 2026-11-29, "recs" 1, 4, 6 on the tempo page): `findBeats`
   reads the tempo per stretch (12 s windows, a Viterbi path, beats along the
   curve; `music` `tempoAt`), the low end's hits vote only between the pick,
