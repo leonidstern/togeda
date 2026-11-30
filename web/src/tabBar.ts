@@ -122,7 +122,18 @@ export function mountTabBar(o: Opts): void {
       tab.style.maxWidth = `${Math.max(w, 220)}px`;
     }
     // The front tab in view; the tabs out of view counted on "N more".
-    row.querySelector<HTMLElement>(".tab.front")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    keepFront();
+  };
+  // Scrolls the row (only the row) so the front tab shows whole. "N more" showing or going narrows the row, so
+  // count, scroll, then count again.
+  const keepFront = () => {
+    fit();
+    const f = row.querySelector<HTMLElement>(".tab.front");
+    if (f) {
+      const r = f.getBoundingClientRect(), b = row.getBoundingClientRect();
+      if (r.left < b.left) row.scrollLeft -= b.left - r.left;
+      else if (r.right > b.right) row.scrollLeft += Math.min(r.right - b.right, r.left - b.left);
+    }
     fit();
   };
   const fit = () => {
@@ -142,7 +153,7 @@ export function mountTabBar(o: Opts): void {
   });
   row.addEventListener("scroll", fit, { passive: true });
   row.addEventListener("wheel", (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { row.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
-  new ResizeObserver(fit).observe(row);
+  new ResizeObserver(keepFront).observe(row);
 
   const refresh = () => { list = tabs.list(); draw(); };
   window.addEventListener("togeda:tabs", refresh);

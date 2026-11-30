@@ -108,7 +108,7 @@ export function Toolbar() {
           : <>
             {/* An alternative (Leo 2026-11-30, rec 1): its Main's name over its own, "Main › Alternative" as Logic. */}
             {alts.main && <span id="project-main" className="text-xs text-text2 line-clamp-1 [overflow-wrap:anywhere]">{alts.main} ›</span>}
-            <span id="project-name" data-info={`${app.projectName()}: this ${alts.main ? `alternative of ${alts.main}` : "project"}.${renamable ? " Double-click to rename it." : ""}`}
+            <span id="project-name" data-no-drag data-info={`${app.projectName()}: this ${alts.main ? `alternative of ${alts.main}` : "project"}.${renamable ? " Double-click to rename it." : ""}`}
               onDoubleClick={() => { if (renamable) setNaming(app.projectName()); }}
               className="font-medium line-clamp-2 [overflow-wrap:anywhere]">{app.projectName()}</span>
           </>}
