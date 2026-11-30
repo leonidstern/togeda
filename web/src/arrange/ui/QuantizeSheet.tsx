@@ -6,7 +6,7 @@
 // applies them in one undo step.
 
 import { useEffect, useState } from "react";
-import { Form } from "react-aria-components";
+import { Button, Form } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { Checkbox, cx, Push, Seg, segItemSm, segOn, Select, Sheet } from "../../ui/kit";
 import { PPQ, type QuantizeSettings } from "../quantize";
@@ -35,7 +35,8 @@ function QuantizeBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof
   const [v, setV] = useState<QuantizeSettings>(() => ({ ...info.start, lead: info.tracks.some((t) => t.id === info.start.lead) ? info.start.lead : null }));
   const [shown, setShown] = useState(() => quantize.preview(v));
   const [error, setError] = useState("");
-  useEffect(() => { setShown(quantize.preview(v)); setError(""); }, [v, quantize]);
+  const edited = info.edits.added + info.edits.removed;
+  useEffect(() => { setShown(quantize.preview(v)); setError(""); }, [v, quantize, info.edits.added, info.edits.removed]);
   // Hits are found in the background the first time a file is looked at: look again until they're in.
   useEffect(() => {
     if (!shown.waiting) return;
@@ -54,7 +55,8 @@ function QuantizeBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof
   const slices = v.method === "slices";
   const count = shown.waiting ? `Finding the hits in “${shown.waiting}”…`
     : !shown.cuts ? "No hits found with these settings."
-    : `${shown.cuts} hit${shown.cuts === 1 ? "" : "s"} found, ${shown.moving} to move.`;
+    : `${shown.cuts} hit${shown.cuts === 1 ? "" : "s"}, ${shown.moving} to move.`;
+  const byHand = [info.edits.added && `${info.edits.added} added`, info.edits.removed && `${info.edits.removed} taken out`].filter(Boolean).join(", ");
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); const r = quantize.apply(v); if (!r.ok) setError(r.text); }}>
       <h2 className="m-0 text-title font-medium">Quantize Audio</h2>
@@ -106,12 +108,16 @@ function QuantizeBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof
         {slices
           ? "Cuts every selected track at the same hits and moves the pieces onto the grid, so tracks recorded together stay in phase. Fill Gaps starts each piece earlier in its audio and crossfades the cut."
           : "Puts a warp marker at each hit on every selected track and moves it onto the grid. The clips stretch between the markers; nothing is cut."}
-        {" "}On the timeline, yellow lines are the hits and dark lines where they go.
+        {" "}On the timeline, yellow lines are the hits and dark lines where they go. Click a yellow line to take a hit out, {info.alt}-click to add one. Separate cuts at the hits and moves nothing.
       </p>
-      <p id="quantize-count" className="m-0 text-sm">{count}</p>
+      <p id="quantize-count" className="m-0 text-sm">
+        {count}{byHand && ` By hand: ${byHand}. `}
+        {edited > 0 && <Button id="quantize-reset-hits" className="inline p-0 border-0 bg-transparent text-accent text-sm cursor-default outline-none" onPress={() => quantize.clearEdits()}>Reset Hits</Button>}
+      </p>
       {error && <p role="alert" className="m-0 text-red text-sm">{error}</p>}
       <div className="flex justify-end gap-2 mt-1">
         <Push data-cancel onPress={() => quantize.close()}>Cancel</Push>
+        <Push id="quantize-separate" onPress={() => { const r = quantize.separate(v); if (!r.ok) setError(r.text); }}>Separate</Push>
         <Push type="submit" primary id="quantize-ok">Apply</Push>
       </div>
     </Form>

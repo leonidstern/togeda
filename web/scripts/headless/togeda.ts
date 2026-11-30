@@ -29,6 +29,7 @@ import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
 import { isCodeName, readCode } from "../../src/arrange/codeInfo";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "../../src/arrange/quantize";
+import { editHits, gridLines, normalGains, peakDb, piecesAt, PRE_HIT, reversedPlace } from "../../src/arrange/cutting";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "../../src/arrange/strip";
 import { applyConform, compareCuts, unchanged } from "../../src/arrange/conform";
 import type { Prints } from "../../src/arrange/video-worker";
@@ -2889,6 +2890,42 @@ function clip(o: Open, ref: string) {
   if (!c) throw new Error(`no clip "${ref}"`);
   return c;
 }
+/** Audio clips from refs: #clip ids (or names) and tracks (all their clips, takes left out). */
+function audioClipsOf(o: Open, refs: string[], what: string): Clip[] {
+  const m = o.model, cs = new Map<string, Clip>();
+  for (const ref of refs) {
+    if (ref.startsWith("#") || m.clipById(ref)) { const c = clip(o, ref.replace(/^#/, "")); cs.set(c.id, c); continue; }
+    const t = track(o, ref);
+    for (const c of m.lane(t.id, null).items) if (c.blob && !c.notes) cs.set(c.id, c);
+  }
+  const out = [...cs.values()];
+  for (const c of out) if (c.notes || !c.blob) throw new Error(`${c.name}: ${what} is for audio clips`);
+  if (!out.length) throw new Error(`${what}: which clips (#id) or tracks`);
+  return out;
+}
+/** Bar lists like 5,9.3,13 (sample cutting picks 1 and 3). */
+const barList = (o: Open, v: unknown) => (v === undefined || v === true ? [] : String(v).split(",").map((x) => x.trim()).filter(Boolean).map((x) => tick(o, x)));
+/**
+ * The hits in tracks' audio between ticks s and e, as the window finds them (togeda-render onsets, the warp
+ * worker's findOnsets, with each attack's level), and the cuts they make: the lead's (else each track's own
+ * when `own`, else all of them), quiet ones dropped by the sensitivity (0-1), hits within 30 ms joined.
+ */
+function hitsIn(o: Open, tracks: string[], s: number, e: number, opt: { sensitivity: number; lead?: string | null; merge?: number }) {
+  const m = o.model, hits: QuantHit[] = [], frames = new Map<string, number>();
+  for (const c of m.clips()) {
+    if (c.lane || !c.blob || c.mute || c.notes || !tracks.includes(c.span.t)) continue;
+    const c0 = c.span.s, c1 = c0 + m.lengthTicks(c);
+    if (c1 <= s || c0 >= e) continue;
+    const path = audioFiles(o).get(c.blob);
+    if (!path) throw new Error(`${c.name}: its audio isn't in Audio Files`);
+    const on = renderJson<{ onsets: number[]; frames: number }>(["onsets", path]), pcm = clipPcm(o, c);
+    frames.set(c.blob, on.frames);
+    for (const f of on.onsets) if (f >= c.span.o && f < c.span.o + c.span.n) hits.push({ track: c.span.t, tick: c0 + m.srcToTicks(c, f - c.span.o), db: hitDb(pcm, f, RATE) });
+  }
+  const merge = opt.merge ?? m.ticksFor(s, RATE * 0.03);
+  const cutsOf = (lead: string | null) => cuts(hits, { lead, sensitivity: opt.sensitivity, merge, s, e });
+  return { hits, frames, cutsOf };
+}
 
 function data(o: Open) {
   const m = o.model;
@@ -3497,8 +3534,197 @@ export const OPS: Record<string, Op> = {
     },
   },
   split: {
-    usage: "split <project> <#clip…> --at <bar>", write: true, help: "splits clips at a bar",
-    run: (o, a) => { const ids = o.model.split(a.pos.map((p) => clip(o, p.replace(/^#/, "")).id), tick(o, String(a.flags.at))); return `new clips: ${ids.map((i) => `#${i}`).join(" ")}`; },
+    usage: "split <project> <#clip|track…> (--at <bar>[,<bar>…] | --hits [--sensitivity 50] [--lead <track>] [--add <bar,…>] [--remove <bar,…>] | --every 1/16|1/8t|beat|bar) [--from <bar> --to <bar>]", write: true,
+    help: "Split and Pro Tools' Separate Clip: at bars, --hits at every hit in each track's own audio (Separate at Transients; --lead: one track's hits on all, so a kit stays in phase; --add/--remove fix hits by hand, as Quantize Audio's preview), or --every grid line counted from each bar (Separate on Grid); nothing moves, a track means all its clips, --from/--to only inside those bars",
+    run: (o, a) => {
+      const m = o.model, f = a.flags;
+      if (!a.pos.length) throw new Error("split: which clips (#id) or tracks");
+      const modes = [f.at !== undefined, !!f.hits, f.every !== undefined].filter(Boolean).length;
+      if (modes !== 1) throw new Error("split: one of --at <bar>, --hits or --every <grid>");
+      if (f.at !== undefined && f.from === undefined && f.to === undefined && !String(f.at).includes(",")) {
+        const ids = m.split(a.pos.map((p) => clip(o, p.replace(/^#/, "")).id), tick(o, String(f.at)));
+        return `new clips: ${ids.map((i) => `#${i}`).join(" ")}`;
+      }
+      const cs = audioClipsOf(o, a.pos, "split");
+      const r = f.from !== undefined || f.to !== undefined ? { s: f.from !== undefined ? tick(o, String(f.from)) : 0, e: f.to !== undefined ? tick(o, String(f.to)) : Infinity } : undefined;
+      const s = Math.max(r?.s ?? 0, Math.min(...cs.map((c) => c.span.s))), e = Math.min(r?.e ?? Infinity, Math.max(...cs.map((c) => m.clipEnd(c))));
+      if (e <= s) throw new Error("split: --to must be after --from, inside the clips");
+      let at: (c: Clip) => number[], what: string;
+      if (f.at !== undefined) { const ts = barList(o, f.at); at = () => ts; what = `at ${ts.map((t) => bar(o, t)).join(", ")}`; }
+      else if (f.every !== undefined) {
+        const g = String(f.every).toLowerCase(), q = g.match(/^1\/(\d+)(t?)$/);
+        const step = g === "bar" ? m.ticksPerBarAt(s) : g === "beat" ? m.beatTicksAt(s) : q ? Math.round((PPQ * 4) / Number(q[1]) * (q[2] ? 2 / 3 : 1)) : NaN;
+        if (!(step > 0)) throw new Error(`--every ${f.every}: bar, beat, 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t`);
+        const ts = gridLines(s, e, step, m.tempoMap());
+        at = () => ts; what = `on the ${g} grid`;
+      } else {
+        const tracks = [...new Set(cs.map((c) => c.span.t))], lead = f.lead ? track(o, String(f.lead)).id : null;
+        if (lead && !tracks.includes(lead)) throw new Error("--lead must be one of the tracks split");
+        const sens = f.sensitivity !== undefined ? Math.max(0, Math.min(100, num(f.sensitivity, "sensitivity"))) / 100 : 0.5;
+        const h = hitsIn(o, tracks, s, e, { sensitivity: sens, lead });
+        const fix = { add: barList(o, f.add), remove: barList(o, f.remove) }, tol = m.ticksFor(s, RATE * 0.03);
+        const pre = m.ticksFor(s, PRE_HIT);
+        const per = new Map<string, number[]>();
+        for (const t of lead ? [lead] : tracks) per.set(t, editHits(h.cutsOf(t), fix, tol).map((x) => x - pre));
+        at = (c) => per.get(lead ?? c.span.t) ?? [];
+        const n = [...per.values()].reduce((x, v) => x + v.length, 0);
+        what = `at ${n} hit${n === 1 ? "" : "s"}${lead ? ` of ${m.track(lead)?.name}, the same places on each track` : ""}`;
+      }
+      const pieces = piecesAt(m, cs, at, r);
+      if (!pieces.size) throw new Error(`split: nothing to cut ${what} (cuts within 10 ms of an edge are left out)`);
+      const ids = m.cutInto(pieces);
+      return `separated ${pieces.size} clip${pieces.size === 1 ? "" : "s"} into ${ids.length} ${what}: ${ids.map((i) => `#${i}`).join(" ")}`;
+    },
+  },
+  hits: {
+    usage: "hits <project> <#clip|track…> [--from <bar> --to <bar>] [--sensitivity 50] [--lead <track>]",
+    help: "the hits Separate at Transients and Quantize Audio find: per track (or the lead's), each as bar, seconds and attack level; read-only",
+    run: (o, a) => {
+      o.readOnly = true;
+      const m = o.model, f = a.flags, cs = audioClipsOf(o, a.pos, "hits"), tracks = [...new Set(cs.map((c) => c.span.t))];
+      const s = f.from !== undefined ? tick(o, String(f.from)) : Math.min(...cs.map((c) => c.span.s)), e = f.to !== undefined ? tick(o, String(f.to)) : Math.max(...cs.map((c) => m.clipEnd(c)));
+      const sens = f.sensitivity !== undefined ? Math.max(0, Math.min(100, num(f.sensitivity, "sensitivity"))) / 100 : 0.5;
+      // From just before the first clip, so a hit on its very start counts here (a cut there would do nothing).
+      const lead = f.lead ? track(o, String(f.lead)).id : null, h = hitsIn(o, tracks, s - 1, e, { sensitivity: sens, lead });
+      const out: string[] = [];
+      for (const t of lead ? [lead] : tracks) {
+        const ts = h.cutsOf(t), dbAt = (x: number) => h.hits.find((y) => y.track === t && Math.abs(y.tick - x) < 2)?.db;
+        out.push(`${m.track(t)?.name}: ${ts.length} hit${ts.length === 1 ? "" : "s"} (sensitivity ${Math.round(sens * 100)}%)`);
+        for (const x of ts) { const db = dbAt(x); out.push(`  ${bar(o, x)}  ${(m.ticksToFrames(x) / RATE).toFixed(3)} s${db !== undefined ? `  ${r1(db)} dB` : ""}`); }
+      }
+      return out.join("\n");
+    },
+  },
+  trim: {
+    usage: "trim <project> <#clip…> [--start <bar>] [--end <bar>] [--slip <ms>]", write: true,
+    help: "trims clips: --start and --end move an edge to a bar (in or out, as far as the file has audio; both is Trim to Selection), --slip moves the audio inside the clip by ms (later is +, Pro Tools' slip: edges and fades stay)",
+    run: (o, a) => {
+      const m = o.model, f = a.flags, out: string[] = [];
+      if (f.start === undefined && f.end === undefined && f.slip === undefined) throw new Error("trim: --start, --end or --slip");
+      const files = audioFiles(o);
+      for (const ref of a.pos) {
+        const c = clip(o, ref.replace(/^#/, ""));
+        if (c.lock) throw new Error(`${c.name} is locked (Lock Clip): unlock it first`);
+        const total = c.blob ? (() => { const p = files.get(c.blob!); try { return p ? probe(p, readFileSync(p)).frames : Infinity; } catch { return Infinity; } })() : Infinity;
+        let span = { ...c.span };
+        const c0 = c.span.s, c1 = m.clipEnd(c);
+        if (f.start !== undefined) {
+          const t = tick(o, String(f.start));
+          if (t >= c1) throw new Error(`--start ${f.start} is at or after ${c.name}'s end (${bar(o, c1)})`);
+          const off = m.ticksToSrc({ ...c, span }, t - c0), o2 = Math.max(0, span.o + off);
+          const s2 = o2 === span.o + off ? t : c0 + m.srcToTicks({ ...c, span }, o2 - span.o);
+          span = { ...span, s: Math.round(s2), o: o2, n: span.n - (o2 - span.o) };
+        }
+        if (f.end !== undefined) {
+          const t = tick(o, String(f.end));
+          if (t <= span.s) throw new Error(`--end ${f.end} is at or before ${c.name}'s start`);
+          span.n = Math.max(1, Math.min(total - span.o, m.ticksToSrc({ ...c, span }, t - span.s)));
+        }
+        const before = span.o;
+        if (f.slip !== undefined) {
+          const d = Math.round((num(f.slip, "slip") / 1000) * RATE); // later audio: the clip starts earlier in its file
+          span.o = Math.max(0, Math.min(total - span.n, span.o - d));
+        }
+        m.setSpan(c.id, span);
+        const n = m.clipById(c.id)!, moved = ((before - n.span.o) / RATE) * 1000;
+        const stop = f.slip !== undefined && Math.abs(moved - num(f.slip, "slip")) > 0.05 ? (n.span.o === 0 ? " (the file starts there)" : " (the file ends there)") : "";
+        out.push(`${n.name}  ${bar(o, n.span.s)} to ${bar(o, m.clipEnd(n))}${f.slip !== undefined ? `, audio ${moved >= 0 ? "later" : "earlier"} by ${Math.abs(moved).toFixed(1)} ms${stop}` : ""}`);
+      }
+      return out.join("\n");
+    },
+  },
+  heal: {
+    usage: "heal <project> <#clip|track…>", write: true, help: "Heal (Pro Tools' Heal Separation): joins pieces of one clip that still sit end to end with the same gain",
+    run: (o, a) => {
+      const ids = o.model.heal(audioClipsOf(o, a.pos, "heal").map((c) => c.id));
+      return ids.length ? `healed into ${ids.length} clip${ids.length === 1 ? "" : "s"}: ${ids.map((i) => `#${i}`).join(" ")}` : "nothing to heal: no pieces of one clip end to end with the same gain";
+    },
+  },
+  cut: {
+    usage: "cut <project> <track…> --from <bar> --to <bar> [--close]", write: true,
+    help: "Delete on a range: the audio between the bars goes from those tracks only, clips cut at its edges; --close also moves their later clips up (Delete and Close Gap, Pro Tools' Shuffle). For the whole project: time delete",
+    run: (o, a) => {
+      const m = o.model, ts = a.pos.map((r) => track(o, r).id);
+      if (!ts.length || a.flags.from === undefined || a.flags.to === undefined) throw new Error("cut <project> <track…> --from <bar> --to <bar>");
+      const s = tick(o, String(a.flags.from)), e = tick(o, String(a.flags.to));
+      if (e <= s) throw new Error("cut: --to must be after --from");
+      const shut = ts.filter((t) => m.shut(t));
+      if (shut.length) throw new Error(`${shut.map((t) => m.track(t)?.name).join(", ")}: protected`);
+      if (a.flags.close) m.deleteTimeOn(ts, s, e); else m.clearRange(ts, s, e);
+      return `${a.flags.close ? "deleted and closed the gap" : "cleared"} ${bar(o, s)} to ${bar(o, e)} on ${ts.map((t) => m.track(t)?.name).join(", ")}`;
+    },
+  },
+  normalize: {
+    usage: "normalize <project> <#clip|track…> [--peak -1] [--loudest]", write: true,
+    help: "Normalize: clip gain so each clip peaks at --peak dBFS (or, --loudest, the loudest of them, the rest keeping their balance); the file stays as it is",
+    run: (o, a) => {
+      const m = o.model, cs = audioClipsOf(o, a.pos, "normalize"), target = a.flags.peak !== undefined ? num(a.flags.peak, "peak") : -1;
+      if (target > 0 || target < -60) throw new Error("--peak: -60 to 0 dBFS");
+      const chans = (c: Clip) => { const all = clipPcm(o, c); return c.ch != null ? [all[c.ch] ?? all[0]] : all.slice(0, 2); };
+      const peaks = cs.map((c) => peakDb(chans(c), c));
+      if (!peaks.some(Number.isFinite)) throw new Error("those clips are silent: nothing to normalize");
+      const gains = normalGains(cs, peaks, target, !a.flags.loudest);
+      cs.forEach((c, i) => { if (gains[i] !== c.gainDb) m.setClip(c.id, { gainDb: gains[i] }); });
+      return cs.map((c, i) => `${c.name}  clip gain ${gains[i] > 0 ? "+" : ""}${gains[i].toFixed(1)} dB${Number.isFinite(peaks[i]) ? ` (peaks at ${r1(peaks[i] + gains[i])} dBFS)` : " (silent)"}`).join("\n");
+    },
+  },
+  reverse: {
+    usage: "reverse <project> <#clip…>", write: true,
+    help: "Reverse: the clips play their audio backwards from a new file in Audio Files (2 s handles either side, so they still trim); where they sit and how long they last stay",
+    run: (o, a) => {
+      const m = o.model, cs = audioClipsOf(o, a.pos, "reverse").filter((c) => !c.lane), groups = new Map<string, Clip[]>();
+      for (const c of cs) { const k = `${c.blob}:${c.ch ?? ""}`; groups.set(k, [...(groups.get(k) ?? []), c]); }
+      const tmp = mkdtempSync(join(tmpdir(), "togeda-reverse-")), done: string[] = [];
+      try {
+        for (const list of groups.values()) {
+          const all = clipPcm(o, list[0]), src = list[0].ch != null ? [all[list[0].ch!] ?? all[0]] : all.slice(0, 2), frames = src[0].length;
+          let lo = Infinity, hi = 0;
+          for (const c of list) { lo = Math.min(lo, c.span.o); hi = Math.min(frames, Math.max(hi, c.span.o + c.span.n)); }
+          lo = Math.max(0, lo - 2 * RATE); hi = Math.min(frames, hi + 2 * RATE);
+          const outCh = src.map((ch) => { const r = new Float32Array(hi - lo); for (let i = 0; i < r.length; i++) r[i] = ch[hi - 1 - i]; return r; });
+          const path = join(tmp, `${list[0].name.slice(0, 50).replace(/[\/\\:*?"<>|]/g, " ")} Reversed.wav`);
+          writeFileSync(path, floatWav(outCh, new Uint8Array(0)));
+          const file = addAudio(o, path);
+          for (const c of list) { const p = reversedPlace(c, lo, hi); m.reverseClip(c.id, file.hash, p.o, p.gp, p.wm); done.push(`${c.name} #${c.id}`); }
+        }
+      } finally { rmSync(tmp, { recursive: true, force: true }); }
+      return `reversed ${done.length} clip${done.length === 1 ? "" : "s"}: ${done.join(", ")}`;
+    },
+  },
+  consolidate: {
+    usage: "consolidate <project> <track…> [--from <bar> --to <bar>]", write: true,
+    help: "Consolidate: what plays on each track between the bars (its clips' gain, fades, crossfades and warping; not the fader or plug-ins) becomes one new clip there, gaps as silence; whole clips' span when no bars are given; tracks with takes are left out",
+    run: async (o, a) => {
+      const m = o.model, out: string[] = [];
+      const tmp = mkdtempSync(join(tmpdir(), "togeda-consolidate-"));
+      try {
+        for (const ref of a.pos) {
+          const t = track(o, ref);
+          if (t.kind !== "audio" || t.midi || t.group || t.vca) throw new Error(`${t.name}: Consolidate is for audio tracks`);
+          if (t.lanes.length) throw new Error(`${t.name} has takes: use the takes you want, then commit the track`);
+          if (m.shut(t.id)) throw new Error(`${t.name} is protected`);
+          const own = m.clips().filter((c) => c.span.t === t.id && !c.lane && !c.mute && c.blob);
+          if (!own.length) throw new Error(`${t.name} has no audio clips`);
+          const s = a.flags.from !== undefined ? tick(o, String(a.flags.from)) : Math.min(...own.map((c) => c.span.s));
+          const e = a.flags.to !== undefined ? tick(o, String(a.flags.to)) : Math.max(...own.map((c) => m.clipEnd(c)));
+          const inside = own.filter((c) => c.span.s < e && m.clipEnd(c) > s).sort((x, y) => x.span.s - y.span.s);
+          if (!inside.length || e <= s) throw new Error(`${t.name}: no audio between ${bar(o, s)} and ${bar(o, e)}`);
+          // The track alone, before its fader and plug-ins: a copy of the project with the track at unity, centered, unmuted, unsoloed and no automation.
+          const name = (inside[0].name || t.name).slice(0, 50);
+          const file = join(tmp, `${name.replace(/[\/\\:*?"<>|]/g, " ")} Consolidated.wav`);
+          const doc = o.doc.fork(), copy: Open = { ...o, doc, model: new Model(doc as never, "agent") };
+          copy.model.setTrack(t.id, { volumeDb: 0, pan: 0, mute: false });
+          for (const target of ["vol", "pan"]) if (copy.model.autoLane(t.id, target)) copy.model.setAutoRead(t.id, target, false);
+          await bounce(copy, { out: file, tail: 0, tailGiven: true, fromTick: s, toTick: e, from: bar(o, s), to: bar(o, e), track: t.id, dry: true });
+          const got = addAudio(o, file);
+          m.clearRange([t.id], s, e, false);
+          const id = m.addClip({ track: t.id, tick: s, blob: got.hash, frames: got.frames, name: inside[0].name || t.name }, false);
+          m.doc.commit();
+          out.push(`${t.name}: ${inside.length} clip${inside.length === 1 ? "" : "s"} from ${bar(o, s)} to ${bar(o, e)} → #${id} (Audio Files/${basename(file)})`);
+        }
+      } finally { rmSync(tmp, { recursive: true, force: true }); }
+      return out.join("\n");
+    },
   },
   gain: {
     usage: "gain <project> <#clip…> <dB>", write: true, help: "clip gain",
@@ -3937,8 +4163,8 @@ export const OPS: Record<string, Op> = {
     },
   },
   "quantize-audio": {
-    usage: "quantize-audio <project> <track…> [--from <bar> --to <bar>] [--lead <track>] [--grid 1/16] [--strength 100] [--swing 0] [--sensitivity 50] [--warp] [--no-fill] [--xfade 5]", write: true,
-    help: "Quantize Audio (Beat Detective): the hits in those tracks' audio (the lead track's, else all of them) moved onto the grid, the same cuts on every track so a kit stays in phase; slices with the gaps filled and crossfaded, or --warp for warp markers; strength, swing and sensitivity in percent; whole clips' span when no bars are given",
+    usage: "quantize-audio <project> <track…> [--from <bar> --to <bar>] [--lead <track>] [--grid 1/16] [--strength 100] [--swing 0] [--sensitivity 50] [--add <bar,…>] [--remove <bar,…>] [--warp] [--no-fill] [--xfade 5]", write: true,
+    help: "Quantize Audio (Beat Detective): the hits in those tracks' audio (the lead track's, else all of them) moved onto the grid, the same cuts on every track so a kit stays in phase; slices with the gaps filled and crossfaded, or --warp for warp markers; strength, swing and sensitivity in percent; --add/--remove fix the hits by hand (as the window's preview; `hits` lists them); whole clips' span when no bars are given",
     run: (o, a) => {
       if (!a.pos.length) throw new Error("quantize-audio: which tracks");
       const m = o.model, ts = a.pos.map((r) => track(o, r));
@@ -3967,7 +4193,7 @@ export const OPS: Record<string, Op> = {
         for (const f of on.onsets) if (f >= c.span.o && f < c.span.o + c.span.n) hits.push({ track: c.span.t, tick: c0 + m.srcToTicks(c, f - c.span.o), db: hitDb(pcm, f, RATE) });
       }
       const tm = m.tempoMap(), merge = Math.max(m.ticksFor(s, RATE * 0.03), v.grid / 2);
-      const points = cuts(hits, { lead: v.lead, sensitivity: v.sensitivity, merge, s, e });
+      const points = editHits(cuts(hits, { lead: v.lead, sensitivity: v.sensitivity, merge, s, e }), { add: barList(o, a.flags.add).filter((t) => t > s && t < e), remove: barList(o, a.flags.remove) }, m.ticksFor(s, RATE * 0.03));
       const mv = quantMoves(points, (t) => tm.barStart(t), v);
       if (!mv.length) throw new Error("quantize-audio: no hits found there (raise --sensitivity, or pick another --lead)");
       if (v.method === "warp") {
