@@ -589,14 +589,18 @@ function pruneDecoded() {
     for (const x of all) { sum += x.b; if (sum > 4 * 1024 ** 3) rmSync(join(DECODED, x.f), { force: true }); }
   } catch { /* none yet */ }
 }
+// Scratch folders prepRender made: a serve that stops mid-print (a warm-up) removes what's left of them.
+const liveScratch = new Set<string>();
 function prepRender(o: Open): string {
   pruneDecoded();
+  for (const d of liveScratch) if (!existsSync(d)) liveScratch.delete(d);
   const { bytes, sources, renders } = snapshot(o);
   const files = audioFiles(o);
   const recipe = new Map(renders.map((r) => [r.key, r]));
   const base = join(o.dir, "Bounced Files", ".render");
   mkdirSync(base, { recursive: true });
   const tmp = mkdtempSync(join(base, "run-"));
+  liveScratch.add(tmp);
   writeFileSync(join(tmp, "song.esn1"), bytes);
   writeFileSync(join(tmp, "sources.tsv"), sources.map(([i, h]) => {
     // A warped clip's render: its file, then how to make it (mode, transpose, formants, the map's [out, src] pairs).
@@ -1632,6 +1636,8 @@ async function openHost(dbg: (w: string) => void = () => {}, opts: { turn?: bool
   // real-time cores from what's playing on this computer (TOGEDA_PRINT_RT=1 gives it back, for timing tests).
   const host = spawn(bin, [], { env: { ...process.env, DAW_BRIDGE_RT: process.env.TOGEDA_PRINT_RT === "1" ? "1" : "background", DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(port), DAW_BRIDGE_CODE: code, DAW_BRIDGE_ORIGINS: origin,
     DAW_BRIDGE_FORMATS: process.env.TOGEDA_PLUGIN_FORMATS ?? (process.platform === "darwin" ? "au,vst3,clap,test" : "vst3,clap,test") }, stdio: ["ignore", "pipe", "pipe"] });
+  liveHosts.add(host);
+  host.once("exit", () => liveHosts.delete(host));
   let log = "";
   // Ready the moment it says so (speed option 7: polling every 50 ms waited ~50 ms a bounce for a host up in 7).
   let ready: () => void = () => {};
@@ -1809,6 +1815,10 @@ async function setParamShown(o: Open, t: Track, s: FxSlot, want: string, value: 
  * through the plug-ins, kept as a print. Returns the folder of prints and
  * the frame they start at, for togeda-render's export.
  */
+// Every plug-in host this process started and that hasn't gone: none outlives the process (a serve ending in the
+// middle of a warm-up used to leave its print's host behind).
+const liveHosts = new Set<ReturnType<typeof spawn>>();
+process.once("exit", () => { for (const h of liveHosts) { try { h.kill(); } catch { /* gone */ } } });
 /** A warm-up (serve) that found the Omnisphere host taken by someone else: it stops, nothing printed. */
 class HostTaken extends Error {}
 // One print at a time in this process: under serve a warm-up prints beside the commands, and a bounce that comes
@@ -5366,13 +5376,32 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
   // The warm plug-in host ends with the server, never left behind; so does this serve's note for launchers.
   const stop = () => {
     try { if (JSON.parse(readFileSync(mine, "utf8")).pid === process.pid) rmSync(mine, { force: true }); } catch { /* gone */ }
-    const h = warmHost; warmHost = null; void h?.close(true).finally(() => process.exit(0)); if (!h) process.exit(0);
+    if (stopping) return;
+    stopping = true;
+    try { server.close(); } catch { /* not listening yet */ } // no new connections; requests on open ones get 503
+    // Every host is asked to go, waited for up to 3 s, then killed: a plug-in that blocks a host's own shutdown
+    // never leaves it running after the serve.
+    const h = warmHost; warmHost = null; void h?.close(true);
+    for (const x of liveHosts) { try { x.kill(); } catch { /* gone */ } }
+    const t0 = Date.now();
+    const done = setInterval(() => {
+      if (liveHosts.size && Date.now() - t0 < 3000) return;
+      clearInterval(done);
+      for (const x of liveHosts) { try { x.kill("SIGKILL"); } catch { /* gone */ } }
+      for (const d of liveScratch) { try { rmSync(d, { recursive: true, force: true }); } catch { /* gone */ } }
+      process.exit(process.exitCode ?? 0);
+    }, 50);
   };
+  let stopping = false;
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
+  // A crash takes the same way out, so its plug-in hosts get the bounded wait and SIGKILL too.
+  const crashed = (e: unknown) => { console.error(e); process.exitCode = 1; stop(); };
+  process.on("uncaughtException", crashed);
+  process.on("unhandledRejection", crashed);
   const { createServer } = await import("node:http");
   let queue: Promise<unknown> = Promise.resolve(); // one command at a time, as from a shell
-  let busy = 0, last = Date.now(), warming = false, dirty = false;
+  let busy = 0, last = Date.now(), lastCommand = Date.now(), warming = false, dirty = false, noted = false;
   // Every second: the warm host gives the Omnisphere turn back when another togeda wants it, or after 5 idle
   // minutes (the sound map waits for it); idle projects seen for the first time warm up; an idle serve that was
   // started by itself ends after its idle minutes, or once its bundle was rebuilt (launchers no longer use it).
@@ -5394,19 +5423,33 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
     // A print's audio (a few hundred MB a long track) is garbage once it's done, but an idle process never collects
     // it: 2 s after the last command or warm-up, a full collection gives it back (8 tracks of 4 minutes held 2.8 GB).
     if (idle && dirty && Date.now() - last > 2000) { dirty = false; collect(); }
-    let rebuilt = false;
-    try { rebuilt = statSync(bundle).mtimeMs !== bundleTime; } catch { rebuilt = true; }
-    if (idle && opts.auto && (rebuilt || (idleMs > 0 && Date.now() - last > idleMs))) stop();
-    if (!opts.auto) bundleTime = statSync(bundle).mtimeMs;
+    // A started-by-itself serve ends once no launcher can reach it, whatever a warm-up is doing (a warm-up is only a
+    // head start, and a stuck one kept 8 serves alive for hours on Leo's Mac): its bundle was rebuilt, another serve's
+    // note took its place, or no command came for its idle minutes. Only a command still running holds it.
+    if (opts.auto && noted && !busy) {
+      let rebuilt = false, replaced = false;
+      try { rebuilt = statSync(bundle).mtimeMs !== bundleTime; } catch { rebuilt = true; }
+      try { replaced = JSON.parse(readFileSync(mine, "utf8")).pid !== process.pid; } catch { replaced = true; }
+      if (rebuilt || replaced || (idleMs > 0 && Date.now() - lastCommand > idleMs)) stop();
+    }
+    if (!opts.auto) { try { bundleTime = statSync(bundle).mtimeMs; } catch { /* rebuilding */ } }
   }, 1000).unref();
   const server = createServer((req, res) => {
-    let body = "";
-    busy++; last = Date.now();
+    if (stopping) { res.writeHead(503, { "content-type": "text/plain; charset=utf-8" }).end("togeda serve is stopping\n"); return; }
+    let body = "", queued = false;
+    busy++; last = lastCommand = Date.now();
     req.on("data", (d) => { body += d; });
+    // A launcher gone before its whole request arrived queues nothing: its count goes back here, once.
+    // One that keeps a request open without finishing it is cut off after 10 s, so it can't hold the serve up.
+    const slow = setTimeout(() => req.destroy(), 10_000);
+    req.once("close", () => { clearTimeout(slow); if (!queued && !req.complete) { queued = true; busy--; last = Date.now(); } });
     req.on("end", () => {
+      clearTimeout(slow);
+      if (queued) return;
+      queued = true;
       queue = queue.then(async () => {
         try { return await answer(); } finally {
-          busy--; last = Date.now(); dirty = true;
+          busy--; last = lastCommand = Date.now(); dirty = true;
           // An edit through serve (fx add) may change what plays: those projects are looked at for a warm-up again.
           for (const f of kept.keys()) warmSoon.add(f);
         }
@@ -5446,6 +5489,7 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
   writeFileSync(join(KEEP, "serve.json"), me);
   // One per bundle as well, so a serve from another checkout or the npm package doesn't take this one's launchers.
   writeFileSync(mine, me);
+  noted = true;
   rmSync(starting, { force: true });
   process.stdout.write(`togeda serve on http://127.0.0.1:${at}  (curl -s 127.0.0.1:${at} -d '["info","<project>"]')\n`);
   await new Promise(() => {});
