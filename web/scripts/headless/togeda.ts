@@ -411,7 +411,7 @@ function decodeF32(file: string, out: string): { frames: number; channels: Float
 }
 /**
  * A clip's audio as 48 kHz float channels: a 48 kHz WAV read here (16, 24 or 32-bit, or float), anything else
- * decoded by togeda-render. Kept per file for the run.
+ * decoded by togeda-render. Kept per file for the run (in serve, for one command).
  */
 const pcmKept = new Map<string, Float32Array[]>();
 function clipPcm(o: Open, c: Clip): Float32Array[] {
@@ -7665,6 +7665,9 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
       queue = queue.then(async () => {
         try { return await answer(); } finally {
           busy--; last = lastCommand = Date.now(); dirty = true;
+          // A file's samples are kept for one command only: a long take is gigabytes, and the next command reads it again
+          // in a second (Mac test 2026-11-30: 11 GB held after a loop of a 75-minute take).
+          if (!busy) pcmKept.clear();
           // An edit through serve (fx add) may change what plays: those projects are looked at for a warm-up again.
           for (const f of kept.keys()) warmSoon.add(f);
         }
