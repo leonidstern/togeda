@@ -277,6 +277,14 @@ bool outsideScheme(NSURL* u) {
     [_web reload];
 }
 
+- (void)openPath:(NSString*)path {
+    NSURL* u = [NSURL URLWithString:path relativeToURL:_url];
+    if (!u) return;
+    if (!_web) { _url = u.absoluteURL; return; }  // not built yet: the window starts there
+    __weak WKWebView* web = _web;
+    [self flushThen:^{ [web loadRequest:[NSURLRequest requestWithURL:u]]; }];
+}
+
 - (void)updateReady:(NSString*)version {
     if (!_web) return;
     [_web evaluateJavaScript:[NSString stringWithFormat:@"window.togedaApp&&window.togedaApp.event(%@)",

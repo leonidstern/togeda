@@ -52,6 +52,33 @@ on your computer and go online when you are back.
 
 In a browser at studio.togeda.app, every project is online from the start.
 
+## Listen in a browser
+
+**Hear the latest mix anywhere.** Open a project's link in a browser, on a
+computer or a phone, and it opens as a player: the newest mix, its
+waveform with the comments pinned where they were made, and the project's
+sections under it. The project's **Chat**, **Pins**, **Notes** and versions
+sit beside it, the same ones the editor shows.
+
+![A project open to listen in a browser: the mix, its comments and the Chat](images/listen.png)
+
+- **Play** or Space plays the mix. Click the waveform to go anywhere, or a
+  pin to read its comment.
+- **Comment at** writes a comment at the moment you're hearing.
+- **Open in Togeda** opens the project in the Togeda app, where you make
+  music with your plug-ins.
+- **Edit in Browser** opens the full editor in the browser. Togeda
+  remembers it for that project; **Listen** (the headphones in the
+  toolbar) comes back to the player. Plug-ins play only in the Togeda app.
+
+On a phone the comments sit under the mix.
+
+![The listen view on a phone](images/listen-phone.png)
+
+The mix is the newest one sent for review (see [Review](#review)). Before
+the first, the player says **No mix yet**, and the comments and Notes work
+as usual. The Togeda app always opens the editor.
+
 ## Sign in
 
 **No account needed to start.** In the Togeda app, you sign in only to share a project, or to see projects
@@ -362,8 +389,9 @@ project only for people who are in it or invited, so it's safe to send.
 **One link for everyone.** **Project link** lets anyone with the link into the project. It can be off,
 or let people listen, comment or edit.
 
-- A listen link needs no account. Listeners can play the project, solo
-  tracks and export.
+- A listen link needs no account. Listeners hear the newest mix (see
+  [Listen in a browser](#listen-in-a-browser)); with **Edit in Browser**
+  they can also play the tracks, solo them and export.
 - With a comment or edit link, people sign in first.
 - The link names the project, such as
   `studio.togeda.app/p/night-drive/K7mQ2xP9vR4tW8nZ`. Only the code at the

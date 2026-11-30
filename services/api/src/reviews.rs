@@ -385,6 +385,29 @@ pub async fn add_reviewers(
     Ok(Json(json!({ "reviewers": links })))
 }
 
+/// `GET /v1/projects/{id}/mix`: the newest mix sent for review, for the listen view
+/// (Leo 2026-11-30, "browser will be now just for listening mostly or reviewing"):
+/// anyone who can open the project hears it, viewers too. `{mix: null}` before the first.
+pub async fn newest_mix(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+) -> Result<Json<Value>> {
+    access(&state, &headers, &project).await?;
+    let text: Option<String> = sqlx::query_scalar(&format!(
+        "select json_build_object(
+           'review', r.id, 'n', r.n, 'label', r.label, 'version', r.version, 'hash', encode(r.mix, 'hex'),
+           'duration', r.duration, 'peaks', encode(r.peaks, 'base64'), 'info', r.info, 'cover', r.cover is not null,
+           'at', extract(epoch from r.created_at)::float8,
+           'by', (select {DISPLAY} from users u where u.id = r.created_by))::text
+         from reviews r where r.project = $1::uuid order by r.n desc limit 1"
+    ))
+    .bind(&project)
+    .fetch_optional(state.db()?)
+    .await?;
+    Ok(Json(json!({ "mix": text.map(|t| parse(t)) })))
+}
+
 pub async fn list(
     State(state): State<AppState>,
     headers: HeaderMap,
