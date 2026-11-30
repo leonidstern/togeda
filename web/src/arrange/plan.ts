@@ -74,7 +74,22 @@ export type PlanLock = { from: number; to: number };
 export type PlanHeard = { tension: (number | null)[]; marks: Record<string, boolean>; at: number };
 /** Bars that show what a word means to the person (both 1-based, inclusive); the word in lower case. */
 export type PlanExample = { word: string; from: number; to: number };
-export type PlanExtra = { vibes: Record<string, string>; marks: PlanMark[]; phrase: number; locks: PlanLock[]; heard: PlanHeard | null; examples: PlanExample[] };
+/**
+ * What the row's one line means (Leo 2026-11-30, "do recs": rec 7 with 1-4, "what else except tension"): the person
+ * picks it per project, 0-10 from the low word to the high one, and `check --mix` hears the same thing. Stored as
+ * `line`; the points stay in `energy` (a new kind keeps the shape, only what it means changes).
+ */
+export const LINES = {
+  tension: { label: "Tension", low: "calm", high: "intense", heard: "loudness and hits" },
+  density: { label: "Density", low: "sparse", high: "busy", heard: "hits a second" },
+  brightness: { label: "Brightness", low: "dark", high: "bright", heard: "brightness" },
+  space: { label: "Space", low: "dry", high: "wide", heard: "width" },
+  novelty: { label: "Novelty", low: "repeats", high: "new", heard: "change from the bar before" },
+} as const;
+export type LineKind = keyof typeof LINES;
+export const LINE_KINDS = Object.keys(LINES) as LineKind[];
+export const lineKind = (v: unknown): LineKind => (typeof v === "string" && v in LINES ? v as LineKind : "tension");
+export type PlanExtra = { vibes: Record<string, string>; marks: PlanMark[]; phrase: number; locks: PlanLock[]; heard: PlanHeard | null; examples: PlanExample[]; line: LineKind };
 export const PHRASES = [4, 8, 16, 32] as const;
 export const DEFAULT_PHRASE = 16;
 
@@ -93,7 +108,7 @@ export function readExtra(v: unknown): PlanExtra {
     ? { tension: h.tension.map((x) => (typeof x === "number" && Number.isFinite(x) ? x : null)), marks: h.marks && typeof h.marks === "object" ? { ...h.marks } as Record<string, boolean> : {}, at: h.at } : null;
   const examples = Array.isArray(p.examples) ? (p.examples as PlanExample[]).filter((x) => typeof x?.word === "string" && wordOf(x.word) && Number.isInteger(x.from) && Number.isInteger(x.to) && x.from >= 1 && x.to >= x.from)
     .map((x) => ({ word: wordOf(x.word), from: x.from, to: x.to })) : [];
-  return { vibes, marks, phrase, locks: mergeLocks(locks), heard, examples };
+  return { vibes, marks, phrase, locks: mergeLocks(locks), heard, examples, line: lineKind(p.line) };
 }
 
 /** A word as kept: trimmed, lower case, at most 40 characters ("Driving " and "driving" are one word). */
@@ -150,7 +165,7 @@ export function planEmpty(v: unknown): boolean {
   const p = (v && typeof v === "object" ? v : {}) as Record<string, unknown>, x = readExtra(v);
   const any = (k: string) => Array.isArray(p[k]) && (p[k] as unknown[]).length > 0;
   return !any("chords") && !any("energy") && !any("cues") && !Object.keys(x.vibes).length && !x.marks.length && !x.locks.length && !x.examples.length
-    && (p.phrase === undefined || x.phrase === DEFAULT_PHRASE);
+    && (p.phrase === undefined || x.phrase === DEFAULT_PHRASE) && x.line === "tension";
 }
 
 /** The whole stored plan as plain JSON (chords and cues kept as they are). */

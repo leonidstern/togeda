@@ -4,10 +4,12 @@
 // the bars kept as examples of a word. ../../src/arrange/plan.ts keeps the data.
 import type { Model } from "../../src/arrange/model";
 import { scaleName } from "../../src/arrange/midiTools";
-import { energyBars, notesWords, readPagePlan, type PlanHeard } from "../../src/arrange/plan";
+import { energyBars, LINE_KINDS, LINES, notesWords, readPagePlan, type LineKind, type PlanHeard } from "../../src/arrange/plan";
 
 export type PlanView = {
   key: string | null; bpm: number; phrase: number;
+  /** What the line means: its kind and the words at 0 and 10. */
+  line: { kind: LineKind; low: string; high: string };
   sections: { name: string; bars: string; vibe: string | null; tension: number | null; phase: Phase | null }[];
   tension: string;
   marks: { bar: number; text: string; heard: boolean | null }[];
@@ -65,7 +67,7 @@ export function planView(m: Model, bars: number): PlanView {
     flush();
   }
   return {
-    key: sc ? scaleName(sc) : null, bpm: Math.round(m.bpm()), phrase: p.phrase, sections, tension,
+    key: sc ? scaleName(sc) : null, bpm: Math.round(m.bpm()), phrase: p.phrase, line: { kind: p.line, low: LINES[p.line].low, high: LINES[p.line].high }, sections, tension,
     marks: p.marks.map((x) => ({ bar: x.bar, text: x.text, heard: heardMark(x.bar) })),
     locked: p.locks.map((l) => `${l.from}-${l.to}`),
     words: notesWords(m.notes()),
@@ -76,30 +78,43 @@ export function planView(m: Model, bars: number): PlanView {
 
 export function planLines(v: PlanView): string[] {
   const empty = !v.sections.some((s) => s.vibe) && !v.tension && !v.marks.length && !v.locked.length && !v.words.length && !v.examples.length;
+  const L = LINES[v.line.kind].label.toLowerCase();
   if (empty) return [`no plan yet (${v.key ? `${v.key} · ` : ""}${v.bpm} BPM). The person writes it in the window's Plan row (View › Show Plan); togeda plan --vibe/--mark/--tension write it too.`];
   return [
     `plan: ${v.key ? `${v.key} · ` : ""}${v.bpm} BPM · phrases of ${v.phrase} bars (sections, marks and edits start on phrase lines)`,
-    ...(v.sections.length ? ["sections:", ...v.sections.map((s) => `  ${s.name} (bars ${s.bars})${s.vibe ? `: ${s.vibe}` : ""}${s.tension !== null ? ` · tension ${s.tension}` : ""}${s.phase ? ` · ${s.phase}` : ""}`)] : []),
-    ...(v.tension ? [`tension (0-10 by bar): ${v.tension}`] : []),
+    ...(v.sections.length ? ["sections:", ...v.sections.map((s) => `  ${s.name} (bars ${s.bars})${s.vibe ? `: ${s.vibe}` : ""}${s.tension !== null ? ` · ${L} ${s.tension}` : ""}${s.phase ? ` · ${s.phase}` : ""}`)] : []),
+    ...(v.tension ? [`${L} by bar (0 ${v.line.low}, 10 ${v.line.high}): ${v.tension}`] : []),
     ...(v.marks.length ? ["what changes where:", ...v.marks.map((x) => `  bar ${x.bar}: ${x.text}${x.heard === false ? " (NOT HEARD in the last check)" : x.heard ? " (heard)" : ""}`)] : []),
     ...(v.locked.length ? [`locked from Claude: bars ${v.locked.join(", ")} (leave them alone: a run that changes them is refused)`] : []),
     ...(v.words.length ? ["what the person's words mean (Notes › Words):", ...v.words.map((w) => `  ${w.word}: ${w.means}`)] : []),
     ...(v.examples.length ? [`bars that show what a word means: ${v.examples.map((x) => `"${x.word}" ${x.bars}`).join(", ")} (togeda words <project> measures them)`] : []),
-    ...(v.heard ? [`last check (${v.heard.at} UTC): ${v.heard.misses.length ? `tension missed in ${v.heard.misses.join("; ")}` : "tension as planned"}`] : []),
+    ...(v.heard ? [`last check (${v.heard.at} UTC): ${v.heard.misses.length ? `${L} missed in ${v.heard.misses.join("; ")}` : `${L} as planned`}`] : []),
   ];
 }
 
 /**
- * What a bounce did, for the Plan row (`check --mix`): each bar's loudness and hits (dB + hits/s ÷ 2, as check
- * weighs them) put on the plan's own tension scale (the quietest bar at the plan's lowest level, the fullest at
- * its highest), and each mark heard when its bar changes from the bar before (1.5 dB, 1 hit/s or 3 % brightness).
- * Null without tension in the plan.
+ * What a bounce did, for the Plan row (`check --mix`): each bar's measure for the line's kind (tension: dB + hits/s
+ * ÷ 2, as check weighs them; density: hits/s; brightness; space: width; novelty: the change from the bar before in
+ * the marks' units) put on the plan's own scale (the lowest bar at the plan's lowest level, the highest at its
+ * highest), and each mark heard when its bar changes from the bar before (1.5 dB, 1 hit/s or 3 % brightness).
+ * Null without a line in the plan.
  */
-export function planHeard(m: Model, bars: { db: number; hits: number; bright: number }[]): PlanHeard | null {
+export type HeardBar = { db: number; hits: number; bright: number; width: number };
+export function lineMeasure(kind: LineKind, bars: HeardBar[]): (number | null)[] {
+  return bars.map((b, i) => {
+    if (b.db <= -70) return null;
+    if (kind === "density") return b.hits;
+    if (kind === "brightness") return b.bright;
+    if (kind === "space") return b.width;
+    if (kind === "novelty") { const a = bars[i - 1]; return a ? Math.abs(b.db - a.db) / 1.5 + Math.abs(b.hits - a.hits) + Math.abs(b.bright - a.bright) / 3 : 0; }
+    return b.db + b.hits / 2;
+  });
+}
+export function planHeard(m: Model, bars: HeardBar[]): PlanHeard | null {
   const p = readPagePlan(m);
   if (!p.energy.length || !bars.length) return null;
   const lv = energyBars(p.energy, bars.length).level.filter(Number.isFinite), lo = Math.min(...lv), hi = Math.max(...lv);
-  const score = bars.map((b) => (b.db > -70 ? b.db + b.hits / 2 : null)), xs = score.filter((x): x is number => x !== null);
+  const score = lineMeasure(p.line, bars), xs = score.filter((x): x is number => x !== null);
   const s0 = Math.min(...xs), s1 = Math.max(...xs);
   const tension = score.map((x) => (x === null ? null : Math.round((s1 - s0 < 1e-6 ? (lo + hi) / 2 : lo + ((x - s0) / (s1 - s0)) * (hi - lo)) * 10) / 10));
   const marks: Record<string, boolean> = {};
@@ -117,11 +132,13 @@ export const planSchema = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
   title: "togeda plan",
   type: "object",
-  required: ["key", "bpm", "phrase", "sections", "tension", "marks", "locked", "words", "examples", "heard"],
+  required: ["key", "bpm", "phrase", "line", "sections", "tension", "marks", "locked", "words", "examples", "heard"],
   properties: {
     key: { type: ["string", "null"], description: "the project's scale, as C minor" },
     bpm: { type: "integer" },
     phrase: { enum: [4, 8, 16, 32], description: "bars a phrase; sections, marks and edits start on phrase lines" },
+    line: { type: "object", required: ["kind", "low", "high"], description: "what the plan's one line means; tension, phase and heard all follow it",
+      properties: { kind: { enum: LINE_KINDS }, low: { type: "string", description: "what 0 means" }, high: { type: "string", description: "what 10 means" } } },
     sections: {
       type: "array",
       items: {
@@ -129,12 +146,12 @@ export const planSchema = {
         properties: {
           name: { type: "string" }, bars,
           vibe: { type: ["string", "null"], description: "the person's words for it" },
-          tension: { type: ["number", "null"], minimum: 0, maximum: 10, description: "mean planned tension" },
+          tension: { type: ["number", "null"], minimum: 0, maximum: 10, description: "the line's mean over the section (tension, or what line.kind says)" },
           phase: { enum: [...PHASES, null], description: "build: a build runs through it; peak: at the plan's highest; lift/drop: 2 or more above/below the section before; low: at the plan's lowest; steady: none of these; null without tension" },
         },
       },
     },
-    tension: { type: "string", description: "the tension marks as written: bar=level or bars=build, space-separated" },
+    tension: { type: "string", description: "the line's marks as written: bar=level or bars=build, space-separated" },
     marks: { type: "array", items: { type: "object", required: ["bar", "text", "heard"], properties: { bar: { type: "integer", minimum: 1 }, text: { type: "string" }, heard: { type: ["boolean", "null"], description: "whether the last check --mix heard a change there" } } } },
     locked: { type: "array", items: bars, description: "bars locked from Claude: a run that changes them fails with code locked" },
     words: { type: "array", items: { type: "object", required: ["word", "means"], properties: { word: { type: "string" }, means: { type: "string" } } } },

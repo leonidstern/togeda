@@ -262,7 +262,7 @@ Every stems export also lists the open comments in `Session info.txt`.
 
 **Say what the song should do. Claude writes it.** The Plan row under the
 ruler holds what you want, in your own words: how each section should feel,
-what changes where, and how the tension rises and falls. Claude reads it
+what changes where, and how the song rises and falls. Claude reads it
 before every ask and keeps to it, and after each bounce it shows you where
 the mix did what you planned and where it didn't.
 
@@ -275,14 +275,21 @@ length.
 - **Vibe words:** double-click a section's name in the row and type a few
   words, such as "dark, dry, close". They show in purple beside it.
 - **What changes where:** double-click on a phrase line and write it, such as
-  "hats in". After a check, a change the mix didn't make turns orange and
-  says **not heard**.
-- **Tension:** drag a point up or down, or sideways onto another phrase line.
+  "hats in". Each one is a small pin; its words show beside it when they fit
+  before the next pin, and a click on the pin opens them. After a check, a
+  change the mix didn't make turns orange and says **not heard**.
+- **The line:** drag a point up or down, or sideways onto another phrase line.
   Hold Shift for fine steps or any bar. Double-click adds a point and
   Option-click removes one. The dashed line is what the mix did, and orange
   shows where it missed.
+- **Line:** pick what the line means in the header's **Line** menu:
+  **Tension** (calm to intense), **Density** (sparse to busy),
+  **Brightness** (dark to bright), **Space** (dry to wide) or **Novelty**
+  (repeats to new). Claude plans and checks the mix by the one you pick.
 - **Phrase:** the **Phrase** menu in the header sets 4, 8, 16 or 32 bars.
   Sections, marks and selections snap to it.
+
+![The Line menu](images/plan-line.png)
 
 **Ask about exactly those bars.** Drag across the row to select bars, then
 right-click.

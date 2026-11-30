@@ -59,7 +59,7 @@ import { tui } from "./tui";
 import { othersWant, releaseTurn, takesTurns, takeTurn } from "./hostQueue";
 import { envKey as serveEnvKey, servePaths } from "./client.mjs";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
-import { addExample, lockedPrint, readExtra, readPagePlan, setLock, wordOf, writePlan, PHRASES } from "../../src/arrange/plan";
+import { addExample, LINE_KINDS, lineKind, lockedPrint, readExtra, readPagePlan, setLock, wordOf, writePlan, PHRASES } from "../../src/arrange/plan";
 import { planHeard, planLines, planSchema, planView } from "./plan";
 import { CliError, ERROR_CODES, errorEnvelope, errorSchema } from "./errors";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
@@ -5097,15 +5097,16 @@ export const OPS: Record<string, Op> = {
     },
   },
   plan: {
-    usage: "plan <project> [--vibe \"Verse=dark, dry\"] [--mark \"9=hats in\" | \"9=\"] [--tension \"1=2 9=4 17-24=build 25=8\"] [--phrase 4|8|16|32] [--means \"dark=1-8\"] [--lock 33-40]", write: true,
-    help: "the person's plan from the window's Plan row, to read before every ask: key and tempo, the phrase length, each section's vibe words and tension, what changes at which bar (and whether the last check heard it), bars locked from Claude (a run that changes them is refused), the Words list from Notes and bars kept as what a word means. --vibe, --mark, --tension, --phrase and --means write it; --lock locks bars (only the person unlocks them, in the window)",
+    usage: "plan <project> [--vibe \"Verse=dark, dry\"] [--mark \"9=hats in\" | \"9=\"] [--tension \"1=2 9=4 17-24=build 25=8\"] [--phrase 4|8|16|32] [--means \"dark=1-8\"] [--lock 33-40] [--line tension|density|brightness|space|novelty]", write: true,
+    help: "the person's plan from the window's Plan row, to read before every ask: key and tempo, the phrase length, each section's vibe words and tension, what changes at which bar (and whether the last check heard it), bars locked from Claude (a run that changes them is refused), the Words list from Notes and bars kept as what a word means. the one line means tension, or what --line picks (density: sparse-busy, brightness: dark-bright, space: dry-wide, novelty: repeats-new; --tension writes its points whatever it means); --vibe, --mark, --tension, --phrase and --means write it; --lock locks bars (only the person unlocks them, in the window)",
     run: (o, a) => {
       const m = o.model, sp = (k: string) => (typeof a.flags[k] === "string" ? String(a.flags[k]) : undefined);
-      const vibe = sp("vibe"), mark = sp("mark"), tension = sp("tension"), phrase = a.flags.phrase !== undefined ? num(a.flags.phrase, "phrase") : undefined, means = sp("means"), lock = sp("lock");
+      const vibe = sp("vibe"), mark = sp("mark"), tension = sp("tension"), phrase = a.flags.phrase !== undefined ? num(a.flags.phrase, "phrase") : undefined, means = sp("means"), lock = sp("lock"), line = sp("line");
+      if (line !== undefined && !LINE_KINDS.includes(line as never)) throw new Error(`--line: ${LINE_KINDS.join(", ")}`);
       const eq = (v: string, what: string) => { const i = v.indexOf("="); if (i < 1) throw new Error(`--${what}: name=value`); return [v.slice(0, i).trim(), v.slice(i + 1).trim()] as const; };
       const bars = (v: string, what: string) => { const r = /^(\d+)(?:-(\d+))?$/.exec(v); if (!r) throw new Error(`--${what}: bars as 9 or 9-16`); const f = Number(r[1]), t = Number(r[2] ?? r[1]); if (f < 1 || t < f) throw new Error(`--${what}: bars as 9 or 9-16`); return [f, t] as const; };
       if (phrase !== undefined && !PHRASES.includes(phrase as never)) throw new Error(`--phrase: ${PHRASES.join(", ")}`);
-      if (vibe || mark !== undefined || tension || phrase !== undefined || means || lock) {
+      if (vibe || mark !== undefined || tension || phrase !== undefined || means || lock || line) {
         const p = readPagePlan(m);
         writePlan(m, (q) => {
           if (vibe) {
@@ -5118,6 +5119,7 @@ export const OPS: Record<string, Op> = {
             q.marks = [...p.marks.filter((x) => x.bar !== bar), ...(text ? [{ bar, text: text.slice(0, 60) }] : [])].sort((x, y) => x.bar - y.bar);
           }
           if (tension) q.energy = SC.parseEnergy(tension);
+          if (line && lineKind(line) !== p.line) { if (line === "tension") delete q.line; else q.line = line; delete q.heard; }
           if (phrase !== undefined) q.phrase = phrase;
           if (lock) { const [f, t] = bars(lock, "lock"); q.locks = setLock(p.locks, f, t, true); }
           if (means) { const [w, b] = eq(means, "means"), [f, t] = bars(b, "means"); if (!wordOf(w)) throw new Error("--means: word=9-16"); q.examples = addExample(p.examples, w, f, t); }
@@ -5172,10 +5174,11 @@ export const OPS: Record<string, Op> = {
         const ear = JSON.parse(execFileSync(renderBin(), ["ear", mix, "--bars", lines.join(",")], { encoding: "utf8", maxBuffer: 64 << 20 })) as Ear;
         heard = ear.bars.map((b, i) => {
           const sec = (lines[i + 1] - lines[i]) / RATE || 1;
-          return { db: b.level, hits: b.on.reduce((x, y) => x + y, 0) / sec, bright: b.bright.reduce((x, y) => x + y, 0) / Math.max(1, b.bright.length) };
+          return { db: b.level, hits: b.on.reduce((x, y) => x + y, 0) / sec, bright: b.bright.reduce((x, y) => x + y, 0) / Math.max(1, b.bright.length), width: b.width };
         });
       }
-      const pc = plan ? checkPlan(o.model, plan, heard) : null;
+      // The plan's energy is tension only when the Plan row's line means tension; another line is checked by planHeard alone.
+      const pc = plan ? checkPlan(o.model, readPagePlan(o.model).line === "tension" ? plan : { ...plan, energy: [] }, heard) : null;
       // What the mix did, for the Plan row (rec 2 of the Plan row): tension per bar on the plan's own scale, marks heard.
       if (plan && heard) {
         const ph = planHeard(o.model, heard);

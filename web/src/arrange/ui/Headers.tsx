@@ -20,7 +20,7 @@ import { inputPair, pairName, MIC } from "../inputs";
 import { PictureRow } from "./Picture";
 import { Activator, BackToArrangement, Meter, PanBox, SoloButton, VolumeBox, type Col } from "./Session";
 import { REVIEW, reviewTitle } from "../../review/data";
-import { PHRASES, readPagePlan } from "../plan";
+import { LINE_KINDS, LINES, PHRASES, readPagePlan, type LineKind } from "../plan";
 import { scaleName } from "../midiTools";
 
 export function Headers() {
@@ -178,7 +178,7 @@ function PlanRow({ r }: { r: Row }) {
   const p = readPagePlan(model), sc = model.scale();
   const menu = (e: { clientX: number; clientY: number }) => act.openMenu(e.clientX, e.clientY, app.plan.menu(app.playhead(), -1, -1));
   return (
-    <div className={cx(th, "plan border-main bg-side select-none")} style={{ top: r.y, height: r.h }} data-track="plan"
+    <div className={cx(th, "plan border-line bg-side select-none")} style={{ top: r.y, height: r.h }} data-track="plan"
       onContextMenu={(e) => { e.preventDefault(); menu(e); }}>
       <div className={strip} style={{ background: app.personColor("Claude") }} />
       <div className="body flex-1 min-w-0 pl-2 pr-2 pt-1 pb-1 flex flex-col gap-1">
@@ -189,7 +189,8 @@ function PlanRow({ r }: { r: Row }) {
         <div className="flex items-center gap-2 min-w-0">
           <Select small label="Phrase" value={String(p.phrase)} isDisabled={!canEdit()} data-plan-phrase=""
             options={PHRASES.map((n) => ({ id: String(n), label: `Phrase ${n}` }))} onChange={(v) => app.plan.setPhrase(Number(v))} />
-          <span className="text-xs text-text2 whitespace-nowrap">tension</span>
+          <Select small label="Line" value={p.line} isDisabled={!canEdit()} data-plan-line=""
+            options={LINE_KINDS.map((k) => ({ id: k, label: LINES[k].label }))} onChange={(v) => app.plan.setLine(v as LineKind)} />
         </div>
       </div>
     </div>

@@ -80,6 +80,8 @@ export type PlanDraw = { row: number;
   work: { s: number; e: number; color: string; label: string; land: number | null }[];
   phraseTicks: number[]; sel: { s: number; e: number } | null; hover: number | null; drag: number | null };
 /** The Plan row's parts: sections strip, marks strip, then the tension line. */
+/** A mark's pin: a square this many px on the marks strip (planEdit's click finds it by the same size). */
+export const PIN = 7;
 export const planBox = (r: { y: number; h: number }) => ({ secs: r.y + 13, marks: r.y + 27, top: r.y + 33, bottom: r.y + r.h - 5 });
 /** The tempo track's line area, under its signature strip. */
 export const tempoBox = (r: { y: number; h: number }) => ({ top: r.y + 20, bottom: r.y + r.h - 6 });
@@ -538,7 +540,7 @@ export class ArrangeCanvas {
     for (const [i, r] of shown) {
       // My range: Live's light blue with the grid showing through, under the clips.
       if (range && range.rows.includes(i)) this.drawSelTime(c, range.s, range.e, r.y, r.y + r.h - 1, view);
-      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" || r.kind === "tempo" || r.kind === "plan" ? C.main : C.line));
+      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" || r.kind === "tempo" ? C.main : C.line)); // the Plan row: a track's line (Leo 2026-11-30)
       c.drawRect(ck.XYWHRect(0, r.y + r.h - 1, w, 1), p);
     }
     // Space under the last row.
@@ -1177,12 +1179,16 @@ export class ArrangeCanvas {
       const nw = this.width(s.name, this.smallFont);
       if (s.vibe && room - nw > 24) { p.setColor(hex(ck, C.vibe)); this.text(c, `· ${s.vibe}`, at + nw + 4, b.secs - 1, room - nw - 4, this.smallFont); }
     }
+    // Marks are pins (Leo 2026-11-30, pick A on "should this be pins? could be cluttered easily"): a 7 px square on
+    // its bar line, its words beside it only when they fit whole before the next pin; a click opens it.
     t.marks.forEach((m, i) => {
-      const x = X(m.tick), next = t.marks[i + 1] ? X(t.marks[i + 1].tick) : w;
+      const x = Math.round(X(m.tick)), next = t.marks[i + 1] ? X(t.marks[i + 1].tick) : w;
       if (next < 0 || x > w) return;
-      p.setColor(hex(ck, m.miss ? C.orange : C.text3)); c.drawRect(ck.XYWHRect(Math.round(x), b.secs + 2, 1, 12), p);
-      p.setColor(hex(ck, m.miss ? C.orange : C.text2));
-      this.text(c, m.miss ? `${m.text} · not heard` : m.text, x + 4, b.marks - 1, next - x - 10, this.smallFont);
+      const col = hex(ck, m.miss ? C.orange : C.text2);
+      p.setColor(col); c.drawRect(ck.XYWHRect(x, b.secs + 2, 1, 12), p);
+      c.drawRRect(ck.RRectXY(ck.XYWHRect(x, b.marks - PIN, PIN, PIN), 1, 1), p);
+      const words = m.miss ? `${m.text} · not heard` : m.text;
+      if (this.width(words, this.smallFont) <= next - x - PIN - 10) this.text(c, words, x + PIN + 4, b.marks - 1, next - x - PIN - 8, this.smallFont);
     });
     // Examples of words: a 2 px line along the bottom with "means <word>" at its start.
     for (const x of t.examples) {

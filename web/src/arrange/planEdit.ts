@@ -8,9 +8,9 @@
 // in its color with where the edit will land. main.tsx passes what this needs, as for ./tempoEdit.ts.
 
 import { askText, askWords } from "../ui/ask";
-import { RULER_H, planBox, type PlanDraw, type Row } from "./canvas";
+import { PIN, RULER_H, planBox, type PlanDraw, type Row } from "./canvas";
 import type { Model } from "./model";
-import { addExample, energyBars, locksIn, notesWords, wordOf, misses, phraseCeil, phraseFloor, PHRASES, readPagePlan, setLock, writePlan, type EnergyMark, type PagePlan } from "./plan";
+import { addExample, energyBars, LINE_KINDS, LINES, type LineKind, locksIn, notesWords, wordOf, misses, phraseCeil, phraseFloor, PHRASES, readPagePlan, setLock, writePlan, type EnergyMark, type PagePlan } from "./plan";
 import type { LocalState, MenuEntry } from "./ui/ctx";
 import { C } from "../palette";
 
@@ -143,6 +143,8 @@ export function createPlanEdit(d: PlanDeps) {
   }
   const snapBar = (bar: number, free: boolean) => (free ? bar : phraseFloor(bar, plan().phrase));
   const sectionAt = (tick: number) => [...model.markers()].reverse().find((m) => m.tick <= tick) ?? null;
+  /** The mark whose pin is under x (the square and a few px round it). */
+  const pinAt = (x: number) => plan().marks.find((m) => { const px = xOf(tickOf(m.bar)); return x >= px - 3 && x <= px + PIN + 3; }) ?? null;
   const markAt = (bar: number) => { const p = plan(); return p.marks.find((m) => m.bar === phraseFloor(bar, p.phrase) || m.bar === bar) ?? null; };
 
   // ---------- Pointer ----------
@@ -159,6 +161,9 @@ export function createPlanEdit(d: PlanDeps) {
       d.invalidate(false);
       return true;
     }
+    // A mark's pin opens it (its words, to change for an editor).
+    const pin = !ev.shiftKey && zone(r, y) === "marks" ? pinAt(x) : null;
+    if (pin) { if (d.canEdit()) void editMark(pin.bar); else d.toast(`Bar ${pin.bar}: ${pin.text}`); return true; }
     // Anything else selects bars, on phrase lines (Shift: any bar).
     const bar = barOf(tick), p = plan();
     const a = ev.shiftKey ? bar : phraseFloor(bar, p.phrase), b = ev.shiftKey ? bar : phraseCeil(bar + 1, p.phrase) - 1;
@@ -179,7 +184,7 @@ export function createPlanEdit(d: PlanDeps) {
       const b = planBox(r), dl = ((g.y0 - y) / Math.max(1, b.bottom - b.top)) * 10 * (shift ? 0.2 : 1);
       g.level = Math.max(0, Math.min(10, Math.round((g.level0 + dl) * 2) / 2));
       d.invalidate(false);
-      return `Tension ${fmt(g.level)} from bar ${g.bar}`;
+      return `${LINES[plan().line].label} ${fmt(g.level)} from bar ${g.bar}`;
     }
     if (sel) {
       if (!sel.moved && Math.abs(x - sel.x0) < 3) return null;
@@ -234,8 +239,9 @@ export function createPlanEdit(d: PlanDeps) {
     }
     const n = lastBar(p), want = energyBars(p.energy, n).level[bar - 1], got = p.heard?.tension[bar - 1];
     const heard = got !== null && got !== undefined ? `, heard ${fmt(got)}` : "";
-    if (i !== null) return `Tension ${fmt(p.energy[i].level as number)} from bar ${p.energy[i].from}${heard}: drag to change it (Shift: fine, or any bar) · double-click or Option-click: remove it${locked}`;
-    const lv = Number.isFinite(want) ? `Tension ${fmt(want)} planned${heard}` : "No tension planned here";
+    const L = LINES[p.line].label;
+    if (i !== null) return `${L} ${fmt(p.energy[i].level as number)} from bar ${p.energy[i].from}${heard}: drag to change it (Shift: fine, or any bar) · double-click or Option-click: remove it${locked}`;
+    const lv = Number.isFinite(want) ? `${L} ${fmt(want)} planned (0 ${LINES[p.line].low}, 10 ${LINES[p.line].high})${heard}` : `No ${L.toLowerCase()} planned here`;
     return `Plan · bar ${bar} · ${lv}${d.canEdit() ? " · double-click to add a point · drag across bars to select them, then right-click to ask Claude" : ""}${locked}`;
   }
 
@@ -262,6 +268,11 @@ export function createPlanEdit(d: PlanDeps) {
       if (v?.trim()) ms.push({ bar: at, text: v.trim() });
       p.marks = ms.sort((a, b) => a.bar - b.bar);
     });
+    d.invalidate();
+  }
+  /** What the line means (tension, density, brightness, space, novelty); what the mix did is heard again. */
+  function setLine(k: LineKind) {
+    writePlan(model, (p) => { if (k === "tension") delete p.line; else p.line = k; delete p.heard; });
     d.invalidate();
   }
   function setPhrase(n: number) {
@@ -295,12 +306,13 @@ export function createPlanEdit(d: PlanDeps) {
         run: () => writePlan(model, (q) => { q.examples = p.examples.filter((k) => k !== x); }) })),
       "-",
     ];
-    if (i !== null) items.push({ id: "plan-point-delete", label: "Delete Tension Point", edit: true, run: () => removePoint(i) });
+    if (i !== null) items.push({ id: "plan-point-delete", label: `Delete ${LINES[p.line].label} Point`, edit: true, run: () => removePoint(i) });
     items.push(m ? { id: "plan-mark", label: `Edit "${m.text}"…`, edit: true, run: () => void editMark(m.bar) }
       : { id: "plan-mark", label: `Write What Changes at Bar ${phraseFloor(bar, p.phrase)}…`, edit: true, run: () => void editMark(bar) });
     if (m) items.push({ id: "plan-mark-delete", label: `Delete "${m.text}"`, edit: true, run: () => writePlan(model, (q) => { q.marks = p.marks.filter((k) => k.bar !== m.bar); }) });
     if (sec) items.push({ id: "plan-vibe", label: `Vibe Words for ${sec.name}…`, edit: true, run: () => void editVibe(sec.id, sec.name) });
     items.push("-",
+      { id: "plan-line", label: "Line", items: LINE_KINDS.map((k) => ({ id: `plan-line-${k}`, label: LINES[k].label, checked: p.line === k, edit: true, run: () => setLine(k) })) },
       { id: "plan-phrase", label: "Phrase", items: PHRASES.map((n) => ({ id: `plan-phrase-${n}`, label: `${n} Bars`, checked: p.phrase === n, edit: true, run: () => setPhrase(n) })) },
       { id: "plan-words", label: "Edit What Words Mean…", run: d.words },
       { id: "plan-hide", label: "Hide Plan", run: toggle });
@@ -326,6 +338,6 @@ export function createPlanEdit(d: PlanDeps) {
   /** Delete with bars selected on the row clears the selection only (the plan stays). */
   function clearSel(): boolean { if (!st.planSel) return false; st.planSel = null; d.invalidate(false); return true; }
 
-  return { addRow, draw, down, move, up, cancel, dragging, dblclick, hoverText, menu, toggle, shown, setPhrase, askAbout, lock, clearSel, plan };
+  return { addRow, draw, down, move, up, cancel, dragging, dblclick, hoverText, menu, toggle, shown, setPhrase, setLine, askAbout, lock, clearSel, plan };
 }
 export type PlanEdit = ReturnType<typeof createPlanEdit>;
