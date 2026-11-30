@@ -1,0 +1,328 @@
+//! The window's connection to the app: connect, authenticate, typed messages in and out, requests answered by
+//! `req`, and every message also on a broadcast stream ([`Events`]).
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine as _;
+use futures_util::{SinkExt, StreamExt};
+use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::Message;
+
+use crate::link::{hmac_hex, nonce, AppLink};
+use crate::msg::{ClientMsg, NativeOutInfo, RenderSpec, ServerMsg};
+use crate::{Error, Result};
+
+/// A stream of every message from the app (a slow reader misses the oldest ones).
+pub type Events = broadcast::Receiver<ServerMsg>;
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// What `hello` said.
+#[derive(Clone, Debug, Default)]
+pub struct Hello {
+    pub version: String,
+    pub formats: Vec<String>,
+    /// What this app can do that older ones can't (`songAdopt`, `exportRun`, ...).
+    pub can: Vec<String>,
+}
+
+/// The newest `nativeState`, and where the next Play starts while stopped.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Transport {
+    pub playing: bool,
+    pub pos: f64,
+}
+
+struct Inner {
+    tx: mpsc::UnboundedSender<Message>,
+    events: broadcast::Sender<ServerMsg>,
+    pending: Mutex<HashMap<i64, oneshot::Sender<ServerMsg>>>,
+    next_req: AtomicI64,
+    transport: Mutex<Transport>,
+    link: AppLink,
+    hello: Hello,
+}
+
+#[derive(Clone)]
+pub struct Client {
+    inner: Arc<Inner>,
+}
+
+/// Websocket limits for the app's sockets: its messages are as big as a project's snapshot or a 4 MB media piece.
+pub(crate) fn ws_config() -> WebSocketConfig {
+    WebSocketConfig::default().max_message_size(None).max_frame_size(None)
+}
+
+/// Opens a connection to the app with the window's origin and `Host: 127.0.0.1:<port>`.
+pub(crate) async fn open(
+    link: &AppLink,
+) -> Result<tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>> {
+    let mut req = link.url().into_client_request()?;
+    req.headers_mut().insert(
+        "Origin",
+        link.origin.parse().map_err(|_| Error::Other("the app's origin isn't a header value".into()))?,
+    );
+    let (ws, _) = tokio_tungstenite::connect_async_with_config(req, Some(ws_config()), true).await?;
+    Ok(ws)
+}
+
+pub(crate) async fn next_text<S>(ws: &mut S, what: &'static str) -> Result<String>
+where
+    S: futures_util::Stream<Item = std::result::Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    let r = tokio::time::timeout(REQUEST_TIMEOUT, async {
+        loop {
+            match ws.next().await {
+                Some(Ok(Message::Text(t))) => return Ok(t.as_str().to_owned()),
+                Some(Ok(Message::Close(_))) | None => return Err(Error::Closed),
+                Some(Ok(_)) => continue,
+                Some(Err(e)) => return Err(e.into()),
+            }
+        }
+    })
+    .await;
+    r.map_err(|_| Error::Timeout(what))?
+}
+
+impl Client {
+    /// Connects as the Togeda window: `hello`, then `auth` with the pairing from the app's link file, and
+    /// checks the app's `mac` (it holds our token: not some other program on the port).
+    pub async fn connect(link: &AppLink) -> Result<Client> {
+        let mut ws = open(link).await?;
+        let hello = match ServerMsg::parse(&next_text(&mut ws, "hello").await?)? {
+            ServerMsg::Hello { nonce, version, formats, can } => (nonce, Hello { version: version.unwrap_or_default(), formats, can }),
+            other => return Err(Error::Other(format!("expected hello, got {other:?}"))),
+        };
+        let mine = nonce();
+        let mac = hmac_hex(&link.token, &format!("client|{}|{}", hello.0, mine))?;
+        ws.send(Message::text(ClientMsg::Auth { id: link.id.clone(), nonce: mine.clone(), mac }.to_text())).await?;
+        match ServerMsg::parse(&next_text(&mut ws, "ready").await?)? {
+            ServerMsg::Ready { mac: Some(m) } => {
+                if m != hmac_hex(&link.token, &format!("bridge|{}|{}", mine, hello.0))? {
+                    return Err(Error::BadMac);
+                }
+            }
+            ServerMsg::Error { code, message, .. } => {
+                return Err(Error::App { code: code.unwrap_or_default(), message: message.unwrap_or_default() })
+            }
+            other => return Err(Error::Other(format!("expected ready, got {other:?}"))),
+        }
+
+        let (mut sink, mut stream) = ws.split();
+        let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
+        let (events, _) = broadcast::channel(4096);
+        let inner = Arc::new(Inner {
+            tx,
+            events: events.clone(),
+            pending: Mutex::new(HashMap::new()),
+            next_req: AtomicI64::new(1),
+            transport: Mutex::new(Transport::default()),
+            link: link.clone(),
+            hello: hello.1,
+        });
+        tokio::spawn(async move {
+            while let Some(m) = rx.recv().await {
+                if sink.send(m).await.is_err() {
+                    break;
+                }
+            }
+            let _ = sink.close().await;
+        });
+        let weak = Arc::downgrade(&inner);
+        tokio::spawn(async move {
+            while let Some(m) = stream.next().await {
+                let Some(inner) = weak.upgrade() else { break };
+                match m {
+                    Ok(Message::Text(t)) => {
+                        let Ok(msg) = ServerMsg::parse(t.as_str()) else { continue };
+                        if let ServerMsg::NativeState { playing, pos, .. } = &msg {
+                            *inner.transport.lock().unwrap() = Transport { playing: *playing, pos: *pos };
+                        }
+                        if let Some(req) = msg.req() {
+                            if let Some(w) = inner.pending.lock().unwrap().remove(&req) {
+                                let _ = w.send(msg.clone());
+                            }
+                        }
+                        let _ = inner.events.send(msg);
+                    }
+                    Ok(Message::Close(_)) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+            if let Some(inner) = weak.upgrade() {
+                inner.pending.lock().unwrap().clear(); // waiting requests see the channel close
+                let _ = inner.events.send(ServerMsg::Closed);
+            }
+        });
+        Ok(Client { inner })
+    }
+
+    pub fn hello(&self) -> &Hello {
+        &self.inner.hello
+    }
+    pub fn link(&self) -> &AppLink {
+        &self.inner.link
+    }
+    /// Every message from now on.
+    pub fn events(&self) -> Events {
+        self.inner.events.subscribe()
+    }
+    /// The newest transport state the app reported.
+    pub fn transport(&self) -> Transport {
+        *self.inner.transport.lock().unwrap()
+    }
+
+    pub fn send(&self, msg: &ClientMsg) -> Result<()> {
+        self.inner.tx.send(Message::text(msg.to_text())).map_err(|_| Error::Closed)
+    }
+
+    /// One request id (for a message that carries `req`).
+    pub fn req_id(&self) -> i64 {
+        self.inner.next_req.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Sends the message `build` makes from a fresh `req` and waits for the answer with that `req`; the app's
+    /// `error` for it is an `Err`.
+    pub async fn request(&self, build: impl FnOnce(i64) -> ClientMsg) -> Result<ServerMsg> {
+        let req = self.req_id();
+        let (tx, rx) = oneshot::channel();
+        self.inner.pending.lock().unwrap().insert(req, tx);
+        if let Err(e) = self.send(&build(req)) {
+            self.inner.pending.lock().unwrap().remove(&req);
+            return Err(e);
+        }
+        let answer = match tokio::time::timeout(REQUEST_TIMEOUT, rx).await {
+            Ok(Ok(m)) => m,
+            Ok(Err(_)) => return Err(Error::Closed),
+            Err(_) => {
+                self.inner.pending.lock().unwrap().remove(&req);
+                return Err(Error::Timeout("the app's answer"));
+            }
+        };
+        match answer {
+            ServerMsg::Error { code, message, .. } => Err(Error::App { code: code.unwrap_or_default(), message: message.unwrap_or_default() }),
+            m => Ok(m),
+        }
+    }
+
+    /// Waits on `rx` for the first message `pick` takes; an `error` whose `for` is `for_` is an `Err`.
+    pub async fn wait_for<T>(
+        rx: &mut Events,
+        for_: &str,
+        within: Duration,
+        mut pick: impl FnMut(&ServerMsg) -> Option<T>,
+    ) -> Result<T> {
+        let run = async {
+            loop {
+                match rx.recv().await {
+                    Ok(ServerMsg::Closed) | Err(broadcast::error::RecvError::Closed) => return Err(Error::Closed),
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Ok(m) => {
+                        if let ServerMsg::Error { code, message, for_: Some(f), .. } = &m {
+                            if f == for_ {
+                                return Err(Error::App { code: code.clone().unwrap_or_default(), message: message.clone().unwrap_or_default() });
+                            }
+                        }
+                        if let Some(v) = pick(&m) {
+                            return Ok(v);
+                        }
+                    }
+                }
+            }
+        };
+        tokio::time::timeout(within, run).await.map_err(|_| Error::Timeout("a message from the app"))?
+    }
+
+    // ---- the project's folder and media ----
+
+    /// The key a second connection says to be let in for media ([`crate::Media::connect`]).
+    pub async fn media_key(&self) -> Result<String> {
+        match self.request(|req| ClientMsg::MediaKey { req }).await? {
+            ServerMsg::MediaKey { key, .. } => Ok(key),
+            other => Err(Error::Other(format!("expected mediaKey, got {other:?}"))),
+        }
+    }
+
+    /// Opens the project's folder in the app's songs folder; answers `song`.
+    pub async fn song_open(&self, project: &str, name: &str) -> Result<ServerMsg> {
+        self.request(|req| ClientMsg::SongOpen { req, project: project.into(), name: name.into(), alt_of: None }).await
+    }
+
+    // ---- the native engine ----
+
+    /// Starts the output for `project` (`buffer`: frames per cycle, 256 when `None`).
+    pub async fn native_on(&self, project: &str, buffer: Option<u32>, exclusive: bool) -> Result<(i64, Option<NativeOutInfo>)> {
+        let mut rx = self.events();
+        self.send(&ClientMsg::NativeOn { project: project.into(), buffer, exclusive })?;
+        Client::wait_for(&mut rx, "nativeOn", Duration::from_secs(15), |m| match m {
+            ServerMsg::Native { on: true, rate, out } => Some((*rate, out.clone())),
+            _ => None,
+        })
+        .await
+    }
+
+    pub fn native_off(&self) -> Result<()> {
+        self.send(&ClientMsg::NativeOff)
+    }
+
+    /// Buffer Size (frames); the app answers `nativeOut`.
+    pub async fn native_buffer(&self, frames: u32) -> Result<NativeOutInfo> {
+        let mut rx = self.events();
+        self.send(&ClientMsg::NativeBuffer { frames })?;
+        Client::wait_for(&mut rx, "nativeBuffer", REQUEST_TIMEOUT, |m| match m {
+            ServerMsg::NativeOut { out } => Some(out.clone()),
+            _ => None,
+        })
+        .await
+    }
+
+    /// The song hand-off: `bytes` is an ESN1 snapshot (web/src/arrange/snapshot.ts; the Rust side that writes
+    /// them comes later), `sources` maps its engine source ids to a file's SHA-256 (or a warp render's key),
+    /// `links` which track's plug-in chain each engine link is, `renders` how warped clips' renders are made.
+    /// The app answers only with an `error` when it can't take it (it arrives on [`Client::events`]).
+    pub fn song(
+        &self,
+        bytes: &[u8],
+        sources: &[(u32, String)],
+        links: &BTreeMap<String, u32>,
+        renders: &[RenderSpec],
+    ) -> Result<()> {
+        self.send(&ClientMsg::NativeSong {
+            snap: base64::engine::general_purpose::STANDARD.encode(bytes),
+            sources: sources.to_vec(),
+            links: links.clone(),
+            renders: renders.to_vec(),
+        })
+    }
+
+    /// Play from a frame (48 kHz) at a tempo and signature (the plug-ins' host tempo).
+    pub fn play(&self, from: i64, bpm: f64, num: u32, den: u32) -> Result<()> {
+        self.inner.transport.lock().unwrap().pos = from as f64;
+        self.send(&ClientMsg::NativePlay { from, bpm, num, den })
+    }
+    pub fn stop(&self) -> Result<()> {
+        self.send(&ClientMsg::NativeStop)
+    }
+    /// Moves the playhead: while playing the app plays on from there; stopped, the next Play starts there (the
+    /// app has no locate of its own; the page keeps the stopped playhead, so does the caller).
+    pub fn locate(&self, to: i64, bpm: f64, num: u32, den: u32) -> Result<()> {
+        if self.transport().playing {
+            self.play(to, bpm, num, den)
+        } else {
+            self.inner.transport.lock().unwrap().pos = to as f64;
+            Ok(())
+        }
+    }
+    pub fn set_loop(&self, on: bool, start: i64, end: i64) -> Result<()> {
+        self.send(&ClientMsg::NativeLoop { on, start, end })
+    }
+    /// A fader (what 0), pan (1) or send (2 + r) of track `i` (-1 Main), linear.
+    pub fn live(&self, i: i32, what: u32, v: f64) -> Result<()> {
+        self.send(&ClientMsg::NativeLive { i, what, v })
+    }
+}

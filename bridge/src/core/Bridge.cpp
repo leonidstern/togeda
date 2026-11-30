@@ -411,6 +411,7 @@ bool Bridge::start() {
         if (platform_.changed) platform_.changed();
         return false;
     }
+    publishAppLink();
     startScan();
     if (midi_) {
         MidiPorts::Callbacks cb;
@@ -514,6 +515,18 @@ std::pair<std::string, std::string> Bridge::appPairing() {
     saveState();
     if (platform_.changed) platform_.changed();
     return {p.id, p.token};
+}
+
+// A native editor (the GPUI app, editor/applink) is not a web page and has no pairing in a browser's storage. It
+// is the window all the same: it connects with the window's origin and takes the window's own pairing from this
+// file, which only this user can read (like pairings.json it sits in the data folder, mode 0600). A web page
+// can't read it, so the pairing stays the only trust step.
+void Bridge::publishAppLink() {
+    if (options_.appOrigin.empty()) return;
+    const auto [id, token] = appPairing();
+    if (id.empty()) return;
+    const json link = {{"port", options_.port}, {"origin", options_.appOrigin}, {"id", id}, {"token", token}};
+    writeFile(options_.dataDir / "app-link.json", link.dump(2), true);
 }
 
 void Bridge::setPluginWindowsInFront(bool on) {
