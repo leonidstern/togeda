@@ -19,8 +19,11 @@
 // 24-bit little-endian PCM, left channel only (setup.md has the ffmpeg lines).
 // PICTURE_VIDEO and PICTURE_VIDEO_2 swap in other clips of the same picture,
 // such as 1080p ones for the guide's screenshots (docs/dev/setup.md).
+// Window mode (Leo 2026-11-30, no WebAssembly): the pages are Togeda windows on daw-bridge-headless (window-harness.mjs),
+// the project is online so that ben can join through the relay (needs the stack of docs/dev/setup.md). Not ported yet,
+// they make files in the app (AVFoundation on a Mac) instead of the page: Export › Video For the Editor and To Share.
 // Usage: RELAY_BIN=services/target/debug/relay \
-//        node web/scripts/picture-e2e.mjs http://localhost:4173/ [screenshot dir]
+//        node web/scripts/picture-e2e.mjs [http://localhost:4173/ (ignored)] [screenshot dir]
 
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -29,11 +32,10 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
+import { startWindow } from "./window-harness.mjs";
 
-const APP = process.argv[2];
-const SHOTS = process.argv[3];
-if (!APP || !process.env.RELAY_BIN) throw new Error("usage: RELAY_BIN=... picture-e2e.mjs <app url> [shots dir]");
+const SHOTS = process.argv.slice(2).find((a) => !/^https?:/.test(a));
+if (!process.env.RELAY_BIN) throw new Error("usage: RELAY_BIN=... picture-e2e.mjs [shots dir]");
 const PORT = process.env.RELAY_PORT ?? "8103";
 const RELAY_URL = `ws://localhost:${PORT}/v1`;
 const VIDEO = process.env.PICTURE_VIDEO ?? fileURLToPath(new URL("./fixtures/picture.mp4", import.meta.url));
@@ -55,16 +57,11 @@ process.on("exit", () => relay.kill());
 await sleep(1000);
 
 const FPS = 24000 / 1001;
-const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+const w = await startWindow({ stack: true });
 const project = randomUUID();
 async function open(user) {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
-  // The file picker through an <input>, which Playwright can answer (Chrome's own picker it can't).
-  await ctx.addInitScript(() => { delete window.showOpenFilePicker; });
-  const page = await ctx.newPage();
+  const { page } = await w.open({ user, project, local: false, query: `relay=${encodeURIComponent(RELAY_URL)}`, deviceScaleFactor: 2, name: "Ep3" });
   page.on("pageerror", (e) => { failed++; console.log("error", user, e.message); });
-  await page.goto(`${APP}arrange.html?project=${project}&dev_user=${user}&relay=${RELAY_URL}`);
-  await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
   return page;
 }
 async function choose(page, click, file) {
@@ -73,8 +70,7 @@ async function choose(page, click, file) {
 }
 
 const anna = await open("anna");
-await anna.click("#demo");
-await anna.waitForFunction(() => __arrange.scene().clips.filter((c) => !c.pending && c.wave).length >= 6, null, { timeout: 30000 });
+await w.demo(anna);
 
 // Add Video: the picture track comes in with the file's rate, size and start timecode.
 await choose(anna, () => anna.click("#add-video"), MINE);
@@ -130,7 +126,8 @@ await anna.waitForFunction(async () => {
   return false;
 }, null, { timeout: 10000, polling: 200 }).catch(() => {});
 await anna.reload();
-await anna.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+await anna.waitForFunction(() => window.__arrange?.model?.masterId?.(), null, { timeout: 30000 });
+await anna.waitForFunction(() => __arrange.engine.nativeOn, null, { timeout: 30000 }); // Native (the app plays)
 await anna.waitForFunction(() => __arrange.pic.state === "linked", null, { timeout: 10000 }).catch(() => {});
 ok("without File System Access, the video is still linked after a reload", await anna.evaluate(() => __arrange.pic.state === "linked" && __arrange.pic.source === "original" && __arrange.pic.file?.name === "Ep3_v12.mp4"), await anna.evaluate(() => `${__arrange.pic.state} ${__arrange.pic.source}`));
 
@@ -139,7 +136,7 @@ await anna.evaluate(() => __arrange.locate(0));
 await anna.click("#play");
 await sleep(2500);
 const run = await anna.evaluate(() => {
-  const a = __arrange.engine.audioStatus(), heard = __arrange.engine.position() / __arrange.model.rate() - ((a.baseMs ?? 0) + (a.outputMs ?? 0)) / 1000;
+  const heard = __arrange.engine.position() / __arrange.model.rate(); // Native: the position is what the app plays
   return { video: __arrange.pic.el.currentTime, heard, paused: __arrange.pic.el.paused, off: __arrange.pic.framesOff(), chip: document.querySelector("[data-picture-sync]")?.textContent };
 });
 ok("playing, the picture plays", !run.paused && run.video > 1.5, JSON.stringify(run));
@@ -274,9 +271,9 @@ ok("a collaborator sees the new cut and links it", await ben.evaluate(() => docu
 
 // + Guide audio: the video's own sound as the first track, its tone on the picture's frame 48 (2 s).
 await anna.click("#picture-guide");
-await anna.waitForFunction(() => !!__arrange.model.videoGuide() && __arrange.model.clips().some((c) => c.span.t === __arrange.model.videoGuide() && __arrange.media.get(c.blob)?.channels), null, { timeout: 30000 });
-const guide = await anna.evaluate(() => {
-  const m = __arrange.model, g = m.videoGuide(), c = m.clips().find((x) => x.span.t === g), a = __arrange.media.get(c.blob);
+await anna.waitForFunction(() => !!__arrange.model.videoGuide() && __arrange.model.clips().some((c) => c.span.t === __arrange.model.videoGuide() && __arrange.media.get(c.blob)?.count), null, { timeout: 30000 });
+const guide = await anna.evaluate(async () => {
+  const m = __arrange.model, g = m.videoGuide(), c = m.clips().find((x) => x.span.t === g), a = { channels: await __arrange.media.pcm(c.blob) }; // the samples are in the app: read back
   const ch = a.channels[0];
   let i = 0;
   while (i < ch.length && Math.abs(ch[i]) < 0.1) i++;
@@ -304,7 +301,7 @@ const moved = await anna.evaluate(() => {
   return { at: m.videoAt(), start: m.ticksToFrames(c.span.s) / m.rate() };
 });
 ok("Spot Video moves the guide audio with it", Math.abs(moved.at - 2) < 1e-6 && Math.abs(moved.start - 2) < 0.001 && before !== moved.at, JSON.stringify(moved));
-await anna.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+await anna.keyboard.press("Meta+z");
 await sleep(300);
 const undone = await anna.evaluate(() => {
   const m = __arrange.model, g = m.videoGuide(), c = m.clips().find((x) => x.span.t === g);
@@ -344,7 +341,7 @@ const t1 = await anna.evaluate((was) => {
 }, { id: spotClip, otherId: t0.otherId });
 ok("a tempo change keeps spotted clips and the guide audio on the picture", t1.bpm === t0.bpm * 0.75 && Math.abs(t1.spot - t0.spot) < 0.001 && t1.tc === "01:00:03:05" && Math.abs(t1.guide - t0.guide) < 0.001 && t1.at === t0.at, JSON.stringify({ t0, t1 }));
 ok("clips on a Bars track stay on their bars", t1.other === t0.other, JSON.stringify({ t0, t1 }));
-await anna.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+await anna.keyboard.press("Meta+z");
 await sleep(300);
 ok("one undo puts the tempo back", await anna.evaluate((b) => __arrange.model.bpm() === b, t0.bpm));
 
@@ -359,12 +356,12 @@ await ben.waitForFunction(() => __arrange.model.videoAt() === 3, null, { timeout
 await ben.click("#picture-lock");
 await anna.waitForFunction(() => __arrange.model.videoLocked(), null, { timeout: 5000 }).catch(() => {});
 await anna.mouse.click(700, 300);
-await anna.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+await anna.keyboard.press("Meta+z");
 await sleep(300);
 ok("locked, Undo doesn't move the picture", await anna.evaluate(() => __arrange.model.videoAt() === 3 && document.body.textContent.includes("The picture is locked, so Undo waits")));
 await ben.click("#picture-lock");
 await anna.waitForFunction(() => !__arrange.model.videoLocked(), null, { timeout: 5000 }).catch(() => {});
-await anna.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+await anna.keyboard.press("Meta+z");
 await sleep(300);
 ok("unlocked, the same Undo works", await anna.evaluate((b) => Math.abs(__arrange.model.videoAt() - b) < 1e-6, before));
 
@@ -397,9 +394,9 @@ await anna.waitForFunction(() => __arrange.model.videoCuts().length > 0, null, {
 const movCuts = await anna.evaluate(() => __arrange.model.videoCuts());
 ok("B-frames: cut marks are on the cut's own frame", movCuts.length === 2 && Math.abs(movCuts[0] * FPS - 48) < 0.01 && Math.abs(movCuts[1] * FPS - 120) < 0.01, JSON.stringify(movCuts.map((c) => (c * FPS).toFixed(3))));
 await anna.click("#picture-guide");
-await anna.waitForFunction(() => !!__arrange.model.videoGuide() && __arrange.model.clips().some((c) => c.span.t === __arrange.model.videoGuide() && __arrange.media.get(c.blob)?.channels), null, { timeout: 30000 });
-const pcm = await anna.evaluate(() => {
-  const m = __arrange.model, g = m.videoGuide(), c = m.clips().find((x) => x.span.t === g), a = __arrange.media.get(c.blob);
+await anna.waitForFunction(() => !!__arrange.model.videoGuide() && __arrange.model.clips().some((c) => c.span.t === __arrange.model.videoGuide() && __arrange.media.get(c.blob)?.count), null, { timeout: 30000 });
+const pcm = await anna.evaluate(async () => {
+  const m = __arrange.model, g = m.videoGuide(), c = m.clips().find((x) => x.span.t === g), a = { channels: await __arrange.media.pcm(c.blob) }; // the samples are in the app: read back
   const [l, r] = a.channels;
   let i = 0, peak = 0, right = 0;
   while (i < l.length && Math.abs(l[i]) < 0.1) i++;
@@ -410,109 +407,9 @@ const pcm = await anna.evaluate(() => {
 // 8 kHz tone, from the first 1,024-sample block from 2 s: 2.048 s.
 ok("24-bit little-endian PCM sound reads as the sound, on its frames", pcm.ch === 2 && Math.abs(pcm.onset - 2.048) < 0.002 && pcm.peak > 0.4 && pcm.peak < 0.6 && pcm.right < 1e-3 && Math.abs(pcm.len - 7.007) < 0.05, JSON.stringify(pcm));
 
-// Export › Video, For the Editor: the picture copied byte for byte (with its timecode track) and the mix
-// as 24-bit PCM from the picture's first frame. With only the guide playing, its tone starts at 2.048 s.
-await anna.evaluate(() => { const m = __arrange.model, g = m.videoGuide(); for (const t of m.tracks()) if (t.id !== g) m.setTrack(t.id, { mute: true }); });
-// As in Chrome, Edge and Safari, which make AAC (the guide's picture shows To Share on offer).
-await anna.evaluate(() => { window.__shareOpus = true; });
-await anna.evaluate(() => __arrange.command("export"));
-await anna.click('#export-dialog [data-group="kind"] [data-v="video"]');
-await anna.waitForFunction(() => /H\.264/.test(document.querySelector("#export-dialog [data-video-file]")?.textContent ?? "") && !document.querySelector('#export-dialog [data-act="go"]').disabled, null, { timeout: 10000 });
-await anna.click('#export-dialog [data-group="target"] [data-v="-24"]');
-if (SHOTS) await anna.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-video.png` });
-const exportVideo = async (button) => {
-  const dl = anna.waitForEvent("download", { timeout: 60000 });
-  await anna.click(`#export-dialog [data-act="${button}"]`);
-  const d = await dl;
-  await anna.waitForFunction(() => !!document.querySelector("#export-dialog [data-loudness]"), null, { timeout: 30000 });
-  return { name: d.suggestedFilename(), size: (await readFile(await d.path())).length, summary: await anna.evaluate(() => ({ ...window.__lastExport, blob: undefined })),
-    check: await anna.evaluate(() => __arrange.movCheck(window.__lastExport.blob)), line: await anna.textContent("#export-dialog [data-loudness]") };
-};
-const ev = await exportVideo("go");
-ok("Export Video saves a .mov named after the cut", /Ep3_v14\.mov$/.test(ev.name) && ev.size === ev.summary.size, `${ev.name} ${ev.size}`);
-ok("it copies the picture and its timecode track byte for byte", ev.check.same && ev.check.codec === "H.264" && ev.check.tracks === 2 && !ev.check.problem, JSON.stringify(ev.check));
-ok("its sound is the mix, 48 kHz 24-bit PCM, as long as the picture, from its first frame",
-  ev.check.sounds === 1 && ev.check.format === "lpcm" && ev.check.rate === 48000 && ev.check.ch === 2 && Math.abs(ev.check.frames / 48000 - 7.007) < 0.002
-  && Math.abs(ev.check.onset - 2.048) < 0.002 && ev.check.peak > 0.4 && ev.check.peak < 0.6 && ev.check.right < 1e-3, JSON.stringify(ev.check));
-ok("a mix louder than the target says so and offers Turn Down", /louder than the −24 LUFS target for ATSC/.test(ev.line) && await anna.locator('#export-dialog [data-act="target"]').count() === 1, ev.line);
-if (SHOTS) await anna.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-video-done.png` });
-const down = await exportVideo("target");
-ok("Turn Down exports again on the target", Math.abs(down.summary.loudness.lufs + 24) < 0.2 && !/louder/.test(down.line) && down.check.same, `${down.summary.loudness.lufs.toFixed(2)} LUFS: ${down.line}`);
-await anna.click('#export-dialog [data-act="close"]');
-
-// Export › Video, To Share: an .mp4 made here, H.264 with the mix. Without an AAC encoder (Firefox;
-// headless Chromium on Linux) To Share is greyed out and says why. Chromium on a Mac has one, so the
-// page is told it can't, then the rest runs with Opus in its place (a test-only switch).
-await anna.evaluate(() => {
-  window.__shareOpus = false;
-  const E = window.AudioEncoder;
-  if (E) { window.__isConfigSupported = E.isConfigSupported; E.isConfigSupported = async (c) => (String(c?.codec).startsWith("mp4a") ? { supported: false } : window.__isConfigSupported.call(E, c)); }
-});
-await anna.evaluate(() => __arrange.command("export"));
-await anna.waitForFunction(() => document.querySelector('#export-dialog [data-group="for"] [data-v="share"]')?.disabled, null, { timeout: 10000 }).catch(() => {});
-const noAac = await anna.evaluate(() => ({ off: document.querySelector('#export-dialog [data-group="for"] [data-v="share"]')?.disabled, text: document.querySelector("#export-dialog").textContent }));
-ok("without an AAC encoder To Share is greyed out and says why", noAac.off === true && /can't make AAC, so it offers For the Editor only/.test(noAac.text));
-await anna.click('#export-dialog [data-act="close"]');
-await anna.evaluate(() => { window.__shareOpus = true; if (window.__isConfigSupported) window.AudioEncoder.isConfigSupported = window.__isConfigSupported; });
-// The loop from 1 s to 3 s into the picture: whole frames 24 to 70 (47 frames, from 01:00:01:00).
-await anna.evaluate(() => {
-  const m = __arrange.model, at = m.videoAt(), t = (s) => m.framesToTicks(Math.round((at + s) * m.rate()));
-  __arrange.act.setLoop(t(1), t(3));
-});
-await anna.evaluate(() => __arrange.command("export"));
-await anna.click('#export-dialog [data-group="for"] [data-v="share"]');
-await anna.waitForFunction(() => /AAC 256 kbps/.test(document.querySelector("#export-dialog [data-video-file]")?.textContent ?? "") && !document.querySelector('#export-dialog [data-act="go"]').disabled, null, { timeout: 15000 });
-const shareCard = await anna.textContent("#export-dialog [data-video-file]");
-ok("To Share shows H.264 at the picture's size, AAC and the burn-in", /H\.264 · 480×270/.test(shareCard) && /01:00:00:00/.test(shareCard), shareCard);
-// The .mov is 416 KB for 7 s (about 0.48 Mbps): To Share spends no more than that, down to 0.5 Mbps,
-// not the 1 Mbps floor of its usual rate (a 20 MB picture had made a 122 MB .mp4).
-ok("To Share's rate is no more than the picture's own", /· 0\.5 Mbps/.test(shareCard), shareCard);
-if (SHOTS) await anna.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-video-share.png` });
-const shareVideo = async () => {
-  const dl = anna.waitForEvent("download", { timeout: 120000 });
-  await anna.click('#export-dialog [data-act="go"]');
-  const d = await dl;
-  await anna.waitForFunction(() => !!document.querySelector("#export-dialog [data-act='close']") && /Saved/.test(document.querySelector("#export-dialog").textContent), null, { timeout: 30000 });
-  return { name: d.suggestedFilename(), size: (await readFile(await d.path())).length, check: await anna.evaluate(() => __arrange.shareCheck(window.__lastExport.blob)) };
-};
-// As WebKit (Safari, the Mac app's window): a file handle can't be sent to a worker. To Share once
-// sent its output file's handle and failed there with "The object can not be cloned".
-await anna.evaluate(() => {
-  const send = window.__send = Worker.prototype.postMessage;
-  const handle = (v, d = 0) => v instanceof FileSystemHandle || (d < 4 && !!v && typeof v === "object" && !(v instanceof Blob) && !ArrayBuffer.isView(v)
-    && !(v instanceof ArrayBuffer) && Object.values(v).some((x) => handle(x, d + 1)));
-  Worker.prototype.postMessage = function (m, ...rest) {
-    if (handle(m)) throw new DOMException("The object can not be cloned.", "DataCloneError");
-    return send.call(this, m, ...rest);
-  };
-});
-const whole = await shareVideo();
-// Made on disk in the export folder (opened in the worker), not in memory.
-const onDisk = await anna.evaluate(async () => {
-  const all = await (await navigator.storage.getDirectory()).getDirectoryHandle("export");
-  for await (const d of all.values()) { try { return (await (await d.getFileHandle("share.mp4")).getFile()).size; } catch { /* another tab's */ } }
-  return 0;
-});
-ok("To Share saves an .mp4 named after the cut", /Ep3_v14\.mp4$/.test(whole.name) && whole.size > 10000, `${whole.name} ${whole.size}`);
-ok("where a file handle can't go to a worker (WebKit), To Share still writes it in the export folder", onDisk === whole.size, `${onDisk} on disk`);
-ok("it's H.264 at 480×270, 23.976 fps, the whole picture, with the timecode burnt in",
-  /^avc1/.test(whole.check.codec) && whole.check.w === 480 && whole.check.h === 270 && Math.abs(whole.check.fps - FPS) < 0.01 && Math.abs(whole.check.dur - 7.007) < 0.05
-  && whole.check.white > 10 && whole.check.dark > 100, JSON.stringify(whole.check));
-// Opus starts with a short pre-roll the decoder trims; a frame's slack covers what's left.
-ok("its sound is the mix from the picture's first frame", Math.abs(whole.check.sound - 7.007) < 0.05 && Math.abs(whole.check.onset - 2.048) < 0.03, JSON.stringify(whole.check));
-await anna.click('#export-dialog [data-act="close"]');
-await anna.evaluate(() => __arrange.command("export"));
-await anna.waitForFunction(() => !document.querySelector('#export-dialog [data-act="go"]')?.disabled, null, { timeout: 15000 });
-await anna.click('#export-dialog [data-group="range"] [data-v="loop"]');
-await anna.click('#export-dialog [data-act="burn-in"]');
-const loopRow = await anna.evaluate(() => document.querySelector("#export-dialog").textContent);
-ok("Loop is whole frames of the picture, with their timecode", /01:00:01:00 to 01:00:02:23 \(0:02\.0\): the loop/.test(loopRow), loopRow.match(/01:00:0[^)]*\)[^.]*/)?.[0]);
-const part = await shareVideo();
-ok("a Loop export is just those frames, without the burn-in", Math.abs(part.check.dur - 47 / FPS) < 0.05 && part.check.white < 5, JSON.stringify(part.check));
-ok("its sound lines up: the tone 1.047 s in", Math.abs(part.check.sound - 47 / FPS) < 0.05 && Math.abs(part.check.onset - 1.047) < 0.03, JSON.stringify(part.check));
-await anna.click('#export-dialog [data-act="close"]');
-
-await anna.evaluate(() => { Worker.prototype.postMessage = window.__send; });
+// Export › Video (For the Editor: the .mov copied byte for byte with the mix as PCM; To Share: an .mp4) was tested here with
+// the page's own download and its blob. In the window the app makes both into the project's Bounced Files (AVFoundation,
+// Mac only), so it needs the Mac app's test driver (web/scripts/app/, APP_DRIVER=1), not daw-bridge-headless: left out.
 
 // Remove: gone for everyone; the file stays on each computer.
 await anna.evaluate(() => void __arrange.picEdit.remove());
@@ -522,6 +419,6 @@ await anna.click("#ask [data-ok]");
 await ben.waitForFunction(() => !__arrange.model.video(), null, { timeout: 15000 }).catch(() => {});
 ok("Delete Picture Track deletes it for everyone", await ben.evaluate(() => !__arrange.model.video() && __arrange.rows()[0]?.kind !== "picture"));
 
-await browser.close();
+await w.cleanup();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
