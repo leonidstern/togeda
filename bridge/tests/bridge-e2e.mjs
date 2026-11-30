@@ -81,7 +81,9 @@ function checkAligned(got, pos, sig, gain, upTo, what) {
 // must list the same as the original, which is read without loading; copies
 // of the test CLAP named "Hangs" and "Crashes" are skipped (Scan.h).
 const scanDir = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-scan-"));
-const scanEnv = { DAW_BRIDGE_SCAN_TIMEOUT_MS: "3000" };
+// The computer's own scan cache stays out (Scan.cpp): on a runner that keeps its home between
+// jobs, like the Mac Studio's, an old entry for the same path would answer instead of this scan.
+const scanEnv = { DAW_BRIDGE_SCAN_TIMEOUT_MS: "3000", DAW_BRIDGE_SCAN_SHARED: "off" };
 if (formats.includes("vst3") && process.env.DAW_BRIDGE_VST3_PATH) {
   const old = path.join(scanDir, "vst3", "adelay.vst3");  // the binary inside must keep its name
   fs.cpSync(path.join(process.env.DAW_BRIDGE_VST3_PATH, "adelay.vst3"), old, { recursive: true });
