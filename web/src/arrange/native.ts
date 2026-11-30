@@ -1,5 +1,5 @@
-// The Playback Engine switch (Togeda for Mac, Leo 2026-11-08 "do 6", phase 1;
-// Pro Tools' Setup > Playback Engine): in the Togeda window, Native plays the
+// Native playback (Togeda for Mac, Leo 2026-11-08 "do 6", phase 1; always on
+// in the window since B1, 2026-11-30, with no Playback Engine switch): Native plays the
 // song through the app's own engine (bridge core/NativeEngine.h, the same C++
 // engine as ./engine.ts's Wasm, compiled for the Mac) instead of the web view's.
 // The page keeps the song: ./engine.ts still writes each snapshot and hands
