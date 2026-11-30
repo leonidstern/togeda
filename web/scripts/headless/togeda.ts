@@ -1510,7 +1510,7 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
     const ws = wordsLearned(decisions()), ex = wordExamples(), names = [...new Set(ex.map((e) => e.word))];
     return out({ asked: ws, examples: names.map((w) => ({ word: w, examples: ex.filter((e) => e.word === w).length })) },
       [ws.length ? "by the words asked (Keep and Revert in the window, taste learn):" : "no asks with words learned yet (taste learn after Keep or Revert on an ask)", ...ws.map((w) => `  ${w.line}`),
-        names.length ? `words shown by example (togeda words): ${names.map((w) => `${w} (${ex.filter((e) => e.word === w).length})`).join(", ")}` : "no words shown by example yet (This Is What a Word Means… in the Plan row, then togeda words)"].join("\n"));
+        names.length ? `words shown by example (togeda words): ${names.map((w) => `${w} (${ex.filter((e) => e.word === w).length})`).join(", ")}` : "no words shown by example yet (togeda plan --means \"dark=1-8\", then togeda words)"].join("\n"));
   }
   if (sub === "rank") return tasteRank(pos, a, asJson);
   throw new Error("taste add <name> <files|folders|links…> | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | words | rank <project> <comment id | #clip --a … --b … | other projects…>");
@@ -5202,7 +5202,7 @@ export const OPS: Record<string, Op> = {
       const asked = secs.filter((x) => x.words.some((w) => known.has(w)));
       if (!fresh.length && !asked.length) {
         const n = new Set(keep.map((e) => e.word)).size;
-        return n ? `no new examples here, and no section's vibe words have examples (${n} word${n === 1 ? "" : "s"} known: ${[...new Set(keep.map((e) => e.word))].join(", ")})` : "no words shown by example yet: in the Plan row select bars, right-click, This Is What a Word Means…";
+        return n ? `no new examples here, and no section's vibe words have examples (${n} word${n === 1 ? "" : "s"} known: ${[...new Set(keep.map((e) => e.word))].join(", ")})` : "no words shown by example yet: togeda plan <project> --means \"dark=1-8\" keeps bars as one";
       }
       const h = await hearProject(o, false), tr = transitions(h), at = (a: number, z: number) => regionFeatures(h.ear, a, z, h.lufs ?? -70, 0, tr);
       const added = fresh.map((w): WordExample => ({ word: w.word, project: o.project, from: w.from, to: w.to, x: at(w.from, w.to), at: Date.now() }));

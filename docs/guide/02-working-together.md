@@ -313,9 +313,6 @@ right-click.
 **Teach it your words.** "Dark" or "more energy" means something different to
 everyone, so show Claude what it means to you.
 
-- **This Is What a Word Means…** in the row's menu keeps the selected bars as
-  an example of a word. Claude measures them and holds every section with
-  that word to how they sound.
 - **Edit What Words Mean…** opens a **Words** list in Notes. Write one word
   a line, such as "dark: low end up, nothing bright over 8 kHz".
 - **Keep** and **Revert** on Claude's edits teach it too. Togeda remembers the

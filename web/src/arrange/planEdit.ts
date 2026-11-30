@@ -7,10 +7,10 @@
 // right-click menu asks Claude about them or locks them from Claude. While Claude works on an ask, its bars glow
 // in its color with where the edit will land. main.tsx passes what this needs, as for ./tempoEdit.ts.
 
-import { askText, askWords } from "../ui/ask";
+import { askText } from "../ui/ask";
 import { PIN, RULER_H, planBox, type PlanDraw, type Row } from "./canvas";
 import type { Model } from "./model";
-import { addExample, energyBars, LINE_KINDS, LINES, type LineKind, phraseCeilIn, phraseFloorIn, setLinePoints, locksIn, notesWords, wordOf, misses, PHRASES, readPagePlan, setLock, writePlan, type EnergyMark, type PagePlan } from "./plan";
+import { energyBars, LINE_KINDS, LINES, type LineKind, phraseCeilIn, phraseFloorIn, setLinePoints, locksIn, misses, PHRASES, readPagePlan, setLock, writePlan, type EnergyMark, type PagePlan } from "./plan";
 import type { LocalState, MenuEntry } from "./ui/ctx";
 import { C } from "../palette";
 
@@ -329,7 +329,6 @@ export function createPlanEdit(d: PlanDeps) {
       { id: "plan-ask", label: `Ask Claude about ${bars}…`, edit: true, run: () => void askAbout(s.from, s.to) },
       locked ? { id: "plan-unlock", label: `Unlock ${bars} for Claude`, edit: true, run: () => lock(s.from, s.to, false) }
         : { id: "plan-lock", label: `Lock ${bars} from Claude`, edit: true, run: () => lock(s.from, s.to, true) },
-      { id: "plan-means", label: `This Is What a Word Means…`, edit: true, run: () => void teach(s.from, s.to) },
       ...p.examples.filter((x) => x.from === s.from && x.to === s.to).map((x): MenuEntry => ({ id: `plan-forget-${x.word}`, label: `Forget "${x.word}" Here`, edit: true,
         run: () => writePlan(model, (q) => { q.examples = p.examples.filter((k) => k !== x); }) })),
       "-",
@@ -345,22 +344,6 @@ export function createPlanEdit(d: PlanDeps) {
       { id: "plan-words", label: "Edit What Words Mean…", run: d.words },
       { id: "plan-hide", label: "Hide Plan", run: toggle });
     return items;
-  }
-
-  /**
-   * "This Is What <word> Means" (Leo 2026-11-30, words rec 1): the bars as an example of a word, picked from the
-   * words already in the plan and the Notes' Words list, or typed; `togeda words` measures them.
-   */
-  async function teach(from: number, to: number) {
-    const p = plan(), have = new Set<string>();
-    for (const v of Object.values(p.vibes)) for (const w of v.split(/[,·]/)) if (wordOf(w)) have.add(wordOf(w));
-    for (const w of notesWords(model.notes())) have.add(w.word);
-    for (const x of p.examples) have.add(x.word);
-    const w = await askWords({ title: `Bars ${from}-${to} Are What This Word Means`, words: [...have].slice(0, 8), label: "Or type the word", ok: "Keep" });
-    if (!w || !wordOf(w)) return;
-    writePlan(model, (q) => { q.examples = addExample(plan().examples, w, from, to); });
-    d.toast(`Bars ${from}-${to} now show what "${wordOf(w)}" means. Claude measures them before its next ask.`);
-    d.invalidate(true);
   }
 
   /** Delete with bars selected on the row clears the selection only (the plan stays). */
