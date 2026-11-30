@@ -56,4 +56,12 @@ extern TBStudioTest* gStudioTest;
 - (void)reloadPage;
 // Tells the page that an update is downloaded (its bar shows Restart).
 - (void)updateReady:(NSString*)version;
+// Project tabs (Leo 2026-11-30): each its own page; the page draws the tab row.
+@property(readonly) BOOL pageTabs;  // the page draws the tab row (an older web build doesn't)
+@property(readonly) BOOL canReopenTab;
+@property(readonly) NSUInteger tabCount;
+- (void)closeFrontTab;
+- (void)reopenClosedTab;
+- (void)selectTabBy:(NSInteger)step;  // Show Next (1) or Previous (-1) Tab
+- (void)selectTabAt:(NSInteger)index;
 @end

@@ -183,7 +183,8 @@ left. Drag its empty space to move the window, and double-click it to zoom.
 The Mac's menu bar has Togeda's menus, with things where Pro Tools keeps
 them:
 
-- **File:** New Project, Open…, Open Recent, Save Version…, **Import**
+- **File:** New Project, Open…, Open Recent, Close Tab, Close Window,
+  Reopen Closed Tab, Save Version…, **Import**
   (audio, DAWproject or AAF, tracks from another project, video),
   **Picture** (the picture track's tools), Export…, Share…, Send for
   Review…, New Album…, Project Settings… and Show in Finder.
@@ -201,8 +202,8 @@ them:
   comments, cut marks and Loop Playback.
 - **Audio:** Playback Engine, Latency (Buffer Size in Native), Mono, Bypass
   All Plug-ins, Rescan Plug-ins, Missing Plug-ins…, MIDI Controllers… and MIDI Map Mode.
-- **Window:** Togeda (**Cmd+0**), Picture Window and Keep Plug-in Windows in
-  Front.
+- **Window:** Show Next Tab and Show Previous Tab, Togeda (**Cmd+0**),
+  Picture Window and Keep Plug-in Windows in Front.
 - **Help:** Togeda Guide, Keyboard Shortcuts and Send Feedback….
 
 A check mark shows a setting that's on, such as Snap to Grid or Mute Clip.
@@ -210,10 +211,51 @@ An item that can't run now is grey. Shortcuts follow your key set: Cmd
 shortcuts are in the shortcut column, and single keys are written beside the
 name.
 
-**Cmd+W** closes the window, and Togeda keeps running, so plug-ins keep
-working in your browser. The Dock icon or **Window › Togeda** (**Cmd+0**)
-opens it again. **Cmd+Q** quits. With **Open at login** on, Togeda starts
-in the background without opening its window.
+**Cmd+Shift+W** closes the window, and Togeda keeps running, so plug-ins
+keep working in your browser. The Dock icon or **Window › Togeda**
+(**Cmd+0**) opens it again, with your tabs. **Cmd+Q** quits. With **Open at
+login** on, Togeda starts in the background without opening its window.
+
+### Project tabs
+
+**Keep several projects open.** Every project you open gets its own tab in
+the row above the toolbar, so the mix you're finishing and the cue you're
+starting are one click apart. Each tab is the whole project: its tracks,
+plug-ins, comments and history, exactly as it was when you left it.
+
+![The tab row above the toolbar: a playing project, one a collaborator changed, one asleep](images/project-tabs.png)
+
+- **Open a project** from Projects, **File › Open…**, Open Recent, the
+  Finder or the Dock: it opens in a new tab right of the one you're in. A
+  project that already has a tab goes to that tab.
+- **+** at the end of the row, or **Cmd+N**, makes a new project in a new
+  tab.
+- **Switch** with a click, **Control+Tab** and **Control+Shift+Tab**, or
+  **Cmd+1** to **Cmd+8** for the tab at that place.
+- **Close** with the tab's **×**, **Cmd+W** or a middle click. **Cmd+Shift+T**
+  brings back the last tab you closed. Right-click a tab for Close Other
+  Tabs, Close Tabs to the Right, Show in Finder and Copy Link for Agent.
+- **Reorder** by dragging a tab along the row. When the tabs don't fit, they
+  get narrower, the row scrolls, and **N more** at its end lists every tab.
+
+**Only the tab in front plays.** Switching tabs stops playback, and the tab
+you switch to takes over the sound output, your MIDI controllers and its
+project's folder. A green triangle marks the tab that plays.
+
+**Light on memory.** The tab in front and the two you used last keep their
+plug-ins loaded, so going back to them is instant. Older tabs fall asleep:
+their plug-ins close and their memory is free, and the tab says **Asleep**.
+Click it and it opens again, with the usual "Loading plug-ins" count. When
+your Mac runs short of memory, tabs behind fall asleep sooner. A tab that is
+exporting, recording or has an agent working never falls asleep.
+
+**See what changed.** When a collaborator or an agent edits a project
+while its tab is behind, the tab gets a dot in their color until you look.
+Agents' edits reach every open tab live, asleep ones the next time they
+open.
+
+Your tabs come back the next time you open Togeda, with the one you were in
+at the front.
 
 ### Agents in your project
 

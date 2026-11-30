@@ -899,6 +899,8 @@ export class BridgeClient {
   /** Whether the window has edits its song file doesn't: agents skip asking for a save when it hasn't. */
   songDirty(project: string, dirty: boolean) { this.send({ t: "songDirty", project, dirty }); }
   songReveal(project: string) { this.send({ t: "songReveal", project }); }
+  /** This page's tab came to the front of the window (project tabs): save sheets offer its project's folder. */
+  songFront() { if (this.state === "ready") this.send({ t: "songFront" }); }
 
   // ---------- The native engine (../native.ts, bridge core/NativeEngine.h) ----------
 
