@@ -79,6 +79,17 @@ struct Platform {
     // thread. The Mac app's AVFoundation (mac/ReadPicture.mm); unset: the page reads them with WebCodecs.
     PictureCells pictureCells;
     PictureSound pictureSound;
+    // A sound file decoded with Apple's decoders (rec 9: M4A, AAC, ALAC, CAF, MP3, 3GP…), interleaved floats at the
+    // file's own rate, on the calling thread: "" when read, else why not. The Mac app's AudioToolbox (mac/AppAudio.h);
+    // unset: not offered (the page says it can't read the file).
+    std::function<std::string(const std::string& path, std::vector<float>& interleaved, int& rate, int& channels)> decodeAudio;
+    // Voice notes recorded by the app (rec 16): records the Mac's default input into `m4a` (mono AAC, at most `most`
+    // seconds), `done` on the main thread with "" once it records, else why not (no microphone, not allowed);
+    // voiceLevel(): the level now (0..1) and the seconds so far; voiceStop(): ends it, the seconds recorded
+    // (< 0: nothing). The Mac app's AVFoundation (mac/AppAudio.h); unset: the page records.
+    std::function<void(const std::string& m4a, double most, std::function<void(std::string)> done)> voiceStart;
+    std::function<std::pair<float, double>()> voiceLevel;
+    std::function<double()> voiceStop;
 };
 
 struct BridgeOptions {
@@ -141,9 +152,16 @@ public:
     // rec 7): a video among them can be read by name as the window's picture (songPicture), so To Share is made
     // here from any linked original, not only one in the project folder's Picture. Kept across launches.
     void picked(const std::vector<fs::path>& files);
+    // Files the window got from the disk (dropped from the Finder, picked in File › Import, read from Places; rec 17):
+    // where each one is, by name and size, so the project's Audio Files gets its copy straight from there
+    // (songAdopt) instead of the page sending the bytes back. In memory only, the newest 500.
+    void seenLocal(const fs::path& file);
     // Outboard gear (Hardware.h): adds the built-in "Hardware" plug-ins and
     // the Audio menu's Hardware Interface. Before start().
     void setHardware(std::shared_ptr<HardwareHub> hub);
+    // The microphone in Native (Leo 2026-11-30, rec 18): the Mac's own input (its default input device, inputs
+    // only), recorded by the app like an interface pair, on the host clock. Before start().
+    void setMic(std::shared_ptr<HardwareHub> mic) { mic_ = std::move(mic); }
     bool start();
     void stop();
 
@@ -255,11 +273,18 @@ private:
     bool handlePlaces(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // Songs in a folder (SongFolders.h): only the Togeda window's connection.
     std::unique_ptr<SongFolders> songs_;
-    int songConn_ = 0;  // the connection whose song is the window's now
-    bool songInbox_ = false;
-    bool songDirty_ = true;     // the window's edits not in the song file yet (songDirty), in the heartbeat
-    size_t inboxSeen_ = 0;      // asks waiting at the last look (the window is told when there are new ones)  // its page answers agents' inbox (songCheck {inbox: true}): only then a heartbeat
-    std::string songProject_;
+    // The window's open projects, one per page: each tab of the window is its own page (Leo 2026-11-30, project
+    // tabs), and every open one keeps its heartbeat so agents' edits reach it live.
+    struct OpenSong {
+        std::string project;
+        bool inbox = false;    // its page answers agents' inbox (songCheck {inbox: true}): only then a heartbeat
+        bool dirty = true;     // its edits not in the song file yet (songDirty), in the heartbeat
+        size_t inboxSeen = 0;  // asks waiting at the last look (the page is told when there are new ones)
+    };
+    std::map<int, OpenSong> openSongs_;  // by connection
+    int songFront_ = 0;                  // the page in front (songFront, else the last songOpen): its folder for save sheets
+    void songEnd(int conn);              // a page's project closes: its heartbeat ends unless another page has it
+    int songConnOf(const std::string& project) const;  // the page that has the project open, 0 when none
     fs::path openedDir_;      // the folder of the last .togeda opened from the Finder (SongFolders::adopt)
     std::string openedName_;  // ... and its file's name (the project it opens has that name)
     double openedAt_ = 0;  // ... and that song (agents see a heartbeat in its folder, SongFolders::heartbeat)
@@ -272,6 +297,16 @@ private:
     };
     std::vector<std::string> offersWaiting_;
     std::map<std::string, Offer> offers_;
+    // Files on their way in for Apple's decoders (rec 9), by job: who sends it, where, how much came.
+    struct Convert {
+        int conn = 0;
+        fs::path dir, file;
+        uint64_t size = 0, got = 0;
+    };
+    std::map<int, Convert> converts_;
+    // The voice note the app records (rec 16): who asked, and where (empty: none).
+    int voiceConn_ = 0;
+    fs::path voiceFile_;
     bool handleOpens(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // Quick copies of a song's sounds (cloud upload pick 5): who waits for one being made.
     std::map<std::string, std::vector<std::pair<int, nlohmann::json>>> quickWaiting_;
@@ -293,7 +328,9 @@ private:
         bool read = false;  // a picture read (pictureRead): runs beside an export
     };
     std::map<int, ExportRun> exports_;
+    std::shared_ptr<HardwareHub> mic_;  // setMic
     std::map<std::string, fs::path> picked_;  // "<project>/<file name>" (or the name alone) -> where it is (picked())
+    std::vector<std::pair<std::string, fs::path>> local_;  // "<file name>\n<size>" -> where it is (seenLocal), oldest first
     std::map<int, std::set<fs::path>> parts_;  // a connection's exportSave files still coming (.part)
     void loadPicked();
     int nextExport_ = 1;

@@ -4,7 +4,7 @@
 // uploaded with the picture's shared copy, and Priya's link opens the page
 // with only the picture and the mix, lined up with the picture to the
 // sample. Priya comments at a time (reviewers only comment: no approvals,
-// Leo 2026-10-28); Anna sees it in the Comments panel's Reviewers tab,
+// Leo 2026-10-28); Anna sees it in the Comments panel's Chat,
 // replies and resolves it; Priya sees both. A second reviewer joins the same
 // version; a phone gets the lighter layout; a link turned off ends. Voice
 // notes: Priya posts one through her link (it uploads in the sender's name),
@@ -214,17 +214,17 @@ const sent = (await api("anna", `/v1/projects/${project}/reviews`)).reviews[0].c
 ok("the comment is kept with its time in the mix", sent.length === 1 && sent[0].at > 0 && sent[0].reviewer === rv.reviewers[0].id, JSON.stringify(sent[0]));
 if (SHOTS) { await priya.waitForFunction(() => [...document.querySelectorAll("#toast")].every((t) => getComputedStyle(t).opacity === "0"), null, { timeout: 15000 }); await priya.screenshot({ path: `${SHOTS}/review-mode.png` }); }
 
-// Anna: the Reviewers tab, a reply and Resolve.
+// Anna: the Chat, a reply and Resolve.
 await anna.reload();
 await anna.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
 await anna.click("#comments-toggle");
-// Reviewers in the panel's Show menu, once the reviews have loaded.
+// The reviewer's comment in the Chat, once the reviews have loaded.
 await anna.waitForFunction(() => window.__arrange.collab()?.reviews.length > 0, null, { timeout: 10000 });
-await anna.click("#comments-tab-pins");
-await anna.click("[data-cperson]");
-await anna.getByRole("option", { name: "Reviewers", exact: true }).click({ timeout: 10000 });
-const card = anna.locator("[data-open-thread^='rv:']");
-ok("the team sees the reviewer's comment in the Reviewers tab", (await card.textContent()).includes("The score swells too early here.") && (await card.textContent()).includes("Review v1"));
+const card = anna.locator("[data-chat-thread^='rv:']", { hasText: "The score swells too early here." }).first();
+await card.waitFor({ timeout: 10000 });
+ok("the team sees the reviewer's comment in the Chat", (await card.textContent()).includes("The score swells too early here.") && (await card.textContent()).includes("Review v1"));
+// The picture window away: the pin's card opens on the mix track under it.
+if (await anna.$("#picture-window")) await anna.keyboard.press("Alt+v");
 await card.click();
 await anna.fill("#reply-body", "Moved the swell two bars later.");
 await anna.click("[data-reply^='rv:']");
@@ -238,9 +238,7 @@ ok("the reply and Resolve are saved with the review", after.length === 2 && afte
 // Priya sees the reply.
 await priya.reload();
 await priya.waitForFunction(() => window.__arrange?.collab()?.reviewer, null, { timeout: 20000 });
-await priya.click("#comments-tab-pins");
-await priya.click("[data-pins-done]");
-ok("the reviewer sees the team's reply and that it's done", await until(priya, () => document.querySelector("[data-open-thread]")?.textContent.includes("1 reply")));
+ok("the reviewer sees the team's reply and that it's done", await until(priya, () => /Moved the swell/.test(document.querySelector("#chat-list")?.textContent ?? "") && /Resolved/.test(document.querySelector("#chat-list [data-chat-where]")?.textContent ?? "")));
 
 // A voice note from Priya: no account, so it uploads through her link in the sender's name.
 const fakeVoice = { h: "ab".repeat(32), s: 2, t: "audio/webm", w: "0123456789" };
@@ -258,14 +256,11 @@ ok("a reviewer's voice-only comment posts once the file is checked", await until
 const spoken = (await api("anna", `/v1/projects/${project}/reviews`)).reviews[0].comments.find((c) => c.voice);
 ok("it's kept with the review as a voice note, with no text", !!spoken && spoken.body === "" && spoken.voice.s > 1 && /^[0-9a-f]{64}$/.test(spoken.voice.h)
   && spoken.reviewer === rv.reviewers[0].id, JSON.stringify(spoken));
-await priya.click("[data-pins-done]");
-await priya.locator("[data-open-thread^='rv:']").first().click();
 ok("Priya plays her note back", await until(priya, () => !!document.querySelector("[data-voice-note]"), null, 10000));
-// Anna gets it in the Reviewers tab and plays it from the project's own media.
+// Anna gets it in the Chat and plays it from the project's own media.
 await anna.evaluate(() => __arrange.collab().reloadReviews());
 ok("the team sees the reviewer's voice note", await until(anna, () => __arrange.collab().threads().some((t) => t.review && t.voice), null, 10000));
-await anna.locator(`[data-open-thread='rv:${spoken.id}']`).click();
-await anna.click(`[data-voice-note] button`);
+await anna.locator(`[data-chat-thread='rv:${spoken.id}'] [data-voice-note] button`).click();
 ok("Anna plays it", await until(anna, () => __arrange.collab().voiceOn(), null, 15000));
 if (SHOTS) await anna.screenshot({ path: `${SHOTS}/review-voice.png` });
 
@@ -374,10 +369,7 @@ await annaSong.reload();
 await annaSong.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
 await annaSong.click("#comments-toggle");
 await annaSong.waitForFunction(() => window.__arrange.collab()?.reviews.length > 0, null, { timeout: 10000 });
-await annaSong.click("#comments-tab-pins");
-await annaSong.click("[data-cperson]");
-await annaSong.getByRole("option", { name: "Reviewers", exact: true }).click({ timeout: 10000 });
-ok("the team's panel names the section", await until(annaSong, (n) => [...document.querySelectorAll("[data-open-thread^='rv:']")].some((x) => x.textContent.includes(`Review v1 · ${n}`)), chorus.name, 30000));
+ok("the team's panel names the section", await until(annaSong, (n) => [...document.querySelectorAll("[data-chat-thread^='rv:']")].some((x) => x.textContent.includes(`Review v1 · ${n}`)), chorus.name, 30000));
 
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");

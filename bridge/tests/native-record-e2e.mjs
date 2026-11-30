@@ -39,7 +39,7 @@ const data = path.join(tmp, "data"), songs = path.join(tmp, "Music", "Togeda");
 fs.mkdirSync(data, { recursive: true });
 const proc = spawn(bin, [], {
   env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE,
-    DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_HW: "loop:2000" },
+    DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_HW: "loop:2000", DAW_BRIDGE_MIC: "hw" },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let log = "";
@@ -176,6 +176,17 @@ try {
   ok(Math.abs(main - 0.25) < 0.02, "input monitoring plays In 7-8 into Main", main.toFixed(3));
   app.send({ t: "nativeMonitor", track: -1 });
   app.send({ t: "nativeStop" });
+
+  // The microphone in Native (rec 18): here the test interface's In 1-2, which hears the Mac's output (Out 1-2)
+  // 2000 frames later. Calibrate beeps out of Native into it; a take from it lands on the beats.
+  app.send({ t: "nativeSong", snap: snapshot([[0, 0, 6 * 48000]]).toString("base64"), sources: [[0, sum]] });
+  await sleep(300);
+  const micCal = await ask(app, { t: "nativeMicCalibrate" }, 8000);
+  ok(micCal.t === "nativeMicCalibrated" && micCal.ok && micCal.frames >= 2000 && micCal.frames < 2600, "Calibrate hears its beep through the microphone", JSON.stringify(micCal));
+  const fromMic = await take(app, { mic: true }, 2500);
+  ok(fromMic.start === 0 && fromMic.frames > 48000 && !fromMic.lost, "a take from the microphone starts where play started", JSON.stringify({ ...fromMic, hits: undefined }));
+  ok(onBeats(fromMic.hits) && Math.abs(fromMic.peak - 0.4) < 0.02, "its clicks (the song heard by the microphone) are on the beats", JSON.stringify(fromMic.hits));
+
   app.send({ t: "nativeOff" });
   await app.msg("native");
   app.close();

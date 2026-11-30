@@ -169,8 +169,6 @@ export type Scene = {
   range?: { s: number; e: number; rows: number[] } | null;
   /** Crossfades where clips meet (model.ts Clip.xf), in ticks. */
   xfades?: { row: number; s: number; e: number; lin: boolean }[];
-  /** Bars an agent changed and nobody has kept or reverted yet (ui/AgentBar.tsx): a wash in the agent's color, a line on top. */
-  tints?: { row: number; s: number; e: number; color: string }[];
   /** Strip Silence's preview, in ticks: what goes (dark) and what stays (outlined). */
   strip?: { row: number; s: number; e: number; keep: boolean }[];
   /** Quantize Audio's preview: the cuts on these rows and where each goes (quantize.ts). */
@@ -573,17 +571,6 @@ export class ArrangeCanvas {
       const sel = range ? (range.rows.includes(clip.row) && range.s < clip.e && range.e > clip.s ? { s: Math.max(range.s, clip.s), e: Math.min(range.e, clip.e) } : null)
         : clip.sel ? { s: clip.s, e: clip.e } : null;
       this.drawClip(c, clip, r, x0, x1, view, sel);
-    }
-    for (const tn of scene.tints ?? []) {
-      const r = scene.rows[tn.row];
-      if (!r || r.y + r.h < visibleTop || r.y > visibleBottom) continue;
-      const a = Math.max(0, this.x(view, tn.s)), b = Math.min(w, this.x(view, tn.e));
-      if (b <= a) continue;
-      p.setStyle(ck.PaintStyle.Fill);
-      p.setColor(hex(ck, tn.color, 0.22));
-      c.drawRect(ck.LTRBRect(a, r.y + 3, b, r.y + r.h - 3), p);
-      p.setColor(hex(ck, tn.color, 0.95));
-      c.drawRect(ck.LTRBRect(a, r.y + 1, b, r.y + 3), p);
     }
     for (const g of scene.ghosts) {
       // Past the last row: a drop that makes a new track.

@@ -83,6 +83,11 @@ export interface MediaOptions {
    * `ok` is true once the person said yes for this project.
    */
   askAbove?: { bytes: number; ok(): boolean };
+  /**
+   * A file this page can't decode (M4A, AAC, ALAC, CAF…) converted by the Mac app with Apple's decoders (rec 9):
+   * a FLAC of it to import instead, or null when the app can't.
+   */
+  convert?(file: File): Promise<File | null>;
 }
 
 /** A claimed original the Mac app sends (bridge core/Uploads.h). */
@@ -246,7 +251,13 @@ export class MediaPipeline extends EventTarget {
         this.dispatchEvent(new CustomEvent("peaks", { detail: { hash: r.meta.hash } }));
         await this.queueUpload(r.meta.hash, r.meta.name, r.meta.size);
       } catch (e) {
-        out.push({ file, error: e instanceof Error ? e.message : String(e) });
+        const error = e instanceof Error ? e.message : String(e);
+        // A format only Apple's decoders read: the app's FLAC of it comes in instead, named like the file.
+        const flac = /unsupported format/i.test(error) && this.opts.convert ? await this.opts.convert(file).catch(() => null) : null;
+        if (flac) {
+          const [r] = await this.importFiles([flac], onProgress && ((_f, phase, done) => onProgress(file, phase, done)));
+          out.push("meta" in r ? { file, meta: r.meta } : { file, error });
+        } else out.push({ file, error });
       }
     }
     return out;

@@ -126,20 +126,111 @@ std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, 
     return out;
 }
 
+// ---- Print cache on disk (rec 12) ----
+constexpr uint64_t kCacheBytes = 2ull << 30;  // printCache.ts MAX_BYTES, per project folder
+
+// A print's key: the chain's (the page's) with what goes in, read once ahead (the input is cheap next to the
+// plug-ins): time, length, tempo, signature, every sample and note.
+std::string inputKey(const std::string& chainKey, const ChainInput& input, int64_t at, int64_t frames, double bpm, int sigNum,
+                     int sigDen, const std::atomic<bool>& cancel) {
+    daw::media::Sha256 h;
+    char head[160];
+    const int hn = std::snprintf(head, sizeof head, "print-v1|%lld|%lld|%.9g|%d/%d|", static_cast<long long>(at),
+                                 static_cast<long long>(frames), bpm, sigNum, sigDen);
+    h.update(chainKey.data(), chainKey.size());
+    h.update(head, size_t(std::max(0, hn)));
+    std::vector<float> l(kBlock), r(kBlock);
+    std::vector<daw::NoteEvent> ev(kMaxEvents);
+    for (int64_t pos = 0; pos < frames; pos += kBlock) {
+        if (cancel.load(std::memory_order_relaxed)) throw std::runtime_error("cancelled");
+        const int k = int(std::min<int64_t>(kBlock, frames - pos));
+        std::fill(l.begin(), l.begin() + k, 0.0f);
+        std::fill(r.begin(), r.begin() + k, 0.0f);
+        const int n = input(pos, l.data(), r.data(), k, ev.data(), kMaxEvents);
+        h.update(l.data(), size_t(k) * sizeof(float));
+        h.update(r.data(), size_t(k) * sizeof(float));
+        for (int i = 0; i < n; ++i) {  // field by field: the pad byte isn't ours
+            const uint8_t e[7] = {uint8_t(ev[size_t(i)].frame), uint8_t(ev[size_t(i)].frame >> 8), uint8_t(ev[size_t(i)].frame >> 16),
+                                  uint8_t(ev[size_t(i)].frame >> 24), ev[size_t(i)].status, ev[size_t(i)].data1, ev[size_t(i)].data2};
+            h.update(e, sizeof e);
+        }
+        const int32_t count = n;
+        h.update(&count, sizeof count);
+    }
+    return daw::media::Sha256::hex(h.finish());
+}
+
+// A kept print (planar, `frames` a side), or empty.
+std::vector<float> readKept(const fs::path& file, int64_t frames) {
+    std::error_code ec;
+    const uint64_t want = uint64_t(frames) * 2 * sizeof(float);
+    if (!fs::is_regular_file(fs::symlink_status(file, ec)) || fs::file_size(file, ec) != want || ec) return {};
+    std::vector<float> out(size_t(frames) * 2);
+    std::ifstream f(file, std::ios::binary);
+    if (!f.read(reinterpret_cast<char*>(out.data()), std::streamsize(want))) return {};
+    fs::last_write_time(file, fs::file_time_type::clock::now(), ec);  // the newest kept: used now
+    return out;
+}
+
+// Keeps a print: written aside, then renamed in (a reader never sees half of one). Never throws.
+void keep(const fs::path& dir, const std::string& key, const std::vector<float>& out) {
+    try {
+        std::error_code ec;
+        if (fs::exists(fs::symlink_status(dir, ec)) && !fs::is_directory(fs::symlink_status(dir, ec))) return;  // a link or a file
+        fs::create_directories(dir, ec);
+        if (ec) return;
+        const fs::path tmp = dir / (key + ".part" + std::to_string(nowMs()) + std::to_string(std::hash<std::thread::id>{}(std::this_thread::get_id()) % 100000));
+        {
+            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+            f.write(reinterpret_cast<const char*>(out.data()), std::streamsize(out.size() * sizeof(float)));
+            f.close();
+            if (!f) {
+                fs::remove(tmp, ec);
+                return;
+            }
+        }
+        fs::rename(tmp, dir / (key + ".f32"), ec);
+        if (ec) fs::remove(tmp, ec);
+        trimPrintCache(dir);
+    } catch (...) {
+    }
+}
+
+// A print through the cache: the kept one when there is one, else made and kept. `make` gives a fresh input each
+// call (the notes chase on a ChainInput's first call).
+std::vector<float> cachedPrint(const fs::path& cache, const std::string& chainKey, const std::function<ChainInput()>& make,
+                               const std::function<std::vector<float>(const ChainInput&)>& print, int64_t at, int64_t frames, double bpm,
+                               int sigNum, int sigDen, const std::atomic<bool>& cancel, std::atomic<int64_t>& done) {
+    if (cache.empty() || chainKey.empty() || uint64_t(frames) * 8 > (512ull << 20)) return print(make());  // over ~23 min: not kept
+    const std::string key = inputKey(chainKey, make(), at, frames, bpm, sigNum, sigDen, cancel);
+    auto kept = readKept(cache / (key + ".f32"), frames);
+    if (!kept.empty()) {
+        done.store(frames, std::memory_order_relaxed);
+        return kept;
+    }
+    auto out = print(make());
+    keep(cache, key, out);
+    return out;
+}
+
 // A track's (or Main's) chain fed what plays into it, its notes included.
-std::vector<float> printChain(Chain& chain, int index, const daw::Snapshot& view, const daw::Prints* prints, int64_t at,
-                              int64_t frames, double bpm, int sigNum, int sigDen, const std::atomic<bool>& cancel,
-                              std::atomic<int64_t>& done) {
-    daw::RouteBuffers rb;
-    bool first = true;
-    const ChainInput input = [&](int64_t pos, float* l, float* r, int k, daw::NoteEvent* ev, int maxEv) {
-        daw::printInput(view, index, at + pos, l, r, k, prints, rb);
-        if (index < 0) return 0;
-        const int n = daw::noteEvents(view, index, at + pos, k, ev, maxEv, first);
-        first = false;
-        return n;
+std::vector<float> printChain(Chain& chain, const std::string& chainKey, const fs::path& cache, int index, const daw::Snapshot& view,
+                              const daw::Prints* prints, int64_t at, int64_t frames, double bpm, int sigNum, int sigDen,
+                              const std::atomic<bool>& cancel, std::atomic<int64_t>& done) {
+    const auto make = [&]() -> ChainInput {
+        auto rb = std::make_shared<daw::RouteBuffers>();
+        auto first = std::make_shared<bool>(true);
+        return [&view, index, at, prints, rb, first](int64_t pos, float* l, float* r, int k, daw::NoteEvent* ev, int maxEv) {
+            daw::printInput(view, index, at + pos, l, r, k, prints, *rb);
+            if (index < 0) return 0;
+            const int n = daw::noteEvents(view, index, at + pos, k, ev, maxEv, *first);
+            *first = false;
+            return n;
+        };
     };
-    return printWith(chain, input, at, frames, bpm, sigNum, sigDen, cancel, done);
+    return cachedPrint(cache, chainKey, make,
+                       [&](const ChainInput& input) { return printWith(chain, input, at, frames, bpm, sigNum, sigDen, cancel, done); },
+                       at, frames, bpm, sigNum, sigDen, cancel, done);
 }
 
 // Frames after `end` until every print has fallen silent (ringout.ts ringOut), at most the tail printed.
@@ -169,6 +260,31 @@ std::vector<uint8_t> withChunk(const uint8_t* head, int n, const std::vector<uin
 }
 
 }  // namespace
+
+void trimPrintCache(const fs::path& dir) {
+    std::error_code ec;
+    struct Kept {
+        fs::path p;
+        fs::file_time_type t;
+        uint64_t b;
+    };
+    std::vector<Kept> all;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto st = it->symlink_status(ec);
+        if (ec || !fs::is_regular_file(st)) continue;
+        const auto name = it->path().filename().string();
+        if (it->path().extension() != ".f32") {  // a print half written by a run that ended: gone after a day
+            if (name.find(".part") != std::string::npos && fs::last_write_time(it->path(), ec) < fs::file_time_type::clock::now() - std::chrono::hours(24))
+                fs::remove(it->path(), ec);
+            continue;
+        }
+        all.push_back({it->path(), fs::last_write_time(it->path(), ec), uint64_t(fs::file_size(it->path(), ec))});
+    }
+    std::sort(all.begin(), all.end(), [](const Kept& a, const Kept& b) { return a.t > b.t; });
+    uint64_t sum = 0;
+    for (const auto& k : all)
+        if ((sum += k.b) > kCacheBytes) fs::remove(k.p, ec);
+}
 
 std::vector<uint8_t> bextChunk(const std::string& description, double at, int rate, int channels, int bits, bool isFloat) {
     const std::string history = std::string("A=") + (isFloat ? "PCM_FLOAT" : "PCM") + ",F=" + std::to_string(rate) + ",W=" +
@@ -310,8 +426,8 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
                     pool.emplace_back([&] {
                         for (size_t i; (i = next++) < b && !stopAll.load();) {
                             try {
-                                outs[i - a] = printChain(*jobs[i].chain, jobs[i].index, view, &prints, at, pframes, job.bpm, job.sigNum,
-                                                         job.sigDen, stopAll, done[i]);
+                                outs[i - a] = printChain(*jobs[i].chain, jobs[i].key, job.cache, jobs[i].index, view, &prints, at, pframes,
+                                                         job.bpm, job.sigNum, job.sigDen, stopAll, done[i]);
                             } catch (const std::exception& e) {
                                 std::lock_guard<std::mutex> l(fm);
                                 if (failed.empty()) failed = e.what();
@@ -344,7 +460,8 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
         if (uint64_t(res.frames) * 2 * uint64_t(bytesPer) + 4096 > 0xFFFFFFFFull)
             throw std::runtime_error("the project is too long for one WAV file (4 GB). Export stems or a shorter loop");
         std::error_code ec;
-        fs::create_directories(job.dir, ec);
+        const bool files = !job.dir.empty();  // else measured only (Measure Loudness): nothing is written
+        if (files) fs::create_directories(job.dir, ec);
         if (ec) throw std::runtime_error("can't make the folder " + job.dir.string());
         const double base = printing ? 0.5 : 0.02;
 
@@ -361,7 +478,7 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
             auto& f = res.files[pi];
             f.key = p.key;
             f.name = p.name;
-            f.path = job.dir / fs::u8path(p.name);  // as freeName checked it
+            if (files) f.path = job.dir / fs::u8path(p.name);  // as freeName checked it
             daw::Exporter ex(daw::exportView(raw, p.track, job.heard ? daw::StemMode::AsHeard : daw::StemMode::ForMixing, job.masterGain),
                              std::clamp(p.channels, 1, 2), job.end + res.tail, job.start, p.track < 0);
             const int ch = ex.channels();
@@ -372,9 +489,12 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
             const int hn = daw::wavHeader(head, ch, rate, fmt, res.frames);
             const std::vector<uint8_t> h = job.bext ? withChunk(head, hn, bextChunk(p.description, job.stampAt, rate, ch, bytesPer * 8, fmt == daw::SampleFormat::Float32))
                                                     : std::vector<uint8_t>(head, head + hn);
-            std::ofstream file(f.path, std::ios::binary | std::ios::trunc);
-            if (!file) throw std::runtime_error("can't write " + f.path.string());
-            file.write(reinterpret_cast<const char*>(h.data()), std::streamsize(h.size()));
+            std::ofstream file;
+            if (files) {
+                file.open(f.path, std::ios::binary | std::ios::trunc);
+                if (!file) throw std::runtime_error("can't write " + f.path.string());
+                file.write(reinterpret_cast<const char*>(h.data()), std::streamsize(h.size()));
+            }
             daw::EncodeStats stats;
             constexpr int kChunk = 8192;
             std::vector<float> l(kChunk), r(kChunk), rl, rr;
@@ -405,17 +525,19 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
                     for (int i = 0; i < n; ++i) (*lp)[size_t(i)] *= p.gain, (*rp)[size_t(i)] *= p.gain;
                 if (meter) meter->add(ol, orr, n);
                 const size_t nb = daw::encode(ol, orr, ch, n, fmt, 1.0f, bytes.data(), stats);
-                file.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(nb));
+                if (files) file.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(nb));
                 written += n;
                 pdone[pi].store(std::min(ex.position() - job.start, length), std::memory_order_relaxed);
             }
-            if ((uint64_t(res.frames) * uint64_t(ch) * uint64_t(bytesPer)) % 2) file.put('\0');
-            file.close();  // a full disk shows here
-            if (!file) throw std::runtime_error("couldn't write " + f.name + ": is the disk full?");
+            if (files) {
+                if ((uint64_t(res.frames) * uint64_t(ch) * uint64_t(bytesPer)) % 2) file.put('\0');
+                file.close();  // a full disk shows here
+                if (!file) throw std::runtime_error("couldn't write " + f.name + ": is the disk full?");
+            }
             f.peakDb = stats.peak > 0 ? 20 * std::log10(double(stats.peak)) : -INFINITY;
             f.overs = stats.overs;
             std::error_code sec;  // each pass its own: passes run side by side
-            f.size = uint64_t(fs::file_size(f.path, sec));
+            f.size = files ? uint64_t(fs::file_size(f.path, sec)) : 0;
             if (meter) {
                 res.lufs = meter->integrated();
                 res.truePeak = meter->truePeakDb();
@@ -502,7 +624,9 @@ ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& 
         });
         std::vector<float> out;
         try {
-            out = printWith(*job.chain, input, 0, frames, job.bpm, job.sigNum, job.sigDen, cancel, done);
+            out = cachedPrint(job.cache, job.key, [&] { return input; },
+                              [&](const ChainInput& in) { return printWith(*job.chain, in, 0, frames, job.bpm, job.sigNum, job.sigDen, cancel, done); },
+                              0, frames, job.bpm, job.sigNum, job.sigDen, cancel, done);
         } catch (...) {
             printing.store(false);
             watcher.join();

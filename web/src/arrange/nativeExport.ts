@@ -34,7 +34,14 @@ export function inAppExport(ctx: ExportContext, opts: ExportOptions, printing: b
   if (!b || b.state !== "ready" || !b.can.has("exportRun") || !ctx.projectId || !ctx.engine.exportSnap) return false;
   if (opts.kind === "video" ? opts.videoFor !== "share" || !opts.appVideo || !b.can.has("exportVideo") : opts.kind !== "mix" && opts.kind !== "stems") return false;
   if (opts.m4a && !b.can.has("exportM4a")) return false; // the page's own AAC encoder needs the WAV in the page
+  if (opts.measure && !b.can.has("exportMeasure")) return false; // an older app would write the mix into Bounced Files
   return !printing || !chains(ctx.model).some((t) => t.fx.some((x) => x.plugin.startsWith("Hardware:") && !fxOff(t, x)));
+}
+
+/** A print for exportRun: [engine index, chain] and its key, so the app keeps it in the project's Print Cache (rec 12). */
+function withKey(bridge: BridgeClient, index: number, id: string): [number, string] | [number, string, string] {
+  const key = bridge.printKeyOf(id);
+  return key ? [index, id, key] : [index, id];
 }
 
 export type AppPass = { key: string; name: string; track: number; channels: number; measure: boolean };
@@ -48,7 +55,7 @@ export async function renderInApp(ctx: ExportContext, opts: ExportOptions, o: {
 }, progress: (done: number) => void, signal: AbortSignal): Promise<RenderResult | null> {
   const bridge = ctx.bridge!, snap = ctx.engine.exportSnap!, model = ctx.model;
   const mainId = model.masterTrack()?.id ?? null;
-  const prints: [number, string][] = [];
+  const prints: ([number, string] | [number, string, string])[] = [];
   const loaded: string[] = [];
   const at = o.printing ? Math.max(0, o.start - PREROLL) : o.start;
   const tick = model.framesToTicks(at);
@@ -65,7 +72,7 @@ export async function renderInApp(ctx: ExportContext, opts: ExportOptions, o: {
         if (signal.aborted) throw new Error("cancelled");
         const id = await bridge.loadPrint(track, signal);
         loaded.push(id);
-        prints.push([index, id]);
+        prints.push(withKey(bridge, index, id));
         progress((0.1 * prints.length) / want.length);
       }
     }
@@ -80,6 +87,8 @@ export async function renderInApp(ctx: ExportContext, opts: ExportOptions, o: {
       heard: opts.mode === "heard", master: o.master, format: FORMAT_CODE[opts.format], rate,
       bext: true, stampAt: model.startSeconds() + o.start / RATE, folder: o.stemsFolder, m4a: !!opts.m4a,
       ...(opts.kind === "video" ? { video: opts.appVideo } : {}),
+      // Measure Loudness (rec 13): the mix measured in the app, no file written.
+      ...(opts.measure ? { to: "measure" } : {}),
     }, (p) => progress(base + (1 - base) * p), signal);
     if (done.error === "cancelled" || signal.aborted) throw new Error("cancelled");
     if (done.error === "missing") return null;
@@ -134,7 +143,7 @@ export async function tracksInApp(d: { bridge: BridgeClient; engine: Engine; mod
 }, progress: (done: number) => void, signal?: AbortSignal): Promise<MadeFile[] | null> {
   const { bridge, engine, model } = d, snap = engine.exportSnap;
   if (!snap) return null;
-  const loaded: string[] = [], prints: [number, string][] = [];
+  const loaded: string[] = [], prints: ([number, string] | [number, string, string])[] = [];
   const at = o.prints.length ? Math.max(0, o.start - PREROLL) : o.start;
   const tick = model.framesToTicks(at);
   const [num, den] = model.sigAt(tick);
@@ -145,7 +154,7 @@ export async function tracksInApp(d: { bridge: BridgeClient; engine: Engine; mod
       if (index === undefined) continue;
       const id = await bridge.loadPrint(track, signal);
       loaded.push(id);
-      prints.push([index, id]);
+      prints.push(withKey(bridge, index, id));
     }
     const base = o.prints.length ? 0.1 : 0;
     progress(base);
@@ -185,7 +194,7 @@ export async function processInApp(bridge: BridgeClient, model: Model, o: {
     const done = await bridge.exportRun({
       t: "processRun", project: bridge.projectId, chain: id, hash: o.hash, ch: o.ch ?? -1, from: o.from, to: o.to, tail: o.tail,
       name: `${o.name.replace(/[\\/:]/g, " ").slice(0, 120)}.wav`, description: o.name.slice(0, 250), stampAt: o.stampAt,
-      bpm: model.bpm(), num, den,
+      bpm: model.bpm(), num, den, ...(bridge.printKeyOf(id) ? { key: bridge.printKeyOf(id) } : {}),
     }, progress, signal);
     if (done.error === "cancelled" || signal?.aborted) throw new Error("Render canceled.");
     if (done.error === "missing") return null;
@@ -287,6 +296,24 @@ export async function pictureInApp(bridge: BridgeClient, project: string, pictur
       data.set(b.subarray(i * PRINT_BYTES + 8, (i + 1) * PRINT_BYTES), i * PRINT);
     }
     return { cuts: done.cuts ?? [], prints: { at, data } };
+  } finally {
+    bridge.send({ t: "exportDiscard", tokens: [f.token] });
+  }
+}
+
+/**
+ * Share Copy made by the app (rec 19, mac/ShareVideo.mm): the picture at w×h, H.264 at `bitrate`, a keyframe each
+ * second, every frame at its own time, no sound, as ./video-worker.ts copy makes it.
+ */
+export async function copyInApp(bridge: BridgeClient, project: string, picture: string, o: { w: number; h: number; bitrate: number; fps: number },
+  progress: (p: number) => void): Promise<{ blob: Blob; hash: string; size: number; w: number; h: number; codec: string }> {
+  const done = await bridge.exportRun({ t: "pictureRead", project, picture, read: "copy", ...o }, progress);
+  if (done.error) throw new Error(done.error);
+  const f = done.files[0];
+  if (!f?.hash) throw new Error("the app sent no copy");
+  try {
+    const b = await bridge.openRead(f.token);
+    return { blob: new Blob([b as BlobPart], { type: "video/mp4" }), hash: f.hash, size: b.length, w: f.w ?? o.w, h: f.h ?? o.h, codec: "avc1.640028" };
   } finally {
     bridge.send({ t: "exportDiscard", tokens: [f.token] });
   }

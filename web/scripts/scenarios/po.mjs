@@ -188,7 +188,7 @@ export const scenarios = [
       const bytes = await (await import("node:fs/promises")).readFile(await mid.path());
       r.ok("Markers for Pro Tools (.mid) has the cues", bytes.subarray(0, 4).toString() === "MThd" && bytes.includes(Buffer.from("ADR104")));
       // Jump to cue 4 from the list: a click on it.
-      await page.click(`[data-open-thread="${ids[3]}"] .msg p`);
+      await page.click(`[data-chat-where="${ids[3]}"]`);
       await sleep(400);
       const ph = await page.evaluate(() => __arrange.model.ticksToFrames(__arrange.st.stopTick ?? 0) / __arrange.model.rate());
       r.ok("a click on cue 4 in the Comments list moves the playhead there", Math.abs(off(ph, fsec(540))) <= 1, `${off(ph, fsec(540)).toFixed(2)} frames`);

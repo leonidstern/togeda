@@ -271,8 +271,10 @@ int main(int argc, char** argv) {
     // interface whose outputs come back into its inputs that many frames later.
     if (const std::string hw = env("DAW_BRIDGE_HW"); hw.rfind("loop:", 0) == 0) {
         LoopGear gear = makeLoopGear(std::max(256, std::atoi(hw.c_str() + 5)));
-        b->setHardware(std::make_shared<HardwareHub>(std::move(gear.duplex), std::move(gear.midi), o.dataDir,
-                                                     env("DAW_BRIDGE_HW_MAC", "Test Mac")));
+        auto hub = std::make_shared<HardwareHub>(std::move(gear.duplex), std::move(gear.midi), o.dataDir, env("DAW_BRIDGE_HW_MAC", "Test Mac"));
+        b->setHardware(hub);
+        // DAW_BRIDGE_MIC=hw: the test interface's In 1-2 stands in for the Mac's microphone (rec 18).
+        if (env("DAW_BRIDGE_MIC") == "hw") b->setMic(hub);
     }
     std::stringstream hide(env("DAW_BRIDGE_HIDE"));
     for (std::string f; std::getline(hide, f, ',');)

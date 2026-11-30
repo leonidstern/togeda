@@ -1260,6 +1260,17 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
         recAck_.store(recWord, std::memory_order_release);  // this block is done with the take it began under
         monAck_.store(mon->gen, std::memory_order_release);
     }
+    // Calibrate's click (rec 18): from this cycle's first frame, heard at `host`.
+    if (frames > 0)
+        if (std::atomic<uint64_t>* heard = clickOut_.exchange(nullptr, std::memory_order_acq_rel)) {
+            clickAt_ = 0;
+            heard->store(host ? host : 1, std::memory_order_release);
+        }
+    for (int i = 0; i < frames && clickAt_ < kClickFrames; ++i, ++clickAt_) {
+        const float v = 0.5f * (1.0f - float(clickAt_) / kClickFrames) * std::sin(6.2831853f * 1000.0f * float(clickAt_) / float(kRate));
+        l[i] += v;
+        r[i] += v;
+    }
 }
 
 // ---------- Recording ----------

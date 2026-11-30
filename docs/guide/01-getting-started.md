@@ -65,8 +65,11 @@ sit beside it, the same ones the editor shows.
 - **Play** or Space plays the mix. Click the waveform to go anywhere, or a
   pin to read its comment.
 - **Comment at** writes a comment at the moment you're hearing.
+- **Projects** lists your projects and the ones shared with you, newest
+  first: pick one to listen to it here.
 - **Open in Togeda** opens the project in the Togeda app, where you make
-  music with your plug-ins.
+  music with your plug-ins. On a Mac it opens in its own
+  [tab](03-togeda-app.md#project-tabs), next to the projects you have open.
 - **Edit in Browser** opens the full editor in the browser. Togeda
   remembers it for that project; **Listen** (the headphones in the
   toolbar) comes back to the player. Plug-ins play only in the Togeda app.
@@ -75,9 +78,12 @@ On a phone the comments sit under the mix.
 
 ![The listen view on a phone](images/listen-phone.png)
 
-The mix is the newest one sent for review (see [Review](#review)). Before
-the first, the player says **No mix yet**, and the comments and Notes work
-as usual. The Togeda app always opens the editor.
+**A fresh mix with every version.** When you save a named version in the
+Togeda app, put a project online or send it for review, the app makes the
+mix with your plug-ins and uploads it. The player plays the newest one, and
+**Listen** on a version in the Versions list plays that version's mix.
+Before the first, the player says **No mix yet**, and the comments and
+Notes work as usual. The Togeda app always opens the editor.
 
 ## Sign in
 

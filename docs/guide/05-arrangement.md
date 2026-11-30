@@ -716,7 +716,9 @@ or on its strip in Session View, is one of:
 2. Click **Calibrate**. Togeda plays a short sound and listens for it.
 
 Takes from the microphone are moved back by what it measured. Until you
-calibrate, Togeda uses the browser's estimate, and the Audio menu says so.
+calibrate, Togeda uses an estimate, and the Audio menu says so. In the Togeda
+app the microphone needs no cable: the app beeps out of your speakers and
+hears it through the mic.
 
 ![Calibrate in the Audio menu](images/calibrate.png)
 
@@ -1035,8 +1037,7 @@ project (12 steps)", not a line for each track and plug-in it added. **Revert** 
 back to where it started. After your first edit, each agent edit has its own
 line again.
 
-The bars an agent changed are also tinted in its color on the tracks until
-you keep or revert them, so you know where to listen. An agent's edit never lands in the middle of what you're
+An agent's edit never lands in the middle of what you're
 doing: while you drag something or type, it waits until you let go.
 
 **Hear it when it's ready.** A track an agent adds plays muted for you while

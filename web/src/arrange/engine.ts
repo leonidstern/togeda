@@ -889,6 +889,16 @@ export class Engine {
     this.playedAt = performance.now();
     this.wantPages();
   }
+  /**
+   * A tab behind in the Togeda window (project tabs, Leo 2026-11-30): the sound card's clock stops for this page, so a
+   * tab that can't be heard costs nothing; it runs again when the tab comes to the front.
+   */
+  pause(on: boolean) {
+    const c = this.ctx;
+    if (!c || c.state === "closed") return;
+    void (on ? c.suspend() : c.resume()).catch(() => {});
+  }
+
   stop() {
     if (!this.mod) return;
     if (this.native) { this.native.stop(); return; }
@@ -926,7 +936,7 @@ export class Engine {
   private monoOn = false;
   /** Peak since the last call, linear. null id is the master. */
   peak(trackId: string | null): number {
-    if (!this.mod) return 0;
+    if (!this.mod && !this.native) return 0; // Native's meters come from the app's engine (rec 22), even without the Wasm one
     const take = (i: number) => (this.native ? this.native.peak(i) : this.mod!._daw_take_peak(i));
     if (trackId === null) return take(-1);
     const i = this.trackIndex.get(trackId);

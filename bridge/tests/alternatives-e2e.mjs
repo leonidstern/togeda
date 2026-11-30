@@ -76,6 +76,16 @@ try {
   const note = JSON.parse(fs.readFileSync(path.join(altDir, ".togeda-alt.json"), "utf8"));
   ok(note.project === "p2" && note.altOf === "p1" && note.name === "Claude cut", "a note tells which project it is");
   ok(fs.readFileSync(path.join(main, "Night Drive.togeda"), "utf8") === "main song", "the Main's own file stays");
+  // The app writes an alternative's .togeda from its parts, in its own folder, with its versions.
+  const part = (name, b) => ask(app, { t: "songWrite", project: "p2", kind: "part", name, offset: 0, size: b.length, data: b.toString("base64") });
+  await ask(app, { t: "songParts", project: "p2", plugins: [] });
+  await part("song.loro", Buffer.from("alt song parts"));
+  await part("versions.json", Buffer.from(JSON.stringify({ versions: [{ id: "v1", kind: "named", name: "Before", at: 1, by: "Leo", vv: "" }] })));
+  const built = await ask(app, { t: "songAssemble", project: "p2", name: "Claude cut", comments: false, plugins: [] });
+  const zipped = built.t === "songWritten" ? fs.readFileSync(path.join(altDir, "Claude cut.togeda")) : Buffer.alloc(0);
+  ok(zipped.includes("versions.json") && zipped.includes("alt song parts") && !fs.existsSync(path.join(main, ".togeda-parts")),
+    "an alternative's file is put together in its folder, its versions in it");
+  await song(app, "p2", "alt song");
   const noMain = await ask(app, { t: "songOpen", project: "p5", name: "Lost", altOf: "nope" });
   ok(noMain.t === "error", "an alternative of a project with no folder here isn't made");
 

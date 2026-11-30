@@ -10,7 +10,7 @@
 //   on the track. Threads: replies, 👍, @names, edit and delete own,
 //   resolve (commenters only their own; CD-90 on the relay). What I've read
 //   is kept by the api (comment-reads), for the unread dots; ?comment=<id>
-//   opens one thread. Filters by person and words; export as markers or CSV.
+//   opens one thread. Export as markers or CSV.
 // - History lists versions; Preview opens one read-only in place
 //   (?version=); Restore commits the difference as one undoable commit.
 // - Reviews (people with "Can review", services/api/src/reviews.rs): their
@@ -56,7 +56,7 @@ import { agentStamp, editPlaces, openAgentEdits, type AgentEdit } from "./agentE
 import { sayEdit } from "./agentSay";
 import { keyLabel, matches } from "./keys";
 import type { MediaPipeline } from "../media";
-import { sha256, spoken, VoiceRecorder, type Take, type Voice } from "./voice";
+import { sha256, VoiceRecorder, type Take, type Voice } from "./voice";
 import { leaveVoice } from "./ui/VoiceNote";
 
 /**
@@ -109,7 +109,7 @@ export type Thread = {
  */
 export type ChatEntry = { kind: "thread"; t: Thread; at: number } | { kind: "agent"; id: string; by: string; at: number; edits: AgentEdit[]; pins: Thread[] };
 export type TeamReview = z.output<typeof reviewsReply>["reviews"][number];
-export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[]; waiting?: "network" | "local" };
+export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[]; mix?: boolean; waiting?: "network" | "local" };
 /** A version kept on this computer (./localVersions.ts) as History lists it. */
 const asVersion = (v: LocalVersion): Version => ({ id: v.id, kind: v.kind, name: v.name, note: null, summary: "", at: v.at, authors: v.by ? [v.by.replace(/^agent:/, "")] : [] });
 type HitInfo = { tick: number; trackId: string | null; clipId: string | null } | null;
@@ -147,6 +147,8 @@ export type CollabHooks = {
   commentKey: () => string;
   /** Once the project's info arrives: whether this person can edit it. */
   roleKnown?: (edits: boolean) => void;
+  /** A named version reached the server (not one kept for later offline): the Togeda app makes its mix (B4). */
+  versionSaved?: (project: string, id: string, name: string) => void;
 };
 
 export type Here = {
@@ -180,7 +182,7 @@ export async function mountCollab(h: CollabHooks) {
   // Collab.threads and pinTicks as last read, and what they were read from.
   let threadMemo: { key: string; reviews: TeamReview[]; reviewer: ReviewView | null; list: Thread[] } | null = null;
   let pinMemo: { of: Thread[]; ticks: number[] } | null = null;
-  let chatMemo: { of: Thread[]; search: string; list: ChatEntry[] } | null = null;
+  let chatMemo: { of: Thread[]; list: ChatEntry[] } | null = null;
 
   const c = {
     /** Another project opens in this page: comments, timers and listeners let go. */
@@ -224,13 +226,11 @@ export async function mountCollab(h: CollabHooks) {
     openIn: "panel" as "panel" | "pin",
     /** Bumped to put the caret in the Chat box (Comment on Whole Project). */
     chatFocus: 0,
+    /** A message's thread asked for in the Chat (a pin's link there): it comes into view and lights once. */
+    chatShow: null as { id: string; n: number } | null,
     editing: null as string | null,
-    /** The Pins tab's switches (rec 4, labit's pins panel): only what's new to me, and done ones too. */
-    onlyNew: false,
+    /** Resolved pins too, in Next and Previous Comment and in exports (no switch since Chat and Pins became one tab). */
     showDone: false,
-    /** Only this person's threads ("" everyone, "reviewers" the reviewers' comments), and only threads with these words. */
-    person: "",
-    search: "",
     /** What I've read (comment-reads); nothing counts as new until it's loaded. */
     reads: {} as Record<string, number>,
     readsLoaded: false,
@@ -242,8 +242,11 @@ export async function mountCollab(h: CollabHooks) {
     namedOnly: false,
     /** The History panel's tab: this tab's undo steps, or the saved versions. */
     historyTab: "undo" as "undo" | "versions",
-    /** The Comments panel's tabs: Chat (the whole project), Pins (comments on a place), the project's Notes (Leo 2026-10-29). */
-    commentsTab: (h.review ? "pins" : "chat") as "chat" | "pins" | "notes",
+    /**
+     * The Comments panel's tabs: the Chat (every comment, pins too: Leo 2026-11-30, "merge chat and pins") and the
+     * project's Notes (Leo 2026-10-29).
+     */
+    commentsTab: "chat" as "chat" | "notes",
     view,
     lastView: () => lastView,
     rows: h.rows,
@@ -361,40 +364,27 @@ export async function mountCollab(h: CollabHooks) {
     },
     clipGone: (a: Anchor) => a.k === "clip" && (!model.clip(a.clip) || Boolean(model.clip(a.clip)!.get("deleted"))),
 
-    /** People in the project, for @names and the person filter. */
+    /** People in the project, for @names. */
     people(): { id: string; name: string }[] {
       const seen = new Set<string>();
       return (c.info?.people ?? []).filter((p) => p.name && !seen.has(p.id) && seen.add(p.id)).map((p) => ({ id: p.id, name: p.name }));
     },
-    /** The threads the panel shows: its tab, person and words. Export uses the same list. */
+    /** The open threads (resolved ones too with showDone), for Next/Previous Comment and exports. */
     visible(): Thread[] {
-      const me = c.myId();
-      const words = c.search.trim().toLowerCase();
-      return c.threads().filter((t) => {
-        if (t.askedIn) return false; // listed in its Chat entry; its pin shows still (Collab.tsx Pins)
-        const msgs = [t, ...t.replies];
-        if (t.resolved && !c.showDone) return false;
-        if (c.onlyNew && !c.newIn(t).length) return false;
-        if (c.person === "reviewers" ? !t.review : c.person && !msgs.some((m) => m.author === c.person || (c.person === me && m.mentions.includes(me)))) return false;
-        return !words || msgs.some((m) => spoken(m.body, m.voice).toLowerCase().includes(words) || c.nameOf(m.author).toLowerCase().includes(words));
-      });
+      // An ask's thread is listed in its Chat entry; its pin shows still.
+      return c.threads().filter((t) => !t.askedIn && (!t.resolved || c.showDone));
     },
 
-    /** Comments and agent edits with a place in the project (the Pins tab and the timeline's pins), in timeline order. */
-    pins(): Thread[] {
-      return c.visible().filter((t) => t.anchor.k !== "song");
-    },
     /**
-     * The Chat tab, oldest first (rec 1): whole-project comments and asks, each with its replies and the edits made
-     * for it (rec 5: one ask, one entry), and an agent's runs from a terminal, one entry while they keep coming.
-     * Find applies; the Pins tab's switches don't (a chat keeps its history).
+     * The Chat, oldest first (rec 1): every comment and ask with its replies, pins included (Leo 2026-11-30, "merge
+     * chat and pins": each says where it's pinned), the edits made for an ask (rec 5: one ask, one entry), and an
+     * agent's runs from a terminal, one entry while they keep coming. Resolved ones stay (a chat keeps its history);
+     * nothing filters it (Leo 2026-11-30, "remove search for comments and filtrer for people").
      */
     chat(): ChatEntry[] {
       const all = c.threads();
-      if (chatMemo?.of === all && chatMemo.search === c.search) return chatMemo.list;
-      const words = c.search.trim().toLowerCase();
-      const hit = (t: Thread) => !words || [t, ...t.replies].some((m) => spoken(m.body, m.voice).toLowerCase().includes(words) || c.nameOf(m.author).toLowerCase().includes(words));
-      const list: ChatEntry[] = all.filter((t) => t.anchor.k === "song" && !t.agent && hit(t)).map((t) => ({ kind: "thread", t, at: t.at }));
+      if (chatMemo?.of === all) return chatMemo.list;
+      const list: ChatEntry[] = all.filter((t) => !t.agent && !t.askedIn).map((t) => ({ kind: "thread", t, at: t.at }));
       // A terminal's agent: its runs in a row (under 20 minutes apart) are one entry; the pinned ones link to their pins.
       const runs = all.filter((t) => t.agent && !t.askedIn).sort((a, b) => a.agent!.order - b.agent!.order);
       let cur: (ChatEntry & { kind: "agent" }) | null = null;
@@ -404,10 +394,27 @@ export async function mountCollab(h: CollabHooks) {
         cur.edits.push(e);
         if (t.anchor.k !== "song") cur.pins.push(t);
       }
-      const out = list.filter((x) => x.kind === "thread" || !words || x.edits.some((e) => e.what.toLowerCase().includes(words) || e.by.toLowerCase().includes(words)))
-        .sort((a, b) => a.at - b.at);
-      chatMemo = { of: all, search: c.search, list: out };
+      const out = list.sort((a, b) => a.at - b.at);
+      chatMemo = { of: all, list: out };
       return out;
+    },
+
+    /** The Chat is open and in view: what's in it is read (labit: opening the chat marks its messages seen). */
+    markChatRead() {
+      const ts = c.chat().flatMap((x) => (x.kind === "thread" ? [x.t] : []));
+      if (ts.some((t) => c.newIn(t).length)) markRead(ts.map((t) => t.id), ts);
+    },
+    /**
+     * Where Ask Agent from the Chat's box goes (Leo 2026-11-30, "answer similar behaviour as in labit"): while the
+     * newest message is the agent's answer, under 20 minutes old, you answer it, in its thread, and the agent goes on
+     * in that session; otherwise it's a new message.
+     */
+    chatAnswering(): Thread | null {
+      const ts = c.chat().flatMap((x) => (x.kind === "thread" ? [x.t] : []));
+      let best: Thread | null = null, at = 0;
+      for (const t of ts) for (const m of [t, ...t.replies]) if (m.at > at) { at = m.at; best = t; }
+      const last = best?.replies[best.replies.length - 1];
+      return best && !best.resolved && last && last.at === at && last.author.startsWith("agent:") && Date.now() - at < 20 * 60_000 ? best : null;
     },
 
     // ---------- Unread ----------
@@ -431,7 +438,7 @@ export async function mountCollab(h: CollabHooks) {
     },
     closePanel() { void leaveVoice(() => { c.panel = null; h.changed(); }, inComments); },
     setHistoryTab(t: "undo" | "versions") { c.historyTab = t; h.changed(); },
-    setCommentsTab(t: "chat" | "pins" | "notes") { c.commentsTab = t; h.changed(); },
+    setCommentsTab(t: "chat" | "notes") { c.commentsTab = t; h.changed(); },
     /** The Notes tab's text; editors write it (15a), everyone reads it. */
     notes: () => model.notes(),
     setNotes(text: string) {
@@ -466,11 +473,8 @@ export async function mountCollab(h: CollabHooks) {
     setReviewSent(s: { id: string; ids: string[] } | null) { c.reviewSent = s; h.changed(); },
     setShareOpen(open: boolean) { c.shareOpen = open; h.changed(); },
     setSignInOpen(open: boolean) { c.signInOpen = open; h.changed(); },
-    setOnlyNew(on: boolean) { void leaveVoice(() => { c.onlyNew = on; h.changed(); }, hiddenBy({ onlyNew: on })); },
-    setShowDone(on: boolean) { void leaveVoice(() => { c.showDone = on; h.changed(); }, hiddenBy({ showDone: on })); },
-    setPerson(id: string) { void leaveVoice(() => { c.person = id; h.changed(); }, hiddenBy({ person: id })); },
-    setSearch(text: string) { void leaveVoice(() => { c.search = text; h.changed(); }, hiddenBy({ search: text })); },
     reloadReviews: () => loadReviews(),
+    reloadVersions: () => loadVersions(),
     /** Turns one reviewer's link off or on again. */
     async setReviewerOff(id: string, off: boolean) {
       await api(`/v1/projects/${project}/reviewers/${id}`, { method: "PATCH", body: { off }, project });
@@ -545,22 +549,24 @@ export async function mountCollab(h: CollabHooks) {
       if (!c.canComment()) return;
       void leaveVoice(() => {
         c.draft = { k: "time", s: Math.round(tick), e: null, track: mixTrack() };
-        c.openThread = null; c.panel = "comments"; c.commentsTab = "pins"; c.showDone = false;
+        c.openThread = null; c.panel = "comments"; c.commentsTab = "chat";
         h.changed();
       }, (o) => o.startsWith("t:"));
     },
-    /** Opens a thread in the panel (PUX-131): its Chat entry, or its card in Pins. Filters that would hide it are cleared. */
+    /**
+     * Shows a thread (PUX-131): its message in the Chat comes into view and lights, and a pin's card opens beside it
+     * on its track.
+     */
     showThread(id: string) {
       void leaveVoice(() => {
-        c.openThread = id;
-        c.openIn = "panel";
         const t = c.threads().find((x) => x.id === id);
-        if (t?.resolved) c.showDone = true;
-        c.onlyNew = false;
-        c.person = "";
-        c.search = "";
+        const pin = !!t && t.anchor.k !== "song" && !t.askedIn;
+        c.openThread = id;
+        c.openIn = pin ? "pin" : "panel";
         c.panel = "comments";
-        c.commentsTab = !t || t.anchor.k === "song" || t.askedIn ? "chat" : "pins";
+        c.commentsTab = "chat";
+        c.chatShow = { id, n: (c.chatShow?.n ?? 0) + 1 };
+        if (pin && t.anchor.piece?.k !== "spot") h.reveal(c.tickOf(t.anchor), { keepPlaying: true });
         if (t) markRead([id], [t]);
         // A comment on the picture: its frame shows with its pin (the ruler's marker, a faded pin, an agent's new
         // one), as a click on its card does; while playing the playhead stays (Leo 2026-11-29, "do it").
@@ -621,9 +627,9 @@ export async function mountCollab(h: CollabHooks) {
       if (i < 0 || i >= list.length) { h.toast(dir > 0 ? "That was the last comment." : "That was the first comment."); return; }
       const t = list[i];
       c.panel = "comments";
-      c.commentsTab = "pins";
+      c.commentsTab = "chat";
       c.openThread = t.id;
-      c.openIn = "panel";
+      c.openIn = "pin";
       h.reveal(c.tickOf(t.anchor));
       h.selectFor?.(t.anchor);
       markRead([t.id], [t]);
@@ -843,18 +849,6 @@ export async function mountCollab(h: CollabHooks) {
 
   /** Any box: the Comments panel closes or turns to History. */
   function inComments() { return c.panel === "comments"; }
-  /** A reply's box: its thread no longer shows with this filter, person or Find. */
-  function hiddenBy(change: { onlyNew?: boolean; showDone?: boolean; person?: string; search?: string }) {
-    return (owner: string) => {
-      if (!owner.startsWith("t:")) return false;
-      if (c.commentsTab === "chat") return false; // Chat ignores the Pins switches
-      const was = { onlyNew: c.onlyNew, showDone: c.showDone, person: c.person, search: c.search };
-      Object.assign(c, change);
-      const gone = !c.visible().some((t) => `t:${t.id}` === owner);
-      Object.assign(c, was);
-      return gone;
-    };
-  }
   /** New Comment…'s box, with the spots it offers: the piece right-clicked first, when there is one. */
   function newComment(piece: Anchor | null = null, ask = false) {
     const here = h.here();
@@ -879,12 +873,11 @@ export async function mountCollab(h: CollabHooks) {
     c.newComment = spots;
     c.asking = ask;
     c.newBox++;
-    c.panel = "comments"; c.commentsTab = spots[0].anchor.k === "song" ? "chat" : "pins";
+    c.panel = "comments"; c.commentsTab = "chat";
     c.newSpot = spots[0].id;
     // The pin shows on the timeline while you write.
     c.draft = spots[0].anchor;
     c.openThread = null;
-    c.showDone = false;
     h.changed();
   }
 
@@ -1285,8 +1278,7 @@ export async function mountCollab(h: CollabHooks) {
         place(null);
         c.openThread = null;
         c.panel = "comments";
-        c.commentsTab = "pins";
-        c.showDone = false;
+        c.commentsTab = "chat";
         h.changed();
       };
       if (asking) { void leaveVoice(begin); return; }
@@ -1361,7 +1353,15 @@ export async function mountCollab(h: CollabHooks) {
     return { id: `waiting:${i.id}`, kind: "named", name: b.name, note: null, summary: "", at: b.at, authors: [], waiting: isLocalProject(project) ? "local" : "network" };
   });
   const unwaiting = outboxChanged.subscribe(() => { c.versions = [...waitingVersions(), ...fetched]; h.changed(); });
-  const unsent = onOutboxSent((i) => { if (i.kind === "version" && i.project === project) void loadVersions(); });
+  const unsent = onOutboxSent((i, ok) => {
+    if (i.kind !== "version" || i.project !== project) return;
+    void loadVersions();
+    // A version that waited only a moment (another call was on its way) still gets its mix; one saved offline long
+    // ago doesn't: the project has moved on since. One the server refused has nothing to put a mix on.
+    const b = i.body as { id?: unknown; name?: unknown; at?: unknown; kind?: unknown };
+    if (ok && b.kind === "named" && typeof b.id === "string" && typeof b.name === "string" && typeof b.at === "number" && Date.now() - b.at < 120_000)
+      h.versionSaved?.(project, b.id, b.name);
+  });
   life.signal.addEventListener("abort", () => { unsent(); unwaiting(); });
 
   // Save Version marks the song exactly as it is here and now (its version
@@ -1380,15 +1380,18 @@ export async function mountCollab(h: CollabHooks) {
       void sendOrKeep({ kind: "version", method: "POST", path: `/v1/projects/${project}/versions`, project,
         body: { name, kind: "named", id, at: savedAt, vv }, what: `Save version “${name}”` }).catch(() => {});
       if (!quiet) h.toast(`Saved version “${name}”.`);
-      return;
+      return id;
     }
     await settle();
+    let now = false;
     try {
-      const now = await sendOrKeep({ kind: "version", method: "POST", path: `/v1/projects/${project}/versions`, project,
+      now = await sendOrKeep({ kind: "version", method: "POST", path: `/v1/projects/${project}/versions`, project,
         body: { name, kind: "named", id, at: savedAt, vv }, what: `Save version “${name}”` });
       if (!quiet) h.toast(now ? `Saved version “${name}”.` : `Saved version “${name}” here. It goes up when you're online.`);
     } catch (e) { console.warn(e); h.toast("Couldn't save the version."); }
     await loadVersions();
+    if (now) h.versionSaved?.(project, id, name);
+    return now ? id : null;
   }
 
   /** Rename… on a version card: an auto version that gets a name is kept for good, like a named one. */

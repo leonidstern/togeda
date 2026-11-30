@@ -269,6 +269,10 @@ async fn main() -> std::io::Result<()> {
         )
         .route("/v1/projects/{id}/mix", get(reviews::newest_mix))
         .route(
+            "/v1/projects/{id}/versions/{v}/mix",
+            axum::routing::put(reviews::put_version_mix),
+        )
+        .route(
             "/v1/projects/{id}/reviewers/{rid}",
             patch(reviews::patch_reviewer),
         )

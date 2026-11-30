@@ -280,8 +280,8 @@ follow, add one line here in the same PR.
   and Edit › Revert Last Agent Edit revert it
   from `doc.diff(deps → change)`, keeping values changed since, as one Undo
   step; the headless thread owns backups and versions on the file side.
-  Stage 2 ("do 2"): bars an open agent edit changed are tinted in its color
-  (`editPlaces`), agents read and answer comments (`togeda comments`,
+  Stage 2 ("do 2"): bars an open agent edit changed (`editPlaces`; their tint
+  was removed 2026-11-30), agents read and answer comments (`togeda comments`,
   `reply`, `comment`; author `agent:<name>`), a pickup waits while you drag
   or type (`untilFree`). Stage 3 (A/B/C takes on replies), clip `alts` and
   `agentsPropose` were removed (Leo 2026-11-29, "1,2" on the trim page): agents
@@ -438,8 +438,12 @@ follow, add one line here in the same PR.
   reaches the app (`PLUGINS_HERE` in arrange/bridge/name.ts: the window, or a dev user for the e2e tests), so no
   pairing, Places through the app or Chrome local network prompt; its plug-in and MIDI spots say they work in the
   Togeda app with Open in Togeda, and the guide's pairing section is gone. The app's own pairing (Settings ›
-  Browsers) goes in the clean-up. Still to build: B4 the app uploads
-  a mix with each named version, Put Online and Send for Review; B5: the browser engine gets fixes only, no features.
+  Browsers) goes in the clean-up. B4 built: in the Togeda window a named version of an online project gets its mix
+  (main.tsx `versionMix`, `makeMix` shared with Send for Review: made in the app, AAC, uploaded, `PUT
+  /v1/projects/{id}/versions/{v}/mix`, db `versions.mix*`), Put Online saves a named version "Put Online" for it,
+  and a review's mix goes on its version on the server; `GET …/mix` is the newest of both (`?version=` one), and
+  the listen view's Versions have Listen. Auto versions and a browser's editor make none (Q2). B5: the browser
+  engine gets fixes only, no features.
   Not picked (need his word): B6 new projects only in the app, B7 hiding studio tools in browsers, B8 docs leading
   with Download.
 - **No master limiter** and nothing applied to stems or mix by default.
@@ -746,6 +750,17 @@ follow, add one line here in the same PR.
   Cut/Copy/Paste/Select All go to Togeda unless a text field or a plug-in
   window has the keyboard. Cmd+H is the Mac's Hide; Cmd+S still only says
   Togeda saves by itself (PUX-2).
+- Project tabs (Leo 2026-11-30, "i think we need tabs like in figma for projects", picks "a1, no home",
+  then "d recs" = recs 7, 9, 10, 11, 14): in the Mac window a tab row above the toolbar (window buttons at
+  its left), one tab per open project (Figma's file), no Home tab; each tab is its own web view and page
+  (`Studio.mm` keeps the list, `web/src/tabBar.ts` draws it), so every feature works unchanged in a tab.
+  Full names wrap, × always shows, + and Cmd+N open a new project in a new tab, Cmd+W closes the tab,
+  Cmd+Shift+W the window, Cmd+Shift+T reopens, Control+Tab and Cmd+1-8 switch. Only the front tab plays
+  (a tab sent behind stops and suspends its audio); the front and the 2 last-used stay loaded, older ones
+  sleep (plug-ins unloaded, "Asleep") and memory pressure sleeps more. Bridge tracks each page's open
+  project (`openSongs_`, heartbeats per tab, `songFront`). A tab is never narrower than its name in two
+  lines. No tabs on Windows yet (Leo 2026-11-30, "no windows version yet"): its window stays one project.
+  The browser's listen view has no tab row: a Projects list and Open in Togeda (which opens a tab).
 - Bridge in the one app (Leo 2026-11-08, "do recs" on the redesign page,
   recs 1-6 and 8): Togeda is a normal
   Mac app (Dock icon always, closing the window keeps it running, Window ›
@@ -1161,17 +1176,26 @@ follow, add one line here in the same PR.
   (`arrange/agentSay.ts`: "Whoosh volume −9 dB", "Whoosh AUFilter: Cutoff, Resonance"), the commands behind
   Show Steps; a track's fader or plug-in edit places the card on its clips' bars, so Listen plays them; Before
   plays the plug-ins' old settings too (main.tsx `heardModel` feeds the engine and Bridge); a fader or plug-in edit
-  has no pin and no tint (bar-1 pile-up, "why comments cluttered here"). New from an agent (Leo 2026-11-30, "do
+  has no pin and no tint (bar-1 pile-up, "why comments cluttered here"). No agent tint on the timeline at all (Leo 2026-11-30, "why its all
+  green", then "no need this"): an agent's changes show in the Chat and as pins, clips keep their track's color. New from an agent (Leo 2026-11-30, "do
   recs" 1-2): a track it adds plays muted and a plug-in it adds bypassed, for this person only, until it's done (its
   Ask Agent run ends, else 10 s without a run; `arrange/agentHold.ts`), the header says "Muted while Claude works".
 - Chat and pins (Leo 2026-11-30, "do recs" 1-5 on the chat page, "whole project should be like chat in labit"): the
-  Comments panel's tabs are Chat · Pins · N · Notes. Chat (`collab.chat()`, ui/Collab.tsx ChatList) is the
-  whole-project comments and asks, oldest at the top, a box at the foot (Send, Ask Agent), earlier replies folded
-  ("2 updates ›"); one ask is one entry with every run's edits as a list (EditGroup: Listen, Before/After, Revert All,
-  Keep All), and a terminal agent's runs under 20 min apart are one entry too. A comment on a track, clip or bars is
+  Comments panel's tabs are Chat · Notes (Leo 2026-11-30, "merge chat and pins": no Pins tab). Chat (`collab.chat()`,
+  ui/Collab.tsx ChatList) is every comment and ask, pins included, oldest at the top, a box at the foot (Send, Ask
+  Agent, a pin button for New Comment…; a pin being placed takes the foot). Answers as in labit (Leo
+  2026-11-30, "answer similar behaviour as in labit"): every message and reply on its own in time order (ChatMsg;
+  yours right, others left with their name), an answer quoting what it answers (click goes there), ✓ on yours once
+  answered, a New line over the first unread; while the agent's answer is the newest (under 20 min) the box's Ask Agent
+  is "Answer Claude" and replies in that thread (`chatAnswering`). An ask's edits follow its newest message as a list
+  (EditGroup: Listen, Before/After, Revert All, Keep All), and a terminal agent's runs under 20 min apart are one
+  message too. A comment on a track, clip or bars is
   a pin: the author's dot at its start on the track, its card opening in place (`openPin`, `#pin-card`; no track: on
-  the ruler); an agent edit is a pin only where it changed notes or clips, and its chat entry links there. Pins
-  tab: New and Show Done switches, From (people or Reviewers) instead of the old Show menu.
+  the ruler); an agent edit is a pin only where it changed notes or clips, and its chat entry links there. A pin's
+  messages in the Chat say where it is (`placeOf`) and a click opens its card; replies are written in the card. The
+  Chat keeps resolved ones (marked Resolved) and has no Find or From filter (Leo 2026-11-30, "remove search for
+  comments and filtrer for people"); exports take the open comments; Next/Previous
+  Comment open pins' cards in timeline order.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128
@@ -1201,6 +1225,16 @@ follow, add one line here in the same PR.
   into Bounced Files, no download; a video picked in the app's panel is remembered, so To Share works for it
   anywhere; the app reads the picture with AVFoundation (cut marks, Conform's fingerprints, guide audio:
   core/PictureRead.h), the page's worker only when it can't.
+  More in the app (Leo 2026-11-30, "11,12,13,14,15,16, 8 and 9?"; 8, warp renders in Browser mode, skipped): in the
+  window plug-in prints are kept on disk in the project folder's Print Cache (newest 2 GB) by their chain's key and
+  input; Measure Loudness measures in the app and writes no file; Auto-Warp's beats, hits and Strip Silence's levels
+  are found in the app; Save to Computer copies into Bounced Files and shows it in the Finder; an AAF's linked media
+  is read from disk; M4A/AAC/ALAC/CAF imports are turned into FLAC with Apple's decoders; voice notes are recorded by
+  the app (AVAudioRecorder, no echo cancellation). docs/dev/bridge.md "More in the app".
+  More in the app 3 (Leo 2026-11-30, "17,18,19,21,22"; 20 Freesound and Video from Link not taken): files the
+  window was handed go into Audio Files from disk (`songAdopt`), the app writes the .togeda from parts
+  (`songAssemble`, core/Zip.h), the Mac's microphone records and calibrates in Native (`nativeMic`, a beep out of
+  the speakers), Share Copy is made with AVFoundation (`pictureRead` copy); Main's meters were already Native's.
 - The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
   teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
   `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),

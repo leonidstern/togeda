@@ -4,15 +4,20 @@
 // waveform with the comments' pins and the sections under it, and the
 // transport. The comments, versions and Notes are the editor's own panel
 // (./Collab.tsx SidePanel), beside it on a computer and under it on a phone.
+//
+// No tab row in a browser (project tabs are the app's, Leo 2026-11-30 rec 14):
+// Projects at the bar's left lists yours and the ones shared with you, newest
+// first, and opens one here; Open in Togeda takes it to the app, in a tab.
 
 import { useEffect, useMemo, useState } from "react";
-import { ago } from "../../account";
+import { ago, api, projectUrl } from "../../account";
+import { projectsReply } from "../../replies";
 import { Icon } from "../../ui/Icon";
 import { cx, Push, ToolToggle } from "../../ui/kit";
 import { useSignal } from "../../ui/store";
 import { Scrub, type ScrubPin } from "../../review/Phone";
 import { LISTEN, openInEditor } from "../listen";
-import { useApp } from "./ctx";
+import { useApp, type MenuEntry } from "./ctx";
 import { appLink } from "../bridge/name";
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -24,12 +29,30 @@ function editInBrowser(project: string) {
   location.reload();
 }
 
+/** Projects: yours and the ones shared with you, newest edit first, each opening in this listen view. */
+async function projectsMenu(here: string): Promise<MenuEntry[]> {
+  const get = (f: string) => api(`/v1/projects?filter=${f}`, { schema: projectsReply }).then((r) => r.projects, () => []);
+  const [mine, shared] = await Promise.all([get("mine"), get("shared")]);
+  const row = (p: (typeof mine)[number]): MenuEntry => ({
+    id: `listen-project-${p.id}`, label: p.name || "Untitled", checked: p.id === here, hint: ago(p.editedAt),
+    run: () => { if (p.id !== here) location.assign(projectUrl(p.id)); },
+  });
+  const newest = <T extends { editedAt: number }>(l: T[]) => [...l].sort((a, b) => b.editedAt - a.editedAt);
+  const items: MenuEntry[] = [
+    ...(mine.length ? [{ id: "listen-mine", label: "My Projects", header: true, run: () => {} } as MenuEntry, ...newest(mine).map(row)] : []),
+    ...(shared.length ? [{ id: "listen-shared", label: "Shared with Me", header: true, run: () => {} } as MenuEntry, ...newest(shared).map(row)] : []),
+  ];
+  return items.length ? items : [{ id: "listen-none", label: "Sign in to see your projects", disabled: true, run: () => {} }];
+}
+
 export function ListenBar() {
-  const { ui, collab, projectName, projectId: project } = useApp();
+  const { ui, collab, projectName, projectId: project, act } = useApp();
   useSignal(ui);
   const c = collab();
   return (
     <header id="toolbar" className="listen h-toolbar flex-none flex items-center gap-2 px-3 bg-panel border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
+      <Push id="listen-projects" data-info="Projects: yours and the ones shared with you, to listen to here"
+        onPress={(e) => { const r = (e.target as HTMLElement).getBoundingClientRect(); void projectsMenu(project()).then((items) => act.openMenu(r.left, r.bottom + 2, items)); }}>Projects</Push>
       <span id="project-name" className="font-medium line-clamp-2 [overflow-wrap:anywhere] min-w-0">{projectName()}</span>
       {/* The editor's transport writes these each frame (main.tsx): kept, out of sight. */}
       <span id="position" hidden /><span id="play" hidden />
@@ -96,8 +119,10 @@ export function ListenStage() {
           <h1 className="m-0 text-display font-medium leading-tight [overflow-wrap:anywhere] max-[699px]:hidden">{projectName()}</h1>
           {mix ? (
             <span id="listen-mix" className="text-sm text-text2">
-              <span className="text-text">v{mix.n}{mix.label ? ` · ${mix.label}` : ""}</span>
-              {` · sent for review ${ago(mix.at * 1000)}${mix.by ? ` by ${mix.by}` : ""} · ${clock(dur)}`}
+              {mix.n !== null
+                ? <><span className="text-text">v{mix.n}{mix.label ? ` · ${mix.label}` : ""}</span>{` · sent for review ${ago(mix.at * 1000)}`}</>
+                : <><span className="text-text">{mix.label || "Saved version"}</span>{` · mixed in the Togeda app ${ago(mix.at * 1000)}`}</>}
+              {`${mix.by ? ` by ${mix.by}` : ""} · ${clock(dur)}`}
             </span>
           ) : p.loaded && <span className="text-sm text-text2">{p.problem || "No mix yet"}</span>}
         </div>
@@ -124,7 +149,7 @@ export function ListenStage() {
           </>
         ) : p.loaded && (
           <div id="listen-none" className="rounded-2 bg-well px-4 py-8 flex flex-col items-center gap-3 text-center">
-            <span className="text-text2 max-w-[44ch]">{p.problem ? "" : "No mix yet. Send the project for review from the Togeda app, and its mix plays here for everyone in the project."}</span>
+            <span className="text-text2 max-w-[44ch]">{p.problem ? "" : "No mix yet. Save a version of the project in the Togeda app, and its mix plays here for everyone in the project."}</span>
             <div className="flex gap-2 flex-wrap justify-center">
               <Push onPress={() => editInBrowser(project())}>Edit in Browser</Push>
               <a href={appLink(project())} className={cx("h-ctl px-3 rounded-2 bg-accent text-white inline-flex items-center no-underline hover:brightness-110")}>Open in Togeda</a>

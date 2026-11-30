@@ -82,26 +82,28 @@ clip, and everyone sees exactly what you mean.
 
 ![Ben comments on two bars of the Bass and names Anna](videos/comment.mp4)
 
-The Comments panel has three tabs:
+The Comments panel has two tabs:
 
-- **Chat** is the conversation about the whole project, newest at the
-  bottom, as in a chat app. Type in the box at its foot and choose **Send**.
-  In the Togeda app, **Ask Agent** sends it to the agent too. Earlier
-  replies fold into "3 updates ›" or "2 earlier replies ›". Click to see
-  them all.
-- **Pins** lists the comments on a clip, a track or some bars, in timeline
-  order. Its tab counts the open ones ("Pins · 7").
+- **Chat** is every comment in the project, newest at the bottom, as in a
+  chat app: the ones about the whole project and the pins on a clip, a
+  track or some bars. A pin's message says where it is ("5.1.1 to 9.1.1 ·
+  Bass"); click it to open the pin's card on the track. Type in the box at
+  its foot and choose **Send**. In the Togeda app, **Ask Agent** sends it to
+  the agent too. Yours sit on the right, everyone else's on the left. An
+  answer quotes the message it answers (click the quote to go there), and
+  your message gets a ✓ once someone answers it.
 - **Notes** is one text for the whole project (see [Notes](#notes)).
 
 **Pins sit on the track.** A comment on a track, a clip or a selection is a
 dot with the author's initial at its start on that track, with a line to
 its end for a range. Click it and its card opens right there, beside the
-dot. **✕** or Esc puts it away. A comment with no track has its pin on the
-ruler.
+dot, where you reply. **✕** or Esc puts it away. A comment with no track has
+its pin on the ruler. Its messages and replies show in the Chat too.
 
 To pin a comment:
 
-1. In the **Pins** tab, choose **New Comment…** at the foot of the panel.
+1. Choose the pin button beside the microphone in the Chat's box (**Pin a
+   Comment…**).
 2. Check where it goes in the box's pop-up. The spot shows on the timeline
    while you type.
 3. Type the comment and choose **Comment**.
@@ -149,19 +151,16 @@ Everyone who can comment can also:
 
 ![Comments](images/comments.png)
 
-**Never miss a comment.** Comments you haven't read show **New**, and the
-Comments button counts the threads with something new. Opening a thread
-reads it and shows its latest reply, right above the reply field. **Mark All Read** in the panel's **⋯** menu clears them all.
+**Never miss a comment.** The Comments button counts the threads with
+something new, and a **New** line in the Chat sits over the first message
+you haven't read. Opening the Chat reads them. **Mark All Read** in the panel's **⋯** menu clears them all.
 Togeda remembers this for your account, on any computer. Togeda doesn't
 send emails about comments yet.
 
-**Find the one you need.** **Find** at the top of the panel lists only the
-comments with those words, in the comment, its replies or the author's
-name. **✕** or Esc clears it. In the Pins tab, **New** shows only the pins
-with something you haven't read, **Show Done** adds the resolved ones, and
-**From** picks one person (choose yourself for yours and the ones that name
-you) or **Reviewers**. **Copy Link** in an open thread copies a link that
-opens the project at that comment.
+**See the whole conversation.** The Chat always shows everything, from
+everyone, reviewers included. Resolved comments stay in the Chat, marked
+Resolved. **Copy Link** in a pin's card copies a link that opens the project
+at that comment.
 
 With a picture, **Pin** in the picture window comments on a spot of the
 frame. See [Pins on the picture](04-picture.md#pins-on-the-picture).
@@ -169,15 +168,14 @@ frame. See [Pins on the picture](04-picture.md#pins-on-the-picture).
 ### Go from comment to comment
 
 **Work through the notes one by one.** An open comment has **‹ Previous**
-and **Next ›**, and shows where it is in the list ("2 of 14"). From
+and **Next ›**, and shows where it is in the list ("2/14"). From
 anywhere, press **Control+Option+.** and **Control+Option+,** (on Windows,
 Ctrl+Alt+. and Ctrl+Alt+,). **Go to Next Comment** and **Go to Previous
 Comment** in the panel's **···** menu do the same.
 
 Each one goes to the comment, selects its bars on its track or its clip, and
-opens it. Press **Space** to hear what it's about. They step through the
-pins the Pins tab shows, so resolved ones are skipped, and **From** or
-**Find** narrow the walk.
+opens its card. Press **Space** to hear what it's about. They step through
+the pins in timeline order, skipping resolved ones.
 
 ### Notes
 
@@ -228,7 +226,8 @@ See [What a reviewer sees](#what-a-reviewer-sees).
 The project keeps playing while you record, so you can talk or hum along.
 The browser's echo cancellation keeps the speakers out of the note as well
 as it can. Headphones keep them out entirely. The first time, the browser
-asks to use the microphone.
+asks to use the microphone. In the Togeda app, the app records the note and
+macOS asks once; use headphones there, as it has no echo cancellation.
 
 To record a voice note:
 
@@ -251,7 +250,7 @@ A reviewer's phone asks the same.
 ![A voice note before it's sent](images/voice-take.png)
 
 In the comment, the note shows under the text with its length. Playing it
-stops the project, and the line fills in blue as it plays. Find, the exports
+stops the project, and the line fills in blue as it plays. The exports
 and `Session info.txt` show a note as "(voice note 0:12)", or "Voice note,
 0:12" when it has no text. The spreadsheet has a **Voice Note** column.
 
@@ -260,7 +259,7 @@ and `Session info.txt` show a note as "(voice note 0:12)", or "Voice note,
 ### Export comments
 
 **Take the notes into your DAW.** The panel's **⋯** menu exports the
-comments the panel shows:
+open comments:
 
 - **Markers for Pro Tools, Cubase or Logic (.mid):** a MIDI file with one
   marker per comment, at the project's tempo, starting at bar 1. Import it
@@ -331,7 +330,7 @@ version and tells you what to change. They don't join the project and need
 no account. Each reviewer gets their own link, with the picture and the
 mix, and nothing else.
 
-![Tom records a voice note on his phone; it arrives in Anna's Reviewers tab](videos/review.mp4)
+![Tom records a voice note on his phone; it arrives in Anna's Chat](videos/review.mp4)
 
 ![The Review tab in the Share window](images/review-invite.png)
 
@@ -427,7 +426,6 @@ open its thread.
 **Comments** panel with the others. Each is marked with the version and the
 section, such as "Review v1 · Chorus", and pinned at its time.
 
-- Choose **Reviewers** in the Pins tab's **From** menu to see only them.
 - When you reply, the reviewer sees your reply. A reply can be a voice
   note, and theirs play in the panel like your team's.
 - **Resolve** marks it done for them too.
@@ -505,7 +503,9 @@ can only listen or comment see just this list.
 
 - A version is saved two minutes after people stop editing, with who
   edited and when.
-- **Save Version…** saves a named version now.
+- **Save Version…** saves a named version now. In the Togeda app it also
+  makes the version's mix and uploads it, so everyone can listen to it in a
+  browser. The toolbar shows how far it is.
 - **Preview** opens an older version read-only, at the spot that was
   playing, so you can compare two versions at the same moment. **Back to
   Current** returns.
@@ -633,7 +633,8 @@ project sooner. You always know which one you hear:
   use [the Togeda app](03-togeda-app.md). Only you see your Places. A file you drag
   from Places into the project is uploaded, so everyone in the project can
   hear it. The file in your folder stays as it is.
-- **Save to Computer…** on a file or clip saves it as a WAV.
+- **Save to Computer…** on a file or clip saves it as a WAV. In the Togeda
+  app it goes into the project's **Bounced Files**, and the Finder shows it.
 
 ## Projects
 

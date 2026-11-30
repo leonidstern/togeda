@@ -1006,7 +1006,7 @@ function useProjects(current: string, openHere: (id: string) => void, picked: st
     if (!rows.some((p) => p.id === current)) return;
     // Your own newest first, else one shared with you, else a new one.
     const next = byEdit(mine.filter((p) => !ids.includes(p.id)))[0] ?? byEdit(shared)[0];
-    if (next) open(next.id); else await create();
+    if (next) act.replaceProject(next.id); else await create();
   });
   /** Delete Immediately and Empty Trash: asked once, can't be undone. */
   const deleteNow = (rows: ProjectRow[]) => run(async () => {

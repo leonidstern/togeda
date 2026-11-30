@@ -43,10 +43,23 @@ export async function sha256(blob: Blob): Promise<string> {
   return Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Voice notes recorded by the Togeda app (rec 16, bridge mac/AppAudio.h): mono AAC in MP4, as Safari records. */
+export interface AppVoice {
+  /** Starts recording; throws the app's sentence (no microphone, not allowed). */
+  start(most: number): Promise<void>;
+  /** The level now (0..1) and the seconds so far (< 0: it stopped by itself). */
+  level(): Promise<{ level: number; secs: number }>;
+  /** Ends it: the take when `keep`, else thrown away (null). */
+  stop(keep: boolean): Promise<{ blob: Blob; secs: number } | null>;
+}
+
 /** One take at a time: Record, Stop (or a minute), then the take to listen to and send. */
 export class VoiceRecorder {
   /** The one recording now, if any (one mic). */
   static live: VoiceRecorder | null = null;
+  /** In the Togeda window the app records (rec 16): no web view microphone prompt, Apple's AAC encoder. */
+  static app: (() => AppVoice | null) | null = null;
+  private appRec: AppVoice | null = null;
   state: "idle" | "asking" | "recording" | "done" = "idle";
   /** The comment box it records in ("t:<thread>", "new", "draft"), for leaveVoice (ui/VoiceNote). */
   owner = "";
@@ -72,6 +85,8 @@ export class VoiceRecorder {
     this.discard();
     const req = ++this.req;
     this.error = "";
+    const app = VoiceRecorder.app?.() ?? null;
+    if (app) return this.startInApp(app, req);
     const type = typeof MediaRecorder === "undefined" ? undefined : TYPES.find((t) => MediaRecorder.isTypeSupported(t));
     if (!navigator.mediaDevices?.getUserMedia || !type) { this.fail("This browser can't record audio."); return; }
     this.state = "asking";
@@ -131,7 +146,52 @@ export class VoiceRecorder {
     this.onChange();
   }
 
+  private async startInApp(app: AppVoice, req: number): Promise<void> {
+    this.state = "asking";
+    this.onChange();
+    try { await app.start(VOICE_MAX_S); } catch (e) {
+      if (req === this.req) this.fail(e instanceof Error ? e.message : String(e));
+      return;
+    }
+    if (req !== this.req) { void app.stop(false).catch(() => {}); return; } // thrown away while it started
+    this.appRec = app;
+    this.levels = [];
+    this.secs = 0;
+    this.t0 = performance.now();
+    this.state = "recording";
+    VoiceRecorder.live = this;
+    let asking = false;
+    this.timer = window.setInterval(() => {
+      if (asking) return;
+      asking = true;
+      void app.level().then(({ level, secs }) => {
+        asking = false;
+        if (this.appRec !== app || this.state !== "recording") return;
+        this.levels.push(level);
+        this.secs = secs >= 0 ? secs : (performance.now() - this.t0) / 1000;
+        if (secs < 0 || this.secs >= VOICE_MAX_S) this.stop();
+        this.onChange();
+      }, () => { asking = false; });
+    }, LEVEL_MS);
+    this.onChange();
+  }
+
   stop(): void {
+    if (this.state === "recording" && this.appRec) {
+      clearInterval(this.timer);
+      const app = this.appRec, req = this.req;
+      this.appRec = null;
+      void app.stop(true).then((r) => {
+        if (req !== this.req) return; // thrown away meanwhile
+        if (!r) { this.fail("The recording didn't keep. Try again."); return; }
+        const secs = Math.min(VOICE_MAX_S, Math.round((r.secs > 0 ? r.secs : this.secs) * 10) / 10);
+        this.take = { blob: r.blob, secs, type: "audio/mp4", wave: waveDigits(this.levels), url: URL.createObjectURL(r.blob) };
+        this.state = "done";
+        this.release();
+        this.onChange();
+      }, (e: unknown) => { if (req === this.req) this.fail(e instanceof Error ? e.message : "The recording didn't keep. Try again."); });
+      return;
+    }
     if (this.state !== "recording" || !this.rec) return;
     clearInterval(this.timer);
     this.secs = Math.min(VOICE_MAX_S, (performance.now() - this.t0) / 1000);
@@ -141,6 +201,7 @@ export class VoiceRecorder {
   /** Throws the take away (✕, Cancel, or after it's sent). */
   discard(): void {
     this.req++; // a permission answer still on its way is stale from here
+    if (this.appRec) { void this.appRec.stop(false).catch(() => {}); this.appRec = null; }
     if (this.state === "recording" && this.rec) {
       this.rec.onstop = null;
       this.rec.stop();

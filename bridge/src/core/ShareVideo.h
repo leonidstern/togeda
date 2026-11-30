@@ -14,11 +14,12 @@ namespace bridge {
 
 struct ShareVideoJob {
     std::string picture;  // the picture file (the project folder's Picture)
-    std::string wav;      // the mix for it, 32-bit float, exactly the stretch's length
+    std::string wav;      // the mix for it, 32-bit float, exactly the stretch's length; empty: the picture only (Share Copy)
     std::string out;      // the .mp4 to write
-    int64_t first = 0, count = 0;  // the picture's frames [first, first + count), counted from its first frame
+    int64_t first = 0, count = 0;  // the picture's frames [first, first + count), counted from its first frame; 0: all
     double fps = 24;
     int w = 1920, h = 1080, bitrate = 8000000;
+    double keySecs = 2;   // a keyframe this often (Share Copy: each second, so seeking is quick)
     // Burn-in: the first frame's timecode (a frame count at fps, drop frame or not), at the top or bottom, small,
     // medium or large (0, 1, 2); none when !burn.
     bool burn = false;

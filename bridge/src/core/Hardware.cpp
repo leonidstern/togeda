@@ -1288,6 +1288,7 @@ std::unique_ptr<Host> makeHardwareHost(std::shared_ptr<HardwareHub> hub) { retur
 
 #ifndef __APPLE__
 std::unique_ptr<AudioDuplex> makeSystemDuplex() { return nullptr; }
+std::unique_ptr<AudioDuplex> makeSystemMic() { return nullptr; }
 #endif
 
 }  // namespace bridge

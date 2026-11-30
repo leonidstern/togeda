@@ -4,6 +4,8 @@
 // signature, its length, its dry input's samples and an instrument's notes. Export, Commit Track and Render with
 // Plug-in all render through BridgeClient.render, so an unchanged chain prints once for all of them. As the
 // headless print cache (togeda.ts printPlugins): newest 2 GB; outboard gear is never kept (it plays in real time).
+// In the Togeda window the prints the app makes itself (../nativeExport.ts) are kept by the app instead, on disk in
+// the project folder's Print Cache (bridge core/NativeExport.h), by printKeyOf's chain key and what went in.
 
 const DIR = "print-cache";
 const MAX_BYTES = 2 * 1024 ** 3;
@@ -13,10 +15,13 @@ const SLICE = 1 << 20;
 const enc = new TextEncoder();
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 
+/** Every print made fresh, none kept (localStorage `togeda.freshPrints`, as TOGEDA_FRESH_PRINTS): the app's too. */
+export function freshPrints(): boolean {
+  try { return localStorage.getItem("togeda.freshPrints") === "1"; } catch { return false; } // no storage: cache on
+}
+
 async function dir(): Promise<FileSystemDirectoryHandle | null> {
-  try {
-    if (localStorage.getItem("togeda.freshPrints") === "1") return null; // as TOGEDA_FRESH_PRINTS
-  } catch { /* no storage: cache on */ }
+  if (freshPrints()) return null;
   try { return await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true }); } catch { return null; }
 }
 

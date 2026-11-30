@@ -108,14 +108,14 @@ import { launcherShown } from "./ui/Launcher";
 const LAUNCHER_KEY = "togeda.launcher";
 import { Launcher } from "./launcher";
 import { PictureTrack } from "./video";
-import { appReadsPictures, guideInApp, pictureInApp } from "./nativeExport";
+import { appReadsPictures, appSaves, guideInApp, copyInApp, pictureInApp, saveToBounced } from "./nativeExport";
 import type { Video } from "./model";
 import { framesToTc, rateLabel } from "./timecode";
 import { stampFromFile } from "./bwf";
 import { readSource, type MovSource } from "./movwrite";
 import { probeShare } from "./mp4share";
 import { readPcm, soundTracks } from "./mov";
-import { spoken } from "./voice";
+import { VoiceRecorder, spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
 import { createTempoEdit } from "./tempoEdit";
 import { energyBars, LINES, locksIn, readPagePlan } from "./plan";
@@ -137,7 +137,8 @@ import { type Done, partsOf, QUIET, Undo } from "./undo";
 import { BRIDGE, PLUGINS_HERE } from "./bridge/name";
 import { addLocalProject, deleteLocalProject, isLocalProject, isLocked, localProjects, localSync, putOnline, renameLocalProject, reviewOnly, trashLocalProject } from "../localProjects";
 import { albumMix } from "../albumMix";
-import { checkForUpdates, inWinApp, openOutside, recentProjects, setBusy, setMenus, win, windowState, type AppMenu, type AppMenuItem } from "../app";
+import { checkForUpdates, inTabs, inWinApp, openOutside, recentProjects, setBusy, setMenus, tabs, win, windowState, type AppMenu, type AppMenuItem } from "../app";
+import { mountTabBar } from "../tabBar";
 import { mountWinBar } from "../winBar";
 import { lifted } from "./ui/ctx";
 import { menuProblems, tidy } from "./menuRules";
@@ -251,7 +252,7 @@ function downloadOriginals() {
 }
 const newPipe = () => {
   const p = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project), quick: quickCopies, app: appUploads,
-    ...(inApp && isMac && !REVIEW ? { askAbove: { bytes: 2e9, ok: () => originalsOk(project) } } : {}) });
+    ...(inApp && isMac && !REVIEW ? { askAbove: { bytes: 2e9, ok: () => originalsOk(project) }, convert: (f: File) => bridge.convertAudio(f) } : {}) });
   p.addEventListener("originals", () => ui.bump());
   return p;
 };
@@ -519,6 +520,7 @@ function newPic() {
       cuts: async (v, progress) => { const t = await token(v); return t ? pictureInApp(bridge, project, t, "cuts", undefined, progress) : undefined; },
       prints: async (v, range, progress) => { const t = await token(v); return t ? (await pictureInApp(bridge, project, t, "prints", range, progress)).prints : undefined; },
       sound: async (v, name, progress) => { const t = await token(v); return t ? guideInApp(bridge, project, t, name, progress) : undefined; },
+      copy: async (v, o, progress) => { const t = await token(v); return t ? copyInApp(bridge, project, t, o, progress) : undefined; },
     };
   }
   // A video from a link and Make Playable Copy… (recs 12 and 11): the app downloads and copies into Picture/.
@@ -669,6 +671,7 @@ const rec = {
   // MIDI from a controller (pick 1): the take's messages at the ticks they were heard.
   midi: false, played: [] as { tick: number; d: number[] }[],
   native: false, pair: null as number | null,  // the app records (Native), and from which interface input pair
+  mic: false,  // the app records the microphone (rec 18): a mono take
   // Loop recording: the loop in frames while it runs.
   loop: null as { s: number; e: number } | null,
 };
@@ -698,6 +701,14 @@ const fxPanel = createPluginPanel({
   autoMove: (track, key, id, v, end) => fxAutoMove(track, key, id, v, end),
 });
 engine.warps.onChange = () => ui.bump();
+// Voice notes recorded by the app in the window (rec 16), else by the web view.
+VoiceRecorder.app = () => (inApp ? bridge.voice() : null);
+// Beats and hits found in the app when it can (rec 11, bridge core/Analyze.h), else in the page's worker.
+engine.warps.inApp = async (blob, what) => {
+  if (!inApp) return null;
+  const m = await bridge.analyze(blob, what);
+  return m?.at ? { at: m.at, bpm: m.bpm, downbeat: m.downbeat, confidence: m.confidence } : null;
+};
 drops.onChange(() => { ui.bump(); invalidate(false); });
 // MIDI controllers through Togeda Bridge (./midi/): ctx is read when a controller moves, after it's made.
 const midi = new MidiControl({
@@ -814,6 +825,12 @@ function diskWave(blob: string, a: Audio, perPeak: number, srcPerTick: number, s
   }
   return v?.pcm ? { pcm: v.pcm, from: v.from, read } : { pcm: undefined, from: undefined, read };
 }
+/** base64 of little-endian float32s (the app's levels) as floats. */
+function b64Floats(b64: string): Float32Array {
+  const bin = atob(b64), out = new Float32Array(Math.floor(bin.length / 4)), u8 = new Uint8Array(out.buffer);
+  for (let i = 0; i < out.length * 4; i++) u8[i] = bin.charCodeAt(i);
+  return out;
+}
 const stripLevels = new Map<string, { v: number; lv: Float32Array; block: number }>();
 const diskLevels = new Map<string, { v: number; lv: Float32Array | null }>();
 /** Counts the disk levels that have arrived: a Strip Silence plan made from peaks while they were read is stale then. */
@@ -823,9 +840,11 @@ function diskLevelsOf(blob: string, ch: number | null, v: number): Float32Array 
   const key = `${blob}|${ch ?? ""}`, had = diskLevels.get(key);
   if (had?.v === v) return had.lv;
   diskLevels.set(key, { v, lv: null });
-  void media.pcm(blob).then((pcm) => {
-    if (!pcm || diskLevels.get(key)?.v !== v) return;
-    diskLevels.set(key, { v, lv: levels(pcm, ch) });
+  // In the window the app reads them from the project's folder (rec 11): the page doesn't hold the whole file.
+  const fromApp = inApp ? bridge.analyze(blob, "levels", ch).then((m) => (m?.levels ? b64Floats(m.levels) : null), () => null) : Promise.resolve(null);
+  void fromApp.then(async (lv) => lv ?? await media.pcm(blob).then((pcm) => (pcm ? levels(pcm, ch) : null))).then((lv) => {
+    if (!lv || diskLevels.get(key)?.v !== v) return;
+    diskLevels.set(key, { v, lv });
     stripEpoch++;
     ui.bump();
     invalidate(false);
@@ -1511,7 +1530,8 @@ const ctx: Ctx = {
       if (ch) model.editSigs([{ id: ch.id, bar: ch.bar, n, d }]); else model.setSig(n, d);
     },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
-    openProject: (id) => void switchProject(id),
+    openProject: (id) => openProjectTab(id),
+    replaceProject: (id) => { if (inTabs && tabs.list().length > 1) tabs.close(tabs.me()); else void switchProject(id); },
     sendAlbumMix: (id) => void (async () => {
       if (id !== project) await switchProject(id);
       if (id === project) collab?.openShare("review");
@@ -2121,10 +2141,6 @@ function sceneNow(): Scene {
     picture: picEdit.draw(rows), rulerTc: picEdit.rulerTc(),
     xfades: xfades.flatMap((x) => { const row = rowOf.get(x.b.span.t); return row === undefined ? [] : [{ row, s: x.s, e: x.e, lin: x.lin }]; }),
     strip: stripDraw(rowOf),
-    // Bars an agent changed that nobody kept or reverted yet (ui/AgentBar.tsx), in the agent's color.
-    tints: canEdit() ? recentAgentEdits().flatMap((e) => editPlaces(model.doc, model, e).flatMap((x) => {
-      const row = rowOf.get(x.track); return row === undefined || x.whole ? [] : [{ row, s: x.s, e: x.e, color: personColor(e.by) }];
-    })) : [],
     quant: quantDraw(rows),
     range: st.range ? { s: st.range.s, e: st.range.e, rows: rows.flatMap((r, i) => (r.kind === "track" && st.range!.tracks.includes(r.trackId) ? [i] : [])) }
       : st.laneSel ? { s: st.laneSel.s, e: st.laneSel.e, rows: rows.flatMap((r, i) => (r.key === `${st.laneSel!.track}/${st.laneSel!.lane}` ? [i] : [])) } : null,
@@ -2622,6 +2638,13 @@ let switched = false;                    // another project opened in this page 
 /** Listens to the project's sync and media (again for each project opened here). */
 function wireProject() {
   sync.onBlob((json) => pipe.onBlobFrame(json));
+  // A tab behind (project tabs): someone else's edit, a collaborator's or an agent's, puts a dot on it in their color.
+  if (inTabs) doc.subscribe((e) => {
+    if (e.by !== "import" || tabs.front() || tabChanged) return;
+    const p = others()[0]?.[1];
+    tabChanged = p ? PEOPLE[p.colorIdx % PEOPLE.length] : personColor("Claude");
+    reportTab();
+  });
   // Every plug-in's saved settings, read all at once as the project opens (Leo 2026-11-28, "do recs" 6): the plug-in
   // host gets each chain as soon as it's connected, instead of tracks waiting for their settings one by one.
   if (!REVIEW) for (const t of model.fxTracks()) for (const s of t.fx) if (s.stateHash) void loadFxState(project, s.stateHash).catch(() => null);
@@ -3183,6 +3206,17 @@ async function calibrateLatency() {
   if (!canEdit() || rec.on || rec.saving || calibration.state === "running") return;
   if (engine.playing()) stop();
   calibration = { state: "running" };
+  ui.bump();
+  // Native (rec 18): the app beeps out of the Mac's output into its microphone and keeps the round trip.
+  if (engine.nativeOn && bridge.can.has("nativeMic")) {
+    try {
+      calibration = { state: "done", ms: (await bridge.nativeMicCalibrate()) / ENGINE_RATE * 1000 };
+    } catch (e) {
+      calibration = { state: "error", text: e instanceof Error ? e.message : String(e) };
+    }
+    ui.bump();
+    return;
+  }
   borrowBrowser(); // the microphone's round trip, through the web view's engine (B1)
   ui.bump();
   try {
@@ -3225,13 +3259,15 @@ async function beginRecording(origin: string) {
   }
   setArmed(track);
   reveal(track, null);
-  // The microphone is the web view's input: the browser engine plays while it records (B1), Native again after.
-  if (input === MIC && from === null) borrowBrowser();
+  // The microphone: recorded by the app in Native (rec 18); else it is the web view's input, and the browser engine
+  // plays while it records (B1), Native again after.
+  const micInApp = input === MIC && from === null && engine.nativeOn && bridge.can.has("nativeMic");
+  if (input === MIC && from === null && !micInApp) borrowBrowser();
   // Native (recording recs 1 and 2): the app records, from the interface or a track's output, on the interface's clock.
   if (engine.nativeOn) {
     const src = from === null ? undefined : engine.trackIndexOf(from);
-    if (pair === null && src === undefined) { toast(`${model.track(from ?? "")?.name ?? "That track"} isn't playing yet: try again in a moment.`); return; }
-    try { await bridge.nativeRecord(pair !== null ? { pair } : { track: src! }); } catch (e) { toast(`Can't record: ${e instanceof Error ? e.message : e}`); return; }
+    if (!micInApp && pair === null && src === undefined) { toast(`${model.track(from ?? "")?.name ?? "That track"} isn't playing yet: try again in a moment.`); return; }
+    try { await bridge.nativeRecord(micInApp ? { mic: true } : pair !== null ? { pair } : { track: src! }); } catch (e) { toast(`Can't record: ${e instanceof Error ? e.message : e}`); return; }
     if (project !== origin) { void bridge.nativeRecordStop().catch(() => {}); return; } // another project opened while the input started
   } else if (pair !== null) {
     toast(nativeHere ? `${pairName(pair)} records through Native, which isn't playing: Audio menu › Try Native.` : `${pairName(pair)} records only in the Togeda app.`);
@@ -3240,6 +3276,7 @@ async function beginRecording(origin: string) {
   if (project !== origin || !engine.ready) return; // another project opened while the input opened
   rec.on = true;
   rec.native = engine.nativeOn;
+  rec.mic = micInApp;
   rec.track = track;
   rec.from = from;
   rec.pair = pair;
@@ -3293,14 +3330,16 @@ async function nativeTake(name: string) {
   const t = await bridge.nativeRecordStop();
   if (!t.pcm.length || t.start < 0) throw new Error("Nothing was recorded");
   if (t.lost) toast("The take lost some audio: the Mac was too busy. Try a larger Buffer Size (Audio menu).");
-  const meta = await pipe.importTake(t.pcm, 2, name);
+  // The microphone's take is mono (its first channel), as the browser records it.
+  const pcm = rec.mic ? t.pcm.filter((_, i) => i % 2 === 0) : t.pcm;
+  const meta = await pipe.importTake(pcm, rec.mic ? 1 : 2, name);
   return { meta, startFrame: t.start, frames: meta.frames, rate: ENGINE_RATE, latency: { frames: 0, source: "calibrated" as const } };
 }
 /** Record on a MIDI track (pick 1): what the controller plays while the song plays becomes notes and lanes. */
 function beginMidiRecording(track: string) {
   setArmed(track);
   reveal(track, null);
-  rec.on = true; rec.midi = true; rec.native = false; rec.track = track; rec.from = null; rec.pair = null; rec.played = [];
+  rec.on = true; rec.midi = true; rec.native = false; rec.mic = false; rec.track = track; rec.from = null; rec.pair = null; rec.played = [];
   play();
   rec.tick0 = playheadTick();
   rec.loop = null;
@@ -5678,7 +5717,7 @@ async function measureLoudness() {
     toast("Measuring the loudness…");
     const res = await renderExport({ model, media, engine, bridge, user: sync.user, project: projectName(), projectId: project },
       { kind: "mix", mode: "mixing", format: "float32", tracks: [], range: r ? "bars" : "song", bars: r ?? undefined,
-        plugins: printing ? "printed" : "off", tail: "none", notes: "", gainDb: new Map() },
+        plugins: printing ? "printed" : "off", tail: "none", notes: "", gainDb: new Map(), measure: true },
       (d) => toast(`Measuring the loudness… ${Math.round(d * 100)}%`), new AbortController().signal);
     const l = res.loudness, where = r ? `${fmtPos(r[0])} to ${fmtPos(r[1])}` : "The whole project";
     lastLoudness = l;
@@ -7769,7 +7808,8 @@ async function importProjectFile(file: File) {
   const group = (write: () => void) => undo.step(aaf ? "Import AAF" : "Import DAWproject", write);
   try {
     importReport = aaf
-      ? await importAaf(file, { model, media, user: sync.user, progress: toast, group, picture: model.video() ? { ...pic.place(), offset: 0 } : null })
+      ? await importAaf(file, { model, media, user: sync.user, progress: toast, group, picture: model.video() ? { ...pic.place(), offset: 0 } : null,
+        ...(inApp ? { linked: (url: string) => bridge.linkedRead(url) } : {}) })
       : await importDawproject(file, { model, media, user: sync.user, progress: toast, storeState: (b64) => storeFxState(project, b64), group });
     toast(`Imported ${file.name}`);
   } catch (e) {
@@ -7840,11 +7880,118 @@ async function reviewCover(id: string): Promise<Blob | null> {
   try { return new Blob([await api(`/v1/projects/${project}/reviews/${id}/cover`, { project, raw: true })]); } catch { return null; }
 }
 
+/**
+ * The mix as it plays now, made in the Togeda app when it can (./nativeExport.ts), encoded small (AAC) and
+ * uploaded to this project: a review's mix and a named version's (B4). `step` shows how far it is (0..1).
+ */
+async function makeMix(step: (text: string, done: number) => void, signal: AbortSignal): Promise<ReviewMix> {
+  const stop = () => { if (signal.aborted) throw new Error("canceled"); };
+  const printing = chains(model).length > 0;
+  step("Making the mix… 0%", 0);
+  const r = await renderExport({ model, media, engine, bridge, user: sync.user, project: projectName(), projectId: project },
+    { kind: "mix", mode: "mixing", format: "float32", tracks: [], range: "song", plugins: printing ? "printed" : "off", tail: "silent", notes: "", gainDb: new Map() },
+    (d) => step(`Making the mix… ${Math.round(d * 50)}%`, d * 0.5), signal);
+  stop();
+  // Made in the app, the mix is a file in Bounced Files: read back, then gone (a review's mix isn't an export).
+  const inAppMix = r.inApp ? r.files[0]?.token : undefined;
+  let mixWav = r.files[0].data;
+  if (inAppMix && bridge) {
+    try { mixWav = new Blob([await bridge.openRead(inAppMix) as BlobPart], { type: "audio/wav" }); } finally { bridge.send({ t: "exportDiscard", tokens: [inAppMix] }); }
+    stop();
+  }
+  const mix = await new Promise<ReviewMix>((ok, err) => {
+    const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
+    const cancel = () => { w.terminate(); err(new Error("canceled")); };
+    signal.addEventListener("abort", cancel, { once: true });
+    const end = () => { w.terminate(); signal.removeEventListener("abort", cancel); };
+    w.onmessage = (e: MessageEvent<FromWorker>) => {
+      const m = e.data;
+      if (m.kind === "progress") { step(`Making the mix… ${Math.round(50 + m.done * 40)}%`, 0.5 + m.done * 0.4); return; }
+      end();
+      if (m.kind === "mix") ok(m.mix); else err(new Error(m.kind === "error" ? m.error : "unexpected answer"));
+    };
+    w.onerror = (e) => { end(); err(new Error(e.message || "the mix stopped")); };
+    w.postMessage({ kind: "mix", wav: mixWav });
+  });
+  const mb = (n: number) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0);
+  await pipe.uploadFile(mix.blob, mix.hash, "video", (p) => { stop(); step(p >= 1 ? "Checking the upload…" : `Uploading the mix… ${mb(mix.blob.size * p)} of ${mb(mix.blob.size)} MB`, 0.9 + p * 0.08); });
+  stop();
+  return mix;
+}
+
+// ---------- A mix with every named version (Leo 2026-11-30, B4) ----------
+// In the Togeda app, a named version saved of an online project (Save Version, and Put Online, which saves one)
+// gets its mix: made, encoded and uploaded as a review's is, then kept on the version (PUT …/versions/<id>/mix),
+// so browsers' listen view plays the newest and Versions › Listen each one. Send for Review's mix goes on its
+// version on the server. A browser's editor makes none: it plays tracks without their plug-ins.
+
+/**
+ * One mix at a time, for a review or a version: the export render takes one job (withExportEngine) and the toolbar
+ * shows one. Resolves with the release.
+ */
+let mixSlot: Promise<void> = Promise.resolve();
+function takeMixSlot(): Promise<() => void> {
+  let release!: () => void;
+  const mine = new Promise<void>((ok) => { release = ok; });
+  const before = mixSlot;
+  mixSlot = before.then(() => mine);
+  return before.then(() => release);
+}
+
+function versionMix(pid: string, id: string, name: string): void {
+  // The project it was saved in, still open: another one opened meanwhile renders something else.
+  if (pid !== project || !inApp || REVIEW || LISTEN || version || !canEdit() || isLocalProject(project) || !model.clips().length) return;
+  void takeMixSlot().then(async (release) => {
+    const c = collab;
+    if (!c || project !== pid) { release(); return; }
+    const ctl = new AbortController();
+    const step = (text: string, done: number) => c.setReviewJob({ text: `${name}: ${text}`, done, cancel: () => ctl.abort() });
+    sendingReviews++;
+    try {
+      // Plug-ins print only through the app's own chains: wait a little for them, else the mix would lack them.
+      for (let i = 0; i < 30 && chains(model).length && bridge.state !== "ready"; i++) await new Promise((ok) => setTimeout(ok, 1000));
+      if (chains(model).length && bridge.state !== "ready") throw new Error("the plug-ins aren't ready");
+      const mix = await makeMix(step, ctl.signal);
+      step("Saving…", 0.99);
+      await api(`/v1/projects/${pid}/versions/${id}/mix`, { method: "PUT", project: pid, body: {
+        mix: mix.hash, duration: mix.dur, peaks: mix.peaks, info: { ...reviewInfo(model), sync: mix.sync } } });
+      if (project === pid) void collab?.reloadVersions();
+    } catch (e) {
+      const why = ctl.signal.aborted ? "canceled" : e instanceof Error ? e.message : String(e);
+      console.warn("version mix", e);
+      if (why !== "canceled" && project === pid) toast(`“${name}” was saved without its mix for listening: ${why}.`);
+    } finally {
+      sendingReviews--;
+      c.setReviewJob(null);
+      release();
+    }
+  });
+}
+
+// Put Online (Share): the project's first mix comes with a named version, so its link plays something in a browser.
+// A clean copy opens as another project, maybe by loading the page: this tab remembers which one wants it.
+const ONLINE_MIX = "togeda.onlineMix";
+function onlineMixWanted(id: string): void {
+  if (!inApp) return;
+  try { sessionStorage.setItem(ONLINE_MIX, id); } catch { /* this page only */ }
+}
+if (inApp && !REVIEW && !LISTEN && !version) {
+  addEventListener("togeda:online", (e) => onlineMixWanted(String((e as CustomEvent).detail)));
+  setInterval(() => {
+    let want: string | null = null;
+    try { want = sessionStorage.getItem(ONLINE_MIX); } catch { return; }
+    if (!want || want !== project || isLocalProject(project) || !collab || !canEdit() || switching) return;
+    try { sessionStorage.removeItem(ONLINE_MIX); } catch { /* once */ }
+    void collab.saveNamedVersion("Put Online", true);
+  }, 3000);
+}
+
 /** Reviews being sent: the mix, its uploads and the review all belong to this project, so another can't open in place meanwhile. */
 let sendingReviews = 0;
 async function sendReview(o: Parameters<ReviewSender["send"]>[0]) {
   sendingReviews++;
-  try { await sendReviewIn(o); } finally { sendingReviews--; }
+  const release = await takeMixSlot(); // after a version's mix being made
+  try { await sendReviewIn(o); } finally { sendingReviews--; release(); }
 }
 async function sendReviewIn(o: Parameters<ReviewSender["send"]>[0]) {
   if (!collab) throw new Error("sharing isn't ready yet");
@@ -7878,34 +8025,7 @@ async function sendReviewIn(o: Parameters<ReviewSender["send"]>[0]) {
   const stop = () => { if (ctl.signal.aborted) throw new Error("canceled"); };
   const name = `v${(c.reviews[0]?.n ?? 0) + 1}${o.label ? ` · ${o.label}` : ""}`;
   try {
-    step("Making the mix… 0%", 0);
-    const r = await renderExport({ model, media, engine, bridge, user: sync.user, project: projectName(), projectId: project },
-      { kind: "mix", mode: "mixing", format: "float32", tracks: [], range: "song", plugins: printing ? "printed" : "off", tail: "silent", notes: "", gainDb: new Map() },
-      (d) => step(`Making the mix… ${Math.round(d * 50)}%`, d * 0.5), ctl.signal);
-    stop();
-    // Made in the app, the mix is a file in Bounced Files: read back, then gone (a review's mix isn't an export).
-    const inAppMix = r.inApp ? r.files[0]?.token : undefined;
-    let mixWav = r.files[0].data;
-    if (inAppMix && bridge) {
-      try { mixWav = new Blob([await bridge.openRead(inAppMix) as BlobPart], { type: "audio/wav" }); } finally { bridge.send({ t: "exportDiscard", tokens: [inAppMix] }); }
-      stop();
-    }
-    const mix = await new Promise<ReviewMix>((ok, err) => {
-      const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
-      const cancel = () => { w.terminate(); err(new Error("canceled")); };
-      ctl.signal.addEventListener("abort", cancel, { once: true });
-      const end = () => { w.terminate(); ctl.signal.removeEventListener("abort", cancel); };
-      w.onmessage = (e: MessageEvent<FromWorker>) => {
-        const m = e.data;
-        if (m.kind === "progress") { step(`Making the mix… ${Math.round(50 + m.done * 40)}%`, 0.5 + m.done * 0.4); return; }
-        end();
-        if (m.kind === "mix") ok(m.mix); else err(new Error(m.kind === "error" ? m.error : "unexpected answer"));
-      };
-      w.onerror = (e) => { end(); err(new Error(e.message || "the mix stopped")); };
-      w.postMessage({ kind: "mix", wav: mixWav });
-    });
-    const mb = (n: number) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0);
-    await pipe.uploadFile(mix.blob, mix.hash, "video", (p) => { stop(); step(p >= 1 ? "Checking the upload…" : `Uploading the mix… ${mb(mix.blob.size * p)} of ${mb(mix.blob.size)} MB`, 0.9 + p * 0.08); });
+    const mix = await makeMix(step, ctl.signal);
     stop();
     step("Making the links…", 0.98);
     const copy = model.videoCopy();
@@ -8335,9 +8455,24 @@ async function refreshLibrary() {
 }
 
 async function saveFile(hash: string) {
+  // In the window the app copies it from the project's folder into Bounced Files and shows it in the Finder (rec 14).
+  const named = model.files().find((f) => f.hash === hash)?.name;
+  const copied = inApp ? await bridge.exportCopy(hash, named ?? "") : null;
+  if (copied) { toast(`Saved ${copied} in Bounced Files.`); return; }
   const o = await media.original(hash).catch(() => null);
   if (!o) { toast("That file hasn't finished uploading from its owner's computer yet."); return; }
+  if (await savedInApp(o.blob, o.name)) return;
   saveBlob(o.blob, o.name);
+}
+/** In the window: a file the page made goes into Bounced Files and shows in the Finder (rec 14), not a download. */
+async function savedInApp(blob: Blob, name: string): Promise<boolean> {
+  if (!appSaves(bridge)) return false;
+  const r = await saveToBounced(bridge, [{ name, data: blob }]).catch(() => null);
+  const f = r?.saved[0];
+  if (!f) return false;
+  if (f.token) bridge.send({ t: "exportReveal", token: f.token });
+  toast(`Saved ${f.name} in Bounced Files.`);
+  return true;
 }
 /** Where a clip's first sample was recorded, seconds since midnight: its file's BWF time stamp plus where in the file it starts. */
 function stampOf(c: Clip): number | null {
@@ -8374,7 +8509,10 @@ async function saveClip(c: Clip) {
   const f = c.fades ?? [0, 0];
   const line = c.gp.length ? (fr: number) => dbToGain(gainLineDb(c, fr + shift) - c.gainDb) : undefined;
   const at = model.startSeconds() + model.ticksToFrames(c.span.s) / RATE;
-  saveBlob(clipWav(chans, o, c.span.n, c.gainDb, f[0], f[1], f[2], f[3], line, { at, name: c.name || "Clip" }), `${(c.name || "Clip").replace(/[\\/:*?"<>|]/g, "_")}.wav`);
+  const wav = clipWav(chans, o, c.span.n, c.gainDb, f[0], f[1], f[2], f[3], line, { at, name: c.name || "Clip" });
+  const name = `${(c.name || "Clip").replace(/[\\/:*?"<>|]/g, "_")}.wav`;
+  if (await savedInApp(wav, name)) return;
+  saveBlob(wav, name);
 }
 
 const MIME: Record<string, string> = { wav: "audio/wav", wave: "audio/wav", aif: "audio/aiff", aiff: "audio/aiff", mp3: "audio/mpeg", flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg", m4a: "audio/mp4" };
@@ -8617,18 +8755,18 @@ const menuBar = (() => {
     setTimeout(() => document.getElementById(section)?.scrollIntoView({ block: "nearest" }), 100);
   };
   const panel = panelOn;
-  const showPanel = (p: "comments" | "history", tab: "chat" | "pins" | "notes" | "undo" | "versions") => {
+  const showPanel = (p: "comments" | "history", tab: "chat" | "notes" | "undo" | "versions") => {
     if (!collab) return;
     if (panel(p, tab)) { collab.closePanel(); return; }
     if (collab.panel !== p) collab.togglePanel(p);
-    if (p === "comments") collab.setCommentsTab(tab as "chat" | "pins" | "notes"); else collab.setHistoryTab(tab as "undo" | "versions");
+    if (p === "comments") collab.setCommentsTab(tab as "chat" | "notes"); else collab.setHistoryTab(tab as "undo" | "versions");
   };
   const fileActions = {
     newProject: () => {
       const names = new Set(localProjects().map((p) => p.name));
       let name = "Untitled project";
       for (let n = 2; names.has(name); n++) name = `Untitled project ${n}`;
-      void switchProject(addLocalProject(name).id);
+      openProjectTab(addLocalProject(name).id);
     },
   };
   const build = (): AppMenu[] => {
@@ -8643,7 +8781,7 @@ const menuBar = (() => {
     return [
       { title: "File", items: [
         ...(inApp ? [act("file:new", "New Project", fileActions.newProject, { own: "Mod+N" })] : []), { native: "open" }, { native: "openRecent" }, "-",
-        { native: "close" }, "-",
+        ...(inTabs ? [{ native: "closeTab" }] as AppMenuItem[] : []), { native: "close" }, ...(inTabs ? [{ native: "reopenTab" }] as AppMenuItem[] : []), "-",
         act("file:save-version", "Save Version…", () => { if (ed()) collab?.saveVersion(); }, { enabled: ed() && !!collab }),
         ...(altsHere() ? [sub("file:alternatives", "Alternatives", entries("file:alternatives", altItems().filter((e) => e === "-" || !("header" in e && e.header))))] : []), "-",
         sub("file:import", "Import", [
@@ -8723,7 +8861,7 @@ const menuBar = (() => {
         cmdItem("view"), cmdItem("clip-launcher"), cmdItem("detail-view"), cmdItem("detail"), cmdItem("detail-expand"), cmdItem("overview"),
         act("view:browser", st.sidebar ? "Hide Browser" : "Show Browser", () => ctx.act.toggleSidebar()), "-",
         act("view:comments", collab?.panel === "comments" && collab.commentsTab !== "notes" ? "Hide Comments" : "Show Comments",
-          () => showPanel("comments", collab?.commentsTab === "pins" ? "pins" : "chat"), { enabled: !!collab }),
+          () => showPanel("comments", "chat"), { enabled: !!collab }),
         act("view:notes", panel("comments", "notes") ? "Hide Notes" : "Show Notes", () => showPanel("comments", "notes"), { enabled: !!collab && !REVIEW }),
         act("view:versions", panel("history", "versions") ? "Hide Version History" : "Show Version History", () => showPanel("history", "versions"), { enabled: !!collab && !REVIEW }),
         cmdItem("undo-history", { enabled: !!collab && !REVIEW }), "-",
@@ -8772,6 +8910,7 @@ const menuBar = (() => {
       ] },
       { title: "Window", items: [
         { native: "minimize" }, { native: "zoom" }, "-",
+        ...(inTabs ? [{ native: "nextTab" }, { native: "prevTab" }, { native: "tabNumbers" }, "-"] as AppMenuItem[] : []),
         { native: "togeda" }, cmdItem("picture-window"), "-",
         { native: "inFront" }, "-",
         { native: "bringAll" },
@@ -8796,6 +8935,56 @@ if (inApp) {
   info.sig.subscribe(later);
   setInterval(later, 1000);
   send();
+}
+// Project tabs in the Togeda window on a Mac (Leo 2026-11-30, "tabs like in figma for projects"; ../tabBar.ts,
+// bridge/src/mac/Studio.mm). Each tab is this page for one project. Only the tab in front plays: one going behind
+// stops, gives up Native output and pauses its sound card clock; the one coming to the front takes them back, with
+// MIDI controllers and its project's folder. What the tab shows (name, playing, a dot when someone else edited the
+// project while it was behind) comes from here.
+let tabChanged = ""; // the color of whoever edited this project while its tab was behind
+let tabSent = "";
+const tabName = () => collab?.info?.name ?? localProjects().find((p) => p.id === project)?.name ?? "";
+function reportTab() {
+  if (!inTabs) return;
+  const i = { project, name: tabName(), playing: engine.playing(), ...(tabChanged ? { changed: tabChanged } : {}) };
+  const k = JSON.stringify(i);
+  if (k === tabSent) return;
+  tabSent = k;
+  tabs.info(i);
+}
+if (inTabs) {
+  let nativeBack = false;
+  tabs.onFront((front) => {
+    if (!front) {
+      if (engine.playing()) stop();
+      preview.stop();
+      nativeBack = engine.nativeOn;
+      if (nativeBack) { engine.setNative(null); bridge.nativeOff(); }
+      engine.pause(true);
+      saveView();
+    } else {
+      tabChanged = "";
+      engine.pause(false);
+      if (nativeBack) { nativeBack = false; void setPlaybackEngine("native"); }
+      bridge.midiFocus();
+      bridge.songFront();
+      dirtyModel = dirtyEngine = true;
+      invalidate();
+      ui.bump();
+    }
+    reportTab();
+  });
+  ui.subscribe(reportTab);
+  setInterval(reportTab, 1000);
+  addEventListener("togeda:renamed", reportTab);
+  mountTabBar({
+    open: (x, y, items) => openMenu(x, y, items, false, "Tab"),
+    newProject: () => menuBar.runs().get("file:new")?.(),
+    extra: (t) => t.project ? [
+      { id: "tab-finder", label: "Show in Finder", disabled: !songFolderShown(t.project), run: () => showSongInFinder(t.project) },
+      { id: "tab-agent-link", label: "Copy Link for Agent", run: () => copyAgentLink(t.project, t.name) },
+    ] : [],
+  });
 }
 // Windows: the menus are the window's own row (../winBar.ts), built as each one opens.
 if (inWinApp) {
@@ -8975,6 +9164,7 @@ const collabHooks = (): Parameters<typeof mountCollab>[0] => ({
   pauseSong: () => { if (engine.playing()) togglePlay(); },
   changed: () => ui.bump(),
   // A client listening in reads minutes and seconds, not bars (the scenario run, 2026-10-28).
+  versionSaved: (pid, id, name) => versionMix(pid, id, name),
   roleKnown: (edits) => { if (!edits && !clockChosen && !REVIEW) { st.clock = "time"; clockChosen = true; invalidate(false); } },
   rows: () => rows,
   hit: (x, y) => {
@@ -9089,7 +9279,8 @@ bridge.onNativeError = (text) => {
 // Native from the start, once the window is paired with its app.
 if (nativeHere) {
   const again = setInterval(() => {
-    if (bridge.state !== "ready") return;
+    // A project tab opened behind (tabs coming back at launch) waits until it's in front: only the front tab plays.
+    if (bridge.state !== "ready" || !tabs.front()) return;
     clearInterval(again);
     void setPlaybackEngine("native");
   }, 500);
@@ -9117,7 +9308,7 @@ if (inApp && !REVIEW) {
       }
       return n;
     },
-    openAsNew: () => openAsNewSong(song, f, (id) => void switchProject(id)),
+    openAsNew: () => openAsNewSong(song, f, (id) => openProjectTab(id)),
     ask: (o) => askConfirm(o),
     say: toast,
   }, song, f.name);
@@ -9125,11 +9316,11 @@ if (inApp && !REVIEW) {
   // Opened from the Finder, Open Recent or the Dock: the loader shows from the moment there's a file (Leo 2026-11-28,
   // "ui feedback"), and the project opens in this page, no reload ("cant be in place?"; switchProject).
   const take = async () => {
-    if (opening || bridge.state !== "ready") return;
+    if (opening || bridge.state !== "ready" || !tabs.front()) return; // a tab behind leaves files to the one in front
     opening = true;
     const busy = (on: boolean) => { if (!switching) { st.loading = on; ui.bump(); } };
     try {
-      await takeOpens(bridge, project, (id) => { if (id !== project) void switchProject(id); }, toast,
+      await takeOpens(bridge, project, (id) => { if (id !== project) openProjectTab(id); }, toast,
         (song, f) => { busy(false); return mergeFile(song, f); }, busy);
     } finally {
       opening = false;
@@ -9263,7 +9454,7 @@ async function folderEdits(p: string, token: string, changed: boolean, audio: st
       }
       return n;
     },
-    openAsNew: () => openAsNewSong(parts, { token, name: collab?.info?.name ?? "Project", audio }, (id) => void switchProject(id)),
+    openAsNew: () => openAsNewSong(parts, { token, name: collab?.info?.name ?? "Project", audio }, (id) => openProjectTab(id)),
     ask: (o) => askConfirm(o),
     say: toast,
     agentIcon: (n) => { const v = model.meta.get(`agentIcon:${n}`); return typeof v === "string" && /^data:image\/(svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : null; },
@@ -9530,8 +9721,21 @@ async function deleteAlternative() {
   window.dispatchEvent(new Event("togeda:projects"));
 }
 
+/**
+ * Opens a project: in the Togeda window's tabs (Leo 2026-11-30), its own tab, or a new one right of this one; a
+ * browser, or an app without tabs, opens it in this page.
+ */
+function openProjectTab(id: string) {
+  if (id === project) return;
+  if (!inTabs) { void switchProject(id); return; }
+  tabs.open(projectUrl(id), id);
+}
+
 async function switchProject(id: string, push = true) {
   if (id === project || switching) return;
+  // Already in another tab: that tab comes to the front instead of a second copy here.
+  const other = inTabs ? tabs.list().find((t) => t.project === id && t.id !== tabs.me()) : undefined;
+  if (other) { tabs.select(other.id); return; }
   // The loader covers the window at once, from the click (ui/ProjectLoader.tsx), until the new project has drawn.
   st.loading = true;
   ui.bump();
