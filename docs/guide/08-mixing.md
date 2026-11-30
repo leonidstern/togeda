@@ -535,10 +535,9 @@ plays dry.
 ## Audio settings
 
 **Low latency, no surprises.** **Audio** in the info bar, the gauge, opens
-the Audio menu: output latency (**Low** or **Safe**), dropouts and your
-device's sample rate. Point at it to see your latency. Togeda moves to
-Safe by itself if Low drops out 3 times in 10 seconds while playing, and the
-Audio menu then says when it did. Dropouts while nothing plays don't count.
+the Audio menu: **Buffer Size** and the latency it makes, dropouts and your
+device's sample rate. Point at it to see your latency. Dropouts while nothing
+plays don't count.
 
 ![Audio menu with dropouts and plug-ins](images/audio-menu.png)
 
@@ -583,8 +582,8 @@ Togeda says so. It's there within a minute.
 - Recording works too: from another track, or from your interface's inputs
   (see below).
 
-**Dial in your latency.** In Native, **Buffer Size** takes the place of Low
-and Safe, as Pro Tools' H/W Buffer Size. It's in the Audio menu, and in
+**Dial in your latency.** **Buffer Size** is Pro Tools' H/W Buffer Size.
+It's in the Audio menu, and in
 **Audio › Buffer Size** on the menu bar: 64, 128, 256 (to start), 512,
 1024 or 2048 samples.
 
@@ -649,29 +648,6 @@ interface's direct monitoring.
 
 ![In 1-2 to In 7-8 in a track's Input](images/input-pairs.png)
 
-### Long files play from disk
-
-**Hour-long takes play as easily as loops.** A file longer than 30 seconds
-plays from its copy in your browser's storage, as Pro Tools plays from disk.
-Togeda reads the next few seconds ahead of the playhead instead of holding
-the whole file in memory.
-
-- Play starts at once, because what plays from the playhead is read while
-  you're stopped.
-- A jump while playing waits a moment for the new place to be read, as Play
-  does. What was playing goes on until then.
-- With many files at once, over about 64, Togeda reads less far ahead, so
-  they all fit.
-
- **From disk** in the Audio menu says how many files play this
-way and how fast they are read.
-
-Warped clips and Session View clips stay in memory, because they can jump
-anywhere in a file at any time. To keep every file in memory for a test, add
-`?stream=0` to the page address.
-
-![Audio menu with long files playing from disk](images/audio-menu-disk.png)
-
 ### Dropouts
 
 **Find out why it clicked.** Every dropout you hear while playing gets a **yellow mark** in the ruler's
@@ -679,13 +655,10 @@ play strip and a line in the Audio menu that says where and why, as Ardour
 marks xruns:
 
 - **The computer was too busy to keep up**: the browser's audio output ran
-  late. Close other apps or tabs, or pick **Safe**.
+  late. Close other apps or raise **Buffer Size**.
 - **Bass: plug-ins came back late (heaviest: …)**: the Togeda app returned
   that track's plug-ins too late, so it played without them for a moment. The
   heaviest plug-in on the track is named.
-- **A long file wasn't read from disk in time**: the browser's storage was
-  too slow for a moment, so that clip faded out and back in. Close other
-  tabs that use a lot of storage, or play the spot again.
 - **Audio memory full**: some clips stayed silent.
 
 Click a line to move the playhead there and play the spot again. Dropouts

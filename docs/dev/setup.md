@@ -43,8 +43,7 @@ cd edge/media && pnpm install && pnpm exec wrangler dev --local --port 8787 \
   --var APP_ORIGIN:http://localhost:5173 --var MEDIA_TOKEN_SECRET:dev
 cd services && MEDIA_TOKEN_SECRET=dev MEDIA_EDGE_URL=http://localhost:8787 \
   DAW_MEDIA=../build/daw-media PORT=8082 cargo run -p media-jobs
-# (start the api with MEDIA_TOKEN_SECRET=dev too), then open
-#   http://localhost:5173/media.html?dev_user=anna
+# (start the api with MEDIA_TOKEN_SECRET=dev too), then
 # or run the end-to-end test (starts its own edge and media-jobs):
 MEDIA_JOBS_BIN=services/target/debug/media-jobs DAW_MEDIA=build/daw-media \
   DATABASE_URL=... MEDIA_TOKEN_SECRET=dev node web/scripts/media-e2e.mjs http://localhost:4173/
@@ -226,7 +225,6 @@ RELAY_BIN=services/target/debug/relay node web/scripts/bwf-e2e.mjs http://localh
 | `/r/<song-name>-v<n>/<code>` | A reviewer's link (older ones are `/r/<token>`) |
 | `/connect` | The Session app's "Connect with Togeda" sign-in sheet |
 | `/check.html` | Staging check: cross-origin isolation, api and database health, relay, sign-in (no engine check since the Wasm engine was removed) |
-| `/media.html` | Audio pipeline check: drop files, watch them upload and verify, record a scratch take, calibrate latency; `?open=<hash>,<hash>` cold-opens blobs as a collaborator would |
 
 With the dev services, add `?dev_user=anna` (or `ben`, `carl`) to sign in
 without Supabase. `?record=1` shows the hidden recording controls.
@@ -350,8 +348,7 @@ The nightly run tests a clean copy of main (in `~/Library/Caches/togeda-nightly`
 so your own branch is never touched, and shows a notification when it's done.
 
 The browser tests are the `*-e2e.mjs` scripts the smoke job used to run, plus
-newer ones such as `streaming-e2e.mjs` (long files from disk; `BIG=1` adds
-90 minutes of audio, more than the engine's memory holds).
+newer ones such as `window-nowasm-e2e.mjs` (the window path with daw-bridge-headless).
 The scenarios (`scripts/scenarios-e2e.mjs`, `scripts/scenarios/`) are the 36
 Pro Tools and Logic workflows from the perf-test personas, plus 7 for later
 features (Import Tracks, Bring Back Tracks, Save as New Project, Protect

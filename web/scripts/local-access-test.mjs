@@ -72,8 +72,7 @@ const ok = (name, cond, detail = "") => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 
-const engine = { HEAPU8: { buffer: new ArrayBuffer(8) }, _daw_bridge_links: () => 0, _daw_bridge_link_size: () => 0 };
-const client = () => { const c = new BridgeClient(); c.attach(engine); return c; };
+const client = () => new BridgeClient();
 
 // 1. Blocked: no socket, and the page says where to allow it.
 access.state = "denied";

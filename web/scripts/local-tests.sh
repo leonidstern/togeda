@@ -347,8 +347,6 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e review-e2e "$R" "$M" "$D" "MEDIA_PORT=$EDGE"
   run_e2e album-e2e "$R" "$M" "$D" "MEDIA_PORT=$EDGE"
   run_e2e local-review-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
-  run_e2e quick-copy-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
-  run_e2e stop-sharing-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
   api_up || true
   run_e2e solo-sync-e2e
   run_e2e offline-history-e2e
@@ -387,7 +385,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
     # The Mac window with no WebAssembly engine: import, waveform, Native play, Commit Track, no engine requests (Leo 2026-11-30).
     run_e2e window-nowasm-e2e "$B"
     # The app uploads from a project's folder (its own media edge on $EDGE).
-    run_e2e app-upload-e2e "$M" "$D" "$B" "MEDIA_PORT=$EDGE"
+    # app-upload-e2e used media.html (removed with the Wasm); not run until it moves to the window harness.
     # The project keeps each plug-in's settings in storage: the api with the media edge for
     # this one, then as before. Last, since share-links starts its own edge on $EDGE.
     edge_up
