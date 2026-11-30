@@ -219,7 +219,7 @@ login** on, Togeda starts in the background without opening its window.
 ### Project tabs
 
 **Keep several projects open.** Every project you open gets its own tab in
-the row above the toolbar (on Windows, in the menu row), so the mix you're finishing and the cue you're
+the row above the toolbar, so the mix you're finishing and the cue you're
 starting are one click apart. Each tab is the whole project: its tracks,
 plug-ins, comments and history, exactly as it was when you left it.
 
@@ -246,7 +246,7 @@ project's folder. A green triangle marks the tab that plays.
 plug-ins loaded, so going back to them is instant. Older tabs fall asleep:
 their plug-ins close and their memory is free, and the tab says **Asleep**.
 Click it and it opens again, with the usual "Loading plug-ins" count. When
-your computer runs short of memory, tabs behind fall asleep sooner. A tab that is
+your Mac runs short of memory, tabs behind fall asleep sooner. A tab that is
 exporting, recording or has an agent working never falls asleep.
 
 **See what changed.** When a collaborator or an agent edits a project
@@ -324,8 +324,8 @@ you share them.
 ![The Togeda window on Windows](images/togeda-window-windows.png)
 
 - **The menu row is the title bar.** The menus (File, Edit, Clip, Track,
-  View, Transport, Audio, Window and Help, the same as on a Mac), your
-  [project tabs](#project-tabs), and **Minimize**, **Maximize** and **Close**. Drag its
+  View, Transport, Audio, Window and Help, the same as on a Mac), the
+  project's name, and **Minimize**, **Maximize** and **Close**. Drag its
   empty space to move the window, drag it to a screen edge to snap it, and
   double-click it to maximize. Press **Alt** or **F10** to open the menus
   from the keyboard, and the arrow keys to move through them.
@@ -340,10 +340,6 @@ you share them.
   Project**.
 - **Sign in to share:** **Share** opens Google's sign-in in your browser.
   Once you're signed in there, the browser hands you back to Togeda.
-- **Project tabs** work as on a Mac, in the menu row, with Ctrl in place of
-  Cmd: **Ctrl+W** closes a tab, **Ctrl+Shift+T** brings it back,
-  **Ctrl+Tab** and **Ctrl+1** to **Ctrl+8** switch. Closing the last tab is
-  **Close**.
 - **Full Screen:** **F11**, or **View › Full Screen**.
 - **Native playback:** **Audio › Playback Engine › Native** plays through
   Windows' own audio (WASAPI), shared with other apps, or with **Low Latency

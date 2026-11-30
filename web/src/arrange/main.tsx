@@ -8675,8 +8675,8 @@ if (inApp) {
   setInterval(later, 1000);
   send();
 }
-// Project tabs in the Togeda window, Mac and Windows (Leo 2026-11-30, "tabs like in figma for projects"; ../tabBar.ts,
-// bridge/src/mac/Studio.mm, bridge/src/win/Studio.cpp). Each tab is this page for one project. Only the tab in front plays: one going behind
+// Project tabs in the Togeda window on a Mac (Leo 2026-11-30, "tabs like in figma for projects"; ../tabBar.ts,
+// bridge/src/mac/Studio.mm). Each tab is this page for one project. Only the tab in front plays: one going behind
 // stops, gives up Native output and pauses its sound card clock; the one coming to the front takes them back, with
 // MIDI controllers and its project's folder. What the tab shows (name, playing, a dot when someone else edited the
 // project while it was behind) comes from here.
@@ -8716,19 +8716,14 @@ if (inTabs) {
   ui.subscribe(reportTab);
   setInterval(reportTab, 1000);
   addEventListener("togeda:renamed", reportTab);
-  // A row of its own above the toolbar on a Mac; on Windows the menu row's middle (below).
-  if (!inWinApp) mountTabBar(tabBarOpts());
-}
-function tabBarOpts(into?: HTMLElement): Parameters<typeof mountTabBar>[0] {
-  return {
+  mountTabBar({
     open: (x, y, items) => openMenu(x, y, items, false, "Tab"),
     newProject: () => menuBar.runs().get("file:new")?.(),
     extra: (t) => t.project ? [
-      { id: "tab-finder", label: inWinApp ? "Show in File Explorer" : "Show in Finder", disabled: !songFolderShown(t.project), run: () => showSongInFinder(t.project) },
+      { id: "tab-finder", label: "Show in Finder", disabled: !songFolderShown(t.project), run: () => showSongInFinder(t.project) },
       { id: "tab-agent-link", label: "Copy Link for Agent", run: () => copyAgentLink(t.project, t.name) },
     ] : [],
-    into,
-  };
+  });
 }
 // Windows: the menus are the window's own row (../winBar.ts), built as each one opens.
 if (inWinApp) {
@@ -8739,8 +8734,6 @@ if (inWinApp) {
     close: closeMenu,
     newProject: () => menuBar.runs().get("file:new")?.(),
   });
-  const slot = document.querySelector<HTMLElement>("#winbar .winbar-title");
-  if (inTabs && slot) mountTabBar(tabBarOpts(slot));
 }
 /** The Windows window's own items (./winBar.ts): Open, Open Recent, Close, Full Screen and the Window menu. */
 function winNative(i: Extract<AppMenuItem, { native: string }>): MenuEntry[] | null {
@@ -8754,16 +8747,6 @@ function winNative(i: Extract<AppMenuItem, { native: string }>): MenuEntry[] | n
         : [{ id: "win:recent:none", label: "No Recent Projects", run: () => {}, disabled: true }] }];
     }
     case "close": return [{ id: "win:close", label: "Close Window", keys: "Alt+F4", run: win.close }];
-    // Project tabs (../tabBar.ts catches their keys).
-    case "closeTab": return [{ id: "win:close-tab", label: "Close Tab", keys: "Ctrl+W", run: () => tabs.close(tabs.me()) }];
-    case "reopenTab": return [{ id: "win:reopen-tab", label: "Reopen Closed Tab", keys: "Ctrl+Shift+T", run: tabs.reopen }];
-    case "nextTab": case "prevTab": {
-      const list = tabs.list(), at = list.findIndex((t) => t.front), next = i.native === "nextTab";
-      const to = list[(at + (next ? 1 : list.length - 1)) % Math.max(1, list.length)];
-      return [{ id: `win:${i.native}`, label: next ? "Show Next Tab" : "Show Previous Tab", keys: next ? "Ctrl+Tab" : "Ctrl+Shift+Tab",
-        disabled: list.length < 2, run: () => { if (to) tabs.select(to.id); } }];
-    }
-    case "tabNumbers": return [];
     case "fullScreen": return [{ id: "win:full", label: ws.fullScreen ? "Exit Full Screen" : "Full Screen", keys: "F11", run: win.fullScreen }];
     case "minimize": return [{ id: "win:min", label: "Minimize", run: win.minimize }];
     case "zoom": return [{ id: "win:max", label: ws.maximized ? "Restore" : "Maximize", run: win.maximize }];

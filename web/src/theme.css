@@ -182,7 +182,7 @@
    window (app.ts). */
 html.in-app:not(.in-win):not(.in-tabs):not(.full-screen) :is(#toolbar, #bar) { padding-left: 84px; }
 
-/* Project tabs in the Togeda window (Leo 2026-11-30, src/tabBar.ts): on a Mac a
+/* Project tabs in the Togeda window on a Mac (Leo 2026-11-30, src/tabBar.ts): a
    32 px row above the toolbar, the window buttons at its left, one tab per open
    project. Names in full (two lines at most, never "…"), a close button on
    every tab, the front tab raised to the toolbar's grey. */
@@ -225,11 +225,6 @@ html.full-screen #tabbar { padding-left: 8px; }
 }
 #tabbar .tabbar-more:hover { background: var(--color-raised); }
 #tabbar .tabbar-mark { position: absolute; top: 4px; bottom: 4px; width: 1px; background: var(--color-accent); pointer-events: none; }
-/* Windows: the tabs in the menu row's middle (src/winBar.ts). The row's empty space still drags the window; the tabs
-   and their buttons take clicks. */
-#tabbar.inline { height: auto; min-width: 0; padding-left: 0; background: transparent; border-bottom: 0; z-index: auto; }
-#tabbar.inline .tab.front::after { display: none; }
-#tabbar.inline :is(.tab, .tabbar-new, .tabbar-more) { app-region: no-drag; -webkit-app-region: no-drag; }
 
 /* The Togeda window on Windows (bridge/src/win/Studio.cpp, Leo 2026-11-10
    rec 2a): no Windows title bar; the menu row on top is it (src/winBar.ts).

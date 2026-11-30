@@ -2026,10 +2026,6 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
         h.closeAsked = [] { postMain(closeStudioAsked); };
         h.quitAsked = [] { postMain(quitTogeda); };
         h.closed = [] { refresh(); };
-        h.confirmCloseTab = [](const std::vector<std::string>& busy, const std::string& name) {
-            const std::wstring title = L"Close \u201c" + w(name.empty() ? std::string("this project") : name) + L"\u201d?";
-            return confirmStopping(busy, title.c_str(), L"Close Tab", L"Cancel");
-        };
         const char* first = std::getenv("DAW_BRIDGE_STUDIO_PATH");  // tests: another page first
         gStudio = std::make_unique<Studio>(gAppServer->origin() + (first ? first : "/"), pid, token, o.dataDir / "WebView2", std::move(h));
         if (gWebUpdater) {

@@ -12,16 +12,12 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <cwchar>
 #include <map>
-#include <memory>
 #include <type_traits>
 
 // What the page may ask (web/src/app.ts): hello, signIn, open, checkUpdates,
 // installUpdate, and on Windows minimize, maximize, closeWindow, quit, fullScreen,
-// openDialog, openRecent, recents and flushed; and the project tabs' tabInfo,
-// tabOpen, tabSelect, tabClose, tabCloseOthers, tabCloseRight, tabReopen and
-// tabMove (each tab is its own page). Songs in a folder go through
+// openDialog, openRecent, recents and flushed. Songs in a folder go through
 // Bridge's own socket instead (core/SongFolders.h). Answers go back through
 // window.togedaApp.reply, events through window.togedaApp.event.
 
@@ -31,7 +27,7 @@ namespace {
 
 constexpr const wchar_t* kStudioClass = L"TogedaStudioWindow";
 constexpr const wchar_t* kKey = L"Software\\Togeda Bridge";
-constexpr UINT_PTR kShotTimer = 3, kSignInTimer = 4, kMemoryTimer = 5;
+constexpr UINT_PTR kFlushTimer = 1, kBusyTimer = 2, kShotTimer = 3, kSignInTimer = 4;
 constexpr int kMinW = 960, kMinH = 600;
 constexpr COLORREF kBg = RGB(22, 22, 23);  // the menu row's grey (web/src/theme.css --color-well): no white flash before the page paints
 constexpr int kResizeBand = 4;            // px at 96 dpi above the page: the window's top edge resizes there
@@ -133,59 +129,6 @@ std::wstring placementName() {
 
 }  // namespace
 
-namespace {
-
-// One project tab (Leo 2026-11-30, "tabs like in figma for projects"): its
-// own page in its own WebView2, so a project in a tab is exactly the window
-// before tabs. Only the front tab shows; asleep tabs have no page.
-struct Tab {
-    std::string id, url, name, project, color;
-    bool playing = false, changed = false;
-    unsigned long long used = 0;  // the last time it came to the front (a count, newest highest)
-    Ptr<ICoreWebView2Controller> controller;
-    Ptr<ICoreWebView2> web;
-    bool creating = false;  // its WebView2 is on the way
-    bool loaded = false;    // its page loaded once
-    std::string lastUrl;
-    std::wstring recoveredScript;  // the one-load "the page stopped" flag (sessionStorage), its id
-};
-using TabPtr = std::shared_ptr<Tab>;
-using TabRef = std::weak_ptr<Tab>;
-
-constexpr size_t kWarmTabs = 2;    // tabs behind that keep their page and plug-ins (as the Mac's)
-constexpr size_t kClosedKept = 20;  // Reopen Closed Tab goes back this far
-constexpr UINT kMemoryCheckMs = 15000;
-
-// A one-shot timer on the thread, with no window (so it still fires while the window goes).
-void after(UINT ms, std::function<void()> f) {
-    static std::map<UINT_PTR, std::function<void()>> jobs;
-    const UINT_PTR id = SetTimer(nullptr, 0, ms, [](HWND, UINT, UINT_PTR tid, DWORD) {
-        KillTimer(nullptr, tid);
-        auto it = jobs.find(tid);
-        if (it == jobs.end()) return;
-        auto job = std::move(it->second);
-        jobs.erase(it);
-        if (job) job();
-    });
-    if (id) jobs[id] = std::move(f);
-}
-
-std::string regString(const wchar_t* name) {
-    DWORD size = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, kKey, name, RRF_RT_REG_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS || size < sizeof(wchar_t)) return {};
-    std::wstring v(size / sizeof(wchar_t), L'\0');
-    if (RegGetValueW(HKEY_CURRENT_USER, kKey, name, RRF_RT_REG_SZ, nullptr, v.data(), &size) != ERROR_SUCCESS) return {};
-    v.resize(wcsnlen(v.c_str(), v.size()));
-    return toUtf8(v);
-}
-
-void regSetString(const wchar_t* name, const std::string& value) {
-    const std::wstring v = w(value);
-    RegSetKeyValueW(HKEY_CURRENT_USER, kKey, name, REG_SZ, v.c_str(), DWORD((v.size() + 1) * sizeof(wchar_t)));
-}
-
-}  // namespace
-
 struct Studio::Impl {
     Studio& self;
     std::string url, origin, pairingId, token;
@@ -193,52 +136,47 @@ struct Studio::Impl {
     Host host;
     HWND hwnd = nullptr;
     Ptr<ICoreWebView2Environment> env;
-    bool envStarting = false;
-    std::vector<TabPtr> tabs;
-    TabPtr front;
-    std::vector<nlohmann::json> closedTabs;  // {url, name, project}, newest last
-    unsigned long long useClock = 0;
-    int nextTabId = 1;
-    bool keepTabs = true;  // tests and screenshots start with one tab and leave the person's tabs alone
-    HANDLE lowMemory = nullptr;
+    Ptr<ICoreWebView2Controller> controller;
+    Ptr<ICoreWebView2> web;
+    std::string lastUrl;
+    std::wstring recoveredScript;  // the one-load "the page stopped" flag (sessionStorage), its id
+    bool recovering = false;
     bool fullScreen = false;
     WINDOWPLACEMENT beforeFull{sizeof(WINDOWPLACEMENT)};
     LONG_PTR beforeStyle = 0;
-    // Waiting for the pages.
+    // Waiting for the page.
     int nextFlush = 1;
     std::map<int, std::function<void()>> flushes;
+    std::vector<std::function<void(std::vector<std::string>)>> busies;
+    unsigned busyProbe = 0;  // the check whose answer counts: a timed out or older one is ignored
     long long signInId = 0;
-    TabRef signInTab;
     bool closing = false;
     bool startMax = false;  // the kept place was maximized
-    std::vector<std::string> commands;  // menu commands for the front page, until it has loaded
-    std::pair<std::string, std::string> pendingOpen;  // Open in Togeda before the window was made: {address, project}
+    bool loaded = false;    // the page has loaded once: commands run now
+    std::vector<std::string> commands;
 
     Impl(Studio& s) : self(s) {}
 
     void build();
-    void startEnvironment();
-    void configure(const TabPtr& tab);
+    void createWebView();
+    void configure();
     void layout();
-    void run(Tab* tab, const std::string& js, std::function<void(const std::string& result)> done = nullptr) {
-        if (!tab || !tab->web) {
+    void reply(const nlohmann::json& r) { run("window.togedaApp&&window.togedaApp.reply(" + r.dump() + ")"); }
+    void event(const nlohmann::json& e) { run("window.togedaApp&&window.togedaApp.event(" + e.dump() + ")"); }
+    void run(const std::string& js, std::function<void(const std::string& result)> done = nullptr) {
+        if (!web) {
             if (done) done("");
             return;
         }
-        tab->web->ExecuteScript(w(js).c_str(), TB_CALLBACK(ICoreWebView2ExecuteScriptCompletedHandler,
-                                                           [done](HRESULT hr, LPCWSTR result) -> HRESULT {
-                                                               if (done) done(SUCCEEDED(hr) && result ? toUtf8(result) : std::string());
-                                                               return S_OK;
-                                                           }).get());
+        web->ExecuteScript(w(js).c_str(), TB_CALLBACK(ICoreWebView2ExecuteScriptCompletedHandler,
+                                                      [done](HRESULT hr, LPCWSTR result) -> HRESULT {
+                                                          if (done) done(SUCCEEDED(hr) && result ? toUtf8(result) : std::string());
+                                                          return S_OK;
+                                                      }).get());
     }
-    void reply(Tab* tab, const nlohmann::json& r) { run(tab, "window.togedaApp&&window.togedaApp.reply(" + r.dump() + ")"); }
-    void event(Tab* tab, const nlohmann::json& e) { run(tab, "window.togedaApp&&window.togedaApp.event(" + e.dump() + ")"); }
-    void eventAll(const nlohmann::json& e) {
-        for (const auto& t : tabs) event(t.get(), e);
-    }
-    void message(const TabPtr& from, const nlohmann::json& msg);
+    void message(const nlohmann::json& msg);
     void windowState() {
-        eventAll({{"t", "window"}, {"maximized", hwnd && IsZoomed(hwnd) != 0}, {"fullScreen", fullScreen}});
+        event({{"t", "window"}, {"maximized", hwnd && IsZoomed(hwnd) != 0}, {"fullScreen", fullScreen}});
     }
     void setFullScreen(bool on);
     void savePlacement();
@@ -250,42 +188,13 @@ struct Studio::Impl {
         flushes.erase(it);
         if (f) f();
     }
-    // One page's edits on disk, then done (at most 3 s: a page that hangs mustn't hold anything up).
-    void flushOf(Tab* tab, std::function<void()> done);
-    // What closing one page would stop ("An export", "Playback"); [] when nothing, or after 2 s.
-    void busyOf(Tab* tab, std::function<void(std::vector<std::string>)> done);
-
-    // Tabs.
-    TabPtr tabOf(ICoreWebView2* web) const {
-        for (const auto& t : tabs)
-            if (t->web.get() == web) return t;
-        return nullptr;
+    void busyDone(std::vector<std::string> list) {
+        ++busyProbe;  // whatever probe was out is over; its answer, if it comes, belongs to no one
+        auto all = std::move(busies);
+        busies.clear();
+        KillTimer(hwnd, kBusyTimer);
+        for (auto& f : all) f(list);
     }
-    TabPtr tabWithId(const nlohmann::json& id) const {
-        if (!id.is_string()) return nullptr;
-        for (const auto& t : tabs)
-            if (t->id == id.get<std::string>()) return t;
-        return nullptr;
-    }
-    TabPtr newTab(const std::string& at) {
-        auto t = std::make_shared<Tab>();
-        t->id = "tab" + std::to_string(nextTabId++);
-        t->url = at;
-        return t;
-    }
-    bool ours(const std::string& u) const { return u == origin || u.rfind(origin + "/", 0) == 0; }
-    void wake(const TabPtr& tab);
-    void bringToFront(const TabPtr& tab);
-    void sleepTabsKeeping(size_t keep);
-    void drop(Tab* tab);
-    void tabsChanged();
-    void openTab(const std::string& at, const std::string& project);
-    void closeTab(const TabPtr& tab);
-    void removeTab(const TabPtr& tab);
-    void reopenClosedTab();
-    void tabMessage(const std::string& t, const nlohmann::json& msg, const TabPtr& me);
-    void checkMemory();
-
     void download(ICoreWebView2DownloadStartingEventArgs* args);
     void shot();
     static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
@@ -300,13 +209,10 @@ Studio::Studio(std::string url, std::string pairingId, std::string token, fs::pa
     impl_->token = std::move(token);
     impl_->userData = std::move(userData);
     impl_->host = std::move(host);
-    impl_->keepTabs = !std::getenv("DAW_BRIDGE_STUDIO_PATH") && !std::getenv("DAW_BRIDGE_STUDIO_SHOT");
 }
 
 Studio::~Studio() {
-    for (const auto& t : impl_->tabs)
-        if (t->controller) t->controller->Close();
-    if (impl_->lowMemory) CloseHandle(impl_->lowMemory);
+    if (impl_->controller) impl_->controller->Close();
     if (hwnd_) DestroyWindow(hwnd_);
 }
 
@@ -322,57 +228,50 @@ void Studio::show() {
         ShowWindow(hwnd_, SW_RESTORE);
     }
     SetForegroundWindow(hwnd_);
-    if (impl_->front && impl_->front->controller) impl_->front->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+    if (impl_->controller) impl_->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
 }
 
 void Studio::reloadPage() {
-    for (const auto& t : impl_->tabs)
-        if (t->web) t->web->Reload();
+    if (impl_->web) impl_->web->Reload();
 }
 
 void Studio::openPage(const std::string& path) {
-    // Its tab if it has one, else a new tab right of the front one; the other tabs keep their projects.
-    const std::string to = impl_->origin + path, project = path.rfind("/p/", 0) == 0 ? path.substr(3) : std::string();
-    if (!hwnd_) {  // not built yet: the window opens it once its tabs are back
-        impl_->pendingOpen = {to, project};
-        return;
-    }
-    impl_->openTab(to, project);
+    const std::string to = impl_->origin + path;
+    if (!impl_->web) { impl_->url = to; return; }  // not built yet: the window starts there
+    flushThen([this, to] { if (impl_->web) impl_->web->Navigate(w(to).c_str()); });
 }
 
-void Studio::updateReady(const std::string& version) { impl_->eventAll({{"t", "updateReady"}, {"version", version}}); }
+void Studio::updateReady(const std::string& version) { impl_->event({{"t", "updateReady"}, {"version", version}}); }
 
 void Studio::command(const std::string& id) {
-    if (!impl_->front || !impl_->front->loaded) return impl_->commands.push_back(id);
-    impl_->run(impl_->front.get(), "window.togedaApp&&window.togedaApp.command(" + nlohmann::json(id).dump() + ")");
+    if (!impl_->loaded) return impl_->commands.push_back(id);
+    impl_->run("window.togedaApp&&window.togedaApp.command(" + nlohmann::json(id).dump() + ")");
 }
 
 void Studio::recentsChanged() {
-    if (impl_->host.recents) impl_->eventAll({{"t", "recents"}, {"list", impl_->host.recents()}});
+    if (impl_->host.recents) impl_->event({{"t", "recents"}, {"list", impl_->host.recents()}});
 }
 
-void Studio::Impl::flushOf(Tab* tab, std::function<void()> done) {
-    if (!tab || !tab->web) return done();
-    const int n = nextFlush++;
-    flushes[n] = std::move(done);
-    run(tab, "(async()=>{try{if(window.togedaApp)await window.togedaApp.flush()}catch(e){}"
-             "window.chrome.webview.postMessage({t:'flushed',n:" +
-                 std::to_string(n) + "})})()");
-    after(3000, [this, n] { flushDone(n); });
+void Studio::flushThen(std::function<void()> done) {
+    if (!impl_->web) return done();
+    const int n = impl_->nextFlush++;
+    impl_->flushes[n] = std::move(done);
+    impl_->run("(async()=>{try{if(window.togedaApp)await window.togedaApp.flush()}catch(e){}"
+               "window.chrome.webview.postMessage({t:'flushed',n:" +
+               std::to_string(n) + "})})()");
+    // A page that hangs mustn't keep the window open: its edits are on disk within moments anyway.
+    SetTimer(hwnd_, kFlushTimer, 3000, nullptr);
 }
 
-void Studio::Impl::busyOf(Tab* tab, std::function<void(std::vector<std::string>)> done) {
-    if (!tab || !tab->web) return done({});
-    // Whichever comes first, the page's answer or 2 s, answers; the other is ignored.
-    auto once = std::make_shared<std::function<void(std::vector<std::string>)>>(std::move(done));
-    auto answer = [once](std::vector<std::string> list) {
-        if (!*once) return;
-        auto f = std::move(*once);
-        *once = nullptr;
-        f(std::move(list));
-    };
-    after(2000, [answer] { answer({}); });
-    run(tab, "JSON.stringify(window.togedaApp&&window.togedaApp.busy?window.togedaApp.busy():[])", [answer](const std::string& r) {
+void Studio::busyThen(std::function<void(std::vector<std::string>)> done) {
+    if (!impl_->web) return done({});
+    impl_->busies.push_back(std::move(done));
+    if (impl_->busies.size() > 1) return;
+    SetTimer(hwnd_, kBusyTimer, 2000, nullptr);
+    Impl* i = impl_.get();
+    const unsigned probe = ++impl_->busyProbe;
+    impl_->run("JSON.stringify(window.togedaApp&&window.togedaApp.busy?window.togedaApp.busy():[])", [i, probe](const std::string& r) {
+        if (i->busyProbe != probe) return;  // it timed out, or the window went, before this answer came
         std::vector<std::string> list;
         // ExecuteScript answers JSON: here a JSON string holding the JSON list.
         const auto outer = nlohmann::json::parse(r, nullptr, false);
@@ -380,45 +279,13 @@ void Studio::Impl::busyOf(Tab* tab, std::function<void(std::vector<std::string>)
         if (inner.is_array())
             for (const auto& x : inner)
                 if (x.is_string()) list.push_back(x.get<std::string>());
-        answer(std::move(list));
+        i->busyDone(std::move(list));
     });
-}
-
-void Studio::flushThen(std::function<void()> done) {
-    std::vector<Tab*> pages;
-    for (const auto& t : impl_->tabs)
-        if (t->web) pages.push_back(t.get());
-    if (pages.empty()) return done();
-    auto left = std::make_shared<size_t>(pages.size());
-    auto all = std::make_shared<std::function<void()>>(std::move(done));
-    for (Tab* t : pages)
-        impl_->flushOf(t, [left, all] {
-            if (--*left == 0 && *all) (*all)();
-        });
-}
-
-void Studio::busyThen(std::function<void(std::vector<std::string>)> done) {
-    std::vector<Tab*> pages;
-    for (const auto& t : impl_->tabs)
-        if (t->web) pages.push_back(t.get());
-    if (pages.empty()) return done({});
-    struct Merge {
-        size_t left;
-        std::vector<std::string> list;
-        std::function<void(std::vector<std::string>)> done;
-    };
-    auto m = std::make_shared<Merge>(Merge{pages.size(), {}, std::move(done)});
-    for (Tab* t : pages)
-        impl_->busyOf(t, [m](std::vector<std::string> list) {
-            for (auto& x : list)
-                if (std::find(m->list.begin(), m->list.end(), x) == m->list.end()) m->list.push_back(std::move(x));
-            if (--m->left == 0) m->done(std::move(m->list));
-        });
 }
 
 void Studio::signInReturned(const std::string& u) {
     if (!impl_->signInId) return;
-    if (auto t = impl_->signInTab.lock()) impl_->reply(t.get(), {{"id", impl_->signInId}, {"url", u}});
+    impl_->reply({{"id", impl_->signInId}, {"url", u}});
     impl_->signInId = 0;
     KillTimer(hwnd_, kSignInTimer);
     show();
@@ -427,253 +294,15 @@ void Studio::signInReturned(const std::string& u) {
 void Studio::closeNow() {
     if (!hwnd_) return;
     impl_->savePlacement();
-    impl_->tabsChanged();  // the tabs as they are, for the next time the window opens
     impl_->closing = true;
-    if (impl_->signInId)
-        if (auto t = impl_->signInTab.lock()) impl_->reply(t.get(), {{"id", impl_->signInId}, {"error", "canceled"}});
+    if (impl_->signInId) impl_->reply({{"id", impl_->signInId}, {"error", "canceled"}});
     impl_->signInId = 0;
-    // Nothing plays on with the window gone: the pages and their engines go with it.
-    for (const auto& t : impl_->tabs) impl_->drop(t.get());
-    impl_->tabs.clear();
-    impl_->front.reset();
-    impl_->commands.clear();
+    // Nothing plays on with the window gone: the page and its engine go with it.
+    if (impl_->controller) impl_->controller->Close();
+    impl_->controller.reset();
+    impl_->web.reset();
+    impl_->loaded = false;
     DestroyWindow(hwnd_);
-}
-
-// ---------- Tabs ----------
-//
-// The page draws the tab row (web/src/tabBar.ts, in the menu row) from the
-// list the app sends every page ("tabs", with `me`); what a tab shows comes
-// from its page ("tabInfo"). The front tab and the kWarmTabs used last keep
-// their page and plug-ins; older ones fall asleep (their WebView2 closes, so
-// their plug-ins and memory go) and open again from their address when
-// clicked. As the Mac window (mac/Studio.mm).
-
-void Studio::Impl::wake(const TabPtr& tab) {
-    if (!tab || tab->controller || tab->creating || !env || !hwnd) return;
-    tab->creating = true;
-    TabRef ref = tab;
-    const HRESULT started = env->CreateCoreWebView2Controller(
-        hwnd, TB_CALLBACK(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,
-                          [this, ref](HRESULT r, ICoreWebView2Controller* c) -> HRESULT {
-                              auto t = ref.lock();
-                              // Closed, or put to sleep, while it was on the way.
-                              if (!t || !t->creating || !hwnd) {
-                                  if (c) c->Close();
-                                  return S_OK;
-                              }
-                              t->creating = false;
-                              if (FAILED(r) || !c) {
-                                  if (t == front) self.failure_ = "WebView2 didn't open a page (" + std::to_string(unsigned(r)) + ").";
-                                  return S_OK;
-                              }
-                              t->controller = Ptr<ICoreWebView2Controller>::keep(c);
-                              t->controller->get_CoreWebView2(t->web.put());
-                              configure(t);
-                              return S_OK;
-                          })
-                  .get());
-    if (FAILED(started)) {
-        tab->creating = false;
-        if (tab == front) self.failure_ = "WebView2 didn't open a page (" + std::to_string(unsigned(started)) + ").";
-    }
-}
-
-// The tab comes to the front: its page in the window (woken if asleep), the one before behind it.
-void Studio::Impl::bringToFront(const TabPtr& tab) {
-    if (!tab) return;
-    tab->used = ++useClock;
-    tab->changed = false;
-    tab->color.clear();
-    const TabPtr was = front;
-    front = tab;
-    wake(tab);
-    if (tab->controller) {
-        tab->controller->put_IsVisible(TRUE);
-        if (hwnd && GetForegroundWindow() == hwnd) tab->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-    }
-    if (was && was != tab && was->controller) was->controller->put_IsVisible(FALSE);
-    if (hwnd) SetWindowTextW(hwnd, w(tab->name.empty() ? "Togeda" : tab->name + " - Togeda").c_str());
-    tabsChanged();
-    sleepTabsKeeping(kWarmTabs);
-}
-
-// Tabs behind beyond the `keep` used last fall asleep, oldest first; one that's exporting, recording or has an agent
-// working (the page's busy list) stays awake.
-void Studio::Impl::sleepTabsKeeping(size_t keep) {
-    std::vector<TabPtr> behind;
-    for (const auto& t : tabs)
-        if (t != front && (t->controller || t->creating)) behind.push_back(t);
-    std::sort(behind.begin(), behind.end(), [](const TabPtr& a, const TabPtr& b) { return a->used > b->used; });
-    for (size_t i = keep; i < behind.size(); i++) {
-        TabRef ref = behind[i];
-        busyOf(behind[i].get(), [this, ref](std::vector<std::string> busy) {
-            auto t = ref.lock();
-            if (!t || !busy.empty()) return;
-            flushOf(t.get(), [this, ref] {
-                auto t2 = ref.lock();
-                if (!t2 || t2 == front || !(t2->controller || t2->creating)) return;
-                drop(t2.get());
-                tabsChanged();
-            });
-        });
-    }
-}
-
-// A page goes (its tab closed or asleep): its WebView2, its process.
-void Studio::Impl::drop(Tab* tab) {
-    if (!tab) return;
-    if (tab->controller) tab->controller->Close();
-    tab->controller.reset();
-    tab->web.reset();
-    tab->creating = false;
-    tab->loaded = false;
-    tab->recoveredScript.clear();
-}
-
-// The list, to every page, and kept for the next time the window opens.
-void Studio::Impl::tabsChanged() {
-    nlohmann::json list = nlohmann::json::array(), keep = nlohmann::json::array();
-    int frontAt = 0;
-    for (size_t i = 0; i < tabs.size(); i++) {
-        const Tab& t = *tabs[i];
-        list.push_back({{"id", t.id}, {"name", t.name}, {"project", t.project}, {"front", tabs[i] == front},
-                        {"asleep", !t.controller && !t.creating}, {"playing", t.playing}, {"changed", t.changed}, {"color", t.color}});
-        keep.push_back({{"url", t.url}, {"name", t.name}, {"project", t.project}});
-        if (tabs[i] == front) frontAt = int(i);
-    }
-    for (const auto& t : tabs) event(t.get(), {{"t", "tabs"}, {"me", t->id}, {"tabs", list}});
-    if (!keepTabs || tabs.empty()) return;
-    regSetString(L"Tabs", keep.dump());
-    const DWORD f = DWORD(frontAt);
-    RegSetKeyValueW(HKEY_CURRENT_USER, kKey, L"Front Tab", REG_DWORD, &f, sizeof f);
-}
-
-// A project to open: its tab if it has one, else a new tab right of the front one.
-void Studio::Impl::openTab(const std::string& at, const std::string& project) {
-    if (!project.empty())
-        for (const auto& t : tabs)
-            if (t->project == project) return bringToFront(t);
-    if (!ours(at)) return;
-    auto t = newTab(at);
-    t->project = project;
-    auto it = front ? std::find(tabs.begin(), tabs.end(), front) : tabs.end();
-    tabs.insert(it == tabs.end() ? tabs.end() : it + 1, t);
-    bringToFront(t);
-}
-
-// Close Tab: edits on disk first; anything it would stop (an export, a take) is asked about.
-void Studio::Impl::closeTab(const TabPtr& tab) {
-    if (!tab) return;
-    // The last tab is the window: its ✕ (the app asks, and decides whether Togeda keeps running; rec 3a).
-    if (tabs.size() == 1) {
-        if (hwnd) PostMessageW(hwnd, WM_CLOSE, 0, 0);
-        return;
-    }
-    TabRef ref = tab;
-    auto go = [this, ref] {
-        auto t = ref.lock();
-        if (!t) return;
-        flushOf(t.get(), [this, ref] {
-            if (auto t2 = ref.lock()) removeTab(t2);
-        });
-    };
-    if (!tab->web) return go();
-    busyOf(tab.get(), [this, ref, go](std::vector<std::string> busy) {
-        auto t = ref.lock();
-        if (!t) return;
-        if (busy.empty() || !host.confirmCloseTab) return go();
-        // Asked outside WebView2's callback, as the save dialog is.
-        after(0, [this, ref, go, busy] {
-            auto t2 = ref.lock();
-            if (t2 && host.confirmCloseTab(busy, t2->name)) go();
-        });
-    });
-}
-
-void Studio::Impl::removeTab(const TabPtr& tab) {
-    const auto it = std::find(tabs.begin(), tabs.end(), tab);
-    if (it == tabs.end()) return;
-    closedTabs.push_back({{"url", tab->url}, {"name", tab->name}, {"project", tab->project}});
-    if (closedTabs.size() > kClosedKept) closedTabs.erase(closedTabs.begin());
-    drop(tab.get());
-    tabs.erase(it);
-    if (tabs.empty()) {
-        front.reset();
-        if (hwnd) PostMessageW(hwnd, WM_CLOSE, 0, 0);
-        return;
-    }
-    if (tab == front) {
-        TabPtr next;
-        for (const auto& x : tabs)
-            if (!next || x->used > next->used) next = x;
-        front.reset();
-        bringToFront(next);
-    } else {
-        tabsChanged();
-    }
-}
-
-void Studio::Impl::reopenClosedTab() {
-    if (closedTabs.empty()) return;
-    const nlohmann::json last = closedTabs.back();
-    closedTabs.pop_back();
-    const std::string at = last.value("url", std::string()), name = last.value("name", std::string());
-    openTab(at, last.value("project", std::string()));
-    for (const auto& t : tabs)
-        if (t->url == at && t->name.empty()) t->name = name;
-    tabsChanged();
-}
-
-// What a page asks about tabs (web/src/app.ts tabs).
-void Studio::Impl::tabMessage(const std::string& t, const nlohmann::json& msg, const TabPtr& me) {
-    const auto text = [&](const char* k) { return msg.contains(k) && msg[k].is_string() ? msg[k].get<std::string>() : std::string(); };
-    if (t == "tabInfo") {
-        bool dirty = false;
-        const std::string at = text("url");
-        if (!at.empty() && ours(at) && at != me->url) me->url = at, dirty = true;
-        if (msg.contains("name") && msg["name"].is_string() && text("name") != me->name) me->name = text("name"), dirty = true;
-        if (msg.contains("project") && msg["project"].is_string() && text("project") != me->project) me->project = text("project"), dirty = true;
-        const bool playing = msg.contains("playing") && msg["playing"].is_boolean() && msg["playing"].get<bool>();
-        if (playing != me->playing) me->playing = playing, dirty = true;
-        // Someone else's edit (a collaborator, an agent) came in while the tab was behind: its dot, in their color.
-        if (me != front && !text("changed").empty() && !me->changed) me->changed = true, me->color = text("changed"), dirty = true;
-        if (me == front && hwnd) SetWindowTextW(hwnd, w(me->name.empty() ? "Togeda" : me->name + " - Togeda").c_str());
-        if (dirty) tabsChanged();
-        return;
-    }
-    if (t == "tabOpen") {
-        if (!text("url").empty()) openTab(text("url"), text("project"));
-        return;
-    }
-    if (t == "tabReopen") return reopenClosedTab();
-    const TabPtr tab = tabWithId(msg.contains("tab") ? msg["tab"] : nlohmann::json());
-    if (!tab) return;
-    if (t == "tabSelect") {
-        bringToFront(tab);
-    } else if (t == "tabClose") {
-        closeTab(tab);
-    } else if (t == "tabCloseOthers" || t == "tabCloseRight") {
-        const bool right = t == "tabCloseRight";
-        const size_t at = size_t(std::find(tabs.begin(), tabs.end(), tab) - tabs.begin());
-        std::vector<TabPtr> go;
-        for (size_t i = 0; i < tabs.size(); i++)
-            if (tabs[i] != tab && (!right || i > at)) go.push_back(tabs[i]);
-        if (!right) bringToFront(tab);
-        for (const auto& x : go) closeTab(x);
-    } else if (t == "tabMove" && msg.contains("to") && msg["to"].is_number_integer()) {
-        const long long to = std::clamp<long long>(msg["to"].get<long long>(), 0, (long long)tabs.size() - 1);
-        tabs.erase(std::find(tabs.begin(), tabs.end(), tab));
-        tabs.insert(tabs.begin() + to, tab);
-        tabsChanged();
-    }
-}
-
-// Windows short of memory: the tabs behind fall asleep, all but the one used last.
-void Studio::Impl::checkMemory() {
-    if (!lowMemory) lowMemory = CreateMemoryResourceNotification(LowMemoryResourceNotification);
-    BOOL low = FALSE;
-    if (lowMemory && QueryMemoryResourceNotification(lowMemory, &low) && low) sleepTabsKeeping(1);
 }
 
 // ---------- The window ----------
@@ -706,29 +335,7 @@ void Studio::Impl::build() {
     // Recalculates the frame without the title bar (WM_NCCALCSIZE).
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     restorePlacement();
-    // The tabs open last time, the one in front awake and the rest asleep until clicked; tests start with one tab.
-    tabs.clear();
-    front.reset();
-    const auto saved = keepTabs ? nlohmann::json::parse(regString(L"Tabs"), nullptr, false) : nlohmann::json();
-    if (saved.is_array())
-        for (const auto& x : saved) {
-            if (!x.is_object() || !x.contains("url") || !x["url"].is_string() || !ours(x["url"].get<std::string>())) continue;
-            auto t = newTab(x["url"].get<std::string>());
-            t->name = x.value("name", std::string());
-            t->project = x.value("project", std::string());
-            tabs.push_back(t);
-        }
-    if (tabs.empty()) tabs.push_back(newTab(url));
-    DWORD frontAt = 0, n = sizeof frontAt;
-    if (!saved.is_array() || RegGetValueW(HKEY_CURRENT_USER, kKey, L"Front Tab", RRF_RT_REG_DWORD, nullptr, &frontAt, &n) != ERROR_SUCCESS ||
-        frontAt >= tabs.size())
-        frontAt = 0;
-    front = tabs[frontAt];
-    front->used = ++useClock;
-    if (!pendingOpen.first.empty()) openTab(pendingOpen.first, pendingOpen.second);
-    pendingOpen = {};
-    startEnvironment();
-    SetTimer(hwnd, kMemoryTimer, kMemoryCheckMs, nullptr);
+    createWebView();
 }
 
 void Studio::Impl::restorePlacement() {
@@ -781,19 +388,17 @@ void Studio::Impl::setFullScreen(bool on) {
         SetWindowPlacement(hwnd, &beforeFull);
         SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
     }
-    for (const auto& t : tabs) run(t.get(), std::string("document.documentElement.classList.toggle('full-screen',") + (on ? "true" : "false") + ")");
+    run(std::string("document.documentElement.classList.toggle('full-screen',") + (on ? "true" : "false") + ")");
     windowState();
 }
 
-// Every page takes the window's size (the ones behind too, so switching tabs shows no resize).
 void Studio::Impl::layout() {
-    if (!hwnd) return;
+    if (!controller || !hwnd) return;
     RECT r;
     GetClientRect(hwnd, &r);
     // The page would take the mouse at the top edge too: a thin band above it stays the window's (WM_NCHITTEST).
     if (!IsZoomed(hwnd) && !fullScreen) r.top += MulDiv(kResizeBand, dpiOf(hwnd), 96);
-    for (const auto& t : tabs)
-        if (t->controller) t->controller->put_Bounds(r);
+    controller->put_Bounds(r);
 }
 
 LRESULT CALLBACK Studio::Impl::proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -838,8 +443,7 @@ LRESULT Studio::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_MOVE:
     case WM_MOVING:
-        for (const auto& t : tabs)
-            if (t->controller) t->controller->NotifyParentWindowPositionChanged();
+        if (controller) controller->NotifyParentWindowPositionChanged();
         break;
     case WM_EXITSIZEMOVE:
         savePlacement();
@@ -856,19 +460,23 @@ LRESULT Studio::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_ACTIVATE:
-        if (LOWORD(wp) != WA_INACTIVE && front && front->controller) front->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        if (LOWORD(wp) != WA_INACTIVE && controller) controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         break;
     case WM_TIMER:
-        if (wp == kShotTimer) {
+        if (wp == kFlushTimer) {
+            KillTimer(hwnd, kFlushTimer);
+            std::vector<int> ns;
+            for (const auto& [n, f] : flushes) ns.push_back(n);
+            for (int n : ns) flushDone(n);
+        } else if (wp == kBusyTimer) {
+            busyDone({});
+        } else if (wp == kShotTimer) {
             KillTimer(hwnd, kShotTimer);
             shot();
         } else if (wp == kSignInTimer) {
             KillTimer(hwnd, kSignInTimer);
-            if (signInId)
-                if (auto t = signInTab.lock()) reply(t.get(), {{"id", signInId}, {"error", "canceled"}});
+            if (signInId) reply({{"id", signInId}, {"error", "canceled"}});
             signInId = 0;
-        } else if (wp == kMemoryTimer) {
-            checkMemory();
         }
         return 0;
     case WM_CLOSE:
@@ -876,8 +484,8 @@ LRESULT Studio::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
         if (host.closeAsked) host.closeAsked();
         return 0;
     case WM_DESTROY: {
-        KillTimer(hwnd, kMemoryTimer);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        ++busyProbe;
         hwnd = nullptr;
         self.hwnd_ = nullptr;
         const bool wasClosing = closing;
@@ -891,10 +499,7 @@ LRESULT Studio::Impl::handle(UINT msg, WPARAM wp, LPARAM lp) {
 
 // ---------- WebView2 ----------
 
-// One WebView2 environment (one browser process) for the window; each tab is a controller of it.
-void Studio::Impl::startEnvironment() {
-    if (env || envStarting) return;
-    envStarting = true;
+void Studio::Impl::createWebView() {
     // Full speed hidden, covered or minimized (Chromium otherwise slows a page
     // it can't see, and the song would drop out while Togeda is behind another
     // app; Leo 2026-11-08, "priority cpu"), and sound starts without a click,
@@ -908,33 +513,41 @@ void Studio::Impl::startEnvironment() {
         nullptr, userData.wstring().c_str(), nullptr,
         TB_CALLBACK(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,
                     [this](HRESULT result, ICoreWebView2Environment* e) -> HRESULT {
-                        envStarting = false;
                         if (FAILED(result) || !e || !hwnd) {
                             self.failure_ = "WebView2 didn't start (" + std::to_string(unsigned(result)) + ").";
                             return S_OK;
                         }
                         env = Ptr<ICoreWebView2Environment>::keep(e);
-                        if (front) bringToFront(front);
+                        const HRESULT started = env->CreateCoreWebView2Controller(
+                            hwnd, TB_CALLBACK(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,
+                                              [this](HRESULT r2, ICoreWebView2Controller* c) -> HRESULT {
+                                                  if (FAILED(r2) || !c || !hwnd) {
+                                                      self.failure_ = "WebView2 didn't open a page (" + std::to_string(unsigned(r2)) + ").";
+                                                      return S_OK;
+                                                  }
+                                                  controller = Ptr<ICoreWebView2Controller>::keep(c);
+                                                  controller->get_CoreWebView2(web.put());
+                                                  configure();
+                                                  return S_OK;
+                                              })
+                                      .get());
+                        // Refused at once: the completion above never runs, so say it here.
+                        if (FAILED(started)) self.failure_ = "WebView2 didn't open a page (" + std::to_string(unsigned(started)) + ").";
                         return S_OK;
                     })
             .get());
     if (FAILED(hr)) {
-        envStarting = false;
         self.failure_ = hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
                             ? "Microsoft Edge WebView2 isn't installed. Togeda needs it to show its window."
                             : "WebView2 didn't start (" + std::to_string(unsigned(hr)) + ").";
     }
 }
 
-void Studio::Impl::configure(const TabPtr& tab) {
-    Ptr<ICoreWebView2Controller> controller = tab->controller;
-    Ptr<ICoreWebView2> web = tab->web;
-    TabRef ref = tab;
+void Studio::Impl::configure() {
     if (auto c2 = controller.as<ICoreWebView2Controller2>(IID_ICoreWebView2Controller2))
         c2->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{255, 22, 22, 23});
     layout();
-    controller->put_IsVisible(tab == front ? TRUE : FALSE);
-    if (tab == front && hwnd && GetForegroundWindow() == hwnd) controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+    controller->put_IsVisible(TRUE);
 
     Ptr<ICoreWebView2Settings> s;
     web->get_Settings(s.put());
@@ -956,14 +569,12 @@ void Studio::Impl::configure(const TabPtr& tab) {
     if (auto s9 = s.as<ICoreWebView2Settings9>(IID_ICoreWebView2Settings9)) s9->put_IsNonClientRegionSupportEnabled(TRUE);
 
     // Before any of the page's scripts: it's the Windows window, so the page
-    // draws the menu row (web/src/winBar.ts) with the project tabs in it
-    // (`in-tabs`, web/src/tabBar.ts). The script runs before the document
-    // has its <html>, so the classes go on as soon as it's there.
-    std::string start = std::string("window.__togedaWin=true;(function(){var d=document,m=function(){return d.documentElement&&"
-                                    "(d.documentElement.classList.add('in-app','in-win','in-tabs'") +
-                        (fullScreen ? ",'full-screen'" : "") +
-                        "),true)};if(!m()){var o=new MutationObserver(function(){"
-                        "if(m())o.disconnect()});o.observe(d,{childList:true})}})();";
+    // draws the menu row (web/src/winBar.ts). The script runs before the
+    // document has its <html>, so the class goes on as soon as it's there.
+    std::string start =
+        "window.__togedaWin=true;(function(){var d=document,m=function(){return d.documentElement&&"
+        "(d.documentElement.classList.add('in-app','in-win'),true)};if(!m()){var o=new MutationObserver(function(){"
+        "if(m())o.disconnect()});o.observe(d,{childList:true})}})();";
     // The window's own pairing (Bridge::appPairing), where the page keeps a
     // browser's (web/src/arrange/bridge/client.ts STORE): no code to type.
     if (!pairingId.empty() && !token.empty()) {
@@ -977,15 +588,14 @@ void Studio::Impl::configure(const TabPtr& tab) {
     EventRegistrationToken t;
     // The page's messages: only from our own page.
     web->add_WebMessageReceived(TB_CALLBACK(ICoreWebView2WebMessageReceivedEventHandler,
-                                            [this, ref](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* a) -> HRESULT {
-                                                auto me = ref.lock();
-                                                if (!me) return S_OK;
+                                            [this](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* a) -> HRESULT {
                                                 LPWSTR src = nullptr, json = nullptr;
                                                 a->get_Source(&src);
-                                                if (!ours(take(src))) return S_OK;
+                                                const std::string from = take(src);
+                                                if (from != origin && from.rfind(origin + "/", 0) != 0) return S_OK;
                                                 if (FAILED(a->get_WebMessageAsJson(&json))) return S_OK;
                                                 const auto msg = nlohmann::json::parse(take(json), nullptr, false);
-                                                if (msg.is_object()) message(me, msg);
+                                                if (msg.is_object()) message(msg);
                                                 return S_OK;
                                             })
                                     .get(),
@@ -996,7 +606,8 @@ void Studio::Impl::configure(const TabPtr& tab) {
                                                 LPWSTR u = nullptr;
                                                 a->get_Uri(&u);
                                                 const std::string to = take(u);
-                                                if (ours(to) || to.rfind("about:", 0) == 0 || to.rfind("data:", 0) == 0 || to.rfind("blob:", 0) == 0)
+                                                if (to == origin || to.rfind(origin + "/", 0) == 0 || to.rfind("about:", 0) == 0 ||
+                                                    to.rfind("data:", 0) == 0 || to.rfind("blob:", 0) == 0)
                                                     return S_OK;
                                                 a->put_Cancel(TRUE);
                                                 openOutside(to);
@@ -1005,31 +616,27 @@ void Studio::Impl::configure(const TabPtr& tab) {
                                     .get(),
                                 &t);
     web->add_NavigationCompleted(TB_CALLBACK(ICoreWebView2NavigationCompletedEventHandler,
-                                             [this, ref](ICoreWebView2* sender, ICoreWebView2NavigationCompletedEventArgs* done) -> HRESULT {
-                                                 auto me = ref.lock();
-                                                 if (!me) return S_OK;
+                                             [this](ICoreWebView2* sender, ICoreWebView2NavigationCompletedEventArgs* done) -> HRESULT {
                                                  LPWSTR u = nullptr;
                                                  sender->get_Source(&u);
-                                                 me->lastUrl = take(u);
+                                                 lastUrl = take(u);
                                                  // The "page stopped" flag went in with this load; not the next one.
-                                                 if (!me->recoveredScript.empty() && me->web) {
-                                                     me->web->RemoveScriptToExecuteOnDocumentCreated(me->recoveredScript.c_str());
-                                                     me->recoveredScript.clear();
+                                                 if (!recoveredScript.empty()) {
+                                                     web->RemoveScriptToExecuteOnDocumentCreated(recoveredScript.c_str());
+                                                     recoveredScript.clear();
                                                  }
-                                                 if (std::getenv("DAW_BRIDGE_STUDIO_SHOT") && me == front) {
+                                                 if (std::getenv("DAW_BRIDGE_STUDIO_SHOT")) {
                                                      const char* wait = std::getenv("DAW_BRIDGE_STUDIO_SHOT_WAIT");
                                                      SetTimer(hwnd, kShotTimer, UINT((wait ? std::atof(wait) : 8) * 1000), nullptr);
                                                  }
-                                                 event(me.get(), {{"t", "window"}, {"maximized", hwnd && IsZoomed(hwnd) != 0}, {"fullScreen", fullScreen}});
+                                                 windowState();
                                                  // A failed load shows an error document, not the page: no window.togedaApp
                                                  // there to take the commands, so they wait for a load that worked. (A failed
                                                  // one doesn't unset `loaded`: a download also ends a navigation as failed.)
                                                  BOOL succeeded = TRUE;
                                                  if (done) done->get_IsSuccess(&succeeded);
                                                  if (!succeeded) return S_OK;
-                                                 me->loaded = true;
-                                                 tabsChanged();  // the new page draws the tab row
-                                                 if (me != front) return S_OK;
+                                                 loaded = true;
                                                  auto queued = std::move(commands);
                                                  commands.clear();
                                                  for (const auto& c : queued) self.command(c);
@@ -1037,19 +644,15 @@ void Studio::Impl::configure(const TabPtr& tab) {
                                              })
                                      .get(),
                                  &t);
-    // window.open and target=_blank: our own page in this tab, the rest in the browser.
+    // window.open and target=_blank: our own page in this window, the rest in the browser.
     web->add_NewWindowRequested(TB_CALLBACK(ICoreWebView2NewWindowRequestedEventHandler,
-                                            [this, ref](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* a) -> HRESULT {
+                                            [this](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* a) -> HRESULT {
                                                 LPWSTR u = nullptr;
                                                 a->get_Uri(&u);
                                                 const std::string to = take(u);
                                                 a->put_Handled(TRUE);
-                                                auto me = ref.lock();
-                                                if (to.rfind(origin + "/", 0) == 0) {
-                                                    if (me && me->web) me->web->Navigate(w(to).c_str());
-                                                } else {
-                                                    openOutside(to);
-                                                }
+                                                if (to.rfind(origin + "/", 0) == 0) web->Navigate(w(to).c_str());
+                                                else openOutside(to);
                                                 return S_OK;
                                             })
                                     .get(),
@@ -1062,50 +665,40 @@ void Studio::Impl::configure(const TabPtr& tab) {
                                                  const std::string from = take(u);
                                                  COREWEBVIEW2_PERMISSION_KIND kind{};
                                                  a->get_PermissionKind(&kind);
-                                                 const bool ok = ours(from) && (kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE ||
-                                                                                kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ ||
-                                                                                kind == COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY);
+                                                 const bool ours = from == origin || from.rfind(origin + "/", 0) == 0;
+                                                 const bool ok = ours && (kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE ||
+                                                                          kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ ||
+                                                                          kind == COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY);
                                                  a->put_State(ok ? COREWEBVIEW2_PERMISSION_STATE_ALLOW : COREWEBVIEW2_PERMISSION_STATE_DENY);
                                                  return S_OK;
                                              })
                                      .get(),
                                  &t);
-    // The page's process ended (memory, a crash): the same project opens again
-    // in its tab (its edits are on disk) and the page says so once (main.tsx reads the flag).
+    // The page's process ended (memory, a crash): the same song opens again
+    // (its edits are on disk) and the page says so once (main.tsx reads the flag).
     web->add_ProcessFailed(TB_CALLBACK(ICoreWebView2ProcessFailedEventHandler,
-                                       [this, ref](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* a) -> HRESULT {
-                                           auto me = ref.lock();
-                                           if (!me) return S_OK;
+                                       [this](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* a) -> HRESULT {
                                            COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
                                            a->get_ProcessFailedKind(&kind);
                                            if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) {
-                                               // WebView2 itself went, with every tab's page: a new one, the front tab on its
-                                               // project, the others asleep until clicked. (Each tab hears this; the first does it.)
-                                               if (!env) return S_OK;
-                                               for (const auto& x : tabs) {
-                                                   if (!x->lastUrl.empty()) x->url = x->lastUrl;
-                                                   x->controller.reset();
-                                                   x->web.reset();
-                                                   x->creating = false;
-                                                   x->loaded = false;
-                                               }
+                                               // WebView2 itself went: a new one, on the same song.
+                                               const std::string at = lastUrl.empty() ? url : lastUrl;
+                                               controller.reset();
+                                               web.reset();
                                                env.reset();
-                                               startEnvironment();
-                                               tabsChanged();
+                                               url = at;
+                                               createWebView();
                                                return S_OK;
                                            }
                                            if (kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED &&
                                                kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE)
                                                return S_OK;
-                                           if (!me->web) return S_OK;
-                                           me->web->AddScriptToExecuteOnDocumentCreated(
+                                           web->AddScriptToExecuteOnDocumentCreated(
                                                L"try{sessionStorage.setItem('togeda.recovered','1')}catch(e){}",
                                                TB_CALLBACK(ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-                                                           [this, ref](HRESULT hr, LPCWSTR id) -> HRESULT {
-                                                               auto me2 = ref.lock();
-                                                               if (!me2 || !me2->web) return S_OK;
-                                                               if (SUCCEEDED(hr) && id) me2->recoveredScript = id;
-                                                               me2->web->Navigate(w(me2->lastUrl.empty() ? me2->url : me2->lastUrl).c_str());
+                                                           [this](HRESULT hr, LPCWSTR id) -> HRESULT {
+                                                               if (SUCCEEDED(hr) && id) recoveredScript = id;
+                                                               web->Navigate(w(lastUrl.empty() ? url : lastUrl).c_str());
                                                                return S_OK;
                                                            })
                                                    .get());
@@ -1113,10 +706,9 @@ void Studio::Impl::configure(const TabPtr& tab) {
                                        })
                                .get(),
                        &t);
-    // The picture's Full Screen fills the screen (the front tab's; one behind can't ask).
+    // The picture's Full Screen fills the screen.
     web->add_ContainsFullScreenElementChanged(TB_CALLBACK(ICoreWebView2ContainsFullScreenElementChangedEventHandler,
-                                                          [this, ref](ICoreWebView2* sender, IUnknown*) -> HRESULT {
-                                                              if (ref.lock() != front) return S_OK;
+                                                          [this](ICoreWebView2* sender, IUnknown*) -> HRESULT {
                                                               BOOL on = FALSE;
                                                               sender->get_ContainsFullScreenElement(&on);
                                                               setFullScreen(on != FALSE);
@@ -1204,9 +796,8 @@ void Studio::Impl::configure(const TabPtr& tab) {
     // load ran without it (no in-win class, no pairing: the page wasn't the app's).
     web->AddScriptToExecuteOnDocumentCreated(w(start).c_str(),
                                              TB_CALLBACK(ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-                                                         [ref](HRESULT, LPCWSTR) -> HRESULT {
-                                                             auto me = ref.lock();
-                                                             if (me && me->web) me->web->Navigate(w(me->url).c_str());
+                                                         [this](HRESULT, LPCWSTR) -> HRESULT {
+                                                             if (web) web->Navigate(w(url).c_str());
                                                              return S_OK;
                                                          })
                                                  .get());
@@ -1299,20 +890,19 @@ void Studio::Impl::download(ICoreWebView2DownloadStartingEventArgs* a) {
 }
 
 // DAW_BRIDGE_STUDIO_SHOT=<file.png> (tests, guide shots): a picture of the
-// front page and a <file.png>.json of what it reports, some seconds after it loads.
+// page and a <file.png>.json of what it reports, some seconds after it loads.
 void Studio::Impl::shot() {
     const char* path = std::getenv("DAW_BRIDGE_STUDIO_SHOT");
-    if (!path || !front || !front->web) return;
+    if (!path || !web) return;
     const std::string file = path;
     Ptr<IStream> stream;
     if (SUCCEEDED(SHCreateStreamOnFileEx(w(file).c_str(), STGM_CREATE | STGM_WRITE, FILE_ATTRIBUTE_NORMAL, TRUE, nullptr, stream.put())))
-        front->web->CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, stream.get(),
-                                   TB_CALLBACK(ICoreWebView2CapturePreviewCompletedHandler, [stream](HRESULT) -> HRESULT {
-                                       stream->Commit(STGC_DEFAULT);
-                                       return S_OK;
-                                   }).get());
-    run(front.get(),
-        "JSON.stringify({url: location.href, isolated: self.crossOriginIsolated, sab: typeof SharedArrayBuffer,"
+        web->CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, stream.get(),
+                            TB_CALLBACK(ICoreWebView2CapturePreviewCompletedHandler, [stream](HRESULT) -> HRESULT {
+                                stream->Commit(STGC_DEFAULT);
+                                return S_OK;
+                            }).get());
+    run("JSON.stringify({url: location.href, isolated: self.crossOriginIsolated, sab: typeof SharedArrayBuffer,"
         " app: !!window.togedaApp, bridge: localStorage.getItem('daw.bridge') ? 'paired' : 'none',"
         " text: document.body.innerText.slice(0, 600)})",
         [file](const std::string& r) {
@@ -1323,27 +913,22 @@ void Studio::Impl::shot() {
 
 // ---------- The page's messages ----------
 
-void Studio::Impl::message(const TabPtr& from, const nlohmann::json& msg) {
+void Studio::Impl::message(const nlohmann::json& msg) {
     const std::string t = msg.value("t", std::string());
     const auto id = msg.contains("id") && msg["id"].is_number_integer() ? msg["id"].get<long long>() : 0;
     const auto text = [&](const char* k) { return msg.contains(k) && msg[k].is_string() ? msg[k].get<std::string>() : std::string(); };
-    if (t.rfind("tab", 0) == 0) return tabMessage(t, msg, from);
     if (t == "hello") {
-        reply(from.get(), {{"id", id},
-                           {"update", host.pendingUpdate ? host.pendingUpdate() : std::string()},
-                           {"recents", host.recents ? host.recents() : std::vector<std::string>{}},
-                           {"maximized", hwnd && IsZoomed(hwnd) != 0},
-                           {"tabs", true}});
-        tabsChanged();
+        reply({{"id", id},
+               {"update", host.pendingUpdate ? host.pendingUpdate() : std::string()},
+               {"recents", host.recents ? host.recents() : std::vector<std::string>{}},
+               {"maximized", hwnd && IsZoomed(hwnd) != 0}});
     } else if (t == "signIn") {
         // Google refuses sign-in inside app web views: the person's browser
         // does it and comes back on togeda://auth (the app forwards it here).
         const std::string u = text("url");
-        if (u.rfind("https://", 0) != 0) return reply(from.get(), {{"id", id}, {"error", "Couldn't start sign-in."}});
-        if (signInId)
-            if (auto was = signInTab.lock()) reply(was.get(), {{"id", signInId}, {"error", "canceled"}});
+        if (u.rfind("https://", 0) != 0) return reply({{"id", id}, {"error", "Couldn't start sign-in."}});
+        if (signInId) reply({{"id", signInId}, {"error", "canceled"}});
         signInId = id;
-        signInTab = from;
         openOutside(u);
         SetTimer(hwnd, kSignInTimer, 15 * 60 * 1000, nullptr);  // given up on: the page's button comes back
     } else if (t == "open") {
@@ -1368,7 +953,7 @@ void Studio::Impl::message(const TabPtr& from, const nlohmann::json& msg) {
     } else if (t == "openRecent") {
         if (host.openPath && !text("path").empty()) host.openPath(text("path"));
     } else if (t == "recents") {
-        reply(from.get(), {{"id", id}, {"list", host.recents ? host.recents() : std::vector<std::string>{}}});
+        reply({{"id", id}, {"list", host.recents ? host.recents() : std::vector<std::string>{}}});
     } else if (t == "flushed") {
         flushDone(msg.contains("n") && msg["n"].is_number_integer() ? msg["n"].get<int>() : 0);
     }
