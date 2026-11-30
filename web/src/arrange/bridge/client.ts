@@ -23,7 +23,7 @@ import { BRIDGE, BRIDGE_START } from "./name";
 import { keepPrint, printKey, readPrint } from "./printCache";
 import { isKit, kitFiles } from "../sampler";
 import { b64ToText } from "../plist";
-import { onSongAudio, songFolderHas } from "../songFolder";
+import { onSongAudio, songFolderHas } from "../songAudio";
 
 // The Togeda window in a test run of the Mac app says its own Bridge's port (bridge/src/mac/Studio.mm, test mode).
 const PORT = (globalThis as { __togedaBridgePort?: number }).__togedaBridgePort ?? 47800;
