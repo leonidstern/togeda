@@ -230,6 +230,9 @@ try {
     const o = await ask(app, { t: "songOpen", project: "p8", name: "Agents" });
     await ask(app, { t: "songCheck", project: "p8" });
     await new Promise((r) => setTimeout(r, 1300)); // the app's own heartbeat, once a second
+    // ...later on a busy machine (the Mac Studio's runner): up to 5 s more
+    for (const end = Date.now() + 5000; !fs.existsSync(path.join(o.folder, ".togeda-window")) && Date.now() < end;)
+      await new Promise((r) => setTimeout(r, 100));
     const old = JSON.parse(fs.readFileSync(path.join(o.folder, ".togeda-window"), "utf8"));
     ok(old.inbox === false, "a page that doesn't say it answers the inbox: the heartbeat says so (agents write as before, and warn)");
     await ask(app, { t: "songCheck", project: "p8", inbox: true });
