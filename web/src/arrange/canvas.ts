@@ -161,7 +161,8 @@ export type Scene = {
  */
 export type PictureDraw = {
   row: number; s: number; e: number; cuts: number[]; aspect: number; text: string | null;
-  thumb: (tick: number) => ImageBitmap | null;
+  /** `w` x `h`: the tile's size in device pixels, which the picture is made at. */
+  thumb: (tick: number, w: number, h: number) => ImageBitmap | null;
 };
 /** Timecode labels for the ruler's play strip, between t0 and t1, at least `minTicks` apart. */
 export type RulerTc = (t0: number, t1: number, minTicks: number) => { tick: number; label: string }[];
@@ -1394,8 +1395,9 @@ export class ArrangeCanvas {
     head.delete();
   }
 
-  // SkImages of the filmstrip's pictures, by bitmap; the oldest go first.
+  // SkImages of the filmstrip's pictures, by bitmap; the least recently drawn go first past ~32 MB.
   private thumbImages = new Map<ImageBitmap, import("canvaskit-wasm").Image | null>();
+  private thumbImagePixels = 0;
   private drawPicture(c: Canvas, pic: PictureDraw, r: Row | undefined, view: View) {
     if (!r) return;
     const ck = this.ck, p = this.paint, w = view.width;
@@ -1415,26 +1417,30 @@ export class ArrangeCanvas {
     if (x1 <= x0) return;
     p.setColor(hex(ck, C.line));
     c.drawRect(ck.LTRBRect(x0, top, x1, bottom), p);
-    // Tiles from the first frame, each as wide as the picture is at this height.
+    // Tiles from the first frame, each as wide as the picture is at this height. Each picture is made at
+    // the tile's size in device pixels and drawn on whole device pixels, so it stays sharp at 2x.
     const h = bottom - stripTop, tw = Math.max(16, h * pic.aspect), tt = tw / view.pxPerTick;
+    const d = this.dpr, dy = Math.round(stripTop * d), dh = Math.max(1, Math.round(bottom * d) - dy), dw = Math.max(1, Math.round((tw - 1) * d));
     const first = Math.max(0, Math.floor((view.scrollTick - pic.s) / tt));
     c.save();
     c.clipRect(ck.LTRBRect(x0, top, x1, bottom), ck.ClipOp.Intersect, false);
     for (let k = first; ; k++) {
       const tick = pic.s + k * tt, x = this.x(view, tick);
       if (x > x1 || tick > pic.e) break;
-      const b = pic.thumb(tick);
+      const b = pic.thumb(tick, dw, dh);
       if (!b) continue;
       let img = this.thumbImages.get(b);
       if (img === undefined) {
         try { img = ck.MakeImageFromCanvasImageSource(b); } catch { img = null; }
-        this.thumbImages.set(b, img);
-        if (this.thumbImages.size > 1000) {
+        if (img) this.thumbImagePixels += img.width() * img.height();
+        while (this.thumbImagePixels > 8_000_000 && this.thumbImages.size) {
           const [k0, old] = this.thumbImages.entries().next().value!;
+          this.thumbImagePixels -= old ? old.width() * old.height() : 0;
           old?.delete(); this.thumbImages.delete(k0);
         }
-      }
-      if (img) c.drawImageRect(img, ck.XYWHRect(0, 0, img.width(), img.height()), ck.XYWHRect(x, stripTop, tw - 1, h), p);
+      } else this.thumbImages.delete(b);
+      this.thumbImages.set(b, img);
+      if (img) c.drawImageRect(img, ck.XYWHRect(0, 0, img.width(), img.height()), ck.XYWHRect(Math.round(x * d) / d, dy / d, dw / d, dh / d), p);
     }
     // Cut marks.
     p.setColor(hex(ck, C.yellow));

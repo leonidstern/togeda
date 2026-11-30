@@ -41,8 +41,8 @@ const ACCEPT_INPUT = "video/*,.mp4,.mov,.m4v,.webm,.mkv,.svg,image/svg+xml,.html
 /** The names Link Video… takes. */
 const VIDEO_NAME = /\.(mp4|mov|m4v|webm|mkv)$/i;
 const DB = "togeda-picture";
-const THUMB_W = 128;
-const MAX_THUMBS = 900;
+/** The filmstrip's pictures are made at the tile's size in device pixels; this many pixels of them are kept (~64 MB). */
+const THUMB_PIXELS = 16_000_000;
 
 /** Chrome and Edge keep a file's handle across reloads; Safari and Firefox don't. */
 const keepsHandles = () => "showOpenFilePicker" in window;
@@ -677,6 +677,8 @@ export class PictureTrack {
     this.copyHash = null;
     for (const b of this.thumbs.values()) b.close();
     this.thumbs.clear();
+    this.thumbPixels = 0;
+    this.thumbTries.clear();
     this.worker?.terminate();
     this.worker = null;
     this.cutsDone = null;
@@ -892,40 +894,79 @@ export class PictureTrack {
   // ---------- The filmstrip ----------
 
   private thumbs = new Map<number, ImageBitmap>();
+  private thumbPixels = 0;
+  /** Failed tries per frame (seeks or pictures that didn't come). */
+  private thumbTries = new Map<number, number>();
   private wanted: number[] = [];
   private making = false;
-  /** A picture of frame `f` for the filmstrip, if made; asks for it otherwise. */
-  thumb(f: number): ImageBitmap | null {
+  /** The size the timeline draws a tile at, in device pixels: pictures are made at it, so they are drawn 1:1. */
+  private thumbW = 256;
+  private thumbH = 144;
+  /**
+   * A picture of frame `f` for the filmstrip, if made; asks for it otherwise. With a size (device pixels),
+   * a picture made at another size still shows while one at this size is made.
+   */
+  thumb(f: number, w?: number, h?: number): ImageBitmap | null {
     if (this.source === "code") return null; // a code picture has no filmstrip: its cut marks show on a plain strip
+    if (w && h) { this.thumbW = Math.min(1920, Math.max(16, Math.round(w))); this.thumbH = Math.min(1080, Math.max(9, Math.round(h))); }
     const b = this.thumbs.get(f);
-    if (b) return b;
-    if (this.state === "linked" && !this.wanted.includes(f)) { this.wanted.push(f); void this.makeThumbs(); }
-    return null;
+    if (b) { this.thumbs.delete(f); this.thumbs.set(f, b); } // the newest drawn go last
+    const fits = b && (!w || (b.width === this.thumbW && b.height === this.thumbH));
+    if (!fits && this.state === "linked" && (this.thumbTries.get(f) ?? 0) < 8 && !this.wanted.includes(f)) {
+      // What the timeline drew last is made first; older asks are dropped when it moves on.
+      if (this.wanted.push(f) > 120) this.wanted.shift();
+      void this.makeThumbs();
+    }
+    return b ?? null;
   }
-  /** What the timeline drew last asks first: older asks are dropped when it moves on. */
-  thumbsDrawn() { if (this.wanted.length > 60) this.wanted.splice(0, this.wanted.length - 60); }
   onThumb: () => void = () => {};
   private async makeThumbs() {
     if (this.making) return;
     this.making = true;
     const v = this.thumbEl, rate = this.model.videoRate().fps;
+    let missed = false;
     try {
       while (this.wanted.length && this.url) {
-        const f = this.wanted.pop()!;
-        if (this.thumbs.has(f)) continue;
-        await new Promise<void>((ok) => {
-          const t = setTimeout(ok, 3000);
-          v.onseeked = () => { clearTimeout(t); ok(); };
-          v.currentTime = Math.max(0, (f + 0.5) / rate);
-        });
-        if (!v.videoWidth || !this.url) continue;
-        const b = await createImageBitmap(v, { resizeWidth: THUMB_W, resizeHeight: Math.max(1, Math.round((THUMB_W * v.videoHeight) / v.videoWidth)), resizeQuality: "medium" }).catch(() => null);
-        if (!b) continue;
+        const f = this.wanted.pop()!, w = this.thumbW, h = this.thumbH;
+        const had = this.thumbs.get(f);
+        if (had && had.width === w && had.height === h) continue;
+        const b = await this.grab(v, Math.max(0, (f + 0.5) / rate), 0.4 / rate, w, h);
+        if (!this.url) break;
+        if (!b) {
+          // Seeks after a while paused can be slow or come back without a picture (the browser let the
+          // decoder go): try again a few times rather than leave the tile empty until the next scroll.
+          const n = (this.thumbTries.get(f) ?? 0) + 1;
+          this.thumbTries.set(f, n);
+          if (n < 4) this.wanted.unshift(f); else missed = true;
+          continue;
+        }
+        this.thumbTries.delete(f);
+        const old = this.thumbs.get(f);
+        if (old) { this.thumbs.delete(f); this.thumbPixels -= old.width * old.height; old.close(); }
         this.thumbs.set(f, b);
-        if (this.thumbs.size > MAX_THUMBS) { const [k, old] = this.thumbs.entries().next().value!; this.thumbs.delete(k); old.close(); }
+        this.thumbPixels += w * h;
+        while (this.thumbPixels > THUMB_PIXELS && this.thumbs.size > 1) {
+          const [k, o] = this.thumbs.entries().next().value!;
+          this.thumbs.delete(k); this.thumbPixels -= o.width * o.height; o.close();
+        }
         this.onThumb();
       }
     } finally { this.making = false; }
+    // Frames that failed four times in a row are asked again by a draw a second from now, up to 8 tries in all.
+    if (missed) setTimeout(() => this.onThumb(), 1000);
+  }
+  /** The frame at `t` seconds of `v` as a w x h picture, or null when the seek or its picture didn't come. */
+  private async grab(v: HTMLVideoElement, t: number, near: number, w: number, h: number): Promise<ImageBitmap | null> {
+    const until = async (done: () => boolean, ms: number) => {
+      for (const end = performance.now() + ms; !done(); await new Promise((ok) => setTimeout(ok, 20))) if (performance.now() > end) return false;
+      return true;
+    };
+    if (!(await until(() => v.readyState >= 1, 5000))) return null;
+    if (Number.isFinite(v.duration)) t = Math.min(t, Math.max(0, v.duration - 0.001)); // the last tile's frame
+    if (v.seeking || Math.abs(v.currentTime - t) > near) v.currentTime = t;
+    // The picture can come a moment after "seeked": wait for both.
+    if (!(await until(() => !v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - t) <= near, 5000)) || !v.videoWidth) return null;
+    return createImageBitmap(v, { resizeWidth: w, resizeHeight: h, resizeQuality: "high" }).catch(() => null);
   }
 
   // ---------- The window ----------
