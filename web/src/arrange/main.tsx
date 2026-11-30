@@ -109,7 +109,7 @@ import { readPcm, soundTracks } from "./mov";
 import { spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
 import { createTempoEdit } from "./tempoEdit";
-import { energyBars, LINES, locksIn, notesWords, readPagePlan } from "./plan";
+import { energyBars, LINES, locksIn, readPagePlan } from "./plan";
 import { createPlanEdit } from "./planEdit";
 import { alikeIn, bestLoops, placeLoop } from "./loopPlace";
 import type { LoopFound } from "./loops";
@@ -409,19 +409,26 @@ const newPlanEdit = () => createPlanEdit({
   invalidate: (m) => { if (scene) scene.plan = planEdit.draw(rows); invalidate(m); }, toast: (t) => toast(t),
   playhead: () => playheadTick(), playing: () => engine.playing(), agentColor: () => personColor("Claude"),
   ask: (from, to) => askClaude(from, to), working: (thread) => agentWorking(thread),
-  words: () => openWords(),
+  words: (word?: string) => openWords(word),
 });
 /**
  * The Words list (words rec 3): opens Notes and, when it has none, adds a "Words" list to the end for the person's
  * own meanings ("dark: low end up, nothing bright over 8 kHz"); agents read it with `togeda plan`.
  */
-function openWords() {
+function openWords(word?: string) {
   if (!collab) return;
-  const cur = model.notes();
-  if (canEdit() && !notesWords(cur).length && !/^\s*(#+\s*)?words\s*:?\s*$/im.test(cur)) {
+  const cur = model.notes(), w = word?.toLowerCase();
+  const head = /^\s*(#+\s*)?words\s*:?\s*$/im.exec(cur);
+  if (canEdit() && !head) {
     const gap = !cur ? "" : cur.endsWith("\n\n") ? "" : cur.endsWith("\n") ? "\n" : "\n\n";
     model.doc.commit();
-    model.spliceNotes(cur.length, 0, `${gap}Words\ndark: what dark means to you\n`);
+    model.spliceNotes(cur.length, 0, `${gap}Words\n${w ? `${w}: ` : "dark: what dark means to you"}\n`);
+    model.doc.commit({ origin: QUIET.notes });
+  } else if (canEdit() && head && w && !new RegExp(`^\\s*(?:[-•*]\\s*)?${w}\\s*:`, "im").test(cur)) {
+    // "Define Tension…" from the line (Leo 2026-11-30, "2"): a "tension: " line ready under the Words heading.
+    const at = head.index + head[0].length + (cur[head.index + head[0].length] === "\n" ? 1 : 0);
+    model.doc.commit();
+    model.spliceNotes(at, 0, `${w}: \n`);
     model.doc.commit({ origin: QUIET.notes });
   }
   if (collab.panel !== "comments") collab.togglePanel("comments");

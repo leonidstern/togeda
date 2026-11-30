@@ -26,7 +26,7 @@ export type PlanDeps = {
   /** Whether an agent still works on a thread. */
   working: (thread: string) => boolean;
   /** Opens the Words list in Notes (what the person's words mean). */
-  words: () => void;
+  words: (word?: string) => void;
 };
 
 /** The Plan row's height: sections, marks, then the tension line. */
@@ -334,6 +334,8 @@ export function createPlanEdit(d: PlanDeps) {
       "-",
     ];
     if (i !== null) items.push({ id: "plan-point-delete", label: `Delete ${LINES[p.line].label} Point`, edit: true, run: () => removePoint(i) });
+    // On the line: what this line's word means to the person (Leo 2026-11-30, "2" on "words or vibes or tension").
+    if (r && zone(r, y) === "line") items.push({ id: "plan-define-line", label: `Define ${LINES[p.line].label}…`, run: () => d.words(LINES[p.line].label.toLowerCase()) });
     items.push(m ? { id: "plan-mark", label: `Edit "${m.text}"…`, edit: true, run: () => void editMark(m.bar) }
       : { id: "plan-mark", label: `Write What Changes at Bar ${pFloor(bar)}…`, edit: true, run: () => void editMark(bar) });
     if (m) items.push({ id: "plan-mark-delete", label: `Delete "${m.text}"`, edit: true, run: () => writePlan(model, (q) => { q.marks = p.marks.filter((k) => k.bar !== m.bar); }) });

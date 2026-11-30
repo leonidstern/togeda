@@ -315,6 +315,8 @@ everyone, so show Claude what it means to you.
 
 - **Define Words for Claude…** opens a **Words** list in Notes. Write one word
   a line, such as "dark: low end up, nothing bright over 8 kHz".
+- Right-click on the line for **Define Tension…** (or Density, Brightness): it
+  adds a "tension:" line to that list, ready for what tension means to you.
 - **Keep** and **Revert** on Claude's edits teach it too. Togeda remembers the
   words you asked with, so "more energy" learns from what you kept.
 
