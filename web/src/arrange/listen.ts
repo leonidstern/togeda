@@ -76,15 +76,19 @@ export class ListenPlayer {
     this.audio.addEventListener("error", () => { if (this.mix) void this.reopen(); });
   }
 
-  /** Counts loads: only the last one asked for changes what plays. */
+  /** Counts asks, then mixes taken: only the last one asked for changes what plays. */
+  private asked = 0;
   private serial = 0;
   /** The newest mix, or a named version's (Versions › Listen). False when a later load took over. */
   async load(version?: string): Promise<boolean> {
-    const n = ++this.serial;
+    const ask = ++this.asked;
+    let n = this.serial;
     try {
       const r = await api(`/v1/projects/${this.project}/mix${version ? `?version=${version}` : ""}`, { project: this.project, schema: newestMixReply });
-      if (n !== this.serial) return false;
-      if (version && !r.mix) return false; // that version has no mix (any more): the one playing stays
+      if (ask !== this.asked) return false;
+      // That version has no mix (any more): whatever plays or is still loading stays.
+      if (version && !r.mix) return false;
+      n = ++this.serial;
       if (this.mix) { this.audio.pause(); this.audio.removeAttribute("src"); }
       this.problem = "";
       this.resume = null;
@@ -98,7 +102,7 @@ export class ListenPlayer {
         else this.problem = "The mix can't be played: it isn't readable for you.";
       }
     } catch (e) {
-      if (n !== this.serial) return false;
+      if (ask !== this.asked || n !== this.serial) return false;
       console.warn("listen mix", e);
       this.problem = "Couldn't load the mix. Check your connection and reload the page.";
     }
