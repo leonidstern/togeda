@@ -694,6 +694,7 @@ static NSString* projectPathIn(NSString* link) {
         }
     }
     if (_linkPath && _studio) [_studio openPath:_linkPath];  // the window shows below, as when the app is opened
+    const BOOL linked = _linkPath != nil;
     _linkPath = nil;
     [self offerPendingOpens];  // song files that opened the app
     if (test && _studio) {
@@ -706,6 +707,12 @@ static NSString* projectPathIn(NSString* link) {
     [self refresh];
 
     if (snapshot) return [self snapshot];
+
+    // The window's page starts loading now, hidden, so it's ready when the window comes up below: on a plain
+    // launch (the app opened from the Dock or its icon) and on Open in Togeda's project link. Not at login, and not for
+    // other launches (a link may still say not to show it): those decide below, as before.
+    const BOOL plainLaunch = [n.userInfo[NSApplicationLaunchIsDefaultLaunchKey] boolValue];
+    if (_studio && !_loginLaunch && (plainLaunch || linked)) [_studio prepare];
 
     // Opening the app opens Togeda; at login, or opened by a browser's
     // "Open Togeda App", nothing comes up (a browser that needs pairing gets
@@ -835,9 +842,10 @@ static NSString* projectPathIn(NSString* link) {
 }
 - (NSString*)studioPendingUpdate { return _installUpdate ? ns(_updateVersion) : _webPending ? @"Togeda" : nil; }
 
-// A newer Togeda is downloaded: used at once with the window closed, else after the bar's Restart.
+// A newer Togeda is downloaded: used at once while the window hasn't been made, else after the bar's Restart
+// (a page made at launch, prepare, or behind a closed window still loads its parts from the root it started on).
 - (void)webReady:(NSString*)root {
-    if (!_studio.open) return [self useWeb:root];
+    if (!_studio.window) return [self useWeb:root];
     _webPending = root;
     [_studio updateReady:@"Togeda"];
 }

@@ -121,7 +121,11 @@ Bridge).
 
 The Mac app is **Togeda** (Leo 2026-11-08: one app, the window inside Bridge,
 on Apple's web view; Electron was turned down for its LGPL FFmpeg). It opens
-Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`):
+Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`). On a plain
+launch or Open in Togeda's project link the window and its page are made at
+once, hidden (`TBStudio prepare`), and shown 0.3 s later as before; at login
+or for other launches nothing is made until it's shown. A newer web build
+that arrives once a page runs waits for the bar's Restart (`webReady`).
 
 - `core/AppServer.cpp` serves `Contents/Resources/web` on
   `http://127.0.0.1:47801` with `web/public/_headers`' isolation headers and
