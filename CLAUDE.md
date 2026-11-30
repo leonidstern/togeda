@@ -913,6 +913,14 @@ follow, add one line here in the same PR.
   picture --attach` copies the video into the project folder's Picture/ and
   the window links it from there (Bridge `songPicture`), no Link Video…;
   edits brought in from a file are kept in the window's storage (`take`).
+  Live agent edits (Leo 2026-11-28, "do recs" on live agent edits 1, 2, 3): the window never writes its folder
+  copy over history its doc doesn't hold (the file's oplog version not <= the doc's): it imports the file's new
+  changes first, else (unreadable, another project's: no shared start, `sameProject`) keeps the file, says so and
+  stops writing (songFolder.ts `held`); the app counts a never-seen file as changed; a .togeda opened as a new
+  project is listed only once its history is stored (`seeded`, never a fresh start). Folder edits import as
+  updates, while playing at the next bar line (tempo, sections, tracks, clip places: the next section), info bar
+  "Claude: Bass −6 dB, from bar 17"; Before / After on an agent's thread plays the edit or the song without it
+  (`st.tryEdit`, any edit, while playing; not the removed A/B/C takes). Test: web/scripts/live-agent-e2e.mjs.
   Links for taste profiles (Leo 2026-11-28, "remove ytdlp"): only ever played,
   never downloaded (no yt-dlp or any downloader): up to 5 hidden muted players
   through the sites' own pages, whole tracks at 1x, measurements kept, audio

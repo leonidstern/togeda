@@ -27,6 +27,17 @@ export function revertAgentEdits(app: ReturnType<typeof useApp>, list: AgentEdit
 }
 
 /**
+ * The project as it is now without an agent's edit (Leo 2026-11-28, live agent edits 3): take A of Before / After,
+ * what the engine plays while Before is on. A copy: the edit is reverted there, never in the project.
+ */
+export function withoutEdit(model: Model, e: AgentEdit): Model {
+  const fork = model.doc.fork();
+  revertEdit(fork, e);
+  fork.commit();
+  return new Model(fork as never, "before");
+}
+
+/**
  * What an agent's edit changed, as it was before it (Before / After on its thread, Leo 2026-11-28 "can hear
  * loops on changes?"): the notes of every MIDI clip on the tracks it touched, read from the project as it was
  * just before its first commit. A clip it made plays nothing. Kept per edit.

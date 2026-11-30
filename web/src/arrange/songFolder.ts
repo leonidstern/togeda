@@ -40,8 +40,11 @@ export function onSongFolderOpen(f: (project: string) => void): void { opened = 
  * the song file changed since the app wrote it (`changed`), or another
  * writer put sounds in Audio Files (`audio`, their names). `token` reads the
  * file and those sounds as an opened file does. The page brings the edits in (main.tsx, ./songMerge.ts takeOutside).
+ * True when the open song now holds everything the file holds; false when it doesn't (the file couldn't be read,
+ * was another project's, or its edits weren't taken), and then the window never writes over the file
+ * (Leo 2026-11-28, "do recs" 0: an agent's file once lost the whole song to a window that never had its history).
  */
-export type OutsideEdits = (project: string, token: string, changed: boolean, audio: string[]) => Promise<void>;
+export type OutsideEdits = (project: string, token: string, changed: boolean, audio: string[]) => Promise<boolean>;
 
 /** Starts copying the open song to its folder; only in the Togeda window. */
 export function startSongFolder(bridge: BridgeClient, now: () => OpenSong, outside?: OutsideEdits): void {
@@ -119,7 +122,8 @@ function base64(part: Blob): Promise<string> {
   });
 }
 
-class SongFolder {
+/** Exported for web/scripts/song-file-test.mjs (a bridge stand-in); the page uses startSongFolder. */
+export class SongFolder {
   /** The project whose folder is open (Bridge answered songOpen). */
   openFor: string | null = null;
   private openName = "";
@@ -133,6 +137,8 @@ class SongFolder {
   private working = false;
   private warned = false;
 
+  /** The project whose file holds history the open song doesn't: not written over until a later look brings it in. */
+  private held: string | null = null;
   private checkOff = false; // an app without songCheck: it never answers, so only a few misses in a row say so
   private checkMisses = 0;
   constructor(private bridge: BridgeClient, private now: () => OpenSong, private outside?: OutsideEdits) {
@@ -213,7 +219,7 @@ class SongFolder {
     if (this.openFor !== s.project || this.openName !== s.name) {
       void this.run(async () => {
         const r = await this.bridge.songOpen(s.project, s.name);
-        if (this.openFor !== s.project) { this.seen = this.written = ""; this.audioAt = 0; }
+        if (this.openFor !== s.project) { this.seen = this.written = ""; this.audioAt = 0; this.held = null; }
         this.openFor = s.project;
         this.openName = s.name;
         this.have = new Set(r.have);
@@ -275,7 +281,9 @@ class SongFolder {
     this.checkMisses = 0;
     if (this.openFor !== project) return;
     if ((r.changed || r.audio.length) && r.token) {
-      await this.outside!(project, r.token, r.changed, r.audio).catch((e) => console.warn("song folder: outside edits", e));
+      const took = await this.outside!(project, r.token, r.changed, r.audio).catch((e) => { console.warn("song folder: outside edits", e); return false; });
+      // (A file whose history the song doesn't hold now isn't written over: live agent edits, "do recs" 0.)
+      if (r.changed) this.held = took ? null : project;
       if (r.audio.length) for (const h of (await this.bridge.songOpen(project, this.openName).catch(() => null))?.have ?? []) this.have.add(h);
     }
     // Agents while the window has the project open (Leo 2026-11-28, "do recs" 2 and 3): "flush" asks for the song
@@ -293,7 +301,7 @@ class SongFolder {
         } else if (it.kind === "edit") {
           // An agent's edits: answered once they're in (rec 3), the file is written right after, below.
           if (!it.token) throw new Error("no token");
-          await this.outside!(project, it.token, true, []);
+          if (!(await this.outside!(project, it.token, true, []))) throw new Error("the window didn't take it (another project's file, or one it can't read)");
           write = true;
           this.sayDirty(); // not in the file yet: an agent's next read asks for the save
         } else {
@@ -316,7 +324,7 @@ class SongFolder {
 
   private async writeSong(s: NonNullable<OpenSong>) {
     const key = this.key(s);
-    if (key === this.written) return;
+    if (key === this.written || this.held === s.project) return;
     // Every plug-in setting the song uses goes in too, so the file opens complete anywhere (./songFile.ts).
     const all = s.model.tracks().map((t) => t.id);
     const hashes = new Set(s.model.trackCopyNeeds(all).states);
