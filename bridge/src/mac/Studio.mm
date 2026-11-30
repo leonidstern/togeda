@@ -163,6 +163,10 @@ bool outsideScheme(NSURL* u) {
     return [NSString stringWithFormat:@"%@://%@:%@", _url.scheme, _url.host, _url.port];
 }
 
+- (void)prepare {
+    if (!_window) [self build];
+}
+
 - (void)show {
     if (!_window) [self build];
     if (tbHeadless()) {

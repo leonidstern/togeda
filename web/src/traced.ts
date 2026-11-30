@@ -13,13 +13,17 @@ export { pathTemplate } from "./apiPath";
 
 const BUILD = typeof document !== "undefined" ? document.querySelector<HTMLMetaElement>('meta[name="togeda-build"]')?.content ?? "dev" : "dev";
 
+/** What the page says keeps it busy (playing): the draw sense samples no frame then (arrange/main.tsx sets it). */
+export const traceBusy: { playing?: () => boolean } = {};
+const busy = () => !!traceBusy.playing?.();
+
 export const trace = createTrace(() => ({ ...browserEnv(), protocol: PROTOCOL, page: location.pathname.split("/")[1] || "home" }), BUILD);
 
 if (typeof window !== "undefined") {
   watchErrors(trace);
   watchSlow(trace);
   watchTiming(trace);
-  watchCanvas2D();
+  watchCanvas2D(3000, busy);
   watchKeys(trace);
   watchPresses(trace);
   const screen = () => [...layoutLines(), ...drawLines()];
@@ -41,8 +45,8 @@ export function traceProject(project: string) {
   unsink = trace.sink((e) => s.add(e));
   trace.event("open", { project });
 }
-/** The timeline's CanvasKit, so the trace knows what it draws (the draw sense; a sampled frame every 3 s). */
-export const traceCanvasKit = (ck: unknown) => { if (typeof window !== "undefined") watchCanvasKit(ck); };
+/** The timeline's CanvasKit, so the trace knows what it draws (the draw sense; a frame sampled about every 3 s while idle and stopped). */
+export const traceCanvasKit = (ck: unknown) => { if (typeof window !== "undefined") watchCanvasKit(ck, 3000, busy); };
 /**
  * Headless runs (agents: web/scripts/agent/, the Mac app's DAW_HEADLESS):
  * the page as text for an agent that has no screen. The app sets

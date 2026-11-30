@@ -164,7 +164,7 @@ export const modPeak = (fc: number) => 70 * Math.min(1, (fc / 1000) ** 0.35);
 export const modWeight = (fm: number, fc = 1000) => (fm <= 0 ? 0 : Math.exp(-(Math.log2(fm / modPeak(fc)) ** 2) / (2 * 0.85 ** 2)));
 
 const nextPow2 = (n: number) => 2 ** Math.ceil(Math.log2(n));
-let ASPER = 0;  // the scale that makes the reference read 1 (set on first use)
+let ASPER = 0;  // the scale that makes the reference read 1 (calibrate() sets it on first use)
 
 /**
  * Roughness of each whole second of a mono signal (asper; 0 for a clean sine, 1 for the reference: 1 kHz at a
@@ -172,7 +172,7 @@ let ASPER = 0;  // the scale that makes the reference read 1 (set on first use)
  * shorter than half a second at the end are left out.
  */
 export function roughSeconds(x: Float32Array, rate: number): number[] {
-  if (!ASPER) ASPER = 1;  // (calibrated below; the call inside calibrate() uses 1)
+  if (!ASPER) calibrate();
   const N = nextPow2(rate * 1.25), B = 2048, hop = N / B, env = 1024;
   const out: number[] = [];
   const lo = erbNumber(50), hi = erbNumber(Math.min(12000, rate * 0.45));
@@ -244,8 +244,9 @@ export function roughSeconds(x: Float32Array, rate: number): number[] {
   }
   return out.map((r) => Math.round((r / ASPER) * 100) / 100);
 }
-// The reference: 1 kHz, 100% AM at 70 Hz, 2 s at 48 kHz.
-{
+// The reference: 1 kHz, 100% AM at 70 Hz, 2 s at 48 kHz. Measured on the first roughness asked, not at
+// import (about 80 ms that every command paid). Its own pass reads with ASPER 1.
+function calibrate() {
   const rate = 48000, x = Float32Array.from({ length: 2 * rate }, (_, i) => 0.25 * (1 + Math.cos((2 * Math.PI * 70 * i) / rate)) * Math.sin((2 * Math.PI * 1000 * i) / rate));
   ASPER = 1;
   const r = roughSeconds(x, rate);

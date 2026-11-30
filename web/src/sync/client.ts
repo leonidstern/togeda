@@ -6,7 +6,7 @@
 import { EphemeralStore, LoroDoc, UndoManager, VersionVector } from "loro-crdt/web";
 import init from "loro-crdt/web/loro_wasm.js";
 import wasmUrl from "loro-crdt/web/loro_wasm_bg.wasm?url";
-import { accessToken, displayName, linkToken } from "../account";
+import { accessToken, displayName, knownDisplayName, linkToken } from "../account";
 import { PROTOCOL } from "../protocol";
 import { needReload } from "../update";
 
@@ -110,10 +110,6 @@ export interface SyncClient<P extends { colorIdx: number }> {
   close(): Promise<void>;
 }
 
-async function signIn(opts: SyncOptions): Promise<{ token: string; user: string }> {
-  if (opts.devUser) return { token: "", user: opts.devUser };
-  return { token: await accessToken(), user: await displayName() };
-}
 
 // ---------- IndexedDB (CD-61, CD-62) ----------
 
@@ -137,6 +133,15 @@ type Meta = { ackedOwn: number };
  * A project's doc as this computer's storage holds it, read only (Bring Tracks to Main and Import Tracks from a
  * project only on this computer, arrange/trackCopy.ts localSong). Null when nothing is stored.
  */
+let loroInit: Promise<unknown> | null = null;
+/**
+ * Loro's WebAssembly, fetched and compiled once: arrange/main.tsx starts it at the page's start, beside the
+ * project's own loading, and the docs below wait for it. (Two inits at once would make two instances.)
+ */
+export function loroReady(): Promise<unknown> {
+  return (loroInit ??= init({ module_or_path: wasmUrl }).catch((e: unknown) => { loroInit = null; throw e; }));
+}
+
 export async function readStored(project: string, comments = false): Promise<LoroDoc | null> {
   const db = await new Promise<IDBDatabase>((ok, err) => {
     const r = indexedDB.open(`daw-${project}${comments ? "-comments" : ""}`, 1);
@@ -175,9 +180,10 @@ function lockPeer(name: string): Promise<(() => void) | null> {
 export async function openProject<P extends { colorIdx: number }>(
   opts: SyncOptions, initial: Omit<P, "colorIdx" | "user">,
 ): Promise<SyncClient<P>> {
-  const signedIn = await signIn(opts);
-  const user = signedIn.user;
-  let token = signedIn.token;
+  // Who I am from what this browser knows (the dev user, else the kept session's name): the doc opens from
+  // IndexedDB without waiting for a token, which only the relay's join needs (fetched fresh there, sock.onopen).
+  const user = opts.devUser ?? knownDisplayName() ?? (await displayName());
+  let token = "";
   const idb: IDBDatabase = await new Promise((ok, err) => {
     const comments = opts.doc === "comments";
     const r = indexedDB.open(`daw-${opts.project}${comments ? "-comments" : ""}`, 1);
@@ -237,7 +243,7 @@ export async function openProject<P extends { colorIdx: number }>(
   const legacyPeer = retired[0] ?? peers[0];
 
   // ---------- Doc load ----------
-  await init({ module_or_path: wasmUrl });
+  await loroReady();
   const doc = new LoroDoc();
   const t0 = performance.now();
   let meta: Meta = { ackedOwn: 0 };
@@ -785,7 +791,7 @@ export async function openSnapshot<P extends { colorIdx: number }>(
   project: string, devUser: string | null, bytes: Uint8Array | ((doc: LoroDoc) => void), initial: Omit<P, "colorIdx" | "user">,
   status = "Earlier version, read-only",
 ): Promise<SyncClient<P>> {
-  await init({ module_or_path: wasmUrl });
+  await loroReady();
   const doc = new LoroDoc();
   // Bytes of a saved version, or a doc made here (a review: ../review/doc.ts).
   if (typeof bytes === "function") bytes(doc); else doc.import(bytes);

@@ -38,19 +38,22 @@ export function openInEditor(project: string, on: boolean): void {
 /**
  * Whether this page is the listen view. Never in the Togeda window, a review or a version's preview. `?edit` and
  * `?listen` pick (and remember); otherwise the last pick for this project, listen first. With a dev user (the local
- * stack and its tests) the editor stays first, so `?listen` shows this view there.
+ * stack and its tests) the editor stays first, so `?listen` shows this view there. `peek`: the answer only, nothing
+ * remembered or taken off the address (main.tsx asks before the project is known, to load the engine early or
+ * not; a share link's project, null then, is taken as listen first).
  */
-export function listenFirst(project: string, o: { review: boolean; version: string | null; dev: boolean }): boolean {
+export function listenFirst(project: string | null, o: { review: boolean; version: string | null; dev: boolean }, peek = false): boolean {
   if (inApp || o.review || o.version) return false;
   const url = new URL(location.href);
   for (const [k, on] of [["edit", true], ["listen", false]] as const) {
     if (!url.searchParams.has(k)) continue;
+    if (peek || !project) return !on;
     openInEditor(project, on);
     url.searchParams.delete(k);
     history.replaceState(history.state, "", url);
     return !on;
   }
-  return !o.dev && !editing().includes(project);
+  return !o.dev && !(project && editing().includes(project));
 }
 
 /** The mix and its <audio>: what the listen view plays, and where the comments' Listen and the keys go. */

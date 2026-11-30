@@ -169,6 +169,35 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 100 && !latencyCalls; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     expect(latencyCalls > 0 && outDelay->latency() == 2000, "a latency change comes back (" + std::to_string(outDelay->latency()) + ")");
 
+    // An output deadline (Chain::playLive on the output's thread): a block not back by then plays silence and
+    // doesn't count as a failure; its late answer is dropped, and the blocks after it line up again.
+    {
+        auto late = make(*remote, "Test:Bridge:Gain:1");
+        expect(late != nullptr, "an instance for deadlines");
+        if (late) {
+            late->setParam(0, 0.25f);  // ×0.5
+            late->paramValue(0, v, text);  // answered after the setParam: it's in
+            int silent = 0, wrong = 0, failed = 0;
+            for (int n = 0; n < 400; ++n) {
+                std::vector<float> l(frames, 0.1f), r(frames, 0.1f);
+                BlockTime d = t;
+                // Every other block with a deadline already past.
+                if (n % 2 == 0)
+                    d.deadlineNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() - 1;
+                if (!late->process(l.data(), r.data(), frames, d)) {
+                    ++failed;
+                    continue;
+                }
+                const bool zero = l[0] == 0.0f && r[frames - 1] == 0.0f;
+                const bool right = std::fabs(l[0] - 0.05f) < 1e-6f && std::fabs(r[frames - 1] - 0.05f) < 1e-6f;
+                if (zero) ++silent;
+                if (!(zero && d.deadlineNs) && !right) ++wrong;
+            }
+            expect(failed == 0 && wrong == 0, "blocks past an output deadline play silence, the others line up (" + std::to_string(silent) +
+                                                  " silent, " + std::to_string(wrong) + " wrong, " + std::to_string(failed) + " failed)");
+        }
+    }
+
     // A helper that crashes: its instance fails at once, this process goes on, a new one works.
     setenv("DAW_BRIDGE_TEST_CRASH", "5", 1);  // read by the next helper started
     setPluginProcess(PluginProcess::PerInstance);

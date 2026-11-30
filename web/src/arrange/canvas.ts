@@ -320,6 +320,17 @@ const hex = (ck: CanvasKit, c: string, a = 1) => {
   return v;
 };
 
+let ckLoad: Promise<CanvasKit> | null = null;
+/**
+ * CanvasKit and the panels' font, loaded once: main.tsx starts it at the page's start, beside the project's own
+ * loading, and ArrangeCanvas.create waits for it. The font first, so the first frame's text isn't made in a
+ * stand-in (Inter loads where there's no SF Pro).
+ */
+export function loadCanvasKit(): Promise<CanvasKit> {
+  return (ckLoad ??= Promise.all([CanvasKitInit({ locateFile: () => ckWasm }), document.fonts.load(`500 10px ${SANS}`).catch(() => {})])
+    .then(([ck]) => ck, (e: unknown) => { ckLoad = null; throw e; }));
+}
+
 export class ArrangeCanvas {
   private surface: Surface | null = null;
   /** One GL context for the canvas's life; each resize makes only a new surface. */
@@ -352,8 +363,7 @@ export class ArrangeCanvas {
   }
 
   static async create(el: HTMLCanvasElement): Promise<ArrangeCanvas> {
-    // The panels' font loaded first, so the first frame's text isn't made in a stand-in (Inter loads where there's no SF Pro).
-    const [ck] = await Promise.all([CanvasKitInit({ locateFile: () => ckWasm }), document.fonts.load(`500 10px ${SANS}`).catch(() => {})]);
+    const ck = await loadCanvasKit();
     traceCanvasKit(ck);
     const cv = new ArrangeCanvas(ck, el);
     document.fonts.addEventListener("loadingdone", () => { cv.fontsChanged(); cv.onSettled(); });

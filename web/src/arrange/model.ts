@@ -917,7 +917,8 @@ export class Model {
   /** The roots each read reads ("dt" is every Delete Time counter); a read not listed is cleared by any change. */
   private static readonly DEPS: Record<string, readonly string[]> = {
     tempoMap: ["tempo", "sigs", "meta"],
-    tracks: ["structure", "meta"], returns: ["structure", "meta"], masterTrack: ["structure", "meta"],
+    // "knobs": plug-in parameter values only (Model.knob), which only the tracks' slots read
+    tracks: ["structure", "meta", "knobs"], returns: ["structure", "meta", "knobs"], masterTrack: ["structure", "meta", "knobs"],
     routes: ["structure", "meta"],
     clips: ["clips", "dt"], clipIndex: ["clips", "dt"], files: ["files"], folders: ["folders"],
     lanes: ["clips", "dt", "tempo", "sigs", "meta"],
@@ -936,12 +937,14 @@ export class Model {
   private nodeObjs = new Map<string, Track>();
   private heard(b: LoroEventBatch) {
     const n = this.news;
-    let sound = false, tracks = false, session = false, audio = false;
+    let sound = false, tracks = false, session = false, audio = false, shape = false;
     for (const e of b.events) {
       const [root, child] = e.path;
+      const knob = Model.knob(e);
+      if (!knob) shape = true;
       if (!session && !(typeof root === "string" && Model.NOT_SESSION.has(root))) session = true;
       if (!audio && !(typeof root === "string" && !Model.AUDIO_ROOTS.has(root) && !root.startsWith("dt:"))) audio = true;
-      if (!sound && !Model.quiet(e)) sound = true;
+      if (!sound && !knob && !Model.quiet(e)) sound = true;
       if (!tracks && !(typeof root === "string" && (Model.CLIP_ROOTS.has(root) || root.startsWith("dt:")))) tracks = true;
       if (typeof root !== "string") { n.all = true; continue; }
       if (root.startsWith("dt:")) {
@@ -950,7 +953,7 @@ export class Model {
         this.shiftMemo?.set(root.slice(3), this.doc.getCounter(root).value);
         continue;
       }
-      n.roots.add(root);
+      n.roots.add(knob ? "knobs" : root);
       if (root === "clips") {
         if (child !== undefined) n.clips.add(String(child));
         else if (e.diff.type === "map") for (const k of Object.keys(e.diff.updated)) n.clips.add(k);
@@ -960,6 +963,7 @@ export class Model {
     this.heardOps = this.doc.opCount();
     this.batches++;
     if (sound) this.sounds++;
+    if (shape) this.shapes++;
     if (tracks) this.trackEdits++;
     if (session) this.sessionEdits++;
     if (audio) this.audioEdits++;
@@ -997,12 +1001,30 @@ export class Model {
     if ((root !== "clips" && root !== "structure") || child === undefined || e.path.length !== 2 || e.diff.type !== "map") return false;
     return Object.keys(e.diff.updated).every((k) => Model.QUIET_KEYS.has(k));
   }
+  /**
+   * A plug-in parameter's value and nothing else (a knob in its card or its own window, a collaborator's, their
+   * Undo): p:<id> keys of a slot map, with its "by". The plug-ins get them from the bridge's sync; the engine's
+   * snapshot, media and the timeline read none of them (a kit's padMute and padSolo are other keys: they count).
+   */
+  private static knob(e: LoroEvent): boolean {
+    const [root, , slot] = e.path;
+    if (root !== "structure" || e.path.length !== 3 || typeof slot !== "string" || !slot.startsWith("fx:") || e.diff.type !== "map") return false;
+    const keys = Object.keys(e.diff.updated);
+    return keys.length > 0 && keys.every((k) => k.startsWith("p:") || k === "by");
+  }
   private sounds = 0;
   /**
-   * Changes whenever an edit may change what plays (heard: not a rename or a
-   * recolor), or there are uncommitted writes: the engine skips the others.
+   * Changes whenever an edit may change what plays (heard: not a rename, a
+   * recolor or a plug-in parameter), or there are uncommitted writes: the
+   * engine skips the others.
    */
   soundStamp(): string { return `${this.sounds}+${this.doc.getPendingTxnLength()}`; }
+  private shapes = 0;
+  /** Changes whenever an edit changed more than plug-in parameter values (Model.knob), or there are uncommitted writes. */
+  shapeStamp(): string {
+    if (this.doc.opCount() !== this.heardOps) return `?${this.stamp()}`;
+    return `${this.shapes}+${this.doc.getPendingTxnLength()}`;
+  }
   /** Changes whenever what the doc reads as may have: for other readers' caches (session.ts). */
   stamp(): string { return `${this.doc.opCount()}+${this.doc.getPendingTxnLength()}+${this.batches}`; }
   /**
@@ -1449,6 +1471,11 @@ export class Model {
   /** Every lane with a key or points, by laneRef ("<node>/<target>"). */
   autoLanes(): Map<string, AutoLane> { return new Map(this.cached("autoLanes", () => [...this.readAuto()])); }
   autoLane(node: string, target: string): AutoLane | undefined { return this.autoLanes().get(autoRef(node, target)); }
+  /** The same object for as long as autoLanes() reads the same: a key for what's made from the lanes (automation.ts fxAutomation). */
+  autoLanesKey(): object {
+    this.cached("autoLanes", () => [...this.readAuto()]);
+    return this.memo.get("autoLanes") as object;
+  }
   /** The lane plays: Read, with points. */
   autoPlays(node: string, target: string): AutoLane | undefined {
     const l = this.autoLane(node, target);

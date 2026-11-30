@@ -3,6 +3,7 @@
 // thread; the slot list is swapped in from the main thread under a lock.
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <array>
 #include <climits>
@@ -184,8 +185,11 @@ public:
     void liveMidi(const uint8_t* d, size_t n);
     /** Stopped in Native (Leo 2026-11-29, live edits 5): one block of the chain played now, from silence, with
      *  what the controllers played, into left/right, from the audio thread. False (and nothing written) when the
-     *  chain is busy, empty or runs in the interface's cycle. Never sent on: the caller mixes it in. */
-    bool playLive(float* left, float* right, int frames);
+     *  chain is busy, empty or runs in the interface's cycle, or idle: no controller event for kLiveIdleMs, no
+     *  note held and its output silent. Never sent on: the caller mixes it in.
+     *  deadlineNs (steady_clock): plug-ins in a helper process that haven't answered by then play silence. */
+    bool playLive(float* left, float* right, int frames, int64_t deadlineNs = 0);
+    static constexpr double kLiveIdleMs = 3000;
 
 private:
     void run();
@@ -289,6 +293,17 @@ private:
     static constexpr int32_t kLiveEpoch = INT32_MIN + 1;
     int32_t livePos_ = 0;
     bool monitorBlock_ = false;  // the block being processed is playLive's: nothing is sent
+    int64_t liveDeadline_ = 0;    // playLive's deadline for its block (slotsMutex_)
+    // playLive's idle check (audio thread): a note still held after its last block, and how long it's been silent.
+    static constexpr int kLiveQuietFrames = 24000;  // 0.5 s at 48 kHz
+    bool liveHeld_ = false;
+    int liveQuiet_ = kLiveQuietFrames;
+    std::atomic<double> liveMidiAt_{-1e12};  // nowMs() of the last controller event (liveMidi)
+    std::atomic<double> liveTick_{0};        // nowMs() of the last playLive call, run or idle
+    // Whether the chain still runs (played or polled live): what came in longer ago than that is stale.
+    double liveFresh() const {
+        return std::max(lastBlock_.load(std::memory_order_relaxed), liveTick_.load(std::memory_order_relaxed));
+    }
     // A block's output (nextOut_, kept_, xf*, fadeFrom_, last_) is written after the slot lock is let go:
     // playLive skips its block meanwhile rather than reset that state under it.
     std::atomic<bool> outTail_{false};

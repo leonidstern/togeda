@@ -258,6 +258,12 @@ try {
   app.send({ t: "midiTest", port: "Togeda Test Controller", d: [0x80, 64, 0] });
   const quietNow = await app.next((m) => m.t === "nativeState" && (m.peaks[0] ?? 0) < 0.01, false, 2000).catch(() => null);
   ok(!!quietNow, "and its note-off stops it");
+  // Idle (no event for Chain::kLiveIdleMs, nothing held, silent) the chain isn't run; the next note wakes it.
+  await new Promise((r) => setTimeout(r, 3600));
+  app.send({ t: "midiTest", port: "Togeda Test Controller", d: [0x90, 64, 100] });
+  const woke = await app.next((m) => m.t === "nativeState" && !m.playing && Math.abs((m.peaks[0] ?? 0) - 0.25) < 0.01, false, 2000).catch(() => null);
+  ok(!!woke, "after it went idle, the next note plays at once");
+  app.send({ t: "midiTest", port: "Togeda Test Controller", d: [0x80, 64, 0] });
   app.send({ t: "midiThru", track: null });
 
   app.send({ t: "nativeOff" });

@@ -697,32 +697,81 @@ void Bridge::saveState() const {
 void Bridge::startScan() {
     if (scanning_ || hosts_.empty()) return;
     if (scanner_.joinable()) scanner_.join();  // the last scan has finished
+    if (catalog_.empty()) loadKnownPlugins();  // nothing listed yet: what the last scan found, until this one ends
     scanning_ = true;
     scanCancel_ = false;
     const uint64_t gen = ++scanGen_;
+    // The first scan is what a project opened at launch waits for (a plug-in the last list doesn't have); a Rescan
+    // or a page's "scan" never takes time from sound. Nothing is opened just to list it either way (Scan.cpp).
+    const bool first = !scannedOnce_;
+    scannedOnce_ = true;
+    auto left = std::make_shared<size_t>(hosts_.size());  // main thread: formats still listing
     std::weak_ptr<std::atomic<bool>> alive = alive_;
-    scanner_ = std::thread([this, alive, gen] {
-        audio_priority::background();  // plug-in scans never take time from sound (AudioPriority.h)
-        for (size_t i = 0; i < hosts_.size() && !scanCancel_; ++i) {
-            auto list = hosts_[i]->list(scanCancel_);
-            if (scanCancel_) return;
-            platform_.postMain([this, alive, gen, format = hosts_[i]->format(), list = std::move(list),
-                                skipped = hosts_[i]->skipped(), hung = hosts_[i]->hung(), last = i + 1 == hosts_.size()] {
-                if (auto a = alive.lock(); !a || !*a || gen != scanGen_) return;
-                skipped_[format] = skipped;
-                hung_[format] = hung;
-                catalog_.erase(std::remove_if(catalog_.begin(), catalog_.end(),
-                                              [&](const PluginDesc& d) { return d.format == format; }),
-                               catalog_.end());
-                catalog_.insert(catalog_.end(), list.begin(), list.end());
-                std::sort(catalog_.begin(), catalog_.end(), [](const PluginDesc& a, const PluginDesc& b) {
-                    return a.vendor != b.vendor ? a.vendor < b.vendor : a.name < b.name;
+    scanner_ = std::thread([this, alive, gen, first, left] {
+        const auto priority = [first] { first ? audio_priority::userInitiated() : audio_priority::background(); };
+        priority();
+        // The formats side by side: each lists its own files with its own helpers and cache.
+        std::vector<std::thread> each;
+        for (size_t i = 0; i < hosts_.size(); ++i)
+            each.emplace_back([this, alive, gen, left, priority, i] {
+                priority();
+                auto list = hosts_[i]->list(scanCancel_);
+                if (scanCancel_) return;
+                platform_.postMain([this, alive, gen, left, format = hosts_[i]->format(), list = std::move(list),
+                                    skipped = hosts_[i]->skipped(), hung = hosts_[i]->hung()] {
+                    if (auto a = alive.lock(); !a || !*a || gen != scanGen_) return;
+                    skipped_[format] = skipped;
+                    hung_[format] = hung;
+                    catalog_.erase(std::remove_if(catalog_.begin(), catalog_.end(),
+                                                  [&](const PluginDesc& d) { return d.format == format; }),
+                                   catalog_.end());
+                    catalog_.insert(catalog_.end(), list.begin(), list.end());
+                    std::sort(catalog_.begin(), catalog_.end(), [](const PluginDesc& a, const PluginDesc& b) {
+                        return a.vendor != b.vendor ? a.vendor < b.vendor : a.name < b.name;
+                    });
+                    if (--*left == 0) scanning_ = false;
+                    saveKnownPlugins();
+                    // Made from the last list while this format was being scanned and failed (moved, updated since):
+                    // tried again now from what the scan found.
+                    for (auto& [id, sp] : sessions_)
+                        for (auto& [track, ts] : sp->tracks)
+                            for (auto e = ts.errorPlugin.begin(); e != ts.errorPlugin.end();) {
+                                if (e->second.rfind(format + ":", 0) != 0) { ++e; continue; }
+                                ts.errors.erase(e->first);
+                                e = ts.errorPlugin.erase(e);
+                            }
+                    publishCatalog();
                 });
-                if (last) scanning_ = false;
-                publishCatalog();
             });
-        }
+        for (auto& t : each) t.join();
     });
+}
+
+void Bridge::loadKnownPlugins() {
+    const json all = json::parse(readFile(options_.dataDir / "plugin-list.json"), nullptr, false);
+    if (!all.is_object() || !all.contains("plugins") || !all["plugins"].is_array()) return;
+    for (const auto& e : all["plugins"]) {
+        if (!e.is_object()) continue;
+        PluginDesc d{str(e, "id", 1000), str(e, "format", 20), str(e, "name", 500), str(e, "vendor", 500),
+                     str(e, "version", 100), str(e, "category", 200), str(e, "tags", 1000)};
+        Host* h = hostFor(d.id);
+        if (d.id.empty() || !h || h->format() != d.format) continue;  // a format this build or run doesn't host
+        // How to make it without its scan (VST3's bundle, CLAP's file): the scan sets it again when it ends.
+        if (const std::string r = str(e, "recipe", 4000); !r.empty()) h->learn(d.id, r);
+        catalog_.push_back(std::move(d));
+    }
+}
+
+void Bridge::saveKnownPlugins() const {
+    json list = json::array();
+    for (const auto& d : catalog_) {
+        std::string recipe;
+        for (const auto& h : hosts_)
+            if (h->format() == d.format) recipe = h->recipe(d.id);
+        list.push_back({{"id", d.id}, {"format", d.format}, {"name", d.name}, {"vendor", d.vendor}, {"version", d.version},
+                        {"category", d.category}, {"tags", d.tags}, {"recipe", recipe}});
+    }
+    writeFile(options_.dataDir / "plugin-list.json", json{{"plugins", list}}.dump(-1, ' ', false, json::error_handler_t::replace));
 }
 
 void Bridge::publishCatalog() {
@@ -2156,8 +2205,25 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
                 if (h.is_string() && h.get_ref<const std::string&>().size() == 64 && plugins.size() < 10000) plugins.push_back(h.get<std::string>());
         if (t == "songParts") return send(s, {{"t", "songNeed"}, {"req", req}, {"need", songs_->partsNeed(project, plugins)}}), true;
         std::string error;
-        if (!songs_->assemble(project, str(msg, "name", 500), flag(msg, "comments"), plugins, error)) return fail("song-folder", error);
-        return send(s, {{"t", "songWritten"}, {"req", req}, {"offset", 0}, {"done", true}}), true;
+        SongFolders::Assembly a;
+        if (!songs_->startAssemble(project, str(msg, "name", 500), flag(msg, "comments"), plugins, a, error)) return fail("song-folder", error);
+        // Zipped on the songs' worker, put in place back here; the answer when it's done.
+        songJob(s.conn->id, [this, a, req] {
+            std::string err;
+            const bool built = SongFolders::buildAssembly(a, err);
+            return std::function<json()>([this, a, req, built, err]() mutable {
+                const auto failed = [&](const char* code) { return json{{"t", "error"}, {"code", code}, {"for", "songAssemble"}, {"message", err}, {"req", req}}; };
+                std::error_code ec;
+                if (!built) return failed("song-folder");
+                if (!songs_) return fs::remove(a.part, ec), err = "Togeda can't write the project file.", failed("song-folder");
+                // Another writer changed the song file while it was zipped (its settings were read from it).
+                if (songs_->changedOutside(a.project))
+                    return fs::remove(a.part, ec), err = "The project file changed outside Togeda.", failed("song-changed");
+                if (!songs_->finishAssemble(a, err)) return failed("song-folder");
+                return json{{"t", "songWritten"}, {"req", req}, {"offset", 0}, {"done", true}};
+            });
+        });
+        return true;
     }
     SongFolders::Chunk c;
     c.project = project;
@@ -2177,11 +2243,42 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         return fail("song-changed", "The project file changed outside Togeda.");
     bool done = false, skipped = false;
     std::string error;
-    if (!songs_->write(c, done, skipped, error)) return fail("song-folder", error);
+    SongFolders::Written check;
+    if (!songs_->write(c, done, skipped, error, &check)) return fail("song-folder", error);
+    if (!check.part.empty()) {  // a sound's last piece: hashed on the songs' worker, placed back here, then answered
+        const uint64_t end = c.offset + c.data.size();
+        songJob(s.conn->id, [this, check, req, end] {
+            const bool matched = sha256File(check.part) == check.hash;
+            return std::function<json()>([this, check, req, end, matched] {
+                std::string err = "Togeda can't write that audio file.";
+                if (!songs_ || !songs_->placeWritten(check, matched, err))
+                    return json{{"t", "error"}, {"code", "song-folder"}, {"for", "songWrite"}, {"message", err}, {"req", req}};
+                return json{{"t", "songWritten"}, {"req", req}, {"offset", end}, {"done", true}};
+            });
+        });
+        return true;
+    }
     json r = {{"t", "songWritten"}, {"req", req}, {"offset", c.offset + c.data.size()}};
     if (done) r["done"] = true;
     if (skipped) r["skipped"] = true;
     return send(s, r), true;
+}
+
+void Bridge::songJob(int conn, std::function<std::function<json()>()> job) {
+    if (!platform_.postMain) {  // nothing to post the answer back with: here, as before
+        const json m = job()();
+        if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, m);
+        return;
+    }
+    if (!songWork_) songWork_ = std::make_unique<SongWorker>();
+    auto onMain = onMain_;
+    songWork_->post([this, onMain, conn, job = std::move(job)] {
+        auto answer = job();
+        onMain([this, conn, answer = std::move(answer)] {
+            const json m = answer();  // also when the page is gone: the file is put in place (or cleaned up) anyway
+            if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, m);
+        });
+    });
 }
 
 // ---------- Song files opened from the Finder ----------

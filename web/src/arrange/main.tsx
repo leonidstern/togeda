@@ -19,15 +19,15 @@ import { createRoot } from "react-dom/client";
 import { api, ApiError, signedIn, signInWithGoogle, devUser as savedDevUser, knownUserId, displayName, homeUrl, openLink, projectFromUrl, projectUrl, rememberProject } from "../account";
 import { clock, reviewCard, songCard, type CardTrack } from "../shareCard";
 import { Ended } from "../ui/Ended";
-import { openProject, openSnapshot } from "../sync/client";
+import { loroReady, openProject, openSnapshot } from "../sync/client";
 import { C, PEOPLE, TRACK } from "../palette";
 import { panelSignal, signal } from "../ui/store";
 import { applyState, mountCollab, type Anchor, type Collab } from "./collab";
 import { adoptAlternative, alternativesOf, familyOf as altFamily, freeAltName, mainName, mainOf, makeAlternative } from "./alternatives";
 import { SIZE } from "../ui/sizes";
-import { ArrangeCanvas, contentY, MARKERS_H, RULER_H, rowTop, type DrawClip, type Hit, type Pin, type Row, type Scene, type View } from "./canvas";
+import { ArrangeCanvas, loadCanvasKit, contentY, MARKERS_H, RULER_H, rowTop, type DrawClip, type Hit, type Pin, type Row, type Scene, type View } from "./canvas";
 import { Overview, type OverviewData } from "./overview";
-import { Engine, dbToGain, type LocalPlayState } from "./engine";
+import { Engine, dbToGain, preloadEngine, type LocalPlayState } from "./engine";
 import { LOCATE_CUE_S } from "./streamer";
 import { fmtDb as fmtLoud, render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions, type ExportPicture } from "./export";
 import { loadFxState, storeFxState } from "./fxstates";
@@ -82,8 +82,8 @@ import { keepRollPrefs, rollPrefs } from "./rollPrefs";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
 import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
-import { agentHook, trace, traceProject } from "../traced";
-import { keepStorage, registerServiceWorker } from "../offline";
+import { agentHook, trace, traceBusy, traceProject } from "../traced";
+import { keepStorage, registerServiceWorkerLater } from "../offline";
 import { agentLinkText } from "../agentLink";
 import { moveSongFolder, onAgentAsk, onSongFolderOpen, openSongFolderNow, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
 import { agentWorking, anyAgentWorking, askAgent, canAskAgent, startAgentAsk } from "./agentAsk";
@@ -150,6 +150,12 @@ const heardClock = new SmoothClock(); // the engine's position runs on the displ
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
+// The page's WebAssembly starts loading now, beside the project's own loading (openLink, openProject): Loro's, the
+// timeline's CanvasKit and the engine (not for the listen view, which plays the mix in an <audio>). Each is still
+// awaited where it was (openProject, the canvas below).
+void loroReady().catch(() => {});
+void loadCanvasKit().catch(() => {});
+if (!listenFirst(projectFromUrl(), { review: !!REVIEW, version: params.get("version"), dev: !!devUser }, true)) preloadEngine();
 const linked = REVIEW ? "none" : await openLink();
 if (linked === "gone" || linked === "error") {
   createRoot(document.getElementById("root")!).render(<Ended text={linked === "gone"
@@ -161,7 +167,6 @@ if (!REVIEW && !projectFromUrl() && !devUser) location.replace(homeUrl());
 // A review has no project here: its own id names this page's storage (the picture's copy).
 // `let`: another project opens in this page with no reload (switchProject below, Leo 2026-10-28).
 let project = REVIEW?.data.id ?? projectFromUrl() ?? "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql
-registerServiceWorker();
 watchForUpdates();
 // Recorded and imported audio stays on this computer: ask the browser to keep it (first click, as Firefox asks the person).
 addEventListener("pointerdown", () => void keepStorage(), { once: true, capture: true });
@@ -747,6 +752,7 @@ setInterval(() => bridge.midiThru(midiTarget()), 200);
 // The tracks I'm touching play with a short lead (Leo 2026-11-29, live edits), with the plug-ins they play into: the selected track and
 // the one my controller plays (plus any with its plug-in window open, which the client adds).
 setInterval(() => {
+  if (!tabs.front()) return; // a tab behind plays nothing
   const touched = [st.selectedTrack, midiTarget()].map((t) => t && autoNode(t)).filter((t): t is string => !!t);
   bridge.focus(touched, (t) => engine.downstream([t]));
 }, 200);
@@ -2266,7 +2272,7 @@ function audioState(blob: string | null): string {
 
 let dirtyModel = true, dirtyEngine = true, dirtyPresence = false, frameQueued = false;
 // dirtyLocal: something of mine changed too, not only the doc (collaborators' edits, undo) or presence.
-let dirtyLocal = true, soundSeen = "";
+let dirtyLocal = true, soundSeen = "", shapeSeen = "";
 // dirtyScene: the scene needs building again, once, in the next frame (download progress, drag steps).
 let dirtyScene = false;
 function sceneLater() { dirtyScene = true; invalidate(false); }
@@ -2355,7 +2361,8 @@ function readHeld(): boolean {
   dirtyEngine = true;
   return true;
 }
-setInterval(() => { if (readHeld()) { dirtyModel = true; ui.bump(); invalidate(); } }, 1000);
+// (a tab behind reads it again when it comes to the front: the next second)
+setInterval(() => { if (tabs.front() && readHeld()) { dirtyModel = true; ui.bump(); invalidate(); } }, 1000);
 /**
  * The project as it's heard: without an agent's edit while its card's Before is on (take A), made again when the
  * project changed since. The engine and the plug-ins both play it (Leo 2026-11-30, "not sure if before after
@@ -2382,9 +2389,18 @@ function frame() {
   frameQueued = false;
   if (!canvas) return;
   if (dirtyModel) { if (readHeld()) ui.bump(); bridge.sync(heardModel(), project, projectName()); }
+  // Only plug-in parameter values changed (a knob, mine or a collaborator's: Model.knob): the plug-ins have them
+  // from the sync above and the panels from a bump; the engine, media and the timeline read none of them. A plug-in
+  // lane with no points draws at its parameter's value, so the lanes draw again.
+  if (dirtyModel && !dirtyLocal && !dirtyEngine && model.shapeStamp() === shapeSeen) {
+    dirtyModel = false;
+    if (scene) scene.auto = model.reading(() => autoEdit.draw(rows));
+    ui.shared();
+  }
   if (dirtyModel) {
     dirtyModel = dirtyPresence = dirtyScene = false;
     if (canEdit() && !version && sessionData.settle()) return void invalidate(); // two clips in one slot (CD-35)
+    shapeSeen = model.shapeStamp();
     const sound = model.soundStamp();
     if (sound !== soundSeen) { soundSeen = sound; dirtyEngine = true; }
     // Downloads and the picture's cut marks wait until the frame is drawn (Ardour's idle handlers).
@@ -2767,6 +2783,8 @@ trace.state(() => {
     people: others().length, keySet, snap: st.snap, nudge: st.nudge, clock: st.clock, zoom: Math.round(st.pxPerTick * 1e4) / 1e4,
   };
 });
+// The trace's draw sense samples no frame while playing (it costs a frame's worth of checks).
+traceBusy.playing = () => engine.playing();
 // What a key, press or command can change, read before and after each one (the trace's watchEffects):
 // a few short values, ids and bars only, nothing that walks the project. The playhead only while stopped
 // ("moving from" where play started or last jumped to, while playing: round 10's "→none" read as a fault,
@@ -8658,11 +8676,15 @@ function showBootProgress(boot: HTMLElement, p: OpenProgress | null) {
 
 // ---------- Canvas, engine, layout ----------
 
+// The listen view has no engine (it plays the mix in an <audio>): nothing loads, and no plug-in host attaches.
+if (LISTEN) engine.noLoad();
 [canvas] = await Promise.all([
   ArrangeCanvas.create(canvasEl),
-  engine.load().catch((e) => console.warn("engine", e)),
+  LISTEN ? null : engine.load().catch((e) => console.warn("engine", e)),
 ]);
 if (engine.module()) bridge.attach(engine.module()!);
+// The service worker keeps the app and its engine for offline use: registered once the project shows and the page is idle.
+registerServiceWorkerLater();
 // A browser paired before reconnects by itself on every load (it needs the
 // engine, so after attach); the first time is the user's click.
 if (!REVIEW && !LISTEN && PLUGINS_HERE && localStorage.getItem("daw.bridge")) void bridge.connect(true);
@@ -8951,7 +8973,8 @@ const menuBar = (() => {
   return { build, runs: () => runs, runCommand };
 })();
 if (inApp) {
-  const send = () => setMenus(menuBar.build(), (id) => (menuBar.runs().get(id) ?? (() => menuBar.runCommand(id)))());
+  // A tab behind doesn't own the menu bar (setMenus ignores it): not built either; it sends them on coming to the front.
+  const send = () => { if (tabs.front()) setMenus(menuBar.build(), (id) => (menuBar.runs().get(id) ?? (() => menuBar.runCommand(id)))()); };
   // Sent again when what they show may have changed: at most 4 times a second, and once a second
   // for what changes without a signal (the playhead's Play/Stop, the Undo name after a peer's edit).
   let queued = false;
@@ -9000,7 +9023,9 @@ if (inTabs) {
     reportTab();
   });
   ui.subscribe(reportTab);
-  setInterval(reportTab, 1000);
+  // what changes without a signal; a tab behind every 5 s (its name, a peer's dot)
+  let reports = 0;
+  setInterval(() => { if (tabs.front() || ++reports % 5 === 0) reportTab(); }, 1000);
   addEventListener("togeda:renamed", reportTab);
   mountTabBar({
     open: (x, y, items) => openMenu(x, y, items, false, "Tab"),
