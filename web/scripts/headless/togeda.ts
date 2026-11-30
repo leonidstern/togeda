@@ -7685,7 +7685,7 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
     return given.length === keyBuf.length && timingSafeEqual(given, keyBuf);
   };
   const server = createServer((req, res) => {
-    if (!allowed(req)) { res.writeHead(403, { "content-type": "text/plain; charset=utf-8" }).end("togeda serve: send the key from ~/.togeda/serve.json as X-Togeda-Key\n"); req.destroy(); return; }
+    if (!allowed(req)) { res.writeHead(403, { "content-type": "text/plain; charset=utf-8", connection: "close" }).end("togeda serve: send the key from ~/.togeda/serve.json as X-Togeda-Key\n"); return; }
     if (stopping) { res.writeHead(503, { "content-type": "text/plain; charset=utf-8" }).end("togeda serve is stopping\n"); return; }
     let body = "", queued = false;
     busy++; last = lastCommand = Date.now();
