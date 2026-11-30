@@ -105,14 +105,14 @@ import { launcherShown } from "./ui/Launcher";
 const LAUNCHER_KEY = "togeda.launcher";
 import { Launcher } from "./launcher";
 import { PictureTrack } from "./video";
-import { appReadsPictures, guideInApp, pictureInApp } from "./nativeExport";
+import { appReadsPictures, appSaves, guideInApp, pictureInApp, saveToBounced } from "./nativeExport";
 import type { Video } from "./model";
 import { framesToTc, rateLabel } from "./timecode";
 import { stampFromFile } from "./bwf";
 import { readSource, type MovSource } from "./movwrite";
 import { probeShare } from "./mp4share";
 import { readPcm, soundTracks } from "./mov";
-import { spoken } from "./voice";
+import { VoiceRecorder, spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
 import { createTempoEdit } from "./tempoEdit";
 import { energyBars, LINES, locksIn, readPagePlan } from "./plan";
@@ -247,7 +247,7 @@ function downloadOriginals() {
 }
 const newPipe = () => {
   const p = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project), quick: quickCopies, app: appUploads,
-    ...(inApp && isMac && !REVIEW ? { askAbove: { bytes: 2e9, ok: () => originalsOk(project) } } : {}) });
+    ...(inApp && isMac && !REVIEW ? { askAbove: { bytes: 2e9, ok: () => originalsOk(project) }, convert: (f: File) => bridge.convertAudio(f) } : {}) });
   p.addEventListener("originals", () => ui.bump());
   return p;
 };
@@ -694,6 +694,14 @@ const fxPanel = createPluginPanel({
   autoMove: (track, key, id, v, end) => fxAutoMove(track, key, id, v, end),
 });
 engine.warps.onChange = () => ui.bump();
+// Voice notes recorded by the app in the window (rec 16), else by the web view.
+VoiceRecorder.app = () => (inApp ? bridge.voice() : null);
+// Beats and hits found in the app when it can (rec 11, bridge core/Analyze.h), else in the page's worker.
+engine.warps.inApp = async (blob, what) => {
+  if (!inApp) return null;
+  const m = await bridge.analyze(blob, what);
+  return m?.at ? { at: m.at, bpm: m.bpm, downbeat: m.downbeat, confidence: m.confidence } : null;
+};
 drops.onChange(() => { ui.bump(); invalidate(false); });
 // MIDI controllers through Togeda Bridge (./midi/): ctx is read when a controller moves, after it's made.
 const midi = new MidiControl({
@@ -810,6 +818,12 @@ function diskWave(blob: string, a: Audio, perPeak: number, srcPerTick: number, s
   }
   return v?.pcm ? { pcm: v.pcm, from: v.from, read } : { pcm: undefined, from: undefined, read };
 }
+/** base64 of little-endian float32s (the app's levels) as floats. */
+function b64Floats(b64: string): Float32Array {
+  const bin = atob(b64), out = new Float32Array(Math.floor(bin.length / 4)), u8 = new Uint8Array(out.buffer);
+  for (let i = 0; i < out.length * 4; i++) u8[i] = bin.charCodeAt(i);
+  return out;
+}
 const stripLevels = new Map<string, { v: number; lv: Float32Array; block: number }>();
 const diskLevels = new Map<string, { v: number; lv: Float32Array | null }>();
 /** Counts the disk levels that have arrived: a Strip Silence plan made from peaks while they were read is stale then. */
@@ -819,9 +833,11 @@ function diskLevelsOf(blob: string, ch: number | null, v: number): Float32Array 
   const key = `${blob}|${ch ?? ""}`, had = diskLevels.get(key);
   if (had?.v === v) return had.lv;
   diskLevels.set(key, { v, lv: null });
-  void media.pcm(blob).then((pcm) => {
-    if (!pcm || diskLevels.get(key)?.v !== v) return;
-    diskLevels.set(key, { v, lv: levels(pcm, ch) });
+  // In the window the app reads them from the project's folder (rec 11): the page doesn't hold the whole file.
+  const fromApp = inApp ? bridge.analyze(blob, "levels", ch).then((m) => (m?.levels ? b64Floats(m.levels) : null), () => null) : Promise.resolve(null);
+  void fromApp.then(async (lv) => lv ?? await media.pcm(blob).then((pcm) => (pcm ? levels(pcm, ch) : null))).then((lv) => {
+    if (!lv || diskLevels.get(key)?.v !== v) return;
+    diskLevels.set(key, { v, lv });
     stripEpoch++;
     ui.bump();
     invalidate(false);
@@ -5664,7 +5680,7 @@ async function measureLoudness() {
     toast("Measuring the loudness…");
     const res = await renderExport({ model, media, engine, bridge, user: sync.user, project: projectName(), projectId: project },
       { kind: "mix", mode: "mixing", format: "float32", tracks: [], range: r ? "bars" : "song", bars: r ?? undefined,
-        plugins: printing ? "printed" : "off", tail: "none", notes: "", gainDb: new Map() },
+        plugins: printing ? "printed" : "off", tail: "none", notes: "", gainDb: new Map(), measure: true },
       (d) => toast(`Measuring the loudness… ${Math.round(d * 100)}%`), new AbortController().signal);
     const l = res.loudness, where = r ? `${fmtPos(r[0])} to ${fmtPos(r[1])}` : "The whole project";
     lastLoudness = l;
@@ -7755,7 +7771,8 @@ async function importProjectFile(file: File) {
   const group = (write: () => void) => undo.step(aaf ? "Import AAF" : "Import DAWproject", write);
   try {
     importReport = aaf
-      ? await importAaf(file, { model, media, user: sync.user, progress: toast, group, picture: model.video() ? { ...pic.place(), offset: 0 } : null })
+      ? await importAaf(file, { model, media, user: sync.user, progress: toast, group, picture: model.video() ? { ...pic.place(), offset: 0 } : null,
+        ...(inApp ? { linked: (url: string) => bridge.linkedRead(url) } : {}) })
       : await importDawproject(file, { model, media, user: sync.user, progress: toast, storeState: (b64) => storeFxState(project, b64), group });
     toast(`Imported ${file.name}`);
   } catch (e) {
@@ -8321,9 +8338,24 @@ async function refreshLibrary() {
 }
 
 async function saveFile(hash: string) {
+  // In the window the app copies it from the project's folder into Bounced Files and shows it in the Finder (rec 14).
+  const named = model.files().find((f) => f.hash === hash)?.name;
+  const copied = inApp ? await bridge.exportCopy(hash, named ?? "") : null;
+  if (copied) { toast(`Saved ${copied} in Bounced Files.`); return; }
   const o = await media.original(hash).catch(() => null);
   if (!o) { toast("That file hasn't finished uploading from its owner's computer yet."); return; }
+  if (await savedInApp(o.blob, o.name)) return;
   saveBlob(o.blob, o.name);
+}
+/** In the window: a file the page made goes into Bounced Files and shows in the Finder (rec 14), not a download. */
+async function savedInApp(blob: Blob, name: string): Promise<boolean> {
+  if (!appSaves(bridge)) return false;
+  const r = await saveToBounced(bridge, [{ name, data: blob }]).catch(() => null);
+  const f = r?.saved[0];
+  if (!f) return false;
+  if (f.token) bridge.send({ t: "exportReveal", token: f.token });
+  toast(`Saved ${f.name} in Bounced Files.`);
+  return true;
 }
 /** Where a clip's first sample was recorded, seconds since midnight: its file's BWF time stamp plus where in the file it starts. */
 function stampOf(c: Clip): number | null {
@@ -8360,7 +8392,10 @@ async function saveClip(c: Clip) {
   const f = c.fades ?? [0, 0];
   const line = c.gp.length ? (fr: number) => dbToGain(gainLineDb(c, fr + shift) - c.gainDb) : undefined;
   const at = model.startSeconds() + model.ticksToFrames(c.span.s) / RATE;
-  saveBlob(clipWav(chans, o, c.span.n, c.gainDb, f[0], f[1], f[2], f[3], line, { at, name: c.name || "Clip" }), `${(c.name || "Clip").replace(/[\\/:*?"<>|]/g, "_")}.wav`);
+  const wav = clipWav(chans, o, c.span.n, c.gainDb, f[0], f[1], f[2], f[3], line, { at, name: c.name || "Clip" });
+  const name = `${(c.name || "Clip").replace(/[\\/:*?"<>|]/g, "_")}.wav`;
+  if (await savedInApp(wav, name)) return;
+  saveBlob(wav, name);
 }
 
 const MIME: Record<string, string> = { wav: "audio/wav", wave: "audio/wav", aif: "audio/aiff", aiff: "audio/aiff", mp3: "audio/mpeg", flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg", m4a: "audio/mp4" };

@@ -229,9 +229,11 @@ of its own, with its clips where the editor cut them.
 - **What doesn't:** clip and track pan, track volume automation and the
   editor's audio effects. The report after the import lists what was left
   out.
-- **Linked audio.** An AAF that only points to its audio files brings in no
-  clips yet. The report says which. Ask for it again with the audio
-  embedded.
+- **Linked audio.** In the Togeda app, an AAF that only points to its audio
+  files brings them in from where it says they are on your Mac (the editor's
+  media drive, say), or from the project's Audio Files by name. The report
+  lists any it couldn't find: put them there and import again. In a browser,
+  ask for the AAF again with the audio embedded.
 
 One **Cmd+Z** removes the whole import.
 

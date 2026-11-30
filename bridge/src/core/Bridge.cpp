@@ -1,6 +1,7 @@
 #include "Bridge.h"
 #include "Library.h"
 #include "NativeExport.h"
+#include "Analyze.h"
 
 #include <mbedtls/md.h>
 #ifdef _WIN32
@@ -754,6 +755,12 @@ void Bridge::onOpen(Connection::Ptr c) {
                    if (songs_) can.push_back("exportAudio");  // Commit, Consolidate, Render with Plug-in made here
                    if (songs_) can.push_back("exportSave");   // the page's own exports straight into Bounced Files
                    if (songs_ && platform_.pictureCells) can.push_back("pictureRead");  // cuts, prints, guide (PictureRead.h)
+                   if (songs_) can.push_back("exportMeasure");  // Measure Loudness made here, nothing written (rec 13)
+                   if (songs_) can.push_back("analyze");        // beats, hits and levels of the project's files (rec 11)
+                   if (songs_) can.push_back("linkedRead");     // an AAF's linked media from disk (rec 15)
+                   if (songs_) can.push_back("exportCopy");     // Save to Computer into Bounced Files (rec 14)
+                   if (songs_ && platform_.decodeAudio) can.push_back("audioConvert");  // Apple's decoders (rec 9)
+                   if (songs_ && platform_.voiceStart) can.push_back("voiceRecord");    // voice notes by the app (rec 16)
                    return can;
                }()}});
     if (platform_.changed) platform_.changed();
@@ -765,6 +772,18 @@ void Bridge::onClose(Connection::Ptr c) {
         streams_.erase(c->id);
     }
     sessions_.erase(c->id);  // chains and plug-ins go with it, on this thread
+    if (voiceConn_ == c->id && !voiceFile_.empty()) {  // its voice note never stopped: thrown away (rec 16)
+        if (platform_.voiceStop) platform_.voiceStop();
+        std::error_code ec;
+        fs::remove_all(voiceFile_.parent_path(), ec);
+        voiceFile_.clear();
+    }
+    for (auto it = converts_.begin(); it != converts_.end();) {  // files it was sending for Apple's decoders (rec 9)
+        if (it->second.conn != c->id) { ++it; continue; }
+        std::error_code ec;
+        fs::remove_all(it->second.dir, ec);
+        it = converts_.erase(it);
+    }
     if (songConn_ == c->id) {
         songConn_ = 0;
         songInbox_ = false;
@@ -2362,11 +2381,48 @@ std::string freeName(const fs::path& dir, const std::string& name, const std::se
     return out;
 }
 double finite(double v, double def) { return std::isfinite(v) ? v : def; }
+// An AAF NetworkLocator's URL as a path on this computer: file:///Volumes/x.wav, file://localhost/..., file:///C:/x.wav
+// (percent escapes decoded), or a plain absolute path. Empty for anything else (http, relative).
+fs::path linkedPath(std::string url) {
+    if (url.rfind("file://", 0) == 0) {
+        url = url.substr(7);
+        if (url.rfind("localhost/", 0) == 0) url = url.substr(9);
+        if (url.empty() || url[0] != '/') return {};  // file://server/share: not a local file
+        std::string out;
+        for (size_t i = 0; i < url.size(); ++i) {
+            if (url[i] == '%' && i + 2 < url.size() && std::isxdigit(uint8_t(url[i + 1])) && std::isxdigit(uint8_t(url[i + 2]))) {
+                out += char(std::stoi(url.substr(i + 1, 2), nullptr, 16));
+                i += 2;
+            } else {
+                out += url[i];
+            }
+        }
+        url = out;
+#ifdef _WIN32
+        if (url.size() > 2 && url[0] == '/' && url[2] == ':') url = url.substr(1);  // /C:/x.wav
+#endif
+    }
+    if (url.empty() || url.find('\0') != std::string::npos) return {};
+    const fs::path p = fs::u8path(url);
+    if (!p.is_absolute()) return {};
+    for (const auto& part : p)
+        if (part == "..") return {};
+    return p;
+}
+// A file that starts like audio an AAF links: WAV/BWF (RIFF), RF64, BW64, AIFF (FORM) or MXF.
+bool audioHeader(const fs::path& f) {
+    std::ifstream in(f, std::ios::binary);
+    unsigned char h[4] = {};
+    if (!in.read(reinterpret_cast<char*>(h), 4)) return false;
+    const std::string four(reinterpret_cast<char*>(h), 4);
+    return four == "RIFF" || four == "RF64" || four == "BW64" || four == "FORM" || (h[0] == 0x06 && h[1] == 0x0E && h[2] == 0x2B && h[3] == 0x34);
+}
 }  // namespace
 
 bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json& msg) {
     if (t != "exportRun" && t != "exportCancel" && t != "exportNote" && t != "exportReveal" && t != "exportDiscard" && t != "processRun" &&
-        t != "exportSave" && t != "pictureRead")
+        t != "exportSave" && t != "pictureRead" && t != "analyze" && t != "linkedRead" && t != "exportCopy" &&
+        t != "audioConvert" && t != "voiceStart" && t != "voiceLevel" && t != "voiceStop")
         return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
@@ -2412,6 +2468,59 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         if (it == offers_.end() || it->second.kind != "bounce") return fail("unknown", "That file isn't there any more.");
         if (platform_.reveal) platform_.reveal(u8(flag(msg, "folder") ? it->second.file.parent_path() : it->second.file));
         return true;
+    }
+    // Voice notes recorded by the app (rec 16), any project, one at a time:
+    //   voiceStart {} -> voiceStarted, or an error (no microphone, not allowed, already recording)
+    //   voiceLevel {} -> voiceLevel {level 0..1, secs}
+    //   voiceStop {keep} -> voiceStopped {token? (openRead, then exportDiscard), secs}: keep false throws it away
+    if (t == "voiceStart" || t == "voiceLevel" || t == "voiceStop") {
+        if (!platform_.voiceStart || !platform_.voiceLevel || !platform_.voiceStop) return fail("unsupported", "This version of the app can't record voice notes.");
+        if (t == "voiceStart") {
+            if (!voiceFile_.empty()) {
+                if (voiceConn_ != s.conn->id) return fail("busy", "Another window is recording a voice note.");
+                platform_.voiceStop();  // this window's last one, never stopped: thrown away
+                std::error_code ec;
+                fs::remove_all(voiceFile_.parent_path(), ec);
+            }
+            const fs::path dir = options_.dataDir / "export-tmp" / ("voice" + std::to_string(nextExport_++));
+            std::error_code ec;
+            fs::remove_all(dir, ec);
+            fs::create_directories(dir, ec);
+            voiceFile_ = dir / "voice.m4a";
+            voiceConn_ = s.conn->id;
+            const int conn = s.conn->id;
+            platform_.voiceStart(u8(voiceFile_), std::clamp(finite(num(msg, "most", 60), 60), 1.0, 600.0), [this, conn, req, dir](std::string why) {
+                const auto it = sessions_.find(conn);
+                if (!why.empty()) {
+                    if (voiceFile_.parent_path() == dir) voiceFile_.clear();
+                    std::error_code e2;
+                    fs::remove_all(dir, e2);
+                    if (it != sessions_.end()) send(*it->second, {{"t", "error"}, {"code", "voice"}, {"for", "voiceStart"}, {"message", why}, {"req", req}});
+                    return;
+                }
+                if (it != sessions_.end()) send(*it->second, {{"t", "voiceStarted"}, {"req", req}});
+            });
+            return true;
+        }
+        if (voiceFile_.empty() || voiceConn_ != s.conn->id) return fail("unknown", "Nothing is recording.");
+        if (t == "voiceLevel") {
+            const auto [level, secs] = platform_.voiceLevel();
+            return send(s, {{"t", "voiceLevel"}, {"req", req}, {"level", std::clamp(double(level), 0.0, 1.0)}, {"secs", std::max(0.0, secs)}}), true;
+        }
+        const double secs = platform_.voiceStop();
+        const fs::path file = voiceFile_;
+        voiceFile_.clear();
+        std::error_code ec;
+        json m = {{"t", "voiceStopped"}, {"req", req}, {"secs", std::max(0.0, secs)}};
+        if (flag(msg, "keep") && secs > 0 && fs::is_regular_file(fs::symlink_status(file, ec))) {
+            Offer o{randomHex(12), "temp", u8(file.filename()), file};  // exportDiscard removes its folder
+            offers_[o.token] = o;
+            m["token"] = o.token;
+            m["size"] = uint64_t(fs::file_size(file, ec));
+        } else {
+            fs::remove_all(file.parent_path(), ec);
+        }
+        return send(s, m), true;
     }
     const std::string project = str(msg, "project", 100), folder = str(msg, "folder", 200);
     const fs::path song = songs_->folder(project);
@@ -2493,11 +2602,176 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         return send(s, {{"t", "exportNoted"}, {"req", req}}), true;
     }
     if (t == "pictureRead") return pictureRead(sp, msg, req, project);
+    // A file the page can't decode, converted with Apple's decoders (rec 9), sent a piece at a time:
+    //   audioConvert {project, job (0 first), name, offset, size, data} -> audioConverted {job}, and after the last
+    //   piece audioConverted {job, token, size}: a 24-bit FLAC read with openRead, then exportDiscard. An error
+    //   "unreadable" when Apple's decoders can't read it either.
+    if (t == "audioConvert") {
+        if (!platform_.decodeAudio) return fail("unsupported", "This version of the app can't convert audio.");
+        std::vector<uint8_t> data;
+        const auto d = msg.find("data");
+        if (d == msg.end() || !d->is_string() || d->get_ref<const std::string&>().size() > kSongChunk / 3 * 4 + 8 || !base64Decode(d->get<std::string>(), data))
+            return fail("bad-request", "A piece of the file is missing.");
+        const uint64_t size = uint64_t(whole(msg, "size", 0, 0, 2000000000));
+        const uint64_t offset = uint64_t(whole(msg, "offset", 0, 0, 2000000000));
+        int job = int(whole(msg, "job", 0, 0, 1 << 30));
+        if (job == 0) {
+            if (offset != 0 || size == 0) return fail("bad-request", "The file has to start at its beginning.");
+            for (auto it = converts_.begin(); it != converts_.end();)  // an earlier one this window gave up on
+                if (it->second.conn == s.conn->id) {
+                    std::error_code e2;
+                    fs::remove_all(it->second.dir, e2);
+                    it = converts_.erase(it);
+                } else {
+                    ++it;
+                }
+            job = nextExport_++;
+            std::string ext;
+            for (char c : u8(fs::u8path(str(msg, "name", 200)).extension()))
+                if (std::isalnum(uint8_t(c)) && ext.size() < 8) ext += char(std::tolower(uint8_t(c)));
+            Convert c;
+            c.conn = s.conn->id;
+            c.dir = options_.dataDir / "export-tmp" / ("convert" + std::to_string(job));
+            c.file = c.dir / ("in." + (ext.empty() ? std::string("audio") : ext));
+            c.size = size;
+            std::error_code ec;
+            fs::remove_all(c.dir, ec);
+            fs::create_directories(c.dir, ec);
+            if (ec) return fail("write", "Couldn't make room for the file.");
+            converts_[job] = c;
+        }
+        const auto it = converts_.find(job);
+        if (it == converts_.end() || it->second.conn != s.conn->id || offset != it->second.got || it->second.got + data.size() > it->second.size)
+            return fail("bad-request", "That piece doesn't follow the last one.");
+        {
+            std::ofstream f(it->second.file, std::ios::binary | std::ios::app);
+            f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+            f.close();
+            if (!f) {
+                std::error_code ec;
+                fs::remove_all(it->second.dir, ec);
+                converts_.erase(it);
+                return fail("write", "Couldn't keep the file. Is the disk full?");
+            }
+        }
+        it->second.got += data.size();
+        if (it->second.got < it->second.size) return send(s, {{"t", "audioConverted"}, {"req", req}, {"job", job}}), true;
+        const Convert c = it->second;
+        converts_.erase(it);
+        const int conn = s.conn->id;
+        std::thread([this, onMain = onMain_, conn, req, job, c, decodeAudio = platform_.decodeAudio] {
+            audio_priority::userInitiated();
+            std::vector<float> pcm;
+            int rate = 0, channels = 0;
+            std::string why = decodeAudio(u8(c.file), pcm, rate, channels);
+            const fs::path out = c.dir / "converted.flac";
+            if (why.empty() && (channels < 1 || channels > 8 || rate < 8000 || rate > 384000 || pcm.empty())) why = "it has no sound Togeda can use";
+            if (why.empty()) {
+                daw::media::FlacEncoder enc{uint32_t(rate), uint32_t(channels)};
+                std::string error;
+                std::vector<uint8_t> flac;
+                if (enc.add(pcm.data(), pcm.size() / size_t(channels))) flac = enc.finish(error);
+                pcm = {};
+                std::ofstream f(out, std::ios::binary | std::ios::trunc);
+                if (flac.empty()) why = error.empty() ? "it couldn't be converted" : error;
+                else if (!f.write(reinterpret_cast<const char*>(flac.data()), std::streamsize(flac.size()))) why = "the disk is full";
+            }
+            std::error_code ec;
+            fs::remove(c.file, ec);
+            onMain([this, conn, req, job, c, out, why] {
+                std::error_code e2;
+                json m;
+                if (!why.empty()) {
+                    fs::remove_all(c.dir, e2);
+                    m = {{"t", "error"}, {"code", "unreadable"}, {"for", "audioConvert"}, {"message", "Togeda can't read that file: " + why + "."}, {"req", req}};
+                } else {
+                    Offer o{randomHex(12), "temp", u8(out.filename()), out};  // exportDiscard removes its folder
+                    offers_[o.token] = o;
+                    m = {{"t", "audioConverted"}, {"req", req}, {"job", job}, {"token", o.token}, {"size", uint64_t(fs::file_size(out, e2))}};
+                }
+                if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, m);
+            });
+        }).detach();
+        return true;
+    }
+    // Save to Computer in the window (rec 14): a sound of the project copied from Audio Files into Bounced Files
+    // as it came in (nothing replaced), then shown in the Finder by the page (exportReveal).
+    //   exportCopy {project, hash, name?} -> exportCopied {token, name}, or error "missing" (not in the folder yet)
+    if (t == "exportCopy") {
+        fs::path from = songs_->audioFile(project, str(msg, "hash", 64));
+        if (!from.empty() && !inAudioFiles(from.parent_path(), from)) from.clear();
+        if (from.empty()) return fail("missing", "That audio file isn't in the project's folder yet.");
+        std::string name = str(msg, "name", 250);
+        if (!plainName(name)) name = u8(from.filename());
+        if (!unlinked(song, bounced)) return fail("write", "Bounced Files is a link to somewhere else.");
+        std::error_code ec;
+        fs::create_directories(bounced, ec);
+        const std::string free = freeName(bounced, name);
+        if (free.empty()) return fail("write", "Bounced Files has no free name for " + name + ".");
+        const fs::path to = bounced / fs::u8path(free);
+        if (!fs::copy_file(from, to, fs::copy_options::none, ec) || ec) {
+            fs::remove(to, ec);
+            return fail("write", "Couldn't copy " + name + " into Bounced Files. Is the disk full?");
+        }
+        Offer o{randomHex(12), "bounce", free, to};
+        offers_[o.token] = o;
+        return send(s, {{"t", "exportCopied"}, {"req", req}, {"token", o.token}, {"name", free}}), true;
+    }
+    // An AAF's linked media read from disk (rec 15): the audio files an AAF names by path instead of holding.
+    //   linkedRead {project, url (the AAF's NetworkLocator: file:///..., or a path)}
+    //     -> linkedFile {token (openRead), name, size}, or error "missing" (not found) / "unreadable" (not audio)
+    // Read only, and only audio: a regular file whose first bytes are WAV, BWF, RF64, AIFF or MXF, so an AAF
+    // can't make the page read anything else on the Mac. Looked for at its path, then by name in Audio Files.
+    if (t == "linkedRead") {
+        const fs::path at = linkedPath(str(msg, "url", 4096));
+        std::vector<fs::path> look;
+        if (!at.empty()) look.push_back(at);
+        if (!at.filename().empty() && plainName(u8(at.filename()))) look.push_back(song / "Audio Files" / at.filename());
+        for (const auto& f : look) {
+            std::error_code ec;
+            if (!fs::is_regular_file(fs::status(f, ec)) || ec) continue;
+            if (!audioHeader(f)) return fail("unreadable", u8(f.filename()) + " isn't an audio file Togeda reads.");
+            Offer o{randomHex(12), "linked", u8(f.filename()), f};
+            offers_[o.token] = o;
+            return send(s, {{"t", "linkedFile"}, {"req", req}, {"token", o.token}, {"name", o.name}, {"size", uint64_t(fs::file_size(f, ec))}}), true;
+        }
+        return fail("missing", "The file isn't on this Mac at the path the AAF names.");
+    }
+    // Audio analysis of a file in the project's Audio Files (Analyze.h, rec 11), beside anything else:
+    //   analyze {project, hash, what: "beats" | "hits" | "levels", ch?}
+    //     -> analyzed {frames, at?: [frames], bpm?, downbeat?, confidence?, levels?: base64 float32}, or an error
+    //        ("missing": not in the folder yet, the page finds it itself)
+    if (t == "analyze") {
+        const std::string what = str(msg, "what", 10), hash = str(msg, "hash", 64);
+        if (what != "beats" && what != "hits" && what != "levels") return fail("bad-request", "Unknown analysis.");
+        fs::path file = hash.size() == 64 ? songs_->audioFile(project, hash) : fs::path();
+        if (!file.empty() && !inAudioFiles(file.parent_path(), file)) file.clear();  // a link out: as if missing
+        if (file.empty()) return fail("missing", "That audio file isn't in the project's folder yet.");
+        const int ch = int(whole(msg, "ch", -1, -1, 64));
+        const int conn = s.conn->id;
+        std::thread([this, onMain = onMain_, conn, req, file, what, ch] {
+            audio_priority::userInitiated();  // the person waits for it, but it never takes time from sound
+            const AnalyzeOut out = analyzeFile(file, what, ch);
+            json m = {{"t", "analyzed"}, {"req", req}, {"frames", out.frames}};
+            if (!out.error.empty()) m = {{"t", "error"}, {"code", "unreadable"}, {"for", "analyze"}, {"message", out.error}, {"req", req}};
+            else if (what == "levels")
+                m["levels"] = base64Encode(reinterpret_cast<const uint8_t*>(out.levels.data()), out.levels.size() * sizeof(float));
+            else {
+                m["at"] = out.at;
+                if (what == "beats") m["bpm"] = out.bpm, m["downbeat"] = out.downbeat, m["confidence"] = out.confidence;
+            }
+            onMain([this, conn, m] {
+                if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, m);
+            });
+        }).detach();
+        return true;
+    }
     if (std::any_of(exports_.begin(), exports_.end(), [](const auto& e) { return !e.second.read; }))
         return fail("busy", "An export is still running. Try again when it's done.");
     if (t == "processRun") return processRun(sp, msg, req, project);
-    // `to` "audio": Commit Track and Consolidate, into the project's Audio Files as its own sounds.
-    const bool toAudio = str(msg, "to", 10) == "audio";
+    // `to` "audio": Commit Track and Consolidate, into the project's Audio Files as its own sounds; "measure":
+    // Measure Loudness, the mix measured and nothing written.
+    const bool toAudio = str(msg, "to", 10) == "audio", measureOnly = str(msg, "to", 10) == "measure";
     auto job = std::make_shared<ExportJob>();
     if (!base64Decode(str(msg, "snap", 64u << 20), job->snapshot) || job->snapshot.empty())
         return fail("native", "The project didn't arrive whole.");
@@ -2552,7 +2826,9 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     job->stampAt = std::max(0.0, finite(num(msg, "stampAt", 0), 0));
     if (msg.contains("prints") && msg["prints"].is_array())
         for (const auto& e : msg["prints"]) {
-            if (!e.is_array() || e.size() != 2 || !e[0].is_number_integer() || !e[1].is_string()) return fail("bad-request", "A print is missing.");
+            // [index, chain, key?]: the key keeps the print in the project's Print Cache (rec 12).
+            if (!e.is_array() || e.size() < 2 || e.size() > 3 || !e[0].is_number_integer() || !e[1].is_string()) return fail("bad-request", "A print is missing.");
+            const std::string key = e.size() == 3 && e[2].is_string() && e[2].get<std::string>().size() == 64 ? e[2].get<std::string>() : "";
             const int64_t index = e[0].get<int64_t>();
             const std::string track = e[1].get<std::string>();
             const auto it = s.tracks.find(track);
@@ -2564,7 +2840,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
                 if (dynamic_cast<HardwareControl*>(slot->plugin.get())) return fail("gear", "Outboard gear prints in real time, in the page.");
                 if (slot->stopped.load(std::memory_order_acquire)) return fail("plugins", slot->name + " stopped working.");
             }
-            job->prints.push_back({int(index), it->second.chain});
+            job->prints.push_back({int(index), it->second.chain, key});
         }
     if (msg.contains("passes") && msg["passes"].is_array())
         for (const auto& p : msg["passes"]) {
@@ -2583,7 +2859,12 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         }
     if (job->passes.empty() || job->end <= job->start) return fail("bad-request", "There is no audio to export.");
     std::error_code ec;
-    if (!toAudio) {
+    if (unlinked(song, song / "Print Cache")) job->cache = song / "Print Cache";
+    if (measureOnly) {
+        job->passes.resize(1);  // the mix
+        job->passes[0].measure = true;
+        job->passes[0].channels = 2;
+    } else if (!toAudio) {
         if (!unlinked(song, bounced)) return fail("write", "Bounced Files is a link to somewhere else.");
         fs::create_directories(bounced, ec);
         // Stems go in a folder of their own; one file, straight into Bounced Files. Nothing already there is replaced.
@@ -2591,7 +2872,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         if (!folder.empty() && into.empty()) return fail("write", "Bounced Files has no free name for " + folder + ".");
         job->dir = folder.empty() ? bounced : bounced / fs::u8path(into);
     }
-    const bool m4a = flag(msg, "m4a") && platform_.m4a && !toAudio;
+    const bool m4a = flag(msg, "m4a") && platform_.m4a && !toAudio && !measureOnly;
     // To Share (ShareVideo.h): the mix, 32-bit float with no stamp, goes into the .mp4 and then away.
     std::shared_ptr<ShareVideoJob> video;
     if (msg.contains("video") && msg["video"].is_object()) {
@@ -2621,7 +2902,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
             video->size = int(whole(tc, "size", 1, 0, 2));
         }
         if (video->count <= 0) return fail("bad-request", "The stretch of picture is empty.");
-        if (toAudio) return fail("bad-request", "A video doesn't go into Audio Files.");
+        if (toAudio || measureOnly) return fail("bad-request", "A video doesn't go into Audio Files.");
         job->format = 1, job->rate = 48000, job->bext = false, job->tail = 0;
         job->passes.resize(1);
         job->passes[0].key = "mix";
@@ -2635,7 +2916,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         job->dir = options_.dataDir / "export-tmp" / std::to_string(id);
         fs::remove_all(job->dir, ec);
     }
-    {  // Each pass its own file: nothing already there is replaced, and two passes never share a name.
+    if (!measureOnly) {  // Each pass its own file: nothing already there is replaced, and two passes never share a name.
         std::set<std::string> taken;
         for (auto& p : job->passes) {
             p.name = freeName(job->dir, p.name, &taken);
@@ -2650,7 +2931,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     const int conn = s.conn->id;
     auto toM4a = platform_.m4a;
     auto toVideo = platform_.shareVideo;
-    std::thread([this, onMain, job, cancel, id, conn, m4a, toM4a, video, toVideo, toAudio, project]() mutable {
+    std::thread([this, onMain, job, cancel, id, conn, m4a, toM4a, video, toVideo, toAudio, measureOnly, project]() mutable {
         auto last = std::make_shared<std::atomic<double>>(0);
         const auto progress = [&, last](double p) {
             const double now = double(nowMs());
@@ -2674,7 +2955,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
                              {"peakDb", dbJson(f.peakDb)}, {"overs", f.overs}, {"size", f.size}});
             if (toAudio && out.error.empty()) files.back()["hash"] = sha256File(f.path, cancel.get());
         }
-        done["files"] = files;
+        done["files"] = measureOnly ? json::array() : files;  // measured only: no file was written
         done["loudness"] = {{"lufs", dbJson(out.lufs)}, {"truePeak", dbJson(out.truePeak)}, {"lra", out.lra}, {"samplePeak", dbJson(out.samplePeak)}};
         if (video) {
             if (out.error.empty() && !out.files.empty()) {
@@ -2794,6 +3075,10 @@ bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, 
     job->sigDen = int(whole(msg, "den", 4, 1, 64));
     job->description = str(msg, "description", 256);
     job->stampAt = std::max(0.0, finite(num(msg, "stampAt", 0), 0));
+    if (const std::string key = str(msg, "key", 64); key.size() == 64) {  // kept in the project's Print Cache (rec 12)
+        const fs::path song = songs_->folder(project);
+        if (!song.empty() && unlinked(song, song / "Print Cache")) job->key = key, job->cache = song / "Print Cache";
+    }
     const std::string name = str(msg, "name", 250);
     if (!plainName(name) || fs::u8path(name).extension() != ".wav") return fail("bad-request", "That file name can't be used.");
     const int id = nextExport_++;

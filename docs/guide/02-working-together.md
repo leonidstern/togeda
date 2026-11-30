@@ -228,7 +228,8 @@ See [What a reviewer sees](#what-a-reviewer-sees).
 The project keeps playing while you record, so you can talk or hum along.
 The browser's echo cancellation keeps the speakers out of the note as well
 as it can. Headphones keep them out entirely. The first time, the browser
-asks to use the microphone.
+asks to use the microphone. In the Togeda app, the app records the note and
+macOS asks once; use headphones there, as it has no echo cancellation.
 
 To record a voice note:
 
@@ -629,7 +630,8 @@ project sooner. You always know which one you hear:
   use [the Togeda app](03-togeda-app.md). Only you see your Places. A file you drag
   from Places into the project is uploaded, so everyone in the project can
   hear it. The file in your folder stays as it is.
-- **Save to Computer…** on a file or clip saves it as a WAV.
+- **Save to Computer…** on a file or clip saves it as a WAV. In the Togeda
+  app it goes into the project's **Bounced Files**, and the Finder shows it.
 
 ## Projects
 

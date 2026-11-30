@@ -39,6 +39,7 @@
 #include "PlayableCopy.h"
 #include "M4a.h"
 #include "ReadPictureMac.h"
+#include "AppAudio.h"
 #include "ShareVideoMac.h"
 #import "AppBasics.h"
 
@@ -618,6 +619,10 @@ static NSString* projectPathIn(NSString* link) {
     p.shareVideo = macShareVideo;  // Export Video, To Share, made in the app (core/ShareVideo.h)
     p.pictureCells = macPictureCells;  // cut marks and fingerprints read in the app (core/PictureRead.h)
     p.pictureSound = macPictureSound;  // ... and the guide track
+    p.decodeAudio = macDecodeAudio;    // files only Apple's decoders read, converted for import (rec 9)
+    p.voiceStart = macVoiceStart;      // voice notes for comments, recorded by the app (rec 16)
+    p.voiceLevel = macVoiceLevel;
+    p.voiceStop = macVoiceStop;
     _bridge = std::make_unique<Bridge>(o, p);
     // Plug-ins in their own process (core/RemoteHost.h, redesign rec 8): made
     // in Togeda Plug-ins.app, so a crashing one never takes the window and the

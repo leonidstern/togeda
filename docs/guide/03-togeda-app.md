@@ -60,6 +60,19 @@ Everything works as on studio.togeda.app, and more:
   it, so the window never stutters while instruments load their sounds.
   The loader counts them (**Loading plug-ins: 7 of 17**), then the whole
   project shows at once.
+- **The heavy work happens on your Mac.** Exports, Commit Track,
+  Consolidate, Render with Plug-in and **Measure Loudness…** are made by the
+  app on every core. So are Auto-Warp's beats, the hits for **Separate Clip ›
+  At Transients**, Quantize Audio and Find Loop…, and Strip Silence's levels.
+  Each plug-in print is kept in the project's **Print Cache** folder, so a
+  track you haven't changed isn't printed again for the next export, commit
+  or measurement, even after a restart.
+- **Any sound file the Mac plays.** M4A, AAC, Apple Lossless and CAF files
+  come in too: the app turns them into FLAC with Apple's decoders as you
+  import them.
+- **Voice notes without the browser.** The app records your voice notes,
+  with Apple's AAC encoder. The first time, macOS asks to use the
+  microphone.
 - **Keep working offline.** Your edits are saved on this Mac first, and go
   out to everyone when you're back online.
 - **Versions, Trash and presets work offline too.** A version saved offline
@@ -147,8 +160,9 @@ Everything works as on studio.togeda.app, and more:
 - **Audio Files:** every sound the project uses that's on this Mac.
 - **Bounced Files:** your exports. A mix, stems and **To Share** are made by
   the app and saved straight here ([Export](09-export.md#in-the-togeda-app)).
-  Other exports and **Save to Computer** start here when they ask where to
-  save.
+  **Save to Computer…** saves here too and shows the file in the Finder.
+- **Print Cache:** plug-in prints the app keeps, the newest 2 GB. Delete
+  the folder any time; prints are made again when needed.
 - **Backups:** a copy at most every 5 minutes, the newest 10.
 
 Time Machine backs it all up. **Show in Finder**, in the open project's menu

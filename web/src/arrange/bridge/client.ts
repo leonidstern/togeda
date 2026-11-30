@@ -23,7 +23,8 @@ import type { BridgeMessage, HardwareStatus, NativeOutInfo } from "./messages";
 export type ExportDone = Extract<BridgeMessage, { t: "exportDone" }>;
 import type { FromWorker, LinkStats, ToWorker } from "./worker";
 import { BRIDGE, BRIDGE_START } from "./name";
-import { keepPrint, printKey, readPrint } from "./printCache";
+import { freshPrints, keepPrint, printKey, readPrint } from "./printCache";
+import type { AppVoice } from "../voice";
 import { isKit, kitFiles } from "../sampler";
 import { b64ToText } from "../plist";
 import { onSongAudio, songFolderHas } from "../songAudio";
@@ -1313,6 +1314,9 @@ export class BridgeClient {
     const id = `${RENDER}${this.nextRender++}:${trackId}`;
     // `chain`: plug-ins of no track (Render with Plug-in's), as render() takes them.
     const slots = chain ? chain.slots.map((s) => ({ ...s, bypass: false })) : await this.printSlots(t!);
+    // The chain's print key (rec 12): with what goes in, the app keeps the print in the project's Print Cache.
+    const versions = slots.map((x) => this.plugins.find((p) => p.id === x.plugin)?.version ?? "");
+    const keyOf = freshPrints() ? Promise.resolve(null) : printKey({ v: 1, slots, versions }, []).catch(() => null);
     try {
       await new Promise<void>((ok, no) => {
         const timer = setTimeout(() => end(new Error(`${BRIDGE_START} took too long to load the plug-ins.`)), 120_000);
@@ -1335,9 +1339,15 @@ export class BridgeClient {
       this.unloadPrint(id);
       throw e;
     }
+    const key = await keyOf;
+    if (key) this.printKeys.set(id, key);
     return id;
   }
+  /** A loaded print chain's key for the app's Print Cache (rec 12); null: not kept (fresh prints, no crypto). */
+  printKeyOf(id: string): string | null { return this.printKeys.get(id) ?? null; }
+  private printKeys = new Map<string, string>();
   unloadPrint(id: string) {
+    this.printKeys.delete(id);
     this.renders.delete(id);
     this.send({ t: "unchain", track: id });
   }
@@ -1367,6 +1377,85 @@ export class BridgeClient {
       this.exportJobs.delete(job);
       signal?.removeEventListener("abort", cancel);
     }
+  }
+  /** Voice notes recorded by the app (rec 16, ../voice.ts AppVoice); null when it can't (not the window, an older app). */
+  voice(): AppVoice | null {
+    if (this.state !== "ready" || !this.can.has("voiceRecord")) return null;
+    return {
+      start: async (most) => {
+        const m = await this.request({ t: "voiceStart", most }, 120_000); // the macOS microphone question waits for the person
+        if (m.t !== "voiceStarted") throw new Error("Togeda couldn't start recording.");
+      },
+      level: async () => {
+        const m = await this.request({ t: "voiceLevel" }, 5_000);
+        return m.t === "voiceLevel" ? { level: m.level, secs: m.secs } : { level: 0, secs: 0 };
+      },
+      stop: async (keep) => {
+        const m = await this.request({ t: "voiceStop", keep }, 10_000);
+        if (m.t !== "voiceStopped" || !m.token) return null;
+        const bytes = await this.openRead(m.token).finally(() => this.send({ t: "exportDiscard", tokens: [m.token] }));
+        return { blob: new Blob([bytes as BlobPart], { type: "audio/mp4" }), secs: m.secs };
+      },
+    };
+  }
+  /**
+   * A file the page can't decode (M4A, AAC, ALAC, CAF…) converted by the app with Apple's decoders (rec 9): sent
+   * across a piece at a time, then the app's 24-bit FLAC of it read back, named like the file. Null when the app
+   * can't (not the window, an older app, a format Apple's decoders don't read either).
+   */
+  async convertAudio(file: File): Promise<File | null> {
+    if (this.state !== "ready" || !this.can.has("audioConvert") || !this.projectId || file.size > 2e9) return null;
+    const PIECE = 4 << 20;
+    let job = 0;
+    try {
+      for (let offset = 0; offset < file.size || offset === 0;) {
+        const bytes = new Uint8Array(await file.slice(offset, offset + PIECE).arrayBuffer());
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        const m = await this.request({ t: "audioConvert", project: this.projectId, job, name: file.name.slice(0, 200), offset, size: file.size, data: btoa(bin) }, 300_000);
+        if (m.t !== "audioConverted") return null;
+        job = m.job;
+        offset += bytes.length;
+        if (!m.token) { if (!bytes.length) return null; continue; }
+        const out = await this.openRead(m.token);
+        this.send({ t: "exportDiscard", tokens: [m.token] });
+        return new File([out as BlobPart], `${file.name.replace(/\.[^.]*$/, "")}.flac`, { type: "audio/flac" });
+      }
+    } catch { /* not converted: the page says it can't read the file */ }
+    return null;
+  }
+  /**
+   * Save to Computer in the window (rec 14): the app copies the project's sound into Bounced Files and shows it
+   * in the Finder. Its new name, or null when the app can't (not the window, an older app, not in the folder yet).
+   */
+  async exportCopy(hash: string, name: string): Promise<string | null> {
+    if (this.state !== "ready" || !this.can.has("exportCopy") || !this.projectId) return null;
+    const m = await this.request({ t: "exportCopy", project: this.projectId, hash, name }, 120_000).catch(() => null);
+    if (m?.t !== "exportCopied") return null;
+    this.send({ t: "exportReveal", token: m.token });
+    return m.name;
+  }
+  /**
+   * An AAF's linked audio file read from disk by the app (rec 15): the Blob, or a sentence why not (not on this
+   * computer, not audio); null when the app can't (not the window, an older app).
+   */
+  async linkedRead(url: string): Promise<Blob | string | null> {
+    if (this.state !== "ready" || !this.can.has("linkedRead") || !this.projectId) return null;
+    const m = await this.request({ t: "linkedRead", project: this.projectId, url }, 10_000).catch((e: unknown) => String((e as Error)?.message ?? e));
+    if (typeof m === "string") return m;
+    if (m.t !== "linkedFile") return null;
+    return new Blob([await this.openRead(m.token) as BlobPart]);
+  }
+  /**
+   * Beats, hits or levels of a project's file found in the app (bridge core/Analyze.h, rec 11), natively from
+   * the project's Audio Files. Null when the app can't: an older app, not the window, the file not in the folder.
+   */
+  async analyze(hash: string, what: "beats" | "hits" | "levels", ch?: number | null): Promise<Extract<BridgeMessage, { t: "analyzed" }> | null> {
+    if (this.state !== "ready" || !this.can.has("analyze") || !this.projectId) return null;
+    try {
+      const m = await this.request({ t: "analyze", project: this.projectId, hash, what, ...(ch != null && ch >= 0 ? { ch } : {}) }, 300_000);
+      return m.t === "analyzed" ? m : null;
+    } catch { return null; }
   }
   /** A piece of an export the page made, into Bounced Files (bridge Bridge.cpp exportSave). */
   async exportSave(piece: { project: string; folder?: string; fresh?: boolean; name: string; offset: number; size: number; data: string }):

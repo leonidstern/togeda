@@ -76,6 +76,17 @@ struct Platform {
     // thread. The Mac app's AVFoundation (mac/ReadPicture.mm); unset: the page reads them with WebCodecs.
     PictureCells pictureCells;
     PictureSound pictureSound;
+    // A sound file decoded with Apple's decoders (rec 9: M4A, AAC, ALAC, CAF, MP3, 3GP…), interleaved floats at the
+    // file's own rate, on the calling thread: "" when read, else why not. The Mac app's AudioToolbox (mac/AppAudio.h);
+    // unset: not offered (the page says it can't read the file).
+    std::function<std::string(const std::string& path, std::vector<float>& interleaved, int& rate, int& channels)> decodeAudio;
+    // Voice notes recorded by the app (rec 16): records the Mac's default input into `m4a` (mono AAC, at most `most`
+    // seconds), `done` on the main thread with "" once it records, else why not (no microphone, not allowed);
+    // voiceLevel(): the level now (0..1) and the seconds so far; voiceStop(): ends it, the seconds recorded
+    // (< 0: nothing). The Mac app's AVFoundation (mac/AppAudio.h); unset: the page records.
+    std::function<void(const std::string& m4a, double most, std::function<void(std::string)> done)> voiceStart;
+    std::function<std::pair<float, double>()> voiceLevel;
+    std::function<double()> voiceStop;
 };
 
 struct BridgeOptions {
@@ -269,6 +280,16 @@ private:
     };
     std::vector<std::string> offersWaiting_;
     std::map<std::string, Offer> offers_;
+    // Files on their way in for Apple's decoders (rec 9), by job: who sends it, where, how much came.
+    struct Convert {
+        int conn = 0;
+        fs::path dir, file;
+        uint64_t size = 0, got = 0;
+    };
+    std::map<int, Convert> converts_;
+    // The voice note the app records (rec 16): who asked, and where (empty: none).
+    int voiceConn_ = 0;
+    fs::path voiceFile_;
     bool handleOpens(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // Quick copies of a song's sounds (cloud upload pick 5): who waits for one being made.
     std::map<std::string, std::vector<std::pair<int, nlohmann::json>>> quickWaiting_;

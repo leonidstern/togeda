@@ -721,6 +721,57 @@ the app can't. `DAW_BRIDGE_TEST_PICTURE=1` gives the headless app an ffmpeg
 stand-in for tests (native-export-e2e, app-export-e2e); nothing that ships
 runs ffmpeg.
 
+### More in the app (Leo 2026-11-30, "11,12,13,14,15,16, 8 and 9?")
+
+All window-only (app origin, the project's folder), each with a capability the
+page checks and a fallback to the page's own way:
+
+- **Print cache on disk** (12): `loadPrint` hashes a chain's slots and
+  plug-in versions (printCache.ts `printKey`; `bridge.printKeyOf(id)`), and
+  exportRun's `prints` carry it as `[index, chain, key]`, processRun as `key`.
+  NativeExport.cpp `cachedPrint` hashes the chain's whole input first (its
+  timeline frame, length, tempo, signature, samples and notes, `print-v1`)
+  and keeps the planar print as `<project>/Print Cache/<sha256>.f32`, newest
+  2 GB (`trimPrintCache`; a `.part` left by a crash goes after a day). A
+  linked Print Cache is never used. `togeda.freshPrints` in localStorage
+  sends no keys.
+- **Measure Loudness** (13): `exportRun {…, to: "measure"}` (`exportMeasure`)
+  renders the mix pass only and writes no file (`ExportJob.dir` empty);
+  `exportDone` has the loudness and no files. Before it, the window's
+  Measure Loudness wrote a mix into Bounced Files.
+- **Analysis** (11): `analyze {project, hash, what: beats | hits | levels,
+  ch?}` (`analyze`; core/Analyze.h) decodes the file from Audio Files and runs
+  findBeats / findHits (all cores but one, `setParallelFor`) or the 128-frame
+  levels → `analyzed {frames, at?, bpm?, downbeat?, confidence?, levels?
+  (base64 float32)}`. warp.ts `inApp` (beats, hits: Auto-Warp, At
+  Transients, Quantize Audio, Find Loop's input), main.tsx `diskLevelsOf`
+  (Strip Silence). Find Loop's ranking stays in loops.ts.
+- **Save to Computer** (14): `exportCopy {project, hash, name?}`
+  (`exportCopy`) copies the sound from Audio Files into Bounced Files under a
+  free name → `exportCopied {token, name}`; the page sends `exportReveal`. A
+  clip's WAV (made by the page) goes through `saveToBounced`. Download
+  Originals stays the page's: it needs each original in its own storage for
+  waveforms and its engine, so an app download would still cross the
+  connection once.
+- **AAF linked media** (15): `linkedRead {project, url}` (`linkedRead`) maps
+  a NetworkLocator (`file:///…`, `file://localhost/…`, percent escapes,
+  `/C:/` on Windows) to a path, tries it, then the same name in Audio Files;
+  only a regular file starting RIFF, RF64, BW64, FORM or MXF → `linkedFile
+  {token, name, size}` (offer kind `linked`, read with openRead). aaf/apply.ts
+  `linked`.
+- **Apple's decoders** (9): `audioConvert {project, job, name, offset, size,
+  data}` (`audioConvert`, Mac: `Platform::decodeAudio` = mac/AppAudio.mm
+  `macDecodeAudio`, ExtAudioFile) takes a file the page's decoder refused
+  ("unsupported format": M4A, AAC, ALAC, CAF…) in 4 MB pieces into
+  `export-tmp/convert<job>`, decodes it at its own rate and answers with a
+  24-bit FLAC (`daw::media::FlacEncoder`) as a `temp` offer; the page imports
+  that as `<name>.flac` (media/index.ts `convert`).
+- **Voice notes** (16): `voiceStart {most}`, `voiceLevel`, `voiceStop {keep}`
+  (`voiceRecord`, Mac: `macVoiceStart` etc., AVAudioRecorder, mono AAC 32
+  kbps at 48 kHz, metering) → `voiceStopped {token, secs}`, the .m4a read
+  with openRead and dropped with exportDiscard. voice.ts `VoiceRecorder.app`.
+  No echo cancellation (the page's getUserMedia had it): headphones.
+
 ## Drum kits in AUSampler (Leo 2026-11-30, sample cutting pick 5)
 
 A Togeda kit is Apple's AUSampler (`AU:aumu:samp:appl`) whose state is an XML

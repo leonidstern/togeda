@@ -315,6 +315,91 @@ try {
   const odd = await ask(app, { t: "pictureRead", project: "px", picture: "f".repeat(24), read: "cuts" });
   ok(odd.t === "error", "a picture not offered is refused");
 
+  // Print cache on disk (rec 12): a print with its chain's key is kept in the project folder's Print Cache and
+  // used again while the key and what goes in are the same (a changed chain gets a new key from the page).
+  const cacheDir = path.join(folder, "Print Cache");
+  fs.rmSync(cacheDir, { recursive: true, force: true });
+  const KEY = "a".repeat(64);
+  const mixOnce = async (extra) => {
+    const st = await ask(app, body({ passes: [{ key: "mix", name: "Cached.wav", track: -1, channels: 2, measure: true, gain: 1 }], ...extra }));
+    const d = await app.next((m) => m.t === "exportDone" && m.job === st.job, false, 30000);
+    const f = path.join(folder, "Bounced Files", d.files?.[0]?.name ?? "-");
+    const peak = fs.existsSync(f) ? readWav(f).peak : NaN;
+    app.send({ t: "exportDiscard", tokens: (d.files ?? []).map((x) => x.token) });
+    return { d, peak };
+  };
+  const k1 = await mixOnce({ prints: [[0, "render:1:t1", KEY]] });
+  const kept = fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir).filter((n) => n.endsWith(".f32")) : [];
+  ok(!k1.d.error && kept.length === 1 && fs.statSync(path.join(cacheDir, kept[0])).size === 2 * RATE * 8,
+    `a print is kept in the project's Print Cache (${k1.d.error ?? kept.join(", ")})`);
+  // The same key on a louder chain: the kept print plays, so the mix is as before.
+  app.send({ t: "chain", track: "render:3:t1", project: "px", projectName: "Export Test", rate: 48000,
+    slots: [{ key: "g", plugin: "Test:Bridge:Gain:1", params: { gain: 1 } }] });
+  await app.next((m) => m.t === "chain" && m.track === "render:3:t1" && m.slots.every((s) => s.status === "ok"), false, 10000);
+  const k2 = await mixOnce({ prints: [[0, "render:3:t1", KEY]] });
+  ok(Math.abs(k2.peak - k1.peak) < 1e-4, `the same key and input use the kept print (${k1.peak.toFixed(3)}, ${k2.peak.toFixed(3)})`);
+  const k3 = await mixOnce({ prints: [[0, "render:3:t1", "b".repeat(64)]] });
+  ok(k3.peak > k1.peak + 0.05 && fs.readdirSync(cacheDir).filter((n) => n.endsWith(".f32")).length === 2, `a new key prints again (${k3.peak.toFixed(3)})`);
+  const k4 = await mixOnce({ prints: [[0, "render:3:t1"]] });
+  ok(Math.abs(k4.peak - k3.peak) < 1e-4 && fs.readdirSync(cacheDir).filter((n) => n.endsWith(".f32")).length === 2, "no key: printed, not kept");
+  const k5 = await mixOnce({ prints: [[0, "render:1:t1", KEY]], end: RATE });
+  ok(!k5.d.error && fs.readdirSync(cacheDir).filter((n) => n.endsWith(".f32")).length === 3, "another range is another print");
+  app.send({ t: "unchain", track: "render:3:t1" });
+
+  // Measure Loudness (rec 13): the mix measured, nothing written.
+  ok(hello.can?.includes("exportMeasure"), "the app says it measures");
+  await ask(app, { t: "exportCopy", project: "px", hash: "c".repeat(64) });  // the discards above are done by its answer
+  const beforeM = fs.readdirSync(path.join(folder, "Bounced Files")).join("|");
+  const ms = await ask(app, body({ to: "measure", m4a: true }));
+  const md = await app.next((m) => m.t === "exportDone" && m.job === ms.job, false, 30000);
+  ok(!md.error && typeof md.loudness?.lufs === "number" && Math.abs(md.loudness.lufs - done.loudness.lufs) < 0.05 && md.files.length === 0,
+    `Measure Loudness gives the mix's loudness (${md.error ?? md.loudness?.lufs?.toFixed(2)} LUFS)`);
+  ok(fs.readdirSync(path.join(folder, "Bounced Files")).join("|") === beforeM, "and writes nothing into Bounced Files");
+
+  // Analysis in the app (Analyze.h, rec 11): levels, hits and beats of a file in the folder.
+  ok(hello.can?.includes("analyze"), "the app says it analyzes");
+  const lv = await ask(app, { t: "analyze", project: "px", hash: sha, what: "levels" }, 30000);
+  const lvf = lv.levels ? new Float32Array(new Uint8Array(Buffer.from(lv.levels, "base64")).buffer) : new Float32Array(0);
+  ok(lv.t === "analyzed" && lv.frames === FRAMES && lvf.length === Math.ceil(FRAMES / 128) && Math.abs(Math.max(...lvf) - 0.5) < 0.01,
+    `Strip Silence's levels (${lvf.length} blocks, top ${Math.max(...lvf).toFixed(3)})`);
+  const hits = await ask(app, { t: "analyze", project: "px", hash: sha, what: "hits" }, 30000);
+  ok(hits.t === "analyzed" && Array.isArray(hits.at), `hits (${hits.at?.length})`);
+  const beats = await ask(app, { t: "analyze", project: "px", hash: sha, what: "beats" }, 30000);
+  ok(beats.t === "analyzed" && Array.isArray(beats.at) && typeof beats.bpm === "number", `beats (${beats.at?.length}, ${beats.bpm})`);
+  const anMiss = await ask(app, { t: "analyze", project: "px", hash: "c".repeat(64), what: "hits" });
+  ok(anMiss.t === "error" && anMiss.code === "missing", "a file not in the folder: missing");
+
+  // Save to Computer (rec 14): the project's sound copied into Bounced Files as it came in, nothing replaced.
+  const cp1 = await ask(app, { t: "exportCopy", project: "px", hash: sha, name: "tone.wav" });
+  const cp2 = await ask(app, { t: "exportCopy", project: "px", hash: sha, name: "tone.wav" });
+  ok(cp1.t === "exportCopied" && fs.readFileSync(path.join(folder, "Bounced Files", cp1.name)).equals(audio) && cp2.name === "tone 2.wav",
+    `Save to Computer copies it into Bounced Files (${cp1.name}, ${cp2.name})`);
+  const cpBad = await ask(app, { t: "exportCopy", project: "px", hash: sha, name: "../x.wav" });
+  ok(cpBad.t === "exportCopied" && cpBad.name === "tone 3.wav", `a name with a folder in it takes the file's own (${cpBad.name})`);
+
+  // AAF linked media (rec 15): read from the path the AAF names, only audio, else by name in Audio Files.
+  const media = path.join(tmp, "Editor Media");
+  fs.mkdirSync(media);
+  fs.writeFileSync(path.join(media, "A01 Dialog.wav"), audio);
+  fs.writeFileSync(path.join(media, "secret.txt"), "not audio");
+  const url = `file://${encodeURI(path.join(media, "A01 Dialog.wav")).replace(/#/g, "%23")}`;
+  const lr = await ask(app, { t: "linkedRead", project: "px", url });
+  const lback = lr.token ? await ask(app, { t: "openRead", token: lr.token, offset: 0 }) : {};
+  ok(lr.t === "linkedFile" && lr.name === "A01 Dialog.wav" && lback.size === audio.length, `a linked file is read from its path (${lr.message ?? lr.name})`);
+  const lt = await ask(app, { t: "linkedRead", project: "px", url: `file://${path.join(media, "secret.txt")}` });
+  ok(lt.t === "error" && lt.code === "unreadable", "a file that isn't audio is refused");
+  const lm = await ask(app, { t: "linkedRead", project: "px", url: "file:///Volumes/Nowhere/tone.wav" });
+  ok(lm.t === "linkedFile" && lm.name === "tone.wav", "not at its path: found by name in Audio Files");
+  const ln = await ask(app, { t: "linkedRead", project: "px", url: "file:///Volumes/Nowhere/none.wav" });
+  ok(ln.t === "error" && ln.code === "missing", "nowhere: missing");
+  const lw = await ask(app, { t: "linkedRead", project: "px", url: "https://example.com/a.wav" });
+  ok(lw.t === "error", "only files on this computer");
+  const lb = await ask(browser, { t: "linkedRead", project: "px", url });
+  ok(lb.t === "error", "a browser can't read files from disk");
+
+  // Apple's decoders and voice notes are the Mac app's (mac/AppAudio.mm): the headless app doesn't offer them.
+  ok(!hello.can?.includes("audioConvert") && !hello.can?.includes("voiceRecord"), "no Apple decoders or voice notes off a Mac");
+
   // Cancel: a long range, stopped at once; nothing half written stays.
   const before = fs.readdirSync(path.join(folder, "Bounced Files")).length;
   const long = await ask(app, body({ end: 600 * RATE, passes: [{ key: "mix", name: "Long.wav", track: -1, channels: 2, measure: true, gain: 1 }] }));

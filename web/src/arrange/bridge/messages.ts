@@ -134,6 +134,19 @@ const message = z.discriminatedUnion("t", [
     cuts: z.optional(z.array(num).check(z.maxLength(200_000))),
   }),
   z.object({ t: z.literal("exportNoted"), req: z.int() }),
+  // Voice notes recorded by the app (rec 16).
+  z.object({ t: z.literal("voiceStarted"), req: z.int() }),
+  z.object({ t: z.literal("voiceLevel"), req: z.int(), level: num, secs: num }),
+  z.object({ t: z.literal("voiceStopped"), req: z.int(), secs: num, token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))), size: z.optional(num) }),
+  // A file converted with Apple's decoders (rec 9): each piece taken (job), the last answers with the FLAC's token.
+  z.object({ t: z.literal("audioConverted"), req: z.int(), job: z.int(), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))), size: z.optional(num) }),
+  // Save to Computer in the window (rec 14): the sound copied into Bounced Files.
+  z.object({ t: z.literal("exportCopied"), req: z.int(), token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)), name: z.string().check(z.maxLength(500)) }),
+  // An AAF's linked media found on disk (rec 15): read with openRead.
+  z.object({ t: z.literal("linkedFile"), req: z.int(), token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)), name: z.string().check(z.maxLength(500)), size: num }),
+  // Audio analysis made in the app (bridge core/Analyze.h, rec 11): beats or hits in frames, or levels (base64 float32).
+  z.object({ t: z.literal("analyzed"), req: z.int(), frames: num, at: z.optional(z.array(z.int()).check(z.maxLength(20_000_000))),
+    bpm: z.optional(num), downbeat: z.optional(num), confidence: z.optional(num), levels: z.optional(z.string()) }),
   z.object({ t: z.literal("exportSaved"), req: z.int(), offset: num, folder: z.optional(z.string().check(z.maxLength(500))), done: z.optional(z.boolean()),
     name: z.optional(z.string().check(z.maxLength(500))), token: z.optional(z.string().check(z.regex(/^[0-9a-f]{1,64}$/))) }),
   // Ask Agent (../agentAsk.ts): Claude Code started on a comment; later how it ended.
