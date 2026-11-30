@@ -1,7 +1,7 @@
 // Plug-in libraries kept in readable files on this computer (Leo 2026-11-28, "1 map on user request"):
 // readers for the vendors whose sound lists Togeda can read (names, folders, tags, descriptions), for
 // `togeda library map` (./togeda.ts). Read only; nothing leaves the computer.
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -62,6 +62,28 @@ export function libFind(entries: LibEntry[], filters: Record<string, string[]>, 
   return scored.sort((a, b) => b.score - a.score || a.e.name.length - b.e.name.length).map((x) => x.e);
 }
 
+/**
+ * Sounds that suit a vibe (Leo 2026-11-28, vibe measures rec 12: `patch --like <profile>`): in one of `categories`,
+ * ranked by how many of the vibe's words their tags carry (moods count most, then timbres, then genres). Each comes
+ * with the words it matched, so a pick can say why.
+ */
+export function libRank(entries: LibEntry[], categories: string[], words: { mood: string[]; timbre: string[]; genre: string[] }): { e: LibEntry; score: number; matched: string[] }[] {
+  const cats = categories.map((c) => c.toLowerCase());
+  const out: { e: LibEntry; score: number; matched: string[] }[] = [];
+  for (const e of entries) {
+    const f = facets(e), cat = (f.category ?? []).map((x) => x.toLowerCase());
+    if (cats.length && !cat.some((c) => cats.includes(c))) continue;
+    const has = (k: string, w: string) => (f[k] ?? []).some((x) => x.toLowerCase() === w.toLowerCase());
+    const matched: string[] = [];
+    let score = 0;
+    for (const [k, wt] of [["mood", 2], ["timbre", 1.5], ["genre", 1]] as const) for (const w of words[k]) if (has(k, w)) { score += wt; matched.push(w); }
+    // A pure vibe takes points off sounds tagged the other way (Leo 2026-11-28, "chords are dirty").
+    if (words.timbre.includes("Pure")) for (const w of ["Scraped", "Gritty", "Distorted", "Noisy", "Lo-Fi", "Crunchy", "Dissonant", "Overdriven", "Buzzy", "Chaotic"]) if (has("timbre", w)) score -= 1.5;
+    if (score > 0) out.push({ e, score, matched });
+  }
+  return out.sort((a, b) => b.score - a.score || a.e.name.length - b.e.name.length);
+}
+
 /** Each filter's values and how many sounds have them, most first. */
 export function libFacetValues(entries: LibEntry[]): Map<string, Map<string, number>> {
   const out = new Map<string, Map<string, number>>();
@@ -83,6 +105,52 @@ const unXml = (t: string) => t.replace(/&#(\d+);/g, (_, n) => String.fromCharCod
 export function spectrasonicsPatch(product: string, want: string): { name: string; folder: string; engine: string } | null {
   const hit = spectrasonicsFile(product, "Patches", /\.prt_[a-z]+$/, want, (xml) => { const a = xml.indexOf("<SynthEngine"), b = xml.lastIndexOf("</SynthEngine>"); return a < 0 || b < a ? null : xml.slice(a, b + "</SynthEngine>".length); });
   return hit && { name: hit.name, folder: hit.folder, engine: hit.body };
+}
+
+/**
+ * Every patch's place in the library files (a file table read once per .db, not the patches), by "folder|name" as
+ * the mapped library names them, for the sound map: each patch then read alone (spectrasonicsPatchAt).
+ */
+const patchIndexes = new Map<string, Map<string, { file: string; at: number; size: number }>>();
+export function spectrasonicsPatchIndex(product: string): Map<string, { file: string; at: number; size: number }> {
+  const had = patchIndexes.get(product);
+  if (had) return had;
+  const out = new Map<string, { file: string; at: number; size: number }>();
+  const roots = [join(homedir(), "Library/Application Support/Spectrasonics/STEAM"), "/Library/Application Support/Spectrasonics/STEAM"];
+  const root = roots.map((r) => join(r, product, "Settings Library", "Patches")).find((p) => existsSync(p));
+  const walk = (dir: string) => {
+    for (const n of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, n.name);
+      if (n.isDirectory()) { walk(p); continue; }
+      if (!n.name.endsWith(".db")) continue;
+      // The table only: read until </FileSystem> in 4 MB steps (a .db can be gigabytes).
+      const fd = openSync(p, "r");
+      try {
+        let head = Buffer.alloc(0), end = -1;
+        for (let pos = 0; end < 0; pos += 4 << 20) { const b = Buffer.alloc(4 << 20), k = readSync(fd, b, 0, b.length, pos); if (!k) break; head = Buffer.concat([head, b.subarray(0, k)]); end = head.indexOf("</FileSystem>"); }
+        if (end < 0 || head.subarray(0, 12).toString() !== "<FileSystem>") continue;
+        const bodyAt = end + "</FileSystem>".length + 1, stack: string[] = [];
+        for (const m of head.subarray(0, end).toString("utf8").matchAll(/<DIR name="([^"]*)">|<\/DIR>|<FILE name="([^"]*)" offset="(\d+)" size="(\d+)"/g)) {
+          if (m[1] !== undefined) { stack.push(m[1]); continue; }
+          if (m[0] === "</DIR>") { stack.pop(); continue; }
+          if (!m[2] || !/\.prt_[a-z]+$/.test(m[2])) continue;
+          out.set(`${unXml([n.name.replace(/\.db$/, ""), ...stack].join("/"))}|${unXml(m[2].replace(/\.prt_[a-z]+$/, ""))}`, { file: p, at: bodyAt + Number(m[3]), size: Number(m[4]) });
+        }
+      } finally { closeSync(fd); }
+    }
+  };
+  if (root) walk(root);
+  patchIndexes.set(product, out);
+  return out;
+}
+/** One patch's <SynthEngine> by its place (spectrasonicsPatchIndex). */
+export function spectrasonicsPatchAt(ref: { file: string; at: number; size: number }): string | null {
+  const fd = openSync(ref.file, "r");
+  try {
+    const b = Buffer.alloc(ref.size); readSync(fd, b, 0, ref.size, ref.at);
+    const xml = b.toString("utf8"), a = xml.indexOf("<SynthEngine"), z = xml.lastIndexOf("</SynthEngine>");
+    return a < 0 || z < a ? null : xml.slice(a, z + "</SynthEngine>".length);
+  } finally { closeSync(fd); }
 }
 
 /**

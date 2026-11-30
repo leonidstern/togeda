@@ -12,6 +12,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -98,6 +99,77 @@ try {
   ok(fails("move", P, "#nope", "--at", "3"), "an unknown clip is an error");
   const err = JSON.parse(spawnSync(process.execPath, [CLI, "move", P, "#nope", "--json"], { encoding: "utf8" }).stdout.trim() || "{}");
   ok(err.ok === false && /no clip/.test(err.error), "--json errors: {ok: false, error}");
+
+  // transform strokes: a shaker played as a player moves (push strong, pull soft, the pull's lean the same every
+  // beat, a breath at the phrase end, pulls with a chance, a ruff into what comes next).
+  {
+    const Sh = join(tmp, "Strokes");
+    togeda("new", Sh);
+    togeda("midi-track", Sh, "Shaker");
+    togeda("midi", Sh, "Shaker", "--at", "1", "--bars", "4", "--notes", JSON.stringify(Array.from({ length: 64 }, (_, i) => ({ pitch: "C4", at: i / 4, length: 0.2, velocity: 100 }))));
+    togeda("transform", Sh, "Shaker", "strokes", "--grid", "1/16", "--push", "100", "--pull", "70", "--lean", "0,8,0,8", "--breathe", "2", "--rest", "2", "--ghost", "0.8", "--fill");
+    const ns = json("bars", Sh, "Shaker", "1-4").result.sort((x, y) => x.at - y.at);
+    const pushV = ns.filter((x) => x.at < 15 && Math.round(x.at * 4) % 2 === 0).map((x) => x.velocity), pullV = ns.filter((x) => x.at < 15 && Math.round(x.at * 4) % 2 === 1).map((x) => x.velocity);
+    const avg = (a) => a.reduce((p, q) => p + q, 0) / a.length;
+    ok(avg(pushV) - avg(pullV) > 20 && pullV.length > 20, `strokes: pushes louder than pulls (${Math.round(avg(pushV))} / ${Math.round(avg(pullV))})`);
+    // 8 ms at 120 BPM is 0.016 beats: every pull leans late by about that (±1 ms), pushes stay put.
+    const lean = ns.filter((x) => x.at < 15 && Math.round(x.at * 4) % 2 === 1).map((x) => x.at - Math.round(x.at * 4) / 4);
+    ok(lean.every((d) => d > 0.012 && d < 0.02), `strokes: the pulls lean the same every beat (${Math.min(...lean).toFixed(3)}-${Math.max(...lean).toFixed(3)} beats)`);
+    ok(ns.filter((x) => x.chance !== undefined).every((x) => Math.round(x.at * 4) % 2 === 1 && x.chance === 0.8) && ns.some((x) => x.chance === 0.8), "strokes: the pulls play at the --ghost chance");
+    ok(!ns.some((x) => x.at >= 7.45 && x.at < 7.99) && ns.some((x) => x.at >= 7 && x.at < 7.45), "strokes: a breath at the phrase's end (bar 2's last two 16ths rest)");
+    const last = ns.filter((x) => x.at >= 15.45);
+    ok(last.length === 4 && last.every((x, i) => i === 0 || x.velocity > last[i - 1].velocity), `strokes: a rising ruff of 32nds into the next bar (${last.map((x) => x.velocity).join(" ")})`);
+  }
+
+  // library sounds: the sound map read as a lookup (no rendering), from a map's kept numbers.
+  {
+    const LD = join(tmp, "libs"), MD = join(LD, "sound-map");
+    mkdirSync(MD, { recursive: true });
+    const rec = (name, x) => ({ product: "Omnisphere", name, folder: "Test/Pads", attackMs: 600, tailMs: 400, holdDb: 0, cen: 300, width: "wide", rough: "0.4/0.8/0.9", mud: 0.1, rich: 0.05, motion: 0.1, wet: 0.5, problems: "", roles: "pad", range: "mid", ...x });
+    const rows = [rec("Dark Clean"), rec("Bright Clean", { cen: 3000 }), rec("Dark Muddy", { mud: 0.8 }), rec("Dark Dirty", { rough: "0.4/3/3", rich: 0.4 }), rec("Fast Pluck", { attackMs: 5, holdDb: -20, roles: "pluck" }), { product: "Omnisphere", name: "Copy", folder: "Test/Pads", copyOf: "x" }];
+    rows.forEach((r, i) => writeFileSync(join(MD, `${i}.json`), JSON.stringify(r)));
+    const look = (...w) => JSON.parse(execFileSync(process.execPath, [CLI, "library", "sounds", "Omnisphere", ...w, "--json"], { encoding: "utf8", env: { ...process.env, TOGEDA_LIBRARIES: LD } }));
+    const got = look("clean", "dark", "pad", "slow", "no", "mud");
+    ok(got.top[0].name === "Dark Clean" && got.of === 5 && got.ms < 1000, `library sounds: the clean dark slow pad first, copies left out (${got.top.map((x) => x.name).join(", ")}, ${got.ms} ms)`);
+    ok(look("bright", "pad").top[0].name === "Bright Clean" && look("fast", "pluck").top[0].name === "Fast Pluck", "library sounds: bright and fast pluck find their own");
+    // Drum hits (Leo 2026-11-29: kick, clap and hat queries found nothing): by name first, else by their numbers.
+    const hit = (name, x) => ({ product: "Omnisphere", name, folder: "Test/Drums", attackMs: 5, tailMs: 90, holdDb: -40, cen: 1500, lowShare: 0.1, noisy: 0.2, width: "mono", rough: "0/0/0", mud: 0, roles: "percussion", ...x });
+    [hit("Boom Kick", { cen: 200, lowShare: 0.8, tailMs: 400 }), hit("Snappy Kick", { cen: 300, lowShare: 0.7, tailMs: 80 }), hit("Wide Clap", { tailMs: 120 }), hit("Tin HiHat Closed", { cen: 8000, tailMs: 40 }),
+      hit("Tin HiHat Open", { cen: 8000, tailMs: 500 }), hit("Untitled Thump", { cen: 150, lowShare: 0.9 }), hit("TR-808 Snare Light", { cen: 250, lowShare: 0.6, tailMs: 60 })].forEach((r, i) => writeFileSync(join(MD, `d${i}.json`), JSON.stringify(r)));
+    const top = (...q) => look(...q).top.map((x) => x.name);
+    ok(top("punchy", "kick")[0] === "Snappy Kick" && top("closed", "hat")[0] === "Tin HiHat Closed" && top("open", "hat")[0] === "Tin HiHat Open" && top("tight", "clap")[0] === "Wide Clap",
+      `library sounds: kick, hat and clap find hits by name (${top("punchy", "kick").slice(0, 2).join(", ")}; ${top("closed", "hat")[0]}; ${top("tight", "clap")[0]})`);
+    ok(top("kick").includes("Untitled Thump") && !top("kick").slice(0, 3).includes("Clean"), "library sounds: an unnamed low short hit reads as a kick");
+    ok(!top("punchy", "kick", "808").slice(0, 3).includes("TR-808 Snare Light") && top("808", "snare")[0] === "TR-808 Snare Light", "library sounds: a snare named so is never a kick, 808 or not");
+    // library fx-sounds: the FX map by words: a long clean tail, not the dirty or loud one.
+    const FD = join(LD, "fx-vibes");
+    mkdirSync(FD, { recursive: true });
+    const fx = (name, delta) => ({ product: "Omnisphere", kind: "rack", name, folder: "Racks/Test", source: "pad", delta: { wet: 0, decay: 0, wm: 0, cen: 0, grit: 0, harsh: 0, level: 0, motion: 0, ...delta } });
+    [fx("Long Clean", { decay: 900, wet: 0.05 }), fx("Long Dirty", { decay: 950, grit: 0.4 }), fx("Long Loud", { decay: 1000, level: 9 }), fx("Short", { decay: 50 }), { ...fx("Drum one", { decay: 2000 }), source: "drum" }]
+      .forEach((r, i) => writeFileSync(join(FD, `${i}.json`), JSON.stringify(r)));
+    const fxTop = JSON.parse(execFileSync(process.execPath, [CLI, "library", "fx-sounds", "Omnisphere", "longer", "tail", "--json"], { encoding: "utf8", env: { ...process.env, TOGEDA_LIBRARIES: LD } }));
+    ok(fxTop[0]?.name === "Long Clean" && !fxTop.some((r) => r.name === "Drum one"), `library fx-sounds: a long clean tail first, read on the pad (${fxTop.map((r) => r.name).join(", ")})`);
+    // library export --private / import (Leo 2026-11-30, pick 1): the map moves to another computer without its tags.
+    const cli = (env, ...x) => spawnSync(process.execPath, [CLI, "library", ...x], { encoding: "utf8", env: { ...process.env, TOGEDA_LIBRARIES: env } });
+    writeFileSync(join(MD, "tagged.json"), JSON.stringify({ ...rec("Tagged One"), tags: { Mood: ["Dark"] }, description: "from the library's files" }));
+    writeFileSync(join(LD, "sound-map.jsonl"), readdirSync(MD).map((f) => readFileSync(join(MD, f), "utf8")).join("\n") + "\n");
+    const XD = join(tmp, "export"), LD2 = join(tmp, "libs2");
+    ok(cli(LD, "export", "Omnisphere", "--out", XD).status !== 0, "library export: refuses without --private");
+    const ex = cli(LD, "export", "Omnisphere", "--private", "--out", XD);
+    const exRows = gunzipSync(readFileSync(join(XD, "omnisphere-sound-map.jsonl.gz"))).toString().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    ok(ex.status === 0 && exRows.some((r) => r.name === "Tagged One") && exRows.every((r) => !("tags" in r) && !("description" in r)), `library export: sounds and FX, no tags or descriptions (${exRows.length} rows)`);
+    // --with-tags (Leo 2026-11-30, "add them there"): the tag index's tags, category and description go in too.
+    writeFileSync(join(LD, "omni-index.json"), JSON.stringify({ plugin: "omni", name: "Omnisphere", vendor: "Spectrasonics", entries: [{ name: "Tagged One", folder: "Test/Pads/Warm", tags: { Mood: ["Dark"] }, description: "a dark pad", source: "files", kind: "patch" }, { name: "Long Clean", folder: "Racks/Test", tags: { Type: ["Reverb"] }, source: "files", kind: "rack" }] }));
+    writeFileSync(join(LD, "sound-map.jsonl"), readFileSync(join(LD, "sound-map.jsonl"), "utf8") + JSON.stringify({ ...rec("Tagged One"), folder: "Test/Pads/Warm" }) + "\n");
+    const XT = join(tmp, "export-tags"), ext = cli(LD, "export", "Omnisphere", "--private", "--with-tags", "--out", XT);
+    const gz = (f) => gunzipSync(readFileSync(join(XT, f))).toString().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const tagged = gz("omnisphere-sound-map.jsonl.gz").find((r) => r.folder === "Test/Pads/Warm"), fxTagged = gz("omnisphere-fx-map.jsonl.gz").find((r) => r.name === "Long Clean");
+    ok(ext.status === 0 && tagged?.tags?.Mood?.[0] === "Dark" && tagged.category === "Pads" && tagged.description === "a dark pad" && fxTagged?.tags?.Type?.[0] === "Reverb" && /1 with tags/.test(ext.stdout),
+      `library export --with-tags: tags, category and description from the tag index (${ext.stdout.trim().split("\n")[1] ?? ext.stderr})`);
+    const im = cli(LD2, "import", join(XD, "omnisphere-sound-map.jsonl.gz"), join(XD, "omnisphere-fx-map.jsonl.gz"));
+    const after = JSON.parse(execFileSync(process.execPath, [CLI, "library", "sounds", "Omnisphere", "closed", "hat", "--json"], { encoding: "utf8", env: { ...process.env, TOGEDA_LIBRARIES: LD2 } }));
+    ok(im.status === 0 && after.top[0]?.name === "Tin HiHat Closed" && /added/.test(im.stdout), `library import: another computer's map answers lookups (${im.stdout.trim().split("\n")[0]})`);
+  }
 
   // Batch: one save, one name; history, diff, backups.
   writeFileSync(join(tmp, "bad.txt"), "tempo 90\nnot-a-command x\n");
@@ -263,6 +335,17 @@ try {
     for (const [n, bpm] of [["r1", 120], ["r2", 126], ["r3", 132]]) clicks(join(tmp, `${n}.wav`), 32, bpm);
     ok(/3 added, 3 songs/.test(togeda("taste", "add", "Clicks", join(tmp, "r1.wav"), join(tmp, "r2.wav"), join(tmp, "r3.wav"))) && existsSync(join(TD, "Clicks.json")), "taste add: three files into a profile (~/.togeda/taste)");
     ok(/introBars/.test(togeda("taste", "show", "Clicks")) && /Clicks\s+3 songs/.test(togeda("taste", "list")), "taste show and list");
+    // A link whose player made no sound (Leo 2026-11-29, Envato previews): an error, never a ✓, and no empty song saved.
+    {
+      const fake = join(tmp, "fake-listen.mjs");
+      writeFileSync(fake, `import { writeFileSync } from "node:fs"; const a = process.argv, out = a[a.indexOf("--out") + 1], n = 48000 * 30, b = Buffer.alloc(44 + n * 4);
+b.write("RIFF", 0); b.writeUInt32LE(36 + n * 4, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22); b.writeUInt32LE(48000, 24); b.writeUInt32LE(192000, 28); b.writeUInt16LE(4, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 4, 40);
+writeFileSync(out, b); console.log(JSON.stringify({ title: "Silent", seconds: 30 }));`);
+      const bin = join(tmp, "fake-listen"); writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`); spawnSync("chmod", ["+x", bin]);
+      const r = spawnSync(process.execPath, [CLI, "taste", "add", "Silent", "https://example.com/preview.mp3", "--on-request"], { encoding: "utf8", env: { ...process.env, TOGEDA_AGENT: "test", TOGEDA_LISTEN_BIN: bin, TOGEDA_TASTE_DIR: TD } });
+      const said = r.stdout + r.stderr;
+      ok(/no audio captured/.test(said) && !/sound ✓/.test(said) && !existsSync(join(TD, "Silent.json")), `taste add: a link that played silence says so and saves nothing (${said.trim().split("\n").pop()})`);
+    }
     const tc = json("taste", "check", E, "Clicks").result;
     ok(tc.profile === "Clicks" && Array.isArray(tc.outside) && typeof tc.measures === "object", `taste check: where the project falls outside the profile (${tc.outside[0]})`);
     ok(json("compare", E, "--taste", "Clicks").result.taste?.profile === "Clicks", "compare --taste");
@@ -290,7 +373,7 @@ echo "{\\"title\\":\\"Track \${url: -1}\\",\\"seconds\\":32,\\"speed\\":2,\\"sil
       let now = 0, most = 0;
       for (const l of lines) { now += l.startsWith("start") ? 1 : -1; most = Math.max(most, now); }
       ok(/Track a: played silently, whole/.test(pl) && most === 3 && /not played \(stopped\)|Track f/.test(pl), `players: an album's tracks, 3 at once (${most}), whole tracks, closing a player stops the run`);
-      ok(/measured before .*not played again/.test(togeda("taste", "add", "Played", "https://x.bandcamp.com/track/a", "--on-request")), "players: a track played once ever");
+      ok(/measured before .*not played again|measured again from its kept numbers/.test(togeda("taste", "add", "Played", "https://x.bandcamp.com/track/a", "--on-request")), "players: a track played once ever (measured again from its kept numbers)");
       ok(fails("taste", "add", "Played", "https://x.bandcamp.com/track/z"), "links: only on request (--on-request)");
       delete process.env.TOGEDA_LISTEN_BIN;
     }

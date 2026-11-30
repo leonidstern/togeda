@@ -392,8 +392,10 @@ bool SongFolders::changedOutside(const std::string& project) const {
     if (!fs::is_regular_file(f, ec)) return false;
     const auto t = fs::last_write_time(f, ec);
     if (ec) return false;
-    // Never seen (an index from before this): the file as it is counts as this app's.
-    if (!s.seenTime) return false;
+    // Never seen (the window hasn't written it yet, or an index from before this): someone else's until the window
+    // has read it (Leo 2026-11-28, "do recs" 0). An agent's `togeda new` in a folder the window had just made was
+    // taken as the window's own and written over. songCheck hands it to the window, which marks it seen.
+    if (!s.seenTime) return true;
     return int64_t(t.time_since_epoch().count()) != s.seenTime || fs::file_size(f, ec) != s.seenSize;
 }
 

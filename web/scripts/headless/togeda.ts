@@ -9,6 +9,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, totalmem } from "node:os";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { createServer } from "node:net";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +18,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { LoroDoc, VersionVector } from "loro-crdt";
 import { presetName } from "../../src/arrange/presetName";
-import { DEFAULT_FADE_FRAMES, fxOff, isWarped, macroValue, MAX_FX_STATE, Model, procAt, type ClipProc, type ProcStep, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FadeShape, type Fades, type FxParamInfo, type FxSlot, type Takes, type Track, type TrackRole, type WarpMode } from "../../src/arrange/model";
+import { DEFAULT_FADE_FRAMES, fxOff, isWarped, macroValue, MAX_FX_STATE, Model, procAt, type ClipProc, type ProcStep, PPQ, returnLetter, SEND_OFF_DB, TRACK_ROLES, type Clip, type FadeShape, type Fades, type FxParamInfo, type FxSlot, type Note, type Takes, type Track, type TrackRole, type WarpMode } from "../../src/arrange/model";
 import { readSongFile, songFileBlob, type SongParts } from "../../src/arrange/songFile";
 import { dbToGain, Engine } from "../../src/arrange/engine";
 import { bextChunk } from "../../src/arrange/bwf";
@@ -39,9 +40,21 @@ import { applyConform, compareCuts, unchanged } from "../../src/arrange/conform"
 import type { Prints } from "../../src/arrange/video-worker";
 import { Warps, type RenderSpec } from "../../src/arrange/warp";
 import { checkBrief, copyBars, matchReference, editBars, exportMid, gridOf, gridText, harmony, importMid, midiClip, midiTrack, pitchOf, readBars, readNotes, readCc, setCc, setNotes, setProjectScale, transformNotes, type NoteIn } from "../../src/arrange/midiOps";
-import { parseScale, readGroove, scaleName, type Tool } from "../../src/arrange/midiTools";
+import { parseScale, readGroove, roll, scaleName, type Tool } from "../../src/arrange/midiTools";
 import { addComment, exportComments, heardAt, listComments, progressOn, replyTo } from "./comments";
-import { facets, LIBRARY_READERS, libFacetValues, libFind, spectrasonicsFx, spectrasonicsPatch, type LibEntry } from "./libraries";
+import { average, centroidOf, fixesFor, maskingMap, monoOf, pitchWobble, readWav, relative, seconds, THIRD_HZ, thirdsPerSecond, vetoes } from "./spectrum";
+import { storyGaps, vibeLine, vibeOf, type Vibe } from "./vibe";
+import { heardOf, roughOf, subOf, tiltOf, type Heard as HeardBalance, type Tilt } from "./hearing";
+/** A bump in dB, or that the range holds almost nothing heard (then its bump says nothing). */
+const bumpText = (share: number, db: number) => (share < 0.02 ? "next to nothing heard" : `${Math.round(share * 100)}% heard, ${db >= 0 ? "+" : ""}${db} dB over the mids' line`);
+/** A worst second as heard: mud and harshness (share of what's heard, dB over the mids' line), roughness in asper. */
+const heardWorst = (w: { heardMud: number; mudDb: number; heardHarsh: number; harshDb: number; asper: number | null }) =>
+  `mud ${bumpText(w.heardMud, w.mudDb)}, harsh ${bumpText(w.heardHarsh, w.harshDb)}${w.asper !== null ? `, rough ${w.asper} asper` : ""}`;
+/** A spectrum's tilt and balance as heard, in a line. */
+const tiltText = (t: Tilt, h: HeardBalance) => `tilt ${t.dbPerOct >= 0 ? "+" : ""}${t.dbPerOct} dB an octave over 500 Hz-10 kHz (pink 0, most mixes fall); of what's heard at 80 dB: low ${Math.round(h.low * 100)}%, mud (200-500 Hz) ${bumpText(h.mud, t.mudDb)}, harsh (2-5 kHz) ${bumpText(h.harsh, t.harshDb)}, air ${Math.round(h.air * 100)}%; played quietly (60 dB) the low end is ${Math.abs(h.quietLowDb)} dB weaker`;
+/** On a club system: what the low end weighs there, and the very low bass (25-31.5 Hz against 50-100 Hz). */
+const clubText = (h: HeardBalance) => `on a club system (100 dB) the low end is ${Math.round(h.clubLow * 100)}% of what's heard (${Math.round(h.low * 100)}% at 80); under 36 Hz ${h.subDb === null ? "nothing (no bass)" : `${h.subDb} dB against 50-100 Hz${h.subDb < -18 ? " (a club sub has little to play)" : h.subDb > -3 ? " (as loud as the bass: check it's wanted, most speakers can't play it)" : ""}`}`;
+import { facets, LIBRARY_READERS, libFacetValues, libFind, libRank, spectrasonicsFx, spectrasonicsPatch, spectrasonicsPatchAt, spectrasonicsPatchIndex, type LibEntry } from "./libraries";
 import { tui } from "./tui";
 import { othersWant, releaseTurn, takesTurns, takeTurn } from "./hostQueue";
 import { envKey as serveEnvKey, servePaths } from "./client.mjs";
@@ -216,6 +229,10 @@ async function saveLocked(o: Open) {
   // so neither run's edits are lost.
   if (existsSync(o.file) && o.read && (() => { const now = stamp(o.file); return now.mtime !== o.read.mtime || now.size !== o.read.size; })()) {
     const disk = await readSongFile(new Uint8Array(readFileSync(o.file)));
+    // Another project written over this one's file (2026-11-28: the Togeda app keeps its copy of a song in a folder
+    // named "<name> 2" when "<name>" is taken, and wrote it into an agent's new project there): never merged in.
+    if (disk.project && o.parts.project && disk.project !== o.parts.project)
+      throw new Error(`${basename(o.file)} now holds another project (${disk.name ?? disk.project}): another program saved over it. Nothing merged; this run's edits aren't saved (the file's backup is in Backups/)`);
     o.doc.import(disk.song);
     if (disk.comments && o.parts.comments && disk.comments !== o.parts.comments) {
       const c = new LoroDoc(); c.import(o.parts.comments); c.import(disk.comments);
@@ -1186,6 +1203,8 @@ async function hearProject(o: Open, full = true, given?: Music): Promise<Heard &
       swing: mu.swingPercent, pitched: mean0(ear.bars.map((x) => x.flat)) < 0.25, playing, repeats, project: o.dir, drumTrack,
       clipAt: (tr, bi) => clipAt.get(`${tr}|${bi}`) ?? null, tracks, register, audioParts: m.clips().some((c) => !c.notes && !c.mute && !c.lane),
       top: full ? mu.top?.map((nt) => ({ ...nt, at: nt.at + (mu.firstBarAt * mu.bpm) / 60 })) : undefined, drumFeel: full ? mu.feel : undefined, tonic: full ? tonicOf(mu.key?.[0]?.key) : null,
+      // The vibe read on the mix (its own space read rides on the project's ear).
+      vibe: full && (ear as { space?: unknown }).space ? vibeOf({ ...mu, ear } as never) : undefined,
     };
     return { ...hp, lufs: b.lufs ?? null, music: full ? mu : null };
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -1279,6 +1298,7 @@ async function listenToLink(url: string, maxSeconds: number, say: (w: string) =>
     const r = await new Promise<{ code: number; json: string }>((ok) => {
       const p = spawn(exe, [url, "--out", out, "--max", String(maxSeconds), "--slot", String(o.slot ?? 0), "--of", String(o.of ?? 1)], { stdio: ["ignore", "pipe", "pipe"] });
       o.live?.(p);
+      p.on("error", (e) => ok({ code: 1, json: JSON.stringify({ error: `the player didn't start (${e.message})` }) }));
       let so = "";
       p.stdout.on("data", (d) => (so += d));
       p.stderr.on("data", (d) => String(d).split("\n").filter(Boolean).forEach((l) => { if (/togeda-listen: early/.test(l)) o.early?.(out); else if (process.env.TOGEDA_LISTEN_VERBOSE) say(l); }));
@@ -1289,6 +1309,10 @@ async function listenToLink(url: string, maxSeconds: number, say: (w: string) =>
     if (r.code === 4 || r.code === 143) throw new Error(STOPPED);
     if (r.code !== 0 || j.error || !existsSync(out)) throw new Error(`${url}: ${j.error ?? "nothing heard"}`);
     const music = JSON.parse(execFileSync(renderBin(), ["music", out], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music;
+    // Nothing captured is never a ✓ (Leo 2026-11-29, Envato previews read as empty songs): too short or silent.
+    const loudest = Math.max(-200, ...((music as unknown as { sections?: { levelDb: number }[] }).sections ?? []).map((x) => x.levelDb));
+    if ((music.seconds ?? 0) < 15) throw new Error(`no audio captured: only ${Math.round(music.seconds ?? 0)} s played`);
+    if (loudest < -60) throw new Error("no audio captured: it played silence (the page's player never made a sound)");
     // A page's title as the song's: Bandcamp's "▶︎ " while playing and " | Album | Artist" after it, YouTube's " - YouTube".
     const title = (j.title || url).replace(/^[\s▶︎►]+/u, "").replace(/ - YouTube$/, "").replace(/^(.+?) \| (.+?) \| (.+)$/, "$3 - $1");
     return { title, music, speed: j.speed ?? 1 };
@@ -1296,7 +1320,7 @@ async function listenToLink(url: string, maxSeconds: number, say: (w: string) =>
 }
 /** An album's, set's or playlist's own track list, read from its page by a player that plays nothing. */
 async function listTracks(url: string): Promise<{ url: string; title: string }[]> {
-  if (!/bandcamp\.com\/album\/|soundcloud\.com\/[^/]+\/sets\/|[?&]list=|youtube\.com\/playlist/.test(url)) return [{ url, title: "" }];
+  if (!/bandcamp\.com\/album\/|soundcloud\.com\/[^/]+\/sets\/|[?&]list=|youtube\.com\/playlist|elements\.envato\.com\/.*music/.test(url)) return [{ url, title: "" }];
   const exe = listenBin();
   if (!exe) return [{ url, title: "" }];
   const r = await new Promise<string>((ok) => execFile(exe, [url, "--list"], { encoding: "utf8", timeout: 60_000 }, (_e, so) => ok(so)));
@@ -1316,8 +1340,11 @@ function earlyReading(file: string): string {
  * per site; a first reading after 30 s of each, the final one when it has played to its end (only finished tracks
  * count). Closing a player's window stops the run; what finished is kept.
  */
+/** Where a played link's music numbers are kept (no audio): ~/.togeda/taste/links/music/<hash>.json. */
+const linkMusicFile = (key: string) => join(process.env.TOGEDA_TASTE_DIR ?? join(KEEP, "taste"), "links", "music", `${createHash("sha1").update(key).digest("hex").slice(0, 20)}.json`);
+
 async function playQueue(links: { url: string; why: string }[], store: ReturnType<typeof loadLinks>, o: { players: number; cap: number; max: number; refresh: boolean },
-  say: (w: string) => void, put: (s: { url: string; title: string; measures: Measures }) => void, how: string[], failed: string[]) {
+  say: (w: string) => void, put: (s: { url: string; title: string; measures: Measures; vibe?: Song["vibe"] }) => void, how: string[], failed: string[]) {
   const tracks: { url: string; title: string; site: string; key: string }[] = [];
   for (const l of links) {
     if (l.why) say(`${l.url}: played silently (${l.why})`);
@@ -1326,7 +1353,15 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
       const key = `played:${t.url.replace(/^https?:\/\//, "").replace(/[?#].*$/, (q) => (/[?&]v=/.test(q) ? q.match(/[?&]v=[\w-]+/)![0] : ""))}`;
       if (tracks.some((x) => x.key === key)) continue;
       const kept = store.songs[key];
-      if (kept && !o.refresh) { put({ url: t.url, title: kept.title, measures: kept.measures }); how.push(`${kept.title}: measured before (${kept.at.slice(0, 10)}), not played again`); continue; }
+      // Its numbers kept from when it played (music's ear, no audio): measured again from them, never played again.
+      const earFile = linkMusicFile(key);
+      if (kept && !o.refresh && existsSync(earFile)) {
+        const mu = JSON.parse(readFileSync(earFile, "utf8")) as Music, h = heardFile(kept.title, mu), harm = h.pitched ? harmonyOf(mu) : null;
+        const again = { title: kept.title, url: t.url, measures: measure(h, harm?.barsPerChord ?? null), vibe: h.vibe && { words: h.vibe.words, layers: h.vibe.layers, tempo: h.vibe.tempo, harmony: h.vibe.harmony, motion: h.vibe.motion, story: h.vibe.story } };
+        store.songs[key] = { ...kept, ...again };
+        put(again); how.push(`${kept.title}: measured again from its kept numbers (played ${kept.at.slice(0, 10)})`); continue;
+      }
+      if (kept && !o.refresh) { put({ url: t.url, title: kept.title, measures: kept.measures, vibe: kept.vibe }); how.push(`${kept.title}: measured before (${kept.at.slice(0, 10)}), not played again`); continue; }
       tracks.push({ url: t.url, title: t.title || t.url, site, key });
     }
   }
@@ -1350,9 +1385,13 @@ async function playQueue(links: { url: string; why: string }[], store: ReturnTyp
       try {
         const r = await listenToLink(t.url, o.max, say, { slot, of: players, live: (p) => { child = p; running.add(p); }, early: (f) => say(`${t.title}: sound (early): ${earlyReading(f)}`) });
         const h = heardFile(r.title, r.music), harm = h.pitched ? harmonyOf(r.music) : null, measures = measure(h, harm?.barsPerChord ?? null);
-        store.songs[t.key] = { title: r.title, url: t.url, measures, at: new Date().toISOString(), via: "played" };
+        const vibe = h.vibe && { words: h.vibe.words, layers: h.vibe.layers, tempo: h.vibe.tempo, harmony: h.vibe.harmony, motion: h.vibe.motion, story: h.vibe.story };
+        store.songs[t.key] = { title: r.title, url: t.url, measures, vibe, at: new Date().toISOString(), via: "played" };
+        // Music's numbers (beats, chords, the ear: no audio) kept, so a new measure needs no second play.
+        mkdirSync(dirname(linkMusicFile(t.key)), { recursive: true });
+        writeFileSync(linkMusicFile(t.key), JSON.stringify(r.music));
         saveLinks(store);
-        put({ url: t.url, title: r.title, measures });
+        put({ url: t.url, title: r.title, measures, vibe });
         how.push(`${r.title}: played silently, whole`);
         say(`${r.title}: sound ✓ form ✓`);
       } catch (e) {
@@ -1406,7 +1445,8 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
         try {
           const mu = await musicOf(f, renderBin()), h = heardFile(basename(f).replace(/\.[^.]+$/, ""), mu);
           measured.set(f, mu.ear.bars.length < 8 ? `${basename(f)}: under 8 bars, not a song`
-            : (() => { const harm = h.pitched ? harmonyOf(mu) : null; return { file: f, title: h.name, measures: measure(h, harm?.barsPerChord ?? null), added: new Date().toISOString(), via: "file" as const }; })());
+            : (() => { const harm = h.pitched ? harmonyOf(mu) : null; return { file: f, title: h.name, measures: measure(h, harm?.barsPerChord ?? null),
+              vibe: h.vibe && { words: h.vibe.words, layers: h.vibe.layers, tempo: h.vibe.tempo, harmony: h.vibe.harmony, motion: h.vibe.motion, story: h.vibe.story }, added: new Date().toISOString(), via: "file" as const }; })());
         } catch (e) { measured.set(f, `${basename(f)}: ${(e as Error).message}`); }
         say(`taste add: ${++done} of ${files.length} files read`);
       }
@@ -1419,8 +1459,10 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
     if (links.length) {
       const store = loadLinks(), cap = a.flags.limit ? num(a.flags.limit, "limit") : 50;
       await playQueue(links.map((url) => ({ url, why: "" })), store, { players: a.flags.players ? num(a.flags.players, "players") : 5, cap, max: a.flags.max ? num(a.flags.max, "max") : 1800, refresh: !!a.flags.refresh },
-        say, (song) => { put({ file: song.url, title: song.title, measures: song.measures, added: new Date().toISOString(), via: "link" }); }, how, failed);
+        say, (song) => { put({ file: song.url, title: song.title, measures: song.measures, vibe: song.vibe, added: new Date().toISOString(), via: "link" }); }, how, failed);
     }
+    // (A profile nothing was measured into isn't saved: an empty shape would read as a song.)
+    if (!p.songs.length) throw new Error([`${name}: nothing measured, so no profile was saved`, ...failed.map((f) => `  not added: ${f}`)].join("\n"));
     saveProfile(p);
     return out({ profile: name, added, links: how, failed, songs: p.songs.length }, [`${name}: ${added.length} added, ${p.songs.length} song${p.songs.length === 1 ? "" : "s"} in all (${tasteDir()}/${name}.json; measurements only, no audio)`,
       ...how.map((h) => `  ${h}`), ...failed.map((f) => `  not added: ${f}`)].join("\n"));
@@ -1455,6 +1497,14 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
   throw new Error("taste add <name> <files|folders|links…> | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | rank <project> <comment id | #clip --a … --b … | other projects…>");
 }
 
+/** A profile's vibe words: the ones at least half its songs have (or the one song's), most shared first. */
+function profileWords(p: Profile): Vibe["words"] | null {
+  const vs = p.songs.map((x) => x.vibe?.words).filter((x): x is Vibe["words"] => !!x);
+  if (!vs.length) return null;
+  const pick = (k: keyof Vibe["words"]) => { const c = new Map<string, number>(); for (const w of vs) for (const x of w[k]) c.set(x, (c.get(x) ?? 0) + 1); return [...c].filter(([, n]) => n >= vs.length / 2).sort((a, b) => b[1] - a[1]).map(([x]) => x); };
+  return { mood: pick("mood"), timbre: pick("timbre"), genre: pick("genre") };
+}
+
 /** taste check, and compare --taste: the project's measures against a profile. */
 async function tasteCheck(target: string, name: string): Promise<[unknown, string]> {
   const p = loadProfile(name);
@@ -1463,7 +1513,14 @@ async function tasteCheck(target: string, name: string): Promise<[unknown, strin
   const { heard, barsPerChord } = await hearAny(target);
   const ms = measure(heard, barsPerChord), tr = transitions(heard), mono = monotony(heard);
   const r = check(ms, p, { project: heard.project, transitionsOf: tr, monotonyOf: mono, drumTrack: heard.drumTrack });
-  return [r, [`${heard.name} against ${p.name} (${p.songs.length} song${p.songs.length === 1 ? "" : "s"}):`, ...(r.note ? [`  (${r.note})`] : []), ...r.outside.map((l) => `  ${l}`),
+  // The vibe (rec 12): yours and theirs in the browser's words, and the words theirs have that yours lacks.
+  const theirs = profileWords(p), mine = heard.vibe?.words;
+  // The story (rec 6): yours and theirs in a line, and the gaps between the curves' shapes.
+  const theirStory = p.songs.map((x) => x.vibe?.story).find((x) => !!x) ?? null, myStory = heard.vibe?.story ?? null;
+  const storyLines = myStory && theirStory ? [`  story: yours ${myStory.line}`, `         ${p.name}: ${theirStory.line}`, ...storyGaps(myStory, theirStory).map((g) => `  story: ${g}`)] : [];
+  const vibeLines = mine && theirs ? [...storyLines, `  vibe: yours ${vibeLine(mine)}; ${p.name} ${vibeLine(theirs)}`,
+    ...((): string[] => { const have = new Set([...mine.mood, ...mine.timbre, ...mine.genre]), miss = [...theirs.mood, ...theirs.timbre, ...theirs.genre].filter((w) => !have.has(w)); return miss.length ? [`  missing from yours: ${miss.join(", ")}`] : []; })()] : [];
+  return [{ ...r, vibe: mine ?? null, theirVibe: theirs }, [`${heard.name} against ${p.name} (${p.songs.length} song${p.songs.length === 1 ? "" : "s"}):`, ...(r.note ? [`  (${r.note})`] : []), ...vibeLines, ...r.outside.map((l) => `  ${l}`),
     ...(r.suggested.length ? ["", "to try (not run):", ...r.suggested.map((l) => `  ${l}`)] : [])].join("\n")];
 }
 
@@ -1880,9 +1937,10 @@ function printPlugins(o: Open, from: number, to: number, main: boolean, opts: { 
 }
 async function printPluginsNow(o: Open, from: number, to: number, main: boolean, opts: { warmUp?: boolean }): Promise<{ dir: string; at: number; host: number; scratch: string }> {
   if (!hostBin()) throw new Error(NO_HOST);
+  await askForHost();
   const t0 = Date.now();
   const dbg = (w: string) => { if (process.env.TOGEDA_DEBUG) process.stderr.write(`[print ${Date.now() - t0} ms] ${w}\n`); };
-  const m = o.model, render = renderBin(), tmp = prepRender(o);
+  const m = o.model, render = renderBin(), tmp = prepRender(o), keepChains = serving && !!process.env.TOGEDA_KEEP_CHAINS;
   const all = [...m.tracks(), ...m.returns()];
   const mainT = m.masterTrack();
   const plays = (t: Track) => t.fx.some((s) => !fxOff(t, s));
@@ -1922,6 +1980,10 @@ async function printPluginsNow(o: Open, from: number, to: number, main: boolean,
       const auto = fxAutomation(m, t.id);
       // The chain as the page sends it for a render (bridge render chains: every block processed).
       const slots = t.fx.map((sl) => ({ key: sl.key, plugin: sl.plugin, bypass: fxOff(t, sl), by: sl.by, params: sl.params, auto: auto[sl.key] ?? {}, state: slotState(o, sl) }));
+      // The sound map's kept chains (TOGEDA_KEEP_CHAINS): one id per track, the patch swapped in by setState.
+      if (keepChains) return { id: `keep:${t.id}`, name: t.name, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, slots,
+        input: join(dir, index < 0 ? "input.f32" : `in${index}.f32`), output: join(dir, index < 0 ? "main.f32" : `t${index}.f32`),
+        ...(index >= 0 ? { events: join(dir, `ev${index}.bin`) } : {}), frames, at, bpm, sigNum, sigDen };
       // Under `serve` the chain stays loaded for the next bounce (headless speed rec 4): one id per track, and each
       // plug-in's key carries its settings and values, so an unchanged plug-in is the same one, still loaded, and a
       // changed one loads afresh (the host keeps a slot whose key and plug-in match). Otherwise each bounce's own
@@ -1963,7 +2025,10 @@ async function printPluginsNow(o: Open, from: number, to: number, main: boolean,
         return false;
       });
       const ws = queue.length ? await hostWs(queue.some((j) => turnOf.get(j))) : null;
-      const MAX_CHAINS = 8, MAX_PLUGINS = 192;
+      // The sound map keeps its chains open on the warm host and swaps only their settings (TOGEDA_KEEP_CHAINS).
+      const kept = keepChains && opened ? ((opened as { keep?: Map<string, unknown> }).keep ??= new Map()) : undefined;
+      if (kept) for (const j of queue) Object.assign(j, { swap: kept, extraEvents: printExtraEvents ?? undefined });
+      const MAX_CHAINS = Math.max(1, Number(process.env.TOGEDA_MAX_CHAINS) || 8), MAX_PLUGINS = 192;
       await new Promise<void>((done, fail) => {
         let running = 0, busy = 0, failed = false;
         const pump = () => {
@@ -1999,6 +2064,7 @@ async function printPluginsNow(o: Open, from: number, to: number, main: boolean,
     throw e;
   } finally {
     if (opened && !serving) await opened.close();
+    hostDone();
   }
   return { dir, at, host: Date.now() - t0, scratch: tmp };
 }
@@ -2427,9 +2493,833 @@ async function library(a: Args, asJson: boolean, agent = "agent"): Promise<strin
     if (asJson) return JSON.stringify({ found: hits.length, sounds: hits.slice(0, max) });
     return [...hits.slice(0, max).map((e, i) => `${i + 1} ${entryLine(e)}`), `${hits.length} found`].join("\n");
   }
+  if (op === "fx-vibes") return fxVibes(words[0] ?? "Omnisphere", a);
+  if (op === "omni-units") return omniUnits(a);
+  if (op === "sound-map") return soundMap(words[0] ?? "Omnisphere", a);
+  if (op === "sounds") return soundLookup(words[0] ?? "Omnisphere", words.slice(1), asJson ? { ...a, flags: { ...a.flags, json: true } } : a);
+  if (op === "map-all") return mapAll(words[0] ?? "Omnisphere", a);
+  if (op === "export") return mapExport(words[0] ?? "Omnisphere", a);
+  if (op === "import") return mapImport(words, a);
+  if (op === "fx-sounds") {
+    // The FX map read by words: no rendering.
+    const top = fxByWords(words.slice(1).join(" "), a.flags.max ? num(a.flags.max, "max") : 5);
+    if (asJson) return JSON.stringify(top);
+    return top.length ? top.map((r, i) => `${i + 1}. ${r.name}  [${r.folder}]  decay ${r.delta.decay ?? "—"} ms · width ${r.delta.wm ?? "—"} · tone ${r.delta.cen ?? "—"} oct · grit ${r.delta.grit ?? "—"} · level ${r.delta.level ?? "—"} dB`).join("\n") : "the FX map has nothing yet (togeda library fx-vibes Omnisphere)";
+  }
   if (op === "freesound") return freesound(words, a, asJson, agent);
   if (op === "forget") { const f = all().find((l) => l.name.toLowerCase() === words.join(" ").toLowerCase()); if (!f) throw new Error("no such library"); rmSync(libFile(f.plugin)); return `forgot ${f.name}`; }
-  throw new Error("library [map <plug-in> | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in> | freesound <words> [--bpm n] [--key \"C minor\"] [--loop] [--cc0] [--max n] [--import <project> --pick 1,2] | freesound --key <api key>]");
+  throw new Error("library [map <plug-in> | export <plug-in> --private [--with-tags] [--out dir] | import <file.jsonl.gz>… | fx-sounds <plug-in> <words…> | sound-map <plug-in> [--first] [--only words] [--max n] [--batch 6] | sounds <plug-in> <words…> [--role pad] [--max 5] | map-all <plug-in> | fx-vibes <plug-in> [--only words] | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in> | freesound <words> [--bpm n] [--key \"C minor\"] [--loop] [--cc0] [--max n] [--import <project> --pick 1,2] | freesound --key <api key>]");
+}
+
+// ---------- FX to vibes (Leo 2026-11-28, "map patches by primitives then map fx to vibes") ----------
+// Each Omnisphere FX rack and effect preset over a few standard test sources (a dry pad, a pluck, a drum hit, a bass:
+// Omnisphere patches with their own effects off, as primitives), silently, and what it does to the vibe numbers as a
+// change from the dry source: wet, decay, pre-delay, width per band, tone, harshness, motion, grit, level. Kept per
+// item in ~/.togeda/libraries/fx-vibes, so choosing FX reads the numbers instead of rendering every one.
+// (The faster take, Leo 2026-11-28 "do 1-3": 2 bars a source instead of 8; the ear's reads hold over 2 bars plus the
+// effect's ring-out. Sweep: the pluck over five octaves, for EQs and filters.)
+const FX_BARS = 2;
+const FX_SOURCES: Record<string, { patch: string; notes: () => NoteIn[] }> = {
+  pad: { patch: "IC │ Bow Flow Strings", notes: () => Array.from({ length: FX_BARS }, (_, b) => [57, 60, 64].map((p) => ({ pitch: p, at: b * 4, length: 3.5, velocity: 90 }))).flat() },
+  pluck: { patch: "Clicky Dulcimer Mosaic", notes: () => Array.from({ length: FX_BARS }, (_, b) => [0, 1.5, 2.5].map((q, i) => ({ pitch: [69, 72, 76][i], at: b * 4 + q, length: 0.25, velocity: 100 }))).flat() },
+  drum: { patch: "IC │ Taikos Strike", notes: () => Array.from({ length: FX_BARS }, (_, b) => [0, 2].map((q) => ({ pitch: 48, at: b * 4 + q, length: 0.25, velocity: 110 }))).flat() },
+  bass: { patch: "AD │ Moog Modular Warm Swell", notes: () => Array.from({ length: FX_BARS }, (_, b) => [0, 1, 2, 3].map((q) => ({ pitch: 33, at: b * 4 + q, length: 0.8, velocity: 100 }))).flat() },
+  sweep: { patch: "Clicky Dulcimer Mosaic", notes: () => [36, 48, 60, 72, 84, 96].map((p, i) => ({ pitch: p, at: i * (FX_BARS * 4 / 6), length: 0.5, velocity: 100 })) },
+};
+/** Which probes fit an FX item: a compressor or gate hears drums, an EQ or filter a sweep, the rest a pad, a pluck and a drum. */
+const fxProbes = (e: { folder: string; name: string }) => {
+  const t = `${e.folder} ${e.name}`.toLowerCase();
+  if (/compress|limit|gate|transient|dynamic|punch|squash/.test(t)) return ["drum", "pad"];
+  if (/\beq\b|equali|filter|tone|wah|formant|enhancer/.test(t)) return ["sweep", "pad"];
+  return ["pad", "pluck", "drum"];
+};
+async function fxVibes(product: string, a: Args): Promise<string> {
+  const lib = mappedLibrary(product);
+  if (!lib) throw new Error(`togeda library map ${product} first`);
+  const only = typeof a.flags.only === "string" ? a.flags.only.toLowerCase() : "";
+  const want = (e: LibEntry) => (e.kind === "rack" || e.kind === "effect") && (!only || `${e.folder} ${e.name}`.toLowerCase().split(/[,|]/).length > 0 && only.split(",").some((w) => `${e.folder} ${e.name}`.toLowerCase().includes(w.trim())));
+  const items = lib.entries.filter(want).slice(0, a.flags.max ? num(a.flags.max, "max") : 100000);
+  const sources = (typeof a.flags.sources === "string" ? a.flags.sources.split(",") : ["pad", "pluck", "drum", "sweep"]).filter((x) => FX_SOURCES[x]);
+  const fitting = !a.flags.sources;
+  process.env.TOGEDA_MAPPER = "1"; serving = true;
+  const dir = join(LIB_DIR, "fx-vibes"), work = mkdtempSync(join(tmpdir(), "togeda-fxvibes-")), t0 = Date.now();
+  mkdirSync(dir, { recursive: true });
+  // The reads from a WAV: the ear's space (wet, decay, pre-delay), width per band, tone, harshness, motion, grit, level.
+  const readWavFile = (out: string, lufs: number | null) => {
+    const mu = JSON.parse(execFileSync(renderBin(), ["music", out], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music, vb = vibeOf(mu as never), e = mu.ear as unknown as { space?: { decay: number[]; predelay: number[] }; texture?: { grit: number } };
+    const v = (x: { v: number } | null) => (x ? x.v : null);
+    return { wet: v(vb.space.wet), decay: e.space && e.space.decay[1] > 0 ? e.space.decay[1] : null, predelay: e.space && e.space.predelay[1] > 0 ? e.space.predelay[1] : null,
+      wl: vb.space.width?.v[0] ?? null, wm: vb.space.width?.v[1] ?? null, wh: vb.space.width?.v[2] ?? null, cen: v(vb.character.centroid), harsh: v(vb.character.harsh),
+      motion: v(vb.motion.moving), grit: e.texture?.grit ?? null, level: lufs } as Record<string, number | null>;
+  };
+  // Several items a print (as the sound map): one track each with the source, its Master rack set in place.
+  const K = Math.max(1, Math.min(8, Math.round(num(a.flags.batch ?? 6, "batch")))), names = Array.from({ length: K }, (_, i) => `Keys ${i + 1}`);
+  let done = 0, cached = 0, fails = 0, inRow = 0, stopped = "";
+  try {
+    for (const src of sources) {
+      if (stopped) break;
+      const todo = items.filter((it) => (!fitting || fxProbes(it).includes(src)));
+      const keyOf = (it: LibEntry) => createHash("sha1").update(`${product}|${it.kind}|${it.folder}|${it.name}|${src}`).digest("hex").slice(0, 20);
+      const left = todo.filter((it) => { const k = existsSync(join(dir, `${keyOf(it)}.json`)); if (k) cached++; return !k; });
+      if (!left.length) continue;
+      const proj = join(work, src), A = ["--agent", "fx-vibes"];
+      await run(["new", proj, "--name", src, ...A]); await run(["tempo", proj, "90", ...A]);
+      await mapTurn();
+      for (const n of names) {
+        await run(["midi-track", proj, n, ...A]);
+        await run(["midi", proj, n, "--at", "1", "--bars", String(FX_BARS), "--notes", JSON.stringify(FX_SOURCES[src].notes()), ...A]);
+        await run(["fx", proj, n, "add", "AU:aumu:Ambr:GOSW", ...A]); await run(["fx", proj, n, "patch", "1", FX_SOURCES[src].patch, ...A]);
+        // The source dry: its own effects off (part and layers) and the Master's rack empty.
+        await run(["fx", proj, n, "fxrack", "1", "00. Empty Rack", "--to", "part", ...A]);
+        for (const l of ["layer:a", "layer:b", "layer:c", "layer:d"]) await run(["fx", proj, n, "fxrack", "1", "00. Empty Rack", "--to", l, ...A]).catch(() => "");
+        await run(["fx", proj, n, "fxrack", "1", "00. Empty Rack", "--to", "master", ...A]);
+      }
+      const o = await open(proj), tracks = names.map((n) => o.model.tracks().find((x) => x.name === n)!);
+      const state = await currentState(o, tracks[0], tracks[0].fx[0]);
+      o.doc.commit();
+      const play = async (jobs: (LibEntry | null)[]) => {
+        const fk = forkOpen(o, o.doc.fork()), fo: Open = { ...fk, parts: { ...o.parts, plugins: new Map(o.parts.plugins) } };
+        jobs.forEach((it, i) => {
+          const ft = fo.model.track(tracks[i].id)!;
+          if (!it) return;
+          const r = it.kind === "rack" ? spectrasonicsFx("Omnisphere", "rack", it.name) : spectrasonicsFx("Omnisphere", "effect", it.name, it.folder.split("/")[0]);
+          if (!r) throw new Error(`no ${it.kind} "${it.name}" in the library files`);
+          editSpectrasonicsState(fo, ft, ft.fx[0], state, (xml) => {
+            const rk = omniRack(xml, "master", 1), have = [...xml.slice(rk.a, rk.b).matchAll(/<EFFMODULE\b[\s\S]*?<\/EFFMODULE>/g)].map((x) => x[0]);
+            const empty = (have[0] ?? "").replace(/Type="[^"]*"/, 'Type="No Effect"').replace(/ P(\d+)="[^"]*"/g, ' P$1="0"').replace(/Active="[^"]*"/, 'Active="0"');
+            const mods = it.kind === "rack" ? r.modules : r.modules.slice(0, 1);
+            return xml.slice(0, rk.a) + have.map((_, k) => mods[k] ?? empty).join(" ") + xml.slice(rk.b);
+          });
+        });
+        for (let i = jobs.length; i < K; i++) { fo.model.setTrack(tracks[i].id, { mute: true }); fo.model.setFxBypass(tracks[i].id, tracks[i].fx[0].key, true); }
+        const outDir = join(work, "stems");
+        rmSync(outDir, { recursive: true, force: true }); mkdirSync(outDir, { recursive: true });
+        const one = jobs.length === 1, b = (await bounce(fo, { ...(one ? { track: names[0], out: join(outDir, "one.wav") } : { stems: true, out: outDir }), tail: 4, tailGiven: true, heard: true, dry: false, app: false })) as { lufs?: number; files?: { track?: string; lufs?: number }[] };
+        rmSync(join(proj, "Bounced Files", ".render", "print-cache"), { recursive: true, force: true });
+        return jobs.map((_, i) => readWavFile(one ? join(outDir, "one.wav") : join(outDir, `${src} - ${names[i]}.wav`), one ? b.lufs ?? null : b.files?.find((x) => x.track === names[i])?.lufs ?? null));
+      };
+      await mapTurn();
+      const dry = (await play([null]))[0];
+      rmSync(MAP_BUSY, { force: true });
+      const save = (it: LibEntry, wet: Record<string, number | null>) => {
+        const delta: Record<string, number | null> = {};
+        for (const k of Object.keys(dry)) delta[k] = dry[k] === null || wet[k] === null ? null : Math.round((k === "cen" ? Math.log2(wet[k]! / dry[k]!) : wet[k]! - dry[k]!) * 1000) / 1000;
+        writeFileSync(join(dir, `${keyOf(it)}.json`), JSON.stringify({ product, kind: it.kind, name: it.name, folder: it.folder, source: src, take: `${FX_BARS} bars`, dry, wet, delta }));
+        done++;
+      };
+      // A host that went away (after hours, "unreachable"): a new one, once, before counting it a failure.
+      const again = async <T,>(f: () => Promise<T>): Promise<T> => { try { return await f(); } catch (e) { if (!/unreachable|timeout waiting|closed/i.test(String((e as Error).message))) throw e; const h = warmHost; warmHost = null; await h?.close().catch(() => {}); await new Promise((r) => setTimeout(r, 5000)); return f(); } };
+      const fail = (it: LibEntry, e: unknown) => {
+        writeFileSync(join(dir, `${keyOf(it)}.json`), JSON.stringify({ product, kind: it.kind, name: it.name, folder: it.folder, source: src, error: String((e as Error).message).slice(0, 300) })); fails++;
+        if (++inRow >= 5) stopped = `stopped after 5 failures in a row (${String((e as Error).message).slice(0, 120)}): a licence or plug-in window may be waiting`;
+      };
+      for (let i = 0; i < left.length && !stopped; i += K) {
+        const batch = left.slice(i, i + K);
+        await mapTurn();
+        try {
+          try { (await again(() => play(batch))).forEach((w, k) => save(batch[k], w)); inRow = 0; }
+          catch (be) { appendFileSync(join(LIB_DIR, "sound-map.log"), `${new Date().toISOString()} FX batch failed (${String((be as Error).message).slice(0, 160)}${process.env.TOGEDA_DEBUG ? ` ${(be as Error).stack}` : ""}): one at a time\n`);
+            for (const it of batch) { if (stopped) break; try { save(it, (await again(() => play([it])))[0]); inRow = 0; } catch (e) { fail(it, e); } } }
+        } finally {
+          if (wanted().length) { const h = warmHost; warmHost = null; await h?.close().catch(() => {}); }
+          rmSync(MAP_BUSY, { force: true });
+        }
+        if (done && done % 120 < K) appendFileSync(join(LIB_DIR, "sound-map.log"), `${new Date().toISOString()} FX ${src}: ${done} measured, ${fails} failed, ${Math.round((Date.now() - t0) / 1000)} s\n`);
+      }
+    }
+  } finally { rmSync(MAP_BUSY, { force: true }); const h = warmHost; warmHost = null; await h?.close().catch(() => {}); if (!process.env.TOGEDA_KEEP_WORK) rmSync(work, { recursive: true, force: true }); else process.stderr.write(`kept ${work}\n`); }
+  const secs = Math.round((Date.now() - t0) / 1000);
+  return `${product} FX to vibes: ${items.length} items, ${done} measured, ${cached} from before, ${fails} failed, in ${secs} s (${done ? Math.round((secs / done) * 10) / 10 : 0} s each)${stopped ? `; ${stopped}` : ""}`;
+}
+
+// ---------- The sound map (Leo 2026-11-28, "we need to map it for better access bc its too long", "do 1-3") ----------
+// Every patch of a Spectrasonics library played once through one standard take, measured, and kept in
+// ~/.togeda/libraries/sound-map by patch (not by song), so choosing a sound reads numbers instead of rendering.
+// The take (120 BPM, 4 bars, about 8 s of audio): a low C2, a soft then a loud C4-E4-G4 chord, a high C6, then C4
+// held for 4 beats. One warm plug-in host for the whole run (Omnisphere loads once), the patch's own effects on (as
+// it sounds when loaded). Identical patches (the same engine XML) are measured once, the copies pointing at it.
+// One host only: a song's bounce asks for it (host-wanted/<pid>) and the map closes its host and waits until that
+// bounce is done. Resumable: what's kept is skipped. Five failures in a row stop the run (a licence or a dialog
+// would show as failures: never retried).
+/** Events added to every chain of the next print (the sound map's mod wheel): [frame, status, data1, data2]. */
+let printExtraEvents: [number, number, number, number][] | null = null;
+const MAP_DIR = join(LIB_DIR, "sound-map"), MAP_ALL = join(LIB_DIR, "sound-map.jsonl"), GATE_DIR = join(KEEP, "host-wanted"), MAP_BUSY = join(KEEP, "host-map.busy");
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// (TOGEDA_HOST_FOR: a want this run holds for itself, a test that made the map in the background yield to it.)
+const wanted = () => (existsSync(GATE_DIR) ? readdirSync(GATE_DIR).map(Number).filter((p) => p !== process.pid && String(p) !== process.env.TOGEDA_HOST_FOR && alive(p)) : []);
+/** A song's bounce about to use the plug-in host: say so, and wait (up to a minute) for a sound map's current item. */
+async function askForHost() {
+  if (process.env.TOGEDA_MAPPER) return;
+  mkdirSync(GATE_DIR, { recursive: true });
+  writeFileSync(join(GATE_DIR, String(process.pid)), "");
+  for (let i = 0; i < 600; i++) {
+    const pid = existsSync(MAP_BUSY) ? Number(readFileSync(MAP_BUSY, "utf8")) : 0;
+    if (!pid || !alive(pid)) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+const hostDone = () => { if (!process.env.TOGEDA_MAPPER) rmSync(join(GATE_DIR, String(process.pid)), { force: true }); };
+/** The map's turn with the host: wait while a song's bounce wants it (closing the warm host first). */
+async function mapTurn() {
+  if (wanted().length) {
+    const h = warmHost; warmHost = null; await h?.close().catch(() => {});
+    while (wanted().length) await new Promise((r) => setTimeout(r, 1000));
+  }
+  writeFileSync(MAP_BUSY, String(process.pid));
+}
+const PRIORITY_ORDER = [/\bpads?\b|string|bowed|cello|violin|viola|orchestr|choir/i, /\bkeys\b|keyboard|piano|rhodes|wurli|organ|\bep\b/i, /bass/i, /perc|drum|kick|snare|\bhats?\b|shaker|taiko|mallet|\bbells?\b/i];
+const SOUND_TAKE: NoteIn[] = [
+  { pitch: 36, at: 0, length: 1.5, velocity: 100 },
+  ...[60, 64, 67].map((p) => ({ pitch: p, at: 2, length: 1.5, velocity: 50 })), ...[60, 64, 67].map((p) => ({ pitch: p, at: 4, length: 1.5, velocity: 115 })),
+  { pitch: 84, at: 6, length: 1.5, velocity: 100 }, { pitch: 60, at: 8, length: 4, velocity: 90 },
+];
+const mapKey = (product: string, e: { folder: string; name: string }) => createHash("sha1").update(`${product}|${e.folder}|${e.name}|map1`).digest("hex").slice(0, 20);
+/** What a sound is for, from its numbers (not its name): one or more of pad, bass, pluck, keys, lead, percussion, kick, texture. */
+function rolesOf(r: Record<string, number | string | null>): string[] {
+  const n = (k: string) => (typeof r[k] === "number" ? (r[k] as number) : null);
+  const att = n("attackMs") ?? 0, hold = n("holdDb"), low = n("lowShare") ?? 0, noisy = n("noisy") ?? 0, tail = n("tailMs") ?? 0, [rl, rm, rh] = String(r.regDb ?? "").split("/").map(Number);
+  const out: string[] = [];
+  if (att <= 30 && tail <= 400 && (hold === null || hold < -12)) out.push(low >= 0.3 ? "kick" : "percussion");
+  if (rl >= rm - 3 && low >= 0.35 && att <= 60) out.push("bass");
+  if (att >= 40 && hold !== null && hold > -6) out.push(noisy > 0.5 ? "texture" : "pad");
+  if (att < 40 && hold !== null && hold <= -12 && !out.includes("percussion")) out.push("pluck");
+  if (att < 40 && hold !== null && hold > -12 && hold <= -3) out.push("keys");
+  if (att < 60 && hold !== null && hold > -6 && rh >= rm - 6) out.push("lead");
+  return out.length ? out : ["texture"];
+}
+/** The long take (Leo 2026-11-29, "more time for long/atmo presets"): C4-E4-G4 held 20 s at 120 BPM, then up to 10 s of release. */
+// (2 s of silence first: a patch swapped into a kept copy has time to finish loading its samples.)
+const LONG_TAKE: NoteIn[] = [60, 64, 67].map((p) => ({ pitch: p, at: 4, length: 40, velocity: 100 }));
+/** Which mapped patches get the long take: pads and textures, atmospheres by name or tag, and any whose first take ended before its tail did. */
+const wantsLong = (r: Record<string, unknown>) => !r.long && !r.error && !r.copyOf && (/\b(pad|texture)\b/.test(String(r.roles ?? "")) || /atmo|ambien|textur|soundscape|drone|\bpads?\b|evolv|swell|noisescape/i.test(`${r.folder} ${r.name}`) || (Number(r.attackMs) || 0) + (Number(r.tailMs) || 0) >= 990);
+/** The long take read over time: brightness, width, movement and level in each third of the hold, the true attack, the tail after the key is let go (to 10 s) and a word for how it changes. */
+function measureLong(out: string): Record<string, unknown> {
+  const w0 = readWav(out), rate = w0.rate, skip = 2 * rate, w = { rate, ch: w0.ch.map((c) => c.subarray(skip)) }, x = monoOf(w.ch), L = w.ch[0], R = w.ch[w.ch.length - 1], holdEnd = 20 * rate;
+  const lvOf = (a: number, z: number) => { let e = 0; for (let i = a; i < Math.min(z, x.length); i++) e += x[i] * x[i]; return 10 * Math.log10(e / Math.max(1, Math.min(z, x.length) - a) + 1e-14); };
+  const fr = Math.round(rate * 0.01), frames: number[] = [];
+  for (let i = 0; i + fr <= x.length; i += fr) frames.push(lvOf(i, i + fr));
+  const holdF = frames.slice(0, Math.floor(holdEnd / fr)), top = Math.max(...holdF);
+  if (top < -70) return { error: "silent" };
+  const attackMs = holdF.findIndex((v) => v >= top - 3) * 10;
+  const endLv = lvOf(holdEnd - rate, holdEnd), after = frames.slice(Math.floor(holdEnd / fr)), quiet = after.findIndex((v) => v < Math.max(endLv - 40, -80));
+  const r1 = (v: number, k = 10) => Math.round(v * k) / k;
+  const thirds = [0, 1, 2].map((k) => {
+    const a = Math.floor((k * holdEnd) / 3), z = Math.floor(((k + 1) * holdEnd) / 3), seg = x.subarray(a, z);
+    let m = 0, s = 0; for (let i = a; i < z; i++) { const mid = (L[i] + R[i]) / 2, side = (L[i] - R[i]) / 2; m += mid * mid; s += side * side; }
+    const fl = frames.slice(Math.floor(a / fr), Math.floor(z / fr)), mean = fl.reduce((p, q) => p + q, 0) / fl.length, sd = Math.sqrt(fl.reduce((p, q) => p + (q - mean) ** 2, 0) / fl.length);
+    return { cen: Math.round(centroidOf(average(thirdsPerSecond(seg, rate)))), lv: r1(lvOf(a, z)), width: Math.round((100 * s) / (m + s + 1e-14)), move: r1(sd) };
+  });
+  // A pulse: the level's own repeat in the last two thirds (10 ms frames, 0.1-5 s apart), as rate and depth.
+  // (Against its own 1 s average, so a swell or a fade isn't a pulse; only while it sounds, within 40 dB of its top.)
+  const fl = frames.slice(Math.floor(holdEnd / fr / 3), Math.floor(holdEnd / fr)), avg = fl.map((_, i) => { const a0 = Math.max(0, i - 50), z0 = Math.min(fl.length, i + 50); let t = 0; for (let k = a0; k < z0; k++) t += fl[k]; return t / (z0 - a0); });
+  const sounding = Math.min(...fl) > top - 40, d = fl.map((v, i) => v - avg[i]), e0 = d.reduce((p, q) => p + q * q, 0) || 1;
+  let best = 0, lag = 0;
+  for (let k = 20; k <= 500 && k < d.length / 2; k++) { let c = 0; for (let i = 0; i + k < d.length; i++) c += d[i] * d[i + k]; c /= e0; if (c > best) { best = c; lag = k; } }
+  const depth = r1(Math.sqrt(e0 / d.length) * 2 * Math.SQRT2), lfoHz = sounding && best >= 0.4 && depth >= 1.5 ? r1(100 / lag, 100) : null;
+  const dCen = Math.abs(Math.log2(Math.max(1, thirds[2].cen) / Math.max(1, thirds[0].cen))), dLv = thirds[2].lv - thirds[0].lv, dW = Math.abs(thirds[2].width - thirds[0].width), move = Math.max(...thirds.map((t) => t.move));
+  const evolution = dLv <= -12 ? "fades" : lfoHz ? "pulsing" : attackMs >= 2000 && dLv >= 3 ? "slow swell" : dCen >= 0.25 || dW >= 15 || move >= 2 ? "evolving" : dLv <= -6 ? "fades" : "static";
+  // Every 2 s of the hold (Leo 2026-11-29, "add there more data"): brightness, level, width, pan (dB, + right), noise
+  // (flatness of the 29 bands, 0 tone to 1 noise).
+  const steps = Array.from({ length: 10 }, (_, k) => {
+    const a = k * 2 * rate, z = (k + 1) * 2 * rate, seg = x.subarray(a, z), abs = average(thirdsPerSecond(seg, rate));
+    let el = 0, er = 0, m = 0, sd = 0; for (let i = a; i < z; i++) { el += L[i] * L[i]; er += R[i] * R[i]; const mid = (L[i] + R[i]) / 2, side = (L[i] - R[i]) / 2; m += mid * mid; sd += side * side; }
+    const pw = abs.map((dB) => 10 ** (dB / 10) + 1e-20), flat = Math.exp(pw.reduce((p, q) => p + Math.log(q), 0) / pw.length) / (pw.reduce((p, q) => p + q, 0) / pw.length);
+    return { cen: Math.round(centroidOf(abs)), lv: r1(lvOf(a, z)), width: Math.round((100 * sd) / (m + sd + 1e-14)), pan: r1(10 * Math.log10((er + 1e-14) / (el + 1e-14))), noise: Math.round(flat * 100) / 100 };
+  });
+  // The 29 bands in each third, so it shows which grow or fade.
+  const bands = [0, 1, 2].map((k) => relative(average(thirdsPerSecond(x.subarray(Math.floor((k * holdEnd) / 3), Math.floor(((k + 1) * holdEnd) / 3)), rate))).map((v) => Math.round(v)));
+  // Pitch: the main pitch at 2.5 s and at 17.5 s (drift, cents), and vibrato from 2 s in the middle (rate and depth).
+  const pAt = (t: number) => pitchWobble(x, rate, Math.floor(t * rate), Math.floor((t + 1.5) * rate));
+  const p0 = pAt(2), p1 = pAt(17), driftCents = p0 && p1 ? Math.round(1200 * Math.log2(p1.hz / p0.hz)) : null;
+  const vib = (() => {
+    const N = 2048, hop = 960, a0 = 8 * rate, z0 = 10 * rate, lo = Math.floor(rate / 1000), hi = Math.floor(rate / 50), f: number[] = [];
+    for (let at = a0; at + N <= z0; at += hop) {
+      const d = new Float64Array(hi + 1);
+      for (let t = lo; t <= hi; t++) { let q = 0; for (let i = 0; i < N - hi; i += 2) { const v = x[at + i] - x[at + i + t]; q += v * v; } d[t] = q; }
+      let run = 0, best = -1;
+      for (let t = 1; t <= hi; t++) { run += d[t]; if (t < lo) continue; if ((d[t] * t) / (run || 1) < 0.15) { while (t + 1 <= hi && d[t + 1] < d[t]) t++; best = t; break; } }
+      if (best > 0) f.push(rate / best);
+    }
+    if (f.length < 20) return null;
+    const med = [...f].sort((p, q) => p - q)[Math.floor(f.length / 2)], c = f.map((v) => 1200 * Math.log2(v / med)).map((v) => (Math.abs(v) > 300 ? 0 : v)), mc = c.reduce((p, q) => p + q, 0) / c.length, e = c.map((v) => v - mc), en = e.reduce((p, q) => p + q * q, 0) || 1;
+    let bc = 0, bl = 0; for (let k = 2; k < e.length / 2; k++) { let q = 0; for (let i = 0; i + k < e.length; i++) q += e[i] * e[i + k]; q /= en; if (q > bc) { bc = q; bl = k; } }
+    const depth = Math.round(Math.sqrt(en / e.length) * Math.SQRT2);
+    return bc >= 0.4 && depth >= 5 ? { rateHz: r1(rate / hop / bl), depthCents: depth } : { rateHz: null, depthCents: depth };
+  })();
+  // Rhythm inside the hold: onsets (a rise of 6 dB within 50 ms) a second, and how regular they are.
+  const ons: number[] = []; for (let i = 5; i < holdF.length; i++) if (holdF[i] - holdF[i - 5] >= 6 && holdF[i] > top - 30 && (!ons.length || i - ons[ons.length - 1] > 8)) ons.push(i);
+  const gaps = ons.slice(1).map((v, i) => v - ons[i]), gm = gaps.length ? gaps.reduce((p, q) => p + q, 0) / gaps.length : 0, reg = gaps.length >= 4 ? 1 - Math.min(1, Math.sqrt(gaps.reduce((p, q) => p + (q - gm) ** 2, 0) / gaps.length) / gm) : 0;
+  const rhythm = { onsetsPerSec: r1(ons.length / 20), regular: Math.round(reg * 100) / 100, rateHz: gaps.length >= 4 && reg >= 0.7 ? r1(100 / gm, 100) : null, kind: gaps.length >= 4 && reg >= 0.7 ? (100 / gm >= 2 ? "arpeggio or gate" : "pulse") : ons.length > 6 ? "irregular hits" : "none" };
+  // The tail's shape: its brightness against the hold's end, and how it falls (a clean fade or a long, reverb-like smear).
+  const tail = (() => {
+    const tA = holdEnd, cenEnd = centroidOf(average(thirdsPerSecond(x.subarray(tA - rate, tA), rate))), tailSeg = x.subarray(tA, Math.min(x.length, tA + rate));
+    const cenTail = centroidOf(average(thirdsPerSecond(tailSeg, rate))), t20 = after.findIndex((v) => v < endLv - 20), t40 = quiet;
+    const darker = r1(Math.log2(Math.max(1, cenTail) / Math.max(1, cenEnd)), 100);
+    const shape = t40 >= 0 && t40 * 10 < 300 ? "clean fade" : (t40 < 0 || t40 * 10 > 1000) ? (darker <= -0.5 ? "dark smear" : "smear") : "fade";
+    return { to20Ms: t20 < 0 ? null : t20 * 10, to40Ms: t40 < 0 ? null : t40 * 10, brightness: darker, shape };
+  })();
+  return { attackMs, tailMs: quiet < 0 ? after.length * 10 : quiet * 10, tailCapped: quiet < 0, lfoHz, depthDb: depth, evolution, thirds: { cen: thirds.map((t) => t.cen), lv: thirds.map((t) => t.lv), width: thirds.map((t) => t.width), move: thirds.map((t) => t.move) },
+    every2s: { cen: steps.map((t) => t.cen), lv: steps.map((t) => t.lv), width: steps.map((t) => t.width), pan: steps.map((t) => t.pan), noise: steps.map((t) => t.noise) }, bands,
+    pitch: { hz: p0?.hz ?? null, driftCents, vibratoHz: vib?.rateHz ?? null, vibratoCents: vib?.depthCents ?? null }, rhythm, tailShape: tail };
+}
+/**
+ * The extra take (Leo 2026-11-29, "add there more data to analyze"), for every patch, at 120 BPM (a beat 0.5 s):
+ * a soft then a loud C4-E4-G4 (tone against velocity), C4-E4-G4-B4 (mono or poly, chord clarity), C3 (pitch), a
+ * short C4 and 1.5 s of nothing (release), C4-E4-G4 twice, the second with the mod wheel up (CC1 127), and a held
+ * C4-E4-G4 from bar 8 that is printed again at 90 BPM when it pulses (does its pulse follow the tempo). About 18 s.
+ */
+const EXTRA_TAKE: NoteIn[] = [
+  ...[60, 64, 67].map((p) => ({ pitch: p, at: 0, length: 2, velocity: 40 })), ...[60, 64, 67].map((p) => ({ pitch: p, at: 3, length: 2, velocity: 120 })),
+  ...[60, 64, 67, 71].map((p) => ({ pitch: p, at: 6, length: 3, velocity: 100 })), { pitch: 48, at: 10, length: 3, velocity: 100 }, { pitch: 60, at: 14, length: 1, velocity: 100 },
+  ...[60, 64, 67].map((p) => ({ pitch: p, at: 18, length: 3, velocity: 100 })), ...[60, 64, 67].map((p) => ({ pitch: p, at: 22, length: 3, velocity: 100 })),
+  ...[60, 64, 67].map((p) => ({ pitch: p, at: 28, length: 6, velocity: 100 })),
+];
+const EXTRA_CC: [number, number, number, number][] = [[Math.round(10.9 * 48000), 0xb0, 1, 127], [13 * 48000, 0xb0, 1, 0]];
+/** A level's pulse in a stretch (10 ms frames, against its 1 s average): its rate in Hz, or null. */
+function pulseIn(x: Float32Array, rate: number, a: number, z: number): number | null {
+  const fr = Math.round(rate * 0.01), f: number[] = [];
+  for (let i = a; i + fr <= Math.min(z, x.length); i += fr) { let e = 0; for (let k = i; k < i + fr; k++) e += x[k] * x[k]; f.push(10 * Math.log10(e / fr + 1e-14)); }
+  if (f.length < 100 || Math.max(...f) < -60) return null;
+  const avg = f.map((_, i) => { const a0 = Math.max(0, i - 50), z0 = Math.min(f.length, i + 50); let t = 0; for (let k = a0; k < z0; k++) t += f[k]; return t / (z0 - a0); });
+  const d = f.map((v, i) => v - avg[i]), e0 = d.reduce((p, q) => p + q * q, 0) || 1;
+  let best = 0, lag = 0;
+  // (A real repeat is a peak of the autocorrelation, not its slope from lag 0; from 0.12 s, under about 8 Hz.)
+  const cs: number[] = []; for (let k = 0; k <= 202 && k < d.length / 2; k++) { let c = 0; for (let i = 0; i + k < d.length; i++) c += d[i] * d[i + k]; cs.push(c / e0); }
+  for (let k = 12; k + 1 < cs.length; k++) if (cs[k] > cs[k - 1] && cs[k] >= cs[k + 1] && cs[k] > best) { best = cs[k]; lag = k; }
+  return best >= 0.5 && Math.sqrt(e0 / d.length) >= 0.7 ? Math.round((100 / lag) * 100) / 100 : null;
+}
+function measureExtra(out120: string, out90: string | null): Record<string, unknown> {
+  const w = readWav(out120), rate = w.rate, x = monoOf(w.ch), L = w.ch[0], R = w.ch[w.ch.length - 1], S = (t: number) => Math.floor(t * rate);
+  const seg = (a: number, z: number) => x.subarray(S(a), S(z)), lv = (a: number, z: number) => { const y = seg(a, z); let e = 0; for (const v of y) e += v * v; return 10 * Math.log10(e / Math.max(1, y.length) + 1e-14); };
+  const abs = (a: number, z: number) => average(thirdsPerSecond(seg(a, z), rate)), cen = (a: number, z: number) => centroidOf(abs(a, z));
+  if (Math.max(lv(0, 1), lv(1.5, 2.5), lv(3, 4.5)) < -70) return { error: "silent" };
+  const r1 = (v: number, k = 10) => Math.round(v * k) / k;
+  // Tone against velocity: brighter when played harder, or only louder.
+  const velOct = r1(Math.log2(Math.max(1, cen(1.5, 2.5)) / Math.max(1, cen(0, 1))), 100), velDb = r1(lv(1.5, 2.5) - lv(0, 1));
+  // Mono or poly, and chord clarity: C4, E4, G4, B4 fall in the 250, 315, 400 and 500 Hz bands.
+  const ch = relative(abs(3.1, 4.4)), at = (hz: number) => ch[THIRD_HZ.indexOf(hz)], notes = [250, 315, 400, 500].map(at), loud = Math.max(...notes);
+  const heard = notes.filter((v) => v > loud - 12).length, nb = THIRD_HZ.map((hz, k) => (hz >= 200 && hz <= 630 ? 10 ** (ch[k] / 10) : 0)).reduce((p, q) => p + q, 0);
+  const clarity = Math.round(([250, 315, 400, 500].reduce((p, hz) => p + 10 ** (at(hz) / 10), 0) / (nb || 1)) * 100) / 100;
+  // Pitch of C3 (130.8 Hz): pitched or not, octave off, cents off.
+  const pw = pitchWobble(x, rate, S(5.2), S(6.4));
+  const oct = pw ? Math.round(Math.log2(pw.hz / 130.81)) : null, cents = pw && oct !== null ? Math.round(1200 * Math.log2(pw.hz / (130.81 * 2 ** oct))) : null;
+  // Release: from the short C4's note-off (7.5 s) until 40 dB under it (to 2.5 s).
+  const fr = Math.round(rate * 0.01), held = lv(7.2, 7.5); let rel = -1, rel20 = -1;
+  for (let i = S(7.5), k = 0; i + fr <= S(9); i += fr, k++) { let e = 0; for (let q = i; q < i + fr; q++) e += x[q] * x[q]; const l = 10 * Math.log10(e / fr + 1e-14); if (rel20 < 0 && l < held - 20) rel20 = k * 10; if (l < held - 40) { rel = k * 10; break; } }
+  // The mod wheel: the same chord without (9-10.5 s) and with CC1 at 127 (11-12.5 s).
+  const mvOf = (a: number, z: number) => { const f: number[] = []; for (let i = S(a); i + fr <= S(z); i += fr) { let e = 0; for (let q = i; q < i + fr; q++) e += x[q] * x[q]; f.push(10 * Math.log10(e / fr + 1e-14)); } const m = f.reduce((p, q) => p + q, 0) / f.length; return Math.sqrt(f.reduce((p, q) => p + (q - m) ** 2, 0) / f.length); };
+  const wb = (a: number, z: number) => pitchWobble(x, rate, S(a), S(z))?.cents ?? 0;
+  const mw = { toneOct: r1(Math.log2(Math.max(1, cen(11.2, 12.4)) / Math.max(1, cen(9.2, 10.4))), 100), levelDb: r1(lv(11.2, 12.4) - lv(9.2, 10.4)), moveDb: r1(mvOf(11.2, 12.4) - mvOf(9.2, 10.4)), wobbleCents: wb(11.2, 12.4) - wb(9.2, 10.4) };
+  const mwWords = [mw.toneOct >= 0.15 && "brighter", mw.toneOct <= -0.15 && "darker", mw.levelDb >= 2 && "louder", mw.levelDb <= -2 && "quieter", mw.wobbleCents >= 10 && "vibrato", mw.moveDb >= 1 && "movement"].filter(Boolean) as string[];
+  // Tempo sync: the held chord's pulse at 120 BPM (14-17 s) and printed again at 90 (from bar 8: 0-4 s).
+  const p120 = pulseIn(x, rate, S(14.3), S(17));
+  let p90: number | null = null;
+  if (out90) { const w9 = readWav(out90), x9 = monoOf(w9.ch); p90 = pulseIn(x9, w9.rate, Math.floor(0.3 * w9.rate), Math.floor(4 * w9.rate)); }
+  const synced = p120 !== null && p90 !== null && Math.abs(p90 / p120 - 0.75) <= 0.07;
+  // Mono check: how much quieter it is summed to mono than the sides alone (0 dB: no loss).
+  let em = 0, el = 0, er = 0; for (let i = 0; i < x.length; i++) { const m2 = (L[i] + R[i]) / 2; em += m2 * m2; el += L[i] * L[i]; er += R[i] * R[i]; }
+  const monoLossDb = r1(10 * Math.log10((em + 1e-14) / ((el + er) / 2 + 1e-14)));
+  return { velTone: { octaves: velOct, levelDb: velDb, word: velOct >= 0.15 ? "brighter when harder" : velDb >= 3 ? "only louder" : "even" },
+    poly: { notesHeard: heard, word: heard >= 3 ? "poly" : "mono", chordClarity: clarity },
+    pitch: { pitched: !!pw && pw.cents < 50, hz: pw?.hz ?? null, octaveOff: oct, centsOff: cents, wobbleCents: pw?.cents ?? null },
+    releaseMs: rel < 0 ? 1500 : rel, releaseCapped: rel < 0, release20Ms: rel20 < 0 ? 1500 : rel20,
+    modWheel: { ...mw, word: mwWords.length ? mwWords.join(", ") : "nothing heard" },
+    tempo: { pulse120Hz: p120, pulse90Hz: p90, synced, word: synced ? "tempo-synced" : p120 !== null ? "free pulse" : "no pulse" },
+    monoLossDb, mono: monoLossDb >= -1.5 ? "mono-safe" : monoLossDb >= -4 ? "some loss" : "cancels in mono" };
+}
+/** One standard take (SOUND_TAKE) read: the sound map's numbers for a patch. */
+const musicOf2 = (wav: string) => new Promise<string>((ok, no) => execFile(renderBin(), ["music", wav], { encoding: "utf8", maxBuffer: 256 << 20 }, (e, out) => (e ? no(e) : ok(out))));
+function measureTake(product: string, out: string, lufs: number | null, e: { name: string; folder: string }, patch: { engine: string }, eh: string, ms: number, musicJson?: string): Record<string, number | string | null> {
+  const barS = 2, w = readWav(out), x = monoOf(w.ch), rate = w.rate;
+  const seg = (b0: number, b1: number) => { const a0 = Math.floor(b0 * rate), z = Math.min(x.length, Math.floor(b1 * rate)); let en = 0; for (let i = a0; i < z; i++) en += x[i] * x[i]; return 10 * Math.log10(en / Math.max(1, z - a0) + 1e-14); };
+  const beat = barS / 4, at = (q: number) => q * beat;
+  const lvLow = seg(at(0), at(1.5)), lvSoft = seg(at(2), at(3.5)), lvLoud = seg(at(4), at(5.5)), lvHigh = seg(at(6), at(7.5));
+  if (Math.max(lvLow, lvLoud, lvHigh, seg(at(8), at(12))) < -70) throw new Error("silent: the patch made no sound");
+  const mu = JSON.parse(musicJson ?? execFileSync(renderBin(), ["music", out], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music, vb = vibeOf(mu as never);
+  const v = (q: { v: number } | null) => (q ? Math.round(q.v * 1000) / 1000 : null);
+  const rel = relative(average(thirdsPerSecond(x, rate))), vt = vetoes(seconds(x, rate), { pure: true, held: true });
+  const band = (r2: number[], lo: number, hi: number) => THIRD_HZ.reduce((s2, hz, k) => s2 + (hz >= lo && hz < hi ? 10 ** (r2[k] / 10) : 0), 0);
+  const lowShare = band(rel, 0, 160);
+  const wob = pitchWobble(x, rate, Math.floor((at(8) + 0.3) * rate), Math.floor(at(12) * rate));
+  // The loud chord's attack (5 ms frames from its start to its loudest) and tail (until 20 dB under it).
+  const a0 = Math.floor(at(4) * rate), z0 = Math.min(x.length, Math.floor(at(6) * rate)), fr = Math.round(rate * 0.005), lv: number[] = [];
+  for (let i = a0; i + fr <= z0; i += fr) { let en = 0; for (let k = i; k < i + fr; k++) en += x[k] * x[k]; lv.push(10 * Math.log10(en / fr + 1e-14)); }
+  const top = Math.max(...lv), pk = lv.indexOf(top), endF = lv.findIndex((v2, i) => i > pk && v2 < top - 20);
+  // Best range: the registers within 9 dB of the loudest, a low note with body (a fifth of it under 160 Hz), a high
+  // one not mostly 2.5-8 kHz (thin or harsh).
+  const regRel = [[0, 1.5], [6, 7.5]].map(([q0, q1]) => relative(average(thirdsPerSecond(x.subarray(Math.floor(at(q0) * rate), Math.floor(at(q1) * rate)), rate))));
+  const lvs = [lvLow, lvLoud, lvHigh], loud = Math.max(...lvs);
+  const range = ["low", "mid", "high"].filter((_, i) => lvs[i] > loud - 9 && (i !== 0 || band(regRel[0], 0, 160) >= 0.2) && (i !== 2 || band(regRel[1], 2500, 8000) <= 0.6));
+  const peak = Math.max(...w.ch.map((ch) => ch.reduce((m2, q) => Math.max(m2, Math.abs(q)), 0)));
+  const ear = mu.ear as unknown as { dirt?: { rough?: number[]; mud?: number } }, wm = vb.space.width?.v[1] ?? null;
+  const r: Record<string, number | string | null> = { product, name: e.name, folder: e.folder, engine: eh, lufs, peak: Math.round(peak * 1000) / 1000,
+    attackMs: pk * 5, tailMs: (endF < 0 ? lv.length : endF) * 5 - pk * 5, holdDb: Math.round((seg(at(11.3), at(12)) - seg(at(8.1), at(8.8))) * 10) / 10, velDb: Math.round((lvLoud - lvSoft) * 10) / 10,
+    regDb: lvs.map((q) => Math.round(q * 10) / 10).join("/"), range: range.join(",") || null,
+    cen: v(vb.character.centroid), wet: v(vb.space.wet), wl: vb.space.width?.v[0] ?? null, wm, wh: vb.space.width?.v[2] ?? null,
+    width: wm === null ? null : wm >= 40 ? "wide" : wm >= 15 ? "some" : "mono",
+    noisy: v(vb.character.noisy), harsh: v(vb.character.harsh), rich: v(vb.character.saturation), rough: ear.dirt?.rough?.join("/") ?? null, mud: ear.dirt?.mud ?? null,
+    motion: v(vb.motion.moving), lfoHz: vb.motion.lfo?.v.hz ?? null, wobble: wob?.cents ?? null, layers: vb.layers.map((l) => l.kind).join(","),
+    words: vb.words && vibeLine(vb.words) !== "(nothing sure enough)" ? vibeLine(vb.words).slice(0, 200) : null, worstMud: vt.worst.mud, worstHarsh: vt.worst.harsh, worstRough: vt.worst.rough, worstAsper: vt.worst.asper, worstHeardMud: vt.worst.heardMud, worstHeardHarsh: vt.worst.heardHarsh, worstHarshDb: vt.worst.harshDb, problems: vt.why.join("; "),
+    lowShare: Math.round(lowShare * 100) / 100, third: rel.join(","), source: (patch.engine.match(/Soundsource=([^;"]+)/) ?? [])[1] ?? null, ms, at: new Date().toISOString() };
+  r.roles = rolesOf(r).join(",");
+  return r;
+}
+
+async function soundMap(product: string, a: Args): Promise<string> {
+  const lib = mappedLibrary(product);
+  if (!lib) throw new Error(`togeda library map ${product} first`);
+  const only = typeof a.flags.only === "string" ? a.flags.only.toLowerCase().split(",").map((x) => x.trim()).filter(Boolean) : [];
+  const text = (e: LibEntry) => `${e.folder} ${e.name} ${Object.values(e.tags ?? {}).flat().join(" ")}`;
+  let items = lib.entries.filter((e) => e.kind === "patch" && (!only.length || only.some((w) => text(e).toLowerCase().includes(w))));
+  // Pads and strings first, then keys, bass, percussion (Leo's songs use these most), then everything else.
+  const rank = (e: LibEntry) => { const t = text(e), i = PRIORITY_ORDER.findIndex((r) => r.test(t)); return i < 0 ? PRIORITY_ORDER.length : i; };
+  items = items.map((e) => ({ e, r: rank(e) })).filter((x) => !a.flags.first || x.r < PRIORITY_ORDER.length).sort((x, y) => x.r - y.r).map((x) => x.e);
+  mkdirSync(MAP_DIR, { recursive: true });
+  // --long: a second take for the slow sounds already mapped (their rows get `long`), else the patches not yet mapped.
+  const LONG = !!a.flags.long, EXTRA = !LONG && !!a.flags.extra, rowsNow = new Map<string, Record<string, unknown>>();
+  if ((LONG || EXTRA) && existsSync(MAP_ALL)) for (const l of readFileSync(MAP_ALL, "utf8").split("\n")) { try { const r = JSON.parse(l); rowsNow.set(`${r.folder}|${r.name}`, r); } catch { /* skip */ } }
+  items = LONG ? items.filter((e) => { const r = rowsNow.get(`${e.folder}|${e.name}`); return !!r && wantsLong(r); })
+    : EXTRA ? items.filter((e) => { const r = rowsNow.get(`${e.folder}|${e.name}`); return !!r && !r.extra && !r.error && !r.copyOf; })
+    : items.filter((e) => !existsSync(join(MAP_DIR, `${mapKey(product, e)}.json`)));
+  if (a.flags.max) items = items.slice(0, num(a.flags.max, "max"));
+  if (!items.length) return `${product}: nothing left to map (${readdirSync(MAP_DIR).length} kept)`;
+  process.env.TOGEDA_MAPPER = "1"; serving = true; closeHostOnStop();
+  const work = mkdtempSync(join(tmpdir(), "togeda-soundmap-")), proj = join(work, "take"), A = ["--agent", "sound-map"], t0 = Date.now();
+  const log = (w: string) => { appendFileSync(join(MAP_DIR, "..", "sound-map.log"), `${new Date().toISOString()} ${w}\n`); };
+  const engines = new Map<string, string>(), lines: string[] = [];
+  for (const f of readdirSync(MAP_DIR)) { try { const raw = readFileSync(join(MAP_DIR, f), "utf8"), r = JSON.parse(raw); lines.push(raw); if (r.engine && !r.copyOf) engines.set(r.engine, f.slice(0, -5)); } catch { /* skip */ } }
+  // One file for lookups (a read of thousands of small files is slow): rebuilt here, each new record added as it's kept.
+  writeFileSync(MAP_ALL, lines.length ? lines.join("\n") + "\n" : "");
+  const keep = (f: string, r: unknown) => { const j = JSON.stringify(r); writeFileSync(f, j); appendFileSync(MAP_ALL, j + "\n"); };
+  let done = 0, copies = 0, failed = 0, inRow = 0, stopped = "";
+  // Several patches a print: one track each (the host prints up to 8 chains at once), so Omnisphere's loading of one
+  // patch overlaps another's. --batch n (6 by default); a failed batch is played again one patch at a time.
+  // Kept chains (Leo 2026-11-29, "speed up"): 8 Omnisphere copies stay open on the one host and only their patch
+  // changes (`setState`), 0.83 → about 0.5 s a patch; --fresh makes them again for every print.
+  const keepNow = !a.flags.fresh;
+  if (keepNow) process.env.TOGEDA_KEEP_CHAINS = "1";
+  const K = Math.max(1, Math.min(32, Math.round(num(a.flags.batch ?? 8, "batch")))), names = Array.from({ length: K }, (_, i) => `Keys ${i + 1}`);
+  const measure = (out: string, lufs: number | null, e: LibEntry, patch: { engine: string }, eh: string, ms: number, mj?: string) => measureTake(product, out, lufs, e, patch, eh, ms, mj);
+  try {
+    await run(["new", proj, "--name", "take", ...A]);
+    for (const n of names) {
+      await run(["midi-track", proj, n, ...A]);
+      await run(["midi", proj, n, "--at", "1", "--bars", LONG ? "17" : EXTRA ? "10" : "6", "--notes", JSON.stringify(LONG ? LONG_TAKE : EXTRA ? EXTRA_TAKE : SOUND_TAKE), ...A]);
+      await run(["fx", proj, n, "add", "AU:aumu:Ambr:GOSW", ...A]);
+    }
+    const o = await open(proj), tracks = names.map((n) => o.model.tracks().find((x) => x.name === n)!);
+    await mapTurn();
+    const state = await currentState(o, tracks[0], tracks[0].fx[0]);
+    rmSync(MAP_BUSY, { force: true });
+    o.doc.commit();
+    type Job = { e: LibEntry; f: string; key: string; patch: { engine: string; folder: string }; eh: string };
+    const play = async (jobs: Job[]) => {
+      const tq = Date.now(), fk = forkOpen(o, o.doc.fork()), fo: Open = { ...fk, parts: { ...o.parts, plugins: new Map(o.parts.plugins) } };
+      jobs.forEach((j, i) => { const ft = fo.model.track(tracks[i].id)!; editSpectrasonicsState(fo, ft, ft.fx[0], state, (xml) => withPatch(xml, 1, j.patch.engine)); });
+      const tEdit = Date.now() - tq;
+      // The unused tracks of a short batch muted: only the batch's patches print.
+      for (let i = jobs.length; i < K; i++) { fo.model.setTrack(tracks[i].id, { mute: true }); fo.model.setFxBypass(tracks[i].id, tracks[i].fx[0].key, true); }
+      const outDir = join(work, "stems"), ti = Date.now();
+      rmSync(outDir, { recursive: true, force: true }); mkdirSync(outDir, { recursive: true });
+      const picked = jobs.length === 1 ? { track: names[0], out: join(outDir, "one.wav") } : { stems: true, out: outDir };
+      printExtraEvents = EXTRA ? EXTRA_CC : null;
+      const b = (await bounce(fo, { ...picked, tail: 1, tailGiven: true, from: "1", to: LONG ? "17" : EXTRA ? "10" : "5", heard: true, dry: false, app: false }).finally(() => { printExtraEvents = null; })) as { lufs?: number; files?: { track?: string; lufs?: number }[] };
+      rmSync(join(proj, "Bounced Files", ".render", "print-cache"), { recursive: true, force: true });
+      if (EXTRA) {
+        const file = (dir: string, i: number) => (jobs.length === 1 ? join(dir, "one.wav") : join(dir, `take - ${names[i]}.wav`));
+        // The held chord again at 90 BPM (bars 8-10), for tempo sync: only the patches whose chord pulses at 120.
+        const d90 = join(work, "stems90"); rmSync(d90, { recursive: true, force: true }); mkdirSync(d90, { recursive: true });
+        const pulses = jobs.map((_, i) => { try { const w2 = readWav(file(outDir, i)); return pulseIn(monoOf(w2.ch), w2.rate, Math.floor(14.3 * w2.rate), Math.floor(17 * w2.rate)) !== null; } catch { return false; } });
+        if (pulses.some(Boolean)) {
+          pulses.forEach((p, i) => { if (!p) { fo.model.setTrack(tracks[i].id, { mute: true }); fo.model.setFxBypass(tracks[i].id, tracks[i].fx[0].key, true); } });
+          fo.model.setTempo(90);
+          await bounce(fo, { ...(jobs.length === 1 ? { track: names[0], out: join(d90, "one.wav") } : { stems: true, out: d90 }), tail: 0.5, tailGiven: true, from: "8", to: "10", heard: true, dry: false, app: false }).catch(() => null);
+          rmSync(join(proj, "Bounced Files", ".render", "print-cache"), { recursive: true, force: true });
+        }
+        return jobs.map((j, i) => ({ ...(rowsNow.get(`${j.e.folder}|${j.e.name}`) as Record<string, number | string | null>), extra: measureExtra(file(outDir, i), existsSync(file(d90, i)) ? file(d90, i) : null) as unknown as string }));
+      }
+      const ms = Math.round((Date.now() - ti) / jobs.length), tPrint = Date.now() - ti, tm = Date.now();
+      if (LONG) return jobs.map((j, i) => ({ ...(rowsNow.get(`${j.e.folder}|${j.e.name}`) as Record<string, number | string | null>), long: measureLong(jobs.length === 1 ? join(outDir, "one.wav") : join(outDir, `take - ${names[i]}.wav`)) as unknown as string }));
+      const files = jobs.map((_, i) => (jobs.length === 1 ? join(outDir, "one.wav") : join(outDir, `take - ${names[i]}.wav`)));
+      // The ear's reads side by side (one togeda-render each), then the rest of the numbers.
+      const mjs = await Promise.all(files.map((f) => musicOf2(f).catch(() => undefined)));
+      const res = jobs.map((j, i) => {
+        const file = files[i];
+        const lufs = jobs.length === 1 ? b.lufs ?? null : b.files?.find((x) => x.track === names[i])?.lufs ?? null;
+        // (A silent patch, an arpeggio waiting for a clock or an empty one, is its own result, not the batch's failure.)
+        try { return { ...measure(file, lufs, j.e, j.patch, j.eh, ms, mjs[i]), ...(keepNow ? { take: "kept" } : {}) }; } catch (err) { if (!/^silent/.test((err as Error).message)) throw err; return { product, name: j.e.name, folder: j.e.folder, error: (err as Error).message }; }
+      });
+      if (process.env.TOGEDA_DEBUG) process.stderr.write(`[map ${jobs.length}] edit ${tEdit} ms, print ${tPrint} ms, measure ${Date.now() - tm} ms\n`);
+      return res;
+    };
+    let batch: Job[] = [], recycled = 0;
+    const recycleAt = Math.max(K, Math.round(num(a.flags.recycle ?? 400, "recycle")));
+    const flush = async () => {
+      if (!batch.length) return;
+      await mapTurn();
+      try {
+        let got: Record<string, number | string | null>[] | null = null;
+        const again = async <T,>(f: () => Promise<T>): Promise<T> => { try { return await f(); } catch (e) { if (!/unreachable|timeout waiting|closed/i.test(String((e as Error).message))) throw e; const h = warmHost; warmHost = null; await h?.close().catch(() => {}); await new Promise((r) => setTimeout(r, 5000)); return f(); } };
+        try { got = await again(() => play(batch)); } catch (err) { if (batch.length === 1) throw err; log(`batch failed (${(err as Error).message.slice(0, 120)}): one at a time`); }
+        const one = got ? null : [] as Record<string, number | string | null>[];
+        if (!got) for (const j of batch) {
+          try { one!.push((await again(() => play([j])))[0]); inRow = 0; }
+          catch (err) { failed++; if (!/^silent/.test((err as Error).message)) inRow++; one!.push({ product, name: j.e.name, folder: j.e.folder, error: String((err as Error).message).slice(0, 300) }); log(`failed ${j.e.folder}/${j.e.name}: ${(err as Error).message}`); if (inRow >= 5) { stopped = `stopped after 5 failures in a row (last: ${(err as Error).message.slice(0, 120)}): a licence or plug-in window may be waiting`; break; } }
+        }
+        (got ?? one!).forEach((r, i) => { const j = batch[i]; keep(j.f, (r)); if (!r.error) { engines.set(j.eh, j.key); done++; } });
+        if (got) inRow = 0;
+      } catch (err) {
+        failed += batch.length; inRow++;
+        for (const j of batch) keep(j.f, ({ product, name: j.e.name, folder: j.e.folder, error: String((err as Error).message).slice(0, 300) }));
+        log(`failed ${batch.map((j) => j.e.name).join(", ")}: ${(err as Error).message}`);
+        if (inRow >= 5) stopped = `stopped after 5 failures in a row (last: ${(err as Error).message.slice(0, 120)}): a licence or plug-in window may be waiting`;
+      } finally {
+        // A song waiting: the warm host closes before the map lets go, so two hosts never load at once. Kept
+        // Omnisphere copies also slow down as they go (0.46 s a patch at first, 1.3 s after 6,000) until the host
+        // dies: a new host every --recycle patches (400) keeps the pace.
+        recycled += batch.length;
+        if (wanted().length || recycled >= recycleAt) { const h = warmHost; warmHost = null; await h?.close().catch(() => {}); recycled = 0; }
+        rmSync(MAP_BUSY, { force: true });
+        batch = [];
+      }
+      if (done && done % 120 < K) log(`${done} measured, ${copies} copies, ${failed} failed, ${Math.round((Date.now() - t0) / 1000)} s`);
+    };
+    const inBatch = new Set<string>();
+    for (const e of items) {
+      if (stopped) break;
+      const key = mapKey(product, e), f = join(MAP_DIR, `${key}.json`);
+      const ref = spectrasonicsPatchIndex(product).get(`${e.folder}|${e.name}`), engine = ref ? spectrasonicsPatchAt(ref) : null;
+      if (!engine) { keep(f, ({ product, name: e.name, folder: e.folder, error: "no patch file" })); continue; }
+      const patch = { engine, folder: e.folder };
+      const eh = createHash("sha1").update(patch.engine).digest("hex").slice(0, 16);
+      if (!LONG && !EXTRA && engines.has(eh)) { keep(f, ({ product, name: e.name, folder: e.folder, copyOf: engines.get(eh), engine: eh })); copies++; continue; }
+      // A copy inside this batch: measured after it.
+      if (!LONG && !EXTRA && inBatch.has(eh)) { await flush(); inBatch.clear(); if (engines.has(eh)) { keep(f, ({ product, name: e.name, folder: e.folder, copyOf: engines.get(eh), engine: eh })); copies++; continue; } }
+      batch.push({ e, f, key, patch, eh }); inBatch.add(eh);
+      if (batch.length >= K) { await flush(); inBatch.clear(); }
+    }
+    if (!stopped) await flush();
+    if (stopped) log(stopped);
+  } finally {
+    rmSync(MAP_BUSY, { force: true });
+    const h = warmHost; warmHost = null; await h?.close().catch(() => {});
+    rmSync(work, { recursive: true, force: true });
+  }
+  const secs = Math.round((Date.now() - t0) / 1000), line = `${product} sound map: ${done} measured, ${copies} copies of those, ${failed} failed, in ${secs} s (${done ? Math.round((secs / done) * 10) / 10 : 0} s each); ${readdirSync(MAP_DIR).length} kept${stopped ? `; ${stopped}` : ""}`;
+  log(line);
+  return line;
+}
+
+// ---------- The FX map by words (Leo 2026-11-29; the patch nudge and mix commands built on it were dropped, "drop it") ----------
+/** FX map rows (pad source) ranked by words: longer tail, wider, darker, brighter, cleaner, more movement, more space. */
+function fxByWords(words: string, max = 5) {
+  const w = words.toLowerCase(), dir = join(LIB_DIR, "fx-vibes");
+  if (!existsSync(dir)) return [];
+  const rows = readdirSync(dir).flatMap((f) => { try { const r = JSON.parse(readFileSync(join(dir, f), "utf8")); return r.delta && r.source === "pad" ? [r] : []; } catch { return []; } }) as { kind: string; name: string; folder: string; delta: Record<string, number | null> }[];
+  const d = (r: { delta: Record<string, number | null> }, k: string) => r.delta[k] ?? 0;
+  const score = (r: { delta: Record<string, number | null> }) => {
+    let s = 0;
+    // (Each in about its range across the map: decay to 1 s, width to 300, tone an octave or two.)
+    if (/long|tail|space|verb|wet/.test(w)) s += (r.delta.decay === null ? -1 : d(r, "decay") / 300) + d(r, "wet") * 5;
+    if (/wide/.test(w)) s += Math.min(1, d(r, "wm") / 300);
+    if (/dark/.test(w)) s -= d(r, "cen"); if (/bright|air/.test(w)) s += d(r, "cen");
+    if (/mov|motion|chorus|wobble/.test(w)) s += d(r, "motion") * 3;
+    if (!/dirt|grit|lofi|lo-fi|tape|crush/.test(w)) s -= Math.max(0, d(r, "grit")) * 6 + Math.max(0, d(r, "harsh")) * 6;
+    if (/clean/.test(w)) s -= Math.abs(d(r, "grit")) * 6;
+    s -= Math.abs(d(r, "level")) / 4 + Math.max(0, Math.abs(d(r, "cen")) - 0.3) * (/dark|bright|air/.test(w) ? 0 : 2);
+    return s;
+  };
+  return rows.map((r) => ({ r, s: score(r) })).sort((x, y) => y.s - x.s).slice(0, max).map((x) => x.r);
+}
+// ---------- The map's private copy (Leo 2026-11-30, pick 1: "upload map data", private, for his own agents) ----------
+// Measurements only: each row's numbers with the patch's or effect's name, folder, sound source and settings
+// fingerprint, no audio. --with-tags adds the library's own tags, category and description from its tag index
+// (Leo 2026-11-30, "add them there"): Spectrasonics' text, for his own agents, not for redistribution.
+const MAP_OUT_DROP = new Set(["tags", "description", "descr", "keywords"]);
+const mapRows = (file: string) => { const by = new Map<string, Record<string, unknown>>(); if (!existsSync(file)) return by; for (const l of readFileSync(file, "utf8").split("\n")) { try { const r = JSON.parse(l); by.set(`${r.folder}|${r.name}`, r); } catch { /* skip */ } } return by; };
+function mapExport(product: string, a: Args): string {
+  if (!a.flags.private) throw new Error("library export <plug-in> --private [--with-tags] [--out dir]: the map stays private (Leo 2026-11-30), so say so");
+  const withTags = !!a.flags["with-tags"], index = new Map<string, LibEntry>();
+  if (withTags) for (const f of existsSync(LIB_DIR) ? readdirSync(LIB_DIR).filter((x) => x.endsWith(".json")) : []) {
+    try { const l = JSON.parse(readFileSync(join(LIB_DIR, f), "utf8")) as { name?: string; entries?: LibEntry[] }; if (String(l.name).toLowerCase() === product.toLowerCase()) for (const e of l.entries ?? []) index.set(`${e.folder}|${e.name}`.toLowerCase(), e); } catch { /* skip */ }
+  }
+  const tagsOf = (r: Record<string, unknown>) => {
+    const e = index.get(`${r.folder}|${r.name}`.toLowerCase()), cat = e ? facets(e).category?.[0] : undefined;
+    return e ? { ...(e.tags && Object.keys(e.tags).length ? { tags: e.tags } : {}), ...(cat ? { category: cat } : {}), ...(e.description ? { description: e.description } : {}) } : {};
+  };
+  const out = resolve(typeof a.flags.out === "string" ? a.flags.out : "."), clean = (r: Record<string, unknown>) => ({ ...Object.fromEntries(Object.entries(r).filter(([k]) => !MAP_OUT_DROP.has(k))), ...(withTags ? tagsOf(r) : {}) });
+  mkdirSync(out, { recursive: true });
+  const sounds = [...mapRows(MAP_ALL).values()].filter((r) => !r.product || String(r.product).toLowerCase() === product.toLowerCase()).map(clean);
+  const fxDir = join(LIB_DIR, "fx-vibes"), fx = existsSync(fxDir) ? readdirSync(fxDir).flatMap((f) => { try { const r = JSON.parse(readFileSync(join(fxDir, f), "utf8")); return !r.product || String(r.product).toLowerCase() === product.toLowerCase() ? [clean(r)] : []; } catch { return []; } }) : [];
+  const files = [["sound-map.jsonl.gz", sounds], ["fx-map.jsonl.gz", fx]] as const, said: string[] = [];
+  for (const [name, rows] of files) {
+    const f = join(out, `${product.toLowerCase()}-${name}`); writeFileSync(f, gzipSync(rows.map((r) => JSON.stringify(r)).join("\n") + "\n"));
+    said.push(`${f}: ${rows.length} rows, ${Math.round(statSync(f).size / 1024)} KB${withTags ? `, ${rows.filter((r) => r.tags).length} with tags, ${rows.filter((r) => r.description).length} with descriptions` : ""}`);
+  }
+  return [`${product} map exported (private: your own licensed library, not for redistribution; ${withTags ? "with its tags, categories and descriptions, Spectrasonics' text" : "no tags or descriptions"}):`, ...said.map((x) => `  ${x}`)].join("\n");
+}
+/** Files from `library export` into this computer's map: rows it doesn't have yet (or --replace), so `library sounds` works without the plug-in. */
+function mapImport(files: string[], a: Args): string {
+  if (!files.length) throw new Error("library import <file.jsonl.gz>… [--replace]");
+  mkdirSync(MAP_DIR, { recursive: true });
+  const fxDir = join(LIB_DIR, "fx-vibes"); mkdirSync(fxDir, { recursive: true });
+  const have = mapRows(MAP_ALL), said: string[] = [];
+  for (const file of files) {
+    const rows = gunzipSync(readFileSync(resolve(file))).toString("utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+    let added = 0, kept = 0;
+    for (const r of rows) {
+      const product = String(r.product ?? "Omnisphere");
+      if ("delta" in r || "dry" in r) {
+        const key = createHash("sha1").update(`${product}|${r.kind}|${r.folder}|${r.name}|${r.source}`).digest("hex").slice(0, 20), f = join(fxDir, `${key}.json`);
+        if (existsSync(f) && !a.flags.replace) { kept++; continue; }
+        writeFileSync(f, JSON.stringify(r)); added++;
+      } else {
+        const k = `${r.folder}|${r.name}`, f = join(MAP_DIR, `${mapKey(product, { folder: String(r.folder), name: String(r.name) })}.json`);
+        if ((have.has(k) || existsSync(f)) && !a.flags.replace) { kept++; continue; }
+        writeFileSync(f, JSON.stringify(r)); appendFileSync(MAP_ALL, JSON.stringify(r) + "\n"); added++;
+      }
+    }
+    said.push(`${basename(file)}: ${added} added, ${kept} already here`);
+  }
+  return said.join("\n");
+}
+
+/** The whole map in order (Leo 2026-11-28, "do 1-3"): every FX item on its fitting probes, then the priority patches
+ * (pads, strings, keys, bass, percussion), then the rest. Meant to run on its own (nohup): see docs/dev/agents.md. */
+/** A map stopped (kill, Ctrl-C) closes its plug-in host first: a host left behind would be a second Omnisphere. */
+function closeHostOnStop() {
+  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.once(sig, () => { rmSync(MAP_BUSY, { force: true }); const h = warmHost; warmHost = null; void Promise.resolve(h?.close(true)).finally(() => process.exit(0)); setTimeout(() => process.exit(0), 3000); });
+}
+async function mapAll(product: string, a: Args): Promise<string> {
+  closeHostOnStop();
+  // The patches in rounds of 1,500, a new process each (one long run's memory grew to 3.4 GB and it slowed 2×).
+  const rounds = (first: boolean, long = false, extra = false) => async () => {
+    let l = "";
+    for (;;) {
+      l = await new Promise<string>((ok) => execFile(process.execPath, [process.argv[1], "library", "sound-map", product, "--max", "1500", ...(first ? ["--first"] : []), ...(long ? ["--long"] : []), ...(extra ? ["--extra"] : [])], { encoding: "utf8", maxBuffer: 16 << 20 }, (_e, out, err) => ok(String(out || err).trim().split("\n").pop() ?? "")));
+      appendFileSync(join(LIB_DIR, "sound-map.log"), `${new Date().toISOString()} round: ${l}\n`);
+      if (/nothing left|stopped after|^$/.test(l)) return l;
+    }
+  };
+  const steps = [() => fxVibes(product, a), rounds(true), rounds(false), rounds(false, true), rounds(false, false, true)];
+  const lines: string[] = [];
+  for (const st of steps) { const l = await st(); lines.push(l); appendFileSync(join(LIB_DIR, "sound-map.log"), `${new Date().toISOString()} ${l}\n`); if (/stopped after/.test(l)) break; }
+  return lines.join("\n");
+}
+
+/** The map read as a lookup: words (clean, dark, bright, warm, wide, mono, slow, fast, still, moving, no mud…) and --role. */
+/**
+ * A drum sound's kind (Leo 2026-11-29: kick, clap, hat and snare queries found nothing): from its name and folder
+ * first (Omnisphere names its hits: "Distant Kick", "Kicks"), else from its numbers (a short hit: low → kick, very
+ * bright → hat, a noisy middle → snare or clap). null for what isn't a hit.
+ */
+const DRUM_WORDS: [string, RegExp][] = [["kick", /\bkicks?\b|\bbd\b|bass ?drum/i], ["hat", /\bhats?\b|hi-?hats?\b|\bhh\b|\bhihat/i], ["snare", /\bsnares?\b|\brim ?shots?\b|\brims?\b/i],
+  ["clap", /\bclaps?\b|hand ?clap|\bsnaps?\b/i], ["cymbal", /cymbal|\bcrash|\bride\b|\bsplash\b/i], ["tom", /\btoms?\b/i], ["shaker", /shaker|tambourine|\btamb\b|maraca/i], ["perc", /\bpercs?\b|percussion|\bhits?\b|\bdrums?\b/i]];
+function drumKind(r: Record<string, unknown>): string | null {
+  // (A kind in the name rules out the rest: "TR-808 Snare" is a snare; 808 alone says nothing about which hit.)
+  const t = `${r.name} ${r.folder}`;
+  for (const [k, re] of DRUM_WORDS) if (k !== "perc" && re.test(String(r.name))) return k;
+  for (const [k, re] of DRUM_WORDS) if (k !== "perc" && re.test(t)) return k;
+  const att = Number(r.attackMs) || 0, tail = Number(r.tailMs) || 0, cen = Number(r.cen) || 0, low = Number(r.lowShare) || 0, noisy = Number(r.noisy) || 0;
+  if (!(att <= 30 && tail <= 600)) return DRUM_WORDS.find(([k]) => k === "perc")![1].test(t) ? "perc" : null;
+  if (low >= 0.3 && cen < 900) return "kick";
+  if (cen >= 4500) return "hat";
+  if (noisy >= 0.4 && cen >= 900) return "snare";
+  return "perc";
+}
+function soundLookup(product: string, words: string[], a: Args): string {
+  if (!existsSync(MAP_DIR)) throw new Error(`togeda library sound-map ${product} first`);
+  const t0 = Date.now(), w = words.join(" ").toLowerCase(), drum = (w.match(/\b(kick|snare|clap|hat|hihat|hi-hat|cymbal|tom|shaker)s?\b/) ?? [])[1]?.replace(/hi-?hat|hihat/, "hat");
+  const role = typeof a.flags.role === "string" ? a.flags.role : drum ? null : (w.match(/\b(pad|bass|pluck|keys|lead|percussion|texture)\b/) ?? [])[1];
+  // Words that aren't a measure count where the patch's name or folder has them ("glass", "808", "vinyl").
+  const KNOWN = /^(clean|pure|no|dirt|mud|clear|dark|bright|airy|warm|slow|fast|tight|punchy|wide|mono|narrow|still|steady|moving|evolving|dry|wet|spacious|big|long|short|tail|release|slowly|swell|pulsing|static|atmosphere|ambient|soundscape|attack|closed|open|soft|hard|deep|snappy|kick|snare|clap|hat|hats|cymbal|tom|shaker|pad|bass|pluck|keys|lead|percussion|texture|and|with|a|the|of|sound|sounds|very|much)$/;
+  const free = w.split(/[^a-z0-9-]+/).filter((x) => x.length >= 3 && !KNOWN.test(x));
+  const raw = existsSync(MAP_ALL) ? readFileSync(MAP_ALL, "utf8").split("\n") : readdirSync(MAP_DIR).map((f) => readFileSync(join(MAP_DIR, f), "utf8")), seen = new Set<string>();
+  const rows = raw.reverse().flatMap((l) => { try { const r = JSON.parse(l); const k = `${r.folder}|${r.name}`; if (seen.has(k)) return []; seen.add(k); return r.error || r.copyOf || (r.product && r.product.toLowerCase() !== product.toLowerCase()) ? [] : [r]; } catch { return []; } });
+  const n = (r: Record<string, unknown>, k: string) => (typeof r[k] === "number" ? (r[k] as number) : null);
+  const score = (r: Record<string, unknown>) => {
+    let s = 0;
+    const [, rm, rt] = String(r.rough ?? "0/0/0").split("/").map(Number), cen = n(r, "cen") ?? 1000;
+    if (role && !String(r.roles).split(",").includes(role)) s += 5;
+    if (drum) {
+      const kind = drumKind(r), att = n(r, "attackMs") ?? 50, tail = n(r, "tailMs") ?? 500;
+      s += kind === drum ? 0 : kind === "perc" ? 3 : kind ? 4 : 8;
+      // Named for it outright ("Distant Kick") beats a hit that only sounds like one.
+      if (DRUM_WORDS.find(([k]) => k === drum)?.[1].test(String(r.name))) s -= 1;
+      for (const x of ["closed", "open", "acoustic", "electric", "808", "909", "vinyl"]) if (w.includes(x) && String(r.name).toLowerCase().includes(x)) s -= 1;
+      if (/punch|snappy|tight|short|closed/.test(w)) s += Math.max(0, (tail - 150) / 300) + Math.max(0, (att - 10) / 20);
+      if (/open|long|boom/.test(w)) s += Math.max(0, (400 - tail) / 300);
+      if (/deep|sub|low/.test(w)) s += Math.max(0, 0.5 - (n(r, "lowShare") ?? 0)) * 3;
+    }
+    for (const x of free) if (`${r.name} ${r.folder}`.toLowerCase().includes(x)) s -= 1.5;
+    if (/clean|pure|no dirt/.test(w)) s += Math.max(0, rm - 1) + Math.max(0, rt - 1.2) + (n(r, "rich") ?? 0) * 2 + (String(r.problems ?? "") ? 2 : 0);
+    if (/no mud|clear/.test(w)) s += Math.max(0, (n(r, "mud") ?? 0) - 0.3) * 6;
+    if (/dark/.test(w)) s += Math.max(0, Math.log2(cen / 600));
+    if (/bright|airy/.test(w)) s += Math.max(0, Math.log2(2500 / cen));
+    if (/warm/.test(w)) s += Math.abs(Math.log2(cen / 800));
+    if (/slow/.test(w)) s += Math.max(0, (150 - (n(r, "attackMs") ?? 0)) / 100);
+    if (/fast|tight|punchy/.test(w)) s += Math.max(0, ((n(r, "attackMs") ?? 0) - 20) / 50);
+    if (/wide/.test(w)) s += r.width === "wide" ? 0 : r.width === "some" ? 0.5 : 1.5;
+    if (/mono|narrow/.test(w)) s += r.width === "mono" ? 0 : 1;
+    if (/still|steady/.test(w)) s += (n(r, "motion") ?? 0) * 2;
+    if (/moving|evolving/.test(w)) s += 1 - (n(r, "motion") ?? 0);
+    // The long take (rows with `long`): how it changes over 20 s and how long it rings; a row without one counts as unsure.
+    const lg = r.long as { evolution?: string; tailMs?: number; tailCapped?: boolean; attackMs?: number } | undefined;
+    if (/evolv/.test(w)) s += !lg ? 1.5 : ["evolving", "slow swell"].includes(String(lg.evolution)) ? 0 : 1;
+    if (/swell/.test(w)) s += !lg ? 1.5 : lg.evolution === "slow swell" ? 0 : 1;
+    if (/puls|throb/.test(w)) s += !lg ? 1.5 : lg.evolution === "pulsing" ? 0 : 1;
+    if (/static|steady/.test(w) && lg) s += lg.evolution === "static" ? 0 : 0.7;
+    if (/long (tail|release)|rings? (on|long)/.test(w)) s += !lg ? 1.5 : Math.max(0, (6000 - (lg.tailCapped ? 10000 : lg.tailMs ?? 0)) / 3000);
+    if (/atmo|ambien|soundscape/.test(w)) s += /textur|atmo|ambien|soundscape|pad/i.test(`${r.folder} ${r.roles}`) ? 0 : 1;
+    if (/dry/.test(w)) s += (n(r, "wet") ?? 0) * 2;
+    if (/wet|spacious|big/.test(w)) s += 1 - (n(r, "wet") ?? 0);
+    return s;
+  };
+  const top = rows.map((r) => ({ r, s: score(r) })).sort((x, y) => x.s - y.s).slice(0, a.flags.max ? num(a.flags.max, "max") : 5);
+  const ms = Date.now() - t0;
+  if (a.flags.json) return JSON.stringify({ ms, of: rows.length, top: top.map((x) => x.r) }, null, 2);
+  return [`${top.length} of ${rows.length} mapped ${product} sounds for "${w}"${role ? ` (${role})` : drum ? ` (${drum})` : ""}, in ${ms} ms:`,
+    ...top.map(({ r }, i) => `${i + 1}. ${r.name}  [${r.folder}]  ${drum ? `${drumKind(r) ?? "not a hit"} · tail ${r.tailMs} ms` : r.roles} · attack ${r.attackMs} ms · tone ${Math.round(Number(r.cen))} Hz · ${r.width} · mud ${r.mud} · range ${r.range ?? "—"}${r.problems ? ` · ${r.problems}` : ""}${r.long && !(r.long as { error?: string }).error ? ` · over 20 s: ${(r.long as { evolution: string }).evolution}, tail ${(r.long as { tailCapped: boolean }).tailCapped ? "10 s+" : `${Math.round(Number((r.long as { tailMs: number }).tailMs) / 100) / 10} s`}` : ""}`)].join("\n");
+}
+
+// ---------- Omnisphere's FX units by name (Leo 2026-11-28, "1-2") ----------
+// Each unit type's P0-P14 named by what it does, measured: the unit alone on the Master of a dry pluck, each P set to
+// 0.15 and 0.85, the vibe numbers' change read (wet, decay, pre-delay, width, tone, harshness, level, motion).
+// Kept per unit type in ~/.togeda/libraries/omni-units/<type>.json; `fx … omni show` and `omni set` use the names.
+const UNIT_DIR = join(LIB_DIR, "omni-units");
+const KNOB: Record<string, [string, string]> = { wet: ["Mix", "Mix"], decay: ["Decay", "Decay"], predelay: ["Pre-delay", "Pre-delay"], wm: ["Width", "Width"], cen: ["Tone", "Tone"],
+  harsh: ["Drive", "Drive"], level: ["Level", "Level"], motion: ["Rate", "Rate"], grit: ["Grit", "Grit"] };
+// Names known for sure: the knobs Leo assigned in Omnisphere's own window (2026-11-28: Super Verb's Mix is P13). They
+// win over the measured ones (measuring alone named P13 "Level": a mix change moves the level too).
+// Kept for every project in ~/.togeda/libraries/omni-units/truth.json; a measured name not confirmed there is a guess,
+// shown with a "?" ("Level?"), here and in the plug-in host's lane names.
+const TRUTH_FILE = join(UNIT_DIR, "truth.json");
+const unitTruth = (): Record<string, Record<string, string>> => { const seed = { "Super Verb": { P13: "Mix" } }; try { return { ...seed, ...JSON.parse(readFileSync(TRUTH_FILE, "utf8")) }; } catch { return seed; } };
+const UNIT_TRUTH = unitTruth();
+const unitNames = (type: string): Record<string, string> => {
+  const f = join(UNIT_DIR, `${type.replace(/[^\w .+-]+/g, "_")}.json`), truth = unitTruth()[type] ?? {};
+  const measured = existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as { names: Record<string, string> }).names : {};
+  return Object.fromEntries([...new Set([...Object.keys(measured), ...Object.keys(truth)])].map((pp) => [pp, truth[pp] ?? (measured[pp] && measured[pp] !== pp ? `${measured[pp].replace(/ \d+$/, "")}?` : pp)]));
+};
+async function omniUnits(a: Args): Promise<string> {
+  const lib = mappedLibrary("Omnisphere");
+  if (!lib) throw new Error("togeda library map Omnisphere first");
+  const all = [...new Set(lib.entries.filter((e) => e.kind === "effect").map((e) => e.folder.split("/")[0]))];
+  const want = typeof a.flags.units === "string" ? a.flags.units.split(",").map((x) => x.trim()) : all;
+  mkdirSync(UNIT_DIR, { recursive: true });
+  const work = mkdtempSync(join(tmpdir(), "togeda-omniunits-")), proj = join(work, "pluck"), t0 = Date.now(), said: string[] = [];
+  const A = ["--agent", "omni-units"];
+  try {
+    await run(["new", proj, "--name", "pluck", ...A]); await run(["tempo", proj, "90", ...A]); await run(["midi-track", proj, "Keys", ...A]);
+    await run(["midi", proj, "Keys", "--at", "1", "--bars", "8", "--notes", JSON.stringify(FX_SOURCES.pluck.notes()), ...A]);
+    await run(["fx", proj, "Keys", "add", "AU:aumu:Ambr:GOSW", ...A]); await run(["fx", proj, "Keys", "patch", "1", FX_SOURCES.pluck.patch, ...A]);
+    await run(["fx", proj, "Keys", "fxrack", "1", "00. Empty Rack", "--to", "part", ...A]);
+    const read = async () => {
+      const out = join(work, "o.wav"), b = JSON.parse(await run(["bounce", proj, out, "--json", ...A])) as { result?: { lufs?: number }; lufs?: number };
+      const mu = JSON.parse(execFileSync(renderBin(), ["music", out], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music, vb = vibeOf(mu as never), e = mu.ear as unknown as { space?: { decay: number[]; predelay: number[] }; texture?: { grit: number } };
+      const v = (x: { v: number } | null) => (x ? x.v : null);
+      return { wet: v(vb.space.wet), decay: e.space && e.space.decay[1] > 0 ? e.space.decay[1] : null, predelay: e.space && e.space.predelay[1] > 0 ? e.space.predelay[1] : null, wm: vb.space.width?.v[1] ?? null,
+        cen: v(vb.character.centroid), harsh: v(vb.character.harsh), level: (b.result?.lufs ?? b.lufs) ?? null, motion: v(vb.motion.moving), grit: e.texture?.grit ?? null } as Record<string, number | null>;
+    };
+    const unitScale: Record<string, number> = { wet: 0.06, decay: 40, predelay: 10, wm: 10, cen: 0.2, harsh: 0.015, level: 1.5, motion: 0.15, grit: 0.05 };
+    for (const type of want) {
+      const f = join(UNIT_DIR, `${type.replace(/[^\w .+-]+/g, "_")}.json`);
+      if (existsSync(f) && !a.flags.refresh) { said.push(`${type}: mapped before`); continue; }
+      await run(["fx", proj, "Keys", "fxrack", "1", "00. Empty Rack", "--to", "master", ...A]);
+      try { await run(["fx", proj, "Keys", "effect", "1", type, "--slot", "1", "--to", "master", ...A]); } catch { said.push(`${type}: no preset to load it from`); continue; }
+      const names: Record<string, string> = {}, effects: Record<string, Record<string, number>> = {};
+      const used = new Set<string>();
+      for (let pn = 0; pn <= 14; pn++) {
+        const r: Record<string, number | null>[] = [];
+        // (A setting that silences the unit, or a read that fails, leaves that P unnamed.)
+        try { for (const v of [0.15, 0.85]) { await run(["fx", proj, "Keys", "effect", "1", "--slot", "1", "--to", "master", "--set", `P${pn}=${v}`, ...A]); r.push(await read()); } } catch { r.length = 0; }
+        if (r.length < 2) { names[`P${pn}`] = `P${pn}`; effects[`P${pn}`] = {}; await run(["fx", proj, "Keys", "effect", "1", type, "--slot", "1", "--to", "master", ...A]); continue; }
+        const eff: Record<string, number> = {};
+        for (const k of Object.keys(unitScale)) { const x = r[0][k], y = r[1][k]; if (x !== null && y !== null) eff[k] = Math.round(((k === "cen" ? Math.log2(Math.max(1, y) / Math.max(1, x)) : y - x) / unitScale[k]) * 100) / 100; }
+        effects[`P${pn}`] = eff;
+        const [k, e] = Object.entries(eff).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]))[0] ?? ["", 0];
+        let nm = Math.abs(e) >= 1 ? KNOB[k][0] : `P${pn}`;
+        if (used.has(nm)) nm = `${nm} ${pn}`;
+        used.add(nm);
+        names[`P${pn}`] = nm;
+        await run(["fx", proj, "Keys", "effect", "1", type, "--slot", "1", "--to", "master", ...A]);  // back to its default
+      }
+      for (const [pp, nm] of Object.entries(UNIT_TRUTH[type] ?? {})) { for (const [q, n] of Object.entries(names)) if (q !== pp && n === nm) names[q] = q; names[pp] = nm; }
+      writeFileSync(f, JSON.stringify({ type, names, effects, truth: UNIT_TRUTH[type] ?? {}, mappedAt: new Date().toISOString() }));
+      said.push(`${type}: ${Object.entries(names).filter(([p, n]) => n !== p).map(([p, n]) => `${p} ${n}`).join(", ") || "no clear controls"}`);
+    }
+  } finally { rmSync(work, { recursive: true, force: true }); }
+  return [`Omnisphere FX units named by measuring, ${Math.round((Date.now() - t0) / 1000)} s:`, ...said.map((x) => `  ${x}`)].join("\n");
+}
+
+/**
+ * `fx <p> <track> omni <n> show [--part n]` lists the insert's Omnisphere controls by name: layer A's synth (its XML
+ * names: filter cutoff, amp attack…) and every effect unit in the part's layers and rack, the Aux and Master racks,
+ * with its settings named as measured (omni-units) or P-numbers. `omni <n> set "<where> > <unit> > <setting>" <0-1>`
+ * sets one, for example "Master > Super Verb > Mix" 0.3, "Part > Vintage Enhancer > Drive" 0.2 or "Layer A > Filter Cutoff" 0.6.
+ */
+async function omniCmd(o: Open, t: Track, s: FxSlot, args: string[], a: Args): Promise<string> {
+  if (!/omnisphere/i.test(s.name)) throw new Error(`${s.name} isn't Omnisphere`);
+  const [verb, path, value] = args, part = partOf(a);
+  const state = await currentState(o, t, s), xml = spectrasonicsXml(state.data);
+  type Place = { where: string; unit: string; slot: number; to: string };
+  const places: Place[] = [];
+  for (const to of ["part", "layer:a", "layer:b", "layer:c", "layer:d", "aux:1", "aux:2", "aux:3", "aux:4", "master"]) {
+    let r: { a: number; b: number };
+    try { r = omniRack(xml, to, part); } catch { continue; }
+    [...xml.slice(r.a, r.b).matchAll(/<EFFMODULE\b[^>]*Type="([^"]*)"/g)].forEach((m, i) => { if (m[1] !== "No Effect") places.push({ where: to === "part" ? "Part" : to.replace(/^layer:/, "Layer ").replace(/^aux:/, "Aux ").replace("master", "Master").replace(/Layer (\w)/, (_, x) => `Layer ${x.toUpperCase()}`), unit: m[1], slot: i, to }); });
+  }
+  const synth = omniControls(xml, part).filter((c) => c.id.startsWith("layerA."));
+  const values = (pl: Place) => { const r = omniRack(xml, pl.to, part), mod = [...xml.slice(r.a, r.b).matchAll(/<EFFMODULE\b[^>]*>/g)][pl.slot][0]; return Object.fromEntries([...mod.matchAll(/ (P\d+)="([0-9a-f]+)"/g)].map((m) => [m[1], Math.round(omniValue(m[2]) * 1000) / 1000])); };
+  if (!verb || verb === "show") {
+    o.readOnly = true;
+    return [`Omnisphere part ${part} on ${t.name}:`, "  Layer A:", ...synth.map((c) => `    ${c.name.replace(/^layer A /, "").replace(/ \(.*\)$/, "")}  ${Math.round((c.get(xml) ?? 0) * 1000) / 1000}`),
+      ...places.map((pl) => { const names = unitNames(pl.unit), vs = values(pl); return `  ${pl.where} > ${pl.unit} (slot ${pl.slot + 1}): ${Object.entries(vs).map(([p, v]) => `${names[p] && names[p] !== p ? `${names[p]} (${p})` : p} ${v}`).join(", ")}${Object.keys(names).length ? "" : "  (not named yet: library omni-units --units \"" + pl.unit + "\")"}`; })].join("\n");
+  }
+  if (verb === "link") {
+    // Host automation for the part's own FX (Leo 2026-11-28: his one knob showed the form, <ML ID="192" Ch="-1"
+    // Kind="16" PID="p0_E1_P13"> = part 1, its rack's unit 1, P13): every unit in the part's rack linked to the free
+    // AU parameters from 192 up (Omnisphere has 512), named settings only when the unit is named (all 15 else), so
+    // Togeda's lanes and knobs show them by name ("Part 1 Super Verb Mix") and automation plays them.
+    const used = new Set([...xml.matchAll(/<ML ID="(\d+)"\s+Ch="-1"\s+Kind="16"\s+PID="([^"]+)"/g)].map((m) => m[2]));
+    let next = Math.max(xml.includes("<SynthEngine") ? 191 : -1, ...[...xml.matchAll(/<ML ID="(\d+)"\s+Ch="-1"\s+Kind="16"/g)].map((m) => Number(m[1]))) + 1;
+    const add: string[] = [], said: string[] = [];
+    // The part's rack (`p0_E1_P13`, Leo's knob on the instrument) and the Master's (`FX_MSTR0_0_P6`, his knob on
+    // FX-Omnisphere, slots from 0; on the instrument the same form is a guess until a knob confirms it).
+    const fxOnly = !xml.includes("<SynthEngine");
+    for (const pl of places.filter((x) => x.to === "part" || x.to === "master")) {
+      const names = unitNames(pl.unit), ps = Object.keys(names).length ? Object.entries(names).filter(([pp, nm]) => nm !== pp).map(([pp]) => pp) : Array.from({ length: 15 }, (_, i) => `P${i}`);
+      for (const pp of ps) {
+        const pid = pl.to === "master" ? `FX_MSTR0_${pl.slot}_${pp}` : `p${part - 1}_E${pl.slot + 1}_${pp}`;
+        if (used.has(pid) || next > 511) continue;
+        void fxOnly;
+        add.push(`<ML ID="${next}"  Ch="-1"  Kind="16"  PID="${pid}">\n</ML>\n `);
+        said.push(`Param ${next}: ${pl.unit} ${names[pp] ?? pp}`); next++;
+      }
+    }
+    if (!add.length) return `${t.name}: nothing new to link (the part's rack units are linked already, or it has none)`;
+    editSpectrasonicsState(o, t, s, state, (x) => x.replace("</MIDIlearn2>", `${add.join("")}</MIDIlearn2>`));
+    // The names the plug-in host gives them from now on, into the project too.
+    const fresh = o.model.track(t.id);
+    if (fresh) await learnParams(o, fresh, [s.key]).catch(() => 0);
+    return [`${t.name}: ${add.length} Omnisphere FX settings linked to host automation (lanes and knobs):`, ...said.map((x) => `  ${x}`)].join("\n");
+  }
+  if (verb !== "set" || !path || value === undefined) throw new Error('omni <n> show | link | set "<where> > <unit> > <setting>" <0-1>');
+  const v = Math.max(0, Math.min(1, num(value, "value")));
+  const bits = path.split(">").map((x) => x.trim().toLowerCase());
+  if (bits.length === 2 && /^layer a$/.test(bits[0])) {
+    const c = synth.find((x) => x.name.toLowerCase().includes(bits[1]));
+    if (!c) throw new Error(`no layer A control "${bits[1]}" (${synth.map((x) => x.name.replace(/^layer A /, "")).join(", ")})`);
+    editSpectrasonicsState(o, t, s, state, (x) => c.set(x, v));
+    return `${t.name}: Layer A ${c.name.replace(/^layer A /, "")} → ${v}`;
+  }
+  if (bits.length !== 3) throw new Error('omni set "<where> > <unit> > <setting>", e.g. "Master > Super Verb > Mix"');
+  const pl = places.find((x) => x.where.toLowerCase() === bits[0] && x.unit.toLowerCase() === bits[1]);
+  if (!pl) throw new Error(`no ${bits[1]} on ${bits[0]} (${places.map((x) => `${x.where} > ${x.unit}`).join(", ") || "no units"})`);
+  const names = unitNames(pl.unit), pn = /^p\d+$/.test(bits[2]) ? bits[2].toUpperCase() : Object.entries(names).find(([, n]) => n.toLowerCase() === bits[2])?.[0];
+  if (!pn) throw new Error(`${pl.unit} has no setting "${bits[2]}"${Object.keys(names).length ? ` (${Object.values(names).join(", ")})` : ` (not named yet: library omni-units --units "${pl.unit}")`}`);
+  await run(["fx", o.dir, t.name, "effect", String(t.fx.indexOf(s) + 1), "--slot", String(pl.slot + 1), "--to", pl.to, "--set", `${pn}=${v}`, "--part", String(part)]).catch((e) => { throw e; });
+  return `${t.name}: ${pl.where} > ${pl.unit} > ${names[pn] ?? pn} (${pn}) → ${v}`;
 }
 
 // ---------- Freesound (Leo 2026-11-28, "use freesound for now") ----------
@@ -2554,6 +3444,390 @@ async function pluginPresets(o: Open, t: Track, s: FxSlot, want: string | null, 
   }
 }
 
+const partOf = (a: Args) => { const n = a.flags.part !== undefined ? Math.round(num(a.flags.part, "part")) : 1; if (n < 1 || n > 8) throw new Error("--part is 1 to 8"); return n; };
+/** A patch's XML put into part n of a saved state. */
+const withPatch = (xml: string, part: number, engine: string) => {
+  let at = -1;
+  for (let k = 0; k < part; k++) { at = xml.indexOf("<SynthEngine", at + 1); if (at < 0) throw new Error(`no part ${part}`); }
+  return xml.slice(0, at) + engine + xml.slice(xml.indexOf("</SynthEngine>", at) + "</SynthEngine>".length);
+};
+
+/**
+ * Patches auditioned on a track (see spectrasonicsLoad's --audition): each candidate into the insert, this track's
+ * busiest 8 bars bounced alone (silently, through the plug-in host), music's vibe read of it, and a distance to the
+ * profile's numbers for the part: tone (centroid, as octaves), wet, width in the part's band, noise, and whether the
+ * layer heard is the part's kind (pad, bass, pluck, kick). Each read is kept in ~/.togeda/libraries/sounds by patch
+ * and pitch range, so the next audition of it costs nothing and searches can rank by sound.
+ *
+ * Vetoes, context and takes (Leo 2026-11-28, item 3 of "2,3,5"): before any ranking a candidate is out when its worst
+ * second passes a dirt, mud or harshness ceiling, spikes, clips, or a held note's pitch wobbles (spectrum.ts vetoes),
+ * or when it fails its role's gate (a drone sustains and barely moves, a texture is noisy, an impact is sharp with a
+ * long tail, a sub is all low band, kick/rim/top are short with their own tone). A probe plays it at three registers
+ * and three velocities, plus a long held note for parts that hold. In context: the track's bars with the other parts
+ * that have instruments, as stems: how much it is buried and hides the others (1/3-octave masking), and whether it
+ * pushes the mix's worst second over a ceiling. --avoid <hz> ranks away from a band. --takes <comment id> (or
+ * --takes new) keeps the top three as A/B/C takes on an agent comment (the sound with each), so the person picks.
+ */
+type Gate = "pad" | "drone" | "texture" | "bass" | "sub" | "motif" | "impact" | "kick" | "rim" | "top" | "chords" | "lead" | "drums";
+/** A track's audition gate from its role name (roles.ts names: Drone, Texture, Sub, Impacts, Kick, Rim, Shaker…). */
+const gateOf = (t: Track, role: string): Gate => {
+  const n = t.name.toLowerCase();
+  return /drone/.test(n) ? "drone" : /texture|noise|air/.test(n) ? "texture" : /impact|riser|hit/.test(n) ? "impact" : /\bsub\b/.test(n) ? "sub"
+    : /kick|low perc/.test(n) ? "kick" : /\brim\b|snare|clack/.test(n) ? "rim" : /shaker|\btop\b|hats?\b/.test(n) ? "top" : /motif/.test(n) ? "motif" : (role as Gate);
+};
+async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p: Profile, role: string, cands: { name: string; matched: string[] }[], part: number, dry = false, extra: { avoid?: number; by?: string; context?: boolean } = {}): Promise<string> {
+  const m = o.model, mine = m.clips().filter((c) => c.span.t === t.id && c.notes?.length);
+  if (!mine.length) throw new Error(`${t.name} has no notes to audition patches on`);
+  const busiest = mine.reduce((x, y) => ((y.notes?.length ?? 0) > (x.notes?.length ?? 0) ? y : x));
+  const fromBar = Math.floor(m.tempoMap().barAt(busiest.span.s)) + 1, toBar = fromBar + 8;
+  const pitches = mine.flatMap((c) => c.notes!.map((n) => n.p)), lo = Math.min(...pitches), hi = Math.max(...pitches);
+  const sortedP = [...pitches].sort((a, b) => a - b), mid = sortedP[Math.floor(sortedP.length / 2)];
+  const med = (k: string) => { const v = p.songs.map((x) => x.measures[k]).filter((x): x is number => typeof x === "number").sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null; };
+  const want = { cen: med("centroidHz"), wet: med("wet"), wl: med("widthLow"), wm: med("widthMid"), wh: med("widthHigh"), noisy: med("noisy") };
+  const gate = gateOf(t, role);
+  const kind: Record<string, string[]> = { chords: ["pad", "pluck"], pad: ["pad"], bass: ["bass"], lead: ["pluck", "pad"], motif: ["pluck", "pad"], drums: ["kick", "percussion"],
+    drone: ["pad", "drone", "bass"], texture: ["pad", "drone"], sub: ["bass"], impact: ["kick", "percussion", "pad"], kick: ["kick", "percussion"], rim: ["percussion", "kick"], top: ["percussion"] };
+  // A part sits under or over the mix's tone: bass about 1.5 octaves under, a lead about 1 over, chords at it.
+  const toneAt: Record<string, number> = { bass: -1.5, sub: -2.5, drone: -1, lead: 1, motif: 1, top: 2.5, rim: 1, kick: -1.5 };
+  const holds = ["pad", "drone", "texture", "chords", "sub"].includes(gate), drum = ["kick", "rim", "top", "drums", "impact"].includes(gate);
+  // (Roughness isn't read under 100 Hz: a low note's own period ripples the 21 ms frames.)
+  const roughOk = holds && gate !== "sub";
+  const cacheDir = join(LIB_DIR, "sounds");
+  mkdirSync(cacheDir, { recursive: true });
+  const state = await currentState(o, t, s);
+  const pure = !!profileWords(p)?.timbre.includes("Pure"), v0 = o.doc.oplogVersion();
+  type Row = { name: string; d: number; why: string; read: Record<string, number | string | null>; veto: string[]; probe: Record<string, number | string | null>; ctx: Record<string, number | string | null> | null; hash?: string };
+  const rows: Row[] = [];
+  const dir = mkdtempSync(join(tmpdir(), "togeda-audition-"));
+  // Candidates play in a fork (with its own copy of the settings store), so only the kept ones reach the project.
+  o.doc.commit();
+  const fork = (): Open => { const f = forkOpen(o, o.doc.fork()); return { ...f, parts: { ...o.parts, plugins: new Map(o.parts.plugins) } }; };
+  const bpm = m.bpm(), barS = (240 / bpm) * (m.sig()[0] / m.sig()[1]);
+  try {
+    for (const c of cands) {
+      const patch = spectrasonicsPatch(product, c.name);
+      if (!patch) continue;
+      // --dry (Leo 2026-11-28, "map patches by primitives"): the patch's own effects off, only its source heard.
+      const engine = dry ? patch.engine.replace(/(<EFFMODULE\b[^>]*?)Active="[^"]*"/g, '$1Active="0"') : patch.engine;
+      const key = createHash("sha1").update(`${product}|${patch.name}|${patch.folder}|${lo}-${hi}|${role}${dry ? "|dry" : ""}|${gate}|v5`).digest("hex").slice(0, 20), cf = join(cacheDir, `${key}.json`);
+      const f = fork(), ft = f.model.track(t.id)!, fs = ft.fx.find((x) => x.key === s.key)!;
+      editSpectrasonicsState(f, ft, fs, state, (xml) => withPatch(xml, part, engine));
+      let read: Record<string, number | string | null>;
+      if (existsSync(cf)) read = JSON.parse(readFileSync(cf, "utf8"));
+      else {
+        const out = join(dir, `${key}.wav`);
+        // As heard (stereo, after its fader and pan): a For Mixing stem of a MIDI track is mono, with no width to read.
+        await bounce(f, { out, tail: 1, tailGiven: true, track: t.name, from: String(fromBar), to: String(toBar), heard: true, dry: false, app: false });
+        const mu = JSON.parse(execFileSync(renderBin(), ["music", out], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music, vb = vibeOf(mu as never);
+        const v = (x: { v: number; sure: number } | null) => (x ? x.v : null);
+        // Its own bars' worst second (spikes, harshness, roughness of a held part): the probe below can't say, its
+        // soft and loud notes are a spike by design.
+        const sw = readWav(out), solo = vetoes(seconds(monoOf(sw.ch), sw.rate, undefined, { rough: !!roughOk }), { pure, held: roughOk, hit: drum, spike: gate !== "impact", cen: v(vb.character.centroid) });
+        read = { soloVetoes: solo.why.join("; "), soloLevel: solo.worst.level, patch: patch.name, folder: patch.folder, pitches: `${lo}-${hi}`, role, cen: v(vb.character.centroid), wet: v(vb.space.wet), wl: vb.space.width?.v[0] ?? null, wm: vb.space.width?.v[1] ?? null, wh: vb.space.width?.v[2] ?? null,
+          noisy: v(vb.character.noisy), attack: v(vb.character.attackMs), sustain: v(vb.character.sustainMs), harsh: v(vb.character.harsh), rich: v(vb.character.saturation),
+          rough: (mu.ear as unknown as { dirt?: { rough: number[] } }).dirt?.rough.join("/") ?? null, mud: (mu.ear as unknown as { dirt?: { mud: number } }).dirt?.mud ?? null,
+          asper: solo.worst.asper, heardMud: solo.worst.heardMud, heardHarsh: solo.worst.heardHarsh, harshDb: solo.worst.harshDb,
+          motion: v(vb.motion.moving), lfoHz: vb.motion.lfo?.v.hz ?? null, source: (patch.engine.match(/Soundsource=([^;"]+)/) ?? [])[1] ?? null, dry, layers: vb.layers.map((l) => l.kind).join(","), at: new Date().toISOString() };
+        writeFileSync(cf, JSON.stringify(read));
+      }
+      // The probe: three registers and three velocities (a bar each), then a held note for parts that hold.
+      const pk = createHash("sha1").update(`${key}|probe|${gate}|v4`).digest("hex").slice(0, 20), pf = join(cacheDir, `${pk}.json`);
+      let probe: Record<string, number | string | null>;
+      if (existsSync(pf)) probe = JSON.parse(readFileSync(pf, "utf8"));
+      else {
+        const regs = drum ? [mid - 5, mid, mid + 5] : [mid - 12, mid, mid + 12], vels = [50, 90, 120], notes: NoteIn[] = [];
+        regs.forEach((r, i) => vels.forEach((v, k) => notes.push({ pitch: Math.max(0, Math.min(127, r)), at: (i * 3 + k) * 4, length: gate === "impact" ? 4 : drum ? 0.5 : 2, velocity: v })));
+        if (holds) notes.push({ pitch: mid, at: 9 * 4, length: 6 * 4, velocity: 90 });
+        const pm = f.model;
+        pm.softDelete(pm.clips().filter((x) => x.span.t === t.id).map((x) => x.id));
+        midiClip(pm, t.id, 0, holds ? 16 : 10, notes, { name: "probe", by: "audition" });
+        const out = join(dir, `${pk}.wav`);
+        await bounce(f, { out, tail: 1, tailGiven: true, track: t.name, from: "1", to: String(holds ? 17 : 11), heard: true, dry: false, app: false });
+        const w = readWav(out), x = monoOf(w.ch), seg = (b0: number, b1: number) => { const a = Math.floor(b0 * barS * w.rate), z = Math.min(x.length, Math.floor(b1 * barS * w.rate)); let e = 0; for (let i = a; i < z; i++) e += x[i] * x[i]; return 10 * Math.log10(e / Math.max(1, z - a) + 1e-14); };
+        const lv = regs.map((_, i) => vels.map((_, k) => seg(i * 3 + k, i * 3 + k + 1)));
+        const secs = seconds(x, w.rate, undefined, { rough: false }), th = average(thirdsPerSecond(x, w.rate)), rel = relative(th);
+        const peak = Math.max(...w.ch.map((ch) => ch.reduce((a, v) => Math.max(a, Math.abs(v)), 0)));
+        const wob = holds ? pitchWobble(x, w.rate, Math.floor((9 * barS + 1) * w.rate), Math.floor(15 * barS * w.rate)) : null;
+        // (Clipping in a probe is its level, which the fader sets: reported, not a veto.)
+        const v = vetoes(secs, { pure, wobble: wob, pitched: holds && gate !== "texture", held: false, hit: true, spike: false });
+        // A hit's attack and tail from the probe's middle register at velocity 120 (its own bar): 5 ms frames from the
+        // note's start to its loudest, then until 20 dB under it.
+        const hitShape = (() => {
+          const a0 = Math.floor(5 * barS * w.rate), z0 = Math.min(x.length, Math.floor(6 * barS * w.rate)), f = Math.round(w.rate * 0.005), lvl: number[] = [];
+          for (let i = a0; i + f <= z0; i += f) { let e = 0; for (let k = i; k < i + f; k++) e += x[k] * x[k]; lvl.push(10 * Math.log10(e / f + 1e-14)); }
+          const top = Math.max(...lvl), at = lvl.indexOf(top), end = lvl.findIndex((v2, i) => i > at && v2 < top - 20);
+          return { attackMs: at * 5, tailMs: (end < 0 ? lvl.length : end) * 5 - at * 5 };
+        })();
+        const lowShare = THIRD_HZ.reduce((a, hz, b) => a + (hz < 160 ? 10 ** (rel[b] / 10) : 0), 0);
+        // How a held note holds: its last second against its first (a drone or a pad stays; a pluck dies).
+        const holdDb = holds ? Math.round((seg(14.6, 15) - seg(9.1, 9.5)) * 10) / 10 : null;
+        probe = { holdDb, hitAttackMs: hitShape.attackMs, hitTailMs: hitShape.tailMs, velDb: Math.round((lv[1][2] - lv[1][0]) * 10) / 10, regSpreadDb: Math.round((Math.max(...lv.map((r) => r[1])) - Math.min(...lv.map((r) => r[1]))) * 10) / 10,
+          worstLevel: v.worst.level, worstMud: v.worst.mud, worstHarsh: v.worst.harsh, worstRough: v.worst.rough, worstHeardHarsh: v.worst.heardHarsh, worstHarshDb: v.worst.harshDb, wobble: wob?.cents ?? null, peak: Math.round(peak * 1000) / 1000, lowShare: Math.round(lowShare * 100) / 100,
+          vetoes: v.why.join("; "), third: rel.join(",") };
+        writeFileSync(pf, JSON.stringify(probe));
+      }
+      const n = (x: unknown) => (typeof x === "number" ? x : null);
+      const parts: [string, number][] = [], veto = [...String(read.soloVetoes || "").split("; "), ...String(probe.vetoes || "").split("; ")].filter(Boolean);
+      if (want.cen && n(read.cen)) parts.push(["tone", Math.abs(Math.log2(n(read.cen)! / want.cen) - (toneAt[gate] ?? 0))]);
+      // (A bass is dry in most mixes: its wet isn't the mix's.)
+      if (!["bass", "sub", "kick"].includes(gate) && want.wet !== null && n(read.wet) !== null) parts.push(["wet", Math.abs(n(read.wet)! - want.wet) * 2]);
+      const w = ["bass", "sub", "kick"].includes(gate) ? ["wl", want.wl] : ["lead", "motif", "drums", "top", "rim"].includes(gate) ? ["wh", want.wh] : ["wm", want.wm];
+      if (w[1] !== null && n(read[w[0] as string]) !== null) parts.push(["width", Math.abs(n(read[w[0] as string])! - (w[1] as number)) / 60]);
+      // Dirt (Leo 2026-11-28, "chords are dirty with fx?"): for a pure profile, roughness over a clean bowed
+      // section's (mids 1.0, top 1.2 dB of 20-90 Hz flutter) and mud over 45% of the energy at 200-500 Hz count against.
+      // (Not for hits: a hit's attack is its flutter; nor a sub: its own period ripples the frames.)
+      // Since 2026-11-29 roughness in asper (hearing.ts) where the read has it (a clean triad of saws is about 0.05):
+      // over 0.15 counts; reads kept from before keep the flutter.
+      if (pure && !drum && gate !== "sub" && (typeof read.asper === "number" || typeof read.rough === "string")) {
+        const mud = typeof read.mud === "number" ? read.mud : 0;
+        if (typeof read.asper === "number") parts.push(["dirt", Math.max(0, read.asper - 0.15) * 6 + Math.max(0, mud - 0.45) * 4]);
+        else { const [, rm, rt] = String(read.rough).split("/").map(Number); parts.push(["dirt", Math.max(0, rm - 1.0) + Math.max(0, rt - 1.2) + Math.max(0, mud - 0.45) * 4]); }
+      }
+      // Role gates: what each role must sound like, else it's out however near its other numbers are.
+      const att = n(read.attack) ?? 99, sus = n(read.sustain) ?? 999, cen = n(read.cen) ?? 0, layers = String(read.layers);
+      const g = (ok: boolean, why: string) => { if (!ok) veto.push(`not a ${gate}: ${why}`); };
+      if (gate === "drums" || gate === "kick") g(/kick|percussion/.test(layers) && att <= 35 && sus <= 400 && (gate !== "kick" || (n(probe.lowShare) ?? 0) >= 0.3), `heard ${layers || "nothing"}, attack ${att} ms, ring ${sus} ms, low ${probe.lowShare}`);
+      if (gate === "rim") g(att <= 30 && sus <= 300 && cen >= 700, `attack ${att} ms, ring ${sus} ms, tone ${cen} Hz`);
+      if (gate === "top") g(att <= 30 && sus <= 250 && cen >= 2500, `attack ${att} ms, ring ${sus} ms, tone ${cen} Hz`);
+      // (An impact is one long hit: its shape from the probe's loud middle note, not the ear's per-hit ring.)
+      if (gate === "impact") g((n(probe.hitAttackMs) ?? 99) <= 60 && (n(probe.hitTailMs) ?? 0) >= 400, `attack ${probe.hitAttackMs} ms, tail ${probe.hitTailMs} ms`);
+      // (A drone's notes are held for phrases: how the probe's held note holds says it, not the hits' ring.)
+      if (gate === "drone") g((n(probe.holdDb) ?? -99) >= -6 && (n(read.motion) ?? 0) <= 0.6, `held note ${probe.holdDb} dB after 5 bars, motion ${read.motion}`);
+      // A texture: noisy, or a held sound that keeps moving (an evolving bed).
+      if (gate === "texture") g((n(read.noisy) ?? 0) >= 0.003 || ((n(read.motion) ?? 0) >= 0.4 && (n(probe.holdDb) ?? -99) >= -12), `noisy ${read.noisy}, motion ${read.motion}, held note ${probe.holdDb} dB`);
+      if (gate === "sub") g((n(probe.lowShare) ?? 0) >= 0.6, `${Math.round((n(probe.lowShare) ?? 0) * 100)}% under 160 Hz`);
+      const isKind = layers.split(",").some((k) => (kind[gate] ?? kind[role] ?? []).includes(k));
+      parts.push(["kind", isKind ? 0 : 1]);
+      // Plays its notes: louder with velocity, even across registers (a pitched part).
+      if (!drum && (n(probe.velDb) ?? 0) < 2) parts.push(["flat velocity", 0.3]);
+      if (!drum && (n(probe.regSpreadDb) ?? 0) > 12) parts.push(["uneven registers", 0.3]);
+      if (extra.avoid && typeof probe.third === "string") { const rel = probe.third.split(",").map(Number), b = THIRD_HZ.findIndex((hz) => hz >= extra.avoid! / 1.12); if (b >= 0) parts.push([`at ${extra.avoid} Hz`, Math.max(0, (rel[b] + 12) / 3)]); }
+      rows.push({ name: patch.name, d: parts.reduce((x, [, y]) => x + y, 0), why: parts.map(([k, y]) => `${k} ${Math.round(y * 100) / 100}`).join(", "), read, veto, probe, ctx: null });
+      // Kept for takes: this candidate's settings as the fork has them.
+      const st = slotState(f, f.model.track(t.id)!.fx.find((x) => x.key === s.key)!);
+      if (st) { const h = createHash("sha256").update(Buffer.from(st, "base64")).digest("hex"); (rows.at(-1)!).hash = h; candStates.set(h, st); }
+    }
+    // In context (the survivors, best few): the track's bars with the other parts that have instruments, as stems.
+    const others = [...m.tracks()].filter((x) => x.id !== t.id && x.fx.some((q) => !q.bypass && q.inst !== false));
+    if (extra.context !== false && others.length) {
+      const live = rows.filter((r) => !r.veto.length).sort((x, y) => x.d - y.d).slice(0, 6);
+      for (const r of live) {
+        const f = fork(), ft = f.model.track(t.id)!, fs = ft.fx.find((x) => x.key === s.key)!;
+        editSpectrasonicsState(f, ft, fs, state, (xml) => withPatch(xml, part, spectrasonicsPatch(product, r.name)!.engine));
+        for (const x of f.model.tracks()) if (x.id !== t.id && !others.some((q) => q.id === x.id)) f.model.setTrack(x.id, { mute: true });
+        const sd = join(dir, `ctx-${rows.indexOf(r)}`);
+        const stems = stemsOf(await bounce(f, { out: sd, tail: 1, tailGiven: true, stems: true, from: String(fromBar), to: String(toBar), heard: true, dry: false, app: false })).filter((x) => [t.name, ...others.map((q) => q.name)].includes(x.name));
+        if (!stems.some((x) => x.name === t.name)) continue;
+        const partsDb = stems.map((x) => ({ name: x.name, db: average(thirdsPerSecond(monoOf(x.w.ch), x.w.rate)) }));
+        const mm = maskingMap(partsDb), me = mm.hidden.find((x) => x.name === t.name)!, hides = mm.hides.find((x) => x.name === t.name)!;
+        const len = Math.max(...stems.map((x) => x.w.ch[0].length)), mix = new Float32Array(len), rest = new Float32Array(len);
+        for (const x of stems) { const mo = monoOf(x.w.ch); for (let i = 0; i < mo.length; i++) { mix[i] += mo[i]; if (x.name !== t.name) rest[i] += mo[i]; } }
+        const rate = stems[0].w.rate, vm = vetoes(seconds(mix, rate, undefined, { rough: false }), { pure, mix: true }), vr = vetoes(seconds(rest, rate, undefined, { rough: false }), { pure, mix: true });
+        r.ctx = { buried: me.share, hides: hides.share, mixMud: vm.worst.heardMud, mixMudDb: vm.worst.mudDb, mixHarsh: vm.worst.heardHarsh, mixHarshDb: vm.worst.harshDb, restMud: vr.worst.heardMud, clash: mm.clashes.filter((c) => c.a === t.name || c.b === t.name).slice(0, 2).map((c) => `${c.hz} Hz with ${c.a === t.name ? c.b : c.a}`).join(", ") };
+        // A candidate that takes the mix over a ceiling its other parts were under is out.
+        if (vm.why.length && !vr.why.length) r.veto.push(`in context: ${vm.why.join("; ")}`);
+        r.d += me.share * 2 + hides.share;
+        r.why += `, in context buried ${me.share} hides ${hides.share}`;
+      }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  if (!rows.length) throw new Error("no candidates could be read");
+  const ranked = [...rows.filter((r) => !r.veto.length).sort((x, y) => x.d - y.d), ...rows.filter((r) => r.veto.length)];
+  // Every one vetoed: the slot stays as it was (the report says why each is out).
+  const none = !ranked.length || !!ranked[0].veto.length;
+  if (!none) { const win = spectrasonicsPatch(product, ranked[0].name)!; editSpectrasonicsState(o, t, s, state, (xml) => withPatch(xml, part, win.engine)); }
+  const n0 = (x: unknown) => (typeof x === "number" ? x : null);
+  // Its own bars' worst second as heard (hearing.ts): reads kept from before 2026-11-29 show the old shares and flutter.
+  const pc0 = (x: unknown) => (typeof x === "number" ? `${Math.round(x * 100)}%` : "?");
+  const fmt = (r: Row) => `${r.name}: ${Math.round(r.d * 100) / 100} (${r.why}; heard ${r.read.layers || "nothing sure"}, tone ${r.read.cen ?? "?"} Hz, wet ${r.read.wet ?? "?"}, width ${[r.read.wl, r.read.wm, r.read.wh].join("/")}, worst second ${typeof r.read.asper === "number" || typeof r.read.heardMud === "number" ? `mud ${pc0(r.read.heardMud)} heard, harsh ${pc0(r.read.heardHarsh)} heard${typeof r.read.harshDb === "number" ? ` (${r.read.harshDb >= 0 ? "+" : ""}${r.read.harshDb} dB over the mids' line)` : ""}${typeof r.read.asper === "number" ? `, rough ${r.read.asper} asper` : ""}` : `mud ${r.probe.worstMud} harsh ${r.probe.worstHarsh} rough ${r.probe.worstRough} (a read from before the hearing measures)`}${r.probe.wobble !== null ? `, wobble ${r.probe.wobble} cents` : ""}, velocity ${(n0(r.probe.velDb) ?? 0) >= 0 ? "+" : ""}${r.probe.velDb} dB${r.probe.holdDb !== null && r.probe.holdDb !== undefined ? `, held ${r.probe.holdDb} dB` : ""}${r.ctx?.clash ? `, clashes ${r.ctx.clash}` : ""})`;
+  const lines = [`${s.name} on ${t.name} (${gate}), ${rows.length} auditioned on bars ${fromBar}-${toBar - 1} against ${p.name} (tone ${want.cen} Hz, wet ${want.wet}, width ${[want.wl, want.wm, want.wh].join("/")}):`,
+    ...ranked.map((r, i) => `  ${r.veto.length ? "✗ " : i ? "  " : "✓ "}${fmt(r)}${r.veto.length ? `  VETO: ${r.veto.join("; ")}` : ""}`), none ? `kept: none (every one vetoed); ${t.name} stays as it was` : `kept: ${ranked[0].name}, nearest to ${p.name}'s numbers for a ${gate} part`];
+  candStates.clear();
+  // The kept patch was already the slot's (or none passed): a report only, nothing to save.
+  if (o.doc.oplogVersion().compare(v0) === 0 && !o.commentsChanged) o.readOnly = true;
+  return lines.join("\n");
+}
+/** Candidates' settings by hash during an audition (only the ones kept as takes go into the project). */
+const candStates = new Map<string, string>();
+
+/** One track heard alone over some bars (silently, as heard: stereo after its fader), in the vibe's numbers. */
+async function readTrack(o: Open, t: Track, fromBar: number, toBar: number): Promise<Record<string, number | null>> {
+  const dir = mkdtempSync(join(tmpdir(), "togeda-read-")), out = join(dir, "t.wav");
+  try {
+    const b = (await bounce(o, { out, tail: 1, tailGiven: true, track: t.name, from: String(fromBar), to: String(toBar), heard: true, dry: false, app: false })) as { lufs?: number | null };
+    const mu = JSON.parse(execFileSync(renderBin(), ["music", out], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music, vb = vibeOf(mu as never);
+    const v = (x: { v: number } | null) => (x ? x.v : null), sp = mu.ear as unknown as { space?: { decay: number[]; sustain: number[] } };
+    return { cen: v(vb.character.centroid), attack: v(vb.character.attackMs), sustain: sp.space && sp.space.sustain[1] > 0 ? sp.space.sustain[1] : null, decay: sp.space && sp.space.decay[1] > 0 ? sp.space.decay[1] : null,
+      wet: v(vb.space.wet), width: vb.space.width?.v[1] ?? null, harsh: v(vb.character.harsh), level: b.lufs ?? null, noisy: v(vb.character.noisy) };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** What a measure's change means, and how big a change is worth noticing (for naming a control by its effect). */
+const EFFECTS: Record<string, { unit: number; up: string; down: string; log?: boolean }> = {
+  cen: { unit: 0.25, up: "brighter", down: "darker", log: true }, wet: { unit: 0.08, up: "wetter", down: "drier" }, width: { unit: 12, up: "wider", down: "narrower" },
+  attack: { unit: 15, up: "softer attack", down: "sharper attack" }, sustain: { unit: 40, up: "longer notes", down: "shorter notes" }, decay: { unit: 40, up: "longer tail", down: "shorter tail" },
+  harsh: { unit: 0.02, up: "harsher", down: "warmer" }, level: { unit: 1.5, up: "louder", down: "quieter" },
+};
+const effectOf = (k: string, lo: number | null, hi: number | null) => (lo === null || hi === null ? 0 : (EFFECTS[k].log ? Math.log2(Math.max(1, hi) / Math.max(1, lo)) : hi - lo) / EFFECTS[k].unit);
+
+/** An Omnisphere control in its saved XML: a layer's synth attribute, or an effect unit's P-number in a rack. */
+type OmniControl = { id: string; name: string; get: (xml: string) => number | null; set: (xml: string, v: number) => string };
+function omniControls(xml: string, part: number): OmniControl[] {
+  const out: OmniControl[] = [];
+  let at = -1;
+  for (let k = 0; k < part; k++) at = xml.indexOf("<SynthEngine", at + 1);
+  const end = xml.indexOf("</SynthEngine>", at);
+  // The n-th <tag …> after `from` (before `until`), and an attribute's value in it.
+  const tagAt = (tag: string, n: number, from: number, until: number) => { let i = from; for (let k = 0; k <= n; k++) { i = xml.indexOf(`<${tag} `, i + 1); if (i < 0 || i > until) return -1; } return i; };
+  const attr = (x: string, i: number, a: string) => { const e = x.indexOf(">", i), m = new RegExp(`\\s${a}="([0-9a-f]+)"`).exec(x.slice(i, e)); return m ? m.index + i : -1; };
+  const ctl = (id: string, name: string, tag: string, n: number, a: string, from: number, until: number) => {
+    const i = tagAt(tag, n, from, until);
+    if (i < 0 || attr(xml, i, a) < 0) return;
+    const find = (x: string) => { const j = tagAt.call(null, tag, n, from, until); return j; };
+    out.push({ id, name, get: (x) => { const j = attr(x, i, a); if (j < 0) return null; const m = /="([0-9a-f]+)"/.exec(x.slice(j, j + 24)); return m ? omniValue(m[1]) : null; },
+      set: (x, v) => { const j = attr(x, i, a); if (j < 0) return x; const m = /\s\w+="([0-9a-f]+)"/.exec(x.slice(j, j + 40))!; return x.slice(0, j) + ` ${a}="${omniHex(v)}"` + x.slice(j + m[0].length); } });
+    void find;
+  };
+  // Layer A's synth: the filter and the amp envelope (Omnisphere's own short names), its unison width.
+  const v0 = xml.indexOf("<VOICE", at), v0e = xml.indexOf("</VOICE>", v0);
+  if (v0 > 0 && v0 < end) {
+    for (const [a, nm] of [["freq", "filter cutoff"], ["res", "filter resonance"]]) ctl(`layerA.FILTER.${a}`, `layer A ${nm} (FILTER ${a})`, "FILTER", 0, a, v0, v0e);
+    for (const [a, nm] of [["attk", "attack"], ["decy", "decay"], ["sust", "sustain"], ["rels", "release"]]) ctl(`layerA.AENVPARAMS.${a}`, `layer A amp ${nm} (AENVPARAMS ${a})`, "AENVPARAMS", 0, a, v0, v0e);
+    ctl("layerA.UNI.uwdth", "layer A unison width (UNI uwdth)", "UNI", 0, "uwdth", v0, v0e);
+  }
+  // The part's own rack (after its layers) and the Master's: each unit in use, P0-P14.
+  const rack = (label: string, from: number, until: number) => {
+    for (let k = 0; k < 4; k++) {
+      const i = tagAt("EFFMODULE", k, from, until);
+      if (i < 0) break;
+      const type = /Type="([^"]*)"/.exec(xml.slice(i, xml.indexOf(">", i)))?.[1] ?? "?";
+      if (type === "No Effect") continue;
+      for (let pn = 0; pn <= 14; pn++) ctl(`${label}.${k + 1}.P${pn}`, `${label} slot ${k + 1} ${type} P${pn}`, "EFFMODULE", k, `P${pn}`, from, until);
+    }
+  };
+  const lastVoice = xml.lastIndexOf("</VOICE>", end);
+  rack("part", lastVoice, end);
+  const mr = xml.indexOf("<MEffRack");
+  if (mr > 0) rack("master", mr - 1, xml.indexOf("</MEffRack>", mr));
+  return out;
+}
+const omniValue = (h: string) => { const b = Buffer.alloc(4); b.writeUInt32BE(parseInt(h, 16) >>> 0); return b.readFloatBE(0); };
+
+/** The XML inside a Spectrasonics state (data0), for reading controls. */
+function spectrasonicsXml(state: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "togeda-state-")), bin = join(dir, "s.plist");
+  try {
+    writeFileSync(bin, Buffer.from(state, "base64"));
+    const xp = execFileSync("plutil", ["-convert", "xml1", "-o", "-", bin], { encoding: "utf8", maxBuffer: 64 << 20 });
+    const m = /<key>data0<\/key>\s*<data>([\s\S]*?)<\/data>/.exec(xp);
+    if (!m) throw new Error("no data0");
+    return Buffer.from(m[1].replace(/\s+/g, ""), "base64").toString("utf8");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+const PARAM_DIR = join(LIB_DIR, "params");
+const mapFile = (s: FxSlot, sound: string) => join(PARAM_DIR, `${createHash("sha1").update(`${s.plugin}|${sound}`).digest("hex").slice(0, 20)}.json`);
+type ParamRow = { id: string; name: string; at: number; effect: Record<string, number>; says: string };
+/** The insert's sound's name (an Omnisphere patch's, else the plug-in's): a map belongs to it. */
+const soundOf = (o: Open, s: FxSlot) => { const st = slotState(o, s); if (/omnisphere/i.test(s.name) && st) { const n = /<SynthEngine[\s\S]*?<ENTRYDESCR name="([^"]*)"/.exec(spectrasonicsXml(st)); if (n) return n[1]; } return s.name; };
+
+/**
+ * `fx <p> <track> map <n> [--max n]`: each control of the insert nudged low and high (0.15 and 0.85) on this track's
+ * busiest 8 bars, silently, and what changed measured (tone, wet, width, attack, notes' length, tail, harshness,
+ * level). Each control is named by its strongest effect, with the plug-in's own name for it where it has one
+ * (Omnisphere's XML names; an AU's parameter names). Kept in ~/.togeda/libraries/params per plug-in and sound.
+ */
+async function paramMap(o: Open, t: Track, s: FxSlot, a: Args): Promise<string> {
+  const m = o.model, mine = m.clips().filter((c) => c.span.t === t.id && c.notes?.length);
+  if (!mine.length) throw new Error(`${t.name} has no notes to map on`);
+  const busiest = mine.reduce((x, y) => ((y.notes?.length ?? 0) > (x.notes?.length ?? 0) ? y : x));
+  const fromBar = Math.floor(m.tempoMap().barAt(busiest.span.s)) + 1, toBar = fromBar + 8;
+  const sound = soundOf(o, s), max = a.flags.max ? num(a.flags.max, "max") : 60, t0 = Date.now();
+  const rows: ParamRow[] = [];
+  const omni = /omnisphere/i.test(s.name) && /spectrasonics/i.test(s.vendor);
+  const state = omni ? await currentState(o, t, s) : null;
+  const base = await readTrack(o, t, fromBar, toBar);
+  const name = (eff: Record<string, number>) => { const [k, v] = Object.entries(eff).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]))[0] ?? ["", 0]; return Math.abs(v) < 0.5 ? "no clear effect" : v > 0 ? EFFECTS[k].up : EFFECTS[k].down; };
+  if (omni && state) {
+    const xml = spectrasonicsXml(state.data), ctls = omniControls(xml, 1).slice(0, max);
+    for (const c of ctls) {
+      const at = c.get(xml);
+      if (at === null) continue;
+      const reads: Record<string, number | null>[] = [];
+      for (const v of [0.15, 0.85]) { editSpectrasonicsState(o, t, s, state, (x) => c.set(x, v)); reads.push(await readTrack(o, t, fromBar, toBar)); }
+      const eff = Object.fromEntries(Object.keys(EFFECTS).map((k) => [k, Math.round(effectOf(k, reads[0][k], reads[1][k]) * 100) / 100]));
+      rows.push({ id: c.id, name: c.name, at: Math.round(at * 1000) / 1000, effect: eff, says: name(eff) });
+    }
+    editSpectrasonicsState(o, t, s, state, () => xml);
+  } else {
+    // A plug-in with named parameters (Apple's AUs…): each one nudged through its value.
+    for (const p of (s.info ?? []).slice(0, max)) {
+      const was = s.params[p.id] ?? 0.5, reads: Record<string, number | null>[] = [];
+      for (const v of [0.15, 0.85]) { m.setFxParam(t.id, s.key, p.id, v); reads.push(await readTrack(o, t, fromBar, toBar)); }
+      m.setFxParam(t.id, s.key, p.id, was);
+      const eff = Object.fromEntries(Object.keys(EFFECTS).map((k) => [k, Math.round(effectOf(k, reads[0][k], reads[1][k]) * 100) / 100]));
+      rows.push({ id: `param:${p.id}`, name: p.name, at: was, effect: eff, says: name(eff) });
+    }
+  }
+  mkdirSync(PARAM_DIR, { recursive: true });
+  writeFileSync(mapFile(s, sound), JSON.stringify({ plugin: s.plugin, name: s.name, sound, track: t.name, bars: [fromBar, toBar], base, rows, mappedAt: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000) }));
+  const useful = rows.filter((r) => r.says !== "no clear effect");
+  return [`${s.name} (${sound}) on ${t.name}: ${rows.length} controls mapped in ${Math.round((Date.now() - t0) / 1000)} s, ${useful.length} with a clear effect:`,
+    ...useful.map((r) => `  ${r.says.padEnd(15)} ${r.name}  (${Object.entries(r.effect).filter(([, v]) => Math.abs(v) >= 0.5).map(([k, v]) => `${k} ${v > 0 ? "+" : ""}${v}`).join(", ")})`)].join("\n");
+}
+
+/**
+ * `fx <p> <track> tweak <n> --more <brighter|darker|wetter|drier|wider|narrower|softer attack|…> [--amount 0-1]` or
+ * `--toward <profile>`: one move from the map (fx … map first): the control with the strongest effect that way,
+ * moved by `amount` of its 0.15-0.85 swing (0.5 by default). --toward takes the measure furthest from the profile's
+ * (tone, wet, width) and moves that.
+ */
+async function tweak(o: Open, t: Track, s: FxSlot, a: Args): Promise<string> {
+  const sound = soundOf(o, s), f = mapFile(s, sound);
+  if (!existsSync(f)) throw new Error(`no map for ${s.name} (${sound}) yet: togeda fx … map ${t.fx.indexOf(s) + 1}`);
+  const map = JSON.parse(readFileSync(f, "utf8")) as { rows: ParamRow[]; base: Record<string, number | null>; bars: number[] };
+  let want = typeof a.flags.more === "string" ? a.flags.more.toLowerCase() : "";
+  let why = "";
+  if (typeof a.flags.toward === "string") {
+    const p = loadProfile(a.flags.toward);
+    if (!p) throw new Error(`no taste profile "${a.flags.toward}"`);
+    const med = (k: string) => { const v = p.songs.map((x) => x.measures[k]).filter((x): x is number => typeof x === "number").sort((x, y) => x - y); return v.length ? v[Math.floor(v.length / 2)] : null; };
+    const now = await readTrack(o, t, map.bars[0], map.bars[1]);
+    const gaps = [["cen", med("centroidHz")], ["wet", med("wet")], ["width", med("widthMid")]].map(([k, target]) => [k as string, target === null || now[k as string] === null ? 0 : effectOf(k as string, now[k as string]!, target as number)] as const);
+    const [k, g] = [...gaps].sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]))[0];
+    if (Math.abs(g) < 0.5) return `${t.name} is already near ${p.name} on tone, wet and width (${gaps.map(([x, y]) => `${x} ${Math.round(y * 10) / 10}`).join(", ")})`;
+    want = g > 0 ? EFFECTS[k].up : EFFECTS[k].down;
+    why = ` (toward ${p.name}: ${k} ${g > 0 ? "+" : ""}${Math.round(g * 10) / 10} steps off)`;
+  }
+  if (!want) throw new Error("tweak --more <brighter|darker|wetter|drier|wider|narrower|…> or --toward <profile>");
+  const entry = Object.entries(EFFECTS).find(([, e]) => e.up === want || e.down === want || e.up.startsWith(want) || e.down.startsWith(want));
+  if (!entry) throw new Error(`"${want}"? one of ${Object.values(EFFECTS).flatMap((e) => [e.up, e.down]).join(", ")}`);
+  const [k, e] = entry, sign = e.up.startsWith(want) ? 1 : -1;
+  const best = [...map.rows].sort((x, y) => sign * (y.effect[k] ?? 0) - sign * (x.effect[k] ?? 0))[0];
+  if (!best || sign * (best.effect[k] ?? 0) < 0.5) throw new Error(`nothing on ${s.name} makes it clearly ${want}`);
+  const amount = a.flags.amount !== undefined ? Math.max(0, Math.min(1, num(a.flags.amount, "amount"))) : 0.5;
+  // Which way the control goes: toward 0.85 when its high end does it, else toward 0.15.
+  const toHigh = (best.effect[k] ?? 0) * sign > 0, target = toHigh ? 0.85 : 0.15, next = Math.round((best.at + (target - best.at) * amount) * 1000) / 1000;
+  if (best.id.startsWith("param:")) o.model.setFxParam(t.id, s.key, best.id.slice(6), next);
+  else {
+    const state = await currentState(o, t, s), ctl = omniControls(spectrasonicsXml(state.data), 1).find((c) => c.id === best.id);
+    if (!ctl) throw new Error(`${best.name} isn't in this sound any more: map it again`);
+    editSpectrasonicsState(o, t, s, state, (x) => ctl.set(x, next));
+  }
+  return `${t.name}: ${want} with ${best.name}, ${best.at} → ${next}${why}`;
+}
+
+/** Where a part's patches are, by its role (Omnisphere's categories). */
+const PART_CATEGORIES: Record<string, string[]> = {
+  chords: ["Strings", "Pads + Strings", "Pads", "Keyboards", "Bowed Colors"], pad: ["Pads", "Pads + Strings", "Textures", "Textures Playable", "Vox Humana"],
+  bass: ["Bass Sounds", "Synth Bass", "Strings"], lead: ["Picked + Plucked", "Bell Tones", "Keyboards", "Winds", "Bells and Vibes", "Guitars"],
+  drums: ["Drums + Perc", "Percussive Organic", "Percussive Tonal", "Electro Perc"],
+  // Roles beyond four parts (item 2): each role's own shelves.
+  drone: ["Textures", "Textures Soundscape", "Pads", "Noisescapes"], texture: ["Textures", "Noisescapes", "Textures Soundscape", "Textures Playable"],
+  sub: ["Bass Sounds", "Synth Bass"], motif: ["Picked + Plucked", "Bell Tones", "Bells and Vibes", "Keyboards"], impact: ["Hits + Bits", "Hits and Bits", "Transition Effects", "Effects"],
+  kick: ["Drums + Perc", "Percussive Organic", "Electro Perc"], rim: ["Drums + Perc", "Percussive Organic", "Percussive Tonal"], top: ["Drums + Perc", "Percussive Organic", "Electro Perc"],
+};
+
 /** A slot's saved settings now: the project's, else the plug-in's own default read through the host. */
 async function currentState(o: Open, t: Track, s: FxSlot): Promise<{ data: string; params: (FxParamInfo & { v: number })[] }> {
   const have = slotState(o, s);
@@ -2610,8 +3884,43 @@ async function spectrasonicsLoad(o: Open, t: Track, s: FxSlot, name: string, a: 
   const product = ["Omnisphere", "Keyscape", "Trilian"].find((p) => s.name.toLowerCase().includes(p.toLowerCase()));
   if (!product || !/spectrasonics/i.test(s.vendor)) throw new Error(`${s.name}: patches load only into Spectrasonics plug-ins (Omnisphere, Keyscape, Trilian)`);
   const filters = filterFlags(a), search = typeof a.flags.search === "string" ? a.flags.search.split(/\s+/) : [];
-  let pick = name;
-  if (!name || Object.keys(filters).length || search.length || a.flags.list) {
+  delete filters.like; delete filters.map;
+  let pick = name, why = "";
+  // --map "clean dark pad, slow attack, no mud": the best match in the sound map (togeda library sounds), no rendering.
+  if (typeof a.flags.map === "string") {
+    const got = JSON.parse(soundLookup(product, [a.flags.map], { ...a, flags: { json: true, max: "1", ...(typeof a.flags.role === "string" ? { role: a.flags.role } : {}) } })) as { top: { name: string; folder: string }[] };
+    if (!got.top.length) throw new Error(`nothing mapped for "${a.flags.map}" yet (togeda library sound-map ${product})`);
+    pick = got.top[0].name; why = ` (the sound map's best for "${a.flags.map}")`;
+  }
+  // --like <profile>: the profile's vibe words, in the part's categories (the track's role unless --role is given).
+  const part = partOf(a);
+  if (typeof a.flags.like === "string") {
+    const p = loadProfile(a.flags.like);
+    if (!p) throw new Error(`no taste profile "${a.flags.like}"`);
+    const words = profileWords(p);
+    if (!words) throw new Error(`${p.name} has no vibe read yet: taste add its songs again (links with --refresh)`);
+    const lib = mappedLibrary(product);
+    if (!lib) throw new Error(`togeda library map ${product} first`);
+    const role = String(a.flags.role ?? t.role ?? guessRole(t.name) ?? "chords");
+    const cats = PART_CATEGORIES[gateOf(t, role)] ?? PART_CATEGORIES[role] ?? PART_CATEGORIES.chords;
+    // A role's own words in a patch's name come first (a shaker for the top, a rim or clack for the rim…), then the vibe.
+    const HINT: Record<string, RegExp> = { top: /shak|hat|tick|maraca|cabasa|tamb|seed|rattle/i, rim: /\brim|clack|stick|click|snap|knock|wood/i, kick: /kick|taiko|strike|boom|thud|low drum|bass drum/i,
+      impact: /\bhit|impact|boom|slam|stab|thump/i, sub: /\bsub|808|sine|low end/i, drone: /drone|hum|organ|bowed/i, texture: /texture|noise|air|wind|grain|dust|scape/i };
+    const hint = HINT[gateOf(t, role)];
+    const ranked0 = libRank(lib.entries.filter((e) => e.kind !== "multi"), cats, words);
+    const ranked = hint ? [...ranked0.filter((x) => hint.test(x.e.name)), ...ranked0.filter((x) => !hint.test(x.e.name))] : ranked0;
+    if (a.flags.list !== undefined) { o.readOnly = true; const n = a.flags.list === true ? 20 : num(a.flags.list, "list"); return [`${p.name}'s vibe: ${vibeLine(words)}; ${role}: ${cats.join(", ")}`, ...ranked.slice(0, n).map((x, i) => `${i + 1} ${entryLine(x.e)}  (${x.matched.join(", ")})`), `${ranked.length} found`].join("\n"); }
+    // --audition n (Leo 2026-11-28, "u dont measure patches after?"): the top n by the words, each played through
+    // this track's own notes (8 bars, silently) and measured, the one nearest the profile's numbers for this part kept.
+    if (a.flags.audition !== undefined) return auditionPatches(o, t, s, product, p, role, (typeof a.flags.candidates === "string" ? a.flags.candidates.split("|").map((x) => ({ name: x.trim(), matched: [] as string[] })) : ranked.slice(0, a.flags.audition === true ? 8 : Math.max(1, num(a.flags.audition, "audition"))).map((x) => ({ name: x.e.name, matched: x.matched }))), part, !!a.flags.dry,
+      { avoid: a.flags.avoid !== undefined ? num(a.flags.avoid, "avoid") : undefined, by: by(a, o), context: !a.flags["no-context"] });
+    // Not the very first every time: the seed picks among the top few (one song makes many ties).
+    const top = ranked.filter((x) => x.score >= (ranked[0]?.score ?? 0) - 0.5).slice(0, 8);
+    if (!top.length) throw new Error(`no ${product} ${role} patch with ${p.name}'s words (${vibeLine(words)})`);
+    const k = (a.flags.seed ? num(a.flags.seed, "seed") : 0) % top.length;
+    pick = top[k].e.name; why = ` (for ${p.name}'s ${top[k].matched.join(", ")}, as ${role})`;
+  }
+  if (!why && (!name || Object.keys(filters).length || search.length || a.flags.list)) {
     const lib = mappedLibrary(product);
     if (!lib) throw new Error(`togeda library map ${product} first (filters and search use the map)`);
     const hits = libFind(lib.entries.filter((e) => e.kind !== "multi"), filters, [...(name ? name.split(/\s+/) : []), ...search]);
@@ -2621,8 +3930,6 @@ async function spectrasonicsLoad(o: Open, t: Track, s: FxSlot, name: string, a: 
   }
   const patch = spectrasonicsPatch(product, pick);
   if (!patch) throw new Error(`no ${product} patch "${pick}" in this Mac's library files`);
-  const part = a.flags.part !== undefined ? Math.round(num(a.flags.part, "part")) : 1;
-  if (part < 1 || part > 8) throw new Error("--part is 1 to 8");
   const state = await currentState(o, t, s);
   editSpectrasonicsState(o, t, s, state, (xml) => {
     // The multi's parts are its <SynthEngine> elements in order; part n's is swapped for the patch's.
@@ -2631,7 +3938,7 @@ async function spectrasonicsLoad(o: Open, t: Track, s: FxSlot, name: string, a: 
     const end = xml.indexOf("</SynthEngine>", at);
     return xml.slice(0, at) + patch.engine + xml.slice(end + "</SynthEngine>".length);
   });
-  return `${s.name} part ${part}: ${patch.name}  [${patch.folder}]`;
+  return `${s.name} part ${part}: ${patch.name}  [${patch.folder}]${why}`;
 }
 
 /** Omnisphere's values as its files keep them: a 32-bit float's bits in hex ("3f800000" is 1), "0" for 0. */
@@ -2675,14 +3982,17 @@ function omniRack(xml: string, to: string, part: number): { a: number; b: number
  */
 async function omnisphereFx(o: Open, t: Track, s: FxSlot, action: "fxrack" | "effect", name: string, a: Args): Promise<string> {
   if (!/omnisphere/i.test(s.name) || !/spectrasonics/i.test(s.vendor)) throw new Error(`${s.name}: Omnisphere's effects only go into Omnisphere`);
-  const to = typeof a.flags.to === "string" ? a.flags.to : "part", part = a.flags.part !== undefined ? Math.round(num(a.flags.part, "part")) : 1;
+  // FX-Omnisphere (the effect plug-in) has one rack, the Master's: there it's the default.
+  const fxOnly = /^fx-omnisphere/i.test(s.name);
+  const to = typeof a.flags.to === "string" ? a.flags.to : fxOnly ? "master" : "part", part = a.flags.part !== undefined ? Math.round(num(a.flags.part, "part")) : 1;
   let mods: string[] = [], said = "";
   if (action === "fxrack") {
     if (!name) throw new Error("fx … fxrack <n> <rack preset name> (library find Omnisphere --kind rack lists them)");
     const r = spectrasonicsFx("Omnisphere", "rack", name);
     if (!r) throw new Error(`no Omnisphere FX rack "${name}" in this Mac's library files`);
     mods = r.modules; said = `rack ${r.name} [${r.folder}]`;
-  } else if (!a.flags.off) {
+  } else if (!a.flags.off && (name || typeof a.flags.set !== "string")) {
+    // (No name with --set: the unit already in the slot keeps its place and only the settings change.)
     if (!name) throw new Error("fx … effect <n> <effect name> [--preset …] (library filters Omnisphere --filter library lists the effects)");
     const r = spectrasonicsFx("Omnisphere", "effect", typeof a.flags.preset === "string" ? a.flags.preset : "Default Preset", name) ?? spectrasonicsFx("Omnisphere", "effect", "", name);
     if (!r) throw new Error(`no Omnisphere effect "${name}" in this Mac's library files`);
@@ -2729,6 +4039,31 @@ function sectionSpan(o: Open, key: string) {
  */
 async function eqMatch(o: Open, a: Args): Promise<string> {
   if (process.platform !== "darwin") throw new Error("match uses Apple's AUNBandEQ: a Mac only for now");
+  // A cut where two parts clash (Leo 2026-11-28, "for frequencies no?", `togeda masking`'s fixes): --cut <hz>
+  // --db <gain> [--width octaves] on the track's AUNBandEQ (added the first time), the next band free.
+  if (a.flags.cut !== undefined) {
+    const m = o.model, target = typeof a.flags.track === "string" && a.flags.track.toLowerCase() !== "main" ? track(o, a.flags.track) : m.masterTrack();
+    if (!target) throw new Error("no Main to put it on");
+    const hz = num(a.flags.cut, "cut"), gain = a.flags.db !== undefined ? num(a.flags.db, "db") : -4, width = a.flags.width !== undefined ? num(a.flags.width, "width") : 0.66;
+    if (!(hz >= 20 && hz <= 20000) || !(gain >= -24 && gain <= 12)) throw new Error("--cut 20-20000 Hz, --db -24 to 12");
+    const eq = findPlugin("AU:aufx:nbeq:appl");
+    // (Main isn't one of the tracks: its slots come from masterTrack.)
+    const fxOf = () => (m.track(target.id) ?? m.masterTrack())!.fx;
+    let slot = target.fx.find((x) => x.plugin === eq.id);
+    if (!slot) { const key = newKey(); m.addFx(target.id, { key, plugin: eq.id, name: eq.name, vendor: eq.vendor, format: eq.format }, true); slot = fxOf().find((x) => x.key === key)!; for (let i = 0; i < 16; i++) m.setFxParam(target.id, slot.key, String(1000 + i), 1); }
+    const lin = (v: number, lo: number, hi: number) => Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+    const fresh = fxOf().find((x) => x.key === slot!.key)!;
+    // The band already at this frequency (within a third), else the first one off.
+    let i = [...Array(16).keys()].find((k) => fresh.params[String(1000 + k)] === 0 && Math.abs(Math.log2((10 + (fresh.params[String(3000 + k)] ?? 0) * 23510) / hz)) < 1 / 3);
+    if (i === undefined) i = [...Array(16).keys()].find((k) => (fresh.params[String(1000 + k)] ?? 1) !== 0);
+    if (i === undefined) throw new Error(`${target.name}'s EQ has all 16 bands in use`);
+    m.setFxParam(target.id, slot.key, String(1000 + i), 0);
+    m.setFxParam(target.id, slot.key, String(2000 + i), 0);
+    m.setFxParam(target.id, slot.key, String(3000 + i), lin(hz, 10, 23520));
+    m.setFxParam(target.id, slot.key, String(4000 + i), lin(gain, -96, 24));
+    m.setFxParam(target.id, slot.key, String(5000 + i), lin(width, 0.05, 5));
+    return `${target.name}: ${gain > 0 ? "+" : ""}${gain} dB bell at ${hzText(hz)}, ${width} octaves (AUNBandEQ band ${i + 1}); then togeda masking to see the clash again`;
+  }
   const ref = a.pos[0];
   if (!ref) throw new Error("match <project> <reference.wav>");
   const c = await compare(o, [ref], rangeOf(a));
@@ -2753,6 +4088,137 @@ async function eqMatch(o: Open, a: Args): Promise<string> {
   for (let i = moves.length; i < 16; i++) m.setFxParam(target.id, key, String(1000 + i), 1);
   return [`EQ match to ${basename(ref)} on ${target.name} (AUNBandEQ):`, ...moves.map((mv) => `  ${mv.gain > 0 ? "+" : ""}${mv.gain} dB ${mv.hz < 70 ? "low shelf" : mv.hz >= 8000 ? "high shelf" : "bell, 1 octave"} at ${hzText(mv.hz)}`),
     `then: togeda compare ${JSON.stringify(o.dir)} ${JSON.stringify(ref)} (or compare --before) to see it closer; Revert takes it out`].join("\n");
+}
+
+// ---------- Frequencies (Leo 2026-11-28, "for frequencies no?"): spectra, masking, mute-one deltas ----------
+
+/** A stems bounce's files, read: each track's name and its samples. */
+const stemsOf = (r: unknown) => (((r as { files?: { track?: string; file: string }[] }).files ?? []).filter((x) => x.track && x.file)).map((x) => ({ name: x.track!, w: readWav(x.file) }));
+/** A profile's 1/3-octave spectrum (dB under the whole): each song's ear `third` (kept numbers for links), averaged. */
+function profileThird(p: Profile): { db: number[]; songs: number } | null {
+  const rows: number[][] = [];
+  for (const sg of p.songs) {
+    let mu: { ear?: { third?: { db: number[] } } } | null = null;
+    if (LINK.test(sg.file)) {
+      const key = `played:${sg.file.replace(/^https?:\/\//, "").replace(/[?#].*$/, (q) => (/[?&]v=/.test(q) ? q.match(/[?&]v=[\w-]+/)![0] : ""))}`, f = linkMusicFile(key);
+      if (existsSync(f)) mu = JSON.parse(readFileSync(f, "utf8"));
+    } else if (existsSync(sg.file)) mu = JSON.parse(execFileSync(renderBin(), ["music", sg.file], { encoding: "utf8", maxBuffer: 256 << 20 }));
+    if (mu?.ear?.third?.db?.length === THIRD_HZ.length) rows.push(mu.ear.third.db);
+  }
+  if (!rows.length) return null;
+  const pow = THIRD_HZ.map((_, b) => rows.reduce((a, r) => a + 10 ** (r[b] / 10), 0) / rows.length);
+  return { db: relative(pow.map((x) => 10 * Math.log10(x + 1e-14))), songs: rows.length };
+}
+/** Hits a second by band (under 150 Hz, to 4 kHz, over), as taste's busyLow/Mid/High: the median over bars that play. */
+function hitsOf(file: string): [number, number, number] {
+  const mu = JSON.parse(execFileSync(renderBin(), ["music", file], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music;
+  const bars = (mu.ear as unknown as { bars: { level: number; on: number[] }[] }).bars.filter((b) => b.level > -60);
+  const md = (k: number) => { const v = bars.map((b) => b.on[k]).sort((x, y) => x - y); return v.length ? Math.round(v[Math.floor(v.length / 2)] * 10) / 10 : 0; };
+  return [md(0), md(1), md(2)];
+}
+/** The bands most off a reference, one per region (no two neighbours), 31.5 Hz-12.5 kHz. */
+const bandText = (rel: number[], ref: number[] | null, n = 3) => {
+  const all = THIRD_HZ.map((hz, b) => ({ hz, b, d: ref ? Math.round((rel[b] - ref[b]) * 10) / 10 : 0 })).filter((x) => x.hz >= 31.5 && x.hz <= 12500).sort((x, y) => Math.abs(y.d) - Math.abs(x.d));
+  const out: typeof all = [];
+  for (const x of all) if (out.length < n && !out.some((y) => Math.abs(y.b - x.b) <= 1)) out.push(x);
+  return out.map((x) => `${hzText(x.hz)} ${x.d > 0 ? "+" : ""}${x.d} dB`).join(", ");
+};
+
+/** `togeda spectrum <project | file> [--like <profile>] [--from --to]`: the mix's 1/3-octave spectrum against a profile's. */
+async function spectrumCmd(o: Open | null, file: string | null, a: Args): Promise<string> {
+  let wav = file;
+  const tmp = mkdtempSync(join(tmpdir(), "togeda-spectrum-"));
+  try {
+    if (!wav && o) { const mixF = join(tmp, "mix.wav"); wav = mixF; await bounce(o, { out: mixF, tail: 1, tailGiven: true, ...rangeOf(a), heard: true, dry: false, app: false }); }
+    const w = readWav(wav!), rel = relative(average(thirdsPerSecond(monoOf(w.ch), w.rate)));
+    const p = typeof a.flags.like === "string" ? loadProfile(a.flags.like) : null;
+    if (a.flags.like && !p) throw new Error(`no taste profile "${a.flags.like}"`);
+    const ref = p ? profileThird(p) : null;
+    if (p && !ref) throw new Error(`${p.name}'s kept numbers have no 1/3-octave spectrum yet: taste add ${p.name} <its link> --on-request --refresh (played once more, silently) or its files again`);
+    const low = THIRD_HZ.reduce((s, hz, b) => s + (hz < 160 ? 10 ** (rel[b] / 10) : 0), 0);
+    const rows = THIRD_HZ.map((hz, b) => `  ${hzText(hz).padStart(7)}  ${rel[b].toFixed(1).padStart(6)}${ref ? `  ${ref.db[b].toFixed(1).padStart(6)}  ${(rel[b] - ref.db[b] > 0 ? "+" : "") + (rel[b] - ref.db[b]).toFixed(1)}` : ""}`);
+    // As heard (hearing.ts): the tilt and bumps, the balance in sones at 80 and 60 dB, and roughness in asper.
+    const tilt = tiltOf(rel), heard = heardOf(rel), rough = roughOf(monoOf(w.ch), w.rate), refTilt = ref ? tiltOf(ref.db) : null;
+    const json = { hz: THIRD_HZ, db: rel, ref: ref?.db ?? null, lowShare: Math.round(low * 100) / 100, off: ref ? bandText(rel, ref.db) : null, tilt, heard, rough, refTilt };
+    if (a.flags.json) return JSON.stringify({ ok: true, command: "spectrum", result: json });
+    return [`1/3-octave spectrum (dB under the whole)${ref ? ` against ${p!.name} (${ref.songs} song${ref.songs === 1 ? "" : "s"})` : ""}; under 160 Hz: ${Math.round(low * 100)}%`,
+      ...(tilt ? [`as heard: ${tiltText(tilt, heard)}; rough ${rough.median} asper (worst second ${rough.worst})`] : []),
+      `${clubText(heard)}`,
+      ...(tilt && refTilt ? [`${p!.name}'s tilt ${refTilt.dbPerOct >= 0 ? "+" : ""}${refTilt.dbPerOct} dB an octave, 200-500 Hz ${refTilt.mudDb >= 0 ? "+" : ""}${refTilt.mudDb} dB, 2-5 kHz ${refTilt.harshDb >= 0 ? "+" : ""}${refTilt.harshDb} dB: yours is ${Math.abs(tilt.dbPerOct - refTilt.dbPerOct) < 0.5 ? "the same slope" : tilt.dbPerOct > refTilt.dbPerOct ? `${r1(tilt.dbPerOct - refTilt.dbPerOct)} dB an octave brighter` : `${r1(refTilt.dbPerOct - tilt.dbPerOct)} dB an octave darker`}`] : []),
+      `     band    yours${ref ? `  theirs  gap` : ""}`, ...rows, ...(ref ? [`most off: ${bandText(rel, ref.db)}`] : [])].join("\n");
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
+/**
+ * `togeda masking <project> [--from --to] [--like <profile>] [--deltas] [--max n]`: every track heard as a stem
+ * (as in the mix: after its fader), its 1/3-octave spectrum alone and its worst second; per band which parts share
+ * energy and which hides which (spectrum.ts maskingMap); the top clashes with fixes as togeda commands; the mix's
+ * spectrum against the profile's; --deltas: each track's effect on the mix (the mix without it, as muting it:
+ * level, low share, hits a second by band, the band it changes most).
+ */
+async function maskingCmd(o: Open, a: Args): Promise<string> {
+  const tmp = mkdtempSync(join(tmpdir(), "togeda-masking-"));
+  try {
+    const names = new Set([...o.model.tracks()].filter((t) => !t.mute).map((t) => t.name));
+    const stems = stemsOf(await bounce(o, { out: tmp, tail: 1, tailGiven: true, stems: true, ...rangeOf(a), heard: true, dry: false, app: false })).filter((x) => names.has(x.name));
+    const live = stems.filter((x) => x.w.ch[0].some((v) => Math.abs(v) > 1e-4));
+    if (live.length < 2) throw new Error("masking: two tracks or more that play in these bars");
+    const rate = live[0].w.rate, len = Math.max(...live.map((x) => x.w.ch[0].length));
+    const mixL = new Float32Array(len), mixR = new Float32Array(len);
+    for (const x of live) for (let i = 0; i < x.w.ch[0].length; i++) { mixL[i] += x.w.ch[0][i]; mixR[i] += (x.w.ch[1] ?? x.w.ch[0])[i]; }
+    const pure = (() => { const p = typeof a.flags.like === "string" ? loadProfile(a.flags.like) : null; return !!(p && profileWords(p)?.timbre.includes("Pure")); })();
+    const gateFor = (n: string) => { const t = o.model.tracks().find((x) => x.name === n); return t ? gateOf(t, t.role ?? guessRole(t.name) ?? "") : ""; };
+    const per = live.map((x) => {
+      const g = gateFor(x.name), mo = monoOf(x.w.ch), secs = thirdsPerSecond(mo, rate), abs = average(secs), held = ["pad", "drone", "texture", "chords"].includes(g);
+      const v = vetoes(seconds(mo, rate, secs, { rough: held }), { pure, held, hit: ["kick", "rim", "top", "drums", "impact"].includes(g), cen: centroidOf(abs) });
+      return { name: x.name, abs, rel: relative(abs), worst: v.worst, veto: v.why, mo };
+    });
+    const mm = maskingMap(per.map((x) => ({ name: x.name, db: x.abs })));
+    const mixMono = Float32Array.from(mixL, (v, i) => (v + mixR[i]) / 2), mixSecs = thirdsPerSecond(mixMono, rate), mixRel = relative(average(mixSecs)), mixV = vetoes(seconds(mixMono, rate, mixSecs, { rough: false }), { pure, mix: true });
+    const mixTilt = tiltOf(average(mixSecs)), mixHeard = heardOf(average(mixSecs));
+    const p = typeof a.flags.like === "string" ? loadProfile(a.flags.like) : null, ref = p ? profileThird(p) : null;
+    // Which part matters more in a clash: the order the roles enter (pad and bass before texture and impacts).
+    const order = ["pad", "chords", "bass", "kick", "drums", "lead", "drone", "sub", "rim", "top", "texture", "impact"];
+    const rank = (n: string) => { const t = o.model.tracks().find((x) => x.name === n); const g = t ? gateOf(t, t.role ?? guessRole(t.name) ?? "") : ""; const i = order.indexOf(g); return i < 0 ? order.length : i; };
+    const tonal = (n: string) => { const t = o.model.tracks().find((x) => x.name === n); return !!t?.midi && !["kick", "rim", "top", "drums", "impact"].includes(gateOf(t, t.role ?? "")); };
+    const max = a.flags.max ? num(a.flags.max, "max") : 3;
+    const clashes = mm.clashes.slice(0, max).map((c) => ({ ...c, fixes: fixesFor(c, rank, o.dir, tonal) }));
+    let deltas: { name: string; levelDb: number; lowShare: number; hits: [number, number, number]; band: string }[] | null = null;
+    let hitsAll: [number, number, number] | null = null;
+    if (a.flags.deltas) {
+      // The mix without each track: Main's plug-ins would change that (then each is its own render).
+      if (o.model.masterTrack()?.fx.some((f) => !f.bypass)) throw new Error("--deltas: Main has plug-ins, so the mix without a track isn't the stems' sum: bypass them for the read");
+      const allF = join(tmp, "all.wav"); wav24(allF, mixL, mixR); hitsAll = hitsOf(allF);
+      const rms = (x: Float32Array) => { let e = 0; for (const v of x) e += v * v; return 10 * Math.log10(e / Math.max(1, x.length) + 1e-14); };
+      const lowOf = (rel: number[]) => THIRD_HZ.reduce((s, hz, b) => s + (hz < 160 ? 10 ** (rel[b] / 10) : 0), 0), allDb = rms(mixMono), allLow = lowOf(mixRel);
+      deltas = per.map((x) => {
+        const st = live.find((q) => q.name === x.name)!.w, l = Float32Array.from(mixL, (v, i) => v - (st.ch[0][i] ?? 0)), rr = Float32Array.from(mixR, (v, i) => v - ((st.ch[1] ?? st.ch[0])[i] ?? 0));
+        const f = join(tmp, `without-${per.indexOf(x)}.wav`); wav24(f, l, rr);
+        const mo = Float32Array.from(l, (v, i) => (v + rr[i]) / 2), rel = relative(average(thirdsPerSecond(mo, rate))), h = hitsOf(f);
+        return { name: x.name, levelDb: Math.round((rms(mo) - allDb) * 10) / 10, lowShare: Math.round((lowOf(rel) - allLow) * 100) / 100, hits: h.map((v, k) => Math.round((v - hitsAll![k]) * 10) / 10) as [number, number, number], band: bandText(rel, mixRel, 1) };
+      });
+    }
+    // Kick and bass in the sub (techno rec 9): each one's very low bass, and which owns 25-63 Hz (a clash there is mud a club makes worse).
+    const lowParts = per.filter((x) => ["kick", "bass", "sub"].includes(gateFor(x.name))).map((x) => ({ name: x.name, role: gateFor(x.name), subDb: subOf(x.abs), sub: THIRD_HZ.reduce((a, hz, b) => a + (hz <= 63 ? 10 ** (x.abs[b] / 10) : 0), 0) }));
+    const kicks = lowParts.filter((x) => x.role === "kick"), basses = lowParts.filter((x) => x.role !== "kick");
+    const lowOwner = kicks.length && basses.length ? (() => {
+      const k = kicks.reduce((a, x) => a + x.sub, 0), bs = basses.reduce((a, x) => a + x.sub, 0), d = Math.round(10 * Math.log10((k + 1e-15) / (bs + 1e-15)) * 10) / 10;
+      return Math.abs(d) < 3 ? `${kicks.map((x) => x.name).join(", ")} and ${basses.map((x) => x.name).join(", ")} within ${Math.abs(d)} dB: they share it (duck the bass under the kick, or split it: kick's sub or the bass's)` : `${d > 0 ? kicks.map((x) => x.name).join(", ") : basses.map((x) => x.name).join(", ")} owns it, ${Math.abs(d)} dB over ${d > 0 ? basses.map((x) => x.name).join(", ") : kicks.map((x) => x.name).join(", ")}`;
+    })() : null;
+    const result = { parts: per.map((x) => ({ name: x.name, third: x.rel, worst: x.worst, veto: x.veto, buried: mm.hidden.find((h) => h.name === x.name)!.share, hides: mm.hides.find((h) => h.name === x.name)!.share })),
+      bands: mm.bands, clashes, low: { parts: lowParts.map(({ name, role, subDb }) => ({ name, role, subDb })), owner: lowOwner }, mix: { worst: mixV.worst, veto: mixV.why, tilt: mixTilt, heard: mixHeard, third: mixRel, ref: ref?.db ?? null, off: ref ? bandText(mixRel, ref.db) : null, hits: hitsAll }, deltas };
+    if (a.flags.json) return JSON.stringify({ ok: true, command: "masking", result });
+    const peakBand = (rel: number[]) => hzText(THIRD_HZ[rel.indexOf(Math.max(...rel))]);
+    return [`${per.length} parts heard as stems${a.flags.from || a.flags.to ? ` (bars ${a.flags.from ?? 1}-${a.flags.to ?? "end"})` : ""}:`,
+      ...result.parts.map((x) => `  ${x.name}: strongest at ${peakBand(x.third)}; worst second ${x.worst.level} dB, ${heardWorst(x.worst)}; buried ${Math.round(x.buried * 100)}% of itself, hides ${Math.round(x.hides * 100)}% of the others${x.veto.length ? `; VETO: ${x.veto.join("; ")}` : ""}`),
+      `masking (a part buried 3 dB or more in a band holding 5% of it, by the loudest other there):`, ...(clashes.length ? clashes.flatMap((c, i) => [`  ${i + 1}. ${hzText(c.hz)}: ${c.a} hides ${c.b} (${c.buriedDb} dB under the rest there, ${Math.round(c.shareB * 100)}% of ${c.b}; ${c.gapDb} dB apart)`, ...c.fixes.map((f) => `       ${f}`)]) : ["  none"]),
+      `mix: worst second ${mixV.worst.level} dB, ${heardWorst(mixV.worst)}${mixV.why.length ? `; VETO: ${mixV.why.join("; ")}` : ""}`,
+      ...(mixTilt ? [`mix as heard: ${tiltText(mixTilt, mixHeard)}`, `mix ${clubText(mixHeard)}`] : []),
+      ...lowParts.map((x) => `  ${x.name}: under 36 Hz ${x.subDb === null ? "nothing" : `${x.subDb} dB against its 50-100 Hz`}`),
+      ...(lowOwner ? [`  sub (25-63 Hz): ${lowOwner}`] : []),
+      ...(ref ? [`mix against ${p!.name}: most off ${result.mix.off}`] : []),
+      ...(deltas ? [`without each (against the full mix, hits/s low/mid/top ${hitsAll!.join("/")}):`, ...deltas.map((d) => `  − ${d.name}: ${d.levelDb > 0 ? "+" : ""}${d.levelDb} dB, low share ${d.lowShare > 0 ? "+" : ""}${Math.round(d.lowShare * 100)}%, hits ${d.hits.map((v) => (v > 0 ? `+${v}` : `${v}`)).join("/")}, most at ${d.band}`)] : [])].join("\n");
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 
 /** A WAV (24-bit stereo, 48 kHz) from planar samples. */
@@ -2881,6 +4347,37 @@ function autoTarget(t: Track, spec: string): string {
  * Values in the lane's own units: dB for vol, -1..1 for pan, 0..1 for a plug-in parameter; --low and --high
  * default to the control's value now and a --depth under it (8 dB, 0.5 of a parameter).
  */
+/** `auto <p> <track> --like <profile>`: see the auto op. Medians over the profile's songs; says what it wrote. */
+function autoLike(o: Open, node: string, trackKey: string, t: Track, name: string): string {
+  const p = loadProfile(name);
+  if (!p) throw new Error(`no taste profile "${name}"`);
+  const mo = p.songs.map((x) => x.vibe?.motion).filter((x): x is NonNullable<typeof x> => !!x);
+  if (!mo.length) throw new Error(`${p.name} has no motion read yet: taste add its songs again`);
+  const med = (f: (x: (typeof mo)[number]) => number | null | undefined) => { const v = mo.map(f).filter((x): x is number => typeof x === "number").sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null; };
+  const m = o.model, endTick = Math.max(0, ...m.clips().filter((c) => !c.mute && !c.lane).map((c) => m.clipEnd(c)));
+  const end = Math.max(1, Math.ceil(m.tempoMap().barAt(endTick))), said: string[] = [];
+  const swells = med((x) => x.swells?.v) ?? 0, pans = med((x) => x.panMoves?.v) ?? 0, lfo = med((x) => (x.lfo ? x.lfo.v.hz : null));
+  // Swells: as many as theirs a 16 bars, each over the 2 bars into a section start (the starts most like theirs first).
+  const starts = m.markers().map((k) => Math.floor(m.tempoMap().barAt(k.tick)) + 1).filter((b) => b > 2).sort((a, b) => a - b);
+  const nSwell = Math.round((swells * end) / 16);
+  for (const b of starts.slice(0, nSwell)) autoShape(o, node, trackKey, "vol", { shape: "ramp", from: String(b - 2), to: String(b), low: "-12", high: "0" });
+  if (nSwell) said.push(`${Math.min(nSwell, starts.length)} swell${nSwell === 1 ? "" : "s"} into sections (theirs: ${swells} in 16 bars)`);
+  // Pan: a slow drift (8 bars a sway), as wide as their moves are frequent (at most ±0.4).
+  if (pans >= 1) { const d = Math.min(0.4, 0.1 * pans); autoShape(o, node, trackKey, "pan", { shape: "sine", from: "1", to: String(end + 1), every: "8", low: String(-d), high: String(d) }); said.push(`a pan drift of ±${r2(d)} every 8 bars (theirs: ${pans} pan moves in 16 bars)`); }
+  // The arc (story 2, Fable's point 2): the track's level follows the reference's energy curve over the song, 0 to
+  // −8 dB, a point every window, so the acts swell and settle as theirs do.
+  const st = p.songs.map((x) => x.vibe?.story).find((x) => !!x);
+  if (st && st.energy.length >= 3) {
+    const put = st.energy.map((e, i) => ({ tick: tick(o, String(Math.round((i / st.energy.length) * end) + 1)), v: Math.round((-8 + 8 * e) * 10) / 10 }));
+    o.model.editAuto(node, "vol", { remove: [], put });
+    said.push(`its level along ${p.name}'s energy (${st.energy.length} points, −8 to 0 dB)`);
+  }
+  // A tremolo at their rate, as a share of a beat.
+  if (lfo) { const beats = Math.max(1 / 16, Math.round(((m.bpm() / 60) / lfo) * 16) / 16); autoShape(o, node, trackKey, "vol", { shape: "sine", from: "1", to: String(end + 1), every: `${beats}`, low: "-6", high: "0" }); said.push(`a tremolo at ${lfo} Hz (every ${beats} beats)`); }
+  return said.length ? `${t.name}, like ${p.name}'s motion: ${said.join("; ")}` : `${p.name} hardly moves (${med((x) => x.moving?.v) ?? 0} of its bars): nothing written`;
+}
+const r2 = (x: number) => Math.round(x * 100) / 100;
+
 function autoShape(o: Open, node: string, trackKey: string, target: string, f: Record<string, string | boolean>) {
   const m = o.model, shape = String(f.shape);
   if (!f.from || !f.to) throw new Error("--shape needs --from <bar> --to <bar>");
@@ -3307,7 +4804,7 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => setProjectScale(o.model, a.pos.join(" "), { by: by(a, o) }),
   },
   transform: {
-    usage: "transform <project> <#clip> <quantize|velocity|spread|feel|fit|humanize|reverse|invert|stretch|length> [--take <drummer take or saved part> --amount 0-1 --as kick|snare|hat|all] [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--factor n] [--length beats] [--from v] [--to v]",
+    usage: "transform <project> <#clip | track> <quantize|velocity|spread|feel|fit|humanize|reverse|invert|stretch|length|transpose|thin|hold|strokes> [--take <drummer take or saved part> --amount 0-1 --as kick|snare|hat|all] [--semitones n] [thin: --grid 1/8 --bars a-b] [hold: --gap beats] [strokes: --grid 1/16 --push 100 --pull 62 --lean 0,6,2,9 (ms) --breathe 4 --rest 2 --ghost 0.8 --fill] [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--factor n] [--length beats] [--from v] [--to v]",
     write: true, help: "a note tool on a MIDI clip's notes (all, or --ids), as the piano roll's; feel: a real drummer's (or a saved part's) timing and accents per 16th on what you wrote, re-centred on the grid (--take, --amount, --as for a one-sound track)",
     run: (o, a) => {
       const [ref, tool] = a.pos, f = a.flags;
@@ -3334,8 +4831,101 @@ export const OPS: Record<string, Op> = {
         ...(f.of ? { of: (String(f.of) === "chance" ? "chance" : "velocity") as "chance" | "velocity" } : {}), ...(f.width !== undefined ? { width: num(f.width, "width") } : {}),
         ...(f.shift !== undefined ? { shift: num(f.shift, "shift") } : {}), ...(f.scatter !== undefined ? { scatter: num(f.scatter, "scatter") } : {}),
       };
-      const n = transformNotes(o.model, clip(o, (ref ?? "").replace(/^#/, "")).id, tool as Tool, set, f.ids ? String(f.ids).split(",") : null, { by: by(a, o) });
-      return `${tool}: ${n} notes written`;
+      // A track's name in place of #clip: every MIDI clip on it (Leo 2026-11-28, "every change through togeda commands").
+      const ids = ref?.startsWith("#") ? [clip(o, ref.slice(1)).id] : o.model.clips().filter((c) => c.notes && c.span.t === track(o, ref ?? "").id).map((c) => c.id);
+      if (!ids.length) throw new Error(`transform: ${ref} has no MIDI clips`);
+      // Transpose (for a register move out of a clash, `togeda masking`): --semitones n, notes kept in 0-127.
+      if (tool === "transpose") {
+        const st = Math.round(num(f.semitones ?? 12, "semitones"));
+        let n = 0;
+        for (const id of ids) {
+          const c = o.model.clipById(id)!, pick = f.ids ? new Set(String(f.ids).split(",")) : null, ns = c.notes!.filter((x) => (!pick || pick.has(x.id)) && !x.lk);
+          o.model.editNotes(id, { remove: ns.map((x) => x.id), put: ns.map(({ id: _, ...x }) => ({ ...x, p: Math.max(0, Math.min(127, x.p + st)) })) }, false, "agent");
+          n += ns.length;
+        }
+        return `transpose ${st > 0 ? "+" : ""}${st}: ${n} notes on ${ids.length} clip${ids.length === 1 ? "" : "s"}`;
+      }
+      // Hold (Leo 2026-11-28, "a legato or hold option"): a run of the same pitch repeated (each next one starting
+      // within --gap beats of the last one's end, 0.5 by default) becomes one held note at the run's first velocity,
+      // so a slow patch (bowed strings) speaks; different pitches stay apart.
+      if (tool === "hold") {
+        const gap = Math.round(num(f.gap ?? 0.5, "gap") * PPQ), m = o.model;
+        let merged = 0;
+        for (const id of ids) {
+          const c = m.clipById(id)!, ns = [...c.notes!].filter((x) => !x.lk).sort((x, y) => x.t - y.t), drop: string[] = [], put: Omit<Note, "id">[] = [];
+          const open = new Map<number, typeof ns>();
+          const close = (run: typeof ns) => { if (run.length < 2) return; drop.push(...run.map((x) => x.id)); const { id: _, ...first } = run[0]; put.push({ ...first, d: Math.max(...run.map((x) => x.t + x.d)) - first.t }); merged += run.length - 1; };
+          for (const x of ns) {
+            const run = open.get(x.p);
+            if (run && x.t - Math.max(...run.map((r) => r.t + r.d)) <= gap) run.push(x);
+            else { if (run) close(run); open.set(x.p, [x]); }
+          }
+          for (const run of open.values()) close(run);
+          if (drop.length) m.editNotes(id, { remove: drop, put: put as Note[] }, false, "agent");
+        }
+        return `hold: ${merged} repeated notes joined into the notes before them on ${ids.length} clip${ids.length === 1 ? "" : "s"}`;
+      }
+      // Strokes (Leo 2026-11-28, "shakers need human drummer touch"): a hand percussion part played as a player moves.
+      // A shaker goes forward and back, so on --grid steps the push (each pair's first) is strong and the pull soft;
+      // the beat's own push gets a little more. Timing: a player's lean per step of the beat, the same every beat, added
+      // to where the note is (so a groove quantized before stays under it): --lean "0,6,2,9" ms for the beat's 16ths
+      // (the pulls late), never random jitter beyond ±1 ms; breathing: every
+      // --breathe bars the phrase's last --rest steps rest; --ghost gives the pulls a chance to sound (0-1); --fill
+      // plays a short rising ruff of 32nds into the clip's next section (its last half beat).
+      if (tool === "strokes") {
+        const m = o.model, g = gridOf(String(f.grid ?? "1/16")), push = num(f.push ?? 100, "push"), pull = num(f.pull ?? 62, "pull");
+        const lean = (typeof f.lean === "string" ? f.lean.split(",").map(Number) : [0, 6, 2, 9]).map((x) => (Number.isFinite(x) ? x : 0));
+        const every = f.breathe !== undefined ? Math.max(1, Math.round(num(f.breathe, "breathe"))) : 0, rest = Math.max(1, Math.round(num(f.rest ?? 2, "rest")));
+        const ghost = f.ghost !== undefined ? Math.max(0, Math.min(1, num(f.ghost, "ghost"))) : 1, perBeat = Math.max(1, Math.round(PPQ / g));
+        const msTicks = (ms: number) => Math.round((ms / 1000) * (m.bpm() / 60) * PPQ);
+        let n = 0, rests = 0, fills = 0;
+        for (const id of ids) {
+          const c = m.clipById(id)!, ns = [...c.notes!].filter((x) => !x.lk).sort((x, y) => x.t - y.t), put: Note[] = [], drop: string[] = [];
+          const tpb = m.ticksPerBar(), endT = Math.max(...ns.map((x) => x.t + x.d), 0);
+          for (const x of ns) {
+            const step = Math.round(x.t / g), inBeat = ((step % perBeat) + perBeat) % perBeat, pushStroke = step % 2 === 0;
+            // Phrases count the song's bars (bar 4, 8, 12 of the timeline), not the clip's.
+            const bar = m.tempoMap().barAt(m.midiTickOnTimeline(c, step * g) + 1), barNo = Math.floor(bar + 1e-9) + 1, stepsPerBar = Math.round(tpb / g);
+            const stepInBar = Math.round((bar - (barNo - 1)) * stepsPerBar);
+            if (every && barNo % every === 0 && stepInBar >= stepsPerBar - rest) { drop.push(x.id); rests++; continue; }
+            const v = Math.round((pushStroke ? push : pull) + (inBeat === 0 ? 6 : 0) + (roll(7, x.id, 0) * 2 - 1) * 4);
+            const t = Math.max(0, x.t + msTicks(lean[inBeat % lean.length] ?? 0) + Math.round((roll(8, x.id, 0) * 2 - 1) * msTicks(1)));
+            put.push({ ...x, t, v: Math.max(1, Math.min(127, v)), c: !pushStroke && ghost < 1 ? ghost : x.c });
+            n++;
+          }
+          if (f.fill && ns.length) {
+            // A ruff into what comes next: four 32nds rising over the last half beat.
+            // (The clip's last bar's last half beat: the strokes there make way.)
+            const p0 = ns[ns.length - 1].p, t0 = Math.ceil(endT / tpb - 1e-6) * tpb - PPQ / 2;
+            for (let i = put.length - 1; i >= 0; i--) if (put[i].t >= t0 - PPQ / 16) put.splice(i, 1);
+            for (let k = 0; k < 4; k++) put.push({ id: `fill${k}`, p: p0, t: t0 + (k * PPQ) / 8, d: PPQ / 8 - 4, v: 55 + k * 14 } as Note);
+            fills++;
+          }
+          m.editNotes(id, { remove: [...drop, ...ns.filter((x) => !drop.includes(x.id)).map((x) => x.id)], put: put.map(({ id: _i, ...rest2 }) => rest2) as Note[] }, false, "agent");
+        }
+        return `strokes: ${n} notes played push ${push} / pull ${pull}, leaning ${lean.join("/")} ms by the beat's steps, ${rests} rested at phrase ends${ghost < 1 ? `, pulls at ${Math.round(ghost * 100)}% chance` : ""}${fills ? `, ${fills} fill${fills === 1 ? "" : "s"}` : ""}`;
+      }
+      // Thin (a busy part made sparser by rule, not by chance): keep the notes that start on --grid (1/8 keeps the
+      // 8ths of a 16ths shaker), drop the rest; --bars a-b limits it to those bars of the project.
+      if (tool === "thin") {
+        const g = gridOf(String(f.grid ?? "1/8")), m = o.model, [b0, b1] = typeof f.bars === "string" ? f.bars.split("-").map(Number) : [1, 1e9];
+        let gone = 0;
+        for (const id of ids) {
+          const c = m.clipById(id)!, drop = c.notes!.filter((x) => {
+            if (x.lk) return false;
+            const at = m.midiTickOnTimeline(c, x.t), barNo = Math.floor(m.tempoMap().barAt(at) + 1e-9) + 1;
+            // (Within an eighth of the grid: a grooved note an off-grid tick or ten away still counts as on it.)
+            const r = ((at % g) + g) % g;
+            return barNo >= b0 && barNo <= (b1 || b0) && r > g / 8 && g - r > g / 8;
+          });
+          if (drop.length) m.editNotes(id, { remove: drop.map((x) => x.id), put: [] }, false, "agent");
+          gone += drop.length;
+        }
+        return `thin to ${f.grid ?? "1/8"}: ${gone} notes off the grid removed on ${ids.length} clip${ids.length === 1 ? "" : "s"}`;
+      }
+      let n = 0;
+      for (const id of ids) n += transformNotes(o.model, id, tool as Tool, set, f.ids ? String(f.ids).split(",") : null, { by: by(a, o) });
+      return `${tool}: ${n} notes written${ids.length > 1 ? ` on ${ids.length} clips` : ""}`;
     },
   },
   bars: {
@@ -3353,16 +4943,37 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => gridText(o.model, a.pos[0] ?? "1-4", { tracks: a.flags.tracks ? String(a.flags.tracks).split(",").map((x) => track(o, x.trim()).id) : undefined, step: a.flags.step ? gridOf(String(a.flags.step)) : undefined }),
   },
   "match-groove": {
-    usage: "match-groove <project> <reference audio> [--at <bar>]", help: "the project's drums and bass against the groove and bassline `music` hears in a reference (% alike, the bars most different)",
+    usage: "match-groove <project> <reference audio> [--at <bar>] | match-groove <project> --like <profile> [--keep]", write: true,
+    help: "the project's drums and bass against the groove and bassline `music` hears in a reference (% alike, the bars most different); --like: against a profile's kept numbers as statistics (each step's chance, timing against its groove template), --keep saves its template for Quantize › Groove",
     run: (o, a) => {
-      const file = resolve(String(a.pos[0] ?? "").replace(/^~(?=\/|$)/, homedir()));
-      if (!existsSync(file)) throw new Error("usage: togeda match-groove <project> <reference audio> [--at <bar>]");
-      const r = renderJson(["music", file], 64 << 20);
+      let r: RefAnalysis & { grooveTemplate?: { offsets: number[]; accents: number[] } | null; swingPercent?: number | null }, label: string;
+      if (typeof a.flags.like === "string") {
+        // A profile's song as kept numbers (links: no audio; files: read again), its first song with a groove.
+        const p = loadProfile(a.flags.like);
+        if (!p) throw new Error(`no taste profile "${a.flags.like}"`);
+        const got = p.songs.map((sg) => {
+          if (LINK.test(sg.file)) { const f = linkMusicFile(`played:${sg.file.replace(/^https?:\/\//, "").replace(/[?#].*$/, (q) => (/[?&]v=/.test(q) ? q.match(/[?&]v=[\w-]+/)![0] : ""))}`); return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : null; }
+          return existsSync(sg.file) ? renderJson(["music", sg.file], 64 << 20) : null;
+        }).find((x) => x?.groove?.length);
+        if (!got) throw new Error(`${p.name} has no kept groove (taste add its songs again)`);
+        r = got; label = p.name;
+        if (a.flags.keep) {
+          const tpl = readGroove({ name: p.name, ...(r.grooveTemplate ?? {}) });
+          if (!tpl) throw new Error(`${p.name}'s kept numbers have no groove template`);
+          o.model.saveGroove(tpl);
+        } else o.readOnly = true;
+      } else {
+        const file = resolve(String(a.pos[0] ?? "").replace(/^~(?=\/|$)/, homedir()));
+        if (!existsSync(file)) throw new Error("usage: togeda match-groove <project> <reference audio> [--at <bar>] | --like <profile> [--keep]");
+        r = renderJson(["music", file], 64 << 20); label = basename(file); o.readOnly = true;
+      }
       const m = matchReference(o.model, r, a.flags.at ? num(a.flags.at, "at") : 1);
       if (a.flags.json) return m;
-      const pc = (v: number | null) => (v === null ? "—" : `${v}%`);
-      return [`drums against ${basename(file)}: kick ${pc(m.drums.kick)}, snare ${pc(m.drums.snare)}, hats ${pc(m.drums.hats)}`, `bass: ${pc(m.bass)} on the same notes`,
-        ...(m.bars.length ? [`most different bars: ${m.bars.map((b) => `${b.bar} (${b.score}%)`).join(", ")}`] : [])].join("\n");
+      const pc = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${v}%`);
+      return [...(a.flags.like ? [] : [`drums against ${label}: kick ${pc(m.drums.kick)}, snare ${pc(m.drums.snare)}, hats ${pc(m.drums.hats)}`, `bass: ${pc(m.bass)} on the same notes`]),
+        `step chances against ${label}: kick ${pc(m.steps.kick)}, snare/rim ${pc(m.steps.snare)}, hats/shaker ${pc(m.steps.hats)} alike${m.timingMs !== null ? `; timing ${m.timingMs} ms off its groove template a step` : ""}${r.swingPercent ? `; its swing ${r.swingPercent}%` : ""}`,
+        ...(a.flags.like && a.flags.keep ? [`groove "${label}" kept in the project (togeda transform … quantize --groove "${label}" --feel 1)`] : []),
+        ...(m.bars.length && !a.flags.like ? [`most different bars: ${m.bars.map((b) => `${b.bar} (${b.score}%)`).join(", ")}`] : [])].join("\n");
     },
   },
   scene: {
@@ -3467,7 +5078,7 @@ export const OPS: Record<string, Op> = {
     },
   },
   check: {
-    usage: "check <project> [--rules <text>] [--mix <wav>] [--against <project>] [--repeats 8]", help: "the brief's rules checked against the MIDI (in scale, <part> below/above <note>, no <part> in bars a-b, max n notes a beat) and the score plan: chords by bar, a hit within 30 ms of each cue, each section's energy and its direction at the changes (the MIDI's, and the sound's with --mix, a bounce of the project)",
+    usage: "check <project> [--rules <text>] [--mix <wav>] [--against <project>] [--repeats 8]", help: "the brief's rules checked against the MIDI (in scale, <part> below/above <note>, no <part> in bars a-b, max n notes a beat, no low voicings) and the score plan: chords by bar, a hit within 30 ms of each cue, each section's energy and its direction at the changes (the MIDI's, and the sound's with --mix, a bounce of the project)",
     run: async (o, a) => {
       const r = checkBrief(o.model, a.flags.rules ? String(a.flags.rules) : o.model.notes());
       const plan = getPlan(o.model);
@@ -3489,10 +5100,13 @@ export const OPS: Record<string, Op> = {
         const pp = checkParts(o.model, plan, ref, { repeats: a.flags.repeats ? num(a.flags.repeats, "repeats") : undefined });
         pc.lines.push(...pp.lines); pc.broken.push(...pp.broken);
       }
-      if (jsonOut || a.flags.json) return { ...r, ...(pc ? { plan: pc } : {}) };
-      if (!r.rules.length && !pc) return "no rules in the brief to check (lines like: in scale · bass below C3 · no hats in bars 1-8 · max 4 notes a beat) and no score plan (togeda score)";
+      // How the notes sound together (rec 5 on the music perception page): the roughest bars and close low voicings.
+      const hm = harmony(o.model), rough = [...hm.bars].filter((b) => b.rough > 0).sort((x, y) => y.rough - x.rough).slice(0, 3), lows = hm.bars.filter((b) => b.low.length);
+      const together = hm.bars.some((b) => b.rough > 0) ? [`notes together: roughest bars ${rough.map((b) => `${b.bar} (${b.rough})`).join(", ")}; median ${[...hm.bars.map((b) => b.rough)].sort((x, y) => x - y)[Math.floor(hm.bars.length / 2)]}${lows.length ? `; close low voicings in bars ${lows.slice(0, 10).map((b) => b.bar).join(", ")}${lows.length > 10 ? " …" : ""} (togeda harmony shows the notes)` : ""}`] : [];
+      if (jsonOut || a.flags.json) return { ...r, ...(pc ? { plan: pc } : {}), together: hm.bars.map((b) => ({ bar: b.bar, rough: b.rough, periodicity: b.periodicity, low: b.low })) };
+      if (!r.rules.length && !pc && !together.length) return "no rules in the brief to check (lines like: in scale · bass below C3 · no hats in bars 1-8 · max 4 notes a beat) and no score plan (togeda score)";
       return [...(r.rules.length ? [`rules: ${r.rules.join(" · ")}`, r.broken.length ? `broken (${r.broken.length}):` : "all kept", ...r.broken.slice(0, 40).map((x) => `  ${x}`)] : []),
-        ...(pc ? ["score plan:", ...pc.lines.map((x) => `  ${x}`), pc.broken.length ? `  off the plan (${pc.broken.length}):` : "  all on the plan", ...pc.broken.slice(0, 40).map((x) => `    ${x}`)] : [])].join("\n");
+        ...(pc ? ["score plan:", ...pc.lines.map((x) => `  ${x}`), pc.broken.length ? `  off the plan (${pc.broken.length}):` : "  all on the plan", ...pc.broken.slice(0, 40).map((x) => `    ${x}`)] : []), ...together].join("\n");
     },
   },
   groove: {
@@ -3554,12 +5168,13 @@ export const OPS: Record<string, Op> = {
     },
   },
   harmony: {
-    usage: "harmony <project> [<5-8>]", help: "the MIDI tracks bar by bar: chord, notes outside the scale, clashes between tracks, notes per track; a bass above C3",
+    usage: "harmony <project> [<5-8>]", help: "the MIDI tracks bar by bar: chord, notes outside the scale, clashes between tracks, notes per track, and how the notes sound together (roughness: a minor second at middle C is 1; periodicity: a major triad 2, minor 3.3; close low voicings, the usual start of mud); a bass above C3",
     run: (o, a) => {
       const h = harmony(o.model, a.pos[0]);
       if (a.flags.json) return h;
-      return [`scale: ${h.scale ?? "none (togeda scale)"}`, ...h.bars.map((b) => `${String(b.bar).padStart(4)}  ${b.chord.padEnd(6)} ${Object.entries(b.notes).map(([k, v]) => `${k} ${v}`).join(", ")}${b.outOfScale.length ? `  · out of scale: ${b.outOfScale.join(", ")}` : ""}${b.clashes.length ? `  · clash: ${b.clashes.join("; ")}` : ""}`),
-        ...(h.bassHigh.length ? [`bass above C3: ${h.bassHigh.join(", ")}`] : [])].join("\n");
+      return [`scale: ${h.scale ?? "none (togeda scale)"}`, ...h.bars.map((b) => `${String(b.bar).padStart(4)}  ${b.chord.padEnd(6)} ${Object.entries(b.notes).map(([k, v]) => `${k} ${v}`).join(", ")}${b.outOfScale.length ? `  · out of scale: ${b.outOfScale.join(", ")}` : ""}${b.clashes.length ? `  · clash: ${b.clashes.join("; ")}` : ""}${b.rough || b.periodicity ? `  · rough ${b.rough}${b.worstRough > b.rough + 0.3 ? ` (at worst ${b.worstRough})` : ""}, period ${b.periodicity}` : ""}${b.low.length ? `  · close low: ${b.low.join("; ")}` : ""}`),
+        ...(h.bassHigh.length ? [`bass above C3: ${h.bassHigh.join(", ")}`] : []),
+        ...(() => { const lows = h.bars.filter((b) => b.low.length); return lows.length ? [`close low voicings in ${lows.length} bar${lows.length === 1 ? "" : "s"} (${lows.slice(0, 8).map((b) => b.bar).join(", ")}${lows.length > 8 ? " …" : ""}): spread them, an octave up for the upper note, or leave the low register to the bass`] : []; })()].join("\n");
     },
   },
   "midi-import": {
@@ -4003,7 +5618,7 @@ export const OPS: Record<string, Op> = {
       with: a.flags.with ? String(a.flags.with) : undefined, deep: !!a.flags.deep, taste: a.flags.taste ? String(a.flags.taste) : undefined }),
   },
   match: {
-    usage: "match <project> <reference.wav> [--track <track|main>] [--from <bar>] [--to <bar>]", write: true,
+    usage: "match <project> <reference.wav> [--track <track|main>] [--from <bar>] [--to <bar>] | match <project> --track <track> --cut <hz> [--db -4] [--width 0.66]", write: true,
     help: "EQ match: an EQ (Apple's AUNBandEQ, on every Mac) on Main or a track, set from the octave-band differences to the reference: half of each gap of 2 dB or more, ±6 dB at most, shelves at the ends; then compare --before tells if it got closer",
     run: async (o, a) => eqMatch(o, a),
   },
@@ -4029,6 +5644,16 @@ export const OPS: Record<string, Op> = {
       o.doc.commit();
       return m.notes();
     },
+  },
+  spectrum: {
+    usage: "spectrum <project> [--like <profile>] [--from <bar>] [--to <bar>] [--file <wav>]",
+    help: "the mix's 1/3-octave spectrum (29 bands, 25 Hz-16 kHz, dB under the whole) and its share under 160 Hz; --like: against a profile's (its kept numbers), the bands most off",
+    run: (o, a) => { o.readOnly = true; return spectrumCmd(typeof a.flags.file === "string" ? null : o, typeof a.flags.file === "string" ? resolve(a.flags.file) : null, a); },
+  },
+  masking: {
+    usage: "masking <project> [--from <bar>] [--to <bar>] [--like <profile>] [--deltas] [--max 3]",
+    help: "every track as a stem: its 1/3-octave spectrum alone and worst second, which parts share each band and hide which (dB buried), the top clashes with fixes (a cut, a register move, another patch), the mix against a profile; --deltas: the mix without each track (level, low share, hits a second by band)",
+    run: (o, a) => { o.readOnly = true; return maskingCmd(o, a); },
   },
   analyze: {
     usage: "analyze <project> [--from <bar>] [--to <bar>] [--at <track>/<plug-in> | --vs [last|<runs>|<10m>|<backup.togeda>]]",
@@ -4213,6 +5838,12 @@ export const OPS: Record<string, Op> = {
       } else if (action === "fxrack" || action === "effect") {
         // Omnisphere's own effects (Leo 2026-11-28, "omnisphere fx as well?"): a rack preset, or one unit and its settings.
         return omnisphereFx(o, m.track(t.id) ?? t, s, action, args.slice(1).join(" "), a);
+      } else if (action === "omni") {
+        // Omnisphere's own controls by name (Leo 2026-11-28, "1-2" on its FX control): show, or set one.
+        return omniCmd(o, m.track(t.id) ?? t, s, args.slice(1), a);
+      } else if (action === "map" || action === "tweak") {
+        // The parameter map (Leo 2026-11-28, "do 2"): what each control does to the sound, measured; tweak uses it.
+        return action === "map" ? paramMap(o, m.track(t.id) ?? t, s, a) : tweak(o, m.track(t.id) ?? t, s, a);
       } else if (action === "patch") {
         // A Spectrasonics patch from the person's own library files, by name or by filters (Leo 2026-11-28).
         return spectrasonicsLoad(o, m.track(t.id) ?? t, s, args.slice(1).join(" "), a);
@@ -4236,6 +5867,9 @@ export const OPS: Record<string, Op> = {
       const t = isMain ? m.masterTrack()! : m.track(node)!;
       const fmt = (v: number) => Math.round(v * 1000) / 1000;
       const lineOf = (target: string) => (m.autoLane(node, target)?.pts ?? []).map((p) => `${bar(o, p.tick)}=${fmt(p.v)}`).join(" ");
+      // --like <profile> (Leo 2026-11-28, "add 6"): moves shaped by the profile's motion numbers, not copied: swells
+      // into its sections at its rate, a slow pan drift when it moves in pan, a tremolo at its rate when it has one.
+      if (typeof a.flags.like === "string") return autoLike(o, node, isMain ? "master" : node, t, String(a.flags.like));
       if (!spec) {
         o.readOnly = true;
         return [...m.autoLanes().values()].filter((l) => l.node === node && l.pts.length)
@@ -5140,7 +6774,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections; an .svg or .html animation goes into the project (same name again: updated in place)",
       "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add",
       "togeda patterns [<words>] [--kind drums|bass|chords] [--source s] [--fill] [--bpm n] [--all] | sources | fill <source> | clean <source> | repeats   material to place (pattern) or use in a score file: real drummers' takes and fills (Groove MIDI, CC BY 4.0, fetched on request) and parts saved by hand",
-      "togeda library [map <plug-in> | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--kind rack] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags; find by the library's own filters",
+      "togeda library [map <plug-in> | export <plug-in> --private [--with-tags] [--out dir] | import <file.jsonl.gz>… | fx-sounds <plug-in> <words…> | sound-map <plug-in> [--first] [--only words] [--max n] [--batch 6] | sounds <plug-in> <words…> [--role pad] [--max 5] | map-all <plug-in> | fx-vibes <plug-in> [--only words] | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--kind rack] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags; find by the library's own filters",
       "togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs",
       "togeda watch <project> --window [--once] [--timeout s] [--json]   the Togeda window live: the person's edits, comments, play, stop, the bar playing, selection",
       "togeda tui <project>   the project in the terminal: arrangement, mix, comments with the agent (ask Claude, pick its choices, keep or revert); live as the window or an agent edits",
@@ -5779,6 +7413,12 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     const dir = resolve(a.pos[0] ?? "");
     const name = String(a.flags.name ?? basename(dir));
     if (existsSync(dir) && readdirSync(dir).some((n) => n.endsWith(".togeda"))) throw new Error(`${dir} already has a project`);
+    // A folder the Togeda app keeps one of its songs in (its song-folders.json), even if empty now: the app writes there.
+    try {
+      const sf = JSON.parse(readFileSync(join(appData(), "song-folders.json"), "utf8")) as Record<string, { folder?: string; name?: string }>;
+      const taken = Object.values(sf).find((x) => x.folder && resolve(join(homedir(), "Music", "Togeda", x.folder)) === dir);
+      if (taken) throw new Error(`${dir} is where the Togeda app keeps its copy of "${taken.name ?? taken.folder}": pick another folder`);
+    } catch (e) { if ((e as Error).message.includes("Togeda app keeps")) throw e; }
     for (const sub of ["Audio Files", "Bounced Files", "Backups"]) mkdirSync(join(dir, sub), { recursive: true });
     const doc = new LoroDoc();
     genesis(doc, name);
@@ -6028,9 +7668,10 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
       });
     });
     const answer = async () => {
+        let args: string[] = [];
         try {
           const j = JSON.parse(body || "[]");
-          const args: string[] = Array.isArray(j) ? j.map(String) : (j.args ?? []).map(String);
+          args = Array.isArray(j) ? j.map(String) : (j.args ?? []).map(String);
           // From the launcher (client.mjs): its folder, so relative paths mean what they did there, and its agent's name.
           const was = { cwd: process.cwd(), agent: process.env.TOGEDA_AGENT, icon: process.env.TOGEDA_AGENT_ICON, thread: process.env.TOGEDA_THREAD };
           if (!Array.isArray(j) && typeof j.cwd === "string") process.chdir(j.cwd);
@@ -6046,7 +7687,9 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
             process.chdir(was.cwd); put("TOGEDA_AGENT", was.agent); put("TOGEDA_AGENT_ICON", was.icon); put("TOGEDA_THREAD", was.thread);
           }
         } catch (e) {
-          res.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end(`${e instanceof Error ? e.message : e}\n`);
+          // (--json asks for {ok: false, error} as when the command runs by itself.)
+          const msg = e instanceof Error ? e.message : String(e), asked = args.includes("--json");
+          res.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end(asked ? `${JSON.stringify({ ok: false, command: args[0], error: msg })}\n` : `${msg}\n`);
         }
     };
   });

@@ -954,10 +954,12 @@ on this computer yet.
 project (through Togeda's command line), the edit shows in the Comments
 panel as a thread under the agent's name: what it did and where ("Add Notes
 on Bass · Bass, bars 5–8"), with a pin on those bars. **Listen** loops those
-bars and plays them. **Before** and **After** switch what you hear (and see)
-between the bars as they were before the agent and with its edit, in place
-and without saving anything. **Revert** takes the edit back and **Keep**
-keeps it; either one clears the thread. Edit ›
+bars and plays them. **Before** and **After** switch what you hear between
+the project without the agent's edit and with it, like two takes: notes,
+levels, plug-ins and tempo alike, in place and without saving anything. Flip
+them while it plays; playback never stops. Changed notes show as they were
+too. **Revert** takes the edit back and **Keep** keeps it; either one clears
+the thread. Edit ›
 **Revert Last Agent Edit** reverts the newest one. Anything you changed after
 the agent stays as you left it, and **Cmd+Z** brings the agent's edit back.
 
@@ -970,6 +972,18 @@ thread again.
 The bars an agent changed are also tinted in its color on the tracks until
 you keep or revert them, so you know where to listen. An agent's edit never lands in the middle of what you're
 doing: while you drag something or type, it waits until you let go.
+
+**Keep playing while the agent works.** An agent's edit comes into the
+project as it plays, the way a collaborator's does: playback doesn't stop
+and nothing reloads. While it plays, the edit waits for the next bar line,
+so it lands on the beat. One that moves things (tempo, signature, sections,
+tracks, or where clips sit) waits for the start of the next section. The info
+bar says what's coming and from where, such as **Claude: Bass −6 dB, from
+bar 17**. When the project is stopped, the edit comes in at once.
+
+Your project is safe from a bad file. If the project file in its folder
+can't be read, or is another project's, Togeda leaves it as it is, says so,
+and stops saving there; the window keeps your project as it was.
 
 To ask an agent for a change, select bars on a track and add a comment
 ("busier here, stay in A minor"). The agent reads it, makes its edit and

@@ -355,6 +355,9 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e solo-sync-e2e
   run_e2e offline-history-e2e
   run_e2e song-merge-e2e
+  # Live agent edits (Leo 2026-11-28): an agent's edit while playing (muted) lands on the next bar, Before / After
+  # flips it, a corrupt or foreign project file never empties the song.
+  run_e2e live-agent-e2e
   run_e2e offline-project-e2e
   run_e2e share-copy-e2e
   run_e2e browser-e2e
@@ -409,6 +412,9 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
     run_e2e groove-bench  # togeda music's drum groove on songs with a known answer
     run_e2e tempo-bench   # the tempo finder on made-up takes (slips, swing, a change, drift) and ~/.togeda/tempo-takes.json
     run_e2e melody-bench  # togeda music's top line and motifs on tunes with a known answer
+    run_e2e hearing-bench # the measures that follow the ear (roughness in asper, tilt and bumps, loudness heard, consonance from notes) on sounds with a known answer
+    run_e2e techno-bench  # repetitive electronic music: changes on the phrase lines, breakdown, build and drop, the low end's timing, club level and very low bass
+    run_e2e vibe-bench    # the vibe read (space, character, tempo, layers, texture, harmony, words) on songs with a known answer
     run_e2e ear-bench     # togeda listen's transitions, monotony and onsets on a song with a known form
     run_e2e section-bench # section cuts found from the sound alone, on songs with known sections
   else
@@ -435,6 +441,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
   run_e2e sampler-test
   # Render torture: extreme MIDI projects bounced through togeda-render, each WAV checked (about 20 s).
   [ "$HEADLESS_OK" = 1 ] && run_e2e render-torture-test
+  [ "$HEADLESS_OK" = 1 ] && run_e2e sound-map-test   # kept Omnisphere chains read as new copies do (Mac with Omnisphere, about 1 min)
   # Plug-in torture: real AUs (Apple's, plus free ones if installed) through the headless host (about 1 min).
   [ "$HEADLESS_OK" = 1 ] && run_e2e plugin-torture-test
 fi
