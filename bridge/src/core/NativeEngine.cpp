@@ -814,6 +814,13 @@ void NativeEngine::play(int64_t from) {
 void NativeEngine::stop() {
     playCmd_.store(cmdMake(2, playGen_.fetch_add(1, std::memory_order_relaxed) + 1), std::memory_order_release);
 }
+bool NativeEngine::playingOrAsked() const {
+    const uint64_t pc = playCmd_.load(std::memory_order_acquire);
+    const int c = cmdOf(pc);
+    if (c == 2) return false;
+    if (c == 1 || c == 3 || c == 4) return true;
+    return playing_.load(std::memory_order_relaxed) != 0;
+}
 void NativeEngine::setTempo(double bpm, int num, int den) {
     if (std::isfinite(bpm) && bpm > 0) bpm_.store(bpm, std::memory_order_relaxed);
     if (num > 0 && den > 0) {

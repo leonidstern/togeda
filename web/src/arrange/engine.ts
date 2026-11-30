@@ -899,6 +899,12 @@ export class Engine {
     void (on ? c.suspend() : c.resume()).catch(() => {});
   }
 
+  /** Play (from `at`) or Stop that the Togeda app did itself on a key, in Native (./appKeys.ts). */
+  appDid(playing: boolean, at: number) {
+    if (!this.native) return;
+    if (playing) { this.from = at; this.playedAt = performance.now(); }
+    this.native.did(playing, at);
+  }
   stop() {
     if (!this.mod) return;
     if (this.native) { this.native.stop(); return; }

@@ -152,6 +152,14 @@ follow, add one line here in the same PR.
   the playhead exactly where it was heard in every key set (Leo 2026-11-30,
   "should be exact moment"); Control+N turns on Pro Tools' return to where
   play started. Point edits (split, paste, fades, trims) use the insert line while stopped.
+- Native keys in the Mac app (Leo 2026-11-30, "make shortcuts desktop native as well", "do it" on recs 1-4,
+  then "and 5"): the page keeps its keys and sends the app its key map, which Play keys it leaves free and where
+  Play starts (arrange/appKeys.ts); the app plays and stops Native itself on those keys and tells the page
+  (bridge `keyPlay`/`keyStop`, App.mm "Keys in the app"); Togeda's keys run from plug-in windows, helpers'
+  included, except arrows, Tab, Esc, Delete, Cut/Copy/Paste/Select All and anything while a plug-in text field
+  types (mac/Keys.h); keys from System Settings › App Shortcuts for Togeda's menu items replace that command's
+  keys (`userKeys`). Set Loop Start / Set Loop End are I / O (Live has none; picture editors' in and out).
+  Windows keeps the page's keys for now.
 - Tab switches Arrangement and Session View in every key set (Leo
   2026-11-28, "tab switch to session view"); Pro Tools' Tab to Transients is
   on Option+→ (Option+Tab still goes back). A control someone tabbed to keeps

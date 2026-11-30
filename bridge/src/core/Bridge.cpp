@@ -1441,6 +1441,24 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 //   drops: {over, plugins, disk}}: dropouts heard since the last state while playing: the Mac's
 //   overloads (cycles out of time), plug-in blocks back late, frames of long files not read in time
 
+#if DAW_BRIDGE_NATIVE
+bool Bridge::keyStop(int64_t& at) {
+    if (!native_ || !native_->playingOrAsked()) return false;
+    native_->stop();
+    at = native_->position();
+    return true;
+}
+bool Bridge::keyPlay(int64_t from, double bpm, int num, int den) {
+    if (!native_ || from < 0 || from > kMaxFrames53) return false;
+    native_->setTempo(bpm, num, den);
+    native_->play(from);
+    return true;
+}
+#else
+bool Bridge::keyStop(int64_t&) { return false; }
+bool Bridge::keyPlay(int64_t, double, int, int) { return false; }
+#endif
+
 #if !DAW_BRIDGE_NATIVE
 bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json&) {
     if (t.rfind("native", 0) != 0) return false;

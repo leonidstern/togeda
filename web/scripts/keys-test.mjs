@@ -19,6 +19,19 @@ const load = async (mac) => {
   try { return await import(tmp.href); } finally { rmSync(tmp); }
 };
 const mac = await load(true), win = await load(false);
+// The Togeda app's copy of the keys (src/arrange/appKeys.ts, bridge/src/mac/Keys.h).
+const appSrc = readFileSync(new URL("../src/arrange/appKeys.ts", import.meta.url), "utf8");
+const appKeys = await (async () => {
+  const { code: c } = await transformWithEsbuild(appSrc, "appKeys.ts", { loader: "ts", format: "esm" });
+  const tmp = new URL("./.keys-test-app.mjs", import.meta.url);
+  writeFileSync(tmp, c);
+  try { return await import(tmp.href); } finally { rmSync(tmp); }
+})();
+ok("App: modifiers in the app's order", appKeys.appCombos("Shift+Alt+Mod+L")[0] === "Mod+Alt+Shift+L", appKeys.appCombos("Shift+Alt+Mod+L")[0]);
+ok("App: ? is Shift+/", appKeys.appCombos("?")[0] === "Shift+/");
+ok("App: = with or without Shift", appKeys.appCombos("Mod+=").join(" ") === "Mod+= Mod+Shift+=");
+ok("App: an App Shortcuts key wins", appKeys.withUserKeys(["Space", "Num0"], "play", { play: "F5" }).join() === "F5"
+  && appKeys.withUserKeys(["F5", "Mod+F5"], "other", { play: "F5" }).join() === "Mod+F5");
 const ev = (code, m = {}) => ({ code, key: m.key ?? "", metaKey: !!m.meta, ctrlKey: !!m.ctrl, altKey: !!m.alt, shiftKey: !!m.shift });
 
 // Modifiers
@@ -101,6 +114,20 @@ for (const isMac of [true, false]) {
         if (owner.has(norm(k))) ok(`${os} ${set}: ${k} belongs to one command`, false, `${owner.get(norm(k))} and ${id}`);
         owner.set(norm(k), id);
       }
+    }
+    if (isMac) {
+      // The app's key map: each key a command's, and the key as the page would see it pressed matches it.
+      const appOwner = new Map();
+      for (const [id, keys] of keysById)
+        for (const k of keys) {
+          if (k === "?") continue; // wherever the layout puts it
+          if (!mac.matches(appKeys.fakeKey(k), k)) ok(`App ${set}: ${k} pressed matches itself`, false, id);
+          for (const a of appKeys.appCombos(k)) {
+            if (appOwner.has(a) && appOwner.get(a) !== id) ok(`App ${set}: ${a} belongs to one command`, false, `${appOwner.get(a)} and ${id}`);
+            appOwner.set(a, id);
+          }
+        }
+      ok(`App ${set}: ${appOwner.size} keys in the app's words`, true);
     }
     // Add Comment (collab.ts) and History are keys too: C, or Shift+C in the Logic set.
     for (const [k, id] of [[set === "Logic" ? "Shift+C" : "C", "add-comment"], ["Alt+H", "history"]]) {

@@ -595,6 +595,11 @@ bool outsideScheme(NSURL* u) {
                  completionHandler:nil];
 }
 
+- (void)appEvent:(NSDictionary*)event {
+    [_front.web evaluateJavaScript:[NSString stringWithFormat:@"window.togedaApp&&window.togedaApp.event(%@)", json(event)]
+                 completionHandler:nil];
+}
+
 // A newer Togeda is served: every awake tab loads it (asleep ones get it when they wake).
 - (void)reloadPage {
     for (WKWebView* w in self.pages) [w reload];
@@ -663,7 +668,7 @@ bool outsideScheme(NSURL* u) {
     if ([t hasPrefix:@"tab"]) return [self tabMessage:t msg:msg from:from];
     // The menu bar, the keyboard and the window are the front tab's; a tab behind keeps quiet.
     if (!front && ([t isEqualToString:@"menus"] || [t isEqualToString:@"editing"] || [t isEqualToString:@"dragWindow"] ||
-                   [t isEqualToString:@"zoomWindow"]))
+                   [t isEqualToString:@"zoomWindow"] || [t isEqualToString:@"keyMap"] || [t isEqualToString:@"keyState"]))
         return;
     if ([t isEqualToString:@"hello"]) {
         NSString* v = [_host studioPendingUpdate];
@@ -679,6 +684,10 @@ bool outsideScheme(NSURL* u) {
         if (u && outsideScheme(u)) [NSWorkspace.sharedWorkspace openURL:u];
     } else if ([t isEqualToString:@"menus"]) {
         if ([msg[@"menus"] isKindOfClass:NSArray.class]) [_host studioMenus:msg[@"menus"]];
+    } else if ([t isEqualToString:@"keyMap"]) {
+        if ([msg[@"keys"] isKindOfClass:NSArray.class]) [_host studioKeyMap:msg[@"keys"]];
+    } else if ([t isEqualToString:@"keyState"]) {
+        [_host studioKeyState:msg];
     } else if ([t isEqualToString:@"editing"]) {
         [_host studioEditing:[msg[@"on"] isKindOfClass:NSNumber.class] && [msg[@"on"] boolValue]];
     } else if ([t isEqualToString:@"dragWindow"]) {

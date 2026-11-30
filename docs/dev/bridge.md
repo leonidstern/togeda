@@ -825,6 +825,32 @@ page checks and a fallback to the page's own way:
 - **Main's meters** (22) were already the app's in Native (`nativeMeters`);
   engine.ts `peak()` no longer answers 0 while the web engine isn't loaded.
 
+## Keys in the app (Leo 2026-11-30, "make shortcuts desktop native as well", recs 1, 2, 3 and 5)
+
+The page keeps its keys (main.tsx "Keyboard"); the Mac app gets a copy so it can act without waiting for it.
+
+- **The page's side** (`web/src/arrange/appKeys.ts`, `web/src/app.ts` `setKeyMap`/`setKeyState`): `keyMap
+  {keys: [[combo, id], ...]}` for the key set in use, combos in the app's words (modifiers Mod, Ctl, Alt, Shift in
+  that order; `?` is `Shift+/`, `=` both ways), sent with the menus; `keyState {take, free, cue}` four times a
+  second and on focus, pointer and key changes: `take` (Native, no recording, preview, listen view or drag),
+  `free` (Play's keys no field, list, roll, Session View or the Space hand needs now), `cue` (where Play starts,
+  as playFromCursor: `{from, bpm, num, den}`, null while playing). Only the front tab's count (Studio.mm).
+- **Play and Stop** (App.mm `keyDown:`, `keyTransport`): a local key monitor in the app sees Play's keys in the
+  Togeda window first; with `take` and the key `free` it calls `Bridge::keyStop` (stops Native, gives the frame
+  it had played to) or `keyPlay` (cue's place and tempo) and sends the page `event {t: "transport", did, at}`;
+  the page then does the rest of togglePlay without the engine (`appTransport`, `Engine.appDid`): Stop's place
+  is where `at` was heard. Otherwise the key goes to the page as before.
+- **Plug-in windows**: in the app's own plug-in windows the monitor runs Togeda's keys (`pluginKey:`) unless a
+  text field there types, Cmd chords go to the menu bar as before, and arrows, Tab, Esc and Delete stay the
+  plug-in's (`Keys.h pluginKeepsKey`). Helpers get the keys to hand back (`setPluginHelperKeys`, message
+  `keys`; not Cut, Copy, Paste, Select All or Cmd+W) and send `{t: "key", combo, repeat}` (no `inst`) to the
+  app's reader, which calls `onPluginHelperKey`.
+- **App Shortcuts** (`readUserKeys`): NSUserKeyEquivalents' entries for the page's menu items (by name or menu
+  path) go to the page as `event {t: "userKeys", keys: {id: combo}}`; `withUserKeys` makes that the command's
+  only key and takes it from any other. Read when the menus change and when the app comes to the front. A
+  rebound key without Cmd goes straight to the window (`sendEvent:`), never through the menu, so fields type.
+- `Keys.h` names a key press as the page does (US key places, keypad as Num0…NumEnter, Delete for both deletes).
+
 ## Drum kits in AUSampler (Leo 2026-11-30, sample cutting pick 5)
 
 A Togeda kit is Apple's AUSampler (`AU:aumu:samp:appl`) whose state is an XML

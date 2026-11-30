@@ -265,14 +265,27 @@ function Position({ wide }: { wide: boolean }) {
 /** Loop start and length in bars.beats.sixteenths, as Live's loop fields:
  * type them, drag them (a bar per 8 px, Shift a sixteenth), wheel or arrow them. */
 function LoopField({ which }: { which: "start" | "length" }) {
-  const { model, st, act } = useApp();
+  const app = useApp();
+  const { model, st, act } = app;
   const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
   const L = st.loop, has = L.e > L.s, len = which === "length";
   const value = !has ? (len ? 4 * tpb : 0) : len ? L.e - L.s : L.s;
   // The loop is this browser's own setting with no undo step, so it follows the field as it moves.
   const set = (v: number) => { const s = len ? (has ? L.s : 0) : v, n = len ? v : has ? L.e - L.s : 4 * tpb; act.setLoop(s, s + n); };
+  // Set Loop Start / Set Loop End at the insert line (Leo 2026-11-30, "start loop end loop should have shortcut there like
+  // in live"): in the text bar and a right-click away, with their keys.
+  const keys = `Set Loop Start ${keyOf(app.commands, "loop-start")} · Set Loop End ${keyOf(app.commands, "loop-end")}`;
+  const run = (id: string) => app.commands.find((c) => c.id === id)?.run();
   return (
-    <Tip text={len ? "Loop Length: how long the loop is, in bars.beats.sixteenths. Drag up or down, scroll or type." : "Loop Start: where the loop begins, in bars.beats.sixteenths. Drag up or down, scroll or type."}>
+    <span className="contents" onContextMenu={(e) => {
+      e.preventDefault();
+      act.openMenu(e.clientX, e.clientY, [
+        { id: "loop-start", label: "Set Loop Start", keys: keyOf(app.commands, "loop-start"), run: () => run("loop-start") },
+        { id: "loop-end", label: "Set Loop End", keys: keyOf(app.commands, "loop-end"), run: () => run("loop-end") },
+        { id: "loop-on", label: "Loop Playback", keys: keyOf(app.commands, "loop"), checked: L.on, run: () => run("loop") },
+      ]);
+    }}>
+    <Tip text={len ? `Loop Length: how long the loop is, in bars.beats.sixteenths. Drag up or down, scroll or type. ${keys}` : `Loop Start: where the loop begins, in bars.beats.sixteenths. Drag up or down, scroll or type. ${keys}`}>
       <ScrubField id={`loop-${which}`} label={len ? "Loop length, bars.beats.sixteenths" : "Loop start, bars.beats.sixteenths"}
         value={value} digits={0} min={len ? beat / 4 : 0} max={tpb * 9999} step={tpb} fine={beat / 4} perPx={tpb / 8} dragStep={tpb}
         format={(t) => (len ? fmtBars(t, tpb, beat, true) : model.barsText(t))} parse={(s) => (len ? parseBars(s, tpb, beat, true) : model.parseBarsText(s))}
@@ -280,6 +293,7 @@ function LoopField({ which }: { which: "start" | "length" }) {
           !L.on && "text-text2")}
         onSet={set} onLive={set} />
     </Tip>
+    </span>
   );
 }
 

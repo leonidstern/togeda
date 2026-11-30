@@ -276,6 +276,30 @@ An item that can't run now is grey. Shortcuts follow your key set: Cmd
 shortcuts are in the shortcut column, and single keys are written beside the
 name.
 
+### Keys that answer at once
+
+**Play the moment you press.** In the Togeda app, **Space** and your key
+set's other Play keys start and stop the sound right away, even while Togeda
+is busy opening a project or making a long edit. Stop leaves the playhead
+exactly where you heard it.
+
+**Your keys in plug-in windows.** With a plug-in's window in front, Space,
+Play and the rest of your key set still run Togeda, as in Logic and Live. The
+plug-in keeps the arrow keys, Tab, Esc and Delete, and every key while you
+type in one of its fields. Cut, Copy and Paste stay the plug-in's too.
+
+**Make any shortcut your own.** Every item in Togeda's menus can get a key
+of your choosing, the Mac's way:
+
+1. Open **System Settings › Keyboard › Keyboard Shortcuts › App Shortcuts**.
+2. Click **+**, pick **Togeda**, and type the menu item's name exactly as the
+   menu shows it, such as **Set Loop Start**.
+3. Press the key you want, with or without Cmd, and click **Done**.
+
+The new key shows in the menu and in **Keyboard Shortcuts** (**Cmd+/**), works
+in the window and in plug-in windows, and takes over from the key set's key
+for that item. A key without Cmd never stops you typing in a text field.
+
 **Cmd+Shift+W** closes the window, and Togeda keeps running, so plug-ins
 keep working in your browser. The Dock icon or **Window › Togeda**
 (**Cmd+0**) opens it again, with your tabs. **Cmd+Q** quits. With **Open at
