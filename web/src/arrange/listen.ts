@@ -76,35 +76,46 @@ export class ListenPlayer {
     this.audio.addEventListener("error", () => { if (this.mix) void this.reopen(); });
   }
 
-  /** The newest mix, or a named version's (Versions › Listen). */
-  async load(version?: string): Promise<void> {
+  /** Counts loads: only the last one asked for changes what plays. */
+  private serial = 0;
+  /** The newest mix, or a named version's (Versions › Listen). False when a later load took over. */
+  async load(version?: string): Promise<boolean> {
+    const n = ++this.serial;
     try {
       const r = await api(`/v1/projects/${this.project}/mix${version ? `?version=${version}` : ""}`, { project: this.project, schema: newestMixReply });
-      if (version && !r.mix) return; // that version has no mix (any more): the one playing stays
-      if (this.mix) { this.audio.pause(); this.audio.removeAttribute("src"); this.problem = ""; }
+      if (n !== this.serial) return false;
+      if (version && !r.mix) return false; // that version has no mix (any more): the one playing stays
+      if (this.mix) { this.audio.pause(); this.audio.removeAttribute("src"); }
+      this.problem = "";
+      this.resume = null;
       this.mix = r.mix;
       if (r.mix) {
         const b = atob(r.mix.peaks);
         this.peaks = Float32Array.from(b, (c) => c.charCodeAt(0) / 255);
         const url = await this.pipe.streamUrl(r.mix.hash);
+        if (n !== this.serial) return false;
         if (url) this.audio.src = url;
         else this.problem = "The mix can't be played: it isn't readable for you.";
       }
     } catch (e) {
+      if (n !== this.serial) return false;
       console.warn("listen mix", e);
       this.problem = "Couldn't load the mix. Check your connection and reload the page.";
     }
     this.loaded = true;
     this.changed.bump();
+    return true;
   }
 
   private reopenAt = 0;
   private async reopen(): Promise<void> {
     if (!this.mix || Date.now() - this.reopenAt < 10_000) return; // once in a while, not a loop on a file that can't play
     this.reopenAt = Date.now();
+    const n = this.serial, hash = this.mix.hash;
+    const url = await this.pipe.streamUrl(hash).catch(() => null);
+    if (!url || n !== this.serial) return; // another mix was picked meanwhile
     this.resume = { t: this.audio.currentTime, play: false };
-    const url = await this.pipe.streamUrl(this.mix.hash).catch(() => null);
-    if (url) this.audio.src = url;
+    this.audio.src = url;
   }
 
   duration(): number { return this.mix?.duration ?? 0; }

@@ -766,7 +766,7 @@ function Versions({ c }: { c: Collab }) {
             {!v.waiting && <div className="acts flex gap-1.5 justify-end">
               {/* The listen view plays the mix the Togeda app made of it (B4). */}
               {LISTEN && v.mix && <Push small data-version-listen={v.id} data-info="Listen to the mix of this version"
-                onPress={() => { const p = LISTEN!; void p.load(v.id).then(() => p.play()); }}>Listen</Push>}
+                onPress={() => { const p = LISTEN!; void p.load(v.id).then((mine) => { if (mine) p.play(); }); }}>Listen</Push>}
               <a className={cx(pushClass({ small: true }), "no-underline inline-flex items-center")} href={c.previewUrl(v.id)}>Preview</a>
               {c.canEditProject() && <Push small data-restore={v.id} onPress={() => c.restore(v.id)}>Restore</Push>}
               {c.canEditProject() && (

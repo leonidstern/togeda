@@ -145,7 +145,7 @@ export type CollabHooks = {
   /** Once the project's info arrives: whether this person can edit it. */
   roleKnown?: (edits: boolean) => void;
   /** A named version reached the server (not one kept for later offline): the Togeda app makes its mix (B4). */
-  versionSaved?: (id: string, name: string) => void;
+  versionSaved?: (project: string, id: string, name: string) => void;
 };
 
 export type Here = {
@@ -1331,7 +1331,15 @@ export async function mountCollab(h: CollabHooks) {
     return { id: `waiting:${i.id}`, kind: "named", name: b.name, note: null, summary: "", at: b.at, authors: [], waiting: isLocalProject(project) ? "local" : "network" };
   });
   const unwaiting = outboxChanged.subscribe(() => { c.versions = [...waitingVersions(), ...fetched]; h.changed(); });
-  const unsent = onOutboxSent((i) => { if (i.kind === "version" && i.project === project) void loadVersions(); });
+  const unsent = onOutboxSent((i) => {
+    if (i.kind !== "version" || i.project !== project) return;
+    void loadVersions();
+    // A version that waited only a moment (another call was on its way) still gets its mix; one saved offline long
+    // ago doesn't: the project has moved on since.
+    const b = i.body as { id?: unknown; name?: unknown; at?: unknown; kind?: unknown };
+    if (b.kind === "named" && typeof b.id === "string" && typeof b.name === "string" && typeof b.at === "number" && Date.now() - b.at < 120_000)
+      h.versionSaved?.(project, b.id, b.name);
+  });
   life.signal.addEventListener("abort", () => { unsent(); unwaiting(); });
 
   // Save Version marks the song exactly as it is here and now (its version
@@ -1353,7 +1361,7 @@ export async function mountCollab(h: CollabHooks) {
       if (!quiet) h.toast(now ? `Saved version “${name}”.` : `Saved version “${name}” here. It goes up when you're online.`);
     } catch (e) { console.warn(e); h.toast("Couldn't save the version."); }
     await loadVersions();
-    if (now) h.versionSaved?.(id, name);
+    if (now) h.versionSaved?.(project, id, name);
     return now ? id : null;
   }
 

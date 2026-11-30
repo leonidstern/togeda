@@ -7786,15 +7786,25 @@ async function makeMix(step: (text: string, done: number) => void, signal: Abort
 // so browsers' listen view plays the newest and Versions › Listen each one. Send for Review's mix goes on its
 // version on the server. A browser's editor makes none: it plays tracks without their plug-ins.
 
-/** Mixes being made, one at a time, after a review being sent. */
-let versionMixes: Promise<void> = Promise.resolve();
-function versionMix(id: string, name: string): void {
-  if (!inApp || REVIEW || LISTEN || version || !canEdit() || isLocalProject(project) || !model.clips().length) return;
-  const pid = project;
-  versionMixes = versionMixes.then(async () => {
+/**
+ * One mix at a time, for a review or a version: the export render takes one job (withExportEngine) and the toolbar
+ * shows one. Resolves with the release.
+ */
+let mixSlot: Promise<void> = Promise.resolve();
+function takeMixSlot(): Promise<() => void> {
+  let release!: () => void;
+  const mine = new Promise<void>((ok) => { release = ok; });
+  const before = mixSlot;
+  mixSlot = before.then(() => mine);
+  return before.then(() => release);
+}
+
+function versionMix(pid: string, id: string, name: string): void {
+  // The project it was saved in, still open: another one opened meanwhile renders something else.
+  if (pid !== project || !inApp || REVIEW || LISTEN || version || !canEdit() || isLocalProject(project) || !model.clips().length) return;
+  void takeMixSlot().then(async (release) => {
     const c = collab;
-    if (!c || project !== pid) return;
-    while (sendingReviews) await new Promise((ok) => setTimeout(ok, 1000)); // the toolbar shows one job
+    if (!c || project !== pid) { release(); return; }
     const ctl = new AbortController();
     const step = (text: string, done: number) => c.setReviewJob({ text: `${name}: ${text}`, done, cancel: () => ctl.abort() });
     sendingReviews++;
@@ -7814,6 +7824,7 @@ function versionMix(id: string, name: string): void {
     } finally {
       sendingReviews--;
       c.setReviewJob(null);
+      release();
     }
   });
 }
@@ -7840,7 +7851,8 @@ if (inApp && !REVIEW && !LISTEN && !version) {
 let sendingReviews = 0;
 async function sendReview(o: Parameters<ReviewSender["send"]>[0]) {
   sendingReviews++;
-  try { await sendReviewIn(o); } finally { sendingReviews--; }
+  const release = await takeMixSlot(); // after a version's mix being made
+  try { await sendReviewIn(o); } finally { sendingReviews--; release(); }
 }
 async function sendReviewIn(o: Parameters<ReviewSender["send"]>[0]) {
   if (!collab) throw new Error("sharing isn't ready yet");
@@ -8943,7 +8955,7 @@ const collabHooks = (): Parameters<typeof mountCollab>[0] => ({
   pauseSong: () => { if (engine.playing()) togglePlay(); },
   changed: () => ui.bump(),
   // A client listening in reads minutes and seconds, not bars (the scenario run, 2026-10-28).
-  versionSaved: (id, name) => versionMix(id, name),
+  versionSaved: (pid, id, name) => versionMix(pid, id, name),
   roleKnown: (edits) => { if (!edits && !clockChosen && !REVIEW) { st.clock = "time"; clockChosen = true; invalidate(false); } },
   rows: () => rows,
   hit: (x, y) => {

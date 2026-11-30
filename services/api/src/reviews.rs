@@ -439,8 +439,8 @@ pub async fn newest_mix(
              'by', (select {DISPLAY} from users u where u.id = v.mix_by)), v.mix_at
            from versions v where v.project = $1::uuid and v.mix is not null
              and ($2::uuid is null or v.id = $2::uuid)
-             -- A review's version has the review's mix: the review's row says it, with its v<n>.
-             and ($2::uuid is not null or not exists (select 1 from reviews r where r.version = v.id))
+             -- A review's version with the review's own mix: the review's row says it, with its v<n>.
+             and ($2::uuid is not null or not exists (select 1 from reviews r where r.version = v.id and r.mix = v.mix))
          ) m order by at desc limit 1"
     ))
     .bind(&project)
