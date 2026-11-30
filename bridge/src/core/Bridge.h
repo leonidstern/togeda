@@ -290,7 +290,8 @@ private:
         bool read = false;  // a picture read (pictureRead): runs beside an export
     };
     std::map<int, ExportRun> exports_;
-    std::map<std::string, fs::path> picked_;  // file name -> where it is (picked())
+    std::map<std::string, fs::path> picked_;  // "<project>/<file name>" (or the name alone) -> where it is (picked())
+    std::map<int, std::set<fs::path>> parts_;  // a connection's exportSave files still coming (.part)
     void loadPicked();
     int nextExport_ = 1;
     bool handleExport(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);

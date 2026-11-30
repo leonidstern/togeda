@@ -608,7 +608,8 @@ void Bridge::picked(const std::vector<fs::path>& files) {
     for (const auto& f : files) {
         std::error_code ec;
         if (!isMovie(f) || !fs::is_regular_file(f, ec)) continue;
-        picked_[u8(f.filename())] = f;
+        // Kept per project (the window's, when one is open), so two projects' Cut.mov stay apart.
+        picked_[songProject_.empty() ? u8(f.filename()) : songProject_ + "/" + u8(f.filename())] = f;
         any = true;
     }
     if (!any) return;
@@ -771,6 +772,11 @@ void Bridge::onClose(Connection::Ptr c) {
     if (nativeConn_ == c->id) nativeOff();  // the window closed: the native engine stops
     for (auto& [id, e] : exports_)          // ... and so do its exports
         if (e.conn == c->id) e.cancel->store(true);
+    if (const auto p = parts_.find(c->id); p != parts_.end()) {  // ... and its unfinished saves
+        std::error_code ec;
+        for (const auto& f : p->second) fs::remove(f, ec);
+        parts_.erase(p);
+    }
     if (uploadsPausedBy_ == c->id) {         // ... and uploads go on without it
         uploadsPausedBy_ = 0;
         if (uploads_) uploads_->setPaused(false);
@@ -1799,7 +1805,8 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         std::error_code ec;
         if (!directlyIn(dir, file)) {
             // A video the person picked in the app's panel (Add Video in the window, rec 7), wherever it is.
-            const auto it = picked_.find(name);
+            auto it = picked_.find(project + "/" + name);
+            if (it == picked_.end()) it = picked_.find(name);  // picked with no project open
             if (it == picked_.end() || !fs::is_regular_file(it->second, ec) || !isMovie(it->second)) return send(s, r), true;
             file = it->second;
         }
@@ -2430,14 +2437,22 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
             std::ofstream f(part, std::ios::binary | std::ios::app);
             f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
             f.close();
-            if (!f) return fail("write", "Couldn't write " + name + ": is the disk full?");
+            if (!f) {
+                fs::remove(part, ec);
+                parts_[s.conn->id].erase(part);
+                return fail("write", "Couldn't write " + name + ": is the disk full?");
+            }
+            parts_[s.conn->id].insert(part);  // removed if the window goes before the last piece
         }
         json r = {{"t", "exportSaved"}, {"req", req}, {"offset", uint64_t(offset) + data.size()}};
         if (!into.empty()) r["folder"] = into;
         if (offset + double(data.size()) >= size) {
             const fs::path to = dir / fs::u8path(freeName(dir, name));
             fs::rename(part, to, ec);
-            if (ec) return fail("write", "Couldn't put " + name + " in place.");
+            const bool placed = !ec;
+            if (!placed) fs::remove(part, ec);
+            parts_[s.conn->id].erase(part);
+            if (!placed) return fail("write", "Couldn't put " + name + " in place.");
             Offer o{randomHex(12), "bounce", u8(to.filename()), to};
             offers_[o.token] = o;
             r["done"] = true;
@@ -2455,6 +2470,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         fs::create_directories(dir, ec);
         std::ofstream f(dir / fs::u8path(name), std::ios::binary | std::ios::trunc);
         f << text;
+        f.close();  // a flush that fails shows here
         if (!f) return fail("write", "Couldn't write " + name + ".");
         return send(s, {{"t", "exportNoted"}, {"req", req}}), true;
     }
@@ -2657,9 +2673,10 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
                     if (why.empty()) done["m4a"] = {{"name", u8(to.filename())}, {"path", u8(to)}, {"size", uint64_t(fs::file_size(to, ec))}};
                     else done["m4aError"] = why;
                 }
-        onMain([this, conn, id, done, toAudio, project, job = std::move(job)]() mutable {
+        onMain([this, conn, id, done, toAudio, project, cancel, job = std::move(job)]() mutable {
             exports_.erase(id);
             if (toAudio) {
+                if (!done.contains("error") && cancel->load()) done["error"] = "cancelled";  // a Cancel (or a closed window) after the render
                 if (!done.contains("error"))
                     for (auto& f : done["files"]) {
                         std::string error;
@@ -2709,6 +2726,7 @@ bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, 
     auto job = std::make_shared<ProcessJob>();
     const std::string hash = str(msg, "hash", 64);
     job->file = songs_->audioFile(project, hash);
+    if (!job->file.empty() && !inAudioFiles(job->file.parent_path(), job->file)) job->file.clear();
     if (job->file.empty())
         return send(s, {{"t", "exportDone"}, {"req", req}, {"job", 0}, {"error", "missing"}, {"missing", json::array({hash})}, {"files", json::array()}}), true;
     const std::string track = str(msg, "chain", 200);
@@ -2757,8 +2775,9 @@ bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, 
         std::string hash;
         if (!out.error.empty()) done["error"] = out.error;
         else hash = sha256File(job->out, cancel.get());
-        onMain([this, conn, id, done, project, dir, hash, out, job = std::move(job)]() mutable {
+        onMain([this, conn, id, done, project, dir, hash, out, cancel, job = std::move(job)]() mutable {
             exports_.erase(id);
+            if (!done.contains("error") && cancel->load()) done["error"] = "cancelled";
             if (!done.contains("error")) {
                 std::string error;
                 const fs::path at = songs_ ? songs_->placeAudio(project, job->out, hash, u8(job->out.filename()), error) : fs::path();

@@ -158,7 +158,9 @@ export async function tracksInApp(d: { bridge: BridgeClient; engine: Engine; mod
     if (done.error === "cancelled" || signal?.aborted) throw new Error("cancelled");
     if (done.error === "missing") return null;
     if (done.error) throw new Error(`${BRIDGE_START} couldn't render it: ${done.error}.`);
-    return await readMade(bridge, done, done.frames ?? 0);
+    const made = await readMade(bridge, done, done.frames ?? 0);
+    if (signal?.aborted) throw new Error("cancelled"); // canceled while it was read back: not used
+    return made;
   } finally {
     for (const id of loaded) bridge.unloadPrint(id);
   }
@@ -188,7 +190,9 @@ export async function processInApp(bridge: BridgeClient, model: Model, o: {
     if (done.error === "cancelled" || signal?.aborted) throw new Error("Render canceled.");
     if (done.error === "missing") return null;
     if (done.error) throw new Error(`${BRIDGE_START} couldn't render it: ${done.error}.`);
-    return (await readMade(bridge, done, 0))[0] ?? null;
+    const made = (await readMade(bridge, done, 0))[0] ?? null;
+    if (signal?.aborted) throw new Error("Render canceled.");
+    return made;
   } finally {
     bridge.unloadPrint(id);
   }
@@ -216,20 +220,30 @@ function pieceBase64(part: Blob): Promise<string> {
 
 /**
  * Files into Bounced Files, or with `folder` into a new folder there (a free name: "Song stems 2" when taken).
- * Resolves with the names they got, their tokens (Show in Finder) and the folder's name.
+ * Resolves with the names they got, their tokens (Show in Finder) and the folder's name. All or nothing: on a
+ * failure, a Cancel (`signal`) or another project opened meanwhile, the files it saved go again and it throws.
  */
-export async function saveToBounced(bridge: BridgeClient, files: { name: string; data: Blob }[], folder?: string):
+export async function saveToBounced(bridge: BridgeClient, files: { name: string; data: Blob }[], folder?: string, signal?: AbortSignal):
   Promise<{ folder: string | null; saved: { name: string; token: string }[] }> {
   let into = folder ?? "";
+  const project = bridge.projectId;
   const saved: { name: string; token: string }[] = [];
-  for (const [i, f] of files.entries()) {
-    const size = f.data.size;
-    for (let offset = 0; offset === 0 || offset < size; offset += PIECE) {
-      const r = await bridge.exportSave({ project: bridge.projectId, folder: into || undefined, fresh: !!into && i === 0 && offset === 0,
-        name: f.name, offset, size, data: await pieceBase64(f.data.slice(offset, offset + PIECE)) });
-      if (r.folder) into = r.folder;
-      if (r.done) { saved.push({ name: r.name ?? f.name, token: r.token ?? "" }); break; }
+  try {
+    for (const [i, f] of files.entries()) {
+      const size = f.data.size;
+      for (let offset = 0; offset === 0 || offset < size; offset += PIECE) {
+        if (signal?.aborted) throw new Error("cancelled");
+        if (bridge.projectId !== project) throw new Error("Another project was opened during the export.");
+        const r = await bridge.exportSave({ project, folder: into || undefined, fresh: !!into && i === 0 && offset === 0,
+          name: f.name, offset, size, data: await pieceBase64(f.data.slice(offset, offset + PIECE)) });
+        if (r.folder) into = r.folder;
+        if (r.done) { saved.push({ name: r.name ?? f.name, token: r.token ?? "" }); break; }
+      }
     }
+  } catch (e) {
+    const tokens = saved.map((s) => s.token).filter(Boolean);
+    if (tokens.length) bridge.send({ t: "exportDiscard", tokens });
+    throw e;
   }
   return { folder: into || null, saved };
 }

@@ -213,11 +213,14 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
             const double len = CMTIME_IS_NUMERIC(dur) ? CMTimeGetSeconds(dur) : 1.0 / j.fps;
             shownUntil = std::max(shownUntil, int64_t(std::llround((t + len) * j.fps)) - j.first);
             CVImageBufferRef image = CMSampleBufferGetImageBuffer(s);
-            if (n < made || !image) {  // before the stretch, or a repeat
+            // Before the stretch: skipped. A frame whose slot is already made still becomes the picture the next
+            // slots show (a variable rate: two frames rounding to one slot), so it is drawn but not written.
+            const bool late = n < made && made > 0;
+            if ((n < made && !late) || !image) {
                 CFRelease(s);
                 continue;
             }
-            if (have)
+            if (have && !late)
                 while (made < n && made < j.count && slot(made)) ++made;
             // This frame, scaled into the picture.
             CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
@@ -230,6 +233,7 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
             CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
             CFRelease(s);
             have = true;
+            if (late) continue;
             while (made <= n && made < j.count && slot(made)) ++made;  // its own slot (the first also fills any before it)
             const double p = double(made) / double(j.count);
             if (p - lastTold > 0.01) progress(std::min(0.99, lastTold = p));

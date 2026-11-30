@@ -62,6 +62,8 @@ function save(ctx: ExportContext, o: ExportOptions, addMix: boolean, target: num
 const clock = (sec: number) => `${Math.floor(sec / 60)}:${(sec % 60).toFixed(1).padStart(4, "0")}`;
 const mb = (bytes: number) => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 const list = (names: string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+/** A save into Bounced Files the person canceled (deliver, deliverOne): nothing more to show. */
+const CANCELED = Symbol("canceled");
 /** Loudness targets for a video's mix (integrated LUFS), or Off. */
 const TARGETS: [number, string, string][] = [[-24, "−24", "ATSC A/85 (US broadcast)"], [-23, "−23", "EBU R128 (European broadcast)"],
   [-16, "−16", "Apple Music and podcasts"], [-14, "−14", "YouTube and streaming"]];
@@ -259,26 +261,41 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const BURN_SIZE = { small: 0, medium: 1, large: 2 } as const;
 
   // In the Togeda window what the page makes goes straight into Bounced Files (rec 5), else it downloads (`fallback`).
+  // Saving is part of the export: Cancel stops it, leaves nothing behind and downloads nothing (CANCELED).
+  const saving = async <T,>(save: (signal: AbortSignal) => Promise<T>): Promise<T | null | typeof CANCELED> => {
+    const ctl = abort.current = new AbortController();
+    try { return await save(ctl.signal); }
+    catch { if (!ctl.signal.aborted) return null; } // the app couldn't: a download instead
+    finally { if (abort.current === ctl) abort.current = null; }
+    setStage("setup");
+    setDetail(<div className={warn}>Export canceled.</div>);
+    return CANCELED;
+  };
   // Resolves with the line that says where it went.
-  const deliver = async (files: { name: string; data: Blob }[], folder: string | null, name: string, fallback: () => void): Promise<ReactNode> => {
-    if (appSaves(ctx.bridge) && !(window as { __pageExport?: boolean }).__pageExport) {
-      try {
-        const r = await saveToBounced(ctx.bridge, files, folder ?? undefined);
+  const deliver = async (files: { name: string; data: Blob }[], folder: string | null, name: string, fallback: () => void): Promise<ReactNode | typeof CANCELED> => {
+    const bridge = ctx.bridge;
+    if (appSaves(bridge) && !(window as { __pageExport?: boolean }).__pageExport) {
+      const r = await saving((signal) => saveToBounced(bridge, files, folder ?? undefined, signal));
+      if (r === CANCELED) return r;
+      if (r) {
         const token = r.saved[0]?.token;
         return <div className="flex flex-wrap items-center gap-2" data-saved="">
           <b className="flex-1 min-w-0">Saved {r.folder ?? r.saved[0]?.name ?? name} in Bounced Files</b>
           {token && <Push small className={square} data-act="reveal" onPress={() => ctx.bridge?.send({ t: "exportReveal", token, folder: !!r.folder })}>
             {inWinApp ? "Show in File Explorer" : "Show in Finder"}</Push>}
         </div>;
-      } catch { /* the app couldn't: a download instead */ }
+      }
     }
     fallback();
     return <div><b>Saved {name}</b></div>;
   };
   /** One file: its name in Bounced Files and its token, or null when it downloaded. */
-  const deliverOne = async (name: string, blob: Blob): Promise<{ name: string; token: string } | null> => {
-    if (appSaves(ctx.bridge) && !(window as { __pageExport?: boolean }).__pageExport) {
-      try { return (await saveToBounced(ctx.bridge, [{ name, data: blob }])).saved[0] ?? null; } catch { /* a download instead */ }
+  const deliverOne = async (name: string, blob: Blob): Promise<{ name: string; token: string } | null | typeof CANCELED> => {
+    const bridge = ctx.bridge;
+    if (appSaves(bridge) && !(window as { __pageExport?: boolean }).__pageExport) {
+      const r = await saving((signal) => saveToBounced(bridge, [{ name, data: blob }], undefined, signal));
+      if (r === CANCELED) return r;
+      if (r?.saved[0]) return r.saved[0];
     }
     download(name, blob);
     return null;
@@ -332,6 +349,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       void packShare(ctx, o, r, shareSrc!, shareRange!, (d) => setProgress(0.15 + d * 0.85), ctl.signal).then(async (out) => {
         abort.current = null;
         const put = await deliverOne(out.name, out.blob);
+        if (put === CANCELED) return;
         held.current = put ? null : out.blob.size;
         saved.current = null;
         videoDone(o, r, put?.name ?? out.name, out.blob.size, put?.token);
@@ -348,6 +366,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     if (o.kind === "video") {
       void packVideo(ctx, o, r, src!).then(async (out) => {
         const put = await deliverOne(out.name, out.blob);
+        if (put === CANCELED) return;
         held.current = put ? null : out.blob.size;
         saved.current = null;
         videoDone(o, r, put?.name ?? out.name, out.blob.size, put?.token);
@@ -363,7 +382,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       download(out.name, out.blob);
       if (o.kind === "mix" && r.m4a) download(m4aName(ctx, o), r.m4a.data);
       held.current = out.blob.size;
-    }).then((head) => finishPage(o, r, out, head));
+    }).then((head) => { if (head !== CANCELED) finishPage(o, r, out, head); });
   };
   const finishPage = (o: ExportOptions, r: Result, out: { name: string; blob: Blob }, head: ReactNode) => {
     const l = r.loudness;
@@ -403,6 +422,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     } finally { done(); }
     const name = outName(ctx, o);
     const head = await deliver([{ name, data: r.blob }], null, name, () => download(name, r.blob));
+    if (head === CANCELED) return;
     saved.current = null;
     setDetail(<div className={ok}>{head}{r.files} audio file{r.files === 1 ? "" : "s"}{r.lanes ? `, ${r.lanes} automation lane${r.lanes === 1 ? "" : "s"}` : ""}.
       {r.report.length > 0 && <ul className="mt-1 mb-0 pl-[18px] list-disc">{r.report.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
@@ -432,6 +452,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     done();
     const name = outName(ctx, o);
     const head = await deliver([{ name, data: blob }], null, name, () => { download(name, blob); held.current = blob.size; });
+    if (head === CANCELED) return;
     saved.current = null;
     const clips = seq.out.tracks.reduce((n, t) => n + t.clips.length, 0);
     const notes = [...seq.report, ...(seq.missing.length ? [`Left out, still loading: ${list(seq.missing.slice(0, 4))}${seq.missing.length > 4 ? ` and ${seq.missing.length - 4} more` : ""}.`] : []),
@@ -502,7 +523,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const dropClipped = () => {
     const r = result.current;
     if (stage !== "clipped" || !r?.inApp) return;
-    const tokens = r.files.map((f) => f.token).filter((t): t is string => !!t);
+    const tokens = [...r.files.map((f) => f.token), r.inApp.m4a?.token].filter((t): t is string => !!t); // the mix's M4A goes with it
     if (tokens.length) ctx.bridge?.send({ t: "exportDiscard", tokens });
     result.current = null;
   };

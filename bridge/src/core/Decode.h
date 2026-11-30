@@ -57,10 +57,11 @@ inline bool decode(const std::filesystem::path& path, Decoded& d) {
     std::FILE* f = std::fopen(path.c_str(), "rb");
 #endif
     if (!f) return false;
+    const std::unique_ptr<std::FILE, int (*)(std::FILE*)> owner(f, &std::fclose);  // closed after the decoder, a throw too
     FileReader reader(f);
     std::string error;
     auto dec = daw::media::Decoder::open(reader, error);
-    if (!dec) return std::fclose(f), false;
+    if (!dec) return false;
     const auto info = dec->info();
     const int channels = int(std::max<uint32_t>(1, info.channels));
     const std::size_t ch = std::size_t(channels);
@@ -91,7 +92,6 @@ inline bool decode(const std::filesystem::path& path, Decoded& d) {
         rs->process(buf.data(), n, out);
         put(out.data(), out.size() / ch);
     }
-    std::fclose(f);
     if (rs) out.clear(), rs->flush(out), put(out.data(), out.size() / ch);
     if (pos < cap) {
         for (std::size_t c = 1; c < ch; ++c) std::copy_n(d.planar.data() + c * cap, pos, d.planar.data() + c * pos);

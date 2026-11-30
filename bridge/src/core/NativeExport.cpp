@@ -361,7 +361,7 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
             auto& f = res.files[pi];
             f.key = p.key;
             f.name = p.name;
-            f.path = job.dir / p.name;
+            f.path = job.dir / fs::u8path(p.name);  // as freeName checked it
             daw::Exporter ex(daw::exportView(raw, p.track, job.heard ? daw::StemMode::AsHeard : daw::StemMode::ForMixing, job.masterGain),
                              std::clamp(p.channels, 1, 2), job.end + res.tail, job.start, p.track < 0);
             const int ch = ex.channels();
@@ -537,6 +537,7 @@ ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& 
         daw::EncodeStats stats;
         std::vector<uint8_t> bytes(size_t(8192) * size_t(ch) * 4);
         for (int64_t pos = 0; pos < n; pos += 8192) {
+            if (cancel.load()) throw std::runtime_error("cancelled");  // the catch removes what was written
             const int k = int(std::min<int64_t>(8192, n - pos));
             const size_t nb = daw::encode(l + pos, r + pos, ch, k, daw::SampleFormat::Float32, 1.0f, bytes.data(), stats);
             file.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(nb));
