@@ -121,6 +121,8 @@ export const str = z.string();
 export const sha256 = z.string().check(z.regex(/^[0-9a-f]{64}$/));
 /** A device's knobs (Configure): parameter ids. */
 export const knobs = z.array(z.string()).check(z.maxLength(16));
+/** A kit's muted or soloed pads (model.ts FxSlot `pads`): keys. */
+export const keys = z.array(z.int().check(z.gte(0), z.lte(127))).check(z.maxLength(128));
 export const num = finite;
 export const bool = z.boolean();
 export const int = z.int();

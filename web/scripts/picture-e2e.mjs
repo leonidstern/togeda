@@ -464,6 +464,9 @@ await anna.click('#export-dialog [data-group="for"] [data-v="share"]');
 await anna.waitForFunction(() => /AAC 256 kbps/.test(document.querySelector("#export-dialog [data-video-file]")?.textContent ?? "") && !document.querySelector('#export-dialog [data-act="go"]').disabled, null, { timeout: 15000 });
 const shareCard = await anna.textContent("#export-dialog [data-video-file]");
 ok("To Share shows H.264 at the picture's size, AAC and the burn-in", /H\.264 · 480×270/.test(shareCard) && /01:00:00:00/.test(shareCard), shareCard);
+// The .mov is 416 KB for 7 s (about 0.48 Mbps): To Share spends no more than that, down to 0.5 Mbps,
+// not the 1 Mbps floor of its usual rate (a 20 MB picture had made a 122 MB .mp4).
+ok("To Share's rate is no more than the picture's own", /· 0\.5 Mbps/.test(shareCard), shareCard);
 if (SHOTS) await anna.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-video-share.png` });
 const shareVideo = async () => {
   const dl = anna.waitForEvent("download", { timeout: 120000 });
@@ -472,8 +475,26 @@ const shareVideo = async () => {
   await anna.waitForFunction(() => !!document.querySelector("#export-dialog [data-act='close']") && /Saved/.test(document.querySelector("#export-dialog").textContent), null, { timeout: 30000 });
   return { name: d.suggestedFilename(), size: (await readFile(await d.path())).length, check: await anna.evaluate(() => __arrange.shareCheck(window.__lastExport.blob)) };
 };
+// As WebKit (Safari, the Mac app's window): a file handle can't be sent to a worker. To Share once
+// sent its output file's handle and failed there with "The object can not be cloned".
+await anna.evaluate(() => {
+  const send = window.__send = Worker.prototype.postMessage;
+  const handle = (v, d = 0) => v instanceof FileSystemHandle || (d < 4 && !!v && typeof v === "object" && !(v instanceof Blob) && !ArrayBuffer.isView(v)
+    && !(v instanceof ArrayBuffer) && Object.values(v).some((x) => handle(x, d + 1)));
+  Worker.prototype.postMessage = function (m, ...rest) {
+    if (handle(m)) throw new DOMException("The object can not be cloned.", "DataCloneError");
+    return send.call(this, m, ...rest);
+  };
+});
 const whole = await shareVideo();
+// Made on disk in the export folder (opened in the worker), not in memory.
+const onDisk = await anna.evaluate(async () => {
+  const all = await (await navigator.storage.getDirectory()).getDirectoryHandle("export");
+  for await (const d of all.values()) { try { return (await (await d.getFileHandle("share.mp4")).getFile()).size; } catch { /* another tab's */ } }
+  return 0;
+});
 ok("To Share saves an .mp4 named after the cut", /Ep3_v14\.mp4$/.test(whole.name) && whole.size > 10000, `${whole.name} ${whole.size}`);
+ok("where a file handle can't go to a worker (WebKit), To Share still writes it in the export folder", onDisk === whole.size, `${onDisk} on disk`);
 ok("it's H.264 at 480×270, 23.976 fps, the whole picture, with the timecode burnt in",
   /^avc1/.test(whole.check.codec) && whole.check.w === 480 && whole.check.h === 270 && Math.abs(whole.check.fps - FPS) < 0.01 && Math.abs(whole.check.dur - 7.007) < 0.05
   && whole.check.white > 10 && whole.check.dark > 100, JSON.stringify(whole.check));
@@ -491,12 +512,14 @@ ok("a Loop export is just those frames, without the burn-in", Math.abs(part.chec
 ok("its sound lines up: the tone 1.047 s in", Math.abs(part.check.sound - 47 / FPS) < 0.05 && Math.abs(part.check.onset - 1.047) < 0.03, JSON.stringify(part.check));
 await anna.click('#export-dialog [data-act="close"]');
 
+await anna.evaluate(() => { Worker.prototype.postMessage = window.__send; });
+
 // Remove: gone for everyone; the file stays on each computer.
 await anna.evaluate(() => void __arrange.picEdit.remove());
 await anna.waitForSelector("#ask");
 await sleep(400);
 await anna.click("#ask [data-ok]");
-await ben.waitForFunction(() => !__arrange.model.video(), null, { timeout: 5000 }).catch(() => {});
+await ben.waitForFunction(() => !__arrange.model.video(), null, { timeout: 15000 }).catch(() => {});
 ok("Delete Picture Track deletes it for everyone", await ben.evaluate(() => !__arrange.model.video() && __arrange.rows()[0]?.kind !== "picture"));
 
 await browser.close();

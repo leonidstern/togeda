@@ -57,10 +57,13 @@ import { commitProblem, commitTrack } from "./commit";
 import { originalsFirst } from "./ui/QuickWait";
 import { clipPeaks, consolidate, padFiles, pieceAudio, reverseClips } from "./clipTools";
 import { keysText, kitLayout, kitPlan, padsText, placeKit, type KitPiece } from "./kitMake";
+import { familyOf, keepSources, kitFromAudio, kitSourceTracks, kitStateOf, padAgain, tidyPlan } from "./kitTracks";
+import { combineProblem, printSources } from "./kitPrint";
+import { isKit } from "./sampler";
 import { hitSound } from "./drumSort";
 import { accountPresets, localPresets, savePresets, type FadesApi, type FadeSettings } from "./fadePresets";
 import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "./strip";
-import { versionLabel } from "./process";
+import { processClips, versionLabel } from "./process";
 import { chains } from "./prints";
 import { createPluginPanel } from "./bridge/panel";
 import { catalog } from "./bridge/catalog";
@@ -102,6 +105,8 @@ import { launcherShown } from "./ui/Launcher";
 const LAUNCHER_KEY = "togeda.launcher";
 import { Launcher } from "./launcher";
 import { PictureTrack } from "./video";
+import { appReadsPictures, guideInApp, pictureInApp } from "./nativeExport";
+import type { Video } from "./model";
 import { framesToTc, rateLabel } from "./timecode";
 import { stampFromFile } from "./bwf";
 import { readSource, type MovSource } from "./movwrite";
@@ -129,7 +134,8 @@ import { type Done, partsOf, QUIET, Undo } from "./undo";
 import { BRIDGE, PLUGINS_HERE } from "./bridge/name";
 import { addLocalProject, isLocalProject, isLocked, localProjects, localSync, putOnline, renameLocalProject, reviewOnly } from "../localProjects";
 import { albumMix } from "../albumMix";
-import { checkForUpdates, inWinApp, openOutside, recentProjects, setBusy, setMenus, win, windowState, type AppMenu, type AppMenuItem } from "../app";
+import { checkForUpdates, inTabs, inWinApp, openOutside, recentProjects, setBusy, setMenus, tabs, win, windowState, type AppMenu, type AppMenuItem } from "../app";
+import { mountTabBar } from "../tabBar";
 import { mountWinBar } from "../winBar";
 import { lifted } from "./ui/ctx";
 import { menuProblems, tidy } from "./menuRules";
@@ -499,6 +505,19 @@ function newPic() {
     if (!f || (!v.code && v.size && f.size !== v.size)) return null; // another file by that name: not this cut
     return new File([await bridge.openRead(f.token) as BlobPart], v.name, { type: v.code === "svg" ? "image/svg+xml" : v.code ? "text/html" : /\.webm$/i.test(v.name) ? "video/webm" : /\.mov$/i.test(v.name) ? "video/quicktime" : "video/mp4" });
   };
+  // The picture read by the app (rec 6, ./nativeExport.ts): the cut in Picture/ or picked in Link Video, this very file.
+  if (inApp && !REVIEW) {
+    const token = async (v: Video) => {
+      if (v.code || !appReadsPictures(bridge) || !songFolderShown(project)) return null;
+      const f = await bridge.songPicture(project, v.name);
+      return f && (!v.size || f.size === v.size) ? f.token : null;
+    };
+    p.appRead = {
+      cuts: async (v, progress) => { const t = await token(v); return t ? pictureInApp(bridge, project, t, "cuts", undefined, progress) : undefined; },
+      prints: async (v, range, progress) => { const t = await token(v); return t ? (await pictureInApp(bridge, project, t, "prints", range, progress)).prints : undefined; },
+      sound: async (v, name, progress) => { const t = await token(v); return t ? guideInApp(bridge, project, t, name, progress) : undefined; },
+    };
+  }
   // A video from a link and Make Playable Copy… (recs 12 and 11): the app downloads and copies into Picture/.
   if (inApp && !REVIEW) {
     const read = async (token: string, name: string) => new File([await bridge.openRead(token) as BlobPart], name, { type: /\.webm$/i.test(name) ? "video/webm" : /\.mkv$/i.test(name) ? "video/x-matroska" : /\.mov$/i.test(name) ? "video/quicktime" : "video/mp4" });
@@ -1326,6 +1345,71 @@ async function makeKit(how: "transients" | "grid" | "clips") {
   toast(`${name}: ${plural(layout.pads.length, "pad")}${what ? ` (${what})` : ""} ${keysText(layout)}, played where the audio was (now muted). ${keyLabel("Mod+Z")} undoes it.`);
 }
 
+/**
+ * Combine into Kit (sound groups rec 2, kitTracks.ts): the selected MIDI tracks printed through their instruments,
+ * cut at their own notes into pads of one AUSampler kit on a new MIDI track, a pad a sound named after its track;
+ * the sources go into a closed, inactive "<kit> Sources" group. One undo step. Togeda for Mac only, as kits are.
+ */
+const kitBusy = new Set<string>();
+async function combineKit(ids: string[]) {
+  if (!canEdit()) return;
+  if (!(inApp && isMac)) { toast("Kits play through Apple's AUSampler: use Togeda for Mac."); return; }
+  const problem = combineProblem(model, ids, bridge);
+  if (problem) { toast(problem); return; }
+  if (ids.some((id) => kitBusy.has(id))) return;
+  ids.forEach((id) => kitBusy.add(id));
+  const release = holdReload("Combine into Kit");
+  const plan = tidyPlan(model, { notKit: [] });
+  const name = plan.kit && plan.kit.ids.every((id) => ids.includes(id)) ? plan.kit.name : `${familyOf(model.track(ids[0])!.name)?.name ?? "One-Shots"} Kit`;
+  try {
+    toast(`Printing ${plural(ids.length, "track")} for ${name}…`);
+    const prints = await printSources({ model, media, engine, bridge }, ids, (fn) => undo.quiet("kit", fn));
+    const made = kitFromAudio(model, prints, name, RATE);
+    toast(`Making ${plural(made.layout.pads.length, "pad")}…`);
+    const hashes = await padFiles(toolDeps, made.layout.pads.map((p, i) => ({ chs: made.audio[i], name: p.name })), name);
+    const first = model.track(ids[0])!;
+    let kit: ReturnType<typeof placeKit> | null = null;
+    undo.step("Combine into Kit", () => {
+      kit = placeKit(model, made.layout, hashes, { name, after: first.id, drums: false, color: first.color });
+      keepSources(model, kit.track, kit.key, made.from, hashes);
+    });
+    if (!kit) return;
+    st.trackSel = [];
+    st.selectedTrack = (kit as ReturnType<typeof placeKit>).track;
+    toast(`${name}: ${plural(made.layout.pads.length, "pad")} ${keysText(made.layout)} from ${ids.map((id) => model.track(id)?.name).join(", ")}. The sources are kept, inactive, in ${name} Sources; ${keyLabel("Mod+Z")} undoes it.`);
+  } catch (e) {
+    toast(`Couldn't make ${name}: ${(e as Error).message}`);
+  } finally { ids.forEach((id) => kitBusy.delete(id)); release(); }
+}
+
+/** Update Kit: a kit made from tracks prints its sources again into the same pads; notes and pad levels stay. */
+async function updateKit(kitId: string) {
+  if (!canEdit()) return;
+  if (!(inApp && isMac)) { toast("Kits play through Apple's AUSampler: use Togeda for Mac."); return; }
+  const t = model.track(kitId), slot = t?.fx.find((x) => isKit(x));
+  if (!t || !slot) return;
+  const { ids, gone } = kitSourceTracks(model, kitId);
+  if (!ids.length) { toast(`${t.name}'s source tracks are gone, so there's nothing to print again.`); return; }
+  if (bridge.state !== "ready") { toast(`Connect ${BRIDGE} to update the kit: it prints the instruments.`); return; }
+  if (kitBusy.has(kitId)) return;
+  kitBusy.add(kitId);
+  const release = holdReload("Update Kit");
+  try {
+    toast(`Printing ${plural(ids.length, "source")} of ${t.name}…`);
+    const prints = await printSources({ model, media, engine, bridge }, ids, (fn) => undo.quiet("kit", fn));
+    const from = model.kitSources(kitId), fresh = from.filter((k) => ids.includes(k.track));
+    const hashes = await padFiles(toolDeps, fresh.map((k) => ({ name: k.name, chs: padAgain(model, prints.find((p) => p.track === k.track)!, k) })), t.name);
+    fresh.forEach((k, i) => { k.hash = hashes[i]; });
+    undo.step("Update Kit", () => {
+      model.setKitSources(kitId, from, false);
+      model.setKit(kitId, slot.key, kitStateOf(from));
+    });
+    toast(`${t.name}: ${plural(fresh.length, "pad")} printed again${gone.length ? `; ${from.filter((k) => gone.includes(k.track)).map((k) => k.name).join(", ")} kept as they were (source deleted)` : ""}.`);
+  } catch (e) {
+    toast(`Couldn't update ${t.name}: ${(e as Error).message}`);
+  } finally { kitBusy.delete(kitId); release(); }
+}
+
 const ctx: Ctx = {
   ui, here, selTime, layout, rowWindow, rowWin: () => rowWin, playing: () => engine.playing(), model, sync, undo, media, bridge, fxPanel, st, rec, midi, // model, sync, undo and media change with the project (switchProject)
   undoTo,
@@ -1424,7 +1508,8 @@ const ctx: Ctx = {
       if (ch) model.editSigs([{ id: ch.id, bar: ch.bar, n, d }]); else model.setSig(n, d);
     },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
-    openProject: (id) => void switchProject(id),
+    openProject: (id) => openProjectTab(id),
+    replaceProject: (id) => { if (inTabs && tabs.list().length > 1) tabs.close(tabs.me()); else void switchProject(id); },
     sendAlbumMix: (id) => void (async () => {
       if (id !== project) await switchProject(id);
       if (id === project) collab?.openShare("review");
@@ -1525,6 +1610,7 @@ const ctx: Ctx = {
     audioFrom(track, from) { if (canEdit() && from !== track) model.setAudioFrom(track, from); },
     pan: (id, v, commit) => relative(id, v, commit, (x) => model.track(x)?.pan ?? 0, -1, 1, setPan),
     copyToMain(track, lane) { copyToMain(track, lane); },
+    updateKit(id) { void updateKit(id); },
     toggleMono() { st.mono = !st.mono; engine.setMono(st.mono); ui.bump(); },
     toggleBypass() { st.bypass = !st.bypass; dirtyEngine = true; invalidate(false); ui.bump(); },
     toggleAuto() { st.autoShow = !st.autoShow; if (!st.autoShow) st.autoSel = null; invalidate(); },
@@ -1814,6 +1900,8 @@ function hideTracks(ids: string[], hide: boolean) {
   }
   invalidate();
 }
+/** Groups made closed that this screen has seen (main.tsx rows): after that, opening them is the person's own. */
+const seenClosed = new Set<string>();
 /** Whether a track is inside a group that's closed (folded) on this screen. */
 function inClosedGroup(t: Track): boolean {
   for (let p = t.parent, k = 0; p && k < 16; p = model.track(p)?.parent, k++) if (st.closedGroups.has(p)) return true;
@@ -1870,6 +1958,8 @@ function sceneNow(): Scene {
   if (!REVIEW) y = planEdit.addRow(rows, y);
   const rowOf = new Map<string, number>();
   const foldedInto = new Map<string, number>(); // a track in a closed group -> the row its clips show on, dimmed (Logic)
+  // A group made closed (tidy, Combine into Kit) starts closed here the first time this screen sees it.
+  for (const t of tracks) if (t.closed && !seenClosed.has(t.id)) { seenClosed.add(t.id); st.closedGroups.add(t.id); }
   for (const t of tracks) {
     if (isHidden(t)) continue; // hidden for me (the Tracks list)
     if (inClosedGroup(t)) { // a closed group shows only its own row
@@ -2530,6 +2620,13 @@ let switched = false;                    // another project opened in this page 
 /** Listens to the project's sync and media (again for each project opened here). */
 function wireProject() {
   sync.onBlob((json) => pipe.onBlobFrame(json));
+  // A tab behind (project tabs): someone else's edit, a collaborator's or an agent's, puts a dot on it in their color.
+  if (inTabs) doc.subscribe((e) => {
+    if (e.by !== "import" || tabs.front() || tabChanged) return;
+    const p = others()[0]?.[1];
+    tabChanged = p ? PEOPLE[p.colorIdx % PEOPLE.length] : personColor("Claude");
+    reportTab();
+  });
   // Every plug-in's saved settings, read all at once as the project opens (Leo 2026-11-28, "do recs" 6): the plug-in
   // host gets each chain as soon as it's connected, instead of tracks waiting for their settings one by one.
   if (!REVIEW) for (const t of model.fxTracks()) for (const s of t.fx) if (s.stateHash) void loadFxState(project, s.stateHash).catch(() => null);
@@ -6163,6 +6260,10 @@ function ungroupFx(only?: string) {
 const fxGrouping = () => !!fxTrack() && st.fxSel.length > 0;
 const fxUngrouping = () => { const t = fxTrack(); return !!t && fxUnits(t, st.fxSel).some((s) => s.rack); };
 /** Cmd+G on tracks: a group track (Logic's summing stack) with the selected tracks in it. */
+/** The selected MIDI tracks that could become pads (Combine into Kit). */
+function kitPicks(): string[] {
+  return selectedTracks().filter((x) => { const t = model.track(x); return !!t?.midi && !t.group && !t.vca && !model.kitSources(x).length; });
+}
 function groupSelectedTracks() {
   const ids = selectedTracks().filter((x) => model.track(x)?.kind === "audio" && !model.track(x)?.vca);
   if (!ids.length || !canEdit()) return;
@@ -6210,7 +6311,7 @@ const audioTrackSelected = () => !!st.selectedTrack && model.tracks().some((t) =
 
 // ---------- Clip Mute, color, Reverse, Consolidate (./clipTools.ts) ----------
 
-const toolDeps = { get model() { return model; }, get media() { return media; }, engine, get undo() { return undo; } };
+const toolDeps = { get model() { return model; }, get media() { return media; }, engine, get undo() { return undo; }, bridge };
 /** The clips Reverse and Mute act on: the selected ones, or with a range, the pieces in it (split off first). */
 function clipsHere(splitRange: boolean): Clip[] {
   const r = st.range;
@@ -6448,6 +6549,11 @@ commands.push(
     checked: () => !!st.selectedTrack && !!model.protectedBy(st.selectedTrack), enabled: () => trackIs((t) => !t.group && !t.vca) },
   { id: "commit-track", label: "Commit Track", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) void commit(st.selectedTrack); },
     enabled: () => trackIs((t) => !t.group && chains(model).some((x) => x.id === t.id) && !committing.has(t.id)) },
+  { id: "combine-kit", label: "Combine into Kit", group: "Tracks", keys: [], run: () => void combineKit(kitPicks()),
+    menuLabel: () => (kitPicks().length > 1 ? `Combine ${kitPicks().length} Tracks into Kit` : "Combine into Kit"),
+    enabled: () => inApp && isMac && kitPicks().length > 1 && !kitPicks().some((id) => kitBusy.has(id)) },
+  { id: "update-kit", label: "Update Kit", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) void updateKit(st.selectedTrack); },
+    enabled: () => inApp && isMac && trackIs((t) => model.kitSources(t.id).length > 0 && !kitBusy.has(t.id)) },
   { id: "save-as-project", label: "Save as New Project…", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) saveAsProject(st.selectedTrack); },
     enabled: () => trackIs((t) => holdsClips(t) && !t.group && !t.vca) },
   { id: "start-to-playhead", label: "Move Clip Start to Playhead", group: "Edit", keys: [], enabled: hasClips,
@@ -7269,6 +7375,9 @@ function trackMenu(id: string): MenuEntry[] {
     "-",
     ...(t.group ? [] : [cmd("duplicate-track", { run: () => duplicateTrack(id) })]),
     ...(!t.group && chains(model).some((x) => x.id === id) ? [cmd("commit-track")] : []),
+    // Sound groups rec 2: two or more selected MIDI tracks, or a kit made from tracks (Togeda for Mac).
+    ...(inApp && isMac && t.midi && !t.group && selectedTracks().includes(id) && kitPicks().length > 1 ? [cmd("combine-kit")] : []),
+    ...(inApp && isMac && model.kitSources(id).length ? [cmd("update-kit")] : []),
     // Tracks between projects (CLAUDE.md, package 2): from the track headers.
     ...(t.group ? [] : [cmd("save-as-project")]),
     { id: "hide-here", label: `Hide${many}`, run: () => hideTracks(sel, true) },
@@ -7769,6 +7878,13 @@ async function sendReviewIn(o: Parameters<ReviewSender["send"]>[0]) {
       { kind: "mix", mode: "mixing", format: "float32", tracks: [], range: "song", plugins: printing ? "printed" : "off", tail: "silent", notes: "", gainDb: new Map() },
       (d) => step(`Making the mix… ${Math.round(d * 50)}%`, d * 0.5), ctl.signal);
     stop();
+    // Made in the app, the mix is a file in Bounced Files: read back, then gone (a review's mix isn't an export).
+    const inAppMix = r.inApp ? r.files[0]?.token : undefined;
+    let mixWav = r.files[0].data;
+    if (inAppMix && bridge) {
+      try { mixWav = new Blob([await bridge.openRead(inAppMix) as BlobPart], { type: "audio/wav" }); } finally { bridge.send({ t: "exportDiscard", tokens: [inAppMix] }); }
+      stop();
+    }
     const mix = await new Promise<ReviewMix>((ok, err) => {
       const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
       const cancel = () => { w.terminate(); err(new Error("canceled")); };
@@ -7781,7 +7897,7 @@ async function sendReviewIn(o: Parameters<ReviewSender["send"]>[0]) {
         if (m.kind === "mix") ok(m.mix); else err(new Error(m.kind === "error" ? m.error : "unexpected answer"));
       };
       w.onerror = (e) => { end(); err(new Error(e.message || "the mix stopped")); };
-      w.postMessage({ kind: "mix", wav: r.files[0].data });
+      w.postMessage({ kind: "mix", wav: mixWav });
     });
     const mb = (n: number) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0);
     await pipe.uploadFile(mix.blob, mix.hash, "video", (p) => { stop(); step(p >= 1 ? "Checking the upload…" : `Uploading the mix… ${mb(mix.blob.size * p)} of ${mb(mix.blob.size)} MB`, 0.9 + p * 0.08); });
@@ -8507,7 +8623,7 @@ const menuBar = (() => {
       const names = new Set(localProjects().map((p) => p.name));
       let name = "Untitled project";
       for (let n = 2; names.has(name); n++) name = `Untitled project ${n}`;
-      void switchProject(addLocalProject(name).id);
+      openProjectTab(addLocalProject(name).id);
     },
   };
   const build = (): AppMenu[] => {
@@ -8522,7 +8638,7 @@ const menuBar = (() => {
     return [
       { title: "File", items: [
         ...(inApp ? [act("file:new", "New Project", fileActions.newProject, { own: "Mod+N" })] : []), { native: "open" }, { native: "openRecent" }, "-",
-        { native: "close" }, "-",
+        ...(inTabs ? [{ native: "closeTab" }] as AppMenuItem[] : []), { native: "close" }, ...(inTabs ? [{ native: "reopenTab" }] as AppMenuItem[] : []), "-",
         act("file:save-version", "Save Version…", () => { if (ed()) collab?.saveVersion(); }, { enabled: ed() && !!collab }), "-",
         sub("file:import", "Import", [
           act("file:import-audio", "Audio, DAWproject or AAF…", () => { if (ed()) document.getElementById("import")?.click(); }, { enabled: ed() }),
@@ -8595,7 +8711,7 @@ const menuBar = (() => {
         cmdItem("solo"), cmdItem("mute"), cmdItem("solo-safe"), cmdItem("make-inactive"), cmdItem("protect-track"), "-",
         cmdItem("fold"), cmdItem("copy-to-main"), cmdItem("track-clips"), "-",
         cmdItem("find-track"), cmdItem("hide-track"), cmdItem("show-all-tracks"), cmdItem("track-move-up"), cmdItem("track-move-down"), "-",
-        cmdItem("commit-track"), cmdItem("save-as-project"),
+        cmdItem("commit-track"), cmdItem("combine-kit"), cmdItem("update-kit"), cmdItem("save-as-project"),
       ] },
       { title: "View", items: [
         cmdItem("view"), cmdItem("clip-launcher"), cmdItem("detail-view"), cmdItem("detail"), cmdItem("detail-expand"), cmdItem("overview"),
@@ -8650,6 +8766,7 @@ const menuBar = (() => {
       ] },
       { title: "Window", items: [
         { native: "minimize" }, { native: "zoom" }, "-",
+        ...(inTabs ? [{ native: "nextTab" }, { native: "prevTab" }, { native: "tabNumbers" }, "-"] as AppMenuItem[] : []),
         { native: "togeda" }, cmdItem("picture-window"), "-",
         { native: "inFront" }, "-",
         { native: "bringAll" },
@@ -8674,6 +8791,56 @@ if (inApp) {
   info.sig.subscribe(later);
   setInterval(later, 1000);
   send();
+}
+// Project tabs in the Togeda window on a Mac (Leo 2026-11-30, "tabs like in figma for projects"; ../tabBar.ts,
+// bridge/src/mac/Studio.mm). Each tab is this page for one project. Only the tab in front plays: one going behind
+// stops, gives up Native output and pauses its sound card clock; the one coming to the front takes them back, with
+// MIDI controllers and its project's folder. What the tab shows (name, playing, a dot when someone else edited the
+// project while it was behind) comes from here.
+let tabChanged = ""; // the color of whoever edited this project while its tab was behind
+let tabSent = "";
+const tabName = () => collab?.info?.name ?? localProjects().find((p) => p.id === project)?.name ?? "";
+function reportTab() {
+  if (!inTabs) return;
+  const i = { project, name: tabName(), playing: engine.playing(), ...(tabChanged ? { changed: tabChanged } : {}) };
+  const k = JSON.stringify(i);
+  if (k === tabSent) return;
+  tabSent = k;
+  tabs.info(i);
+}
+if (inTabs) {
+  let nativeBack = false;
+  tabs.onFront((front) => {
+    if (!front) {
+      if (engine.playing()) stop();
+      preview.stop();
+      nativeBack = engine.nativeOn;
+      if (nativeBack) { engine.setNative(null); bridge.nativeOff(); }
+      engine.pause(true);
+      saveView();
+    } else {
+      tabChanged = "";
+      engine.pause(false);
+      if (nativeBack) { nativeBack = false; void setPlaybackEngine("native"); }
+      bridge.midiFocus();
+      bridge.songFront();
+      dirtyModel = dirtyEngine = true;
+      invalidate();
+      ui.bump();
+    }
+    reportTab();
+  });
+  ui.subscribe(reportTab);
+  setInterval(reportTab, 1000);
+  addEventListener("togeda:renamed", reportTab);
+  mountTabBar({
+    open: (x, y, items) => openMenu(x, y, items, false, "Tab"),
+    newProject: () => menuBar.runs().get("file:new")?.(),
+    extra: (t) => t.project ? [
+      { id: "tab-finder", label: "Show in Finder", disabled: !songFolderShown(t.project), run: () => showSongInFinder(t.project) },
+      { id: "tab-agent-link", label: "Copy Link for Agent", run: () => copyAgentLink(t.project, t.name) },
+    ] : [],
+  });
 }
 // Windows: the menus are the window's own row (../winBar.ts), built as each one opens.
 if (inWinApp) {
@@ -8735,6 +8902,14 @@ function browserMenus(inWin = false): MenuEntry[] {
   get pic() { return pic; }, get picEdit() { return picEdit; }, get tempoEdit() { return tempoEdit; }, get planEdit() { return planEdit; }, zoomTo, quantize: quantizeApi, project: () => project,
   copy: ctx.copy,
   reviewLag: () => reviewLag,
+  /** Tests: Commit Track, Consolidate and Render with Plug-in as their commands run them (in the window the app makes them). */
+  tools: {
+    commit: (id: string) => commitTrack({ model, media, engine, bridge, undo }, id),
+    consolidate: (tracks: string[], s: number, e: number) => consolidate(toolDeps, tracks, s, e),
+    process: (ids: string[], plugin: { id: string; name: string }, params: Record<string, number>) =>
+      processClips({ model, media, bridge, project, undo }, model.clips().filter((c) => ids.includes(c.id)),
+        { plugin: { ...plugin, vendor: "", format: "test" } as never, state: null, params }, sync.user),
+  },
   // Tests: one export's files, as the dialog would make them (./export.ts).
   lastLoudness: () => lastLoudness,
   exportRender: (o: ExportOptions) => renderExport({ model, media, engine, bridge, user: sync.user, project: "Test", projectId: project },
@@ -8959,7 +9134,8 @@ bridge.onNativeError = (text) => {
 // Native from the start, once the window is paired with its app.
 if (nativeHere) {
   const again = setInterval(() => {
-    if (bridge.state !== "ready") return;
+    // A project tab opened behind (tabs coming back at launch) waits until it's in front: only the front tab plays.
+    if (bridge.state !== "ready" || !tabs.front()) return;
     clearInterval(again);
     void setPlaybackEngine("native");
   }, 500);
@@ -8987,7 +9163,7 @@ if (inApp && !REVIEW) {
       }
       return n;
     },
-    openAsNew: () => openAsNewSong(song, f, (id) => void switchProject(id)),
+    openAsNew: () => openAsNewSong(song, f, (id) => openProjectTab(id)),
     ask: (o) => askConfirm(o),
     say: toast,
   }, song, f.name);
@@ -8995,11 +9171,11 @@ if (inApp && !REVIEW) {
   // Opened from the Finder, Open Recent or the Dock: the loader shows from the moment there's a file (Leo 2026-11-28,
   // "ui feedback"), and the project opens in this page, no reload ("cant be in place?"; switchProject).
   const take = async () => {
-    if (opening || bridge.state !== "ready") return;
+    if (opening || bridge.state !== "ready" || !tabs.front()) return; // a tab behind leaves files to the one in front
     opening = true;
     const busy = (on: boolean) => { if (!switching) { st.loading = on; ui.bump(); } };
     try {
-      await takeOpens(bridge, project, (id) => { if (id !== project) void switchProject(id); }, toast,
+      await takeOpens(bridge, project, (id) => { if (id !== project) openProjectTab(id); }, toast,
         (song, f) => { busy(false); return mergeFile(song, f); }, busy);
     } finally {
       opening = false;
@@ -9105,7 +9281,7 @@ async function folderEdits(p: string, token: string, changed: boolean, audio: st
       }
       return n;
     },
-    openAsNew: () => openAsNewSong(parts, { token, name: collab?.info?.name ?? "Project", audio }, (id) => void switchProject(id)),
+    openAsNew: () => openAsNewSong(parts, { token, name: collab?.info?.name ?? "Project", audio }, (id) => openProjectTab(id)),
     ask: (o) => askConfirm(o),
     say: toast,
     agentIcon: (n) => { const v = model.meta.get(`agentIcon:${n}`); return typeof v === "string" && /^data:image\/(svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : null; },
@@ -9273,8 +9449,21 @@ const stopShare: StopSharer | undefined = inApp && isMac && !REVIEW && !version 
 
 /** Counts switches: a wait for plug-ins ends when another switch starts. */
 let switchSerial = 0;
+/**
+ * Opens a project: in the Togeda window's tabs (Leo 2026-11-30), its own tab, or a new one right of this one; a
+ * browser, or an app without tabs, opens it in this page.
+ */
+function openProjectTab(id: string) {
+  if (id === project) return;
+  if (!inTabs) { void switchProject(id); return; }
+  tabs.open(projectUrl(id), id);
+}
+
 async function switchProject(id: string, push = true) {
   if (id === project || switching) return;
+  // Already in another tab: that tab comes to the front instead of a second copy here.
+  const other = inTabs ? tabs.list().find((t) => t.project === id && t.id !== tabs.me()) : undefined;
+  if (other) { tabs.select(other.id); return; }
   // The loader covers the window at once, from the click (ui/ProjectLoader.tsx), until the new project has drawn.
   st.loading = true;
   ui.bump();

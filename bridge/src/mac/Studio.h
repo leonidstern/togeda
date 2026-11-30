@@ -35,6 +35,8 @@ extern TBStudioTest* gStudioTest;
 // The song open in the window now (its folder under ~/Music/Togeda), or nil:
 // exports offer its Bounced Files.
 - (NSString*)studioSongFolder;
+// Files the person picked in the window's open panel (Bridge::picked).
+- (void)studioPicked:(NSArray<NSURL*>*)urls;
 @end
 
 @interface TBStudio : NSObject
@@ -58,4 +60,12 @@ extern TBStudioTest* gStudioTest;
 - (void)openPath:(NSString*)path;
 // Tells the page that an update is downloaded (its bar shows Restart).
 - (void)updateReady:(NSString*)version;
+// Project tabs (Leo 2026-11-30): each its own page; the page draws the tab row.
+@property(readonly) BOOL pageTabs;  // the page draws the tab row (an older web build doesn't)
+@property(readonly) BOOL canReopenTab;
+@property(readonly) NSUInteger tabCount;
+- (void)closeFrontTab;
+- (void)reopenClosedTab;
+- (void)selectTabBy:(NSInteger)step;  // Show Next (1) or Previous (-1) Tab
+- (void)selectTabAt:(NSInteger)index;
 @end

@@ -10,7 +10,10 @@ type Native = { postMessage(msg: unknown): void };
 type Reply = { id: number; error?: string } & Record<string, unknown>;
 export type AppEvent = { t: "updateReady"; version: string }
   | { t: "window"; maximized: boolean; fullScreen: boolean }
-  | { t: "recents"; list: string[] };
+  | { t: "recents"; list: string[] }
+  | { t: "tabs"; me: string; tabs: AppTab[] };
+/** One project tab of the Togeda window (bridge/src/mac/Studio.mm): asleep tabs have no page, so no plug-ins. */
+export type AppTab = { id: string; name: string; project: string; front: boolean; asleep: boolean; playing: boolean; changed: boolean; color: string };
 
 const g = globalThis as { webkit?: { messageHandlers?: { togeda?: Native } }; chrome?: { webview?: Native }; __togedaWin?: boolean };
 // The Windows window says so before any script runs (bridge/src/win/Studio.cpp), and marks <html> `in-win`.
@@ -22,6 +25,12 @@ const native: Native | undefined = g.webkit?.messageHandlers?.togeda ?? (webview
 export const inApp = native !== undefined;
 /** The Togeda window on Windows: the page draws the menus and the window's buttons (./winBar.ts). */
 export const inWinApp = inApp && !!webview;
+/**
+ * The Togeda window keeps projects in tabs (Leo 2026-11-30, "tabs like in figma for projects"): each tab is its own
+ * page, and the page draws the tab row (./tabBar.ts). The app says so before the page paints (`in-tabs`); an older
+ * app doesn't, and the window opens projects in place as before.
+ */
+export const inTabs = inApp && !inWinApp && typeof document !== "undefined" && document.documentElement.classList.contains("in-tabs");
 
 /** Where people open shared projects and review links: never the window's own local address. */
 // No `location` outside a page (node tests that load these modules).
@@ -64,7 +73,7 @@ function ask(msg: Record<string, unknown>): Promise<Reply> {
 const CONTROLS = "button, a, input, textarea, select, canvas, [role=button], [role=menuitem], [role=slider], [role=textbox], [role=combobox], [contenteditable], [data-no-drag]";
 function onBar(e: MouseEvent): boolean {
   const t = e.target as Element | null;
-  return e.button === 0 && !!t?.closest?.("#toolbar, #bar") && !t.closest(CONTROLS);
+  return e.button === 0 && !!t?.closest?.("#toolbar, #bar, #tabbar") && !t.closest(CONTROLS);
 }
 if (inApp) {
   addEventListener("mousedown", (e) => { if (onBar(e) && e.detail === 1) tell({ t: "dragWindow" }); }, true);
@@ -83,7 +92,8 @@ if (inApp) {
 // updates in place, so an open menu stays open. Whether a text field has the
 // keyboard goes along, so Edit's Undo, Copy and Paste go to the text there.
 export type NativeItem = "open" | "openRecent" | "close" | "undo" | "redo" | "cut" | "copy" | "paste" | "selectAll" | "fullScreen"
-  | "togeda" | "minimize" | "zoom" | "inFront" | "bringAll" | "guide";
+  | "togeda" | "minimize" | "zoom" | "inFront" | "bringAll" | "guide"
+  | "closeTab" | "reopenTab" | "nextTab" | "prevTab" | "tabNumbers";
 export type AppMenuItem = "-"
   | { id: string; label: string; keys?: string; key?: { k: string; m: ("cmd" | "shift" | "alt" | "ctrl")[] }; own?: boolean; enabled?: boolean; checked?: boolean }
   | { id: string; label: string; items: AppMenuItem[] }
@@ -92,11 +102,15 @@ export type AppMenu = { title: string; items: AppMenuItem[] };
 let menuRunner: ((id: string) => void) | null = null;
 const pendingCommands: string[] = [];
 let menusSent = "";
+let menusLast: AppMenu[] | null = null;
 export function setMenus(menus: AppMenu[], run: (id: string) => void): void {
   if (!inApp) return;
   menuRunner = run;
   for (const id of pendingCommands.splice(0)) run(id);
   if (inWinApp) return; // Windows: the page draws its menus (./winBar.ts)
+  menusLast = menus;
+  // A tab behind doesn't own the menu bar (the app ignores it); it sends its menus when it comes to the front.
+  if (inTabs && !tabs.front()) return;
   const json = JSON.stringify(menus);
   if (json === menusSent) return;
   menusSent = json;
@@ -202,4 +216,47 @@ export const win = {
   fullScreen: () => tell({ t: "fullScreen" }),
   openDialog: () => tell({ t: "openDialog" }),
   openRecent: (path: string) => tell({ t: "openRecent", path }),
+};
+
+// ---------- Project tabs (Mac: bridge/src/mac/Studio.mm, Leo 2026-11-30) ----------
+
+let tabList: AppTab[] = [];
+let tabMe = "";
+let tabFront = true; // until the app says otherwise: a page opens in front
+const frontListeners: ((front: boolean) => void)[] = [];
+if (inTabs) {
+  onAppEvent((e) => {
+    if (e.t !== "tabs") return;
+    tabList = e.tabs;
+    tabMe = e.me;
+    window.dispatchEvent(new Event("togeda:tabs"));
+    const front = e.tabs.find((t) => t.id === e.me)?.front ?? true;
+    if (front === tabFront) return;
+    tabFront = front;
+    if (front && menusLast) { menusSent = ""; setMenus(menusLast, menuRunner ?? (() => {})); }
+    for (const f of frontListeners) f(front);
+  });
+  // Before the menus: the app adds its tab items (Close Tab, Reopen Closed Tab) once it knows the page draws tabs.
+  tell({ t: "tabInfo", url: location.href });
+}
+/** The window's project tabs: what the tab row shows and what it asks. */
+export const tabs = {
+  list: (): AppTab[] => tabList,
+  me: (): string => tabMe,
+  /** This page's tab is the one in the window (the others are behind, or a browser: always). */
+  front: (): boolean => !inTabs || tabFront,
+  /** Runs when this page's tab comes to the front (true) or goes behind (false). */
+  onFront(f: (front: boolean) => void): void { frontListeners.push(f); },
+  /** What this tab shows: its project, name, whether it plays, and who changed it while it was behind (their color). */
+  info(i: { project: string; name: string; playing: boolean; changed?: string }): void {
+    if (inTabs) tell({ t: "tabInfo", url: location.href, ...i });
+  },
+  /** Opens a project in its tab, or a new one right of this one. */
+  open(url: string, project: string): void { tell({ t: "tabOpen", url: new URL(url, location.href).href, project }); },
+  select: (tab: string) => tell({ t: "tabSelect", tab }),
+  close: (tab: string) => tell({ t: "tabClose", tab }),
+  closeOthers: (tab: string) => tell({ t: "tabCloseOthers", tab }),
+  closeRight: (tab: string) => tell({ t: "tabCloseRight", tab }),
+  reopen: () => tell({ t: "tabReopen" }),
+  move: (tab: string, to: number) => tell({ t: "tabMove", tab, to }),
 };

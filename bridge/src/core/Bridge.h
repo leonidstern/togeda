@@ -28,6 +28,8 @@
 #include "NativeEngine.h"
 #include "NativeOut.h"
 #endif
+#include "PictureRead.h"
+#include "ShareVideo.h"
 #include "SongFolders.h"
 #include "Uploads.h"
 #include "Util.h"
@@ -62,6 +64,18 @@ struct Platform {
     std::function<void(const std::string& dir, std::function<void(double)> progress,
                        std::function<void(std::string path, std::string error)> done)>
         playableCopy;
+    // An AAC copy (256 kbps .m4a) of a WAV, on the calling thread: "" when written, else why not. The Mac app's
+    // AudioToolbox (mac/M4a.h); unset: the page makes the M4A from the WAV itself.
+    std::function<std::string(const std::string& wav, const std::string& m4a)> m4a;
+    // Export Video, To Share, made in the app (ShareVideo.h), on the calling thread: "" when written, else why
+    // not ("cancelled" once `cancel` is set; nothing is left at job.out then). progress(0..1) now and then.
+    // The Mac app's AVFoundation (mac/ShareVideo.mm); unset: the page makes it with WebCodecs.
+    std::function<std::string(const ShareVideoJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel)>
+        shareVideo;
+    // The picture's cut marks, fingerprints and guide track read in the app (PictureRead.h, rec 6), on the calling
+    // thread. The Mac app's AVFoundation (mac/ReadPicture.mm); unset: the page reads them with WebCodecs.
+    PictureCells pictureCells;
+    PictureSound pictureSound;
 };
 
 struct BridgeOptions {
@@ -120,6 +134,10 @@ public:
     void addHost(std::unique_ptr<Host> host);
     // MIDI controllers (Midi.h); before start(). Without it pages see no ports.
     void setMidi(std::unique_ptr<MidiPorts> midi) { midi_ = std::move(midi); }
+    // Files the person picked in the app's own open panel for the Togeda window (Add Video, Link Video;
+    // rec 7): a video among them can be read by name as the window's picture (songPicture), so To Share is made
+    // here from any linked original, not only one in the project folder's Picture. Kept across launches.
+    void picked(const std::vector<fs::path>& files);
     // Outboard gear (Hardware.h): adds the built-in "Hardware" plug-ins and
     // the Audio menu's Hardware Interface. Before start().
     void setHardware(std::shared_ptr<HardwareHub> hub);
@@ -234,11 +252,18 @@ private:
     bool handlePlaces(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // Songs in a folder (SongFolders.h): only the Togeda window's connection.
     std::unique_ptr<SongFolders> songs_;
-    int songConn_ = 0;  // the connection whose song is the window's now
-    bool songInbox_ = false;
-    bool songDirty_ = true;     // the window's edits not in the song file yet (songDirty), in the heartbeat
-    size_t inboxSeen_ = 0;      // asks waiting at the last look (the window is told when there are new ones)  // its page answers agents' inbox (songCheck {inbox: true}): only then a heartbeat
-    std::string songProject_;
+    // The window's open projects, one per page: each tab of the window is its own page (Leo 2026-11-30, project
+    // tabs), and every open one keeps its heartbeat so agents' edits reach it live.
+    struct OpenSong {
+        std::string project;
+        bool inbox = false;    // its page answers agents' inbox (songCheck {inbox: true}): only then a heartbeat
+        bool dirty = true;     // its edits not in the song file yet (songDirty), in the heartbeat
+        size_t inboxSeen = 0;  // asks waiting at the last look (the page is told when there are new ones)
+    };
+    std::map<int, OpenSong> openSongs_;  // by connection
+    int songFront_ = 0;                  // the page in front (songFront, else the last songOpen): its folder for save sheets
+    void songEnd(int conn);              // a page's project closes: its heartbeat ends unless another page has it
+    int songConnOf(const std::string& project) const;  // the page that has the project open, 0 when none
     fs::path openedDir_;      // the folder of the last .togeda opened from the Finder (SongFolders::adopt)
     std::string openedName_;  // ... and its file's name (the project it opens has that name)
     double openedAt_ = 0;  // ... and that song (agents see a heartbeat in its folder, SongFolders::heartbeat)
@@ -265,6 +290,20 @@ private:
     // Ask Agent (Leo 2026-11-28, "try it"): Claude Code run headless on a project's folder for one comment.
     std::map<std::string, std::shared_ptr<std::atomic<bool>>> agentRuns_;  // thread -> its cancel flag, while it runs
     bool handleAgents(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
+    // Mixes and stems made in the app (NativeExport.h): the one running, by job id.
+    struct ExportRun {
+        int conn = 0;
+        std::shared_ptr<std::atomic<bool>> cancel;
+        bool read = false;  // a picture read (pictureRead): runs beside an export
+    };
+    std::map<int, ExportRun> exports_;
+    std::map<std::string, fs::path> picked_;  // "<project>/<file name>" (or the name alone) -> where it is (picked())
+    std::map<int, std::set<fs::path>> parts_;  // a connection's exportSave files still coming (.part)
+    void loadPicked();
+    int nextExport_ = 1;
+    bool handleExport(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
+    bool processRun(const SessionPtr& s, const nlohmann::json& msg, const nlohmann::json& req, const std::string& project);
+    bool pictureRead(const SessionPtr& s, const nlohmann::json& msg, const nlohmann::json& req, const std::string& project);
     // The native engine (NativeEngine.h): the Togeda window's Playback Engine, Mac first.
 #if DAW_BRIDGE_NATIVE
     std::unique_ptr<NativeEngine> native_;

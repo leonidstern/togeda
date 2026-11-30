@@ -746,6 +746,17 @@ follow, add one line here in the same PR.
   Cut/Copy/Paste/Select All go to Togeda unless a text field or a plug-in
   window has the keyboard. Cmd+H is the Mac's Hide; Cmd+S still only says
   Togeda saves by itself (PUX-2).
+- Project tabs (Leo 2026-11-30, "i think we need tabs like in figma for projects", picks "a1, no home",
+  then "d recs" = recs 7, 9, 10, 11, 14): in the Mac window a tab row above the toolbar (window buttons at
+  its left), one tab per open project (Figma's file), no Home tab; each tab is its own web view and page
+  (`Studio.mm` keeps the list, `web/src/tabBar.ts` draws it), so every feature works unchanged in a tab.
+  Full names wrap, × always shows, + and Cmd+N open a new project in a new tab, Cmd+W closes the tab,
+  Cmd+Shift+W the window, Cmd+Shift+T reopens, Control+Tab and Cmd+1-8 switch. Only the front tab plays
+  (a tab sent behind stops and suspends its audio); the front and the 2 last-used stay loaded, older ones
+  sleep (plug-ins unloaded, "Asleep") and memory pressure sleeps more. Bridge tracks each page's open
+  project (`openSongs_`, heartbeats per tab, `songFront`). A tab is never narrower than its name in two
+  lines. No tabs on Windows yet (Leo 2026-11-30, "no windows version yet"): its window stays one project.
+  The browser's listen view has no tab row: a Projects list and Open in Togeda (which opens a tab).
 - Bridge in the one app (Leo 2026-11-08, "do recs" on the redesign page,
   recs 1-6 and 8): Togeda is a normal
   Mac app (Dock icon always, closing the window keeps it running, Window ›
@@ -1084,6 +1095,21 @@ follow, add one line here in the same PR.
   pad gets its own pad (the gaps), notes line up on level lines, a Tom must
   ring 150 ms and differ in pitch from the Kick, and a ride cut at the next
   hit is read from its wash.
+- Sound groups (Leo 2026-11-30, "do recs" 1, 2, 4 on the sound groups page; arrange/kitTracks.ts): beds go
+  into group tracks that start closed (score parts' `group:`; `score` groups by name family itself at 8+ loose
+  tracks, `--no-tidy` not), short one-shots on their own instruments become one AUSampler kit (Combine N Tracks
+  into Kit in the Mac app, `togeda kit --tracks`): each source printed and cut at its own notes, a pad per sound
+  named by its track, the sources kept in a closed, inactive "<kit> Sources" group, Update Kit prints them again
+  into the same pads (track key `kitFrom`), `--pad` levels; `togeda tidy [--dry]` does both. Not taken: one
+  Omnisphere with parts by MIDI channel (3, later), Live-style key-zone racks (5).
+  A kit's card (Leo 2026-11-30, "do pad grid", option 2 of the kit card designs; ui/Kit.tsx): any kit Togeda made
+  shows its pads as Live's Drum Rack grid, 4 x 4 a page, name and key in full, the picked pad's Level (zone gain,
+  `setPadLevel`, also `togeda kit <kit> --pad` on any kit) and Listen; Update Kit there for a kit from tracks.
+  Live/Bitwig recs (Leo 2026-11-30, "recs" 1-4; "all controls like this not sliders": knobs, never faders): a 128-key
+  pad map, M/S/Play on every pad (pads' mute and solo are slot keys `padMute`/`padSolo`, shared, the engine skips
+  those notes: `quietPads`; `kit --mute/--solo`), pads light while their notes play, the picked pad as Bitwig's
+  strip (M, S, Level knob, Listen). No pan until AUSampler's zone pan is checked on a Mac. Not taken: drop a file
+  on a pad (5), swap pads (6), choke groups (7).
 - Tempo recs (Leo 2026-11-29, "recs" 1, 4, 6 on the tempo page): `findBeats`
   reads the tempo per stretch (12 s windows, a Viterbi path, beats along the
   curve; `music` `tempoAt`), the low end's hits vote only between the pick,
@@ -1176,6 +1202,16 @@ follow, add one line here in the same PR.
   reports (model.ts `syncParams`, lanes excepted), so a patch loaded in a plug-in's own window prints,
   bounces and reopens as heard. The M4A copy writes its own AudioSpecificConfig (WebKit's encoder hands
   an esds) and an edit list for the encoder's priming (measured once, 2112 on Apple); scripts/m4a-test.mjs.
+- Exports made in the app (Leo 2026-11-30, "can export be native", then "do 1 and 3"): in the Togeda window
+  a mix and stems render in the app's process (the page's snapshot and passes, prints tapped, the engine's export
+  code, same samples) straight into the project's Bounced Files with Show in Finder, and To Share is made with
+  AVFoundation on a Mac when the original is in the folder's Picture (docs/dev/bridge.md); outboard gear, audio
+  not in the folder yet and browsers keep the page's path.
+  More in the app (Leo 2026-11-30, "recs" 4-7): Commit Track, Consolidate and Render with Plug-in render in the app
+  into Audio Files (same samples); what the window still makes (AAF, DAWproject, M4A, gear prints) saves straight
+  into Bounced Files, no download; a video picked in the app's panel is remembered, so To Share works for it
+  anywhere; the app reads the picture with AVFoundation (cut marks, Conform's fingerprints, guide audio:
+  core/PictureRead.h), the page's worker only when it can't.
 - The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
   teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
   `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),

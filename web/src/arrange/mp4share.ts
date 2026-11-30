@@ -5,14 +5,23 @@
 // worker (./video-worker.ts), written straight to the export folder on disk.
 // It works from the linked original or from the shared 720p copy.
 
-import { exportFile, outName, type ExportContext, type ExportOptions, type RenderResult } from "./export";
+import { exportFile, exportFilePath, outName, type ExportContext, type ExportOptions, type RenderResult } from "./export";
 import type { FromWorker, Probe, ShareJob } from "./video-worker";
 
-/** 8 Mbps at 1920×1080 and 4 Mbps at 1280×720, by the pixels for other sizes. */
-export function shareBitrate(w: number, h: number): number {
-  return Math.max(1_000_000, Math.round(h > 720 ? (8e6 * w * h) / (1920 * 1080) : (4e6 * w * h) / (1280 * 720)));
-}
 export const SHARE_AUDIO = 256_000;
+/**
+ * 8 Mbps at 1920×1080 and 4 Mbps at 1280×720, by the pixels for other sizes,
+ * but never more than the file itself spends on that many pixels (its size
+ * over its length, sound included) less the AAC that goes with it and ~2% for
+ * the container, so the .mp4 is no bigger than the file; at least 500 kbps.
+ * A 20 MB, 2-minute picture had made a 122 MB .mp4 at 8 Mbps.
+ */
+export function shareBitrate(w: number, h: number, src?: { size: number; dur: number; w: number; h: number }): number {
+  const usual = Math.max(1_000_000, Math.round(h > 720 ? (8e6 * w * h) / (1920 * 1080) : (4e6 * w * h) / (1280 * 720)));
+  if (!src || !(src.size > 0) || !(src.dur > 0) || !(src.w > 0) || !(src.h > 0)) return usual;
+  const its = ((src.size * 8) / src.dur) * 0.98 * Math.min(1, (w * h) / (src.w * src.h)) - SHARE_AUDIO;
+  return Math.round(Math.min(usual, Math.max(500_000, its)));
+}
 
 /** The size To Share makes: `lines` or fewer (never more than the file has), the width by the picture's shape, both even. */
 export function shareSize(p: Pick<Probe, "w" | "h">, lines: number): { w: number; h: number } {
@@ -52,8 +61,9 @@ export async function packShare(ctx: ExportContext, opts: ExportOptions, r: Rend
   const out = await exportFile("share.mp4");
   if (signal.aborted) throw new Error("cancelled"); // cancelled while the file was being opened: the listener below comes too late
   const job: ShareJob = {
-    file, wav: r.files[0].data, ...frames, fps: p.r.fps, w, h, bitrate: shareBitrate(w, h),
-    tc: opts.burnIn === false ? null : { start: p.tcFrames + frames.first, rate: p.r, ...p.burn }, out,
+    file, wav: r.files[0].data, ...frames, fps: p.r.fps, w, h, bitrate: shareBitrate(w, h, { size: file.size, ...probe }),
+    tc: opts.burnIn === false ? null : { start: p.tcFrames + frames.first, rate: p.r, ...p.burn },
+    out: out && exportFilePath("share.mp4"), // a path, not the handle: WebKit can't clone a file handle into a worker
     opus: !!(window as unknown as { __shareOpus?: boolean }).__shareOpus,
   };
   const blob = await new Promise<Blob>((ok, err) => {

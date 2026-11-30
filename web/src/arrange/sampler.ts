@@ -12,7 +12,7 @@
 // sampler gets it, and refuses the slot while a file isn't on that Mac yet. What the sampler hands back is never
 // kept (model.ts `kit`).
 
-import { plistXml, textToB64, b64ToText, type PlistDict } from "./plist";
+import { parsePlist, plistXml, textToB64, b64ToText, type PlistDict, type PlistValue } from "./plist";
 
 export const SAMPLER = { id: "AU:aumu:samp:appl", name: "AUSampler", vendor: "Apple", format: "AU" } as const;
 /** The first pad's key (C1 in Live's naming, GM's kick) and the highest key that plays in tune. */
@@ -120,6 +120,23 @@ export function localKit(state: string, pathOf: (hash: string) => string | null)
     return `<string>${esc(p)}</string>`;
   });
   return { state: textToB64(out), missing };
+}
+
+/** A kit's zones back from its state (kitState's own XML): key, file and level, in key order; [] when it isn't one. */
+export function kitZones(state: string | null | undefined): KitZone[] {
+  if (!state) return [];
+  try {
+    const root = parsePlist(b64ToText(state)) as PlistDict;
+    const refs = (root["file-references"] ?? {}) as PlistDict;
+    const layer = (((root.Instrument as PlistDict)?.Layers as PlistDict[]) ?? [])[0];
+    const num = (v: PlistValue | undefined) => (typeof v === "number" ? v : v && typeof v === "object" && "real" in v ? (v as { real: number }).real : 0);
+    return ((layer?.Zones as PlistDict[]) ?? []).flatMap((z) => {
+      const ref = refs[`Sample:${num(z.waveform)}`];
+      const hash = typeof ref === "string" && ref.startsWith(AUDIO_REF) ? ref.slice(AUDIO_REF.length) : "";
+      if (!/^[0-9a-f]{64}$/.test(hash)) return [];
+      return [{ key: num(z["min key"]), hash, gainDb: Math.round((num(z.gain) - KIT_GAIN_DB) * 10) / 10 }];
+    }).sort((a, b) => a.key - b.key);
+  } catch { return []; }
 }
 
 /** Whether a slot plays a Togeda kit (AUSampler with Togeda's state). */

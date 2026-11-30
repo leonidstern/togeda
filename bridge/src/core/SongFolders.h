@@ -84,6 +84,10 @@ public:
         std::vector<uint8_t> data;
     };
     bool write(const Chunk& c, bool& done, bool& skipped, std::string& error);
+    // A sound the app made itself (Commit Track, Consolidate, Render with Plug-in in the app, NativeExport.h):
+    // the whole file `from` (with its sha256) moved into Audio Files under a free name like `name`, and kept as the
+    // song's, so the window's own copy of it is skipped. Its place, or empty with `error`.
+    fs::path placeAudio(const std::string& project, const fs::path& from, const std::string& hash, const std::string& name, std::string& error);
 
     // Edits from outside the window (headless agents, web/scripts/headless/togeda.ts,
     // Leo 2026-11-28): the song file as this app last wrote or saw it is

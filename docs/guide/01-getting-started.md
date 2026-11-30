@@ -65,8 +65,11 @@ sit beside it, the same ones the editor shows.
 - **Play** or Space plays the mix. Click the waveform to go anywhere, or a
   pin to read its comment.
 - **Comment at** writes a comment at the moment you're hearing.
+- **Projects** lists your projects and the ones shared with you, newest
+  first: pick one to listen to it here.
 - **Open in Togeda** opens the project in the Togeda app, where you make
-  music with your plug-ins.
+  music with your plug-ins. On a Mac it opens in its own
+  [tab](03-togeda-app.md#project-tabs), next to the projects you have open.
 - **Edit in Browser** opens the full editor in the browser. Togeda
   remembers it for that project; **Listen** (the headphones in the
   toolbar) comes back to the player. Plug-ins play only in the Togeda app.
