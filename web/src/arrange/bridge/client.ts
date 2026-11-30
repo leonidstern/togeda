@@ -102,6 +102,9 @@ export type BridgePlace = { id: string; name: string };
 export type MidiPort = { name: string; on: boolean; open: boolean; error?: string };
 export type BridgeEntry = { name: string; dir?: boolean; size?: number };
 
+/** A slot's lanes as JSON, made once per answer of fxAutomation (it keeps them until a lane or the tempo changes). */
+const autoJsons = new WeakMap<object, string>();
+const autoJson = (lanes: object) => { let j = autoJsons.get(lanes); if (j === undefined) autoJsons.set(lanes, (j = JSON.stringify(lanes))); return j; };
 const hexBytes = (h: string) => new Uint8Array(h.match(/../g)!.map((x) => parseInt(x, 16)));
 const toHex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 async function hmac(tokenHex: string, text: string): Promise<string> {
@@ -1578,7 +1581,7 @@ export class BridgeClient {
       if (!chains.has(t.id)) continue;
       const auto = fxAutomation(model, t.id);
       for (const s of t.fx) {
-        const k = `${t.id}|${s.key}`, all = auto[s.key] ?? {}, json = JSON.stringify(Object.keys(all).filter((id) => this.heldFx.has(`${k}|${id}`))) + JSON.stringify(all);
+        const k = `${t.id}|${s.key}`, all = auto[s.key] ?? {}, json = JSON.stringify(Object.keys(all).filter((id) => this.heldFx.has(`${k}|${id}`))) + autoJson(all);
         // A held parameter's lane stays out (my hand has it), but its moves still aren't the project's.
         const lanes = Object.fromEntries(Object.entries(all).filter(([id]) => !this.heldFx.has(`${k}|${id}`)));
         const was = this.automated.get(k), now = new Set(Object.keys(all));

@@ -2267,7 +2267,7 @@ function audioState(blob: string | null): string {
 
 let dirtyModel = true, dirtyEngine = true, dirtyPresence = false, frameQueued = false;
 // dirtyLocal: something of mine changed too, not only the doc (collaborators' edits, undo) or presence.
-let dirtyLocal = true, soundSeen = "";
+let dirtyLocal = true, soundSeen = "", shapeSeen = "";
 // dirtyScene: the scene needs building again, once, in the next frame (download progress, drag steps).
 let dirtyScene = false;
 function sceneLater() { dirtyScene = true; invalidate(false); }
@@ -2384,9 +2384,18 @@ function frame() {
   frameQueued = false;
   if (!canvas) return;
   if (dirtyModel) { if (readHeld()) ui.bump(); bridge.sync(heardModel(), project, projectName()); }
+  // Only plug-in parameter values changed (a knob, mine or a collaborator's: Model.knob): the plug-ins have them
+  // from the sync above and the panels from a bump; the engine, media and the timeline read none of them. A plug-in
+  // lane with no points draws at its parameter's value, so the lanes draw again.
+  if (dirtyModel && !dirtyLocal && !dirtyEngine && model.shapeStamp() === shapeSeen) {
+    dirtyModel = false;
+    if (scene) scene.auto = model.reading(() => autoEdit.draw(rows));
+    ui.shared();
+  }
   if (dirtyModel) {
     dirtyModel = dirtyPresence = dirtyScene = false;
     if (canEdit() && !version && sessionData.settle()) return void invalidate(); // two clips in one slot (CD-35)
+    shapeSeen = model.shapeStamp();
     const sound = model.soundStamp();
     if (sound !== soundSeen) { soundSeen = sound; dirtyEngine = true; }
     // Downloads and the picture's cut marks wait until the frame is drawn (Ardour's idle handlers).
