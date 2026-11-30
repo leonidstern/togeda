@@ -15,7 +15,8 @@ import { projectsReply } from "../../replies";
 import { Icon } from "../../ui/Icon";
 import { cx, Push, ToolToggle } from "../../ui/kit";
 import { useSignal } from "../../ui/store";
-import { Scrub, type ScrubPin } from "../../review/Phone";
+import { sectionAt } from "../../review/data";
+import { Scrub, usePhone, type ScrubPin } from "../../review/mixView";
 import { LISTEN, openInEditor } from "../listen";
 import { useApp, type MenuEntry } from "./ctx";
 import { appLink } from "../bridge/name";
@@ -69,18 +70,6 @@ export function ListenBar() {
   );
 }
 
-/** Under 700 px wide: the stage over the comments, a shorter waveform. */
-function usePhone(): boolean {
-  const [q] = useState(() => matchMedia("(max-width: 699px)"));
-  const [on, setOn] = useState(q.matches);
-  useEffect(() => {
-    const f = () => setOn(q.matches);
-    q.addEventListener("change", f);
-    return () => q.removeEventListener("change", f);
-  }, [q]);
-  return on;
-}
-
 export function ListenStage() {
   const { ui, collab, model: m, projectName, projectId: project } = useApp();
   const p = LISTEN!;
@@ -108,9 +97,9 @@ export function ListenStage() {
   const mix = p.mix;
   const dur = p.duration();
   const sections = p.sections();
-  const here = sections.filter((x) => x.s <= time + 0.001).at(-1)?.name ?? "";
+  const here = sectionAt(sections, time);
   const open = c?.openThread ?? null;
-  const phone = usePhone();
+  const phone = usePhone(); // the stage over the comments, a shorter waveform
 
   return (
     <div id="listen" className="absolute inset-0 z-20 bg-lane overflow-auto max-[699px]:static">
