@@ -157,12 +157,10 @@ you haven't read. Opening the Chat reads them. **Mark All Read** in the panel's 
 Togeda remembers this for your account, on any computer. Togeda doesn't
 send emails about comments yet.
 
-**Find the one you need.** **Find** at the top of the panel lists only the
-comments with those words, in the comment, its replies or the author's
-name. **✕** or Esc clears it. **From** picks one person (choose yourself for
-yours and the ones that name you) or **Reviewers**. Resolved comments stay
-in the Chat, marked Resolved. **Copy Link** in a pin's card copies a link
-that opens the project at that comment.
+**See the whole conversation.** The Chat always shows everything, from
+everyone, reviewers included. Resolved comments stay in the Chat, marked
+Resolved. **Copy Link** in a pin's card copies a link that opens the project
+at that comment.
 
 With a picture, **Pin** in the picture window comments on a spot of the
 frame. See [Pins on the picture](04-picture.md#pins-on-the-picture).
@@ -177,8 +175,7 @@ Comment** in the panel's **···** menu do the same.
 
 Each one goes to the comment, selects its bars on its track or its clip, and
 opens its card. Press **Space** to hear what it's about. They step through
-the pins in timeline order, skipping resolved ones, and **From** or **Find**
-narrow the walk.
+the pins in timeline order, skipping resolved ones.
 
 ### Notes
 
@@ -252,7 +249,7 @@ A reviewer's phone asks the same.
 ![A voice note before it's sent](images/voice-take.png)
 
 In the comment, the note shows under the text with its length. Playing it
-stops the project, and the line fills in blue as it plays. Find, the exports
+stops the project, and the line fills in blue as it plays. The exports
 and `Session info.txt` show a note as "(voice note 0:12)", or "Voice note,
 0:12" when it has no text. The spreadsheet has a **Voice Note** column.
 
@@ -261,7 +258,7 @@ and `Session info.txt` show a note as "(voice note 0:12)", or "Voice note,
 ### Export comments
 
 **Take the notes into your DAW.** The panel's **⋯** menu exports the
-comments the panel shows:
+open comments:
 
 - **Markers for Pro Tools, Cubase or Logic (.mid):** a MIDI file with one
   marker per comment, at the project's tempo, starting at bar 1. Import it
@@ -332,7 +329,7 @@ version and tells you what to change. They don't join the project and need
 no account. Each reviewer gets their own link, with the picture and the
 mix, and nothing else.
 
-![Tom records a voice note on his phone; it arrives in Anna's Reviewers tab](videos/review.mp4)
+![Tom records a voice note on his phone; it arrives in Anna's Chat](videos/review.mp4)
 
 ![The Review tab in the Share window](images/review-invite.png)
 
@@ -428,7 +425,6 @@ open its thread.
 **Comments** panel with the others. Each is marked with the version and the
 section, such as "Review v1 · Chorus", and pinned at its time.
 
-- Choose **Reviewers** in the Chat's **From** menu to see only them.
 - When you reply, the reviewer sees your reply. A reply can be a voice
   note, and theirs play in the panel like your team's.
 - **Resolve** marks it done for them too.

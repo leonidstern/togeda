@@ -5,7 +5,7 @@
 //
 //   together  Arrangement View, two people: clips, named cursors (README, Working together)
 //   comment   C, a range comment with an @name, pins (Working together › Comments)
-//   review    Share › Review, the reviewer’s phone page (in a phone frame), a voice note, the Reviewers tab (› Sending for review)
+//   review    Share › Review, the reviewer’s phone page (in a phone frame), a voice note, Anna's Chat (› Sending for review)
 //   history   Version History panel, Restore (› Version history)
 //   picture   picture track, picture window, timecode counter (Working to picture)
 //   spot      Spot Clip… sheet, Option+P (Working to picture › Spot)
@@ -720,7 +720,7 @@ const clips = {
     await A.evaluate((id) => { __arrange.st.laneSel = null; __arrange.act.fold(id); }, vocals);
   },
 
-  // Anna sends Reel 1 for review; Tom's phone plays it and records a voice note; it lands in Anna's Reviewers tab.
+  // Anna sends Reel 1 for review; Tom's phone plays it and records a voice note; it lands in Anna's Chat.
   async review() {
     const { project, A } = await film();
     await A.evaluate(() => __arrange.picEdit.openShare());
@@ -741,8 +741,6 @@ const clips = {
     await pointer(phone, true);
     await A.keyboard.press("Alt+v"); // the picture window away: Anna's side shows the ruler where the pin lands
     await A.click("#comments-toggle");
-    await A.click("[data-cperson]");
-    await A.getByRole("option", { name: "Reviewers", exact: true }).click();
     await park(phone, { x: 300, y: 600 });
     await sleep(800);
     const stopP = await record(phone, { slow: 5 }), stopA = await record(A, { slow: 5 });

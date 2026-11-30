@@ -211,8 +211,6 @@ await anna.reload();
 await anna.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
 await anna.click("#comments-toggle");
 await anna.waitForFunction(() => window.__arrange.collab()?.reviews.length > 0, null, { timeout: 10000 });
-await anna.click("[data-cperson]");
-await anna.getByRole("option", { name: "Reviewers", exact: true }).click({ timeout: 10000 });
 ok("the team's panel names the album", await until(anna, () => [...document.querySelectorAll("[data-chat-thread^='rv:']")].some((x) => /Night Drive EP/.test(x.textContent)), null, 15000));
 
 // A phone: the list, then a song with ‹ back.

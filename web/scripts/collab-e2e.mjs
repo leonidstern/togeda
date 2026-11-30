@@ -147,21 +147,16 @@ ok("a whole-project comment is the newest message, with no pin", await until(A, 
   const last = [...document.querySelectorAll("#chat-list [data-chat-msg]")].at(-1);
   return last?.textContent.includes("Mix is great") && !last.querySelector("[data-chat-where]") && document.querySelectorAll("#pins .pin").length === 1;
 }));
-await pick(A, "[data-cperson]", "ben");
-ok("person filter keeps Ben's three (the resolved one too)", await until(A, () => document.querySelectorAll("#chat-list [data-chat-thread]").length === 3));
-await A.fill("#comment-search", "swells");
-ok("Find narrows to one", await until(A, () => document.querySelectorAll("#chat-list [data-chat-thread]").length === 1));
-ok("Find marks the words", await until(A, () => document.querySelector("#chat-list .find-hit")?.textContent === "swells"));
+// No Find or From in the panel (Leo 2026-11-30, "remove search for comments and filtrer for people").
+ok("the panel has no Find or From", !(await A.$("#comment-search")) && !(await A.$("[data-cperson]")));
 await A.click("[data-comments-more]");
 const [csv] = await Promise.all([A.waitForEvent("download"), A.click("[data-export=csv]")]);
 const csvText = await (await import("node:fs/promises")).readFile(await csv.path(), "utf8");
-ok("CSV has the comment shown", /Score swells early @anna/.test(csvText) && !/Mix is great/.test(csvText) && /Start \(Bars\)/.test(csvText), csvText.slice(0, 200));
-await A.fill("#comment-search", "");
+ok("CSV has the open comments", /Score swells early @anna/.test(csvText) && /Mix is great/.test(csvText) && /Start \(Bars\)/.test(csvText), csvText.slice(0, 200));
 await A.click("[data-comments-more]");
 const [mid] = await Promise.all([A.waitForEvent("download"), A.click("[data-export=midi]")]);
 const midBytes = await (await import("node:fs/promises")).readFile(await mid.path());
 ok("MIDI file with markers", midBytes.subarray(0, 4).toString() === "MThd" && midBytes.includes(Buffer.from("Score swells early")) && midBytes.includes(Buffer.from("(whole song)")));
-await pick(A, "[data-cperson]", "Everyone");
 const L = await context("anna-link");
 await L.goto(`${APP}p/${project}?dev_user=anna&comment=${rangeId}`);
 await joined(L);

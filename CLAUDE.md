@@ -1193,7 +1193,8 @@ follow, add one line here in the same PR.
   a pin: the author's dot at its start on the track, its card opening in place (`openPin`, `#pin-card`; no track: on
   the ruler); an agent edit is a pin only where it changed notes or clips, and its chat entry links there. A pin's
   messages in the Chat say where it is (`placeOf`) and a click opens its card; replies are written in the card. The
-  Chat keeps resolved ones (marked Resolved); only From (people or Reviewers) and Find filter it; Next/Previous
+  Chat keeps resolved ones (marked Resolved) and has no Find or From filter (Leo 2026-11-30, "remove search for
+  comments and filtrer for people"); exports take the open comments; Next/Previous
   Comment open pins' cards in timeline order.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
