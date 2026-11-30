@@ -7,9 +7,10 @@
 // project; Listen in the editor's toolbar comes back here. The Togeda window
 // always opens the editor: making is the app's job.
 //
-// The mix is the newest one sent for review (GET /v1/projects/<id>/mix). Until
-// the Togeda app uploads one with each named version (B4), a project nobody
-// sent for review has none, and the view says so.
+// The mix is the newest one (GET /v1/projects/<id>/mix): the Togeda app makes
+// one with each named version, Put Online and Send for Review (B4). Versions'
+// Listen plays an older one (`?version=`). A project with neither has none,
+// and the view says so.
 
 import type * as z from "zod/mini";
 import { api } from "../account";
@@ -75,9 +76,12 @@ export class ListenPlayer {
     this.audio.addEventListener("error", () => { if (this.mix) void this.reopen(); });
   }
 
-  async load(): Promise<void> {
+  /** The newest mix, or a named version's (Versions › Listen). */
+  async load(version?: string): Promise<void> {
     try {
-      const r = await api(`/v1/projects/${this.project}/mix`, { project: this.project, schema: newestMixReply });
+      const r = await api(`/v1/projects/${this.project}/mix${version ? `?version=${version}` : ""}`, { project: this.project, schema: newestMixReply });
+      if (version && !r.mix) return; // that version has no mix (any more): the one playing stays
+      if (this.mix) { this.audio.pause(); this.audio.removeAttribute("src"); this.problem = ""; }
       this.mix = r.mix;
       if (r.mix) {
         const b = atob(r.mix.peaks);

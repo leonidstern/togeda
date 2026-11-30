@@ -7741,6 +7741,101 @@ async function reviewCover(id: string): Promise<Blob | null> {
   try { return new Blob([await api(`/v1/projects/${project}/reviews/${id}/cover`, { project, raw: true })]); } catch { return null; }
 }
 
+/**
+ * The mix as it plays now, made in the Togeda app when it can (./nativeExport.ts), encoded small (AAC) and
+ * uploaded to this project: a review's mix and a named version's (B4). `step` shows how far it is (0..1).
+ */
+async function makeMix(step: (text: string, done: number) => void, signal: AbortSignal): Promise<ReviewMix> {
+  const stop = () => { if (signal.aborted) throw new Error("canceled"); };
+  const printing = chains(model).length > 0;
+  step("Making the mix… 0%", 0);
+  const r = await renderExport({ model, media, engine, bridge, user: sync.user, project: projectName(), projectId: project },
+    { kind: "mix", mode: "mixing", format: "float32", tracks: [], range: "song", plugins: printing ? "printed" : "off", tail: "silent", notes: "", gainDb: new Map() },
+    (d) => step(`Making the mix… ${Math.round(d * 50)}%`, d * 0.5), signal);
+  stop();
+  // Made in the app, the mix is a file in Bounced Files: read back, then gone (a review's mix isn't an export).
+  const inAppMix = r.inApp ? r.files[0]?.token : undefined;
+  let mixWav = r.files[0].data;
+  if (inAppMix && bridge) {
+    try { mixWav = new Blob([await bridge.openRead(inAppMix) as BlobPart], { type: "audio/wav" }); } finally { bridge.send({ t: "exportDiscard", tokens: [inAppMix] }); }
+    stop();
+  }
+  const mix = await new Promise<ReviewMix>((ok, err) => {
+    const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
+    const cancel = () => { w.terminate(); err(new Error("canceled")); };
+    signal.addEventListener("abort", cancel, { once: true });
+    const end = () => { w.terminate(); signal.removeEventListener("abort", cancel); };
+    w.onmessage = (e: MessageEvent<FromWorker>) => {
+      const m = e.data;
+      if (m.kind === "progress") { step(`Making the mix… ${Math.round(50 + m.done * 40)}%`, 0.5 + m.done * 0.4); return; }
+      end();
+      if (m.kind === "mix") ok(m.mix); else err(new Error(m.kind === "error" ? m.error : "unexpected answer"));
+    };
+    w.onerror = (e) => { end(); err(new Error(e.message || "the mix stopped")); };
+    w.postMessage({ kind: "mix", wav: mixWav });
+  });
+  const mb = (n: number) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0);
+  await pipe.uploadFile(mix.blob, mix.hash, "video", (p) => { stop(); step(p >= 1 ? "Checking the upload…" : `Uploading the mix… ${mb(mix.blob.size * p)} of ${mb(mix.blob.size)} MB`, 0.9 + p * 0.08); });
+  stop();
+  return mix;
+}
+
+// ---------- A mix with every named version (Leo 2026-11-30, B4) ----------
+// In the Togeda app, a named version saved of an online project (Save Version, and Put Online, which saves one)
+// gets its mix: made, encoded and uploaded as a review's is, then kept on the version (PUT …/versions/<id>/mix),
+// so browsers' listen view plays the newest and Versions › Listen each one. Send for Review's mix goes on its
+// version on the server. A browser's editor makes none: it plays tracks without their plug-ins.
+
+/** Mixes being made, one at a time, after a review being sent. */
+let versionMixes: Promise<void> = Promise.resolve();
+function versionMix(id: string, name: string): void {
+  if (!inApp || REVIEW || LISTEN || version || !canEdit() || isLocalProject(project) || !model.clips().length) return;
+  const pid = project;
+  versionMixes = versionMixes.then(async () => {
+    const c = collab;
+    if (!c || project !== pid) return;
+    while (sendingReviews) await new Promise((ok) => setTimeout(ok, 1000)); // the toolbar shows one job
+    const ctl = new AbortController();
+    const step = (text: string, done: number) => c.setReviewJob({ text: `${name}: ${text}`, done, cancel: () => ctl.abort() });
+    sendingReviews++;
+    try {
+      // Plug-ins print only through the app's own chains: wait a little for them, else the mix would lack them.
+      for (let i = 0; i < 30 && chains(model).length && bridge.state !== "ready"; i++) await new Promise((ok) => setTimeout(ok, 1000));
+      if (chains(model).length && bridge.state !== "ready") throw new Error("the plug-ins aren't ready");
+      const mix = await makeMix(step, ctl.signal);
+      step("Saving…", 0.99);
+      await api(`/v1/projects/${pid}/versions/${id}/mix`, { method: "PUT", project: pid, body: {
+        mix: mix.hash, duration: mix.dur, peaks: mix.peaks, info: { ...reviewInfo(model), sync: mix.sync } } });
+      if (project === pid) void collab?.reloadVersions();
+    } catch (e) {
+      const why = ctl.signal.aborted ? "canceled" : e instanceof Error ? e.message : String(e);
+      console.warn("version mix", e);
+      if (why !== "canceled" && project === pid) toast(`“${name}” was saved without its mix for listening: ${why}.`);
+    } finally {
+      sendingReviews--;
+      c.setReviewJob(null);
+    }
+  });
+}
+
+// Put Online (Share): the project's first mix comes with a named version, so its link plays something in a browser.
+// A clean copy opens as another project, maybe by loading the page: this tab remembers which one wants it.
+const ONLINE_MIX = "togeda.onlineMix";
+function onlineMixWanted(id: string): void {
+  if (!inApp) return;
+  try { sessionStorage.setItem(ONLINE_MIX, id); } catch { /* this page only */ }
+}
+if (inApp && !REVIEW && !LISTEN && !version) {
+  addEventListener("togeda:online", (e) => onlineMixWanted(String((e as CustomEvent).detail)));
+  setInterval(() => {
+    let want: string | null = null;
+    try { want = sessionStorage.getItem(ONLINE_MIX); } catch { return; }
+    if (!want || want !== project || isLocalProject(project) || !collab || !canEdit() || switching) return;
+    try { sessionStorage.removeItem(ONLINE_MIX); } catch { /* once */ }
+    void collab.saveNamedVersion("Put Online", true);
+  }, 3000);
+}
+
 /** Reviews being sent: the mix, its uploads and the review all belong to this project, so another can't open in place meanwhile. */
 let sendingReviews = 0;
 async function sendReview(o: Parameters<ReviewSender["send"]>[0]) {
@@ -7779,34 +7874,7 @@ async function sendReviewIn(o: Parameters<ReviewSender["send"]>[0]) {
   const stop = () => { if (ctl.signal.aborted) throw new Error("canceled"); };
   const name = `v${(c.reviews[0]?.n ?? 0) + 1}${o.label ? ` · ${o.label}` : ""}`;
   try {
-    step("Making the mix… 0%", 0);
-    const r = await renderExport({ model, media, engine, bridge, user: sync.user, project: projectName(), projectId: project },
-      { kind: "mix", mode: "mixing", format: "float32", tracks: [], range: "song", plugins: printing ? "printed" : "off", tail: "silent", notes: "", gainDb: new Map() },
-      (d) => step(`Making the mix… ${Math.round(d * 50)}%`, d * 0.5), ctl.signal);
-    stop();
-    // Made in the app, the mix is a file in Bounced Files: read back, then gone (a review's mix isn't an export).
-    const inAppMix = r.inApp ? r.files[0]?.token : undefined;
-    let mixWav = r.files[0].data;
-    if (inAppMix && bridge) {
-      try { mixWav = new Blob([await bridge.openRead(inAppMix) as BlobPart], { type: "audio/wav" }); } finally { bridge.send({ t: "exportDiscard", tokens: [inAppMix] }); }
-      stop();
-    }
-    const mix = await new Promise<ReviewMix>((ok, err) => {
-      const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
-      const cancel = () => { w.terminate(); err(new Error("canceled")); };
-      ctl.signal.addEventListener("abort", cancel, { once: true });
-      const end = () => { w.terminate(); ctl.signal.removeEventListener("abort", cancel); };
-      w.onmessage = (e: MessageEvent<FromWorker>) => {
-        const m = e.data;
-        if (m.kind === "progress") { step(`Making the mix… ${Math.round(50 + m.done * 40)}%`, 0.5 + m.done * 0.4); return; }
-        end();
-        if (m.kind === "mix") ok(m.mix); else err(new Error(m.kind === "error" ? m.error : "unexpected answer"));
-      };
-      w.onerror = (e) => { end(); err(new Error(e.message || "the mix stopped")); };
-      w.postMessage({ kind: "mix", wav: mixWav });
-    });
-    const mb = (n: number) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0);
-    await pipe.uploadFile(mix.blob, mix.hash, "video", (p) => { stop(); step(p >= 1 ? "Checking the upload…" : `Uploading the mix… ${mb(mix.blob.size * p)} of ${mb(mix.blob.size)} MB`, 0.9 + p * 0.08); });
+    const mix = await makeMix(step, ctl.signal);
     stop();
     step("Making the links…", 0.98);
     const copy = model.videoCopy();
@@ -8875,6 +8943,7 @@ const collabHooks = (): Parameters<typeof mountCollab>[0] => ({
   pauseSong: () => { if (engine.playing()) togglePlay(); },
   changed: () => ui.bump(),
   // A client listening in reads minutes and seconds, not bars (the scenario run, 2026-10-28).
+  versionSaved: (id, name) => versionMix(id, name),
   roleKnown: (edits) => { if (!edits && !clockChosen && !REVIEW) { st.clock = "time"; clockChosen = true; invalidate(false); } },
   rows: () => rows,
   hit: (x, y) => {

@@ -438,8 +438,12 @@ follow, add one line here in the same PR.
   reaches the app (`PLUGINS_HERE` in arrange/bridge/name.ts: the window, or a dev user for the e2e tests), so no
   pairing, Places through the app or Chrome local network prompt; its plug-in and MIDI spots say they work in the
   Togeda app with Open in Togeda, and the guide's pairing section is gone. The app's own pairing (Settings ›
-  Browsers) goes in the clean-up. Still to build: B4 the app uploads
-  a mix with each named version, Put Online and Send for Review; B5: the browser engine gets fixes only, no features.
+  Browsers) goes in the clean-up. B4 built: in the Togeda window a named version of an online project gets its mix
+  (main.tsx `versionMix`, `makeMix` shared with Send for Review: made in the app, AAC, uploaded, `PUT
+  /v1/projects/{id}/versions/{v}/mix`, db `versions.mix*`), Put Online saves a named version "Put Online" for it,
+  and a review's mix goes on its version on the server; `GET …/mix` is the newest of both (`?version=` one), and
+  the listen view's Versions have Listen. Auto versions and a browser's editor make none (Q2). B5: the browser
+  engine gets fixes only, no features.
   Not picked (need his word): B6 new projects only in the app, B7 hiding studio tools in browsers, B8 docs leading
   with Download.
 - **No master limiter** and nothing applied to stems or mix by default.

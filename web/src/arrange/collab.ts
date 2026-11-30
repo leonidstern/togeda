@@ -108,7 +108,7 @@ export type Thread = {
  */
 export type ChatEntry = { kind: "thread"; t: Thread; at: number } | { kind: "agent"; id: string; by: string; at: number; edits: AgentEdit[]; pins: Thread[] };
 export type TeamReview = z.output<typeof reviewsReply>["reviews"][number];
-export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[]; waiting?: "network" | "local" };
+export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[]; mix?: boolean; waiting?: "network" | "local" };
 type HitInfo = { tick: number; trackId: string | null; clipId: string | null } | null;
 export type Banner = { kind: "signin" | "noaccess" | "viewer" | "preview" | "review" | "retry"; text: string };
 
@@ -144,6 +144,8 @@ export type CollabHooks = {
   commentKey: () => string;
   /** Once the project's info arrives: whether this person can edit it. */
   roleKnown?: (edits: boolean) => void;
+  /** A named version reached the server (not one kept for later offline): the Togeda app makes its mix (B4). */
+  versionSaved?: (id: string, name: string) => void;
 };
 
 export type Here = {
@@ -468,6 +470,7 @@ export async function mountCollab(h: CollabHooks) {
     setPerson(id: string) { void leaveVoice(() => { c.person = id; h.changed(); }, hiddenBy({ person: id })); },
     setSearch(text: string) { void leaveVoice(() => { c.search = text; h.changed(); }, hiddenBy({ search: text })); },
     reloadReviews: () => loadReviews(),
+    reloadVersions: () => loadVersions(),
     /** Turns one reviewer's link off or on again. */
     async setReviewerOff(id: string, off: boolean) {
       await api(`/v1/projects/${project}/reviewers/${id}`, { method: "PATCH", body: { off }, project });
@@ -1342,12 +1345,16 @@ export async function mountCollab(h: CollabHooks) {
     const vv = [...sync.doc.oplogVersion().encode()].map((x) => x.toString(16).padStart(2, "0")).join("");
     const savedAt = Date.now();
     await settle();
+    const id = crypto.randomUUID();
+    let now = false;
     try {
-      const now = await sendOrKeep({ kind: "version", method: "POST", path: `/v1/projects/${project}/versions`, project,
-        body: { name, kind: "named", id: crypto.randomUUID(), at: savedAt, vv }, what: `Save version “${name}”` });
+      now = await sendOrKeep({ kind: "version", method: "POST", path: `/v1/projects/${project}/versions`, project,
+        body: { name, kind: "named", id, at: savedAt, vv }, what: `Save version “${name}”` });
       if (!quiet) h.toast(now ? `Saved version “${name}”.` : `Saved version “${name}” here. It goes up when you're online.`);
     } catch (e) { console.warn(e); h.toast("Couldn't save the version."); }
     await loadVersions();
+    if (now) h.versionSaved?.(id, name);
+    return now ? id : null;
   }
 
   /** Rename… on a version card: an auto version that gets a name is kept for good, like a named one. */

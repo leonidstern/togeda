@@ -685,7 +685,8 @@ function Notes({ c }: { c: Collab }) {
 
 function History({ c }: { c: Collab }) {
   // Editors get two tabs: this tab's undo steps and the saved versions (Leo 2026-10-29, design A).
-  const tabs = c.canEditProject();
+  // The listen view has no edits to undo: only Versions.
+  const tabs = c.canEditProject() && !LISTEN;
   const tab = tabs ? c.historyTab : "versions";
   return (
     <>
@@ -763,6 +764,9 @@ function Versions({ c }: { c: Collab }) {
             {v.note && <p className="my-0.5 text-text2">{v.note}</p>}
             {/* Saved here with no network (../../outbox.ts): Preview and Restore once it's up. */}
             {!v.waiting && <div className="acts flex gap-1.5 justify-end">
+              {/* The listen view plays the mix the Togeda app made of it (B4). */}
+              {LISTEN && v.mix && <Push small data-version-listen={v.id} data-info="Listen to the mix of this version"
+                onPress={() => { const p = LISTEN!; void p.load(v.id).then(() => p.play()); }}>Listen</Push>}
               <a className={cx(pushClass({ small: true }), "no-underline inline-flex items-center")} href={c.previewUrl(v.id)}>Preview</a>
               {c.canEditProject() && <Push small data-restore={v.id} onPress={() => c.restore(v.id)}>Restore</Push>}
               {c.canEditProject() && (
