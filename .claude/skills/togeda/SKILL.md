@@ -43,7 +43,11 @@ version installed here:
     drums"`.
   - To try another take of the whole thing: `togeda alt <p> new "Darker
     cut"`, then add `--alt "Darker cut"` to your commands.
-  - `togeda new` is only for a new piece of music.
+  - Copies already made: `togeda fold <p> "../Song v2" --dry` shows how
+    they'd become alternatives. Show the person before running it without
+    `--dry`.
+  - `togeda new` is only for a new piece of music. It refuses a name that
+    looks like a copy of an existing project.
 - **Try first.** Every edit takes `--dry-run`. For more than a few edits,
   use `togeda batch <p> -` (one command per line on stdin). It saves once,
   so it's one step to revert.
@@ -82,6 +86,7 @@ version installed here:
 |---|---|
 | Notation: bars `5.1.1`, tracks, `#clips`, dB | `togeda guide written` |
 | Every command by task | `togeda guide commands` |
+| Versions and alternatives | `togeda help alt`, `togeda help version` |
 | Loudness, peaks, before and after | `togeda guide check` |
 | Making something like a reference | `togeda guide reference` |
 | Fast runs: `batch`, `serve` | `togeda guide fast` |

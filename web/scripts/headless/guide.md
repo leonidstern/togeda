@@ -3,7 +3,14 @@
 `togeda` edits a Togeda project's file directly, with the same project code
 the app uses, and saves at once. No app or window is needed; the person's
 open Togeda window brings your edits in by itself within about a second
-(a version is saved before each of your runs, so they can go back).
+(each run is one named step they can undo with Revert Last Agent Edit).
+
+**Never copy a project to try something.** No new project, no copied folder,
+no "Song v2": offer a variant as an alternative inside the project
+(`togeda alt <p> new "Darker cut"`, then work on it with `--alt "Darker cut"`)
+or as variant scenes, and save a version first when you're about to change a
+lot (`togeda version <p> "Before drums"`). `new` refuses a name that looks
+like an existing project's copy.
 
 Install it with `npm i -g @leonidstern/togeda` (in a Togeda checkout:
 `pnpm togeda <command> …`). `togeda help` lists every command, `togeda help
@@ -72,9 +79,7 @@ headless on their Mac with one tool, this command line, and no web tools.
   are in `~/Music/Togeda/<project name>/` (the folder the window keeps; File ›
   Show in Finder). A new one: `togeda new <folder> --name "<name>"`; from
   a template (its tracks, plug-ins and mix, no audio): `--from <project>`
-  (`--sections` for its sections too). Only for a new piece of music: one
-  project is one folder, so never copy a project's folder to try something
-  (History, backups and Revert already keep every run).
+  (`--sections` for its sections too). Only for a new piece of music.
 - **Look first:** `togeda info <project>` lists tracks (numbered), clips with
   their `#id`, sections. `togeda json <project>` gives the same as JSON.
 - **With the person in the window** (the project open in the Togeda app):
@@ -107,6 +112,7 @@ headless on their Mac with one tool, this command line, and no web tools.
 | Plug-ins | `plugins eq` (what's on this Mac) · `fx <p> Vocals add "Pro-Q 3"` (reads its parameters) · `fx <p> Vocals show 1` (names and values) · `fx <p> Vocals presets 1 hall` · `fx <p> Vocals preset 1 "Large Hall"` (its own presets) · `fx <p> Vocals` (list) · `bypass 1 on` · `move 2 1` · `param 1 threshold -16dB` (its units: dB, 4:1, ms, a word; or 0-1; prints what the plug-in shows) · `remove 1` |
 | Automation | `auto <p> Bass vol 1=0 9=-6 17=0` · `auto <p> Keys pan 1=-1 5=1` · `auto <p> Bass vol --clear --from 9 --to 17` · any plug-in parameter (0 to 1): `auto <p> Vocals "Pro-Q 3/Gain" 1=0.2 9=0.8` or `"1/gain"` · `auto <p> Bass` (every lane it has) · shapes over bars: `--shape duck --from 9 --to 17` (sidechain pump each beat, `--every 1/8`, `--depth 6`), `--shape ramp --start 0.1 --end 0.9` (a riser, a filter opening), `--shape sine --every 1/2 --low 0.2 --high 0.8` (also triangle, saw, square) |
 | Song | `tempo <p> 96` · `tempo <p> 9=128 17=~90 --sig 13=7/8` (steps, a ramp into bar 17, a signature change; `tempo <p>` lists the map, `--clear`) · `time <p> insert --at 9 --bars 2` (or `--seconds 2.5`) · `time <p> delete --from 9 --to 11` (every track, comments too) · `comments <p> --mid notes.mid` (markers for Pro Tools' memory locations; `--csv` a spreadsheet) · `section <p> 9 Chorus` · `section <p> list` · `section <p> Chorus duplicate` · `section <p> 2 move --to end` (or `--to Verse`, a bar) · `section <p> Bridge copy --to 33` · `section <p> Intro delete` (every track's clips and automation go with it) · `history <p>` |
+| Versions and alternatives | `version <p> "Before drums"` (a named version, kept in the .togeda) · `versions <p>` · `alt <p>` (the alternatives) · `alt <p> new "Darker cut"` · `alt <p> rename "Darker cut" "Dark"` · any command with `--alt "Darker cut"` works on that alternative (`--alt main` the Main) · `fold <p> "../Song v2" --dry` (a copy folded in as an alternative: run `--dry` first and show the person; then without it, the copy's folder goes to the Trash) |
 | Routing | `route <p> Bass --output Drums` (a group, a return or `main`; no flag says where it plays) · `group <p> Drums Kick,Snare` (a summing group; `--ungroup Drums`) · `vca <p> Band Drums,Bass` · `mix-group <p> Rhythm Kick,Bass` (linked volume, mute, solo; `--delete Rhythm`) · `tidy <p> [--dry]` (many similar tracks: one-shots into one AUSampler kit, the rest into closed groups by name, Whoosh A-D → Whooshes) · `kit <p> --tracks "UI Tap,UI Row" --name "UI Kit"` (MIDI tracks printed and cut at their notes into pads, sources kept inactive; `kit <p> "UI Kit" --pad Tap=-3`, `--mute Tap`, `--solo Row`, `--update`) · `commit <p> Vocals` (Commit Track: printed through its plug-ins onto "Vocals Committed", the original muted) · `fx <p> Drums rack 2 3 --name Glue`, then `fx <p> Drums macro Glue 1 0.4 --map 2/threshold --min 0.2 --max 0.8 --name Squash` (a rack's macro mapped and turned) |
 | Clip edits | `strip <p> Dialog --db -45` (Strip Silence; `--separate` cuts only) · `quantize-audio <p> Kick Snare --lead Kick --grid 1/16 --strength 80` (Beat Detective; `--warp` for warp markers; `--add 5.2.3 --remove 6.1.1` fixes hits, as `hits` lists them) · `fade <p> '#id' --in 0.01 --out 0.5 --shape slow` · `fade <p> Dialog --xf 10 --place center` (crossfades where clips meet) · `process <p> '#id' --like Vocals/2` (Render with Plug-in: a track's plug-in with its settings, as a Clip FX step) |
 | Mix help | `level <p> --target -20` (faders to a loudness per track) · `compare <p> ref.wav [ref2.wav…]` (next to references, averaged) · `compare <p> ref.wav --deep` (section by section, where full energy arrives, the drum pattern and swing, bass mono-ness and sidechain pumping, chord rhythm and progression, with commands to try) · `match <p> ref.wav` (an EQ on Main from the band differences: half of each gap, ±6 dB; Mac) · `ab <p> ref.wav [--from 9 --to 17]` (A/B clips at equal loudness for the person to hear) · `compare <p> --before` (did my last run help?) · `--with <backup or project>` |
