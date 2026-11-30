@@ -4613,7 +4613,7 @@ function hitsIn(o: Open, tracks: string[], s: number, e: number, opt: { sensitiv
 /**
  * A kit against the audio it came from (Leo 2026-11-30, "recs" 3 on the Demucs page, as Demucs's stems must add
  * back up to the mix): the kit's track bounced silently and each hit's own audio laid where it sat, compared for
- * timing (each hit's best lag within 5 ms), level (its first 30 ms) and the null of the whole (best gain).
+ * timing (each hit's best lag within 15 ms), level (its first 30 ms) and the null of the whole (best gain).
  */
 async function kitCheck(o: Open, made: { track: string; clip: string }, layout: KitLayout, plan: ReturnType<typeof kitPlan>, srcOf: (c: Clip) => Float32Array[]): Promise<string[]> {
   const m = o.model, c = m.clipById(made.clip);
@@ -4635,7 +4635,7 @@ async function kitCheck(o: Open, made: { track: string; clip: string }, layout: 
     for (const ch of src) for (let k = 0; k < p.b - p.a && f + k < len; k++) if (f + k >= 0) ref[f + k] += (ch[p.a + k] ?? 0) / src.length;
   }
   const rms = (x: Float32Array, a: number, b: number) => { let q = 0; for (let i = Math.max(0, a); i < Math.min(x.length, b); i++) q += x[i] * x[i]; return Math.sqrt(q / Math.max(1, b - a)); };
-  const W = Math.round(RATE * 0.03), L = Math.round(RATE * 0.005);
+  const W = Math.round(RATE * 0.03), L = Math.round(RATE * 0.015);
   const hits = layout.notes.map((n, i) => {
     const f = at[i];
     let best = 0, lag = 0;

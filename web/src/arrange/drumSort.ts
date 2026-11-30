@@ -11,7 +11,7 @@ export type DrumLabel = "kick" | "snare" | "hat" | "openhat" | "tom" | "cymbal" 
 /** What a hit sounds like, as drumSort reads it. */
 export type HitSound = {
   label: DrumLabel;
-  /** Attack level: RMS of the first 30 ms less what rang before it (a hit on a loud ring isn't louder for it), dB. */
+  /** Attack level: RMS of the first 30 ms, dB (less what rang before it read hits on a kick's ring 7 dB too soft: the sixth check). */
   db: number;
   /**
    * Time from the hit's peak until it is 20 dB down (or down to what already rang before it), ms; when the slice
@@ -149,7 +149,7 @@ export function hitSound(chs: Float32Array[], rate: number, before?: Float32Arra
   const all = lo + mi + hi || 1, centroid = tot > 0 ? wsum / tot : 0;
   const a = bandDb(p1, rate), b = bandDb(p2, rate), top = Math.max(...a);
   const shape = [...a, ...b].map((x) => Math.max(FLOOR, Math.round((x - top) * 10) / 10));
-  const s: Omit<HitSound, "label"> = { db: Math.round((beforeDb > -200 ? Math.max(db - 12, 10 * Math.log10(Math.max(1e-20, Math.pow(10, db / 10) - Math.pow(10, beforeDb / 10)))) : db) * 10) / 10, decayMs, ringMs, low: lo / all, mid: mi / all, high: hi / all, centroid: Math.round(centroid), noise: Math.round(noise * 1000) / 1000, sub: s300 > 0 ? Math.round((s90 / s300) * 1000) / 1000 : 0, lowAll: aa > 0 ? Math.round((la / aa) * 1000) / 1000 : 0, lowHz: Math.round(lowHz), sweep: e1 > 0 && e2 > 0 && f2 > 0 ? Math.round((f1 / e1 / (f2 / e2)) * 100) / 100 : 1, attack, frames: n, env, shape };
+  const s: Omit<HitSound, "label"> = { db: Math.round(db * 10) / 10, decayMs, ringMs, low: lo / all, mid: mi / all, high: hi / all, centroid: Math.round(centroid), noise: Math.round(noise * 1000) / 1000, sub: s300 > 0 ? Math.round((s90 / s300) * 1000) / 1000 : 0, lowAll: aa > 0 ? Math.round((la / aa) * 1000) / 1000 : 0, lowHz: Math.round(lowHz), sweep: e1 > 0 && e2 > 0 && f2 > 0 ? Math.round((f1 / e1 / (f2 / e2)) * 100) / 100 : 1, attack, frames: n, env, shape };
   return { label: drumLabel(s), ...s };
 }
 
