@@ -224,10 +224,10 @@ See [What a reviewer sees](#what-a-reviewer-sees).
 **Reply**, records a voice note of up to a minute.
 
 The project keeps playing while you record, so you can talk or hum along.
-The browser's echo cancellation keeps the speakers out of the note as well
-as it can. Headphones keep them out entirely. The first time, the browser
-asks to use the microphone. In the Togeda app, the app records the note and
-macOS asks once; use headphones there, as it has no echo cancellation.
+In the Togeda app, the app records the note and macOS asks once; use
+headphones, as there is no echo cancellation. In a browser, the browser's
+echo cancellation keeps the speakers out of the note as well as it can, and
+it asks to use the microphone the first time.
 
 To record a voice note:
 
@@ -385,9 +385,10 @@ with **Copy Link**. Send each link yourself.
 
 ### What a reviewer sees
 
-**A page made for listening.** A project with no picture opens as a music
-page: the cover, the project's name and version, one big waveform with the
-comment pins, and the comments beside it.
+**A page made for listening.** A review link opens a light review page on
+any computer, with or without a picture: the project's name and version, one
+big waveform with the comment pins, and the comments beside it. A project
+with no picture also shows its cover.
 
 - The project's sections (Intro, Verse, Chorus…) are named under the
   waveform, and the toolbar names the one playing.
@@ -397,23 +398,21 @@ comment pins, and the comments beside it.
 
 ![A music review on a computer](images/review-song.png)
 
-With a picture, the link opens the project page in review mode: the picture
-track, one **Mix v1** track with your mix, the ruler and the comments. The
-tracks, their names, plug-ins, History, Export and every edit stay hidden.
-On a computer, the mix lines up with the picture to the sample in every
-browser.
+With a picture, the video plays above the waveform, in step with your mix.
+Reviewers click **Pin** and then a point on the frame, or drag a box, to
+comment on exactly that spot. Other people's pins show on their own frame.
+The tracks, their names, plug-ins, History, Export and every edit stay
+hidden. Reviewers never open the editor.
 
-![The project page in review mode](images/review-mode.png)
-
-To comment, reviewers press **C**, or choose **+ Comment**, or right-click
-and choose **Comment Here**, then click the mix. Reviewers only comment.
-There's no Approve button, so a happy reviewer says so in a comment.
+To comment, reviewers press **C** or choose **+ Comment**, at the moment
+they're hearing. Reviewers only comment. There's no Approve button, so a
+happy reviewer says so in a comment.
 
 Reviewers can leave [voice notes](#voice-notes) too, with **Record** in the
 comment box and next to **Reply**. They need no account for it.
 
-**Works on a phone.** On a phone or tablet the same link opens a lighter
-layout: the cover and picture on top, the mix as a scrub bar with the
+**Works on a phone.** On a phone or tablet the same link opens a
+stacked layout: the cover and picture on top, the mix as a scrub bar with the
 comment pins and sections, the comments below, and the play button at the
 bottom. **Record** sits next to **Comment** and **Reply**. Tap a comment to
 open its thread.

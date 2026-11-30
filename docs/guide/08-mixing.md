@@ -411,7 +411,7 @@ same plug-ins, or to save CPU.
   to commit it again, so the new track always sounds like the track now.
 - In the Togeda app, Commit Track, Render with Plug-in and Consolidate are
   made by the app itself, straight into the project's **Audio Files**, the
-  same sample for sample as in a browser. Outboard gear still prints in real
+  same sample for sample. Outboard gear still prints in real
   time.
 
 ### Render a plug-in onto a clip
@@ -535,21 +535,20 @@ plays dry.
 ## Audio settings
 
 **Low latency, no surprises.** **Audio** in the info bar, the gauge, opens
-the Audio menu: output latency (**Low** or **Safe**), dropouts and your
-device's sample rate. Point at it to see your latency. Togeda moves to
-Safe by itself if Low drops out 3 times in 10 seconds while playing, and the
-Audio menu then says when it did. Dropouts while nothing plays don't count.
+the Audio menu: output latency, buffer size, dropouts and your device's
+sample rate. Point at it to see your latency. Dropouts while nothing plays
+don't count.
 
 ![Audio menu with dropouts and plug-ins](images/audio-menu.png)
 
 ### Native playback (Togeda app)
 
-**Play straight to your sound output.** The Togeda app on a Mac or Windows
+**Play straight to your sound output.** The Togeda app
 plays your project in the app itself, straight to your computer's sound
-output: Core Audio on a Mac, WASAPI on Windows. There's nothing to set up.
+output: Core Audio on a Mac. There's nothing to set up.
 
-- If Native can't start (no sound output, say), the window plays the project
-  in its web engine instead, and the Audio menu says why with **Try Native**.
+- If Native can't start (no sound output, say), the Audio menu says why, with
+  **Try Native**.
 - The microphone records in Native too: the app takes it straight from your
   Mac's input, and **Calibrate** beeps out of your speakers into it.
 
@@ -583,8 +582,7 @@ Togeda says so. It's there within a minute.
 - Recording works too: from another track, or from your interface's inputs
   (see below).
 
-**Dial in your latency.** In Native, **Buffer Size** takes the place of Low
-and Safe, as Pro Tools' H/W Buffer Size. It's in the Audio menu, and in
+**Dial in your latency.** **Buffer Size**, as Pro Tools' H/W Buffer Size. It's in the Audio menu, and in
 **Audio › Buffer Size** on the menu bar: 64, 128, 256 (to start), 512,
 1024 or 2048 samples.
 
@@ -652,7 +650,7 @@ interface's direct monitoring.
 ### Long files play from disk
 
 **Hour-long takes play as easily as loops.** A file longer than 30 seconds
-plays from its copy in your browser's storage, as Pro Tools plays from disk.
+plays from disk, as Pro Tools does.
 Togeda reads the next few seconds ahead of the playhead instead of holding
 the whole file in memory.
 
@@ -667,8 +665,7 @@ the whole file in memory.
 way and how fast they are read.
 
 Warped clips and Session View clips stay in memory, because they can jump
-anywhere in a file at any time. To keep every file in memory for a test, add
-`?stream=0` to the page address.
+anywhere in a file at any time.
 
 ![Audio menu with long files playing from disk](images/audio-menu-disk.png)
 
@@ -678,14 +675,13 @@ anywhere in a file at any time. To keep every file in memory for a test, add
 play strip and a line in the Audio menu that says where and why, as Ardour
 marks xruns:
 
-- **The computer was too busy to keep up**: the browser's audio output ran
-  late. Close other apps or tabs, or pick **Safe**.
+- **The computer was too busy to keep up**: the audio output ran late.
+  Close other apps, or pick a larger **Buffer Size**.
 - **Bass: plug-ins came back late (heaviest: …)**: the Togeda app returned
   that track's plug-ins too late, so it played without them for a moment. The
   heaviest plug-in on the track is named.
-- **A long file wasn't read from disk in time**: the browser's storage was
-  too slow for a moment, so that clip faded out and back in. Close other
-  tabs that use a lot of storage, or play the spot again.
+- **A long file wasn't read from disk in time**: the disk was too slow for a
+  moment, so that clip faded out and back in. Play the spot again.
 - **Audio memory full**: some clips stayed silent.
 
 Click a line to move the playhead there and play the spot again. Dropouts

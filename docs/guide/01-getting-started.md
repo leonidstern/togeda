@@ -25,9 +25,10 @@ play it. After that, Togeda opens the project you had open last. Your
 plug-ins are ready to use. See [Togeda on your
 Mac](03-togeda-app.md#togeda-on-your-mac).
 
-**In a browser, on Windows or any other computer:** open
-**https://studio.togeda.app** and sign in. See [Sign in](#sign-in). On
-Windows, [the Togeda app](03-togeda-app.md) runs your plug-ins.
+**In a browser, on any computer:** open a project's link, or
+**https://studio.togeda.app**, to listen and comment. You make music in the
+Togeda app. See [Sign in](#sign-in) and [Listen in a
+browser](#listen-in-a-browser).
 
 ## On your computer first, online when you share
 
@@ -104,7 +105,7 @@ the only way to sign in.
 
 While you are on the waitlist:
 
-- You can work in any project someone shares with you.
+- You can listen to and comment on any project someone shares with you.
 - An invite to a project by email lets you in too.
 - You can't put projects of your own online yet.
 - In the Togeda app, your projects keep working on your Mac.

@@ -77,7 +77,7 @@ Everything works as on studio.togeda.app, and more:
   is put together by the app, which only reads what changed, so saving a big
   project with many plug-ins stays quick.
 - **Record the microphone in Native.** The Mac's own input records in the
-  app, with no switch to the browser's engine.
+  app.
 - **Voice notes without the browser.** The app records your voice notes,
   with Apple's AAC encoder. The first time, macOS asks to use the
   microphone.

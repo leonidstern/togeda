@@ -5,8 +5,8 @@ post teams. Work in one project at the same time, each on your own
 computer, and hear every change as it happens.
 
 Start on your Mac, with no account and no internet. When you're ready to
-bring people in, put the project online from **Share**. Or open Togeda in
-any browser at **https://studio.togeda.app**. [Get
+bring people in, put the project online from **Share**. Or open a project's link in
+any browser to listen and comment. [Get
 Togeda](01-getting-started.md#get-togeda).
 
 ![Ben moves the Bass clip on his screen; Anna sees his named cursor and the move as it happens](videos/together.mp4)
