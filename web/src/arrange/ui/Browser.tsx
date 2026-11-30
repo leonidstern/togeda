@@ -31,7 +31,7 @@ import { albumCreatedReply, albumsReply, createdReply, meReply, projectsReply } 
 import { AlbumSheet, type AlbumRow } from "../../AlbumSheet";
 import { AlbumInvite } from "../../AlbumInvite";
 import { setAlbumMix } from "../../albumMix";
-import { addLocalProject, isLocalProject, isLocked, localProjects, renameLocalProject, reviewOnly } from "../../localProjects";
+import { addLocalProject, deleteLocalProject, isLocalProject, isLocked, localProjects, renameLocalProject, reviewOnly, trashLocalProject } from "../../localProjects";
 import { onOutboxSent, outboxChanged, sendOrKeep, waiting } from "../../outbox";
 import { BridgeStatus } from "./TrackView";
 import { COLLECTIONS, collectionName, inCollection, memberCount, pluginKey, useCollections } from "../collections";
@@ -65,6 +65,7 @@ type Item = {
   dropTo?: string | null;              // a Project Audio folder (null: the top level) that takes dropped files
   shown?: { on: boolean; set: (on: boolean) => void }; // a track in the Tracks list: shown or hidden for me
   reorder?: (from: string, after: boolean, copy: boolean) => void;    // a section in the Sections list: another one dropped before or after it
+  pick?: string;                       // a project that can go to Trash: Cmd/Shift-click picks several, Delete moves them
 };
 
 const SECTION_NAMES: Record<Section, string> = { projects: "Projects", project: "Project Audio", tracks: "Tracks", sections: "Sections", recordings: "Recordings", library: "My Library", plugins: "Plug-ins", places: "Places" };
@@ -108,7 +109,9 @@ export function Browser() {
   const [width, setWidth] = useState(() => Math.max(220, Math.min(420, Number(stored(WIDTH_KEY)) || 280)));
   const [dropping, setDropping] = useState(false);
   const places = usePlaces(bridge);
-  const projects = useProjects(app.projectId(), app.act.openProject);
+  /** Projects Cmd or Shift-clicked (row keys), for Move to Trash on several; a plain click clears them. */
+  const [picked, setPicked] = useState<string[]>([]);
+  const projects = useProjects(app.projectId(), app.act.openProject, picked.map((k) => k.slice(2)));
   // File › New Album… in the Mac menu bar.
   // Share's Review tab sends an album this project is on (Leo 2026-11-09, A1), and ‹ Back to the album opens it (A2).
   useEffect(() => {
@@ -386,11 +389,27 @@ export function Browser() {
   const selectable = items.filter((i) => !i.group);
   const current = selectable.find((i) => i.key === sel) ?? null;
   const choose = (i: Item, viaKeys = false) => {
+    setPicked([]);
     setSel(i.key);
     if (!viaKeys) i.go?.(); // arrow keys move past a project or New Album…: Enter opens it
     i.click?.();
     if (previewable(i) && browse.previewOn() && (i.type !== DRAG.jam || i.indent || viaKeys)) browse.play(i.key, i.type!, i.data!, i.title);
     if (i.hash) browse.prepareOut(i.hash);
+  };
+  /** Cmd-click adds or takes out a project, Shift-click picks every one from the selected project (Finder): neither opens it. */
+  const pick = (i: Item, e: React.MouseEvent): boolean => {
+    const mod = isMac ? e.metaKey : e.ctrlKey;
+    if (!i.pick || (!mod && !e.shiftKey)) return false;
+    const was = picked.length ? picked : current?.pick ? [current.key] : [];
+    if (mod) setPicked(was.includes(i.key) ? was.filter((k) => k !== i.key) : [...was, i.key]);
+    else {
+      const rows = selectable.filter((x) => x.pick);
+      const a = rows.findIndex((x) => x.key === sel), b = rows.findIndex((x) => x.key === i.key);
+      setPicked(a < 0 ? [i.key] : rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.key));
+      if (a >= 0) return true; // the range keeps its start
+    }
+    setSel(i.key);
+    return true;
   };
   const add = (i: Item) => { if (i.type && i.data && canEdit()) browse.add(i.type, i.data); };
   /** Double-click: a folder opens or closes (Leo 2026-10-27), anything else goes into the project. */
@@ -403,6 +422,12 @@ export function Browser() {
     else if (e.key === "ArrowRight" && current?.toggle && !current.open) { e.preventDefault(); current.toggle(); }
     else if (e.key === "ArrowLeft" && current?.toggle && current.open) { e.preventDefault(); current.toggle(); }
     else if (e.key === "Enter" && current) { e.preventDefault(); if (current.go) current.go(); else add(current); }
+    // Delete (or Cmd+Delete, as in Finder) moves the picked or selected projects to Trash.
+    else if ((e.key === "Delete" || e.key === "Backspace") && !e.altKey && !e.shiftKey && (picked.length || current?.pick)) {
+      e.preventDefault();
+      projects.trashMany(picked.length ? picked.map((k) => k.slice(2)) : [current!.pick!]);
+      setPicked([]);
+    }
     else if (collectionKey(e, current?.plugin ?? null, app.toast)) e.preventDefault();
     else if (current?.preset && presetKey(e, current.preset)) e.preventDefault();
     else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
@@ -611,17 +636,18 @@ export function Browser() {
         </div>
       )}
 
-      <div ref={list} id="browser-list" role="listbox" aria-label={head} tabIndex={0} onKeyDown={onKey} data-plugin-row={current?.plugin ? "" : undefined}
+      <div ref={list} id="browser-list" role="listbox" aria-label={head} aria-multiselectable={here === "projects" || undefined} tabIndex={0} onKeyDown={onKey} data-plugin-row={current?.plugin ? "" : undefined}
+        data-project-row={picked.length || current?.pick ? "" : undefined}
         aria-activedescendant={current ? `b-${current.key}` : undefined}
         className="flex-1 min-h-0 overflow-y-auto outline-none flex flex-col gap-px px-2 pb-1">
         {items.length > 0 && (
           <div role="presentation" className="flex-none flex flex-col gap-px" style={{ paddingTop: rows.before, paddingBottom: rows.after }}>
             {items.slice(rows.first, rows.last + 1).map((i) => i.group
               ? <div key={i.key} role="presentation" className="flex-none h-ctl flex items-center px-2 pt-2.5 pb-1 text-xs font-medium text-text3"><span className="flex-1">{i.group}</span>{i.count}</div>
-              : <Row key={i.key} item={i} measure={rows.measure} selected={i.key === sel} playing={browse.preview.key === i.key}
-                  onSelect={() => choose(i)} onAdd={() => open2(i)}
+              : <Row key={i.key} item={i} measure={rows.measure} selected={i.key === sel || picked.includes(i.key)} playing={browse.preview.key === i.key}
+                  onSelect={(e) => { if (!pick(i, e)) choose(i); }} onAdd={() => open2(i)}
                   onDropFiles={i.dropTo !== undefined && canEdit() ? (fs, hash) => { setDropping(false); if (fs.length) browse.importOnly(fs, i.dropTo); else if (hash) fileTo([hash], i.dropTo!); } : undefined}
-                  onMenu={(x, y) => { setSel(i.key); if (i.hash) browse.prepareOut(i.hash); rowMenu(i, x, y); }} />)}
+                  onMenu={(x, y) => { if (!picked.includes(i.key)) setPicked([]); setSel(i.key); if (i.hash) browse.prepareOut(i.hash); rowMenu(i, x, y); }} />)}
           </div>
         )}
         {!items.length && empty && <p className="m-0 px-2 py-2 text-xs leading-[1.4] text-text3">{empty}</p>}
@@ -720,7 +746,7 @@ function Segs({ value, onChange, options }: { value: string; onChange: (v: strin
 }
 
 function Row({ item: i, measure, selected, playing, onSelect, onAdd, onMenu, onDropFiles }: {
-  item: Item; measure: (el: HTMLDivElement | null) => void; selected: boolean; playing: boolean; onSelect: () => void; onAdd: () => void; onMenu: (x: number, y: number) => void;
+  item: Item; measure: (el: HTMLDivElement | null) => void; selected: boolean; playing: boolean; onSelect: (e: React.MouseEvent) => void; onAdd: () => void; onMenu: (x: number, y: number) => void;
   /** A folder (or a top-level file) takes files from the desktop, or a file from the list, dropped on it. */
   onDropFiles?: (files: File[], hash: string | null) => void;
 }) {
@@ -901,12 +927,13 @@ const inFolder = (p: { id: string; name: string }) => {
   return f && f !== p.name ? ` · in “${f}”` : "";
 };
 
-/** Songs made on this computer that aren't on the server yet (../../localProjects.ts), as rows of My Projects. */
-const localRows = (mine: ProjectRow[]): ProjectRow[] => localProjects()
-  .filter((p) => !mine.some((m) => m.id === p.id))
-  .map((p) => ({ id: p.id, name: p.name, editedAt: p.at, trashedAt: null, owner: "", role: "owner" }));
+/** Songs made on this computer that aren't on the server yet (../../localProjects.ts), as rows of My Projects or Trash. */
+const localRows = (mine: ProjectRow[], trashed = false): ProjectRow[] => localProjects()
+  .filter((p) => !mine.some((m) => m.id === p.id) && !!p.trashed === trashed)
+  .map((p) => ({ id: p.id, name: p.name, editedAt: p.at, trashedAt: p.trashed ?? null, owner: "", role: "owner" }));
 
-function useProjects(current: string, openHere: (id: string) => void) {
+/** `picked`: the projects Cmd or Shift-clicked in the list, for Move to Trash on several. */
+function useProjects(current: string, openHere: (id: string) => void, picked: string[]) {
   const { act, copy, canEdit, toast } = useApp();
   // The last list in this tab shows at once, then the fresh one replaces it.
   const [cached] = useState(() => kept<ProjectLists & { allowed: boolean }>(PROJECTS_KEY));
@@ -958,8 +985,39 @@ function useProjects(current: string, openHere: (id: string) => void) {
   };
   const patch = (id: string, body: Record<string, unknown>) => api(`/v1/projects/${id}`, { method: "PATCH", body });
   // Move to Trash and Restore work with no network too (../../outbox.ts, plan item 11 pick 2): the list moves the song at once.
-  const trash = (p: ProjectRow, on: boolean) => run(() => sendOrKeep({ kind: "trash", method: "PATCH", path: `/v1/projects/${p.id}`,
-    body: { trashed: on }, what: on ? `Move “${p.name}” to Trash` : `Restore “${p.name}”` }));
+  // A project only on this computer moves in this computer's list (../../localProjects.ts).
+  const moveOne = async (p: ProjectRow, on: boolean) => {
+    if (isLocalProject(p.id)) trashLocalProject(p.id, on);
+    else await sendOrKeep({ kind: "trash", method: "PATCH", path: `/v1/projects/${p.id}`, body: { trashed: on }, what: on ? `Move “${p.name}” to Trash` : `Restore “${p.name}”` });
+  };
+  const trash = (p: ProjectRow, on: boolean) => run(() => moveOne(p, on));
+  /** Yours, online or only here: shared ones are left instead. */
+  const canTrash = (p: ProjectRow) => p.role === "owner" || isLocalProject(p.id);
+  /** Move to Trash for one or several (Leo 2026-11-30): the open one too, then the newest other project opens. */
+  const trashMany = (ids: string[]) => run(async () => {
+    const l = withWaiting(raw);
+    const mine = l ? mineHere(l.mine) : localRows([]), shared = l?.shared ?? [];
+    const rows = [...mine, ...shared].filter((p) => ids.includes(p.id) && canTrash(p));
+    if (!rows.length) return;
+    for (const p of rows) await moveOne(p, true);
+    toast(rows.length === 1 ? `Moved “${rows[0].name}” to Trash.` : `Moved ${rows.length} projects to Trash.`);
+    if (!rows.some((p) => p.id === current)) return;
+    // Your own newest first, else one shared with you, else a new one.
+    const next = byEdit(mine.filter((p) => !ids.includes(p.id)))[0] ?? byEdit(shared)[0];
+    if (next) open(next.id); else await create();
+  });
+  /** Delete Immediately and Empty Trash: asked once, can't be undone. */
+  const deleteNow = (rows: ProjectRow[]) => run(async () => {
+    if (!rows.length) return;
+    const ok = await askConfirm({
+      title: rows.length === 1 ? `Delete “${rows[0].name}” now?` : `Delete ${rows.length} projects now?`,
+      message: "You can't undo this. A project only on this computer keeps its folder in Music › Togeda.", ok: "Delete", danger: true });
+    if (!ok) return;
+    for (const p of rows) {
+      if (isLocalProject(p.id)) deleteLocalProject(p.id);
+      else await api(`/v1/projects/${p.id}`, { method: "PATCH", body: { deleted: true } });
+    }
+  });
   const rename = (p: ProjectRow) => run(async () => {
     const name = (await askText({ title: "Rename Project", label: "Project name", value: p.name, ok: "Rename" }))?.trim();
     if (!name || name === p.name) return;
@@ -990,8 +1048,12 @@ function useProjects(current: string, openHere: (id: string) => void) {
     ...(inApp && isLocalProject(p.id) ? [isLocked(p.id)
       ? { id: "b-unlock-project", label: "Unlock…", run: () => void lock(p, false)() }
       : { id: "b-lock-project", label: "Lock to This Mac…", run: () => void lock(p, true)() }] : []),
-    ...(p.id === current || isLocalProject(p.id) ? [] : p.role === "owner"
-      ? [{ id: "b-trash-project", label: "Move to Trash", danger: true, run: () => void trash(p, true)() }]
+    "-",
+    ...(canTrash(p)
+      // Several picked (Cmd or Shift-click): all of them.
+      ? [picked.length > 1 && picked.includes(p.id)
+        ? { id: "b-trash-project", label: `Move ${picked.length} Projects to Trash`, keys: keyLabel("Delete"), danger: true, run: () => void trashMany(picked)() }
+        : { id: "b-trash-project", label: "Move to Trash", keys: keyLabel("Delete"), danger: true, run: () => void trashMany([p.id])() }]
       : [{ id: "b-leave-project", label: "Leave Project", danger: true, run: () => void leave(p)() }]),
   ];
   /** The album's songs with one moved by `by` places. */
@@ -1005,9 +1067,9 @@ function useProjects(current: string, openHere: (id: string) => void) {
   const toAlbum = (p: ProjectRow): MenuEntry[] => albums.filter((a) => !a.songs.some((s) => s.id === p.id))
     .map((a) => ({ id: `b-album-add-${a.id}`, label: `Add to ${a.name}`, run: () => void run(() => albumPatch(a, { songs: [...a.songs.map((s) => s.id), p.id] }))() }));
   const row = (p: ProjectRow, shared: boolean): Item => p.id === current
-    ? { key: `p:${p.id}`, title: p.name, sub: `${isLocked(p.id) ? "Open now · Locked to this Mac" : "Open now"}${inFolder(p)}`, dim: true, menu: [...toAlbum(p), ...(toAlbum(p).length ? ["-" as const] : []), ...manage(p)] }
+    ? { key: `p:${p.id}`, title: p.name, sub: `${isLocked(p.id) ? "Open now · Locked to this Mac" : "Open now"}${inFolder(p)}`, dim: true, pick: canTrash(p) ? p.id : undefined, menu: [...toAlbum(p), ...(toAlbum(p).length ? ["-" as const] : []), ...manage(p)] }
     : {
-      key: `p:${p.id}`, title: p.name, sub: `${isLocalProject(p.id) ? (isLocked(p.id) ? "Locked to this Mac" : "Only on this computer") : `Edited ${ago(p.editedAt)}${shared ? ` · ${p.owner}` : ""}`}${inFolder(p)}`, go: () => open(p.id),
+      key: `p:${p.id}`, title: p.name, sub: `${isLocalProject(p.id) ? (isLocked(p.id) ? "Locked to this Mac" : "Only on this computer") : `Edited ${ago(p.editedAt)}${shared ? ` · ${p.owner}` : ""}`}${inFolder(p)}`, go: () => open(p.id), pick: canTrash(p) ? p.id : undefined,
       // No new tab in the Mac app's window: it has none.
       menu: [{ id: "b-open", label: "Open", run: () => open(p.id) }, ...(inApp ? [] : [{ id: "b-open-tab", label: "Open in New Tab", run: () => open(p.id, true) }]),
         // Tracks from it into the song open here (../trackCopy.ts).
@@ -1016,7 +1078,8 @@ function useProjects(current: string, openHere: (id: string) => void) {
     };
   const trashed = (p: ProjectRow): Item => ({
     key: `t:${p.id}`, title: p.name, sub: `Trashed ${ago(p.trashedAt ?? 0)}, kept for 30 days`, dim: true,
-    menu: [{ id: "b-restore-project", label: "Restore", run: () => void trash(p, false)() }],
+    menu: [{ id: "b-restore-project", label: "Restore", run: () => void trash(p, false)() },
+      { id: "b-delete-project", label: "Delete Immediately…", danger: true, run: () => void deleteNow([p])() }],
   });
   /** My projects as the list shows them: the ones only on this computer too, so pinning one doesn't make it vanish. */
   const mineHere = (mine: ProjectRow[]) => [...localRows(mine), ...mine];
@@ -1081,33 +1144,38 @@ function useProjects(current: string, openHere: (id: string) => void) {
     count: list ? list.mine.length + list.shared.length : 0,
     allowed,
     /** Trash opens and closes like a folder, closed to start (Leo 2026-10-28). */
-    items: (trashOpen: boolean, toggleTrash: () => void, isOpen: (k: string) => boolean, toggle: (k: string) => void): Item[] => { const list = withWaiting(raw); return list ? [
+    trashMany: (ids: string[]) => void trashMany(ids)(),
+    items: (trashOpen: boolean, toggleTrash: () => void, isOpen: (k: string) => boolean, toggle: (k: string) => void): Item[] => { const list = withWaiting(raw); if (!list) return [];
+      const bin = [...localRows(list.mine, true), ...list.trash].sort((a, b) => (b.trashedAt ?? 0) - (a.trashedAt ?? 0));
+      return [
       ...albumItems(isOpen, toggle),
       // Pinned on top, in the order they were pinned (newest first); they leave the groups below.
       ...group("Pinned", pins.flatMap((id) => [...mineHere(list.mine), ...list.shared].filter((p) => p.id === id)), (p) => row(p, list.shared.includes(p))),
       ...group("My Projects", byEdit(mineHere(list.mine).filter((p) => !pins.includes(p.id))), (p) => row(p, false)),
       ...group("Shared with Me", byEdit(list.shared.filter((p) => !pins.includes(p.id))), (p) => row(p, true)),
-      ...(list.trash.length ? [
-        { key: "pt:trash", title: "Trash", icon: "folder" as const, color: "var(--color-text3)", count: String(list.trash.length), open: trashOpen, toggle: toggleTrash },
-        ...(trashOpen ? list.trash.map((p) => ({ ...trashed(p), indent: true })) : []),
+      ...(bin.length ? [
+        { key: "pt:trash", title: "Trash", icon: "folder" as const, color: "var(--color-text3)", count: String(bin.length), open: trashOpen, toggle: toggleTrash,
+          menu: [{ id: "b-empty-trash", label: "Empty Trash…", danger: true, run: () => void deleteNow(bin)() }] },
+        ...(trashOpen ? bin.map((p) => ({ ...trashed(p), indent: true })) : []),
       ] : []),
-    ] : []; },
-    async create() {
-      // Numbered, so new projects can be told apart in the list (I6).
-      const names = new Set(list ? list.mine.map((p) => p.name) : []);
-      let name = "Untitled project";
-      for (let n = 2; names.has(name); n++) name = `Untitled project ${n}`;
-      // The Togeda window: every new song starts on this computer and goes online only when shared (../../localProjects.ts).
-      if (inApp) { open(addLocalProject(name).id); return; }
-      try { open((await api("/v1/projects", { method: "POST", body: { name }, schema: createdReply })).id); }
-      catch (e) {
-        setMessage(e instanceof ApiError && e.message === "waitlist"
-          ? "You're on the waitlist, so you can't make projects yet. Projects shared with you show here."
-          : "Couldn't make a project. Check your connection and try again.");
-      }
-    },
+    ]; },
+    create,
     async signOut() { keep(PROJECTS_KEY, null); keep(KEEP_KEY, null); await signOut(); location.assign(homeUrl()); },
   };
+  async function create() {
+    // Numbered, so new projects can be told apart in the list (I6).
+    const names = new Set(list ? list.mine.map((p) => p.name) : []);
+    let name = "Untitled project";
+    for (let n = 2; names.has(name); n++) name = `Untitled project ${n}`;
+    // The Togeda window: every new song starts on this computer and goes online only when shared (../../localProjects.ts).
+    if (inApp) { open(addLocalProject(name).id); return; }
+    try { open((await api("/v1/projects", { method: "POST", body: { name }, schema: createdReply })).id); }
+    catch (e) {
+      setMessage(e instanceof ApiError && e.message === "waitlist"
+        ? "You're on the waitlist, so you can't make projects yet. Projects shared with you show here."
+        : "Couldn't make a project. Check your connection and try again.");
+    }
+  }
 }
 
 // ---------- Places ----------

@@ -6589,6 +6589,8 @@ const keysTaken = (t: HTMLElement, ev: KeyboardEvent) => {
   if (t.closest("#browser-list") && !t.closest("[role=dialog], [role=menu]")) {
     return /^(Arrow|Page)|^(Home|End|Enter|ContextMenu)$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey
       || (ev.key === "F10" && ev.shiftKey)
+      // On a project, Delete (and Cmd+Delete) moves it to Trash (ui/Browser.tsx)
+      || (/^(Delete|Backspace)$/.test(ev.key) && !ev.altKey && !ev.shiftKey && !!t.closest("#browser-list[data-project-row]"))
       // On a plug-in, 1-5 and 0 put it in a collection (ui/Collections.tsx)
       || (/^[0-5]$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey && !!t.closest("#browser-list[data-plugin-row]"));
   }

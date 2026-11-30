@@ -25,7 +25,7 @@ async function open(me: Me) {
   // The Togeda window opens where you left off at once, with or without a
   // network (Leo 2026-11-08, best practices): the last song, else the newest
   // song made on this computer. The server is asked only when there's neither.
-  const here = lastProject() ?? [...localProjects()].sort((a, b) => b.at - a.at)[0]?.id ?? null;
+  const here = lastProject() ?? [...localProjects()].filter((p) => !p.trashed).sort((a, b) => b.at - a.at)[0]?.id ?? null;
   if (inApp && here) { location.replace(projectUrl(here)); return; }
   try {
     const get = async (f: string) => (await api(`/v1/projects?filter=${f}`, { schema: projectsReply })).projects;
@@ -61,7 +61,7 @@ if (inApp && !navigator.onLine && keptSession() && (lastProject() || localProjec
   // the last song on this computer, else a new local Demo Song.
   const local = localProjects();
   const last = lastProject();
-  const pick = local.find((p) => p.id === last) ?? [...local].sort((a, b) => b.at - a.at)[0];
+  const pick = local.find((p) => p.id === last) ?? [...local].filter((p) => !p.trashed).sort((a, b) => b.at - a.at)[0];
   if (pick) location.replace(projectUrl(pick.id));
   else location.replace(projectUrl(addLocalProject("Demo Song").id, { demo: "1" }));
 } else if (!(await signedIn())) {

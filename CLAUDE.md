@@ -823,8 +823,13 @@ follow, add one line here in the same PR.
   Togeda for Mac.)
 - Storage cleanup (Leo 2026-10-28): projects in Trash are deleted for good
   after 30 days; a blob no project references is deleted 30 days later;
-  unverified uploads after 7 days (media-jobs cleanup.rs). No "Delete
-  forever" button yet.
+  unverified uploads after 7 days (media-jobs cleanup.rs). Projects' Trash
+  (Leo 2026-11-30, "there is no delete in context menu"): Move to Trash on
+  every project you own, only-on-this-computer ones and the open one too (the
+  newest other opens), Cmd/Shift-click picks several, Delete moves them;
+  Trash's own menu has Empty Trash…, a trashed one's Restore and Delete
+  Immediately… (PATCH `deleted`: past its 30 days, so cleanup deletes it).
+  A local project's Empty Trash drops its storage, not its Music folder.
 - Clip FX Preview (Leo 2026-10-31, picks 1-4 and "playhead on clip"): as
   Pro Tools' AudioSuite Preview, it never moves the playhead (it stops the
   song only if it plays), Play, Space and Stop end it, turning it off always

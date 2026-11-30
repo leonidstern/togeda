@@ -100,9 +100,17 @@ shared with you show once you sign in.
   group at the top. **Unpin** puts it back. Pins follow your account.
 - **Right-click a project** to open it in a new tab, rename it, move it to
   Trash, or leave a project someone shared with you.
+- **Clear out several at once.** Cmd-click projects to pick them, or
+  Shift-click to pick every one in between. Then press **Delete**, or
+  right-click and choose **Move to Trash**. Projects only on this computer
+  go to Trash too. Trash the open project and your newest other one opens.
 - **Trash** is a folder at the bottom of the list. Click its arrow to open
-  it. Right-click a project in it and choose **Restore** to bring it back.
-  After 30 days in Trash, a project is deleted with its history and
+  it. Right-click a project in it and choose **Restore** to bring it back,
+  or **Delete Immediately…** to delete it now. Right-click **Trash** itself
+  and choose **Empty Trash…** to delete everything in it. Deleting can't be
+  undone. A project only on this computer keeps its folder in Music ›
+  Togeda, so opening its .togeda file brings it back.
+- After 30 days in Trash, a project is deleted with its history and
   versions. Audio it shares with your other projects stays in those.
 - **Project Settings…**, in the open project's right-click menu, sets the
   project's Start Timecode. See [Start timecode and time
