@@ -17,11 +17,12 @@ const strip = async (name, edit = (c) => c) => {
   tmps.push(tmp);
   return tmp;
 };
-const relink = (c) => ["midiTools", "smf", ...mods].reduce((c, m) => c.replace(new RegExp(`"\\./${m}"`, "g"), `"./.midi-notes-test-${m}.mjs"`), c.replace(/"loro-crdt\/web"/g, '"loro-crdt"'));
+const relink = (c) => ["midiTools", "smf", "consonance", ...mods].reduce((c, m) => c.replace(new RegExp(`"\\./${m}"`, "g"), `"./.midi-notes-test-${m}.mjs"`), c.replace(/"loro-crdt\/web"/g, '"loro-crdt"'));
 for (const m of mods) await strip(m, relink);
 const { Model, PPQ, notesIn, playedIn, isMidi } = await import(tmps[mods.indexOf("model")].href);
 const tools = await import((await strip("midiTools", relink)).href);
 const smf = await import((await strip("smf", relink)).href);
+await strip("consonance", relink);
 const ops = await import((await strip("midiOps", relink)).href);
 const agent = await import((await strip("agentEdits", relink)).href);
 for (const t of tmps) rmSync(t);
