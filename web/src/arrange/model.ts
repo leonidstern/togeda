@@ -88,7 +88,18 @@ export type FxSlot = {
   /** Before surfing (Leo 2026-11-30, "save state if was changed by user so i can return to it"): its settings from
    *  before the last preset surf that kept another sound, tweaks and all; one per slot, not a preset. */
   was?: SurfWas | null;
+  /** Sounds an agent offered for it (./offers.ts): plug-in settings, or a kit's pads' files (`pad`). */
+  offers?: SoundOffer[];
+  /** A kit's pads: which offered sound each plays now (pad key → offer id; none: its first, the original). */
+  padOn?: Record<string, string>;
 };
+/**
+ * A sound an agent offered for one place (Leo 2026-11-30, "do recs" on the sound options page, ./offers.ts): a
+ * plug-in's settings (`st` or `sh`, values `p`), a kit pad's file (`pad`, `b`) or a clip's audio (`b` from `o`,
+ * the clip's own start then `bo`, its tempo `wb`, channel, markers). `db`: its level against the original, so
+ * every option plays as loud. `bars`: the ticks it was offered for.
+ */
+export type SoundOffer = import("zod/mini").output<typeof peer.soundOffer>;
 /** A slot's settings as they were (preset surfing's Before surfing): by hash, else inline; its kept values; its name then. */
 export type SurfWas = { sh: string | null; st: string | null; p: Record<string, number>; name: string | null };
 /**
@@ -376,6 +387,9 @@ export type Clip = {
   alias?: string;
   /** Controller lanes (pick 2, ccLanes.ts): pitch bend, pressure and CCs by lane id, points in source ticks. */
   cc?: CcLanes;
+  /** Other audio an agent offered for this clip (./offers.ts), the original first; `offerOn` the one it plays. */
+  offers?: SoundOffer[];
+  offerOn?: string;
 };
 /** A MIDI note: pitch 0-127, start and length in ticks from the clip's source start, velocity 1-127. */
 /** `lk`: locked for agents (Leo 2026-11-28, pick 15): an agent can't change, move or delete it; you still can. */
@@ -1304,6 +1318,7 @@ export class Model {
       ...(typeof c.get("lg") === "string" ? { lg: c.get("lg") as string } : {}),
       ...(c.get("xs") === "eqp" || c.get("xs") === "lin" ? { xs: c.get("xs") as "eqp" | "lin" } : {}),
       ...(c.get("midi") === true ? this.readNotes(c) : {}),
+      ...(c.get("offers") !== undefined ? readOffers(c) : {}),
     };
   }
   private readNotes(c: LoroMap): Pick<Clip, "notes" | "ml" | "nl" | "alias" | "cc"> {
@@ -2301,6 +2316,53 @@ export class Model {
     if (was === null) m.delete("was");
     else if (was) m.set("was", was as never);
   }
+  /** The sounds offered for a slot or a kit's pads (./offers.ts); null takes them all off. */
+  setSlotOffers(trackId: string, key: string, list: SoundOffer[] | null, commit = true): boolean {
+    if (this.shut(trackId)) return false;
+    const m = this.fxSlot(trackId, key);
+    if (!m) return false;
+    if (list?.length) m.set("offers", list as never);
+    else { m.delete("offers"); m.delete("padOn"); }
+    if (commit) this.doc.commit();
+    return true;
+  }
+  /** Which offered sound a kit's pad plays (its `on`), written with the kit's new state (no commit). */
+  setPadOn(trackId: string, key: string, pad: number, id: string | null) {
+    const m = this.fxSlot(trackId, key);
+    if (!m) return;
+    const on = { ...peer.or(peer.padOn, m.get("padOn"), {}) };
+    if (id) on[String(pad)] = id; else delete on[String(pad)];
+    m.set("padOn", on as never);
+  }
+  /** The audio offered for a clip, the original first (./offers.ts); null takes them off. */
+  setClipOffers(clipId: string, list: SoundOffer[] | null, commit = true): boolean {
+    if (!this.free([clipId]).length) return false;
+    const m = this.clip(clipId);
+    if (!m) return false;
+    if (list?.length) m.set("offers", list as never);
+    else { m.delete("offers"); m.delete("offerOn"); }
+    if (commit) this.doc.commit();
+    return true;
+  }
+  /**
+   * A clip plays one of its offered sounds (./offers.ts useOffer works out the fields): its file, where in it, tempo,
+   * channel, markers and gain; its place, length on the timeline, fades and name stay. No commit.
+   */
+  setOfferAudio(clipId: string, f: { id: string; blob: string; o: number; n: number; wb: number | null; ch: number | null; wm: readonly WarpMarker[]; gainDb: number }) {
+    if (!this.free([clipId]).length) return;
+    const m = this.clip(clipId), c = this.clipById(clipId);
+    if (!m || !c || this.shut(c.span.t)) return;
+    this.keepTakes([clipId]);
+    m.set("blob", f.blob);
+    if (f.ch === null) m.delete("ch"); else m.set("ch", f.ch);
+    if (f.wb !== null) m.set("wb", f.wb);
+    const keep = new Map(f.wm.map((w) => [`wm:${w.f}`, w.b]));
+    for (const k of m.keys()) if (k.startsWith("wm:") && !keep.has(k)) m.delete(k);
+    for (const [k, b] of keep) m.set(k, b);
+    m.set("gainDb", f.gainDb);
+    m.set("span", this.stored(clipId, { ...c.span, o: Math.max(0, Math.round(f.o)), n: Math.max(1, Math.round(f.n)) }));
+    m.set("offerOn", f.id);
+  }
   /** One parameter, as it changes. `commit` false while a drag goes on. */
   setFxParam(trackId: string, key: string, paramId: string, v: number, commit = true) {
     if (this.shut(trackId)) return;
@@ -2599,6 +2661,8 @@ export class Model {
       if (!want.has(t.id)) continue;
       for (const s of t.fx) {
         if (s.stateHash) states.add(s.stateHash);
+        if (s.was?.sh) states.add(s.was.sh);
+        for (const x of s.offers ?? []) { if (x.sh) states.add(x.sh); if (x.b) blobs.add(x.b); }
         // A drum kit's sounds (sampler.ts): files of the project its state names, not clips (the song folder
         // writes them so the app can play the kit; Import Tracks brings them along).
         // (Read here, not through sampler.ts, so model.ts keeps no imports the tests that strip it can't follow.)
@@ -2610,6 +2674,7 @@ export class Model {
       if (!c || c.get("deleted") || typeof span?.t !== "string" || !want.has(span.t)) continue;
       const b = c.get("blob"), pv = readProc(c.get("pv"));
       if (typeof b === "string") blobs.add(b);
+      for (const x of peer.or(peer.soundOffers, c.get("offers"), [])) if (x.b) blobs.add(x.b);
       if (pv) { blobs.add(pv.ob); for (const s of pv.steps) { blobs.add(s.b); if (s.sh) states.add(s.sh); } }
     }
     return { blobs: [...blobs], states: [...states] };
@@ -4422,6 +4487,13 @@ function readProc(v: unknown): ClipProc | null {
   const pv = peer.or(peer.proc, v, null);
   return pv && pv.on <= pv.steps.length ? pv : null;
 }
+/** A clip's offered sounds and the one it plays (./offers.ts). */
+function readOffers(c: LoroMap): Pick<Clip, "offers" | "offerOn"> {
+  const offers = peer.or(peer.soundOffers, c.get("offers"), []);
+  if (!offers.length) return {};
+  const on = c.get("offerOn");
+  return { offers, offerOn: typeof on === "string" && offers.some((x) => x.id === on) ? on : offers[0].id };
+}
 export const markersOf = (m: LoroMap): WarpMarker[] => readMarkers(m.keys().map((k) => [k, m.get(k)] as [string, unknown]));
 
 /** A track's slots in chain order (see FxSlot), from slot maps or the older whole-chain value. */
@@ -4450,6 +4522,7 @@ function readFx(d: LoroMap): FxSlot[] {
       ...(m.get("inst") === true ? { inst: true } : {}),
       ...(m.get("kit") === true ? { kit: true, pads: { mute: peer.or(peer.keys, m.get("padMute"), []), solo: peer.or(peer.keys, m.get("padSolo"), []) } } : {}),
       was: peer.or(peer.surfWas, m.get("was"), null),
+      ...(m.get("offers") !== undefined ? { offers: peer.or(peer.soundOffers, m.get("offers"), []), padOn: peer.or(peer.padOn, m.get("padOn"), {}) } : {}),
     });
   }
   const legacy = out.length ? null : peer.or(peer.legacyFx, d.get("fx"), null);

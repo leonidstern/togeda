@@ -1,7 +1,8 @@
 // A plug-in card's sound line (Leo 2026-11-30, preset surfing; ../surf.ts): ‹ name ▾ › under the card's title.
 // ‹ and › play the previous and next sound, the name opens the list (Library, Its Presets, Mine, and Before
 // surfing on top) with a search field. Every step plays only for you; Keep puts the sound in the project and
-// Back plays what was there. In the list ↑ ↓ play the next sound, Return keeps it, Esc goes back, and a click
+// Back plays what was there. Sounds an agent offered (`togeda offer`, ../offers.ts) are the first source, Claude, with
+// a few words on each. In the list ↑ ↓ play the next sound, Return keeps it, Esc goes back, and a click
 // outside keeps it.
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -19,7 +20,7 @@ import { useApp } from "./ctx";
 
 const arrow = "h-5 w-5 grid place-items-center flex-none text-text2 hover:bg-white/6 data-disabled:opacity-40";
 const tiny = "h-ctl-xs px-1.5 text-xs leading-none whitespace-nowrap flex-none border-0 rounded-1 bg-ctl text-text data-disabled:opacity-40";
-const SOURCE: Record<SurfSource, string> = { lib: "Library", own: "Its Presets", mine: "Mine" };
+const SOURCE: Record<SurfSource, string> = { claude: "Claude", lib: "Library", own: "Its Presets", mine: "Mine" };
 const MAX_ROWS = 400;
 
 /** The source ‹ and › step through, per slot (the one last opened in its list), for this page. */
@@ -215,7 +216,8 @@ function SurfList({ t, s, h, trigger, sources, src: first, onSource, onClose }: 
                 className={cx("text-left border-0 px-1 py-px leading-[15px] rounded-1 flex items-center gap-1.5",
                   isPlaying(t.id, s, r.item) ? "bg-accent text-white" : n === sel ? "bg-white/8" : "bg-transparent hover:bg-white/6",
                   r.item.src === "was" && "mb-0.5 shadow-[0_1px_0_var(--color-line)]")}>
-                <span className="flex-1 min-w-0 break-words">{r.item.name}</span>
+                <span className="flex-1 min-w-0 break-words">{r.item.name}{r.item.src === "claude" && r.item.why &&
+                  <span className="block text-micro opacity-70" data-offer-why>{r.item.why}</span>}</span>
                 {r.item.src === "was" && r.item.folder && <span className="text-text3 min-w-0 break-words text-right">{r.item.folder}</span>}
                 {isPlaying(t.id, s, r.item) && <span className="flex-none">{surfOf(t.id, s.key) ? "playing" : "kept"}</span>}
                 {q.trim() && r.item.folder && r.item.src !== "was" && <span className="text-micro opacity-70 min-w-0 break-words text-right">{folderWords(r.item.folder)}</span>}

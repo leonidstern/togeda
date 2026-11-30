@@ -499,6 +499,14 @@ follow, add one line here in the same PR.
   Its Presets (the plug-in's own, back on cards for surfing only) and Mine. Steps play only for the person until
   Keep (one Undo step) or Back; Before surfing (slot key `was`) keeps the settings from before, tweaks included
   ("save state if was changed by user so i can return to it"). arrange/surf.ts, ui/Surf.tsx.
+- Sound options (Leo 2026-11-30, "do recs" 1-6 on the sound options page): an agent offers a few sounds for one
+  place with `togeda offer` (max 8), never new tracks, scenes or copies for a choice of sound: a plug-in's settings
+  (the card's sound line, source Claude), other audio for a clip (same place, length, fades; "2 of 4" on its name
+  bar, the ‹ name › line and list in the Clip View) or other files for a kit pad. Clip and pad sounds play at the
+  original's loudness and Keep keeps that gain. Each step plays only for the person (`st.tryOffer` in
+  `heardModel`) until Keep (one Undo step) or Back. The agent's Chat message has Open (picks it, loops its bars,
+  plays). arrange/offers.ts, ui/Offers.tsx. Not taken: a Bitwig-style selector with all loaded (7), Logic Track
+  Alternatives (8). Later (Leo, "Later, separate PR"): Omnisphere's 8 parts as instant options, after he tries 1-6.
 - Racks are compact like Live's (Leo 2026-10-29, compact rack A): a view
   column (Macros, Devices, Map; Rand removed 2026-11-29) down the left edge, plug-ins and racks
   fold to 22 px strips with the name written bottom to top (a folded rack is

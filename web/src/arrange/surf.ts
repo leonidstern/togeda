@@ -4,7 +4,8 @@
 // loadPreset and libraryPatch: no new copy, no gap):
 //  - Library: a Spectrasonics plug-in's patches, read by the Mac app from the person's own library files;
 //  - Its Presets: the plug-in's own (factory and preset files, as the app lists them);
-//  - Mine: the person's saved presets for this plug-in (./presets.ts).
+//  - Mine: the person's saved presets for this plug-in (./presets.ts);
+//  - Claude: settings an agent offered for this slot (./offers.ts, `togeda offer`), first when there are any.
 // Each step plays only for this person (the bridge client neither saves what the slot reports nor pushes the
 // project's settings back while it surfs). Keep puts the sound into the project as one Undo step; Back plays the
 // settings from before again. Keep also keeps those settings as the slot's Before surfing ("save state if was
@@ -15,13 +16,15 @@ import { BRIDGE_START } from "./bridge/name";
 import { loadFxState, storeFxState } from "./fxstates";
 import { presets, presetSettings, presetsFor, type PresetEntry, type PresetHost } from "./presets";
 import type { FxParamInfo, FxSlot, PresetRef, SurfWas, Track } from "./model";
+import { OFFER_FOLDER, offersAt } from "./offers";
 import type { Undo } from "./undo";
 
-export type SurfSource = "lib" | "own" | "mine";
+export type SurfSource = "claude" | "lib" | "own" | "mine";
 export type SurfItem =
   | { src: "lib"; name: string; folder: string }
   | { src: "own"; name: string; folder: string; at: number }
   | { src: "mine"; name: string; folder: string; id: string }
+  | { src: "claude"; name: string; folder: string; id: string; why: string }
   | { src: "was"; name: string; folder: string };
 
 /** `swap`: Before surfing kept from an earlier surf plays, so keeping it keeps this surf's start as the new one. */
@@ -58,6 +61,10 @@ const libLists = new Map<string, Promise<SurfItem[]>>();
 
 /** A source's sounds, in the plug-in's (or the library's) order. */
 export function listOf(h: PresetHost, t: Track, s: FxSlot, src: SurfSource): Promise<SurfItem[]> {
+  if (src === "claude") {
+    return Promise.resolve(offersAt(h.model, { kind: "fx", track: t.id, key: s.key })
+      .map((x) => ({ src: "claude" as const, name: x.name, folder: OFFER_FOLDER, id: x.id, why: [x.why, x.by].filter(Boolean).join(" · ") })));
+  }
   if (src === "mine") {
     return Promise.resolve(presetsFor(s).here.map((e) => ({ src: "mine" as const, name: e.name, folder: "", id: e.id })));
   }
@@ -87,7 +94,8 @@ export function listOf(h: PresetHost, t: Track, s: FxSlot, src: SurfSource): Pro
 
 /** The sources this slot offers, in the list's order. */
 export function sourcesOf(h: PresetHost, s: FxSlot): SurfSource[] {
-  return [...(productOf(h, s) ? ["lib" as const] : []), "own", "mine"];
+  const offered = s.offers?.some((x) => x.pad === undefined) ? ["claude" as const] : [];
+  return [...offered, ...(productOf(h, s) ? ["lib" as const] : []), "own", "mine"];
 }
 
 /** The slot's Before surfing, as a list line (null when there is none). */
@@ -145,6 +153,13 @@ export async function play(h: SurfHost, t: Track, s: FxSlot, item: SurfItem): Pr
       if (!product) throw new Error(`${s.name}'s library isn't readable here.`);
       const r = await h.bridge.loadLibraryPatch(t.id, s.key, product, item.folder, item.name);
       got = { item, data: r.data, values: values(r.params), ref: { id: null, name: item.name, by: h.user(), factory: true, base: null, folder: item.folder } };
+    } else if (item.src === "claude") {
+      const x = offersAt(h.model, { kind: "fx", track: t.id, key: s.key }).find((o) => o.id === item.id);
+      const data = x ? x.st ?? (x.sh ? await loadFxState(h.project(), x.sh) : null) : null;
+      if (!x || !data) throw new Error(`“${item.name}” has no settings here.`);
+      if (n !== sf.seq) return;
+      h.bridge.playSettings(t.id, s.key, data, x.p ?? {});
+      got = { item, data, values: x.p ?? {}, ref: { id: null, name: item.name, by: h.user(), factory: true, base: null, folder: OFFER_FOLDER } };
     } else if (item.src === "mine") {
       const e: PresetEntry | undefined = presets().find((x) => x.id === item.id);
       const r = e ? await presetSettings(h, e) : null;

@@ -32,7 +32,8 @@ import { findLoops, LOOPS_VERSION, type LoopFound } from "../../src/arrange/loop
 import { keysText, kitLayout, kitPlan, padsText, placeKit, type KitLayout, type KitMode, type KitPiece } from "../../src/arrange/kitMake";
 import { beforeOf, hitSound } from "../../src/arrange/drumSort";
 import { familyOf, kitFromAudio, kitPads, kitSourceTracks, kitStateOf, keepSources, makeGroups, MAX_RING_MS, padAgain, setPadLevel, tidyPlan, trackHits, type SourceAudio } from "../../src/arrange/kitTracks";
-import { isKit, localKit, padSlice, padWav } from "../../src/arrange/sampler";
+import { isKit, kitZones, localKit, padSlice, padWav } from "../../src/arrange/sampler";
+import { findPlace, MAX_OFFERS, offersAt, onAt, placeName, useOffer, type OfferPlace } from "../../src/arrange/offers";
 import { isCodeName, readCode } from "../../src/arrange/codeInfo";
 import { alikeIn, bestLoops, placeLoop } from "../../src/arrange/loopPlace";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "../../src/arrange/quantize";
@@ -4303,6 +4304,212 @@ async function abClips(o: Open, a: Args): Promise<string> {
     ...(clip > 1 ? { note: "a quieter part was raised past full scale and clipped: try --seconds or other bars" } : {}) }, null, 2);
 }
 
+// ---------- Sound options (Leo 2026-11-30, "do recs" on the sound options page; src/arrange/offers.ts) ----------
+
+/** Loudness for matching options: the loudest 400 ms (RMS of all channels, dB), so a hit and a loop compare alike. */
+function loudDb(chs: Float32Array[], from = 0, n = Infinity): number | null {
+  const a = Math.max(0, Math.floor(from)), len = Math.min(chs[0]?.length ?? 0, a + Math.floor(Math.min(n, 1e12))) - a;
+  if (len <= 0) return null;
+  const step = 4800, w = Math.min(4, Math.max(1, Math.floor(len / step))), e: number[] = [];
+  for (let i = a; i + step <= a + len || (i === a && len < step); i += step) {
+    let s2 = 0; const end = Math.min(a + len, i + step);
+    for (const ch of chs) for (let k = i; k < end; k++) s2 += ch[k] * ch[k];
+    e.push(s2 / Math.max(1, (end - i) * chs.length));
+    if (end >= a + len) break;
+  }
+  let best = 0;
+  for (let i = 0; i + w <= e.length; i++) { let m = 0; for (let k = i; k < i + w; k++) m += e[k]; best = Math.max(best, m / w); }
+  if (!e.length || best <= 1e-10) return null;
+  return 10 * Math.log10(best);
+}
+
+/** A Freesound sound by id: its preview downloaded once (kept in ~/.togeda/freesound), its name, tempo and credit. */
+async function freesoundById(id: string): Promise<{ file: string; name: string; bpm: number | null; credit: string }> {
+  const key = process.env.FREESOUND_API_KEY ?? (existsSync(FS_KEY_FILE) ? (JSON.parse(readFileSync(FS_KEY_FILE, "utf8")) as { key?: string }).key : undefined);
+  if (!key) throw new Error("no Freesound API key: get one at https://freesound.org/apiv2/apply, then togeda library freesound --key <key>");
+  if (!/^\d+$/.test(id)) throw new Error(`freesound:${id}: a Freesound sound's number, like freesound:412233`);
+  const res = await fetch(`https://freesound.org/apiv2/sounds/${id}/?fields=id,name,license,username,url,previews,bpm`, { headers: { Authorization: `Token ${key}` } });
+  if (!res.ok) throw new Error(`Freesound ${id}: ${res.status}${res.status === 404 ? " (no such sound)" : ""}`);
+  const x = (await res.json()) as FsSound;
+  const dir = join(KEEP, "freesound");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `${x.id} ${x.name.replace(/[\\/:*?"<>|]+/g, "_").replace(/\.(wav|aiff?|flac|mp3|ogg)$/i, "")}.mp3`);
+  if (!existsSync(file)) {
+    const url = x.previews?.["preview-hq-mp3"];
+    if (!url) throw new Error(`${x.name}: no preview to download`);
+    const r = await fetch(url, { headers: { Authorization: `Token ${key}` } });
+    if (!r.ok) throw new Error(`${x.name}: download failed (${r.status})`);
+    writeFileSync(file, Buffer.from(await r.arrayBuffer()));
+  }
+  return { file, name: x.name.replace(/\.(wav|aiff?|flac|mp3|ogg)$/i, ""), bpm: x.bpm || null, credit: `Freesound: "${x.name}" by ${x.username}, ${x.license} (${fsLicense(x.license)}), ${x.url}` };
+}
+
+/** `togeda offer`: see OPS.offer. */
+async function offerCmd(o: Open, a: Args): Promise<string> {
+  const m = o.model, ref = a.pos[0] ?? "";
+  const place = findPlace(m, ref);
+  if (!place) throw new Error(`offer: no place "${ref}": a clip (#id or #name), <track>/<plug-in> (number or name) or <kit track>/<pad> (name or key)`);
+  const where = placeName(m, place);
+  const list = () => offersAt(o.model, place), on = () => onAt(o.model, place);
+  const shown = () => {
+    const l = list();
+    if (!l.length) return `${where}: no sounds to try`;
+    return [`${where}: ${l.length} sound${l.length === 1 ? "" : "s"}`, ...l.map((x, i) => `  ${i + 1} ${x.name}${x.id === on() ? "  (plays now)" : ""}${x.why ? `  ${x.why}` : ""}${x.credit ? `  [${x.credit}]` : ""}${x.db ? `  matched ${x.db > 0 ? "+" : ""}${x.db} dB` : ""}`)].join("\n");
+  };
+  if (a.flags.list) { o.readOnly = true; return shown(); }
+  const write = (next: ReturnType<typeof list> | null) => {
+    if (place.kind === "clip") return m.setClipOffers(place.clip, next);
+    const t = m.track(place.track) ?? m.masterTrack(), s = t?.fx.find((x) => x.key === place.key);
+    const others = (s?.offers ?? []).filter((x) => (place.kind === "pad" ? x.pad !== place.pad : x.pad !== undefined));
+    const all = [...others, ...(next ?? [])];
+    const ok = m.setSlotOffers(place.track, place.key, all.length ? all : null, false);
+    if (place.kind === "pad" && !next) m.setPadOn(place.track, place.key, place.pad, null);
+    m.doc.commit();
+    return ok;
+  };
+  if (a.flags.clear) {
+    if (!write(null)) throw new Error(`${where} can't be changed (protected or locked)`);
+    return `${where}: sounds to try cleared (what plays stays)`;
+  }
+  if (a.flags.keep !== undefined) {
+    const want = String(a.flags.keep), l = list();
+    const x = /^\d+$/.test(want) ? l[Number(want) - 1] : l.find((y) => y.name.toLowerCase() === want.toLowerCase());
+    if (!x) throw new Error(`${where}: no sound "${want}"; ${l.map((y, i) => `${i + 1} ${y.name}`).join(", ") || "none offered"}`);
+    const state = place.kind === "fx" ? x.st ?? (x.sh ? o.parts.plugins.get(x.sh) ?? null : null) : null;
+    if (place.kind === "fx" && !state) throw new Error(`${x.name}: its settings aren't in this project file`);
+    if (!useOffer(m, place, x.id, state)) throw new Error(`${where}: ${x.name} couldn't go in`);
+    m.doc.commit();
+    return `${where}: ${x.name} plays now`;
+  }
+
+  // New options, in the order given: files and Freesound ids, then --cut, --patch, --preset, --state and --now.
+  const flags = (a.order ?? Object.entries(a.flags)).filter(([k]) => ["cut", "patch", "preset", "state", "now"].includes(k));
+  const names = (a.order ?? []).filter(([k]) => k === "name").map(([, v]) => String(v));
+  const whys = (a.order ?? []).filter(([k]) => k === "why").map(([, v]) => String(v));
+  if (!a.order) { if (typeof a.flags.name === "string") names.push(a.flags.name); if (typeof a.flags.why === "string") whys.push(a.flags.why); }
+  const by = String(a.flags.by ?? a.flags.agent ?? o.agent ?? process.env.TOGEDA_AGENT ?? "agent"), at = Date.now();
+  const bars = typeof a.flags.bars === "string" ? (() => {
+    const mm = /^(\d+)(?:-(\d+))?$/.exec(a.flags.bars as string);
+    if (!mm) throw new Error("--bars <from>-<to>, like 17-24");
+    const map = m.tempoMap(), b0 = Number(mm[1]), b1 = Number(mm[2] ?? mm[1]);
+    return [map.tickOfBar(b0 - 1), map.tickOfBar(b1)] as [number, number];
+  })() : undefined;
+  const made: ReturnType<typeof list> = [];
+  const add = (x: Omit<ReturnType<typeof list>[number], "id" | "by" | "at" | "name" | "why"> & { name: string }) => {
+    const i = made.length;
+    made.push({ ...x, id: randomUUID().slice(0, 8), by, at, name: (names[i] ?? x.name).slice(0, 120), ...(whys[i] ? { why: whys[i].slice(0, 300) } : {}), ...(bars ? { bars } : {}) });
+  };
+
+  if (place.kind === "fx") {
+    const t = m.track(place.track) ?? m.masterTrack()!, s0 = t.fx.find((x) => x.key === place.key)!;
+    if (a.pos.length > 1) throw new Error(`${where} is a plug-in: offer its settings with --patch, --preset, --state or --now, not files`);
+    const keepState = (b64: string, params: Record<string, number>, name: string) => {
+      const sh = createHash("sha256").update(Buffer.from(b64, "base64")).digest("hex");
+      o.parts.plugins.set(sh, b64);
+      add({ name, sh, p: params });
+    };
+    for (const [k, v] of flags) {
+      if (k === "now") {
+        const st = storedState(o, s0);
+        if (!st) throw new Error(`${s0.name} has no settings saved yet to offer (load it in the app, or fx … show)`);
+        keepState(st, s0.params, presetName(st) ?? s0.preset?.name ?? "As it plays now");
+        continue;
+      }
+      if (k === "state") {
+        const raw = readFileSync(home(String(v)));
+        const text = raw.toString("utf8").trim();
+        const b64 = /^[A-Za-z0-9+/=\s]+$/.test(text) && text.length > 16 ? text.replace(/\s+/g, "") : raw.toString("base64");
+        keepState(b64, s0.params, basename(String(v)).replace(/\.[^.]+$/, ""));
+        continue;
+      }
+      // A patch or preset: loaded into a copy of the project, its settings read back; the project stays as it was.
+      const f = forkOpen(o, o.doc.fork()), fo: Open = { ...f, parts: { ...o.parts, plugins: new Map(o.parts.plugins) } };
+      const ft = fo.model.track(t.id) ?? fo.model.masterTrack()!, fs = ft.fx.find((x) => x.key === s0.key)!;
+      if (k === "patch") await spectrasonicsLoad(fo, ft, fs, String(v), { pos: [], flags: a.flags.part ? { part: a.flags.part } : {} });
+      else await pluginPresets(fo, ft, fs, String(v), "");
+      const now = (fo.model.track(t.id) ?? fo.model.masterTrack()!).fx.find((x) => x.key === s0.key)!;
+      const st = storedState(fo, now);
+      if (!st) throw new Error(`${String(v)}: no settings came back from ${s0.name}`);
+      keepState(st, now.params, String(v));
+    }
+  } else {
+    if (flags.some(([k]) => k !== "cut")) throw new Error(`${where} takes audio: files, freesound:<id> or --cut <file>@<from>-<to>`);
+    type Src = { path: string; name: string; from: number; to: number | null; credit?: string; bpm?: number | null };
+    const srcs: Src[] = [];
+    for (const p of a.pos.slice(1)) {
+      if (/^freesound:/i.test(p)) { const fs = await freesoundById(p.slice(10)); srcs.push({ path: fs.file, name: fs.name, from: 0, to: null, credit: fs.credit, bpm: fs.bpm }); }
+      else { const path = home(p); if (!existsSync(path)) throw new Error(`no file ${p}`); srcs.push({ path, name: basename(path).replace(/\.[^.]+$/, ""), from: 0, to: null }); }
+    }
+    for (const [, v] of flags) {
+      const mm = /^(.+)@(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(String(v));
+      if (!mm) throw new Error(`--cut ${v}: <file>@<from seconds>-<to seconds>, like take3.wav@12.5-14.5`);
+      const path = home(mm[1]);
+      if (!existsSync(path)) throw new Error(`no file ${mm[1]}`);
+      srcs.push({ path, name: `${basename(path).replace(/\.[^.]+$/, "")} ${mm[2]}-${mm[3]} s`, from: Number(mm[2]), to: Number(mm[3]) });
+    }
+    if (!srcs.length) throw new Error("offer: which sounds? files, freesound:<id>, or --cut <file>@<from>-<to>");
+    const match = !a.flags["no-match"];
+    const tmp = mkdtempSync(join(tmpdir(), "togeda-offer-"));
+    try {
+      if (place.kind === "clip") {
+        const c = m.clipById(place.clip)!;
+        if (c.notes) throw new Error(`${c.name} is a MIDI clip: offer sounds for its instrument (<track>/<plug-in>), not audio`);
+        // Levels are against the original: what plays now measured, plus its own offset from the original.
+        const onDb = list().find((x) => x.id === on())?.db ?? 0, now = match ? loudDb(clipPcm(o, c), c.span.o, c.span.n) : null;
+        const ref = now === null ? null : now + onDb;
+        const warped = !!c.warp?.on;
+        for (const x of srcs) {
+          const file = addAudio(o, x.path), chs = pcmOf(x.path), from = Math.round(x.from * RATE);
+          const wb = warped ? (x.bpm ?? measuredBpm(x.path) ?? c.wb) : null;
+          const r = warped && c.wb && wb ? c.wb / wb : 1;
+          const lvl = match && ref !== null ? loudDb(chs, from, (x.to !== null ? Math.round(x.to * RATE) - from : c.span.n * r)) : null;
+          add({ name: x.name, b: file.hash, o: from, wb, ch: null, ...(lvl !== null && ref !== null ? { db: Math.max(-24, Math.min(24, Math.round((ref - lvl) * 10) / 10)) } : {}), ...(x.credit ? { credit: x.credit } : {}) });
+        }
+      } else {
+        const t = m.track(place.track)!, s = t.fx.find((x) => x.key === place.key)!;
+        const z = kitZones(s.state).find((q) => q.key === place.pad)!;
+        const files = audioFiles(o), origPath = files.get(z.hash);
+        const onDb = list().find((x) => x.id === on())?.db ?? 0, now = match && origPath ? loudDb(pcmOf(origPath)) : null;
+        const ref = now === null ? null : now + onDb;
+        for (const x of srcs) {
+          let path = x.path;
+          if (x.to !== null || !/\.wav$/i.test(path)) {
+            // A pad plays its file from the start: a cut (or another format) becomes its own WAV, as kits' pads are.
+            const chs = pcmOf(path), a0 = Math.round(x.from * RATE), a1 = x.to !== null ? Math.round(x.to * RATE) : chs[0].length;
+            path = join(tmp, `${x.name.slice(0, 60).replace(/[\/\\:*?"<>|]/g, " ")}.wav`);
+            writeFileSync(path, padWav(chs.slice(0, 2).map((ch) => ch.slice(a0, a1)), RATE));
+          }
+          const file = addAudio(o, path), lvl = match && ref !== null ? loudDb(pcmOf(path)) : null;
+          add({ name: x.name, pad: place.pad, b: file.hash, ...(lvl !== null && ref !== null ? { db: Math.max(-24, Math.min(24, Math.round((ref - lvl) * 10) / 10)) } : {}), ...(x.credit ? { credit: x.credit } : {}) });
+        }
+      }
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+    // Credits for Freesound sounds, as library freesound --import keeps them.
+    const credits = made.flatMap((x) => (x.credit ? [x.credit] : []));
+    if (credits.length) appendFileSync(join(o.dir, "Credits.txt"), credits.map((c) => `${c}\n`).join(""));
+  }
+
+  // The list: the original first for a clip or pad (what plays now), then what was there, then these.
+  // --replace keeps the original and whatever plays now; the rest go.
+  const nowOn = on();
+  const before = a.flags.replace ? list().filter((x) => (place.kind !== "fx" && x.id === "orig") || x.id === nowOn) : list();
+  const orig: ReturnType<typeof list> = [];
+  if (place.kind === "clip" && !before.length) {
+    const c = m.clipById(place.clip)!;
+    orig.push({ id: "orig", name: "Original", by: "", at, b: c.blob!, o: c.span.o, wb: c.wb, ch: c.ch, wm: c.wm, db: 0 });
+  } else if (place.kind === "pad" && !before.length) {
+    const s = m.track(place.track)!.fx.find((x) => x.key === place.key)!, z = kitZones(s.state).find((q) => q.key === place.pad)!;
+    orig.push({ id: "orig", name: "Original", by: "", at, pad: place.pad, b: z.hash, db: 0 });
+  }
+  const next = [...orig, ...before, ...made];
+  const room = MAX_OFFERS + (place.kind === "fx" ? 0 : 1);
+  if (next.length > room) throw new Error(`${where}: at most ${MAX_OFFERS} sounds to try a place, and these would make ${next.length - (room - MAX_OFFERS)} (--replace swaps the ones there, --clear takes them off)`);
+  if (!write(next)) throw new Error(`${where} can't be changed (protected or locked)`);
+  const out = [shown(), `  Nothing heard changed: the person steps through them with ‹ › while playing and keeps one.`];
+  if (place.kind === "fx") out.push(`  In the plug-in card's sound line, Claude list.`);
+  return out.join("\n");
+}
+
 /** togeda similar's answer: the reference against every audio file under the folders (your sound places by default). */
 async function similarText(ref: string, a: Args, asJson: boolean): Promise<string> {
   const ins = a.flags.in ? [String(a.flags.in)] : [];
@@ -4822,7 +5029,7 @@ function data(o: Open) {
       const settings = f.stateHash ? f.stateHash.slice(0, 8) : st ? createHash("sha256").update(st).digest("hex").slice(0, 8) : null;
       return { key: f.key, name: f.name, vendor: f.vendor, format: f.format, bypass: f.bypass, params: f.params, ...(preset ? { preset } : {}), ...(settings ? { settings } : {}) };
     }),
-    clips: m.clips().filter((c) => c.span.t === t.id).map((c) => ({ id: c.id, name: c.name, at: bar(o, c.span.s), to: bar(o, m.clipEnd(c)), seconds: +(c.span.n / RATE).toFixed(3), gainDb: c.gainDb, ...(c.notes ? { notes: c.notes.length } : {}),
+    clips: m.clips().filter((c) => c.span.t === t.id).map((c) => ({ id: c.id, name: c.name, at: bar(o, c.span.s), to: bar(o, m.clipEnd(c)), seconds: +(c.span.n / RATE).toFixed(3), gainDb: c.gainDb, ...(c.notes ? { notes: c.notes.length } : {}), ...(c.offers?.length ? { sounds: c.offers.length, playing: c.offers.find((x) => x.id === c.offerOn)?.name ?? c.offers[0].name } : {}),
       ...(c.fades && (c.fades[0] || c.fades[1]) ? { fades: [+(c.fades[0] / RATE).toFixed(3), +(c.fades[1] / RATE).toFixed(3)] } : {}),
       ...(c.fades && c.xf !== null ? { crossfade: +(c.xf / RATE).toFixed(3), ...(c.xf === 0 ? { crossfadeAfter: +(c.fades[0] / RATE).toFixed(3) } : {}) } : {}),
       ...(c.warp?.on ? { warp: { mode: c.warp.mode, bpm: c.wb, transpose: c.warp.transpose } } : {}),
@@ -5935,6 +6142,12 @@ export const OPS: Record<string, Op> = {
     help: "a level-matched A/B: your mix (its loudest stretch, or the bars given) then the reference's loudest stretch, both at -16 LUFS, twice, as one WAV in Bounced Files/ (and A and B apart), to judge by ear without louder-sounds-better",
     run: async (o, a) => abClips(o, a),
   },
+  offer: {
+    usage: "offer <project> <#clip | track/plug-in | kit track/pad> [files… | freesound:<id>…] [--cut <file>@<from s>-<to s>]… [--patch <name>]… [--preset <name>]… [--state <file>]… [--now] [--name <name>]… [--why <words>]… [--bars <a>-<b>] [--no-match] [--replace] | --list | --keep <n|name> | --clear",
+    write: true,
+    help: "sounds to try in one place, without copies (Leo 2026-11-30, sound options): other audio for a clip (files, Freesound sounds by id, cuts from a take; it keeps its place, length, fades and bars), other files for a kit's pad, or other settings for a plug-in (Omnisphere patches, its own presets, a settings file, --now for what it plays now). Nothing heard changes: the person steps through them with ‹ › while playing (the Clip View, the kit's pad strip, the plug-in card's Claude list) and keeps one. Clip and pad sounds are measured and play at the original's loudness (--no-match: as they are). Up to 8 a place; --name and --why go with the sounds in order; --bars says where to listen. --list shows them, --keep puts one in (as Keep does), --clear takes them off (what plays stays). Use this instead of new tracks, scenes or project copies for a choice of sound",
+    run: (o, a) => offerCmd(o, a),
+  },
   level: {
     usage: "level <project> [--target -20] [--tracks Bass,Keys]", write: true,
     help: "gain staging: each track's fader so it plays at the target LUFS in the mix (not tracks with volume automation)",
@@ -6909,7 +7122,8 @@ function setIcon(o: Open, agent: string, icon: string | null) {
  */
 function whatOf(cmd: string, args: string[]): string {
   const named = args.map((x) => { if (!/^(AU|VST3|CLAP):/.test(x)) return x; try { return findPlugin(x).name; } catch { return x; } });
-  return [cmd, ...named].join(" ");
+  // A word with spaces in it ("Hat Loop/Snare", a patch's name) keeps its quotes, so the card reads it back whole.
+  return [cmd, ...named.map((x) => (/\s/.test(x) && !/["']/.test(x) ? `"${x}"` : x))].join(" ");
 }
 
 /**

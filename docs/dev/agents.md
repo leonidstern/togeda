@@ -408,7 +408,20 @@ and `togeda comment … --spot x,y[,w,h] --at <bar>` pins one. Reviewers' pins a
 run gets `TOGEDA_THREAD`: each commit's name ends " (re: comment <id>)"
 (agentEdits.ts `threadOf`), so the window shows that edit's Revert and Keep in the
 asking thread instead of a thread of its own. Test: scripts/comment-pieces-test.mjs.
-To offer versions, make variant scenes (`togeda scene`) the person launches
+Sound options (Leo 2026-11-30, "do recs" 1-6 on the sound options page): for a choice of
+sound at one place, `togeda offer <p> <#clip | track/plug-in | kit track/pad> …` instead of
+new tracks, scenes or copies. A clip takes files, `freesound:<id>` and `--cut
+<file>@<from>-<to>` (the original first, `id` "orig"; same place, length, fades; warped ones
+get their measured tempo); a pad takes files; a plug-in takes `--patch`, `--preset`,
+`--state <file>` or `--now` (settings stored by hash like any slot's). Clip and pad sounds
+carry `db` against the original (loudest 400 ms; `--no-match` leaves it), so they play
+equally loud and Keep keeps it. Up to 8 a place, `--name`/`--why` in order, `--bars`,
+`--list`, `--keep`, `--replace`, `--clear`. Model: clip `offers`/`offerOn`, slot
+`offers` (pad entries have `pad`) and `padOn` (src/arrange/offers.ts); the page plays a
+step for one person through `heardModel` (`st.tryOffer`), plug-ins through the card's sound
+line (surf.ts source "claude"). Test: scripts/sound-offers-test.mjs (CLI),
+scripts/sound-offers-e2e.mjs (page).
+To offer versions of a section, make variant scenes (`togeda scene`) the person launches
 and drags onto the timeline; A/B/C takes on replies, clip alternatives and
 Agents Propose were removed (Leo 2026-11-29). `reply --choice` asks in words.
 Notes locked for agents (pick 15) are `locked: true` in `togeda notes`; an

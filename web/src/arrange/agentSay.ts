@@ -118,6 +118,12 @@ export function sayEdit(what: string, model?: Model): Said {
       const act = pos[1];
       put(`section:${step}`, () => /^\d/.test(t) && act ? `Section ${pos.slice(1).join(" ")} at bar ${t}`
         : act === "duplicate" ? `Duplicated section ${t}` : act === "delete" ? `Deleted section ${t}` : act === "move" || act === "copy" ? `${act === "move" ? "Moved" : "Copied"} section ${t}` : "Changed sections");
+    } else if (cmd === "offer") {
+      // Sounds offered to try (offers.ts): "Hat Loop: 4 sounds to try", or what was kept or cleared.
+      const where = t.startsWith("#") ? tn : t.replace("/", " ");
+      const n = pos.length - 1 + rest.filter((x) => x === "--patch" || x === "--preset" || x === "--state" || x === "--cut").length;
+      put(`offer:${t}`, () => flags.has("keep") ? `${where}: kept ${flags.get("keep")}` : flags.has("clear") ? `Cleared the sounds to try on ${where}`
+        : `${where}: ${n} sound${n === 1 ? "" : "s"} to try`);
     } else if (cmd === "send") put(`send:${tn}:${pos[1]}`, () => `${tn} send to ${pos[1] ?? "a return"} ${pos[2] === "off" ? "off" : db(pos[2] ?? "")}`);
     else if (cmd === "route") put(`route:${tn}`, () => `${tn} output to ${flags.get("output") || "Main"}`);
     else if (cmd === "time") put(`time:${step}`, () => (t === "delete" ? `Deleted bars ${flags.get("from")}–${flags.get("to")}` : `Inserted time at bar ${flags.get("at")}`));

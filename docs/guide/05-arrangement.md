@@ -1009,6 +1009,30 @@ hears them, and a muted pad's notes don't play in exports either. Each change
 is one Undo step. A kit made from tracks has **Update Kit** under the grid, and
 **Plug-in Window** still opens AUSampler itself.
 
+### Sounds to try
+
+**Hear the choices in place, then keep one.** When an agent offers a few
+sounds for one spot, they wait on that spot instead of on new tracks or
+copies: other audio for a clip, other files for a kit's pad, or other settings
+for a plug-in. The clip's name bar says which one plays ("1 of 4").
+
+![A clip's sounds to try in the Clip View](images/clip-offers.png)
+
+- In the Clip View (or beside a kit's picked pad), the sound line names what
+  plays. **‹** and **›** play the previous and next sound, and a click on a
+  row of the list plays that one. The song keeps playing and the sound changes
+  in place: the clip keeps its place, length, fades and bars.
+- Each sound plays as loud as the original, so you judge the sound, not the
+  level. The list shows why the agent picked each one and any credit.
+- Only you hear a sound until you press **Keep**, which puts it in for
+  everyone as one Undo step, at its matched level. **Back** plays what was
+  there, and the project never changed. Picking another clip or pad keeps what
+  plays.
+- A plug-in's sounds are in its card's sound line, under **Claude** (see
+  Mixing, Surf sounds).
+- In the Chat, the agent's message has **Open**: it picks the clip, pad or
+  plug-in, loops the bars it's for and plays them.
+
 ### Agents' edits
 
 **See what an agent changed, and take it back.** When an agent edits the
