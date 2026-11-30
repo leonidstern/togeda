@@ -1260,6 +1260,14 @@ follow, add one line here in the same PR.
   the page uses an app-made file at once (peaks sent, played from Audio Files, its own copy read behind), prints
   decode only the files and stretch they play, Commit Track takes several selected tracks (4 at a time, one Undo
   step), Render with Plug-in keeps its chain loaded 60 s (docs/dev/bridge.md).
+- No WebAssembly in the window (Leo 2026-11-30, "so can all be native instead and remove webassembly?", "1,2"): the Mac
+  window does every Wasm job in the app and loads no engine or media Wasm (core/MediaStore.h, a second WebSocket;
+  page `appOnly`, web/src/media/app.ts; docs/dev/bridge.md "The window's media"); if Native can't start the window
+  says why, no fallback. Step 2 (the next PR) removes the engine Wasm everywhere: browsers become listen-and-comment
+  only, Edit in Browser and the Wasm build go, the e2e tests move to the window path with daw-bridge-headless.
+  CanvasKit and loro-crdt stay Wasm (timeline drawing and the data layer; a native Loro would make every editor read
+  a round trip: Leo kept it, 2026-11-30). GPUI spike (spike/gpui, "lets try"): a native editor is only measured, not
+  decided.
 - The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
   teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
   `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),

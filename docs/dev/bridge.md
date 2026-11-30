@@ -336,12 +336,41 @@ the Mac window's twin:
   [Plug-ins in their own process](#plug-ins-in-their-own-process-leo-2026-11-08-redesign-rec-8).
 - **Not yet (W3).** Outboard gear.
 
+## The window's media (no WebAssembly)
+
+Leo 2026-11-30, "so can all be native instead and remove webassembly?", picks 1 and 2. In the Togeda window on a
+Mac the page's media worker and `media.wasm` are not loaded: `core/MediaStore.h` does what
+`web/src/media/worker.ts` did, with the same engine media code built natively (decode, resample, peaks, SHA-256,
+FLAC, Opus quick copies, warp renders, calibration). The layout is the worker's, under `<data>/Media`:
+`originals/<sha256>`, `cache/<sha256>.json` (Meta), `.peaks-v1`, `@<rate>.f32`, `@<rate>.pxy`. Every window on the
+Mac shares it; a file the store hasn't got is first taken from the project's Audio Files (`locate`).
+
+- **Connection.** The page asks the window's authed session `{t:"mediaKey"}` (only the window's origin gets one),
+  opens a second WebSocket and sends `{t:"mediaAuth", key}`; from then on that socket takes only
+  `{t:"media", id, op, project, ...}`. A request's bytes go first as binary frames `[u32 id][u32 0] + bytes`, a
+  result's bytes the same way before `{t:"media", id, result | error}` (`result.bytes: true`; samples are planar).
+  A long read never holds up the window's other messages. Writes run one at a time on one thread, reads on another.
+  Ops: import, hash, take, warp, pcm, peaks, storePeaks, storeProxy, meta, original, calSignal, calibrate.
+  Page side: `web/src/media/app.ts` (`AppMedia`, the pipeline's `backend`).
+- **Page mode.** `appOnly` (main.tsx: the window on a Mac): no engine module (`engine.noModule()`), the snapshot goes
+  straight to Native, warps are rendered in the app (`warps.appOnly`: beats and hits only from the app), media
+  entries hold peaks and read samples from the app on demand (`media.appOnly`). Exports, Commit Track, Consolidate,
+  Render with Plug-in and Combine into Kit are made by the app (`nativeExport.ts`); `prepareExport` gives a stub
+  (`appExport`) that answers only the channel count (0: the app picks), the length and the end; any other call says
+  "This print isn't made in the Togeda app yet" (outboard gear prints, for now).
+- **Native finds sounds** in Audio Files, else the store's original (`Bridge::soundFile`), else the quick copy
+  (`MediaStore::quickCopy`, a WAV made over the decoded Opus copy), so a file still arriving plays. Demo `gen:`
+  stems are synthesized by the page and handed to the app once; the song names them by their real hash
+  (`Media.nativeHash`).
+- **Test:** `bridge/tests/media-e2e.mjs` (daw-bridge-headless with a window origin).
+- Windows keeps its window as it was. Browsers still run the Wasm until the second step removes it.
+
 ## The native engine (Mac)
 
 The Togeda window's engine (Leo 2026-11-08 "do 6"; always on since B1, Leo
-2026-11-30: no Playback Engine switch; the page falls back to its Wasm engine
-only when `nativeOn` fails, and hands the output to it for a microphone take
-or Calibrate, `borrowBrowser` in main.tsx). Native plays the song in the app's process with the same
+2026-11-30: no Playback Engine switch; with Leo's "remove webassembly" the Mac
+window loads no engine Wasm at all, see [The window's media](#the-windows-media-no-webassembly)).
+If Native can't start, the window says why and plays nothing. Native plays the song in the app's process with the same
 C++ engine as the page's Wasm (`engine/`, `daw::Player`, built natively with
 `-ffp-contract=off` as for the engine tests), through Apple's default output
 unit at 48 kHz float (Core Audio converts to the device's rate):
