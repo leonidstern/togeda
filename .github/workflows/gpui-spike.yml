@@ -35,6 +35,8 @@ jobs:
           cargo build --release --bin bench
           ./target/release/bench ../fixtures/big.togeda 10 2>&1 | tee ../../../open-native.txt
           node bench-js.mjs ../fixtures/big.togeda 10 2>&1 | tee ../../../open-wasm.txt
+      - name: Metal toolchain (GPUI's shaders)
+        run: xcrun -sdk macosx metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
       - name: GPUI timeline
         working-directory: spike/gpui/app
         run: |
