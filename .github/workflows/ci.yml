@@ -268,6 +268,9 @@ jobs:
       - name: Engine snapshot bytes (same as the engine's fixture)
         run: node scripts/snapshot-test.mjs
         working-directory: web
+      - name: Every app answer reaches its request
+        run: node scripts/bridge-replies-test.mjs
+        working-directory: web
       - run: node scripts/dawproject-test.mjs
         working-directory: web
       - run: node scripts/song-file-test.mjs

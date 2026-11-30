@@ -665,6 +665,11 @@ clips from the renders the window made), prints a routing level's chains side
 by side with the chains tapped (`Chain::setTap`: no block crosses the
 connection), and renders the passes with the engine's own export code, so a
 mix is the page's export sample for sample (app-export-e2e checks it).
+`web/scripts/app-speed.mjs` times the page's path against the app's for a mix,
+stems, Measure Loudness, Commit Track and Render with Plug-in (`TRACKS`,
+`SECONDS`, `RUNS`; `SPEED_JSON` keeps the numbers). Every answer from the app
+that carries a request number needs a case in BridgeClient's reply switch, or
+the page waits out the request's time (`web/scripts/bridge-replies-test.mjs`).
 
 - `exportRun {project, snap (base64), sources [[id, sha]], renders, start,
   end, tail, untilSilent, prints [[index, render id]], bpm, num, den, passes

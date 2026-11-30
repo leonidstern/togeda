@@ -119,6 +119,10 @@ try {
   if (process.env.DEBUG) A.on("console", (m) => console.log("page:", m.text()));
   await A.goto(`${WINDOW}/p/${project}?dev_user=anna`);
   await A.waitForFunction(() => window.__arrange?.model?.masterId?.(), null, { timeout: 30_000 });
+  if (process.env.DEBUG) await A.evaluate(() => {
+    const b = __arrange.bridge, r0 = b.request.bind(b);
+    b.request = (m, t) => { const t0 = Date.now(); return r0(m, t).then((x) => { console.log("req", m.t, Date.now() - t0); return x; }, (e) => { console.log("req fail", m.t, Date.now() - t0); throw e; }); };
+  });
   const folder = join(songs, name);
   ok(await until(() => existsSync(join(folder, `${name}.togeda`)), 30_000), "the window keeps the project in its folder");
 
@@ -126,7 +130,7 @@ try {
   await A.waitForFunction((n) => __arrange.model.clips().length === n, TRACKS, { timeout: 120_000 });
   const audio = join(folder, "Audio Files");
   if (!(await until(() => existsSync(audio) && readdirSync(audio).filter((f) => f.endsWith(".wav")).length >= TRACKS, 120_000)))
-    throw new Error("the files didn't reach Audio Files");
+    throw new Error(`the files didn't reach Audio Files: ${existsSync(folder) ? readdirSync(folder).join(", ") : "no folder"}; ${existsSync(audio) ? readdirSync(audio).join(", ") : ""}`);
   await A.evaluate(() => {
     for (const t of new Set(__arrange.model.clips().map((c) => c.span.t))) {
       __arrange.model.addFx(t, { key: "g", plugin: "Test:Bridge:Gain:1", name: "Test Gain", vendor: "Togeda", format: "test" });
@@ -184,6 +188,7 @@ try {
 } catch (e) {
   failures++;
   console.log("FAIL", e?.stack ?? String(e));
+  if (process.env.DEBUG) console.log(bridge.log().slice(-3000));
 } finally {
   await browser?.close().catch(() => {});
   for (const p of kids) p.kill();
