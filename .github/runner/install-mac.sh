@@ -109,7 +109,7 @@ sudo tee "$PLIST" >/dev/null <<EOF
   <key>UserName</key><string>$CI_USER</string>
   <key>WorkingDirectory</key><string>$RUNNER_DIR</string>
   <key>ProgramArguments</key><array><string>$RUNNER_DIR/run.sh</string></array>
-  <key>EnvironmentVariables</key><dict><key>HOME</key><string>$CI_HOME</string></dict>
+  <key>EnvironmentVariables</key><dict><key>HOME</key><string>$CI_HOME</string><key>PATH</key><string>$(as_ci cat "$RUNNER_DIR/.path")</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>Nice</key><integer>10</integer>
