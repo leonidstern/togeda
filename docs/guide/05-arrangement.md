@@ -704,7 +704,7 @@ or on its strip in Session View, is one of:
   synth while you play with its knobs (see
   [Outboard gear](03-togeda-app.md#outboard-gear)).
 - **In 1-2**, **In 3-4** and so on: your audio interface's inputs, in stereo,
-  in the Togeda app on a Mac with **Playback Engine: Native** (see
+  in the Togeda app on a Mac (see
   [Record from your interface](08-mixing.md#record-from-your-interface)).
   They show once the Audio menu's Hardware Interface has an interface.
 

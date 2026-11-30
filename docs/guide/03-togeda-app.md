@@ -199,7 +199,7 @@ them:
   **Position**.
 - **Transport:** play, go to, sections (Go to Section lists them by name),
   comments, cut marks and Loop Playback.
-- **Audio:** Playback Engine, Latency (Buffer Size in Native), Mono, Bypass
+- **Audio:** Buffer Size, Mono, Bypass
   All Plug-ins, Rescan Plug-ins, Missing Plug-ins…, MIDI Controllers… and MIDI Map Mode.
 - **Window:** Togeda (**Cmd+0**), Picture Window and Keep Plug-in Windows in
   Front.
@@ -299,10 +299,9 @@ you share them.
 - **Sign in to share:** **Share** opens Google's sign-in in your browser.
   Once you're signed in there, the browser hands you back to Togeda.
 - **Full Screen:** **F11**, or **View › Full Screen**.
-- **Native playback:** **Audio › Playback Engine › Native** plays through
-  Windows' own audio (WASAPI), shared with other apps, or with **Low Latency
-  (Exclusive)** to Togeda alone. See
-  [Playback Engine](08-mixing.md#playback-engine-togeda-app).
+- **Native playback:** Togeda plays through Windows' own audio (WASAPI),
+  shared with other apps, or with **Low Latency (Exclusive)** to Togeda
+  alone. See [Native playback](08-mixing.md#native-playback-togeda-app).
 
 **Close** (or **Alt+F4**) quits Togeda. Only when a browser uses Togeda's
 plug-ins does it keep running next to the clock, and it says so the first
@@ -550,12 +549,9 @@ To use your gear on a track:
 
 - **Send** and **Return** set the level out and back, **Mix** blends the
   gear with the dry track, and **Invert** flips the returning sound's phase.
-- In Playback Engine: Native, the gear plays in your interface's own audio
-  cycle, as in Pro Tools, so its latency is just the round trip: about 7 ms
-  at a 128-sample buffer and 13 ms at 256.
-- In Playback Engine: Browser, the round trip has about 0.1 s more on top.
-  Playback starts that much later than usual, and a knob you turn on the
-  gear is heard about a quarter of a second later.
+- The gear plays in your interface's own audio cycle, as in Pro Tools, so
+  its latency is just the round trip: about 7 ms at a 128-sample buffer and
+  13 ms at 256.
 - Togeda opens the interface while a track has hardware on it. Pick the one
   you use in the **Audio** menu, under **Hardware Interface**.
 
