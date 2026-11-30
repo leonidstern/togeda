@@ -18,8 +18,9 @@ const TOGEDA = join(HERE, "headless", "togeda.mjs");
 const R = 48000;
 const args = process.argv.slice(2), flag = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
 const dir = mkdtempSync(join(tmpdir(), "togeda-tempo-bench-"));
-const env = { ...process.env, TOGEDA_NO_WINDOW: "1", HOME: dir };
-const music = (f) => JSON.parse(execFileSync(process.execPath, [TOGEDA, "music", f, "--json"], { encoding: "utf8", env, maxBuffer: 256 << 20 })).result;
+// No serve of its own (a serve started for a throwaway HOME waited on with nothing running: a Mac run hung at 0% CPU).
+const env = { ...process.env, TOGEDA_NO_WINDOW: "1", TOGEDA_AUTOSERVE: "0", HOME: dir };
+const music = (f) => JSON.parse(execFileSync(process.execPath, [TOGEDA, "music", f, "--json"], { encoding: "utf8", env, maxBuffer: 256 << 20, timeout: 10 * 60_000 })).result;
 
 function wav(path, L, Rr) {
   const n = L.length, b = Buffer.alloc(44 + n * 8);
