@@ -1,0 +1,449 @@
+//! Clips and take lanes (model.ts addClip, placeClips, setSpan, split, duplicate, softDelete, fades, takes).
+use super::*;
+use loro::LoroValue;
+use std::collections::{HashMap, HashSet};
+
+pub struct NewClip { pub track: String, pub tick: f64, pub blob: Option<String>, pub frames: f64, pub name: String, pub offset: f64, pub lane: Option<String>, pub ch: Option<i64> }
+impl NewClip {
+    pub fn audio(track: &str, tick: f64, blob: &str, frames: f64, name: &str) -> NewClip {
+        NewClip { track: track.into(), tick, blob: Some(blob.into()), frames, name: name.into(), offset: 0.0, lane: None, ch: None }
+    }
+}
+#[derive(Clone)]
+pub struct Move { pub id: String, pub span: Span, /// `Some(None)` takes it off its lane.
+    pub lane: Option<Option<String>> }
+#[derive(Default, Clone)]
+pub struct ClipFields { pub gain_db: Option<f64>, pub name: Option<String>, pub fades: Option<Value>, pub gp: Option<Vec<(f64, f64)>> }
+
+/// The clips by id, in creation order, for an edit that writes many (model.ts workingClips + indexWork).
+struct Work {
+    clips: Vec<Option<Clip>>,
+    at: HashMap<String, usize>,
+    lanes: HashMap<String, Vec<usize>>,
+}
+fn lane_key(track: &str, lane: &Option<String>) -> String { match lane { Some(l) if !l.is_empty() => format!("{track}/{l}"), _ => track.to_string() } }
+impl Work {
+    fn new(clips: &[Clip]) -> Work {
+        let mut w = Work { clips: vec![], at: HashMap::new(), lanes: HashMap::new() };
+        for c in clips { w.set(c.clone()); }
+        w
+    }
+    fn set(&mut self, c: Clip) {
+        match self.at.get(&c.id) { Some(&i) => self.clips[i] = Some(c), None => { self.at.insert(c.id.clone(), self.clips.len()); self.clips.push(Some(c)); } }
+    }
+    fn get(&self, id: &str) -> Option<&Clip> { self.at.get(id).and_then(|&i| self.clips[i].as_ref()) }
+    fn delete(&mut self, id: &str) { if let Some(&i) = self.at.get(id) { self.clips[i] = None; } }
+    /// Lanes as they are now, leaving out `keep`; pieces split off later are appended.
+    fn index(&mut self, keep: &HashSet<String>) {
+        self.lanes.clear();
+        for (i, c) in self.clips.iter().enumerate() {
+            let Some(c) = c else { continue };
+            if keep.contains(&c.id) { continue; }
+            self.lanes.entry(lane_key(&c.span.t, &c.lane)).or_default().push(i);
+        }
+    }
+}
+
+impl Editor {
+    pub fn add_clip(&mut self, c: NewClip, commit: bool) -> String {
+        let id = self.new_id();
+        if self.shut(&c.track) { return id; } // no clip: the track is protected
+        let m = self.doc.get_map("clips").insert_container(&id, LoroMap::new()).unwrap();
+        m.insert("kind", "audio").unwrap();
+        m.insert("span", span_value(&Span { t: c.track.clone(), s: js_round(c.tick), o: c.offset, n: c.frames })).unwrap();
+        m.insert("name", c.name.as_str()).unwrap();
+        match &c.blob { Some(b) => m.insert("blob", b.as_str()).unwrap(), None => m.insert("blob", LoroValue::Null).unwrap() }
+        if let Some(ch) = c.ch { m.insert("ch", LoroValue::I64(ch)).unwrap(); }
+        if let Some(l) = c.lane.as_deref().filter(|l| !l.is_empty()) { m.insert("lane", l).unwrap(); }
+        m.insert("gainDb", LoroValue::I64(0)).unwrap();
+        let ct = self.next_ct();
+        m.insert("ct", lnum(ct)).unwrap();
+        m.insert("deleted", LoroValue::Null).unwrap();
+        if commit { self.commit(); }
+        id
+    }
+
+    /// A copy or a cut piece keeps how the clip sounds: gain, fades, warp and its markers.
+    fn copy_sound(&mut self, id: &str, src: &Clip, with_fades: bool) {
+        let Some(m) = self.clip(id) else { return };
+        m.insert("gainDb", lnum(src.gain_db)).unwrap();
+        if !src.gp.is_empty() { m.insert("gp", llist(src.gp.iter().map(|(a, b)| llist(vec![lnum(*a), lnum(*b)])).collect())).unwrap(); }
+        if let Some(pv) = &src.pv { m.insert("pv", lv(pv)).unwrap(); }
+        let fades = if with_fades { src.fades.as_ref() } else { None };
+        if let Some(f) = fades {
+            m.insert("fades", lv(f)).unwrap();
+            if let Some(xf) = src.xf { m.insert("xf", lnum(xf)).unwrap(); if let Some(xs) = &src.xs { m.insert("xs", xs.as_str()).unwrap(); } }
+        }
+        if let Some(w) = &src.warp { m.insert("warp", llist(vec![LoroValue::Bool(w.on), LoroValue::from(w.mode.as_str()), lnum(w.transpose), LoroValue::Bool(w.formants)])).unwrap(); }
+        if let Some(wb) = src.wb { if wb != 0.0 { m.insert("wb", lnum(wb)).unwrap(); } }
+        for w in &src.wm { m.insert(&format!("wm:{}", w.f), lnum(w.b)).unwrap(); }
+        if src.spot { m.insert("spot", true).unwrap(); }
+        if src.mute { m.insert("mute", true).unwrap(); }
+        if let Some(c) = src.color { m.insert("color", LoroValue::I64(c)).unwrap(); }
+        if let Some(notes) = &src.notes {
+            m.insert("midi", true).unwrap();
+            for n in notes { m.insert(&format!("n:{}", n.id), note_value(n)).unwrap(); }
+            if let Some((a, b)) = src.ml { m.insert("ml", llist(vec![lnum(a), lnum(b)])).unwrap(); }
+            if src.nl { m.insert("nl", true).unwrap(); }
+            if let Some(a) = &src.alias { m.insert("alias", a.as_str()).unwrap(); }
+            for (lane, pts) in src.cc.iter().flatten() { m.insert(&format!("cc:{lane}"), llist(pts.iter().map(|(a, b)| llist(vec![lnum(*a), lnum(*b)])).collect())).unwrap(); }
+        }
+    }
+
+    /// An empty MIDI clip on a MIDI track (or one with notes `[p, t, d, v]`).
+    pub fn add_midi_clip(&mut self, track: &str, tick: f64, ticks: f64, name: Option<&str>, notes: &[(i64, f64, f64, i64)], lane: Option<&str>, commit: bool) -> Option<String> {
+        let song = self.song();
+        let t = find_track(&song, track);
+        if !t.is_some_and(|t| t.midi) || !holds_clips(t) || self.shut(track) || !(ticks > 0.0) { return None; }
+        let fpt = (60.0 / 120.0 / PPQ) * song.rate;
+        let id = self.add_clip(NewClip { track: track.into(), tick, blob: None, frames: js_round(ticks * fpt), name: name.unwrap_or("MIDI").into(), offset: 0.0, lane: lane.map(str::to_string), ch: None }, false);
+        let m = self.clip(&id)?;
+        m.insert("midi", true).unwrap();
+        m.insert("warp", llist(vec![LoroValue::Bool(true), LoroValue::from("repitch"), LoroValue::I64(0), LoroValue::Bool(false)])).unwrap();
+        m.insert("wb", LoroValue::I64(120)).unwrap();
+        for (p, t, d, v) in notes.iter().take(20_000) {
+            let nid = self.new_id();
+            if let Some(n) = crate::read::read_note(&nid, &serde_json::json!([p, t, d, v])) {
+                m.insert(&format!("n:{}", n.id), llist(vec![LoroValue::I64(n.p), lnum(n.t), lnum(n.d), LoroValue::I64(n.v)])).unwrap();
+            }
+        }
+        if commit { self.commit(); }
+        Some(id)
+    }
+
+    // ---------- takes ----------
+
+    /// Which lane plays where on a track with takes, in time order (model.ts compPlan).
+    fn comp_plan(song: &Song, t: &Track) -> Vec<(f64, f64, String)> {
+        if t.lanes.is_empty() { return vec![]; }
+        let mut plan: Vec<(f64, f64, String)> = vec![(0.0, f64::INFINITY, t.lanes[0].id.clone())];
+        let ids: HashSet<&str> = t.lanes.iter().map(|l| l.id.as_str()).collect();
+        let over = |plan: &mut Vec<(f64, f64, String)>, s: f64, e: f64, lane: &str| {
+            if !(e > s) || (!lane.is_empty() && !ids.contains(lane)) { return; }
+            let mut next = vec![];
+            for p in plan.iter() {
+                if p.1 <= s || p.0 >= e { next.push(p.clone()); continue; }
+                if p.0 < s { next.push((p.0, s, p.2.clone())); }
+                if p.1 > e { next.push((e, p.1, p.2.clone())); }
+            }
+            next.push((s.max(0.0), e, lane.to_string()));
+            next.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            *plan = next;
+        };
+        for sec in &song.sections { if let Some(l) = t.comp.get(&sec.key) { over(&mut plan, sec.start, sec.end.unwrap_or(f64::INFINITY), l); } }
+        for c in &t.comps { over(&mut plan, c.s, c.e, &c.lane); }
+        let mut out: Vec<(f64, f64, String)> = vec![];
+        for p in plan {
+            if let Some(l) = out.last_mut() { if l.2 == p.2 && l.1 == p.0 { l.1 = p.1; continue; } }
+            out.push(p);
+        }
+        out
+    }
+    /// Before a take changes: where the comp plays `lane` between s and e, that audio becomes the track's own clips.
+    fn keep_comp(&mut self, track: &str, lane: &str, s: f64, e: f64) -> Vec<(f64, f64)> {
+        let song = self.song();
+        let (Some(t), Some(node)) = (find_track(&song, track), self.node(track)) else { return vec![] };
+        if !(e > s) { return vec![]; }
+        let used: Vec<(f64, f64)> = Self::comp_plan(&song, t).into_iter().filter(|p| p.2 == lane && p.1 > s && p.0 < e).map(|p| (p.0.max(s), p.1.min(e))).collect();
+        let kept = self.copy_used(&song, track, lane, &used);
+        let d = self.data(node);
+        for u in kept {
+            let at = self.now();
+            let id = self.new_id();
+            d.insert(&format!("cmp:{id}"), lobj(vec![("s", lnum(js_round(u.0))), ("e", lnum(js_round(u.1))), ("lane", LoroValue::from("")), ("at", lnum(at))])).unwrap();
+        }
+        used
+    }
+    fn copy_used(&mut self, song: &Rc<Song>, track: &str, lane: &str, used: &[(f64, f64)]) -> Vec<(f64, f64)> {
+        let mut kept = vec![];
+        for u in used {
+            for c in song.clips.iter().filter(|c| c.span.t == track && c.lane.as_deref() == Some(lane)) {
+                let c0 = c.span.s;
+                if !(c0 <= u.1 && c0 + length_ticks(song, c) >= u.0) { continue; }
+                let (a, b) = (c0.max(u.0), (c0 + length_ticks(song, c)).min(u.1));
+                if !(b > a) { continue; }
+                let from = ticks_to_src(song, c, a - c0, c.span.o);
+                let to = ticks_to_src(song, c, b - c0, c.span.o);
+                let id = self.add_clip(NewClip { track: track.into(), tick: a, blob: c.blob.clone(), frames: to - from, name: c.name.clone(), offset: c.span.o + from, lane: None, ch: c.ch }, false);
+                self.copy_sound(&id, c, false);
+                kept.push((a, b));
+            }
+        }
+        kept
+    }
+    /// Before these clips change: the takes among them keep the comp as it sounds.
+    fn keep_takes(&mut self, ids: &[String]) {
+        for id in ids {
+            let song = self.song();
+            if let Some(c) = song.clips.iter().find(|c| &c.id == id) {
+                if let Some(l) = c.lane.clone() { let end = c.end_tick; self.keep_comp(&c.span.t.clone(), &l, c.span.s, end); }
+            }
+        }
+    }
+    pub fn add_lane(&mut self, track: &str, name: &str, by: &str, src: &str, commit: bool) -> String {
+        if self.shut(track) { return String::new(); }
+        let node = self.node(track);
+        let id = self.new_id();
+        let Some(node) = node else { return id };
+        let song = self.song();
+        let n = find_track(&song, track).map_or(0.0, |t| t.lanes.iter().fold(0.0f64, |a, l| a.max(l.n + 1.0)));
+        self.data(node).insert(&format!("lane:{id}"), lobj(vec![("name", LoroValue::from(name)), ("by", LoroValue::from(by)), ("src", LoroValue::from(src)), ("n", lnum(n))])).unwrap();
+        if commit { self.commit(); }
+        id
+    }
+    /// Pro Tools' Copy Selection to Target Playlist.
+    pub fn copy_to_main(&mut self, track: &str, s: f64, e: f64, lane: &str, commit: bool) {
+        if self.shut(track) { return; }
+        let song = self.song();
+        let (Some(node), Some(t)) = (self.node(track), find_track(&song, track)) else { return };
+        if !(e > s) { return; }
+        let d = self.data(node);
+        for c in &t.comps { if c.s >= s && c.e <= e { d.delete(&format!("cmp:{}", c.id)).unwrap(); } }
+        let at = self.now();
+        let id = self.new_id();
+        d.insert(&format!("cmp:{id}"), lobj(vec![("s", lnum(js_round(s).max(0.0))), ("e", lnum(js_round(e))), ("lane", LoroValue::from(lane)), ("at", lnum(at))])).unwrap();
+        if !lane.is_empty() {
+            let mut work = Work::new(&song.clips);
+            work.index(&HashSet::new());
+            self.clear_span(&song, track, &None, s, e, &HashSet::new(), &mut work);
+        }
+        if commit { self.commit(); }
+    }
+    /// No take plays between s and e: what the track has of its own plays alone.
+    pub fn silence_takes(&mut self, track: &str, s: f64, e: f64) {
+        let song = self.song();
+        let Some(node) = self.node(track) else { return };
+        if find_track(&song, track).is_some_and(|t| !t.lanes.is_empty()) && e > s {
+            let at = self.now();
+            let id = self.new_id();
+            self.data(node).insert(&format!("cmp:{id}"), lobj(vec![("s", lnum(js_round(s))), ("e", lnum(js_round(e))), ("lane", LoroValue::from("")), ("at", lnum(at))])).unwrap();
+        }
+    }
+
+    // ---------- placing ----------
+
+    fn fits_at(song: &Song, clip: &str, track: &str, copy: bool) -> bool {
+        match song.clips.iter().find(|c| c.id == clip) { None => true, Some(c) => (!copy && c.span.t == track) || fits_track(c, find_track(song, track)) }
+    }
+    /// Moves clips (or copies them with `copy`), clearing what lies under them in their lanes. Returns the ids placed.
+    pub fn place_clips(&mut self, moves: Vec<Move>, copy: bool) -> Vec<String> {
+        let song = self.song();
+        let mut ok = vec![];
+        for m in moves {
+            let a = copy || !self.free(&[m.id.clone()]).is_empty();
+            if a && !self.shut(&m.span.t) && Self::fits_at(&song, &m.id, &m.span.t, copy) { ok.push(m); }
+        }
+        if !copy { let ids: Vec<String> = ok.iter().map(|m| m.id.clone()).collect(); self.keep_takes(&ids); }
+        let song = self.song(); // keep_takes may have added clips
+        let mut work = Work::new(&song.clips);
+        let moving: HashSet<String> = ok.iter().map(|m| m.id.clone()).collect();
+        let mut placed = vec![];
+        for mv in &ok {
+            let Some(src) = work.get(&mv.id).cloned() else { continue };
+            let lane = match &mv.lane { Some(l) => l.clone(), None => src.lane.clone() };
+            if copy {
+                let id = self.add_clip(NewClip { track: mv.span.t.clone(), tick: mv.span.s, blob: src.blob.clone(), frames: mv.span.n, name: src.name.clone(), offset: mv.span.o, lane: lane.clone(), ch: src.ch }, false);
+                self.copy_sound(&id, &src, true);
+                work.set(Clip { id: id.clone(), lane, span: mv.span.clone(), lg: None, ..src });
+                placed.push(id);
+            } else {
+                let m = self.clip(&mv.id).unwrap();
+                m.insert("span", self.stored(&mv.id, &mv.span)).unwrap();
+                if lane != src.lane { match &lane { Some(l) if !l.is_empty() => m.insert("lane", l.as_str()).unwrap(), _ => m.delete("lane").unwrap() } }
+                let ct = self.next_ct();
+                m.insert("ct", lnum(ct)).unwrap(); // the dropped clip plays on top
+                let leaves = src.lg.as_ref().is_some_and(|g| !moving.contains(g));
+                if leaves { m.delete("lg").unwrap(); }
+                let mut n = Clip { lane, span: mv.span.clone(), ..src };
+                if leaves { n.lg = None; }
+                work.set(n);
+                placed.push(mv.id.clone());
+            }
+        }
+        let keep: HashSet<String> = placed.iter().cloned().collect();
+        work.index(&keep);
+        for id in &placed {
+            if let Some(top) = work.get(id).cloned() { self.clear_span(&song, &top.span.t, &top.lane, top.span.s, top.span.s + length_ticks(&song, &top), &keep, &mut work); }
+        }
+        self.commit();
+        placed
+    }
+
+    /// Trims, splits or removes the clips in one lane of a track between ticks s0 and s1.
+    fn clear_span(&mut self, song: &Rc<Song>, track: &str, lane: &Option<String>, s0: f64, s1: f64, keep: &HashSet<String>, work: &mut Work) {
+        let key = lane_key(track, lane);
+        let list: Vec<usize> = work.lanes.get(&key).cloned().unwrap_or_default();
+        let at = self.now();
+        for i in list {
+            let Some(c) = work.clips[i].clone() else { continue };
+            if keep.contains(&c.id) || c.span.t != track || c.lane != *lane { continue; }
+            let c0 = c.span.s;
+            let c1 = c0 + length_ticks(song, &c);
+            if c1 <= s0 || c0 >= s1 { continue; }
+            let m = self.clip(&c.id).unwrap();
+            let span = |this: &mut Editor, work: &mut Work, to: Span| { m.insert("span", this.stored(&c.id, &to)).unwrap(); work.set(Clip { span: to, ..c.clone() }); };
+            if c0 >= s0 && c1 <= s1 {
+                m.insert("deleted", lobj(vec![("by", LoroValue::from(self.user.as_str())), ("at", lnum(at))])).unwrap();
+                work.delete(&c.id);
+            } else if c0 < s0 && c1 > s1 { // the new clip lands in the middle: split
+                let head = ticks_to_src(song, &c, s0 - c0, c.span.o);
+                let tail_off = ticks_to_src(song, &c, s1 - c0, c.span.o);
+                span(self, work, Span { n: head, ..c.span.clone() });
+                let tail = self.add_clip(NewClip { track: c.span.t.clone(), tick: s1, blob: c.blob.clone(), frames: c.span.n - tail_off, name: c.name.clone(), offset: c.span.o + tail_off, lane: c.lane.clone(), ch: c.ch }, false);
+                self.copy_sound(&tail, &c, false);
+                let piece = Clip { id: tail.clone(), span: Span { t: c.span.t.clone(), s: s1, o: c.span.o + tail_off, n: c.span.n - tail_off }, fades: None, lg: None, ..c.clone() };
+                work.set(piece);
+                let idx = work.at[&tail];
+                work.lanes.entry(key.clone()).or_default().push(idx);
+            } else if c0 < s0 { // overlaps the start: trim the end
+                span(self, work, Span { n: ticks_to_src(song, &c, s0 - c0, c.span.o), ..c.span.clone() });
+            } else { // overlaps the end: trim the start
+                let cut = ticks_to_src(song, &c, s1 - c0, c.span.o);
+                span(self, work, Span { s: s1, o: c.span.o + cut, n: c.span.n - cut, t: c.span.t.clone() });
+            }
+        }
+    }
+
+    pub fn set_span(&mut self, id: &str, span: Span, commit: bool) {
+        if self.free(&[id.to_string()]).is_empty() || self.shut(&span.t) { return; }
+        let song = self.song();
+        if let Some(c) = song.clips.iter().find(|c| c.id == id) {
+            if span.t != c.span.t && !fits_track(c, find_track(&song, &span.t)) { return; } // MIDI and audio stay apart
+        }
+        self.keep_takes(&[id.to_string()]);
+        if let Some(m) = self.clip(id) { m.insert("span", self.stored(id, &span)).unwrap(); }
+        if commit { self.commit(); }
+    }
+    pub fn set_clip(&mut self, id: &str, f: ClipFields) {
+        if self.free(&[id.to_string()]).is_empty() { return; }
+        if f.gain_db.is_some() || f.fades.is_some() || f.gp.is_some() { self.keep_takes(&[id.to_string()]); } // a take's sound changes
+        let Some(m) = self.clip(id) else { return };
+        if let Some(x) = f.gain_db { m.insert("gainDb", lnum(x)).unwrap(); }
+        if let Some(x) = f.name { m.insert("name", x).unwrap(); }
+        if let Some(x) = f.fades { m.insert("fades", lv(&x)).unwrap(); }
+        if let Some(x) = f.gp { m.insert("gp", llist(x.iter().map(|(a, b)| llist(vec![lnum(*a), lnum(*b)])).collect())).unwrap(); }
+        self.commit();
+    }
+    /// Clip Mute, color and Lock on several clips. `color`: Some(None) is the track's again.
+    pub fn set_clip_look(&mut self, ids: &[String], mute: Option<bool>, color: Option<Option<i64>>, lock: Option<bool>) {
+        for id in self.free(ids) {
+            let Some(m) = self.clip(&id) else { continue };
+            if let Some(x) = mute { if x { m.insert("mute", true).unwrap(); } else { m.delete("mute").unwrap(); } }
+            if let Some(x) = lock { if x { m.insert("lock", true).unwrap(); } else { m.delete("lock").unwrap(); } }
+            if let Some(x) = color { match x { None => m.delete("color").unwrap(), Some(c) => m.insert("color", LoroValue::I64(c)).unwrap() } }
+        }
+        self.commit();
+    }
+    /// Fades and crossfades on several clips: (id, fades [in, out, shapeIn, shapeOut], xf, xs).
+    pub fn set_fades(&mut self, edits: &[(String, Value, Option<f64>, Option<Option<String>>)]) {
+        let ids: Vec<String> = edits.iter().map(|e| e.0.clone()).collect();
+        let ok: HashSet<String> = self.free(&ids).into_iter().collect();
+        let edits: Vec<_> = edits.iter().filter(|e| ok.contains(&e.0)).collect();
+        let ids: Vec<String> = edits.iter().map(|e| e.0.clone()).collect();
+        self.keep_takes(&ids);
+        for (id, fades, xf, xs) in &edits {
+            let Some(m) = self.clip(id) else { continue };
+            m.insert("fades", lv(fades)).unwrap();
+            match xf { None => m.delete("xf").unwrap(), Some(x) => m.insert("xf", lnum(x.max(0.0).round())).unwrap() }
+            // xs None (not given) leaves it; Some(None) clears it.
+            if xf.is_none() || matches!(xs, Some(None)) { m.delete("xs").unwrap(); } else if let Some(Some(x)) = xs { m.insert("xs", x.as_str()).unwrap(); }
+        }
+        if !edits.is_empty() { self.commit(); }
+    }
+    /// Cmd+E: splits the clips at `tick`. Returns the new right-hand clips.
+    pub fn split(&mut self, ids: &[String], tick: f64) -> Vec<String> {
+        let ids = self.free(ids);
+        let pick: HashSet<&String> = ids.iter().collect();
+        let song = self.song();
+        let mut out = vec![];
+        for c in &song.clips {
+            if !pick.contains(&c.id) { continue; }
+            let at = js_round(tick);
+            if at <= c.span.s || at >= c.span.s + length_ticks(&song, c) { continue; }
+            let head = ticks_to_src(&song, c, at - c.span.s, c.span.o);
+            if head <= 0.0 || head >= c.span.n { continue; } // a cut a tick from an edge can round to the clip's very end
+            self.clip(&c.id).unwrap().insert("span", self.stored(&c.id, &Span { n: head, ..c.span.clone() })).unwrap();
+            let right = self.add_clip(NewClip { track: c.span.t.clone(), tick: at, blob: c.blob.clone(), frames: c.span.n - head, name: c.name.clone(), offset: c.span.o + head, lane: c.lane.clone(), ch: c.ch }, false);
+            self.copy_sound(&right, c, false);
+            out.push(right);
+        }
+        if !out.is_empty() { self.commit(); }
+        out
+    }
+    /// Cmd+D: copies right after the selection.
+    pub fn duplicate(&mut self, ids: &[String]) -> Vec<String> {
+        let ids = self.free(ids);
+        let pick: HashSet<&String> = ids.iter().collect();
+        let song = self.song();
+        let sel: Vec<&Clip> = song.clips.iter().filter(|c| pick.contains(&c.id)).collect();
+        if sel.is_empty() { return vec![]; }
+        let start = sel.iter().fold(f64::INFINITY, |a, c| a.min(c.span.s));
+        let end = sel.iter().fold(f64::NEG_INFINITY, |a, c| a.max(c.span.s + length_ticks(&song, c)));
+        let shift = ((end - start) / PPQ - 1e-6).ceil() * PPQ;
+        self.place_clips(sel.iter().map(|c| Move { id: c.id.clone(), span: Span { s: c.span.s + shift, ..c.span.clone() }, lane: None }).collect(), true)
+    }
+    /// A copy of a clip at `span` with its sound, over whatever is there (no trims).
+    pub fn copy_clip(&mut self, clip: &str, span: Span) -> Option<String> {
+        let song = self.song();
+        let c = song.clips.iter().find(|c| c.id == clip)?;
+        if self.shut(&span.t) || !Self::fits_at(&song, clip, &span.t, true) { return None; }
+        let id = self.add_clip(NewClip { track: span.t.clone(), tick: span.s, blob: c.blob.clone(), frames: span.n, name: c.name.clone(), offset: span.o, lane: None, ch: c.ch }, false);
+        self.copy_sound(&id, c, true);
+        self.commit();
+        Some(id)
+    }
+    /// Returns the clips that went: those on a protected track stay.
+    pub fn soft_delete(&mut self, ids: &[String]) -> Vec<String> {
+        let ids = self.free(ids);
+        self.keep_takes(&ids);
+        let at = self.now();
+        for id in &ids { if let Some(m) = self.clip(id) { m.insert("deleted", lobj(vec![("by", LoroValue::from(self.user.as_str())), ("at", lnum(at))])).unwrap(); } }
+        self.commit();
+        ids
+    }
+    /// Lists an imported file for everyone.
+    pub fn add_file(&mut self, hash: &str, name: &str, frames: f64, folder: Option<&str>, commit: bool) {
+        let song = self.song();
+        let old = song.files.iter().find(|f| f.hash == hash);
+        if old.is_some_and(|o| !o.deleted) && (folder.is_none() || old.unwrap().folder.as_deref() == folder) { return; }
+        let live = old.filter(|o| !o.deleted);
+        let at = self.now();
+        let f = match (folder, live) { (Some(f), _) => LoroValue::from(f), (None, Some(o)) => o.folder.as_deref().map_or(LoroValue::Null, LoroValue::from), _ => LoroValue::Null };
+        self.doc.get_map("files").insert(hash, lobj(vec![
+            ("name", LoroValue::from(live.map_or(name, |o| o.name.as_str()))), ("frames", lnum(frames.round().max(0.0))), ("folder", f),
+            ("by", LoroValue::from(self.user.as_str())), ("at", lnum(at)),
+        ])).unwrap();
+        if commit { self.commit(); }
+    }
+    /// Takes files out of the list for everyone.
+    pub fn delete_files(&mut self, hashes: &[String]) {
+        let song = self.song();
+        for h in hashes {
+            if let Some(f) = song.files.iter().find(|x| &x.hash == h) {
+                let mut p = vec![("name", LoroValue::from(f.name.as_str())), ("frames", lnum(f.frames)), ("folder", f.folder.as_deref().map_or(LoroValue::Null, LoroValue::from)), ("by", LoroValue::from(f.by.as_str())), ("at", lnum(f.at))];
+                if let Some(s) = f.stamp { p.push(("stamp", lnum(s))); }
+                p.push(("deleted", LoroValue::Bool(true)));
+                self.doc.get_map("files").insert(h, lobj(p)).unwrap();
+            }
+        }
+        self.commit();
+    }
+}
+
+/// model.ts noteValue.
+pub fn note_value(n: &Note) -> LoroValue {
+    let c = n.c.filter(|c| *c < 1.0);
+    let r = n.r.filter(|r| *r != 0.0);
+    let base = |lk: bool| vec![LoroValue::I64(n.p), lnum(n.t), lnum(n.d), LoroValue::I64(n.v), LoroValue::I64(lk as i64)];
+    let tail = |mut v: Vec<LoroValue>| { v.push(lnum(c.unwrap_or(1.0))); v.push(lnum(r.unwrap_or(0.0))); v };
+    if let Some(op) = n.op.as_ref().filter(|o| o.as_object().is_some_and(|m| !m.is_empty())) {
+        let mut v = tail(base(n.lk));
+        v.push(LoroValue::I64(n.off as i64));
+        v.push(lv(op));
+        return llist(v);
+    }
+    if n.off { let mut v = tail(base(n.lk)); v.push(LoroValue::I64(1)); return llist(v); }
+    if c.is_some() || r.is_some() { return llist(tail(base(n.lk))); }
+    if n.lk { return llist(base(true)); }
+    llist(vec![LoroValue::I64(n.p), lnum(n.t), lnum(n.d), LoroValue::I64(n.v)])
+}

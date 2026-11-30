@@ -1,0 +1,275 @@
+//! Tracks: creation, order, groups, routing and the mixer fields (model.ts "Editing" tracks).
+use super::*;
+use loro::{LoroValue, TreeID, TreeParentId};
+
+#[derive(Default, Clone)]
+pub struct TrackFields { pub name: Option<String>, pub volume_db: Option<f64>, pub pan: Option<f64>, pub mute: Option<bool>, pub color: Option<i64> }
+
+impl Editor {
+    fn new_node(&mut self) -> TreeID {
+        let n = self.tree().create(TreeParentId::Root).expect("create a node");
+        self.data(n).insert("id", n.to_string()).unwrap();
+        n
+    }
+    fn base_fields(&self, d: &LoroMap, kind: &str, name: &str, color: i64) {
+        d.insert("kind", kind).unwrap();
+        d.insert("name", name).unwrap();
+        d.insert("color", LoroValue::I64(color)).unwrap();
+        d.insert("volumeDb", LoroValue::I64(0)).unwrap();
+        d.insert("pan", LoroValue::I64(0)).unwrap();
+        d.insert("mute", false).unwrap();
+    }
+
+    /// A new audio track, at the end or right after track `after`. Returns its id.
+    pub fn add_track(&mut self, name: &str, color: Option<i64>, after: Option<&str>) -> String {
+        let count = self.song().tracks.len() as i64;
+        let node = self.new_node();
+        if let Some(prev) = after.and_then(|a| self.node(a)) { let _ = self.tree().mov_after(node, prev); }
+        self.base_fields(&self.data(node), "audio", name, color.unwrap_or(count % 12));
+        self.commit();
+        node.to_string()
+    }
+    /// A return track after the last one; None when there are MAX_RETURNS.
+    pub fn add_return(&mut self, name: &str) -> Option<String> {
+        let song = self.song();
+        let rets = &song.returns;
+        if rets.len() >= MAX_RETURNS { return None; }
+        let node = self.new_node();
+        if let Some(last) = rets.last() { if let Some(p) = self.node(&last.id) { let _ = self.tree().mov_after(node, p); } }
+        self.base_fields(&self.data(node), "return", name, 8 + rets.len() as i64);
+        self.commit();
+        Some(node.to_string())
+    }
+    pub fn add_midi_track(&mut self, name: &str, color: Option<i64>, after: Option<&str>) -> String {
+        let id = self.add_track(name, color, after);
+        if let Some(n) = self.node(&id) { self.data(n).insert("midi", true).unwrap(); }
+        self.commit();
+        id
+    }
+    /// A track's send to a return: dB (-60 or below is off) and pre-fader.
+    pub fn set_send(&mut self, track: &str, ret: &str, db: f64, pre: bool) {
+        if self.shut(track) { return; }
+        let Some(n) = self.node(track) else { return };
+        let v = if db <= -60.0 { SEND_OFF_DB } else { js_round(db * 10.0) / 10.0 };
+        self.data(n).insert(&format!("send:{ret}"), llist(vec![lnum(v), LoroValue::Bool(pre)])).unwrap();
+        self.commit();
+    }
+    /// Output: the track or return `id` plays into; None for Main (kept as such inside a group).
+    pub fn set_audio_to(&mut self, id: &str, to: Option<&str>) {
+        if self.shut(id) { return; }
+        let Some(n) = self.node(id) else { return };
+        let d = self.data(n);
+        if getstr(&d, "kind").as_deref() != Some("audio") || to == Some(id) { return; }
+        match to {
+            None if self.parent_of(n).is_some() => d.insert("out", MAIN_OUT).unwrap(),
+            None => d.insert("out", LoroValue::Null).unwrap(),
+            Some(t) => d.insert("out", t).unwrap(),
+        }
+        self.commit();
+    }
+    /// Input: the track a take on `id` records from; None for none.
+    pub fn set_audio_from(&mut self, id: &str, from: Option<&str>) {
+        if self.shut(id) { return; }
+        let Some(n) = self.node(id) else { return };
+        let d = self.data(n);
+        if getstr(&d, "kind").as_deref() != Some("audio") || from == Some(id) { return; }
+        match from { None => d.insert("in", LoroValue::Null).unwrap(), Some(f) => d.insert("in", f).unwrap() }
+        self.commit();
+    }
+    pub fn set_track(&mut self, id: &str, mut f: TrackFields) {
+        // A protected track keeps its fader and mute; its name and color stay free.
+        if (f.volume_db.is_some() || f.pan.is_some() || f.mute.is_some()) && self.shut(id) {
+            f = TrackFields { name: f.name, color: f.color, ..Default::default() };
+            if f.name.is_none() && f.color.is_none() { return; }
+        }
+        let Some(n) = self.node(id) else { return };
+        let d = self.data(n);
+        if let Some(x) = f.name { d.insert("name", x).unwrap(); }
+        if let Some(x) = f.volume_db { d.insert("volumeDb", lnum(x)).unwrap(); }
+        if let Some(x) = f.pan { d.insert("pan", lnum(x)).unwrap(); }
+        if let Some(x) = f.mute { d.insert("mute", x).unwrap(); }
+        if let Some(x) = f.color { d.insert("color", LoroValue::I64(x)).unwrap(); }
+        self.commit();
+    }
+    /// Make Inactive / Active.
+    pub fn set_inactive(&mut self, ids: &[String], off: bool) {
+        for id in self.open_tracks(ids) {
+            if let Some(n) = self.node(&id) { let d = self.data(n); if off { d.insert("off", true).unwrap(); } else { d.delete("off").unwrap(); } }
+        }
+        self.commit();
+    }
+    pub fn set_solo_safe(&mut self, ids: &[String], on: bool) {
+        for id in ids {
+            if let Some(n) = self.node(id) { let d = self.data(n); if on { d.insert("safe", true).unwrap(); } else { d.delete("safe").unwrap(); } }
+        }
+        self.commit();
+    }
+    pub fn set_master_volume(&mut self, db: f64) {
+        let Some(id) = getstr(&self.doc.get_map("meta"), "masterId") else { return };
+        let Some(n) = self.node(&id) else { return };
+        self.data(n).insert("volumeDb", lnum(db)).unwrap();
+        self.commit();
+    }
+    pub fn set_track_role(&mut self, id: &str, role: Option<&str>) {
+        let Some(n) = self.node(id) else { return };
+        let d = self.data(n);
+        match role { Some(r) => d.insert("role", r).unwrap(), None => if d.get("role").is_some() { d.delete("role").unwrap() } }
+        self.commit();
+    }
+    pub fn set_timebase(&mut self, ids: &[String], tb: &str) {
+        for id in self.open_tracks(ids) {
+            if let Some(n) = self.node(&id) { let d = self.data(n); if getstr(&d, "kind").as_deref() == Some("audio") { d.insert("tb", tb).unwrap(); } }
+        }
+        self.commit();
+    }
+    /// Protect or unprotect tracks ("tempo" for the tempo track). One commit.
+    pub fn set_protected(&mut self, ids: &[String], on: bool, name: &str) {
+        let at = self.now();
+        let p = lobj(vec![("by", LoroValue::from(self.user.as_str())), ("name", LoroValue::from(crate::util::utf16_prefix(name, 64))), ("at", lnum(at))]);
+        for id in ids {
+            if id == "tempo" {
+                let m = self.doc.get_map("meta");
+                if on { m.insert("tempoProtect", p.clone()).unwrap(); } else { m.delete("tempoProtect").unwrap(); }
+                continue;
+            }
+            let Some(n) = self.node(id) else { continue };
+            let d = self.data(n);
+            if on { d.insert("protect", p.clone()).unwrap(); } else { d.delete("protect").unwrap(); }
+        }
+        self.commit();
+    }
+    /// Soft delete (CD-24).
+    pub fn delete_track(&mut self, id: &str) {
+        if self.shut(id) { return; }
+        let Some(n) = self.node(id) else { return };
+        let at = self.now();
+        self.data(n).insert("deleted", lobj(vec![("by", LoroValue::from(self.user.as_str())), ("at", lnum(at))])).unwrap();
+        self.commit();
+    }
+
+    // ---------- order and groups ----------
+
+    /// Whether track `id` is `group` or inside it, at any depth.
+    pub fn inside(&self, id: &str, group: &str) -> bool {
+        let song = self.song();
+        let mut x: Option<String> = Some(id.to_string());
+        let mut k = 0;
+        while let Some(cur) = x.clone() {
+            if cur.is_empty() || k >= 16 { break; }
+            if cur == group { return true; }
+            x = find_track(&song, &cur).and_then(|t| t.parent.clone());
+            k += 1;
+        }
+        false
+    }
+    fn level_of(&self, n: TreeID) -> usize { let mut d = 0; let mut p = self.parent_of(n); while let Some(q) = p { d += 1; if d >= 64 { break; } p = self.parent_of(q); } d }
+    fn height_below(&self, n: TreeID) -> usize {
+        let mut h = 0;
+        for c in self.tree().children(TreeParentId::Node(n)).unwrap_or_default() {
+            if !truthy(getv(&self.data(c), "deleted")) { h = h.max(1 + self.height_below(c)); }
+        }
+        h
+    }
+    pub fn move_track(&mut self, id: &str, before: Option<&str>) {
+        let node = self.node(id);
+        let song = self.song();
+        let last = song.tracks.iter().filter(|t| t.parent.is_none()).last().map(|t| t.id.clone());
+        let target = match before { Some(b) => self.node(b), None => last.filter(|l| l != id).and_then(|l| self.node(&l)) };
+        let (Some(node), Some(target)) = (node, target) else { return };
+        if before == Some(id) || self.inside(before.unwrap_or(""), id) { return; }
+        if is_true(&self.data(node), "vca") && self.parent_of(target).is_some() { return; } // a VCA stays at the top
+        let _ = if before.is_some() { self.tree().mov_before(node, target) } else { self.tree().mov_after(node, target) };
+        self.commit();
+    }
+    /// Moves a track into a group, as its last member (`group` None: out to the top, after its group).
+    pub fn move_into_group(&mut self, id: &str, group: Option<&str>) {
+        let Some(node) = self.node(id) else { return };
+        if Some(id) == group || group.is_some_and(|g| self.inside(g, id)) || (group.is_some() && is_true(&self.data(node), "vca")) { return; }
+        match group {
+            Some(g) => {
+                let Some(gn) = self.node(g) else { return };
+                if self.level_of(gn) + 1 + self.height_below(node) > MAX_DEPTH { return; }
+                let n = self.tree().children(TreeParentId::Node(gn)).map_or(0, |c| c.len());
+                let _ = self.tree().mov_to(node, TreeParentId::Node(gn), n);
+            }
+            None => { let Some(p) = self.parent_of(node) else { return }; let _ = self.tree().mov_after(node, p); }
+        }
+        self.commit();
+    }
+    /// Cmd+G: a group track where the first of them was, with them in it in track order. Returns its id.
+    pub fn group_tracks(&mut self, ids: &[String], name: &str, closed: bool) -> Option<String> {
+        let song = self.song();
+        let order: Vec<&Track> = song.tracks.iter().filter(|t| t.kind == "audio" && !t.vca && ids.contains(&t.id)).collect();
+        let picked: Vec<&Track> = order.iter().copied().filter(|t| !order.iter().any(|o| o.id != t.id && self.inside(&t.id, &o.id))).collect();
+        if picked.is_empty() { return None; }
+        let first = self.node(&picked[0].id)?;
+        let parent = self.parent_of(first);
+        let at = self.level_of(first);
+        if picked.iter().any(|t| at + 1 + self.height_below(self.node(&t.id).unwrap()) > MAX_DEPTH) { return None; }
+        let idx = self.index_of(first);
+        let g = self.tree().create_at(parent.map_or(TreeParentId::Root, TreeParentId::Node), idx).ok()?;
+        let d = self.data(g);
+        d.insert("id", g.to_string()).unwrap();
+        d.insert("kind", "audio").unwrap();
+        d.insert("group", true).unwrap();
+        d.insert("name", name).unwrap();
+        d.insert("color", LoroValue::I64(picked[0].color)).unwrap();
+        d.insert("volumeDb", LoroValue::I64(0)).unwrap();
+        d.insert("pan", LoroValue::I64(0)).unwrap();
+        d.insert("mute", false).unwrap();
+        if closed { d.insert("closed", true).unwrap(); }
+        for (i, t) in picked.iter().enumerate() {
+            let n = self.node(&t.id).unwrap();
+            let _ = self.tree().mov_to(n, TreeParentId::Node(g), i);
+            let nd = self.data(n);
+            if getstr(&nd, "out").as_deref() == Some(g.to_string().as_str()) { nd.insert("out", LoroValue::Null).unwrap(); }
+        }
+        self.commit();
+        Some(g.to_string())
+    }
+    /// A VCA following the picked tracks, after the last one at the top level. Returns its id.
+    pub fn add_vca(&mut self, ids: &[String], name: &str) -> Option<String> {
+        let song = self.song();
+        let picked: Vec<&Track> = song.tracks.iter().filter(|t| ids.contains(&t.id) && !t.vca && t.kind == "audio").collect();
+        let last = picked.last()?;
+        let mut top = self.node(&last.id)?;
+        let mut k = 0;
+        while let Some(p) = self.parent_of(top) { if k >= 16 { break; } top = p; k += 1; }
+        let idx = self.index_of(top) + 1;
+        let v = self.tree().create_at(TreeParentId::Root, idx).ok()?;
+        let d = self.data(v);
+        d.insert("id", v.to_string()).unwrap();
+        d.insert("kind", "audio").unwrap();
+        d.insert("vca", true).unwrap();
+        d.insert("name", name).unwrap();
+        d.insert("color", LoroValue::I64(picked[0].color)).unwrap();
+        d.insert("volumeDb", LoroValue::I64(0)).unwrap();
+        d.insert("pan", LoroValue::I64(0)).unwrap();
+        d.insert("mute", false).unwrap();
+        for t in &picked { if let Some(n) = self.node(&t.id) { self.data(n).insert("vcaOf", v.to_string()).unwrap(); } }
+        self.commit();
+        Some(v.to_string())
+    }
+    /// Track `id` follows VCA `vca` (None: none).
+    pub fn set_vca(&mut self, id: &str, vca: Option<&str>) {
+        let Some(n) = self.node(id) else { return };
+        let song = self.song();
+        if vca.is_some_and(|v| !find_track(&song, v).is_some_and(|t| t.vca)) || is_true(&self.data(n), "vca") { return; }
+        match vca { Some(v) => self.data(n).insert("vcaOf", v).unwrap(), None => self.data(n).insert("vcaOf", LoroValue::Null).unwrap() }
+        self.commit();
+    }
+    pub fn ungroup(&mut self, id: &str) {
+        let Some(g) = self.node(id) else { return };
+        if !is_true(&self.data(g), "group") { return; }
+        let mut after = g;
+        for n in self.tree().children(TreeParentId::Node(g)).unwrap_or_default() {
+            let _ = self.tree().mov_after(n, after);
+            let nd = self.data(n);
+            if getstr(&nd, "out").as_deref() == Some(id) { nd.insert("out", LoroValue::Null).unwrap(); }
+            after = n;
+        }
+        let at = self.now();
+        self.data(g).insert("deleted", lobj(vec![("by", LoroValue::from(self.user.as_str())), ("at", lnum(at))])).unwrap();
+        self.commit();
+    }
+}

@@ -198,7 +198,7 @@ fn read_ops(v: Option<&Value>) -> Option<Value> {
     (!out.is_empty()).then(|| Value::Object(out))
 }
 
-fn read_note(id: &str, v: &Value) -> Option<Note> {
+pub fn read_note(id: &str, v: &Value) -> Option<Note> {
     let a = v.as_array()?;
     if a.len() < 4 { return None; }
     let n: Vec<f64> = a[..4].iter().map(|x| x.as_f64().filter(|f| f.is_finite())).collect::<Option<_>>()?;

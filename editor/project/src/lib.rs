@@ -5,6 +5,7 @@
 //! Parity with the TypeScript model: `parity/README` in editor/project/README.md.
 pub mod canon;
 pub mod comments;
+pub mod edit;
 pub mod file;
 pub mod peer;
 pub mod read;
