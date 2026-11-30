@@ -24,7 +24,8 @@ jobs:
           fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Machine
-        run: { sysctl -n machdep.cpu.brand_string; sysctl -n hw.memsize; sw_vers; } | tee machine.txt
+        run: |
+          { sysctl -n machdep.cpu.brand_string; sysctl -n hw.memsize; sw_vers; } | tee machine.txt
       - name: Fixture
         working-directory: spike/gpui/project
         run: npm i --no-audit --no-fund && node make-fixture.mjs
