@@ -443,6 +443,12 @@ export async function mountCollab(h: CollabHooks) {
       if (!c.canComment()) return;
       void leaveVoice(() => newComment(anchor, !!o.ask), (x) => x !== "new");
     },
+    /** A comment posted at once on `anchor` (the Plan row's Ask Claude): its thread's id, or null. */
+    async postAt(anchor: Anchor, body: string): Promise<string | null> {
+      if (!c.canComment()) return null;
+      c.draft = anchor;
+      return (await c.post(body)) ? c.openThread : null;
+    },
     /** A pin on the picture at `tick` (its frame): the New Comment box on that spot, Ask Agent its main button with `ask`. */
     commentOnPicture(tick: number, spot: Spot2D, o: { ask?: boolean } = {}) {
       c.commentOn({ k: "time", s: Math.max(0, Math.round(tick)), e: null, track: mixTrack(), piece: spot }, o);

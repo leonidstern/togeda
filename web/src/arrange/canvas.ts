@@ -45,7 +45,7 @@ const curveMid = (a: number, b: number, top: number, bottom: number, rising: boo
  * `over`: an automation lane drawn on its track's own row (Live's and Logic's A, Leo 2026-10-29): same y and
  * height as the track, so showing automation changes no track's height; it comes after the track in `rows`.
  */
-export type Row = { key: string; kind: "track" | "lane" | "master" | "auto" | "picture" | "tempo"; trackId: string; laneId?: string; y: number; h: number; color: string;
+export type Row = { key: string; kind: "track" | "lane" | "master" | "auto" | "picture" | "tempo" | "plan"; trackId: string; laneId?: string; y: number; h: number; color: string;
   over?: boolean };
 /**
  * An automation lane row (./automation.ts): points at a tick and a height
@@ -65,6 +65,20 @@ export type TempoDraw = { row: number; lo: number; hi: number; bpm0: number;
   pts: { id: string; tick: number; bpm: number; ramp: boolean }[];
   sigs: { id: string; tick: number; label: string }[];
   sel: string | null; hover: string | null; label: (bpm: number) => string };
+/**
+ * The Plan row (./planEdit.ts, ./plan.ts): sections with their vibe words along the top, the marks written on
+ * phrase lines under them, the tension line (orange where the mix missed it, with the heard line faint), locked
+ * bars and what an agent works on now. Ticks throughout.
+ */
+export type PlanDraw = { row: number;
+  sections: { s: number; e: number; name: string; vibe: string }[];
+  marks: { tick: number; text: string; miss: boolean }[];
+  line: [number, number][]; pts: { i: number; tick: number; level: number }[]; heard: [number, number][] | null;
+  misses: { s: number; e: number }[]; locks: { s: number; e: number }[];
+  work: { s: number; e: number; color: string; label: string; land: number | null }[];
+  phraseTicks: number[]; sel: { s: number; e: number } | null; hover: number | null; drag: number | null };
+/** The Plan row's parts: sections strip, marks strip, then the tension line. */
+export const planBox = (r: { y: number; h: number }) => ({ secs: r.y + 13, marks: r.y + 27, top: r.y + 33, bottom: r.y + r.h - 5 });
 /** The tempo track's line area, under its signature strip. */
 export const tempoBox = (r: { y: number; h: number }) => ({ top: r.y + 20, bottom: r.y + r.h - 6 });
 export type DrawClip = {
@@ -138,6 +152,7 @@ export type Scene = {
   recording: { row: number; s: number; loop: { s: number; e: number } | null } | null;
   auto: AutoDraw[];
   tempo?: TempoDraw | null;
+  plan?: PlanDraw | null;
   picture: PictureDraw | null;
   rulerTc: RulerTc | null;
   /** A Clip FX preview (ui/ProcessView.tsx): the part of the clip it loops (ticks), its row, and where it plays now. */
@@ -501,8 +516,8 @@ export class ArrangeCanvas {
     p.setStyle(ck.PaintStyle.Fill);
     for (const [i, r] of scene.rows.entries()) {
       if (r.y + r.h < visibleTop || r.y > visibleBottom || r.over) continue; // a lane on its track draws over the clips
-      const sel = r.kind !== "lane" && r.kind !== "auto" && r.kind !== "tempo" && !!scene.selectedRows?.includes(r.key);
-      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" || r.kind === "tempo" ? C.lane : sel ? C.selected : r.kind === "master" ? C.main : C.track));
+      const sel = r.kind !== "lane" && r.kind !== "auto" && r.kind !== "tempo" && r.kind !== "plan" && !!scene.selectedRows?.includes(r.key);
+      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" || r.kind === "tempo" || r.kind === "plan" ? C.lane : sel ? C.selected : r.kind === "master" ? C.main : C.track));
       c.drawRect(ck.XYWHRect(0, r.y, w, r.h), p);
       shown.push([i, r, sel]);
     }
@@ -521,7 +536,7 @@ export class ArrangeCanvas {
     for (const [i, r] of shown) {
       // My range: Live's light blue with the grid showing through, under the clips.
       if (range && range.rows.includes(i)) this.drawSelTime(c, range.s, range.e, r.y, r.y + r.h - 1, view);
-      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" || r.kind === "tempo" ? C.main : C.line));
+      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" || r.kind === "tempo" || r.kind === "plan" ? C.main : C.line));
       c.drawRect(ck.XYWHRect(0, r.y + r.h - 1, w, 1), p);
     }
     // Space under the last row.
@@ -579,6 +594,8 @@ export class ArrangeCanvas {
     }
     const tr = scene.tempo && scene.rows[scene.tempo.row];
     if (scene.tempo && tr && tr.y + tr.h >= visibleTop && tr.y <= visibleBottom) this.drawTempo(c, scene.tempo, tr, scene, view);
+    const pr = scene.plan && scene.rows[scene.plan.row];
+    if (scene.plan && pr && pr.y + pr.h >= visibleTop && pr.y <= visibleBottom) this.drawPlan(c, scene.plan, pr, scene, view);
     p.setStyle(ck.PaintStyle.Fill);
     // Quantize Audio's preview, over the lit selection: a yellow line at each hit, and a dark line from it to where it goes.
     if (scene.quant) for (const i of scene.quant.rows) {
@@ -1095,6 +1112,83 @@ export class ArrangeCanvas {
         p.setStyle(ck.PaintStyle.Fill);
       }
       if (x - lastX > 36) { label(t.label(q.bpm), x + 5, y(q.bpm)); lastX = x; }
+    }
+  }
+
+  /**
+   * The Plan row: phrase lines a step brighter than bars, locked bars as a grey band with a padlock line, the
+   * sections' names and vibe words, the marks, the tension line with its points (orange under it where the mix
+   * missed it, the heard line dashed and faint), my selection, and an agent's work glowing in its color with where
+   * it lands.
+   */
+  private drawPlan(c: Canvas, t: PlanDraw, r: Row, scene: Scene, view: View) {
+    const ck = this.ck, p = this.paint, w = view.width, b = planBox(r);
+    const X = (tick: number) => this.x(view, tick);
+    const y = (lv: number) => b.bottom - (Math.max(0, Math.min(10, lv)) / 10) * (b.bottom - b.top);
+    p.setStyle(ck.PaintStyle.Fill);
+    for (const tk of t.phraseTicks) { const x = Math.round(X(tk)); if (x < -1 || x > w) continue; p.setColor(hex(ck, C.ctl)); c.drawRect(ck.XYWHRect(x, r.y, 1, r.h - 1), p); }
+    for (const l of t.locks) {
+      const x0 = X(l.s), x1 = X(l.e);
+      if (x1 < 0 || x0 > w) continue;
+      p.setColor(hex(ck, C.white, 0.04)); c.drawRect(ck.LTRBRect(x0, r.y, x1, r.y + r.h - 1), p);
+      p.setColor(hex(ck, C.text3)); c.drawRect(ck.LTRBRect(x0, r.y, x1, r.y + 2), p);
+      p.setColor(hex(ck, C.text2)); this.text(c, "Locked from Claude", Math.max(x0, 0) + 5, r.y + r.h - 8, x1 - Math.max(x0, 0) - 10, this.smallFont);
+    }
+    if (t.sel) this.drawSelTime(c, t.sel.s, t.sel.e, r.y, r.y + r.h - 1, view);
+    for (const m of t.misses) { p.setColor(hex(ck, C.orange, 0.22)); c.drawRect(ck.LTRBRect(X(m.s), b.top - 2, X(m.e), b.bottom + 4), p); }
+    // The tension line: filled under, points as squares.
+    if (t.line.length) {
+      const line = new ck.PathBuilder(), fill = new ck.PathBuilder();
+      t.line.forEach(([tk, lv], i) => { const x = X(tk), yy = y(lv); if (i) { line.lineTo(x, yy); fill.lineTo(x, yy); } else { line.moveTo(x, yy); fill.moveTo(x, b.bottom + 4); fill.lineTo(x, yy); } });
+      fill.lineTo(X(t.line[t.line.length - 1][0]), b.bottom + 4); fill.close();
+      const fp = fill.detachAndDelete(), lp = line.detachAndDelete();
+      p.setColor(hex(ck, scene.accent, 0.12)); c.drawPath(fp, p);
+      p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1.5); p.setColor(hex(ck, scene.accent)); c.drawPath(lp, p);
+      fp.delete(); lp.delete();
+      if (t.heard && t.heard.length > 1) {
+        const hl = new ck.PathBuilder();
+        t.heard.forEach(([tk, lv], i) => (i ? hl.lineTo(X(tk), y(lv)) : hl.moveTo(X(tk), y(lv))));
+        const hp = hl.detachAndDelete(), dash = ck.PathEffect.MakeDash([3, 2]);
+        p.setPathEffect(dash); p.setStrokeWidth(1); p.setColor(hex(ck, C.text, 0.55)); c.drawPath(hp, p); p.setPathEffect(null);
+        dash.delete(); hp.delete();
+      }
+      p.setStyle(ck.PaintStyle.Fill);
+      for (const q of t.pts) {
+        const x = X(q.tick);
+        if (x < -6 || x > w + 6) continue;
+        const big = q.i === t.hover || q.i === t.drag, s = big ? 7 : 5;
+        p.setColor(hex(ck, q.i === t.drag ? C.text : scene.accent));
+        c.drawRect(ck.XYWHRect(Math.round(x - s / 2), Math.round(y(q.level) - s / 2), s, s), p);
+      }
+    }
+    // Sections and vibe words, then the marks.
+    for (const s of t.sections) {
+      const x0 = X(s.s), x1 = Math.min(X(s.e), w);
+      if (x1 < 0 || x0 > w) continue;
+      p.setColor(hex(ck, C.text2)); c.drawRect(ck.XYWHRect(Math.round(x0), r.y + 2, 1, 12), p);
+      const at = Math.max(x0, 0) + 5, room = x1 - at - 6;
+      p.setColor(hex(ck, C.text)); this.text(c, s.name, at, b.secs - 1, room, this.smallFont);
+      const nw = this.width(s.name, this.smallFont);
+      if (s.vibe && room - nw > 24) { p.setColor(hex(ck, C.vibe)); this.text(c, `· ${s.vibe}`, at + nw + 4, b.secs - 1, room - nw - 4, this.smallFont); }
+    }
+    t.marks.forEach((m, i) => {
+      const x = X(m.tick), next = t.marks[i + 1] ? X(t.marks[i + 1].tick) : w;
+      if (next < 0 || x > w) return;
+      p.setColor(hex(ck, m.miss ? C.orange : C.text3)); c.drawRect(ck.XYWHRect(Math.round(x), b.secs + 2, 1, 12), p);
+      p.setColor(hex(ck, m.miss ? C.orange : C.text2));
+      this.text(c, m.miss ? `${m.text} · not heard` : m.text, x + 4, b.marks - 1, next - x - 10, this.smallFont);
+    });
+    // An agent at work: its color glowing over the asked bars, a dashed line where its edit lands.
+    for (const k of t.work) {
+      const x0 = X(k.s), x1 = X(k.e);
+      if (x1 < 0 || x0 > w) continue;
+      p.setColor(hex(ck, k.color, 0.16)); c.drawRect(ck.LTRBRect(x0, r.y, x1, r.y + r.h - 1), p);
+      p.setColor(hex(ck, k.color)); c.drawRect(ck.LTRBRect(x0, r.y, x0 + 1, r.y + r.h - 1), p); c.drawRect(ck.LTRBRect(x1 - 1, r.y, x1, r.y + r.h - 1), p);
+      const lx = k.land !== null ? X(k.land) : x1;
+      if (k.land !== null) for (let yy = r.y; yy < r.y + r.h - 1; yy += 5) c.drawRect(ck.XYWHRect(Math.round(lx), yy, 1, 3), p);
+      const tw = this.width(k.label, this.smallFont) + 8;
+      p.setColor(hex(ck, C.lane)); c.drawRect(ck.XYWHRect(lx + 2, r.y + r.h - 17, tw, 13), p);
+      p.setColor(hex(ck, k.color)); this.text(c, k.label, lx + 6, r.y + r.h - 7, Infinity, this.smallFont);
     }
   }
 
