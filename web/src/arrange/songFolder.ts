@@ -11,16 +11,16 @@
 // goes to the server (the backup). Browser tabs never do this (inApp).
 
 import type { LoroDoc } from "loro-crdt/web";
-import { inApp, onAppClose } from "../app";
+import { inApp, onAppClose, tabs } from "../app";
 import type { BridgeClient } from "./bridge/client";
 import type { Media } from "./media";
 import type { Model } from "./model";
 import { loadFxState } from "./fxstates";
 import { songFileBlob } from "./songFile";
-import { fromBase64 } from "./dawproject/write";
 import { isLocalProject, localProjects, setLocalProject } from "../localProjects";
 import { localVersionsNow } from "./localVersions";
 import { songAudioFrom, songAudioLanded } from "./songAudio";
+import { fromBase64 } from "../bytes";
 
 /** The song open now; null while there's none to copy (a version, a review, no name yet). */
 /** The Main a project here is an alternative of: the app keeps it in that folder's Alternatives/. */
@@ -153,7 +153,9 @@ export class SongFolder {
   constructor(private bridge: BridgeClient, private now: () => OpenSong, private outside?: OutsideEdits) {
     setInterval(() => this.tick(), POLL_MS);
     // The file another writer changed comes in before anything is written over it (the app also refuses that write).
-    if (outside) setInterval(() => this.look(), CHECK_MS);
+    // A tab behind looks every 2 s (its agents' asks still come at once through onInboxWaiting).
+    let looks = 0;
+    if (outside) setInterval(() => { if (tabs.front() || ++looks % 4 === 0) this.look(); }, CHECK_MS);
     // An agent's ask: looked at the moment it lands (headless speed rec 1), the 0.5 s look stays as a fallback.
     bridge.onInboxWaiting = (project) => { if (project === this.openFor) this.look(); };
     onAppClose(() => this.flush());

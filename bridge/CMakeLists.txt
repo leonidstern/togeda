@@ -149,7 +149,7 @@ add_library(daw_bridge_core STATIC
   src/core/Realtime.cpp
   src/core/AudioPriority.cpp
   src/core/Spectrum.cpp
-  src/core/Cert.cpp
+  src/core/Random.cpp
   src/core/Server.cpp
   src/core/AppServer.cpp
   src/core/RemoteHost.cpp
@@ -166,9 +166,9 @@ add_library(daw_bridge_core STATIC
   src/core/WebUpdate.cpp
   src/core/Util.cpp)
 target_include_directories(daw_bridge_core PUBLIC src/core)
-target_link_libraries(daw_bridge_core PUBLIC mbedtls mbedx509 mbedcrypto nlohmann_json::nlohmann_json monocypher)
-# The native engine (src/core/NativeEngine.h, the Togeda window's Playback
-# Engine): Togeda's own C++ engine and media code (engine/), built natively;
+target_link_libraries(daw_bridge_core PUBLIC mbedcrypto nlohmann_json::nlohmann_json monocypher)
+# The native engine (src/core/NativeEngine.h, how the Togeda window plays:
+# always Native since B1): Togeda's own C++ engine and media code (engine/), built natively;
 # only what the bridge links is built. Windows plays it through WASAPI
 # (src/core/NativeOutWasapi.cpp, W2 of the Windows spec).
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../engine ${CMAKE_BINARY_DIR}/engine EXCLUDE_FROM_ALL)
@@ -221,9 +221,12 @@ elseif(NOT WIN32)
 endif()
 # togeda-picture: a video's size, rate, timecode, cuts and stills for agents (Mac: AVFoundation; togeda.ts picture).
 if(APPLE)
-  add_executable(togeda-picture src/tools/togeda-picture.mm)
+  # Cuts and fingerprints by the app's own code (core/PictureRead.cpp over mac/ReadPicture.mm), so `togeda conform`
+  # and the window's Conform see the same cuts.
+  add_executable(togeda-picture src/tools/togeda-picture.mm src/core/PictureRead.cpp src/core/Util.cpp src/mac/ReadPicture.mm)
+  target_include_directories(togeda-picture PRIVATE src/core src/mac)
   target_compile_options(togeda-picture PRIVATE -fobjc-arc)
-  target_link_libraries(togeda-picture PRIVATE "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
+  target_link_libraries(togeda-picture PRIVATE mbedcrypto "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
     "-framework ImageIO" "-framework CoreGraphics" "-framework UniformTypeIdentifiers")
 endif()
 # togeda-listen: a song at a link (YouTube, SoundCloud, Bandcamp) heard in a hidden web view, this app's own sound

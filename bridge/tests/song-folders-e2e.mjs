@@ -53,7 +53,7 @@ const deadline = Date.now() + 15000;
 while (!log.includes("listening") && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
 
 async function paired(origin, code) {
-  const ws = await wsConnect({ port: PORT, data, origin });
+  const ws = await wsConnect({ port: PORT, origin });
   await ws.msg("hello");
   ws.send({ t: "pair", code, name: origin });
   await ws.msg("paired");
@@ -115,6 +115,10 @@ try {
     "a name with ../ stays inside Audio Files, not hidden");
   const bad = await ask(app, { t: "songWrite", project: "p1", kind: "audio", hash: "../x", name: "a.wav", offset: 0, size: 1, data: "eA==" });
   ok(bad.t === "error", "a bad hash is refused");
+  // Hashed off the main thread (songs' worker), answered when done: bytes that aren't their hash never land.
+  const liar = await put(app, { project: "p1", kind: "audio", hash: hash(Buffer.from("something else")), name: "Liar.wav" }, Buffer.from("liar"));
+  ok(liar.t === "error" && /match/.test(liar.message) && !fs.readdirSync(path.join(dir, "Audio Files")).some((f) => f.startsWith("Liar") || f.endsWith(".part")),
+    "a sound that doesn't match its hash is refused and cleaned up");
   const sneaky = await ask(app, { t: "songOpen", project: "../p2", name: "x" });
   ok(sneaky.t === "error", "a project id with ../ is refused");
   const dots = await ask(app, { t: "songOpen", project: "p3", name: "../.." });

@@ -1,5 +1,5 @@
 // Several selected tracks (Logic): Cmd-click and Shift-click on track
-// headers select tracks; a change to Audio To, mute, solo, volume or pan on
+// headers select tracks; a change to Output, mute, solo, volume or pan on
 // one of them goes to all of them, as one undo step. Volume and pan move by
 // the same amount on each.
 // Usage: RELAY_BIN=services/target/debug/relay \
@@ -83,15 +83,15 @@ await page.evaluate((id) => __arrange.act.pan(id, 0.9, true), ids.Drums);
 t = await tracks();
 ok("pan too, held inside L50 and R50", t.Drums.pan === 0.9 && t.Bass.pan === 0.9 && t.Keys.pan === 0.9, JSON.stringify([t.Drums.pan, t.Bass.pan, t.Keys.pan]));
 
-// 5. Audio To on one selected track sends all of them to the same place.
+// 5. Output on one selected track sends all of them to the same place.
 const bus = await page.evaluate(() => __arrange.model.addReturn());
 await page.evaluate(({ id, bus }) => __arrange.act.audioTo(id, bus), { id: ids.Drums, bus });
 t = await tracks();
-ok("Audio To on one selected track sets all of them", t.Drums.out === bus && t.Bass.out === bus && t.Keys.out === bus && t.Vocals.out === null, JSON.stringify(t));
+ok("Output on one selected track sets all of them", t.Drums.out === bus && t.Bass.out === bus && t.Keys.out === bus && t.Vocals.out === null, JSON.stringify(t));
 await page.keyboard.press(`${mod}+z`);
 await sleep(200);
 t = await tracks();
-ok("one undo puts every Audio To back", t.Drums.out === null && t.Bass.out === null && t.Keys.out === null);
+ok("one undo puts every Output back", t.Drums.out === null && t.Bass.out === null && t.Keys.out === null);
 
 // 6. A plain click goes back to one track; changes then stay on it.
 await clickHead(ids.Vocals);

@@ -37,20 +37,32 @@ export function fromFrac(target: string, f: number): number {
 }
 export const fmtAuto = (target: string, v: number) => (target === "vol" ? fmtDb(v) : target === "pan" ? fmtPan(v) : `${Math.round(v * 100)}%`);
 
+type FxAuto = Record<string, Record<string, [number, number][]>>;
+/** fxAutomation's answers, every node's at once, kept while the lanes and the tempo map read the same. */
+const fxAutoMade = new WeakMap<object, { map: object; nodes: Map<string, FxAuto> }>();
 /**
  * The plug-in lanes a chain plays (Read, with points), for the plug-in host:
  * per slot, each parameter's points as [timeline frame, value]. Slots with
- * none are left out.
+ * none are left out. Kept until a lane or the tempo changes (each Togeda
+ * Bridge sync asks for every track's, a knob move included): don't change
+ * what it returns.
  */
-export function fxAutomation(model: Model, node: string): Record<string, Record<string, [number, number][]>> {
-  const out: Record<string, Record<string, [number, number][]>> = {};
-  for (const l of model.autoLanes().values()) {
-    if (l.node !== node || !l.read || !l.pts.length) continue;
-    const t = parseFxTarget(l.target);
-    if (!t) continue;
-    (out[t.slot] ??= {})[t.param] = l.pts.map((p) => [model.ticksToFrames(p.tick), Math.round(p.v * 1e5) / 1e5]);
+export function fxAutomation(model: Model, node: string): FxAuto {
+  const key = model.autoLanesKey(), map = model.tempoMap();
+  let made = fxAutoMade.get(key);
+  if (!made || made.map !== map) {
+    made = { map, nodes: new Map() };
+    for (const l of model.autoLanes().values()) {
+      if (!l.read || !l.pts.length) continue;
+      const t = parseFxTarget(l.target);
+      if (!t) continue;
+      let out = made.nodes.get(l.node);
+      if (!out) made.nodes.set(l.node, (out = {}));
+      (out[t.slot] ??= {})[t.param] = l.pts.map((p) => [model.ticksToFrames(p.tick), Math.round(p.v * 1e5) / 1e5]);
+    }
+    fxAutoMade.set(key, made);
   }
-  return out;
+  return made.nodes.get(node) ?? {};
 }
 
 /** A lane's points as the model has them (empty when it has none yet). */

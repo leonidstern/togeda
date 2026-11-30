@@ -288,7 +288,7 @@ int main(int argc, char** argv) {
     for (std::string f; std::getline(offer, f, ',');)
         if (!f.empty()) b->offerFile(f);
     const auto st = b->status();
-    std::printf("listening on 127.0.0.1:%d%s\n", st.port, st.tls ? " (ws and wss)" : " (ws only)");
+    std::printf("listening on 127.0.0.1:%d\n", st.port);
     if (!st.error.empty()) std::printf("%s\n", st.error.c_str());
     std::fflush(stdout);
 

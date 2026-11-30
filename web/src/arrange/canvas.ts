@@ -69,16 +69,16 @@ export type TempoDraw = { row: number; lo: number; hi: number; bpm0: number;
   sel: string | null; hover: string | null; label: (bpm: number) => string };
 /**
  * The Plan row (./planEdit.ts, ./plan.ts): sections with their vibe words along the top, the marks written on
- * phrase lines under them, the tension line (orange where the mix missed it, with the heard line faint), locked
- * bars and what an agent works on now. Ticks throughout.
+ * phrase lines under them (orange "not heard" when the mix missed one), the tension line (with what the mix did
+ * dashed), locked bars and what an agent works on now. Ticks throughout.
  */
 export type PlanDraw = { row: number;
   sections: { s: number; e: number; name: string; vibe: string }[];
   marks: { tick: number; text: string; miss: boolean }[];
   line: [number, number][]; pts: { i: number; tick: number; level: number }[]; heard: [number, number][] | null;
-  /** The line's look apart from automation (preview of 1c recs 1-3): Claude's color, the scale's words, builds named. */
+  /** The line's look apart from automation (preview of 1c recs 1-3): Claude's color. */
   look: { color: string };
-  /** The project changed since the mix was heard (critics' rec 7): the heard line and misses fade. */
+  /** The project changed since the mix was heard: the heard line hides until the mix is heard again (Leo 2026-11-30, "go b"). */
   stale: boolean;
   locks: { s: number; e: number }[];
   work: { s: number; e: number; color: string; label: string; land: number | null }[];
@@ -320,6 +320,17 @@ const hex = (ck: CanvasKit, c: string, a = 1) => {
   return v;
 };
 
+let ckLoad: Promise<CanvasKit> | null = null;
+/**
+ * CanvasKit and the panels' font, loaded once: main.tsx starts it at the page's start, beside the project's own
+ * loading, and ArrangeCanvas.create waits for it. The font first, so the first frame's text isn't made in a
+ * stand-in (Inter loads where there's no SF Pro).
+ */
+export function loadCanvasKit(): Promise<CanvasKit> {
+  return (ckLoad ??= Promise.all([CanvasKitInit({ locateFile: () => ckWasm }), document.fonts.load(`500 10px ${SANS}`).catch(() => {})])
+    .then(([ck]) => ck, (e: unknown) => { ckLoad = null; throw e; }));
+}
+
 export class ArrangeCanvas {
   private surface: Surface | null = null;
   /** One GL context for the canvas's life; each resize makes only a new surface. */
@@ -352,8 +363,7 @@ export class ArrangeCanvas {
   }
 
   static async create(el: HTMLCanvasElement): Promise<ArrangeCanvas> {
-    // The panels' font loaded first, so the first frame's text isn't made in a stand-in (Inter loads where there's no SF Pro).
-    const [ck] = await Promise.all([CanvasKitInit({ locateFile: () => ckWasm }), document.fonts.load(`500 10px ${SANS}`).catch(() => {})]);
+    const ck = await loadCanvasKit();
     traceCanvasKit(ck);
     const cv = new ArrangeCanvas(ck, el);
     document.fonts.addEventListener("loadingdone", () => { cv.fontsChanged(); cv.onSettled(); });

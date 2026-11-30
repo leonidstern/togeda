@@ -11,6 +11,8 @@
 //     where neighbouring channels move together (beating and buzz, not noise), and calibrated so a 1 kHz tone
 //     100% amplitude-modulated at 70 Hz reads 1 asper. (Written from the papers, not ECMA-418-2's own code.)
 // Docs: docs/dev/agents.md "Hearing".
+import { fft } from "../../src/arrange/loops";
+
 /** The ISO 1/3-octave bands, 25 Hz to 16 kHz (spectrum.ts and togeda-render's ear `third` use the same). */
 export const THIRD_HZ = [25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000];
 
@@ -133,25 +135,6 @@ export function tiltOf(db: number[], hz: number[] = THIRD_HZ): Tilt | null {
 
 // ---------- 3. Roughness ----------
 
-function fft(re: Float64Array, im: Float64Array) {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) { let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
-  const tw = twiddles(n);
-  for (let len = 2; len <= n; len <<= 1) {
-    const half = len >> 1, step = n / len;
-    for (let i = 0; i < n; i += len) for (let k = 0; k < half; k++) {
-      const wr = tw.c[k * step], wi = tw.s[k * step], u = i + k, v = u + half;
-      const vr = re[v] * wr - im[v] * wi, vi = re[v] * wi + im[v] * wr;
-      re[v] = re[u] - vr; im[v] = im[u] - vi; re[u] += vr; im[u] += vi;
-    }
-  }
-}
-const TW = new Map<number, { c: Float64Array; s: Float64Array }>();
-function twiddles(n: number) {
-  let t = TW.get(n);
-  if (!t) { t = { c: new Float64Array(n / 2), s: new Float64Array(n / 2) }; for (let k = 0; k < n / 2; k++) { t.c[k] = Math.cos((-2 * Math.PI * k) / n); t.s[k] = Math.sin((-2 * Math.PI * k) / n); } TW.set(n, t); }
-  return t;
-}
 /** Glasberg and Moore's equivalent rectangular bandwidth (Hz) at `hz`, and the ERB-number scale. */
 export const erbOf = (hz: number) => 24.7 * (4.37 * (hz / 1000) + 1);
 const erbNumber = (hz: number) => 21.4 * Math.log10(4.37e-3 * hz + 1), fromErbNumber = (e: number) => (10 ** (e / 21.4) - 1) / 4.37e-3;
@@ -164,7 +147,7 @@ export const modPeak = (fc: number) => 70 * Math.min(1, (fc / 1000) ** 0.35);
 export const modWeight = (fm: number, fc = 1000) => (fm <= 0 ? 0 : Math.exp(-(Math.log2(fm / modPeak(fc)) ** 2) / (2 * 0.85 ** 2)));
 
 const nextPow2 = (n: number) => 2 ** Math.ceil(Math.log2(n));
-let ASPER = 0;  // the scale that makes the reference read 1 (set on first use)
+let ASPER = 0;  // the scale that makes the reference read 1 (calibrate() sets it on first use)
 
 /**
  * Roughness of each whole second of a mono signal (asper; 0 for a clean sine, 1 for the reference: 1 kHz at a
@@ -172,7 +155,7 @@ let ASPER = 0;  // the scale that makes the reference read 1 (set on first use)
  * shorter than half a second at the end are left out.
  */
 export function roughSeconds(x: Float32Array, rate: number): number[] {
-  if (!ASPER) ASPER = 1;  // (calibrated below; the call inside calibrate() uses 1)
+  if (!ASPER) calibrate();
   const N = nextPow2(rate * 1.25), B = 2048, hop = N / B, env = 1024;
   const out: number[] = [];
   const lo = erbNumber(50), hi = erbNumber(Math.min(12000, rate * 0.45));
@@ -244,8 +227,9 @@ export function roughSeconds(x: Float32Array, rate: number): number[] {
   }
   return out.map((r) => Math.round((r / ASPER) * 100) / 100);
 }
-// The reference: 1 kHz, 100% AM at 70 Hz, 2 s at 48 kHz.
-{
+// The reference: 1 kHz, 100% AM at 70 Hz, 2 s at 48 kHz. Measured on the first roughness asked, not at
+// import (about 80 ms that every command paid). Its own pass reads with ASPER 1.
+function calibrate() {
   const rate = 48000, x = Float32Array.from({ length: 2 * rate }, (_, i) => 0.25 * (1 + Math.cos((2 * Math.PI * 70 * i) / rate)) * Math.sin((2 * Math.PI * 1000 * i) / rate));
   ASPER = 1;
   const r = roughSeconds(x, rate);

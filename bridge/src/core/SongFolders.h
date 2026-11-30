@@ -27,8 +27,12 @@
 // .togeda file) instead of starting a new one.
 #pragma once
 
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <functional>
+#include <mutex>
+#include <thread>
 #include <map>
 #include <set>
 #include <string>
@@ -47,6 +51,22 @@ constexpr size_t kBackupsKept = 10;
 // characters, no leading dots or spaces, no trailing dots or spaces, at most
 // 100 bytes (cut on a UTF-8 character boundary); `fallback` when nothing is left.
 std::string safeName(const std::string& name, const std::string& fallback);
+
+// One thread that runs the songs' slow file work in order (zipping a song file, hashing a sound), so the main
+// thread doesn't wait on the disk; each job posts its answer back to the main thread itself.
+class SongWorker {
+public:
+    SongWorker();
+    ~SongWorker();  // finishes the job running, drops the rest
+    void post(std::function<void()> job);
+
+private:
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::deque<std::function<void()>> jobs_;
+    bool quit_ = false;
+    std::thread thread_;
+};
 
 class SongFolders {
 public:
@@ -121,7 +141,12 @@ public:
     };
     // Kind "part" (rec 21, the .togeda written by the app): a piece of what the next song file holds, by its name in
     // it ("song.loro", "comments.loro", "plugins/<sha256>"), kept aside until assemble().
-    bool write(const Chunk& c, bool& done, bool& skipped, std::string& error);
+    // `verify` (main thread callers that hash elsewhere): a sound's last piece isn't hashed here; it's filled in
+    // and the call returns true with `done` false, and placeWritten puts it in place once hashed (SongWorker).
+    struct Written { std::string project, hash, name; fs::path part; };
+    bool write(const Chunk& c, bool& done, bool& skipped, std::string& error, Written* verify = nullptr);
+    // A sound write() left to verify: `matched` (its bytes are its hash) puts it in Audio Files, else drops it.
+    bool placeWritten(const Written& w, bool matched, std::string& error);
 
     // The .togeda written by the app (Leo 2026-11-30, rec 21): the window sends only the song and its comments, and
     // the plug-in settings the song file here doesn't hold yet, instead of the whole file each time.
@@ -131,6 +156,20 @@ public:
     std::vector<std::string> partsNeed(const std::string& project, const std::vector<std::string>& plugins);
     bool assemble(const std::string& project, const std::string& name, bool comments, const std::vector<std::string>& plugins,
                   std::string& error);
+    // assemble() in three steps, so the zip is written off the main thread: start (main thread: what goes in),
+    // build (any thread: the new file beside the old one, nothing of this index read), finish (main thread: put in
+    // place, seen, a backup).
+    struct Assembly {
+        std::string project, head;
+        fs::path parts, old, part;
+        bool comments = false;
+        std::vector<std::string> plugins;
+        std::set<std::string> kept;
+    };
+    bool startAssemble(const std::string& project, const std::string& name, bool comments, const std::vector<std::string>& plugins,
+                       Assembly& a, std::string& error);
+    static bool buildAssembly(const Assembly& a, std::string& error);
+    bool finishAssemble(const Assembly& a, std::string& error);
     // A sound the app made itself (Commit Track, Consolidate, Render with Plug-in in the app, NativeExport.h):
     // the whole file `from` (with its sha256) moved into Audio Files under a free name like `name`, and kept as the
     // song's, so the window's own copy of it is skipped. Its place, or empty with `error`.

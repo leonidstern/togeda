@@ -19,15 +19,15 @@ import { createRoot } from "react-dom/client";
 import { api, ApiError, signedIn, signInWithGoogle, devUser as savedDevUser, knownUserId, displayName, homeUrl, openLink, projectFromUrl, projectUrl, rememberProject } from "../account";
 import { clock, reviewCard, songCard, type CardTrack } from "../shareCard";
 import { Ended } from "../ui/Ended";
-import { openProject, openSnapshot } from "../sync/client";
+import { loroReady, openProject, openSnapshot } from "../sync/client";
 import { C, PEOPLE, TRACK } from "../palette";
 import { panelSignal, signal } from "../ui/store";
 import { applyState, mountCollab, type Anchor, type Collab } from "./collab";
 import { adoptAlternative, alternativesOf, familyOf as altFamily, freeAltName, mainName, mainOf, makeAlternative } from "./alternatives";
 import { SIZE } from "../ui/sizes";
-import { ArrangeCanvas, contentY, MARKERS_H, RULER_H, rowTop, type DrawClip, type Hit, type Pin, type Row, type Scene, type View } from "./canvas";
+import { ArrangeCanvas, loadCanvasKit, contentY, MARKERS_H, RULER_H, rowTop, type DrawClip, type Hit, type Pin, type Row, type Scene, type View } from "./canvas";
 import { Overview, type OverviewData } from "./overview";
-import { Engine, dbToGain, type LocalPlayState } from "./engine";
+import { Engine, dbToGain, preloadEngine, type LocalPlayState } from "./engine";
 import { LOCATE_CUE_S } from "./streamer";
 import { fmtDb as fmtLoud, render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions, type ExportPicture } from "./export";
 import { loadFxState, storeFxState } from "./fxstates";
@@ -79,11 +79,12 @@ import { flushOutbox, onOutboxRefused, sendOrKeep, waiting } from "../outbox";
 import { askAndSave } from "./ui/Presets";
 import type { Calibration, Ctx, LocalState, LoopApi, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
 import { keepRollPrefs, rollPrefs } from "./rollPrefs";
-import { fmtBars, meterPct } from "./values";
+import { fmtBars, meterPct, plural } from "./values";
+import { fromBase64 } from "../bytes";
 import { info } from "./info";
 import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
-import { agentHook, trace, traceProject } from "../traced";
-import { keepStorage, registerServiceWorker } from "../offline";
+import { agentHook, trace, traceBusy, traceProject } from "../traced";
+import { keepStorage, registerServiceWorkerLater } from "../offline";
 import { agentLinkText } from "../agentLink";
 import { moveSongFolder, onAgentAsk, onSongFolderOpen, openSongFolderNow, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
 import { agentWorking, anyAgentWorking, askAgent, canAskAgent, startAgentAsk } from "./agentAsk";
@@ -126,7 +127,7 @@ import type { LoopFound } from "./loops";
 import { editHits, gridLines, normalGains, piecesAt, PRE_HIT, type HitEdits } from "./cutting";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "./quantize";
 import { MidiControl } from "./midi/control";
-import { fmtTime, REVIEW, reviewTitle } from "../review/data";
+import { fmtTime, peaksOf, REVIEW, reviewTitle } from "../review/data";
 import { LISTEN, ListenPlayer, listenFirst, setListen } from "./listen";
 import { buildReviewDoc, reviewInfo } from "../review/doc";
 import { createdReply, meReply, projectsReply, reviewCreatedReply, reviewersAddedReply, versionsReply } from "../replies";
@@ -134,7 +135,7 @@ import type { FromWorker, ReviewMix } from "./video-worker";
 import type { CopyOnline, ReviewSender, StopSharer } from "../ShareDialog";
 import { stopSharing } from "./stopSharing";
 import { decodeMix } from "../review/mix";
-import { type Done, partsOf, QUIET, Undo } from "./undo";
+import { type Done, partsOf, Undo } from "./undo";
 import { BRIDGE, PLUGINS_HERE } from "./bridge/name";
 import { addLocalProject, deleteLocalProject, isLocalProject, isLocked, localProjects, localSync, putOnline, renameLocalProject, reviewOnly, trashLocalProject } from "../localProjects";
 import { albumMix } from "../albumMix";
@@ -151,6 +152,12 @@ const heardClock = new SmoothClock(); // the engine's position runs on the displ
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
+// The page's WebAssembly starts loading now, beside the project's own loading (openLink, openProject): Loro's, the
+// timeline's CanvasKit and the engine (not for the listen view, which plays the mix in an <audio>). Each is still
+// awaited where it was (openProject, the canvas below).
+void loroReady().catch(() => {});
+void loadCanvasKit().catch(() => {});
+if (!listenFirst(projectFromUrl(), { review: !!REVIEW, version: params.get("version"), dev: !!devUser }, true)) preloadEngine();
 const linked = REVIEW ? "none" : await openLink();
 if (linked === "gone" || linked === "error") {
   createRoot(document.getElementById("root")!).render(<Ended text={linked === "gone"
@@ -162,7 +169,6 @@ if (!REVIEW && !projectFromUrl() && !devUser) location.replace(homeUrl());
 // A review has no project here: its own id names this page's storage (the picture's copy).
 // `let`: another project opens in this page with no reload (switchProject below, Leo 2026-10-28).
 let project = REVIEW?.data.id ?? projectFromUrl() ?? "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql
-registerServiceWorker();
 watchForUpdates();
 // Recorded and imported audio stays on this computer: ask the browser to keep it (first click, as Firefox asks the person).
 addEventListener("pointerdown", () => void keepStorage(), { once: true, capture: true });
@@ -274,7 +280,7 @@ if (listenFirst(project, { review: !!REVIEW, version, dev: !!devUser })) {
 if (REVIEW) {
   const r = REVIEW.data;
   pipe.useTokens({ ...r.media.voices, [r.mix]: r.media.mix, ...(r.picture && r.media.picture ? { [r.picture]: r.media.picture } : {}) }, r.media.expires);
-  const b = atob(r.peaks), peaks = Float32Array.from(b, (c) => c.charCodeAt(0) / 255);
+  const peaks = peaksOf(r);
   media.hold(r.mix, peaks, reviewFrames / Math.max(1, peaks.length));
 }
 const engine = new Engine();
@@ -434,31 +440,7 @@ const newPlanEdit = () => createPlanEdit({
   invalidate: (m) => { if (scene) scene.plan = planEdit.draw(rows); invalidate(m); }, toast: (t) => toast(t),
   playhead: () => playheadTick(), playing: () => engine.playing(), agentColor: () => personColor("Claude"),
   ask: (from, to) => askClaude(from, to), working: (thread) => agentWorking(thread),
-  words: (word?: string) => openWords(word),
 });
-/**
- * The Words list (words rec 3): opens Notes and, when it has none, adds a "Words" list to the end for the person's
- * own meanings ("dark: low end up, nothing bright over 8 kHz"); agents read it with `togeda plan`.
- */
-function openWords(word?: string) {
-  if (!collab) return;
-  const cur = model.notes(), w = word?.toLowerCase();
-  const head = /^\s*(#+\s*)?words\s*:?\s*$/im.exec(cur);
-  if (canEdit() && !head) {
-    const gap = !cur ? "" : cur.endsWith("\n\n") ? "" : cur.endsWith("\n") ? "\n" : "\n\n";
-    model.doc.commit();
-    model.spliceNotes(cur.length, 0, `${gap}Words\n${w ? `${w}: ` : "dark: what dark means to you"}\n`);
-    model.doc.commit({ origin: QUIET.notes });
-  } else if (canEdit() && head && w && !new RegExp(`^\\s*(?:[-•*]\\s*)?${w}\\s*:`, "im").test(cur)) {
-    // "Define Tension…" from the line (Leo 2026-11-30, "2"): a "tension: " line ready under the Words heading.
-    const at = head.index + head[0].length + (cur[head.index + head[0].length] === "\n" ? 1 : 0);
-    model.doc.commit();
-    model.spliceNotes(at, 0, `${w}: \n`);
-    model.doc.commit({ origin: QUIET.notes });
-  }
-  if (collab.panel !== "comments") collab.togglePanel("comments");
-  collab.setCommentsTab("notes");
-}
 let planEdit = newPlanEdit();
 /** What the plan already says for bars `from`-`to`, shown above the Ask box (critics' rec 3): vibe words, marks, the line, locks. */
 function planHere(from: number, to: number): string[] {
@@ -682,7 +664,8 @@ const rec = {
 function recordingDraw(rowOf: Map<string, number>) {
   if (!rec.on || !rowOf.has(rec.track)) return null;
   return { row: rowOf.get(rec.track)!, s: rec.tick0, loop: rec.loop ? { s: model.framesToTicks(rec.loop.s), e: model.framesToTicks(rec.loop.e) } : null };
-}const commands: Command[] = []; // filled under "Commands" below; the panels read it
+}
+const commands: Command[] = []; // filled under "Commands" below; the panels read it
 let keySet: KeySet = localKeySet(); // Pro Tools or Live keys (LIVE_KEYS below); the panels read it from the first paint
 
 // Browser panel state (see "Browser panel" below).
@@ -748,6 +731,7 @@ setInterval(() => bridge.midiThru(midiTarget()), 200);
 // The tracks I'm touching play with a short lead (Leo 2026-11-29, live edits), with the plug-ins they play into: the selected track and
 // the one my controller plays (plus any with its plug-in window open, which the client adds).
 setInterval(() => {
+  if (!tabs.front()) return; // a tab behind plays nothing
   const touched = [st.selectedTrack, midiTarget()].map((t) => t && autoNode(t)).filter((t): t is string => !!t);
   bridge.focus(touched, (t) => engine.downstream([t]));
 }, 200);
@@ -1658,7 +1642,7 @@ const ctx: Ctx = {
       const l = recorder?.hasInput ? recorder.latency() : null;
       return { ...calibration, takeMs: l ? (l.frames * 1000) / ENGINE_RATE : null, source: l?.source ?? null };
     },
-    setPlaybackEngine: (which) => void setPlaybackEngine(which),
+    startNative: () => void startNative(),
     playbackEngine: () => (nativeHere ? (engine.nativeOn ? "native" : "browser") : null),
     nativeWhy: () => (nativeHere && !engine.nativeOn && !handBack ? nativeWhy : null),
     nativeOut: () => (engine.nativeOn ? bridge.nativeOutInfo : null),
@@ -2267,7 +2251,7 @@ function audioState(blob: string | null): string {
 
 let dirtyModel = true, dirtyEngine = true, dirtyPresence = false, frameQueued = false;
 // dirtyLocal: something of mine changed too, not only the doc (collaborators' edits, undo) or presence.
-let dirtyLocal = true, soundSeen = "";
+let dirtyLocal = true, soundSeen = "", shapeSeen = "";
 // dirtyScene: the scene needs building again, once, in the next frame (download progress, drag steps).
 let dirtyScene = false;
 function sceneLater() { dirtyScene = true; invalidate(false); }
@@ -2356,7 +2340,8 @@ function readHeld(): boolean {
   dirtyEngine = true;
   return true;
 }
-setInterval(() => { if (readHeld()) { dirtyModel = true; ui.bump(); invalidate(); } }, 1000);
+// (a tab behind reads it again when it comes to the front: the next second)
+setInterval(() => { if (tabs.front() && readHeld()) { dirtyModel = true; ui.bump(); invalidate(); } }, 1000);
 /**
  * The project as it's heard: without an agent's edit while its card's Before is on (take A), made again when the
  * project changed since. The engine and the plug-ins both play it (Leo 2026-11-30, "not sure if before after
@@ -2383,9 +2368,18 @@ function frame() {
   frameQueued = false;
   if (!canvas) return;
   if (dirtyModel) { if (readHeld()) ui.bump(); bridge.sync(heardModel(), project, projectName()); }
+  // Only plug-in parameter values changed (a knob, mine or a collaborator's: Model.knob): the plug-ins have them
+  // from the sync above and the panels from a bump; the engine, media and the timeline read none of them. A plug-in
+  // lane with no points draws at its parameter's value, so the lanes draw again.
+  if (dirtyModel && !dirtyLocal && !dirtyEngine && model.shapeStamp() === shapeSeen) {
+    dirtyModel = false;
+    if (scene) scene.auto = model.reading(() => autoEdit.draw(rows));
+    ui.shared();
+  }
   if (dirtyModel) {
     dirtyModel = dirtyPresence = dirtyScene = false;
     if (canEdit() && !version && sessionData.settle()) return void invalidate(); // two clips in one slot (CD-35)
+    shapeSeen = model.shapeStamp();
     const sound = model.soundStamp();
     if (sound !== soundSeen) { soundSeen = sound; dirtyEngine = true; }
     // Downloads and the picture's cut marks wait until the frame is drawn (Ardour's idle handlers).
@@ -2768,6 +2762,8 @@ trace.state(() => {
     people: others().length, keySet, snap: st.snap, nudge: st.nudge, clock: st.clock, zoom: Math.round(st.pxPerTick * 1e4) / 1e4,
   };
 });
+// The trace's draw sense samples no frame while playing (it costs a frame's worth of checks).
+traceBusy.playing = () => engine.playing();
 // What a key, press or command can change, read before and after each one (the trace's watchEffects):
 // a few short values, ids and bars only, nothing that walks the project. The playhead only while stopped
 // ("moving from" where play started or last jumped to, while playing: round 10's "→none" read as a fault,
@@ -6410,7 +6406,6 @@ function colorClips(color: number | null) {
   const sel = clipsHere(false);
   if (sel.length && canEdit()) model.setClipLook(sel.map((c) => c.id), { color });
 }
-const plural = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`);
 async function reverse() {
   if (!canEdit()) return;
   const sel = clipsHere(true);
@@ -8769,11 +8764,15 @@ function showBootProgress(boot: HTMLElement, p: OpenProgress | null) {
 
 // ---------- Canvas, engine, layout ----------
 
+// The listen view has no engine (it plays the mix in an <audio>): nothing loads, and no plug-in host attaches.
+if (LISTEN) engine.noLoad();
 [canvas] = await Promise.all([
   ArrangeCanvas.create(canvasEl),
-  engine.load().catch((e) => console.warn("engine", e)),
+  LISTEN ? null : engine.load().catch((e) => console.warn("engine", e)),
 ]);
 if (engine.module()) bridge.attach(engine.module()!);
+// The service worker keeps the app and its engine for offline use: registered once the project shows and the page is idle.
+registerServiceWorkerLater();
 // A browser paired before reconnects by itself on every load (it needs the
 // engine, so after attach); the first time is the user's click.
 if (!REVIEW && !LISTEN && PLUGINS_HERE && localStorage.getItem("daw.bridge")) void bridge.connect(true);
@@ -9029,7 +9028,7 @@ const menuBar = (() => {
         cmdItem("loop"), cmdItem("loop-start"), cmdItem("loop-end"), cmdItem("stop-return"),
       ] },
       { title: "Audio", items: [
-        ...(pe === "browser" && nativeWhy !== null && !handBack ? [act("audio:native", "Try Native", () => void setPlaybackEngine("native")), "-" as const] : []),
+        ...(pe === "browser" && nativeWhy !== null && !handBack ? [act("audio:native", "Try Native", () => void startNative()), "-" as const] : []),
         ...(nout ? [sub("audio:buffer", "Buffer Size", BUFFER_SIZES.map((n) =>
           act(`audio:buffer:${n}`, `${n} Samples`, () => setNativeBuffer(n), { checked: nout.buffer === n, enabled: n >= nout.min && n <= nout.max }))),
           ...(nout.canExclusive ? [act("audio:exclusive", "Low Latency (Exclusive)", () => setNativeExclusive(!nativeExclusive()), { checked: nativeExclusive() })] : [])]
@@ -9062,7 +9061,9 @@ const menuBar = (() => {
   return { build, runs: () => runs, runCommand };
 })();
 if (inApp) {
+  // A tab behind doesn't own the menu bar (setMenus ignores it): not built either; it sends them on coming to the front.
   const send = () => {
+    if (!tabs.front()) return;
     setMenus(menuBar.build(), (id) => (menuBar.runs().get(id) ?? (() => menuBar.runCommand(id)))());
     setKeyMap(keyMapOf(commands)); // the app's copy, for Play and Stop and plug-in windows (./appKeys.ts)
   };
@@ -9104,7 +9105,7 @@ if (inTabs) {
     } else {
       tabChanged = "";
       engine.pause(false);
-      if (nativeBack) { nativeBack = false; void setPlaybackEngine("native"); }
+      if (nativeBack) { nativeBack = false; void startNative(); }
       bridge.midiFocus();
       bridge.songFront();
       dirtyModel = dirtyEngine = true;
@@ -9114,7 +9115,9 @@ if (inTabs) {
     reportTab();
   });
   ui.subscribe(reportTab);
-  setInterval(reportTab, 1000);
+  // what changes without a signal; a tab behind every 5 s (its name, a peer's dot)
+  let reports = 0;
+  setInterval(() => { if (tabs.front() || ++reports % 5 === 0) reportTab(); }, 1000);
   addEventListener("togeda:renamed", reportTab);
   mountTabBar({
     open: (x, y, items) => openMenu(x, y, items, false, "Tab"),
@@ -9343,23 +9346,17 @@ sweepExportFiles();
 // The browser engine plays only when Native can't start (the Audio menu says
 // why and offers Try Native) and for a microphone take or Calibrate, which use
 // the web view's input: Native hands over for them and comes back after.
-async function setPlaybackEngine(which: "browser" | "native") {
-  if (which === "native") {
-    if (!nativeHere || engine.nativeOn) return;
-    exclusiveAsked = inWinApp && nativeExclusive();
-    const on = bridge.state === "ready" && await bridge.nativeOn(project, nativeBuffer(), exclusiveAsked).catch(() => false);
-    if (!on) {
-      nativeWhy ??= bridge.state === "ready" ? "the app didn't start its engine" : "the window isn't connected to the app yet";
-      ui.bump();
-      return;
-    }
-    nativeWhy = null;
-    engine.setNative(new BridgePlayback(bridge));
-  } else {
-    if (!engine.nativeOn) return;
-    engine.setNative(null);
-    bridge.nativeOff();
+async function startNative() {
+  if (!nativeHere || engine.nativeOn) return;
+  exclusiveAsked = inWinApp && nativeExclusive();
+  const on = bridge.state === "ready" && await bridge.nativeOn(project, nativeBuffer(), exclusiveAsked).catch(() => false);
+  if (!on) {
+    nativeWhy ??= bridge.state === "ready" ? "the app didn't start its engine" : "the window isn't connected to the app yet";
+    ui.bump();
+    return;
   }
+  nativeWhy = null;
+  engine.setNative(new BridgePlayback(bridge));
   ui.bump();
 }
 /** A microphone take or Calibrate: the browser engine plays meanwhile (it has the web view's input). */
@@ -9375,7 +9372,7 @@ function borrowBrowser() {
 function giveBackNative() {
   if (!handBack) return;
   handBack = false;
-  setTimeout(() => void setPlaybackEngine("native"), 1500);
+  setTimeout(() => void startNative(), 1500);
 }
 // Buffer Size in Native (Leo 2026-11-09, picks 1-3; Pro Tools' H/W Buffer Size): frames per cycle at the Mac's
 // output, 256 to start (5.3 ms), remembered on this Mac. The browser engine can't pick one (Web Audio): Low and Safe there.
@@ -9422,7 +9419,7 @@ if (nativeHere) {
     // A project tab opened behind (tabs coming back at launch) waits until it's in front: only the front tab plays.
     if (bridge.state !== "ready" || !tabs.front()) return;
     clearInterval(again);
-    void setPlaybackEngine("native");
+    void startNative();
   }, 500);
 }
 
@@ -9512,15 +9509,14 @@ async function untilFree() {
 // as edits from the project's folder are (the bounce app keeps one project open and takes each change).
 agentHook.bringIn = async (songB64, sounds) => {
   if (!sync) return "no project open";
-  const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-  const parts = await readSongFile(bytes(songB64));
+  const parts = await readSongFile(fromBase64(songB64));
   const r = await takeOutside({
     project, song: sync, comments: collab?.commentsClient() ?? null, local: true, owners: peerOwners,
     saveVersion: async () => {}, // a throwaway copy (the bounce app): the project's own versions are in its file's window
     storeSetting: (b64) => storeFxState(project, b64),
     importSounds: async () => {
       let n = 0;
-      for (const f of sounds) { try { await media.importFile(new File([bytes(f.data) as BlobPart], f.name)); n++; } catch { /* the rest still come */ } }
+      for (const f of sounds) { try { await media.importFile(new File([fromBase64(f.data) as BlobPart], f.name)); n++; } catch { /* the rest still come */ } }
       return n;
     },
     openAsNew: async () => {}, ask: async () => true, say: () => {},
@@ -9901,7 +9897,7 @@ async function switchProject(id: string, push = true) {
     // Native plays one song's folder: off for the switch, on again for the new song.
     const wasNative = engine.nativeOn;
     if (wasNative) { engine.setNative(null); bridge.nativeOff(); }
-    if (wasNative) setTimeout(() => void setPlaybackEngine("native"), 1500);
+    if (wasNative) setTimeout(() => void startNative(), 1500);
     preview.stop();
     st.menu = null; st.inlineEdit = null;
     // Edits out before it goes: anything still unsent after 3 s, and the page loads (and asks) as before. A project

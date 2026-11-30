@@ -104,11 +104,32 @@ export type LocalPlayState = {
   held?: Set<string>;
 };
 
+async function makeModule(): Promise<DawArrange> {
+  const w = window as unknown as { createDawArrange?: () => Promise<DawArrange> };
+  if (!w.createDawArrange) {
+    await new Promise<void>((ok, err) => {
+      const s = document.createElement("script");
+      s.src = `${__ENGINE__}daw_arrange.js`;
+      s.onload = () => ok();
+      s.onerror = () => err(new Error("engine files missing"));
+      document.head.append(s);
+    });
+  }
+  return w.createDawArrange!();
+}
+let early: Promise<DawArrange> | null = null;
+/** Starts fetching and compiling the engine now (main.tsx, at the page's start); the first Engine.load() takes it. */
+export function preloadEngine(): void {
+  if (early) return;
+  early = makeModule();
+  early.catch(() => {}); // load() says it
+}
+
 export class Engine {
   private mod: DawArrange | null = null;
   /**
-   * The Playback Engine switch at Native (./native.ts): the song plays in the
-   * app's own engine; this one stays stopped and only writes the snapshots.
+   * Native (./native.ts, the Togeda window): the song plays in the app's own
+   * engine; this one stays stopped and only writes the snapshots.
    */
   private native: NativeOut | null = null;
   private lastSong: Uint8Array | null = null;
@@ -152,24 +173,19 @@ export class Engine {
   async load(): Promise<void> {
     try { await this.loadModule(); } finally { this.loadedOk(); }
   }
+  /** No engine on this page (the listen view): nothing loads, and what waits for load() goes on without it. */
+  noLoad(): void { this.loadedOk(); }
   private async loadModule(): Promise<void> {
-    const w = window as unknown as { createDawArrange?: () => Promise<DawArrange> };
-    if (!w.createDawArrange) {
-      await new Promise<void>((ok, err) => {
-        const s = document.createElement("script");
-        s.src = `${__ENGINE__}daw_arrange.js`;
-        s.onload = () => ok();
-        s.onerror = () => err(new Error("engine files missing"));
-        document.head.append(s);
-      });
-    }
-    this.mod = await w.createDawArrange!();
+    const made = early ?? makeModule();
+    early = null;
+    this.mod = await made;
     // Streaming from disk: the page cache, made once (an older engine build has none).
     if (STREAMING && this.mod._daw_pages_new) {
       const pool = this.mod._daw_pages_new(SLOTS);
       if (pool) {
         this.streamer.start(this.mod.HEAPU8.buffer as SharedArrayBuffer, pool, 2);
         setInterval(() => {
+          if (this.behind) return; // a tab behind plays nothing; its first tick in front asks again
           // Right after a jump while playing, the new place is still being read: expected, not a dropout.
           if (performance.now() - this.playedAt < 600) this.mod?._daw_disk_misses();
           this.wantPages();
@@ -199,6 +215,7 @@ export class Engine {
   }
   private loopStart: number | null = null;
   private parkedAt: number | null = null;
+  private behind = false; // pause(true): a tab behind
   private playedAt = 0;
 
   /** Where the stopped playhead is (the page's own, which the engine doesn't follow): its start is read, so Play starts at once. */
@@ -907,9 +924,11 @@ export class Engine {
   }
   /**
    * A tab behind in the Togeda window (project tabs, Leo 2026-11-30): the sound card's clock stops for this page, so a
-   * tab that can't be heard costs nothing; it runs again when the tab comes to the front.
+   * tab that can't be heard costs nothing; it runs again when the tab comes to the front. The disk pages' 50 ms
+   * check waits too.
    */
   pause(on: boolean) {
+    this.behind = on;
     const c = this.ctx;
     if (!c || c.state === "closed") return;
     void (on ? c.suspend() : c.resume()).catch(() => {});

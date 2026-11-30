@@ -73,8 +73,8 @@ export function mediaSrc(media: string, hash: string, token: string): string {
   return `${media}/${hash}?t=${encodeURIComponent(token)}`;
 }
 
-/** The mix's waveform levels, 0..1. */
-export function peaksOf(r: ReviewView): Float32Array {
+/** The mix's waveform levels, 0..1 (a review's, or the listen view's mix). */
+export function peaksOf(r: { peaks: string }): Float32Array {
   const b = atob(r.peaks);
   const out = new Float32Array(b.length);
   for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i) / 255;

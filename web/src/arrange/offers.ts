@@ -111,18 +111,6 @@ export function placeName(m: Model, p: OfferPlace): string {
   return p.kind === "pad" ? `${at?.t.name ?? "a kit"} pad ${p.pad}` : `${at?.t.name ?? "a track"} ${at?.s.name ?? "plug-in"}`;
 }
 
-/** Every place in the project with options, for the CLI's list and the agent card's Open. */
-export function placesWithOffers(m: Model): OfferPlace[] {
-  const out: OfferPlace[] = [];
-  for (const t of [...m.tracks(), ...m.returns()]) for (const s of t.fx) {
-    if (!s.offers?.length) continue;
-    if (s.offers.some((x) => x.pad === undefined)) out.push({ kind: "fx", track: t.id, key: s.key });
-    for (const pad of [...new Set(s.offers.flatMap((x) => (x.pad === undefined ? [] : [x.pad])))]) out.push({ kind: "pad", track: t.id, key: s.key, pad });
-  }
-  for (const c of m.clips()) if (c.offers?.length) out.push({ kind: "clip", clip: c.id });
-  return out;
-}
-
 /** The project as one person hears it while stepping through a clip's or pad's options: `id` in, never saved. */
 export function withOffer(base: Model, p: OfferPlace, id: string): Model {
   const fork = base.doc.fork();

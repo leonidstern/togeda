@@ -9,6 +9,7 @@ import { createClient } from "@supabase/supabase-js";
 import { MediaPipeline, type AppJob, type AppJobState, type Meta } from "./index";
 import { ScratchRecorder, type EngineHandle } from "./recorder";
 import "./page.css";
+import { fromBase64 } from "../bytes";
 
 const params = new URLSearchParams(location.search);
 const project = params.get("project") ?? "00000000-0000-4000-8000-00000000da00";
@@ -37,7 +38,7 @@ const quickFrom = (window as unknown as { __quick?: (hash: string) => Promise<st
 const quick = params.get("quick") && quickFrom ? {
   async make(hash: string) {
     const b64 = await quickFrom(hash);
-    return b64 ? Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)) : null;
+    return b64 ? fromBase64(b64) : null;
   },
 } : undefined;
 // ?app=1: originals go through the test's app (window.__appSend), as the Mac app sends them (cloud upload pick 6).

@@ -1,7 +1,8 @@
 // Media library tests: hashing, decoding (WAV with BWF, AIFF, FLAC), peaks,
-// rate conversion, Opus proxies, FLAC takes and latency calibration.
+// rate conversion, Opus proxies, FLAC takes, latency calibration and the shared FFT.
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -10,6 +11,7 @@
 #include <tuple>
 #include <vector>
 
+#include "daw/fft.h"
 #include "daw/media.h"
 
 using namespace daw::media;
@@ -700,9 +702,44 @@ void testHits() {
     std::printf("hits: findOnsets %d of %zu, findHits %d of %zu (%zu found)\n", found(a), truth.size(), found(b), truth.size(), b.size());
 }
 
+// The one FFT (daw/fft.h) against a direct DFT: forward, inverse (unscaled), float and double, and the
+// three call shapes (pointers, two vectors, complex values).
+void testFft() {
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<double> u(-1, 1);
+    for (size_t n : {size_t(2), size_t(8), size_t(64), size_t(1024)}) {
+        std::vector<double> re(n), im(n);
+        for (size_t i = 0; i < n; ++i) re[i] = u(rng), im[i] = u(rng);
+        for (bool inverse : {false, true}) {
+            std::vector<std::complex<double>> want(n);
+            for (size_t k = 0; k < n; ++k)
+                for (size_t t = 0; t < n; ++t) {
+                    const double a = 2 * kPi * double(k * t % n) / double(n) * (inverse ? 1 : -1);
+                    want[k] += std::complex<double>(re[t], im[t]) * std::complex<double>(std::cos(a), std::sin(a));
+                }
+            auto r = re, i = im;
+            fft(r, i, inverse);
+            std::vector<std::complex<double>> c(n);
+            for (size_t t = 0; t < n; ++t) c[t] = {re[t], im[t]};
+            fft(c, inverse);
+            std::vector<float> rf(re.begin(), re.end()), imf(im.begin(), im.end());
+            fft(rf.data(), imf.data(), n, inverse);
+            double errD = 0, errC = 0, errF = 0;
+            for (size_t k = 0; k < n; ++k) {
+                errD = std::max(errD, std::abs(std::complex<double>(r[k], i[k]) - want[k]));
+                errC = std::max(errC, std::abs(c[k] - want[k]));
+                errF = std::max(errF, std::abs(std::complex<double>(rf[k], imf[k]) - want[k]));
+            }
+            check(errD < 1e-9 * double(n) && errC < 1e-9 * double(n), "double fft matches the DFT");
+            check(errF < 1e-4 * double(n), "float fft matches the DFT");
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
+    testFft();
     testSha256();
     testWavAndBwf();
     testAiff();

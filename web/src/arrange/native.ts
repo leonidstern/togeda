@@ -15,6 +15,7 @@
 
 import type { BridgeClient } from "./bridge/client";
 import type { RenderSpec } from "./warp";
+import { toBase64 } from "../bytes";
 
 const RATE = 48000;
 /** Buffer Size in Native (Leo 2026-11-09): what the Audio menu offers, in samples; the output may allow fewer. */
@@ -39,12 +40,6 @@ export interface NativeOut {
   mono(on: boolean): void;
 }
 
-function base64(b: Uint8Array): string {
-  let s = "";
-  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
-  return btoa(s);
-}
-
 export class BridgePlayback implements NativeOut {
   private loopOn = false;
   private loopStart = 0;
@@ -57,7 +52,7 @@ export class BridgePlayback implements NativeOut {
   song(bytes: Uint8Array, sources: [number, string][], renders: RenderSpec[]) {
     // links: which track's chain each engine link in the snapshot is (the app wires its own chains to them);
     // renders: warped clips' renders, which the app makes itself from the song's files with the same code.
-    this.bridge.send({ t: "nativeSong", snap: base64(bytes), sources, links: this.bridge.liveLinks(), renders });
+    this.bridge.send({ t: "nativeSong", snap: toBase64(bytes), sources, links: this.bridge.liveLinks(), renders });
   }
   tempo(bpm: number, num: number, den: number) {
     this.bpm = bpm;

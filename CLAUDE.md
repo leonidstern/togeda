@@ -1343,8 +1343,10 @@ auto-numbered split names, and pencil waveform repair.
   pause: wait, don't change code.
 - The Togeda app (bridge/): Mac build (Togeda.app, with the web build from
   bridge.yml's web job inside) signed and notarized in CI, Sparkle auto-update;
-  Windows unsigned for now (SmartScreen "Run anyway"), own updater. A new DAW
-  domain must also be added to `kOrigins` in `bridge/src/core/Bridge.cpp`.
+  Windows unsigned for now (SmartScreen "Run anyway"), own updater. The app's
+  plug-in server lets in only the window's own page (127.0.0.1:47801), the
+  Vite dev server in local builds and `DAW_BRIDGE_ORIGINS` (the CLI, tests):
+  no site's origin, so a new DAW domain needs no Bridge change (2026-11-30).
 - Chrome needs Local Network Access ("Apps on device") granted for a page
   to reach Bridge on 127.0.0.1: since B3 only the local stack's dev users do.
 

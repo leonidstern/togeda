@@ -20,9 +20,9 @@
 // extra on import only".)
 
 import { Zip } from "./dawproject/zip";
-import { fromBase64 } from "./dawproject/write";
 import { crc32, zip } from "./zipwrite";
 import { cleanVersions, type LocalVersion } from "./localVersions";
+import { fromBase64, toBase64 } from "../bytes";
 
 const FORMAT = 1;
 const HASH = /^[0-9a-f]{64}$/;
@@ -37,12 +37,6 @@ export type SongParts = {
   /** Its versions (deleted marks too); none in files from before 2026-11-30. */
   versions?: LocalVersion[];
 };
-
-function toBase64(bytes: Uint8Array): string {
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}
 
 export function songFileBlob(f: { project: string; name: string; song: Uint8Array; comments: Uint8Array | null; plugins: Map<string, string>; versions?: LocalVersion[] }): Blob {
   const entry = (name: string, bytes: Uint8Array) => ({ name, data: new Blob([bytes as BlobPart]), crc: crc32(bytes) });

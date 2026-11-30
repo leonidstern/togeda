@@ -17,6 +17,7 @@ import { api } from "../account";
 import { inApp } from "../app";
 import type { MediaPipeline } from "../media";
 import { newestMixReply } from "../replies";
+import { peaksOf, sectionsOf } from "../review/data";
 import { signal } from "../ui/store";
 
 export type ListenMix = NonNullable<z.output<typeof newestMixReply>["mix"]>;
@@ -38,19 +39,22 @@ export function openInEditor(project: string, on: boolean): void {
 /**
  * Whether this page is the listen view. Never in the Togeda window, a review or a version's preview. `?edit` and
  * `?listen` pick (and remember); otherwise the last pick for this project, listen first. With a dev user (the local
- * stack and its tests) the editor stays first, so `?listen` shows this view there.
+ * stack and its tests) the editor stays first, so `?listen` shows this view there. `peek`: the answer only, nothing
+ * remembered or taken off the address (main.tsx asks before the project is known, to load the engine early or
+ * not; a share link's project, null then, is taken as listen first).
  */
-export function listenFirst(project: string, o: { review: boolean; version: string | null; dev: boolean }): boolean {
+export function listenFirst(project: string | null, o: { review: boolean; version: string | null; dev: boolean }, peek = false): boolean {
   if (inApp || o.review || o.version) return false;
   const url = new URL(location.href);
   for (const [k, on] of [["edit", true], ["listen", false]] as const) {
     if (!url.searchParams.has(k)) continue;
+    if (peek || !project) return !on;
     openInEditor(project, on);
     url.searchParams.delete(k);
     history.replaceState(history.state, "", url);
     return !on;
   }
-  return !o.dev && !editing().includes(project);
+  return !o.dev && !(project && editing().includes(project));
 }
 
 /** The mix and its <audio>: what the listen view plays, and where the comments' Listen and the keys go. */
@@ -94,8 +98,7 @@ export class ListenPlayer {
       this.resume = null;
       this.mix = r.mix;
       if (r.mix) {
-        const b = atob(r.mix.peaks);
-        this.peaks = Float32Array.from(b, (c) => c.charCodeAt(0) / 255);
+        this.peaks = peaksOf(r.mix);
         const url = await this.pipe.streamUrl(r.mix.hash);
         if (n !== this.serial) return false;
         if (url) this.audio.src = url;
@@ -134,14 +137,7 @@ export class ListenPlayer {
     this.changed.bump();
   }
   /** The song's sections as the mix was made (seconds), from what the review sent. */
-  sections(): { s: number; name: string }[] {
-    const list = (this.mix?.info ?? {}).sections;
-    if (!Array.isArray(list)) return [];
-    return list.flatMap((x: unknown) => {
-      const o = x as { s?: unknown; name?: unknown } | null;
-      return o && typeof o.s === "number" && typeof o.name === "string" ? [{ s: o.s, name: o.name }] : [];
-    }).sort((a, b) => a.s - b.s);
-  }
+  sections(): { s: number; name: string }[] { return sectionsOf({ info: this.mix?.info ?? null }); }
 }
 
 /** The page's listen view, or null in the editor (set by main.tsx before the panels render). */

@@ -66,7 +66,8 @@ struct ShmBlock {
     // Automation values for this block (Plugin::automate), set before it.
     static constexpr int kAutos = 64;
     int32_t autos;
-    struct { int32_t index; float v; } auto_[kAutos];
+    struct Auto { int32_t index; float v; };
+    Auto auto_[kAutos];
     // An instrument's MIDI messages for this block (Plugin::midi), set before it.
     int32_t events;
     MidiEvent event_[kMaxEvents];
@@ -562,11 +563,13 @@ public:
     double tailSeconds() override { return tail_; }
     void reset() override { reset_ = true; }
     bool instrument() const override { return instrument_; }
+    // MIDI and automation are kept here and copied into the shared block when it's sent: while a block the output
+    // gave up on (late) is still with the helper, the shared block is the helper's, and what this block got goes
+    // with the next one sent (nothing lost, a note off least of all).
     void midi(const MidiEvent* e, int n) override {
-        ShmBlock* b = shm_.block;
-        n = std::clamp(n, 0, kMaxEvents);
-        std::memcpy(b->event_, e, sizeof(MidiEvent) * size_t(n));
-        b->events = n;
+        n = std::clamp(n, 0, kMaxEvents - nEvents_);
+        std::memcpy(events_ + nEvents_, e, sizeof(MidiEvent) * size_t(n));
+        nEvents_ += n;
     }
 
     bool process(float* left, float* right, int frames, const BlockTime& t) override {
@@ -580,36 +583,36 @@ public:
             return false;
         }
         frames = std::min(frames, b->maxFrames);
+        // A block given up on (past an output deadline) is still the helper's: its answer first, thrown away.
+        if (late_) {
+            const Wait w = await(late_, t.deadlineNs);
+            if (w == Wait::failed) return false;
+            if (w == Wait::late) return silence(left, right, frames);
+            late_ = 0;
+        }
         std::memcpy(b->left(), left, sizeof(float) * size_t(frames));
         std::memcpy(b->right(), right, sizeof(float) * size_t(frames));
         b->frames = frames;
         b->reset = reset_ ? 1 : 0;
         reset_ = false;
         b->time = {t.sample, t.bpm, t.rate, t.sigNum, t.sigDen, uint8_t(t.playing), uint8_t(t.looping), {}};
+        std::memcpy(b->auto_, autos_, sizeof(autos_[0]) * size_t(nAutos_));
+        b->autos = nAutos_;
+        std::memcpy(b->event_, events_, sizeof(MidiEvent) * size_t(nEvents_));
+        b->events = nEvents_;
+        nAutos_ = nEvents_ = 0;
         const uint32_t n = ++seq_;
+        sentAt_ = std::chrono::steady_clock::now();
         b->in.store(n, std::memory_order_release);
         shm_.ringIn();
-        // The answer: usually within the plug-in's own time. A helper that dies
-        // wakes this (HelperProcess::ended); one that hangs is given kHangMs.
-        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(kHangMs);
-        for (;;) {
-            const uint32_t out = b->out.load(std::memory_order_acquire);
-            if (out == n) break;
-            if (dead_.load(std::memory_order_acquire) || helper_->dead()) {
-                std::snprintf(failure_, sizeof failure_, "its process ended (the plug-in crashed)");
-                return false;
-            }
-            const auto left_ = until - std::chrono::steady_clock::now();
-            if (left_ <= std::chrono::steady_clock::duration::zero()) {
-                hung_ = true;
-                helper_->kill();
-                std::snprintf(failure_, sizeof failure_, "it stopped answering");
-                return false;
-            }
-            shm_.waitOut(out, uint32_t(std::min<long long>(50000, std::chrono::duration_cast<std::chrono::microseconds>(left_).count())));
+        const Wait w = await(n, t.deadlineNs);
+        if (w == Wait::failed) return false;
+        if (w == Wait::late) {
+            // The output can't wait (playLive on its own thread): silence for this block, and the answer, whenever
+            // it comes, is dropped before the next block goes. Still a hang after kHangMs from sending.
+            late_ = n;
+            return silence(left, right, frames);
         }
-        b->autos = 0;
-        b->events = 0;
         std::memcpy(left, b->left(), sizeof(float) * size_t(frames));
         std::memcpy(right, b->right(), sizeof(float) * size_t(frames));
         if (!b->ok) {
@@ -620,7 +623,7 @@ public:
         return true;
     }
     bool meter(float& raw) override {
-        if (!shm_.block->hasMeter) return false;
+        if (late_ || !shm_.block->hasMeter) return false;
         raw = shm_.block->meter;
         return true;
     }
@@ -651,10 +654,9 @@ public:
     // Automation goes with the next block, in its shared memory (the chain
     // thread owns it between blocks); past kAutos a block, as setParam.
     void automate(int index, float v) override {
-        ShmBlock* b = shm_.block;
-        for (int i = 0; i < b->autos; ++i)
-            if (b->auto_[i].index == index) { b->auto_[i].v = v; return; }
-        if (b->autos < ShmBlock::kAutos) b->auto_[b->autos++] = {index, v};
+        for (int i = 0; i < nAutos_; ++i)
+            if (autos_[i].index == index) { autos_[i].v = v; return; }
+        if (nAutos_ < ShmBlock::kAutos) autos_[nAutos_++] = {index, v};
         else setParam(index, v);
     }
     bool paramValue(int index, float& v, std::string& text) override {
@@ -707,6 +709,41 @@ public:
     }
 
 private:
+    enum class Wait { ok, late, failed };
+    // Block n's answer: usually within the plug-in's own time. A helper that dies wakes this
+    // (HelperProcess::ended); one that hangs is given kHangMs from sending; deadlineNs (steady_clock, 0 for none)
+    // gives up earlier without blaming the plug-in (late).
+    Wait await(uint32_t n, int64_t deadlineNs) {
+        ShmBlock* b = shm_.block;
+        using clock = std::chrono::steady_clock;
+        const auto until = sentAt_ + std::chrono::milliseconds(kHangMs);
+        const auto deadline = deadlineNs ? clock::time_point(std::chrono::duration_cast<clock::duration>(std::chrono::nanoseconds(deadlineNs)))
+                                         : clock::time_point::max();
+        for (;;) {
+            const uint32_t out = b->out.load(std::memory_order_acquire);
+            if (out == n) return Wait::ok;
+            if (dead_.load(std::memory_order_acquire) || helper_->dead()) {
+                std::snprintf(failure_, sizeof failure_, "its process ended (the plug-in crashed)");
+                return Wait::failed;
+            }
+            const auto now = clock::now();
+            if (now >= until) {
+                hung_ = true;
+                helper_->kill();
+                std::snprintf(failure_, sizeof failure_, "it stopped answering");
+                return Wait::failed;
+            }
+            if (now >= deadline) return Wait::late;
+            const auto left_ = std::min(until, deadline) - now;
+            // At least 1 us: a wait of 0 would wait for ever.
+            shm_.waitOut(out, uint32_t(std::clamp<long long>(std::chrono::duration_cast<std::chrono::microseconds>(left_).count(), 1, 50000)));
+        }
+    }
+    static bool silence(float* left, float* right, int frames) {
+        std::fill(left, left + frames, 0.0f);
+        std::fill(right, right + frames, 0.0f);
+        return true;
+    }
     static constexpr int kHangMs = 2000;   // a block that takes this long: the helper is stuck
     static constexpr int kAskMs = 3000;    // parameters, presets
     static constexpr int kStateMs = 15000; // state (some plug-ins are slow to save)
@@ -721,6 +758,13 @@ private:
     bool reset_ = false;   // chain thread
     bool hung_ = false;    // chain thread
     uint32_t seq_ = 0;     // chain thread
+    uint32_t late_ = 0;    // chain thread: a block sent but given up on, its answer not taken yet
+    std::chrono::steady_clock::time_point sentAt_{};  // chain thread: when the last block went
+    // Chain thread: what goes with the next block sent (copied into the shared block then).
+    ShmBlock::Auto autos_[ShmBlock::kAutos] = {};
+    int nAutos_ = 0;
+    MidiEvent events_[kMaxEvents] = {};
+    int nEvents_ = 0;
     std::atomic<bool> dead_{false};
 };
 
@@ -793,6 +837,7 @@ public:
     std::vector<std::string> hung() const override { return inner_->hung(); }
     void retrySkipped() override { inner_->retrySkipped(); }
     std::string recipe(const std::string& id) override { return inner_->recipe(id); }
+    void learn(const std::string& id, const std::string& recipe) override { inner_->learn(id, recipe); }  // the last list (Bridge::loadKnownPlugins)
 
     void create(const std::string& id, double rate, int maxFrames,
                 std::function<void(std::unique_ptr<Plugin>, std::string)> done) override {

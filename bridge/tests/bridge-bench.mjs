@@ -37,7 +37,7 @@ async function run(rt) {
     proc.stdout.on("data", (d) => (out += d));
     for (let t = Date.now(); !out.includes("listening") && Date.now() - t < 15000;) await sleep(50);
     if (!out.includes("listening")) throw new Error(`the bridge didn't start: ${out}`);
-    ws = await connect({ port: PORT, data, origin: ORIGIN });
+    ws = await connect({ port: PORT, origin: ORIGIN });
     await ws.msg("hello");
     ws.send({ t: "pair", code: CODE, name: "bench" });
     await ws.msg("ready");

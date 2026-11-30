@@ -11,6 +11,7 @@
 
 import { LoroDoc, VersionVector } from "loro-crdt/web";
 import { getKept, putKept } from "../kept";
+import { hex } from "../bytes";
 
 export type LocalVersion = {
   id: string;
@@ -88,7 +89,7 @@ export function onLocalVersions(f: (project: string) => void): () => void {
 }
 
 export function vvHex(doc: LoroDoc): string {
-  return [...doc.oplogVersion().encode()].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return hex(doc.oplogVersion().encode());
 }
 const fromHex = (h: string) => new Uint8Array((h.match(/../g) ?? []).map((x) => parseInt(x, 16)));
 

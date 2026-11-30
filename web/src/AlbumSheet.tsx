@@ -20,13 +20,13 @@ import { DAYS, dateOf, label, Msg, muted, note, OnOff } from "./ShareDialog";
 import { squareCover } from "./shareCard";
 import { Avatar, cx, fieldClass, Push, Select, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
 import type * as z from "zod/mini";
+import { clock } from "./arrange/voice";
 
 export type AlbumRow = { id: string; name: string; songs: { id: string; name: string }[] };
 type Sent = z.output<typeof albumReviewsReply>["reviews"][number];
 type Mix = { id: string; title: string };
 type Row = { name: string; email: string };
 const GAPS = ["0", "1", "2", "3", "4", "5"].map((g) => ({ id: g, label: g === "0" ? "No gap" : `Gap ${g} s` }));
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 export function AlbumSheet({ album, isOpen, onOpenChange, onChange, sendMix }: {
   album: AlbumRow; isOpen: boolean; onOpenChange: (open: boolean) => void;

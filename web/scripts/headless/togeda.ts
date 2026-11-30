@@ -48,7 +48,8 @@ import { addComment, exportComments, heardAt, listComments, progressOn, replyTo 
 import { altFile, alternativesIn, fold, foldLine, lookAlikeOf, mainDirOf, newAlternative, renameAlternative } from "./alternatives";
 import { suffixName } from "../../src/arrange/lookAlikes";
 import { mergeVersions, newVersion } from "../../src/arrange/localVersions";
-import { average, centroidOf, fixesFor, maskingMap, monoOf, pitchWobble, readWav, relative, seconds, THIRD_HZ, thirdsPerSecond, vetoes } from "./spectrum";
+import { average, centroidOf, fixesFor, maskingMap, monoOf, pitchWobble, relative, seconds, THIRD_HZ, thirdsPerSecond, vetoes } from "./spectrum";
+import { readWav, wavHead, wavSamples } from "./wav";
 import { storyGaps, vibeLine, vibeOf, type Vibe } from "./vibe";
 import { heardOf, roughOf, subOf, tiltOf, type Heard as HeardBalance, type Tilt } from "./hearing";
 /** A bump in dB, or that the range holds almost nothing heard (then its bump says nothing). */
@@ -331,29 +332,6 @@ function floatWav(chs: Float32Array[], chunk: Uint8Array): Buffer {
 const fadesOf = (c: Clip, frames: number | undefined): Fades =>
   c.fades ?? [c.span.o > 0 ? DEFAULT_FADE_FRAMES : 0, frames !== undefined && c.span.o + c.span.n < frames ? DEFAULT_FADE_FRAMES : 0, "lin", "lin"];
 
-/** A plain WAV's (or BWF's, RF64 aside) frames from its header: no decode needed. */
-function wavInfo(b: Uint8Array, total = b.length): { frames: number; channels: number; rate: number } | null {
-  const v = new DataView(b.buffer, b.byteOffset, b.byteLength), tag = (o: number) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
-  if (b.length < 12 || tag(0) !== "RIFF" || tag(8) !== "WAVE") return null;
-  let channels = 0, rate = 0, align = 0;
-  for (let o = 12; o + 8 <= b.length;) {
-    const id = tag(o), size = v.getUint32(o + 4, true);
-    if (id === "fmt ") {
-      // Only formats with one frame per block: PCM (1), IEEE float (3), or WAVE_FORMAT_EXTENSIBLE (0xFFFE) of those.
-      // ADPCM and other compressed ones count blocks, not frames: togeda-render's probe reads those.
-      if (size < 16 || o + 8 + size > b.length) return null;
-      let tagFmt = v.getUint16(o + 8, true);
-      if (tagFmt === 0xfffe) { if (size < 40) return null; tagFmt = v.getUint16(o + 32, true); }
-      const bits = v.getUint16(o + 22, true);
-      channels = v.getUint16(o + 10, true); rate = v.getUint32(o + 12, true); align = v.getUint16(o + 20, true);
-      if ((tagFmt !== 1 && tagFmt !== 3) || !bits || align !== channels * Math.ceil(bits / 8)) return null;
-    }
-    if (id === "data") return channels && rate && align ? { frames: Math.floor(Math.min(size, total - o - 8) / align), channels, rate } : null;
-    o += 8 + size + (size & 1);
-  }
-  return null;
-}
-
 /** A tool built from bridge/: build-bridge/ on a Mac (docs/dev/agents.md), build/ as CI and Linux build it; .exe on Windows (Release/ with Visual Studio). */
 const exeName = (name: string) => (process.platform === "win32" ? `${name}.exe` : name);
 // In the package each platform has its tools in bin/<platform>: darwin (universal), linux-x64, linux-arm64.
@@ -437,7 +415,7 @@ function decodeF32(file: string, out: string): { frames: number; channels: Float
   return { frames: info.frames, channels: Array.from({ length: info.channels }, (_, c) => all.subarray(c * info.frames, (c + 1) * info.frames)) };
 }
 /**
- * A clip's audio as 48 kHz float channels: a 48 kHz WAV read here (16, 24 or 32-bit, or float), anything else
+ * A clip's audio as 48 kHz float channels: a 48 kHz WAV read here (PCM or float, wav.ts), anything else
  * decoded by togeda-render. Kept per file for the run (in serve, for one command).
  */
 const pcmKept = new Map<string, Float32Array[]>();
@@ -450,30 +428,9 @@ function clipPcm(o: Open, c: Clip): Float32Array[] {
 function pcmOf(path: string): Float32Array[] {
   const had = pcmKept.get(path);
   if (had) return had;
-  const b = readBig(path), v = new DataView(b.buffer, b.byteOffset, b.byteLength), tag = (at: number) => b.toString("ascii", at, at + 4);
-  let out: Float32Array[] | null = null;
-  if (b.length > 12 && tag(0) === "RIFF" && tag(8) === "WAVE") {
-    let fmt = 0, ch = 0, rate = 0, bits = 0;
-    for (let at = 12; at + 8 <= b.length;) {
-      const id = tag(at), size = v.getUint32(at + 4, true);
-      if (id === "fmt ") { fmt = v.getUint16(at + 8, true); if (fmt === 0xfffe) fmt = v.getUint16(at + 32, true); ch = v.getUint16(at + 10, true); rate = v.getUint32(at + 12, true); bits = v.getUint16(at + 22, true); }
-      if (id === "data" && rate === RATE && ch && ((fmt === 1 && [16, 24, 32].includes(bits)) || (fmt === 3 && bits === 32))) {
-        const bytes = bits / 8, frames = Math.floor(Math.min(size, b.length - at - 8) / (bytes * ch));
-        out = Array.from({ length: ch }, () => new Float32Array(frames));
-        // 16-bit and float as typed arrays (a DataView read a sample was most of a long take's read).
-        const start = b.byteOffset + at + 8;
-        if ((fmt === 1 && bits === 16 && start % 2 === 0) || (fmt === 3 && start % 4 === 0)) {
-          const src = fmt === 3 ? new Float32Array(b.buffer, start, frames * ch) : new Int16Array(b.buffer, start, frames * ch), k = fmt === 3 ? 1 : 1 / 32768;
-          for (let c = 0; c < ch; c++) { const d = out[c]; for (let f = 0, q = c; f < frames; f++, q += ch) d[f] = src[q] * k; }
-          break;
-        }
-        for (let f = 0, q = at + 8; f < frames; f++) for (let k = 0; k < ch; k++, q += bytes)
-          out[k][f] = fmt === 3 ? v.getFloat32(q, true) : bits === 16 ? v.getInt16(q, true) / 32768 : bits === 24 ? ((b[q] | (b[q + 1] << 8) | (b[q + 2] << 16)) << 8 >> 8) / 8388608 : v.getInt32(q, true) / 2147483648;
-        break;
-      }
-      at += 8 + size + (size & 1);
-    }
-  }
+  // A WAV at the project's rate is read here; another rate (no resampling here) or format goes through togeda-render.
+  const b = readBig(path), h = wavHead(b);
+  let out = h && h.rate === RATE ? wavSamples(b, h) : null;
   if (!out) {
     const tmp = mkdtempSync(join(tmpdir(), "togeda-pcm-"));
     try { out = decodeF32(path, join(tmp, "a.f32")).channels.map((x) => new Float32Array(x)); } finally { rmSync(tmp, { recursive: true, force: true }); }
@@ -505,8 +462,8 @@ function measuredBpm(path: string): number | null {
 
 /** Frames at 48 kHz and channels of an audio file: a WAV's header here, any other file's through togeda-render. */
 function probe(path: string, bytes?: Uint8Array): { frames: number; channels: number; rate: number } {
-  const wav = bytes && wavInfo(bytes);
-  if (wav) return { ...wav, frames: Math.round((wav.frames * RATE) / wav.rate) };
+  const wav = bytes && wavHead(bytes);
+  if (wav) return { frames: Math.round((wav.frames * RATE) / wav.rate), channels: wav.channels, rate: wav.rate };
   // Other formats: their header, read by togeda-render with the engine's own decoders (no decode).
   let out = "";
   try { out = execFileSync(renderBin(), ["probe", path], { encoding: "utf8" }); } catch (e) { out = String((e as { stdout?: string }).stdout ?? ""); }
@@ -1798,9 +1755,8 @@ async function openHost(dbg: (w: string) => void = () => {}, opts: { turn?: bool
     await Promise.race([up, new Promise((r) => setTimeout(r, 10_000))]);
     if (!log.includes("listening")) throw new Error(`the plug-in host didn't start: ${log.slice(-300)}`);
     dbg("host listening");
-    // Plain WebSocket on loopback, no TLS, and a zero mask (speed option 6): the audio is all local.
-    const hostInfo = { port, data, origin, code };
-    const ws = await pairedHost(bridgeConnect, hostInfo);
+    // Plain WebSocket on loopback and a zero mask (speed option 6): the audio is all local.
+    const ws = await pairedHost(bridgeConnect, { port, origin, code });
     dbg("paired");
     // Closing ends the host. It takes about 300 ms to go (its accept loop looks every 300 ms), and nothing here
     // needs that: the next host gets a port of its own and the host ends its plug-in helpers itself (#312). So a
@@ -2336,7 +2292,7 @@ function findSounds(words: string[], o: { in?: string; limit: number; min?: numb
       // The header only (the first 64 KB), with the file's real size.
       const fd = openSync(h.path, "r"), head = new Uint8Array(1 << 16), got = readSync(fd, head, 0, head.length, 0);
       closeSync(fd);
-      const w = wavInfo(head.subarray(0, got), statSync(h.path).size);
+      const w = wavHead(head.subarray(0, got), statSync(h.path).size);
       const len = w ? w.frames / w.rate : (() => { const j = renderJson(["probe", h.path]); return j.frames / j.rate; })();
       h.seconds = Math.round(len * 100) / 100;
     } catch { /* unreadable: left out */ continue; }

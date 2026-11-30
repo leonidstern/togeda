@@ -3,8 +3,8 @@
 // project, and turns the engine's links on for tracks whose chain is
 // running. Audio flows in ./worker.ts, never here.
 //
-// Safari only reaches the bridge over wss (it blocks ws:// to 127.0.0.1 from
-// https pages), so we try wss first; Chrome can fall back to ws.
+// The bridge answers plain ws on 127.0.0.1 only (no TLS): the Togeda window's
+// page is served from 127.0.0.1 too, and browsers no longer reach the app (B3).
 //
 // Chrome (147 and later) asks before a site may reach apps on this device
 // (Local Network Access, the "loopback-network" permission). The prompt comes
@@ -28,10 +28,11 @@ import type { AppVoice } from "../voice";
 import { isKit, kitFiles } from "../sampler";
 import { b64ToText } from "../plist";
 import { onSongAudio, songFolderHas } from "../songAudio";
+import { hex, toBase64 } from "../../bytes";
 
 // The Togeda window in a test run of the Mac app says its own Bridge's port (bridge/src/mac/Studio.mm, test mode).
 const PORT = (globalThis as { __togedaBridgePort?: number }).__togedaBridgePort ?? 47800;
-const URLS = [`wss://127.0.0.1:${PORT}/v1`, `ws://127.0.0.1:${PORT}/v1`];
+const BRIDGE_URL = `ws://127.0.0.1:${PORT}/v1`;
 export const LINKS = 64;       // daw::kBridgeLinks
 const STORE = "daw.bridge";    // pairing for this origin: { id, token }
 const RENDER = "render:";      // track id prefix of render chains (render())
@@ -102,11 +103,13 @@ export type BridgePlace = { id: string; name: string };
 export type MidiPort = { name: string; on: boolean; open: boolean; error?: string };
 export type BridgeEntry = { name: string; dir?: boolean; size?: number };
 
+/** A slot's lanes as JSON, made once per answer of fxAutomation (it keeps them until a lane or the tempo changes). */
+const autoJsons = new WeakMap<object, string>();
+const autoJson = (lanes: object) => { let j = autoJsons.get(lanes); if (j === undefined) autoJsons.set(lanes, (j = JSON.stringify(lanes))); return j; };
 const hexBytes = (h: string) => new Uint8Array(h.match(/../g)!.map((x) => parseInt(x, 16)));
-const toHex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 async function hmac(tokenHex: string, text: string): Promise<string> {
   const key = await crypto.subtle.importKey("raw", hexBytes(tokenHex), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return toHex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text)));
+  return hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text)));
 }
 const isSafari = () => /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent);
 
@@ -271,27 +274,21 @@ export class BridgeClient {
     this.change("connecting", access?.state === "prompt" ? askingText() : "");
     // A first socket on the page: Chrome shows its local-network prompt for
     // the page, then the worker's socket is allowed too.
-    let url = "";
-    for (const u of URLS) {
-      if (await probe(u, access)) { url = u; break; }
-      if (me !== this.attempt) return;
-    }
+    const found = await probe(BRIDGE_URL, access);
     if (me !== this.attempt) return;
-    if (!url) {
+    if (!found) {
       if (this.access === "denied") return this.change(quiet ? "off" : "unreachable", blockedText());
       if (quiet) return this.change("off", "");
-      return this.change("unreachable", isSafari()
-        ? `Safari can't reach ${BRIDGE}. Is it running? If it is and its window shows “Set up Safari”, click that once, then Connect again.`
-        : `Can't reach ${BRIDGE}. Is it running?`);
+      return this.change("unreachable", `Can't reach ${BRIDGE}. Is it running?`);
     }
-    this.url = url;
+    this.url = BRIDGE_URL;
     if (!this.worker) {
       this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
       this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.fromWorker(e.data);
       this.post({ type: "init", buffer: this.mod.HEAPU8.buffer as SharedArrayBuffer, links: this.mod._daw_bridge_links(),
         linkSize: this.mod._daw_bridge_link_size() });
     }
-    this.post({ type: "connect", url });
+    this.post({ type: "connect", url: BRIDGE_URL });
   }
 
   /** Connects, starting Togeda Bridge first through its togeda-bridge:// link
@@ -404,7 +401,7 @@ export class BridgeClient {
         this.formats = msg.formats ?? [];
         const saved = loadPairing();
         if (!saved) return this.change("pairing", "");
-        const mine = toHex(crypto.getRandomValues(new Uint8Array(16)).buffer);
+        const mine = hex(crypto.getRandomValues(new Uint8Array(16)).buffer);
         this.pending = { token: saved.token, nonce: mine };
         this.send({ t: "auth", id: saved.id, nonce: mine, mac: await hmac(saved.token, `client|${this.nonce}|${mine}`) });
         return;
@@ -664,7 +661,7 @@ export class BridgeClient {
         return;
       case "error":
         if (msg.for === "setState" && msg.track && msg.key) this.pushing.delete(`${msg.track}|${msg.key}`);
-        // The app's engine (Playback Engine: Native): said in a toast, not as the connection's status.
+        // The app's engine (Native): said in a toast, not as the connection's status.
         if (msg.for?.startsWith("native")) {
           this.nativeWait?.(false);
           this.nativeWait = null;
@@ -998,7 +995,7 @@ export class BridgeClient {
 
   // ---------- The native engine (../native.ts, bridge core/NativeEngine.h) ----------
 
-  /** The Playback Engine is Native: the app's own engine plays (the Togeda window only). */
+  /** Native plays: the app's own engine (the Togeda window only; the browser engine stands in when it can't). */
   nativeOnNow = false;
   /** The last state it sent: playhead and when it came. */
   nativeState = { playing: false, pos: 0, at: 0 };
@@ -1493,9 +1490,7 @@ export class BridgeClient {
     try {
       for (let offset = 0; offset < file.size || offset === 0;) {
         const bytes = new Uint8Array(await file.slice(offset, offset + PIECE).arrayBuffer());
-        let bin = "";
-        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-        const m = await this.request({ t: "audioConvert", project: this.projectId, job, name: file.name.slice(0, 200), offset, size: file.size, data: btoa(bin) }, 300_000);
+        const m = await this.request({ t: "audioConvert", project: this.projectId, job, name: file.name.slice(0, 200), offset, size: file.size, data: toBase64(bytes) }, 300_000);
         if (m.t !== "audioConverted") return null;
         job = m.job;
         offset += bytes.length;
@@ -1591,7 +1586,7 @@ export class BridgeClient {
       if (!chains.has(t.id)) continue;
       const auto = fxAutomation(model, t.id);
       for (const s of t.fx) {
-        const k = `${t.id}|${s.key}`, all = auto[s.key] ?? {}, json = JSON.stringify(Object.keys(all).filter((id) => this.heldFx.has(`${k}|${id}`))) + JSON.stringify(all);
+        const k = `${t.id}|${s.key}`, all = auto[s.key] ?? {}, json = JSON.stringify(Object.keys(all).filter((id) => this.heldFx.has(`${k}|${id}`))) + autoJson(all);
         // A held parameter's lane stays out (my hand has it), but its moves still aren't the project's.
         const lanes = Object.fromEntries(Object.entries(all).filter(([id]) => !this.heldFx.has(`${k}|${id}`)));
         const was = this.automated.get(k), now = new Set(Object.keys(all));
@@ -1863,7 +1858,7 @@ export class BridgeClient {
 
 const reachable = async () => {
   const access = await localAccess();
-  return (await Promise.all(URLS.map((u) => probe(u, access)))).some(Boolean);
+  return probe(BRIDGE_URL, access);
 };
 
 /** Whether Togeda Bridge answers at url. While Chrome's prompt may be open the

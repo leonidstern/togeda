@@ -80,7 +80,7 @@ proc.stderr.on("data", (d) => (log += d));
 for (let t = Date.now(); !log.includes("listening") && Date.now() - t < 15000;) await sleep(50);
 
 try {
-  const ws = await wsConnect({ port: PORT, data, origin: ORIGIN });
+  const ws = await wsConnect({ port: PORT, origin: ORIGIN });
   const hello = await ws.msg("hello");
   ok(hello.formats.includes("Hardware"), `the app offers the Hardware format: ${hello.formats}`);
   ws.send({ t: "pair", code: CODE, name: "hardware test" });

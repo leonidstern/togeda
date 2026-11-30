@@ -88,8 +88,8 @@ export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boole
     return (
       <span className="flex flex-col items-start gap-2 text-sm text-text2">
         {!inApp && <span className="leading-[1.4]">{isMac
-          ? "The Togeda app runs your Audio Unit, VST3 and CLAP plug-ins for Togeda in the browser, and opens Togeda in its own window."
-          : "The Togeda app runs your VST3 and CLAP plug-ins for Togeda in the browser."}</span>}
+          ? "The Togeda app runs your Audio Unit, VST3 and CLAP plug-ins, and opens Togeda in its own window."
+          : "The Togeda app runs your VST3 and CLAP plug-ins, and opens Togeda in its own window."}</span>}
         {status}{connect}<GetBridge />
       </span>
     );
@@ -123,7 +123,6 @@ function BridgeMenu() {
             <div className="flex items-center gap-2 text-base font-medium">{dot(true, warn)}{BRIDGE_TITLE}{inApp ? "" : ` ${b.version}`} · connected</div>
             <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
               {row("Plug-ins", <>{b.plugins.length} found{b.scanning && <span className="text-text3"> (looking for more…)</span>}</>)}
-              {!b.url.startsWith("wss") && row("Connection", "Unencrypted, on this computer")}
               {s ? <>
                 {row("Round trip", <>{ms(s.rtt50)} <span className="text-text3">(p95 {s.rtt95.toFixed(1)}, max {s.rttMax.toFixed(1)})</span></>)}
                 {row("Dropouts", `${s.dropouts} since Play, ${s.warmup} at start`)}

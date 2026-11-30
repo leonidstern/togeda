@@ -13,6 +13,7 @@
 #include <numeric>
 #include <string>
 
+#include "daw/fft.h"
 #include "daw/media.h"
 
 namespace daw::media {
@@ -21,30 +22,6 @@ namespace {
 
 constexpr size_t kN = 2048;  // FFT size
 constexpr size_t kHop = 512;
-
-// In-place radix-2 FFT.
-void fft(std::vector<std::complex<float>>& a) {
-    const size_t n = a.size();
-    for (size_t i = 1, j = 0; i < n; ++i) {
-        size_t bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) std::swap(a[i], a[j]);
-    }
-    for (size_t len = 2; len <= n; len <<= 1) {
-        const double ang = -2 * 3.14159265358979323846 / double(len);
-        const std::complex<float> wl(float(std::cos(ang)), float(std::sin(ang)));
-        for (size_t i = 0; i < n; i += len) {
-            std::complex<float> w(1);
-            for (size_t j = 0; j < len / 2; ++j) {
-                const auto u = a[i + j], v = a[i + j + len / 2] * w;
-                a[i + j] = u + v;
-                a[i + j + len / 2] = u - v;
-                w *= wl;
-            }
-        }
-    }
-}
 
 ParallelFor& parallel() {
     static ParallelFor f = [](size_t n, const std::function<void(size_t)>& fn) { for (size_t i = 0; i < n; ++i) fn(i); };

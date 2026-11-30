@@ -100,20 +100,6 @@ if(EMSCRIPTEN)
     -sEXPORTED_FUNCTIONS=_daw_start,_daw_switched,_daw_force_handoff,_daw_source_new,_daw_source_free,_daw_source_data,_daw_project_load,_daw_play,_daw_stop,_daw_set_loop,_daw_playing,_daw_position,_daw_take_peak,_daw_quanta,_daw_export_length,_daw_export_range,_daw_export_channels,_daw_export_begin,_daw_export_out_frames,_daw_export_position,_daw_export_render,_daw_export_peak,_daw_export_overs,_daw_export_loudness,_daw_export_end,_daw_export_print,_daw_export_print_window,_daw_export_order,_daw_export_levels,_daw_export_input,_daw_export_events,_daw_wav_header,_daw_bridge_links,_daw_bridge_link_size,_daw_bridge_set,_daw_set_tempo,_daw_loudness,_daw_set_mono,_daw_stream_set,_daw_stream_clear,_daw_stream_done,_daw_pages_new,_daw_source_paged,_daw_source_table,_daw_disk_misses,_malloc,_free
     -sEXPORTED_RUNTIME_METHODS=HEAPF32,HEAPU8,HEAPF64,emscriptenGetAudioObject,emscriptenRegisterAudioObject)
 
-  # First spike (engine-media.md): 32-track playback benchmark, served at /spike/.
-  # Fixed 768 MB shared heap as in ENG-68. See spike/README.md.
-  add_executable(daw_spike spike/engine.cpp)
-  target_compile_options(daw_spike PRIVATE -O3 -msimd128 -fno-math-errno -fno-exceptions -fno-rtti -sWASM_WORKERS=1)
-  target_link_options(daw_spike PRIVATE
-    -O3
-    -sAUDIO_WORKLET=1
-    -sWASM_WORKERS=1
-    -sENVIRONMENT=web,worker
-    -sINITIAL_MEMORY=768MB
-    -sSTACK_SIZE=256KB
-    -sEXPORTED_FUNCTIONS=_main,_malloc
-    -sEXPORTED_RUNTIME_METHODS=HEAPU32,HEAPF32)
-
   # Media worker module (media.wasm): a plain module in a dedicated Worker,
   # copied to web/public/engine/ next to the engine.
   add_executable(daw_media_wasm src/media_wasm.cpp)

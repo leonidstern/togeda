@@ -19,6 +19,7 @@ import { fxState, loadFxState, slotState, storeFxState } from "./fxstates";
 import { pluginKey } from "./collections";
 import { presetOf, samePreset, type FxParamInfo, type Model, type PresetBody, type PresetRef, type Track } from "./model";
 import type { BridgeClient } from "./bridge/client";
+import { fromBase64, hex, toBase64 } from "../bytes";
 
 const entry = z.object({
   id: z.string(), kind: z.enum(["rack", "plugin"]), name: z.string(), plugin: z.nullable(z.string()),
@@ -113,21 +114,9 @@ async function body(e: PresetEntry): Promise<PresetBody> {
   }
 }
 
-function toBytes(b64: string): Uint8Array {
-  const bin = atob(b64), out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-function toBase64(bytes: Uint8Array): string {
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}
-const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
-
 /** Settings into the account's storage; their hash (the same as in any project). */
 async function toAccount(b64: string): Promise<string> {
-  const bytes = toBytes(b64);
+  const bytes = fromBase64(b64);
   const hash = hex(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
   if (!uploaded.has(hash)) {
     void putKept(`state:${hash}`, b64);

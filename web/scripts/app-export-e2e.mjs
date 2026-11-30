@@ -88,7 +88,7 @@ try {
   let pairing = null;
   for (let i = 0; i < 100 && !pairing; i++) {
     try {
-      const ws = await wsConnect({ port: BRIDGE_PORT, data, origin: WINDOW });
+      const ws = await wsConnect({ port: BRIDGE_PORT, origin: WINDOW });
       await ws.msg("hello");
       ws.send({ t: "pair", code: CODE, name: "Togeda" });
       const m = await ws.msg("paired");

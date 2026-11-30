@@ -10,7 +10,7 @@
 # run also measures performance (scripts/perf-stage.sh) into perf.json and
 # compares it with the night before's (perf.txt, and at the end of summary.txt).
 #
-#   web/scripts/local-tests.sh                 everything, about 15 to 20 min
+#   web/scripts/local-tests.sh                 everything, about 20 to 25 min
 #   web/scripts/local-tests.sh --e2e           only the browser tests
 #   E2E_ONLY="menus-e2e presets-e2e" web/scripts/local-tests.sh --e2e   only those
 #   E2E_SHOTS=/tmp/shots ...                   their screenshots there (guide images)
@@ -326,6 +326,19 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e automation-e2e "$R"
   run_e2e bitwig-recs-e2e "$R"
   run_e2e scenes-arrange-e2e "$R"
+  # Editing details (each about 10-50 s, silent): several selected tracks, group tracks, mix groups and VCAs, the
+  # tempo track, Session View clicks, Strip Silence, clip tools, the QoL picks, Quantize Audio, Ardour's details.
+  run_e2e tracks-e2e "$R"
+  run_e2e groups-e2e "$R"
+  run_e2e mixgroups-e2e "$R"
+  run_e2e tempo-e2e "$R"
+  run_e2e session-e2e "$R"
+  run_e2e strip-e2e "$R"
+  run_e2e clip-tools-e2e "$R"
+  run_e2e qol-e2e "$R"
+  run_e2e quantize-e2e "$R"
+  run_e2e ardour-details-e2e "$R"
+  run_e2e ardour-edits-e2e "$R"
   # Sample cutting (Leo 2026-11-30): Quantize Audio's hits fixed by hand and Separate, Separate Clip at Transients
   # and on Grid, Find Loop's list and Make Loop (silent, about 15 s).
   run_e2e cutting-e2e "$R"
@@ -366,6 +379,8 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e offline-project-e2e
   run_e2e share-copy-e2e
   run_e2e browser-e2e
+  run_e2e places-big-folder  # Places with 5,000 files and a subfolder of 5,000 more: no long tasks (about 10 s)
+  run_e2e switch-e2e         # another project opened in the same page (switchProject), Back and Forward
   # The Bridge's: a plug-in that stops working, MIDI controllers, plug-in tracks, printed
   # plug-ins, Clip FX and presets (the headless Bridge, built above unless the app holds 47800).
   if [ -n "$BRIDGE_BIN" ]; then

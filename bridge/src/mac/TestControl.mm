@@ -163,7 +163,7 @@ const std::map<std::string, std::pair<NSEventModifierFlags, uint16_t>>& modifier
         dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf handle:t]; });
     };
     h.onBinary = [](Connection::Ptr, std::vector<uint8_t>&&) {};
-    _server = std::make_unique<Server>(h, nullptr);
+    _server = std::make_unique<Server>(h);
     if (!_server->start(port)) NSLog(@"Togeda test control: port %d is taken", port);
     else NSLog(@"Togeda test control on 127.0.0.1:%d", port);
 

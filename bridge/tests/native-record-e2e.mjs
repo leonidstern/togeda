@@ -116,7 +116,7 @@ async function take(app, from, ms) {
 const onBeats = (hits) => hits.length >= 3 && hits.every((h) => (h - FIRST) % BEAT === 0);
 
 try {
-  const app = await wsConnect({ port: PORT, data, origin: APP });
+  const app = await wsConnect({ port: PORT, origin: APP });
   await app.msg("hello");
   app.send({ t: "pair", code: CODE, name: APP });
   await app.msg("paired");

@@ -1,9 +1,9 @@
-// Places: folders the user picked in Togeda Bridge's own folder dialog, which
-// paired pages may list and read audio files from. This is how Safari and
-// Firefox, which can't open local folders themselves, get the browser
-// panel's Places. A page names a file by place id and a path relative to the
-// folder; nothing outside a picked folder, and nothing but subfolders and
-// audio files inside it, is ever listed or read.
+// Places: folders the person picked in the app's own folder dialog, which the
+// Togeda window's page may list and read audio files from. The window's web
+// view (WebKit) can't open local folders itself, so this is how its browser
+// panel gets Places; browsers don't reach the app (B3). A page names a file by
+// place id and a path relative to the folder; nothing outside a picked folder,
+// and nothing but subfolders and audio files inside it, is ever listed or read.
 #pragma once
 
 #include <cstdint>

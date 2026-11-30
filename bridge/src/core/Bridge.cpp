@@ -27,6 +27,7 @@
 #include "AudioPriority.h"
 #include "Panel.h"
 #include "Protocol.h"
+#include "Random.h"
 #if DAW_BRIDGE_NATIVE
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
@@ -48,12 +49,6 @@ const std::string kApp = "the Togeda app", kAppStart = "The Togeda app";
 
 constexpr int64_t kMaxFrames53 = int64_t(1) << 50;  // far past any project, well inside a double's whole numbers
 
-// Pages origins of the DAW. Anything else is refused at the upgrade. Not
-// Pages preview addresses: every old deployment stays online at its own one.
-const std::vector<std::string> kOrigins = {
-    "https://studio.togeda.app",              // since 2026-10-27
-    "https://browser-daw-staging.pages.dev",  // the old address, still served
-};
 // Where the app uploads a project's audio (Uploads.h): Togeda's own media
 // edge and api only, so a page gone wrong can't send a project's files
 // anywhere else (security review 2026-11-09, C1). New addresses go here too;
@@ -326,7 +321,7 @@ struct Bridge::Session {
     Connection::Ptr conn;
     bool authed = false;
     double openedMs = 0;
-    std::string pairingId, name, nonce;
+    std::string nonce;
     std::map<std::string, TrackState> tracks;
     int nextStream = 1;
     std::mutex paramMutex;         // parameter changes come from any thread
@@ -366,10 +361,6 @@ bool Bridge::start() {
     // Try Again in the window calls this again after the port was taken.
     if (server_) return true;
     error_.clear();
-    std::string err;
-    if (!identity_) identity_ = loadOrCreateIdentity(options_.dataDir, err);
-    certError_ = identity_ ? "" : err;  // plain ws still works (Chrome)
-
     const auto onMain = onMain_;
     startUploads();
     ServerHandlers h;
@@ -394,7 +385,7 @@ bool Bridge::start() {
         }
         chain->push(std::move(data));
     };
-    server_ = std::make_unique<Server>(std::move(h), identity_.get());
+    server_ = std::make_unique<Server>(std::move(h));
     if (!server_->start(options_.port)) {
         error_ = "Port " + std::to_string(options_.port) +
                  " is in use, maybe by a second copy of " + kApp + ". Quit it, then choose Try Again.";
@@ -494,17 +485,6 @@ void Bridge::makeCode() {
     if (platform_.changed) platform_.changed();
 }
 
-void Bridge::forgetPairings() {
-    // Browsers only: the Togeda window stays paired (appPairing).
-    pairings_.erase(std::remove_if(pairings_.begin(), pairings_.end(),
-                                   [&](const Pairing& p) { return options_.appOrigin.empty() || p.origin != options_.appOrigin; }),
-                    pairings_.end());
-    saveState();
-    for (auto& [id, s] : sessions_)
-        if (s->conn->origin != options_.appOrigin || options_.appOrigin.empty()) s->conn->close();
-    if (platform_.changed) platform_.changed();
-}
-
 std::pair<std::string, std::string> Bridge::appPairing() {
     if (options_.appOrigin.empty()) return {};
     for (const auto& p : pairings_)
@@ -516,24 +496,6 @@ std::pair<std::string, std::string> Bridge::appPairing() {
     saveState();
     if (platform_.changed) platform_.changed();
     return {p.id, p.token};
-}
-
-std::vector<Bridge::PairingInfo> Bridge::pairings() const {
-    std::vector<PairingInfo> out;  // browsers; the Togeda window isn't one
-    for (const auto& p : pairings_)
-        if (options_.appOrigin.empty() || p.origin != options_.appOrigin) out.push_back({p.id, p.name, p.origin, p.created});
-    return out;
-}
-
-void Bridge::forgetPairing(const std::string& id) {
-    const auto n = pairings_.size();
-    pairings_.erase(std::remove_if(pairings_.begin(), pairings_.end(), [&](const Pairing& p) { return p.id == id; }),
-                    pairings_.end());
-    if (pairings_.size() == n) return;
-    saveState();
-    for (auto& [cid, s] : sessions_)
-        if (s->pairingId == id) s->conn->close();
-    if (platform_.changed) platform_.changed();
 }
 
 void Bridge::setPluginWindowsInFront(bool on) {
@@ -579,19 +541,11 @@ void Bridge::sendPlugins(const Session& s) {
     send(s, {{"t", "plugins"}, {"list", list}, {"hidden", hidden}, {"scanning", scanning_}});
 }
 
-bool Bridge::trustForSafari(std::string& error) {
-    const bool ok = trustAuthority(options_.dataDir, error);
-    if (platform_.changed) platform_.changed();
-    return ok;
-}
-
-bool Bridge::safariTrusted() const { return identityTrusted(options_.dataDir); }
-
 bool Bridge::originAllowed(const std::string& origin) const {
     const auto in = [&](const std::vector<std::string>& list) {
         return std::find(list.begin(), list.end(), origin) != list.end();
     };
-    return in(kOrigins) || in(options_.extraOrigins) || (!options_.appOrigin.empty() && origin == options_.appOrigin) ||
+    return in(options_.extraOrigins) || (!options_.appOrigin.empty() && origin == options_.appOrigin) ||
            (DAW_BRIDGE_BUILD_NUMBER == 0 && in(kDevOrigins));
 }
 
@@ -698,32 +652,81 @@ void Bridge::saveState() const {
 void Bridge::startScan() {
     if (scanning_ || hosts_.empty()) return;
     if (scanner_.joinable()) scanner_.join();  // the last scan has finished
+    if (catalog_.empty()) loadKnownPlugins();  // nothing listed yet: what the last scan found, until this one ends
     scanning_ = true;
     scanCancel_ = false;
     const uint64_t gen = ++scanGen_;
+    // The first scan is what a project opened at launch waits for (a plug-in the last list doesn't have); a Rescan
+    // or a page's "scan" never takes time from sound. Nothing is opened just to list it either way (Scan.cpp).
+    const bool first = !scannedOnce_;
+    scannedOnce_ = true;
+    auto left = std::make_shared<size_t>(hosts_.size());  // main thread: formats still listing
     std::weak_ptr<std::atomic<bool>> alive = alive_;
-    scanner_ = std::thread([this, alive, gen] {
-        audio_priority::background();  // plug-in scans never take time from sound (AudioPriority.h)
-        for (size_t i = 0; i < hosts_.size() && !scanCancel_; ++i) {
-            auto list = hosts_[i]->list(scanCancel_);
-            if (scanCancel_) return;
-            platform_.postMain([this, alive, gen, format = hosts_[i]->format(), list = std::move(list),
-                                skipped = hosts_[i]->skipped(), hung = hosts_[i]->hung(), last = i + 1 == hosts_.size()] {
-                if (auto a = alive.lock(); !a || !*a || gen != scanGen_) return;
-                skipped_[format] = skipped;
-                hung_[format] = hung;
-                catalog_.erase(std::remove_if(catalog_.begin(), catalog_.end(),
-                                              [&](const PluginDesc& d) { return d.format == format; }),
-                               catalog_.end());
-                catalog_.insert(catalog_.end(), list.begin(), list.end());
-                std::sort(catalog_.begin(), catalog_.end(), [](const PluginDesc& a, const PluginDesc& b) {
-                    return a.vendor != b.vendor ? a.vendor < b.vendor : a.name < b.name;
+    scanner_ = std::thread([this, alive, gen, first, left] {
+        const auto priority = [first] { first ? audio_priority::userInitiated() : audio_priority::background(); };
+        priority();
+        // The formats side by side: each lists its own files with its own helpers and cache.
+        std::vector<std::thread> each;
+        for (size_t i = 0; i < hosts_.size(); ++i)
+            each.emplace_back([this, alive, gen, left, priority, i] {
+                priority();
+                auto list = hosts_[i]->list(scanCancel_);
+                if (scanCancel_) return;
+                platform_.postMain([this, alive, gen, left, format = hosts_[i]->format(), list = std::move(list),
+                                    skipped = hosts_[i]->skipped(), hung = hosts_[i]->hung()] {
+                    if (auto a = alive.lock(); !a || !*a || gen != scanGen_) return;
+                    skipped_[format] = skipped;
+                    hung_[format] = hung;
+                    catalog_.erase(std::remove_if(catalog_.begin(), catalog_.end(),
+                                                  [&](const PluginDesc& d) { return d.format == format; }),
+                                   catalog_.end());
+                    catalog_.insert(catalog_.end(), list.begin(), list.end());
+                    std::sort(catalog_.begin(), catalog_.end(), [](const PluginDesc& a, const PluginDesc& b) {
+                        return a.vendor != b.vendor ? a.vendor < b.vendor : a.name < b.name;
+                    });
+                    if (--*left == 0) scanning_ = false;
+                    saveKnownPlugins();
+                    // Made from the last list while this format was being scanned and failed (moved, updated since):
+                    // tried again now from what the scan found.
+                    for (auto& [id, sp] : sessions_)
+                        for (auto& [track, ts] : sp->tracks)
+                            for (auto e = ts.errorPlugin.begin(); e != ts.errorPlugin.end();) {
+                                if (e->second.rfind(format + ":", 0) != 0) { ++e; continue; }
+                                ts.errors.erase(e->first);
+                                e = ts.errorPlugin.erase(e);
+                            }
+                    publishCatalog();
                 });
-                if (last) scanning_ = false;
-                publishCatalog();
             });
-        }
+        for (auto& t : each) t.join();
     });
+}
+
+void Bridge::loadKnownPlugins() {
+    const json all = json::parse(readFile(options_.dataDir / "plugin-list.json"), nullptr, false);
+    if (!all.is_object() || !all.contains("plugins") || !all["plugins"].is_array()) return;
+    for (const auto& e : all["plugins"]) {
+        if (!e.is_object()) continue;
+        PluginDesc d{str(e, "id", 1000), str(e, "format", 20), str(e, "name", 500), str(e, "vendor", 500),
+                     str(e, "version", 100), str(e, "category", 200), str(e, "tags", 1000)};
+        Host* h = hostFor(d.id);
+        if (d.id.empty() || !h || h->format() != d.format) continue;  // a format this build or run doesn't host
+        // How to make it without its scan (VST3's bundle, CLAP's file): the scan sets it again when it ends.
+        if (const std::string r = str(e, "recipe", 4000); !r.empty()) h->learn(d.id, r);
+        catalog_.push_back(std::move(d));
+    }
+}
+
+void Bridge::saveKnownPlugins() const {
+    json list = json::array();
+    for (const auto& d : catalog_) {
+        std::string recipe;
+        for (const auto& h : hosts_)
+            if (h->format() == d.format) recipe = h->recipe(d.id);
+        list.push_back({{"id", d.id}, {"format", d.format}, {"name", d.name}, {"vendor", d.vendor}, {"version", d.version},
+                        {"category", d.category}, {"tags", d.tags}, {"recipe", recipe}});
+    }
+    writeFile(options_.dataDir / "plugin-list.json", json{{"plugins", list}}.dump(-1, ' ', false, json::error_handler_t::replace));
 }
 
 void Bridge::publishCatalog() {
@@ -766,7 +769,7 @@ void Bridge::onOpen(Connection::Ptr c) {
     json formats = json::array();
     for (auto& h : hosts_) formats.push_back(h->format());
     send(*s, {{"t", "hello"}, {"v", 1}, {"app", "Togeda"}, {"version", kVersion}, {"nonce", s->nonce},
-              {"formats", formats}, {"tls", c->tls},
+              {"formats", formats},
               // What this app does that older ones don't, for the page to check.
               {"can", [this] {
                    json can = json::array({"setState", "liveTrack"});
@@ -898,8 +901,6 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
             throw;
         }
         s.authed = true;
-        s.pairingId = p.id;
-        s.name = p.name;
         newCode();  // one code, one pairing
         send(s, {{"t", "paired"}, {"id", p.id}, {"token", p.token}});
         send(s, {{"t", "ready"}});
@@ -913,8 +914,6 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
             if (p.id != id || p.origin != s.conn->origin || nonce.size() < 16) continue;
             if (!sameText(mac, hmacHex(p.token, "client|" + s.nonce + "|" + nonce))) break;
             s.authed = true;
-            s.pairingId = p.id;
-            s.name = p.name;
             // The page checks this to know it reached our bridge, not a squatter (critique 9).
             send(s, {{"t", "ready"}, {"mac", hmacHex(p.token, "bridge|" + nonce + "|" + s.nonce)}});
             send(s, placesMessage());
@@ -2175,8 +2174,25 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
                 if (h.is_string() && h.get_ref<const std::string&>().size() == 64 && plugins.size() < 10000) plugins.push_back(h.get<std::string>());
         if (t == "songParts") return send(s, {{"t", "songNeed"}, {"req", req}, {"need", songs_->partsNeed(project, plugins)}}), true;
         std::string error;
-        if (!songs_->assemble(project, str(msg, "name", 500), flag(msg, "comments"), plugins, error)) return fail("song-folder", error);
-        return send(s, {{"t", "songWritten"}, {"req", req}, {"offset", 0}, {"done", true}}), true;
+        SongFolders::Assembly a;
+        if (!songs_->startAssemble(project, str(msg, "name", 500), flag(msg, "comments"), plugins, a, error)) return fail("song-folder", error);
+        // Zipped on the songs' worker, put in place back here; the answer when it's done.
+        songJob(s.conn->id, [this, a, req] {
+            std::string err;
+            const bool built = SongFolders::buildAssembly(a, err);
+            return std::function<json()>([this, a, req, built, err]() mutable {
+                const auto failed = [&](const char* code) { return json{{"t", "error"}, {"code", code}, {"for", "songAssemble"}, {"message", err}, {"req", req}}; };
+                std::error_code ec;
+                if (!built) return failed("song-folder");
+                if (!songs_) return fs::remove(a.part, ec), err = "Togeda can't write the project file.", failed("song-folder");
+                // Another writer changed the song file while it was zipped (its settings were read from it).
+                if (songs_->changedOutside(a.project))
+                    return fs::remove(a.part, ec), err = "The project file changed outside Togeda.", failed("song-changed");
+                if (!songs_->finishAssemble(a, err)) return failed("song-folder");
+                return json{{"t", "songWritten"}, {"req", req}, {"offset", 0}, {"done", true}};
+            });
+        });
+        return true;
     }
     SongFolders::Chunk c;
     c.project = project;
@@ -2196,11 +2212,42 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         return fail("song-changed", "The project file changed outside Togeda.");
     bool done = false, skipped = false;
     std::string error;
-    if (!songs_->write(c, done, skipped, error)) return fail("song-folder", error);
+    SongFolders::Written check;
+    if (!songs_->write(c, done, skipped, error, &check)) return fail("song-folder", error);
+    if (!check.part.empty()) {  // a sound's last piece: hashed on the songs' worker, placed back here, then answered
+        const uint64_t end = c.offset + c.data.size();
+        songJob(s.conn->id, [this, check, req, end] {
+            const bool matched = sha256File(check.part) == check.hash;
+            return std::function<json()>([this, check, req, end, matched] {
+                std::string err = "Togeda can't write that audio file.";
+                if (!songs_ || !songs_->placeWritten(check, matched, err))
+                    return json{{"t", "error"}, {"code", "song-folder"}, {"for", "songWrite"}, {"message", err}, {"req", req}};
+                return json{{"t", "songWritten"}, {"req", req}, {"offset", end}, {"done", true}};
+            });
+        });
+        return true;
+    }
     json r = {{"t", "songWritten"}, {"req", req}, {"offset", c.offset + c.data.size()}};
     if (done) r["done"] = true;
     if (skipped) r["skipped"] = true;
     return send(s, r), true;
+}
+
+void Bridge::songJob(int conn, std::function<std::function<json()>()> job) {
+    if (!platform_.postMain) {  // nothing to post the answer back with: here, as before
+        const json m = job()();
+        if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, m);
+        return;
+    }
+    if (!songWork_) songWork_ = std::make_unique<SongWorker>();
+    auto onMain = onMain_;
+    songWork_->post([this, onMain, conn, job = std::move(job)] {
+        auto answer = job();
+        onMain([this, conn, answer = std::move(answer)] {
+            const json m = answer();  // also when the page is gone: the file is put in place (or cleaned up) anyway
+            if (auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, m);
+        });
+    });
 }
 
 // ---------- Song files opened from the Finder ----------
@@ -4221,12 +4268,10 @@ BridgeStatus Bridge::status() const {
     st.listening = server_ != nullptr;
     st.port = options_.port;
     st.error = error_;
-    st.certError = certError_;
     st.code = code_;
     if (options_.fixedCode.empty() && !code_.empty())
         st.codeLeftMs = std::max(0.0, kCodeLifetimeMs - (nowMs() - codeMadeMs_));
     st.pairingPaused = pairingPaused_;
-    st.tls = identity_ != nullptr;
     st.scanning = scanning_;
     st.plugins = int(std::count_if(catalog_.begin(), catalog_.end(),
                                    [this](const PluginDesc& d) { return formatShown(d.format); }));
@@ -4242,9 +4287,7 @@ BridgeStatus Bridge::status() const {
     for (const auto& [id, sp] : sessions_) {
         BridgeStatus::Client c;
         c.origin = sp->conn->origin;
-        c.name = sp->name;
         c.app = !options_.appOrigin.empty() && c.origin == options_.appOrigin;  // the Togeda window
-        c.browser = browserOf(sp->conn->userAgent);
         c.authed = sp->authed;
         c.ageMs = nowMs() - sp->openedMs;
         for (const auto& [track, ts] : sp->tracks) {

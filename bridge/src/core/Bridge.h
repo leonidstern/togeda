@@ -1,8 +1,10 @@
 // The bridge core: pairing and authentication, the plug-in catalogue, track
-// chains and their audio streams. Plug-ins load without a local prompt (Leo,
-// 2026-10-27): pairing is the trust step. Platform code (mac/ or headless/)
-// supplies the main thread and the plug-in hosts; everything here except the I/O callbacks runs
-// on that main thread.
+// chains and their audio streams, for the Togeda window's page (and the CLI's
+// headless host). Browsers don't connect since B3. Plug-ins load without a
+// local prompt (Leo, 2026-10-27): the window pairs by itself (appPairing),
+// tests and the CLI with a fixed code. Platform code (mac/, win/ or headless/)
+// supplies the main thread and the plug-in hosts; everything here except the
+// I/O callbacks runs on that main thread.
 #pragma once
 
 #include <atomic>
@@ -17,7 +19,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include "Cert.h"
 #include "Chain.h"
 #include "Hardware.h"
 #include "Host.h"
@@ -112,11 +113,9 @@ struct BridgeStatus {
     bool listening = false;
     int port = 0;
     std::string error;         // why the bridge can't take connections (listening is false)
-    std::string certError;     // the certificate failed: Safari can't connect, other browsers can
     std::string code;          // pairing code shown in the window ("" while pairing is paused)
     double codeLeftMs = -1;    // until the code changes (-1: it doesn't, a test's fixed code)
     bool pairingPaused = false; // wrong codes were entered: no pairing until New Code
-    bool tls = false;          // certificate ready
     int plugins = 0;           // listed in the DAW (shown formats)
     bool scanning = false;     // reading installed plug-ins (Scan.h); the list grows as each format is done
     struct Skipped {
@@ -125,8 +124,7 @@ struct BridgeStatus {
     };
     std::vector<Skipped> skipped;  // until Rescan tries them again
     struct Client {
-        std::string origin, name;
-        std::string browser;   // "Chrome", from the page's User-Agent ("" when unknown)
+        std::string origin;
         bool app = false;      // the Togeda window's own connection: not a browser
         bool authed = false;
         double ageMs = 0;      // since the page connected
@@ -176,13 +174,6 @@ public:
     BridgeStatus status() const;
     // A new pairing code; the old one stops working at once.
     void newCode();
-    void forgetPairings();
-    struct PairingInfo {
-        std::string id, name, origin;
-        double created = 0;  // seconds since 1970
-    };
-    std::vector<PairingInfo> pairings() const;
-    void forgetPairing(const std::string& id);  // its open pages disconnect
     // The Togeda window's own pairing, made the first time: the window hands it
     // to its page, so the page needs no code (pairing stays the only trust step,
     // and the window is ours). {id, token}; empty without an appOrigin.
@@ -196,8 +187,6 @@ public:
     std::vector<std::string> formats() const;
     bool formatShown(const std::string& format) const { return !hiddenFormats_.count(format); }
     void setFormatShown(const std::string& format, bool shown);
-    bool trustForSafari(std::string& error);
-    bool safariTrusted() const;
     const fs::path& dataDir() const { return options_.dataDir; }
     // Files the app still has to upload (Uploads.h): Quit says they go on next time.
     int uploadsPending() const { return uploads_ ? uploads_->pending() : 0; }
@@ -240,6 +229,11 @@ private:
     // each format's list replaces its part of the catalogue when it's done.
     void startScan();
     void publishCatalog();  // to paired pages, and chains waiting for a plug-in
+    // The last scan's list (plugin-list.json in the data folder, with each plug-in's Host::recipe), so a project's
+    // plug-ins load at launch without waiting for the scan; the scan replaces each format's part as it ends.
+    void loadKnownPlugins();
+    void saveKnownPlugins() const;
+    bool scannedOnce_ = false;  // the first scan runs at user-initiated QoS, later ones (Rescan) in the background
     const PluginDesc* findPlugin(const std::string& id);
     Host* hostFor(const std::string& id);
 
@@ -252,9 +246,8 @@ private:
     std::thread scanner_;
     std::atomic<bool> scanCancel_{false};
     uint64_t scanGen_ = 0;  // main thread: a scan's results count only while its number is current
-    std::unique_ptr<TlsIdentity> identity_;
     std::unique_ptr<Server> server_;
-    std::string error_, certError_;
+    std::string error_;
     std::string code_;
     // The code before the current one when it ran out: still accepted for a
     // moment, so someone typing as it changes isn't turned away, and never
@@ -280,6 +273,10 @@ private:
     bool handlePlaces(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // Songs in a folder (SongFolders.h): only the Togeda window's connection.
     std::unique_ptr<SongFolders> songs_;
+    // Zipping song files and hashing sounds, in order, off the main thread (made when first needed).
+    std::unique_ptr<SongWorker> songWork_;
+    // A job on songWork_ whose answer (made on the main thread) goes to connection `conn`, if it's still there.
+    void songJob(int conn, std::function<std::function<nlohmann::json()>()> job);
     // The window's open projects, one per page: each tab of the window is its own page (Leo 2026-11-30, project
     // tabs), and every open one keeps its heartbeat so agents' edits reach it live.
     struct OpenSong {
@@ -346,7 +343,7 @@ private:
     bool handleExport(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     bool processRun(const SessionPtr& s, const nlohmann::json& msg, const nlohmann::json& req, const std::string& project);
     bool pictureRead(const SessionPtr& s, const nlohmann::json& msg, const nlohmann::json& req, const std::string& project);
-    // The native engine (NativeEngine.h): the Togeda window's Playback Engine, Mac first.
+    // The native engine (NativeEngine.h): how the Togeda window always plays (Native since B1).
 #if DAW_BRIDGE_NATIVE
     std::unique_ptr<NativeEngine> native_;
     std::unique_ptr<NativeOut> nativeOut_;

@@ -52,7 +52,7 @@ const audio = (ws, project, b, name) => ask(ws, { t: "songWrite", project, kind:
 const main = path.join(songs, "Night Drive");
 
 try {
-  const app = await wsConnect({ port: PORT, data, origin: APP });
+  const app = await wsConnect({ port: PORT, origin: APP });
   await app.msg("hello");
   app.send({ t: "pair", code: CODE, name: "window" });
   await app.msg("paired");

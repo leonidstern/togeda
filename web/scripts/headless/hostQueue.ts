@@ -23,8 +23,6 @@ const pidIn = (file: string) => { try { return Number(readFileSync(file, "utf8")
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 let held = false;
-/** This process has the turn (its host may load Spectrasonics plug-ins). */
-export const hasTurn = () => held;
 
 /** Other live processes that want the host (songs' togeda), this one left out. */
 export function othersWant(): number[] {

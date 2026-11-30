@@ -4,7 +4,7 @@
 // track's output (its id),
 // or, in the Togeda app with an audio interface, one of the interface's
 // input pairs ("hw:0" is In 1-2; Leo 2026-11-10, recording rec 1). Interface
-// inputs record in Playback Engine: Native, where the app plays and records
+// inputs record in Native (the window's engine), where the app plays and records
 // on the interface's own clock, so a take lands where it was played.
 import type { HardwareStatus } from "./bridge/messages";
 
