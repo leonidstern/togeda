@@ -36,6 +36,8 @@ import { LoopSheet } from "./LoopSheet";
 import { SavePresetHost } from "./Presets";
 import { ProjectLoader } from "./ProjectLoader";
 import { REVIEW } from "../../review/data";
+import { LISTEN } from "../listen";
+import { ListenBar, ListenStage } from "./Listen";
 import { RULER_H } from "../canvas";
 
 export function App({ ctx, project }: { ctx: Ctx; project: string }) {
@@ -45,15 +47,17 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
   const k = (part: string) => `${part}:${project}`;
   return (
     <AppContext.Provider value={ctx}>
-      <Toolbar key={k("Toolbar")} />
+      {/* The listen view (../listen.ts): its own bar and stage over the timeline, the comments beside it. */}
+      {LISTEN ? <ListenBar key={k("ListenBar")} /> : <Toolbar key={k("Toolbar")} />}
       <UpdateBar key={k("UpdateBar")} />
-      <SafeBar key={k("SafeBar")} />
-      <MissingBar key={k("MissingBar")} />
-      <OriginalsBar key={k("OriginalsBar")} />
+      {!LISTEN && <SafeBar key={k("SafeBar")} />}
+      {!LISTEN && <MissingBar key={k("MissingBar")} />}
+      {!LISTEN && <OriginalsBar key={k("OriginalsBar")} />}
       <CollabBanner key={k("CollabBanner")} />
-      <div id="middle" className="flex-1 min-h-0 flex relative">
-        {!REVIEW && <Browser />}
-        <main id="arrangement" className="flex-1 min-w-0 flex flex-col relative bg-lane">
+      <div id="middle" className={cx("flex-1 min-h-0 flex relative", LISTEN && "max-[699px]:flex-col")}>
+        {!REVIEW && !LISTEN && <Browser />}
+        <main id="arrangement" className={cx("flex-1 min-w-0 flex flex-col relative bg-lane", LISTEN && "max-[699px]:flex-none max-[699px]:[&>:not(#listen)]:hidden")}>
+          {LISTEN && <ListenStage key={k("ListenStage")} />}
           {/* The song overview (arrange/overview.ts), over the timeline only; View > Overview hides it. */}
           <div id="overview-row" className="h-[38px] flex-none flex border-b border-line">
             <div className="w-[260px] max-[699px]:w-[132px] flex-none bg-panel border-r border-line" />
@@ -62,7 +66,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
           </div>
           <div className="flex-1 min-h-0 flex relative">
             <Headers key={k("Headers")} />
-            {!REVIEW && <Launcher key={k("Launcher")} />}
+            {!REVIEW && !LISTEN && <Launcher key={k("Launcher")} />}
             <div id="timeline" className="flex-1 min-w-0 relative overflow-hidden">
               <canvas id="canvas" className="block absolute left-0 top-0 touch-none" />
               <div id="insert-mark" hidden className="absolute left-0 top-0 w-px bg-insert [&.lit]:bg-ink pointer-events-none animate-[micro-pulse_1.2s_ease-in-out_infinite] motion-reduce:animate-none" />
@@ -75,13 +79,13 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
             </div>
           </div>
         </main>
-        {!REVIEW && <SessionView key={k("SessionView")} />}
+        {!REVIEW && !LISTEN && <SessionView key={k("SessionView")} />}
         <SidePanel key={k("SidePanel")} />
-        {!REVIEW && <MidiPanel key={k("MidiPanel")} />}
+        {!REVIEW && !LISTEN && <MidiPanel key={k("MidiPanel")} />}
       </div>
       {/* A reviewer's page is the timeline and the comments (Leo 2026-10-28). */}
-      {!REVIEW && <Bottom key={k("Bottom")} />}
-      <InfoBar key={k("InfoBar")} />
+      {!REVIEW && !LISTEN && <Bottom key={k("Bottom")} />}
+      {!LISTEN && <InfoBar key={k("InfoBar")} />}
       <Toast />
       <Export key={k("Export")} />
       <ImportReportSheet key={k("ImportReportSheet")} />

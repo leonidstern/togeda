@@ -149,18 +149,22 @@ await B.keyboard.type("can you try a cut around 250 Hz?");
 await B.click("[data-post]");
 await B.keyboard.press("c");
 await B.click("[data-song-comment]");
-await B.fill("#draft-body", "Great mix overall. The chorus finally lifts.");
-await B.click("[data-post]");
+await B.fill("#chat-body", "Great mix overall. The chorus finally lifts.");
+await B.click("[data-chat-send]");
 await A.click("#comments-toggle");
 await A.waitForFunction(() => document.querySelector("#comments-new")?.textContent === "2", null, { timeout: 10000 });
 // People who joined a dev project after the page loaded need the people list again.
 await A.evaluate(() => __arrange.collab().reloadInfo());
-await A.click("#panel .thread .msg p");
+// The Chat with Ben's line, and his pin on the Bass with its card open in place.
+await A.click("#comments-tab-chat");
+await A.click("[data-lane-pin]");
 await A.mouse.move(700, 820);
 await A.waitForTimeout(800);
 await A.screenshot({ path: `${OUT}comments.png` });
+await A.click("#pin-card [data-close-pin]");
 // New Comment… with the Bass clip selected: the box at the panel's foot, its pin on the clip.
 await A.mouse.click(bass.x, bass.y);
+await A.click("#comments-tab-pins");
 await A.click("[data-new-comment]");
 await A.waitForSelector("#new-comment");
 await A.keyboard.type("Could we double this bass line an octave up?");

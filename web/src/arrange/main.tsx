@@ -66,7 +66,7 @@ import { createPluginPanel } from "./bridge/panel";
 import { catalog } from "./bridge/catalog";
 import { App } from "./ui/App";
 import { ALT, COMMENT_NEXT, COMMENT_PREV, IMPORT_TRACKS, isMac, keyLabel, matches, menuLabel, RIGHT_CLICK, type Command } from "./keys";
-import { askConfirm, askForm, askText } from "../ui/ask";
+import { askConfirm, askForm, askText, askWords } from "../ui/ask";
 import { accountKeySet, commentKey, type KeySet, localKeySet, saveKeySet } from "./keySet";
 import { loadAccountCollections } from "./collections";
 import { loadPreset, loadPresets, presets, presetsFor, presetsLoaded, presetState, rackPresets, unitIndex, type PresetHost } from "./presets";
@@ -81,7 +81,8 @@ import { agentHook, trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { agentLinkText } from "../agentLink";
 import { moveSongFolder, onAgentAsk, onSongFolderOpen, openSongFolderNow, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
-import { startAgentAsk } from "./agentAsk";
+import { agentWorking, anyAgentWorking, askAgent, canAskAgent, startAgentAsk } from "./agentAsk";
+import { heldByAgents, NOTHING_HELD } from "./agentHold";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
 import { pluginProgress, progressText, waitForPlugins, type OpenProgress } from "./openWait";
@@ -111,19 +112,22 @@ import { readPcm, soundTracks } from "./mov";
 import { spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
 import { createTempoEdit } from "./tempoEdit";
+import { energyBars, LINES, locksIn, readPagePlan } from "./plan";
+import { createPlanEdit } from "./planEdit";
 import { alikeIn, bestLoops, placeLoop } from "./loopPlace";
 import type { LoopFound } from "./loops";
 import { editHits, gridLines, normalGains, piecesAt, PRE_HIT, type HitEdits } from "./cutting";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "./quantize";
 import { MidiControl } from "./midi/control";
 import { fmtTime, REVIEW, reviewTitle } from "../review/data";
+import { LISTEN, ListenPlayer, listenFirst, setListen } from "./listen";
 import { buildReviewDoc, reviewInfo } from "../review/doc";
 import { createdReply, meReply, projectsReply, reviewCreatedReply, reviewersAddedReply, versionsReply } from "../replies";
 import type { FromWorker, ReviewMix } from "./video-worker";
 import type { CopyOnline, ReviewSender, StopSharer } from "../ShareDialog";
 import { stopSharing } from "./stopSharing";
 import { decodeMix } from "../review/mix";
-import { type Done, partsOf, Undo } from "./undo";
+import { type Done, partsOf, QUIET, Undo } from "./undo";
 import { BRIDGE } from "./bridge/name";
 import { addLocalProject, isLocalProject, isLocked, localProjects, localSync, putOnline, renameLocalProject, reviewOnly } from "../localProjects";
 import { albumMix } from "../albumMix";
@@ -248,6 +252,11 @@ function newMedia() {
   return m;
 }
 let media = newMedia();
+// The listen view in a browser (./listen.ts, Leo 2026-11-30 B2): the newest mix plays; the tracks' audio doesn't load.
+if (listenFirst(project, { review: !!REVIEW, version, dev: !!devUser })) {
+  setListen(new ListenPlayer(project, pipe));
+  void LISTEN!.load();
+}
 if (REVIEW) {
   const r = REVIEW.data;
   pipe.useTokens({ ...r.media.voices, [r.mix]: r.media.mix, ...(r.picture && r.media.picture ? { [r.picture]: r.media.picture } : {}) }, r.media.expires);
@@ -292,6 +301,7 @@ const freshState = (): LocalState => ({
   rollFocus: null,
   notesOver: null,
   tryEdit: null,
+  held: NOTHING_HELD,
   stopTick: 0,
   snap: "16",
   nudge: "grid",
@@ -330,6 +340,9 @@ const freshState = (): LocalState => ({
   autoShown: new Map(),
   tempoShow: null,
   tempoSel: null,
+  planShow: null,
+  planSel: null,
+  planAsks: [],
   autoMode: new Map(),
   autoSel: null,
   autoFollows: savedFollows(),
@@ -400,6 +413,67 @@ const newTempoEdit = () => createTempoEdit({
   extra: () => [protectItem(["tempo"])],
 });
 let tempoEdit = newTempoEdit();
+// The Plan row (./planEdit.ts): the person's intent in words for Claude, and asks about its bars.
+const newPlanEdit = () => createPlanEdit({
+  model, st, rows: () => rows, canEdit: () => canEdit(),
+  invalidate: (m) => { if (scene) scene.plan = planEdit.draw(rows); invalidate(m); }, toast: (t) => toast(t),
+  playhead: () => playheadTick(), playing: () => engine.playing(), agentColor: () => personColor("Claude"),
+  ask: (from, to) => askClaude(from, to), working: (thread) => agentWorking(thread),
+  words: (word?: string) => openWords(word),
+});
+/**
+ * The Words list (words rec 3): opens Notes and, when it has none, adds a "Words" list to the end for the person's
+ * own meanings ("dark: low end up, nothing bright over 8 kHz"); agents read it with `togeda plan`.
+ */
+function openWords(word?: string) {
+  if (!collab) return;
+  const cur = model.notes(), w = word?.toLowerCase();
+  const head = /^\s*(#+\s*)?words\s*:?\s*$/im.exec(cur);
+  if (canEdit() && !head) {
+    const gap = !cur ? "" : cur.endsWith("\n\n") ? "" : cur.endsWith("\n") ? "\n" : "\n\n";
+    model.doc.commit();
+    model.spliceNotes(cur.length, 0, `${gap}Words\n${w ? `${w}: ` : "dark: what dark means to you"}\n`);
+    model.doc.commit({ origin: QUIET.notes });
+  } else if (canEdit() && head && w && !new RegExp(`^\\s*(?:[-•*]\\s*)?${w}\\s*:`, "im").test(cur)) {
+    // "Define Tension…" from the line (Leo 2026-11-30, "2"): a "tension: " line ready under the Words heading.
+    const at = head.index + head[0].length + (cur[head.index + head[0].length] === "\n" ? 1 : 0);
+    model.doc.commit();
+    model.spliceNotes(at, 0, `${w}: \n`);
+    model.doc.commit({ origin: QUIET.notes });
+  }
+  if (collab.panel !== "comments") collab.togglePanel("comments");
+  collab.setCommentsTab("notes");
+}
+let planEdit = newPlanEdit();
+/** What the plan already says for bars `from`-`to`, shown above the Ask box (critics' rec 3): vibe words, marks, the line, locks. */
+function planHere(from: number, to: number): string[] {
+  const p = readPagePlan(model), map = model.tempoMap(), barOf = (t: number) => Math.floor(map.barAt(t) + 1e-9) + 1;
+  const ms = model.markers(), out: string[] = [];
+  ms.forEach((m, i) => {
+    const a = barOf(m.tick), z = ms[i + 1] ? barOf(ms[i + 1].tick) - 1 : Infinity, v = p.vibes[m.id];
+    if (v && a <= to && z >= from) out.push(`${m.name}: ${v}`);
+  });
+  for (const k of p.marks) if (k.bar >= from && k.bar <= to) out.push(`Bar ${k.bar}: ${k.text}`);
+  if (p.energy.length) {
+    const lv = energyBars(p.energy, to).level.slice(from - 1, to).filter(Number.isFinite), L = LINES[p.line];
+    if (lv.length) { const lo = Math.min(...lv), hi = Math.max(...lv), f = (x: number) => Math.round(x * 10) / 10; out.push(`${L.label} ${lo === hi ? f(lo) : `${f(lo)} to ${f(hi)}`} of 10 (0 ${L.low}, 10 ${L.high})`); }
+  }
+  for (const l of locksIn(p.locks, from, to)) out.push(`Bars ${Math.max(l.from, from)}-${Math.min(l.to, to)} locked from Claude`);
+  return out;
+}
+/** Ask Claude about bars (the Plan row): quick words or a line, posted as a comment on those bars and, in the Togeda app, sent to the agent. */
+async function askClaude(from: number, to: number): Promise<string | null> {
+  if (!collab) return null;
+  const words = await askWords({ title: `Ask Claude about Bars ${from}-${to}`, words: [], label: "What you want there", context: planHere(from, to) }); // no quick words (Leo 2026-11-30, "no need")
+  if (!words) return null;
+  const map = model.tempoMap(), s = map.tickOfBar(from - 1), e = map.tickOfBar(to);
+  const app = canAskAgent(), body = app ? words : `@Claude ${words}`;
+  const thread = await collab.postAt({ k: "time", s, e, track: null }, body);
+  if (!thread) return null;
+  if (!app) { toast("Posted for Claude: Ask Agent runs in the Togeda app."); return null; }
+  await askAgent(project, thread, `${words} (bars ${from}-${to}; the Plan row: \`togeda plan .\`)`).catch((err) => toast(`Couldn't ask the agent: ${(err as Error).message}`));
+  return thread;
+}
 // The picture track (./video.ts plays the file, ./pictureEdit.ts the timeline side).
 function newPic() {
   const p = new PictureTrack(project, model);
@@ -1305,6 +1379,7 @@ const ctx: Ctx = {
   keySet: () => keySet,
   picture: { track: pic, edit: picEdit },
   tempo: tempoEdit,
+  plan: planEdit,
   fades: fadesApi,
   strip: stripApi,
   quantize: quantizeApi,
@@ -1373,7 +1448,7 @@ const ctx: Ctx = {
         else await api(`/v1/projects/${project}`, { method: "PATCH", body: { name: n }, project });
         info.name = n;
         document.title = `${n} · Togeda`;
-        bridge.sync(model, project, n);
+        bridge.sync(heardModel(), project, n);
         window.dispatchEvent(new Event("togeda:projects")); // the Projects list in the browser shows the new name
         ui.bump();
       } catch {
@@ -1525,7 +1600,7 @@ let canvas!: ArrangeCanvas; // set once CanvasKit has loaded (end of this file)
 const OVERVIEW_KEY = "daw.overview";
 /** Show or hide the clip launcher beside the timeline (ui/Launcher.tsx), mine; the frame loop sees the width change. */
 function toggleLauncher() {
-  st.launcher = !launcherShown({ ...st, view: "arrange" }, sessionData.scenes().length);
+  st.launcher = !launcherShown({ ...st, view: "arrange" });
   try { localStorage.setItem(LAUNCHER_KEY, st.launcher ? "1" : "0"); } catch { /* private window */ }
   if (st.view === "session") setView("arrange");
   ui.bump();
@@ -1713,6 +1788,7 @@ function heardLagMs(): number {
  * jump it waits at the start until the sound gets there.
  */
 function heardTick(): number {
+  if (LISTEN) return model.framesToTicks(LISTEN.time() * model.rate());
   const playing = engine.playing();
   if (!playing) { heardClock.read(0, false, 0); return st.stopTick; }
   const raw = engine.position(), pos = heardClock.read(raw, playing, model.rate()), lag = heardLagMs() / 1000 * model.rate();
@@ -1720,8 +1796,8 @@ function heardTick(): number {
   const L = st.loop;
   let t = model.framesToTicks(pos - lag);
   // The glide runs a little ahead of a stepping engine: it waits at the loop's end for the wrap.
-  if (L.on && L.e > L.s && !launcher.active() && model.framesToTicks(raw) < L.e) t = Math.min(t, L.e);
-  if (L.on && L.e > L.s && !launcher.active() && t < L.s && model.framesToTicks(raw) >= L.s) t = L.e - (L.s - t); // just after a wrap: still the loop's end
+  if (L.on && L.e > L.s && !launcher.playing() && model.framesToTicks(raw) < L.e) t = Math.min(t, L.e);
+  if (L.on && L.e > L.s && !launcher.playing() && t < L.s && model.framesToTicks(raw) >= L.s) t = L.e - (L.s - t); // just after a wrap: still the loop's end
   return Math.max(0, t);
 }
 
@@ -1801,6 +1877,7 @@ function sceneNow(): Scene {
   rows = [];
   let y = picEdit.addRow(rows, 0, st.heights.get("picture") ?? PICTURE_H);
   if (!REVIEW) y = tempoEdit.addRow(rows, y);
+  if (!REVIEW) y = planEdit.addRow(rows, y);
   const rowOf = new Map<string, number>();
   const foldedInto = new Map<string, number>(); // a track in a closed group -> the row its clips show on, dimmed (Logic)
   for (const t of tracks) {
@@ -1958,13 +2035,13 @@ function sceneNow(): Scene {
       color: m.color !== undefined ? TRACK[((m.color % 12) + 12) % 12] : undefined })), loop: st.loop, playhead: playheadTick(), drops: drops.list, others: playheads, cursors, ghosts,
     accent: C.accent, dropRow: st.dropRow, trackDrop: st.trackDrop, selectedRows: (() => { const sel = selectedTracks(); return rows.filter((r) => r.kind !== "lane" && r.kind !== "auto" && sel.includes(r.trackId)).map((r) => r.key); })(), guide: dragGuide(out), snapLine: drag ? null : snapHover,
     recording: recordingDraw(rowOf),
-    auto: autoEdit.draw(rows), tempo: tempoEdit.draw(rows),
+    auto: autoEdit.draw(rows), tempo: tempoEdit.draw(rows), plan: planEdit.draw(rows),
     picture: picEdit.draw(rows), rulerTc: picEdit.rulerTc(),
     xfades: xfades.flatMap((x) => { const row = rowOf.get(x.b.span.t); return row === undefined ? [] : [{ row, s: x.s, e: x.e, lin: x.lin }]; }),
     strip: stripDraw(rowOf),
     // Bars an agent changed that nobody kept or reverted yet (ui/AgentBar.tsx), in the agent's color.
     tints: canEdit() ? recentAgentEdits().flatMap((e) => editPlaces(model.doc, model, e).flatMap((x) => {
-      const row = rowOf.get(x.track); return row === undefined ? [] : [{ row, s: x.s, e: x.e, color: personColor(e.by) }];
+      const row = rowOf.get(x.track); return row === undefined || x.whole ? [] : [{ row, s: x.s, e: x.e, color: personColor(e.by) }];
     })) : [],
     quant: quantDraw(rows),
     range: st.range ? { s: st.range.s, e: st.range.e, rows: rows.flatMap((r, i) => (r.kind === "track" && st.range!.tracks.includes(r.trackId) ? [i] : [])) }
@@ -2156,10 +2233,36 @@ function afterFrame() {
 }
 /** Playing or not, as last put in the feedback trace. */
 let tracedPlay = false;
+/**
+ * What an agent added and is still building plays muted (tracks) or bypassed (plug-ins) for this person until it's
+ * done (Leo 2026-11-30, ../agentHold.ts). Read again when the project changes and every second while an agent works;
+ * true when that changed what's heard.
+ */
+function readHeld(): boolean {
+  const now = Date.now();
+  const busy = anyAgentWorking() || agentsNow().some((a) => now - a.at <= 10_000);
+  const next = busy || st.held.key ? heldByAgents(model, project, now) : NOTHING_HELD;
+  if (next.key === st.held.key) return false;
+  st.held = next;
+  bridge.held = new Set(next.slots.keys());
+  dirtyEngine = true;
+  return true;
+}
+setInterval(() => { if (readHeld()) { dirtyModel = true; ui.bump(); invalidate(); } }, 1000);
+/**
+ * The project as it's heard: without an agent's edit while its card's Before is on (take A), made again when the
+ * project changed since. The engine and the plug-ins both play it (Leo 2026-11-30, "not sure if before after
+ * works": plug-in settings an agent changed kept playing their new values on Before).
+ */
+function heardModel(): Model {
+  const tried = st.tryEdit;
+  if (tried) { const at = JSON.stringify(model.doc.frontiers()); if (at !== tried.at) st.tryEdit = { ...tried, model: withoutEdit(model, tried.edit), at }; }
+  return st.tryEdit?.model ?? model;
+}
 function frame() {
   frameQueued = false;
   if (!canvas) return;
-  if (dirtyModel) bridge.sync(model, project, projectName());
+  if (dirtyModel) { if (readHeld()) ui.bump(); bridge.sync(heardModel(), project, projectName()); }
   if (dirtyModel) {
     dirtyModel = dirtyPresence = dirtyScene = false;
     if (canEdit() && !version && sessionData.settle()) return void invalidate(); // two clips in one slot (CD-35)
@@ -2192,10 +2295,7 @@ function frame() {
   if (ak !== autoSelSeen) { autoSelSeen = ak; ui.bump(); } // the Detail View shows the selected points
   if (dirtyEngine && engine.ready) {
     dirtyEngine = false;
-    // Before on an agent's edit (take A): the project without it, made again when the project changed since.
-    const tried = st.tryEdit;
-    if (tried) { const at = JSON.stringify(doc.frontiers()); if (at !== tried.at) st.tryEdit = { ...tried, model: withoutEdit(model, tried.edit), at }; }
-    engine.sync(st.tryEdit?.model ?? model, media, localPlay(), st.liveVol, st.livePan, linkFor);
+    engine.sync(heardModel(), media, localPlay(), st.liveVol, st.livePan, linkFor);
   }
   const playing = engine.playing();
   if (playing !== tracedPlay) { tracedPlay = playing; trace.event("play", { to: playing ? "start" : "stop" }); }
@@ -2205,6 +2305,7 @@ function frame() {
   if (playing) autoRec.tick(heard);
   scene.playhead = heard;
   scene.loop = st.loop; // a loop drag or the toolbar's loop fields move it without rebuilding the scene
+  scene.loopWait = st.loop.on && launcher.playing();
   if (playing && stopAt !== null && ph >= stopAt) { const back = playStart ?? ph; togglePlay(); locate(back); } // Play Selection's end
   if (playing) {
     // Follow (Pro Tools' Page or Continuous scrolling): page along when the playhead leaves the view, or keep it in the middle.
@@ -2247,8 +2348,8 @@ function frame() {
   hr.style.setProperty("--pin", `${pin?.shift ?? 0}px`);
   hr.style.setProperty("--pin-line", pin ? "var(--color-ink)" : "transparent");
   if (lr) { lr.style.setProperty("--pin", `${pin?.shift ?? 0}px`); lr.style.setProperty("--pin-line", pin ? "var(--color-ink)" : "transparent"); }
-  if (drag || autoEdit.dragging() || tempoEdit.dragging()) edgeScroll();
-  if (playing || pvAt || drag || autoEdit.dragging() || tempoEdit.dragging()) invalidate(false);
+  if (drag || autoEdit.dragging() || tempoEdit.dragging() || planEdit.dragging()) edgeScroll();
+  if (playing || pvAt || drag || autoEdit.dragging() || tempoEdit.dragging() || planEdit.dragging()) invalidate(false);
   else if (metersActive && !meterLoop) { meterLoop = true; requestAnimationFrame(meterFrame); }
 }
 
@@ -2395,6 +2496,7 @@ function meterFrame() {
 
 // Cold open (CD-84): every clip's audio, the visible ones and those nearest the playhead first.
 function openMedia() {
+  if (LISTEN) return; // the listen view plays the mix, not the tracks
   const ph = playheadTick();
   const v0 = st.scrollTick, v1 = st.scrollTick + size.w / st.pxPerTick;
   const items = new Map<string, { hash: string; distance: number; visible: boolean }>();
@@ -2636,10 +2738,13 @@ let stopAt: number | null = null;
 /** Play Selection is one pass: the arrangement loop waits while it runs and comes back when it ends or is canceled. */
 function endStopAt() { if (stopAt === null) return; stopAt = null; applyLoop(); }
 const RETURN_KEY = "daw.stopReturn";
-/** Stop returns to where play started: this browser's choice, else on in the Pro Tools keys (Control+N switches it). */
+/**
+ * Stop returns to where play started: this browser's choice (Control+N switches it), off to start in every key set
+ * (Leo 2026-11-30, "should be exact moment": Stop leaves the playhead where it stopped, Pro Tools keys too).
+ */
 function stopReturns(): boolean {
   try { const v = localStorage.getItem(RETURN_KEY); if (v) return v === "1"; } catch { /* private window */ }
-  return keySet === "pt";
+  return false;
 }
 function toggleStopReturn() {
   const on = !stopReturns();
@@ -2647,11 +2752,15 @@ function toggleStopReturn() {
   toast(on ? "Stop now returns the playhead to where play started." : "Stop now leaves the playhead where it stopped.");
   ui.bump();
 }
-/** Where a Stop leaves the playhead. */
-const stopPlace = () => (stopReturns() && playStart !== null ? playStart : playheadTick());
+/**
+ * Where a Stop leaves the playhead: where it is shown and heard at that moment (heardTick), not the engine's own
+ * position, which runs ahead of what's heard by the output latency (more with Bluetooth), so the playhead jumped.
+ */
+const stopPlace = () => (stopReturns() && playStart !== null ? playStart : heardTick());
 /** A Play waiting for the start of long files to be read from disk (Engine.cue); a Stop or a second Play drops it. */
 let cueing: object | null = null;
 function play() {
+  if (LISTEN) { LISTEN.play(); return; }
   stopClipPreview(); // the transport takes over from a Clip FX preview
   if (!engine.ready || cueing) return;
   if (!engine.started) engine.start();
@@ -2699,9 +2808,11 @@ function frameLaunches(playing: boolean) {
 }
 /** What this browser alone hears: solo, the auditioned take, launched Session clips from `pos` on. */
 function localPlay(pos = engine.playing() ? engine.position() : model.ticksToFrames(st.stopTick)): LocalPlayState {
-  return { solo: st.solo, audition: st.audition, launch: { pieces: launcher.pieces(pos), cuts: launcher.cuts() }, notesOver: st.notesOver?.map ?? null };
+  return { solo: st.solo, audition: st.audition, launch: { pieces: launcher.pieces(pos), cuts: launcher.cuts() }, notesOver: st.notesOver?.map ?? null,
+    held: st.held.tracks.size ? new Set(st.held.tracks.keys()) : undefined };
 }
 function stop() {
+  if (LISTEN) { LISTEN.pause(); return; }
   ownTransport();
   cueing = null;
   locating = null;
@@ -2727,6 +2838,7 @@ function playFromCursor() {
   play();
 }
 function togglePlay() {
+  if (LISTEN) { LISTEN.toggle(); return; }
   if (cueing) { cueing = null; return; }
   locating = null;
   if (!engine.playing()) { playFromCursor(); return; }
@@ -2758,6 +2870,7 @@ function showTick(t: number) {
  */
 let locating: object | null = null;
 function locate(tick: number) {
+  if (LISTEN) { LISTEN.seek(model.ticksToFrames(Math.max(0, tick)) / model.rate()); return; }
   st.stopTick = Math.max(0, tick);
   endStopAt();
   locating = null;
@@ -2783,8 +2896,9 @@ function locate(tick: number) {
   invalidate(false);
 }
 function applyLoop() {
-  // Launched clips keep their own loops, so the arrangement loop waits until Back to Arrangement.
-  engine.setLoop(st.loop.on && st.loop.e > st.loop.s && !launcher.active() && stopAt === null, model.ticksToFrames(st.loop.s), model.ticksToFrames(st.loop.e));
+  // Launched clips keep their own loops, so the arrangement loop waits while one plays; tracks the
+  // Session only left off the arrangement don't stop it (Leo 2026-11-30, "loop suddenly stopped working").
+  engine.setLoop(st.loop.on && st.loop.e > st.loop.s && !launcher.playing() && stopAt === null, model.ticksToFrames(st.loop.s), model.ticksToFrames(st.loop.e));
   invalidate(false);
 }
 
@@ -2915,15 +3029,17 @@ let clockChosen = false;
 // Where you were (Leo 2026-10-27: a reload puts you back): view, playhead, loop,
 // selection and panels, this browser's per project. Saved as the page goes away.
 function saveView() {
+  if (LISTEN) return; // the listen view keeps the editor's view as it was
   const { view, scrollTick, pxPerTick, scrollY, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock } = st;
   // While playing, where it plays now: Preview of a version (a reload) then opens at the same spot, for an A/B.
-  const stopTick = engine.playing() ? playheadTick() : st.stopTick;
+  const stopTick = engine.playing() ? heardTick() : st.stopTick;
   try { localStorage.setItem(VIEW_KEY, JSON.stringify({ view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock })); } catch { /* private window */ }
 }
 addEventListener("pagehide", saveView);
 document.addEventListener("visibilitychange", () => { if (document.hidden) saveView(); });
 /** Track heights, the armed track and where you were, this browser's for the project. */
 function restoreView() {
+  if (LISTEN) { st.clock = "time"; clockChosen = true; return; } // comments' places in minutes and seconds, as the mix
   try { for (const [k, v] of JSON.parse(localStorage.getItem(HEIGHTS_KEY) ?? "[]")) st.heights.set(k, v); } catch { /* private window */ }
   try { st.armed = localStorage.getItem(ARMED_KEY); } catch { /* private window */ }
   try { for (const id of JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? "[]")) if (typeof id === "string") st.hidden.add(id); } catch { /* private window */ }
@@ -3031,7 +3147,7 @@ async function beginRecording(origin: string) {
   // Loop recording (Pro Tools, Logic, Ardour): with Loop on, each pass round
   // the loop becomes a take on its own lane; a play that starts after the loop
   // runs straight on, as playback does.
-  const looping = st.loop.on && st.loop.e > st.loop.s && !launcher.active();
+  const looping = st.loop.on && st.loop.e > st.loop.s && !launcher.playing();
   play();
   rec.tick0 = playheadTick();
   rec.loop = looping && rec.tick0 < st.loop.e ? { s: model.ticksToFrames(st.loop.s), e: model.ticksToFrames(st.loop.e) } : null;
@@ -3440,6 +3556,11 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     if (tempoEdit.down(h.row!, h.tick, x, y, ev)) { canvasEl.setPointerCapture(ev.pointerId); dragStarted(() => tempoEdit.cancel()); }
     return;
   }
+  if (row?.kind === "plan") {
+    if (planEdit.down(h.row!, h.tick, x, y, ev)) { canvasEl.setPointerCapture(ev.pointerId); dragStarted(() => planEdit.cancel()); }
+    return;
+  }
+  if (st.planSel) { st.planSel = null; scene.plan = planEdit.draw(rows); }
   if (st.tempoSel) { st.tempoSel = null; scene.tempo = tempoEdit.draw(rows); }
   if (st.autoSel) autoEdit.clearSel();
   if (row?.kind === "picture") { locate(snap(h.tick)); return; } // a click on the filmstrip shows that frame
@@ -3662,6 +3783,11 @@ function onMove(ev: PointerEvent) {
   }
   if (tempoEdit.dragging()) {
     const text = tempoEdit.move(canvas.hit(scene, view(), x, y).tick, x, y, ev.shiftKey);
+    if (text) info.drag(text);
+    return;
+  }
+  if (planEdit.dragging()) {
+    const text = planEdit.move(canvas.hit(scene, view(), x, y).tick, x, y, ev.shiftKey);
     if (text) info.drag(text);
     return;
   }
@@ -3985,6 +4111,7 @@ function cancelDrag() {
 canvasEl.addEventListener("pointerup", () => {
   if (autoEdit.dragging()) { autoEdit.up(); dragEnded(); info.drag(""); return; }
   if (tempoEdit.dragging()) { tempoEdit.up(); dragEnded(); info.drag(""); return; }
+  if (planEdit.dragging()) { planEdit.up(); dragEnded(); info.drag(""); return; }
   const d = drag;
   drag = null;
   dragEnded();
@@ -4147,6 +4274,7 @@ function hoverText(h: Hit, x: number, y: number): string {
   if (qh) return qh;
   if (row?.kind === "auto") return autoEdit.hoverText(h.row!, h.tick, x, y);
   if (row?.kind === "tempo") return tempoEdit.hoverText(h.row!, h.tick, x, y);
+  if (row?.kind === "plan") return planEdit.hoverText(h.row!, h.tick, x, y);
   if (row?.kind === "picture") return model.video() ? `Picture ${pic.tc(picEdit.secOf(h.tick))}: click to see this frame · right-click for the picture track's menu` : "";
   const c = h.clip;
   if (!c) return row?.kind === "lane" ? "Take lane: double-click to use this take here" : row && edit ? "Drag to select time on these tracks · drop or paste audio files here · right-click for more" : "";
@@ -4171,7 +4299,7 @@ function hoverText(h: Hit, x: number, y: number): string {
   }
 }
 canvasEl.addEventListener("pointermove", (ev) => {
-  if (autoEdit.dragging() || tempoEdit.dragging()) return;
+  if (autoEdit.dragging() || tempoEdit.dragging() || planEdit.dragging()) return;
   info.drag(dragText());
   if (drag) return;
   const { x, y } = local(ev);
@@ -4212,6 +4340,7 @@ canvasEl.addEventListener("dblclick", (ev) => {
   if (h.area === "play" && st.loop.e > st.loop.s && h.tick >= st.loop.s && h.tick <= st.loop.e) { toggleLoop(); return; }
   if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "auto") { autoEdit.dblclick(h.row, x, y); return; }
   if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "tempo") { tempoEdit.dblclick(h.row, h.tick, x, y); return; }
+  if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "plan") { planEdit.dblclick(h.row, h.tick, x, y, ev.shiftKey); return; }
   // A clip (not a take): its Clip View, even with Track View showing or the Detail View hidden.
   if (h.area === "lane" && h.clip && (h.part === "body" || h.part === "select") && !(h.row !== null && rows[h.row]?.kind === "lane")) {
     st.fx = false; st.process = false; st.detailHidden = false;
@@ -5023,6 +5152,7 @@ let clickedDetail = false;
 addEventListener("pointerdown", (e) => { clickedDetail = !!(e.target as Element | null)?.closest?.("#bottom"); }, { capture: true });
 function deleteSelection() {
   if (tempoEdit.deleteSelected()) return;
+  if (planEdit.clearSel()) return;
   if (autoEdit.deleteSelected()) return;
   const t = fxTrack();
   if (t && st.fxSel.length) { model.removeUnits(t.id, st.fxSel); st.fxSel = []; ui.bump(); return; } // Track View's devices
@@ -6162,6 +6292,7 @@ commands.push(
   { id: "automation", label: "Show or Hide Automation", group: "View", keys: ["A"], run: () => ctx.act.toggleAuto(), viewer: true },
   { id: "auto-follows", label: "Automation Follows Edit", group: "Edit", keys: [], run: () => toggleFollows() },
   { id: "tempo-track", label: "Show or Hide Tempo Track", group: "View", keys: [], run: () => tempoEdit.toggle(), viewer: true },
+  { id: "plan-row", label: "Show or Hide Plan", group: "View", keys: [], run: () => planEdit.toggle(), viewer: true },
   { id: "write-sel", label: "Write Current Value to Selection", group: "Edit", keys: [], run: () => { autoEdit.writeToSelection(); },
     enabled: () => !!st.autoSel && st.autoSel.e > st.autoSel.s },
   { id: "mono", label: "Mono (only you hear it)", group: "Transport", keys: [], run: () => ctx.act.toggleMono(), viewer: true },
@@ -6402,9 +6533,10 @@ const MENU_WORDS: Record<string, Pick<Command, "menuLabel" | "checked">> = {
   "automation": { menuLabel: () => (st.autoShow ? "Hide Automation" : "Show Automation") },
   "auto-follows": { checked: () => st.autoFollows },
   "tempo-track": { menuLabel: () => (tempoEdit.shown() ? "Hide Tempo Track" : "Show Tempo Track") },
+  "plan-row": { menuLabel: () => (planEdit.shown() ? "Hide Plan" : "Show Plan") },
   "detail-view": { menuLabel: () => (st.detailHidden ? "Show Detail View" : "Hide Detail View") },
   "overview": { menuLabel: () => (overviewOn ? "Hide Overview" : "Show Overview") },
-  "clip-launcher": { menuLabel: () => (launcherShown({ ...st, view: "arrange" }, sessionData.scenes().length) ? "Hide Clip Launcher" : "Show Clip Launcher") },
+  "clip-launcher": { menuLabel: () => (launcherShown({ ...st, view: "arrange" }) ? "Hide Clip Launcher" : "Show Clip Launcher") },
   "detail": { menuLabel: () => (st.fx ? "Show Clip View" : "Show Track View") },
   "detail-expand": { menuLabel: () => (st.rollExpanded ? "Collapse Clip View" : "Expand Clip View") },
   "view": { menuLabel: () => (st.view === "session" ? "Show Arrangement View" : "Show Session View") },
@@ -6570,6 +6702,8 @@ const keysTaken = (t: HTMLElement, ev: KeyboardEvent) => {
   if (t.closest("#browser-list") && !t.closest("[role=dialog], [role=menu]")) {
     return /^(Arrow|Page)|^(Home|End|Enter|ContextMenu)$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey
       || (ev.key === "F10" && ev.shiftKey)
+      // On a project, Delete (and Cmd+Delete) moves it to Trash (ui/Browser.tsx)
+      || (/^(Delete|Backspace)$/.test(ev.key) && !ev.altKey && !ev.shiftKey && !!t.closest("#browser-list[data-project-row]"))
       // On a plug-in, 1-5 and 0 put it in a collection (ui/Collections.tsx)
       || (/^[0-5]$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey && !!t.closest("#browser-list[data-plugin-row]"));
   }
@@ -6632,6 +6766,8 @@ addEventListener("blur", () => { space = null; setCursor(); });
 // A reviewer's keys: play, move, zoom and the picture; nothing that opens the project's tools.
 const REVIEW_KEYS = new Set(["start", "back", "forward", "loop", "select-all", "deselect", "nudge-frame-left", "nudge-frame-right", "taller", "shorter",
   "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "fit", "picture-window", "go-tc", "clock", "info-help", "shortcuts", "play-sel", "section-prev", "section-next", "cut-prev", "cut-next", "comment-next", "comment-prev", "follow", "wave-up", "wave-down"]);
+// The listen view's keys: Space plays (transport), the rest moves between comments; nothing edits.
+const LISTEN_KEYS = new Set(["comment-next", "comment-prev", "shortcuts", "info-help"]);
 // What only means something on the timeline; the Session View has its own keys (sessionKey).
 const ARRANGE_ONLY = new Set(["center-playhead", "cut", "copy", "paste", "duplicate", "split", "heal", "crossfade", "fade-in", "fade-out", "remove-crossfade", "gain-up", "gain-down", "delete-time", "insert-time", "delete", "select-all", "deselect",
   "nudge-left", "nudge-right", "clip-prev", "clip-next", "nudge-frame-left", "nudge-frame-right", "spot", "hit-next", "hit-prev", "hit-extend", "hit-extend-back", "track-up", "track-down", "taller", "shorter", "fold",
@@ -6649,6 +6785,7 @@ function canRun(c: Command): boolean {
   if (dragging()) return false; // no undo or edits in the middle of a drag (N4)
   if (st.view === "session" && ARRANGE_ONLY.has(c.id)) return false;
   if ((!c.viewer && !canEdit()) || (c.enabled && !c.enabled())) return false;
+  if (LISTEN) return LISTEN_KEYS.has(c.id);
   return !REVIEW || REVIEW_KEYS.has(c.id);
 }
 addEventListener("keydown", (ev) => {
@@ -6775,6 +6912,7 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
   if (h.area !== "lane") return rulerMenu(h.tick);
   const row = h.row !== null ? rows[h.row] : null;
   if (row?.kind === "tempo") return tempoEdit.menu(h.tick, x, y);
+  if (row?.kind === "plan") return planEdit.menu(h.tick, x, y);
   if (row?.kind === "auto" && row.laneId) return laneMenu(row.trackId, row.laneId as AutoTarget, h.tick);
   if (row?.kind === "picture") return picEdit.menu();
   if (row && row.kind !== "master" && !menuProbe) st.selectedTrack = row.trackId;
@@ -8207,7 +8345,7 @@ function traceBridge() {
 bridge.onChange = () => {
   // Chains switching on or off change what the engine plays; the rest is panel and header text.
   const now = `${bridge.state}|${[...bridge.chains.values()].map((c) => c.slots.map((s) => s.status).join()).join()}`;
-  if (now !== lastBridge) { lastBridge = now; dirtyEngine = true; bridge.sync(model, project, projectName()); traceBridge(); }
+  if (now !== lastBridge) { lastBridge = now; dirtyEngine = true; bridge.sync(heardModel(), project, projectName()); traceBridge(); }
   ui.bump();
   invalidate(false);
 };
@@ -8245,7 +8383,7 @@ function showBootProgress(boot: HTMLElement, p: OpenProgress | null) {
 if (engine.module()) bridge.attach(engine.module()!);
 // A browser paired before reconnects by itself on every load (it needs the
 // engine, so after attach); the first time is the user's click.
-if (!REVIEW && localStorage.getItem("daw.bridge")) void bridge.connect(true);
+if (!REVIEW && !LISTEN && localStorage.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 // The page's own loader (arrange.html, ./boot.ts) stays until the project's plug-ins have loaded (in the Mac app,
 // ./openWait.ts), then the whole arrangement shows at once.
@@ -8360,11 +8498,11 @@ const menuBar = (() => {
     setTimeout(() => document.getElementById(section)?.scrollIntoView({ block: "nearest" }), 100);
   };
   const panel = panelOn;
-  const showPanel = (p: "comments" | "history", tab: "comments" | "notes" | "undo" | "versions") => {
+  const showPanel = (p: "comments" | "history", tab: "chat" | "pins" | "notes" | "undo" | "versions") => {
     if (!collab) return;
     if (panel(p, tab)) { collab.closePanel(); return; }
     if (collab.panel !== p) collab.togglePanel(p);
-    if (p === "comments") collab.setCommentsTab(tab as "comments" | "notes"); else collab.setHistoryTab(tab as "undo" | "versions");
+    if (p === "comments") collab.setCommentsTab(tab as "chat" | "pins" | "notes"); else collab.setHistoryTab(tab as "undo" | "versions");
   };
   const fileActions = {
     newProject: () => {
@@ -8464,7 +8602,8 @@ const menuBar = (() => {
       { title: "View", items: [
         cmdItem("view"), cmdItem("clip-launcher"), cmdItem("detail-view"), cmdItem("detail"), cmdItem("detail-expand"), cmdItem("overview"),
         act("view:browser", st.sidebar ? "Hide Browser" : "Show Browser", () => ctx.act.toggleSidebar()), "-",
-        act("view:comments", panel("comments", "comments") ? "Hide Comments" : "Show Comments", () => showPanel("comments", "comments"), { enabled: !!collab }),
+        act("view:comments", collab?.panel === "comments" && collab.commentsTab !== "notes" ? "Hide Comments" : "Show Comments",
+          () => showPanel("comments", collab?.commentsTab === "pins" ? "pins" : "chat"), { enabled: !!collab }),
         act("view:notes", panel("comments", "notes") ? "Hide Notes" : "Show Notes", () => showPanel("comments", "notes"), { enabled: !!collab && !REVIEW }),
         act("view:versions", panel("history", "versions") ? "Hide Version History" : "Show Version History", () => showPanel("history", "versions"), { enabled: !!collab && !REVIEW }),
         cmdItem("undo-history", { enabled: !!collab && !REVIEW }), "-",
@@ -8598,7 +8737,7 @@ function browserMenus(inWin = false): MenuEntry[] {
 (window as unknown as { __arrange: unknown }).__arrange = {
   get model() { return model; }, get undo() { return undo; }, get media() { return media; }, get pipe() { return pipe; }, engine, st, get sync() { return sync; }, rec, bridge, midi, fxPanel, drops,
   get session() { return ctx.session; }, canvas: () => canvas, act: ctx.act, get autoEdit() { return autoEdit; }, commit,
-  get pic() { return pic; }, get picEdit() { return picEdit; }, get tempoEdit() { return tempoEdit; }, quantize: quantizeApi, project: () => project,
+  get pic() { return pic; }, get picEdit() { return picEdit; }, get tempoEdit() { return tempoEdit; }, get planEdit() { return planEdit; }, zoomTo, quantize: quantizeApi, project: () => project,
   copy: ctx.copy,
   reviewLag: () => reviewLag,
   /** Tests: Commit Track, Consolidate and Render with Plug-in as their commands run them (in the window the app makes them). */
@@ -8745,6 +8884,7 @@ const collabHooks = (): Parameters<typeof mountCollab>[0] => ({
   },
 });
 collab = await mountCollab(collabHooks());
+if (LISTEN) collab?.showChat(); // the listen view opens on the project's Chat
 if (albumMix()?.project === project) collab?.openShare("review");
 invalidate();
 sweepExportFiles();
@@ -9133,7 +9273,7 @@ async function switchProject(id: string, push = true) {
     setTimeout(() => { if (!switching) { st.loading = false; ui.bump(); } }, 4000);
   };
   // A take, an export, an import or a Commit still writing into this project: the page loads instead (it asks first).
-  if (REVIEW || version || rec.on || rec.saving || exporting || importing || sendingReviews || committing.size) { load(); return; }
+  if (REVIEW || LISTEN || version || rec.on || rec.saving || exporting || importing || sendingReviews || committing.size) { load(); return; }
   switching = true;
   // A switch that never finishes (Leo 2026-11-28, "it hangs": a step waited for ever, the page idle under the loader)
   // loads the project's page instead, as a reload opens it from scratch.
@@ -9184,9 +9324,10 @@ async function switchProject(id: string, push = true) {
     autoRec = newAutoRec();
     autoEdit = newAutoEdit();
     tempoEdit = newTempoEdit();
+    planEdit = newPlanEdit();
     pic = newPic();
     picEdit = newPicEdit();
-    Object.assign(ctx, { model, sync, undo, media, picture: { track: pic, edit: picEdit }, tempo: tempoEdit, session: newSession() });
+    Object.assign(ctx, { model, sync, undo, media, picture: { track: pic, edit: picEdit }, tempo: tempoEdit, plan: planEdit, session: newSession() });
     Object.assign(st, freshState(), { loading: true });
     clockChosen = false;
     restoreView();

@@ -54,6 +54,8 @@ public:
     HWND hwnd() const { return hwnd_; }
     // Loads the page again (a newer Togeda is being served).
     void reloadPage();
+    // A browser's Open in Togeda (togeda-bridge://open/p/<id>): that page ("/p/<id>"), the open project saved first.
+    void openPage(const std::string& path);
     // Tells the page that an update is downloaded (its bar shows Restart).
     void updateReady(const std::string& version);
     // Runs one of the page's menu commands (Jump List's New Project); kept until the page has loaded.

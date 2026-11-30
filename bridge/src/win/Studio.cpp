@@ -235,6 +235,12 @@ void Studio::reloadPage() {
     if (impl_->web) impl_->web->Reload();
 }
 
+void Studio::openPage(const std::string& path) {
+    const std::string to = impl_->origin + path;
+    if (!impl_->web) { impl_->url = to; return; }  // not built yet: the window starts there
+    flushThen([this, to] { if (impl_->web) impl_->web->Navigate(w(to).c_str()); });
+}
+
 void Studio::updateReady(const std::string& version) { impl_->event({{"t", "updateReady"}, {"version", version}}); }
 
 void Studio::command(const std::string& id) {

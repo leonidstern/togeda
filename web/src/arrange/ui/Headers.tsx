@@ -20,6 +20,7 @@ import { inputPair, pairName, MIC } from "../inputs";
 import { PictureRow } from "./Picture";
 import { Activator, BackToArrangement, Meter, PanBox, SoloButton, VolumeBox, type Col } from "./Session";
 import { REVIEW, reviewTitle } from "../../review/data";
+import { scaleName } from "../midiTools";
 
 export function Headers() {
   const app = useApp();
@@ -87,6 +88,7 @@ export function Headers() {
             : r.kind === "master" ? <MasterRow key="master" r={r} auto={onTrack.get("master")} />
             : r.kind === "picture" ? <PictureRow key="picture" r={r} />
             : r.kind === "tempo" ? <TempoRow key="tempo" r={r} />
+            : r.kind === "plan" ? <PlanRow key="plan" r={r} />
             : r.kind === "auto" ? <AutoRow key={r.key} r={r} />
             : !byId.has(r.trackId) ? null
             : REVIEW ? <ReviewMixRow key={r.key} r={r} t={byId.get(r.trackId)!} />
@@ -159,6 +161,30 @@ function TempoRow({ r }: { r: Row }) {
           <span className="text-xs text-text2 whitespace-nowrap tabular-nums" data-tempo-here>{Number(bpm.toFixed(2))} BPM · {n}/{d}</span>
         </div>
         <span className="text-xs text-text3 leading-[1.3]">{canEdit() ? "Double-click the line to add a tempo change, the top strip a time signature" : "Tempo and time signature changes"}</span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The Plan row's header (../planEdit.ts): Claude's color and Plan, and the key when the project has one. No pickers
+ * (Leo 2026-11-30, "go b" on the simpler row): Tension only, snapping from the sections.
+ */
+function PlanRow({ r }: { r: Row }) {
+  const app = useApp();
+  const { model, act } = app;
+  useShared(app.ui, () => JSON.stringify(model.scale()));
+  const sc = model.scale();
+  const menu = (e: { clientX: number; clientY: number }) => act.openMenu(e.clientX, e.clientY, app.plan.menu(app.playhead(), -1, -1));
+  return (
+    <div className={cx(th, "plan border-line bg-side select-none")} style={{ top: r.y, height: r.h }} data-track="plan"
+      onContextMenu={(e) => { e.preventDefault(); menu(e); }}>
+      <div className={strip} style={{ background: app.personColor("Claude") }} />
+      <div className="body flex-1 min-w-0 pl-2 pr-2 pt-1 pb-1 flex flex-col gap-1">
+        <div className="h-ctl-xs flex-none flex items-center gap-2 min-w-0">
+          <span className="name text-sm font-medium whitespace-nowrap">Plan</span>
+          {sc && <span className="text-xs text-text2 whitespace-nowrap" data-plan-key>{scaleName(sc)}</span>}
+        </div>
       </div>
     </div>
   );
@@ -359,7 +385,14 @@ function rowSig(app: ReturnType<typeof useApp>, t: Track, r: Row, auto?: Row): s
   return [model.trackStamp(), r.key, r.y, r.h, auto ? `${auto.key}:${auto.laneId}:${auto.h}` : "", t.lanes.length,
     app.selectedTracks().includes(id), st.selectedTrack === id, fx, ins, st.liveVol.get(id) ?? "", st.livePan.get(id) ?? "",
     st.takesShown.has(id), st.renaming === id, st.closedGroups.has(id), st.solo.has(id), st.armed === id,
-    st.autoMode.get(id) ?? "", app.canEdit(), bridgeSig(bridge, id), app.trackColor(t)].join("|");
+    st.autoMode.get(id) ?? "", app.canEdit(), bridgeSig(bridge, id), app.trackColor(t), heldBy(st, id)].join("|");
+}
+/** The agent still building this track (muted for now) or a plug-in it added here (bypassed for now): ../agentHold.ts. */
+function heldBy(st: ReturnType<typeof useApp>["st"], id: string): string {
+  const t = st.held.tracks.get(id);
+  if (t) return `t:${t}`;
+  for (const [k, by] of st.held.slots) if (k.startsWith(`${id}|`)) return `s:${by}`;
+  return "";
 }
 /** The plug-in host's part of a header: its state, this track's chain and the plug-ins it knows. */
 function bridgeSig(bridge: ReturnType<typeof useApp>["bridge"], id: string): string {
@@ -466,6 +499,15 @@ const TrackRow = memo(function TrackRow({ r, t, grab, dragging, auto }: { r: Row
             {/* Pro Tools' Make Inactive: the header greys out; the chip says why it's silent. */}
             {t.off && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap text-text2" data-inactive={t.id}
               data-info="Inactive: plays nothing and its plug-ins don't run, for everyone · right-click the header: Make Active">Inactive</span>}
+            {/* Something an agent added and is still building (Leo 2026-11-30): quiet for you until it's done. */}
+            {(() => {
+              const h = heldBy(st, t.id);
+              if (!h) return null;
+              const who = h.slice(2), track = h.startsWith("t:");
+              return <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px text-text2" data-held={t.id}
+                data-info={track ? `New from ${who}: muted for you while ${who} works on it, back on when it's done` : `A plug-in ${who} added: off for you while ${who} works on it, on when it's done`}>
+                {track ? `Muted while ${who} works` : `New plug-in off while ${who} works`}</span>;
+            })()}
             {/* MIDI and audio tracks hold different clips (Leo 2026-11-28): the chip says which this is. */}
             {t.midi && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-midi-track={t.id}
               data-info="MIDI track: holds MIDI clips (notes) and plays them through its instrument · audio goes on audio tracks">MIDI</span>}

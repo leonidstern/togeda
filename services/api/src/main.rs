@@ -267,6 +267,7 @@ async fn main() -> std::io::Result<()> {
             "/v1/projects/{id}/reviews",
             get(reviews::list).post(reviews::create),
         )
+        .route("/v1/projects/{id}/mix", get(reviews::newest_mix))
         .route(
             "/v1/projects/{id}/reviewers/{rid}",
             patch(reviews::patch_reviewer),

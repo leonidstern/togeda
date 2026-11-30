@@ -464,6 +464,7 @@ static CGFloat panelHeight(CGFloat top) {
     BOOL _trusted;
     BOOL _pairAnother;
     BOOL _openedByLink;
+    NSString* _linkPath;  // Open in Togeda's project page, for the window once it's made
     BOOL _shownForTab, _shownForProblem;
     PanelDot _iconState;
     int _iconLevel;
@@ -488,7 +489,22 @@ static CGFloat panelHeight(CGFloat top) {
                                                       andEventID:kAEGetURL];
 }
 
+// A project's page from a browser's Open in Togeda (the listen view, web/src/arrange/ui/Listen.tsx):
+// togeda-bridge://open/p/<project id> is "/p/<id>"; anything else is nil.
+static NSString* projectPathIn(NSString* link) {
+    NSURL* u = link ? [NSURL URLWithString:link] : nil;
+    if (!u || ![u.host isEqualToString:@"open"] || u.pathComponents.count != 3 || ![u.pathComponents[1] isEqualToString:@"p"]) return nil;
+    NSString* project = u.pathComponents[2];
+    if (project.length != 36 || ![[NSUUID alloc] initWithUUIDString:project]) return nil;
+    return [@"/p/" stringByAppendingString:project.lowercaseString];
+}
+
 - (void)openLink:(NSAppleEventDescriptor*)event withReply:(NSAppleEventDescriptor*)reply {
+    if (NSString* path = projectPathIn([event paramDescriptorForKeyword:keyDirectObject].stringValue)) {
+        if (_studio) { [_studio openPath:path]; [self showStudio:nil]; }
+        else _linkPath = path;  // a cold start: the window opens there (applicationDidFinishLaunching)
+        return;
+    }
     _openedByLink = YES;  // the page only needs Bridge running; the window comes up when it waits for the code
 }
 
@@ -667,6 +683,8 @@ static CGFloat panelHeight(CGFloat top) {
             [_webUpdater serving:web];  // older downloads go
         }
     }
+    if (_linkPath && _studio) [_studio openPath:_linkPath];  // the window shows below, as when the app is opened
+    _linkPath = nil;
     [self offerPendingOpens];  // song files that opened the app
     if (test && _studio) {
         tbStartTestControl(atoi(getenv("DAW_TEST_CONTROL")), _studio, self);

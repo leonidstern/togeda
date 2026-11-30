@@ -158,6 +158,24 @@ function useVideoHost(on: boolean) {
 }
 
 /**
+ * The last play's dropped frames or sync slip, on the picture at the edge away from the timecode overlay, so
+ * the picture never moves for it (Leo 2026-11-30). A click goes where it started; the next play clears it.
+ */
+function PassLine() {
+  const app = useApp();
+  useSignal(app.ui);
+  const pic = app.picture.track;
+  if (!pic.lastPass) return null;
+  return (
+    <Button data-picture-pass className={cx("absolute left-1 right-1 z-[1] w-fit max-w-[calc(100%-8px)] px-1 rounded-1 border-0 bg-black/70 text-orange text-xs leading-[1.4] text-left whitespace-normal",
+      pic.overlay.on && pic.overlay.top ? "bottom-1" : "top-1")}
+      data-info="Frames the picture dropped or fell behind in the last play. Click to go where it started." onPress={() => app.picture.edit.goToPass()}>
+      {pic.passText()}
+    </Button>
+  );
+}
+
+/**
  * The timecode over the picture, as this person set it (Timecode Overlay in
  * the picture window's menu): top or bottom, three sizes in parts of the
  * picture's height, a box from none to black, the song position under it.
@@ -237,8 +255,8 @@ export function PictureWindow() {
   const aspect = v.w && v.h ? v.w / v.h : 16 / 9;
   // As wide as fits: the screen's width, and its height with the title bar.
   // The wide title bar (26 px) only when the width it allows is 560 or more, after the screen's width.
-  // The dropped-frames line, when there is one, is a row more (about 18 px).
-  const more = pic.lastPass ? 18 : 0, bar = (w: number) => barH(w) + more;
+  // The dropped-frames line sits on the picture (PassLine), so it never moves or shrinks it.
+  const bar = barH;
   // Its room: under the toolbar and left of the comments or history panel (300 px) when it's open, so the
   // window never covers the Comment buttons or the comment being written (it did, PR 378's test round).
   // Filling the screen (a title-bar double-click) takes the whole window.
@@ -248,10 +266,9 @@ export function PictureWindow() {
   const roomW = zoomed ? innerWidth : Math.max(1, innerWidth - side), roomH = innerHeight - top;
   // As wide as fits: the room's width, and its height with the title bar.
   // The wide title bar (26 px) only when the width it allows is 560 or more, after the room's width.
-  // The dropped-frames line, when there is one, is a row more (about 18 px).
   const maxIn = (W: number, H: number) => {
-    const wide = Math.min(W, (H - 26 - more) * aspect);
-    return Math.max(1, wide >= 560 ? wide : Math.min(W, (H - 52 - more) * aspect, 559));
+    const wide = Math.min(W, (H - 26) * aspect);
+    return Math.max(1, wide >= 560 ? wide : Math.min(W, (H - 52) * aspect, 559));
   };
   const maxW = maxIn(roomW, roomH);
   // At least 200 px wide, unless the room can't fit that (a tall picture in a short window).
@@ -310,11 +327,11 @@ export function PictureWindow() {
         {!REVIEW && <Button className={cx(small, "bg-seg text-text")} onPress={() => pic.setMode("dock")}>Dock</Button>}
         <WindowMenuButton />
         <Button aria-label="Hide the picture window" className={cx(small, "bg-seg text-text")} onPress={() => pic.setMode("hidden")}>Hide</Button>
-        {pic.lastPass && <span className="basis-full text-orange whitespace-normal" data-picture-pass>{pic.passText()}</span>}
       </div>
       <div ref={host} data-picture-host onContextMenu={onMenu} className="relative bg-black [container-type:size]" style={{ height: w / aspect }}>
         <span data-picture-outside className="absolute inset-x-2 top-1/2 -translate-y-1/2 text-center text-white font-medium text-base leading-[1.4] pointer-events-none" />
         <TcOverlay />
+        <PassLine />
         <PicturePins />
         {/* A 1 px mark in the corner says it sizes; every edge and corner does. */}
         <span aria-hidden className="absolute right-[3px] bottom-[3px] size-2 border-r border-b border-white/50 pointer-events-none" />
@@ -346,6 +363,7 @@ export function PictureDock() {
       <div ref={host} data-picture-host onContextMenu={onMenu} className="relative flex-1 min-h-0 [container-type:size]">
         <span data-picture-outside className="absolute inset-x-2 top-1/2 -translate-y-1/2 text-center text-white font-medium text-base leading-[1.4] pointer-events-none" />
         <TcOverlay />
+        <PassLine />
         <PicturePins />
       </div>
     </div>

@@ -32,6 +32,7 @@ import type { Session } from "../session";
 import type { PictureTrack } from "../video";
 import type { PictureEdit } from "../pictureEdit";
 import type { TempoEdit } from "../tempoEdit";
+import type { PlanEdit } from "../planEdit";
 import type { MidiControl } from "../midi/control";
 import type { CopyOnline, ReviewSender, StopSharer } from "../../ShareDialog";
 
@@ -94,7 +95,9 @@ export type LocalState = {
    * now without the edit (levels, plug-ins, tempo too, not only notes), in place and never saved; B (After) is the
    * project. `at`: the doc's frontiers it was made from, so later edits come into it too.
    */
-  tryEdit: { edit: import("../agentEdits").AgentEdit; model: Model; at: string } | null;
+  tryEdit: { edit: import("../agentEdits").AgentEdit[]; key: string; model: Model; at: string } | null;
+  /** Tracks and plug-ins an agent added and is still building: muted and bypassed for this person (../agentHold.ts). */
+  held: import("../agentHold").Held;
   stopTick: number;
   snap: string;
   /** What the arrows move by (Pro Tools' Nudge): "grid", a note ("16"), milliseconds ("10ms") or "frame". */
@@ -132,6 +135,12 @@ export type LocalState = {
   tempoShow: boolean | null;
   /** The selected tempo change's id. */
   tempoSel: string | null;
+  /** The Plan row shown (../planEdit.ts); null: shown when the project has a plan. */
+  planShow: boolean | null;
+  /** Bars selected on the Plan row (1-based, inclusive). */
+  planSel: { from: number; to: number } | null;
+  /** Asks sent to Claude from the Plan row, while it works on them (planEdit.ts PlanAsk). */
+  planAsks: { thread: string; from: number; to: number; at: number }[];
   autoShown: Map<string, AutoTarget[]>;      // lanes shown per track ("master" for Main); default Volume
   autoMode: Map<string, AutoMode>;           // my Touch or Latch per track (Pro Tools' modes); Read when unset
   autoSel: { node: string; target: AutoTarget; s: number; e: number; ids: string[] } | null; // time selection and points in one lane
@@ -271,6 +280,7 @@ export type Ctx = {
   picture: { track: PictureTrack; edit: PictureEdit };
   /** The tempo track (../tempoEdit.ts). */
   tempo: TempoEdit;
+  plan: PlanEdit;
   /** The Fades dialog (Cmd+F): ../fadePresets.ts. Changes bump `ui`. */
   fades: FadesApi;
   /** Strip Silence's panel (Pro Tools): what it would do to the selection now, its settings, Strip and Separate. */

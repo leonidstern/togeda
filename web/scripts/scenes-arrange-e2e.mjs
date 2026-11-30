@@ -1,5 +1,6 @@
 // Scenes in the arrangement (Leo 2026-11-28, Bitwig/Logic style): the clip
-// launcher sits between the track headers and the timeline on the same rows;
+// launcher, once shown (View › Show Clip Launcher; hidden by default since
+// 2026-11-30), sits between the track headers and the timeline on the same rows;
 // launching a scene plays its MIDI clips over the arrangement, greys those
 // tracks' clips and lights Back to Arrangement; a scene or a cell dragged onto
 // the timeline becomes arrangement clips with the same notes. Run on a copy
@@ -76,6 +77,10 @@ const made = await page.evaluate(() => {
   return { n, scenes: s.scenes().map((x) => x.name), clips: s.clips().filter((c) => c.notes).length };
 });
 ok("scenes made from the score's sections hold its MIDI clips", made.n >= 1 && made.clips >= midi.length * 3, JSON.stringify(made));
+// Session View stays in Session View (Leo 2026-11-30): the launcher shows only after View › Show Clip Launcher.
+await sleep(500);
+ok("no clip launcher in the arrangement until you ask for it", !(await page.$("#launcher")));
+await page.evaluate(() => { __arrange.st.launcher = true; __arrange.act.setView("session"); __arrange.act.setView("arrange"); });
 await page.waitForSelector("#launcher");
 const heads = await page.$$eval("#launcher-heads [data-launch-scene]", (els) => els.length);
 ok("the clip launcher shows beside the timeline, a column per scene", heads === made.scenes.length, `${heads}`);

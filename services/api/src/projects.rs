@@ -9,8 +9,8 @@
 //!   people only (403 `waitlist`). The relay
 //!   writes the genesis when the project first opens (CD-15).
 //! - `GET /v1/projects/{id}`: name, my role, people, invites and the link.
-//! - `PATCH /v1/projects/{id} {name?, trashed?}`: rename (editors), trash
-//!   and restore (owner, CD-95).
+//! - `PATCH /v1/projects/{id} {name?, trashed?, deleted?}`: rename (editors), trash
+//!   and restore (owner, CD-95); `deleted` empties it from Trash at once.
 //! - `POST .../members {email, role}`: adds a known user at once, else an
 //!   invite that turns into a membership when that email signs in (CD-88).
 //!   `PATCH`/`DELETE .../members/{user}`, `DELETE .../invites/{email}`.
@@ -470,6 +470,10 @@ pub async fn get(
 pub struct ProjectPatch {
     name: Option<String>,
     trashed: Option<bool>,
+    /// Empty Trash (Leo 2026-11-30): a trashed project past its 30 days now,
+    /// so the next cleanup deletes it and it can't be restored.
+    #[serde(default)]
+    deleted: bool,
 }
 
 pub async fn patch(
@@ -526,6 +530,19 @@ pub async fn patch(
         }
         notify_roles(&mut *tx, &project).await?;
         tx.commit().await?;
+    }
+    if req.deleted {
+        if !is_owner {
+            return Err(forbidden("owner only"));
+        }
+        // Only from Trash; one already past its 30 days stays as it is.
+        sqlx::query(
+            "update projects set trashed_at = now() - interval '31 days'
+             where id = $1::uuid and trashed_at > now() - interval '30 days'",
+        )
+        .bind(&project)
+        .execute(db)
+        .await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }

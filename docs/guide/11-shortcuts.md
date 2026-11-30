@@ -40,7 +40,6 @@ these change and everything else stays the same:
 | Split | Cmd+E or B | Cmd+E | Cmd+E |
 | Repeat… / Render with Plug-in… | Option+R / Option+Shift+P | none / Option+R | none / Option+R |
 | Find Track… | Cmd+Option+F | none | none |
-| Stop | back to where play started (Control+N turns this off) | stays where it stopped | stays where it stopped |
 | Strip Silence… | Cmd+U | none | Control+X (Windows: none) |
 | Mute or Unmute Clips | Control+M (Windows: Ctrl+M) | 0 | Control+M (Windows: Ctrl+M) |
 | Consolidate | Option+Shift+3 | Cmd+J | Option+Shift+3 |
@@ -230,6 +229,8 @@ to the sound from before.
 | Move or delete a section | Drag it, or Option+click it |
 | Move a section with its music | Drag it in the browser's Sections list |
 | Copy a section with its music | Option-drag it in the browser's Sections list |
+| Pick several projects | Cmd-click or Shift-click them in Projects |
+| Move picked projects to Trash | Delete (or Cmd+Delete) in Projects |
 | Draw automation freehand | Option+drag on a lane |
 | Show a clip in Clip View | Double-click the clip |
 | Rename the project | Double-click its name in the toolbar |

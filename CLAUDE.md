@@ -148,9 +148,10 @@ follow, add one line here in the same PR.
   `docs/guide/11-shortcuts.md` together.
 - Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R
   is Repeat (Render with Plug-in on Option+Shift+P; other sets keep Option+R
-  for Render), Cmd+Option+F is Find Track (Crossfade on F), and Stop returns
-  the playhead to where play started (Control+N toggles; other sets don't).
-  Point edits (split, paste, fades, trims) use the insert line while stopped.
+  for Render) and Cmd+Option+F is Find Track (Crossfade on F). Stop leaves
+  the playhead exactly where it was heard in every key set (Leo 2026-11-30,
+  "should be exact moment"); Control+N turns on Pro Tools' return to where
+  play started. Point edits (split, paste, fades, trims) use the insert line while stopped.
 - Tab switches Arrangement and Session View in every key set (Leo
   2026-11-28, "tab switch to session view"); Pro Tools' Tab to Transients is
   on Option+→ (Option+Tab still goes back). A control someone tabbed to keeps
@@ -229,9 +230,11 @@ follow, add one line here in the same PR.
   Stop row and mixer (Leo 2026-10-29).
 - Scenes in the arrangement (Leo 2026-11-28, Bitwig/Logic style, for
   auditioning agents' variant scenes): the clip launcher sits between the
-  track headers and the timeline on the same rows (ui/Launcher.tsx), shown
-  while the project has scenes unless the person hides it (View, localStorage
-  `togeda.launcher`); launching overrides those tracks (their clips grey,
+  track headers and the timeline on the same rows (ui/Launcher.tsx), hidden
+  until the person shows it (View › Show Clip Launcher, localStorage
+  `togeda.launcher`; Leo 2026-11-30, "do not show session view in arrangement
+  view"); the arrangement loop waits only while a launched clip plays (its
+  brace says so), not while tracks merely stay off the arrangement; launching overrides those tracks (their clips grey,
   Back to Arrangement); a scene's head or a cell dragged onto the timeline
   becomes arrangement clips one loop long at the drop (`Session.toArrangement`,
   one undo). MIDI tracks' slots hold MIDI clips (kind "session" + `midi`,
@@ -423,6 +426,17 @@ follow, add one line here in the same PR.
   for now", "delete"): drum clips open in the piano roll.
   MIDI *controllers* work through Togeda Bridge (not Web MIDI);
   mappings are private per user.
+- **The browser is for listening and reviewing** (Leo 2026-11-30, "browser will be now just for listening mostly or
+  reviewing", "do it" on B1-B5; plan page Xrk5tREP6Je1mqiYxmKVPX): making happens in the Togeda app. B2 built: a project
+  link in a browser opens the listen view (arrange/listen.ts, ui/Listen.tsx: the newest review mix from
+  `GET /v1/projects/{id}/mix` in an <audio>, pins, sections, the editor's Chat/Pins/Notes/Versions panel; no track
+  audio loads), Edit in Browser opens the editor (remembered per project, localStorage `togeda.editIn`; Listen in its
+  toolbar comes back), Open in Togeda is `togeda-bridge://open/p/<id>`. A dev user (local stack, tests) keeps the
+  editor first; `?listen` shows the view. Still to build: B1 the app always Native (no Playback Engine choice), B3
+  browsers stop running plug-ins (no pairing, no Places through the app, no Chrome local network), B4 the app uploads
+  a mix with each named version, Put Online and Send for Review; B5: the browser engine gets fixes only, no features.
+  Not picked (need his word): B6 new projects only in the app, B7 hiding studio tools in browsers, B8 docs leading
+  with Download.
 - **No master limiter** and nothing applied to stems or mix by default.
   Exports: 24-bit/16-bit dithered/32-bit float WAV, 48 or 44.1 kHz, M4A AAC
   256k of the mix, Tail Until Silent by default, DAWproject, plug-ins printed
@@ -820,8 +834,13 @@ follow, add one line here in the same PR.
   Togeda for Mac.)
 - Storage cleanup (Leo 2026-10-28): projects in Trash are deleted for good
   after 30 days; a blob no project references is deleted 30 days later;
-  unverified uploads after 7 days (media-jobs cleanup.rs). No "Delete
-  forever" button yet.
+  unverified uploads after 7 days (media-jobs cleanup.rs). Projects' Trash
+  (Leo 2026-11-30, "there is no delete in context menu"): Move to Trash on
+  every project you own, only-on-this-computer ones and the open one too (the
+  newest other opens), Cmd/Shift-click picks several, Delete moves them;
+  Trash's own menu has Empty Trash…, a trashed one's Restore and Delete
+  Immediately… (PATCH `deleted`: past its 30 days, so cleanup deletes it).
+  A local project's Empty Trash drops its storage, not its Music folder.
 - Clip FX Preview (Leo 2026-10-31, picks 1-4 and "playhead on clip"): as
   Pro Tools' AudioSuite Preview, it never moves the playhead (it stops the
   song only if it plays), Play, Space and Stop end it, turning it off always
@@ -1118,6 +1137,21 @@ follow, add one line here in the same PR.
   exact piece (anchor `piece`) and keep the version heard (`heard`, `togeda
   diff --comment`); an asked agent's Revert/Keep shows in the asking thread
   (TOGEDA_THREAD). Quick-word chips and several pieces in one ask: later.
+- Agent edit cards (Leo 2026-11-30, "no need to say each detail"): a card says what changed in a few words
+  (`arrange/agentSay.ts`: "Whoosh volume −9 dB", "Whoosh AUFilter: Cutoff, Resonance"), the commands behind
+  Show Steps; a track's fader or plug-in edit places the card on its clips' bars, so Listen plays them; Before
+  plays the plug-ins' old settings too (main.tsx `heardModel` feeds the engine and Bridge); a fader or plug-in edit
+  has no pin and no tint (bar-1 pile-up, "why comments cluttered here"). New from an agent (Leo 2026-11-30, "do
+  recs" 1-2): a track it adds plays muted and a plug-in it adds bypassed, for this person only, until it's done (its
+  Ask Agent run ends, else 10 s without a run; `arrange/agentHold.ts`), the header says "Muted while Claude works".
+- Chat and pins (Leo 2026-11-30, "do recs" 1-5 on the chat page, "whole project should be like chat in labit"): the
+  Comments panel's tabs are Chat · Pins · N · Notes. Chat (`collab.chat()`, ui/Collab.tsx ChatList) is the
+  whole-project comments and asks, oldest at the top, a box at the foot (Send, Ask Agent), earlier replies folded
+  ("2 updates ›"); one ask is one entry with every run's edits as a list (EditGroup: Listen, Before/After, Revert All,
+  Keep All), and a terminal agent's runs under 20 min apart are one entry too. A comment on a track, clip or bars is
+  a pin: the author's dot at its start on the track, its card opening in place (`openPin`, `#pin-card`; no track: on
+  the ruler); an agent edit is a pin only where it changed notes or clips, and its chat entry links there. Pins
+  tab: New and Show Done switches, From (people or Reviewers) instead of the old Show menu.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128
@@ -1147,6 +1181,28 @@ follow, add one line here in the same PR.
   into Bounced Files, no download; a video picked in the app's panel is remembered, so To Share works for it
   anywhere; the app reads the picture with AVFoundation (cut marks, Conform's fingerprints, guide audio:
   core/PictureRead.h), the page's worker only when it can't.
+- The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
+  teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
+  `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),
+  one tension line (dashed: what `check --mix` heard), Phrase 4/8/16/32, Locked from Claude (`togeda` refuses
+  an agent's run there), select bars → Ask Claude about Bars… (a typed line; quick words dropped, Leo "no need"), This Is What a Word Means… (menu item removed, Leo "remove this"; `togeda plan --means` keeps it)
+  (`togeda words`), a Words list in Notes, ask words kept with Keep/Revert (`taste words`); `togeda plan`.
+  Words and intent only: no parameter mapping, vector lanes or XY pads (Leo: "automation ruined idea"), no
+  who-plays ticks; chords only where the plan moves (not universal for electronic music).
+  The line means what the person picks (Leo 2026-11-30, "do recs" 7 with 1-4): Tension, Density or
+  Brightness (Space and Novelty dropped, "can be less?") (`line` in scorePlan, `LINES` in plan.ts; header Line menu, `togeda plan --line`); `check --mix` hears
+  that measure and checks the score plan's energy only for Tension. Marks are pins with words only when they fit
+  (pick A), a click opens one; the row's bottom edge is a track's line (Leo: "normal track line").
+  Critics' recs 1-10 (Leo 2026-11-30, "with recs before after"): the line in Claude's color, its value while
+  dragging; the Ask sheet lists the plan for those bars; vibe words wrap (row 100 px); locks shaded across tracks,
+  padlock in the markers strip; phrase lines from each section's start (`phraseFloorIn`); phase "fall" (not
+  "drop"); Shift marks any bar; the line and last section end at the song.
+  Simpler row B (Leo 2026-11-30, "it's still confusing all", then "go b"): Tension only (Density and Brightness and
+  the Line picker gone; `LINES` keeps tension, `lines.<kind>` code stays), no Phrase picker (snaps to sections), no
+  Define items (the Words list is written in Notes), header just "Plan" and the key, no scale words, "build" label,
+  orange miss shading or word examples on the row; the heard line shows only until the next edit. Don't re-add.
+  CLI follow-up (Leo 2026-11-30, "continue"): each section's `phase` in `togeda plan`, error codes on every failed
+  run (`--json` `code`, exit 2 usage, 3 not_found, 4 locked, 5 busy, 1 failed; errors.ts), `togeda schema plan|error`.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

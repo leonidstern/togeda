@@ -82,9 +82,26 @@ clip, and everyone sees exactly what you mean.
 
 ![Ben comments on two bars of the Bass and names Anna](videos/comment.mp4)
 
-To write a comment:
+The Comments panel has three tabs:
 
-1. Choose **New Comment…** at the foot of the Comments panel.
+- **Chat** is the conversation about the whole project, newest at the
+  bottom, as in a chat app. Type in the box at its foot and choose **Send**.
+  In the Togeda app, **Ask Agent** sends it to the agent too. Earlier
+  replies fold into "3 updates ›" or "2 earlier replies ›". Click to see
+  them all.
+- **Pins** lists the comments on a clip, a track or some bars, in timeline
+  order. Its tab counts the open ones ("Pins · 7").
+- **Notes** is one text for the whole project (see [Notes](#notes)).
+
+**Pins sit on the track.** A comment on a track, a clip or a selection is a
+dot with the author's initial at its start on that track, with a line to
+its end for a range. Click it and its card opens right there, beside the
+dot. **✕** or Esc puts it away. A comment with no track has its pin on the
+ruler.
+
+To pin a comment:
+
+1. In the **Pins** tab, choose **New Comment…** at the foot of the panel.
 2. Check where it goes in the box's pop-up. The spot shows on the timeline
    while you type.
 3. Type the comment and choose **Comment**.
@@ -140,10 +157,11 @@ send emails about comments yet.
 
 **Find the one you need.** **Find** at the top of the panel lists only the
 comments with those words, in the comment, its replies or the author's
-name. **✕** or Esc clears it. The row under it picks what the panel shows:
-**Open**, **New**, **Mine** (yours, and the ones that name you) or
-**Resolved**, from everyone or one person. **Copy Link** in an open thread
-copies a link that opens the project at that comment.
+name. **✕** or Esc clears it. In the Pins tab, **New** shows only the pins
+with something you haven't read, **Show Done** adds the resolved ones, and
+**From** picks one person (choose yourself for yours and the ones that name
+you) or **Reviewers**. **Copy Link** in an open thread copies a link that
+opens the project at that comment.
 
 With a picture, **Pin** in the picture window comments on a spot of the
 frame. See [Pins on the picture](04-picture.md#pins-on-the-picture).
@@ -158,7 +176,7 @@ Comment** in the panel's **···** menu do the same.
 
 Each one goes to the comment, selects its bars on its track or its clip, and
 opens it. Press **Space** to hear what it's about. They step through the
-comments the panel shows, so resolved ones are skipped, and **From** or
+pins the Pins tab shows, so resolved ones are skipped, and **From** or
 **Find** narrow the walk.
 
 ### Notes
@@ -258,7 +276,55 @@ comments the panel shows:
 
 Every stems export also lists the open comments in `Session info.txt`.
 
-## Sending for review
+## The Plan
+
+**Say what the song should do. Claude writes it.** The Plan row under the
+ruler holds what you want, in your own words: how each section should feel,
+what changes where, and how the song rises and falls. Claude reads it
+before every ask and keeps to it, and after each bounce it shows you where
+the mix did what you planned and where it didn't.
+
+![The Plan row](images/plan-row.png)
+
+To show the Plan row, choose **View › Show Plan**. It shows by itself once a
+project has a plan. Everything in it starts on a section's phrase lines.
+
+- **Vibe words:** double-click a section's name in the row and type a few
+  words, such as "dark, dry, close". They show in purple beside it.
+- **What changes where:** double-click on a phrase line and write it, such as
+  "hats in". Hold Shift to put it on that very bar, such as a fill on bar 16.
+  Each one is a small pin; its words show beside it when they fit
+  before the next pin, and a click on the pin opens them. After a check, a
+  change the mix didn't make turns orange and says **not heard**.
+- **Tension:** one line from calm to intense. Drag a point up or down, or
+  sideways onto another phrase line. Hold Shift for fine steps or any bar.
+  Double-click adds a point and Option-click removes one. After Claude checks
+  a bounce, a dashed line shows what the mix did, until your next edit.
+
+**Ask about exactly those bars.** Drag across the row to select bars, then
+right-click.
+
+![The Plan row's menu](images/plan-menu.png)
+
+- **Ask Claude about Bars…** opens a line where you type what you want
+  there, under what the plan already says for those bars.
+  In the Togeda app the ask goes straight to Claude. While Claude works, the
+  bars glow in its color and show where the edit will land. In a browser,
+  the ask is a comment for **@Claude**.
+- **Lock Bars… from Claude** keeps Claude out of those bars. They're shaded
+  down every track, with a padlock above the ruler. Claude's edits there are
+  refused, and only you unlock them.
+
+![Ask Claude about bars](images/plan-ask.png)
+
+**Teach it your words.** "Dark" or "more energy" means something different to
+everyone, so show Claude what it means to you.
+
+- In **Notes**, write a line that says **Words**, then one word a line, such
+  as "dark: low end up, nothing bright over 8 kHz".
+- **Keep** and **Revert** on Claude's edits teach it too. Togeda remembers the
+  words you asked with, so "more energy" learns from what you kept.
+
 
 **Get feedback from anyone.** A director, a client or an artist hears one
 version and tells you what to change. They don't join the project and need
@@ -359,9 +425,9 @@ open its thread.
 
 **Feedback lands where you work.** Reviewer comments show in your
 **Comments** panel with the others. Each is marked with the version and the
-section, such as "Review v1 · Chorus", and pinned on the ruler at its time.
+section, such as "Review v1 · Chorus", and pinned at its time.
 
-- Choose **Reviewers** in the panel's Show menu to see only them.
+- Choose **Reviewers** in the Pins tab's **From** menu to see only them.
 - When you reply, the reviewer sees your reply. A reply can be a voice
   note, and theirs play in the panel like your team's.
 - **Resolve** marks it done for them too.

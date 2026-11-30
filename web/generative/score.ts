@@ -60,53 +60,9 @@ export function parseChords(text: string, first = 1): { bar: number; chord: stri
 }
 
 // ---------- Energy ----------
-
-export type EnergyMark = { from: number; to?: number; level: number | "build" };
-const LEVEL_WORDS: Record<string, number> = { silent: 0, low: 2, quiet: 2, break: 3, mid: 5, high: 8, drop: 9, peak: 10, full: 10 };
-/** "1=2 3=4 5-8=build 9=9 12=8 22=2": a level 0-10 from a bar (until the next), or a build over some bars (low, mid, high, peak work too). */
-export function parseEnergy(text: string): EnergyMark[] {
-  return text.split(/[\s,]+/).filter(Boolean).map((t) => {
-    const m = /^(\d+)(?:-(\d+))?=([a-z]+|\d+(?:\.\d+)?)$/i.exec(t);
-    if (!m) throw new Error(`--energy: "${t}" is <bar>=<0-10> or <bar>-<bar>=build`);
-    const w = m[3].toLowerCase(), level = w === "build" || w === "rise" ? "build" : /^\d/.test(w) ? Number(w) : LEVEL_WORDS[w];
-    if (level === undefined || (typeof level === "number" && (level < 0 || level > 10))) throw new Error(`--energy: "${t}": a level 0-10, build, or ${Object.keys(LEVEL_WORDS).join(", ")}`);
-    return { from: Number(m[1]), ...(m[2] ? { to: Number(m[2]) } : {}), level } as EnergyMark;
-  }).sort((a, b) => a.from - b.from);
-}
-/**
- * Each bar's energy (index 0 is bar 1) for `bars` bars: a level holds until the next mark; a build climbs from
- * the level before it to the level after it, its last bar just under where it lands. `build[i]` marks a build's bars.
- */
-export function energyBars(marks: EnergyMark[], bars: number): { level: number[]; build: boolean[] } {
-  const level: number[] = Array(bars).fill(NaN), build: boolean[] = Array(bars).fill(false);
-  let cur = marks.find((m) => m.level !== "build")?.level as number | undefined ?? 5;
-  for (let b = 1; b <= bars; b++) {
-    const here = [...marks].reverse().find((m) => m.from <= b && (m.to === undefined || m.level !== "build" || b <= m.to));
-    if (here && here.level !== "build") { cur = here.level; level[b - 1] = cur; continue; }
-    if (here && here.level === "build") {
-      const end = here.to ?? here.from, after = marks.find((m) => m.from > end && m.level !== "build")?.level as number | undefined ?? 9;
-      const before = [...marks].reverse().find((m) => m.from < here.from && m.level !== "build")?.level as number | undefined ?? Math.min(cur, after - 3);
-      const n = end - here.from + 1, i = b - here.from + 1;
-      level[b - 1] = Math.round((before + ((after - before) * i) / (n + 1)) * 10) / 10;
-      build[b - 1] = true;
-      if (b === end) cur = level[b - 1];
-      continue;
-    }
-    level[b - 1] = cur;
-  }
-  return { level, build };
-}
-/** The plan's sections: runs of bars at one level (or one build), with their level and kind. */
-export function energySections(marks: EnergyMark[], bars: number): { from: number; to: number; level: number; kind: "level" | "build" }[] {
-  const { level, build } = energyBars(marks, bars), out: { from: number; to: number; level: number; kind: "level" | "build" }[] = [];
-  const starts = new Set(marks.map((m) => m.from));
-  for (let b = 1; b <= bars; b++) {
-    const last = out[out.length - 1];
-    if (last && !starts.has(b) && build[b - 1] === (last.kind === "build")) { last.to = b; if (last.kind === "build") last.level = level[b - 1]; continue; }
-    out.push({ from: b, to: b, level: level[b - 1], kind: build[b - 1] ? "build" : "level" });
-  }
-  return out;
-}
+// The energy marks moved to the page's plan (src/arrange/plan.ts, the Plan row draws them as tension).
+export { type EnergyMark, parseEnergy, energyBars, energySections } from "../src/arrange/plan";
+import { planEmpty, type EnergyMark, type PlanExtra } from "../src/arrange/plan";
 
 // ---------- Cues ----------
 
@@ -121,7 +77,8 @@ export function parseCues(text: string): Cue[] {
   }).sort((a, b) => a.at - b.at);
 }
 
-export type ScorePlan = { chords: { bar: number; chord: string }[]; energy: EnergyMark[]; cues: Cue[] };
+/** The score plan; the Plan row's own fields (vibes, marks, phrase, locks, heard: src/arrange/plan.ts) ride along untouched. */
+export type ScorePlan = { chords: { bar: number; chord: string }[]; energy: EnergyMark[]; cues: Cue[] } & Partial<PlanExtra>;
 export const emptyPlan = (): ScorePlan => ({ chords: [], energy: [], cues: [] });
 /** A stored plan read back (anything unexpected left out). */
 export function readPlan(v: unknown): ScorePlan | null {
@@ -130,7 +87,10 @@ export function readPlan(v: unknown): ScorePlan | null {
   const chords = Array.isArray(p.chords) ? p.chords.filter((c) => typeof c?.bar === "number" && typeof c?.chord === "string" && parseChord(c.chord)) : [];
   const energy = Array.isArray(p.energy) ? p.energy.filter((e) => typeof e?.from === "number" && (e.level === "build" || typeof e.level === "number")) : [];
   const cues = Array.isArray(p.cues) ? p.cues.filter((c) => typeof c?.at === "number") : [];
-  return chords.length || energy.length || cues.length ? { chords, energy, cues } : null;
+  const keep: Partial<PlanExtra> = {};
+  for (const k of ["vibes", "marks", "phrase", "locks", "heard"] as const) if ((p as Record<string, unknown>)[k] !== undefined) (keep as Record<string, unknown>)[k] = (p as Record<string, unknown>)[k];
+  const plan = { chords, energy, cues, ...keep };
+  return planEmpty(plan) ? null : plan;
 }
 /** The chord at a project bar (1-based): the last one at or before it. */
 export function chordAtBar(plan: ScorePlan, bar: number): Harm | null {

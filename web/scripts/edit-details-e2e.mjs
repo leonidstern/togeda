@@ -1,7 +1,7 @@
 // Pro Tools' small edits end to end (Leo 2026-10-29): the insert line as the
 // edit point, Shift+click extending a range, Trim to Selection, Repeat, Paste
 // to Fill, Delete and Close Gap, Restore Last Selection, Spot, a typed
-// Position, Stop returning to where play started, hidden tracks and Find Track.
+// Position, Stop leaving the playhead where it stopped, hidden tracks and Find Track.
 // Usage: RELAY_BIN=services/target/debug/relay \
 //        node web/scripts/edit-details-e2e.mjs http://localhost:4173/
 
@@ -128,7 +128,7 @@ await answer("5.1.1");
 ok("Spot moves the clip to bar 5", (await spans(ids.Keys))[0][0] === 4 * bar, JSON.stringify(await spans(ids.Keys)));
 await undo();
 
-// 8. A typed position, then Stop returns to where play started (Pro Tools keys).
+// 8. A typed position, then Stop leaves the playhead where it stopped (every key set, Leo 2026-11-30).
 await page.evaluate(() => { __arrange.st.range = null; __arrange.st.selection = []; __arrange.act.invalidate(); });
 await page.keyboard.press("Alt+KeyG");
 await page.waitForSelector("#position-edit", { timeout: 3000 });
@@ -140,7 +140,7 @@ await page.keyboard.press("Space");
 await sleep(700);
 await page.keyboard.press("Space");
 await sleep(200);
-ok("Stop puts the playhead back where play started", await page.evaluate((b) => __arrange.st.stopTick === 8 * b, bar), String(await page.evaluate(() => __arrange.st.stopTick)));
+ok("Stop leaves the playhead where it stopped", await page.evaluate((b) => __arrange.st.stopTick > 8 * b, bar), String(await page.evaluate(() => __arrange.st.stopTick)));
 
 // 9. Hide a track for me, and Find Track.
 await page.evaluate((t) => __arrange.act.hideTracks([t], true), ids.Guitar);
