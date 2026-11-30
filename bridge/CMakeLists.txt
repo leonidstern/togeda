@@ -149,7 +149,7 @@ add_library(daw_bridge_core STATIC
   src/core/Realtime.cpp
   src/core/AudioPriority.cpp
   src/core/Spectrum.cpp
-  src/core/Cert.cpp
+  src/core/Random.cpp
   src/core/Server.cpp
   src/core/AppServer.cpp
   src/core/RemoteHost.cpp
@@ -166,7 +166,7 @@ add_library(daw_bridge_core STATIC
   src/core/WebUpdate.cpp
   src/core/Util.cpp)
 target_include_directories(daw_bridge_core PUBLIC src/core)
-target_link_libraries(daw_bridge_core PUBLIC mbedtls mbedx509 mbedcrypto nlohmann_json::nlohmann_json monocypher)
+target_link_libraries(daw_bridge_core PUBLIC mbedcrypto nlohmann_json::nlohmann_json monocypher)
 # The native engine (src/core/NativeEngine.h, the Togeda window's Playback
 # Engine): Togeda's own C++ engine and media code (engine/), built natively;
 # only what the bridge links is built. Windows plays it through WASAPI

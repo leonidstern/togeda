@@ -17,7 +17,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include "Cert.h"
 #include "Chain.h"
 #include "Hardware.h"
 #include "Host.h"
@@ -112,11 +111,9 @@ struct BridgeStatus {
     bool listening = false;
     int port = 0;
     std::string error;         // why the bridge can't take connections (listening is false)
-    std::string certError;     // the certificate failed: Safari can't connect, other browsers can
     std::string code;          // pairing code shown in the window ("" while pairing is paused)
     double codeLeftMs = -1;    // until the code changes (-1: it doesn't, a test's fixed code)
     bool pairingPaused = false; // wrong codes were entered: no pairing until New Code
-    bool tls = false;          // certificate ready
     int plugins = 0;           // listed in the DAW (shown formats)
     bool scanning = false;     // reading installed plug-ins (Scan.h); the list grows as each format is done
     struct Skipped {
@@ -189,8 +186,6 @@ public:
     std::vector<std::string> formats() const;
     bool formatShown(const std::string& format) const { return !hiddenFormats_.count(format); }
     void setFormatShown(const std::string& format, bool shown);
-    bool trustForSafari(std::string& error);
-    bool safariTrusted() const;
     const fs::path& dataDir() const { return options_.dataDir; }
     // Files the app still has to upload (Uploads.h): Quit says they go on next time.
     int uploadsPending() const { return uploads_ ? uploads_->pending() : 0; }
@@ -245,9 +240,8 @@ private:
     std::thread scanner_;
     std::atomic<bool> scanCancel_{false};
     uint64_t scanGen_ = 0;  // main thread: a scan's results count only while its number is current
-    std::unique_ptr<TlsIdentity> identity_;
     std::unique_ptr<Server> server_;
-    std::string error_, certError_;
+    std::string error_;
     std::string code_;
     // The code before the current one when it ran out: still accepted for a
     // moment, so someone typing as it changes isn't turned away, and never

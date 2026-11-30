@@ -16,9 +16,7 @@
 #endif
 
 #include <mbedtls/base64.h>
-#include <mbedtls/net_sockets.h>
 #include <mbedtls/sha1.h>
-#include <mbedtls/ssl.h>
 
 #include <algorithm>
 #include <cctype>
@@ -141,34 +139,14 @@ std::string acceptKey(const std::string& key) {
 int sendSome(Sock fd, const void* buf, size_t len) {
     return int(::send(fd, static_cast<const char*>(buf), int(len), MSG_NOSIGNAL));
 }
-int recvSome(Sock fd, void* buf, size_t len, int flags = 0) {
-    return int(::recv(fd, static_cast<char*>(buf), int(len), flags));
-}
-
-int bioSend(void* ctx, const unsigned char* buf, size_t len) {
-    const int n = sendSome(*static_cast<Sock*>(ctx), buf, len);
-    if (n >= 0) return n;
-    return wouldBlock() ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_NET_SEND_FAILED;
-}
-int bioRecv(void* ctx, unsigned char* buf, size_t len) {
-    const int n = recvSome(*static_cast<Sock*>(ctx), buf, len);
-    if (n > 0) return n;
-    if (n == 0) return MBEDTLS_ERR_NET_CONN_RESET;
-    return wouldBlock() ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
-}
-int rngCb(void* p, unsigned char* out, size_t n) {
-    return static_cast<Random*>(p)->fill(out, n) ? 0 : MBEDTLS_ERR_CTR_DRBG_ENTROPY_SOURCE_FAILED;
+int recvSome(Sock fd, void* buf, size_t len) {
+    return int(::recv(fd, static_cast<char*>(buf), int(len), 0));
 }
 
 class Conn final : public Connection, public std::enable_shared_from_this<Conn> {
 public:
-    Conn(Sock fd, int port) : fd_(fd), port_(port) {
-        mbedtls_ssl_init(&ssl_);
-        mbedtls_ssl_config_init(&conf_);
-    }
+    Conn(Sock fd, int port) : fd_(fd), port_(port) {}
     ~Conn() override {
-        mbedtls_ssl_free(&ssl_);
-        mbedtls_ssl_config_free(&conf_);
         if (fd_ != kNoSocket) closeSocket(fd_);
     }
 
@@ -180,11 +158,11 @@ public:
     }
     size_t queued() const override { return queuedBytes_.load(std::memory_order_relaxed); }
 
-    void run(const ServerHandlers& h, const TlsIdentity* tlsId) {
+    void run(const ServerHandlers& h) {
         setNonBlocking(fd_);
         handshakeEnd_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(kHandshakeMs);
         handshaking_ = true;
-        const bool opened = handshake(h, tlsId);
+        const bool opened = handshake(h);
         handshaking_ = false;
         if (!opened || dead_) return;  // (dead_: the server is stopping; nothing is published now)
         open_ = true;
@@ -216,24 +194,12 @@ private:
 
     // >0 bytes, 0 would block, <0 closed or error.
     int readSome(uint8_t* buf, size_t n) {
-        if (tls) {
-            const int r = mbedtls_ssl_read(&ssl_, buf, n);
-            if (r > 0) return r;
-            if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) return 0;
-            return -1;
-        }
         const int r = recvSome(fd_, buf, n);
         if (r > 0) return r;
         if (r < 0 && wouldBlock()) return 0;
         return -1;
     }
     int writeSome(const uint8_t* buf, size_t n) {
-        if (tls) {
-            const int r = mbedtls_ssl_write(&ssl_, buf, n);
-            if (r >= 0) return r;
-            if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) return 0;
-            return -1;
-        }
         const int r = sendSome(fd_, buf, n);
         if (r >= 0) return r;
         if (wouldBlock()) return 0;
@@ -267,32 +233,7 @@ private:
         return off == s.size();
     }
 
-    bool handshake(const ServerHandlers& h, const TlsIdentity* tlsId) {
-        // TLS or plain: a TLS ClientHello starts with 0x16.
-        if (!waitFd(POLLIN, 10000)) return false;
-        uint8_t first = 0;
-        if (recvSome(fd_, &first, 1, MSG_PEEK) != 1) return false;
-        tls = first == 0x16;
-        if (tls) {
-            if (!tlsId) return false;
-            mbedtls_ssl_config_defaults(&conf_, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM,
-                                        MBEDTLS_SSL_PRESET_DEFAULT);
-            mbedtls_ssl_conf_rng(&conf_, rngCb, &random());
-            mbedtls_ssl_conf_own_cert(&conf_, const_cast<mbedtls_x509_crt*>(&tlsId->chain),
-                                      const_cast<mbedtls_pk_context*>(&tlsId->key));
-            static const char* alpn[] = {"http/1.1", nullptr};
-            mbedtls_ssl_conf_alpn_protocols(&conf_, alpn);
-            if (mbedtls_ssl_setup(&ssl_, &conf_) != 0) return false;
-            mbedtls_ssl_set_bio(&ssl_, &fd_, bioSend, bioRecv, nullptr);
-            for (int i = 0; i < 1000; ++i) {
-                const int r = mbedtls_ssl_handshake(&ssl_);
-                if (r == 0) break;
-                if (r == MBEDTLS_ERR_SSL_WANT_READ) { if (!waitFd(POLLIN, 10000)) return false; continue; }
-                if (r == MBEDTLS_ERR_SSL_WANT_WRITE) { waitFd(POLLOUT, 1000); continue; }
-                return false;  // e.g. the browser does not trust the certificate yet
-            }
-        }
-
+    bool handshake(const ServerHandlers& h) {
         // HTTP request head.
         std::string head;
         uint8_t buf[2048];
@@ -331,12 +272,6 @@ private:
         const std::string p = std::to_string(port_);
         if (host != "127.0.0.1:" + p && host != "localhost:" + p) return reply("421 Misdirected Request");
         if (method != "GET") return reply("405 Method Not Allowed");
-        if (path == "/" && tls && hdr.count("upgrade") == 0)
-#ifdef __APPLE__
-            return reply("200 OK", "Togeda is running. You can close this tab.\n");
-#else
-            return reply("200 OK", "Togeda is running. You can close this tab.\n");
-#endif
         if (path != "/v1" || lower(hdr["upgrade"]) != "websocket" || hdr["sec-websocket-key"].empty())
             return reply("404 Not Found");
         origin = hdr["origin"];
@@ -345,10 +280,8 @@ private:
         return writeAll("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                         "Sec-WebSocket-Accept: " + acceptKey(hdr["sec-websocket-key"]) + "\r\n\r\n");
     }
-    bool reply(const std::string& status, const std::string& body = {}) {
-        writeAll("HTTP/1.1 " + status + "\r\nContent-Type: text/plain\r\nContent-Length: " +
-                 std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
-        if (tls) mbedtls_ssl_close_notify(&ssl_);
+    bool reply(const std::string& status) {
+        writeAll("HTTP/1.1 " + status + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return false;
     }
 
@@ -374,8 +307,7 @@ private:
             if (fds[1].revents & POLLIN) waker_.drain();
             if (fds[0].revents & (POLLERR | POLLHUP)) break;
 
-            // Read what is available, up to the budget (TLS may hold decrypted bytes poll can't see: a pass
-            // that ran out of budget comes straight back). What is kept is bounded: a frame over
+            // Read what is available, up to the budget (a pass that ran out of budget comes straight back). What is kept is bounded: a frame over
             // kMaxMessage ends the connection, so `in` holds at most the budget and one partial frame.
             backlog = false;
             for (size_t taken = 0;;) {
@@ -459,15 +391,12 @@ private:
                 if (out_.empty()) break;
             }
         }
-        if (tls) mbedtls_ssl_close_notify(&ssl_);
         ::shutdown(fd_, kShutBoth);
     }
 
     Sock fd_;
     int port_;
     Waker waker_;
-    mbedtls_ssl_context ssl_;
-    mbedtls_ssl_config conf_;
     std::string rest_;
     std::mutex qm_;
     std::deque<std::vector<uint8_t>> out_;
@@ -479,8 +408,7 @@ private:
 
 }  // namespace
 
-Server::Server(ServerHandlers handlers, const TlsIdentity* tls)
-    : handlers_(std::move(handlers)), tls_(tls) {}
+Server::Server(ServerHandlers handlers) : handlers_(std::move(handlers)) {}
 
 Server::~Server() { stop(); }
 
@@ -536,7 +464,7 @@ void Server::acceptLoop() {
         conns_.push_back(c);
         auto done = std::make_shared<std::atomic<bool>>(false);
         connThreads_.push_back({std::thread([this, c, done] {
-                                    c->run(handlers_, tls_);
+                                    c->run(handlers_);
                                     *done = true;
                                 }),
                                 done});

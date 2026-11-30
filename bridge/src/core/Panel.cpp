@@ -176,7 +176,6 @@ bool fakePanelState(const std::string& state, PanelInput& in) {
     BridgeStatus& st = in.st;
     st = {};
     st.listening = true;
-    st.tls = true;
     st.code = "108161";
     st.codeLeftMs = 3.1 * 60 * 1000;
     st.plugins = 212;

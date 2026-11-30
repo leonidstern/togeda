@@ -26,6 +26,7 @@
 #include "AudioPriority.h"
 #include "Panel.h"
 #include "Protocol.h"
+#include "Random.h"
 #if DAW_BRIDGE_NATIVE
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
@@ -365,10 +366,6 @@ bool Bridge::start() {
     // Try Again in the window calls this again after the port was taken.
     if (server_) return true;
     error_.clear();
-    std::string err;
-    if (!identity_) identity_ = loadOrCreateIdentity(options_.dataDir, err);
-    certError_ = identity_ ? "" : err;  // plain ws still works (Chrome)
-
     const auto onMain = onMain_;
     startUploads();
     ServerHandlers h;
@@ -393,7 +390,7 @@ bool Bridge::start() {
         }
         chain->push(std::move(data));
     };
-    server_ = std::make_unique<Server>(std::move(h), identity_.get());
+    server_ = std::make_unique<Server>(std::move(h));
     if (!server_->start(options_.port)) {
         error_ = "Port " + std::to_string(options_.port) +
                  " is in use, maybe by a second copy of " + kApp + ". Quit it, then choose Try Again.";
@@ -578,14 +575,6 @@ void Bridge::sendPlugins(const Session& s) {
     send(s, {{"t", "plugins"}, {"list", list}, {"hidden", hidden}, {"scanning", scanning_}});
 }
 
-bool Bridge::trustForSafari(std::string& error) {
-    const bool ok = trustAuthority(options_.dataDir, error);
-    if (platform_.changed) platform_.changed();
-    return ok;
-}
-
-bool Bridge::safariTrusted() const { return identityTrusted(options_.dataDir); }
-
 bool Bridge::originAllowed(const std::string& origin) const {
     const auto in = [&](const std::vector<std::string>& list) {
         return std::find(list.begin(), list.end(), origin) != list.end();
@@ -765,7 +754,7 @@ void Bridge::onOpen(Connection::Ptr c) {
     json formats = json::array();
     for (auto& h : hosts_) formats.push_back(h->format());
     send(*s, {{"t", "hello"}, {"v", 1}, {"app", "Togeda"}, {"version", kVersion}, {"nonce", s->nonce},
-              {"formats", formats}, {"tls", c->tls},
+              {"formats", formats},
               // What this app does that older ones don't, for the page to check.
               {"can", [this] {
                    json can = json::array({"setState", "liveTrack"});
@@ -4184,12 +4173,10 @@ BridgeStatus Bridge::status() const {
     st.listening = server_ != nullptr;
     st.port = options_.port;
     st.error = error_;
-    st.certError = certError_;
     st.code = code_;
     if (options_.fixedCode.empty() && !code_.empty())
         st.codeLeftMs = std::max(0.0, kCodeLifetimeMs - (nowMs() - codeMadeMs_));
     st.pairingPaused = pairingPaused_;
-    st.tls = identity_ != nullptr;
     st.scanning = scanning_;
     st.plugins = int(std::count_if(catalog_.begin(), catalog_.end(),
                                    [this](const PluginDesc& d) { return formatShown(d.format); }));

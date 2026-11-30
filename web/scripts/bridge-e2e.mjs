@@ -1,6 +1,6 @@
 // Plug-in tracks end to end: arrange.html in headless Chromium, the relay,
 // and daw-bridge-headless with its built-in test plug-ins on port 47800.
-// Pairs over wss, inserts plug-ins from the panel, plays, and checks that
+// Pairs, inserts plug-ins from the panel, plays, and checks that
 // the processed audio is what plays (Test Gain at 0 silences a soloed track)
 // with no dropouts. Saves screenshots when a folder is given.
 // Usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=build-bridge/daw-bridge-headless \
@@ -60,7 +60,7 @@ await page.click("[data-fx=connect]");
 ok("asks for the pairing code", await until(() => __arrange.bridge.state === "pairing"));
 await page.fill("#fx-code", CODE);
 await page.click("[data-fx=pair]");
-ok("pairs over wss", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.url.startsWith("wss")),
+ok("pairs", await until(() => __arrange.bridge.state === "ready"),
   await page.evaluate(() => `${__arrange.bridge.state} ${__arrange.bridge.url} ${__arrange.bridge.message}`));
 ok("lists the bridge's plug-ins", await until(() => __arrange.bridge.plugins.length === 3));
 

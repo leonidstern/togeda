@@ -65,7 +65,7 @@ async function start() {
   let ws = null;
   for (let i = 0; i < 100 && !ws; i++) {
     await new Promise((r) => setTimeout(r, 200));
-    const c = await connect({ port: ports.control, secure: false, origin: "http://togeda-test" }).catch(() => null);
+    const c = await connect({ port: ports.control, origin: "http://togeda-test" }).catch(() => null);
     if (c && !c.status) ws = c;
     if (proc.exitCode !== null) throw new Error(`the app quit at start:\n${log.slice(-2000)}`);
   }

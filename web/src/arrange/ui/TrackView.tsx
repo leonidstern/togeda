@@ -123,7 +123,6 @@ function BridgeMenu() {
             <div className="flex items-center gap-2 text-base font-medium">{dot(true, warn)}{BRIDGE_TITLE}{inApp ? "" : ` ${b.version}`} · connected</div>
             <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
               {row("Plug-ins", <>{b.plugins.length} found{b.scanning && <span className="text-text3"> (looking for more…)</span>}</>)}
-              {!b.url.startsWith("wss") && row("Connection", "Unencrypted, on this computer")}
               {s ? <>
                 {row("Round trip", <>{ms(s.rtt50)} <span className="text-text3">(p95 {s.rtt95.toFixed(1)}, max {s.rttMax.toFixed(1)})</span></>)}
                 {row("Dropouts", `${s.dropouts} since Play, ${s.warmup} at start`)}

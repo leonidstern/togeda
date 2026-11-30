@@ -3,8 +3,8 @@
 // project, and turns the engine's links on for tracks whose chain is
 // running. Audio flows in ./worker.ts, never here.
 //
-// Safari only reaches the bridge over wss (it blocks ws:// to 127.0.0.1 from
-// https pages), so we try wss first; Chrome can fall back to ws.
+// The bridge answers plain ws on 127.0.0.1 only (no TLS): the Togeda window's
+// page is served from 127.0.0.1 too, and browsers no longer reach the app (B3).
 //
 // Chrome (147 and later) asks before a site may reach apps on this device
 // (Local Network Access, the "loopback-network" permission). The prompt comes
@@ -31,7 +31,7 @@ import { onSongAudio, songFolderHas } from "../songAudio";
 
 // The Togeda window in a test run of the Mac app says its own Bridge's port (bridge/src/mac/Studio.mm, test mode).
 const PORT = (globalThis as { __togedaBridgePort?: number }).__togedaBridgePort ?? 47800;
-const URLS = [`wss://127.0.0.1:${PORT}/v1`, `ws://127.0.0.1:${PORT}/v1`];
+const BRIDGE_URL = `ws://127.0.0.1:${PORT}/v1`;
 export const LINKS = 64;       // daw::kBridgeLinks
 const STORE = "daw.bridge";    // pairing for this origin: { id, token }
 const RENDER = "render:";      // track id prefix of render chains (render())
@@ -271,27 +271,21 @@ export class BridgeClient {
     this.change("connecting", access?.state === "prompt" ? askingText() : "");
     // A first socket on the page: Chrome shows its local-network prompt for
     // the page, then the worker's socket is allowed too.
-    let url = "";
-    for (const u of URLS) {
-      if (await probe(u, access)) { url = u; break; }
-      if (me !== this.attempt) return;
-    }
+    const found = await probe(BRIDGE_URL, access);
     if (me !== this.attempt) return;
-    if (!url) {
+    if (!found) {
       if (this.access === "denied") return this.change(quiet ? "off" : "unreachable", blockedText());
       if (quiet) return this.change("off", "");
-      return this.change("unreachable", isSafari()
-        ? `Safari can't reach ${BRIDGE}. Is it running? If it is and its window shows “Set up Safari”, click that once, then Connect again.`
-        : `Can't reach ${BRIDGE}. Is it running?`);
+      return this.change("unreachable", `Can't reach ${BRIDGE}. Is it running?`);
     }
-    this.url = url;
+    this.url = BRIDGE_URL;
     if (!this.worker) {
       this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
       this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.fromWorker(e.data);
       this.post({ type: "init", buffer: this.mod.HEAPU8.buffer as SharedArrayBuffer, links: this.mod._daw_bridge_links(),
         linkSize: this.mod._daw_bridge_link_size() });
     }
-    this.post({ type: "connect", url });
+    this.post({ type: "connect", url: BRIDGE_URL });
   }
 
   /** Connects, starting Togeda Bridge first through its togeda-bridge:// link
@@ -1850,7 +1844,7 @@ export class BridgeClient {
 
 const reachable = async () => {
   const access = await localAccess();
-  return (await Promise.all(URLS.map((u) => probe(u, access)))).some(Boolean);
+  return probe(BRIDGE_URL, access);
 };
 
 /** Whether Togeda Bridge answers at url. While Chrome's prompt may be open the

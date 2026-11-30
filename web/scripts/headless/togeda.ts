@@ -1798,9 +1798,8 @@ async function openHost(dbg: (w: string) => void = () => {}, opts: { turn?: bool
     await Promise.race([up, new Promise((r) => setTimeout(r, 10_000))]);
     if (!log.includes("listening")) throw new Error(`the plug-in host didn't start: ${log.slice(-300)}`);
     dbg("host listening");
-    // Plain WebSocket on loopback, no TLS, and a zero mask (speed option 6): the audio is all local.
-    const hostInfo = { port, data, origin, code };
-    const ws = await pairedHost(bridgeConnect, hostInfo);
+    // Plain WebSocket on loopback and a zero mask (speed option 6): the audio is all local.
+    const ws = await pairedHost(bridgeConnect, { port, origin, code });
     dbg("paired");
     // Closing ends the host. It takes about 300 ms to go (its accept loop looks every 300 ms), and nothing here
     // needs that: the next host gets a port of its own and the host ends its plug-in helpers itself (#312). So a

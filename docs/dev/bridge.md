@@ -5,9 +5,9 @@
 "Bridge" stays the code's name for the part that hosts plug-ins for the
 browser: the folder, class names, `togeda-bridge://`, bridge.togeda.app, the
 Windows registry key and data folder `Togeda Bridge` (so settings carry over). The
-browser talks to it over a WebSocket on `127.0.0.1:47800` (`wss` and `ws`;
-Safari needs `wss`). A browser pairs once with a six-digit code and then
-authenticates with an HMAC of a shared token.
+page talks to it over a plain WebSocket on `127.0.0.1:47800` (no TLS: the
+Togeda window's page is served from 127.0.0.1 too). A page pairs once with a
+six-digit code and then authenticates with an HMAC of a shared token.
 
 Pairing is the only trust step, so it is guarded: a code lasts 5 minutes,
 and after 3 wrong codes Bridge stops pairing ("Pairing paused") until someone
