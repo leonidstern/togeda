@@ -747,6 +747,7 @@ setInterval(() => bridge.midiThru(midiTarget()), 200);
 // The tracks I'm touching play with a short lead (Leo 2026-11-29, live edits), with the plug-ins they play into: the selected track and
 // the one my controller plays (plus any with its plug-in window open, which the client adds).
 setInterval(() => {
+  if (!tabs.front()) return; // a tab behind plays nothing
   const touched = [st.selectedTrack, midiTarget()].map((t) => t && autoNode(t)).filter((t): t is string => !!t);
   bridge.focus(touched, (t) => engine.downstream([t]));
 }, 200);
@@ -2355,7 +2356,8 @@ function readHeld(): boolean {
   dirtyEngine = true;
   return true;
 }
-setInterval(() => { if (readHeld()) { dirtyModel = true; ui.bump(); invalidate(); } }, 1000);
+// (a tab behind reads it again when it comes to the front: the next second)
+setInterval(() => { if (tabs.front() && readHeld()) { dirtyModel = true; ui.bump(); invalidate(); } }, 1000);
 /**
  * The project as it's heard: without an agent's edit while its card's Before is on (take A), made again when the
  * project changed since. The engine and the plug-ins both play it (Leo 2026-11-30, "not sure if before after
@@ -8953,7 +8955,8 @@ const menuBar = (() => {
   return { build, runs: () => runs, runCommand };
 })();
 if (inApp) {
-  const send = () => setMenus(menuBar.build(), (id) => (menuBar.runs().get(id) ?? (() => menuBar.runCommand(id)))());
+  // A tab behind doesn't own the menu bar (setMenus ignores it): not built either; it sends them on coming to the front.
+  const send = () => { if (tabs.front()) setMenus(menuBar.build(), (id) => (menuBar.runs().get(id) ?? (() => menuBar.runCommand(id)))()); };
   // Sent again when what they show may have changed: at most 4 times a second, and once a second
   // for what changes without a signal (the playhead's Play/Stop, the Undo name after a peer's edit).
   let queued = false;
@@ -9002,7 +9005,9 @@ if (inTabs) {
     reportTab();
   });
   ui.subscribe(reportTab);
-  setInterval(reportTab, 1000);
+  // what changes without a signal; a tab behind every 5 s (its name, a peer's dot)
+  let reports = 0;
+  setInterval(() => { if (tabs.front() || ++reports % 5 === 0) reportTab(); }, 1000);
   addEventListener("togeda:renamed", reportTab);
   mountTabBar({
     open: (x, y, items) => openMenu(x, y, items, false, "Tab"),

@@ -170,6 +170,7 @@ export class Engine {
       if (pool) {
         this.streamer.start(this.mod.HEAPU8.buffer as SharedArrayBuffer, pool, 2);
         setInterval(() => {
+          if (this.behind) return; // a tab behind plays nothing; its first tick in front asks again
           // Right after a jump while playing, the new place is still being read: expected, not a dropout.
           if (performance.now() - this.playedAt < 600) this.mod?._daw_disk_misses();
           this.wantPages();
@@ -199,6 +200,7 @@ export class Engine {
   }
   private loopStart: number | null = null;
   private parkedAt: number | null = null;
+  private behind = false; // pause(true): a tab behind
   private playedAt = 0;
 
   /** Where the stopped playhead is (the page's own, which the engine doesn't follow): its start is read, so Play starts at once. */
@@ -891,9 +893,11 @@ export class Engine {
   }
   /**
    * A tab behind in the Togeda window (project tabs, Leo 2026-11-30): the sound card's clock stops for this page, so a
-   * tab that can't be heard costs nothing; it runs again when the tab comes to the front.
+   * tab that can't be heard costs nothing; it runs again when the tab comes to the front. The disk pages' 50 ms
+   * check waits too.
    */
   pause(on: boolean) {
+    this.behind = on;
     const c = this.ctx;
     if (!c || c.state === "closed") return;
     void (on ? c.suspend() : c.resume()).catch(() => {});
