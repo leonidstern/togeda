@@ -225,7 +225,7 @@ export async function wait({ project, timeout, json }) {
 const settingsFile = () => process.env.CLAUDE_SETTINGS_FILE || join(homedir(), ".claude", "settings.json");
 // Only the commands `hooks install` writes: the shim, this launcher with its Node, or `togeda`; never a command
 // that only mentions it (`echo togeda hook start`).
-const MINE = /^(?:"[^"]*" )?(?:togeda|"[^"]*[\\/]togeda(?:\.m?js)?") hook (start|prompt)$/;
+const MINE = /^(?:togeda|(?:"[^"]*" )?"[^"]*[\\/]togeda(?:\.m?js)?") hook (start|prompt)$/;
 const shim = () => join(home(), "bin", "togeda");
 /** Our hooks in Claude Code's settings: added (once), taken out, or listed. */
 export function hooks(op) {

@@ -102,13 +102,13 @@ try {
   ok(run(["hook", "prompt"], "{}").out === "", "hook prompt: silent with no project open");
   // Someone's own command in the same group as ours stays.
   const mixed = JSON.parse(readFileSync(env.CLAUDE_SETTINGS_FILE, "utf8"));
-  mixed.hooks.UserPromptSubmit[0].hooks.push({ type: "command", command: "echo mine" }, { type: "command", command: "echo togeda hook prompt" });
+  mixed.hooks.UserPromptSubmit[0].hooks.push({ type: "command", command: "echo mine" }, { type: "command", command: "echo togeda hook prompt" }, { type: "command", command: "\"/bin/echo\" togeda hook prompt" });
   writeFileSync(env.CLAUDE_SETTINGS_FILE, JSON.stringify(mixed));
   run(["hooks", "install"]);
   ok(JSON.parse(readFileSync(env.CLAUDE_SETTINGS_FILE, "utf8")).hooks.UserPromptSubmit.flatMap((h) => h.hooks).filter((x) => x.command === "echo mine").length === 1, "hooks install: a command beside ours stays");
   run(["hooks", "remove"]);
   const after = JSON.parse(readFileSync(env.CLAUDE_SETTINGS_FILE, "utf8"));
-  ok(!after.hooks.SessionStart && after.hooks.UserPromptSubmit?.[0]?.hooks?.map((x) => x.command).join("|") === "echo mine|echo togeda hook prompt" && after.hooks.Stop.length === 1, "hooks remove: only ours go, not a command that only mentions togeda");
+  ok(!after.hooks.SessionStart && after.hooks.UserPromptSubmit?.[0]?.hooks?.map((x) => x.command).join("|") === "echo mine|echo togeda hook prompt|\"/bin/echo\" togeda hook prompt" && after.hooks.Stop.length === 1, "hooks remove: only ours go, not a command that only mentions togeda");
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
