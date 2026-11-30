@@ -208,31 +208,57 @@ const word = (d: Drawn, text: string, x: number, y: number) => { if (d.words.len
 const textOf = new WeakMap<object, { w: string; color: string }[]>();
 const imageText = new WeakMap<object, { w: string; color: string }>();
 
+// A pointer held down (a drag): no frame is sampled then, so a drag's frames stay as quick as they can.
+let held = 0;
+if (typeof window !== "undefined") {
+  addEventListener("pointerdown", (e) => { held = e.buttons; }, true);
+  for (const t of ["pointerup", "pointercancel"]) addEventListener(t, (e) => { held = (e as PointerEvent).buttons; }, true);
+  addEventListener("blur", () => { held = 0; });
+}
+const free = (busy: () => boolean) => { try { return !held && !busy(); } catch { return !held; } };
+/**
+ * When a frame may be sampled next: `every` ms on, once the page is idle (requestIdleCallback), and only
+ * while the app isn't busy (its `busy()`, playing in a music app) and no pointer is held down; else it
+ * tries again `every` ms later.
+ */
+function sampler(every: number, busy: () => boolean, start: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined, idle = 0;
+  const plan = () => { timer = setTimeout(() => { if (typeof requestIdleCallback === "function") idle = requestIdleCallback(go, { timeout: every }); else go(); }, every); };
+  const go = () => { idle = 0; if (free(busy)) start(); plan(); };
+  plan();
+  return () => { clearTimeout(timer); if (idle) cancelIdleCallback(idle); };
+}
+
 /**
  * Canvas 2D, watched once for the whole page: every canvas's words are kept
- * for the images made from it; every 3 s each on-screen canvas's next
- * frame that draws (within 1.5 s) has its fills, lines, images and words
- * counted with their colors and boxes. Off a sampled frame a draw costs one extra check.
+ * for the images made from it; about every 3 s, when the page is idle and
+ * not `busy()` (playing) or dragged, each on-screen canvas's next frame
+ * that draws (within 1.5 s) has its fills, lines, images and words counted
+ * with their colors and boxes. Off a sampled frame a draw costs one extra check.
  */
-export function watchCanvas2D(every = 3000): () => void {
+export function watchCanvas2D(every = 3000, busy: () => boolean = () => false): () => void {
   if (typeof CanvasRenderingContext2D === "undefined") return () => {};
-  let wantAt = 0;
   const P = CanvasRenderingContext2D.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
   const was: Record<string, (...a: unknown[]) => unknown> = {};
   // The sample, per canvas: its first frame that draws after the sample starts.
   // A canvas that draws only when something changes (a chart on a new price) is caught whenever it next draws.
-  let on: Map<HTMLCanvasElement, Drawn> | null = null, done = new WeakSet<HTMLCanvasElement>(), from = 0;
-  const frame = () => {
-    if (Date.now() >= wantAt) { wantAt = Date.now() + every; from = Date.now(); on = new Map(); done = new WeakSet(); }
+  let on: Map<HTMLCanvasElement, Drawn> | null = null, done = new WeakSet<HTMLCanvasElement>(), from = 0, raf = 0;
+  const tick = () => {
+    raf = 0;
     if (!on) return;
-    // after this frame: what each canvas drew in it; the sample stays open 1.5 s for canvases that haven't drawn yet
+    // after this frame: what each canvas drew in it; the sample stays open 1.5 s for canvases that haven't
+    // drawn yet, and ends at once when a drag or play starts
     setTimeout(() => {
       for (const [el, d] of on ?? []) if (d.n) { remember(el, d); done.add(el); on!.delete(el); }
-      if (Date.now() - from > 1500) on = null;
+      if (Date.now() - from > 1500 || !free(busy)) on = null;
+      else if (!raf) raf = requestAnimationFrame(tick);
     }, 0);
   };
-  const tick = () => { frame(); raf = requestAnimationFrame(tick); };
-  let raf = requestAnimationFrame(tick);
+  const stopSampler = sampler(every, busy, () => {
+    if (on) return;
+    from = Date.now(); on = new Map(); done = new WeakSet();
+    raf = requestAnimationFrame(tick);
+  });
   const rec = (ctx: CanvasRenderingContext2D) => {
     if (!on) return null;
     const el = ctx.canvas;
@@ -306,7 +332,7 @@ export function watchCanvas2D(every = 3000): () => void {
   };
   wrap("fillText", text(false));
   wrap("strokeText", text(true));
-  return () => { cancelAnimationFrame(raf); for (const [k, f] of Object.entries(was)) P[k] = f; };
+  return () => { stopSampler(); if (raf) cancelAnimationFrame(raf); on = null; for (const [k, f] of Object.entries(was)) P[k] = f; };
 }
 const hexToRgb = (s: string): [number, number, number, number] | null => {
   const m = s.match(/^#([0-9a-f]{3,8})$/i);
@@ -318,17 +344,19 @@ const hexToRgb = (s: string): [number, number, number, number] | null => {
 /**
  * A CanvasKit app (Skia in WebAssembly, drawing with WebGL) hands its
  * CanvasKit over once. A frame is a surface's getCanvas() to its flush();
- * one every 3 s is sampled: each shape's kind, fill or line (from the
- * paint's setStyle), color (the paint's) and box (through the canvas's
- * matrix, in window px), and the words of images made from Canvas 2D
- * labels, or of drawText.
+ * about every 3 s, once the page is idle and not `busy()` (playing) or
+ * dragged, the next frame drawn is sampled: each shape's kind, fill or line
+ * (from the paint's setStyle), color (the paint's) and box (through the
+ * canvas's matrix, in window px), and the words of images made from Canvas
+ * 2D labels, or of drawText.
  */
-export function watchCanvasKit(ck: any, every = 3000): () => void {
+export function watchCanvasKit(ck: any, every = 3000, busy: () => boolean = () => false): () => void {
   if (!ck?.Canvas?.prototype || ck.__traced) return () => {};
   ck.__traced = true;
-  let wantAt = 0;
+  // set when the page was last idle and free; the next frame drawn after it is sampled
+  let want = false;
   const C = ck.Canvas.prototype, S = ck.Surface?.prototype, Pt = ck.Paint?.prototype;
-  const undo: (() => void)[] = [];
+  const undo: (() => void)[] = [sampler(every, busy, () => { want = true; })];
   const patch = (proto: any, name: string, make: (orig: (...a: any[]) => any) => (...a: any[]) => any) => {
     const orig = proto?.[name];
     if (typeof orig !== "function") return;
@@ -363,7 +391,8 @@ export function watchCanvasKit(ck: any, every = 3000): () => void {
   let cur: { d: Drawn; el: HTMLCanvasElement | null; canvas: any } | null = null;
   patch(S, "getCanvas", (o) => function (this: any) {
     const c = o.call(this);
-    if (!cur && Date.now() >= wantAt) { wantAt = Date.now() + every; cur = { d: fresh(), el: elOf.get(this) ?? null, canvas: c }; }
+    // a play or drag started since the idle moment: wait for the next one
+    if (!cur && want) { want = false; if (free(busy)) cur = { d: fresh(), el: elOf.get(this) ?? null, canvas: c }; }
     return c;
   });
   patch(S, "flush", (o) => function (this: any, ...a: any[]) {

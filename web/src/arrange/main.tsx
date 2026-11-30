@@ -82,7 +82,7 @@ import { keepRollPrefs, rollPrefs } from "./rollPrefs";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
 import { clipPreviewAt, stopClipPreview } from "./ui/ProcessView";
-import { agentHook, trace, traceProject } from "../traced";
+import { agentHook, trace, traceBusy, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { agentLinkText } from "../agentLink";
 import { moveSongFolder, onAgentAsk, onSongFolderOpen, openSongFolderNow, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
@@ -2767,6 +2767,8 @@ trace.state(() => {
     people: others().length, keySet, snap: st.snap, nudge: st.nudge, clock: st.clock, zoom: Math.round(st.pxPerTick * 1e4) / 1e4,
   };
 });
+// The trace's draw sense samples no frame while playing (it costs a frame's worth of checks).
+traceBusy.playing = () => engine.playing();
 // What a key, press or command can change, read before and after each one (the trace's watchEffects):
 // a few short values, ids and bars only, nothing that walks the project. The playhead only while stopped
 // ("moving from" where play started or last jumped to, while playing: round 10's "→none" read as a fault,
