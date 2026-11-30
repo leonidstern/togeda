@@ -334,17 +334,19 @@ jobs:
 
           # The scan helper and Togeda Plug-ins (plug-ins in their own process)
           # load plug-ins too: same entitlements, signed first.
+          # --keychain: the Mac Studio runner's user has no login keychain, so codesign
+          # didn't search this one ("no identity found", 2026-11-30).
           for H in "Togeda Helper" "Togeda Plug-ins"; do
-            codesign --force --options runtime --timestamp \
+            codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" \
               --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP/Contents/Helpers/$H.app"
           done
           # Sparkle's helpers each signed on their own, then the app without
           # --deep, so the app's entitlements don't spread to them (Sparkle's docs).
           SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
-          codesign --force --options runtime --timestamp --sign "$IDENTITY" "$SPARKLE/Versions/B/Autoupdate"
-          codesign --force --options runtime --timestamp --sign "$IDENTITY" "$SPARKLE/Versions/B/Updater.app"
-          codesign --force --options runtime --timestamp --sign "$IDENTITY" "$SPARKLE"
-          codesign --force --options runtime --timestamp \
+          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" "$SPARKLE/Versions/B/Autoupdate"
+          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" "$SPARKLE/Versions/B/Updater.app"
+          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" "$SPARKLE"
+          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" \
             --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
 
