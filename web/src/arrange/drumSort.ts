@@ -190,8 +190,10 @@ export const ALIKE_HITS = 0.88;
 const ALIKE_NOISE = 0.03;
 const NOISY: ReadonlySet<DrumLabel> = new Set(["hat", "openhat", "cymbal"]);
 
-/** How much longer than its pad (frames) a slice may be: the pad's crossfade. */
-const SLACK = 96;
+/** How much longer than its pad (frames) a hit's slice may be, 20 ms: the pad's tail is mostly quiet by then. */
+const SLACK = 960;
+/** A Tom or Perc this alike a Kick, thumping at its pitch (the same 23 Hz bin), is a Kick (a kick on the ring of the one before can read as higher; the bands alone hear a 110 Hz tom as 0.92 alike a kick). */
+const KICK_LIKE = 0.8;
 
 /**
  * Where hit `h` sits in its slice against pad `r`'s hit in its own, frames: the lag that best lines up their level
@@ -244,20 +246,23 @@ export function sortKit(sounds: HitSound[], o: { group: boolean; alike?: number;
   const alike = o.alike ?? ALIKE_HITS;
   const groups: { label: DrumLabel; rep: number; members: number[] }[] = [];
   const order = sounds.map((_, i) => i).sort((a, b) => sounds[b].db - sounds[a].db || a - b);
+  // A low hit that sounds like one of the loop's kicks is a kick (the slice checks heard 4/4 kicks cut by the next
+  // hit called Tom and Perc while sounding like the Kick pad).
+  const kicks = sounds.filter((x) => x.label === "kick");
+  const label = sounds.map((h) => (h.label === "tom" || h.label === "perc") && kicks.some((k) => alikeness(k, h) >= KICK_LIKE && Math.abs(k.lowHz - h.lowHz) <= 12) ? "kick" : h.label);
   for (const i of order) {
     const fits = (x: { label: DrumLabel; rep: number }) => {
       const r = sounds[x.rep], h = sounds[i];
-      if (x.label !== h.label) return false;
+      if (x.label !== label[i]) return false;
       if (!NOISY.has(h.label)) return alikeness(r, h) >= alike;
       const long = Math.max(r.decayMs, h.decayMs);
       return alikeness(r, h) >= Math.min(1, alike + ALIKE_NOISE) && (long < 120 || long <= 1.5 * Math.min(r.decayMs, h.decayMs));
     };
     // A pad plays only as long as its own slice: a note in a longer slot would go quiet at the pad's end (the third
-    // check heard gaps where a 0.23 s kick stood in for 0.44 s ones). A longer alike hit within 3 dB takes over as
-    // the pad; one softer than that gets its own.
-    const longer = (x: { rep: number }) => sounds[i].frames > sounds[x.rep].frames + SLACK;
-    const g = o.group ? groups.find((x) => fits(x) && (!longer(x) || sounds[i].db >= sounds[x.rep].db - 3)) : undefined;
-    if (g) { g.members.push(i); if (longer(g)) g.rep = i; } else groups.push({ label: sounds[i].label, rep: i, members: [i] });
+    // check heard gaps where a 0.23 s kick stood in for 0.44 s ones), so a hit with a slot over 20 ms longer than the
+    // pad (the loudest) gets its own.
+    const g = o.group ? groups.find((x) => fits(x) && sounds[i].frames <= sounds[x.rep].frames + SLACK) : undefined;
+    if (g) g.members.push(i); else groups.push({ label: label[i], rep: i, members: [i] });
   }
   // Pads by name (Kick first), then each name's pads loudest first.
   groups.sort((a, b) => ORDER.indexOf(a.label) - ORDER.indexOf(b.label) || sounds[b.rep].db - sounds[a.rep].db);

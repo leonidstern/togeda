@@ -941,8 +941,9 @@ so it sounds the same. Then move, quantize, repeat or rewrite the notes.
   C5 (84) up, so no pad lands on a key that means another drum. Hits that
   sound alike share one pad, and each note plays it at the hit's own
   velocity and right on the hit, so a busy beat comes out as a handful of
-  pads you can swap or tweak. Each shared pad is the longest of its hits,
-  so no note goes quiet before the next hit. Hats and cymbals share a pad only when they
+  pads you can swap or tweak. A hit with more room before the next one
+  than its pad's sound gets a pad of its own, so no note goes quiet before
+  the next hit. Hats and cymbals share a pad only when they
   sound very close.
 - **On Grid**: a pad for each grid line of Snap, in order from C1 (36), as
   an MPC chops a loop.

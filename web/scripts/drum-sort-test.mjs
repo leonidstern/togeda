@@ -90,12 +90,17 @@ const ride2 = D.hitSound([ping.map((x, i) => x + wash[i])], SR);
 ok(ride2.label === "cymbal", `a ride's ping over its wash, cut at 436 ms, is a cymbal (${ride2.label}, ${ride2.decayMs} ms)`);
 const flat = D.hitSound([sweep(Math.round(0.09 * SR), 0.9, 110, 0, 0.05)], SR);
 ok(flat.label === "kick", `a 90 ms kick at 110 Hz with no fall is a kick (${flat.label}, sweep ${flat.sweep}, ${flat.decayMs} ms)`);
-// A pad plays only its own slice: a longer alike hit as loud takes over as the pad, so no note outlasts it.
+// A pad plays only its own slice: no note may outlast it by more than 20 ms.
 const kA = drum.kick(Math.round(0.23 * SR), 0.9), kB = drum.kick(Math.round(0.44 * SR), 0.85);
 const longest = D.sortKit([D.hitSound([kA], SR), D.hitSound([kB], SR)], { group: true, maxKey: 120 });
-ok(longest.pads.length === 1 && longest.pads[0].piece === 1, `the longer of two alike kicks is the pad (piece ${longest.pads[0].piece} of ${longest.pads.length} pad)`);
-const softLong = D.sortKit([D.hitSound([kA], SR), D.hitSound([drum.kick(Math.round(0.44 * SR), 0.3)], SR)], { group: true, maxKey: 120 });
-ok(softLong.pads.length === 2, `a longer one 9 dB softer gets its own pad (${softLong.pads.map((p) => p.name).join(", ")})`);
+ok(longest.pads.length === 2, `a kick in a slot over 20 ms longer than the loudest gets its own pad, no gap (${longest.pads.map((p) => p.name).join(", ")})`);
+const near = D.sortKit([D.hitSound([kA], SR), D.hitSound([drum.kick(Math.round(0.23 * SR) + 500, 0.4)], SR)], { group: true, maxKey: 120 });
+ok(near.pads.length === 1 && near.of[1].v < 100, `one 10 ms longer and softer shares the loud one's pad at its velocity (${near.pads.length} pad, velocity ${near.of[1].v})`);
+
+// A Tom that sounds like the loop's Kick is a Kick; a real tom stays a Tom.
+const kickS = D.hitSound([drum.kick(SR / 2, 0.9)], SR), tomS = D.hitSound([sweep(SR / 2, 0.8, 110, 40, 0.2)], SR), likeKick = { ...kickS, label: "tom" };
+const kt = D.sortKit([kickS, tomS, likeKick], { group: true, maxKey: 120 });
+ok(kt.pads.map((p) => p.name).join() === "Kick,Tom" && kt.of[2].pad === 0, `a Tom alike the Kick plays the Kick; a tom at 110 Hz stays Tom (${kt.pads.map((p) => p.name).join(", ")}; alike ${D.alikeness(kickS, tomS).toFixed(2)})`);
 
 // A closed hat over an open hat still ringing is a hat: only what it adds rings.
 const ring = drum.hat(SR, 0.25, 0.4), ch = drum.hat(SR / 4, 0.6);
