@@ -276,7 +276,55 @@ comments the panel shows:
 
 Every stems export also lists the open comments in `Session info.txt`.
 
-## Sending for review
+## The Plan
+
+**Say what the song should do. Claude writes it.** The Plan row under the
+ruler holds what you want, in your own words: how each section should feel,
+what changes where, and how the song rises and falls. Claude reads it
+before every ask and keeps to it, and after each bounce it shows you where
+the mix did what you planned and where it didn't.
+
+![The Plan row](images/plan-row.png)
+
+To show the Plan row, choose **View › Show Plan**. It shows by itself once a
+project has a plan. Everything in it starts on a section's phrase lines.
+
+- **Vibe words:** double-click a section's name in the row and type a few
+  words, such as "dark, dry, close". They show in purple beside it.
+- **What changes where:** double-click on a phrase line and write it, such as
+  "hats in". Hold Shift to put it on that very bar, such as a fill on bar 16.
+  Each one is a small pin; its words show beside it when they fit
+  before the next pin, and a click on the pin opens them. After a check, a
+  change the mix didn't make turns orange and says **not heard**.
+- **Tension:** one line from calm to intense. Drag a point up or down, or
+  sideways onto another phrase line. Hold Shift for fine steps or any bar.
+  Double-click adds a point and Option-click removes one. After Claude checks
+  a bounce, a dashed line shows what the mix did, until your next edit.
+
+**Ask about exactly those bars.** Drag across the row to select bars, then
+right-click.
+
+![The Plan row's menu](images/plan-menu.png)
+
+- **Ask Claude about Bars…** opens a line where you type what you want
+  there, under what the plan already says for those bars.
+  In the Togeda app the ask goes straight to Claude. While Claude works, the
+  bars glow in its color and show where the edit will land. In a browser,
+  the ask is a comment for **@Claude**.
+- **Lock Bars… from Claude** keeps Claude out of those bars. They're shaded
+  down every track, with a padlock above the ruler. Claude's edits there are
+  refused, and only you unlock them.
+
+![Ask Claude about bars](images/plan-ask.png)
+
+**Teach it your words.** "Dark" or "more energy" means something different to
+everyone, so show Claude what it means to you.
+
+- In **Notes**, write a line that says **Words**, then one word a line, such
+  as "dark: low end up, nothing bright over 8 kHz".
+- **Keep** and **Revert** on Claude's edits teach it too. Togeda remembers the
+  words you asked with, so "more energy" learns from what you kept.
+
 
 **Get feedback from anyone.** A director, a client or an artist hears one
 version and tells you what to change. They don't join the project and need

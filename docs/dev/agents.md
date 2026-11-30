@@ -48,6 +48,20 @@ curl -s 127.0.0.1:47870 -H "X-Togeda-Key: $K" -d '["mix", "~/Music/Togeda/Beat",
 curl -s 127.0.0.1:47870 -H "X-Togeda-Key: $K" -d '{"args": ["batch", "/Users/me/Music/Togeda/Beat", "-"], "stdin": "tempo 96\nsection 9 Hook"}'
 ```
 
+**Error codes, phase, schema** (Leo 2026-11-30, the Plan row's CLI follow-up):
+a failed `--json` command answers `{ok: false, command, error, code}` and every
+failed run exits with the code's number (usage 2, not_found 3, locked 4, busy 5,
+failed 1; `web/scripts/headless/errors.ts`). A command throws `CliError(code, …)`
+where it knows why (the lock guard does); anything else is read from its words.
+A serve sends the number in `x-togeda-exit` and client.mjs exits with it.
+The Plan row's line means what the person picks (`line`: tension, density, brightness; `LINES`
+in src/arrange/plan.ts, `plan --line`): `check --mix` puts that measure on the plan's scale (`lineMeasure`: dB +
+hits/s ÷ 2, hits/s, or brightness) and checks the score plan's energy only
+when the line is tension. `togeda schema plan|error` prints the JSON Schema of `plan --json`'s result and of
+the error envelope. `plan` gives each section a `phase` from the plan's tension
+(`phaseOf` in scripts/headless/plan.ts): build (a build runs through it), peak,
+lift or fall (2 or more above or below the section before), low, steady.
+
 Serve's key (guardrails rec 1, Leo 2026-11-30): 127.0.0.1 is reachable from
 every web page in a browser, so serve answers only a request with the key
 from its note (`serve.json`, mode 0600, a new key each start) in
@@ -298,6 +312,25 @@ Its Revert takes the whole build back. Runs after that are an edit each (Leo
 2026-11-28, "not useful info on new tracks").
 Bars are written as the page writes them (5, 5.1.1); tracks by name, number
 or id; clips by `#id`.
+
+**The Plan** (Leo 2026-11-30, the Plan row, then "do recs" on teaching words):
+the window's Plan row keeps the person's intent in meta `scorePlan` beside the
+score plan (`web/src/arrange/plan.ts`): tension marks (`energy`), vibe words per
+section (`vibes`, by marker id), `marks` by bar, `phrase`, `locks`, `heard` and
+`examples`. `togeda plan` reads and writes it (`scripts/headless/plan.ts`); the
+briefs and SKILL.md tell agents to read it first. A write command whose run
+changes a clip reaching into a locked bar, or an automation point inside one, is
+refused with nothing saved (`lockGuard`, `lockedPrint`); `plan --lock` locks,
+only the window unlocks. `check --mix <wav>` writes `heard`: each bar's dB +
+hits/s ÷ 2 put on the plan's own tension scale, and each mark heard when its
+bar changes from the one before (1.5 dB, 1 hit/s, 3 % bright). Words: bars the
+person marks This Is What <word> Means (`examples`) are measured by `togeda
+words` into the taste folder's words.json (features as `taste learn`'s, the
+region's own) and sections whose vibe has that word are held to them; the Notes'
+Words list (`notesWords`: a "Words" line, then "word: meaning" lines) goes into
+`togeda plan`; `taste learn` keeps each decision's ask words (the edit's thread's
+comment, `askWords`) and `taste words` says what kept and reverted edits for each
+changed.
 
 The bounce is the same audio as the app's Export: sample for sample on a
 mix without plug-ins, warped clips included (their renders made with

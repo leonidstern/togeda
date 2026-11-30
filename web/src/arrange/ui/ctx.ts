@@ -32,6 +32,7 @@ import type { Session } from "../session";
 import type { PictureTrack } from "../video";
 import type { PictureEdit } from "../pictureEdit";
 import type { TempoEdit } from "../tempoEdit";
+import type { PlanEdit } from "../planEdit";
 import type { MidiControl } from "../midi/control";
 import type { CopyOnline, ReviewSender, StopSharer } from "../../ShareDialog";
 
@@ -134,6 +135,12 @@ export type LocalState = {
   tempoShow: boolean | null;
   /** The selected tempo change's id. */
   tempoSel: string | null;
+  /** The Plan row shown (../planEdit.ts); null: shown when the project has a plan. */
+  planShow: boolean | null;
+  /** Bars selected on the Plan row (1-based, inclusive). */
+  planSel: { from: number; to: number } | null;
+  /** Asks sent to Claude from the Plan row, while it works on them (planEdit.ts PlanAsk). */
+  planAsks: { thread: string; from: number; to: number; at: number }[];
   autoShown: Map<string, AutoTarget[]>;      // lanes shown per track ("master" for Main); default Volume
   autoMode: Map<string, AutoMode>;           // my Touch or Latch per track (Pro Tools' modes); Read when unset
   autoSel: { node: string; target: AutoTarget; s: number; e: number; ids: string[] } | null; // time selection and points in one lane
@@ -273,6 +280,7 @@ export type Ctx = {
   picture: { track: PictureTrack; edit: PictureEdit };
   /** The tempo track (../tempoEdit.ts). */
   tempo: TempoEdit;
+  plan: PlanEdit;
   /** The Fades dialog (Cmd+F): ../fadePresets.ts. Changes bump `ui`. */
   fades: FadesApi;
   /** Strip Silence's panel (Pro Tools): what it would do to the selection now, its settings, Strip and Separate. */

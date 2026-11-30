@@ -75,4 +75,4 @@ try {
   await main(process.argv.slice(2));
   // Done (serve and watch never return): timers left by a plug-in host's socket don't hold the command up.
   drained(process.exitCode ?? 0);
-} catch (e) { process.stderr.write(`${e?.message ?? e}\n`); drained(1); }
+} catch (e) { process.stderr.write(`${e?.message ?? e}\n`); drained(e?.exitCode ?? 1); }

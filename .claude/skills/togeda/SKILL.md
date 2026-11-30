@@ -32,6 +32,14 @@ headless on their Mac with one tool, this command line, and no web tools.
   Omnisphere's sound and effects: `fx <p> <track> patch|fxrack|effect <n> …`. Run it and quote its numbers; never answer from a
   guess, and never say togeda can't do something before `togeda help` and
   trying the command.
+- **The plan first.** `plan .` is the person's intent from the Plan row:
+  each section's vibe words and its tension (and phase), what changes at which bar, what
+  their words mean (Notes › Words), and bars locked from you (a run that
+  changes them is refused). Asks from the Plan row name their bars. Keep to
+  it; after a bounce, `check . --mix <wav>` writes what the mix did back to
+  the row. `words .` measures bars they marked "This Is What <word> Means"
+  and holds sections with that word to them; `taste words` says what Keep
+  and Revert taught per word asked.
 - **References:** a link the person gave or asked about: `taste add "<name>"
   <link> --on-request` fetches and measures it (their ask counts). A file:
   `music <file>`, `compare . <file> --deep`.
@@ -125,7 +133,12 @@ headless on their Mac with one tool, this command line, and no web tools.
 
 Every command takes `--dry-run` (says what it would change, saves nothing)
 and `--json` (one answer: `{ok, command, result, changes}`, or
-`{ok: false, error}`).
+`{ok: false, error, code}`). Branch on the code, never the words: `usage` (exit
+2), `not_found` (3), `locked` (4: bars locked in the Plan row, nothing saved;
+work around them), `busy` (5: try again shortly), `failed` (1). `togeda schema
+plan` and `togeda schema error` give the JSON Schema of those answers. Each
+section in `plan` has a `phase` from the tension: build, peak, lift, fall, low
+or steady.
 
 MIDI tracks, notes and comments come with the piano roll (`togeda help`
 lists them once they're in).

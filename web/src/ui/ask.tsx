@@ -10,7 +10,8 @@ import { signal, useSignal } from "./store";
 type Question =
   | { kind: "text"; title: string; label?: string; value: string; ok: string; max?: number; done: (v: string | null) => void }
   | { kind: "confirm"; title: string; message?: string; ok: string; cancel: string | null; danger?: boolean; other?: string; done: (v: boolean | "other") => void }
-  | { kind: "form"; title: string; message?: string; fields: FormField[]; choice?: FormChoice; ok: string; done: (v: FormAnswer | null) => void };
+  | { kind: "form"; title: string; message?: string; fields: FormField[]; choice?: FormChoice; ok: string; done: (v: FormAnswer | null) => void }
+  | { kind: "words"; title: string; words: string[]; label: string; ok: string; context?: string[]; done: (v: string | null) => void };
 
 /** A labeled line in askForm; the label shows above it. */
 export type FormField = { id: string; label: string; value: string };
@@ -22,7 +23,7 @@ let open: Question | null = null;
 let openedAt = 0;
 const changed = signal();
 function show(q: Question) {
-  if (open?.kind === "text" || open?.kind === "form") open.done(null); else if (open) open.done(false); // only one at a time
+  if (open?.kind === "text" || open?.kind === "form" || open?.kind === "words") open.done(null); else if (open) open.done(false); // only one at a time
   open = q;
   openedAt = performance.now();
   changed.bump();
@@ -36,6 +37,13 @@ export function askText(o: { title: string; label?: string; value?: string; ok?:
 /** Asks for a few typed values at once (and a choice); null when cancelled. */
 export function askForm(o: { title: string; message?: string; fields: FormField[]; choice?: FormChoice; ok?: string }): Promise<FormAnswer | null> {
   return new Promise((done) => show({ kind: "form", ok: "OK", ...o, done }));
+}
+/**
+ * Quick words to send at a tap, or a line to type (the Plan row's Ask Claude, Leo 2026-11-30): the word or the
+ * line, null when cancelled.
+ */
+export function askWords(o: { title: string; words: string[]; label: string; ok?: string; context?: string[] }): Promise<string | null> {
+  return new Promise((done) => show({ kind: "words", ok: "Ask", ...o, done }));
 }
 /** Asks a yes/no question. With cancel: null it is a notice with one button. */
 export function askConfirm(o: { title: string; message?: string; ok?: string; cancel?: string | null; danger?: boolean }): Promise<boolean> {
@@ -55,7 +63,7 @@ export function AskHost() {
     if (answer !== null && performance.now() - openedAt < 300) return;
     open = null;
     changed.bump();
-    if (q.kind === "text") q.done(typeof answer === "string" && answer.trim() ? answer.trim() : null);
+    if (q.kind === "text" || q.kind === "words") q.done(typeof answer === "string" && answer.trim() ? answer.trim() : null);
     else if (q.kind === "form") q.done(answer && typeof answer === "object" ? answer : null);
     else q.done(answer === "other" ? "other" : answer === true);
   };
@@ -69,6 +77,7 @@ export function AskHost() {
 function Body({ q, close }: { q: Question; close: (a: string | boolean | FormAnswer | null) => void }) {
   const [v, setV] = useState(q.kind === "text" ? q.value : "");
   if (q.kind === "form") return <FormBody q={q} close={close} />;
+  if (q.kind === "words") return <WordsBody q={q} close={close} />;
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); close(q.kind === "text" ? v : true); }}>
       <h2 className="m-0 text-title font-medium">{q.title}</h2>
@@ -117,6 +126,29 @@ function FormBody({ q, close }: { q: Extract<Question, { kind: "form" }>; close:
       <div className="flex justify-end gap-2 mt-1">
         <Push data-cancel onPress={() => close(null)}>Cancel</Push>
         <Push type="submit" primary data-ok isDisabled={empty}>{q.ok}</Push>
+      </div>
+    </Form>
+  );
+}
+
+function WordsBody({ q, close }: { q: Extract<Question, { kind: "words" }>; close: (a: string | null) => void }) {
+  const [v, setV] = useState("");
+  return (
+    <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (v.trim()) close(v.trim()); }}>
+      <h2 className="m-0 text-title font-medium">{q.title}</h2>
+      {!!q.context?.length && <ul className="m-0 pl-0 list-none flex flex-col gap-0.5 text-sm text-text2" aria-label="The plan here" data-plan-context>
+        {q.context.map((l) => <li key={l}>{l}</li>)}
+      </ul>}
+      {q.words.length > 0 && <div className="flex flex-wrap gap-1" role="group" aria-label="Quick words">
+        {q.words.map((w) => <Push key={w} small data-word={w} onPress={() => close(w)}>{w}</Push>)}
+      </div>}
+      <label className="flex flex-col gap-1 text-sm text-text2">
+        <span>{q.label}</span>
+        <input name="answer" autoFocus value={v} maxLength={400} className={cx(fieldClass, "w-full")} onChange={(e) => setV(e.target.value)} />
+      </label>
+      <div className="flex justify-end gap-2 mt-1">
+        <Push data-cancel onPress={() => close(null)}>Cancel</Push>
+        <Push type="submit" primary data-ok isDisabled={!v.trim()}>{q.ok}</Push>
       </div>
     </Form>
   );

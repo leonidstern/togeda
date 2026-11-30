@@ -711,7 +711,9 @@ const SHORT: Record<Feature, [string, string]> = {
   novelty: ["more change", "steadier"], copied: ["more exact repeats", "fewer exact repeats"], earCandy: ["more at changes", "less at changes"], lufs: ["louder mix", "quieter mix"], notes: ["more notes changed", "fewer notes changed"],
 };
 /** One row the model learns from: `kind` keep (y 1) or revert (y 0) of an edit's change; take: the kept take against another. */
-export type Decision = { key: string; project: string; kind: "keep" | "revert" | "take"; at: number; by: string; what: string; x: Record<Feature, number>; y: 0 | 1 };
+export type Decision = { key: string; project: string; kind: "keep" | "revert" | "take"; at: number; by: string; what: string; x: Record<Feature, number>; y: 0 | 1;
+  /** The words the person asked with (the ask's comment, "More energy"; words rec 2, Leo 2026-11-30), lower case. */
+  words?: string };
 export const decisionsFile = () => join(TASTE(), "decisions.jsonl");
 /** The logged decisions; `all` keeps the markers that only say a take decision was measured (not learned from). */
 export function decisions(all = false): Decision[] {
@@ -782,4 +784,46 @@ export function deltaText(x: Record<Feature, number>): string {
   const big: Record<Feature, number> = { loudness: 1, brightness: 2, busy: 1, lowEnd: 2, width: 5, novelty: 0.02, copied: 0.15, earCandy: 1, lufs: 0.5, notes: 1 };
   const w = FEATURES.filter((k) => Math.abs(x[k]) >= big[k]).map((k) => `${SHORT[k][x[k] > 0 ? 0 : 1]} (${x[k] > 0 ? "+" : ""}${r1(x[k])})`);
   return w.length ? w.join(", ") : "little change you'd hear";
+}
+
+// ---------- Words (Leo 2026-11-30, "do recs" on teaching words) ----------
+
+/** An ask's words as kept: the comment without @names and the bars note, lower case ("@Claude More energy" → "more energy"). */
+export function askWords(body: string): string {
+  return body.replace(/@[\w.-]+/g, " ").replace(/\(bars? [^)]*\)/gi, " ").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 80);
+}
+/** Features a word is measured on: the region's own (the whole mix's loudness and the notes changed say nothing about a word). */
+const WORD_FEATURES = FEATURES.filter((f) => f !== "lufs" && f !== "notes" && f !== "copied" && f !== "earCandy");
+const zeroed = (x: Record<Feature, number>) => Object.fromEntries(FEATURES.map((f) => [f, WORD_FEATURES.includes(f) ? x[f] : 0])) as Record<Feature, number>;
+
+/** Rec 2: per word asked, how many edits were kept and reverted, and what the kept ones changed (against the reverted ones). */
+export function wordsLearned(rows: Decision[]): { word: string; asks: number; kept: number; reverted: number; keptChange: string | null; line: string }[] {
+  const by = new Map<string, Decision[]>();
+  for (const r of rows) if (r.words && r.kind !== "take") by.set(r.words, [...(by.get(r.words) ?? []), r]);
+  return [...by].sort((a, b) => b[1].length - a[1].length).map(([word, rs]) => {
+    const k = rs.filter((r) => r.y === 1), v = rs.filter((r) => r.y === 0);
+    const avg = (xs: Decision[]) => Object.fromEntries(FEATURES.map((f) => [f, mean(xs.map((r) => r.x[f]))])) as Record<Feature, number>;
+    const keptChange = k.length ? deltaText(zeroed(avg(k))) : null, revChange = v.length ? deltaText(zeroed(avg(v))) : null;
+    const line = `"${word}": ${rs.length} ask${rs.length === 1 ? "" : "s"}, ${k.length} kept, ${v.length} reverted${keptChange ? `; kept edits made it ${keptChange}` : ""}${revChange ? `; reverted ones ${revChange}` : ""}`;
+    return { word, asks: rs.length, kept: k.length, reverted: v.length, keptChange, line };
+  });
+}
+
+/** Rec 1: bars the person marked "This Is What <word> Means", measured (taste folder words.json). */
+export type WordExample = { word: string; project: string; from: number; to: number; x: Record<Feature, number>; at: number };
+const wordsFile = () => join(TASTE(), "words.json");
+export function wordExamples(): WordExample[] {
+  try { const v = JSON.parse(readFileSync(wordsFile(), "utf8")); return Array.isArray(v) ? v as WordExample[] : []; } catch { return []; }
+}
+export function saveWordExamples(list: WordExample[]) { mkdirSync(TASTE(), { recursive: true }); writeFileSync(wordsFile(), JSON.stringify(list, null, 1)); }
+/** A word's measured sound: the mean of its examples, or null when it has none. */
+export function wordSound(word: string, list = wordExamples()): { x: Record<Feature, number>; n: number } | null {
+  const xs = list.filter((e) => e.word === word);
+  if (!xs.length) return null;
+  return { x: Object.fromEntries(FEATURES.map((f) => [f, mean(xs.map((e) => e.x[f]))])) as Record<Feature, number>, n: xs.length };
+}
+/** How a region sounds next to what a word means to the person ("darker (-2.1), busier (+1)"), or null when it's close. */
+export function againstWord(x: Record<Feature, number>, word: Record<Feature, number>): string | null {
+  const d = zeroed(Object.fromEntries(FEATURES.map((f) => [f, x[f] - word[f]])) as Record<Feature, number>), t = deltaText(d);
+  return t === "little change you'd hear" ? null : t;
 }

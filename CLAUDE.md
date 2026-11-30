@@ -1155,6 +1155,28 @@ follow, add one line here in the same PR.
   reports (model.ts `syncParams`, lanes excepted), so a patch loaded in a plug-in's own window prints,
   bounces and reopens as heard. The M4A copy writes its own AudioSpecificConfig (WebKit's encoder hands
   an esds) and an edit list for the encoder's priming (measured once, 2112 on Apple); scripts/m4a-test.mjs.
+- The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
+  teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
+  `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),
+  one tension line (dashed: what `check --mix` heard), Phrase 4/8/16/32, Locked from Claude (`togeda` refuses
+  an agent's run there), select bars → Ask Claude about Bars… (a typed line; quick words dropped, Leo "no need"), This Is What a Word Means… (menu item removed, Leo "remove this"; `togeda plan --means` keeps it)
+  (`togeda words`), a Words list in Notes, ask words kept with Keep/Revert (`taste words`); `togeda plan`.
+  Words and intent only: no parameter mapping, vector lanes or XY pads (Leo: "automation ruined idea"), no
+  who-plays ticks; chords only where the plan moves (not universal for electronic music).
+  The line means what the person picks (Leo 2026-11-30, "do recs" 7 with 1-4): Tension, Density or
+  Brightness (Space and Novelty dropped, "can be less?") (`line` in scorePlan, `LINES` in plan.ts; header Line menu, `togeda plan --line`); `check --mix` hears
+  that measure and checks the score plan's energy only for Tension. Marks are pins with words only when they fit
+  (pick A), a click opens one; the row's bottom edge is a track's line (Leo: "normal track line").
+  Critics' recs 1-10 (Leo 2026-11-30, "with recs before after"): the line in Claude's color, its value while
+  dragging; the Ask sheet lists the plan for those bars; vibe words wrap (row 100 px); locks shaded across tracks,
+  padlock in the markers strip; phrase lines from each section's start (`phraseFloorIn`); phase "fall" (not
+  "drop"); Shift marks any bar; the line and last section end at the song.
+  Simpler row B (Leo 2026-11-30, "it's still confusing all", then "go b"): Tension only (Density and Brightness and
+  the Line picker gone; `LINES` keeps tension, `lines.<kind>` code stays), no Phrase picker (snaps to sections), no
+  Define items (the Words list is written in Notes), header just "Plan" and the key, no scale words, "build" label,
+  orange miss shading or word examples on the row; the heard line shows only until the next edit. Don't re-add.
+  CLI follow-up (Leo 2026-11-30, "continue"): each section's `phase` in `togeda plan`, error codes on every failed
+  run (`--json` `code`, exit 2 usage, 3 not_found, 4 locked, 5 busy, 1 failed; errors.ts), `togeda schema plan|error`.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

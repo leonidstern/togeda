@@ -3,13 +3,14 @@
 // section's energy and its direction at the changes, a hit on each cue within 30 ms, the chords bar by bar.
 import type { Model } from "../../src/arrange/model";
 import { readBars } from "../../src/arrange/midiOps";
+import { planEmpty } from "../../src/arrange/plan";
 import { score as S, type Key } from "../../generative";
 
 const RATE = 48000;
 type Plan = S.ScorePlan;
 export const getPlan = (m: Model): Plan | null => S.readPlan(m.meta.get("scorePlan"));
 export function setPlan(m: Model, p: Plan | null) {
-  if (!p || (!p.chords.length && !p.energy.length && !p.cues.length)) m.meta.delete("scorePlan");
+  if (!p || planEmpty(p)) m.meta.delete("scorePlan");
   else m.meta.set("scorePlan", JSON.parse(JSON.stringify(p)));
   m.doc.commit();
 }

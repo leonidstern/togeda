@@ -53,6 +53,9 @@ export const C = {
   green: v("green", "#30d158"),
   yellow: v("yellow", "#ffd60a"),
   red: v("red", "#ff453a"),
+  orange: v("orange", "#ff9f0a"),
+  /** Vibe words on the Plan row. */
+  vibe: v("person-4", "#bf5af2"),
   white: v("white", "#ffffff"),
 };
 

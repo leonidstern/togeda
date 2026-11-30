@@ -20,6 +20,7 @@ import { inputPair, pairName, MIC } from "../inputs";
 import { PictureRow } from "./Picture";
 import { Activator, BackToArrangement, Meter, PanBox, SoloButton, VolumeBox, type Col } from "./Session";
 import { REVIEW, reviewTitle } from "../../review/data";
+import { scaleName } from "../midiTools";
 
 export function Headers() {
   const app = useApp();
@@ -87,6 +88,7 @@ export function Headers() {
             : r.kind === "master" ? <MasterRow key="master" r={r} auto={onTrack.get("master")} />
             : r.kind === "picture" ? <PictureRow key="picture" r={r} />
             : r.kind === "tempo" ? <TempoRow key="tempo" r={r} />
+            : r.kind === "plan" ? <PlanRow key="plan" r={r} />
             : r.kind === "auto" ? <AutoRow key={r.key} r={r} />
             : !byId.has(r.trackId) ? null
             : REVIEW ? <ReviewMixRow key={r.key} r={r} t={byId.get(r.trackId)!} />
@@ -159,6 +161,30 @@ function TempoRow({ r }: { r: Row }) {
           <span className="text-xs text-text2 whitespace-nowrap tabular-nums" data-tempo-here>{Number(bpm.toFixed(2))} BPM · {n}/{d}</span>
         </div>
         <span className="text-xs text-text3 leading-[1.3]">{canEdit() ? "Double-click the line to add a tempo change, the top strip a time signature" : "Tempo and time signature changes"}</span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The Plan row's header (../planEdit.ts): Claude's color and Plan, and the key when the project has one. No pickers
+ * (Leo 2026-11-30, "go b" on the simpler row): Tension only, snapping from the sections.
+ */
+function PlanRow({ r }: { r: Row }) {
+  const app = useApp();
+  const { model, act } = app;
+  useShared(app.ui, () => JSON.stringify(model.scale()));
+  const sc = model.scale();
+  const menu = (e: { clientX: number; clientY: number }) => act.openMenu(e.clientX, e.clientY, app.plan.menu(app.playhead(), -1, -1));
+  return (
+    <div className={cx(th, "plan border-line bg-side select-none")} style={{ top: r.y, height: r.h }} data-track="plan"
+      onContextMenu={(e) => { e.preventDefault(); menu(e); }}>
+      <div className={strip} style={{ background: app.personColor("Claude") }} />
+      <div className="body flex-1 min-w-0 pl-2 pr-2 pt-1 pb-1 flex flex-col gap-1">
+        <div className="h-ctl-xs flex-none flex items-center gap-2 min-w-0">
+          <span className="name text-sm font-medium whitespace-nowrap">Plan</span>
+          {sc && <span className="text-xs text-text2 whitespace-nowrap" data-plan-key>{scaleName(sc)}</span>}
+        </div>
       </div>
     </div>
   );

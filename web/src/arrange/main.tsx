@@ -66,7 +66,7 @@ import { createPluginPanel } from "./bridge/panel";
 import { catalog } from "./bridge/catalog";
 import { App } from "./ui/App";
 import { ALT, COMMENT_NEXT, COMMENT_PREV, IMPORT_TRACKS, isMac, keyLabel, matches, menuLabel, RIGHT_CLICK, type Command } from "./keys";
-import { askConfirm, askForm, askText } from "../ui/ask";
+import { askConfirm, askForm, askText, askWords } from "../ui/ask";
 import { accountKeySet, commentKey, type KeySet, localKeySet, saveKeySet } from "./keySet";
 import { loadAccountCollections } from "./collections";
 import { loadPreset, loadPresets, presets, presetsFor, presetsLoaded, presetState, rackPresets, unitIndex, type PresetHost } from "./presets";
@@ -81,7 +81,7 @@ import { agentHook, trace, traceProject } from "../traced";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { agentLinkText } from "../agentLink";
 import { moveSongFolder, onAgentAsk, onSongFolderOpen, openSongFolderNow, renameSongFolder, showSongInFinder, songFolderShown, startSongFolder } from "./songFolder";
-import { anyAgentWorking, startAgentAsk } from "./agentAsk";
+import { agentWorking, anyAgentWorking, askAgent, canAskAgent, startAgentAsk } from "./agentAsk";
 import { heldByAgents, NOTHING_HELD } from "./agentHold";
 import { sharePlan, shareCleanCopy } from "./shareCopy";
 import { missingPlugins } from "./missingPlugins";
@@ -110,6 +110,8 @@ import { readPcm, soundTracks } from "./mov";
 import { spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
 import { createTempoEdit } from "./tempoEdit";
+import { energyBars, LINES, locksIn, readPagePlan } from "./plan";
+import { createPlanEdit } from "./planEdit";
 import { alikeIn, bestLoops, placeLoop } from "./loopPlace";
 import type { LoopFound } from "./loops";
 import { editHits, gridLines, normalGains, piecesAt, PRE_HIT, type HitEdits } from "./cutting";
@@ -122,7 +124,7 @@ import type { FromWorker, ReviewMix } from "./video-worker";
 import type { CopyOnline, ReviewSender, StopSharer } from "../ShareDialog";
 import { stopSharing } from "./stopSharing";
 import { decodeMix } from "../review/mix";
-import { type Done, partsOf, Undo } from "./undo";
+import { type Done, partsOf, QUIET, Undo } from "./undo";
 import { BRIDGE } from "./bridge/name";
 import { addLocalProject, isLocalProject, isLocked, localProjects, localSync, putOnline, renameLocalProject, reviewOnly } from "../localProjects";
 import { albumMix } from "../albumMix";
@@ -330,6 +332,9 @@ const freshState = (): LocalState => ({
   autoShown: new Map(),
   tempoShow: null,
   tempoSel: null,
+  planShow: null,
+  planSel: null,
+  planAsks: [],
   autoMode: new Map(),
   autoSel: null,
   autoFollows: savedFollows(),
@@ -400,6 +405,67 @@ const newTempoEdit = () => createTempoEdit({
   extra: () => [protectItem(["tempo"])],
 });
 let tempoEdit = newTempoEdit();
+// The Plan row (./planEdit.ts): the person's intent in words for Claude, and asks about its bars.
+const newPlanEdit = () => createPlanEdit({
+  model, st, rows: () => rows, canEdit: () => canEdit(),
+  invalidate: (m) => { if (scene) scene.plan = planEdit.draw(rows); invalidate(m); }, toast: (t) => toast(t),
+  playhead: () => playheadTick(), playing: () => engine.playing(), agentColor: () => personColor("Claude"),
+  ask: (from, to) => askClaude(from, to), working: (thread) => agentWorking(thread),
+  words: (word?: string) => openWords(word),
+});
+/**
+ * The Words list (words rec 3): opens Notes and, when it has none, adds a "Words" list to the end for the person's
+ * own meanings ("dark: low end up, nothing bright over 8 kHz"); agents read it with `togeda plan`.
+ */
+function openWords(word?: string) {
+  if (!collab) return;
+  const cur = model.notes(), w = word?.toLowerCase();
+  const head = /^\s*(#+\s*)?words\s*:?\s*$/im.exec(cur);
+  if (canEdit() && !head) {
+    const gap = !cur ? "" : cur.endsWith("\n\n") ? "" : cur.endsWith("\n") ? "\n" : "\n\n";
+    model.doc.commit();
+    model.spliceNotes(cur.length, 0, `${gap}Words\n${w ? `${w}: ` : "dark: what dark means to you"}\n`);
+    model.doc.commit({ origin: QUIET.notes });
+  } else if (canEdit() && head && w && !new RegExp(`^\\s*(?:[-•*]\\s*)?${w}\\s*:`, "im").test(cur)) {
+    // "Define Tension…" from the line (Leo 2026-11-30, "2"): a "tension: " line ready under the Words heading.
+    const at = head.index + head[0].length + (cur[head.index + head[0].length] === "\n" ? 1 : 0);
+    model.doc.commit();
+    model.spliceNotes(at, 0, `${w}: \n`);
+    model.doc.commit({ origin: QUIET.notes });
+  }
+  if (collab.panel !== "comments") collab.togglePanel("comments");
+  collab.setCommentsTab("notes");
+}
+let planEdit = newPlanEdit();
+/** What the plan already says for bars `from`-`to`, shown above the Ask box (critics' rec 3): vibe words, marks, the line, locks. */
+function planHere(from: number, to: number): string[] {
+  const p = readPagePlan(model), map = model.tempoMap(), barOf = (t: number) => Math.floor(map.barAt(t) + 1e-9) + 1;
+  const ms = model.markers(), out: string[] = [];
+  ms.forEach((m, i) => {
+    const a = barOf(m.tick), z = ms[i + 1] ? barOf(ms[i + 1].tick) - 1 : Infinity, v = p.vibes[m.id];
+    if (v && a <= to && z >= from) out.push(`${m.name}: ${v}`);
+  });
+  for (const k of p.marks) if (k.bar >= from && k.bar <= to) out.push(`Bar ${k.bar}: ${k.text}`);
+  if (p.energy.length) {
+    const lv = energyBars(p.energy, to).level.slice(from - 1, to).filter(Number.isFinite), L = LINES[p.line];
+    if (lv.length) { const lo = Math.min(...lv), hi = Math.max(...lv), f = (x: number) => Math.round(x * 10) / 10; out.push(`${L.label} ${lo === hi ? f(lo) : `${f(lo)} to ${f(hi)}`} of 10 (0 ${L.low}, 10 ${L.high})`); }
+  }
+  for (const l of locksIn(p.locks, from, to)) out.push(`Bars ${Math.max(l.from, from)}-${Math.min(l.to, to)} locked from Claude`);
+  return out;
+}
+/** Ask Claude about bars (the Plan row): quick words or a line, posted as a comment on those bars and, in the Togeda app, sent to the agent. */
+async function askClaude(from: number, to: number): Promise<string | null> {
+  if (!collab) return null;
+  const words = await askWords({ title: `Ask Claude about Bars ${from}-${to}`, words: [], label: "What you want there", context: planHere(from, to) }); // no quick words (Leo 2026-11-30, "no need")
+  if (!words) return null;
+  const map = model.tempoMap(), s = map.tickOfBar(from - 1), e = map.tickOfBar(to);
+  const app = canAskAgent(), body = app ? words : `@Claude ${words}`;
+  const thread = await collab.postAt({ k: "time", s, e, track: null }, body);
+  if (!thread) return null;
+  if (!app) { toast("Posted for Claude: Ask Agent runs in the Togeda app."); return null; }
+  await askAgent(project, thread, `${words} (bars ${from}-${to}; the Plan row: \`togeda plan .\`)`).catch((err) => toast(`Couldn't ask the agent: ${(err as Error).message}`));
+  return thread;
+}
 // The picture track (./video.ts plays the file, ./pictureEdit.ts the timeline side).
 function newPic() {
   const p = new PictureTrack(project, model);
@@ -1292,6 +1358,7 @@ const ctx: Ctx = {
   keySet: () => keySet,
   picture: { track: pic, edit: picEdit },
   tempo: tempoEdit,
+  plan: planEdit,
   fades: fadesApi,
   strip: stripApi,
   quantize: quantizeApi,
@@ -1788,6 +1855,7 @@ function sceneNow(): Scene {
   rows = [];
   let y = picEdit.addRow(rows, 0, st.heights.get("picture") ?? PICTURE_H);
   if (!REVIEW) y = tempoEdit.addRow(rows, y);
+  if (!REVIEW) y = planEdit.addRow(rows, y);
   const rowOf = new Map<string, number>();
   const foldedInto = new Map<string, number>(); // a track in a closed group -> the row its clips show on, dimmed (Logic)
   for (const t of tracks) {
@@ -1945,7 +2013,7 @@ function sceneNow(): Scene {
       color: m.color !== undefined ? TRACK[((m.color % 12) + 12) % 12] : undefined })), loop: st.loop, playhead: playheadTick(), drops: drops.list, others: playheads, cursors, ghosts,
     accent: C.accent, dropRow: st.dropRow, trackDrop: st.trackDrop, selectedRows: (() => { const sel = selectedTracks(); return rows.filter((r) => r.kind !== "lane" && r.kind !== "auto" && sel.includes(r.trackId)).map((r) => r.key); })(), guide: dragGuide(out), snapLine: drag ? null : snapHover,
     recording: recordingDraw(rowOf),
-    auto: autoEdit.draw(rows), tempo: tempoEdit.draw(rows),
+    auto: autoEdit.draw(rows), tempo: tempoEdit.draw(rows), plan: planEdit.draw(rows),
     picture: picEdit.draw(rows), rulerTc: picEdit.rulerTc(),
     xfades: xfades.flatMap((x) => { const row = rowOf.get(x.b.span.t); return row === undefined ? [] : [{ row, s: x.s, e: x.e, lin: x.lin }]; }),
     strip: stripDraw(rowOf),
@@ -2258,8 +2326,8 @@ function frame() {
   hr.style.setProperty("--pin", `${pin?.shift ?? 0}px`);
   hr.style.setProperty("--pin-line", pin ? "var(--color-ink)" : "transparent");
   if (lr) { lr.style.setProperty("--pin", `${pin?.shift ?? 0}px`); lr.style.setProperty("--pin-line", pin ? "var(--color-ink)" : "transparent"); }
-  if (drag || autoEdit.dragging() || tempoEdit.dragging()) edgeScroll();
-  if (playing || pvAt || drag || autoEdit.dragging() || tempoEdit.dragging()) invalidate(false);
+  if (drag || autoEdit.dragging() || tempoEdit.dragging() || planEdit.dragging()) edgeScroll();
+  if (playing || pvAt || drag || autoEdit.dragging() || tempoEdit.dragging() || planEdit.dragging()) invalidate(false);
   else if (metersActive && !meterLoop) { meterLoop = true; requestAnimationFrame(meterFrame); }
 }
 
@@ -3459,6 +3527,11 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     if (tempoEdit.down(h.row!, h.tick, x, y, ev)) { canvasEl.setPointerCapture(ev.pointerId); dragStarted(() => tempoEdit.cancel()); }
     return;
   }
+  if (row?.kind === "plan") {
+    if (planEdit.down(h.row!, h.tick, x, y, ev)) { canvasEl.setPointerCapture(ev.pointerId); dragStarted(() => planEdit.cancel()); }
+    return;
+  }
+  if (st.planSel) { st.planSel = null; scene.plan = planEdit.draw(rows); }
   if (st.tempoSel) { st.tempoSel = null; scene.tempo = tempoEdit.draw(rows); }
   if (st.autoSel) autoEdit.clearSel();
   if (row?.kind === "picture") { locate(snap(h.tick)); return; } // a click on the filmstrip shows that frame
@@ -3681,6 +3754,11 @@ function onMove(ev: PointerEvent) {
   }
   if (tempoEdit.dragging()) {
     const text = tempoEdit.move(canvas.hit(scene, view(), x, y).tick, x, y, ev.shiftKey);
+    if (text) info.drag(text);
+    return;
+  }
+  if (planEdit.dragging()) {
+    const text = planEdit.move(canvas.hit(scene, view(), x, y).tick, x, y, ev.shiftKey);
     if (text) info.drag(text);
     return;
   }
@@ -4004,6 +4082,7 @@ function cancelDrag() {
 canvasEl.addEventListener("pointerup", () => {
   if (autoEdit.dragging()) { autoEdit.up(); dragEnded(); info.drag(""); return; }
   if (tempoEdit.dragging()) { tempoEdit.up(); dragEnded(); info.drag(""); return; }
+  if (planEdit.dragging()) { planEdit.up(); dragEnded(); info.drag(""); return; }
   const d = drag;
   drag = null;
   dragEnded();
@@ -4166,6 +4245,7 @@ function hoverText(h: Hit, x: number, y: number): string {
   if (qh) return qh;
   if (row?.kind === "auto") return autoEdit.hoverText(h.row!, h.tick, x, y);
   if (row?.kind === "tempo") return tempoEdit.hoverText(h.row!, h.tick, x, y);
+  if (row?.kind === "plan") return planEdit.hoverText(h.row!, h.tick, x, y);
   if (row?.kind === "picture") return model.video() ? `Picture ${pic.tc(picEdit.secOf(h.tick))}: click to see this frame · right-click for the picture track's menu` : "";
   const c = h.clip;
   if (!c) return row?.kind === "lane" ? "Take lane: double-click to use this take here" : row && edit ? "Drag to select time on these tracks · drop or paste audio files here · right-click for more" : "";
@@ -4190,7 +4270,7 @@ function hoverText(h: Hit, x: number, y: number): string {
   }
 }
 canvasEl.addEventListener("pointermove", (ev) => {
-  if (autoEdit.dragging() || tempoEdit.dragging()) return;
+  if (autoEdit.dragging() || tempoEdit.dragging() || planEdit.dragging()) return;
   info.drag(dragText());
   if (drag) return;
   const { x, y } = local(ev);
@@ -4231,6 +4311,7 @@ canvasEl.addEventListener("dblclick", (ev) => {
   if (h.area === "play" && st.loop.e > st.loop.s && h.tick >= st.loop.s && h.tick <= st.loop.e) { toggleLoop(); return; }
   if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "auto") { autoEdit.dblclick(h.row, x, y); return; }
   if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "tempo") { tempoEdit.dblclick(h.row, h.tick, x, y); return; }
+  if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "plan") { planEdit.dblclick(h.row, h.tick, x, y, ev.shiftKey); return; }
   // A clip (not a take): its Clip View, even with Track View showing or the Detail View hidden.
   if (h.area === "lane" && h.clip && (h.part === "body" || h.part === "select") && !(h.row !== null && rows[h.row]?.kind === "lane")) {
     st.fx = false; st.process = false; st.detailHidden = false;
@@ -5042,6 +5123,7 @@ let clickedDetail = false;
 addEventListener("pointerdown", (e) => { clickedDetail = !!(e.target as Element | null)?.closest?.("#bottom"); }, { capture: true });
 function deleteSelection() {
   if (tempoEdit.deleteSelected()) return;
+  if (planEdit.clearSel()) return;
   if (autoEdit.deleteSelected()) return;
   const t = fxTrack();
   if (t && st.fxSel.length) { model.removeUnits(t.id, st.fxSel); st.fxSel = []; ui.bump(); return; } // Track View's devices
@@ -6181,6 +6263,7 @@ commands.push(
   { id: "automation", label: "Show or Hide Automation", group: "View", keys: ["A"], run: () => ctx.act.toggleAuto(), viewer: true },
   { id: "auto-follows", label: "Automation Follows Edit", group: "Edit", keys: [], run: () => toggleFollows() },
   { id: "tempo-track", label: "Show or Hide Tempo Track", group: "View", keys: [], run: () => tempoEdit.toggle(), viewer: true },
+  { id: "plan-row", label: "Show or Hide Plan", group: "View", keys: [], run: () => planEdit.toggle(), viewer: true },
   { id: "write-sel", label: "Write Current Value to Selection", group: "Edit", keys: [], run: () => { autoEdit.writeToSelection(); },
     enabled: () => !!st.autoSel && st.autoSel.e > st.autoSel.s },
   { id: "mono", label: "Mono (only you hear it)", group: "Transport", keys: [], run: () => ctx.act.toggleMono(), viewer: true },
@@ -6421,6 +6504,7 @@ const MENU_WORDS: Record<string, Pick<Command, "menuLabel" | "checked">> = {
   "automation": { menuLabel: () => (st.autoShow ? "Hide Automation" : "Show Automation") },
   "auto-follows": { checked: () => st.autoFollows },
   "tempo-track": { menuLabel: () => (tempoEdit.shown() ? "Hide Tempo Track" : "Show Tempo Track") },
+  "plan-row": { menuLabel: () => (planEdit.shown() ? "Hide Plan" : "Show Plan") },
   "detail-view": { menuLabel: () => (st.detailHidden ? "Show Detail View" : "Hide Detail View") },
   "overview": { menuLabel: () => (overviewOn ? "Hide Overview" : "Show Overview") },
   "clip-launcher": { menuLabel: () => (launcherShown({ ...st, view: "arrange" }) ? "Hide Clip Launcher" : "Show Clip Launcher") },
@@ -6794,6 +6878,7 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
   if (h.area !== "lane") return rulerMenu(h.tick);
   const row = h.row !== null ? rows[h.row] : null;
   if (row?.kind === "tempo") return tempoEdit.menu(h.tick, x, y);
+  if (row?.kind === "plan") return planEdit.menu(h.tick, x, y);
   if (row?.kind === "auto" && row.laneId) return laneMenu(row.trackId, row.laneId as AutoTarget, h.tick);
   if (row?.kind === "picture") return picEdit.menu();
   if (row && row.kind !== "master" && !menuProbe) st.selectedTrack = row.trackId;
@@ -8618,7 +8703,7 @@ function browserMenus(inWin = false): MenuEntry[] {
 (window as unknown as { __arrange: unknown }).__arrange = {
   get model() { return model; }, get undo() { return undo; }, get media() { return media; }, get pipe() { return pipe; }, engine, st, get sync() { return sync; }, rec, bridge, midi, fxPanel, drops,
   get session() { return ctx.session; }, canvas: () => canvas, act: ctx.act, get autoEdit() { return autoEdit; }, commit,
-  get pic() { return pic; }, get picEdit() { return picEdit; }, get tempoEdit() { return tempoEdit; }, quantize: quantizeApi, project: () => project,
+  get pic() { return pic; }, get picEdit() { return picEdit; }, get tempoEdit() { return tempoEdit; }, get planEdit() { return planEdit; }, zoomTo, quantize: quantizeApi, project: () => project,
   copy: ctx.copy,
   reviewLag: () => reviewLag,
   // Tests: one export's files, as the dialog would make them (./export.ts).
@@ -9196,9 +9281,10 @@ async function switchProject(id: string, push = true) {
     autoRec = newAutoRec();
     autoEdit = newAutoEdit();
     tempoEdit = newTempoEdit();
+    planEdit = newPlanEdit();
     pic = newPic();
     picEdit = newPicEdit();
-    Object.assign(ctx, { model, sync, undo, media, picture: { track: pic, edit: picEdit }, tempo: tempoEdit, session: newSession() });
+    Object.assign(ctx, { model, sync, undo, media, picture: { track: pic, edit: picEdit }, tempo: tempoEdit, plan: planEdit, session: newSession() });
     Object.assign(st, freshState(), { loading: true });
     clockChosen = false;
     restoreView();
