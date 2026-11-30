@@ -360,6 +360,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e live-agent-e2e
   # New from an agent plays muted until it's done (Leo 2026-11-30).
   run_e2e agent-hold-e2e
+  run_e2e chat-pins-e2e
   run_e2e offline-project-e2e
   run_e2e share-copy-e2e
   run_e2e browser-e2e

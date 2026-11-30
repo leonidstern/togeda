@@ -8371,11 +8371,11 @@ const menuBar = (() => {
     setTimeout(() => document.getElementById(section)?.scrollIntoView({ block: "nearest" }), 100);
   };
   const panel = panelOn;
-  const showPanel = (p: "comments" | "history", tab: "comments" | "notes" | "undo" | "versions") => {
+  const showPanel = (p: "comments" | "history", tab: "chat" | "pins" | "notes" | "undo" | "versions") => {
     if (!collab) return;
     if (panel(p, tab)) { collab.closePanel(); return; }
     if (collab.panel !== p) collab.togglePanel(p);
-    if (p === "comments") collab.setCommentsTab(tab as "comments" | "notes"); else collab.setHistoryTab(tab as "undo" | "versions");
+    if (p === "comments") collab.setCommentsTab(tab as "chat" | "pins" | "notes"); else collab.setHistoryTab(tab as "undo" | "versions");
   };
   const fileActions = {
     newProject: () => {
@@ -8475,7 +8475,8 @@ const menuBar = (() => {
       { title: "View", items: [
         cmdItem("view"), cmdItem("clip-launcher"), cmdItem("detail-view"), cmdItem("detail"), cmdItem("detail-expand"), cmdItem("overview"),
         act("view:browser", st.sidebar ? "Hide Browser" : "Show Browser", () => ctx.act.toggleSidebar()), "-",
-        act("view:comments", panel("comments", "comments") ? "Hide Comments" : "Show Comments", () => showPanel("comments", "comments"), { enabled: !!collab }),
+        act("view:comments", collab?.panel === "comments" && collab.commentsTab !== "notes" ? "Hide Comments" : "Show Comments",
+          () => showPanel("comments", collab?.commentsTab === "pins" ? "pins" : "chat"), { enabled: !!collab }),
         act("view:notes", panel("comments", "notes") ? "Hide Notes" : "Show Notes", () => showPanel("comments", "notes"), { enabled: !!collab && !REVIEW }),
         act("view:versions", panel("history", "versions") ? "Hide Version History" : "Show Version History", () => showPanel("history", "versions"), { enabled: !!collab && !REVIEW }),
         cmdItem("undo-history", { enabled: !!collab && !REVIEW }), "-",

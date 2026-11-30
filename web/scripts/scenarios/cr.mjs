@@ -63,10 +63,11 @@ async function note(p, body, voice = false) {
 }
 /** The engineer answers a reviewer's comment in the Comments panel (Reviewers), and resolves it if asked. */
 async function answer(page, text, body, resolve = false) {
-  if (!(await page.locator("[data-cfilter]").count())) await page.click("#comments-toggle");
+  if (!(await page.locator("#comments-tab-pins").count())) await page.click("#comments-toggle");
   await page.evaluate(() => __arrange.collab().reloadReviews());
   await until(page, (b) => __arrange.collab().threads().some((t) => t.review && t.body === b), text, 20000);
-  await page.click("[data-cfilter]");
+  await page.click("#comments-tab-pins");
+  await page.click("[data-cperson]");
   await page.getByRole("option", { name: "Reviewers", exact: true }).click();
   await page.locator("[data-open-thread^='rv:']", { hasText: text }).first().click();
   await page.fill("#reply-body", body);

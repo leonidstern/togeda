@@ -243,15 +243,17 @@ once you've opened it in the Togeda app on this Mac: the window asks once
 before it brings the agent's edits in, and then they go online like yours.
 
 **Ask an agent from a comment.** With Claude Code installed on your Mac,
-write a comment (on bars, a clip or the whole project) and choose **Ask
-Agent** instead of **Comment**. Togeda starts Claude on that project: it
+type in the Comments panel's **Chat** and choose **Ask Agent** instead of
+**Send**, or write a comment on bars or a clip and choose **Ask Agent** instead
+of **Comment**. Togeda starts Claude on that project: it
 listens to the bars, makes its edits and answers in the thread. The comment
 says **Agent Working…** meanwhile, with **Stop**. To ask again, write a
 reply and choose **Ask Agent**: it remembers what it did in that thread.
 To ask about one piece, right-click it (some notes, a track, a plug-in, an
 automation lane) and choose **Ask Agent…**: the agent works on just that.
-What it changes shows in your thread, with **Listen**, **Before** and
-**After**, **Revert** and **Keep**.
+What it changes for one ask shows as one list in your thread, with one
+**Listen**, **Before** and **After**, **Revert All** and **Keep All**, and a
+link to each pin it left on the tracks.
 While it works, a line by its name says what it's on ("Bouncing the verse").
 When it needs you to decide, it offers two to six choices with its
 recommendation: tap one and it goes on. A finished ask closes the comment.

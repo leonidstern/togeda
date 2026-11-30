@@ -94,7 +94,7 @@ export type LocalState = {
    * now without the edit (levels, plug-ins, tempo too, not only notes), in place and never saved; B (After) is the
    * project. `at`: the doc's frontiers it was made from, so later edits come into it too.
    */
-  tryEdit: { edit: import("../agentEdits").AgentEdit; model: Model; at: string } | null;
+  tryEdit: { edit: import("../agentEdits").AgentEdit[]; key: string; model: Model; at: string } | null;
   /** Tracks and plug-ins an agent added and is still building: muted and bypassed for this person (../agentHold.ts). */
   held: import("../agentHold").Held;
   stopTick: number;

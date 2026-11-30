@@ -11,12 +11,12 @@ import { Icon } from "../../ui/Icon";
 import { Avatar, Checkbox, cx, fieldClass, menuItem, menuPop, Push, pushClass, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
 import { RULER_H } from "../canvas";
 import { FrameStill } from "./PicturePins";
-import { pinShift, type Collab, type Reply, type Spot, type Thread } from "../collab";
+import { pinShift, type ChatEntry, type Collab, type Reply, type Spot, type Thread } from "../collab";
 import { whenAt } from "../browser";
 import { COMMENT_NEXT, COMMENT_PREV, keyLabel } from "../keys";
 import { commentKey } from "../keySet";
 import { lifted, useApp } from "./ctx";
-import { notesBefore, revertAgentEdits, withoutEdit } from "./agentRevert";
+import { notesBeforeAll, revertAgentEdits, withoutEdit } from "./agentRevert";
 import { editPlaces, keepEdits, noteDecision, type AgentEdit } from "../agentEdits";
 import { sayEdit } from "../agentSay";
 import { albumMix, albumMixChanged, setAlbumMix } from "../../albumMix";
@@ -170,10 +170,12 @@ const panelBody = "pb flex-1 overflow-auto px-2.5 pt-1.5 pb-4 flex flex-col gap-
 const card = "rounded-2 bg-panel px-[9px] py-2 flex flex-col";
 
 function Comments({ c }: { c: Collab }) {
+  const { keySet } = useApp();
   const all = c.threads();
   const list = c.visible();
   const unread = c.unreadCount();
-  const people = c.people().filter((p) => all.some((t) => [t, ...t.replies].some((m) => m.author === p.id)));
+  const chat = c.commentsTab === "chat";
+  const pins = c.pins();
   return (
     <>
       <PanelHead c={c} title="Comments" fill={
@@ -200,28 +202,99 @@ function Comments({ c }: { c: Collab }) {
         </ButtonMenu>
       </PanelHead>
       <CommentsTabs c={c} />
-      {/* Which threads and from whom; Find sits in the header (Leo 2026-10-28). */}
-      <div className="flex gap-1.5 mx-2.5 mb-1.5">
-        <Select label="Show" data-cfilter="" className="w-[86px] flex-none" value={c.filter} onChange={(v) => c.setFilter(v as typeof c.filter)}
-          options={[{ id: "open", label: "Open" }, { id: "new", label: unread ? `New (${unread})` : "New" }, { id: "mine", label: "Mine" }, { id: "resolved", label: "Resolved" },
-            // The team's Reviewers filter, once something was sent for review.
-            ...(!c.reviewer && c.reviews.length ? [{ id: "reviewers", label: "Reviewers" }] : [])]} />
-        <Select label="From" data-cperson="" className="flex-1" prefix={<Icon name="person" className="flex-none text-text2" />} value={c.person} onChange={(v) => c.setPerson(v)}
-          options={[{ id: "", label: "Everyone" }, ...people.map((p) => ({ id: p.id, label: p.id === c.myId() ? `${p.name} (You)` : p.name }))]} />
-      </div>
-      <div className={panelBody}>
-        {!c.canComment() && <p className={cx(small, "my-3")}>{c.signed ? "You can read comments. Ask for comment access to add yours." : "Sign in to add comments."}</p>}
-        {c.draft && !c.newComment && <Draft c={c} />}
-        {list.map((t) => <ThreadCard key={t.id} c={c} t={t} n={all.findIndex((x) => x.id === t.id) + 1} />)}
-        {!list.length && (!c.draft || c.newComment) && <p className={cx(small, "my-3")}>{c.person || c.search.trim() ? "No comments match. Choose Everyone, or clear Find." : c.filter === "new" ? "Nothing new. You've read every comment." : c.filter === "open" ? (c.reviewer ? "No comments yet. Press C, or + Comment, then click the mix where something should change." : "No open comments yet.") : "Nothing here."}</p>}
-      </div>
-      {/* At the foot, as Frame.io's comment box. */}
-      {c.canComment() && (c.newComment ? <NewComment key={`${c.newBox}|${c.newComment.map((s) => s.label).join()}`} c={c} spots={c.newComment} /> : (
+      {chat ? <ChatList c={c} /> : <>
+        <PinFilters c={c} />
+        <div className={panelBody}>
+          {!c.canComment() && <p className={cx(small, "my-3")}>{c.signed ? "You can read comments. Ask for comment access to add yours." : "Sign in to add comments."}</p>}
+          {c.draft && c.draft.k !== "song" && !c.newComment && <Draft c={c} />}
+          {pins.map((t) => <ThreadCard key={t.id} c={c} t={t} n={all.findIndex((x) => x.id === t.id) + 1} />)}
+          {!pins.length && (!c.draft || c.newComment) && <p className={cx(small, "my-3")}>{c.person || c.search.trim() ? "No pins match. Choose Everyone, or clear Find." : c.onlyNew ? "Nothing new. You've read every pin." : c.reviewer ? "No comments yet. Press C, or + Comment, then click the mix where something should change." : `No pins${c.showDone ? "" : " open"}. Press ${keyLabel(commentKey(keySet()))} and click a clip, a track or some bars to pin a comment there.`}</p>}
+        </div>
+      </>}
+      {/* At the foot, as Frame.io's comment box; in Chat the chat's own box (rec 1). */}
+      {c.canComment() && (c.newComment ? <NewComment key={`${c.newBox}|${c.newComment.map((s) => s.label).join()}`} c={c} spots={c.newComment} /> : chat ? <ChatBox c={c} /> : (
         <div className="flex-none border-t border-line px-2.5 py-2">
           <Push data-new-comment className="w-full" onPress={() => c.openNewComment()}>New Comment…</Push>
         </div>
       ))}
     </>
+  );
+}
+
+/** The Pins tab's switches (rec 4, as labit's pins panel): New and Show Done; From picks a person or the reviewers. */
+function PinFilters({ c }: { c: Collab }) {
+  const all = c.threads();
+  const unread = all.filter((t) => t.anchor.k !== "song" && c.newIn(t).length > 0).length;
+  const people = c.people().filter((p) => all.some((t) => [t, ...t.replies].some((m) => m.author === p.id)));
+  const toggle = (on: boolean, label: string, data: string, set: (on: boolean) => void, info: string) => (
+    <Button aria-pressed={on} {...{ [`data-pins-${data}`]: "" }} onPress={() => set(!on)} data-info={info}
+      className={cx(segItemSm, "border border-line flex-none", on && segOn)}>{label}</Button>
+  );
+  return (
+    <div className="flex items-center gap-1.5 mx-2.5 mb-1.5">
+      {toggle(c.onlyNew, unread ? `New (${unread})` : "New", "new", c.setOnlyNew, "Only pins with something you haven't read")}
+      {toggle(c.showDone, "Show Done", "done", c.setShowDone, "Resolved pins too, and agent edits kept or reverted")}
+      <Select label="From" data-cperson="" className="flex-1 min-w-0" prefix={<Icon name="person" className="flex-none text-text2" />} value={c.person} onChange={(v) => c.setPerson(v)}
+        options={[{ id: "", label: "Everyone" }, ...(!c.reviewer && c.reviews.length ? [{ id: "reviewers", label: "Reviewers" }] : []),
+          ...people.map((p) => ({ id: p.id, label: p.id === c.myId() ? `${p.name} (You)` : p.name }))]} />
+    </div>
+  );
+}
+
+/**
+ * The Chat tab (Leo 2026-11-30, recs 1, 3 and 5 of the chat page): the whole project's conversation, oldest at the
+ * top, the newest just above the box. An ask and everything the agent did for it is one entry.
+ */
+function ChatList({ c }: { c: Collab }) {
+  const list = c.chat();
+  const box = useRef<HTMLDivElement>(null);
+  const last = list.length ? `${list.length}|${list[list.length - 1].kind === "thread" ? (list[list.length - 1] as { t: Thread }).t.replies.length : (list[list.length - 1] as { edits: unknown[] }).edits.length}` : "";
+  // Kept at the newest, unless you scrolled up to read (then it stays where you are).
+  const atEnd = useRef(true);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el && atEnd.current && !c.openThread) el.scrollTop = el.scrollHeight;
+  }, [last, c.openThread]);
+  return (
+    <div ref={box} id="chat-list" className={cx(panelBody, "!gap-3")} onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
+      {!c.canComment() && <p className={cx(small, "my-3")}>{c.signed ? "You can read the chat. Ask for comment access to write." : "Sign in to write."}</p>}
+      <span className="flex-1" />
+      {list.map((x) => x.kind === "thread" ? <ThreadCard key={x.t.id} c={c} t={x.t} n={0} chat /> : <AgentRuns key={x.id} c={c} x={x} />)}
+      {!list.length && <p className={cx(small, "my-3")}>{c.search.trim() ? "Nothing in the chat matches Find." : "Talk about the whole project here, or ask the agent. Comments on a clip, a track or some bars go there as pins (the Pins tab)."}</p>}
+    </div>
+  );
+}
+
+/** The Chat's box (rec 1): Send is a comment on the whole project, Ask Agent sends it and asks the agent. */
+function ChatBox({ c }: { c: Collab }) {
+  const app = useApp();
+  const [body, setBody] = useState("");
+  const rec = useRecorder("new", "for the chat");
+  const ready = (!!body.trim() || rec.state === "done") && rec.state !== "recording" && !c.sending;
+  const asks = canAskAgent() && !c.reviewer && app.canEdit();
+  const send = async () => { if (ready && (await c.say(body, rec.take))) { setBody(""); rec.discard(); } };
+  const ask = async () => {
+    const text = body.trim(), id = ready && text ? await c.say(body, rec.take) : null;
+    if (!id) return;
+    setBody(""); rec.discard();
+    await askAgent(app.projectId(), id, text).catch((e) => app.toast(`Couldn't ask the agent: ${(e as Error).message}`));
+  };
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (c.chatFocus) ref.current?.querySelector("textarea")?.focus(); }, [c.chatFocus]);
+  const voice = rec.state !== "idle" || !!rec.error;
+  return (
+    <div ref={ref} id="chat-box" className="flex-none border-t border-line px-2.5 py-2 flex flex-col gap-1.5">
+      {c.canVoice() && <TakeBar rec={rec} />}
+      <MentionBox c={c} above className={cx(textarea, "min-h-ctl")} id="chat-body" rows={voice ? 1 : 2}
+        placeholder={voice ? "Add a line (optional)…" : asks ? "Message the project, or ask the agent…" : "Message the project… Type @ to name someone."}
+        value={body} onChange={setBody} onSend={() => void send()} onCancel={() => { setBody(""); rec.discard(); (document.activeElement as HTMLElement | null)?.blur(); }} />
+      <div className="acts flex flex-wrap items-center justify-end gap-1.5">
+        {c.canVoice() && <span className="mr-auto"><RecordButton rec={rec} disabled={!!c.sending} icon /></span>}
+        <Push small primary={!asks} data-chat-send isDisabled={!ready} onPress={() => void send()}>{c.sending === "new" ? "Sending…" : "Send"}</Push>
+        {asks && <Push small primary data-chat-ask isDisabled={!ready || !body.trim()} onPress={() => void ask()}
+          data-info="Ask Agent: sends it and starts Claude Code on this project to answer (its edits come in as one entry here, to Revert or Keep)">Ask Agent</Push>}
+      </div>
+    </div>
   );
 }
 
@@ -337,9 +410,13 @@ const tag = "h-4 px-1 rounded-2 text-micro font-medium leading-4 whitespace-nowr
 /** "agent:claude" as people read it: Claude. */
 const agentName = (author: string) => { const n = author.replace(/^agent:/, ""); return n.charAt(0).toUpperCase() + n.slice(1); };
 
-function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
+/**
+ * A comment's card: in the Pins tab, in the Chat (`chat`: no number or place, the last reply shown under it and the
+ * earlier ones folded, rec 1), or beside its pin on the track (`inPlace`, rec 2: always open, with Close).
+ */
+function ThreadCard({ c, t, n, chat, inPlace }: { c: Collab; t: Thread; n: number; chat?: boolean; inPlace?: boolean }) {
   const app = useApp();
-  const open = c.openThread === t.id;
+  const open = inPlace || (c.openThread === t.id && c.openIn === "panel");
   const canResolve = c.canResolve(t);
   const [reply, setReply] = useState("");
   const rec = useRecorder(`t:${t.id}`, `on comment ${n}`, open);
@@ -382,15 +459,16 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
   }, [open]);
   return (
     <div ref={box} data-open-thread={t.id}
-      className={cx(card, "thread gap-1.5", open ? "open shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.resolved && "resolved opacity-70", fresh.length > 0 && "unread")}
-      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a, [role=listbox], [role=group], .acts, .agent-run")) c.toggleThread(t.id); }}>
-      <div className={cx("where flex items-center gap-1.5", small)}>
+      className={cx(card, "thread gap-1.5", chat && !open && "!bg-transparent !px-0", inPlace && "in-place shadow-pop", open ? "open shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : !chat && "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.resolved && "resolved opacity-70", fresh.length > 0 && "unread")}
+      onClick={(e) => { if (!inPlace && !(e.target as HTMLElement).closest("button, textarea, a, [role=listbox], [role=group], .acts, .agent-run, .agent-edits")) c.toggleThread(t.id); }}>
+      {(!chat || open || c.pieceText(t.anchor) || t.review) && <div className={cx("where flex items-center gap-1.5", small)}>
         {/* The card opens with a click; this is the same thing for the keyboard and screen readers. */}
-        <Button data-toggle-thread={t.id} aria-expanded={open} aria-label={`Comment ${n}, ${open ? "close" : "open"} the thread`} onPress={() => c.toggleThread(t.id)}
-          className="num flex-none min-w-4 h-4 p-0 border-0 rounded-2 bg-ctl text-text grid place-items-center text-micro font-medium">{n}</Button>
-        <span className="flex-1 min-w-0 [overflow-wrap:normal]">{c.whereOf(t.anchor)}{t.review && !c.reviewer ? ` · Review v${t.review.n}${c.sectionOf(t.anchor) ? ` · ${c.sectionOf(t.anchor)}` : ""}${c.albumOf(t.review) ? ` · ${c.albumOf(t.review)}` : ""}` : c.trackName(c.trackOf(t.anchor))}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
+        {!chat && !inPlace && <Button data-toggle-thread={t.id} aria-expanded={open} aria-label={`Comment ${n}, ${open ? "close" : "open"} the thread`} onPress={() => c.toggleThread(t.id)}
+          className="num flex-none min-w-4 h-4 p-0 border-0 rounded-2 bg-ctl text-text grid place-items-center text-micro font-medium">{n}</Button>}
+        {chat && open && <Button data-toggle-thread={t.id} aria-expanded className={linkBtn} onPress={() => c.toggleThread(t.id)}>Fold</Button>}
+        <span className="flex-1 min-w-0 [overflow-wrap:normal]">{chat ? c.pieceText(t.anchor) : c.whereOf(t.anchor)}{t.review && !c.reviewer ? ` · Review v${t.review.n}${c.sectionOf(t.anchor) ? ` · ${c.sectionOf(t.anchor)}` : ""}${c.albumOf(t.review) ? ` · ${c.albumOf(t.review)}` : ""}` : c.trackName(c.trackOf(t.anchor))}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
         {/* Previous and Next (Leo 2026-10-29), as small arrows in this line (2026-11-28: a row of their own took room); only with more than one. */}
-        {open && t.anchor.k !== "song" && (() => {
+        {open && !inPlace && t.anchor.k !== "song" && (() => {
           const [at, of] = c.threadPlace();
           if (of <= 1) return null;
           return <span className="steps flex-none inline-flex items-center">
@@ -410,7 +488,8 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
           </ButtonMenu>
         )}
         {!canResolve && t.resolved && <small>Resolved</small>}
-      </div>
+        {inPlace && <Tool dim small data-close-pin aria-label="Close" className="!h-5 !min-w-5 !px-0.5 -my-0.5" onPress={() => c.closePin()}><Icon name="close" /></Tool>}
+      </div>}
       {/* A pin on the picture: its frame, small, with the pin on it (picture pins rec 3). */}
       {t.anchor.piece?.k === "spot" && <FrameStill tick={c.tickOf(t.anchor)} spot={t.anchor.piece} />}
       {/* Tags on a line of their own under the place (Leo 2026-11-28, "cluttered ui"); an agent at work shows
@@ -421,8 +500,15 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       </div>}
       <Message c={c} t={t} m={t} kind="c" open={open} />
       {open && t.replies.map((r) => <Message key={r.id} c={c} t={t} m={r} kind="r" open />)}
+      {/* In the Chat, closed: the latest reply, the ones before it folded (labit's "2 updates ›"). */}
+      {chat && !open && t.replies.length > 1 && <Button className={cx(linkBtn, "self-start ml-[26px]")} data-chat-fold={t.id} onPress={() => c.toggleThread(t.id)}>
+        {t.replies.length - 1} {t.replies.slice(0, -1).every((r) => r.author.startsWith("agent:")) ? `update${t.replies.length === 2 ? "" : "s"}` : `earlier repl${t.replies.length === 2 ? "y" : "ies"}`} ›</Button>}
+      {chat && !open && last && <Message c={c} t={t} m={last} kind="r" open={false} />}
+      {/* Part of an ask in the Chat (rec 3): the entry there lists the whole ask. */}
+      {inPlace && t.askedIn && <Button className={cx(linkBtn, "self-start ml-[26px]")} data-pin-chat={t.askedIn} onPress={() => c.showThread(t.askedIn!)}>Part of an ask in the Chat ›</Button>}
+      {inPlace && t.agent && !t.askedIn && <Button className={cx(linkBtn, "self-start ml-[26px]")} data-pin-chat="" onPress={() => c.showChat()}>{agentName(t.author)}'s edits in the Chat ›</Button>}
       {/* Its choices to tap (labit's --choice): the tap is a reply and the next ask. */}
-      {open && pick && (
+      {(open || chat) && pick && (
         <div className="agent-choices flex flex-col gap-1 pl-[26px]" role="group" aria-label="The agent's choices">
           {pick.choices!.map((ch, i) => (
             <Push key={i} small primary={i === pick.recommend} data-agent-choice={String.fromCharCode(65 + i)} isDisabled={busy || !agentOk}
@@ -453,8 +539,8 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       )}
       {/* An agent's edit (Leo 2026-11-28): Revert or Keep instead of replies. */}
       {/* What the agent changed when asked here (rec 4 of the comment menu page): Revert and Keep in this thread. */}
-      {t.edits?.map((e) => <AskedEdit key={e.id} e={e} thread={t.id} />)}
-      {t.agent ? <AgentActions e={t.agent} /> :
+      {t.edits?.length ? <EditGroup c={c} edits={t.edits} pins={c.threads().filter((x) => x.askedIn === t.id)} comment={t.id} /> : null}
+      {t.agent ? <AgentActions edits={[t.agent]} {...(() => { const x = sayEdit(t.agent.what, app.model); return { steps: x.steps, n: x.n }; })()} comment={t.askedIn} /> :
       /* Resolve sits at the foot of the card (Leo 2026-10-28); open, beside Reply under the reply field. */
       open ? (c.canComment() || canResolve) && <>
         {c.canVoice(t) && <TakeBar rec={rec} />}
@@ -479,7 +565,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
             </div>
           </>;
         })()}
-      </> : (t.replies.length > 0 || canResolve) && (
+      </> : !chat && (t.replies.length > 0 || canResolve) && (
         <div className="foot flex items-center gap-1.5 pl-7">
           {t.replies.length > 0 && <span className="more text-xs text-accent">{t.replies.length} repl{t.replies.length === 1 ? "y" : "ies"}{fresh.some((m) => m !== t) ? ", new" : ""}</span>}
           <span className="flex-1" />
@@ -540,14 +626,20 @@ function withMentions(body: string, names: string[], find = "") {
   return body.split(re).map((part, i) => i % 2 ? <span key={i} className="mention text-accent">{part}</span> : hits(part, i));
 }
 
-/** Comments | Notes under the panel's title (Leo 2026-10-29, Logic's Project Notes). */
+/**
+ * Chat | Pins · N | Notes under the panel's title (Leo 2026-11-30, the chat page's recs 1 and 4; Notes 2026-10-29,
+ * Logic's Project Notes). N counts the open pins.
+ */
 function CommentsTabs({ c }: { c: Collab }) {
+  const open = c.threads().filter((t) => !t.resolved && !t.askedIn && t.anchor.k !== "song").length;
+  const info = { chat: "The whole project's conversation, and asking the agent", pins: "Comments and agent edits on a clip, a track or some bars, in timeline order",
+    notes: "One text for the whole project that everyone edits: lyrics, credits, mics, delivery specs, to-dos" };
   return (
-    <Seg role="group" aria-label="Comments or Notes" className="mx-2.5 mb-1.5">
-      {(["comments", "notes"] as const).map((t) => (
+    <Seg role="group" aria-label="Chat, Pins or Notes" className="mx-2.5 mb-1.5">
+      {(["chat", "pins", "notes"] as const).map((t) => (
         <Button key={t} id={`comments-tab-${t}`} aria-pressed={c.commentsTab === t} onPress={() => c.setCommentsTab(t)} className={cx("flex-1", segItemSm, c.commentsTab === t && segOn)}
-          data-info={t === "comments" ? "Comments pinned to a moment or a track" : "One text for the whole project that everyone edits: lyrics, credits, mics, delivery specs, to-dos"}>
-          {t === "comments" ? "Comments" : "Notes"}
+          data-info={info[t]}>
+          {t === "chat" ? "Chat" : t === "pins" ? (open ? `Pins · ${open}` : "Pins") : "Notes"}
         </Button>
       ))}
     </Seg>
@@ -689,7 +781,10 @@ function Versions({ c }: { c: Collab }) {
   );
 }
 
-/** Comment pins on the ruler with a dot on the track (PUX-131). */
+/**
+ * Comment pins (PUX-131). On a track (Leo 2026-11-30, rec 2 of the chat page): the author's dot at its start on that
+ * track, a line to its end, and a click opens its card right there. With no track shown for it: on the ruler.
+ */
 export function Pins() {
   const { ui, collab, layout } = useApp();
   useSignal(ui);
@@ -702,55 +797,64 @@ export function Pins() {
   // Numbered as in the panel, whole-song comments included (they have no pin).
   const all = v ? c.threads() : [];
   const list = all.filter((t) => !t.resolved && t.anchor.k !== "song");
-  // A track's dot line, under the ruler (null: no track, or it isn't shown).
+  // A track's pin line, under the ruler (null: no track, or it isn't shown).
   const rowY = (track: string | null | undefined) => {
     const row = track ? rows.find((r) => r.kind === "track" && r.trackId === track) : undefined;
-    return row ? row.y + 4 : null;
+    return row ? row.y + 3 : null;
   };
+  const lane = list.filter((t) => rowY(c.trackOf(t.anchor)) !== null), ruler = list.filter((t) => rowY(c.trackOf(t.anchor)) === null);
   // Where the comment being written will sit (C6).
   const draft = v && c.draft && c.draft.k !== "song" ? (() => {
     const x = c.tickOf(c.draft!) * v.pxPerTick, end = c.endOf(c.draft!);
     return { x, w: end === null ? 0 : Math.max(1, end * v.pxPerTick - x), y: rowY(c.trackOf(c.draft!)) };
   })() : null;
+  // The card open beside its pin (PinCard keeps it in view).
+  const open = v && c.openIn === "pin" ? all.find((t) => t.id === c.openThread) : undefined;
+  const card = open && v ? { x: c.tickOf(open.anchor) * v.pxPerTick, y: rowY(c.trackOf(open.anchor)) ?? 2 } : null;
   return (
     <>
-      {/* In song pixels, moved by --sx and --sy as the view scrolls (collab.ts frame); the dots and lines on the tracks are clipped under the ruler. */}
+      {/* In song pixels, moved by --sx and --sy as the view scrolls (collab.ts frame); the pins on the tracks are clipped under the ruler. */}
       <div id="pins" className="absolute inset-0 pointer-events-none overflow-hidden" style={v ? pinShift(v) as React.CSSProperties : undefined}>
         <div className="absolute inset-0" style={{ transform: "translateX(var(--sx))" }}>
-          {v && list.map((t) => {
+          {v && ruler.map((t) => {
             const n = all.indexOf(t) + 1;
             const x = c.tickOf(t.anchor) * v.pxPerTick, end = c.endOf(t.anchor);
             const color = personColor(c.nameOf(t.author));
             return [
-              // A range: a band on the ruler, and a line on the track from the pin to its end.
+              // A range: a band on the ruler.
               end !== null && <span key={`${t.id}.span`} className="pin-span absolute top-[23px] h-3 opacity-35 rounded-1" style={{ left: x, width: Math.max(1, end * v.pxPerTick - x), background: color }} />,
-              <Tip key={t.id} text={`${c.nameOf(t.author)}: ${spoken(t.body, t.voice).slice(0, 80)}`}><Button data-thread={t.id} aria-label={`Comment ${n} by ${c.nameOf(t.author)}`} onPress={() => c.showThread(t.id)}
+              <Tip key={t.id} text={`${c.nameOf(t.author)}: ${spoken(t.body, t.voice).slice(0, 80)}`}><Button data-thread={t.id} aria-label={`Comment ${n} by ${c.nameOf(t.author)}`} onPress={() => c.openPin(t.id)}
                 className={cx("pin absolute top-5 -translate-x-1/2 pointer-events-auto min-w-[18px] h-ctl-xs px-1 border-0 rounded-[9px_9px_9px_2px] text-ink text-micro font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
                   c.openThread === t.id && "on outline-2 outline-solid outline-white")}
                 style={{ left: x, background: color }}>{n}{t.anchor.piece?.k === "spot" && <span aria-hidden data-pin-spot className="inline-block ml-0.5 w-[7px] h-[5px] border border-current rounded-[1px] align-[0px]" />}</Button></Tip>,
             ];
           })}
-          {v && draft && <>
+          {v && draft && draft.y === null && <>
             {draft.w > 0 && <span id="draft-span" className="pin-span absolute top-[23px] h-3 bg-accent opacity-40 rounded-1" style={{ left: draft.x, width: draft.w }} />}
             <span id="draft-pin" className="pin absolute top-5 -translate-x-1/2 min-w-[18px] h-ctl-xs px-1 rounded-[9px_9px_9px_2px] bg-accent text-white text-xs font-medium leading-[18px] text-center outline-2 outline-dashed outline-white/70" style={{ left: draft.x }}>+</span>
           </>}
         </div>
         <div className="absolute inset-x-0 bottom-0 overflow-hidden" style={{ top: RULER_H }}>
           <div className="absolute inset-0" style={{ transform: "translate(var(--sx), var(--sy))" }}>
-            {v && list.map((t) => {
-              const y = rowY(c.trackOf(t.anchor));
-              if (y === null) return null;
+            {v && lane.map((t) => {
+              const y = rowY(c.trackOf(t.anchor))!;
+              const n = all.indexOf(t) + 1, who = c.nameOf(t.author);
               const x = c.tickOf(t.anchor) * v.pxPerTick, end = c.endOf(t.anchor);
-              const color = personColor(c.nameOf(t.author));
+              const color = personColor(who);
               return [
-                end !== null && <span key={`${t.id}.line`} className="pin-line absolute h-0.5 -translate-y-1/2 opacity-80" style={{ left: x, top: y, width: Math.max(1, end * v.pxPerTick - x), background: color }} />,
-                <span key={`${t.id}.dot`} className="pin-dot absolute size-1.5 rounded-full -translate-x-1/2 shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y, background: color }} />,
+                end !== null && <span key={`${t.id}.line`} className="pin-line absolute h-0.5 opacity-80" style={{ left: x, top: y + 8, width: Math.max(1, end * v.pxPerTick - x), background: color }} />,
+                <Tip key={t.id} text={`${who}: ${spoken(t.body, t.voice).slice(0, 80)}`}><Button data-thread={t.id} data-lane-pin aria-label={`Comment ${n} by ${who}`} onPress={() => c.openPin(t.id)}
+                  data-info={`${who}'s ${t.agent ? "edit" : "comment"}: click to open it here`}
+                  className={cx("pin absolute -translate-x-1/2 pointer-events-auto size-[18px] p-0 border-0 rounded-full text-ink text-micro font-medium leading-[18px] text-center shadow-[0_1px_3px_rgba(0,0,0,0.6)]",
+                    c.openThread === t.id && c.openIn === "pin" && "on outline-2 outline-solid outline-white")}
+                  style={{ left: x, top: y, background: color }}>{who.charAt(0).toUpperCase()}</Button></Tip>,
               ];
             })}
             {v && draft && draft.y !== null && <>
-              {draft.w > 0 && <span className="pin-line absolute h-0.5 -translate-y-1/2 bg-accent" style={{ left: draft.x, top: draft.y, width: draft.w }} />}
-              <span className="pin-dot absolute size-1.5 rounded-full -translate-x-1/2 bg-accent shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: draft.x, top: draft.y }} />
+              {draft.w > 0 && <span className="pin-line absolute h-0.5 bg-accent" style={{ left: draft.x, top: draft.y + 8, width: draft.w }} />}
+              <span id="draft-pin" className="pin absolute -translate-x-1/2 size-[18px] rounded-full bg-accent text-white text-xs font-medium leading-[18px] text-center outline-2 outline-dashed outline-white/70" style={{ left: draft.x, top: draft.y }}>+</span>
             </>}
+            {open && card && <PinCard c={c} t={open} n={all.indexOf(open) + 1} at={card} />}
           </div>
         </div>
       </div>
@@ -764,36 +868,107 @@ export function Pins() {
   );
 }
 
+/** "Tick, bars 1–4" for a place on a track. */
+function barsText(model: ReturnType<typeof useApp>["model"], track: string | null, s: number, e: number | null): string {
+  const map = model.tempoMap(), a = Math.round(map.barAt(s)) + 1, b = e === null ? a : Math.round(map.barAt(e));
+  return `${track ? `${model.track(track)?.name ?? "a track"}, ` : ""}${b > a ? `bars ${a}–${b}` : `bar ${a}`}`;
+}
+
 /**
- * Listen, Before / After, Revert and Keep on an agent's edit shown as a thread (../agentEdits.ts). Listen
- * loops the bars it changed and plays; Before plays the project without the edit as take A, in place and
- * unsaved (st.tryEdit for what's heard, st.notesOver for the notes shown), After as it is (take B); both flip
- * while playing (live agent edits 3). Revert or Keep takes it off the list.
+ * An agent's runs from a terminal as one Chat entry (rec 5): its name and when, then the list of what changed with
+ * one Listen, Before / After, Revert All and Keep All.
  */
-/** An edit an agent made when asked in this thread: what and where, then Listen, Before/After, Revert, Keep. */
-function AskedEdit({ e, thread }: { e: AgentEdit; thread: string }) {
-  const { model } = useApp();
-  const map = model.tempoMap();
-  const where = editPlaces(model.doc, model, e).slice(0, 3).map((x) => {
-    const a = Math.round(map.barAt(x.s)) + 1, b = Math.round(map.barAt(x.e));
-    return `${model.track(x.track)?.name ?? "a track"}, ${b > a ? `bars ${a}–${b}` : `bar ${a}`}`;
-  }).join("; ");
+function AgentRuns({ c, x }: { c: Collab; x: Extract<ChatEntry, { kind: "agent" }> }) {
+  const name = agentName(`agent:${x.by}`);
+  const at = Math.max(x.at, ...x.edits.map((e) => e.at));
   return (
-    <div className="agent-edit flex flex-col gap-1" data-agent-edit={e.id}>
-      <div className={cx("pl-7 [overflow-wrap:anywhere]", small)}><b className="font-medium">{agentName(`agent:${e.by}`)}</b> changed: {sayEdit(e.what, model).say}{where ? ` · ${where}` : ""}</div>
-      <AgentActions e={e} comment={thread} />
+    <div className="agent-runs flex flex-col gap-1.5" data-agent-runs={x.id}>
+      <div className="msg flex gap-1.5 items-center">
+        <Avatar name={name} color={personColor(name)} size={20} />
+        <b className="font-medium">{name}</b><small className={small}>{ago(at)}{x.edits.length > 1 ? ` · ${x.edits.length} runs` : ""}</small>
+      </div>
+      <EditGroup c={c} edits={x.edits} pins={x.pins} />
     </div>
   );
 }
 
-function AgentActions({ e, comment }: { e: AgentEdit; comment?: string }) {
+/**
+ * What an agent changed for one ask, as one list (rec 5): each thing once, the pins it left on the tracks (rec 3, a
+ * click opens that pin's card), and Listen, Before / After, Revert All, Keep All. Each pin keeps its own Revert and
+ * Keep, so one sound can stay and another go.
+ */
+function EditGroup({ c, edits, pins, comment }: { c: Collab; edits: AgentEdit[]; pins: Thread[]; comment?: string }) {
+  const { model } = useApp();
+  const said = edits.map((e) => (e.build ? { phrases: [`Made the project (${e.build} steps)`], steps: [e.what], n: 1 } : sayEdit(e.what, model)));
+  const rows = [...new Set(said.flatMap((x) => x.phrases))];
+  const [all, setAll] = useState(false);
+  const MAX = 6;
+  return (
+    <div className="agent-edits flex flex-col gap-1" data-agent-edits={edits.map((e) => e.id).join(" ")}>
+      <div className="flex flex-col gap-1 pl-[26px]">
+      <ul className="m-0 p-0 list-none flex flex-col gap-0.5 [overflow-wrap:anywhere]">
+        {(all ? rows : rows.slice(0, MAX)).map((r) => <li key={r} className="pl-2 relative before:content-[''] before:absolute before:left-0 before:top-[0.6em] before:size-[3px] before:rounded-full before:bg-text2">{r}</li>)}
+      </ul>
+      {rows.length > MAX && <Button className={cx(linkBtn, "self-start")} data-agent-more onPress={() => setAll(!all)}>{all ? "Show Fewer" : `Show ${rows.length - MAX} More`}</Button>}
+      {pins.length > 0 && <div className="flex flex-wrap gap-x-2 gap-y-0.5">
+        {pins.map((p) => <Button key={p.id} className={linkBtn} data-pin-link={p.id} onPress={() => c.openPin(p.id)}
+          data-info="Opens this edit's pin on the track">{barsText(model, c.trackOf(p.anchor), c.tickOf(p.anchor), c.endOf(p.anchor))} ›</Button>)}
+      </div>}
+      </div>
+      <AgentActions edits={edits} steps={said.flatMap((x) => x.steps)} n={said.reduce((k, x) => k + x.n, 0)} comment={comment} />
+    </div>
+  );
+}
+
+/**
+ * A pin's card in place (rec 2): level with the pin, moved up as far as it takes to stay above the timeline's foot,
+ * never over the ruler; taller than the room, it scrolls.
+ */
+function PinCard({ c, t, n, at }: { c: Collab; t: Thread; n: number; at: { x: number; y: number } }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [h, setH] = useState(0);
+  // The view scrolls without a render (Collab.frame moves the layer): follow it here, a frame at a time while open.
+  const [view, setView] = useState(() => c.lastView());
+  useLayoutEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const v = c.lastView();
+      setView((o) => (o && v && o.scrollTick === v.scrollTick && o.scrollY === v.scrollY && o.width === v.width && o.height === v.height ? o : v));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [c]);
+  useLayoutEffect(() => { const el = ref.current; if (el && el.offsetHeight !== h) setH(el.offsetHeight); });
+  if (!view) return null;
+  // Right of the pin, or left of it near the window's right edge; level with it, moved up to stay above the foot.
+  const W = 300, left0 = view.scrollTick * view.pxPerTick, room = (ref.current?.parentElement?.parentElement?.clientWidth ?? view.width);
+  const left = at.x - left0 + 14 + W < room ? Math.max(at.x + 14, left0 + 4) : Math.max(at.x - 14 - W, left0 + 4);
+  const H = (ref.current?.parentElement?.parentElement?.clientHeight ?? view.height - RULER_H), max = Math.max(120, H - 8);
+  const top = Math.max(view.scrollY + 4, Math.min(at.y, view.scrollY + H - 4 - Math.min(h, max)));
+  return (
+    <div ref={ref} id="pin-card" className="absolute w-[300px] overflow-auto pointer-events-auto rounded-2 shadow-pop" style={{ left, top, maxHeight: max, visibility: h ? undefined : "hidden" }}
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); c.closePin(); } }}>
+      <ThreadCard c={c} t={t} n={n} inPlace />
+    </div>
+  );
+}
+
+/**
+ * Listen, Before / After, Revert and Keep on agents' edits (../agentEdits.ts): one run on its pin, or every run of
+ * an ask in the Chat (Revert All, Keep All). Listen loops the bars they changed and plays; Before plays the project
+ * without them, in place and unsaved (st.tryEdit for what's heard, st.notesOver for the notes shown), After as it
+ * is; both flip while playing (live agent edits 3). Revert or Keep takes them off the list.
+ */
+function AgentActions({ edits, steps, n, comment }: { edits: AgentEdit[]; steps: string[]; n: number; comment?: string }) {
   const app = useApp();
   const { st, act, model, ui } = app;
-  const places = editPlaces(model.doc, model, e);
-  const before = st.notesOver?.key === e.id;
+  const places = edits.flatMap((e) => editPlaces(model.doc, model, e));
+  const key = edits.map((e) => e.id).join(" ");
+  const before = st.notesOver?.key === key;
   const hear = (prior: boolean) => {
-    st.notesOver = prior ? { key: e.id, map: notesBefore(model, e) } : null;
-    st.tryEdit = prior ? { edit: e, model: withoutEdit(model, e), at: JSON.stringify(model.doc.frontiers()) } : null;
+    st.notesOver = prior ? { key, map: notesBeforeAll(model, edits) } : null;
+    st.tryEdit = prior ? { edit: edits, key, model: withoutEdit(model, edits), at: JSON.stringify(model.doc.frontiers()) } : null;
     act.invalidate(); ui.bump();
   };
   const listen = () => {
@@ -803,19 +978,24 @@ function AgentActions({ e, comment }: { e: AgentEdit; comment?: string }) {
     act.setLoop(a, b); act.locate(a); act.play();
   };
   const done = () => { if (before) { st.notesOver = null; st.tryEdit = null; } act.invalidate(); ui.bump(); };
-  // The command lines behind its short line (Leo 2026-11-30, "no need to say each detail"): only when asked for.
-  const { say, steps, n } = sayEdit(e.what, model);
+  // The command lines behind the short lines (Leo 2026-11-30, "no need to say each detail"): only when asked for.
   const [showSteps, setShowSteps] = useState(false);
-  const hasSteps = steps.length > 1 || steps[0] !== say;
+  const hasSteps = steps.length > 1 || edits.length > 1 || steps[0] !== sayEdit(edits[0].what, model).say;
+  const many = edits.length > 1;
+  const keep = () => {
+    keepEdits(app.projectId(), edits.map((e) => e.id));
+    for (const e of edits) noteDecision(model.doc, { kind: "keep", edit: e.id, by: e.by, what: e.what, at: Date.now(), ...(comment ? { comment } : {}) });
+    model.doc.commit(); done();
+  };
   return (
     <>
-    {hasSteps && <div className="agent-steps flex flex-col items-start gap-0.5 pl-7">
-      <Button className={linkBtn} data-agent-steps={e.id} aria-expanded={showSteps} onPress={() => setShowSteps(!showSteps)}
-        data-info="The commands the agent ran for this edit">{showSteps ? "Hide Steps" : n > 1 ? `Show ${n} Steps` : "Show Step"}</Button>
+    {hasSteps && <div className="agent-steps flex flex-col items-start gap-0.5 pl-[26px]">
+      <Button className={linkBtn} data-agent-steps={key} aria-expanded={showSteps} onPress={() => setShowSteps(!showSteps)}
+        data-info="The commands the agent ran">{showSteps ? "Hide Steps" : n > 1 ? `Show ${n} Steps` : "Show Step"}</Button>
       {showSteps && <ol className={cx("m-0 p-0 list-none text-text2 [overflow-wrap:anywhere]", small)}>{steps.map((x, i) => <li key={i}>{x}</li>)}</ol>}
     </div>}
-    <div className="acts flex flex-wrap items-center gap-1.5 pl-7">
-      <Push small data-agent-listen={e.id} onPress={listen}>Listen</Push>
+    <div className="acts flex flex-wrap items-center gap-1.5 pl-[26px]">
+      <Push small data-agent-listen={key} onPress={listen}>Listen</Push>
       <Seg role="radiogroup" aria-label="Hear before or after the agent's edit" className="w-fit">
         {[false, true].map((prior) => (
           <button key={String(prior)} type="button" role="radio" aria-checked={before === prior} data-agent-hear={prior ? "before" : "after"}
@@ -824,8 +1004,8 @@ function AgentActions({ e, comment }: { e: AgentEdit; comment?: string }) {
       </Seg>
       <span className="flex-1" />
       {app.canEdit() && <>
-        <Push small data-agent-revert={e.id} onPress={() => { app.toast(revertAgentEdits(app, [e])); done(); }}>Revert</Push>
-        <Push small data-agent-keep={e.id} onPress={() => { keepEdits(app.projectId(), [e.id]); noteDecision(model.doc, { kind: "keep", edit: e.id, by: e.by, what: e.what, at: Date.now(), ...(comment ? { comment } : {}) }); model.doc.commit(); done(); }}>Keep</Push>
+        <Push small data-agent-revert={key} onPress={() => { app.toast(revertAgentEdits(app, [...edits].sort((a, b) => b.order - a.order))); done(); }}>{many ? "Revert All" : "Revert"}</Push>
+        <Push small data-agent-keep={key} onPress={keep}>{many ? "Keep All" : "Keep"}</Push>
       </>}
     </div>
     </>

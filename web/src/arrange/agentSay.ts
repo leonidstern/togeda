@@ -6,7 +6,8 @@
 import type { Model, Track } from "./model";
 
 /** An edit's short line, the command lines behind it (one per step, "…" when the name was cut) and how many it ran. */
-export type Said = { say: string; steps: string[]; n: number };
+/** `phrases`: every thing changed, one each (a chat entry lists them for several runs, ui/Collab.tsx EditGroup). */
+export type Said = { say: string; steps: string[]; n: number; phrases: string[] };
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const db = (v: string) => { const n = Number(v); return Number.isFinite(n) ? `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n)} dB` : v; };
@@ -131,5 +132,5 @@ export function sayEdit(what: string, model?: Model): Said {
   const phrases = [...said.values()].map((f) => cap(f()));
   const shown = phrases.length <= 2 ? phrases.join(", ") : `${phrases.slice(0, 2).join(", ")} and ${phrases.length - 2 + (more ? 1 : 0)} more`;
   // No count: Show Steps has it (Leo 2026-11-30, "no need to say each detail").
-  return { say: shown, steps: more ? [...steps, "…"] : steps, n };
+  return { say: shown, steps: more ? [...steps, "…"] : steps, n, phrases };
 }
