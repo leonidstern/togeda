@@ -1,0 +1,197 @@
+{
+ "rate": 48000,
+ "bpm": 120,
+ "tempo": [],
+ "tracks": [
+  {
+   "id": "9@633614499641722150",
+   "ret": false,
+   "vca": false,
+   "off": false,
+   "mute": false,
+   "safe": false,
+   "vca_of": "33@633614499641722150",
+   "pan": 0,
+   "volume_db": 0,
+   "sends": [
+    [
+     "25@633614499641722150",
+     -6,
+     false
+    ]
+   ],
+   "instrument": false,
+   "quiet_pitches": []
+  },
+  {
+   "id": "33@633614499641722150",
+   "ret": false,
+   "vca": true,
+   "off": false,
+   "mute": false,
+   "safe": false,
+   "vca_of": null,
+   "pan": 0,
+   "volume_db": 0,
+   "sends": [],
+   "instrument": false,
+   "quiet_pitches": []
+  },
+  {
+   "id": "17@633614499641722150",
+   "ret": false,
+   "vca": false,
+   "off": false,
+   "mute": false,
+   "safe": false,
+   "vca_of": null,
+   "pan": 0,
+   "volume_db": 0,
+   "sends": [],
+   "instrument": false,
+   "quiet_pitches": []
+  }
+ ],
+ "returns": [
+  {
+   "id": "25@633614499641722150",
+   "ret": true,
+   "vca": false,
+   "off": false,
+   "mute": false,
+   "safe": false,
+   "vca_of": null,
+   "pan": 0,
+   "volume_db": 0,
+   "sends": [],
+   "instrument": false,
+   "quiet_pitches": []
+  }
+ ],
+ "main_id": "5@633614499641722150",
+ "routes": [
+  [
+   "9@633614499641722150",
+   null
+  ],
+  [
+   "33@633614499641722150",
+   null
+  ],
+  [
+   "17@633614499641722150",
+   null
+  ]
+ ],
+ "autos": [
+  {
+   "node": "9@633614499641722150",
+   "target": "vol",
+   "pts": [
+    [
+     0,
+     -60
+    ],
+    [
+     1000,
+     -20
+    ],
+    [
+     5000,
+     0
+    ],
+    [
+     9000,
+     6
+    ]
+   ]
+  },
+  {
+   "node": "9@633614499641722150",
+   "target": "pan",
+   "pts": [
+    [
+     0,
+     -1
+    ],
+    [
+     4000,
+     1
+    ]
+   ]
+  },
+  {
+   "node": "33@633614499641722150",
+   "target": "vol",
+   "pts": [
+    [
+     0,
+     0
+    ],
+    [
+     2000,
+     -10
+    ]
+   ]
+  },
+  {
+   "node": "25@633614499641722150",
+   "target": "vol",
+   "pts": [
+    [
+     100,
+     -3
+    ],
+    [
+     900,
+     -9
+    ]
+   ]
+  },
+  {
+   "node": "5@633614499641722150",
+   "target": "vol",
+   "pts": [
+    [
+     0,
+     -1
+    ],
+    [
+     20000,
+     -4
+    ]
+   ]
+  }
+ ],
+ "clips": [
+  {
+   "id": "uYEGWj39OHIrPE1Z",
+   "span": {
+    "t": "9@633614499641722150",
+    "s": 0,
+    "o": 0,
+    "n": 240000
+   },
+   "lane": null,
+   "mute": false,
+   "midi": false,
+   "blob": "aaa",
+   "ch": null,
+   "gain_db": 0,
+   "fades": null,
+   "ct": 1796082181963,
+   "gp": [],
+   "xf": null,
+   "xs": null,
+   "frame": 0,
+   "warped": false
+  }
+ ],
+ "files": {
+  "aaa": 240000
+ },
+ "solo": [],
+ "master_db": 0,
+ "until": null,
+ "note_seed": 1
+}

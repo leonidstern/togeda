@@ -1,0 +1,171 @@
+{
+ "rate": 48000,
+ "bpm": 120,
+ "tempo": [],
+ "tracks": [
+  {
+   "id": "9@11942707518420266296",
+   "ret": false,
+   "vca": false,
+   "off": false,
+   "mute": false,
+   "safe": false,
+   "vca_of": null,
+   "pan": 0,
+   "volume_db": 0,
+   "sends": [
+    [
+     "33@11942707518420266296",
+     -6,
+     false
+    ],
+    [
+     "41@11942707518420266296",
+     -12.3,
+     true
+    ]
+   ],
+   "instrument": false,
+   "quiet_pitches": []
+  },
+  {
+   "id": "17@11942707518420266296",
+   "ret": false,
+   "vca": false,
+   "off": false,
+   "mute": false,
+   "safe": false,
+   "vca_of": null,
+   "pan": 0,
+   "volume_db": 0,
+   "sends": [
+    [
+     "41@11942707518420266296",
+     0,
+     false
+    ]
+   ],
+   "instrument": false,
+   "quiet_pitches": []
+  },
+  {
+   "id": "25@11942707518420266296",
+   "ret": false,
+   "vca": false,
+   "off": false,
+   "mute": false,
+   "safe": false,
+   "vca_of": null,
+   "pan": 0,
+   "volume_db": 0,
+   "sends": [
+    [
+     "33@11942707518420266296",
+     -200,
+     false
+    ]
+   ],
+   "instrument": false,
+   "quiet_pitches": []
+  }
+ ],
+ "returns": [
+  {
+   "id": "33@11942707518420266296",
+   "ret": true,
+   "vca": false,
+   "off": false,
+   "mute": false,
+   "safe": false,
+   "vca_of": null,
+   "pan": 0.1,
+   "volume_db": -2,
+   "sends": [],
+   "instrument": false,
+   "quiet_pitches": []
+  },
+  {
+   "id": "41@11942707518420266296",
+   "ret": true,
+   "vca": false,
+   "off": false,
+   "mute": true,
+   "safe": false,
+   "vca_of": null,
+   "pan": 0,
+   "volume_db": 0,
+   "sends": [],
+   "instrument": false,
+   "quiet_pitches": []
+  }
+ ],
+ "main_id": "5@11942707518420266296",
+ "routes": [
+  [
+   "9@11942707518420266296",
+   null
+  ],
+  [
+   "17@11942707518420266296",
+   "33@11942707518420266296"
+  ],
+  [
+   "25@11942707518420266296",
+   "9@11942707518420266296"
+  ]
+ ],
+ "autos": [],
+ "clips": [
+  {
+   "id": "TZA2Q2XxX_jaylai",
+   "span": {
+    "t": "9@11942707518420266296",
+    "s": 0,
+    "o": 0,
+    "n": 240000
+   },
+   "lane": null,
+   "mute": false,
+   "midi": false,
+   "blob": "aaa",
+   "ch": null,
+   "gain_db": 0,
+   "fades": null,
+   "ct": 1796082181940,
+   "gp": [],
+   "xf": null,
+   "xs": null,
+   "frame": 0,
+   "warped": false
+  },
+  {
+   "id": "I7Ts7gGO6Ug0mLyx",
+   "span": {
+    "t": "17@11942707518420266296",
+    "s": 3840,
+    "o": 0,
+    "n": 96000
+   },
+   "lane": null,
+   "mute": false,
+   "midi": false,
+   "blob": "aaa",
+   "ch": null,
+   "gain_db": 0,
+   "fades": null,
+   "ct": 1796082181941,
+   "gp": [],
+   "xf": null,
+   "xs": null,
+   "frame": 96000,
+   "warped": false
+  }
+ ],
+ "files": {
+  "aaa": 240000
+ },
+ "solo": [],
+ "master_db": -1.5,
+ "until": null,
+ "note_seed": 1
+}

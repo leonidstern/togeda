@@ -1,0 +1,54 @@
+//! `togeda_project::Project` (today's reader) into a `SnapshotInput`. The reader carries tracks, clips (start,
+//! length in beats at the project tempo, file hash, MIDI notes) and the tempo; everything else the engine hears
+//! takes the model's defaults (0 dB, centered, no sends, no fades) until the full reader lands.
+
+use crate::input::*;
+use crate::tempo::{js_round, PPQ};
+use std::collections::HashMap;
+use togeda_project::Project;
+
+/// Fields of the snapshot the reader can't give yet; a caller shows them next to a built snapshot.
+pub const ADAPTER_GAPS: &[&str] = &[
+    "track volume, pan, mute, solo, sends, returns, groups, VCAs, Output routing (defaults: 0 dB, center, none)",
+    "clip gain, gain line, fades, crossfades, source offset, channel, creation order (ct = reading order)",
+    "warp (a warped clip's length is read as if unwarped), tempo map, signature changes, Time-track anchors",
+    "automation, MIDI note chance/velocity range/deactivated, controller lanes, instruments",
+];
+
+/// `frames_of`: the frames of an audio file by hash (None: not known, the clip plays nothing).
+pub fn from_project(p: &Project, rate: f64, frames_of: &dyn Fn(&str) -> Option<f64>) -> SnapshotInput {
+    let fpb = 60.0 / p.bpm * rate;
+    let mfpb = 60.0 / 120.0 * rate;
+    let mut files: HashMap<String, f64> = HashMap::new();
+    let mut clips = vec![];
+    let mut ct = 0.0;
+    let tracks = p.tracks.iter().map(|t| {
+        for c in &t.clips {
+            let midi = t.midi;
+            let n = js_round(c.len_beats * if midi { mfpb } else { fpb });
+            if let Some(h) = &c.hash {
+                if let Some(f) = frames_of(h) { files.insert(h.clone(), f); }
+            }
+            clips.push(ClipIn {
+                id: c.id.clone(),
+                span: Span { t: t.id.clone(), s: js_round(c.start_beats * PPQ), o: 0.0, n },
+                lane: None, mute: false, midi, warped: false, frame: None,
+                blob: if midi { None } else { c.hash.clone() },
+                ch: None, gain_db: 0.0, fades: None, ct, gp: vec![], xf: None, xs: None,
+                length_ticks: midi.then(|| n / ((60.0 / 120.0 / PPQ) * rate)),
+                notes: if midi {
+                    c.notes.iter().enumerate().map(|(k, &(pitch, start, len))| NoteIn {
+                        id: format!("n{k}"), p: pitch as f64, t: js_round(start * PPQ), d: js_round(len * PPQ), v: 100.0, c: None, r: None, off: false,
+                    }).collect()
+                } else { vec![] },
+                cc: vec![],
+            });
+            ct += 1.0;
+        }
+        TrackIn { id: t.id.clone(), ..Default::default() }
+    }).collect();
+    SnapshotInput {
+        rate, bpm: p.bpm, tempo: vec![], tracks, returns: vec![], main_id: None, routes: vec![], autos: vec![], clips, files,
+        solo: vec![], master_db: None, until: None, note_seed: 0,
+    }
+}
