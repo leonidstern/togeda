@@ -146,8 +146,21 @@ public:
     // track `track`'s fader and pan (its gain, pan and mute as the snapshot
     // says), as soon as it comes in. track < 0: off.
     void monitor(int track, int pair, std::shared_ptr<HardwareHub> hub);
+    // Calibrate for the microphone in Native (rec 18): a click goes out at the start of the next output cycle;
+    // clickHost() is then the host time it went out at (0 until it has).
+    // The click is a short beep (5 ms of 1 kHz, falling): a speaker plays it, so a microphone hears it too. Main
+    // thread; `heard` gets the host time it went out at (the engine keeps it alive).
+    void click(std::shared_ptr<std::atomic<uint64_t>> heard) {
+        clickKeep_.push_back(heard);
+        if (clickKeep_.size() > 8) clickKeep_.erase(clickKeep_.begin());
+        clickOut_.store(heard.get(), std::memory_order_release);
+    }
+    static constexpr int kClickFrames = 240;
 
 private:
+    std::atomic<std::atomic<uint64_t>*> clickOut_{nullptr};
+    std::vector<std::shared_ptr<std::atomic<uint64_t>>> clickKeep_;
+    int clickAt_ = kClickFrames;  // audio thread: the beep's next frame (kClickFrames: none)
     // ---- Recording ----
     void recorder();
     double hostPerFrame_ = 1e9 / kRate;

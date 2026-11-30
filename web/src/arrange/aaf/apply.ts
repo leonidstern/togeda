@@ -22,6 +22,8 @@ export async function importAaf(file: File, h: {
   picture: Picture | null;
   group(write: () => void): void;
   progress(text: string): void;
+  /** Linked media read from disk (the Togeda app, rec 15): the file at the AAF's path, a sentence why not, or null (can't look). */
+  linked?: (url: string) => Promise<Blob | string | null>;
 }): Promise<ImportReport> {
   const { model, media } = h;
   h.progress(`Reading ${file.name}…`);
@@ -60,6 +62,18 @@ export async function importAaf(file: File, h: {
     const key = keyOf(parts);
     if (!wants.has(key)) wants.set(key, { key, parts });
   }
+  // Linked media (rec 15): in the Togeda app, the files the AAF names by path are read from this computer's disk.
+  const notFound: string[] = [];
+  if (h.linked) {
+    const linked = [...plan.sources.values()].filter((src) => !src.blob && src.url);
+    let n = 0;
+    for (const src of linked) {
+      h.progress(`Finding linked audio ${++n} of ${linked.length}: ${src.name}`);
+      const got = await h.linked(src.url!).catch(() => null);
+      if (got instanceof Blob) src.blob = got;
+      else if (typeof got === "string") notFound.push(`${src.name}: ${got.replace(/\.$/, "")}`);
+    }
+  }
   const imported = new Map<string, MediaInfo>();
   const missing = new Set<string>();
   let done = 0;
@@ -81,7 +95,9 @@ export async function importAaf(file: File, h: {
       report.skipped.push(`Audio ${name}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  if (missing.size) {
+  if (missing.size && h.linked) {
+    report.skipped.push(`${plural(missing.size, "linked audio file")} ${missing.size === 1 ? "isn't" : "aren't"} on this Mac where the AAF says, so ${missing.size === 1 ? "its clips were" : "their clips were"} left out: put the editor's media there (or in the project's Audio Files) and import the AAF again, or ask for an AAF with the audio embedded.${notFound.length ? ` (${notFound.slice(0, 5).join("; ")}${notFound.length > 5 ? "; …" : ""})` : ""}`);
+  } else if (missing.size) {
     report.skipped.push(`${plural(missing.size, "audio file")} ${missing.size === 1 ? "is" : "are"} linked, not inside the AAF, so ${missing.size === 1 ? "its clips were" : "their clips were"} left out. Ask the editor to export the AAF again with the audio embedded (Premiere: Embed Audio; Media Composer: Embed Media; Resolve: Embed audio in AAF).`);
   }
 

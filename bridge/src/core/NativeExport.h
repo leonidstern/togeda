@@ -15,6 +15,13 @@
 //
 // Outboard gear prints in real time with a retry (bridge/client.ts render): a
 // job with gear in it stays on the page's path.
+//
+// Prints are kept on disk (Leo 2026-11-30, rec 12): in the project folder's
+// Print Cache, by the chain's key (the page's printKey of its plug-ins, their
+// settings and versions) and what went into it (time, length, tempo, the
+// input's samples and notes), so an unchanged chain prints once for Export,
+// Commit, Consolidate, Render with Plug-in and Measure Loudness, across
+// windows and restarts. Newest 2 GB a project.
 #pragma once
 
 #include <atomic>
@@ -52,7 +59,9 @@ struct ExportJob {
     struct Print {
         int index = 0;
         std::shared_ptr<Chain> chain;
+        std::string key;  // the chain's print key (empty: not kept)
     };
+    fs::path cache;  // the project's Print Cache (empty: prints aren't kept)
     std::vector<Print> prints;
     double bpm = 120;
     int sigNum = 4, sigDen = 4;
@@ -73,7 +82,7 @@ struct ExportJob {
     int rate = 48000;        // 48000 or 44100
     bool bext = true;        // a BWF time stamp (not in a video's sound)
     double stampAt = 0;      // seconds since midnight at the first sample
-    fs::path dir;            // where the files go (made if needed)
+    fs::path dir;            // where the files go (made if needed); empty: measured only, no files (Measure Loudness)
 };
 
 struct ExportOut {
@@ -112,6 +121,8 @@ struct ProcessJob {
     std::string description;
     double stampAt = 0;
     fs::path out;
+    std::string key;  // the chain's print key (empty: not kept)
+    fs::path cache;   // the project's Print Cache
 };
 struct ProcessOut {
     std::string error;  // empty: done; "cancelled" when it was stopped
@@ -120,6 +131,9 @@ struct ProcessOut {
     uint64_t size = 0;
 };
 ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel);
+
+// The newest 2 GB of a Print Cache folder kept, the rest removed (after a print is kept there).
+void trimPrintCache(const fs::path& dir);
 
 // A WAV's BWF chunk (bext, version 1: description, originator Togeda, the date and time now, the time
 // reference and a coding history line), as web/src/arrange/bwf.ts bextChunk writes it.

@@ -214,8 +214,135 @@ private:
     AudioDeviceIOProcID proc_ = nullptr;
 };
 
+// The microphone (rec 18): the default input device, inputs only, at 48 kHz. Each cycle hands over what it
+// recorded with the host time of its first frame (the input's own time stamp).
+class CoreAudioMic final : public AudioDuplex {
+public:
+    CoreAudioMic() {
+        mach_timebase_info_data_t tb;
+        mach_timebase_info(&tb);
+        hostRate_ = 1e9 * double(tb.denom) / double(tb.numer);
+    }
+    ~CoreAudioMic() override { stop(); }
+
+    static AudioObjectID defaultInput() {
+        AudioObjectPropertyAddress a{kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, kElement};
+        AudioObjectID id = 0;
+        UInt32 size = sizeof id;
+        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, nullptr, &size, &id) != noErr) return 0;
+        return id;
+    }
+
+    std::vector<Device> devices() override {
+        const AudioObjectID id = defaultInput();
+        const int ins = id ? channels(id, true) : 0;
+        if (!ins) return {};
+        return {{stringProp(id, kAudioDevicePropertyDeviceUID), stringProp(id, kAudioObjectPropertyName), ins, 0}};
+    }
+
+    bool start(const std::string&, Cycle cycle, std::string& error) override {
+        stop();
+        const AudioObjectID dev = defaultInput();
+        const int ins = dev ? channels(dev, true) : 0;
+        if (!dev || !ins) {
+            error = "No microphone is connected.";
+            return false;
+        }
+        Info info{stringProp(dev, kAudioDevicePropertyDeviceUID), stringProp(dev, kAudioObjectPropertyName), ins, 0, 0};
+        AudioObjectPropertyAddress rateAddr{kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kElement};
+        Float64 rate = 0;
+        UInt32 size = sizeof rate;
+        AudioObjectGetPropertyData(dev, &rateAddr, 0, nullptr, &size, &rate);
+        if (rate != 48000.0) {
+            Float64 r48 = 48000.0;
+            AudioObjectSetPropertyData(dev, &rateAddr, 0, nullptr, sizeof r48, &r48);
+            for (int i = 0; i < 50 && rate != 48000.0; ++i) {
+                usleep(10000);
+                size = sizeof rate;
+                AudioObjectGetPropertyData(dev, &rateAddr, 0, nullptr, &size, &rate);
+            }
+            if (rate != 48000.0) {
+                error = info.name + " doesn't run at 48 kHz. Set it to 48 kHz in Audio MIDI Setup.";
+                return false;
+            }
+        }
+        AudioObjectPropertyAddress bufAddr{kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, kElement};
+        UInt32 frames = 0;
+        size = sizeof frames;
+        AudioObjectGetPropertyData(dev, &bufAddr, 0, nullptr, &size, &frames);
+        info.buffer = int(frames ? frames : 512);
+        {
+            std::lock_guard<std::mutex> l(mutex_);
+            info_ = info;
+            cycle_ = std::move(cycle);
+            ins_.assign(size_t(ins), std::vector<float>(8192));
+            inPtr_.resize(size_t(ins));
+            for (size_t c = 0; c < ins_.size(); ++c) inPtr_[c] = ins_[c].data();
+        }
+        if (AudioDeviceCreateIOProcID(dev, &CoreAudioMic::io, this, &proc_) != noErr || !proc_) {
+            error = "Couldn't open " + info.name + ".";
+            return false;
+        }
+        dev_ = dev;
+        if (AudioDeviceStart(dev, proc_) != noErr) {
+            AudioDeviceDestroyIOProcID(dev, proc_);
+            proc_ = nullptr;
+            dev_ = 0;
+            error = info.name + " didn't start. Check Togeda's access in System Settings › Privacy & Security › Microphone.";
+            return false;
+        }
+        return true;
+    }
+
+    void stop() override {
+        if (!proc_) return;
+        AudioDeviceStop(dev_, proc_);
+        AudioDeviceDestroyIOProcID(dev_, proc_);
+        proc_ = nullptr;
+        dev_ = 0;
+    }
+    Info info() const override {
+        std::lock_guard<std::mutex> l(mutex_);
+        return info_;
+    }
+    double hostRate() const override { return hostRate_; }
+
+private:
+    static OSStatus io(AudioObjectID, const AudioTimeStamp*, const AudioBufferList* in, const AudioTimeStamp* inTime, AudioBufferList*,
+                       const AudioTimeStamp*, void* self) {
+        static_cast<CoreAudioMic*>(self)->run(in, inTime);
+        return noErr;
+    }
+    void run(const AudioBufferList* in, const AudioTimeStamp* inTime) {
+        if (!in || in->mNumberBuffers == 0 || in->mBuffers[0].mNumberChannels == 0) return;
+        const int frames = int(in->mBuffers[0].mDataByteSize / (sizeof(float) * in->mBuffers[0].mNumberChannels));
+        if (frames <= 0 || frames > 8192) return;
+        size_t c = 0;
+        for (UInt32 b = 0; b < in->mNumberBuffers; ++b) {
+            const auto& buf = in->mBuffers[b];
+            const auto* src = static_cast<const float*>(buf.mData);
+            const UInt32 nc = buf.mNumberChannels;
+            for (UInt32 k = 0; k < nc && c < ins_.size(); ++k, ++c)
+                for (int i = 0; i < frames; ++i) ins_[c][size_t(i)] = src ? src[size_t(i) * nc + k] : 0.0f;
+        }
+        for (; c < ins_.size(); ++c) std::fill(ins_[c].begin(), ins_[c].begin() + frames, 0.0f);
+        cycle_(inPtr_.data(), int(inPtr_.size()), nullptr, 0, frames,
+               inTime && (inTime->mFlags & kAudioTimeStampHostTimeValid) ? inTime->mHostTime : mach_absolute_time());
+    }
+
+    double hostRate_ = 1e9;
+    mutable std::mutex mutex_;
+    Info info_;
+    Cycle cycle_;
+    std::vector<std::vector<float>> ins_;
+    std::vector<const float*> inPtr_;
+    AudioObjectID dev_ = 0;
+    AudioDeviceIOProcID proc_ = nullptr;
+};
+
 }  // namespace
 
 std::unique_ptr<AudioDuplex> makeSystemDuplex() { return std::make_unique<CoreAudioDuplex>(); }
+std::unique_ptr<AudioDuplex> makeSystemMic() { return std::make_unique<CoreAudioMic>(); }
 
 }  // namespace bridge

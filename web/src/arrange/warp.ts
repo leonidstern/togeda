@@ -101,6 +101,11 @@ export class Warps {
   private onsetQueue: string[] = [];
   private beatsOf = new Map<string, Promise<BeatGrid | null>>();
   private beatQueue: { blob: string; done: (g: BeatGrid | null) => void }[] = [];
+  /**
+   * The app finds beats and hits itself when it can (rec 11, bridge core/Analyze.h: natively from the project's
+   * Audio Files, on every core); null from it, or no hook: the worker finds them here.
+   */
+  inApp: ((blob: string, what: "beats" | "hits") => Promise<{ at: number[]; bpm?: number; downbeat?: number; confidence?: number } | null>) | null = null;
   /** Called when a file's transients arrive or a render fails (the Clip View redraws). */
   onChange: () => void = () => {};
 
@@ -302,7 +307,15 @@ export class Warps {
       if (!src) { this.next(media); return; }
       this.busy = `onsets:${blob}`;
       const failed = () => { this.crash = null; this.busy = null; this.onsetsOf.set(blob, new Uint32Array(0)); this.onChange(); this.next(media); };
-      void copyOf(media, blob, src.frames).catch(() => null).then((channels) => {
+      void (this.inApp?.(blob, "hits") ?? Promise.resolve(null)).catch(() => null).then((app) => {
+        if (!app) return copyOf(media, blob, src.frames).catch(() => null);
+        this.busy = null;
+        this.onsetsOf.set(blob, Uint32Array.from(app.at));
+        this.onChange();
+        this.next(media);
+        return undefined;
+      }).then((channels) => {
+        if (channels === undefined) return; // the app found them
         if (!channels) { failed(); return; }
         this.crash = failed;
         this.post({ kind: "onsets", key: blob, channels, rate: RATE }, channels.map((c) => c.buffer));
@@ -323,7 +336,14 @@ export class Warps {
       if (!src) { want.done(null); this.next(media); return; }
       this.busy = `beats:${want.blob}`;
       const failed = () => { this.crash = null; this.busy = null; want.done(null); this.next(media); };
-      void copyOf(media, want.blob, src.frames).catch(() => null).then((channels) => {
+      void (this.inApp?.(want.blob, "beats") ?? Promise.resolve(null)).catch(() => null).then((app) => {
+        if (!app) return copyOf(media, want.blob, src.frames).catch(() => null);
+        this.busy = null;
+        want.done(app.at.length ? { beats: Uint32Array.from(app.at), bpm: app.bpm ?? 0, downbeat: app.downbeat ?? 0, confidence: app.confidence ?? 0 } : null);
+        this.next(media);
+        return undefined;
+      }).then((channels) => {
+        if (channels === undefined) return; // the app found them
         if (!channels) { failed(); return; }
         this.crash = failed;
         this.post({ kind: "beats", key: want.blob, channels, rate: RATE, perBar: 4 }, channels.map((c) => c.buffer));

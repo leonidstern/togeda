@@ -17,6 +17,7 @@ import type { Media } from "./media";
 import type { Model } from "./model";
 import { loadFxState } from "./fxstates";
 import { songFileBlob } from "./songFile";
+import { fromBase64 } from "./dawproject/write";
 import { localProjects, setLocalProject } from "../localProjects";
 import { songAudioFrom, songAudioLanded } from "./songAudio";
 
@@ -337,16 +338,29 @@ export class SongFolder {
     // The snapshots are taken together with the list of settings, before the first wait: a change meanwhile
     // can't leave a file whose snapshot names a setting the file doesn't hold (the next write has it).
     const song = s.doc.export({ mode: "snapshot" }), comments = s.comments ? s.comments.export({ mode: "snapshot" }) : null;
-    const plugins = new Map<string, string>();
-    for (const h of hashes) {
-      const b64 = await loadFxState(s.project, h);
-      if (b64) plugins.set(h, b64);
-    }
-    const blob = songFileBlob({
-      project: s.project, name: s.name, song, comments, plugins,
-    });
     try {
-      await this.put(s.project, "song", blob);
+      if (this.bridge.can?.has("songAssemble")) {
+        // The app writes the file (rec 21): only the settings its song file doesn't hold yet are read and sent.
+        const need = new Set(await this.bridge.songParts(s.project, [...hashes]));
+        const kept: string[] = [];
+        for (const h of hashes) {
+          if (!need.has(h)) { kept.push(h); continue; }
+          const b64 = await loadFxState(s.project, h);
+          if (!b64) continue; // not on this computer: left out, as before
+          await this.put(s.project, "part", new Blob([fromBase64(b64) as BlobPart]), undefined, `plugins/${h}`);
+          kept.push(h);
+        }
+        await this.put(s.project, "part", new Blob([song as BlobPart]), undefined, "song.loro");
+        if (comments) await this.put(s.project, "part", new Blob([comments as BlobPart]), undefined, "comments.loro");
+        await this.bridge.songAssemble(s.project, s.name, !!comments, kept);
+      } else {
+        const plugins = new Map<string, string>();
+        for (const h of hashes) {
+          const b64 = await loadFxState(s.project, h);
+          if (b64) plugins.set(h, b64);
+        }
+        await this.put(s.project, "song", songFileBlob({ project: s.project, name: s.name, song, comments, plugins }));
+      }
     } catch (e) {
       // Changed outside meanwhile: bring that in on the next look, then write.
       if ((e as { code?: string }).code === "song-changed") return; // the next look brings it in, then the next tick writes
@@ -364,13 +378,15 @@ export class SongFolder {
       if (this.have.has(hash) || this.openFor !== s.project) continue;
       const file = await s.media.original(hash).catch(() => null);
       if (!file) continue; // not on this Mac yet: the next look tries again
-      await this.put(s.project, "audio", file.blob, hash, file.name);
+      // Taken from the disk (a Finder drop, File › Import, Places): the app copies it from there (rec 17).
+      if (!(await this.bridge.songAdopt(s.project, hash, file.name, file.blob.size)))
+        await this.put(s.project, "audio", file.blob, hash, file.name);
       this.have.add(hash);
       songAudioLanded();
     }
   }
 
-  private async put(project: string, kind: "song" | "audio", blob: Blob, hash?: string, name?: string) {
+  private async put(project: string, kind: "song" | "audio" | "part", blob: Blob, hash?: string, name?: string) {
     const size = blob.size;
     for (let offset = 0; offset === 0 || offset < size; offset += PIECE) {
       const data = await base64(blob.slice(offset, offset + PIECE));

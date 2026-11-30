@@ -211,6 +211,8 @@ export class PictureTrack {
     cuts: (v: Video, progress: (p: number) => void) => Promise<{ cuts: number[]; prints: Prints } | undefined>;
     prints: (v: Video, range: [number, number] | undefined, progress: (p: number) => void) => Promise<Prints | undefined>;
     sound: (v: Video, name: string, progress: (p: number) => void) => Promise<File | null | undefined>;
+    /** Share Copy made with the Mac's encoder (rec 19). */
+    copy: (v: Video, o: { w: number; h: number; bitrate: number; fps: number }, progress: (p: number) => void) => Promise<Copy | undefined>;
   } | null = null;
 
   constructor(private project: string, private model: Model) {
@@ -377,7 +379,7 @@ export class PictureTrack {
 
   /** Someone with the file can share it: their original is linked and this browser can make video files. */
   canShare(): boolean {
-    return this.source === "original" && typeof VideoEncoder !== "undefined" && typeof VideoDecoder !== "undefined";
+    return this.source === "original" && (!!this.appRead || (typeof VideoEncoder !== "undefined" && typeof VideoDecoder !== "undefined"));
   }
 
   /** Share Copy: makes the 720p copy here, uploads it, and names it in the project when the server has checked it. */
@@ -387,7 +389,16 @@ export class PictureTrack {
     this.sharing = { step: "making", done: 0 };
     this.onChange();
     try {
-      const copy = await new Promise<Copy>((ok, err) => {
+      // The Mac's own encoder first (rec 19): the size and rate the worker would pick (COPY_LINES, COPY_BITRATE there).
+      const h = Math.min(720, v.h) & ~1, w = Math.round((v.w * h) / Math.max(1, v.h) / 2) * 2;
+      const o = { w, h, bitrate: Math.max(300_000, Math.round((1_200_000 * w * h) / (1280 * 720))), fps: this.model.videoRate().fps };
+      const step = (p: number) => { this.sharing = { step: "making", done: p }; this.onChange(); };
+      const inApp = v.w > 0 && v.h > 0 ? await this.appRead?.copy(v, o, step).catch((e) => {
+        console.warn("the app couldn't make the copy", e); // the page makes it then
+        return undefined;
+      }) : undefined;
+      const copy = inApp ?? await new Promise<Copy>((ok, err) => {
+        if (typeof VideoEncoder === "undefined") { err(new Error("this window can't make video files")); return; }
         const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
         w.onmessage = (e: MessageEvent<FromWorker>) => {
           const m = e.data;

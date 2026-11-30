@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -83,7 +84,18 @@ public:
         uint64_t offset = 0, size = 0;
         std::vector<uint8_t> data;
     };
+    // Kind "part" (rec 21, the .togeda written by the app): a piece of what the next song file holds, by its name in
+    // it ("song.loro", "comments.loro", "plugins/<sha256>"), kept aside until assemble().
     bool write(const Chunk& c, bool& done, bool& skipped, std::string& error);
+
+    // The .togeda written by the app (Leo 2026-11-30, rec 21): the window sends only the song and its comments, and
+    // the plug-in settings the song file here doesn't hold yet, instead of the whole file each time.
+    // partsNeed: which of `plugins` (sha256s) the window must send (the rest are in the song file now, checked);
+    // it starts a new set of parts. assemble: the new song file from the parts and the old file's settings, put in
+    // place as a written song file is (seen, a backup). False with `error` when a part or a setting is missing.
+    std::vector<std::string> partsNeed(const std::string& project, const std::vector<std::string>& plugins);
+    bool assemble(const std::string& project, const std::string& name, bool comments, const std::vector<std::string>& plugins,
+                  std::string& error);
     // A sound the app made itself (Commit Track, Consolidate, Render with Plug-in in the app, NativeExport.h):
     // the whole file `from` (with its sha256) moved into Audio Files under a free name like `name`, and kept as the
     // song's, so the window's own copy of it is skipped. Its place, or empty with `error`.
@@ -134,6 +146,11 @@ private:
         bool locked = false;
         int64_t seenTime = 0;   // the song file's modification time (file clock ticks) when last written or seen
         uint64_t seenSize = 0;
+        // Plug-in settings known to be in the song file as it was at keptTime and keptSize (in memory: checked once
+        // after a launch or another writer's change, then trusted while the file stays as this app wrote it).
+        std::set<std::string> kept;
+        int64_t keptTime = 0;
+        uint64_t keptSize = 0;
     };
     void load();
     void save() const;

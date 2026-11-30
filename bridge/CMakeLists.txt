@@ -155,6 +155,7 @@ add_library(daw_bridge_core STATIC
   src/core/RemoteHost.cpp
   src/core/ShmWait.cpp
   src/core/SongFolders.cpp
+  src/core/Zip.cpp
   src/core/PictureRead.cpp
   src/core/Uploads.cpp
   src/core/TestHost.cpp
@@ -171,7 +172,7 @@ target_link_libraries(daw_bridge_core PUBLIC mbedtls mbedx509 mbedcrypto nlohman
 # only what the bridge links is built. Windows plays it through WASAPI
 # (src/core/NativeOutWasapi.cpp, W2 of the Windows spec).
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../engine ${CMAKE_BINARY_DIR}/engine EXCLUDE_FROM_ALL)
-target_sources(daw_bridge_core PRIVATE src/core/NativeEngine.cpp src/core/NativeOut.cpp src/core/NativeExport.cpp)
+target_sources(daw_bridge_core PRIVATE src/core/NativeEngine.cpp src/core/NativeOut.cpp src/core/NativeExport.cpp src/core/Analyze.cpp)
 target_link_libraries(daw_bridge_core PUBLIC daw_core daw_media)
 target_compile_definitions(daw_bridge_core PUBLIC DAW_BRIDGE_NATIVE=1)
 if(WIN32)
@@ -307,7 +308,7 @@ if(APPLE)
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
   set_source_files_properties(src/mac/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/Http.mm src/mac/PlayableCopy.mm src/mac/ShareVideo.mm src/mac/ReadPicture.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
+  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/Http.mm src/mac/PlayableCopy.mm src/mac/ShareVideo.mm src/mac/ReadPicture.mm src/mac/AppAudio.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
     src/mac/ClapEditor.mm src/mac/MidiMac.mm src/mac/AppIcon.icns)
   target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework ServiceManagement" "-framework SystemConfiguration"
     "-framework WebKit" "-framework AuthenticationServices" "-framework UniformTypeIdentifiers"
