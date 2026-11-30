@@ -75,6 +75,8 @@ export type PlanDraw = { row: number;
   marks: { tick: number; text: string; miss: boolean }[];
   line: [number, number][]; pts: { i: number; tick: number; level: number }[]; heard: [number, number][] | null;
   misses: { s: number; e: number }[]; locks: { s: number; e: number }[];
+  /** Bars kept as what a word means ("This Is What … Means"): a line in the vibe color along the bottom. */
+  examples: { s: number; e: number; word: string }[];
   work: { s: number; e: number; color: string; label: string; land: number | null }[];
   phraseTicks: number[]; sel: { s: number; e: number } | null; hover: number | null; drag: number | null };
 /** The Plan row's parts: sections strip, marks strip, then the tension line. */
@@ -1182,6 +1184,13 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, m.miss ? C.orange : C.text2));
       this.text(c, m.miss ? `${m.text} · not heard` : m.text, x + 4, b.marks - 1, next - x - 10, this.smallFont);
     });
+    // Examples of words: a 2 px line along the bottom with "means <word>" at its start.
+    for (const x of t.examples) {
+      const x0 = X(x.s), x1 = X(x.e);
+      if (x1 < 0 || x0 > w) continue;
+      p.setColor(hex(ck, C.vibe)); c.drawRect(ck.LTRBRect(x0 + 1, r.y + r.h - 3, x1 - 1, r.y + r.h - 1), p);
+      this.text(c, `means "${x.word}"`, Math.max(x0, 0) + 4, r.y + r.h - 6, x1 - Math.max(x0, 0) - 8, this.smallFont);
+    }
     // An agent at work: its color glowing over the asked bars, a dashed line where its edit lands.
     for (const k of t.work) {
       const x0 = X(k.s), x1 = X(k.e);

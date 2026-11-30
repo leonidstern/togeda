@@ -109,6 +109,7 @@ import { readPcm, soundTracks } from "./mov";
 import { spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
 import { createTempoEdit } from "./tempoEdit";
+import { notesWords } from "./plan";
 import { createPlanEdit } from "./planEdit";
 import { alikeIn, bestLoops, placeLoop } from "./loopPlace";
 import type { LoopFound } from "./loops";
@@ -122,7 +123,7 @@ import type { FromWorker, ReviewMix } from "./video-worker";
 import type { CopyOnline, ReviewSender, StopSharer } from "../ShareDialog";
 import { stopSharing } from "./stopSharing";
 import { decodeMix } from "../review/mix";
-import { type Done, partsOf, Undo } from "./undo";
+import { type Done, partsOf, QUIET, Undo } from "./undo";
 import { BRIDGE } from "./bridge/name";
 import { addLocalProject, isLocalProject, isLocked, localProjects, localSync, putOnline, renameLocalProject, reviewOnly } from "../localProjects";
 import { albumMix } from "../albumMix";
@@ -408,7 +409,24 @@ const newPlanEdit = () => createPlanEdit({
   invalidate: (m) => { if (scene) scene.plan = planEdit.draw(rows); invalidate(m); }, toast: (t) => toast(t),
   playhead: () => playheadTick(), playing: () => engine.playing(), agentColor: () => personColor("Claude"),
   ask: (from, to) => askClaude(from, to), working: (thread) => agentWorking(thread),
+  words: () => openWords(),
 });
+/**
+ * The Words list (words rec 3): opens Notes and, when it has none, adds a "Words" list to the end for the person's
+ * own meanings ("dark: low end up, nothing bright over 8 kHz"); agents read it with `togeda plan`.
+ */
+function openWords() {
+  if (!collab) return;
+  const cur = model.notes();
+  if (canEdit() && !notesWords(cur).length && !/^\s*(#+\s*)?words\s*:?\s*$/im.test(cur)) {
+    const gap = !cur ? "" : cur.endsWith("\n\n") ? "" : cur.endsWith("\n") ? "\n" : "\n\n";
+    model.doc.commit();
+    model.spliceNotes(cur.length, 0, `${gap}Words\ndark: what dark means to you\n`);
+    model.doc.commit({ origin: QUIET.notes });
+  }
+  if (collab.panel !== "comments") collab.togglePanel("comments");
+  collab.setCommentsTab("notes");
+}
 let planEdit = newPlanEdit();
 /** Ask Claude about bars (the Plan row): quick words or a line, posted as a comment on those bars and, in the Togeda app, sent to the agent. */
 async function askClaude(from: number, to: number): Promise<string | null> {

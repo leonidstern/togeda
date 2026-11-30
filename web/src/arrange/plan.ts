@@ -192,3 +192,22 @@ export function misses(levels: number[], heard: PlanHeard | null, min = 1.5): { 
   }
   return out;
 }
+
+/** A lock's ticks: from the start of `from` to the start of the bar after `to`. */
+export function lockTicks(m: Model, l: PlanLock): { s: number; e: number } {
+  const map = m.tempoMap();
+  return { s: map.tickOfBar(l.from - 1), e: map.tickOfBar(l.to) };
+}
+/**
+ * What sits in the locked bars, as one string: the clips that reach into them (all of each clip) and the
+ * automation points inside them. Two prints that differ mean something in those bars changed (`togeda` refuses
+ * an agent's run that changes one; the person still edits them in the window).
+ */
+export function lockedPrint(m: Model, locks: PlanLock[]): string {
+  if (!locks.length) return "";
+  const ranges = locks.map((l) => lockTicks(m, l)), map = m.tempoMap();
+  const inside = (s: number, e: number) => ranges.some((r) => s < r.e && e > r.s);
+  const clips = m.clips().filter((c) => inside(c.span.s, m.clipEnd(c, map))).map((c) => JSON.stringify(c)).sort();
+  const auto = [...m.autoLanes()].map(([k, l]) => `${k}:${l.pts.filter((p) => inside(p.tick, p.tick + 1)).map((p) => `${p.tick}=${p.v}/${p.sub}`).join(",")}`).sort();
+  return `${clips.join("\n")}\n${auto.join("\n")}`;
+}

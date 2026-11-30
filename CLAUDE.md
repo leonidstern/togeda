@@ -1109,6 +1109,14 @@ follow, add one line here in the same PR.
   reports (model.ts `syncParams`, lanes excepted), so a patch loaded in a plug-in's own window prints,
   bounces and reopens as heard. The M4A copy writes its own AudioSpecificConfig (WebKit's encoder hands
   an esds) and an edit list for the encoder's priming (measured once, 2112 on Apple); scripts/m4a-test.mjs.
+- The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
+  teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
+  `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),
+  one tension line (dashed: what `check --mix` heard), Phrase 4/8/16/32, Locked from Claude (`togeda` refuses
+  an agent's run there), select bars → Ask Claude about Bars… (quick words), This Is What a Word Means…
+  (`togeda words`), a Words list in Notes, ask words kept with Keep/Revert (`taste words`); `togeda plan`.
+  Words and intent only: no parameter mapping, vector lanes or XY pads (Leo: "automation ruined idea"), no
+  who-plays ticks; chords only where the plan moves (not universal for electronic music).
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

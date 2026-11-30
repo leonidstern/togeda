@@ -32,6 +32,14 @@ headless on their Mac with one tool, this command line, and no web tools.
   Omnisphere's sound and effects: `fx <p> <track> patch|fxrack|effect <n> …`. Run it and quote its numbers; never answer from a
   guess, and never say togeda can't do something before `togeda help` and
   trying the command.
+- **The plan first.** `plan .` is the person's intent from the Plan row:
+  each section's vibe words and tension, what changes at which bar, what
+  their words mean (Notes › Words), and bars locked from you (a run that
+  changes them is refused). Asks from the Plan row name their bars. Keep to
+  it; after a bounce, `check . --mix <wav>` writes what the mix did back to
+  the row. `words .` measures bars they marked "This Is What <word> Means"
+  and holds sections with that word to them; `taste words` says what Keep
+  and Revert taught per word asked.
 - **References:** a link the person gave or asked about: `taste add "<name>"
   <link> --on-request` fetches and measures it (their ask counts). A file:
   `music <file>`, `compare . <file> --deep`.

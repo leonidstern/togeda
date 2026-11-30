@@ -254,6 +254,25 @@ Its Revert takes the whole build back. Runs after that are an edit each (Leo
 Bars are written as the page writes them (5, 5.1.1); tracks by name, number
 or id; clips by `#id`.
 
+**The Plan** (Leo 2026-11-30, the Plan row, then "do recs" on teaching words):
+the window's Plan row keeps the person's intent in meta `scorePlan` beside the
+score plan (`web/src/arrange/plan.ts`): tension marks (`energy`), vibe words per
+section (`vibes`, by marker id), `marks` by bar, `phrase`, `locks`, `heard` and
+`examples`. `togeda plan` reads and writes it (`scripts/headless/plan.ts`); the
+briefs and SKILL.md tell agents to read it first. A write command whose run
+changes a clip reaching into a locked bar, or an automation point inside one, is
+refused with nothing saved (`lockGuard`, `lockedPrint`); `plan --lock` locks,
+only the window unlocks. `check --mix <wav>` writes `heard`: each bar's dB +
+hits/s ÷ 2 put on the plan's own tension scale, and each mark heard when its
+bar changes from the one before (1.5 dB, 1 hit/s, 3 % bright). Words: bars the
+person marks This Is What <word> Means (`examples`) are measured by `togeda
+words` into the taste folder's words.json (features as `taste learn`'s, the
+region's own) and sections whose vibe has that word are held to them; the Notes'
+Words list (`notesWords`: a "Words" line, then "word: meaning" lines) goes into
+`togeda plan`; `taste learn` keeps each decision's ask words (the edit's thread's
+comment, `askWords`) and `taste words` says what kept and reverted edits for each
+changed.
+
 The bounce is the same audio as the app's Export: sample for sample on a
 mix without plug-ins, warped clips included (their renders made with
 `daw::media::renderClip`, as the app's engine makes them).

@@ -258,7 +258,58 @@ comments the panel shows:
 
 Every stems export also lists the open comments in `Session info.txt`.
 
-## Sending for review
+## The Plan
+
+**Say what the song should do. Claude writes it.** The Plan row under the
+ruler holds what you want, in your own words: how each section should feel,
+what changes where, and how the tension rises and falls. Claude reads it
+before every ask and keeps to it, and after each bounce it shows you where
+the mix did what you planned and where it didn't.
+
+![The Plan row](images/plan-row.png)
+
+To show the Plan row, choose **View › Show Plan**. It shows by itself once a
+project has a plan. Its header shows the key, the tempo and the phrase
+length.
+
+- **Vibe words:** double-click a section's name in the row and type a few
+  words, such as "dark, dry, close". They show in purple beside it.
+- **What changes where:** double-click on a phrase line and write it, such as
+  "hats in". After a check, a change the mix didn't make turns orange and
+  says **not heard**.
+- **Tension:** drag a point up or down, or sideways onto another phrase line.
+  Hold Shift for fine steps or any bar. Double-click adds a point and
+  Option-click removes one. The dashed line is what the mix did, and orange
+  shows where it missed.
+- **Phrase:** the **Phrase** menu in the header sets 4, 8, 16 or 32 bars.
+  Sections, marks and selections snap to it.
+
+**Ask about exactly those bars.** Drag across the row to select bars, then
+right-click.
+
+![The Plan row's menu](images/plan-menu.png)
+
+- **Ask Claude about Bars…** opens quick words (**More energy**,
+  **Simpler**, **Like the reference**, **Try another**) or a line you type.
+  In the Togeda app the ask goes straight to Claude. While Claude works, the
+  bars glow in its color and show where the edit will land. In a browser,
+  the ask is a comment for **@Claude**.
+- **Lock Bars… from Claude** keeps Claude out of those bars. Its edits there
+  are refused, and only you unlock them.
+
+![Ask Claude about bars](images/plan-ask.png)
+
+**Teach it your words.** "Dark" or "more energy" means something different to
+everyone, so show Claude what it means to you.
+
+- **This Is What a Word Means…** in the row's menu keeps the selected bars as
+  an example of a word. Claude measures them and holds every section with
+  that word to how they sound.
+- **Edit What Words Mean…** opens a **Words** list in Notes. Write one word
+  a line, such as "dark: low end up, nothing bright over 8 kHz".
+- **Keep** and **Revert** on Claude's edits teach it too. Togeda remembers the
+  words you asked with, so "more energy" learns from what you kept.
+
 
 **Get feedback from anyone.** A director, a client or an artist hears one
 version and tells you what to change. They don't join the project and need

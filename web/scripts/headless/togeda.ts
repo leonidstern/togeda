@@ -59,10 +59,13 @@ import { tui } from "./tui";
 import { othersWant, releaseTurn, takesTurns, takeTurn } from "./hostQueue";
 import { envKey as serveEnvKey, servePaths } from "./client.mjs";
 import { agentEdits, decisionsOf, editPlaces, noteDecision, revertEdit, type AgentDecision } from "../../src/arrange/agentEdits";
+import { addExample, lockedPrint, readExtra, readPagePlan, setLock, wordOf, writePlan, PHRASES } from "../../src/arrange/plan";
+import { planHeard, planLines, planView } from "./plan";
 import { audioUnder, featuresFor, rank, type By } from "./similar";
 import { loadLinks, saveLinks, siteGate } from "./links";
 import { folderOfLink, parseAgentLink } from "./projectLink";
 import { overall, tonicOf, contrast, hook, tension } from "./taste";
+import { againstWord, askWords, saveWordExamples, wordExamples, wordsLearned, wordSound, type WordExample } from "./taste";
 import { changeText, check, tasteDir, decisions, deltaText, ENOUGH, FEATURES, heardFile, learnedText, listen, loadProfile, logDecision, measure, monotony, musicOf, profiles, regionFeatures, removeProfile, saveProfile, score, showProfile, transitions, transitionSummary, type Decision, type Ear, type Feature, type Heard, type Measures, type Music, type Song } from "./taste";
 import { Session } from "../../src/arrange/session";
 import { renderScore, type ScoreFile } from "./scoreFile";
@@ -1491,10 +1494,18 @@ async function taste(a: Args, asJson: boolean, agent: string): Promise<string> {
   if (sub === "learn") {
     const got = await learnDecisions(pos, say);
     const rows = decisions();
-    return out({ measuredNow: got, decisions: rows.length, enough: rows.length >= ENOUGH, words: learnedText(rows) }, [...(got ? [`${got} new decision${got === 1 ? "" : "s"} measured`] : []), ...learnedText(rows)].join("\n"));
+    const ws = wordsLearned(rows);
+    return out({ measuredNow: got, decisions: rows.length, enough: rows.length >= ENOUGH, words: learnedText(rows), asked: ws },
+      [...(got ? [`${got} new decision${got === 1 ? "" : "s"} measured`] : []), ...learnedText(rows), ...(ws.length ? ["by the words asked:", ...ws.map((w) => `  ${w.line}`)] : [])].join("\n"));
+  }
+  if (sub === "words") {
+    const ws = wordsLearned(decisions()), ex = wordExamples(), names = [...new Set(ex.map((e) => e.word))];
+    return out({ asked: ws, examples: names.map((w) => ({ word: w, examples: ex.filter((e) => e.word === w).length })) },
+      [ws.length ? "by the words asked (Keep and Revert in the window, taste learn):" : "no asks with words learned yet (taste learn after Keep or Revert on an ask)", ...ws.map((w) => `  ${w.line}`),
+        names.length ? `words shown by example (togeda words): ${names.map((w) => `${w} (${ex.filter((e) => e.word === w).length})`).join(", ")}` : "no words shown by example yet (This Is What a Word Means… in the Plan row, then togeda words)"].join("\n"));
   }
   if (sub === "rank") return tasteRank(pos, a, asJson);
-  throw new Error("taste add <name> <files|folders|links…> | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | rank <project> <comment id | #clip --a … --b … | other projects…>");
+  throw new Error("taste add <name> <files|folders|links…> | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | words | rank <project> <comment id | #clip --a … --b … | other projects…>");
 }
 
 /** A profile's vibe words: the ones at least half its songs have (or the one song's), most shared first. */
@@ -1577,6 +1588,9 @@ async function learnDecisions(paths: string[], say: (w: string) => void): Promis
     const list = decisionsOf(o.doc);
     if (!list.length) continue;
     const map = o.model.tempoMap(), barOf = (t: number) => Math.floor(map.barAt(t) + 1e-9) + 1;
+    // The words each edit was asked with (words rec 2): its thread's comment.
+    const asked = new Map<string, string>();
+    try { for (const c of listComments(o, true)) if (c.body) asked.set(c.id, askWords(c.body)); } catch { /* no comments doc */ }
     for (const k of list) {
       const key = `${o.project}|${k.kind}|${k.edit ?? k.reply}`;
       if (seen.has(key)) continue;
@@ -1591,7 +1605,8 @@ async function learnDecisions(paths: string[], say: (w: string) => void): Promis
         const za = places.length ? barOf(Math.min(...places.map((x) => x.s))) : 1, zz = places.length ? barOf(Math.max(...places.map((x) => x.e)) - 1) : 8;
         say(`taste learn: ${basename(d)}: ${k.kind} ${e.by}: ${e.what} (bars ${za}-${zz})`);
         const x = sub(await featuresAt(after, Math.max(1, za - 1), zz + 1, notesChanged(before.model, after.model)), await featuresAt(before, Math.max(1, za - 1), zz + 1, 0));
-        logDecision({ key, project: o.project, kind: k.kind, at: k.at, by: e.by, what: e.what, x, y: k.kind === "keep" ? 1 : 0 }), n++;
+        const words = asked.get(k.comment ?? e.thread ?? "") || undefined;
+        logDecision({ key, project: o.project, kind: k.kind, at: k.at, by: e.by, what: e.what, x, y: k.kind === "keep" ? 1 : 0, ...(words ? { words } : {}) }), n++;
       } catch (e) { say(`taste learn: ${basename(d)}: ${(e as Error).message}`); }
       seen.add(key);
     }
@@ -5080,9 +5095,72 @@ export const OPS: Record<string, Op> = {
       return [...SC.planText(plan, (s) => cueBar(m, s)), ...(a.flags["cue-track"] ? [`Cues track: ${plan.cues.length} cues (muted)`] : [])].join("\n");
     },
   },
+  plan: {
+    usage: "plan <project> [--vibe \"Verse=dark, dry\"] [--mark \"9=hats in\" | \"9=\"] [--tension \"1=2 9=4 17-24=build 25=8\"] [--phrase 4|8|16|32] [--means \"dark=1-8\"] [--lock 33-40]", write: true,
+    help: "the person's plan from the window's Plan row, to read before every ask: key and tempo, the phrase length, each section's vibe words and tension, what changes at which bar (and whether the last check heard it), bars locked from Claude (a run that changes them is refused), the Words list from Notes and bars kept as what a word means. --vibe, --mark, --tension, --phrase and --means write it; --lock locks bars (only the person unlocks them, in the window)",
+    run: (o, a) => {
+      const m = o.model, sp = (k: string) => (typeof a.flags[k] === "string" ? String(a.flags[k]) : undefined);
+      const vibe = sp("vibe"), mark = sp("mark"), tension = sp("tension"), phrase = a.flags.phrase !== undefined ? num(a.flags.phrase, "phrase") : undefined, means = sp("means"), lock = sp("lock");
+      const eq = (v: string, what: string) => { const i = v.indexOf("="); if (i < 1) throw new Error(`--${what}: name=value`); return [v.slice(0, i).trim(), v.slice(i + 1).trim()] as const; };
+      const bars = (v: string, what: string) => { const r = /^(\d+)(?:-(\d+))?$/.exec(v); if (!r) throw new Error(`--${what}: bars as 9 or 9-16`); const f = Number(r[1]), t = Number(r[2] ?? r[1]); if (f < 1 || t < f) throw new Error(`--${what}: bars as 9 or 9-16`); return [f, t] as const; };
+      if (phrase !== undefined && !PHRASES.includes(phrase as never)) throw new Error(`--phrase: ${PHRASES.join(", ")}`);
+      if (vibe || mark !== undefined || tension || phrase !== undefined || means || lock) {
+        const p = readPagePlan(m);
+        writePlan(m, (q) => {
+          if (vibe) {
+            const [name, words] = eq(vibe, "vibe"), mk = m.markers().find((x) => x.name.toLowerCase() === name.toLowerCase());
+            if (!mk) throw new Error(`--vibe: no section "${name}" (${m.markers().map((x) => x.name).join(", ") || "none: togeda sections"})`);
+            const vb = { ...p.vibes }; if (words) vb[mk.id] = words.slice(0, 60); else delete vb[mk.id]; q.vibes = vb;
+          }
+          if (mark !== undefined) {
+            const [b, text] = eq(mark, "mark"), [bar] = bars(b, "mark");
+            q.marks = [...p.marks.filter((x) => x.bar !== bar), ...(text ? [{ bar, text: text.slice(0, 60) }] : [])].sort((x, y) => x.bar - y.bar);
+          }
+          if (tension) q.energy = SC.parseEnergy(tension);
+          if (phrase !== undefined) q.phrase = phrase;
+          if (lock) { const [f, t] = bars(lock, "lock"); q.locks = setLock(p.locks, f, t, true); }
+          if (means) { const [w, b] = eq(means, "means"), [f, t] = bars(b, "means"); if (!wordOf(w)) throw new Error("--means: word=9-16"); q.examples = addExample(p.examples, w, f, t); }
+        });
+      } else o.readOnly = true;
+      const v = planView(m, barLines(o, songEnd(o)).length - 1);
+      return jsonOut ? v : planLines(v).join("\n");
+    },
+  },
+  words: {
+    usage: "words <project>",
+    help: "what the person's words mean, by ear (words rec 1): bars marked This Is What <word> Means in the Plan row are bounced dry and measured into the taste folder (words.json, every project's examples together), then each section is held to the words in its vibe that have examples (\"Verse, dark: brighter (+2.4) than your dark\"); the Notes' Words list and what Keep and Revert taught (taste words) are in togeda plan and taste words",
+    run: async (o) => {
+      o.readOnly = true;
+      const m = o.model, p = readPagePlan(m), all = wordExamples();
+      const here = (e: WordExample) => e.project === o.project;
+      const want = p.examples, keep = all.filter((e) => !here(e) || want.some((w) => w.word === e.word && w.from === e.from && w.to === e.to));
+      const fresh = want.filter((w) => !keep.some((e) => here(e) && e.word === w.word && e.from === w.from && e.to === w.to));
+      const ms = m.markers(), map = m.tempoMap(), barOf = (t: number) => Math.floor(map.barAt(t) + 1e-9) + 1, end = barLines(o, songEnd(o)).length - 1;
+      const secs = ms.map((x, i) => ({ name: x.name, a: barOf(x.tick), z: Math.max(barOf(x.tick), ms[i + 1] ? barOf(ms[i + 1].tick) - 1 : end), words: (p.vibes[x.id] ?? "").split(/[,·]/).map(wordOf).filter(Boolean) }));
+      const known = new Set([...keep, ...fresh.map((f) => ({ word: f.word }))].map((e) => e.word));
+      const asked = secs.filter((x) => x.words.some((w) => known.has(w)));
+      if (!fresh.length && !asked.length) {
+        const n = new Set(keep.map((e) => e.word)).size;
+        return n ? `no new examples here, and no section's vibe words have examples (${n} word${n === 1 ? "" : "s"} known: ${[...new Set(keep.map((e) => e.word))].join(", ")})` : "no words shown by example yet: in the Plan row select bars, right-click, This Is What a Word Means…";
+      }
+      const h = await hearProject(o, false), tr = transitions(h), at = (a: number, z: number) => regionFeatures(h.ear, a, z, h.lufs ?? -70, 0, tr);
+      const added = fresh.map((w): WordExample => ({ word: w.word, project: o.project, from: w.from, to: w.to, x: at(w.from, w.to), at: Date.now() }));
+      const list = [...keep, ...added];
+      if (added.length || keep.length !== all.length) saveWordExamples(list);
+      const lines = added.map((e) => `measured "${e.word}" from bars ${e.from}-${e.to}`);
+      for (const x of asked) for (const w of x.words) {
+        const ws = wordSound(w, list);
+        if (!ws) continue;
+        const d = againstWord(at(x.a, x.z), ws.x);
+        lines.push(`${x.name} (bars ${x.a}-${x.z}), "${w}": ${d ? `${d} next to your "${w}"` : `sounds like your "${w}"`} (${ws.n} example${ws.n === 1 ? "" : "s"})`);
+      }
+      return lines.join("\n");
+    },
+  },
   check: {
-    usage: "check <project> [--rules <text>] [--mix <wav>] [--against <project>] [--repeats 8]", help: "the brief's rules checked against the MIDI (in scale, <part> below/above <note>, no <part> in bars a-b, max n notes a beat, no low voicings) and the score plan: chords by bar, a hit within 30 ms of each cue, each section's energy and its direction at the changes (the MIDI's, and the sound's with --mix, a bounce of the project)",
+    usage: "check <project> [--rules <text>] [--mix <wav>] [--against <project>] [--repeats 8]", write: true, help: "the brief's rules checked against the MIDI (in scale, <part> below/above <note>, no <part> in bars a-b, max n notes a beat, no low voicings) and the score plan: chords by bar, a hit within 30 ms of each cue, each section's energy and its direction at the changes (the MIDI's, and the sound's with --mix, a bounce of the project); with --mix it also writes what it heard to the Plan row (tension per bar on the plan's scale, each mark heard or not)",
     run: async (o, a) => {
+      o.readOnly = true;
       const r = checkBrief(o.model, a.flags.rules ? String(a.flags.rules) : o.model.notes());
       const plan = getPlan(o.model);
       let heard: { db: number; hits: number; bright: number }[] | undefined;
@@ -5097,6 +5175,11 @@ export const OPS: Record<string, Op> = {
         });
       }
       const pc = plan ? checkPlan(o.model, plan, heard) : null;
+      // What the mix did, for the Plan row (rec 2 of the Plan row): tension per bar on the plan's own scale, marks heard.
+      if (plan && heard) {
+        const ph = planHeard(o.model, heard);
+        if (ph) { writePlan(o.model, (q) => { q.heard = ph; }); o.readOnly = false; }
+      }
       // How the parts play (Leo 2026-11-28, "it sucks"): densities, swing, register, repeats, the plan's changes; --against a project to match.
       if (pc && plan) {
         const ref = typeof a.flags.against === "string" ? (await openKept(String(a.flags.against))).model : undefined;
@@ -6818,6 +6901,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
         "# You are Togeda's agent, asked from a comment",
         "You run headless on the person's Mac, in the project's folder, with one tool: the `togeda` command line (run as `togeda …`; the project is `.`).",
         "- Every command is listed below by its usage. `togeda help <command>` says what one does and its flags; `togeda guide <section>` reads a part of the guide. Read them before a command you haven't used yet; never say togeda can't do something before checking.",
+        "- Before any edit, read the person's plan: `togeda plan .` (sections' vibe words, tension, what changes where, the meaning of their words, bars locked from you). Keep to it, never touch locked bars, and after a bounce run `togeda check . --mix <wav>` so the Plan row shows what the mix did.",
         "- Answer from measurements, not guesses: listen, analyze (--at <track>/<plug-in> for what one plug-in does, --vs for what your run changed), music, compare --deep, taste check, fx … show, library search; quote their numbers.",
         "- No web tools here. A link: `togeda taste add \"<name>\" <link> --on-request`. A file: `togeda music <file>`, `togeda compare . <file> --deep`. Never suggest installing or running another program.",
         "- If a command fails, read its error and `togeda help <command>`, then try again before telling the person.",
@@ -6834,6 +6918,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       "# You are Togeda's agent, asked from a comment",
       "You run headless on the person's Mac, in the project's folder, with one tool: the `togeda` command line (run as `togeda …`; the project is `.`).",
       "- A project link the person pastes (togeda://project/<id>/<name>, from Copy Link for Agent) names another project on this computer: use it as the project in any command.",
+      "- Before any edit, read the person's plan: `togeda plan .` (sections' vibe words, tension, what changes where, the meaning of their words, bars locked from you). Keep to it, never touch locked bars, and after a bounce run `togeda check . --mix <wav>` so the Plan row shows what the mix did.",
       "- Use the commands below for everything: listening, analysis, references, sounds, plug-ins, edits. Never say togeda can't do something, or that a tool is missing, before checking `togeda help` and trying the command.",
       "- Answer from measurements, not guesses: run the command that measures it (listen, analyze, music, compare --deep, taste check, fx … show, library search) and quote its numbers.",
       "- No web tools here. A reference given as a link: `togeda taste add \"<name>\" <link> --on-request` fetches and measures it (the person's comment asking about it counts as asking). A file: `togeda music <file>`, `togeda compare . <file> --deep`.",
@@ -7497,7 +7582,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
         const [c, ...args] = words(line);
         const op2 = OPS[c];
         if (!op2 || c === "batch") throw new Error(`line ${i + 1}: no command "${c}" (nothing saved)`);
-        try { results.push(plain(await op2.run(o, parse(args)))); } catch (e) { throw new Error(`line ${i + 1} (${line}): ${e instanceof Error ? e.message : e} (nothing saved)`); }
+        try { const guard = op2.write ? lockGuard(o) : null; results.push(plain(await op2.run(o, parse(args)))); guard?.(); } catch (e) { throw new Error(`line ${i + 1} (${line}): ${e instanceof Error ? e.message : e} (nothing saved)`); }
       }
     } catch (e) {
       kept.delete(o.file); // its edits so far stay unsaved: the next command opens the file again
@@ -7525,7 +7610,9 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   o.readOnly = false; o.commentsChanged = false; // a kept project (serve) carries them from the last run
   try {
     if (op.write) setIcon(o, agent, icon);
+    const guard = op.write ? lockGuard(o) : null;
     r = await op.run(o, a);
+    guard?.();
   } catch (e) { if (op.write) kept.delete(o.file); throw e; } finally { off(); }
   const chg = look && !o.readOnly ? changes(look, data(o)) : null;
   if (op.write && !o.readOnly) {
@@ -7538,6 +7625,20 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
   return op.write ? locked(songFileOf(path), runOp) : runOp();
 }
 
+
+/**
+ * Bars locked from Claude in the Plan row (Leo 2026-11-30, the Plan row's rec 4): a run that changes a clip reaching
+ * into them or an automation point inside them is refused, nothing saved. Returns the check to run after the
+ * command, or null when nothing is locked.
+ */
+function lockGuard(o: Open): (() => void) | null {
+  const locks = readExtra(o.model.meta.get("scorePlan")).locks;
+  if (!locks.length) return null;
+  const before = lockedPrint(o.model, locks);
+  return () => {
+    if (lockedPrint(o.model, locks) !== before) throw new Error(`bars ${locks.map((l) => `${l.from}-${l.to}`).join(", ")} are locked from Claude in the Plan row: leave them as they are (edit around them, or ask the person to unlock them); nothing saved`);
+  };
+}
 
 /**
  * togeda watch (idea 8): what changes in a project as it happens, as lines (or

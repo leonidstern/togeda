@@ -7,10 +7,10 @@
 // right-click menu asks Claude about them or locks them from Claude. While Claude works on an ask, its bars glow
 // in its color with where the edit will land. main.tsx passes what this needs, as for ./tempoEdit.ts.
 
-import { askText } from "../ui/ask";
+import { askText, askWords } from "../ui/ask";
 import { RULER_H, planBox, type PlanDraw, type Row } from "./canvas";
 import type { Model } from "./model";
-import { energyBars, locksIn, misses, phraseCeil, phraseFloor, PHRASES, readPagePlan, setLock, writePlan, type EnergyMark, type PagePlan } from "./plan";
+import { addExample, energyBars, locksIn, notesWords, wordOf, misses, phraseCeil, phraseFloor, PHRASES, readPagePlan, setLock, writePlan, type EnergyMark, type PagePlan } from "./plan";
 import type { LocalState, MenuEntry } from "./ui/ctx";
 import { C } from "../palette";
 
@@ -25,6 +25,8 @@ export type PlanDeps = {
   ask: (from: number, to: number) => Promise<string | null>;
   /** Whether an agent still works on a thread. */
   working: (thread: string) => boolean;
+  /** Opens the Words list in Notes (what the person's words mean). */
+  words: () => void;
 };
 
 /** The Plan row's height: sections, marks, then the tension line. */
@@ -112,6 +114,7 @@ export function createPlanEdit(d: PlanDeps) {
       line, pts: points({ ...p, energy }).map(({ i, e }) => ({ i, tick: tickOf(e.from), level: e.level as number })),
       misses: misses(energyBars(p.energy, n).level, p.heard).map((m) => ({ s: tickOf(m.from), e: tickOf(m.to + 1) })),
       locks: p.locks.map((l) => ({ s: tickOf(l.from), e: tickOf(l.to + 1) })),
+      examples: p.examples.map((x) => ({ s: tickOf(x.from), e: tickOf(x.to + 1), word: x.word })),
       work, sel: st.planSel ? { s: tickOf(st.planSel.from), e: tickOf(st.planSel.to + 1) } : null,
       hover, drag: drag?.moved ? drag.i : null,
     };
@@ -287,6 +290,9 @@ export function createPlanEdit(d: PlanDeps) {
       { id: "plan-ask", label: `Ask Claude about ${bars}…`, edit: true, run: () => void askAbout(s.from, s.to) },
       locked ? { id: "plan-unlock", label: `Unlock ${bars} for Claude`, edit: true, run: () => lock(s.from, s.to, false) }
         : { id: "plan-lock", label: `Lock ${bars} from Claude`, edit: true, run: () => lock(s.from, s.to, true) },
+      { id: "plan-means", label: `This Is What a Word Means…`, edit: true, run: () => void teach(s.from, s.to) },
+      ...p.examples.filter((x) => x.from === s.from && x.to === s.to).map((x): MenuEntry => ({ id: `plan-forget-${x.word}`, label: `Forget "${x.word}" Here`, edit: true,
+        run: () => writePlan(model, (q) => { q.examples = p.examples.filter((k) => k !== x); }) })),
       "-",
     ];
     if (i !== null) items.push({ id: "plan-point-delete", label: "Delete Tension Point", edit: true, run: () => removePoint(i) });
@@ -296,8 +302,25 @@ export function createPlanEdit(d: PlanDeps) {
     if (sec) items.push({ id: "plan-vibe", label: `Vibe Words for ${sec.name}…`, edit: true, run: () => void editVibe(sec.id, sec.name) });
     items.push("-",
       { id: "plan-phrase", label: "Phrase", items: PHRASES.map((n) => ({ id: `plan-phrase-${n}`, label: `${n} Bars`, checked: p.phrase === n, edit: true, run: () => setPhrase(n) })) },
+      { id: "plan-words", label: "Edit What Words Mean…", run: d.words },
       { id: "plan-hide", label: "Hide Plan", run: toggle });
     return items;
+  }
+
+  /**
+   * "This Is What <word> Means" (Leo 2026-11-30, words rec 1): the bars as an example of a word, picked from the
+   * words already in the plan and the Notes' Words list, or typed; `togeda words` measures them.
+   */
+  async function teach(from: number, to: number) {
+    const p = plan(), have = new Set<string>();
+    for (const v of Object.values(p.vibes)) for (const w of v.split(/[,·]/)) if (wordOf(w)) have.add(wordOf(w));
+    for (const w of notesWords(model.notes())) have.add(w.word);
+    for (const x of p.examples) have.add(x.word);
+    const w = await askWords({ title: `Bars ${from}-${to} Are What This Word Means`, words: [...have].slice(0, 8), label: "Or type the word", ok: "Keep" });
+    if (!w || !wordOf(w)) return;
+    writePlan(model, (q) => { q.examples = addExample(plan().examples, w, from, to); });
+    d.toast(`Bars ${from}-${to} now show what "${wordOf(w)}" means. Claude measures them before its next ask.`);
+    d.invalidate(true);
   }
 
   /** Delete with bars selected on the row clears the selection only (the plan stays). */
