@@ -279,14 +279,106 @@ public:
         return noErr;
     }
 
+    // Omnisphere's host automation names (Leo 2026-11-28, "1-2" on its FX control): its AU calls them "Param n";
+    // its saved state says what each one is (<ML ID="n" Ch="-1" Kind="16" PID="p0_gpfltc">), so they're named here
+    // ("Part 1 Filter Cutoff"), and Togeda's lanes and knobs show those names.
+    std::map<long long, std::string> omniNames() {
+        std::map<long long, std::string> out;
+        if (au_.componentDescription.componentManufacturer != 'GOSW') return out;
+        NSDictionary* ci = classInfo() ?: au_.fullState;
+        NSData* d = [ci[@"data0"] isKindOfClass:NSData.class] ? ci[@"data0"] : nil;
+        if (!d) return out;
+        NSString* xml = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+        if (!xml) return out;
+        static NSDictionary* words = @{ @"vbr": @"Vibrato Rate", @"vbd": @"Vibrato Depth", @"fltc": @"Filter Cutoff", @"fltr": @"Filter Resonance", @"flte": @"Filter Envelope Depth",
+            @"und": @"Unison Detune", @"una": @"Unison Amount", @"aea": @"Amp Attack", @"aed": @"Amp Decay", @"aes": @"Amp Sustain", @"aer": @"Amp Release", @"aev": @"Amp Velocity",
+            @"fea": @"Filter Env Attack", @"fed": @"Filter Env Decay", @"fes": @"Filter Env Sustain", @"fer": @"Filter Env Release", @"fev": @"Filter Env Velocity",
+            @"amba": @"Ambience Amount", @"ambl": @"Ambience Level", @"tnlo": @"Tone Low", @"tnmid": @"Tone Mid", @"tnhi": @"Tone High", @"lmtr": @"Limiter" };
+        NSRegularExpression* re = [NSRegularExpression regularExpressionWithPattern:@"<ML ID=\"(\\d+)\"\\s+Ch=\"-1\"\\s+Kind=\"16\"\\s+PID=\"([^\"]+)\"" options:0 error:nil];
+        for (NSTextCheckingResult* m in [re matchesInString:xml options:0 range:NSMakeRange(0, xml.length)]) {
+            const long long id = [[xml substringWithRange:[m rangeAtIndex:1]] longLongValue];
+            NSString* pid = [xml substringWithRange:[m rangeAtIndex:2]];
+            NSString* name = pid;
+            if ([pid hasPrefix:@"pLevel"]) name = [NSString stringWithFormat:@"Part %d Level", [[pid substringFromIndex:6] intValue] + 1];
+            else if ([pid hasPrefix:@"pPan"]) name = [NSString stringWithFormat:@"Part %d Pan", [[pid substringFromIndex:4] intValue] + 1];
+            else if (NSTextCheckingResult* mx = [[NSRegularExpression regularExpressionWithPattern:@"^FX_MSTR0_(\\d+)_P(\\d+)$" options:0 error:nil] firstMatchInString:pid options:0 range:NSMakeRange(0, pid.length)]) {
+                // The Master rack's unit (FX-Omnisphere's one rack; Leo's knob 2026-11-28: PID="FX_MSTR0_0_P6"), slot from 0.
+                const int unit = [[pid substringWithRange:[mx rangeAtIndex:1]] intValue];
+                NSString* pn = [NSString stringWithFormat:@"P%@", [pid substringWithRange:[mx rangeAtIndex:2]]];
+                NSString* type = omniMasterType(xml, unit + 1);
+                NSString* nice = type ? omniSettingName(type, pn) : nil;
+                name = [NSString stringWithFormat:@"Master %@ %@", type ?: [NSString stringWithFormat:@"FX %d", unit + 1], nice ?: pn];
+            }
+            else if (NSTextCheckingResult* fx = [[NSRegularExpression regularExpressionWithPattern:@"^p(\\d)_E(\\d)_P(\\d+)$" options:0 error:nil] firstMatchInString:pid options:0 range:NSMakeRange(0, pid.length)]) {
+                // A part's FX unit setting: "Part 1 Super Verb Mix", the unit's type from the part's rack and the
+                // setting's name from Togeda's measured names (~/.togeda/libraries/omni-units), else P13.
+                const int part = [[pid substringWithRange:[fx rangeAtIndex:1]] intValue], unit = [[pid substringWithRange:[fx rangeAtIndex:2]] intValue];
+                NSString* pn = [NSString stringWithFormat:@"P%@", [pid substringWithRange:[fx rangeAtIndex:3]]];
+                NSString* type = omniUnitType(xml, part, unit);
+                NSString* nice = type ? omniSettingName(type, pn) : nil;
+                name = [NSString stringWithFormat:@"Part %d %@ %@", part + 1, type ?: [NSString stringWithFormat:@"FX %d", unit], nice ?: pn];
+            }
+            else if (pid.length > 5 && [pid characterAtIndex:0] == 'p' && [[pid substringWithRange:NSMakeRange(2, 3)] isEqualToString:@"_gp"]) {
+                NSString* w = words[[pid substringFromIndex:5]];
+                name = [NSString stringWithFormat:@"Part %d %@", [[pid substringWithRange:NSMakeRange(1, 1)] intValue] + 1, w ?: [pid substringFromIndex:5]];
+            }
+            out[id] = utf8(name);
+        }
+        return out;
+    }
+
+    // The type of unit n (1-4) in part p's own rack (the rack after its layers).
+    static NSString* omniUnitType(NSString* xml, int part, int unit) {
+        NSRange r = NSMakeRange(0, xml.length);
+        for (int k = 0; k <= part; ++k) { r = [xml rangeOfString:@"<SynthEngine" options:0 range:r]; if (r.location == NSNotFound) return nil; r = NSMakeRange(r.location + 1, xml.length - r.location - 1); }
+        const NSUInteger at = r.location - 1;
+        const NSRange end = [xml rangeOfString:@"</SynthEngine>" options:0 range:NSMakeRange(at, xml.length - at)];
+        if (end.location == NSNotFound) return nil;
+        const NSRange lastVoice = [xml rangeOfString:@"</VOICE>" options:NSBackwardsSearch range:NSMakeRange(at, end.location - at)];
+        if (lastVoice.location == NSNotFound) return nil;
+        NSString* rack = [xml substringWithRange:NSMakeRange(lastVoice.location, end.location - lastVoice.location)];
+        NSArray* ms = [[NSRegularExpression regularExpressionWithPattern:@"<EFFMODULE Type=\"([^\"]*)\"" options:0 error:nil] matchesInString:rack options:0 range:NSMakeRange(0, rack.length)];
+        if (unit < 1 || unit > (int)ms.count) return nil;
+        return [rack substringWithRange:[ms[NSUInteger(unit - 1)] rangeAtIndex:1]];
+    }
+    // The type of unit n (1-4) in the Master rack.
+    static NSString* omniMasterType(NSString* xml, int unit) {
+        const NSRange a = [xml rangeOfString:@"<MEffRack"];
+        if (a.location == NSNotFound) return nil;
+        const NSRange z = [xml rangeOfString:@"</MEffRack>" options:0 range:NSMakeRange(a.location, xml.length - a.location)];
+        if (z.location == NSNotFound) return nil;
+        NSString* rack = [xml substringWithRange:NSMakeRange(a.location, z.location - a.location)];
+        NSArray* ms = [[NSRegularExpression regularExpressionWithPattern:@"<EFFMODULE Type=\"([^\"]*)\"" options:0 error:nil] matchesInString:rack options:0 range:NSMakeRange(0, rack.length)];
+        if (unit < 1 || unit > (int)ms.count) return nil;
+        return [rack substringWithRange:[ms[NSUInteger(unit - 1)] rangeAtIndex:1]];
+    }
+    static NSString* omniSettingName(NSString* type, NSString* pn) {
+        NSString* safe = [[type componentsSeparatedByCharactersInSet:[[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .+-"] invertedSet]] componentsJoinedByString:@"_"];
+        NSString* f = [NSString stringWithFormat:@"%@/.togeda/libraries/omni-units/%@.json", NSHomeDirectory(), safe];
+        NSData* d = [NSData dataWithContentsOfFile:f];
+        NSDictionary* j = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+        // A name confirmed by a knob assigned in Omnisphere (truth.json, or the unit's own "truth") as it is; a measured one
+        // is a guess: "Level?".
+        NSData* td = [NSData dataWithContentsOfFile:[NSString stringWithFormat:@"%@/.togeda/libraries/omni-units/truth.json", NSHomeDirectory()]];
+        NSDictionary* truth = td ? [NSJSONSerialization JSONObjectWithData:td options:0 error:nil] : nil;
+        NSString* sure = [truth[type] isKindOfClass:NSDictionary.class] ? truth[type][pn] : nil;
+        if (sure) return sure;
+        NSString* n = [j[@"names"] isKindOfClass:NSDictionary.class] ? j[@"names"][pn] : nil;
+        if (!n || [n isEqualToString:pn]) return nil;
+        NSString* base = [n stringByReplacingOccurrencesOfString:@"\\s\\d+$" withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0, n.length)];
+        return [NSString stringWithFormat:@"%@?", base];
+    }
+
     std::vector<ParamInfo> params() override {
         std::vector<ParamInfo> out;
+        const auto named = omniNames();
         for (NSUInteger i = 0; i < params_.count; ++i) {
             AUParameter* p = params_[i];
             ParamInfo pi;
             pi.index = int(i);
             pi.id = std::to_string(p.address);
             pi.name = utf8(p.displayName);
+            if (auto it = named.find((long long)p.address); it != named.end()) pi.name = it->second;
             pi.unit = p.unitName.length ? utf8(p.unitName) : unitName(p.unit);
             paramValue(int(i), pi.value, pi.text);
             // Version 3 parameters don't carry a default; version 2 units say it here.

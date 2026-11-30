@@ -2941,6 +2941,13 @@ export class Model {
   keepTake(t: Takes, i: number): string[] | null {
     const c = this.clipById(t.clip);
     if (!c?.notes || !t.list[i]) return null;
+    // A sound take: its plug-in setting into the slot (the notes are the clip's own, so they stay as they are).
+    const snd = t.list[i].sound;
+    if (snd) {
+      const slot = this.track(snd.track)?.fx.find((x) => x.key === snd.key);
+      if (slot) this.setFxStateHash(snd.track, snd.key, snd.plugin, snd.hash, (slot.info ?? []).map((p) => ({ ...p, v: slot.params[p.id] ?? 0 })));
+      return [];
+    }
     const was = c.notes.filter((n) => n.t >= t.s && n.t < t.e && !n.lk);
     const out = this.editNotes(c.id, { remove: was.map((n) => n.id), put: takeNotes(t, i).map(({ id: _, ...n }) => n as Note) }, false);
     return out;

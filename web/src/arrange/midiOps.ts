@@ -14,6 +14,7 @@ import { notesIn, PPQ, type Clip, type Model, type Note, type TrackRole } from "
 import { readSmf, writeSmf, type SmfTrack } from "./smf";
 import { CC_NAMED, ccName, isCcLane, type CcPt } from "./ccLanes";
 import { DRUMS, drumName, inScale, parseScale, PLAYS, playsOf, scaleName, SCALES, TOOLS, transform, type Tool, type ToolSettings } from "./midiTools";
+import { consonanceOf } from "./consonance";
 
 /** chance: 0-1 that it plays (1); range: how much softer it may play, at random (0). */
 /** repeats: 2-16 hits inside the note, curve: -1 slowing down to 1 speeding up; plays: which loop passes (midiTools PLAYS ids). */
@@ -243,7 +244,7 @@ export function readBars(model: Model, track: string, bars: string): (NoteOut & 
   const [a, b] = barsRange(model, bars);
   return clipsOver(model, track, a, b).flatMap((c) => (c.notes ?? []).flatMap((n) => {
     const t = model.midiTickOnTimeline(c, n.t);
-    return t >= a && t < b ? [{ id: n.id, clip: c.id, pitch: nameOn(model, track, n.p), note: n.p, at: round((t - a) / BEAT), length: round(n.d / BEAT), velocity: n.v, ...(n.lk ? { locked: true as const } : {}) }] : [];
+    return t >= a && t < b ? [{ id: n.id, clip: c.id, pitch: nameOn(model, track, n.p), note: n.p, at: round((t - a) / BEAT), length: round(n.d / BEAT), velocity: n.v, ...(n.lk ? { locked: true as const } : {}), ...(n.c !== undefined && n.c < 1 ? { chance: n.c } : {}) }] : [];
   })).sort((x, y) => x.at - y.at || x.note - y.note);
 }
 
@@ -360,24 +361,28 @@ export function chordOf(w: number[]): string {
   return best;
 }
 
-export type HarmonyBar = { bar: number; chord: string; outOfScale: string[]; clashes: string[]; notes: Record<string, number> };
+export type HarmonyBar = { bar: number; chord: string; outOfScale: string[]; clashes: string[]; notes: Record<string, number>;
+  /** How the notes sound together (consonance.ts): roughness (a minor second at middle C is 1), its worst moment, periodicity (log2: a major triad 2, minor 3.3), close low pairs. */
+  rough: number; worstRough: number; periodicity: number; low: string[] };
 
 /**
  * The MIDI tracks' harmony bar by bar (pick 50): the chord the notes make (weighted by length), notes
  * outside the project's scale, clashes (two tracks a semitone or a minor 9th apart at once), and notes per
- * track. `bass`: notes on a track named Bass (or the lowest one) above C3.
+ * track. `bass`: notes on a track named Bass (or the lowest one) above C3. Each bar's consonance as the ear hears
+ * the notes together (Leo 2026-11-29, rec 5 on the music perception page; consonance.ts): roughness, periodicity
+ * and close low voicings, every track's notes at once (clashes between tracks and inside one).
  */
 export function harmony(model: Model, bars?: string): { scale: string | null; bars: HarmonyBar[]; bassHigh: string[] } {
   // Drum tracks (pick 60) make no chords and have no key.
   const tracks = model.tracks().filter((t) => t.midi && t.role !== "drums");
   const scale = model.scale();
   const map = model.tempoMap();
-  type P = { track: string; p: number; s: number; e: number };
+  type P = { track: string; p: number; s: number; e: number; v: number };
   const all: P[] = [];
   for (const c of model.clips()) {
     if (!c.notes || c.lane || c.mute || !tracks.some((t) => t.id === c.span.t)) continue;
     const fpt = model.midiFramesPerTick(), o = c.span.o / fpt;
-    for (const n of notesIn(c, o, o + c.span.n / fpt)) if (!n.off) all.push({ track: model.track(c.span.t)!.name, p: n.p, s: model.midiTickOnTimeline(c, Math.max(n.t, o)), e: model.midiTickOnTimeline(c, Math.min(n.t + n.d, o + c.span.n / fpt)) });
+    for (const n of notesIn(c, o, o + c.span.n / fpt)) if (!n.off) all.push({ track: model.track(c.span.t)!.name, p: n.p, v: n.v, s: model.midiTickOnTimeline(c, Math.max(n.t, o)), e: model.midiTickOnTimeline(c, Math.min(n.t + n.d, o + c.span.n / fpt)) });
   }
   const last = all.length ? Math.ceil(map.barAt(Math.max(...all.map((x) => x.e))) - 1e-9) : 0;
   const [b0, b1] = bars ? barsRange(model, bars).map((t) => Math.round(map.barAt(t))) : [0, last];
@@ -394,7 +399,8 @@ export function harmony(model: Model, bars?: string): { scale: string | null; ba
     }
     const notes: Record<string, number> = {};
     for (const x of here) if (x.s >= s) notes[x.track] = (notes[x.track] ?? 0) + 1;
-    out.push({ bar: b + 1, chord: chordOf(w), outOfScale: outOf, clashes: [...new Set(clashes)].slice(0, 8), notes });
+    const cons = consonanceOf(here.map((x) => ({ p: x.p, s: x.s, e: x.e, v: x.v })), s, e);
+    out.push({ bar: b + 1, chord: chordOf(w), outOfScale: outOf, clashes: [...new Set(clashes)].slice(0, 8), notes, rough: cons.rough, worstRough: Math.round(cons.worstRough * 100) / 100, periodicity: cons.periodicity, low: cons.low.slice(0, 6) });
   }
   const avg = (name: string) => { const ps = all.filter((x) => x.track === name).map((x) => x.p); return ps.length ? ps.reduce((a, c) => a + c, 0) / ps.length : 999; };
   const bass = tracks.find((t) => t.role === "bass")?.name ?? tracks.find((t) => /bass/i.test(t.name))?.name ?? [...tracks].sort((a, c) => avg(a.name) - avg(c.name))[0]?.name;
@@ -484,7 +490,11 @@ export function checkBrief(model: Model, brief: string): { rules: string[]; brok
     const line = raw.replace(/^[\s\-*•]+/, "").trim(), l = line.toLowerCase();
     if (!l) continue;
     let m: RegExpExecArray | null;
-    if (/\b(in (the )?(scale|key))\b/.test(l)) {
+    if (/\bno (close |muddy )?low voicings?\b|^no mud\b|^clear low end\b/.test(l)) {
+      // Close low voicings (consonance.ts): two notes under middle C nearer than 3/4 of an ERB, any tracks.
+      rules.push(line);
+      for (const b of harmony(model).bars) for (const x of b.low) broken.push(`"${line}": ${x} in bar ${b.bar}`);
+    } else if (/\b(in (the )?(scale|key))\b/.test(l)) {
       rules.push(line);
       if (!scale) broken.push(`"${line}": no scale set (togeda scale)`);
       else for (const x of list(notes.filter((h) => h.role !== "drums" && !inScale(scale, h.p)))) broken.push(`"${line}": ${x} is outside ${scaleName(scale)}`);
@@ -510,8 +520,16 @@ export function checkBrief(model: Model, brief: string): { rules: string[]; brok
 
 // ---------- Match a reference (pick 61) ----------
 
-export type RefAnalysis = { groove?: { bar: number; kick: string; snare: string; hats: string }[]; bass?: { pitch: number; at: number; length: number }[] };
+export type RefAnalysis = { groove?: { bar: number; kick: string; snare: string; hats: string }[]; bass?: { pitch: number; at: number; length: number }[]; grooveTemplate?: { offsets: number[]; accents: number[] } | null };
 const KIT: Record<"kick" | "snare" | "hats", number[]> = { kick: [35, 36], snare: [37, 38, 39, 40], hats: [42, 44, 46] };
+/** A drum hit's kit piece: by its track's name when the kit is split into roles (Kick, Rim, Shaker: roles.ts), else its GM pitch. */
+const kitOf = (h: { track: string; p: number }): "kick" | "snare" | "hats" | null => {
+  const n = h.track.toLowerCase();
+  if (/kick|low perc/.test(n)) return "kick";
+  if (/\brim\b|snare|clack|clap/.test(n)) return "snare";
+  if (/shaker|\btop\b|hats?\b/.test(n)) return "hats";
+  return (["kick", "snare", "hats"] as const).find((k) => KIT[k].includes(h.p)) ?? null;
+};
 
 /**
  * An agent's parts against what `togeda music` heard in a reference (pick 61): each bar's kick, snare and
@@ -524,12 +542,12 @@ export function matchReference(model: Model, ref: RefAnalysis, atBar = 1) {
   const origin = map.tickOfBar(atBar - 1);
   const slotOf = (t: number) => Math.round((t - origin) / S16);
   const drums = notes.filter((h) => h.role === "drums");
-  const out: { drums: Record<string, number | null>; bass: number | null; bars: { bar: number; score: number; detail: string }[] } = { drums: {}, bass: null, bars: [] };
+  const out: { drums: Record<string, number | null>; bass: number | null; bars: { bar: number; score: number; detail: string }[]; steps: Record<string, number | null>; timingMs: number | null } = { drums: {}, bass: null, bars: [], steps: {}, timingMs: null };
   const perBar = new Map<number, number[]>();
   for (const k of ["kick", "snare", "hats"] as const) {
     let both = 0, any = 0;
     for (const g of ref.groove ?? []) {
-      const mine = new Set(drums.filter((h) => KIT[k].includes(h.p)).map((h) => slotOf(h.s)).filter((x) => Math.floor(x / 16) === g.bar - 1).map((x) => x % 16));
+      const mine = new Set(drums.filter((h) => kitOf(h) === k).map((h) => slotOf(h.s)).filter((x) => Math.floor(x / 16) === g.bar - 1).map((x) => x % 16));
       let b = 0, a = 0;
       for (let i = 0; i < 16; i++) { const r = g[k][i] !== "."; const m = mine.has(i); if (r && m) b++; if (r || m) a++; }
       both += b; any += a;
@@ -549,6 +567,25 @@ export function matchReference(model: Model, ref: RefAnalysis, atBar = 1) {
       if (m && m.p % 12 === r.pitch % 12) same++;
     }
     out.bass = plays ? Math.round((100 * same) / plays) : null;
+  }
+  // The groove as statistics (Leo 2026-11-28, v5's drums "grooved from Windhover's template"), never bar for bar:
+  // each step's chance of a hit across the bars the drums play, against the reference's; and where my hits sit off
+  // the grid by step against its groove template (ms, at this tempo).
+  const playing = [...new Set(drums.map((h) => Math.floor(slotOf(h.s) / 16)))];
+  for (const k of ["kick", "snare", "hats"] as const) {
+    const refBars = ref.groove ?? [];
+    if (!refBars.length || !playing.length) { out.steps[k] = null; continue; }
+    const theirs = Array.from({ length: 16 }, (_, i) => refBars.filter((g) => g[k][i] !== ".").length / refBars.length);
+    const hits = drums.filter((h) => kitOf(h) === k);
+    const mine = Array.from({ length: 16 }, (_, i) => playing.filter((b) => hits.some((h) => slotOf(h.s) === b * 16 + i)).length / playing.length);
+    out.steps[k] = hits.length ? Math.round(100 * (1 - mine.reduce((a, x, i) => a + Math.abs(x - theirs[i]), 0) / 16)) : null;
+  }
+  if (ref.grooveTemplate && drums.length) {
+    const msPer16 = (60_000 / model.bpm()) / 4, offs: number[][] = Array.from({ length: 16 }, () => []);
+    for (const h of drums) { const x = (h.s - origin) / S16, st = Math.round(x); offs[((st % 16) + 16) % 16].push(x - st); }
+    const med = (v: number[]) => { const q = [...v].sort((a, b) => a - b); return q[Math.floor(q.length / 2)]; };
+    const used = offs.map((v, i) => (v.length ? Math.abs(med(v) - ref.grooveTemplate!.offsets[i]) * msPer16 : null)).filter((x): x is number => x !== null);
+    out.timingMs = used.length ? Math.round((used.reduce((a, x) => a + x, 0) / used.length) * 10) / 10 : null;
   }
   out.bars = [...perBar].map(([bar, xs]) => ({ bar: bar + atBar - 1, score: Math.round((100 * xs.reduce((a, b) => a + b, 0)) / xs.length), detail: "" }))
     .sort((a, b) => a.score - b.score).slice(0, 6);

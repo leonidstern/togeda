@@ -939,6 +939,41 @@ follow, add one line here in the same PR.
   (listening notes, monotony, transitions), taste profiles in
   ~/.togeda/taste (measurements only; links as below under Headless), and a local fit of Keep/Revert (and Keep Take rows from before 2026-11-29) that ranks agents' ideas
   only from 10 decisions. Rules and plain TypeScript, no outside models.
+  The vibe read (Leo 2026-11-28, "do recs" on vibe measures 1, 3, 5, 9, 10,
+  11, 12; not 2, 4, 6, 7, 8): plain DSP in togeda-render's ear plus
+  `web/scripts/headless/vibe.ts` (space, sound character, felt tempo, layers,
+  texture, harmony colour) and a vibe line in Omnisphere's browser words built
+  only from sure readings (each measure carries how sure it is); `fx … patch
+  --like <profile>` picks by the words; vibe-bench in local-tests gives each measure's hit rate. Then
+  "add 6": motion (sweeps, swells, width and pan moves, throws, tremolo) and
+  `auto --like`. Choosing sounds by measuring (Leo 2026-11-28, "map patches
+  by primitives then map fx to vibes", "do 2"): patches auditioned dry as
+  primitives (`patch --audition`), FX mapped to vibe deltas (`library
+  fx-vibes`), and a parameter map under them (`fx … map`, `tweak`); all kept
+  in ~/.togeda/libraries on the computer, plus a private copy for Leo's own agents (Leo 2026-11-30, pick 1: `library export --private` / `import`; numbers, names and folders, no tags or descriptions; never public). Omnisphere FX control (Leo
+  2026-11-28, "1-2", not 3 the panel): its host automation named from its
+  state's `<ML … Kind="16" PID>` entries; a part's FX units linked to free
+  AU parameters (`PID="p<part>_E<unit>_P<n>"`, `fx … omni link`) so lanes,
+  knobs, Touch/Latch and prints use them; measured setting names are
+  guesses ("?") until a knob assigned in Omnisphere confirms them.
+  Story (Leo 2026-11-28, "do recs" on story 1, 2, 3, 6; 3 held, an
+  independent review: story in ambient lives in timbre, density, register):
+  curves per 4-8 bars, acts, peak, ending, returns; `taste check` compares
+  the shapes. Bass balance by the low band's share of the mix.
+  FX-Omnisphere (the effect plug-in, Leo "i mean fx-omnisphere vst") the
+  same on its one rack, the Master's (`PID="FX_MSTR0_<slot>_P<n>"`).
+  Hearing (Leo 2026-11-29, "do recs" 1, 2, 3, 5 on the music perception page): mud and harshness as
+  heard (sones on ISO 226 contours, bumps over the mids' line), tilt in dB an octave, roughness in asper and
+  consonance from MIDI notes (`harmony`, `check`, `no low voicings`); the vetoes judge these
+  (hearing.ts, consonance.ts, docs/dev/agents.md "Hearing").
+  Techno (Leo 2026-11-29, "do recs" 9-12): club level (100 dB) and very low bass (`subDb`, kick or bass
+  owns the sub), change rate on 4-bar lines, breakdown-build-drop, the low end's timing jitter (togeda-render
+  feel `jitter`), in `listen` and profiles (taste.ts `phrases`, `breakRoutine`, `lowTiming`; techno-bench).
+  Audition vetoes (Leo 2026-11-28, item 3 of "2, 3, 5"; the roles and motifs of
+  that pick went with the generators, A/B/C takes with the trim of 2026-11-29).
+  Agents decide musically with their own reasoning and make every change
+  through togeda commands (missing abilities get added to the CLI first);
+  measures check the decisions (Leo 2026-11-28, "tools + your reasoning").
 - Plug-in libraries (Leo 2026-11-28, "1 map on user request"): `togeda
   library map` maps a plug-in's sounds only when the person asks, kept on
   the computer (~/.togeda/libraries); readable library files are names, tags
@@ -1047,7 +1082,7 @@ the review reply's `likes` fields stay for pages from before; claimComments
 still rewrites old offline `reactions` keys so the relay takes them),
 new comments in Togeda Bridge (banners, an inbox that works with the browser
 closed, reply from a banner; Leo 2026-10-29 "no"),
-and from the QoL audit triage (Leo 2026-10-29, "do them if they improve QoL,
+the patch nudge and mix commands (`fx … nudge`, `fx … mix`, and a faster nudge by predicting knob effects or a warm patch; Leo 2026-11-29, "drop it": removed; `library fx-sounds` and the sound map stay), and from the QoL audit triage (Leo 2026-10-29, "do them if they improve QoL,
 no clashes, no rudiments"): Samples/Feet+Frames/Timecode 2 scales, Current
 Timecode Position, interleaved multichannel stems, 48.048 kHz pull-down,
 Shuffle mode, Clip Groups, the Separation Grabber, Cut/Paste Time,

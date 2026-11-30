@@ -64,7 +64,8 @@ const drained = (code) => {
 {
   const { viaServe, startServe } = await import("./client.mjs");
   const r = await viaServe(process.argv.slice(2), out);
-  if (r) { (r.code ? process.stderr : process.stdout).write(r.out); drained(r.code); await new Promise(() => {}); }
+  // (--json errors are JSON on stdout, as when the command runs here.)
+  if (r) { (r.code && !process.argv.includes("--json") ? process.stderr : process.stdout).write(r.out); drained(r.code); await new Promise(() => {}); }
   // None yet: one starts in the background for the next commands, this one runs here.
   await startServe(process.argv.slice(2), out, fileURLToPath(import.meta.url));
 }
