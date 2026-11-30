@@ -314,9 +314,14 @@ as labit's `wait --bg`); without it a wait ends after 50 s. `togeda hooks
 install` puts two Claude Code hooks in `~/.claude/settings.json` (`remove`,
 `show`): SessionStart (start, resume, clear, compact) adds `now` and how to keep
 up, UserPromptSubmit adds one line ("Togeda now: … · since your last turn: 2
-edits (Split, Fade In)"), both silent while no project is open. All of it is
+edits (Split, Fade In)"); the line only while a project is open, the start text
+also for one closed in the last 2 hours; names and comment words in them are
+marked as data. A run asked from a comment can't install or remove them. The
+window also says `here` (view, selection) every 5 minutes, so a long play's
+bar ticks never push them out of the tail `now` reads, and a `select` again
+when an edit moves or renames a selected clip. All of it is
 `web/scripts/headless/now.mjs`, plain Node the launcher runs before any bundle
-or serve (about 30 ms); the window's new event fields (`open`, `view`, comment
+or serve (about 30 ms); the window's new event fields (`open`, `here`, `view`, comment
 `by`/`text`/`thread`, select `names`) come with the web build, no app release.
 Test: `web/scripts/agent-now-test.mjs` (local-tests).
 

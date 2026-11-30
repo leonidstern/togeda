@@ -9035,18 +9035,25 @@ function newestComment(): { thread: string; by: string; text: string } | null {
 }
 {
   let lastSel = "", lastPlay = false, lastBar = "", editTimer = 0, docSeen: unknown = null, commentsSeen: unknown = null, commentTimer = 0;
-  let lastOpen = "", lastView = "";
+  let lastOpen = "", lastView = "", lastHere = 0, lastNames = "";
   const say = (e: Record<string, unknown>) => { if (inApp && bridge.state === "ready" && songFolderShown(project)) bridge.songEvent(project, e); };
+  // The selection as agents read it; `select` only when its words change (a move or rename of a selected clip too).
+  const selEvent = () => { const n = selectionNow(); return { tracks: n.tracks, range: n.range, clips: n.clips.length, names: n.clips.slice(0, 6).map((c) => `${c.name} (${c.track} ${c.from})`), notes: n.notes?.count ?? 0 }; };
+  const sayWhere = () => { const e = selEvent(), words = JSON.stringify(e); if (words !== lastNames) { lastNames = words; say({ t: "select", ...e }); } };
   setInterval(() => {
     if (!inApp || bridge.state !== "ready" || !sync || !songFolderShown(project)) return;
-    if (lastOpen !== project) { lastOpen = project; lastView = st.view; say({ t: "open", name: (model.meta.get("name") as string) || projectName(), view: st.view }); }
+    // `open`, then `here` every 5 minutes: the whole of where the person is, so a long play's bar ticks never push
+    // it out of what `togeda now` reads (headless/now.mjs).
+    const name = (model.meta.get("name") as string) || projectName();
+    if (lastOpen !== project) { lastOpen = project; lastView = st.view; lastHere = Date.now(); say({ t: "open", name, view: st.view, sel: selEvent() }); }
+    else if (Date.now() - lastHere > 300_000) { lastHere = Date.now(); say({ t: "here", name, view: st.view, sel: selEvent() }); }
     if (lastView !== st.view) { lastView = st.view; say({ t: "view", view: st.view }); }
     // Your edits: one event a burst, with Undo's name for it.
     if (docSeen !== sync.doc) {
       docSeen = sync.doc;
       (sync.doc as unknown as { subscribeLocalUpdates?: (f: () => void) => unknown }).subscribeLocalUpdates?.(() => {
         clearTimeout(editTimer);
-        editTimer = window.setTimeout(() => say({ t: "edit", what: undo.next() ?? "edit" }), 400);
+        editTimer = window.setTimeout(() => { say({ t: "edit", what: undo.next() ?? "edit" }); sayWhere(); }, 400);
       });
     }
     // Your comments and replies: an event, the agent reads them with `togeda comments`.
@@ -9062,7 +9069,7 @@ function newestComment(): { thread: string; by: string; text: string } | null {
     if (playing !== lastPlay) { say({ t: playing ? "play" : "stop", bar: at }); lastPlay = playing; lastBar = at; }
     else if (playing && at !== lastBar) { say({ t: "position", bar: at }); lastBar = at; }
     const sel = JSON.stringify([st.selection, st.range, st.noteSel.ids.length, selectedTracks()]);
-    if (sel !== lastSel) { lastSel = sel; const n = selectionNow(); say({ t: "select", tracks: n.tracks, range: n.range, clips: n.clips.length, names: n.clips.slice(0, 6).map((c) => `${c.name} (${c.track} ${c.from})`), notes: n.notes?.count ?? 0 }); }
+    if (sel !== lastSel) { lastSel = sel; sayWhere(); }
   }, 250);
 }
 
