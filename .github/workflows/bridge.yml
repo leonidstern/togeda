@@ -228,7 +228,7 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
     steps:
       - uses: actions/checkout@v4
-      - run: brew list ninja >/dev/null 2>&1 || brew install ninja
+      - run: command -v ninja >/dev/null || brew install ninja
       - uses: actions/download-artifact@v4
         with:
           name: togeda-web
