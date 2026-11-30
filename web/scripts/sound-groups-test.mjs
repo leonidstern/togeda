@@ -75,6 +75,9 @@ try {
       ok(["Tick", "Tap", "Row", "Chime", "Wheel Pulse"].every((n) => padNames.includes(n)), `pads are named by track, without the family word (${padNames.join(", ")})`);
       ok(/UI Kit {2}36 notes/.test(togeda("info", Q)), "the kit plays every hit: (4 + 1 + 1 + 1 + 2) a bar for 4 bars");
       ok(/Tap {2}from UI Tap {2}-3 dB/.test(togeda("kit", Q, "UI Kit", "--pad", "Tap=-3")), "--pad sets a pad's level");
+      const mu = togeda("kit", Q, "UI Kit", "--mute", "Tap", "--solo", "Row,Tick");
+      ok(/Tap .*muted/.test(mu) && /Row .*soloed/.test(mu) && /Tick .*soloed/.test(mu), "--mute and --solo set pads' M and S");
+      ok(!/muted|soloed/.test(togeda("kit", Q, "UI Kit", "--unmute", "Tap", "--unsolo", "Row,Tick")), "--unmute and --unsolo take them off");
       const upd = togeda("kit", Q, "UI Kit", "--update");
       ok(/5 pads printed again/.test(upd), `--update prints the sources again (${upd.split("\n")[0]})`);
       ok(/Tap {2}from UI Tap {2}-3 dB/.test(togeda("kit", Q, "UI Kit")), "and keeps the pad levels");

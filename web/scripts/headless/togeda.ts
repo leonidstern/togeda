@@ -4701,8 +4701,22 @@ async function kitOfTracks(o: Open, kitTrack: Track, a: Args): Promise<string> {
   const m = o.model, f = a.flags, from = m.kitSources(kitTrack.id);
   const slot = kitTrack.fx.find((x) => isKit(x));
   if (!slot) throw new Error(`${kitTrack.name} has no kit (AUSampler with Togeda's pads)`);
-  const list = () => kitPads(m, kitTrack.id, m.track(kitTrack.id)!.fx.find((x) => x.key === slot.key)!).map((k) =>
-    `  ${String(k.key).padStart(3)}  ${k.name}${k.from ? `  from ${m.track(k.from)?.name ?? "(deleted track)"}` : ""}  ${k.gainDb > 0 ? "+" : ""}${k.gainDb} dB`);
+  const list = () => {
+    const now = m.track(kitTrack.id)!.fx.find((x) => x.key === slot.key)!, mu = new Set(now.pads?.mute), so = new Set(now.pads?.solo);
+    return kitPads(m, kitTrack.id, now).map((k) =>
+      `  ${String(k.key).padStart(3)}  ${k.name}${k.from ? `  from ${m.track(k.from)?.name ?? "(deleted track)"}` : ""}  ${k.gainDb > 0 ? "+" : ""}${k.gainDb} dB${mu.has(k.key) ? "  muted" : ""}${so.has(k.key) ? "  soloed" : ""}`);
+  };
+  // --mute Tap,Row / --unmute / --solo / --unsolo: the kit card's M and S on pads (their notes left out, for everyone).
+  const flips = (["mute", "unmute", "solo", "unsolo"] as const).filter((x) => f[x] !== undefined);
+  if (flips.length) {
+    const pads = kitPads(m, kitTrack.id, slot);
+    for (const x of flips) for (const name of String(f[x]).split(",").map((y) => y.trim()).filter(Boolean)) {
+      const k = pads.find((y) => y.name.toLowerCase() === name.toLowerCase());
+      if (!k) throw new Error(`${kitTrack.name} has no pad ${name} (${pads.map((y) => y.name).join(", ")})`);
+      m.setPadSwitch(kitTrack.id, slot.key, k.key, x.endsWith("mute") ? "mute" : "solo", !x.startsWith("un"));
+    }
+    if (f.pad === undefined) return [`${kitTrack.name}:`, ...list()].join("\n");
+  }
   if (f.pad !== undefined) {
     // --pad Tap=-3,Row=+2: each pad's level (AUSampler's zone gain), the files as they are; the kit card's Level knob.
     const pads = kitPads(m, kitTrack.id, slot);
@@ -5584,8 +5598,8 @@ export const OPS: Record<string, Op> = {
     },
   },
   kit: {
-    usage: "kit <project> <#clip|track…> [--hits [--sensitivity 50] [--add …] [--remove …] [--alike 0.88] | --every 1/16|beat|bar | --at <bar,…>] [--from <bar> --to <bar>] [--name …] [--no-check] | kit <project> --tracks <MIDI track,…> [--name …] | kit <project> <kit track> [--pad Tap=-3,…] [--update]", write: true,
-    help: "a drum kit in Apple's AUSampler (Mac) on a new MIDI track whose MIDI clip plays it where the audio was (the audio clips are muted), each pad a WAV in Audio Files. --hits slices at the hits and sorts them: named Kick, Snare, Hat, Open Hat, Tom, Cymbal or Perc on General MIDI's keys, hits that sound alike (--alike 0-1, 1 keeps a pad a hit) one pad played at each hit's velocity; --every or --at slice there and keep the chops in order from key 36; neither makes a named pad a clip. On a Mac it then bounces the kit silently and says how close it plays to the audio (timing, level, null; --no-check skips it). Then move, quantize or rewrite the notes (togeda notes, midi). --tracks (Combine into Kit): MIDI tracks of one-shots printed through their instruments and cut at their own notes, alike hits of a track one pad, a pad named after its track at its fader's level, the sources kept in a closed, inactive \"<kit> Sources\" group; then `kit <project> <kit>` lists the pads, --pad sets a pad's level, --update prints the sources again into the same pads (notes stay)",
+    usage: "kit <project> <#clip|track…> [--hits [--sensitivity 50] [--add …] [--remove …] [--alike 0.88] | --every 1/16|beat|bar | --at <bar,…>] [--from <bar> --to <bar>] [--name …] [--no-check] | kit <project> --tracks <MIDI track,…> [--name …] | kit <project> <kit track> [--pad Tap=-3,…] [--mute|--unmute|--solo|--unsolo Tap,…] [--update]", write: true,
+    help: "a drum kit in Apple's AUSampler (Mac) on a new MIDI track whose MIDI clip plays it where the audio was (the audio clips are muted), each pad a WAV in Audio Files. --hits slices at the hits and sorts them: named Kick, Snare, Hat, Open Hat, Tom, Cymbal or Perc on General MIDI's keys, hits that sound alike (--alike 0-1, 1 keeps a pad a hit) one pad played at each hit's velocity; --every or --at slice there and keep the chops in order from key 36; neither makes a named pad a clip. On a Mac it then bounces the kit silently and says how close it plays to the audio (timing, level, null; --no-check skips it). Then move, quantize or rewrite the notes (togeda notes, midi). --tracks (Combine into Kit): MIDI tracks of one-shots printed through their instruments and cut at their own notes, alike hits of a track one pad, a pad named after its track at its fader's level, the sources kept in a closed, inactive \"<kit> Sources\" group; then `kit <project> <kit>` lists the pads, --pad sets a pad's level (any kit), --mute and --solo a pad's M and S (its notes left out, for everyone), --update prints the sources again into the same pads (notes stay)",
     run: async (o, a) => {
       const m = o.model, f = a.flags;
       // From tracks (sound groups rec 2): the tracks' prints cut at their notes; a kit made so: its pads, levels, Update.

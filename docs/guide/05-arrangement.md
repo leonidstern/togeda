@@ -992,13 +992,22 @@ Combine or an Update.
 ### A kit's pads
 
 **Every pad in view, like a Drum Rack.** Select a kit's track and its card in
-Track View shows the pads as a 4 by 4 grid, each with its name and key, edged
-in the color of the track it came from. Click a pad to hear it and pick it:
-its name, key and source track show beside the grid, with its **Level** (−30
-to +12 dB, double-click for 0 dB) and **Listen**. A level change is one Undo
-step and everyone in the project hears it. A kit of more than 16 pads gets a
-button per page under the grid ("17-32"). A kit made from tracks has
-**Update Kit** there too, and **Plug-in Window** still opens AUSampler itself.
+Track View shows 16 pads at a time, 4 by 4, with the lowest key at the bottom
+left. Each pad has its name and key, an edge in the color of the track it came
+from, and **M** (Mute), **S** (Solo) and ▶ (Play) on it. A pad lights up as
+its notes play. An empty pad shows its key and the General MIDI drum that key
+usually plays, so you can see where a new sound would go.
+
+The strip on the left maps all 128 keys, with the pads in color and a box
+around the 16 in view. Drag or click the strip, or press ↑ and ↓ (Cmd+↑ and
+Cmd+↓ for one row), to see other pads.
+
+Click a pad to pick it. It shows beside the grid with its own **M** and **S**,
+its **Level** knob (−30 to +12 dB, double-click for 0 dB) and **Listen**.
+Mute and Solo work like a track's: they're saved in the project, so everyone
+hears them, and a muted pad's notes don't play in exports either. Each change
+is one Undo step. A kit made from tracks has **Update Kit** under the grid, and
+**Plug-in Window** still opens AUSampler itself.
 
 ### Agents' edits
 

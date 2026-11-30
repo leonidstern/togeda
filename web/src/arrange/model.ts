@@ -82,6 +82,9 @@ export type FxSlot = {
    * plug-in hands back never replaces it (it holds this Mac's paths, or AUSampler's default after a missing file).
    */
   kit?: boolean;
+  /** A kit's pads muted and soloed (Live's Drum Rack pads, Leo 2026-11-30 "recs" on the kit card): keys, for
+   *  everyone, as a track's M and S. The engine leaves out those notes (Engine.fill `midiNotes`, `quietPads`). */
+  pads?: { mute: number[]; solo: number[] };
   /** Before surfing (Leo 2026-11-30, "save state if was changed by user so i can return to it"): its settings from
    *  before the last preset surf that kept another sound, tweaks and all; one per slot, not a preset. */
   was?: SurfWas | null;
@@ -1888,6 +1891,27 @@ export class Model {
     m.set("by", this.user);
     if (commit) this.doc.commit();
     return true;
+  }
+  /** Mutes or solos a kit's pad (`key`, a note), or takes that off. */
+  setPadSwitch(trackId: string, slotKey: string, key: number, which: "mute" | "solo", on: boolean): boolean {
+    if (this.shut(trackId)) return false;
+    const m = this.fxSlot(trackId, slotKey);
+    if (!m || m.get("kit") !== true) return false;
+    const field = which === "mute" ? "padMute" : "padSolo";
+    const now = new Set(peer.or(peer.keys, m.get(field), []));
+    if (on === now.has(key)) return false;
+    if (on) now.add(key); else now.delete(key);
+    m.set(field, [...now].sort((a, b) => a - b) as never);
+    this.doc.commit();
+    return true;
+  }
+  /** The notes a track's kit doesn't play now: its muted pads, and with any solo on, every pad not soloed. */
+  quietPads(trackId: string): ((p: number) => boolean) | null {
+    const slot = this.track(trackId)?.fx.find((s) => s.kit && !s.bypass);
+    const pads = slot?.pads;
+    if (!pads || (!pads.mute.length && !pads.solo.length)) return null;
+    const mute = new Set(pads.mute), solo = new Set(pads.solo);
+    return (p) => mute.has(p) || (solo.size > 0 && !solo.has(p));
   }
   removeFx(trackId: string, key: string) {
     if (this.shut(trackId)) return;
@@ -4424,7 +4448,7 @@ function readFx(d: LoroMap): FxSlot[] {
       preset: peer.or(peer.presetRef, m.get("preset"), null),
       folded: !!m.get("folded"),
       ...(m.get("inst") === true ? { inst: true } : {}),
-      ...(m.get("kit") === true ? { kit: true } : {}),
+      ...(m.get("kit") === true ? { kit: true, pads: { mute: peer.or(peer.keys, m.get("padMute"), []), solo: peer.or(peer.keys, m.get("padSolo"), []) } } : {}),
       was: peer.or(peer.surfWas, m.get("was"), null),
     });
   }

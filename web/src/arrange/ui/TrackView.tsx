@@ -571,7 +571,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   const knobs = mine.length ? mine : !pic || (pic.kind === "eq" && sel < 0) ? shown.slice(0, pic ? 4 : KNOBS)
     : pic.kind === "eq" ? [...pic.bands[sel].knobs, ...(pic.out ? [pic.out] : [])].slice(0, 4) : pic.knobs.slice(0, 4);
   // As wide as its knobs (up to four across), as Live's devices are.
-  const cols = kitCard && !configuring ? 8 : pic || configuring || hwCard ? 4 : Math.min(4, Math.max(3, (mine.length ? mine : shown).length));
+  const cols = kitCard && !configuring ? 9 : pic || configuring || hwCard ? 4 : Math.min(4, Math.max(3, (mine.length ? mine : shown).length));
   // Levels while the device is on screen and runs here: in/out bars, the dot on a compressor's or gate's curve,
   // a compressor's squash, an EQ's or filter's spectrum, a width's correlation.
   const cardRef = useRef<HTMLDivElement>(null);

@@ -253,7 +253,9 @@ gets tidier in two ways.
   inactive "<kit> Sources" group: their plug-ins don't load. `kit <p> "UI Kit"`
   lists the pads, `--pad Tap=-3,Row=+2` sets their levels (AUSampler zone gain,
   -60 to +12; any kit, a drum kit sliced from audio too, as the kit card's Level
-  knob in Track View does: `setPadLevel`), `--update` prints the sources again into the same pads (they're
+  knob in Track View does: `setPadLevel`), `--mute Tap` / `--solo Row,Tick` (and
+  `--unmute`, `--unsolo`) the card's M and S on pads (slot keys `padMute`/`padSolo`; the engine leaves out
+  those notes for everyone), `--update` prints the sources again into the same pads (they're
   active only for the print), notes and levels as they were.
 - `tidy <p> [--dry] [--no-kit]`: the loose top-level tracks' one-shots (a MIDI
   track whose notes are at most 2 beats and 2 a beat, an instrument and nothing
