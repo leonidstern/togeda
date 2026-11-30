@@ -1,25 +1,24 @@
-// Arrangement view end-to-end test: two browsers on arrange.html through the
-// relay. Loads the demo song, plays it through the Wasm engine, moves a clip
-// on the canvas, checks live cursors and take choice, and saves screenshots.
-// With MEDIA_JOBS_BIN, DAW_MEDIA and MEDIA_TOKEN_SECRET set (as for
-// media-e2e.mjs) it also starts media-jobs and the edge and checks that an
-// imported file and a scratch take (fake microphone) reach the other user.
+// Arrangement view end-to-end test: two Togeda windows (window-harness.mjs: daw-bridge-headless as the app) on one online
+// project through the relay. Loads the demo song, plays it (Native, in the app), moves a clip on the canvas, checks live
+// cursors and take choice. With MEDIA_JOBS_BIN, DAW_MEDIA and MEDIA_TOKEN_SECRET set (as for media-e2e.mjs) it also starts
+// media-jobs and the edge and checks that an imported file reaches the other user. Needs the stack of docs/dev/setup.md.
+// Left out when the Wasm engine went (Leo 2026-11-30), to be rewritten for the app: the Low/Safe latency switch, the browser
+// microphone take, a take recorded from a track's output, and Export (stems ZIP, mix, M4A downloads: the app now saves
+// into the project's Bounced Files, see piano-roll-e2e.mjs for reading one).
 // Usage: RELAY_BIN=services/target/debug/relay DATABASE_URL=... \
-//        node web/scripts/arrange-e2e.mjs http://localhost:4173/ [screenshot dir]
+//        node web/scripts/arrange-e2e.mjs [http://localhost:4173/ (ignored)] [screenshot dir]
 
 import { spawn } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
+import { startWindow } from "./window-harness.mjs";
 const MEDIA_PORT = process.env.MEDIA_PORT ?? "8787"; // the media edge (local-tests.sh may move it)
 
-const APP = process.argv[2];
-const SHOTS = process.argv[3];
-if (!APP || !process.env.RELAY_BIN || !process.env.DATABASE_URL) {
-  throw new Error("usage: RELAY_BIN=... DATABASE_URL=... arrange-e2e.mjs <app url> [shots dir]");
+const SHOTS = process.argv.slice(2).find((a) => !/^https?:/.test(a));
+if (!process.env.RELAY_BIN || !process.env.DATABASE_URL) {
+  throw new Error("usage: RELAY_BIN=... DATABASE_URL=... arrange-e2e.mjs [shots dir]");
 }
 const PORT = process.env.RELAY_PORT ?? "8091";
 const RELAY_URL = `ws://localhost:${PORT}/v1`;
@@ -37,6 +36,7 @@ async function toView(page, v) {
     .catch(() => { throw new Error(`the "${v}" view didn't show within 5 s`); });
 }
 
+const w = await startWindow({ stack: true });
 const procs = [];
 const run = (cmd, args, env, cwd, out = "ignore") => {
   const p = spawn(cmd, args, { env: { ...process.env, ...env }, cwd, stdio: ["ignore", out, "inherit"] });
@@ -51,29 +51,21 @@ const tmp = mkdtempSync(join(tmpdir(), "arrange-e2e-"));
 if (withMedia) {
   const edgeDir = resolve(new URL("../../edge/media", import.meta.url).pathname);
   run("pnpm", ["exec", "wrangler", "dev", "--local", "--port", MEDIA_PORT, "--persist-to", join(tmp, "r2"),
-    "--var", `APP_ORIGIN:${new URL(APP).origin}`, "--var", `MEDIA_TOKEN_SECRET:${MEDIA_TOKEN_SECRET}`], {}, edgeDir);
+    "--var", `APP_ORIGIN:${w.origin}`, "--var", `MEDIA_TOKEN_SECRET:${MEDIA_TOKEN_SECRET}`], {}, edgeDir);
   run(MEDIA_JOBS_BIN, [], { PORT: "8093", MEDIA_EDGE_URL: `http://localhost:${MEDIA_PORT}`, DAW_MEDIA: resolve(DAW_MEDIA) });
   for (const url of [`http://localhost:${MEDIA_PORT}/healthz`, "http://localhost:8093/healthz"]) {
     for (let i = 0; i < 120; i++) { try { if ((await fetch(url)).ok) break; } catch {} await sleep(500); }
   }
 }
 await sleep(1000);
-const browser = await chromium.launch({
-  args: ["--autoplay-policy=no-user-gesture-required", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
-});
-
 async function open(user) {
-  const ctx = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
-  const page = await ctx.newPage();
+  const { page } = await w.open({ user, project, local: false, query: `relay=${encodeURIComponent(RELAY_URL)}&record=1`, deviceScaleFactor: 2, name: "Arrange e2e" });
   page.on("pageerror", (e) => { failed++; console.log(`[${user}] error`, e.message); });
   page.on("console", (m) => { if (m.type() === "error") console.log(`[${user}] console`, m.text()); });
-  await page.goto(`${APP}arrange.html?project=${project}&dev_user=${user}&relay=${RELAY_URL}&record=1`);
-  try {
-    await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
-  } catch (e) {
+  await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 }).catch(async (e) => {
     console.log(`[${user}]`, await page.evaluate(() => window.__arrange?.status() ?? document.body.innerText.slice(0, 300)));
     throw e;
-  }
+  });
   return { page, user };
 }
 const scene = (p) => p.page.evaluate(() => {
@@ -93,39 +85,24 @@ const until = async (p, fn, arg, ms = 8000) => {
 const A = await open("anna");
 const B = await open("ben");
 const ready = await A.page.evaluate(() => __arrange.status());
-ok("page loads with engine and canvas", ready.engine, JSON.stringify(ready));
+ok("page loads with the app's engine (Native) and canvas", await A.page.evaluate(() => __arrange.engine.nativeOn), JSON.stringify(ready));
 
 // 1. Demo song from A reaches B with waveforms.
-await A.page.click("#demo");
+await w.demo(A.page);
 const synced = await until(B, () => __arrange.scene().clips.filter((c) => !c.pending && c.wave).length >= 6, null, 15000);
 const sb = await scene(B);
 ok("demo song syncs to B with waveforms", synced, `${sb.clips.length} clips on ${sb.rows.length} rows`);
 
-// 2. Playback through the Wasm engine.
+// 2. Playback in the app (Native).
 await A.page.click("#play");
 await sleep(1500);
-const play = await A.page.evaluate(() => ({ q: __arrange.status().quanta, pos: __arrange.engine.position(), playing: __arrange.engine.playing() }));
-ok("A plays: engine renders and the playhead moves", play.playing && play.q > 100 && play.pos > 0, JSON.stringify(play));
+const play = await A.page.evaluate(() => ({ pos: __arrange.engine.position(), playing: __arrange.engine.playing() }));
+ok("A plays: the app renders and the playhead moves", play.playing && play.pos > 0, JSON.stringify(play));
 // The headers' meters: two bars beside each track's controls, filled from the bottom.
 const meters = await A.page.evaluate(() => [...document.querySelectorAll("[data-track] [data-meter] b")].filter((m) => parseFloat(m.style.getPropertyValue("--lv")) > 0).length);
 ok("track meters light up", meters > 0, `${meters} meter bars moving`);
 const seen = await until(B, () => __arrange.scene().others.length > 0);
 ok("B sees A's playhead", seen);
-// Latency: Low by default; switching to Safe replaces the AudioContext and
-// playback goes on without a gap (the old worklet plays until the new one
-// takes over). Lost time = wall time minus audio rendered, so main-thread
-// stalls during the switch don't count, only audio that didn't play.
-await A.page.click("#audio-toggle");
-const low = await A.page.textContent("#audio-status [data-field=latency]");
-const before = await A.page.evaluate(() => ({ t: performance.now(), pos: __arrange.engine.position() }));
-await A.page.click("#audio-menu [data-mode=safe]");
-await sleep(1500);
-const safe = await A.page.evaluate(() => ({ t: performance.now(), s: __arrange.engine.audioStatus(), pos: __arrange.engine.position(), playing: __arrange.engine.playing() }));
-const lostMs = Math.round((safe.t - before.t) - ((safe.pos - before.pos) / 48000) * 1000);
-ok("Audio menu: Safe latency restarts audio and playback goes on",
-  safe.s.mode === "safe" && safe.playing && safe.pos > play.pos && safe.s.baseMs !== null, `${low} -> ${JSON.stringify(safe.s)}`);
-ok("latency switch while playing leaves no gap (under 150 ms of audio lost)", lostMs < 150, `${lostMs} ms lost`);
-await A.page.keyboard.press("Escape");
 await A.page.click("#stop");
 
 // 3. Move a clip on the canvas: B sees the new position.
@@ -184,7 +161,7 @@ ok("a drag on a take lane selects a range on that take", laneSel?.lane === laneP
 await A.page.keyboard.press("Alt+Shift+ArrowUp");
 ok("Option+Shift+Up copies it to the main track", await until(A, playsAt, lanePick));
 // Delete from the keyboard: the range on the take, then a whole take double-clicked (Leo 2026-11-03).
-const undoKey = `${(await A.page.evaluate(() => /Mac/.test(navigator.platform))) ? "Meta" : "Control"}+z`;
+const undoKey = `${"Meta"}+z`;
 await A.page.keyboard.press("Delete");
 ok("Delete takes the selected range out of the take", await until(A, (p) => __arrange.model.lane(p.track, p.lane).touching(p.at, p.at).every((c) => !(c.span.s <= p.at && __arrange.model.clipEnd(c) > p.at)), lanePick),
   await A.page.textContent("#toast"));
@@ -239,26 +216,6 @@ if (withMedia) {
   ok("the file uploads and is verified", up, await A.page.evaluate((h) => JSON.stringify(__arrange.media.state(h)), hash));
   const got = await until(B, (h) => !!__arrange.media.get(h) && !!__arrange.media.wave(h), hash, 60000);
   ok("B gets the waveform and the audio", got);
-
-  // Ben records a take on Bass with Chromium's fake microphone (a beep each second).
-  const bassId = await B.page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Bass").id);
-  await B.page.evaluate((id) => __arrange.act.audioFrom(id, "mic"), bassId); // Input starts at None
-  await B.page.click(`[data-arm="${bassId}"]`);
-  await B.page.evaluate(() => __arrange.locate(__arrange.model.ticksPerBar() * 8));
-  await B.page.click("#record");
-  const recording = await until(B, () => __arrange.rec.on, null, 10000);
-  ok("B starts recording", recording, await B.page.textContent("#toast").catch(() => ""));
-  await sleep(2500);
-  await B.page.click("#record");
-  const saved = await until(B, (id) => __arrange.model.tracks().find((t) => t.id === id)?.lanes.length === 1, bassId, 20000);
-  ok("the take is saved as a take lane on Bass", saved, await B.page.textContent("#toast"));
-  const take = await B.page.evaluate((id) => {
-    const c = __arrange.model.clips().find((x) => x.span.t === id && x.lane);
-    return c && { blob: c.blob, bar: c.span.s / __arrange.model.ticksPerBar(), secs: c.span.n / 48000 };
-  }, bassId);
-  ok("take sits where recording started (minus latency), 2.5 s or a bit more", take && Math.abs(take.bar - 8) < 0.1 && take.secs > 2.3 && take.secs < 5, JSON.stringify(take));
-  const heard = take && await until(A, (h) => !!__arrange.media.get(h), take.blob, 60000);
-  ok("A gets the take's audio", heard);
 }
 
 // 7. Sends and returns (ENG-24): A adds a return in the Session View's mixer
@@ -325,168 +282,11 @@ await A.page.click("#stop");
 await A.page.click(`#session [data-mute="${drums}"]`);
 await A.page.click(`#session [data-solo="${bassT}"]`);
 if (SHOTS) await A.page.locator("#session").screenshot({ path: `${SHOTS}/mixer-routing.png` });
-if (withMedia) {
-  await A.page.evaluate(() => __arrange.model.addTrack("Resample"));
-  const resample = await A.page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Resample").id);
-  await pick(A.page, `[data-audio-from="${resample}"]`, "Drums");
-  await toView(A.page, "arrange");
-  await A.page.evaluate((id) => __arrange.revealTrack(id), resample); // with many tracks it is behind the pinned Main
-  await A.page.click(`[data-arm="${resample}"]`);
-  await A.page.evaluate(() => __arrange.locate(0));
-  await A.page.click("#record");
-  ok("A records from Drums", await until(A, () => __arrange.rec.on, null, 10000), await A.page.textContent("#toast").catch(() => ""));
-  await sleep(2500);
-  await A.page.click("#record");
-  const got = await until(A, (id) => __arrange.model.tracks().find((t) => t.id === id)?.lanes.length === 1, resample, 20000);
-  const take = await A.page.evaluate((id) => {
-    const t = __arrange.model.tracks().find((x) => x.id === id);
-    const c = __arrange.model.clips().find((x) => x.span.t === id && x.lane);
-    const a = c && __arrange.media.get(c.blob);
-    return c && { src: t.lanes[0].src, start: c.span.s, secs: c.span.n / 48000, channels: a?.channels.length,
-      loud: a ? Math.max(...a.channels[0].slice(0, 48000).map(Math.abs)) : null };
-  }, resample);
-  ok("the take is the Drums' output: stereo, from bar 1, not silent", got && take?.src === "Recorded from Drums" && take.start === 0 &&
-    take.channels === 2 && take.loud > 0.01 && take.secs > 2.3, JSON.stringify(take));
-  await A.page.evaluate((id) => __arrange.model.deleteTrack(id), resample); // the export checks below expect the demo tracks
-  await toView(A.page, "session");
-}
 await pick(A.page, `[data-audio-to="${bassT}"]`, "Main");
 await until(B, (b) => __arrange.model.routes().get(b)?.to === null, bassT, 15000);
 await toView(A.page, "arrange");
 
-// 8. Export: stems ZIP and the mix for mastering (mix engineer review).
-const wavInfo = (b) => {
-  const fmt = b.indexOf("fmt ");
-  const data = b.indexOf("data");
-  return { channels: b.readUInt16LE(fmt + 10), rate: b.readUInt32LE(fmt + 12), bits: b.readUInt16LE(fmt + 22),
-    code: b.readUInt16LE(fmt + 8), frames: b.readUInt32LE(data + 4) / (b.readUInt16LE(fmt + 10) * b.readUInt16LE(fmt + 22) / 8) };
-};
-const unzip = (b) => {
-  const end = b.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
-  let p = b.readUInt32LE(end + 16);
-  const out = new Map();
-  for (let i = 0; i < b.readUInt16LE(end + 10); i++) {
-    const n = b.readUInt16LE(p + 28), size = b.readUInt32LE(p + 20), off = b.readUInt32LE(p + 42);
-    const name = b.subarray(p + 46, p + 46 + n).toString("utf8");
-    const ln = b.readUInt16LE(off + 26);
-    out.set(name, b.subarray(off + 30 + ln, off + 30 + ln + size));
-    p += 46 + n;
-  }
-  return out;
-};
-async function exportOnce(kind) {
-  // A narrow toolbar folds Export into its More menu.
-  if (await A.page.locator("#export").count()) await A.page.click("#export");
-  else { await A.page.click("#toolbar-more"); await A.page.click('[data-menu="more-export"]'); }
-  // The dialog opens on the last export's settings: pick the kind every time.
-  await A.page.click(`#export-dialog [data-group="kind"] [data-v="${kind}"]`);
-  if (kind === "stems") await A.page.evaluate(() => __arrange.collab().setNotes("Vocals are comped from two takes.")); // the Notes tab goes into Session info.txt
-  if (SHOTS && kind === "stems") await A.page.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-dialog.png` });
-  const dl = A.page.waitForEvent("download", { timeout: 60000 });
-  await A.page.click('#export-dialog [data-act="go"]');
-  const clip = await A.page.waitForSelector('#export-dialog [data-act="float"], #export-dialog .ok', { timeout: 60000 });
-  if (await clip.getAttribute("data-act")) {
-    console.log("clip warning shown; exporting as float");
-    if (SHOTS && kind === "stems") await A.page.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-clip-warning.png` });
-    await clip.click();
-  }
-  const file = await readFile(await (await dl).path());
-  const summary = await A.page.evaluate(() => window.__lastExport);
-  if (SHOTS) await A.page.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-${kind}-done.png` });
-  await A.page.click('#export-dialog [data-act="close"]');
-  return { file, name: (await dl).suggestedFilename(), summary };
-}
-{
-  const t0 = Date.now();
-  const { file, name, summary } = await exportOnce("stems");
-  const files = unzip(file);
-  const wavs = [...files.keys()].filter((n) => n.endsWith(".wav"));
-  const infos = wavs.map((n) => ({ n, ...wavInfo(files.get(n)) }));
-  const tracks = await A.page.evaluate(() => __arrange.model.allTracks().length);
-  ok("stems ZIP name carries project, BPM and format", /^.+ - 120bpm - 48k(24|32f) - stems\.zip$/.test(name), name);
-  ok("ZIP holds the reference mix, Session info.txt and one stem per track",
-    files.has("00 Reference Mix.wav") && files.has("Session info.txt") && wavs.length === tracks + 1, [...files.keys()].join(" | "));
-  ok("stems are named NN Track Name.wav in session order", wavs.filter((n) => n !== "00 Reference Mix.wav").every((n, i) => n.startsWith(String(i + 1).padStart(2, "0") + " ")));
-  ok("every file has the same length in samples", new Set(infos.map((i) => i.frames)).size === 1 && infos[0].frames > 48000, infos.map((i) => i.frames).join(","));
-  ok("mono demo tracks export as 1-channel files, the reference mix and the return as stereo",
-    infos.every((i) => i.channels === (i.n.startsWith("00 ") || i.n.endsWith(" A Return.wav") ? 2 : 1)), infos.map((i) => `${i.n}:${i.channels}`).join(", "));
-  const retWav = files.get(wavs.find((n) => n.endsWith(" A Return.wav")) ?? "");
-  ok("the return's stem holds the Drums send", !!retWav && retWav.subarray(200).some((b) => b !== 0));
-  ok("24-bit PCM at 48 kHz", infos.every((i) => i.rate === 48000 && ((i.code === 1 && i.bits === 24) || (i.code === 3 && i.bits === 32))));
-  const info = files.get("Session info.txt").toString("utf8");
-  if (SHOTS) await writeFile(`${SHOTS}/Session info.txt`, info);
-  ok("Session info lists tempo, loudness, tracks and notes", /120 BPM, 4\/4/.test(info) && /Integrated: +[-−]?\d+\.\d LUFS/.test(info) && /Vocals are comped/.test(info) && /Pan law/.test(info) && /Sends and returns/.test(info) && /Drums\.wav: A \+?0\.0 dB pre/.test(info), "");
-  console.log(`stems export: ${(file.length / 1e6).toFixed(1)} MB in ${Date.now() - t0} ms; mix ${summary.loudness.lufs.toFixed(1)} LUFS, TP ${summary.loudness.truePeak.toFixed(1)} dBTP`);
-  const mix = await exportOnce("mix");
-  const mi = wavInfo(mix.file);
-  ok("mix for mastering: one stereo WAV, same length as the stems", mix.name.endsWith(" - mix.wav") && mi.channels === 2 && mi.frames === infos[0].frames, `${mix.name} ${JSON.stringify(mi)}`);
-  // A folder per export, so two tabs exporting at once keep their own files (test 2026-10-28).
-  const folders = await A.page.evaluate(async () => {
-    const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("export").catch(() => null);
-    const out = [];
-    if (d) for await (const [n, h] of d.entries()) if (h.kind === "directory") out.push(n);
-    return out;
-  });
-  ok("each export has its own folder; this tab's next export replaces it", folders.length === 1, JSON.stringify(folders));
-
-  // Export review design B: remembered settings, All / None, typed bars and file name.
-  await A.page.click("#export");
-  ok("the Export window opens on the last export's kind (Mix)",
-    await A.page.getAttribute('#export-dialog [data-group="kind"] [data-v="mix"]', "aria-pressed") === "true");
-  await A.page.click('#export-dialog [data-group="kind"] [data-v="stems"]');
-  await A.page.click('#export-dialog [data-act="none"]');
-  const noneOff = await A.page.isDisabled('#export-dialog [data-act="go"]');
-  await A.page.click('#export-dialog [data-act="all"]');
-  ok("None leaves nothing to export, All brings every track back", noneOff && !(await A.page.isDisabled('#export-dialog [data-act="go"]')));
-  await A.page.click('#export-dialog [data-group="kind"] [data-v="mix"]');
-  await A.page.click('#export-dialog [data-group="range"] [data-v="bars"]');
-  await A.page.fill('#export-dialog [data-bar="start"]', "2");
-  await A.page.press('#export-dialog [data-bar="start"]', "Enter");
-  await A.page.fill('#export-dialog [data-bar="end"]', "3");
-  await A.page.press('#export-dialog [data-bar="end"]', "Enter");
-  await A.page.fill("#export-name", "My Bounce");
-  const dl = A.page.waitForEvent("download", { timeout: 60000 });
-  await A.page.click('#export-dialog [data-act="go"]');
-  const done = await A.page.waitForSelector('#export-dialog [data-act="float"], #export-dialog .ok', { timeout: 60000 });
-  if (await done.getAttribute("data-act")) await done.click();
-  const bars = await dl;
-  const bi = wavInfo(await readFile(await bars.path()));
-  ok("typed bars 2 to 3 export two bars (4 s at 120 BPM) under the typed name", bars.suggestedFilename() === "My Bounce.wav" && bi.frames === 4 * 48000,
-    `${bars.suggestedFilename()} ${bi.frames} frames`);
-  await A.page.click('#export-dialog [data-act="close"]');
-
-  // Export step 2: 16-bit with dither at 44.1 kHz, and the M4A copy where the browser makes AAC.
-  await A.page.click("#export");
-  await A.page.click('#export-dialog [data-group="kind"] [data-v="mix"]');
-  await A.page.click('#export-dialog [data-group="format"] [data-v="int16"]');
-  await A.page.click('#export-dialog [data-group="rate"] [data-v="44100"]');
-  const aac = await A.page.evaluate(() => typeof AudioEncoder !== "undefined" && AudioEncoder.isConfigSupported(
-    { codec: "mp4a.40.2", sampleRate: 44100, numberOfChannels: 2, bitrate: 256000 }).then((r) => !!r.supported, () => false));
-  const m4aBox = '#export-dialog [data-act="m4a"]';
-  if (aac) await A.page.click(m4aBox);
-  else ok("without an AAC encoder the M4A box is greyed out and says why",
-    (await A.page.getAttribute(m4aBox, "data-disabled")) !== null && /can't make AAC files/.test(await A.page.textContent("#export-dialog")));
-  const got = [];
-  const onDl = (d) => got.push(d);
-  A.page.on("download", onDl);
-  await A.page.click('#export-dialog [data-act="go"]');
-  const end16 = await A.page.waitForSelector('#export-dialog [data-act="save"], #export-dialog .ok', { timeout: 60000 });
-  if (await end16.getAttribute("data-act")) await end16.click(); // would clip: keep the 16-bit file
-  await A.page.waitForSelector("#export-dialog .ok", { timeout: 60000 });
-  for (let i = 0; i < 50 && got.length < (aac ? 2 : 1); i++) await A.page.waitForTimeout(100);
-  A.page.off("download", onDl);
-  const wav16 = got.find((d) => d.suggestedFilename().endsWith(".wav"));
-  const w16 = wavInfo(await readFile(await wav16.path()));
-  ok("16-bit at 44.1 kHz: a 16-bit PCM header and the length resampled from 48 kHz",
-    w16.code === 1 && w16.bits === 16 && w16.rate === 44100 && w16.frames === Math.ceil(mi.frames * 44100 / 48000), JSON.stringify(w16));
-  if (aac) {
-    const m4a = got.find((d) => d.suggestedFilename().endsWith(".m4a"));
-    const mb = m4a ? await readFile(await m4a.path()) : Buffer.alloc(0);
-    ok("the M4A copy downloads next to the WAV, an MP4 file much smaller than it", !!m4a && mb.subarray(4, 8).toString() === "ftyp" && mb.length < w16.frames,
-      `${m4a?.suggestedFilename()} ${mb.length} bytes`);
-  } else console.log("no AAC encoder in this browser: M4A copy not tried");
-  await A.page.click('#export-dialog [data-act="close"]');
-}
+// 8. Export (stems ZIP, mix, M4A) is not ported: see the header.
 
 // 9. Delete after a click in Track View leaves the selected clip alone (stress X3).
 {
@@ -560,7 +360,7 @@ async function exportOnce(kind) {
     JSON.stringify({ orig, dup }));
   ok("the copy reaches the collaborator", await until(B, (id) => __arrange.model.tracks().some((t) => t.id === id && t.name === "Bass.dup1"), copy));
   await A.page.evaluate(() => document.activeElement?.blur());
-  await A.page.keyboard.press(`${(await A.page.evaluate(() => /Mac/.test(navigator.platform))) ? "Meta" : "Control"}+z`);
+  await A.page.keyboard.press(`${"Meta"}+z`);
   ok("one undo takes the copy away", await until(A, (id) => !__arrange.model.tracks().some((t) => t.id === id), copy));
   // Option+Shift+D on the selected track, twice: .dup1 then .dup2.
   await A.page.click(`.th[data-track="${bass}"] .name`);
@@ -573,7 +373,7 @@ async function exportOnce(kind) {
   // Cmd+D with only the track selected (Live).
   await A.page.evaluate((id) => { __arrange.st.selectedTrack = id; __arrange.st.selection = []; __arrange.st.range = null; document.activeElement?.blur(); }, bass);
   const n0 = await A.page.evaluate(() => __arrange.model.tracks().length);
-  await A.page.keyboard.press(`${(await A.page.evaluate(() => /Mac/.test(navigator.platform))) ? "Meta" : "Control"}+d`);
+  await A.page.keyboard.press(`${"Meta"}+d`);
   ok("Cmd+D with no clips or time selected duplicates the selected track", await until(A, (n) => __arrange.model.tracks().length === n + 1, n0));
 }
 
@@ -599,7 +399,7 @@ if (SHOTS) {
   await B.page.screenshot({ path: `${SHOTS}/arrange-ben-mixer.png` });
 }
 
-await browser.close();
+await w.cleanup();
 procs.forEach((p) => p.kill());
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

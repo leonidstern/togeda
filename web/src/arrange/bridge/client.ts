@@ -255,18 +255,35 @@ export class BridgeClient {
   attach(mod: DawArrange) {
     this.mod = mod;
   }
+  /**
+   * The Togeda window with no WebAssembly engine (Leo 2026-11-30): plug-ins play in the app's Native engine, so
+   * the page needs no links of its own to them; it still loads, edits and prints them through the app.
+   */
+  private engineless = false;
+  attachNone() { this.engineless = true; }
 
   private change(state?: BridgeState, message?: string) {
     if (state) this.state = state;
     if (message !== undefined) this.message = message;
+    if (this.state === "ready") { for (const f of this.readyWaits) f(); this.readyWaits = []; }
     this.onChange();
+  }
+  private readyWaits: (() => void)[] = [];
+  /** Settles once the app is connected and paired, or after `ms` (true when ready). */
+  untilReady(ms: number): Promise<boolean> {
+    if (this.state === "ready") return Promise.resolve(true);
+    return new Promise((ok) => {
+      const f = () => { clearTimeout(t); ok(true); };
+      const t = setTimeout(() => { this.readyWaits = this.readyWaits.filter((x) => x !== f); ok(this.state === "ready"); }, ms);
+      this.readyWaits.push(f);
+    });
   }
 
   /** Looks for the bridge; pairs if this browser is already known to it.
    *  quiet: the page's own reconnect on load, which stays off without a
    *  message when Togeda Bridge isn't running. */
   async connect(quiet = false) {
-    if (!this.mod) return this.change("unreachable", "Audio isn't ready yet. Try again in a moment.");
+    if (!this.mod && !this.engineless) return this.change("unreachable", "Audio isn't ready yet. Try again in a moment.");
     const me = ++this.attempt;
     const access = await this.watchAccess();
     if (me !== this.attempt) return; // Disconnect (or a newer Connect) came while waiting
@@ -285,8 +302,9 @@ export class BridgeClient {
     if (!this.worker) {
       this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
       this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.fromWorker(e.data);
-      this.post({ type: "init", buffer: this.mod.HEAPU8.buffer as SharedArrayBuffer, links: this.mod._daw_bridge_links(),
-        linkSize: this.mod._daw_bridge_link_size() });
+      const mod = this.mod;
+      this.post({ type: "init", buffer: mod ? mod.HEAPU8.buffer as SharedArrayBuffer : null, links: mod ? mod._daw_bridge_links() : 0,
+        linkSize: mod ? mod._daw_bridge_link_size() : 0 });
     }
     this.post({ type: "connect", url: BRIDGE_URL });
   }
@@ -633,6 +651,7 @@ export class BridgeClient {
       // and fell back or failed).
       case "songNeed":
       case "songAdopted":
+      case "mediaKey":
       case "analyzed":
       case "voiceLevel":
       case "audioConverted":
@@ -886,6 +905,15 @@ export class BridgeClient {
   }
   agentStop(thread: string): void {
     this.send({ t: "agentStop", thread });
+  }
+  /**
+   * The key for the window's media connection (bridge core/MediaStore.h, ../../media/app.ts): the app keeps,
+   * decodes and reads the window's audio, so the window loads no WebAssembly. Null in a browser or an older app.
+   */
+  async mediaKey(): Promise<{ url: string; key: string } | null> {
+    if (this.state !== "ready" || !this.can.has("media")) return null;
+    const m = await this.request({ t: "mediaKey" }, 10_000).catch(() => null);
+    return m?.t === "mediaKey" ? { url: BRIDGE_URL, key: m.key } : null;
   }
   /** One piece of a file in the song's folder; whether the file is now in place, or was there already. */
   /**

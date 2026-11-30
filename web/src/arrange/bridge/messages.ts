@@ -156,6 +156,8 @@ const message = z.discriminatedUnion("t", [
   z.object({ t: z.literal("nativeMicCalibrated"), req: z.int(), ok: z.boolean(), frames: z.int(), error: z.optional(z.string().check(z.maxLength(400))) }),
   z.object({ t: z.literal("songNeed"), req: z.int(), need: z.array(z.string().check(z.regex(/^[0-9a-f]{64}$/))).check(z.maxLength(10000)) }),
   z.object({ t: z.literal("songAdopted"), req: z.int(), done: z.boolean() }),
+  // The window's media connection key (bridge core/MediaStore.h, ../../media/app.ts).
+  z.object({ t: z.literal("mediaKey"), req: z.int(), key: z.string().check(z.regex(/^[0-9a-f]{64}$/)) }),
   z.object({ t: z.literal("exportCopied"), req: z.int(), token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)), name: z.string().check(z.maxLength(500)) }),
   // An AAF's linked media found on disk (rec 15): read with openRead.
   z.object({ t: z.literal("linkedFile"), req: z.int(), token: z.string().check(z.regex(/^[0-9a-f]{1,64}$/)), name: z.string().check(z.maxLength(500)), size: num }),

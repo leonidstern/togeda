@@ -2104,7 +2104,7 @@ int main(int argc, char** argv) {
         prints.frames = int(std::max(0LL, pf));
     }
     const daw::Prints* pp = havePrints ? &prints : nullptr;
-    // One pass as the page's export makes it (arrange_main.cpp daw_export_*): exportView, daw::Exporter, daw::encode.
+    // One pass as the page's export makes it: exportView, daw::Exporter, daw::encode.
     // The mix and As Heard stems are stereo; a For Mixing stem has its track's channels (a mono track: a mono file).
     const auto render = [&](int track, const std::string& out) -> std::string {
         const auto t0 = std::chrono::steady_clock::now();

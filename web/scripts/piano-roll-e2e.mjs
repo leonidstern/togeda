@@ -2,34 +2,26 @@
 // a double-click, notes added, moved, lengthened, copied, box-selected,
 // transposed, deleted and back with Undo, velocity from the lane, the loop,
 // and the test tone in an export where the notes are (silence where none).
-// Usage: RELAY_BIN=services/target/release/relay \
-//        node web/scripts/piano-roll-e2e.mjs http://localhost:4173/ [screenshot dir]
+// Usage: node web/scripts/piano-roll-e2e.mjs [screenshot dir]   (web built with `npx vite build`; BRIDGE_BIN another bridge)
 
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { chromium } from "./app/playwright.mjs";
+import { startWindow } from "./window-harness.mjs"; // the Togeda window on daw-bridge-headless (the Wasm engine is gone)
 
-const APP = process.argv[2];
-const SHOTS = process.argv[3];
-if (!APP || !process.env.RELAY_BIN) throw new Error("usage: RELAY_BIN=... piano-roll-e2e.mjs <app url> [shots dir]");
-const PORT = process.env.RELAY_PORT ?? "8101";
+// Window mode (Leo 2026-11-30): a local project in the window, no server. argv[2] is the screenshots folder (local-tests.sh
+// passes the app url first: ignored).
+const SHOTS = process.argv.slice(2).find((a) => !/^https?:/.test(a));
 let failed = 0;
 const ok = (name, cond, detail = "") => {
   if (!cond) failed++;
   console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const relay = spawn(process.env.RELAY_BIN, [], { env: { ...process.env, PORT, SUPABASE_URL: "" }, stdio: "ignore" });
-process.on("exit", () => relay.kill());
-await sleep(1000);
-
-const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
-const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: SHOTS ? 2 : 1 })).newPage();
+const w = await startWindow();
+const { page } = await w.open({ user: "anna", viewport: { width: 1440, height: 900 }, deviceScaleFactor: SHOTS ? 2 : 1 });
 page.on("pageerror", (e) => { failed++; console.log("error", e.message); });
-await page.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=ws://localhost:${PORT}/v1`);
-await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
-const mod = process.platform === "darwin" ? "Meta" : "Control";
+const mod = "Meta"; // the page thinks it is on a Mac (the harness's platform stub)
 const PPQ = await page.evaluate(() => __arrange.model.ticksPerBar() / 4);
 const bar = PPQ * 4;
 
@@ -153,20 +145,24 @@ await page.click("#midi-loop");
 await sleep(200);
 
 // 9. The test tone: an export of the mix is loud where the notes are and silent before the clip.
-const rms = await page.evaluate(async ({ bar }) => {
-  const { files } = await __arrange.exportRender({ kind: "mix", mode: "heard", format: "float32", range: "song", plugins: "printed", tracks: [], notes: "", gainDb: new Map() });
-  const f = files.find((x) => x.key === "mix");
-  const b = await f.data.arrayBuffer(), v = new DataView(b);
-  let o = 12;
-  while (String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3)) !== "data") o += 8 + v.getUint32(o + 4, true);
-  const x = new Float32Array(b.slice(o + 8, o + 8 + v.getUint32(o + 4, true)));
+// In the window the app renders it into the project's Bounced Files (the page gets the folder and file names, no bytes).
+const made = await page.evaluate(async ({ bar }) => {
+  const r = await __arrange.exportRender({ kind: "mix", mode: "heard", format: "float32", range: "song", plugins: "printed", tracks: [], notes: "", gainDb: new Map() });
+  const f = r.files.find((x) => x.key === "mix");
   const m = __arrange.model, notes = m.clips().find((c) => c.notes).notes, c = m.clips().find((c) => c.notes);
   const shift = c.span.s - c.span.o / m.midiFramesPerTick();
   const frame = (t) => Math.round(m.ticksToFrames(t)) * 2; // stereo
-  const level = (a, z) => { let s = 0, k = 0; for (let i = Math.max(0, a); i < Math.min(x.length, z); i++) { s += x[i] * x[i]; k++; } return 20 * Math.log10(Math.sqrt(s / Math.max(1, k)) || 1e-9); };
   const n0 = notes[0];
-  return { during: level(frame(n0.t + shift + n0.d / 4), frame(n0.t + shift + n0.d / 2)), before: level(frame(bar / 4), frame(bar / 2)), frames: x.length / 2 };
+  return { dir: r.inApp?.dir ?? "", name: f?.name ?? "", during: [frame(n0.t + shift + n0.d / 4), frame(n0.t + shift + n0.d / 2)], before: [frame(bar / 4), frame(bar / 2)] };
 }, { bar });
+const rms = (() => {
+  const b = readFileSync(join(made.dir, made.name));
+  let o = 12;
+  while (b.toString("latin1", o, o + 4) !== "data") o += 8 + b.readUInt32LE(o + 4);
+  const n = b.readUInt32LE(o + 4) / 4, at = (i) => b.readFloatLE(o + 8 + i * 4);
+  const level = (a, z) => { let s = 0, k = 0; for (let i = Math.max(0, a); i < Math.min(n, z); i++) { s += at(i) * at(i); k++; } return 20 * Math.log10(Math.sqrt(s / Math.max(1, k)) || 1e-9); };
+  return { during: level(...made.during), before: level(...made.before) };
+})();
 ok("the export plays the test tone where a note is", rms.during > -30, rms.during.toFixed(1));
 ok("…and nothing before the clip", rms.before < -100, rms.before.toFixed(1));
 
@@ -642,6 +638,6 @@ ok("an agent's edit waits while a note is dragged, then comes in", heldWhileDrag
   ok("Option+Shift+E collapses it again", Math.abs((await page.locator("#bottom").boundingBox()).height - h0) < 2);
 }
 
-await browser.close();
+await w.cleanup();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

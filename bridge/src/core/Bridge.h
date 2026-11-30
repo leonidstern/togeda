@@ -26,6 +26,7 @@
 #include "Places.h"
 #include "Server.h"
 #if DAW_BRIDGE_NATIVE
+#include "MediaStore.h"
 #include "NativeEngine.h"
 #include "NativeOut.h"
 #endif
@@ -154,6 +155,8 @@ public:
     // where each one is, by name and size, so the project's Audio Files gets its copy straight from there
     // (songAdopt) instead of the page sending the bytes back. In memory only, the newest 500.
     void seenLocal(const fs::path& file);
+    // A project's sound by SHA-256: its Audio Files, else the window's media store (MediaStore.h); empty when neither.
+    fs::path soundFile(const std::string& project, const std::string& hash) const;
     // Outboard gear (Hardware.h): adds the built-in "Hardware" plug-ins and
     // the Audio menu's Hardware Interface. Before start().
     void setHardware(std::shared_ptr<HardwareHub> hub);
@@ -273,6 +276,11 @@ private:
     bool handlePlaces(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // Songs in a folder (SongFolders.h): only the Togeda window's connection.
     std::unique_ptr<SongFolders> songs_;
+    // The window's media made here (MediaStore.h): its own connection, let in with mediaKey_ (given only to the
+    // window's own authenticated page); mediaConns_ under ioMutex_, as binary frames come on I/O threads.
+    std::unique_ptr<MediaStore> media_;
+    std::string mediaKey_;
+    std::set<int> mediaConns_;
     // Zipping song files and hashing sounds, in order, off the main thread (made when first needed).
     std::unique_ptr<SongWorker> songWork_;
     // A job on songWork_ whose answer (made on the main thread) goes to connection `conn`, if it's still there.

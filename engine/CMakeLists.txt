@@ -36,14 +36,6 @@ set(WITH_OGG OFF CACHE BOOL "" FORCE)
 set(INSTALL_MANPAGES OFF CACHE BOOL "" FORCE)
 set(INSTALL_PKGCONFIG_MODULES OFF CACHE BOOL "" FORCE)
 set(INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
-if(EMSCRIPTEN)
-  set(OPUS_DISABLE_INTRINSICS ON CACHE BOOL "" FORCE)
-  set(OPUS_STACK_PROTECTOR OFF CACHE BOOL "" FORCE)
-  set(OPUS_FORTIFY_SOURCE OFF CACHE BOOL "" FORCE)
-  set(WITH_STACK_PROTECTOR OFF CACHE BOOL "" FORCE)
-  set(WITH_FORTIFY_SOURCE OFF CACHE BOOL "" FORCE)
-  set(WITH_AVX OFF CACHE BOOL "" FORCE)
-endif()
 FetchContent_Declare(opus
   # xiph.org's copy when GitHub's release download fails (Windows runners got HTTP 618 twice on 2026-11-30).
   URL https://github.com/xiph/opus/releases/download/v1.5.2/opus-1.5.2.tar.gz
@@ -64,92 +56,36 @@ target_include_directories(daw_media PUBLIC include PRIVATE third_party/dr_libs 
 set_source_files_properties(src/media/stretch.cpp src/media/beats.cpp src/media/hpss.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2>")
 target_link_libraries(daw_media PRIVATE opus FLAC)
 
-if(EMSCRIPTEN)
-  # Browser build: emcmake cmake -B build-wasm && cmake --build build-wasm
-  # Output daw_engine.js + .wasm, copied into web/public/engine/ by the web build.
-  # -sWASM_WORKERS at compile time turns on atomics and shared memory.
-  # Wasm SIMD (-msimd128; Chrome, Firefox, Safari 16.4+): the mix loops in
-  # player.cpp are straight passes the compiler turns into 4-wide adds.
-  target_compile_options(daw_core PRIVATE -sWASM_WORKERS=1 -msimd128)
-  add_executable(daw_engine src/wasm_main.cpp src/input_ring.cpp)
-  target_link_libraries(daw_engine PRIVATE daw_core)
-  target_compile_options(daw_engine PRIVATE -sWASM_WORKERS=1)
-  target_link_options(daw_engine PRIVATE
-    -sAUDIO_WORKLET=1
-    -sWASM_WORKERS=1
-    -sMODULARIZE=1
-    -sEXPORT_NAME=createDawEngine
-    -sENVIRONMENT=web,worker
-    -sEXPORTED_FUNCTIONS=_daw_start,_daw_set_gain,_daw_quanta,_malloc,_free
-    -sEXPORTED_RUNTIME_METHODS=ccall,HEAPF32,emscriptenGetAudioObject
-    -sINITIAL_MEMORY=64MB)
-
-  # Arrangement view engine: daw::Player on the worklet thread, fed snapshots
-  # by web/src/arrange/engine.ts. Output goes to web/public/engine/.
-  add_executable(daw_arrange src/arrange_main.cpp src/input_ring.cpp)
-  target_link_libraries(daw_arrange PRIVATE daw_core)
-  target_compile_options(daw_arrange PRIVATE -O3 -sWASM_WORKERS=1 -msimd128)
-  target_link_options(daw_arrange PRIVATE
-    -O3
-    -sAUDIO_WORKLET=1
-    -sWASM_WORKERS=1
-    -sMODULARIZE=1
-    -sEXPORT_NAME=createDawArrange
-    -sENVIRONMENT=web,worker
-    -sALLOW_MEMORY_GROWTH=1
-    -sINITIAL_MEMORY=256MB
-    -sMAXIMUM_MEMORY=2GB
-    -sEXPORTED_FUNCTIONS=_daw_start,_daw_switched,_daw_force_handoff,_daw_source_new,_daw_source_free,_daw_source_data,_daw_project_load,_daw_play,_daw_stop,_daw_set_loop,_daw_playing,_daw_position,_daw_take_peak,_daw_quanta,_daw_export_length,_daw_export_range,_daw_export_channels,_daw_export_begin,_daw_export_out_frames,_daw_export_position,_daw_export_render,_daw_export_peak,_daw_export_overs,_daw_export_loudness,_daw_export_end,_daw_export_print,_daw_export_print_window,_daw_export_order,_daw_export_levels,_daw_export_input,_daw_export_events,_daw_wav_header,_daw_bridge_links,_daw_bridge_link_size,_daw_bridge_set,_daw_set_tempo,_daw_loudness,_daw_set_mono,_daw_stream_set,_daw_stream_clear,_daw_stream_done,_daw_pages_new,_daw_source_paged,_daw_source_table,_daw_disk_misses,_malloc,_free
-    -sEXPORTED_RUNTIME_METHODS=HEAPF32,HEAPU8,HEAPF64,emscriptenGetAudioObject,emscriptenRegisterAudioObject)
-
-  # Media worker module (media.wasm): a plain module in a dedicated Worker,
-  # copied to web/public/engine/ next to the engine.
-  add_executable(daw_media_wasm src/media_wasm.cpp)
-  target_link_libraries(daw_media_wasm PRIVATE daw_media)
-  set_target_properties(daw_media_wasm PROPERTIES OUTPUT_NAME daw_media)
-  target_compile_options(daw_media_wasm PRIVATE -O3)
-  target_link_options(daw_media_wasm PRIVATE
-    -O3
-    -sMODULARIZE=1
-    -sEXPORT_NAME=createDawMedia
-    -sEXPORT_ES6=1
-    -sENVIRONMENT=worker
-    -sALLOW_MEMORY_GROWTH=1
-    -sMAXIMUM_MEMORY=4GB
-    -sEXPORTED_FUNCTIONS=_malloc,_free
-    -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPF32,HEAPU32,HEAPF64)
-else()
-  # Native build: tests now; server renders and the v2 connector later.
-  # No fused multiply-adds (clang contracts them on arm64 Macs): the tests
-  # compare renders sample for sample, and Wasm has none either.
-  if(NOT MSVC)
-    target_compile_options(daw_core PRIVATE -ffp-contract=off)
-    add_compile_options(-ffp-contract=off)
-  endif()
-  enable_testing()
-  add_executable(mixer_test tests/mixer_test.cpp)
-  target_link_libraries(mixer_test PRIVATE daw_core)
-  add_test(NAME mixer_test COMMAND mixer_test)
-  add_executable(player_test tests/player_test.cpp)
-  target_link_libraries(player_test PRIVATE daw_core)
-  add_test(NAME player_test COMMAND player_test)
-  add_executable(stream_test tests/stream_test.cpp)
-  target_link_libraries(stream_test PRIVATE daw_core)
-  add_test(NAME stream_test COMMAND stream_test)
-  add_executable(bridge_test tests/bridge_test.cpp)
-  target_link_libraries(bridge_test PRIVATE daw_core)
-  add_test(NAME bridge_test COMMAND bridge_test)
-  add_executable(export_test tests/export_test.cpp)
-  target_link_libraries(export_test PRIVATE daw_core)
-  add_test(NAME export_test COMMAND export_test)
-  add_executable(media_test tests/media_test.cpp)
-  target_link_libraries(media_test PRIVATE daw_media)
-  add_test(NAME media_test COMMAND media_test)
-  add_executable(snapshot_test tests/snapshot_test.cpp)
-  target_link_libraries(snapshot_test PRIVATE daw_core)
-  add_test(NAME snapshot_test COMMAND snapshot_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/snapshot_v1.bin)
-
-  # Server tool for media-jobs (CD-79): probe, peaks and proxy in one pass.
-  add_executable(daw-media tools/daw_media.cpp)
-  target_link_libraries(daw-media PRIVATE daw_media)
+# Native build: tests now; server renders and the v2 connector later.
+# No fused multiply-adds (clang contracts them on arm64 Macs): the tests
+# compare renders sample for sample.
+if(NOT MSVC)
+  target_compile_options(daw_core PRIVATE -ffp-contract=off)
+  add_compile_options(-ffp-contract=off)
 endif()
+enable_testing()
+add_executable(mixer_test tests/mixer_test.cpp)
+target_link_libraries(mixer_test PRIVATE daw_core)
+add_test(NAME mixer_test COMMAND mixer_test)
+add_executable(player_test tests/player_test.cpp)
+target_link_libraries(player_test PRIVATE daw_core)
+add_test(NAME player_test COMMAND player_test)
+add_executable(stream_test tests/stream_test.cpp)
+target_link_libraries(stream_test PRIVATE daw_core)
+add_test(NAME stream_test COMMAND stream_test)
+add_executable(bridge_test tests/bridge_test.cpp)
+target_link_libraries(bridge_test PRIVATE daw_core)
+add_test(NAME bridge_test COMMAND bridge_test)
+add_executable(export_test tests/export_test.cpp)
+target_link_libraries(export_test PRIVATE daw_core)
+add_test(NAME export_test COMMAND export_test)
+add_executable(media_test tests/media_test.cpp)
+target_link_libraries(media_test PRIVATE daw_media)
+add_test(NAME media_test COMMAND media_test)
+add_executable(snapshot_test tests/snapshot_test.cpp)
+target_link_libraries(snapshot_test PRIVATE daw_core)
+add_test(NAME snapshot_test COMMAND snapshot_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/snapshot_v1.bin)
+
+# Server tool for media-jobs (CD-79): probe, peaks and proxy in one pass.
+add_executable(daw-media tools/daw_media.cpp)
+target_link_libraries(daw-media PRIVATE daw_media)

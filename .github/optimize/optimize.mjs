@@ -46,7 +46,7 @@ const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (
 // ---------- web: web/dist and the togeda CLI bundle ----------
 
 // A built file's name without Vite's content hash (main-BExnRMK0.js → main.js), so main and the PR line up.
-const unhash = (f) => f.replace(/-[A-Za-z0-9_-]{8}(\.[a-z0-9]+)$/, "$1").replace(/\/engine\/[0-9a-f]{12}\//, "/engine/");
+const unhash = (f) => f.replace(/-[A-Za-z0-9_-]{8}(\.[a-z0-9]+)$/, "$1");
 function groupOf(f) {
   if (f.endsWith(".wasm")) return "wasm";
   if (/\.(woff2?|ttf|otf)$/.test(f)) return "fonts";
@@ -226,7 +226,7 @@ function native(out, renderBin) {
 // Every function in its own section (-ffunction-sections, -O0 so nothing is inlined away), each link
 // drops the sections nothing reaches (--gc-sections) and prints its map (-M): a function of ours that
 // no executable of the engine's or the app's Linux build keeps is unused. Tests count as users. Code
-// that only the Wasm, Mac or Windows builds call isn't built here, so a function whose name is
+// that only the Mac or Windows builds call isn't built here, so a function whose name is
 // written more than twice in engine/ or bridge/ is left out (it may be called from there).
 function cpp(out) {
   const work = join(ROOT, "build-unused");

@@ -16,9 +16,6 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  EMSDK_VERSION: 4.0.10
-
 jobs:
   # Which parts this change touches. Each job below runs only for its part; a
   # change to this file or to the workspace (root package.json, lockfile)
@@ -96,33 +93,6 @@ jobs:
         run: cmake --build build
       - if: steps.cache.outputs.cache-hit != 'true'
         run: ctest --test-dir build --output-on-failure
-
-  # The engine for the browser, into the cache, only when engine/ changed.
-  # The smoke job and Deploy staging take it from there.
-  engine-wasm:
-    needs: changes
-    if: needs.changes.outputs.engine == 'true'
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            build-wasm/daw_*.js
-            build-wasm/daw_*.wasm
-          key: engine-wasm-${{ env.EMSDK_VERSION }}-${{ hashFiles('engine/**', '!engine/tests/**', '!engine/tools/**', '!engine/**/*.md') }}
-      - if: steps.cache.outputs.cache-hit != 'true'
-        uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: ${{ env.EMSDK_VERSION }}
-          actions-cache-folder: emsdk-cache
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: cmake --build build-wasm
 
   services:
     needs: changes
@@ -363,12 +333,12 @@ jobs:
           path: optimize/unused.json
           retention-days: 30
 
-  # Whole stack on one runner: Postgres, relay, api, the built web app and
-  # engine, checked in headless Chromium by the same script staging uses.
+  # Whole stack on one runner: Postgres, relay, api, the built web app,
+  # checked in headless Chromium by the same script staging uses.
   smoke:
-    needs: [changes, engine-wasm, engine-native]
-    # The engine jobs are skipped when engine/ is unchanged; then both builds
-    # come straight from the cache.
+    needs: [changes, engine-native]
+    # The engine job is skipped when engine/ is unchanged; then daw-media
+    # comes straight from the cache.
     if: >-
       !cancelled() && needs.changes.outputs.smoke == 'true' &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
@@ -407,51 +377,26 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      # Same keys as engine-native and engine-wasm. A cache GitHub dropped
+      # Same key as engine-native. A cache GitHub dropped
       # (7 days unused, or the 10 GB limit) is built here instead.
       - id: native
         uses: actions/cache/restore@v4
         with:
           path: build/daw-media
           key: engine-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/**') }}
-      - id: wasm
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            build-wasm/daw_*.js
-            build-wasm/daw_*.wasm
-          key: engine-wasm-${{ env.EMSDK_VERSION }}-${{ hashFiles('engine/**', '!engine/tests/**', '!engine/tools/**', '!engine/**/*.md') }}
-      - if: steps.native.outputs.cache-hit != 'true' || steps.wasm.outputs.cache-hit != 'true'
+      - if: steps.native.outputs.cache-hit != 'true'
         run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
       - if: steps.native.outputs.cache-hit != 'true'
         run: cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target daw-media
-      - if: steps.wasm.outputs.cache-hit != 'true'
-        uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: ${{ env.EMSDK_VERSION }}
-          actions-cache-folder: emsdk-cache
-      - if: steps.wasm.outputs.cache-hit != 'true'
-        run: emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build-wasm
       # Kept for the next runs. A miss here means engine/ is unchanged (else
-      # the engine jobs ran first and saved), so this engine already passed
+      # the engine job ran first and saved), so this engine already passed
       # its tests and the native build may go under the same key.
       - if: steps.native.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: build/daw-media
           key: ${{ steps.native.outputs.cache-primary-key }}
-      - if: steps.wasm.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            build-wasm/daw_*.js
-            build-wasm/daw_*.wasm
-          key: ${{ steps.wasm.outputs.cache-primary-key }}
-      - name: Engine into the web app
-        run: |
-          mkdir -p web/public/engine
-          cp build-wasm/daw_engine.* build-wasm/daw_arrange.* build-wasm/daw_media.* web/public/engine/
-          chmod +x build/daw-media
+      - run: chmod +x build/daw-media
       - run: cargo build --locked -p relay -p api -p media-jobs
         working-directory: services
       - name: Start api (migrations), seed dev data, start relay

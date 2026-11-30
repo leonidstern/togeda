@@ -512,7 +512,9 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
             f.name = p.name;
             if (files) f.path = job.dir / fs::u8path(p.name);  // as freeName checked it
             daw::Exporter ex(daw::exportView(raw, p.track, job.heard ? daw::StemMode::AsHeard : daw::StemMode::ForMixing, job.masterGain),
-                             std::clamp(p.channels, 1, 2), job.end + res.tail, job.start, p.track < 0);
+                             // 0: as the track plays (the window with no WebAssembly can't ask its own engine)
+                             p.channels > 0 ? std::clamp(p.channels, 1, 2) : std::clamp(daw::trackChannels(raw, p.track), 1, 2),
+                             job.end + res.tail, job.start, p.track < 0);
             const int ch = ex.channels();
             f.channels = ch;
             std::unique_ptr<daw::Resampler> rs = rate < kRate ? std::make_unique<daw::Resampler>(kRate, rate, ch) : nullptr;

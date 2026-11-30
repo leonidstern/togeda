@@ -23,6 +23,7 @@ import { AskHost } from "../ui/ask";
 import { clock, type VoiceRecorder } from "../arrange/voice";
 import { Ended } from "../ui/Ended";
 import { Scrub } from "./mixView";
+import { ReviewPins, type Spot } from "./Pins";
 import { coverSrc, fmtTime, loadReview, mediaSrc, newerUrl, peaksOf, postComment, reviewTitle, sectionAt, sectionsOf, sendVoice, whereIn, type ReviewComment, type ReviewView } from "./data";
 
 const MEDIA = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
@@ -58,7 +59,9 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [open, setOpen] = useState<string | null>(null);
-  const [draft, setDraft] = useState<{ at: number; body: string } | null>(null);
+  const [draft, setDraft] = useState<{ at: number; body: string; spot?: Spot } | null>(null);
+  const [pinning, setPinning] = useState(false);
+  const [aspect, setAspect] = useState(16 / 9);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const rec = useRecorder("draft", "for the new comment");
@@ -147,7 +150,7 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
     const d = draft;
     if (!d || (!d.body.trim() && !hasTake) || rec.state === "recording") return;
     void run(async () => {
-      await withVoice(token, rec, (voice) => postComment(token, { at: d.at, body: d.body.trim(), voice }));
+      await withVoice(token, rec, (voice) => postComment(token, { at: d.at, body: d.body.trim(), voice, ...(d.spot ? { spot: d.spot } : {}) }));
       setDraft(null);
     }, "Couldn't send the comment. Check your connection and try again.");
   };
@@ -156,7 +159,13 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
     pauseMix: () => audio.current?.pause(),
   };
   const started = useRef(false);
-  const startComment = () => void leaveVoice(() => { pause(); setDraft({ at: time, body: "" }); }, (o) => o === "top");
+  const startComment = () => void leaveVoice(() => { pause(); setPinning(false); setDraft({ at: time, body: "" }); }, (o) => o === "top");
+  // Pin: the next click or drag on the picture starts the comment on that spot (a computer, with a picture).
+  const placePin = (spot: Spot) => void leaveVoice(() => { pause(); setPinning(false); setDraft({ at: time, body: "", spot }); }, (o) => o === "top");
+  const fps = Number((info.videoRate as [number, boolean] | undefined)?.[0]) || 24;
+  const cuts = Array.isArray(info.videoCuts) ? (info.videoCuts as unknown[]).filter((x): x is number => typeof x === "number") : [];
+  const shotOf = (t: number) => cuts.filter((x) => x <= t - at).length;
+  const hasPic = !!(r.picture && media.picture);
   // On a computer: Space plays and stops, C comments at the playhead (as on the project page).
   const keys = useRef({ toggle, startComment });
   keys.current = { toggle, startComment };
@@ -167,6 +176,7 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
       if (e.metaKey || e.ctrlKey || e.altKey || el.closest("input, textarea, [contenteditable]")) return;
       if (e.key === " ") { e.preventDefault(); keys.current.toggle(); }
       else if (e.key === "c" || e.key === "C") { e.preventDefault(); keys.current.startComment(); }
+      else if (e.key === "Escape") setPinning(false);
     };
     addEventListener("keydown", down);
     return () => removeEventListener("keydown", down);
@@ -184,7 +194,7 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
   );
   const draftBox = draft && (
     <div className={cx("p-3 rounded-2 bg-panel flex flex-col gap-2", !wide && "mx-3 mt-2")}>
-      <div className={small}>At {whereIn(r, draft.at)}</div>
+      <div className={small}>At {whereIn(r, draft.at)}{draft.spot ? (draft.spot.w || draft.spot.h ? " · box on the picture" : " · spot on the picture") : ""}</div>
       <TakeBar rec={rec} />
       <textarea id="review-draft" className={textarea} rows={rec.state === "idle" ? 3 : 1} autoFocus maxLength={4000}
         placeholder={rec.state === "idle" ? "What should change here? Or record it." : "Add a line (optional)…"}
@@ -223,12 +233,26 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
           className="h-ctl w-10 flex-none border-0 rounded-2 bg-seg text-text grid place-items-center hover:brightness-110"><Icon name={playing ? "pause" : "play"} /></Button>
         <span id="review-time" className="h-ctl px-2 rounded-2 bg-well inline-flex items-center text-title tabular-nums">{fmtTime(r, time)}</span>
         <span id="review-section" className="min-w-[120px] text-sm text-text2">{here}</span>
+        {hasPic && (
+          <Button id="review-pin" aria-pressed={pinning} onPress={() => setPinning((p) => !p)}
+            className={cx("h-ctl px-2.5 rounded-2 border-0 text-base", pinning ? "bg-accent text-white" : "bg-seg text-text hover:brightness-110")}>Pin</Button>
+        )}
+        {pinning && <span className={small}>Click a spot on the picture, or drag a box over it. Esc cancels.</span>}
         <span className="flex-1" />
         <span className={small}>for {r.me.name} · Your comments go to {r.by || "the team"}</span>
       </header>
       {audioEl}
       <div className="flex-1 min-h-0 flex">
         <main className="flex-1 min-w-0 overflow-y-auto px-8 py-6 flex flex-col gap-4">
+          {hasPic && (
+            <div className="relative flex-none bg-black w-full h-[min(52vh,calc((100vw-340px-64px)*9/16))]">
+              <video ref={video} id="review-video" className="absolute inset-0 w-full h-full object-contain" src={mediaSrc(MEDIA, r.picture!, media.picture!)} muted playsInline preload="auto" crossOrigin="anonymous"
+                onLoadedMetadata={(e) => { const v = e.currentTarget; if (v.videoWidth && v.videoHeight) setAspect(v.videoWidth / v.videoHeight); }} />
+              <ReviewPins aspect={aspect} threads={threads} time={time} fps={fps} shotOf={shotOf} open={open}
+                draft={draft?.spot ? { at: draft.at, spot: draft.spot } : null} pinning={pinning} playing={playing}
+                onPlace={placePin} onOpen={(id) => { const t = threads.find((x) => x.id === id); if (t) go(t); }} />
+            </div>
+          )}
           <div className="flex items-center gap-4">
             {r.cover && <img id="review-cover" src={coverSrc(token)} crossOrigin="anonymous" alt="" className="size-24 flex-none rounded-2 object-cover bg-well" />}
             <div className="min-w-0">
@@ -239,14 +263,14 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
           </div>
           {r.newer && <a id="review-newer" className="text-accent no-underline" href={newerUrl(r) ?? ""}>A newer version is here: v{r.newer.n}. Open it</a>}
           <div>
-            <Scrub duration={r.duration} peaks={peaks} time={time} threads={threads} open={open} onSeek={seek} onPin={go} sections={sections} height={112} />
+            <Scrub duration={r.duration} peaks={peaks} time={time} threads={threads} open={open} onSeek={seek} onPin={go} sections={sections} height={hasPic ? 72 : 112} />
             <div className="flex items-center justify-between pt-1 text-sm text-text3 tabular-nums">
               <span>{fmtTime(r, 0)}</span><span>{fmtTime(r, r.duration)}</span>
             </div>
           </div>
           {draft ? draftBox : commentButtons}
           {problem && <p role="alert" className="m-0 text-base text-red">{problem}</p>}
-          <p className="m-0 text-xs text-text3">Space plays and stops. C comments at the playhead. Click the waveform to move.</p>
+          <p className="m-0 text-xs text-text3">Space plays and stops. C comments at the playhead.{hasPic ? " Pin comments on a spot of the picture." : ""} Click the waveform to move.</p>
         </main>
         <aside id="review-comments" className="w-[340px] flex-none bg-side border-l border-line overflow-y-auto px-3 pt-3 pb-4 flex flex-col gap-2">
           {list}

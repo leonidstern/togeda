@@ -118,6 +118,8 @@ async function commit(d: CommitDeps, trackIds: string[]): Promise<string[]> {
   });
   const m = engine.prepareExport(model, d.media);
   if (!m) throw new Error("Audio isn't ready yet. Try again in a moment.");
+  // Read after prepareExport: it makes the export's track index (before it, the first commit of a page's life found none and printed in the page).
+  for (const j of jobs) j.index = engine.exportIndexOf(j.id);
   const done = new Map<string, MadeFile | { l: Float32Array; r: Float32Array }>();
   const shares = new Map<string, number>();
   const tell = (id: string, p: number) => { shares.set(id, p); let sum = 0; for (const v of shares.values()) sum += v; d.progress?.(sum / jobs.length); };

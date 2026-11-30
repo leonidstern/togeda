@@ -378,7 +378,7 @@ your comment as usual. It goes on that frame and that spot.
 - Click a pin, or its marker in the ruler, to open its comment: the playhead goes to the pinned frame
   (while playing it stays). Drag your own pin or its edges to move or size it.
 - The comment card shows the frame with the pin on it, and the ruler pin has a small box.
-- Reviewers pin too, on the review page. Agents read the spot with `togeda comments`, and
+- Reviewers pin too, on the review page: **Pin** above the picture, then a click or a drag over a box. Agents read the spot with `togeda comments`, and
   `togeda comments --frames` saves each pinned frame with its box drawn on it.
 - **Export Comments** adds the box to the .csv (**Picture X**, **Y**, **Width**, **Height**, in parts of
   the picture).

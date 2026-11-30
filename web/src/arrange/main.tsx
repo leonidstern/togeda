@@ -36,6 +36,7 @@ import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { dragEnded, dragging, dragStarted, fileDrag, sessionDrag } from "./drags";
 import { audioLoad, Media, RATE, type Audio } from "./media";
 import { MediaPipeline } from "../media";
+import { AppMedia } from "../media/app";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING, STREAMING } from "./features";
 import { ENGINE_RATE, HIGH_LATENCY_MS } from "./latency";
@@ -157,7 +158,8 @@ const devUser = savedDevUser();
 // awaited where it was (openProject, the canvas below).
 void loroReady().catch(() => {});
 void loadCanvasKit().catch(() => {});
-if (!listenFirst(projectFromUrl(), { review: !!REVIEW, version: params.get("version"), dev: !!devUser }, true)) preloadEngine();
+// The Togeda window on a Mac loads no engine: the app does the audio (Leo 2026-11-30, no WebAssembly; `appOnly` below).
+if (!(inApp && isMac && !REVIEW) && !listenFirst(projectFromUrl(), { review: !!REVIEW, version: params.get("version"), dev: !!devUser }, true)) preloadEngine();
 const linked = REVIEW ? "none" : await openLink();
 if (linked === "gone" || linked === "error") {
   createRoot(document.getElementById("root")!).render(<Ended text={linked === "gone"
@@ -227,6 +229,17 @@ let sessionData = new Session(model, sync.user);
 let launcher = new Launcher();
 // Native playback in the Togeda window, on a Mac and on Windows (W2, 2026-11-10); always on since B1 (2026-11-30).
 const nativeHere = inApp && (isMac || inWinApp) && !REVIEW;
+/**
+ * No WebAssembly in the window on a Mac (Leo 2026-11-30, "so can all be native instead and remove webassembly?",
+ * pick 1): the app imports, decodes, keeps and plays every file (bridge core/MediaStore.h, ../media/app.ts), makes
+ * warped clips' renders and finds beats and hits, and prints; the page loads no engine and never plays itself.
+ * When Native can't start, the Audio menu says why (no browser engine to fall back to).
+ */
+const appOnly = inApp && isMac && !REVIEW;
+const appMedia = appOnly ? new AppMedia(async () => {
+  await Promise.resolve(); // `bridge` is made below
+  return (await bridge.untilReady(60_000)) ? bridge.mediaKey() : null;
+}) : undefined;
 /** Why Native isn't playing in the Togeda window (it couldn't start); null while it plays or hasn't tried yet. */
 let nativeWhy: string | null = null;
 /** Native handed the output to the browser engine for a microphone take or Calibrate, and comes back after (B1). */
@@ -258,9 +271,12 @@ function downloadOriginals() {
   try { localStorage.setItem(ORIGINALS_OK, JSON.stringify([...new Set([...(JSON.parse(localStorage.getItem(ORIGINALS_OK) ?? "[]") as string[]), project])].slice(-500))); } catch { /* asked again next time */ }
   media.releaseOriginals();
 }
+// The listen view never decodes: its pipeline has no media worker and loads no media.wasm (./listen.ts).
+const listening = listenFirst(project, { review: !!REVIEW, version, dev: !!devUser });
 const newPipe = () => {
-  const p = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project), quick: quickCopies, app: appUploads,
-    ...(inApp && isMac && !REVIEW ? { askAbove: { bytes: 2e9, ok: () => originalsOk(project) }, convert: (f: File) => bridge.convertAudio(f) } : {}) });
+  const p = new MediaPipeline({ noWorker: listening, api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project), quick: quickCopies, app: appUploads,
+    ...(inApp && isMac && !REVIEW ? { askAbove: { bytes: 2e9, ok: () => originalsOk(project) }, convert: (f: File) => bridge.convertAudio(f) } : {}),
+    ...(appMedia ? { backend: appMedia } : {}) });
   p.addEventListener("originals", () => ui.bump());
   return p;
 };
@@ -268,12 +284,13 @@ let pipe = newPipe();
 // Long files play from their decoded copy on disk when this browser can read it (./streamer.ts).
 function newMedia() {
   const m = new Media(pipe);
-  if (STREAMING && !REVIEW) m.diskOk = async (hash, f, frames) => { await engine.loaded; return engine.streamer.open(hash, f, frames); };
+  m.appOnly = appOnly;
+  if (STREAMING && !REVIEW && !appOnly) m.diskOk = async (hash, f, frames) => { await engine.loaded; return engine.streamer.open(hash, f, frames); };
   return m;
 }
 let media = newMedia();
 // The listen view in a browser (./listen.ts, Leo 2026-11-30 B2): the newest mix plays; the tracks' audio doesn't load.
-if (listenFirst(project, { review: !!REVIEW, version, dev: !!devUser })) {
+if (listening) {
   setListen(new ListenPlayer(project, pipe));
   void LISTEN!.load();
 }
@@ -3201,6 +3218,7 @@ function restoreView() {
 restoreView();
 /** The recorder on the page's engine, with the input open when `input`; false (and a toast) when the input won't open. */
 async function openRecorder(input: boolean): Promise<boolean> {
+  if (appOnly) { toast(nativeWhy ? `Can't record: ${nativeWhy}.` : "Can't record until the Togeda app's engine plays."); return false; }
   if (!engine.started) engine.start(); // inside the click: browsers start audio only on a gesture
   try {
     const h = engine.handle()!;
@@ -8766,9 +8784,10 @@ function showBootProgress(boot: HTMLElement, p: OpenProgress | null) {
 
 // The listen view has no engine (it plays the mix in an <audio>): nothing loads, and no plug-in host attaches.
 if (LISTEN) engine.noLoad();
+else if (appOnly) { engine.noModule(); engine.warps.appOnly = true; bridge.attachNone(); }
 [canvas] = await Promise.all([
   ArrangeCanvas.create(canvasEl),
-  LISTEN ? null : engine.load().catch((e) => console.warn("engine", e)),
+  LISTEN || appOnly ? null : engine.load().catch((e) => console.warn("engine", e)),
 ]);
 if (engine.module()) bridge.attach(engine.module()!);
 // The service worker keeps the app and its engine for offline use: registered once the project shows and the page is idle.
@@ -9364,7 +9383,7 @@ async function startNative() {
 }
 /** A microphone take or Calibrate: the browser engine plays meanwhile (it has the web view's input). */
 function borrowBrowser() {
-  if (!engine.nativeOn) return;
+  if (!engine.nativeOn || appOnly) return; // with no WebAssembly the app records and calibrates the microphone itself
   if (engine.playing()) stop();
   engine.setNative(null);
   bridge.nativeOff();

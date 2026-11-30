@@ -117,6 +117,23 @@ async function makeModule(): Promise<DawArrange> {
   }
   return w.createDawArrange!();
 }
+/**
+ * What prepareExport gives in the window with no WebAssembly: the app makes every print from exportSnap
+ * (../nativeExport.ts), so only a pass's channel count (0: the app picks the track's), the project's length and the end
+ * are asked of it;
+ * any other export call means a path the page would have run itself, which can't run here.
+ */
+function appExport(length: number): DawArrange {
+  const has = { _daw_export_channels: () => 0, _daw_export_end: () => {}, _daw_export_length: () => length };
+  return new Proxy(has as unknown as DawArrange, {
+    get(t, k) {
+      if (k in t) return (t as unknown as Record<string | symbol, unknown>)[k];
+      if (k === "then") return undefined;
+      throw new Error("This print isn't made in the Togeda app yet.");
+    },
+  });
+}
+
 let early: Promise<DawArrange> | null = null;
 /** Starts fetching and compiling the engine now (main.tsx, at the page's start); the first Engine.load() takes it. */
 export function preloadEngine(): void {
@@ -157,7 +174,8 @@ export class Engine {
     this.sentSong = b;
     const keys = [...this.sources.keys()];
     const renders = this.lastMedia ? keys.filter((k) => k.startsWith("warp:")).flatMap((k) => this.warps.renderSpec(this.lastMedia!, k) ?? []) : [];
-    this.native.song(b, [...this.sources].map(([hash, v]): [number, string] => [v.id, hash]), renders);
+    const named = (h: string) => this.lastMedia?.nativeHash(h) ?? h;
+    this.native.song(b, [...this.sources].map(([hash, v]): [number, string] => [v.id, named(hash)]), renders);
   }
   private trackIndex = new Map<string, number>();
   private returnIndex = new Map<string, number>();
@@ -175,6 +193,15 @@ export class Engine {
   }
   /** No engine on this page (the listen view): nothing loads, and what waits for load() goes on without it. */
   noLoad(): void { this.loadedOk(); }
+  /**
+   * The Togeda window with no WebAssembly (Leo 2026-11-30, "so can all be native instead and remove webassembly?"):
+   * no engine loads here; the snapshots are written in TypeScript and go straight to the app's Native engine, which
+   * plays every file from the app's media store or the project's Audio Files and makes warped clips' renders itself.
+   * Sources are numbered here, as the Wasm engine numbered them.
+   */
+  appOnly = false;
+  noModule(): void { this.appOnly = true; this.loadedOk(); }
+  private nextSource = 0;
   private async loadModule(): Promise<void> {
     const made = early ?? makeModule();
     early = null;
@@ -235,7 +262,7 @@ export class Engine {
   }
   /** Frames heard silent since the last call because the disk was too slow (a page wasn't in). */
   takeDiskMisses(): number { return performance.now() - this.playedAt < 600 ? 0 : this.mod?._daw_disk_misses?.() ?? 0; }
-  get ready(): boolean { return !!this.mod; }
+  get ready(): boolean { return !!this.mod || this.appOnly; }
   /** The module, for the recorder (web/src/media/recorder.ts). */
   handle(): EngineHandle | null { return this.mod as unknown as EngineHandle | null; }
 
@@ -358,7 +385,7 @@ export class Engine {
   /** Frees the engine's copy of a source nothing plays any more (a stale warp render). */
   private release(key: string) {
     const known = this.sources.get(key);
-    if (!known || !this.mod) return;
+    if (!known || (!this.mod && !this.appOnly)) return;
     this.freeSource(known.id);
     this.sources.delete(key);
     this.refused.clear();
@@ -397,6 +424,7 @@ export class Engine {
   }
 
   private source(media: Media, hash: string | null): number {
+    if (this.appOnly && hash) return this.appSource(media, hash);
     if (!this.mod || !hash) return -1;
     const m = media.get(hash);
     if (!m || !(m.frames > 0)) return -1;
@@ -430,6 +458,23 @@ export class Engine {
     const heap = this.mod.HEAPF32; // read after the allocation: memory may have grown
     a.channels.forEach((ch, c) => heap.set(ch, base + c * a.frames));
     this.adopt(media, hash, a, id);
+    return id;
+  }
+
+  /** A source in the window with no WebAssembly: only a number, which the app's engine maps to the file (sendSong). */
+  private appSource(media: Media, key: string): number {
+    const known = this.sources.get(key);
+    if (key.startsWith("warp:")) {
+      if (known) return known.id;
+      const id = this.nextSource++;
+      this.sources.set(key, { version: 1, id });
+      return id;
+    }
+    const m = media.get(key);
+    if (!m || !(m.frames > 0)) return -1;
+    if (known?.version === m.version) return known.id;
+    const id = known?.id ?? this.nextSource++;
+    this.sources.set(key, { version: m.version, id });
     return id;
   }
 
@@ -519,7 +564,7 @@ export class Engine {
     liveVol: Map<string, number> = new Map(), livePan: Map<string, number> = new Map(),
     linkOf: (trackId: string) => number = () => -1) {
     const m = this.mod;
-    if (!m) return;
+    if (!m && !this.appOnly) return;
     const w = model.reading(() => this.fill(m, model, media, local, (t) => dbToGain(liveVol.get(t.id) ?? t.volumeDb), livePan, linkOf, liveVol, true));
     w.master(dbToGain(liveVol.get("master") ?? model.master().volumeDb));
     const masterId = model.masterId();
@@ -537,9 +582,9 @@ export class Engine {
    */
   live(id: string, what: "vol" | "pan" | { ret: string }, v: number): boolean {
     const mod = this.mod;
-    if (!mod) return false;
+    if (!mod && !this.appOnly) return false;
     // The app's engine hears the drag too when it plays (./native.ts).
-    const m = { _daw_live_set: (i: number, w: number, x: number) => { mod._daw_live_set(i, w, x); this.native?.live(i, w, x); } };
+    const m = { _daw_live_set: (i: number, w: number, x: number) => { mod?._daw_live_set(i, w, x); this.native?.live(i, w, x); } };
     if (id === "master") {
       if (what !== "vol") return false;
       m._daw_live_set(-1, 0, dbToGain(v));
@@ -572,7 +617,7 @@ export class Engine {
    */
   prepareExport(model: Model, media: Media, until?: number): DawArrange | null {
     const m = this.mod;
-    if (!m) return null;
+    if (!m && !this.appOnly) return null;
     // The engine turned the snapshot down: no export pass may run on whatever it held before (callers say it isn't ready).
     const w = model.reading(() => this.fill(m, model, media, { solo: new Set(), audition: null, until }, (t) => dbToGain(t.volumeDb), new Map()));
     if (this.publish(m, w, 1) < 0) return null;
@@ -581,10 +626,10 @@ export class Engine {
     const keys = [...this.sources.keys()];
     this.exportSnap = {
       snap: w.bytes().slice(),
-      sources: [...this.sources].map(([hash, v]): [number, string] => [v.id, hash]),
+      sources: [...this.sources].map(([hash, v]): [number, string] => [v.id, media.nativeHash(hash)]),
       renders: keys.filter((k) => k.startsWith("warp:")).flatMap((k) => this.warps.renderSpec(media, k) ?? []),
     };
-    return m;
+    return m ?? appExport(model.ticksToFrames(model.songEndTick()));
   }
   /** The last prepareExport's snapshot as the app's export takes it (bridge exportRun). */
   exportSnap: { snap: Uint8Array; sources: [number, string][]; renders: RenderSpec[] } | null = null;
@@ -601,7 +646,8 @@ export class Engine {
    * The stream a clip plays while its wanted render is made, or until the
    * stream hands back to it at a jump. null: play the render or the source.
    */
-  private streamFor(m: DawArrange, media: Media, blob: string, ch: number, live: LiveWarp): LiveStream | null {
+  private streamFor(m: DawArrange | null, media: Media, blob: string, ch: number, live: LiveWarp): LiveStream | null {
+    if (!m) return null; // the app's engine streams a warped clip itself while its render is made
     let st = this.streams.get(live.key);
     if (st && live.ready && m._daw_stream_done(st.slot)) { this.dropStream(m, live.key); return null; }
     if (!st) {
@@ -659,7 +705,7 @@ export class Engine {
   }
   /** The media store the last pass read, for render recipes (sendSong). */
   private lastMedia: Media | null = null;
-  private fill(m: DawArrange, model: Model, media: Media, local: LocalPlayState,
+  private fill(m: DawArrange | null, model: Model, media: Media, local: LocalPlayState,
     gain: (t: Track) => number, livePan: Map<string, number>, linkOf: (trackId: string) => number = () => -1,
     liveVol: Map<string, number> = new Map(), live = false): SnapshotWriter {
     const sw = this.writer;
@@ -880,15 +926,19 @@ export class Engine {
     media.keep(keep);
     if (live) { this.diskSpans = spans; this.wantPages(); } else this.exportSpans = spans;
     this.warps.end(media, (key) => this.release(key));
-    if (live) this.sendStreams(m);
+    if (live && m) this.sendStreams(m);
     return sw;
   }
 
   private writer = new SnapshotWriter();
   private loadBuf = { ptr: 0, size: 0 };
   /** Hands the written snapshot to the engine in one call (ENG-123); playback skips one that didn't change. */
-  private publish(m: DawArrange, w: SnapshotWriter, mode: 0 | 1): number {
+  private publish(m: DawArrange | null, w: SnapshotWriter, mode: 0 | 1): number {
     const b = w.bytes();
+    if (!m) { // the window with no WebAssembly: the app's engine is the only one
+      if (mode === 0) { this.lastSong = b.slice(); this.sendSong(); }
+      return 0;
+    }
     if (this.loadBuf.size < b.length) {
       if (this.loadBuf.ptr) m._free(this.loadBuf.ptr);
       this.loadBuf.size = Math.max(b.length, 2 * this.loadBuf.size, 1 << 16);
@@ -914,11 +964,11 @@ export class Engine {
   /** The frame the last Play or jump started from. */
   from = 0;
   play(fromFrame: number) {
-    if (!this.mod) return;
+    if (!this.mod && !this.native) return;
     this.from = fromFrame;
     if (this.native) { this.native.play(fromFrame); this.playedAt = performance.now(); return; }
     this.cmd = { playing: true, from: fromFrame, quanta: this.quanta() };
-    this.mod._daw_play(fromFrame);
+    this.mod!._daw_play(fromFrame);
     this.playedAt = performance.now();
     this.wantPages();
   }
@@ -941,8 +991,8 @@ export class Engine {
     this.native.did(playing, at);
   }
   stop() {
-    if (!this.mod) return;
     if (this.native) { this.native.stop(); return; }
+    if (!this.mod) return;
     this.cmd = { playing: false, from: this.position(), quanta: this.quanta() };
     this.mod._daw_stop();
   }

@@ -196,14 +196,26 @@ export class Media {
   // for 2.5 s at every open of the demo (S3).
   private synth: Worker | null = null;
   private synthWaiting = new Map<string, () => void>();
+  /** Demo stems (`gen:`) kept in the app by their real hash: the app's engine finds them by that. */
+  private aliases = new Map<string, string>();
+  /** The name the app's engine knows `hash` by. */
+  nativeHash(hash: string): string { return this.aliases.get(hash) ?? hash; }
+
   private synthesize(hash: string): Promise<void> {
     if (!this.synth) {
       this.synth = new Worker(new URL("./synth-worker.ts", import.meta.url), { type: "module" });
       this.synth.onmessage = (e: MessageEvent<{ blob: string; pcm: Float32Array | null; peaks: Float32Array | null }>) => {
         const { blob, pcm, peaks } = e.data;
-        if (pcm && peaks) this.putPcm(blob, [pcm], peaks);
-        this.synthWaiting.get(blob)?.();
-        this.synthWaiting.delete(blob);
+        const done = () => {
+          if (pcm && peaks) this.putPcm(blob, [pcm], peaks);
+          this.synthWaiting.get(blob)?.();
+          this.synthWaiting.delete(blob);
+        };
+        // With no WebAssembly the app plays it: it keeps the stem by its real hash, which the song's sources name.
+        if (!this.appOnly || !pcm) return done();
+        void this.pipe.importFiles([floatWav(pcm, `${blob.slice(4)}.wav`)])
+          .then(([r]) => { if (r && !("error" in r)) this.aliases.set(blob, r.meta.hash); }, () => {})
+          .finally(done);
       };
     }
     return new Promise((done) => {
@@ -230,10 +242,31 @@ export class Media {
     this.notify(hash);
   }
 
+  /**
+   * The window with no WebAssembly (Leo 2026-11-30): the app holds and plays every file (bridge core/MediaStore.h);
+   * this page keeps only the waveform and reads samples from the app when a job needs them (pcm()).
+   */
+  appOnly = false;
+
   private async loadPcm(hash: string) {
-    const meta = await this.pipe.meta(hash);
+    let meta = await this.pipe.meta(hash);
     if (!meta) return;
     this.remember(meta);
+    if (this.appOnly) {
+      // Decoded at the device rate first (one frame's read does it), so its length is known and Native's copy is ready.
+      if (!meta.decoded.includes(RATE) && !meta.proxies.includes(RATE)) {
+        const r = await this.pipe.pcm(hash, 0, 1);
+        meta = (await this.pipe.meta(hash)) ?? meta;
+        if (!r) return;
+      }
+      const frames = meta.rate > 0 && Number.isFinite(meta.frames) ? Math.ceil((meta.frames * RATE) / meta.rate) : 0;
+      if (!frames) return;
+      this.audio.set(hash, { channels: null, count: Math.min(2, meta.channels), frames, version: (this.audio.get(hash)?.version ?? 0) + 1, app: true });
+      if (!this.waves.has(hash)) await this.loadPeaks(hash);
+      this.notify(hash);
+      this.played(hash, !meta.decoded.includes(RATE));
+      return;
+    }
     // A length the meta doesn't know (a proxy stored by an older page) reads to the end.
     const known = meta.rate > 0 && Number.isFinite(meta.frames);
     const frames = known ? Math.ceil((meta.frames * RATE) / meta.rate) : undefined;
@@ -385,7 +418,7 @@ export class Media {
       this.audio.set(m.hash, { channels: null, count: Math.min(2, m.channels), frames: m.frames, version: 1, app: true });
       await this.loadPeaks(m.hash);
       this.notify(m.hash);
-      void this.copyMade(m);
+      if (!this.appOnly) void this.copyMade(m); // with no WebAssembly the app's store reads it from Audio Files when asked
     }
     const info = this.infoOf(m.hash, m.channels, m.frames);
     for (const cb of this.addedListeners) cb(info);
@@ -476,4 +509,15 @@ export function audioLoad(media: Media, uploads: Iterable<string>, plays: Iterab
     if (s?.state === "waiting") waiting.set(s.holderName ?? "", (waiting.get(s.holderName ?? "") ?? 0) + 1);
   }
   return { up, upDone: up ? upDone / up : 1, total, here, quick, waiting };
+}
+
+/** A mono 32-bit float WAV at RATE (a demo stem handed to the app). */
+function floatWav(pcm: Float32Array, name: string): File {
+  const data = pcm.length * 4, b = new ArrayBuffer(44 + data), v = new DataView(b);
+  const tag = (o: number, t: string) => { for (let i = 0; i < 4; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  tag(0, "RIFF"); v.setUint32(4, 36 + data, true); tag(8, "WAVE"); tag(12, "fmt "); v.setUint32(16, 16, true);
+  v.setUint16(20, 3, true); v.setUint16(22, 1, true); v.setUint32(24, RATE, true); v.setUint32(28, RATE * 4, true);
+  v.setUint16(32, 4, true); v.setUint16(34, 32, true); tag(36, "data"); v.setUint32(40, data, true);
+  new Float32Array(b, 44).set(pcm);
+  return new File([b], name, { type: "audio/wav" });
 }
