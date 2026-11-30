@@ -767,6 +767,17 @@ with the keys down the left, the bars along the top and each note's velocity
 underneath. Agents can write notes too, through the same project file, and
 you refine them here.
 
+**See the part at a glance.** On the timeline a MIDI clip is a dark shade of
+its track's color, its notes in the color itself and spread over the clip's
+height, so a kick pattern, a bass line and a chord part read apart before you
+open them. Soft notes are faint and hard ones full, so accents and builds
+show. A dotted line with small notches marks each place the clip's loop starts
+over, and a name too long for the clip wraps onto a second line instead of
+being cut. Selected time turns light blue with the notes dark, as on audio
+clips.
+
+![MIDI clips on the timeline: notes in each track's color, a velocity build in Build kick and Build roll, loop marks in the hats](images/midi-clips.png)
+
 **Play it on the instruments you own.** Add a plug-in instrument to a MIDI
 track, the same way you add an effect: in its Track View, **Add Plug-in**
 lists your instruments first (Audio Units, VST3 and CLAP instruments, through the

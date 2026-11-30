@@ -851,6 +851,11 @@ follow, add one line here in the same PR.
   Steinberg's MIT SDK, CLAP; no JUCE). Search, chains, racks, params and UI
   live in the browser. **Pairing is the only trust step: no per-plug-in load
   prompt.** Plug-in favorites are five Live-style colored collections.
+- MIDI clips on the timeline (Leo 2026-11-30, look 2 of the MIDI clip page plus 3-6): a dark shade of the track
+  color under the name bar with the notes in the track color (Bitwig/Logic), the clip's own pitch range filling the
+  body (rows up to 8 px), notes as strong as their velocity, a dotted line with notches where the loop (`ml`) starts
+  over, a name too long wrapping to more name-bar lines (MIDI clips; the hit test reads `DrawClip.head`), and a 1 px
+  gap at every clip's start so touching clips read apart (audio too). Audio clips keep look D.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color
   with a darker waveform. A peak rim under 4 px round the RMS isn't drawn
   (the RMS fills to the peak; Leo 2026-10-29 "drop" the grey outline).

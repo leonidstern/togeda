@@ -2020,10 +2020,16 @@ function sceneNow(): Scene {
     const p = theirs.get(key);
     return p && !mine.has(key) ? { text: p.user, color: PEOPLE[p.colorIdx % 12] } : null;
   };
-  /** A MIDI clip's notes as they sit on the timeline (its loop repeated), for drawing. */
-  const midiDraw = (c: Clip, span: Span) => {
-    const fpt = model.midiFramesPerTick(), o = span.o / fpt;
-    return playedIn(c, o, o + span.n / fpt).filter((n) => !n.off).map((n) => ({ s: span.s + Math.max(n.t, o) - o, e: span.s + Math.min(n.t + n.d, o + span.n / fpt) - o, p: n.p }));
+  /** A MIDI clip's notes as they sit on the timeline (its loop repeated), and where its loop starts over, for drawing. */
+  const midiDraw = (c: Clip, span: Span): Pick<DrawClip, "notes" | "repeats"> => {
+    const fpt = model.midiFramesPerTick(), o = span.o / fpt, end = o + span.n / fpt;
+    const notes = playedIn(c, o, end).filter((n) => !n.off).map((n) => ({ s: span.s + Math.max(n.t, o) - o, e: span.s + Math.min(n.t + n.d, end) - o, p: n.p, v: n.v }));
+    const repeats: number[] = [];
+    if (c.ml && c.ml[1] > 0) {
+      const [ls, ll] = c.ml;
+      for (let t = ls + Math.max(1, Math.floor((o - ls) / ll) + 1) * ll; t < end && repeats.length < 4096; t += ll) if (t > o) repeats.push(span.s + t - o);
+    }
+    return { notes, repeats };
   };
   const wave = (c: Clip, s: number) => {
     const w = c.blob ? media.wave(c.blob) : undefined;
@@ -2110,7 +2116,7 @@ function sceneNow(): Scene {
       color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || !!t.off || over || !!c.mute,
       pending: missing(c.blob), loading: ld, quick, alias: !!c.alias, offers: offerCount(c), wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? (usedBy.get(c.id) ?? []).filter((h) => h.e - h.s > sliver) : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && editing && (!!c.blob || !!c.notes),
-      notes: c.notes ? midiDraw(st.notesOver?.map.has(c.id) ? { ...c, notes: st.notesOver.map.get(c.id)! } : c, span) : undefined,
+      ...(c.notes ? midiDraw(st.notesOver?.map.has(c.id) ? { ...c, notes: st.notesOver.map.get(c.id)! } : c, span) : {}),
       fade: fades ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
         handles, xin: xin.has(c.id), xout: xout.has(c.id) } : undefined,
     };
@@ -2125,7 +2131,7 @@ function sceneNow(): Scene {
     if (t && row !== undefined) model.repeatSpans(root, looping.end).forEach(({ s, n }, i) => {
       const c = { ...root, span: { ...root.span, s, n } };
       out.push({ key: `${root.id}~${i}`, clipId: root.id, row, s, e: s + model.lengthTicks(c), name: root.name, color: clipLook(root, t),
-        muted: t.mute || !!t.off || !!root.mute, pending: missing(root.blob), wave: wave(c, s), ring: null, tag: null, editable: false, top: true });
+        muted: t.mute || !!t.off || !!root.mute, pending: missing(root.blob), wave: wave(c, s), ...(root.notes ? midiDraw(c, c.span) : {}), ring: null, tag: null, editable: false, top: true });
     });
   }
 
