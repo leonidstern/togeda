@@ -845,8 +845,12 @@ export class PictureTrack {
     const d = (this.el.currentTime - want) * p.rate.fps; // frames ahead
     this.drift = this.drift * 0.85 + d * 0.15;
     // A jump (a loop, a click on the ruler) seeks; small drift is pulled in by the speed, so the picture never stutters.
-    if (Math.abs(d) > 6) { this.el.currentTime = want; this.drift = 0; }
-    else this.el.playbackRate = Math.max(0.94, Math.min(1.06, 1 - d * 0.03));
+    // The speed changes only past a frame of drift, in two steps, and back at a quarter frame: every change of
+    // playbackRate restarts the browser's frame clock, and changing it each animation frame made the picture judder.
+    if (Math.abs(d) > 6) { this.el.currentTime = want; this.drift = 0; this.el.playbackRate = 1; return; }
+    const a = Math.abs(this.drift), now = this.el.playbackRate;
+    const rate = a > 3 ? 1 - Math.sign(this.drift) * 0.06 : a > 1 ? 1 - Math.sign(this.drift) * 0.02 : a < 0.25 ? 1 : now;
+    if (rate !== now) this.el.playbackRate = rate;
   }
 
   /**
