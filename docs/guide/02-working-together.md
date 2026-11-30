@@ -275,7 +275,8 @@ length.
 - **Vibe words:** double-click a section's name in the row and type a few
   words, such as "dark, dry, close". They show in purple beside it.
 - **What changes where:** double-click on a phrase line and write it, such as
-  "hats in". Each one is a small pin; its words show beside it when they fit
+  "hats in". Hold Shift to put it on that very bar, such as a fill on bar 16.
+  Each one is a small pin; its words show beside it when they fit
   before the next pin, and a click on the pin opens them. After a check, a
   change the mix didn't make turns orange and says **not heard**.
 - **The line:** drag a point up or down, or sideways onto another phrase line.
@@ -284,7 +285,10 @@ length.
   shows where it missed.
 - **Line:** pick what the line means in the header's **Line** menu:
   **Tension** (calm to intense), **Density** (sparse to busy)
-  or **Brightness** (dark to bright). Claude plans and checks the mix by the one you pick.
+  or **Brightness** (dark to bright). Each keeps its own points, so switching
+  never turns one into another. Claude plans and checks the mix by the one you
+  pick. The header says when the mix was last heard, and "changed since" once
+  you've edited after it.
 - **Phrase:** the **Phrase** menu in the header sets 4, 8, 16 or 32 bars.
   Sections, marks and selections snap to it.
 
@@ -296,12 +300,13 @@ right-click.
 ![The Plan row's menu](images/plan-menu.png)
 
 - **Ask Claude about Bars…** opens a line where you type what you want
-  there.
+  there, under what the plan already says for those bars.
   In the Togeda app the ask goes straight to Claude. While Claude works, the
   bars glow in its color and show where the edit will land. In a browser,
   the ask is a comment for **@Claude**.
-- **Lock Bars… from Claude** keeps Claude out of those bars. Its edits there
-  are refused, and only you unlock them.
+- **Lock Bars… from Claude** keeps Claude out of those bars. They're shaded
+  down every track, with a padlock above the ruler. Claude's edits there are
+  refused, and only you unlock them.
 
 ![Ask Claude about bars](images/plan-ask.png)
 

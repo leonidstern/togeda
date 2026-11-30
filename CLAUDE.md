@@ -1121,6 +1121,11 @@ follow, add one line here in the same PR.
   Brightness (Space and Novelty dropped, "can be less?") (`line` in scorePlan, `LINES` in plan.ts; header Line menu, `togeda plan --line`); `check --mix` hears
   that measure and checks the score plan's energy only for Tension. Marks are pins with words only when they fit
   (pick A), a click opens one; the row's bottom edge is a track's line (Leo: "normal track line").
+  Critics' recs 1-10 (Leo 2026-11-30, "with recs before after"): the line in Claude's color with its scale words, "build"
+  named and its value while dragging; each kind keeps its own points (`lines.<kind>`, Tension in `energy`); the Ask
+  sheet lists the plan for those bars; vibe words wrap (row 100 px); locks shaded across tracks, padlock in the
+  markers strip; phrase lines from each section's start (`phraseFloorIn`); "Heard 12:16 · changed since"; phase
+  "fall" (not "drop"); Shift marks any bar; the line and last section end at the song.
   CLI follow-up (Leo 2026-11-30, "continue"): each section's `phase` in `togeda plan`, error codes on every failed
   run (`--json` `code`, exit 2 usage, 3 not_found, 4 locked, 5 busy, 1 failed; errors.ts), `togeda schema plan|error`.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
