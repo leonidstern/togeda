@@ -483,7 +483,7 @@ export function useApp(): Ctx {
 export type LoopApi = {
   /** Open with: the clip's name, how far finding got, and the loops found, best first. */
   info(): { name: string; status: "finding" | "ready" | "error"; text: string;
-    rows: { n: number; bars: number; where: string; time: string; bpm: number; score: number; notes: string[]; tail: boolean }[] } | null;
+    rows: { n: number; bars: number; where: string; time: string; bpm: number; score: number; notes: string[]; tail: boolean; also: string }[] } | null;
   /** Loops that stretch on the timeline and plays it. */
   listen(n: number): void;
   /** Makes loop n on a new track, `times` times (one undo step); `ring`: the take plays on over each seam. */

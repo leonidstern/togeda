@@ -17,7 +17,7 @@
 
 /** Bumped when what findLoops finds changes, or what togeda-render music gives it (togeda keeps each file's loops by it;
  * 7: the tempo per stretch; 8: the seam's level heard at three lengths, its harmony, round 2's tempo). */
-export const LOOPS_VERSION = 8;
+export const LOOPS_VERSION = 9;
 /** Loop lengths tried, in bars (rec 6: jams run in 3, 6 and 12 bar phrases too). */
 export const LENGTHS = [1, 2, 3, 4, 6, 8, 12, 16];
 /** Bands for tone and tails: edges in Hz. */
@@ -76,7 +76,12 @@ export type LoopFound = {
   onHits: number;
   /** Plain words for what's wrong ("cuts a tail 4.1 dB", "crosses a section"). */
   notes: string[];
+  /** The first bars of the same loop played again elsewhere in the take (as alike as `ALIKE`), each left out of the list. */
+  also?: number[];
 };
+
+/** How alike (0-1) two places of one length must sound to count as the same loop played again (Leo 2026-11-30, "wont be spammy?"). */
+export const ALIKE = 0.8;
 
 // The FFT's tables per size (bit reversal, twiddles), made once.
 const tables = new Map<number, { rev: Uint32Array; cos: Float64Array; sin: Float64Array }>();
@@ -521,6 +526,15 @@ export function findLoops(inp: LoopInput): LoopFound[] {
   // Best first, then no near copies: a loop overlapping a better one of the same length by most of it is left out.
   const kept: LoopFound[] = [];
   for (const c of out) if (!kept.some((k) => k.bars === c.bars && Math.min(k.e, c.e) - Math.max(k.s, c.s) > 0.5 * (c.e - c.s))) kept.push(c);
+  // The same loop played again later (a steady groove's bars 5-8, 9-12, 13-16) is one loop: its best place stays,
+  // the others go into its `also`, so each row of a list is a different loop.
+  const groups: LoopFound[] = [];
+  for (const c of kept) {
+    const g = groups.find((k) => k.bars === c.bars && alike(k.bar, c.bar, c.bars) >= ALIKE);
+    if (g) (g.also ??= []).push(c.bar); else groups.push(c);
+  }
+  for (const g of groups) g.also?.sort((x, y) => x - y);
+  kept.length = 0; kept.push(...groups);
   // The seam's waveforms lined up (rec 1) for the ones anyone will look at: the end moved by up to 2 ms.
   for (const c of kept.slice(0, 80)) alignSeam(mid, rate, c);
   return kept;

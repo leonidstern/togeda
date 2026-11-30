@@ -1090,6 +1090,7 @@ const loopApi: LoopApi = {
       rows: loopState.loops.map((x, i) => ({
         n: i + 1, bars: x.bars, where: x.bars === 1 ? `Bar ${x.bar + 1}` : `Bars ${x.bar + 1}–${x.bar + x.bars}`,
         time: `${clock(x.s)}–${clock(x.e)}`, bpm: Math.round(x.bpm * 10) / 10, score: Math.round(x.score), notes: x.notes, tail: x.notes.some((t) => t.startsWith("cuts a tail")),
+        also: alsoAt(x.also),
       })),
     };
   },
@@ -1127,6 +1128,14 @@ const loopApi: LoopApi = {
  * clips, or the range, cut at every hit in each track's own audio (Quantize Audio's sensitivity) or
  * at every grid line (Snap's grid, else beats). Nothing moves; one undo step; the pieces stay selected.
  */
+/** Where else the same loop plays, in words ("also at bars 9 and 13"), or "". */
+function alsoAt(also: number[] | undefined): string {
+  if (!also?.length) return "";
+  const b = also.slice(0, 6).map((x) => x + 1), more = also.length - b.length;
+  const list = b.length === 1 ? `${b[0]}` : `${b.slice(0, -1).join(", ")}${more ? ", " + b[b.length - 1] : ` and ${b[b.length - 1]}`}`;
+  return `also at ${b.length === 1 && !more ? "bar" : "bars"} ${list}${more ? ` and ${more} more` : ""}`;
+}
+
 function separateAt(how: "transients" | "grid") {
   if (!canEdit()) return;
   const r = st.range;

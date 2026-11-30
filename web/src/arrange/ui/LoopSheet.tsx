@@ -39,7 +39,7 @@ function LoopBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof use
               <button type="button" role="radio" aria-checked={r.n === row?.n} id={`find-loop-${r.n}`} onClick={() => setPick(r.n)}
                 className="text-left bg-transparent border-0 p-0 text-text text-sm cursor-default outline-none">
                 <span>{r.n}. {r.where} · {r.bars === 1 ? "1 bar" : `${r.bars} bars`} · {r.bpm} BPM · score {r.score}</span>
-                <span className="block text-text2 text-xs">{r.time} · {r.notes.length ? r.notes.join("; ") : "clean seam"}</span>
+                <span className="block text-text2 text-xs">{r.time} · {r.notes.length ? r.notes.join("; ") : "clean seam"}{r.also ? ` · ${r.also}` : ""}</span>
               </button>
               <Push small id={`find-loop-listen-${r.n}`} onPress={() => { setPick(r.n); loops.listen(r.n); }}>Listen</Push>
             </div>

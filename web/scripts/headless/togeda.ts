@@ -2094,7 +2094,7 @@ const clock = (frames: number) => { const t = frames / RATE, m = Math.floor(t / 
 /** One candidate as a line: its bars in the recording, its time, tempo, score and what's wrong at its seam. */
 function loopLine(x: LoopFound, n: number, where?: string): string {
   const s = x.seam;
-  return `${n}  ${x.bars === 1 ? `bar ${x.bar + 1}` : `bars ${x.bar + 1}-${x.bar + x.bars}`} (${x.bars} bar${x.bars === 1 ? "" : "s"})  ${clock(x.s)}-${clock(x.e)}  ${x.bpm} BPM  score ${x.score}  repeats ${x.repeats}${where ? `  ${where}` : ""}\n` +
+  return `${n}  ${x.bars === 1 ? `bar ${x.bar + 1}` : `bars ${x.bar + 1}-${x.bar + x.bars}`} (${x.bars} bar${x.bars === 1 ? "" : "s"})  ${clock(x.s)}-${clock(x.e)}  ${x.bpm} BPM  score ${x.score}  repeats ${x.repeats}${where ? `  ${where}` : ""}${x.also?.length ? `  also at bar${x.also.length === 1 ? "" : "s"} ${x.also.map((b) => b + 1).join(", ")}` : ""}\n` +
     `   seam${x.shift ? ` (end moved ${r1((x.shift / RATE) * 1000)} ms to line up, ${Math.round(x.match * 100)}% alike)` : ""}: tail ${s.cutTailDb} dB, carry-in ${s.carryInDb} dB, level ${s.levelDb > 0 ? "+" : ""}${s.levelDb} dB, tone ${s.toneDb} dB, drift ${x.driftMs} ms  ${x.notes.length ? x.notes.join("; ") : "clean"}`;
 }
 /** A warning when most loops' bar lines miss the playing (the tempo found is wrong, or it changes). */
@@ -2103,7 +2103,7 @@ const offGridWarning = (loops: LoopFound[]) => {
   return off > loops.length / 3 ? [`WARNING: ${off} of ${loops.length} loops have kicks drifting across their beats: the tempo found may be wrong for this take, or it changes. Look at a steady part (a clip of it, or --bars), or check the tempo.`] : [];
 };
 /** A loop as JSON, its bars counted from 1 as the text says them. */
-const loopJson = (x: LoopFound, n: number, more: Record<string, unknown> = {}) => ({ n, ...x, bar: x.bar + 1, ...more });
+const loopJson = (x: LoopFound, n: number, more: Record<string, unknown> = {}) => ({ n, ...x, bar: x.bar + 1, ...(x.also ? { also: x.also.map((b) => b + 1) } : {}), ...more });
 const loopLengths = (a: Args) => a.flags.bars !== undefined ? String(a.flags.bars).split(",").map((x) => { const n = num(x, "bars"); if (!(n >= 1 && n <= 64 && Number.isInteger(n))) throw new Error(`--bars ${x}: whole bars, 1 to 64`); return n; }) : undefined;
 
 // ---------- Sounds (idea 5) ----------

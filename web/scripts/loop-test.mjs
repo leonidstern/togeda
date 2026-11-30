@@ -82,6 +82,9 @@ try {
   ok(Math.abs(list.bpm - 121.3) < 1, `tempo heard ${list.bpm} (about 121.3)`);
   const first = list.loops[0];
   ok(!!first, `loops found: ${list.loops.length}`);
+  // The same loop played again later is one row with where else it plays (Leo 2026-11-30, "wont be spammy?").
+  const playedAgain = list.loops.filter((x) => x.also?.length);
+  ok(playedAgain.length > 0 && playedAgain.every((x) => x.also.every((b) => !list.loops.some((y) => y.bars === x.bars && y.bar === b))), `repeats folded into one row (${playedAgain.length} loops played again, e.g. bar ${playedAgain[0]?.bar ?? "-"} also at ${playedAgain[0]?.also.join(", ") ?? "-"})`);
   // Bar lines on the jam's own (within 3 ms of a made bar line).
   const near = (f) => Math.min(...j.lines.map((x) => Math.abs(x - f))) < R * 0.003;
   const off = (f) => Math.round(Math.min(...j.lines.map((x) => Math.abs(x - f))) / R * 10000) / 10;
