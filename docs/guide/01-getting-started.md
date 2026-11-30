@@ -78,9 +78,12 @@ On a phone the comments sit under the mix.
 
 ![The listen view on a phone](images/listen-phone.png)
 
-The mix is the newest one sent for review (see [Review](#review)). Before
-the first, the player says **No mix yet**, and the comments and Notes work
-as usual. The Togeda app always opens the editor.
+**A fresh mix with every version.** When you save a named version in the
+Togeda app, put a project online or send it for review, the app makes the
+mix with your plug-ins and uploads it. The player plays the newest one, and
+**Listen** on a version in the Versions list plays that version's mix.
+Before the first, the player says **No mix yet**, and the comments and
+Notes work as usual. The Togeda app always opens the editor.
 
 ## Sign in
 

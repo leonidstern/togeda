@@ -51,6 +51,8 @@ export const versionsReply = z.object({
   versions: z.array(z.object({
     id: z.string(), kind: z.enum(["auto", "named", "restore"]), name: z.nullable(z.string()), note: z.nullable(z.string()),
     summary: text, at: z.number(), authors: z.array(text),
+    /** A mix the Togeda app made of it (B4), which the listen view plays. */
+    mix: z.optional(z.boolean()),
   })),
 });
 
@@ -112,7 +114,8 @@ export const reviewCreatedReply = z.object({
 /** The newest mix sent for review (GET /v1/projects/<id>/mix), for the listen view (arrange/listen.ts). */
 export const newestMixReply = z.object({
   mix: z.nullable(z.object({
-    review: z.string(), n: z.number(), label: text, version: z.nullable(z.string()), hash: z.string(), duration: z.number(),
+    // A named version's mix has no review and no v<n> (B4).
+    review: z.nullable(z.string()), n: z.nullable(z.number()), label: text, version: z.nullable(z.string()), hash: z.string(), duration: z.number(),
     peaks: text, info: z.nullable(reviewInfo), cover: z.boolean(), at: z.number(), by: text,
   })),
 });

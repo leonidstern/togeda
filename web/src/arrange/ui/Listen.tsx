@@ -119,8 +119,10 @@ export function ListenStage() {
           <h1 className="m-0 text-display font-medium leading-tight [overflow-wrap:anywhere] max-[699px]:hidden">{projectName()}</h1>
           {mix ? (
             <span id="listen-mix" className="text-sm text-text2">
-              <span className="text-text">v{mix.n}{mix.label ? ` · ${mix.label}` : ""}</span>
-              {` · sent for review ${ago(mix.at * 1000)}${mix.by ? ` by ${mix.by}` : ""} · ${clock(dur)}`}
+              {mix.n !== null
+                ? <><span className="text-text">v{mix.n}{mix.label ? ` · ${mix.label}` : ""}</span>{` · sent for review ${ago(mix.at * 1000)}`}</>
+                : <><span className="text-text">{mix.label || "Saved version"}</span>{` · mixed in the Togeda app ${ago(mix.at * 1000)}`}</>}
+              {`${mix.by ? ` by ${mix.by}` : ""} · ${clock(dur)}`}
             </span>
           ) : p.loaded && <span className="text-sm text-text2">{p.problem || "No mix yet"}</span>}
         </div>
@@ -147,7 +149,7 @@ export function ListenStage() {
           </>
         ) : p.loaded && (
           <div id="listen-none" className="rounded-2 bg-well px-4 py-8 flex flex-col items-center gap-3 text-center">
-            <span className="text-text2 max-w-[44ch]">{p.problem ? "" : "No mix yet. Send the project for review from the Togeda app, and its mix plays here for everyone in the project."}</span>
+            <span className="text-text2 max-w-[44ch]">{p.problem ? "" : "No mix yet. Save a version of the project in the Togeda app, and its mix plays here for everyone in the project."}</span>
             <div className="flex gap-2 flex-wrap justify-center">
               <Push onPress={() => editInBrowser(project())}>Edit in Browser</Push>
               <a href={appLink(project())} className={cx("h-ctl px-3 rounded-2 bg-accent text-white inline-flex items-center no-underline hover:brightness-110")}>Open in Togeda</a>

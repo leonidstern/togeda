@@ -138,9 +138,11 @@ export async function flushOutbox(): Promise<void> {
       // for Share) and calls someone else made.
       const i = items.find((x) => !(x.project && isLocalProject(x.project)) && (!x.user || x.user === me) && !held.has(lane(x)));
       if (!i) return;
+      let ok = true;
       try {
         await call(i);
       } catch (e) {
+        ok = false;
         const stuck = e instanceof ApiError && e.status === 409;
         if (stuck && Date.now() - (i.waitingSince ??= Date.now()) < WAIT_409_MS) {
           held.add(lane(i));
@@ -153,14 +155,14 @@ export async function flushOutbox(): Promise<void> {
       items = items.filter((x) => x !== i);
       await store("readwrite", (s) => s.delete(i.id)).catch(() => {});
       outboxChanged.bump();
-      sent.forEach((f) => f(i));
+      sent.forEach((f) => f(i, ok));
     }
   } finally { flushing = false; }
 }
 
-const sent = new Set<(i: OutItem) => void>();
-/** After each item goes (or is dropped): lists reload from the server. */
-export function onOutboxSent(f: (i: OutItem) => void): () => void {
+const sent = new Set<(i: OutItem, ok: boolean) => void>();
+/** After each item goes (ok) or is dropped (not ok): lists reload from the server. */
+export function onOutboxSent(f: (i: OutItem, ok: boolean) => void): () => void {
   sent.add(f);
   return () => sent.delete(f);
 }

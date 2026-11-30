@@ -505,7 +505,9 @@ can only listen or comment see just this list.
 
 - A version is saved two minutes after people stop editing, with who
   edited and when.
-- **Save Version…** saves a named version now.
+- **Save Version…** saves a named version now. In the Togeda app it also
+  makes the version's mix and uploads it, so everyone can listen to it in a
+  browser. The toolbar shows how far it is.
 - **Preview** opens an older version read-only, at the spot that was
   playing, so you can compare two versions at the same moment. **Back to
   Current** returns.

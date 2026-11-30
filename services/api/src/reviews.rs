@@ -284,6 +284,22 @@ pub async fn create(
         sqlx::Error::Database(d) if d.is_unique_violation() => ApiError(StatusCode::CONFLICT, "try again"),
         _ => e.into(),
     })?;
+    // The version it was sent from has this mix too, so Versions plays it (B4: one mix, one path).
+    if let Some(v) = &version {
+        sqlx::query(
+            "update versions set mix = decode($2, 'hex'), mix_duration = $3, mix_peaks = $4,
+                    mix_info = $5::jsonb, mix_by = $6::uuid, mix_at = now()
+             where id = $1::uuid",
+        )
+        .bind(v)
+        .bind(&req.mix)
+        .bind(req.duration)
+        .bind(&req.peaks)
+        .bind(info.to_string())
+        .bind(&me)
+        .execute(&mut *tx)
+        .await?;
+    }
     let links = insert_reviewers(&mut tx, &secret, &id, &req.reviewers, 0).await?;
     // The version must still be there at commit (reviews_version_fkey).
     tx.commit().await.map_err(|e| match &e {
@@ -385,27 +401,125 @@ pub async fn add_reviewers(
     Ok(Json(json!({ "reviewers": links })))
 }
 
-/// `GET /v1/projects/{id}/mix`: the newest mix sent for review, for the listen view
-/// (Leo 2026-11-30, "browser will be now just for listening mostly or reviewing"):
-/// anyone who can open the project hears it, viewers too. `{mix: null}` before the first.
+/// `GET /v1/projects/{id}/mix`: the newest mix, for the listen view (Leo
+/// 2026-11-30, "browser will be now just for listening mostly or reviewing"):
+/// a named version's (B4: the app makes one with each) or one sent for review,
+/// whichever came last; `?version=<id>` that version's. Anyone who can open the
+/// project hears it, viewers too. `{mix: null}` before the first.
+#[derive(Deserialize)]
+pub struct MixQuery {
+    #[serde(default)]
+    version: Option<String>,
+}
+
 pub async fn newest_mix(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(project): Path<String>,
+    Query(q): Query<MixQuery>,
 ) -> Result<Json<Value>> {
     access(&state, &headers, &project).await?;
+    if q.version.as_deref().is_some_and(|v| !is_uuid(v)) {
+        return Err(bad("bad version"));
+    }
     let text: Option<String> = sqlx::query_scalar(&format!(
-        "select json_build_object(
-           'review', r.id, 'n', r.n, 'label', r.label, 'version', r.version, 'hash', encode(r.mix, 'hex'),
-           'duration', r.duration, 'peaks', encode(r.peaks, 'base64'), 'info', r.info, 'cover', r.cover is not null,
-           'at', extract(epoch from r.created_at)::float8,
-           'by', (select {DISPLAY} from users u where u.id = r.created_by))::text
-         from reviews r where r.project = $1::uuid order by r.n desc limit 1"
+        "select x::text from (
+           select json_build_object(
+             'review', r.id, 'n', r.n, 'label', r.label, 'version', r.version, 'hash', encode(r.mix, 'hex'),
+             'duration', r.duration, 'peaks', encode(r.peaks, 'base64'), 'info', r.info, 'cover', r.cover is not null,
+             'at', extract(epoch from r.created_at)::float8,
+             'by', (select {DISPLAY} from users u where u.id = r.created_by)) as x, r.created_at as at
+           from reviews r where r.project = $1::uuid and $2::uuid is null
+           union all
+           select json_build_object(
+             'review', null, 'n', null, 'label', coalesce(v.label, ''), 'version', v.id, 'hash', encode(v.mix, 'hex'),
+             'duration', v.mix_duration, 'peaks', encode(coalesce(v.mix_peaks, ''), 'base64'),
+             'info', coalesce(v.mix_info, '{{}}'::jsonb), 'cover', false,
+             'at', extract(epoch from v.mix_at)::float8,
+             'by', (select {DISPLAY} from users u where u.id = v.mix_by)), v.mix_at
+           from versions v where v.project = $1::uuid and v.mix is not null
+             and ($2::uuid is null or v.id = $2::uuid)
+             -- A review's version with the review's own mix: the review's row says it, with its v<n>.
+             and ($2::uuid is not null or not exists (select 1 from reviews r where r.version = v.id and r.mix = v.mix))
+         ) m order by at desc limit 1"
     ))
     .bind(&project)
+    .bind(q.version.as_deref())
     .fetch_optional(state.db()?)
     .await?;
     Ok(Json(json!({ "mix": text.map(parse) })))
+}
+
+#[derive(Deserialize)]
+pub struct VersionMix {
+    mix: String,
+    duration: f64,
+    #[serde(default)]
+    peaks: Vec<u8>,
+    #[serde(default)]
+    info: Option<Value>,
+}
+
+/// `PUT /v1/projects/{id}/versions/{v}/mix`: the mix the Togeda app made of a
+/// named version (B4), uploaded and checked as a review's is. Editors only.
+pub async fn put_version_mix(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((project, version)): Path<(String, String)>,
+    Json(req): Json<VersionMix>,
+) -> Result<Json<Value>> {
+    let (me, role) = access(&state, &headers, &project).await?;
+    if !role.edits() {
+        return Err(forbidden("editors only"));
+    }
+    let me = me.ok_or(forbidden("sign in"))?;
+    if !is_uuid(&version) {
+        return Err(bad("bad version"));
+    }
+    if !is_hash(&req.mix) {
+        return Err(bad("bad hash"));
+    }
+    if !(req.duration.is_finite() && req.duration > 0.0 && req.duration < 86400.0) {
+        return Err(bad("bad duration"));
+    }
+    if req.peaks.len() > PEAKS_MAX {
+        return Err(bad("too many peaks"));
+    }
+    let info = req.info.clone().unwrap_or_else(|| json!({}));
+    if !info.is_object() || info.to_string().len() > INFO_MAX {
+        return Err(bad("bad info"));
+    }
+    let db = state.db()?;
+    let verified: bool = sqlx::query_scalar(
+        "select exists (select 1 from blob_refs r join blobs b on b.hash = r.hash
+         where r.project = $1::uuid and r.state = 'verified' and b.state = 'ready'
+           and r.hash = decode($2, 'hex'))",
+    )
+    .bind(&project)
+    .bind(&req.mix)
+    .fetch_one(db)
+    .await?;
+    if !verified {
+        return Err(ApiError(StatusCode::CONFLICT, "files not ready"));
+    }
+    let done = sqlx::query(
+        "update versions set mix = decode($3, 'hex'), mix_duration = $4, mix_peaks = $5,
+                mix_info = $6::jsonb, mix_by = $7::uuid, mix_at = now()
+         where id = $2::uuid and project = $1::uuid and kind <> 'auto'",
+    )
+    .bind(&project)
+    .bind(&version)
+    .bind(&req.mix)
+    .bind(req.duration)
+    .bind(&req.peaks)
+    .bind(info.to_string())
+    .bind(&me)
+    .execute(db)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError(StatusCode::NOT_FOUND, "no such version"));
+    }
+    Ok(Json(json!({ "ok": true })))
 }
 
 pub async fn list(

@@ -7,9 +7,10 @@
 // project; Listen in the editor's toolbar comes back here. The Togeda window
 // always opens the editor: making is the app's job.
 //
-// The mix is the newest one sent for review (GET /v1/projects/<id>/mix). Until
-// the Togeda app uploads one with each named version (B4), a project nobody
-// sent for review has none, and the view says so.
+// The mix is the newest one (GET /v1/projects/<id>/mix): the Togeda app makes
+// one with each named version, Put Online and Send for Review (B4). Versions'
+// Listen plays an older one (`?version=`). A project with neither has none,
+// and the view says so.
 
 import type * as z from "zod/mini";
 import { api } from "../account";
@@ -75,32 +76,50 @@ export class ListenPlayer {
     this.audio.addEventListener("error", () => { if (this.mix) void this.reopen(); });
   }
 
-  async load(): Promise<void> {
+  /** Counts asks, then mixes taken: only the last one asked for changes what plays. */
+  private asked = 0;
+  private serial = 0;
+  /** The newest mix, or a named version's (Versions › Listen). False when a later load took over. */
+  async load(version?: string): Promise<boolean> {
+    const ask = ++this.asked;
+    let n = this.serial;
     try {
-      const r = await api(`/v1/projects/${this.project}/mix`, { project: this.project, schema: newestMixReply });
+      const r = await api(`/v1/projects/${this.project}/mix${version ? `?version=${version}` : ""}`, { project: this.project, schema: newestMixReply });
+      if (ask !== this.asked) return false;
+      // That version has no mix (any more): whatever plays or is still loading stays.
+      if (version && !r.mix) return false;
+      n = ++this.serial;
+      if (this.mix) { this.audio.pause(); this.audio.removeAttribute("src"); }
+      this.problem = "";
+      this.resume = null;
       this.mix = r.mix;
       if (r.mix) {
         const b = atob(r.mix.peaks);
         this.peaks = Float32Array.from(b, (c) => c.charCodeAt(0) / 255);
         const url = await this.pipe.streamUrl(r.mix.hash);
+        if (n !== this.serial) return false;
         if (url) this.audio.src = url;
         else this.problem = "The mix can't be played: it isn't readable for you.";
       }
     } catch (e) {
+      if (ask !== this.asked || n !== this.serial) return false;
       console.warn("listen mix", e);
       this.problem = "Couldn't load the mix. Check your connection and reload the page.";
     }
     this.loaded = true;
     this.changed.bump();
+    return true;
   }
 
   private reopenAt = 0;
   private async reopen(): Promise<void> {
     if (!this.mix || Date.now() - this.reopenAt < 10_000) return; // once in a while, not a loop on a file that can't play
     this.reopenAt = Date.now();
+    const n = this.serial, hash = this.mix.hash;
+    const url = await this.pipe.streamUrl(hash).catch(() => null);
+    if (!url || n !== this.serial) return; // another mix was picked meanwhile
     this.resume = { t: this.audio.currentTime, play: false };
-    const url = await this.pipe.streamUrl(this.mix.hash).catch(() => null);
-    if (url) this.audio.src = url;
+    this.audio.src = url;
   }
 
   duration(): number { return this.mix?.duration ?? 0; }

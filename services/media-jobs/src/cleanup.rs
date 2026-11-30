@@ -205,7 +205,8 @@ impl Jobs {
 
         let unused = "unref_since < now() - make_interval(days => $1)
              and not exists (select 1 from blob_refs r where r.hash = b.hash)
-             and not exists (select 1 from reviews v where v.mix = b.hash or v.picture = b.hash)";
+             and not exists (select 1 from reviews v where v.mix = b.hash or v.picture = b.hash)
+             and not exists (select 1 from versions v where v.mix = b.hash)";
         let mut done = 0;
         loop {
             let hashes: Vec<String> = sqlx::query_scalar(&format!(

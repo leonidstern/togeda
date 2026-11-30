@@ -949,12 +949,14 @@ pub async fn versions(
         i64,
         i64,
         Vec<String>,
+        bool,
     );
     // CD-74: auto versions older than 30 days thin to the last one per day.
     let rows: Vec<Row> = sqlx::query_as(&format!(
         "select v.id::text, v.kind, v.label, v.note, v.summary,
                 (extract(epoch from v.created_at) * 1000)::bigint, v.seq,
-                array(select {DISPLAY} from users u where u.id = any(v.authors))
+                array(select {DISPLAY} from users u where u.id = any(v.authors)),
+                v.mix is not null
          from versions v
          where v.project = $1::uuid
            and (v.kind <> 'auto' or v.created_at > now() - interval '30 days'
@@ -969,9 +971,9 @@ pub async fn versions(
     .await?;
     let out: Vec<Value> = rows
         .into_iter()
-        .map(|(id, kind, name, note, summary, at, seq, authors)| {
+        .map(|(id, kind, name, note, summary, at, seq, authors, mix)| {
             json!({ "id": id, "kind": kind, "name": name, "note": note, "summary": summary,
-                    "at": at, "seq": seq, "authors": authors })
+                    "at": at, "seq": seq, "authors": authors, "mix": mix })
         })
         .collect();
     Ok(Json(json!({ "versions": out })))
