@@ -434,6 +434,21 @@ function pcmOf(path: string): Float32Array[] {
   return out;
 }
 
+/** findBeats' stretches (togeda-render music and beats): where a tempo holds, how sure (0..1) and the next best. */
+type Stretch = { at: number; bpm: number; sure: number; rival: number };
+/** Under this a stretch is "unsure" (tempo recs round 2, Leo 2026-11-30; tempo-bench's made-up takes read 0.36 or more). */
+const UNSURE = 0.2;
+const minSec = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+/** A tempo in words: "136 BPM", "136 BPM (unsure: 87 fits almost as well)", the stretches when it changes, or free time. */
+function tempoWords(bpm: number | null, stretches: Stretch[] = []): string {
+  if (!bpm) return "free time (no steady beat)";
+  const one = (x: Stretch) => `${r1(x.bpm)} BPM${x.sure < UNSURE ? ` (unsure: ${r1(x.rival)} fits almost as well)` : ""}`;
+  // Stretches under 12 s are the joins between two tempos: left out of the words, kept in the JSON.
+  const long = stretches.filter((x, i) => (stretches[i + 1]?.at ?? Infinity) - x.at >= 12 || i === stretches.length - 1);
+  if (long.length <= 1) return long[0] ? one({ ...long[0], bpm }) : `${bpm} BPM`;
+  return long.map((x) => `${one(x)} from ${minSec(x.at)}`).join(", ");
+}
+
 /** A file's tempo from its audio (Auto-Warp's beat finder, togeda-render beats), when it's sure enough. */
 function measuredBpm(path: string): number | null {
   try { const j = renderJson(["beats", path]); if (j.bpm > 0 && j.confidence > 2) return r1(j.bpm); } catch { /* none */ }
@@ -2032,19 +2047,19 @@ async function bounce(o: Open, b: BounceOpts) {
 
 /**
  * The loops in an audio file (or in frames [from, to) of it, a clip's span), best first: the beat finder's bars
- * (togeda-render music, with its busy-track tempo check), snapped onto the hits (onsets), each 1, 2, 4 and 8 bar
+ * (togeda-render music, along its tempo per stretch), snapped onto the hits (onsets), each 1, 2, 4 and 8 bar
  * run judged at its seam (web/src/arrange/loops.ts).
  */
-type LoopsRead = { loops: LoopFound[]; bpm: number; keyAt: (frame: number) => string | null };
+type LoopsRead = { loops: LoopFound[]; bpm: number; stretches: Stretch[]; keyAt: (frame: number) => string | null };
 /**
  * The loops in a file, with music, onsets and the audio read side by side; what's found is kept by the file's path,
  * size and time and the options (~/.togeda/cache/loops), so a list and the --pick after it read once.
  */
 async function loopsIn(path: string, o: { from?: number; to?: number; lengths?: number[]; xfMs?: number; beatsPerBar?: number }): Promise<LoopsRead> {
-  type Mu = { barsAreBeats: boolean; barStarts?: number[]; beatStarts?: number[]; downbeat?: number; bpm: number; sections: { fromBar: number }[]; key?: { fromBar: number; key: string }[] };
+  type Mu = { barsAreBeats: boolean; barStarts?: number[]; beatStarts?: number[]; downbeat?: number; bpm: number; stretches?: Stretch[]; sections: { fromBar: number }[]; key?: { fromBar: number; key: string }[] };
   const [mu, on] = await Promise.all([renderJsonAsync<Mu>(["music", path], 64 << 20), renderJsonAsync<{ onsets: number[] }>(["onsets", path], 64 << 20)]);
   if (!mu.barStarts) throw new Error("loop: this togeda-render is older than togeda: cmake --build build-bridge --target togeda-render (docs/dev/agents.md)");
-  if (!mu.barsAreBeats || mu.barStarts.length < 2) throw new Error(`${basename(path)}: no steady beat found in it, so no bars to loop`);
+  if (!mu.barsAreBeats || mu.barStarts.length < 2) throw new Error(`${basename(path)}: free time (no steady beat found in it), so no bars to loop`);
   const bars = mu.barStarts, keys = mu.key ?? [];
   const keyAt = (f: number) => { let k: string | null = null; for (const x of keys) if ((bars[x.fromBar - 1] ?? Infinity) <= f) k = x.key; return k; };
   let kept: string | null = null;
@@ -2052,11 +2067,11 @@ async function loopsIn(path: string, o: { from?: number; to?: number; lengths?: 
     const st = statSync(path);
     if (!resolve(path).startsWith(resolve(tmpdir()))) kept = join(KEEP, "cache", "loops", `${createHash("sha1").update(JSON.stringify([LOOPS_VERSION, resolve(path), st.size, st.mtimeMs, o])).digest("hex")}.json`);
   } catch { /* not kept */ }
-  if (kept) { try { return { loops: JSON.parse(readFileSync(kept, "utf8")), bpm: mu.bpm, keyAt }; } catch { /* not yet */ } }
+  if (kept) { try { return { loops: JSON.parse(readFileSync(kept, "utf8")), bpm: mu.bpm, stretches: mu.stretches ?? [], keyAt }; } catch { /* not yet */ } }
   const loops = findLoops({ ch: pcmOf(path), rate: RATE, bars, beats: mu.beatStarts, downbeat: mu.downbeat, beatsPerBar: o.beatsPerBar, onsets: on.onsets,
     from: o.from, to: o.to, lengths: o.lengths, sections: mu.sections.map((x) => bars[x.fromBar - 1]).filter((f) => f !== undefined && f > 0), xfMs: o.xfMs });
   if (kept) { try { mkdirSync(dirname(kept), { recursive: true }); writeFileSync(kept, JSON.stringify(loops)); } catch { /* a full disk */ } }
-  return { loops, bpm: mu.bpm, keyAt };
+  return { loops, bpm: mu.bpm, stretches: mu.stretches ?? [], keyAt };
 }
 /** Beats to a bar: --beats, else the project's signature (6/8 is 3 beats of dotted quarters... as quarter beats: n * 4 / d), else 4. */
 const beatsOf = (a: Args, sig?: [number, number]) => {
@@ -5129,7 +5144,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
         index[resolve(f)] = { size: st.size, mtime: st.mtimeMs, opts, files: made };
       } catch (e) {
         lines.push(`${take}: ${e instanceof Error ? e.message.replace(/^[^:]*: /, "") : e}`);
-        if (/no steady beat|too short/.test(String(e))) index[resolve(f)] = { size: st.size, mtime: st.mtimeMs, opts, files: [] };
+        if (/no steady beat|free time|too short/.test(String(e))) index[resolve(f)] = { size: st.size, mtime: st.mtimeMs, opts, files: [] };
       } finally { pcmKept.delete(f); }
       if (!dry && (saved + unchanged) % 20 === 0) keep();
     }
@@ -5153,10 +5168,10 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       return `${done}\n${made}`;
     }
     const max = a.flags.max !== undefined ? num(a.flags.max, "max") : 8;
-    const { loops, bpm } = await loopsIn(file, { lengths: loopLengths(a), xfMs: a.flags.xf !== undefined ? num(a.flags.xf, "xf") : 15, beatsPerBar: beatsOf(a) });
+    const { loops, bpm, stretches } = await loopsIn(file, { lengths: loopLengths(a), xfMs: a.flags.xf !== undefined ? num(a.flags.xf, "xf") : 15, beatsPerBar: beatsOf(a) });
     const top = bestLoops(loops, max);
-    if (asJson) return text({ bpm, loops: top.map((x, i) => loopJson(x, i + 1)) });
-    return [`${basename(file)}: ${bpm} BPM, ${loops.length} loops found; best:`, ...offGridWarning(loops), ...top.map((x, i) => loopLine(x, i + 1)),
+    if (asJson) return text({ bpm, stretches, loops: top.map((x, i) => loopJson(x, i + 1)) });
+    return [`${basename(file)}: ${tempoWords(bpm, stretches)}, ${loops.length} loops found; best:`, ...offGridWarning(loops), ...top.map((x, i) => loopLine(x, i + 1)),
       `make one: togeda loop ${a.pos[0]} --import <project> --pick <n>`].join("\n") || "no loops";
   }
   if (cmd === "music") {
@@ -5183,6 +5198,8 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       tempo: changes(r.tempo as { fromBar: number; bpm: number }[], (x) => String(Math.round(x.bpm))).map((x) => `${x.bpm} BPM from bar ${x.fromBar}`),
       // Each stretch's tempo by the second it starts (every 8 bars), for a reader that times them.
       tempoAt: (r.tempo as { fromBar: number; bpm: number }[]).map((x) => ({ at: r.barStarts?.[x.fromBar - 1] !== undefined ? +(r.barStarts[x.fromBar - 1] / RATE).toFixed(2) : null, bpm: x.bpm })).filter((x) => x.at !== null),
+      // Where the tempo holds (findBeats' windows joined), how sure (0..1, under 0.2 "unsure") and the next best tempo.
+      stretches: ((r.stretches ?? []) as Stretch[]).map((x) => ({ ...x, unsure: x.sure < UNSURE })),
       sections: r.sections.map((x: { label: string; fromBar: number; toBar: number; start: number; end: number; levelDb: number }) => `${x.label}  bars ${x.fromBar}-${x.toBar}  ${x.start.toFixed(1)}-${x.end.toFixed(1)} s  ${x.levelDb} dB`),
       chords: r.chords,
     };
@@ -5202,7 +5219,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
       if (a.flags.build || a.flags["groove-to"]) throw new Error("--bars leaves out the groove and the lines: --build and --groove-to need the full read (no --bars)");
       await sectionsTo();
       if (asJson) return text({ ...out, barsOnly: true });
-      return [`${out.file}  ${out.seconds} s  ${out.bpm ?? "no steady"} BPM  key ${out.key.join(", ") || "?"}${out.tempo.length > 1 ? `  tempo ${out.tempo.join(", ")}` : ""}`,
+      return [`${out.file}  ${out.seconds} s  ${tempoWords(out.bpm, out.stretches)}  key ${out.key.join(", ") || "?"}`,
         `sections: ${out.sections.join(" · ")}`, "chords (4 bars a row):", ...rows, "(bars only: no --bars for the groove, energy, motifs, bass and top line)"].join("\n");
     }
     // The rest of the answer, added below in this order (the JSON keeps it).
@@ -5389,7 +5406,7 @@ export async function run(argv: string[], stdin?: () => string): Promise<string>
     }
     await sectionsTo();
     if (asJson) return text(out);
-    return [`${out.file}  ${out.seconds} s  ${out.bpm ?? "no steady"} BPM  key ${out.key.join(", ") || "?"}${out.tempo.length > 1 ? `  tempo ${out.tempo.join(", ")}` : ""}`,
+    return [`${out.file}  ${out.seconds} s  ${tempoWords(out.bpm, out.stretches)}  key ${out.key.join(", ") || "?"}`,
       `sections: ${out.sections.join(" · ")}`, "chords (4 bars a row):", ...rows,
       ...groove.flatMap((g) => [`groove ${g.section} (bars ${g.bars}), accents 1-9 under each:`, `  kick  ${g.kick}`, `        ${g.kickAccents}`, `  snare ${g.snare}`, `        ${g.snareAccents}`, `  hats  ${g.hats}`, `        ${g.hatsAccents}`]),
       ...(drumChanges.length ? [`drum changes: ${drumChanges.map((c) => `bar ${c.bar} ${c.what}`).join(", ")}`] : []),

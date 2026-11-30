@@ -462,6 +462,17 @@ std::string toneAndTime(const std::vector<float>& l, const std::vector<float>& r
     return ",\"bands\":[" + bands + "]" + out;
 }
 
+// findBeats' stretches as JSON: [{"at": seconds, "bpm", "sure": 0..1, "rival": the next best tempo}].
+static std::string stretchesJson(const daw::media::BeatGrid& g, double rate) {
+    std::string out;
+    char one[160];
+    for (const auto& st : g.stretches) {
+        std::snprintf(one, sizeof one, "%s{\"at\":%.2f,\"bpm\":%.1f,\"sure\":%.2f,\"rival\":%.1f}", out.empty() ? "" : ",", double(st.frame) / rate, st.bpm, st.sure, st.rivalBpm);
+        out += one;
+    }
+    return "[" + out + "]";
+}
+
 // A reference as music (Leo 2026-11-28, "do recs" for composing like a reference): its
 // beats and bars (findBeats), the chord of each bar (a chroma against major and
 // minor triads, a bass chroma for the root), its sections (where the bars'
@@ -1421,7 +1432,7 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
     for (const auto& b : bars) barStarts += (barStarts.empty() ? "" : ",") + std::to_string(b.start);
     // Every beat, and which one starts bar 1: other meters, and beat 1 chosen again by where the changes land.
     if (beat) for (const auto f : grid.beats) beatStarts += (beatStarts.empty() ? "" : ",") + std::to_string(f);
-    return std::string(head) + "\"barStarts\":[" + barStarts + "],\"beatStarts\":[" + beatStarts + "],\"downbeat\":" + std::to_string(grid.downbeat) + ",\"chords\":[" + chords + "],\"sections\":[" + sections + "],\"tempo\":[" + tempos + "],\"key\":[" + keys + "],\"groove\":[" + groove +
+    return std::string(head) + "\"barStarts\":[" + barStarts + "],\"beatStarts\":[" + beatStarts + "],\"downbeat\":" + std::to_string(grid.downbeat) + ",\"stretches\":" + (beat ? stretchesJson(grid, kRate) : std::string("[]")) + ",\"chords\":[" + chords + "],\"sections\":[" + sections + "],\"tempo\":[" + tempos + "],\"key\":[" + keys + "],\"groove\":[" + groove +
            "],\"grooveTemplate\":" + grooveTemplate + ",\"swingPercent\":" + swingOut + ",\"bass\":[" + bassNotes + "],\"top\":[" + topNotes + "],\"energy\":[" + energyOut + "],\"feel\":{" + feelOut + "},\"ear\":" + ear + "}";
 }
 
@@ -1752,15 +1763,15 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc == 3 && std::string(argv[1]) == "beats") {
-        // A file's tempo and beats (Auto-Warp's daw::media::findBeats): {"bpm","confidence","beats","downbeat"}.
+        // A file's tempo and beats (Auto-Warp's daw::media::findBeats): {"bpm","confidence","beats","downbeat","stretches"}.
         Decoded d;
         if (!decode(argv[2], d)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
         std::vector<float> inter(size_t(d.frames) * size_t(d.channels));
         for (int64_t i = 0; i < d.frames; ++i)
             for (int c = 0; c < d.channels; ++c) inter[size_t(i) * size_t(d.channels) + size_t(c)] = d.planar[size_t(c) * size_t(d.frames) + size_t(i)];
         const auto g = daw::media::findBeats(inter.data(), size_t(d.frames), uint32_t(d.channels), uint32_t(kRate));
-        std::printf("{\"bpm\":%.2f,\"confidence\":%.2f,\"beats\":%zu,\"downbeat\":%u,\"seconds\":%.3f}\n", g.bpm, g.confidence, g.beats.size(),
-                    g.downbeat, double(d.frames) / kRate);
+        std::printf("{\"bpm\":%.2f,\"confidence\":%.2f,\"beats\":%zu,\"downbeat\":%u,\"seconds\":%.3f,\"stretches\":%s}\n", g.bpm, g.confidence, g.beats.size(),
+                    g.downbeat, double(d.frames) / kRate, stretchesJson(g, kRate).c_str());
         return 0;
     }
     if (argc < 5) {

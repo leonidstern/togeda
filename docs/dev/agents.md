@@ -489,8 +489,29 @@ and 4/5 traps, off-sixteenth bass, swing, a change 136 to 110, a drift 120 to
 ~/.togeda/tempo-takes.json, `[{file, bpm}]`) adds real takes, reported only.
 Before: 6 of 9 failed; now all pass. Groove bench 0.88 / 0.96 / 0.78 clean
 (was 0.81 / 0.83 / 0.79), 0.83 / 0.86 / 0.87 busy, 0.78 / 0.74 / 0.86
-electronic; hip-hop at 96 and swung 124 now read right. Left: DnB at 174
-read half time on two of four takes.
+electronic; hip-hop at 96 and swung 124 now read right.
+
+**Tempo round 2** (Leo 2026-11-30, "recs" 1, 2, 3, 6, 9): snares and claps
+(crack 1.5-5 kHz rising with the body 150 Hz-1 kHz, loud, no kick under
+them) vote too: at half the tempo a backbeat lands on the slow beat's
+off-beats, so the double wins (drum and bass 87 → 174); where a slip is
+the beat's own triplets (swing at 2/3, a shuffle at 4/3) the snares on the
+beat pick the reading, else the prior. Level rises are taken from no more
+than 40 dB under the loud level (a kick out of digital silence rose 150 dB
+and dropped every other kick of a loop file). A file under 40 s takes the
+tempo within 1.5% that makes it 1, 2, 3, 4, 6, 8, 12 or 16 whole bars,
+exactly. `BeatGrid.stretches` (`music`'s and `beats`' `stretches`: at,
+bpm, sure 0-1, rival): sure is 1 minus the best tempo 4% or more away over
+this one, at least 0.5 where the hits settled it; under 0.2 `music` and
+`loop` say "unsure: 87 fits almost as well", stretches under 12 s (joins)
+stay out of the words, and no steady beat reads "free time". `loop`'s
+seam level is K weighted (BS.1770) over 200 ms, a beat and 1 s, the
+largest counting, and with harmony the 12 beats each side of the seam are
+held against the take's own (`seamHarmony`, under 0.8 marked;
+`LOOPS_VERSION` 8). The bench gained drum and bass, a half-time trap, a
+shuffle, a ramp inside 8 bars, bass and hats with no kick and an 8-bar loop
+file read to 0.1%: 15 of 15 (the old finder 8 of 15). Groove bench 0.87 /
+0.94 / 0.76 (drum and bass now read at 174, where its rows score lower).
 
 **CLI gaps** (Leo 2026-11-29, "do recs" 1-5 on the CLI gaps page): `route
 <t> --output <track|group|return|main>` (Output, Model.setAudioTo), `group

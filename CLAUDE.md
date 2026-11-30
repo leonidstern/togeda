@@ -982,6 +982,13 @@ follow, add one line here in the same PR.
   (local-tests; real takes from ~/.togeda/tempo-takes.json, never in the
   repo). Not taken: a tempogram (2), name hints (3), Identify Beat (5), a
   neural tracker (7), the paired FFT (8).
+  Round 2 (Leo 2026-11-30, "recs" 1, 2, 3, 6, 9): snares settle half or
+  double, loop files take whole bars, each stretch says sure or unsure (and
+  "free time"), the bench has DnB, half-time, shuffle, ramp, no-kick and
+  loop-file traps, and loop seams hear level (K weighted, 3 lengths) and
+  harmony. Not taken: chord-change beats (4), 3/4 and 6/8 (5), marking tempo
+  changes (7), beats to the sample (8), skipping the same take twice (10),
+  long takes in parts (11).
 - CLI gaps (Leo 2026-11-29, "do recs" 1-5 on the CLI gaps page): `togeda`
   does routing (route, group, vca, mix-group), the tempo map (steps, ramps,
   signatures), Commit Track, Delete Time / Insert Silence and Conform to a new

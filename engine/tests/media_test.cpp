@@ -631,6 +631,26 @@ void testBeats() {
             return 0.0;
         };
         check(std::abs(bpmNear(20) - 136) < 2 && std::abs(bpmNear(70) - 110) < 2, "beats: a tempo change is followed, 136 then 110");
+        // Round 2 (2026-11-30): drum and bass (kick on 1 and the and of 2, a snare on 2 and 4) reads at 174, not
+        // half; a file of 8 whole bars at 133 reads exactly 133, with one sure stretch.
+        const auto dnb = made(30, [](double) { return 174.0; }, [&](size_t k, double t, auto& add) {
+            if (k % 16 == 0 || k % 16 == 10) add(t, 0.6, 50, 0.08, 0.25);
+            if (k % 8 == 4) { add(t, 0.25, 200, 0.04, 0.15); for (int hz = 1700; hz < 5000; hz += 431) add(t, 0.06, hz, 0.03, 0.12); }
+            if (k % 2 == 0) add(t, 0.03, 7000, 0.005, 0.02);
+        });
+        const BeatGrid d = findBeats(dnb.data(), dnb.size() / 2, 2, rate);
+        check(std::abs(d.bpm - 174) < 3, "beats: drum and bass's backbeat keeps it at 174, not 87");
+        std::vector<float> loop(size_t(2 * rate * 60.0 / 133 * 32), 0.0f);
+        for (size_t k = 0; k < 128; ++k) {
+            const size_t f0 = size_t(double(k) * 60.0 / 133 / 4 * rate);
+            for (size_t i = 0; i < size_t(0.25 * rate) && 2 * (f0 + i) + 1 < loop.size(); ++i) {
+                const double v = (k % 4 == 0 ? 0.6 * std::sin(2 * kPi * 50 * double(i) / rate) * std::exp(-double(i) / (0.08 * rate)) : 0) +
+                                 (k % 2 == 1 && i < 960 ? 0.05 * std::sin(2 * kPi * 7000 * double(i) / rate) * std::exp(-double(i) / 240.0) : 0);
+                loop[2 * (f0 + i)] += float(v), loop[2 * (f0 + i) + 1] += float(v);
+            }
+        }
+        const BeatGrid lp = findBeats(loop.data(), loop.size() / 2, 2, rate);
+        check(std::abs(lp.bpm - 133) < 0.01 && lp.stretches.size() == 1 && lp.stretches[0].sure >= 0.2, "beats: a loop file of 8 whole bars reads exactly 133, sure");
     }
     std::vector<float> hum(size_t(2 * 48000 * 20));
     for (size_t i = 0; i < hum.size() / 2; ++i) hum[2 * i] = hum[2 * i + 1] = 0.3f * float(std::sin(2 * kPi * 220 * double(i) / 48000));

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The tempo finder's bench (Leo 2026-11-29, tempo recs 1, 4, 6; local-tests, about 30 s, silent). Made-up takes
+// The tempo finder's bench (Leo 2026-11-29, tempo recs 1, 4, 6; round 2 2026-11-30; local-tests, about 30 s, silent). Made-up takes
 // with a known tempo: the traps that fooled it on real takes (a part every 5 sixteenths reads 4/5 of the tempo, a
 // pad every 1.5 beats 2/3 of it), off-sixteenth bass, swing, a tempo change, a slow drift, no drums. Each is read by
 // `togeda music` (the same finder as Auto-Warp, `sounds` and `loop`) and must come within 2% of the tempo played,
@@ -33,7 +33,7 @@ function wav(path, L, Rr) {
  * A take: `tempo(sec)` in BPM, `secs` long; `parts(at, add)` gets each sixteenth (its index from the start and
  * its frame) and adds sounds. The sixteenths follow the tempo as it changes.
  */
-function take(secs, tempo, parts, seed = 1) {
+function take(secs, tempo, parts, seed = 1, start = 0.25) {
   const n = Math.round(secs * R), L = new Float32Array(n), Rr = new Float32Array(n);
   let s = seed;
   const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
@@ -48,8 +48,8 @@ function take(secs, tempo, parts, seed = 1) {
     rnd,
   };
   // The sixteenths: each a quarter of the beat the tempo gives where it starts.
-  let t = 0.25, k = 0;
-  while (t < secs - 0.5) { parts(k, t * R, snd); t += 60 / tempo(t) / 4; k++; }
+  let t = start, k = 0;
+  while (t < secs - (start ? 0.5 : 0.001)) { parts(k, t * R, snd); t += 60 / tempo(t) / 4; k++; }
   return [L, Rr];
 }
 const CH = [[220, 277.2, 329.6], [196, 246.9, 293.7], [174.6, 220, 261.6], [164.8, 207.7, 246.9]];
@@ -75,6 +75,17 @@ const CASES = [
     const beat = (60 / 96) * R; if (k % 4 === 0) s.kick(f); if (k % 8 === 4) s.snare(f); if (k % 2 === 0) s.hat(f, 0.07); if (k % 4 === 2) s.hat(f + beat * 0.08, 0.05); }) },
   { name: "tempo change 136 → 110", tempo: [[0, 136], [60, 110]], make: () => take(120, (t) => (t < 60 ? 136 : 110), (k, f, s) => { four(k, s, f, { snare: true }); if (k % 8 === 6) s.bass(f, 55, 0.1); }) },
   { name: "drift 120 → 128", tempo: [[0, 120], [75, 124], [120, 126.4]], drift: true, make: () => take(150, (t) => 120 + (8 * t) / 150, (k, f, s) => { four(k, s, f, { snare: true }); }) },
+  // Round 2 (Leo 2026-11-30, "recs" 6): drum and bass, its kick on 1 and the and of 2 with the snare on 2 and 4
+  // (read 87, half, before the snare's vote); a half-time trap beat (the snare only on 3, hats in 8ths); a shuffle
+  // (hats on each beat's first and last triplet); a ramp inside 8 bars, then held; bass and hats with no kick.
+  { name: "drum and bass", bpm: 174, make: () => take(30, () => 174, (k, f, s) => { if (k % 16 === 0 || k % 16 === 10) s.kick(f); if (k % 8 === 4) s.snare(f); if (k % 2 === 0) s.hat(f, 0.05); if (k % 32 === 0) s.bass(f, 41, 0.6, 0.3); }) },
+  { name: "half-time trap", bpm: 140, make: () => take(40, () => 140, (k, f, s) => { if (k % 32 === 0 || k % 32 === 11 || k % 32 === 22) s.kick(f); if (k % 16 === 8) s.snare(f); if (k % 2 === 0) s.hat(f, 0.05); }) },
+  { name: "shuffle", bpm: 100, make: () => take(40, () => 100, (k, f, s) => {
+    const beat = (60 / 100) * R; if (k % 4 === 0) { s.kick(f, k % 8 === 0 ? 0.7 : 0.4); s.hat(f, 0.06); s.hat(f + beat * 2 / 3, 0.05); } if (k % 8 === 4) s.snare(f); if (k % 4 === 0 && k % 16 !== 0) s.bass(f + beat * 2 / 3, 55, 0.12, 0.3); }) },
+  { name: "ramp in 8 bars", tempo: [[8, 125], [40, 130]], drift: true, make: () => take(60, (t) => (t < 16 ? 120 + (10 * t) / 16 : 130), (k, f, s) => { four(k, s, f, { snare: true }); }) },
+  { name: "bass and hats, no kick", bpm: 122, make: () => take(40, () => 122, (k, f, s) => { if (k % 4 === 0 || k % 16 === 6) s.bass(f, k % 32 < 16 ? 55 : 49, 0.15, 0.5); if (k % 2 === 1) s.hat(f, 0.07); if (k % 4 === 2) s.hat(f, 0.03); }) },
+  // A loop file cut to 8 whole bars at 133 (rec 2): read exactly, to 0.1%.
+  { name: "8-bar loop file", bpm: 133, exact: true, make: () => take((60 / 133) * 32, () => 133, (k, f, s) => { four(k, s, f, { snare: true }); if (k % 5 === 0) s.stab(f, chordAt(k), 0.2, 0.12); }, 3, 0) },
   { name: "no drums (chords every bar)", bpm: 90, soft: true, make: () => take(60, () => 90, (k, f, s) => { if (k % 16 === 0) s.swell(f, chordAt(k, 16), (60 / 90) * 4, 0.07); if (k % 4 === 0) s.bass(f, 55, 0.3, 0.2); }) },
 ];
 
@@ -105,7 +116,7 @@ try {
       good = got.every((x) => x.got && near(x.got, x.want) || (c.drift && x.got && Math.abs(x.got - x.want) <= x.want * 0.03));
       said = got.map((x) => `${x.got ?? "-"} (${x.want})`).join(", ");
     } else {
-      good = m.bpm !== null && near(m.bpm, want);
+      good = m.bpm !== null && (c.exact ? Math.abs(m.bpm - want) <= want * 0.001 : near(m.bpm, want));
       said = `${m.bpm ?? "no beat"}`;
     }
     if (!good && !c.soft) failed++;

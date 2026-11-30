@@ -9,15 +9,15 @@
 // what led into s. So each seam is judged by comparing the recording's own audio around both bar lines:
 //   cut tail   sound still ringing at e that the start doesn't have (a cut-off reverb, a held chord), in dB
 //   carry-in   sound at s left over from before it (a tail without its cause), in dB
-//   level      the last beat against the beat before s, in dB
+//   level      the end against what leads into s in the take, K weighted, over 200 ms, a beat and 1 s, in dB
 //   tone       their spectra apart, in dB a band
 //   click      the jump between the last sample and the first, against the audio's own steps there
 // and, over the loop, how steady the tempo is (drift) and how much the next loop's length sounds like it (repeats,
 // a phrase the player came back to).
 
 /** Bumped when what findLoops finds changes, or what togeda-render music gives it (togeda keeps each file's loops by it;
- * 7: the tempo per stretch). */
-export const LOOPS_VERSION = 7;
+ * 7: the tempo per stretch; 8: the seam's level heard at three lengths, its harmony, round 2's tempo). */
+export const LOOPS_VERSION = 8;
 /** Loop lengths tried, in bars (rec 6: jams run in 3, 6 and 12 bar phrases too). */
 export const LENGTHS = [1, 2, 3, 4, 6, 8, 12, 16];
 /** Bands for tone and tails: edges in Hz. */
@@ -67,6 +67,8 @@ export type LoopFound = {
   driftMs: number;
   /** The first bar's chord against the bar the take played after the loop's end (0-1; 1 when unpitched). */
   chordMatch: number;
+  /** The harmony around the seam against the take's own there (0-1, cosine over 12 beats each side; 1 without harmony). */
+  seamHarmony: number;
   /** The seam's waveforms alike after the end was moved (by `shift` frames) to line them up, -1 to 1. */
   match: number;
   shift: number;
@@ -209,7 +211,23 @@ export function chooseDownbeat(mid: Float32Array, rate: number, beats: number[],
 }
 
 const db = (x: number) => 10 * Math.log10(x + 1e-12);
-/** A level reader: the mean square over any span in O(1), from running sums of the mid channel's squares. */
+/**
+ * The mid channel weighted as ears hear loudness (BS.1770's K weighting: a shelf up above about 1.5 kHz, the low
+ * end rolled off under 100 Hz), at 48 kHz; other rates stay as they are.
+ */
+function kWeighted(mid: Float32Array, rate: number): Float32Array {
+  if (rate !== 48000) return mid;
+  const out = new Float32Array(mid.length);
+  const st = [[1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585], [1, -2, 1, -1.99004745483398, 0.99007225036621]];
+  let src: Float32Array = mid;
+  for (const [b0, b1, b2, a1, a2] of st) {
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < src.length; i++) { const x = src[i], y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; out[i] = y; }
+    src = out;
+  }
+  return out;
+}
+/** A level reader: the mean square over any span in O(1), from running sums of a channel's squares. */
 function levels(mid: Float32Array) {
   const sum = new Float64Array(mid.length + 1);
   for (let i = 0; i < mid.length; i++) sum[i + 1] = sum[i] + mid[i] * mid[i];
@@ -366,7 +384,7 @@ function midOf(ch: Float32Array[]): Float32Array {
 /** The loop candidates, best first: the best few of each length, then the rest by score. */
 export function findLoops(inp: LoopInput): LoopFound[] {
   const { ch, rate } = inp, bpb = inp.beatsPerBar ?? 4, lengths = inp.lengths ?? LENGTHS;
-  const frames = ch[0]?.length ?? 0, mid = midOf(ch), rmsDb = levels(mid);
+  const frames = ch[0]?.length ?? 0, mid = midOf(ch), rmsDb = levels(mid), heardDb = levels(kWeighted(mid, rate));
   const from = inp.from ?? 0, to = Math.min(inp.to ?? frames, frames);
   const low = lowRise(mid, rate), kicks = lowHits(low, rate);
   // Bars from the beats, beat 1 voted on (rec 5); else the bars given.
@@ -430,7 +448,16 @@ export function findLoops(inp: LoopInput): LoopFound[] {
       const body = barDb.slice(i, i + L);
       if (Math.max(...body) < Math.max(-50, loud - 30)) continue; // silence, or far quieter than the playing
       const cutTailDb = missingDb(head(i + L), head(i)), carryInDb = missingDb(head(i), head(i + L));
-      const levelDb = rmsDb(e - beat, e) - rmsDb(s - beat, s);
+      // The level into the seam against the level into the start in the take, as ears weigh it (K weighting), over
+      // 200 ms, a beat and 1 s: the largest of the three (casio's best loop dropped 3.6 dB over its last 200 ms and
+      // scored clean on the beat alone; Mac test 2026-11-29).
+      const levelDb = [0.2 * rate, beat, rate].map((x) => heardDb(e - x, e) - heardDb(Math.max(0, s - x), s)).reduce((x, y) => (Math.abs(y) > Math.abs(x) ? y : x), 0);
+      // The harmony around the seam (12 beats each side, in bars): what leads into the end against what leads into
+      // the start in the take, and what follows the start against what follows the end.
+      const around = Math.max(1, Math.round(12 / bpb));
+      const harmonyNear = (a: number, b: number) => { let c = 0, n = 0; for (let j = 0; j < around; j++) if (barChroma[a + j] && barChroma[b + j]) { c += cosine(barChroma[a + j], barChroma[b + j]); n++; } return n ? c / n : 1; };
+      const seamHarmony = tonal && i - around >= 0 && i + L + around <= barChroma.length ? Math.min(harmonyNear(i + L - around, i - around), harmonyNear(i, i + L)) : 1;
+      const harmonyOff = seamHarmony < 0.8;
       const tone = s >= beat ? toneDb(lastBeat(i + L), lastBeat(i)) : toneDb(lastBeat(i + L), bandPower(mid, s, s + beat, rate));
       // The click: the hard cut's jump against the audio's own sample steps around both edges.
       let jump = 0, step = 1e-9, steps = 0;
@@ -471,13 +498,14 @@ export function findLoops(inp: LoopInput): LoopFound[] {
       // Only a change matters: a last bar on the loop's first chord goes back to it seamlessly.
       const chordMatch = tonal && barChroma[i + L] ? cosine(barChroma[i], barChroma[i + L]) : 1;
       const newChord = chordMatch < 0.85 && cosine(barChroma[i + L - 1], barChroma[i]) < 0.85;
-      const penalty = (offGrid ? 8 : 0) + (newChord ? 3 : 0) + 2.5 * Math.max(0, cutTailDb - 0.5) + 2 * Math.max(0, carryInDb - 0.5) + 1.5 * Math.abs(levelDb) + 1.2 * tone
+      const penalty = (offGrid ? 8 : 0) + (newChord ? 3 : 0) + (harmonyOff && !newChord ? 2 : 0) + 2.5 * Math.max(0, cutTailDb - 0.5) + 2 * Math.max(0, carryInDb - 0.5) + 1.5 * Math.abs(levelDb) + 1.2 * tone
         + (click ? 4 : 0) + Math.max(0, driftMs - 5) / 4 + (crosses ? 4 : 0) + (s - W < 0 ? 1 : 0);
       const score = Math.round(100 * Math.exp(-penalty / 12) * (0.55 + 0.35 * repeats + (phrase ? 0.1 : 0)));
       const notes: string[] = [];
       if (cutTailDb > 1.5) notes.push(`cuts a tail (${r1(cutTailDb)} dB rings on past the end)`);
       if (carryInDb > 1.5) notes.push(`starts with a tail from before (${r1(carryInDb)} dB)`);
       if (Math.abs(levelDb) > 1.5) notes.push(`level jumps ${levelDb > 0 ? "down" : "up"} ${r1(Math.abs(levelDb))} dB at the seam`);
+      if (harmonyOff && !newChord) notes.push(`the harmony around its seam isn't the take's own (${Math.round(100 * seamHarmony)}% alike over 12 beats)`);
       if (tone > 4) notes.push(`tone changes at the seam (${r1(tone)} dB a band)`);
       if (click) notes.push("clicks without a crossfade");
       if (driftMs > 15) notes.push(`tempo drifts ${Math.round(driftMs)} ms a bar`);
@@ -486,7 +514,7 @@ export function findLoops(inp: LoopInput): LoopFound[] {
       if (offGrid) notes.push(`its kicks drift across its beats (${Math.round(100 * together)}% together, ${Math.round(100 * slip)}% at ${ratio(slipBy)} of the tempo, ${Math.round(((L * bpb * 60 * rate) / (e - s)) * slipBy)} BPM): the tempo found is wrong here, or it changes`);
       out.push({ bar: i, bars: L, s, e, lines: lines.slice(i, i + L + 1), bpm: Math.round(((L * bpb * 60 * rate) / (e - s)) * 100) / 100, score,
         seam: { cutTailDb: r1(cutTailDb), carryInDb: r1(carryInDb), levelDb: r1(levelDb), toneDb: r1(tone), clickDb: r1(clickDb) },
-        repeats: Math.round(repeats * 100) / 100, driftMs: r1(driftMs), chordMatch: Math.round(chordMatch * 100) / 100, match: 0, shift: 0, onHits: hitLines, notes });
+        repeats: Math.round(repeats * 100) / 100, driftMs: r1(driftMs), chordMatch: Math.round(chordMatch * 100) / 100, seamHarmony: Math.round(seamHarmony * 100) / 100, match: 0, shift: 0, onHits: hitLines, notes });
     }
   }
   out.sort((x, y) => y.score - x.score || y.bars - x.bars || x.bar - y.bar);
