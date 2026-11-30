@@ -102,7 +102,7 @@ const state = () => A.evaluate(() => ({ open: __arrange.collab().openThread, ran
 let s1 = await state();
 ok("Next Comment opens the first", s1.open === c1, JSON.stringify(s1));
 ok("and selects its bars on its track", s1.range?.s === 2 * bar && s1.range?.e === 4 * bar && s1.range?.tracks.length === 1 && s1.range.tracks[0] === ids.Drums, JSON.stringify(s1.range));
-ok("the open comment says 1 of 3", /1 of 3/.test(await A.textContent(`[data-open-thread="${c1}"] .steps`)));
+ok("the open comment says 1/3", /1\/3/.test(await A.textContent(`#pin-card [data-open-thread="${c1}"] .steps`)));
 await shot(A, "comment-next.png", "#panel");
 await A.click("[data-thread-next]");
 s1 = await state();

@@ -1035,8 +1035,7 @@ project (12 steps)", not a line for each track and plug-in it added. **Revert** 
 back to where it started. After your first edit, each agent edit has its own
 line again.
 
-The bars an agent changed are also tinted in its color on the tracks until
-you keep or revert them, so you know where to listen. An agent's edit never lands in the middle of what you're
+An agent's edit never lands in the middle of what you're
 doing: while you drag something or type, it waits until you let go.
 
 **Hear it when it's ready.** A track an agent adds plays muted for you while
