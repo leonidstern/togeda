@@ -66,6 +66,8 @@ jobs:
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless vst3,clap,test
         env:
+          # only the sample plug-ins, not ones installed on the Mac Studio's runner
+          DAW_BRIDGE_SYSTEM_PLUGINS: '0'
           DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}/vst3
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
       - run: node bridge/tests/midi-e2e.mjs build/daw-bridge-headless
@@ -242,6 +244,8 @@ jobs:
       - name: End-to-end with Apple's AUDelay and AUPeakLimiter, the VST3 sample delay and our test CLAP
         run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless au,vst3,clap,test
         env:
+          # only the sample plug-ins, not ones installed on the Mac Studio's runner
+          DAW_BRIDGE_SYSTEM_PLUGINS: '0'
           DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}/vst3
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
       - name: Scheduling bench, old priority vs real-time threads (8 tracks × 2 plug-ins, every core busy)

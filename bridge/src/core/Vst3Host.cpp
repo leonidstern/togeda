@@ -782,7 +782,8 @@ public:
 
 private:
     std::vector<std::string> modulePaths() {
-        auto paths = VST3::Hosting::Module::getModulePaths();
+        VST3::Hosting::Module::PathList paths;
+        if (systemPluginFolders()) paths = VST3::Hosting::Module::getModulePaths();
         for (const auto& dir : extraDirs_) {
             std::error_code ec;
             for (const auto& e : fs::directory_iterator(dir, ec))
