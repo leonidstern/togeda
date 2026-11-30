@@ -1038,6 +1038,12 @@ follow, add one line here in the same PR.
   AUSampler on a new MIDI track (keys 36-120, notes as long as their slices,
   the audio muted); the kit's state holds `togeda-audio:<sha256>`, never a
   path, made local by Bridge::localKit or `togeda` (sampler.ts, model `kit`).
+  Demucs ideas (Leo 2026-11-30, "recs" 1-5; no model, agents only for real
+  stems): At Transients kits name hits (Kick, Snare, Hat… on GM keys, what a
+  hit adds over what sounded before it), alike hits share a pad at their own
+  velocities (`--alike`), `togeda kit` checks the kit against the audio,
+  hits come from findHits (HPSS: findOnsets plus soft hits), and hits-bench
+  scores them on made-up drums and ~/.togeda/hits-takes.json.
 - Tempo recs (Leo 2026-11-29, "recs" 1, 4, 6 on the tempo page): `findBeats`
   reads the tempo per stretch (12 s windows, a Viterbi path, beats along the
   curve; `music` `tempoAt`), the low end's hits vote only between the pick,

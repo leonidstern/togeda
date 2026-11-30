@@ -173,19 +173,44 @@ togeda-render), cutting-e2e.mjs for the page.
 
 **Drum kits** (pick 5): `kit <p> <clips|tracks> [--hits|--every|--at]`
 slices clips (else a pad a clip) into WAVs in Audio Files and puts them in
-Apple's AUSampler on a new MIDI track, keys 36 up, with a MIDI clip playing
-them where the audio was, each note as long as its slice (AUSampler has no
-one-shot; its release is 60 s); the audio is muted. The kit's state is
-Togeda's own XML (web/src/arrange/sampler.ts: AUSampler's default as read on
-a Mac, one zone a pad) with each sound as `togeda-audio:<sha256>`; the
-project never holds a path. `togeda` puts the project folder's paths in when
-it sends the chain (`slotState`, `localKit`) and fails naming the missing
-sounds, as the app does with its own folder (Bridge::localKit, which holds
-the slot back as "failed" until the page sends it again when the sounds
-land: songFolder `onSongAudio`). What AUSampler hands back is never kept
-(model `kit`: setFxState keeps the slot's state). The page and the CLI share
-kitMake.ts. Test: web/scripts/sampler-test.mjs (the state, no Mac),
-cutting-test.mjs's kit section.
+Apple's AUSampler on a new MIDI track, with a MIDI clip playing them where
+the audio was, each note as long as its slice (AUSampler has no one-shot;
+its release is 60 s); the audio is muted. The kit's state is Togeda's own
+XML (web/src/arrange/sampler.ts: AUSampler's default as read on a Mac, one
+zone a pad) with each sound as `togeda-audio:<sha256>`; the project never
+holds a path. `togeda` puts the project folder's paths in when it sends the
+chain (`slotState`, `localKit`) and fails naming the missing sounds, as the
+app does with its own folder (Bridge::localKit, which holds the slot back as
+"failed" until the page sends it again when the sounds land: songFolder
+`onSongAudio`; `Model.trackCopyNeeds` names a kit's sounds, so the window
+writes them there). What AUSampler hands back is never kept (model `kit`:
+setFxState keeps the slot's state). Pads run 2 ms past their cut and
+crossfade with the next (`padSlice`), so back to back they are the audio
+again. The page and the CLI share kitMake.ts.
+
+Kits sort their hits (Leo 2026-11-30, "recs" 1-5 on the Demucs ideas page;
+web/src/arrange/drumSort.ts): with `--hits` (At Transients) each hit is read
+in two views, its attack and what follows (band levels of two 43 ms frames),
+less what sounded just before it (`beforeOf`: a chord or a ring under the
+hit), and named Kick, Snare, Hat, Open Hat, Tom, Cymbal or Perc from where
+its energy sits, how noisy and how long it is; names go on General MIDI's
+keys. Hits as alike as `--alike` (0.88; 1 keeps a pad a hit) with one name
+share the loudest as their pad, each note at a velocity from its level (40
+log: 127 is the pad's own level). `--every`/`--at` keep chops in order from
+key 36; no slicing names a pad a clip. On a Mac `kit` then bounces the kit
+silently and prints a check: each hit's timing (best lag within 5 ms), its
+level (first 30 ms), the whole level and the null against the audio laid
+where it sat (`--no-check` skips it). Hits come from findHits
+(engine/src/media/hpss.cpp): findOnsets' transients plus the soft hits the
+percussive layer of a harmonic-percussive split finds (sharp rises over both
+the loudest and the quietest of the 27 ms before). Find Loop's chroma keeps
+only what each bin has over its neighbours' median (the tonal part). Tests:
+web/scripts/sampler-test.mjs (state, pads), drum-sort-test.mjs (names,
+alike pads, velocities, crossfades), cutting-test.mjs's kit section,
+engine media_test (layers, soft hats), and hits-bench.mjs (local-tests):
+made-up drums with known hits and names, and your own multitracks listed in
+~/.togeda/hits-takes.json (each drum track's own hits are the truth;
+reported, never failed).
 
 **Named edits, versions and backups** (Leo 2026-11-28, "backups with agent
 edits too, versioning, smart undo"): every commit of a run is named
