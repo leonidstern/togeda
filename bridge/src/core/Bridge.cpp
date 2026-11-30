@@ -689,12 +689,14 @@ void Bridge::startScan() {
                     // Made from the last list while this format was being scanned and failed (moved, updated since):
                     // tried again now from what the scan found.
                     for (auto& [id, sp] : sessions_)
-                        for (auto& [track, ts] : sp->tracks)
+                        for (auto& entry : sp->tracks) {  // no structured binding: MSVC won't capture it (C3493)
+                            auto& ts = entry.second;
                             for (auto e = ts.errorPlugin.begin(); e != ts.errorPlugin.end();) {
                                 if (e->second.rfind(format + ":", 0) != 0) { ++e; continue; }
                                 ts.errors.erase(e->first);
                                 e = ts.errorPlugin.erase(e);
                             }
+                        }
                     publishCatalog();
                 });
             });
