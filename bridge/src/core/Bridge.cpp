@@ -616,6 +616,8 @@ void Bridge::seenLocal(const fs::path& file) {
 }
 
 void Bridge::picked(const std::vector<fs::path>& files) {
+    const auto o = openSongs_.find(songFront_);
+    const std::string front = o == openSongs_.end() ? "" : o->second.project;
     bool any = false;
     std::string last;
     for (const auto& f : files) {
@@ -631,8 +633,8 @@ void Bridge::picked(const std::vector<fs::path>& files) {
         }
         seenLocal(f);
         if (!isMovie(f) || !fs::is_regular_file(f, ec)) continue;
-        // Kept per project (the window's, when one is open), so two projects' Cut.mov stay apart.
-        last = songProject_.empty() ? u8(f.filename()) : songProject_ + "/" + u8(f.filename());
+        // Kept per project (the front tab's, when one is open), so two projects' Cut.mov stay apart.
+        last = front.empty() ? u8(f.filename()) : front + "/" + u8(f.filename());
         picked_[last] = f;
         any = true;
     }
@@ -808,13 +810,7 @@ void Bridge::onClose(Connection::Ptr c) {
         fs::remove_all(it->second.dir, ec);
         it = converts_.erase(it);
     }
-    if (songConn_ == c->id) {
-        songConn_ = 0;
-        songInbox_ = false;
-        if (songs_ && !songProject_.empty()) songs_->heartbeatEnd(songProject_);
-        songProject_.clear();
-        if (platform_.songFolder) platform_.songFolder("");
-    }
+    songEnd(c->id);
     if (nativeConn_ == c->id) nativeOff();  // the window closed: the native engine stops
     for (auto& [id, e] : exports_)          // ... and so do its exports
         if (e.conn == c->id) e.cancel->store(true);
@@ -1802,7 +1798,7 @@ bool plainName(const std::string& n) {
 
 bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json& msg) {
     if (t != "songOpen" && t != "songWrite" && t != "songReveal" && t != "songClose" && t != "songMove" && t != "songLock" &&
-        t != "songCheck" && t != "songPicture" && t != "songDownload" && t != "songPlayableCopy" && t != "songInboxDone" && t != "songRelink" && t != "songDirty" && t != "songEvent" &&
+        t != "songCheck" && t != "songPicture" && t != "songDownload" && t != "songPlayableCopy" && t != "songInboxDone" && t != "songRelink" && t != "songDirty" && t != "songEvent" && t != "songFront" &&
         t != "songAdopt" && t != "songParts" && t != "songAssemble")
         return false;
     Session& s = *sp;
@@ -1816,13 +1812,15 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         return fail("unsupported", "Only the Togeda app keeps projects in a folder.");
     const std::string project = str(msg, "project", 100);
     if (t == "songClose") {
-        if (songConn_ == s.conn->id) {
-            songConn_ = 0;
-            songInbox_ = false;
-            if (!songProject_.empty()) songs_->heartbeatEnd(songProject_);
-            songProject_.clear();
-            if (platform_.songFolder) platform_.songFolder("");
-        }
+        songEnd(s.conn->id);
+        return true;
+    }
+    // songFront {}: this page's tab came to the front (the window's tabs): save sheets offer its project's folder.
+    if (t == "songFront") {
+        songFront_ = s.conn->id;
+        const auto it = openSongs_.find(s.conn->id);
+        if (platform_.songFolder) platform_.songFolder(it == openSongs_.end() ? "" : songs_->folder(it->second.project).string());
+        if (req.is_number_integer() && req.get<int64_t>() != 0) send(s, {{"t", "songFronted"}, {"req", req}});
         return true;
     }
     if (t == "songMove") {
@@ -1850,9 +1848,10 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         // The window has it open (agents ask through the inbox, SongFolders.h): the heartbeat, and what they asked.
         // Only a page that answers the inbox says so; an older page (the app updated, the window not restarted)
         // gets no heartbeat, so agents write the file as before and the window brings it in.
-        if (songConn_ == s.conn->id && songProject_ == project && msg.contains("inbox") && msg["inbox"].is_boolean() && msg["inbox"].get<bool>()) {
-            songInbox_ = true;
-            songs_->heartbeat(project, true, songDirty_);
+        if (const auto o = openSongs_.find(s.conn->id); o != openSongs_.end() && o->second.project == project && msg.contains("inbox") &&
+            msg["inbox"].is_boolean() && msg["inbox"].get<bool>()) {
+            o->second.inbox = true;
+            songs_->heartbeat(project, true, o->second.dirty);
         }
         json inbox = json::array();
         for (const auto& it : songs_->inbox(project)) {
@@ -1879,15 +1878,15 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
     }
     //   songEvent {project, line}: one of the window's live events for agents (togeda watch --window).
     if (t == "songEvent") {
-        if (songConn_ == s.conn->id && songProject_ == project) songs_->event(project, str(msg, "line", 16384));
+        if (const auto o = openSongs_.find(s.conn->id); o != openSongs_.end() && o->second.project == project) songs_->event(project, str(msg, "line", 16384));
         return true;
     }
     //   songDirty {project, dirty}: whether the window has edits the song file doesn't (agents skip a save request
     //   when it hasn't); the heartbeat says so at once.
     if (t == "songDirty") {
-        if (songConn_ == s.conn->id && songProject_ == project) {
-            songDirty_ = msg.contains("dirty") && msg["dirty"].is_boolean() && msg["dirty"].get<bool>();
-            songs_->heartbeat(project, songInbox_, songDirty_);
+        if (const auto o = openSongs_.find(s.conn->id); o != openSongs_.end() && o->second.project == project) {
+            o->second.dirty = msg.contains("dirty") && msg["dirty"].is_boolean() && msg["dirty"].get<bool>();
+            songs_->heartbeat(project, o->second.inbox, o->second.dirty);
         }
         return true;
     }
@@ -1900,7 +1899,8 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         if (!songs_->folder(project).empty() && songs_->projectAt(dir).empty()) songs_->heartbeatEnd(project);  // the old folder's
         if (songs_->folder(project).empty() ? !songs_->adopt(project, dir, str(msg, "name", 500)) : !songs_->relink(project, dir))
             return fail("song-folder", "The project can't move to that folder.");
-        if (songConn_ == s.conn->id && songProject_ == project && platform_.songFolder) platform_.songFolder(songs_->folder(project).string());
+        if (songFront_ == s.conn->id && openSongs_.count(s.conn->id) && openSongs_[s.conn->id].project == project && platform_.songFolder)
+            platform_.songFolder(songs_->folder(project).string());
         return send(s, {{"t", "song"}, {"req", req}, {"project", project}, {"folder", songs_->folder(project).string()},
                         {"have", songs_->have(project)}, {"locked", songs_->locked(project)}}),
                true;
@@ -2086,11 +2086,10 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
             openedDir_.clear();
         const fs::path dir = songs_->open(project, str(msg, "name", 500), error);
         if (dir.empty()) return fail("song-folder", error);
-        songConn_ = s.conn->id;
-        if (!songProject_.empty() && songProject_ != project) songs_->heartbeatEnd(songProject_);
-        songProject_ = project;
-        songInbox_ = false;  // said again by its next songCheck
-        songDirty_ = true;   // until the window says it wrote
+        if (const auto o = openSongs_.find(s.conn->id); o != openSongs_.end() && o->second.project != project) songEnd(s.conn->id);
+        openSongs_[s.conn->id] = OpenSong{project};  // inbox said again by its next songCheck; dirty until the page says it wrote
+        // A page opening a project is the one in front (the window shows the tab it opens in).
+        songFront_ = s.conn->id;
         if (platform_.songFolder) platform_.songFolder(dir.string());
         return send(s, {{"t", "song"}, {"req", req}, {"project", project}, {"folder", dir.string()}, {"have", songs_->have(project)},
                         {"locked", songs_->locked(project)}}),
@@ -2493,11 +2492,11 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
             }
         }
         if (auto a = alive.lock(); !a || !*a) return;
-        onMain([this, conn, done, thread] {
+        onMain([this, conn, done, thread, project] {
             agentRuns_.erase(thread);
-            // To the asking window, else to the window's connection now (it reloaded meanwhile).
+            // To the asking page, else to the page that has the project open now (it reloaded meanwhile).
             auto it = sessions_.find(conn);
-            if (it == sessions_.end()) it = sessions_.find(songConn_);
+            if (it == sessions_.end()) it = sessions_.find(songConnOf(project));
             if (it != sessions_.end()) send(*it->second, done);
         });
     }).detach();
@@ -4052,11 +4051,32 @@ void Bridge::flushLevels() {
 }
 
 void Bridge::pokeInbox() {
-    if (!songs_ || !songConn_ || !songInbox_ || songProject_.empty()) return;
-    const size_t waiting = songs_->inboxWaiting(songProject_);
-    if (waiting && waiting != inboxSeen_)
-        if (const auto it = sessions_.find(songConn_); it != sessions_.end()) send(*it->second, {{"t", "songInboxWaiting"}, {"project", songProject_}});
-    inboxSeen_ = waiting;
+    if (!songs_) return;
+    for (auto& [conn, o] : openSongs_) {
+        if (!o.inbox || o.project.empty()) continue;
+        const size_t waiting = songs_->inboxWaiting(o.project);
+        if (waiting && waiting != o.inboxSeen)
+            if (const auto it = sessions_.find(conn); it != sessions_.end()) send(*it->second, {{"t", "songInboxWaiting"}, {"project", o.project}});
+        o.inboxSeen = waiting;
+    }
+}
+
+void Bridge::songEnd(int conn) {
+    const auto it = openSongs_.find(conn);
+    if (it == openSongs_.end()) return;
+    const std::string project = it->second.project;
+    openSongs_.erase(it);
+    if (songs_ && !project.empty() && !songConnOf(project)) songs_->heartbeatEnd(project);
+    if (songFront_ == conn) {
+        songFront_ = 0;
+        if (platform_.songFolder) platform_.songFolder("");
+    }
+}
+
+int Bridge::songConnOf(const std::string& project) const {
+    for (const auto& [conn, o] : openSongs_)
+        if (o.project == project) return conn;
+    return 0;
 }
 
 void Bridge::tick() {
@@ -4064,7 +4084,9 @@ void Bridge::tick() {
     // (its timers slowed) never looks closed to an agent.
     // An older page (the app updated, the window not restarted) says so ("inbox": false): agents write the file
     // as before and warn that the window's unsaved edits aren't in it.
-    if (songs_ && songConn_ && !songProject_.empty()) songs_->heartbeat(songProject_, songInbox_, songDirty_);
+    if (songs_)
+        for (const auto& [conn, o] : openSongs_)
+            if (!o.project.empty()) songs_->heartbeat(o.project, o.inbox, o.dirty);
     // Codes don't last: the window shows the next one. The last one is kept for a while (kLastCodeGraceMs).
     if (!pairingPaused_ && options_.fixedCode.empty() && nowMs() - codeMadeMs_ > kCodeLifetimeMs) {
         lastCode_ = code_;

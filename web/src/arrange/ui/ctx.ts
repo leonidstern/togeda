@@ -392,6 +392,8 @@ export type Ctx = {
     /** The project's name, for everyone (owners and editors). */
     /** Opens another project in this page, the browser panel staying as it is (main.tsx switchProject). */
     openProject(id: string): void;
+    /** The open project went (Move to Trash): `id` opens in its place, or in the Togeda window's tabs this tab closes. */
+    replaceProject(id: string): void;
     /** Album A2: opens that project (switching to it here) with Share's Review tab for the album in ../../albumMix.ts. */
     sendAlbumMix(id: string): void;
     renameProject(name: string): Promise<void>;

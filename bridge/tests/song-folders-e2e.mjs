@@ -263,6 +263,39 @@ try {
     await ask(app, { t: "songCheck", project: "p8", inbox: true }); // after the close, in order
     ok(!fs.existsSync(path.join(o.folder, ".togeda-window")), "closed: the heartbeat goes");
   }
+  // Project tabs (Leo 2026-11-30): each tab of the window is its own page with its own project open; every open
+  // one keeps its heartbeat, and closing one tab ends only its own.
+  {
+    const tab2 = await paired(APP, CODE);
+    const a = await ask(app, { t: "songOpen", project: "p8", name: "Agents" });
+    const b = await ask(tab2, { t: "songOpen", project: "p9", name: "Fresh" });
+    await ask(app, { t: "songCheck", project: "p8", inbox: true });
+    await ask(tab2, { t: "songCheck", project: "p9", inbox: true });
+    await new Promise((r) => setTimeout(r, 1300));
+    const beats = [a, b].map((o) => fs.existsSync(path.join(o.folder, ".togeda-window")) && JSON.parse(fs.readFileSync(path.join(o.folder, ".togeda-window"), "utf8")).inbox);
+    ok(beats[0] === true && beats[1] === true, "two tabs: both projects have a heartbeat");
+    const box = path.join(a.folder, ".togeda-inbox");
+    fs.mkdirSync(box, { recursive: true });
+    fs.writeFileSync(path.join(box, "c3.flush"), "");
+    const c = await ask(app, { t: "songCheck", project: "p8", inbox: true });
+    ok((c.inbox ?? []).some((x) => x.id === "c3"), "…an agent's ask reaches the tab behind");
+    await ask(app, { t: "songInboxDone", project: "p8", id: "c3" });
+    const front = await ask(app, { t: "songFront" });
+    ok(front.t !== "error", "songFront: the tab in front says so");
+    tab2.close();
+    await new Promise((r) => setTimeout(r, 300));
+    await ask(app, { t: "songCheck", project: "p8", inbox: true });
+    ok(!fs.existsSync(path.join(b.folder, ".togeda-window")) && fs.existsSync(path.join(a.folder, ".togeda-window")),
+      "a tab closed: its heartbeat goes, the other tab's stays");
+    const three = await paired(APP, CODE);
+    await ask(three, { t: "songOpen", project: "p8", name: "Agents" });
+    three.close();
+    await new Promise((r) => setTimeout(r, 300));
+    await ask(app, { t: "songCheck", project: "p8", inbox: true });
+    ok(fs.existsSync(path.join(a.folder, ".togeda-window")), "the same project in a page that closed: the open one keeps its heartbeat");
+    app.send({ t: "songClose", project: "p8" });
+    await ask(app, { t: "songCheck", project: "p8", inbox: true });
+  }
   // The picture an agent attached (togeda picture --attach puts it in Picture/): the window reads it by name, nothing else.
   {
     const o = await ask(app, { t: "songOpen", project: "p8", name: "Agents" });

@@ -16,9 +16,11 @@ import { isMac } from "../keys";
  */
 export const PLUGINS_HERE = inApp || devUserHere();
 
-/** account.ts devUser without importing account (which reaches document, so dawproject-test in Node broke). */
+/** account.ts devUser's read, without its import: node tests load this file, and account.ts reads the page's address. */
 function devUserHere(): boolean {
-  try { return new URLSearchParams(location.search).has("dev_user") || sessionStorage.getItem("dev_user") !== null; } catch { return false; }
+  if (typeof location === "undefined") return false;
+  if (new URLSearchParams(location.search).has("dev_user")) return true;
+  try { return sessionStorage.getItem("dev_user") !== null; } catch { return false; }
 }
 
 /** The Togeda app opens this project (togeda-bridge://open/p/<id>: bridge/src/mac/App.mm openLink, win/App.cpp handleArgs). */

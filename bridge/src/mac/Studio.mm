@@ -75,11 +75,16 @@ static NSMapTable<WKDownload*, NSArray<NSURL*>*>* gPendingDownloads;
 
 namespace {
 
-// Togeda's toolbar is the title bar (Leo 2026-11-08, "reuse topnav for app"):
+// The page draws the window's top (Leo 2026-11-08, "reuse topnav for app"):
 // the window's own bar is see-through, the page draws under it, and the
-// three window buttons sit centered in the toolbar's 52 px
-// (web/src/theme.css --spacing-toolbar), left of what the page puts there.
-constexpr CGFloat kBarHeight = 52, kButtonsLeft = 12;
+// three window buttons sit centered in its top row, the tab row's 32 px
+// (Leo 2026-11-30, project tabs: web/src/tabBar.ts), left of the tabs.
+constexpr CGFloat kBarHeight = 32, kButtonsLeft = 12;
+// Tabs that keep their page and plug-ins besides the one in front (the 2 used last); older ones fall asleep.
+constexpr NSUInteger kWarmTabs = 2;
+constexpr NSUInteger kClosedKept = 20;  // Reopen Closed Tab goes back this far
+NSString* const kTabsKey = @"TogedaTabs";
+NSString* const kFrontTabKey = @"TogedaFrontTab";
 
 NSString* json(NSDictionary* d) {
     NSData* data = [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
@@ -99,6 +104,23 @@ bool outsideScheme(NSURL* u) {
 
 }  // namespace
 
+// One project tab (Leo 2026-11-30, "tabs like in figma for projects"): its own
+// page in its own web view, as the window was before tabs. Asleep, it has no
+// page: its plug-ins and memory are free, and it opens again from its address.
+@interface TBTab : NSObject
+@property(copy) NSString* tabId;
+@property(copy) NSString* url;      // the page's address: where it opens again
+@property(copy) NSString* name;     // the project's name, as the page says
+@property(copy) NSString* project;  // its id: an open project goes to its tab
+@property(strong) WKWebView* web;   // nil while asleep
+@property(strong) WKUserScript* recovered;  // set for the one load after its process ended
+@property BOOL playing, changed;
+@property(copy) NSString* color;    // who changed it since it was last in front
+@property double used;              // when it was last in front
+@end
+@implementation TBTab
+@end
+
 @interface TBStudio () <WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate,
                         NSWindowDelegate, ASWebAuthenticationPresentationContextProviding>
 @end
@@ -109,11 +131,15 @@ bool outsideScheme(NSURL* u) {
     NSString* _token;
     __weak id<TBStudioHost> _host;
     NSWindow* _window;
-    WKWebView* _web;
+    NSView* _content;                  // holds the front tab's web view
+    NSMutableArray<TBTab*>* _tabs;     // in the tab row's order
+    TBTab* _front;
+    NSMutableArray<NSDictionary*>* _closed;  // {url, name, project}, newest last
+    NSArray<NSString*>* _pendingOpen;        // Open in Togeda before the window was made: address, project
+    dispatch_source_t _pressure;       // macOS running low on memory: tabs behind fall asleep
     ASWebAuthenticationSession* _auth;
-    NSURL* _lastURL;               // the page now: where it comes back after its process ends
-    WKUserScript* _recovered;      // set for the one load after such an end
     BOOL _closing;
+    BOOL _pageTabs;                    // the page draws the tab row (an older web build doesn't)
 }
 
 - (instancetype)initWithURL:(NSURL*)url pairingId:(NSString*)pid token:(NSString*)token host:(id<TBStudioHost>)host {
@@ -128,7 +154,8 @@ bool outsideScheme(NSURL* u) {
 
 - (BOOL)open { return _window != nil && _window.visible; }
 - (NSWindow*)window { return _window; }
-- (WKWebView*)webView { return _web; }
+- (WKWebView*)webView { return _front.web; }
+- (BOOL)pageTabs { return _pageTabs; }
 // A test run's app isn't in front (macOS won't bring it forward): its open window counts as key.
 - (BOOL)key { return _window != nil && (_window.isKeyWindow || (gStudioTest && _window.visible)); }
 
@@ -155,6 +182,70 @@ bool outsideScheme(NSURL* u) {
 }
 
 - (void)build {
+    _window = [[(gStudioTest ? TBTestWindow.class : NSWindow.class) alloc] initWithContentRect:NSMakeRect(0, 0, 1440, 900)
+                                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                                    NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
+                                                    NSWindowStyleMaskFullSizeContentView
+                                            backing:NSBackingStoreBuffered
+                                              defer:NO];
+    _window.title = @"Togeda";
+    _window.titleVisibility = NSWindowTitleHidden;
+    _window.titlebarAppearsTransparent = YES;
+    _window.releasedWhenClosed = NO;
+    _window.delegate = self;
+    _window.minSize = NSMakeSize(960, 600);
+    _window.backgroundColor = [NSColor colorWithSRGBRed:0x1e / 255.0 green:0x1e / 255.0 blue:0x1e / 255.0 alpha:1];
+    _window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
+    _window.tabbingMode = NSWindowTabbingModeDisallowed;  // Togeda's own tabs, in the page's tab row
+    _content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 1440, 900)];
+    _window.contentView = _content;
+    [_window center];
+    if (!gStudioTest) [_window setFrameAutosaveName:[TBAppBasics windowAutosaveName]];  // its place per screen setup; a test run leaves the person's window where it is
+    [self placeButtons];
+    // The tabs open last time, the one in front awake and the rest asleep until clicked; a test run or
+    // headless agents always start with one tab.
+    _tabs = [NSMutableArray new];
+    _closed = [NSMutableArray new];
+    NSArray* saved = gStudioTest || tbHeadless() ? nil : [NSUserDefaults.standardUserDefaults arrayForKey:kTabsKey];
+    for (id x in saved) {
+        if (![x isKindOfClass:NSDictionary.class] || ![x[@"url"] isKindOfClass:NSString.class]) continue;
+        NSURL* u = [NSURL URLWithString:x[@"url"]];
+        if (!u || ![[NSString stringWithFormat:@"%@://%@:%@", u.scheme, u.host, u.port] isEqualToString:self.origin]) continue;
+        TBTab* t = [self newTab:x[@"url"]];
+        t.name = [x[@"name"] isKindOfClass:NSString.class] ? x[@"name"] : @"";
+        t.project = [x[@"project"] isKindOfClass:NSString.class] ? x[@"project"] : @"";
+        [_tabs addObject:t];
+    }
+    if (!_tabs.count) [_tabs addObject:[self newTab:_url.absoluteString]];
+    NSInteger front = [NSUserDefaults.standardUserDefaults integerForKey:kFrontTabKey];
+    [self bringToFront:_tabs[front >= 0 && front < (NSInteger)_tabs.count && saved ? front : 0]];
+    if (_pendingOpen) [self openTab:_pendingOpen[0] project:_pendingOpen[1]];
+    _pendingOpen = nil;
+    // macOS short of memory: the tabs behind fall asleep, oldest first (all of them when it's critical).
+    _pressure = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
+                                       DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL, dispatch_get_main_queue());
+    __weak TBStudio* weakSelf = self;
+    dispatch_source_set_event_handler(_pressure, ^{
+      TBStudio* s = weakSelf;
+      if (!s || !s->_pressure) return;
+      const bool critical = dispatch_source_get_data(s->_pressure) & DISPATCH_MEMORYPRESSURE_CRITICAL;
+      [s sleepTabsKeeping:critical ? 0 : 1];
+    });
+    dispatch_resume(_pressure);
+}
+
+- (TBTab*)newTab:(NSString*)url {
+    TBTab* t = [TBTab new];
+    t.tabId = NSUUID.UUID.UUIDString;
+    t.url = url;
+    t.name = @"";
+    t.project = @"";
+    return t;
+}
+
+// A tab's page: a web view of its own, with its own scripts (so one tab's
+// recovery flag never reaches another's load).
+- (WKWebView*)makeWebView {
     WKWebViewConfiguration* cfg = [WKWebViewConfiguration new];
     cfg.websiteDataStore = gStudioTest.store ?: WKWebsiteDataStore.defaultDataStore;  // the page's songs and audio stay between launches
     cfg.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
@@ -168,13 +259,31 @@ bool outsideScheme(NSURL* u) {
     [ucc addScriptMessageHandler:self name:@"togeda"];
     [self addScripts:ucc];
     cfg.userContentController = ucc;
-    [self buildWindowWith:cfg];
+    TBWebView* web = [[TBWebView alloc] initWithFrame:_content.bounds configuration:cfg];
+    __weak id<TBStudioHost> dropHost = _host;
+    web.dropped = ^(NSArray<NSURL*>* urls) {  // files dropped on the page: the app can copy them from disk (rec 17)
+      [dropHost studioPicked:urls];
+    };
+    web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    web.navigationDelegate = self;
+    web.UIDelegate = self;
+    web.allowsMagnification = NO;
+    web.allowsBackForwardNavigationGestures = NO;
+    // Safari's Develop menu reaches the page only in local builds, or after
+    // `defaults write com.leonidstern.dawbridge TogedaInspector -bool YES`.
+    if (@available(macOS 13.3, *))
+        web.inspectable = DAW_BRIDGE_BUILD_NUMBER == 0 || [NSUserDefaults.standardUserDefaults boolForKey:@"TogedaInspector"];
+    [web setValue:@NO forKey:@"drawsBackground"];  // no white flash before the page's dark background
+    return web;
 }
 
 // Togeda's own user scripts, then a test's (gStudioTest.scripts).
 - (void)addScripts:(WKUserContentController*)ucc {
     // Before the page's first paint: it leaves room for the window buttons (web/src/app.ts).
-    [ucc addUserScript:[[WKUserScript alloc] initWithSource:@"document.documentElement.classList.add('in-app')"
+    // `in-tabs`: this app keeps projects in tabs, and the page draws their row (web/src/tabBar.ts).
+    NSString* classes = (_window.styleMask & NSWindowStyleMaskFullScreen) ? @"document.documentElement.classList.add('in-app','in-tabs','full-screen')"
+                                                                         : @"document.documentElement.classList.add('in-app','in-tabs')";
+    [ucc addUserScript:[[WKUserScript alloc] initWithSource:classes
                                               injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                            forMainFrameOnly:YES]];
     // The window's own pairing (Bridge::appPairing), where the page keeps a
@@ -201,47 +310,238 @@ bool outsideScheme(NSURL* u) {
 }
 
 - (void)reloadScripts {
-    WKUserContentController* ucc = _web.configuration.userContentController;
+    WKUserContentController* ucc = _front.web.configuration.userContentController;
     [ucc removeAllUserScripts];
     [self addScripts:ucc];
 }
 
-- (void)buildWindowWith:(WKWebViewConfiguration*)cfg {
-    _web = [[TBWebView alloc] initWithFrame:NSMakeRect(0, 0, 1440, 900) configuration:cfg];
-    __weak id<TBStudioHost> dropHost = _host;
-    ((TBWebView*)_web).dropped = ^(NSArray<NSURL*>* urls) {
-      [dropHost studioPicked:urls];
-    };
-    _web.navigationDelegate = self;
-    _web.UIDelegate = self;
-    _web.allowsMagnification = NO;
-    _web.allowsBackForwardNavigationGestures = NO;
-    // Safari's Develop menu reaches the page only in local builds, or after
-    // `defaults write com.leonidstern.dawbridge TogedaInspector -bool YES`.
-    if (@available(macOS 13.3, *))
-        _web.inspectable = DAW_BRIDGE_BUILD_NUMBER == 0 || [NSUserDefaults.standardUserDefaults boolForKey:@"TogedaInspector"];
-    [_web setValue:@NO forKey:@"drawsBackground"];        // no white flash before the page's dark background
+// ---------- Tabs (Leo 2026-11-30, "tabs like in figma for projects") ----------
+//
+// Each tab is its own page, so a project in a tab is exactly the window
+// before tabs. Only the front tab is in the window: it plays and has the
+// keyboard. The page draws the tab row (web/src/tabBar.ts) from the list the
+// app sends every page ("tabs", with `me`); what a tab shows comes from its
+// page ("tabInfo"). The front tab and the kWarmTabs used last keep their
+// page and plug-ins; older ones fall asleep (their page closes, so their
+// plug-ins and memory go) and open again from their address when clicked.
 
-    _window = [[(gStudioTest ? TBTestWindow.class : NSWindow.class) alloc] initWithContentRect:NSMakeRect(0, 0, 1440, 900)
-                                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                                                    NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
-                                                    NSWindowStyleMaskFullSizeContentView
-                                            backing:NSBackingStoreBuffered
-                                              defer:NO];
-    _window.title = @"Togeda";
-    _window.titleVisibility = NSWindowTitleHidden;
-    _window.titlebarAppearsTransparent = YES;
-    _window.releasedWhenClosed = NO;
-    _window.delegate = self;
-    _window.minSize = NSMakeSize(960, 600);
-    _window.backgroundColor = [NSColor colorWithSRGBRed:0x1e / 255.0 green:0x1e / 255.0 blue:0x1e / 255.0 alpha:1];
-    _window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
-    _window.tabbingMode = NSWindowTabbingModeDisallowed;
-    _window.contentView = _web;
-    [_window center];
-    if (!gStudioTest) [_window setFrameAutosaveName:[TBAppBasics windowAutosaveName]];  // its place per screen setup; a test run leaves the person's window where it is
-    [self placeButtons];
-    [_web loadRequest:[NSURLRequest requestWithURL:_url]];
+- (TBTab*)tabOf:(WKWebView*)w {
+    for (TBTab* t in _tabs)
+        if (t.web == w) return t;
+    return nil;
+}
+- (TBTab*)tabWithId:(id)tabId {
+    if (![tabId isKindOfClass:NSString.class]) return nil;
+    for (TBTab* t in _tabs)
+        if ([t.tabId isEqualToString:tabId]) return t;
+    return nil;
+}
+
+- (void)wake:(TBTab*)t {
+    if (t.web) return;
+    t.web = [self makeWebView];
+    NSURL* u = [NSURL URLWithString:t.url] ?: _url;
+    [t.web loadRequest:[NSURLRequest requestWithURL:u]];
+}
+
+// The tab comes to the front: its page in the window (woken if asleep), the one before behind it.
+- (void)bringToFront:(TBTab*)t {
+    if (!t) return;
+    t.used = NSDate.timeIntervalSinceReferenceDate;
+    t.changed = NO;
+    t.color = nil;
+    if (t == _front && t.web.superview) return;
+    TBTab* was = _front;
+    _front = t;
+    [self wake:t];
+    t.web.frame = _content.bounds;
+    [_content addSubview:t.web];
+    if (was.web && was != t) [was.web removeFromSuperview];
+    if (_window) [_window makeFirstResponder:t.web];
+    _window.title = t.name.length ? t.name : @"Togeda";
+    [self tabsChanged];
+    [self sleepTabsKeeping:kWarmTabs];
+}
+
+// Tabs behind beyond the `keep` used last fall asleep, oldest first; one that's exporting, recording or has an agent
+// working (the page's busy list) stays awake.
+- (void)sleepTabsKeeping:(NSUInteger)keep {
+    NSArray<TBTab*>* behind = [[_tabs filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(TBTab* t, NSDictionary*) {
+                                  return t != self->_front && t.web != nil;
+                                }]] sortedArrayUsingComparator:^NSComparisonResult(TBTab* a, TBTab* b) {
+      return a.used > b.used ? NSOrderedAscending : a.used < b.used ? NSOrderedDescending : NSOrderedSame;
+    }];
+    for (NSUInteger i = keep; i < behind.count; i++) {
+        TBTab* t = behind[i];
+        __weak TBStudio* weakSelf = self;
+        [self busyOf:t.web then:^(NSArray<NSString*>* busy) {
+          if (busy.count) return;
+          [weakSelf flush:t.web then:^{
+            TBStudio* s = weakSelf;
+            if (!s || t == s->_front || !t.web) return;
+            [s drop:t.web];
+            t.web = nil;
+            [s tabsChanged];
+          }];
+        }];
+    }
+}
+
+// A page goes for good (its tab closed or asleep): its messages, its process.
+- (void)drop:(WKWebView*)w {
+    if (!w) return;
+    [w.configuration.userContentController removeScriptMessageHandlerForName:@"togeda"];
+    w.navigationDelegate = nil;
+    w.UIDelegate = nil;
+    [w removeFromSuperview];
+}
+
+// The list, to every page, and kept for the next launch.
+- (void)tabsChanged {
+    NSMutableArray* list = [NSMutableArray new];
+    for (TBTab* t in _tabs)
+        [list addObject:@{@"id" : t.tabId, @"name" : t.name ?: @"", @"project" : t.project ?: @"", @"front" : @(t == _front),
+                          @"asleep" : @(t.web == nil), @"playing" : @(t.playing), @"changed" : @(t.changed), @"color" : t.color ?: @""}];
+    for (TBTab* t in _tabs)
+        if (t.web)
+            [t.web evaluateJavaScript:[NSString stringWithFormat:@"window.togedaApp&&window.togedaApp.event(%@)",
+                                                                 json(@{@"t" : @"tabs", @"me" : t.tabId, @"tabs" : list})]
+                    completionHandler:nil];
+    if (gStudioTest || tbHeadless()) return;
+    NSMutableArray* keep = [NSMutableArray new];
+    for (TBTab* t in _tabs) [keep addObject:@{@"url" : t.url ?: @"", @"name" : t.name ?: @"", @"project" : t.project ?: @""}];
+    [NSUserDefaults.standardUserDefaults setObject:keep forKey:kTabsKey];
+    [NSUserDefaults.standardUserDefaults setInteger:(NSInteger)[_tabs indexOfObject:_front] forKey:kFrontTabKey];
+}
+
+// A project to open: its tab if it has one, else a new tab right of the front one.
+- (void)openTab:(NSString*)url project:(NSString*)project {
+    if (project.length)
+        for (TBTab* t in _tabs)
+            if ([t.project isEqualToString:project]) return [self bringToFront:t];
+    NSURL* u = [NSURL URLWithString:url];
+    if (!u || ![[NSString stringWithFormat:@"%@://%@:%@", u.scheme, u.host, u.port] isEqualToString:self.origin]) return;
+    TBTab* t = [self newTab:url];
+    t.project = project ?: @"";
+    const NSUInteger at = _front ? [_tabs indexOfObject:_front] + 1 : _tabs.count;
+    [_tabs insertObject:t atIndex:MIN(at, _tabs.count)];
+    [self bringToFront:t];
+}
+
+// Close Tab: edits on disk first; anything it would stop (an export, a take) is asked about.
+- (void)closeTab:(TBTab*)t {
+    if (!t) return;
+    __weak TBStudio* weakSelf = self;
+    void (^go)(void) = ^{
+      [weakSelf flush:t.web then:^{ [weakSelf removeTab:t]; }];
+    };
+    if (!t.web) return go();
+    [self busyOf:t.web then:^(NSArray<NSString*>* busy) {
+      TBStudio* s = weakSelf;
+      if (!s) return;
+      if (!busy.count || !s->_window) return go();
+      NSAlert* a = [NSAlert new];
+      a.messageText = [NSString stringWithFormat:@"Close “%@”?", t.name.length ? t.name : @"this project"];
+      a.informativeText = [NSString stringWithFormat:@"%@ would stop.", [busy componentsJoinedByString:@", "]];
+      [a addButtonWithTitle:@"Close Tab"];
+      [a addButtonWithTitle:@"Cancel"];
+      [a beginSheetModalForWindow:s->_window completionHandler:^(NSModalResponse r) { if (r == NSAlertFirstButtonReturn) go(); }];
+    }];
+}
+
+- (void)removeTab:(TBTab*)t {
+    const NSUInteger i = [_tabs indexOfObject:t];
+    if (i == NSNotFound) return;
+    [_closed addObject:@{@"url" : t.url ?: @"", @"name" : t.name ?: @"", @"project" : t.project ?: @""}];
+    if (_closed.count > kClosedKept) [_closed removeObjectAtIndex:0];
+    [self drop:t.web];
+    t.web = nil;
+    [_tabs removeObjectAtIndex:i];
+    if (!_tabs.count) {
+        // The last tab: the window goes (the app keeps running); it opens again on the last project.
+        _front = nil;
+        [self tabsChanged];
+        _closing = YES;
+        [_window close];
+        return;
+    }
+    if (t == _front) {
+        _front = nil;
+        TBTab* next = nil;
+        for (TBTab* x in _tabs)
+            if (!next || x.used > next.used) next = x;
+        [self bringToFront:next];
+    } else {
+        [self tabsChanged];
+    }
+}
+
+- (void)closeFrontTab { [self closeTab:_front]; }
+- (void)reopenClosedTab {
+    NSDictionary* last = _closed.lastObject;
+    if (!last) return;
+    [_closed removeLastObject];
+    [self openTab:last[@"url"] project:last[@"project"]];
+    for (TBTab* t in _tabs)
+        if ([t.url isEqualToString:last[@"url"]] && !t.name.length) t.name = last[@"name"];
+    [self tabsChanged];
+}
+- (BOOL)canReopenTab { return _closed.count > 0; }
+- (NSUInteger)tabCount { return _tabs.count; }
+- (void)selectTabBy:(NSInteger)step {
+    if (_tabs.count < 2 || !_front) return;
+    const NSInteger n = (NSInteger)_tabs.count, i = (NSInteger)[_tabs indexOfObject:_front];
+    [self bringToFront:_tabs[(NSUInteger)(((i + step) % n + n) % n)]];
+}
+- (void)selectTabAt:(NSInteger)i {
+    if (i >= 0 && i < (NSInteger)_tabs.count) [self bringToFront:_tabs[(NSUInteger)i]];
+}
+
+// What a page asks about tabs (web/src/app.ts tabs).
+- (void)tabMessage:(NSString*)t msg:(NSDictionary*)msg from:(WKWebView*)w {
+    TBTab* me = [self tabOf:w];
+    if (!me) return;
+    if ([t isEqualToString:@"tabInfo"]) {
+        _pageTabs = YES;
+        BOOL dirty = NO;
+        NSString* url = [msg[@"url"] isKindOfClass:NSString.class] ? msg[@"url"] : nil;
+        if (url && [url hasPrefix:self.origin] && ![url isEqualToString:me.url]) me.url = url, dirty = YES;
+        for (NSString* k in @[ @"name", @"project" ])
+            if ([msg[k] isKindOfClass:NSString.class] && ![[me valueForKey:k] isEqualToString:msg[k]]) [me setValue:msg[k] forKey:k], dirty = YES;
+        const BOOL playing = [msg[@"playing"] isKindOfClass:NSNumber.class] && [msg[@"playing"] boolValue];
+        if (playing != me.playing) me.playing = playing, dirty = YES;
+        // Someone else's edit (a collaborator, an agent) came in while the tab was behind: its dot, in their color.
+        if (me != _front && [msg[@"changed"] isKindOfClass:NSString.class] && [msg[@"changed"] length] && !me.changed)
+            me.changed = YES, me.color = msg[@"changed"], dirty = YES;
+        if (me == _front) _window.title = me.name.length ? me.name : @"Togeda";
+        if (dirty) [self tabsChanged];
+        return;
+    }
+    if ([t isEqualToString:@"tabOpen"]) {
+        NSString* url = [msg[@"url"] isKindOfClass:NSString.class] ? msg[@"url"] : nil;
+        NSString* project = [msg[@"project"] isKindOfClass:NSString.class] ? msg[@"project"] : @"";
+        if (url) [self openTab:url project:project];
+        return;
+    }
+    if ([t isEqualToString:@"tabReopen"]) return [self reopenClosedTab];
+    TBTab* tab = [self tabWithId:msg[@"tab"]];
+    if (!tab) return;
+    if ([t isEqualToString:@"tabSelect"]) [self bringToFront:tab];
+    else if ([t isEqualToString:@"tabClose"]) [self closeTab:tab];
+    else if ([t isEqualToString:@"tabCloseOthers"] || [t isEqualToString:@"tabCloseRight"]) {
+        const NSUInteger at = [_tabs indexOfObject:tab];
+        const BOOL right = [t isEqualToString:@"tabCloseRight"];
+        NSMutableArray* go = [NSMutableArray new];
+        for (NSUInteger i = 0; i < _tabs.count; i++)
+            if (_tabs[i] != tab && (!right || i > at)) [go addObject:_tabs[i]];
+        if (!right) [self bringToFront:tab];
+        for (TBTab* x in go) [self closeTab:x];
+    } else if ([t isEqualToString:@"tabMove"] && [msg[@"to"] isKindOfClass:NSNumber.class]) {
+        const NSInteger to = MAX(0, MIN((NSInteger)_tabs.count - 1, [msg[@"to"] integerValue]));
+        [_tabs removeObject:tab];
+        [_tabs insertObject:tab atIndex:(NSUInteger)to];
+        [self tabsChanged];
+    }
 }
 
 // The window buttons, centered in the toolbar. AppKit lays the title bar out
@@ -270,56 +570,77 @@ bool outsideScheme(NSURL* u) {
     [self placeButtons];
     [self fullScreen:NO];
 }
+// Every awake tab's page.
+- (NSArray<WKWebView*>*)pages {
+    NSMutableArray* out = [NSMutableArray new];
+    for (TBTab* t in _tabs)
+        if (t.web) [out addObject:t.web];
+    return out;
+}
+
 // In full screen the window buttons are gone: the page takes back their room.
 - (void)fullScreen:(BOOL)on {
-    [_web evaluateJavaScript:[NSString stringWithFormat:@"document.documentElement.classList.toggle('full-screen',%@)", on ? @"true" : @"false"]
-           completionHandler:nil];
+    for (WKWebView* w in self.pages)
+        [w evaluateJavaScript:[NSString stringWithFormat:@"document.documentElement.classList.toggle('full-screen',%@)", on ? @"true" : @"false"]
+            completionHandler:nil];
 }
 
-- (void)reply:(NSDictionary*)r {
-    [_web evaluateJavaScript:[NSString stringWithFormat:@"window.togedaApp&&window.togedaApp.reply(%@)", json(r)]
-           completionHandler:nil];
+- (void)reply:(NSDictionary*)r to:(WKWebView*)w {
+    [w evaluateJavaScript:[NSString stringWithFormat:@"window.togedaApp&&window.togedaApp.reply(%@)", json(r)] completionHandler:nil];
 }
 
+// A menu command: the tab in front's.
 - (void)runCommand:(NSString*)commandId {
-    [_web evaluateJavaScript:[NSString stringWithFormat:@"window.togedaApp&&window.togedaApp.command(%@)", jsString(commandId)]
-           completionHandler:nil];
+    [_front.web evaluateJavaScript:[NSString stringWithFormat:@"window.togedaApp&&window.togedaApp.command(%@)", jsString(commandId)]
+                 completionHandler:nil];
 }
 
+// A newer Togeda is served: every awake tab loads it (asleep ones get it when they wake).
 - (void)reloadPage {
-    [_web reload];
+    for (WKWebView* w in self.pages) [w reload];
 }
 
+// Open in Togeda: the project's tab if it has one, else a new tab right of the front one.
 - (void)openPath:(NSString*)path {
     NSURL* u = [NSURL URLWithString:path relativeToURL:_url];
     if (!u) return;
-    if (!_web) { _url = u.absoluteURL; return; }  // not built yet: the window starts there
-    __weak WKWebView* web = _web;
-    [self flushThen:^{ [web loadRequest:[NSURLRequest requestWithURL:u]]; }];
+    NSString* project = [path hasPrefix:@"/p/"] ? [path substringFromIndex:3] : @"";
+    if (!_window) { _pendingOpen = @[ u.absoluteString, project ]; return; }  // not built yet: opened once the tabs are back
+    [self openTab:u.absoluteString project:project];
 }
 
 - (void)updateReady:(NSString*)version {
-    if (!_web) return;
-    [_web evaluateJavaScript:[NSString stringWithFormat:@"window.togedaApp&&window.togedaApp.event(%@)",
-                                                        json(@{@"t" : @"updateReady", @"version" : version ?: @""})]
-           completionHandler:nil];
+    for (WKWebView* w in self.pages)
+        [w evaluateJavaScript:[NSString stringWithFormat:@"window.togedaApp&&window.togedaApp.event(%@)",
+                                                         json(@{@"t" : @"updateReady", @"version" : version ?: @""})]
+            completionHandler:nil];
 }
 
-- (void)flushThen:(void (^)(void))done {
-    if (!_web) return done();
+// One page's edits on disk, then done; at most 3 s.
+- (void)flush:(WKWebView*)w then:(void (^)(void))done {
+    if (!w) return done();
     __block BOOL called = NO;
     void (^once)(void) = ^{
       if (called) return;
       called = YES;
       done();
     };
-    [_web callAsyncJavaScript:@"if (window.togedaApp) await window.togedaApp.flush()"
-                    arguments:@{}
-                      inFrame:nil
-               inContentWorld:WKContentWorld.pageWorld
-            completionHandler:^(id, NSError*) { once(); }];
+    [w callAsyncJavaScript:@"if (window.togedaApp) await window.togedaApp.flush()"
+                 arguments:@{}
+                   inFrame:nil
+            inContentWorld:WKContentWorld.pageWorld
+         completionHandler:^(id, NSError*) { once(); }];
     // A page that hangs mustn't keep the window open: its edits are on disk within moments anyway.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), once);
+}
+
+// Every tab's edits on disk (quitting, an update's restart, the window closing).
+- (void)flushThen:(void (^)(void))done {
+    NSArray<WKWebView*>* pages = self.pages;
+    if (!pages.count) return done();
+    __block NSUInteger left = pages.count;
+    for (WKWebView* w in pages)
+        [self flush:w then:^{ if (--left == 0) done(); }];
 }
 
 // ---------- The page's messages ----------
@@ -330,20 +651,29 @@ bool outsideScheme(NSURL* u) {
     NSDictionary* msg = m.body;
     NSString* t = [msg[@"t"] isKindOfClass:NSString.class] ? msg[@"t"] : @"";
     NSNumber* rid = [msg[@"id"] isKindOfClass:NSNumber.class] ? msg[@"id"] : @0;
+    WKWebView* from = m.webView;  // the tab that asks: its answer goes back to it
+    const BOOL front = from == _front.web;
     __weak TBStudio* weakSelf = self;
     if (gStudioTest.message && gStudioTest.message(msg, ^(NSDictionary* r) {
           NSMutableDictionary* out = [r mutableCopy];
           out[@"id"] = rid;
-          [weakSelf reply:out];
+          [weakSelf reply:out to:from];
         }))
+        return;
+    if ([t hasPrefix:@"tab"]) return [self tabMessage:t msg:msg from:from];
+    // The menu bar, the keyboard and the window are the front tab's; a tab behind keeps quiet.
+    if (!front && ([t isEqualToString:@"menus"] || [t isEqualToString:@"editing"] || [t isEqualToString:@"dragWindow"] ||
+                   [t isEqualToString:@"zoomWindow"]))
         return;
     if ([t isEqualToString:@"hello"]) {
         NSString* v = [_host studioPendingUpdate];
-        [self reply:@{@"id" : rid, @"update" : v ?: @""}];
+        [self reply:@{@"id" : rid, @"update" : v ?: @"", @"tabs" : @YES} to:from];
+        // The tab row from the start.
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf tabsChanged]; });
     } else if ([t isEqualToString:@"signIn"]) {
         NSURL* u = [msg[@"url"] isKindOfClass:NSString.class] ? [NSURL URLWithString:msg[@"url"]] : nil;
-        if (!u || ![u.scheme isEqualToString:@"https"]) return [self reply:@{@"id" : rid, @"error" : @"Couldn't start sign-in."}];
-        [self signIn:u replyTo:rid];
+        if (!u || ![u.scheme isEqualToString:@"https"]) return [self reply:@{@"id" : rid, @"error" : @"Couldn't start sign-in."} to:from];
+        [self signIn:u replyTo:rid from:from];
     } else if ([t isEqualToString:@"open"]) {
         NSURL* u = [msg[@"url"] isKindOfClass:NSString.class] ? [NSURL URLWithString:msg[@"url"]] : nil;
         if (u && outsideScheme(u)) [NSWorkspace.sharedWorkspace openURL:u];
@@ -352,7 +682,7 @@ bool outsideScheme(NSURL* u) {
     } else if ([t isEqualToString:@"editing"]) {
         [_host studioEditing:[msg[@"on"] isKindOfClass:NSNumber.class] && [msg[@"on"] boolValue]];
     } else if ([t isEqualToString:@"dragWindow"]) {
-        NSEvent* down = ((TBWebView*)_web).lastDown;
+        NSEvent* down = ((TBWebView*)from).lastDown;
         if (down) [_window performWindowDragWithEvent:down];
     } else if ([t isEqualToString:@"zoomWindow"]) {
         // A double-click on the toolbar does what System Settings says for title bars.
@@ -373,7 +703,7 @@ bool outsideScheme(NSURL* u) {
 
 // Google refuses sign-in inside app web views, so Apple's sign-in sheet does
 // it (with Safari's Google sign-in) and hands back the togeda://auth address.
-- (void)signIn:(NSURL*)url replyTo:(NSNumber*)rid {
+- (void)signIn:(NSURL*)url replyTo:(NSNumber*)rid from:(WKWebView*)from {
     [_auth cancel];
     __weak TBStudio* weakSelf = self;
     _auth = [[ASWebAuthenticationSession alloc]
@@ -384,17 +714,17 @@ bool outsideScheme(NSURL* u) {
             TBStudio* s = weakSelf;
             if (!s) return;
             s->_auth = nil;
-            if (back) return [s reply:@{@"id" : rid, @"url" : back.absoluteString}];
+            if (back) return [s reply:@{@"id" : rid, @"url" : back.absoluteString} to:from];
             const bool canceled = [error.domain isEqualToString:ASWebAuthenticationSessionErrorDomain] &&
                                   error.code == ASWebAuthenticationSessionErrorCodeCanceledLogin;
-            [s reply:@{@"id" : rid, @"error" : canceled ? @"canceled" : (error.localizedDescription ?: @"Sign-in didn't finish.")}];
+            [s reply:@{@"id" : rid, @"error" : canceled ? @"canceled" : (error.localizedDescription ?: @"Sign-in didn't finish.")} to:from];
           });
         }];
     _auth.presentationContextProvider = self;
     _auth.prefersEphemeralWebBrowserSession = NO;
     if (![_auth start]) {
         _auth = nil;
-        [self reply:@{@"id" : rid, @"error" : @"Couldn't open the sign-in sheet."}];
+        [self reply:@{@"id" : rid, @"error" : @"Couldn't open the sign-in sheet."} to:from];
     }
 }
 
@@ -433,15 +763,17 @@ bool outsideScheme(NSURL* u) {
 // DAW_BRIDGE_STUDIO_SHOT=<file.png> (tests, guide shots): a picture of the
 // page and a <file.png>.json of what it reports, some seconds after it loads.
 - (void)webView:(WKWebView*)w didFinishNavigation:(WKNavigation*)n {
-    if (w.URL) _lastURL = w.URL;
-    if (_recovered) {  // the flag went in with this load; not the next one
+    TBTab* tab = [self tabOf:w];
+    if (w.URL && [w.URL.absoluteString hasPrefix:self.origin]) tab.url = w.URL.absoluteString;
+    if (tab.recovered) {  // the flag went in with this load; not the next one
+        WKUserScript* flag = tab.recovered;
         WKUserContentController* ucc = w.configuration.userContentController;
         NSArray* keep = [ucc.userScripts filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id x, NSDictionary*) {
-                                           return x != self->_recovered;
+                                           return x != flag;
                                          }]];
         [ucc removeAllUserScripts];
         for (WKUserScript* u in keep) [ucc addUserScript:u];
-        _recovered = nil;
+        tab.recovered = nil;
     }
     const char* shot = getenv("DAW_BRIDGE_STUDIO_SHOT");
     if (!shot) return;
@@ -471,25 +803,39 @@ bool outsideScheme(NSURL* u) {
 // The page's process ended (memory, a crash): the same song opens again (its
 // edits are on disk), and the page says so once (main.tsx reads the flag).
 - (void)webViewWebContentProcessDidTerminate:(WKWebView*)w {
-    NSURL* at = w.URL ?: _lastURL ?: _url;
+    TBTab* tab = [self tabOf:w];
+    NSURL* at = w.URL ?: (tab.url ? [NSURL URLWithString:tab.url] : nil) ?: _url;
     WKUserContentController* ucc = w.configuration.userContentController;
-    _recovered = [[WKUserScript alloc] initWithSource:@"try{sessionStorage.setItem('togeda.recovered','1')}catch(e){}"
-                                        injectionTime:WKUserScriptInjectionTimeAtDocumentStart
-                                     forMainFrameOnly:YES];
-    [ucc addUserScript:_recovered];
+    tab.recovered = [[WKUserScript alloc] initWithSource:@"try{sessionStorage.setItem('togeda.recovered','1')}catch(e){}"
+                                           injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                        forMainFrameOnly:YES];
+    [ucc addUserScript:tab.recovered];
     [w loadRequest:[NSURLRequest requestWithURL:at]];
 }
 
 // What quitting or an update's restart would stop on the page (app.ts busy()); [] after 2 s without an answer.
 - (void)busyThen:(void (^)(NSArray<NSString*>*))done {
-    if (!_web) return done(@[]);
+    NSArray<WKWebView*>* pages = self.pages;
+    if (!pages.count) return done(@[]);
+    __block NSUInteger left = pages.count;
+    NSMutableOrderedSet<NSString*>* all = [NSMutableOrderedSet new];
+    for (WKWebView* w in pages)
+        [self busyOf:w then:^(NSArray<NSString*>* list) {
+          [all addObjectsFromArray:list];
+          if (--left == 0) done(all.array);
+        }];
+}
+
+// What one page would stop if it went (its tab closed or asleep, the app quit); [] after 2 s without an answer.
+- (void)busyOf:(WKWebView*)w then:(void (^)(NSArray<NSString*>*))done {
+    if (!w) return done(@[]);
     __block BOOL called = NO;
     void (^once)(NSArray*) = ^(NSArray* list) {
       if (called) return;
       called = YES;
       done(list);
     };
-    [_web callAsyncJavaScript:@"return window.togedaApp && window.togedaApp.busy ? window.togedaApp.busy() : []"
+    [w callAsyncJavaScript:@"return window.togedaApp && window.togedaApp.busy ? window.togedaApp.busy() : []"
                     arguments:@{}
                       inFrame:nil
                inContentWorld:WKContentWorld.pageWorld
@@ -643,14 +989,22 @@ bool outsideScheme(NSURL* u) {
 }
 
 - (void)windowWillClose:(NSNotification*)n {
-    // Nothing plays on with the window gone: the page and its engine go with it.
+    // Nothing plays on with the window gone: the pages and their engines go with it. The tabs are kept for the
+    // window's next opening (none when the last tab was closed).
     [_auth cancel];
     _auth = nil;
-    [_web.configuration.userContentController removeScriptMessageHandlerForName:@"togeda"];
-    _web.navigationDelegate = nil;
-    _web.UIDelegate = nil;
-    [_web removeFromSuperview];
-    _web = nil;
+    [self tabsChanged];
+    for (TBTab* t in _tabs) {
+        [self drop:t.web];
+        t.web = nil;
+    }
+    _tabs = nil;
+    _front = nil;
+    if (_pressure) {
+        dispatch_source_cancel(_pressure);
+        _pressure = nil;
+    }
+    _content = nil;
     _window.delegate = nil;
     _window = nil;
     _closing = NO;
