@@ -1,0 +1,1095 @@
+// A cut list drawn by the Mac (CutRender.h). What goes where follows web/src/arrange/cutList.ts and the window's
+// player (cutPlayer.ts): shots fill or fit the frame, scaled by their zoom from start to end, a crossfade is a
+// linear opacity ramp of the later shot over the one before, the later shot on top; layers are drawn over the
+// shots in order. A layer with effects, a mask or a matte is drawn alone first (its picture's alpha multiplied by
+// the mask and matte), then blurred and graded with Core Image and composited with its opacity and blend mode;
+// glow, temperature and vignette are drawn as the window draws them, so the two look alike.
+#import <AVFoundation/AVFoundation.h>
+#import <CoreImage/CoreImage.h>
+#import <CoreText/CoreText.h>
+#import <ImageIO/ImageIO.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
+#include "CutRender.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cstdio>
+#include <fstream>
+#include <set>
+#include <sstream>
+
+namespace bridge {
+
+namespace {
+
+using json = nlohmann::json;
+enum { X, Y, SCALE, ROT, OPACITY, TRIM };
+
+NSString* ns(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()]; }
+CMTime T(double s) { return CMTimeMakeWithSeconds(s, 600000); }
+double num(const json& j, const char* k, double d) { return j.contains(k) && j[k].is_number() ? j[k].get<double>() : d; }
+std::string str(const json& j, const char* k, const std::string& d = "") { return j.contains(k) && j[k].is_string() ? j[k].get<std::string>() : d; }
+double smooth(double x) { return x * x * (3 - 2 * x); }
+double clamp01(double x) { return std::clamp(x, 0.0, 1.0); }
+const CGBitmapInfo kBGRA = CGBitmapInfo(kCGImageAlphaPremultipliedFirst) | kCGBitmapByteOrder32Little;
+
+// A frame's length: exact for 23.976, 29.97 and 59.94.
+CMTime frameLength(double fps) {
+    const double ntsc = fps * 1.001;
+    if (std::fabs(ntsc - std::round(ntsc)) < 0.01 && std::fabs(fps - std::round(fps)) > 0.01) return CMTimeMake(1001, int32_t(std::lround(ntsc) * 1000));
+    return CMTimeMake(100, int32_t(std::lround(fps * 100)));
+}
+
+// #rgb, #rgba, #rrggbb, #rrggbbaa.
+void rgba(const std::string& c, double out[4], double r, double g, double b, double a) {
+    out[0] = r, out[1] = g, out[2] = b, out[3] = a;
+    if (c.size() < 4 || c[0] != '#') return;
+    std::string h = c.substr(1);
+    if (h.size() <= 4) {
+        std::string w;
+        for (char x : h) w += std::string(2, x);
+        h = w;
+    }
+    if (h.size() != 6 && h.size() != 8) return;
+    for (int i = 0; i < int(h.size() / 2); ++i) out[i] = double(std::stoi(h.substr(size_t(i) * 2, 2), nullptr, 16)) / 255.0;
+    if (h.size() == 6) out[3] = 1;
+}
+void fillColor(CGContextRef g, const std::string& c, double r, double gg, double b, double a) {
+    double v[4];
+    rgba(c, v, r, gg, b, a);
+    CGContextSetRGBFillColor(g, v[0], v[1], v[2], v[3]);
+}
+
+// cutList.ts eased and bezier.
+double bezier(const double* b, double x) {
+    const auto at = [](double p, double q, double s) { return 3 * p * s * (1 - s) * (1 - s) + 3 * q * s * s * (1 - s) + s * s * s; };
+    double lo = 0, hi = 1;
+    for (int i = 0; i < 40; ++i) {
+        const double m = (lo + hi) / 2;
+        (at(b[0], b[2], m) < x ? lo : hi) = m;
+    }
+    return at(b[1], b[3], (lo + hi) / 2);
+}
+double eased(const CutKey& k, double s) {
+    if (k.ease == "linear") return s;
+    if (k.ease == "hold") return s >= 1 ? 1 : 0;
+    if (k.ease == "in") return s * s * s;
+    if (k.ease == "out") return 1 - std::pow(1 - s, 3);
+    if (k.ease == "bezier") return bezier(k.bz, s);
+    return smooth(s);
+}
+double envAt(const CutPlan& p, const std::string& name, double t) {
+    const auto it = p.env.find(name);
+    if (it == p.env.end() || it->second.v.empty()) return 0;
+    const CutEnv& e = it->second;
+    const double q = t * e.rate;
+    const long i = long(std::floor(q));
+    if (i < 0 || i >= long(e.v.size())) return 0;
+    const double a = e.v[size_t(i)], b = e.v[std::min(e.v.size() - 1, size_t(i) + 1)];
+    return a + (b - a) * (q - double(i));
+}
+
+struct Now { double v[6]; double opacity; double trim0; };
+// cutList.ts layerAt.
+Now layerAt(const CutPlan& p, const CutLayer& l, double t) {
+    const bool text = l.kind == "text", box = l.kind == "box" || l.kind == "adjust";
+    Now n{};
+    n.v[X] = std::isnan(l.x) ? (box ? 0 : 0.5) : l.x;
+    n.v[Y] = std::isnan(l.y) ? (box ? 0 : text ? 0.85 : 0.5) : l.y;
+    n.v[SCALE] = l.scale, n.v[ROT] = l.rotation, n.v[OPACITY] = l.opacity, n.v[TRIM] = l.kind == "shape" ? l.trim1 : 1;
+    const double u = t - l.from;
+    for (int f = 0; f < 6; ++f) {
+        std::vector<const CutKey*> ks;
+        for (const CutKey& k : l.keys)
+            if (!std::isnan(k.v[f])) ks.push_back(&k);
+        if (ks.empty()) continue;
+        if (u <= ks[0]->t) { n.v[f] = ks[0]->v[f]; continue; }
+        bool set = false;
+        for (size_t j = 1; j < ks.size() && !set; ++j)
+            if (u <= ks[j]->t) {
+                const double s = ks[j]->t > ks[j - 1]->t ? (u - ks[j - 1]->t) / (ks[j]->t - ks[j - 1]->t) : 1;
+                n.v[f] = ks[j - 1]->v[f] + (ks[j]->v[f] - ks[j - 1]->v[f]) * eased(*ks[j], s);
+                set = true;
+            }
+        if (!set) n.v[f] = ks.back()->v[f];
+    }
+    for (const CutFollow& f : l.follow) n.v[f.prop] += f.amount * envAt(p, f.by, t);
+    n.opacity = clamp01(n.v[OPACITY]) * (l.fade > 0 ? smooth(clamp01(std::min(t - l.from, l.to - t) / l.fade)) : 1);
+    n.v[SCALE] = std::max(0.0, n.v[SCALE]);
+    n.trim0 = clamp01(l.trim0), n.v[TRIM] = clamp01(n.v[TRIM]);
+    return n;
+}
+
+// cutList.ts textPieces and pieceLook.
+struct Piece { std::u16string text; int line; size_t start; double inAmt = 1, outAmt = 0; };
+std::vector<std::u16string> splitLines(NSString* s) {
+    std::vector<std::u16string> out;
+    for (NSString* line in [s componentsSeparatedByString:@"\n"]) {
+        std::u16string u(line.length, u'\0');
+        [line getCharacters:(unichar*)u.data() range:NSMakeRange(0, line.length)];
+        out.push_back(u);
+    }
+    return out;
+}
+bool blank(const std::u16string& s) {
+    for (char16_t c : s)
+        if (c != u' ' && c != u'\t') return false;
+    return true;
+}
+std::vector<Piece> pieces(const CutLayer& l, const std::vector<std::u16string>& lines, double u) {
+    std::vector<Piece> out;
+    for (size_t li = 0; li < lines.size(); ++li) {
+        const std::u16string& s = lines[li];
+        if (l.animBy.empty() || l.animBy == "line") { out.push_back({s, int(li), 0}); continue; }
+        size_t i = 0;
+        while (i < s.size()) {
+            size_t j = i + 1;
+            if (l.animBy == "word") {
+                const bool sp = s[i] == u' ' || s[i] == u'\t';
+                while (j < s.size() && ((s[j] == u' ' || s[j] == u'\t') == sp)) ++j;
+            } else if (s[i] >= 0xD800 && s[i] < 0xDC00 && j < s.size()) ++j;  // a letter outside the BMP stays whole
+            out.push_back({s.substr(i, j - i), int(li), i});
+            i = j;
+        }
+    }
+    if (l.animBy.empty()) return out;
+    const double stagger = !std::isnan(l.stagger) ? l.stagger : l.animBy == "letter" ? 0.03 : l.animBy == "word" ? 0.1 : 0.25;
+    const double dur = !std::isnan(l.animDur) ? l.animDur : l.animIn == "type" ? 0 : 0.4, od = !std::isnan(l.animDur) ? l.animDur : 0.4;
+    const double len = l.to - l.from;
+    int count = 0, k = 0;
+    for (const Piece& p : out) count += !blank(p.text);
+    for (Piece& p : out) {
+        if (blank(p.text)) continue;
+        if (!l.animIn.empty()) {
+            const double t0 = k * stagger;
+            p.inAmt = dur > 0 ? clamp01((u - t0) / dur) : u >= t0 ? 1 : 0;
+        }
+        if (!l.animOut.empty()) {
+            const double t0 = len - od - (count - 1 - k) * stagger;
+            p.outAmt = od > 0 ? clamp01((u - t0) / od) : u >= len ? 1 : 0;
+        }
+        ++k;
+    }
+    return out;
+}
+struct Look { double opacity = 1, dx = 0, dy = 0, scale = 1; };
+Look pieceLook(const CutLayer& l, double inAmt, double outAmt) {
+    Look k;
+    const double i = smooth(inAmt), o = smooth(outAmt);
+    if (!l.animIn.empty()) {
+        k.opacity *= l.animIn == "type" ? (inAmt >= 1 ? 1 : 0) : i;
+        if (l.animIn == "slide") k.dx -= (1 - i) * 0.6;
+        if (l.animIn == "rise") k.dy += (1 - i) * 0.5;
+        if (l.animIn == "scale") k.scale *= 0.6 + 0.4 * i;
+    }
+    if (!l.animOut.empty()) {
+        k.opacity *= 1 - o;
+        if (l.animOut == "slide") k.dx += o * 0.6;
+        if (l.animOut == "rise") k.dy -= o * 0.5;
+        if (l.animOut == "scale") k.scale *= 1 - 0.4 * o;
+    }
+    return k;
+}
+
+// cutList.ts trimLines: the part [a, b] of the outline's length.
+std::vector<std::vector<double>> trimLines(const std::vector<CutLine>& lines, double W, double H, double a, double b) {
+    std::vector<std::vector<double>> segs;
+    std::vector<double> lens;
+    double total = 0;
+    for (const CutLine& q : lines) {
+        std::vector<double> pts;
+        for (size_t k = 0; k < q.pts.size(); ++k) pts.push_back(q.pts[k] * (k % 2 ? H : W));
+        if (q.closed && pts.size() >= 2) pts.push_back(pts[0]), pts.push_back(pts[1]);
+        double s = 0;
+        for (size_t k = 2; k + 1 < pts.size(); k += 2) s += std::hypot(pts[k] - pts[k - 2], pts[k + 1] - pts[k - 1]);
+        segs.push_back(pts), lens.push_back(s), total += s;
+    }
+    std::vector<std::vector<double>> out;
+    if (total <= 0 || b <= a) return out;
+    const double from = a * total, to = b * total;
+    double at = 0;
+    for (const auto& p : segs) {
+        std::vector<double>* cur = nullptr;
+        for (size_t k = 2; k + 1 < p.size(); k += 2) {
+            const double x0 = p[k - 2], y0 = p[k - 1], x1 = p[k], y1 = p[k + 1], len = std::hypot(x1 - x0, y1 - y0);
+            const double s0 = std::max(from, at), s1 = std::min(to, at + len);
+            if (s1 > s0 && len > 0) {
+                const double u0 = (s0 - at) / len, u1 = (s1 - at) / len;
+                if (!cur) out.push_back({x0 + (x1 - x0) * u0, y0 + (y1 - y0) * u0}), cur = &out.back();
+                cur->push_back(x0 + (x1 - x0) * u1), cur->push_back(y0 + (y1 - y0) * u1);
+            } else cur = nullptr;
+            at += len;
+        }
+    }
+    return out;
+}
+
+// Inter when its files were given (registered once), else the system's font.
+CTFontRef fontOf(const CutPlan& p, bool regular, double px) {
+    static std::set<std::string> registered;
+    for (const std::string& file : {p.font, p.fontRegular})
+        if (!file.empty() && !registered.count(file)) {
+            registered.insert(file);
+            CTFontManagerRegisterFontsForURL((__bridge CFURLRef)[NSURL fileURLWithPath:ns(file)], kCTFontManagerScopeProcess, nullptr);
+        }
+    if (!p.font.empty()) {
+        CTFontRef f = CTFontCreateWithName(regular && !p.fontRegular.empty() ? CFSTR("Inter-Regular") : CFSTR("Inter-Medium"), px, nullptr);
+        CFStringRef name = CTFontCopyFamilyName(f);
+        const bool inter = name && CFStringHasPrefix(name, CFSTR("Inter"));
+        if (name) CFRelease(name);
+        if (inter) return f;
+        CFRelease(f);
+    }
+    return CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, px, nullptr);
+}
+CTLineRef lineOf(const std::u16string& s, CTFontRef font, CGColorRef color) {
+    NSString* t = [NSString stringWithCharacters:(const unichar*)s.data() length:s.size()];
+    NSAttributedString* a = [[NSAttributedString alloc] initWithString:t attributes:@{
+        (id)kCTFontAttributeName : (__bridge id)font, (id)kCTForegroundColorAttributeName : (__bridge id)color}];
+    return CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)a);
+}
+double widthOf(const std::u16string& s, CTFontRef font, CGColorRef color, double* ascent = nullptr, double* descent = nullptr) {
+    CTLineRef line = lineOf(s, font, color);
+    CGFloat as = 0, ds = 0;
+    const double w = CTLineGetTypographicBounds(line, &as, &ds, nullptr);
+    CFRelease(line);
+    if (ascent) *ascent = as;
+    if (descent) *descent = ds;
+    return w;
+}
+
+// cutPlayer.ts drawText, around (0, 0) in a context whose y runs down.
+void drawText(CGContextRef g, const CutPlan& p, const CutLayer& l, double H, double u) {
+    const double px = l.size * H, lh = px * 1.2;
+    CTFontRef font = fontOf(p, l.weight == "regular", px);
+    double fg[4];
+    rgba(l.color, fg, 1, 1, 1, 1);
+    CGColorRef color = CGColorCreateSRGB(fg[0], fg[1], fg[2], fg[3]);
+    const std::vector<std::u16string> lines = splitLines(ns(l.text));
+    std::vector<double> widths;
+    double maxW = 0, ascent = 0, descent = 0;
+    for (const auto& s : lines) {
+        double as = 0, ds = 0;
+        widths.push_back(widthOf(s, font, color, &as, &ds));
+        maxW = std::max(maxW, widths.back()), ascent = std::max(ascent, as), descent = std::max(descent, ds);
+    }
+    const double top = -(double(lines.size()) - 1) * lh / 2;
+    const auto left = [&](size_t i) { return l.align == "left" ? 0.0 : l.align == "right" ? -widths[i] : -widths[i] / 2; };
+    if (!l.boxColor.empty()) {
+        const double pad = px / 3, bx = l.align == "left" ? 0 : l.align == "right" ? -maxW : -maxW / 2;
+        fillColor(g, l.boxColor, 0, 0, 0, 0.6);
+        CGContextFillRect(g, CGRectMake(bx - pad, top - px / 2 - pad, maxW + 2 * pad, (double(lines.size()) - 1) * lh + px + 2 * pad));
+    }
+    CGContextSetTextMatrix(g, CGAffineTransformMakeScale(1, -1));
+    const double base = 1;
+    for (const Piece& pc : pieces(l, lines, u)) {
+        const Look k = pieceLook(l, pc.inAmt, pc.outAmt);
+        if (k.opacity <= 0) continue;
+        const double before = widthOf(lines[size_t(pc.line)].substr(0, pc.start), font, color), w = widthOf(pc.text, font, color);
+        const double cx = left(size_t(pc.line)) + before + w / 2 + k.dx * px, cy = top + pc.line * lh + k.dy * px;
+        CGContextSaveGState(g);
+        CGContextSetAlpha(g, base * k.opacity);
+        CGContextTranslateCTM(g, cx, cy);
+        CGContextScaleCTM(g, k.scale, k.scale);
+        CTLineRef line = lineOf(pc.text, font, color);
+        // The middle of the line on its point: the baseline half the glyphs' height below it.
+        CGContextSetTextPosition(g, -w / 2, (ascent - descent) / 2);
+        CTLineDraw(line, g);
+        CFRelease(line);
+        CGContextRestoreGState(g);
+    }
+    CGColorRelease(color);
+    CFRelease(font);
+}
+
+// Images by file, read once.
+CGImageRef imageOf(const std::string& path) {
+    static std::map<std::string, CGImageRef> kept;
+    auto it = kept.find(path);
+    if (it != kept.end()) return it->second;
+    CGImageRef img = nullptr;
+    CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:ns(path)], nullptr);
+    if (src) img = CGImageSourceCreateImageAtIndex(src, 0, nullptr), CFRelease(src);
+    kept[path] = img;
+    return img;
+}
+
+// A layer's own drawing at its place, rotation and scale, in a context whose y runs down (cutPlayer.ts content).
+void content(CGContextRef g, const CutPlan& p, const CutLayer& l, const Now& n, double t, double W, double H) {
+    CGContextSaveGState(g);
+    CGContextTranslateCTM(g, n.v[X] * W, n.v[Y] * H);
+    CGContextRotateCTM(g, n.v[ROT] * M_PI / 180);
+    CGContextScaleCTM(g, n.v[SCALE], n.v[SCALE]);
+    if (l.kind == "box") {
+        const double w = l.w * W, h = l.h * H, ax = std::isnan(l.ax) ? 0 : l.ax, ay = std::isnan(l.ay) ? 0 : l.ay;
+        const double r = std::min({l.round * H, w / 2, h / 2});
+        fillColor(g, l.color, 0, 0, 0, 1);
+        CGPathRef path = CGPathCreateWithRoundedRect(CGRectMake(-ax * w, -ay * h, w, h), r, r, nullptr);
+        CGContextAddPath(g, path);
+        CGContextFillPath(g);
+        CGPathRelease(path);
+    } else if (l.kind == "text") drawText(g, p, l, H, t - l.from);
+    else if (l.kind == "shape") {
+        if (!l.fill.empty()) {
+            fillColor(g, l.fill, 1, 1, 1, 1);
+            for (const CutLine& q : l.lines) {
+                if (q.pts.size() < 4) continue;
+                CGContextMoveToPoint(g, q.pts[0] * W, q.pts[1] * H);
+                for (size_t k = 2; k + 1 < q.pts.size(); k += 2) CGContextAddLineToPoint(g, q.pts[k] * W, q.pts[k + 1] * H);
+                CGContextClosePath(g);
+            }
+            CGContextEOFillPath(g);
+        }
+        if (!l.stroke.empty()) {
+            double c[4];
+            rgba(l.stroke, c, 1, 1, 1, 1);
+            CGContextSetRGBStrokeColor(g, c[0], c[1], c[2], c[3]);
+            CGContextSetLineWidth(g, l.width * H);
+            CGContextSetLineJoin(g, kCGLineJoinRound);
+            CGContextSetLineCap(g, kCGLineCapRound);
+            for (const auto& q : trimLines(l.lines, W, H, n.trim0, n.v[TRIM])) {
+                CGContextMoveToPoint(g, q[0], q[1]);
+                for (size_t k = 2; k + 1 < q.size(); k += 2) CGContextAddLineToPoint(g, q[k], q[k + 1]);
+            }
+            CGContextStrokePath(g);
+        }
+    } else if (l.kind == "image") {
+        if (CGImageRef img = imageOf(l.path)) {
+            const double w = l.w * W, h = w * double(CGImageGetHeight(img)) / std::max<size_t>(1, CGImageGetWidth(img));
+            const double ax = std::isnan(l.ax) ? 0.5 : l.ax, ay = std::isnan(l.ay) ? 0.5 : l.ay;
+            // Images draw from their bottom: turned back up in this y-down context.
+            CGContextSaveGState(g);
+            CGContextTranslateCTM(g, -ax * w, -ay * h + h);
+            CGContextScaleCTM(g, 1, -1);
+            CGContextDrawImage(g, CGRectMake(0, 0, w, h), img);
+            CGContextRestoreGState(g);
+        }
+    }
+    CGContextRestoreGState(g);
+}
+
+CGContextRef canvas(size_t w, size_t h, bool black) {
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef g = CGBitmapContextCreate(nullptr, w, h, 8, 0, cs, kBGRA);
+    CGColorSpaceRelease(cs);
+    if (black) CGContextSetRGBFillColor(g, 0, 0, 0, 1), CGContextFillRect(g, CGRectMake(0, 0, w, h));
+    CGContextSetInterpolationQuality(g, kCGInterpolationHigh);
+    return g;
+}
+// y down, as the window draws.
+void flip(CGContextRef g, double H) {
+    CGContextTranslateCTM(g, 0, H);
+    CGContextScaleCTM(g, 1, -1);
+}
+
+// Multiplies `g`'s pixels by the mask's coverage (or with invert, by what it leaves out).
+void maskTo(CGContextRef g, const CutLayer& l, double W, double H) {
+    CGContextRef m = canvas(size_t(W), size_t(H), false);
+    flip(m, H);
+    CGContextSetRGBFillColor(m, 1, 1, 1, 1);
+    const CGRect r = CGRectMake(l.mx * W, l.my * H, l.mw * W, l.mh * H);
+    if (l.maskEllipse) CGContextFillEllipseInRect(m, r);
+    else CGContextFillRect(m, r);
+    uint8_t* d = static_cast<uint8_t*>(CGBitmapContextGetData(g));
+    const uint8_t* a = static_cast<const uint8_t*>(CGBitmapContextGetData(m));
+    const size_t rb = CGBitmapContextGetBytesPerRow(g), ra = CGBitmapContextGetBytesPerRow(m);
+    for (size_t y = 0; y < size_t(H); ++y)
+        for (size_t x = 0; x < size_t(W); ++x) {
+            const unsigned k = l.maskInvert ? 255 - a[y * ra + x * 4 + 3] : a[y * ra + x * 4 + 3];
+            uint8_t* q = d + y * rb + x * 4;
+            for (int c = 0; c < 4; ++c) q[c] = uint8_t((q[c] * k + 127) / 255);
+        }
+    CGContextRelease(m);
+}
+// Multiplies `g`'s pixels by the matte's alpha (inverted: by what it doesn't cover).
+void matteTo(CGContextRef g, CGContextRef matte, bool inverted, double W, double H) {
+    uint8_t* d = static_cast<uint8_t*>(CGBitmapContextGetData(g));
+    const uint8_t* a = static_cast<const uint8_t*>(CGBitmapContextGetData(matte));
+    const size_t rb = CGBitmapContextGetBytesPerRow(g), ra = CGBitmapContextGetBytesPerRow(matte);
+    for (size_t y = 0; y < size_t(H); ++y)
+        for (size_t x = 0; x < size_t(W); ++x) {
+            const unsigned k = inverted ? 255 - a[y * ra + x * 4 + 3] : a[y * ra + x * 4 + 3];
+            uint8_t* q = d + y * rb + x * 4;
+            for (int c = 0; c < 4; ++c) q[c] = uint8_t((q[c] * k + 127) / 255);
+        }
+}
+
+// A .cube LUT as Core Image's color cube (kept by file).
+CIFilter* lutOf(const std::string& path) {
+    static std::map<std::string, CIFilter*> kept;
+    auto it = kept.find(path);
+    if (it != kept.end()) return it->second;
+    std::ifstream in(path);
+    std::string line;
+    int size = 0;
+    std::vector<float> rgb;
+    while (std::getline(in, line)) {
+        if (line.rfind("LUT_3D_SIZE", 0) == 0) size = std::atoi(line.c_str() + 11);
+        float r, g, b;
+        if (size && std::sscanf(line.c_str(), "%f %f %f", &r, &g, &b) == 3) rgb.push_back(r), rgb.push_back(g), rgb.push_back(b);
+    }
+    CIFilter* f = nil;
+    if (size >= 2 && size <= 128 && rgb.size() == size_t(size) * size * size * 3) {
+        std::vector<float> cube;
+        cube.reserve(rgb.size() / 3 * 4);
+        for (size_t i = 0; i < rgb.size(); i += 3) cube.insert(cube.end(), {rgb[i], rgb[i + 1], rgb[i + 2], 1.f});
+        f = [CIFilter filterWithName:@"CIColorCubeWithColorSpace"];
+        [f setValue:@(size) forKey:@"inputCubeDimension"];
+        [f setValue:[NSData dataWithBytes:cube.data() length:cube.size() * sizeof(float)] forKey:@"inputCubeData"];
+        [f setValue:CFBridgingRelease(CGColorSpaceCreateWithName(kCGColorSpaceSRGB)) forKey:@"inputColorSpace"];
+    }
+    kept[path] = f;
+    return f;
+}
+
+CIContext* ci() {
+    static CIContext* c = [CIContext contextWithOptions:@{kCIContextWorkingColorSpace : CFBridgingRelease(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))}];
+    return c;
+}
+// The picture through the layer's blur, grade and LUT (Core Image), the same size; nil when none applies.
+CGImageRef filtered(CGImageRef img, const std::vector<CutFx>& fx, double H) {
+    CIImage* im = [CIImage imageWithCGImage:img];
+    const CGRect extent = im.extent;
+    bool any = false;
+    for (const CutFx& f : fx) {
+        if (f.kind == "blur" && f.radius > 0) {
+            im = [[im imageByClampingToExtent] imageByApplyingGaussianBlurWithSigma:f.radius * H];
+            im = [im imageByCroppingToRect:extent];
+            any = true;
+        } else if (f.kind == "grade") {
+            if (f.exposure != 0) im = [im imageByApplyingFilter:@"CIExposureAdjust" withInputParameters:@{kCIInputEVKey : @(f.exposure)}];
+            if (f.contrast != 1 || f.saturation != 1)
+                im = [im imageByApplyingFilter:@"CIColorControls" withInputParameters:@{kCIInputContrastKey : @(f.contrast), kCIInputSaturationKey : @(f.saturation)}];
+            any = any || f.exposure != 0 || f.contrast != 1 || f.saturation != 1;
+        } else if (f.kind == "lut") {
+            if (CIFilter* lut = lutOf(f.file)) {
+                [lut setValue:im forKey:kCIInputImageKey];
+                im = lut.outputImage ?: im;
+                any = true;
+            }
+        }
+    }
+    return any ? [ci() createCGImage:im fromRect:extent] : nullptr;
+}
+
+// Temperature, vignette and glow over `g`'s picture (`src`: what glows), as cutPlayer.ts finish draws them.
+void finish(CGContextRef g, const std::vector<CutFx>& fx, CGImageRef src, double W, double H, double alpha) {
+    for (const CutFx& f : fx) {
+        if (f.kind == "grade" && f.temperature != 0) {
+            CGContextSaveGState(g);
+            CGContextSetBlendMode(g, kCGBlendModeSoftLight);
+            CGContextSetAlpha(g, std::fabs(f.temperature) * 0.5 * alpha);
+            if (f.temperature > 0) CGContextSetRGBFillColor(g, 1, 0x8a / 255.0, 0, 1);
+            else CGContextSetRGBFillColor(g, 0, 0x70 / 255.0, 1, 1);
+            CGContextFillRect(g, CGRectMake(0, 0, W, H));
+            CGContextRestoreGState(g);
+        } else if (f.kind == "vignette") {
+            const double r = std::hypot(W, H) / 2, a = std::min(1.0, std::isnan(f.amount) ? 0.6 : f.amount) * alpha;
+            CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            const CGFloat comps[] = {0, 0, 0, 0, 0, 0, 0, CGFloat(a)}, locs[] = {0, 1};
+            CGGradientRef gr = CGGradientCreateWithColorComponents(cs, comps, locs, 2);
+            CGContextDrawRadialGradient(g, gr, CGPointMake(W / 2, H / 2), r * 0.45, CGPointMake(W / 2, H / 2), r, kCGGradientDrawsAfterEndLocation);
+            CGGradientRelease(gr);
+            CGColorSpaceRelease(cs);
+        } else if (f.kind == "glow" && src) {
+            CutFx blur;
+            blur.kind = "blur", blur.radius = std::isnan(f.radius) ? 0.02 : f.radius;
+            CGImageRef b = filtered(src, {blur}, H);
+            if (b) {
+                CGContextSaveGState(g);
+                CGContextSetBlendMode(g, kCGBlendModePlusLighter);
+                CGContextSetAlpha(g, std::min(1.0, std::isnan(f.amount) ? 0.8 : f.amount) * alpha);
+                CGContextDrawImage(g, CGRectMake(0, 0, W, H), b);
+                CGContextRestoreGState(g);
+                CGImageRelease(b);
+            }
+        }
+    }
+}
+
+CGBlendMode blendOf(const std::string& b) {
+    if (b == "multiply") return kCGBlendModeMultiply;
+    if (b == "screen") return kCGBlendModeScreen;
+    if (b == "overlay") return kCGBlendModeOverlay;
+    if (b == "add") return kCGBlendModePlusLighter;
+    return kCGBlendModeNormal;
+}
+
+// The layers at `t` over `g` (W×H, Core Graphics' y up), as cutPlayer.ts draw and layer composite them.
+void drawLayers(CGContextRef g, const CutPlan& p, double t, double W, double H) {
+    for (size_t i = 0; i < p.layers.size(); ++i) {
+        const CutLayer& l = p.layers[i];
+        if (t < l.from || t >= l.to) continue;
+        if (i + 1 < p.layers.size() && !p.layers[i + 1].matte.empty()) continue;  // a matte: drawn with the layer it mattes
+        const Now n = layerAt(p, l, t);
+        if (n.opacity <= 0) continue;
+        const CutLayer* m = !l.matte.empty() && i > 0 ? &p.layers[i - 1] : nullptr;
+        const bool mOn = m && t >= m->from && t < m->to;
+        if (l.matte == "alpha" && !mOn) continue;
+        const CGBlendMode blend = blendOf(l.blend);
+        const CGRect all = CGRectMake(0, 0, W, H);
+        if (l.kind == "adjust") {
+            CGImageRef under = CGBitmapContextCreateImage(g);
+            CGImageRef f = filtered(under, l.fx, H);
+            CGContextRef k = canvas(size_t(W), size_t(H), false);
+            CGContextDrawImage(k, all, f ? f : under);
+            finish(k, l.fx, under, W, H, 1);
+            if (l.masked) maskTo(k, l, W, H);
+            CGImageRef out = CGBitmapContextCreateImage(k);
+            CGContextSaveGState(g);
+            CGContextSetAlpha(g, n.opacity);
+            CGContextSetBlendMode(g, blend);
+            CGContextDrawImage(g, all, out);
+            CGContextRestoreGState(g);
+            CGImageRelease(out);
+            CGContextRelease(k);
+            if (f) CGImageRelease(f);
+            CGImageRelease(under);
+            continue;
+        }
+        if (l.fx.empty() && !l.masked && l.matte.empty()) {
+            CGContextSaveGState(g);
+            flip(g, H);
+            CGContextSetAlpha(g, n.opacity);
+            CGContextSetBlendMode(g, blend);
+            CGContextBeginTransparencyLayer(g, nullptr);  // the layer's parts at its opacity together, as one
+            content(g, p, l, n, t, W, H);
+            CGContextEndTransparencyLayer(g);
+            CGContextRestoreGState(g);
+            continue;
+        }
+        CGContextRef k = canvas(size_t(W), size_t(H), false);
+        CGContextSaveGState(k);
+        flip(k, H);
+        content(k, p, l, n, t, W, H);
+        CGContextRestoreGState(k);
+        if (l.masked) maskTo(k, l, W, H);
+        if (!l.matte.empty()) {
+            CGContextRef mk = canvas(size_t(W), size_t(H), false);
+            if (mOn) {
+                const Now mn = layerAt(p, *m, t);
+                CGContextSaveGState(mk);
+                flip(mk, H);
+                CGContextSetAlpha(mk, mn.opacity);
+                CGContextBeginTransparencyLayer(mk, nullptr);
+                content(mk, p, *m, mn, t, W, H);
+                CGContextEndTransparencyLayer(mk);
+                CGContextRestoreGState(mk);
+            }
+            matteTo(k, mk, l.matte == "inverted", W, H);
+            CGContextRelease(mk);
+        }
+        CGImageRef alone = CGBitmapContextCreateImage(k);
+        CGImageRef f = filtered(alone, l.fx, H);
+        CGContextSaveGState(g);
+        CGContextSetAlpha(g, n.opacity);
+        CGContextSetBlendMode(g, blend);
+        CGContextDrawImage(g, all, f ? f : alone);
+        CGContextRestoreGState(g);
+        // Glow only for a layer drawn alone (its own picture glows).
+        std::vector<CutFx> glow;
+        for (const CutFx& x : l.fx)
+            if (x.kind == "glow") glow.push_back(x);
+        finish(g, glow, alone, W, H, n.opacity);
+        if (f) CGImageRelease(f);
+        CGImageRelease(alone);
+        CGContextRelease(k);
+    }
+}
+
+// The shots as one composition, drawn at W×H.
+struct Built {
+    AVMutableComposition* comp = nil;
+    AVMutableVideoComposition* vc = nil;
+    bool any = false;  // a shot in it (else every frame is black)
+};
+
+std::string build(const CutPlan& p, double W, double H, Built& b) {
+    b.comp = [AVMutableComposition composition];
+    std::vector<AVMutableCompositionTrack*> tracks;
+    std::vector<double> ends;
+    struct On { const CutShot* s; AVMutableCompositionTrack* track; CGAffineTransform pref; CGSize size; };
+    std::vector<On> on;
+    std::map<std::string, AVURLAsset*> assets;
+    for (size_t i = 0; i < p.shots.size(); ++i) {
+        const CutShot& s = p.shots[i];
+        AVURLAsset* __strong& a = assets[s.path];
+        if (!a) a = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:ns(s.path)] options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
+        AVAssetTrack* vt = [a tracksWithMediaType:AVMediaTypeVideo].firstObject;
+        if (!vt) return "shot " + std::to_string(i + 1) + ": the Mac can't read a picture in " + std::string(ns(s.path).lastPathComponent.UTF8String);
+        size_t k = 0;
+        while (k < tracks.size() && ends[k] > s.start + 1e-6) ++k;
+        if (k == tracks.size()) {
+            tracks.push_back([b.comp addMutableTrackWithMediaType:AVMediaTypeVideo preferredTrackID:kCMPersistentTrackID_Invalid]);
+            ends.push_back(0);
+        }
+        AVMutableCompositionTrack* t = tracks[k];
+        if (s.start > ends[k] + 1e-6) [t insertEmptyTimeRange:CMTimeRangeMake(T(ends[k]), T(s.start - ends[k]))];
+        const double len = s.end - s.start, srcLen = len * s.speed;
+        NSError* e = nil;
+        if (![t insertTimeRange:CMTimeRangeMake(T(s.srcIn), T(srcLen)) ofTrack:vt atTime:T(s.start) error:&e])
+            return "shot " + std::to_string(i + 1) + ": " + std::string(e.localizedDescription.UTF8String ?: "can't be placed");
+        if (std::fabs(s.speed - 1) > 1e-6) [t scaleTimeRange:CMTimeRangeMake(T(s.start), T(srcLen)) toDuration:T(len)];
+        ends[k] = s.end;
+        const CGSize o = CGSizeApplyAffineTransform(vt.naturalSize, vt.preferredTransform);
+        on.push_back({&s, t, vt.preferredTransform, CGSizeMake(std::fabs(o.width), std::fabs(o.height))});
+        b.any = true;
+    }
+    if (!b.any) return "";
+    // Every track as long as the picture, so the frames past the last shot are black with the layers over them.
+    for (size_t k = 0; k < tracks.size(); ++k)
+        if (ends[k] < p.dur - 1e-6) [tracks[k] insertEmptyTimeRange:CMTimeRangeMake(T(ends[k]), T(p.dur - ends[k]))];
+
+    std::set<double> cuts = {0, p.dur};
+    for (const On& o : on) cuts.insert({std::min(o.s->start, p.dur), std::min(o.s->end, p.dur), std::min(o.s->start + o.s->xf, p.dur)});
+    std::vector<double> at(cuts.begin(), cuts.end());
+    NSMutableArray* instructions = [NSMutableArray array];
+    const auto transformAt = [&](const On& o, double t) {
+        const double u = clamp01((t - o.s->start) / std::max(1e-9, o.s->end - o.s->start));
+        const double z = o.s->zoom0 + (o.s->zoom1 - o.s->zoom0) * u;
+        const double k = (o.s->fit ? std::min(W / o.size.width, H / o.size.height) : std::max(W / o.size.width, H / o.size.height)) * z;
+        const double bx = (W - o.size.width * k) / 2, by = (H - o.size.height * k) / 2;
+        return CGAffineTransformConcat(CGAffineTransformConcat(o.pref, CGAffineTransformMakeScale(k, k)), CGAffineTransformMakeTranslation(bx, by));
+    };
+    for (size_t j = 0; j + 1 < at.size(); ++j) {
+        const double a = at[j], z = at[j + 1];
+        if (z - a < 1e-6) continue;
+        AVMutableVideoCompositionInstruction* in = [AVMutableVideoCompositionInstruction videoCompositionInstruction];
+        in.timeRange = CMTimeRangeFromTimeToTime(T(a), T(z));
+        in.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+        NSMutableArray* layers = [NSMutableArray array];
+        // The later shot on top (first in the list).
+        for (auto it = on.rbegin(); it != on.rend(); ++it) {
+            const On& o = *it;
+            if (o.s->start > a + 1e-6 || o.s->end < z - 1e-6) continue;
+            AVMutableVideoCompositionLayerInstruction* li = [AVMutableVideoCompositionLayerInstruction videoCompositionLayerInstructionWithAssetTrack:o.track];
+            const CMTimeRange r = in.timeRange;
+            if (std::fabs(o.s->zoom1 - o.s->zoom0) > 1e-6) [li setTransformRampFromStartTransform:transformAt(o, a) toEndTransform:transformAt(o, z) timeRange:r];
+            else [li setTransform:transformAt(o, a) atTime:r.start];
+            if (o.s->xf > 0 && z <= o.s->start + o.s->xf + 1e-6)
+                [li setOpacityRampFromStartOpacity:float((a - o.s->start) / o.s->xf) toEndOpacity:float((z - o.s->start) / o.s->xf) timeRange:r];
+            [layers addObject:li];
+        }
+        in.layerInstructions = layers;
+        [instructions addObject:in];
+    }
+    b.vc = [AVMutableVideoComposition videoComposition];
+    b.vc.renderSize = CGSizeMake(W, H);
+    b.vc.frameDuration = frameLength(p.fps);
+    b.vc.instructions = instructions;
+    return "";
+}
+
+// The shots' frame at `t` (nil: black), at most `maxW` wide.
+CGImageRef shotsAt(const Built& b, double t, double maxW) {
+    if (!b.any) return nullptr;
+    AVAssetImageGenerator* g = [AVAssetImageGenerator assetImageGeneratorWithAsset:b.comp];
+    g.videoComposition = b.vc;
+    g.maximumSize = CGSizeMake(maxW, maxW);
+    g.requestedTimeToleranceBefore = kCMTimeZero;
+    g.requestedTimeToleranceAfter = kCMTimeZero;
+    NSError* e = nil;
+    return [g copyCGImageAtTime:T(t) actualTime:nil error:&e];
+}
+
+bool saveJpeg(CGContextRef g, const std::string& path) {
+    [NSFileManager.defaultManager createDirectoryAtPath:ns(path).stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    CGImageRef img = CGBitmapContextCreateImage(g);
+    CGImageDestinationRef dst = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:ns(path)], (__bridge CFStringRef)UTTypeJPEG.identifier, 1, nil);
+    bool ok = false;
+    if (dst && img) {
+        CGImageDestinationAddImage(dst, img, (__bridge CFDictionaryRef) @{(id)kCGImageDestinationLossyCompressionQuality : @0.85});
+        ok = CGImageDestinationFinalize(dst);
+    }
+    if (dst) CFRelease(dst);
+    if (img) CGImageRelease(img);
+    return ok;
+}
+
+// The whole frame at `t` (shots and layers) into a new W×H context.
+CGContextRef frameAt(const Built& b, const CutPlan& p, double t, double W, double H) {
+    CGContextRef g = canvas(size_t(W), size_t(H), true);
+    if (CGImageRef img = shotsAt(b, t, std::max(W, H))) CGContextDrawImage(g, CGRectMake(0, 0, W, H), img), CGImageRelease(img);
+    drawLayers(g, p, t, W, H);
+    return g;
+}
+
+double meanLuma(CGContextRef g) {
+    const size_t w = CGBitmapContextGetWidth(g), h = CGBitmapContextGetHeight(g), row = CGBitmapContextGetBytesPerRow(g);
+    const uint8_t* px = static_cast<const uint8_t*>(CGBitmapContextGetData(g));
+    double sum = 0;
+    for (size_t y = 0; y < h; ++y)
+        for (size_t x = 0; x < w; ++x) {
+            const uint8_t* q = px + y * row + x * 4;  // BGRA
+            sum += 0.114 * q[0] + 0.587 * q[1] + 0.299 * q[2];
+        }
+    return sum / (255.0 * double(std::max<size_t>(1, w * h)));
+}
+
+}  // namespace
+
+std::string readCutPlan(const std::string& text, CutPlan& p) {
+    const json j = json::parse(text, nullptr, false);
+    if (j.is_discarded() || !j.is_object()) return "the plan isn't JSON";
+    p.w = int(num(j, "w", 1920)), p.h = int(num(j, "h", 1080)), p.fps = num(j, "fps", 25), p.dur = num(j, "dur", 0);
+    p.font = str(j, "font"), p.fontRegular = str(j, "fontRegular");
+    if (p.w < 16 || p.h < 16 || p.fps <= 0 || p.dur <= 0) return "the plan has no size, rate or length";
+    if (j.contains("shots") && j["shots"].is_array())
+        for (const json& s : j["shots"]) {
+            CutShot c;
+            c.path = str(s, "path"), c.start = num(s, "start", 0), c.end = num(s, "end", 0), c.srcIn = num(s, "srcIn", 0);
+            c.speed = num(s, "speed", 1), c.xf = num(s, "xf", 0), c.fit = str(s, "fit") == "fit";
+            if (s.contains("zoom") && s["zoom"].is_array() && s["zoom"].size() == 2) c.zoom0 = s["zoom"][0].get<double>(), c.zoom1 = s["zoom"][1].get<double>();
+            if (c.path.empty() || c.end <= c.start) return "a shot in the plan has no file or length";
+            p.shots.push_back(c);
+        }
+    static const char* props[] = {"x", "y", "scale", "rotation", "opacity", "trim"};
+    if (j.contains("layers") && j["layers"].is_array())
+        for (const json& l : j["layers"]) {
+            CutLayer c;
+            c.kind = str(l, "kind", "text");
+            c.from = num(l, "from", 0), c.to = num(l, "to", 0), c.x = num(l, "x", NAN), c.y = num(l, "y", NAN);
+            c.scale = num(l, "scale", 1), c.rotation = num(l, "rotation", 0), c.opacity = num(l, "opacity", 1), c.fade = num(l, "fade", 0);
+            c.size = num(l, "size", 0.06), c.w = num(l, "w", 0), c.h = num(l, "h", 0), c.round = num(l, "round", 0), c.width = num(l, "width", 0.005);
+            c.text = str(l, "text"), c.color = str(l, "color"), c.boxColor = str(l, "box"), c.fill = str(l, "fill"), c.stroke = str(l, "stroke");
+            c.align = str(l, "align", "center"), c.weight = str(l, "weight", "medium"), c.blend = str(l, "blend", "normal"), c.matte = str(l, "matte");
+            c.src = str(l, "src"), c.path = str(l, "path");
+            if (l.contains("trim") && l["trim"].is_array() && l["trim"].size() == 2) c.trim0 = l["trim"][0].get<double>(), c.trim1 = l["trim"][1].get<double>();
+            if (l.contains("anchor") && l["anchor"].is_array() && l["anchor"].size() == 2) c.ax = l["anchor"][0].get<double>(), c.ay = l["anchor"][1].get<double>();
+            if (l.contains("anim") && l["anim"].is_object()) {
+                const json& a = l["anim"];
+                c.animBy = str(a, "by"), c.animIn = str(a, "in"), c.animOut = str(a, "out"), c.stagger = num(a, "stagger", NAN), c.animDur = num(a, "dur", NAN);
+            }
+            if (l.contains("mask") && l["mask"].is_object()) {
+                const json& m = l["mask"];
+                c.masked = true, c.maskEllipse = str(m, "shape") == "ellipse", c.maskInvert = m.contains("invert") && m["invert"] == true;
+                c.mx = num(m, "x", 0), c.my = num(m, "y", 0), c.mw = num(m, "w", 0), c.mh = num(m, "h", 0);
+            }
+            if (l.contains("keys") && l["keys"].is_array())
+                for (const json& k : l["keys"]) {
+                    CutKey key;
+                    key.t = num(k, "t", 0);
+                    for (int f = 0; f < 6; ++f) key.v[f] = num(k, props[f], NAN);
+                    if (k.contains("ease") && k["ease"].is_string()) key.ease = k["ease"].get<std::string>();
+                    if (k.contains("ease") && k["ease"].is_array() && k["ease"].size() == 4) {
+                        key.ease = "bezier";
+                        for (int q = 0; q < 4; ++q) key.bz[q] = k["ease"][size_t(q)].get<double>();
+                    }
+                    c.keys.push_back(key);
+                }
+            if (l.contains("fx") && l["fx"].is_array())
+                for (const json& f : l["fx"]) {
+                    CutFx x;
+                    x.kind = str(f, "kind"), x.file = str(f, "path"), x.radius = num(f, "radius", NAN), x.amount = num(f, "amount", NAN);
+                    x.exposure = num(f, "exposure", 0), x.contrast = num(f, "contrast", 1), x.saturation = num(f, "saturation", 1), x.temperature = num(f, "temperature", 0);
+                    c.fx.push_back(x);
+                }
+            if (l.contains("follow") && l["follow"].is_array())
+                for (const json& f : l["follow"]) {
+                    const std::string prop = str(f, "prop");
+                    int k = 0;
+                    while (k < 6 && prop != props[k]) ++k;
+                    if (k < 6) c.follow.push_back({k, str(f, "by"), num(f, "amount", 0)});
+                }
+            if (l.contains("lines") && l["lines"].is_array())
+                for (const json& q : l["lines"]) {
+                    CutLine line;
+                    line.closed = q.contains("closed") && q["closed"] == true;
+                    if (q.contains("pts") && q["pts"].is_array())
+                        for (const json& v : q["pts"]) line.pts.push_back(v.is_number() ? v.get<double>() : 0);
+                    c.lines.push_back(line);
+                }
+            p.layers.push_back(c);
+        }
+    if (j.contains("env") && j["env"].is_object())
+        for (auto it = j["env"].begin(); it != j["env"].end(); ++it) {
+            CutEnv e;
+            e.rate = num(it.value(), "rate", 30);
+            if (it.value().contains("v") && it.value()["v"].is_array())
+                for (const json& v : it.value()["v"]) e.v.push_back(v.is_number() ? v.get<double>() : 0);
+            p.env[it.key()] = e;
+        }
+    return "";
+}
+
+std::string cutStills(const CutPlan& p, const std::vector<std::pair<double, std::string>>& stills, int maxW) {
+    @autoreleasepool {
+        const double k = std::min(1.0, double(maxW) / p.w), W = std::round(p.w * k), H = std::round(p.h * k);
+        Built b;
+        std::string err = build(p, W, H, b);
+        if (!err.empty()) return err;
+        for (const auto& [t, path] : stills) {
+            CGContextRef g = frameAt(b, p, t, W, H);
+            const bool ok = saveJpeg(g, path);
+            CGContextRelease(g);
+            if (!ok) return "can't write " + path;
+        }
+        return "";
+    }
+}
+
+std::string cutSheet(const CutPlan& p, const std::vector<double>& at, const std::vector<std::string>& labels, int cols, const std::string& out) {
+    @autoreleasepool {
+        if (at.empty()) return "nothing to show";
+        cols = std::max(1, std::min(cols, int(at.size())));
+        const double tw = 480, th = std::round(tw * p.h / p.w), lab = 30, gap = 6;
+        const int rows = int((at.size() + size_t(cols) - 1) / size_t(cols));
+        const double W = cols * tw + (cols + 1) * gap, H = rows * (th + lab) + (rows + 1) * gap;
+        Built b;
+        std::string err = build(p, tw, th, b);
+        if (!err.empty()) return err;
+        CGContextRef g = canvas(size_t(W), size_t(H), false);
+        CGContextSetRGBFillColor(g, 0.11, 0.11, 0.12, 1);
+        CGContextFillRect(g, CGRectMake(0, 0, W, H));
+        CTFontRef font = fontOf(p, false, 16);
+        for (size_t i = 0; i < at.size(); ++i) {
+            const int c = int(i) % cols, r = int(i) / cols;
+            const double x = gap + c * (tw + gap), yTop = gap + r * (th + lab + gap);
+            CGContextRef f = frameAt(b, p, at[i], tw, th);
+            CGImageRef img = CGBitmapContextCreateImage(f);
+            // Core Graphics counts from the bottom.
+            CGContextDrawImage(g, CGRectMake(x, H - yTop - th, tw, th), img);
+            CGImageRelease(img);
+            CGContextRelease(f);
+            if (i < labels.size()) {
+                const std::vector<std::u16string> one = splitLines(ns(labels[i]));
+                CTLineRef line = lineOf(one.empty() ? std::u16string() : one[0],
+                                        font, CGColorGetConstantColor(kCGColorWhite));
+                CGContextSetTextMatrix(g, CGAffineTransformIdentity);
+                CGContextSetTextPosition(g, x + 4, H - yTop - th - lab + 9);
+                CTLineDraw(line, g);
+                CFRelease(line);
+            }
+        }
+        CFRelease(font);
+        const bool ok = saveJpeg(g, out);
+        CGContextRelease(g);
+        return ok ? "" : "can't write " + out;
+    }
+}
+
+std::string cutLuma(const CutPlan& p, const std::vector<double>& at, std::vector<double>& frame, std::vector<double>& shots) {
+    @autoreleasepool {
+        const double W = 96, H = std::max(2.0, std::round(96.0 * p.h / p.w));
+        Built b;
+        std::string err = build(p, W, H, b);
+        if (!err.empty()) return err;
+        for (double t : at) {
+            CGContextRef g = canvas(size_t(W), size_t(H), true);
+            if (CGImageRef img = shotsAt(b, t, W)) CGContextDrawImage(g, CGRectMake(0, 0, W, H), img), CGImageRelease(img);
+            shots.push_back(meanLuma(g));
+            drawLayers(g, p, t, W, H);
+            frame.push_back(meanLuma(g));
+            CGContextRelease(g);
+        }
+        return "";
+    }
+}
+
+std::string makeProxy(const std::string& src, const std::string& dst, int width) {
+    @autoreleasepool {
+        AVURLAsset* a = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:ns(src)] options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
+        AVAssetTrack* vt = [a tracksWithMediaType:AVMediaTypeVideo].firstObject;
+        if (!vt) return "no picture the Mac can read";
+        const CGSize n = vt.naturalSize;
+        // The width of the picture as it shows (turned or not), the file's own sides scaled the same.
+        const CGSize o = CGSizeApplyAffineTransform(n, vt.preferredTransform);
+        const double k = std::min(1.0, double(width) / std::max(1.0, double(std::fabs(o.width))));
+        const int w = std::max(2, int(std::lround(n.width * k / 2) * 2)), h = std::max(2, int(std::lround(n.height * k / 2) * 2));
+        NSError* e = nil;
+        AVAssetReader* r = [AVAssetReader assetReaderWithAsset:a error:&e];
+        AVAssetReaderTrackOutput* out = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:vt outputSettings:@{
+            (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)}];
+        out.alwaysCopiesSampleData = NO;
+        if (!r || ![r canAddOutput:out]) return "can't read it";
+        [r addOutput:out];
+        NSString* part = [ns(dst) stringByAppendingString:@".part.mp4"];
+        [NSFileManager.defaultManager createDirectoryAtPath:part.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        [NSFileManager.defaultManager removeItemAtPath:part error:nil];
+        AVAssetWriter* wr = [AVAssetWriter assetWriterWithURL:[NSURL fileURLWithPath:part] fileType:AVFileTypeMPEG4 error:&e];
+        const double fps = vt.nominalFrameRate > 0 ? vt.nominalFrameRate : 30;
+        AVAssetWriterInput* in = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:@{
+            AVVideoCodecKey : AVVideoCodecTypeH264, AVVideoWidthKey : @(w), AVVideoHeightKey : @(h),
+            AVVideoScalingModeKey : AVVideoScalingModeResizeAspect,
+            AVVideoCompressionPropertiesKey : @{
+                // Every frame a keyframe: any frame shows at once when the window or a still asks for it.
+                AVVideoMaxKeyFrameIntervalKey : @1, AVVideoAllowFrameReorderingKey : @NO,
+                AVVideoAverageBitRateKey : @(std::max(2'000'000.0, double(w) * h * fps * 0.25)),
+                AVVideoProfileLevelKey : AVVideoProfileLevelH264HighAutoLevel},
+        }];
+        in.transform = vt.preferredTransform;
+        in.expectsMediaDataInRealTime = NO;
+        if (!wr || ![wr canAddInput:in]) return "the Mac can't make an H.264 copy of it";
+        [wr addInput:in];
+        if (![r startReading] || ![wr startWriting]) return "can't start the copy";
+        [wr startSessionAtSourceTime:kCMTimeZero];
+        bool ok = true;
+        for (;;) {
+            while (!in.readyForMoreMediaData) [NSThread sleepForTimeInterval:0.002];
+            CMSampleBufferRef sb = [out copyNextSampleBuffer];
+            if (!sb) break;
+            ok = [in appendSampleBuffer:sb];
+            CFRelease(sb);
+            if (!ok) break;
+        }
+        [in markAsFinished];
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        [wr finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        if (!ok || r.status == AVAssetReaderStatusFailed || wr.status != AVAssetWriterStatusCompleted) {
+            [NSFileManager.defaultManager removeItemAtPath:part error:nil];
+            return "the copy failed";
+        }
+        [NSFileManager.defaultManager removeItemAtPath:ns(dst) error:nil];
+        return [NSFileManager.defaultManager moveItemAtPath:part toPath:ns(dst) error:nil] ? "" : "can't write " + dst;
+    }
+}
+
+std::string cutRender(const CutPlan& p, const std::vector<CutSegment>& segs, const std::string& cache, const std::string& out,
+                      const std::string& codec, const std::string& audio, int& rendered) {
+    @autoreleasepool {
+        rendered = 0;
+        const double W = p.w, H = p.h, fd = 1.0 / p.fps;
+        Built b;
+        std::string err = build(p, W, H, b);
+        if (!err.empty()) return err;
+        [NSFileManager.defaultManager createDirectoryAtPath:ns(cache) withIntermediateDirectories:YES attributes:nil error:nil];
+        const bool prores = codec == "prores";
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        std::vector<NSString*> files;
+        for (const CutSegment& sg : segs) {
+            NSString* file = [ns(cache) stringByAppendingPathComponent:[ns(sg.key + (prores ? "-prores" : "")) stringByAppendingString:@".mov"]];
+            const int64_t first = std::llround(sg.from * p.fps), count = std::llround(sg.to * p.fps) - first;
+            if (count <= 0) continue;
+            files.push_back(file);
+            if ([NSFileManager.defaultManager fileExistsAtPath:file]) continue;  // kept from an export before: the same frames
+            std::fprintf(stderr, "rendering %.3f-%.3f s (%lld frames)\n", sg.from, sg.to, (long long)count);
+            NSError* e = nil;
+            AVAssetReader* r = nil;
+            AVAssetReaderVideoCompositionOutput* ro = nil;
+            if (b.any) {
+                r = [AVAssetReader assetReaderWithAsset:b.comp error:&e];
+                ro = [AVAssetReaderVideoCompositionOutput assetReaderVideoCompositionOutputWithVideoTracks:[b.comp tracksWithMediaType:AVMediaTypeVideo]
+                                                                                             videoSettings:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)}];
+                ro.videoComposition = b.vc;
+                ro.alwaysCopiesSampleData = NO;
+                r.timeRange = CMTimeRangeMake(T(double(first) * fd), T(double(count) * fd));
+                [r addOutput:ro];
+                if (![r startReading]) return "can't read the shots";
+            }
+            NSString* part = [file stringByAppendingString:@".part.mov"];
+            [NSFileManager.defaultManager removeItemAtPath:part error:nil];
+            AVAssetWriter* wr = [AVAssetWriter assetWriterWithURL:[NSURL fileURLWithPath:part] fileType:AVFileTypeQuickTimeMovie error:&e];
+            NSDictionary* settings = prores
+                ? @{AVVideoCodecKey : AVVideoCodecTypeAppleProRes422, AVVideoWidthKey : @(p.w), AVVideoHeightKey : @(p.h)}
+                : @{AVVideoCodecKey : AVVideoCodecTypeH264, AVVideoWidthKey : @(p.w), AVVideoHeightKey : @(p.h),
+                    AVVideoCompressionPropertiesKey : @{AVVideoAverageBitRateKey : @(std::max(4'000'000.0, W * H * p.fps * 0.2)),
+                                                        AVVideoProfileLevelKey : AVVideoProfileLevelH264HighAutoLevel,
+                                                        AVVideoMaxKeyFrameIntervalKey : @(std::max(1L, std::lround(p.fps * 2)))}};
+            AVAssetWriterInput* in = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
+            in.expectsMediaDataInRealTime = NO;
+            AVAssetWriterInputPixelBufferAdaptor* ad = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:in
+                sourcePixelBufferAttributes:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA), (id)kCVPixelBufferWidthKey : @(p.w),
+                                              (id)kCVPixelBufferHeightKey : @(p.h)}];
+            if (!wr || ![wr canAddInput:in]) return prores ? "the Mac can't make ProRes at this size" : "the Mac can't make H.264 at this size";
+            [wr addInput:in];
+            if (![wr startWriting]) return "can't write " + std::string(part.UTF8String);
+            [wr startSessionAtSourceTime:kCMTimeZero];
+            // Each frame of the stretch: the newest shots' frame at or before its time (black before the first),
+            // the layers over it.
+            CVPixelBufferRef have = nullptr;
+            CMSampleBufferRef next = ro ? [ro copyNextSampleBuffer] : nullptr;
+            std::string failed;
+            for (int64_t n = 0; n < count && failed.empty(); ++n) {
+                @autoreleasepool {
+                    const double t = double(first + n) * fd;
+                    while (next && CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(next)) <= t + fd / 2) {
+                        if (have) CVPixelBufferRelease(have);
+                        have = CVPixelBufferRetain(CMSampleBufferGetImageBuffer(next));
+                        CFRelease(next);
+                        next = [ro copyNextSampleBuffer];
+                    }
+                    while (!in.readyForMoreMediaData) [NSThread sleepForTimeInterval:0.002];
+                    CVPixelBufferRef px = nullptr;
+                    if (CVPixelBufferPoolCreatePixelBuffer(nullptr, ad.pixelBufferPool, &px) != kCVReturnSuccess || !px) {
+                        failed = "the Mac ran out of video memory";
+                        break;
+                    }
+                    CVPixelBufferLockBaseAddress(px, 0);
+                    CGContextRef g = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(px), size_t(W), size_t(H), 8, CVPixelBufferGetBytesPerRow(px), space, kBGRA);
+                    CGContextSetRGBFillColor(g, 0, 0, 0, 1);
+                    CGContextFillRect(g, CGRectMake(0, 0, W, H));
+                    if (have) {
+                        CVPixelBufferLockBaseAddress(have, kCVPixelBufferLock_ReadOnly);
+                        CGContextRef s = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(have), CVPixelBufferGetWidth(have), CVPixelBufferGetHeight(have), 8,
+                                                               CVPixelBufferGetBytesPerRow(have), space, kBGRA);
+                        CGImageRef img = s ? CGBitmapContextCreateImage(s) : nullptr;
+                        if (img) CGContextDrawImage(g, CGRectMake(0, 0, W, H), img), CGImageRelease(img);
+                        if (s) CGContextRelease(s);
+                        CVPixelBufferUnlockBaseAddress(have, kCVPixelBufferLock_ReadOnly);
+                    }
+                    drawLayers(g, p, t, W, H);
+                    CGContextRelease(g);
+                    CVPixelBufferUnlockBaseAddress(px, 0);
+                    if (![ad appendPixelBuffer:px withPresentationTime:CMTimeMultiply(frameLength(p.fps), int32_t(n))]) failed = "the encoder stopped";
+                    CVPixelBufferRelease(px);
+                }
+            }
+            if (have) CVPixelBufferRelease(have);
+            if (next) CFRelease(next);
+            [r cancelReading];
+            [in markAsFinished];
+            dispatch_semaphore_t done = dispatch_semaphore_create(0);
+            [wr finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
+            dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+            if (!failed.empty() || wr.status != AVAssetWriterStatusCompleted) {
+                [NSFileManager.defaultManager removeItemAtPath:part error:nil];
+                CGColorSpaceRelease(space);
+                return failed.empty() ? "the render failed" : failed;
+            }
+            [NSFileManager.defaultManager moveItemAtPath:part toPath:file error:nil];
+            ++rendered;
+        }
+        CGColorSpaceRelease(space);
+
+        // Joined as they are (no encoding), with the sound.
+        AVMutableComposition* all = [AVMutableComposition composition];
+        AVMutableCompositionTrack* vt = [all addMutableTrackWithMediaType:AVMediaTypeVideo preferredTrackID:kCMPersistentTrackID_Invalid];
+        CMTime at = kCMTimeZero;
+        for (NSString* f : files) {
+            AVURLAsset* a = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:f] options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
+            AVAssetTrack* t = [a tracksWithMediaType:AVMediaTypeVideo].firstObject;
+            if (!t) return "a kept stretch can't be read: " + std::string(f.lastPathComponent.UTF8String);
+            NSError* e = nil;
+            if (![vt insertTimeRange:t.timeRange ofTrack:t atTime:at error:&e]) return "can't join the stretches";
+            at = CMTimeAdd(at, t.timeRange.duration);
+        }
+        if (!audio.empty()) {
+            AVURLAsset* a = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:ns(audio)] options:nil];
+            AVAssetTrack* t = [a tracksWithMediaType:AVMediaTypeAudio].firstObject;
+            if (!t) return "the sound can't be read";
+            AVMutableCompositionTrack* atk = [all addMutableTrackWithMediaType:AVMediaTypeAudio preferredTrackID:kCMPersistentTrackID_Invalid];
+            NSError* e = nil;
+            [atk insertTimeRange:CMTimeRangeMake(kCMTimeZero, CMTimeMinimum(a.duration, at)) ofTrack:t atTime:kCMTimeZero error:&e];
+        }
+        NSString* part = [ns(out) stringByAppendingString:@".part.mov"];
+        [NSFileManager.defaultManager removeItemAtPath:part error:nil];
+        [NSFileManager.defaultManager createDirectoryAtPath:part.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        AVAssetExportSession* ex = [AVAssetExportSession exportSessionWithAsset:all presetName:AVAssetExportPresetPassthrough];
+        ex.outputURL = [NSURL fileURLWithPath:part];
+        ex.outputFileType = AVFileTypeQuickTimeMovie;
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        [ex exportAsynchronouslyWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        if (ex.status != AVAssetExportSessionStatusCompleted) {
+            [NSFileManager.defaultManager removeItemAtPath:part error:nil];
+            return "can't write the movie: " + std::string(ex.error.localizedDescription.UTF8String ?: "");
+        }
+        [NSFileManager.defaultManager removeItemAtPath:ns(out) error:nil];
+        return [NSFileManager.defaultManager moveItemAtPath:part toPath:ns(out) error:nil] ? "" : "can't write " + out;
+    }
+}
+
+}  // namespace bridge

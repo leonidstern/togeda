@@ -35,6 +35,17 @@ import { useApp } from "./ctx";
 import { gbText } from "./OriginalsBar";
 import { stillQuick } from "./QuickWait";
 import { appState } from "../../appState";
+import { cutPlan, parseCut, segments as cutSegments, type CutList } from "../cutList";
+
+/** A stretch's key (the app adds its files' sizes and times and hashes it again): FNV-1a 64, twice, as hex. */
+function keyOf(s: string): string {
+  const one = (seed: bigint) => {
+    let h = seed;
+    for (let i = 0; i < s.length; i++) { h ^= BigInt(s.charCodeAt(i)); h = (h * 0x100000001b3n) & 0xffffffffffffffffn; }
+    return h.toString(16).padStart(16, "0");
+  };
+  return one(0xcbf29ce484222325n) + one(0x84222325cbf29ce4n);
+}
 
 type Result = Awaited<ReturnType<typeof render>>;
 type Stage = "setup" | "running" | "clipped" | "done";
@@ -165,6 +176,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const video = opts.kind === "video";
   const toShare = video && opts.videoFor === "share";
   const picture = ctx.picture;
+  // A cut list as the picture (agent video pick 1): only the Togeda app on a Mac draws it, and only To Share.
+  const cutList: CutList | null = (() => { const r = picture?.cut ? parseCut(picture.cut) : null; return r && "list" in r ? r.list : null; })();
+  const cutApp = !!cutList && ctx.bridge?.state === "ready" && ctx.bridge.can.has("exportCut") && !!ctx.projectId;
   const range = asFile || video ? null : rangeTicks(ctx, opts);
   const fx = withPlugins(model); // printed through Togeda Bridge, or left out
   // Outboard gear (Hardware Insert and Instrument) only plays in real time.
@@ -172,18 +186,20 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const gear = gearTracks.length ? gearTracks.join(", ") : "";
   const printing = opts.plugins === "printed" && fx.length > 0;
   // The app takes To Share only without gear to print (../nativeExport.ts inAppExport); else the page makes it.
-  const appShare = appPic && !(printing && gear);
+  const appShare = (cutList ? cutApp : appPic) && !(printing && gear);
   const aac = appShare || aacOk;
   const busy = stage !== "setup";
   const set = (patch: Partial<ExportOptions>) => { setOpts((o) => ({ ...o, ...patch, gainDb: new Map() })); setStage("setup"); setDetail(null); };
 
   // ---------- What you get ----------
   const picDur = (picture?.shareFrom === "original" ? src?.dur : null) || picture?.dur || 0;
-  const shareRange = toShare ? shareFrames(ctx, { range: opts.range, bars: opts.bars }, picDur) : null;
+  // A cut list goes out whole: its stretches are kept by their place in the whole list.
+  const shareRange = !toShare ? null : cutList ? (picDur > 0 ? { first: 0, count: Math.round(picDur * (picture?.r.fps ?? 25)) } : null)
+    : shareFrames(ctx, { range: opts.range, bars: opts.bars }, picDur);
   const span = !video || !picture ? null : toShare ? (shareRange ? frameSpan(picture, shareRange.first, shareRange.count) : [0, 0] as [number, number])
     : pictureSpan(picture, src?.dur || picture.dur);
-  const shareDims = shareSrc ? shareSize(shareSrc, opts.lines ?? 1080) : null;
-  const shareRate = shareDims ? shareBitrate(shareDims.w, shareDims.h, { size: picture?.shareFile?.size ?? 0, ...shareSrc! }) : 0;
+  const shareDims = cutList ? { w: cutList.w, h: cutList.h } : shareSrc ? shareSize(shareSrc, opts.lines ?? 1080) : null;
+  const shareRate = cutList ? 0 : shareDims ? shareBitrate(shareDims.w, shareDims.h, { size: picture?.shareFile?.size ?? 0, ...shareSrc! }) : 0;
   const frames = span ? span[1] - span[0] : range ? model.ticksToFrames(range[1]) - model.ticksToFrames(range[0]) : songFrames;
   const seconds = frames / RATE;
   const bytes = formatBytes(opts.format) * (rate / RATE); // per engine frame
@@ -195,7 +211,12 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     : frames * bytes * (2 + picked.reduce((n, t) => n + stemCh(t), 0)) + (video ? picture?.file?.size ?? 0 : 0);
   // For the Editor needs the original: it copies the picture as it is. To Share decodes the original or the shared copy.
   const shareTc = (f: number) => picture ? framesToTc(picture.tcFrames + f, picture.r) : "";
-  const noVideo = !video ? null : toShare
+  const noVideo = !video ? null : cutList
+    ? !cutApp ? "A cut list is drawn and exported by the Togeda app on a Mac: open the project there."
+      : !toShare ? "For the Editor copies a video file as it is, and a cut list has none: use To Share."
+      : printing && gear ? `Outboard gear (${gear}) prints in real time, so this mix can't go into the cut list's video.`
+      : !shareRange ? "The cut list is empty." : null
+    : toShare
     ? !picture?.shareFile ? `Link your video first. To Share is made from ${picture?.name ?? "the picture"} or its shared copy, on this computer.`
       : aac === false ? "This browser can't make AAC, so To Share isn't here. Chrome, Edge and Safari can; For the Editor works in every browser."
       : shareSrc === null ? `Can't read ${picture.shareFrom === "copy" ? "the shared copy" : picture.name}.`
@@ -485,7 +506,11 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     let r: Result;
     try {
       // To Share made in the Togeda app (../nativeExport.ts), when the original is the project folder's Picture.
-      if (toShare && appShare && picture && shareSrc && shareRange && shareDims && ctx.projectId && ctx.bridge) {
+      if (toShare && appShare && cutList && picture && shareRange && shareDims && ctx.projectId && ctx.bridge) {
+        // The app finds each file in the project's Picture by its name, and keeps every stretch it drew by its key.
+        o = { ...o, appVideo: { cut: { plan: cutPlan(cutList, (n) => n), segments: cutSegments(cutList, {}, keyOf).map(({ from, to, key }) => ({ from, to, key })) },
+          picture: "", name: outName(ctx, o).replace(/\.mp4$/i, ".mov"), ...shareRange, fps: picture.r.fps, ...shareDims, bitrate: 0, tc: null } };
+      } else if (toShare && appShare && picture && shareSrc && shareRange && shareDims && ctx.projectId && ctx.bridge) {
         const pic = await ctx.bridge.songPicture(ctx.projectId, picture.name);
         if (ctl.signal.aborted) throw new Error("cancelled");
         if (pic && pic.size === picture.shareFile?.size)

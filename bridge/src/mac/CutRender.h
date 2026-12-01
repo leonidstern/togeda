@@ -1,0 +1,73 @@
+// A cut list drawn by the Mac (agent video, Leo 2026-12-01 "do recs" 1-5 and the After Effects list 1-7;
+// web/src/arrange/cutList.ts and cutPlayer.ts are the reference for what goes where). The command line resolves
+// the list into a plan (shots placed in the picture with full paths, layers as written with shapes as polylines,
+// the music's envelopes) and this draws it: the shots as one AVFoundation composition played from their files
+// (crossfades as opacity ramps, fit or fill and a zoom as transforms), the layers with Core Graphics, Core Text and
+// Core Image over each frame. Stills, a contact sheet, brightness for the checks, proxies, and the export, which
+// renders a stretch only when its key isn't kept already.
+#pragma once
+#include <cmath>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace bridge {
+
+struct CutKey {
+    double t = 0;
+    double v[6] = {NAN, NAN, NAN, NAN, NAN, NAN};  // x, y, scale, rotation, opacity, trim
+    std::string ease = "ease";                      // ease, linear, in, out, hold, bezier
+    double bz[4] = {0, 0, 1, 1};
+};
+struct CutFx {
+    std::string kind, file;
+    double radius = NAN, amount = NAN, exposure = 0, contrast = 1, saturation = 1, temperature = 0;
+};
+struct CutFollow { int prop = 0; std::string by; double amount = 0; };
+struct CutLine { std::vector<double> pts; bool closed = false; };
+struct CutLayer {
+    std::string kind = "text";  // text, box, shape, image, adjust
+    double from = 0, to = 0, x = NAN, y = NAN, scale = 1, rotation = 0, opacity = 1, fade = 0;
+    double size = 0.06, w = 0, h = 0, round = 0, width = 0.005, trim0 = 0, trim1 = 1, ax = NAN, ay = NAN;
+    std::string text, color, boxColor, fill, stroke, align = "center", weight = "medium", blend = "normal", matte, src, path;
+    std::string animBy, animIn, animOut;
+    double stagger = NAN, animDur = NAN;
+    bool masked = false, maskEllipse = false, maskInvert = false;
+    double mx = 0, my = 0, mw = 0, mh = 0;
+    std::vector<CutKey> keys;
+    std::vector<CutFx> fx;
+    std::vector<CutFollow> follow;
+    std::vector<CutLine> lines;  // a shape's outline in parts of the frame, from its point
+};
+struct CutShot {
+    std::string path;
+    double start = 0, end = 0, srcIn = 0, speed = 1, xf = 0, zoom0 = 1, zoom1 = 1;
+    bool fit = false;  // false: fill
+};
+struct CutEnv { double rate = 30; std::vector<double> v; };
+struct CutPlan {
+    int w = 1920, h = 1080;
+    double fps = 25, dur = 0;
+    std::vector<CutShot> shots;
+    std::vector<CutLayer> layers;
+    std::map<std::string, CutEnv> env;
+    std::string font, fontRegular;  // Inter's files when given, else the system's font
+};
+struct CutSegment { double from = 0, to = 0; std::string key; };
+
+// The plan's JSON (togeda.ts cutPlan); "" when read, else why not.
+std::string readCutPlan(const std::string& json, CutPlan& out);
+// Each time's frame as a JPEG at most `maxW` wide.
+std::string cutStills(const CutPlan& p, const std::vector<std::pair<double, std::string>>& stills, int maxW);
+// One JPEG: a frame at each time in a grid of `cols`, each with its label under it.
+std::string cutSheet(const CutPlan& p, const std::vector<double>& at, const std::vector<std::string>& labels, int cols, const std::string& out);
+// Each time's mean brightness (0 to 1) of the whole frame, and of the shots alone: black and flash frames.
+std::string cutLuma(const CutPlan& p, const std::vector<double>& at, std::vector<double>& frame, std::vector<double>& shots);
+// A small copy of a video to play and seek in: about `width` wide, every frame a keyframe, H.264, no sound.
+std::string makeProxy(const std::string& src, const std::string& dst, int width);
+// The picture into `out` (.mov): each segment from `cache` (<key>.mov) or rendered there, then joined without
+// encoding again, with `audio` (a WAV) when given. h264 or prores. `rendered` counts the segments rendered now.
+std::string cutRender(const CutPlan& p, const std::vector<CutSegment>& segs, const std::string& cache, const std::string& out,
+                      const std::string& codec, const std::string& audio, int& rendered);
+
+}  // namespace bridge

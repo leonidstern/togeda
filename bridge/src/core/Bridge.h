@@ -88,6 +88,10 @@ struct Platform {
     // The Mac app's AVFoundation (mac/ShareVideo.mm); unset: the page makes it with WebCodecs.
     std::function<std::string(const ShareVideoJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel)>
         shareVideo;
+    // Export Video of a cut list (job.cutPlan set): its stretches drawn, kept in job.cutCache and joined, with job.wav,
+    // into job.out (.mov); on the calling thread, "" when written, else why not. The Mac app (mac/CutRender.mm).
+    std::function<std::string(const ShareVideoJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel)>
+        cutVideo;
     // The picture's cut marks, fingerprints and guide track read in the app (PictureRead.h, rec 6), on the calling
     // thread. The Mac app's AVFoundation (mac/ReadPicture.mm); unset: the page reads them with WebCodecs.
     PictureCells pictureCells;

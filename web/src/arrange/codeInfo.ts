@@ -14,13 +14,15 @@
 // it to the time this page sends each frame.
 
 /** The largest code picture kept in a project: 2 MB of text (pictures and fonts inline as data: URLs count). */
+import { cutLength, cutMarks, parseCut, placeShots } from "./cutList";
+
 export const CODE_MAX = 2_000_000;
-export type CodeKind = "svg" | "html";
+export type CodeKind = "svg" | "html" | "cut";
 /** What a code file says about itself: its length, size, frame rate and cut marks, where it declares them. */
 export type CodeInfo = { kind: CodeKind; dur: number; w: number; h: number; fps: number; cuts: number[]; text: string };
 
-export const isCodeName = (name: string) => /\.(svg|html?)$/i.test(name);
-export const codeKind = (name: string): CodeKind => (/\.svg$/i.test(name) ? "svg" : "html");
+export const isCodeName = (name: string) => /\.(svg|html?|cut)$/i.test(name);
+export const codeKind = (name: string): CodeKind => (/\.svg$/i.test(name) ? "svg" : /\.cut$/i.test(name) ? "cut" : "html");
 
 const num = (v: string | null | undefined) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
 const cutsOf = (v: string | null | undefined) => (v ? v.split(/[\s,]+/).map(Number).filter((x) => Number.isFinite(x) && x > 0).sort((a, b) => a - b) : []);
@@ -59,6 +61,13 @@ function smilEnd(text: string): number | null {
 export function readCode(name: string, text: string): CodeInfo | { error: string } {
   if (text.length > CODE_MAX) return { error: `it's ${(text.length / 1e6).toFixed(1)} MB of text, and a code picture can be at most 2 MB` };
   const kind = codeKind(name);
+  if (kind === "cut") {
+    // A cut list (./cutList.ts): its length, size, rate and cut marks come from its shots and layers.
+    const r = parseCut(text);
+    if ("error" in r) return r;
+    const placed = placeShots(r.list);
+    return { kind, dur: Math.min(86400, Math.max(1 / r.list.fps, cutLength(r.list, placed))), w: r.list.w, h: r.list.h, fps: r.list.fps, cuts: cutMarks(r.list, placed), text };
+  }
   const svg = tags(text, "svg")[0];
   if (kind === "svg" && !svg) return { error: "it isn't an SVG file" };
   const root = kind === "svg" ? svg : tags(text, "html")[0] ?? new Map<string, string>();

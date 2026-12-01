@@ -845,8 +845,10 @@ export class BridgeClient {
    * The project's picture as an agent put it in the folder's Picture (`togeda picture --attach`):
    * a token to read it (openRead) and its size, or null when it isn't there (or the app is older).
    */
-  async songPicture(project: string, name: string): Promise<{ token: string; size: number } | null> {
-    const m = await this.request({ t: "songPicture", project, name }, 10_000).catch(() => null);
+  /** A file of the project folder's Picture/; `proxy`: its small copy in Picture/Proxies (agent video rec 3), none when there isn't one. */
+  async songPicture(project: string, name: string, proxy = false): Promise<{ token: string; size: number } | null> {
+    if (proxy && !this.can.has("pictureProxy")) return null;
+    const m = await this.request({ t: "songPicture", project, name, ...(proxy ? { proxy: true } : {}) }, 10_000).catch(() => null);
     return m?.t === "songPictured" && m.token && typeof m.size === "number" ? { token: m.token, size: m.size } : null;
   }
   /**

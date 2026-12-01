@@ -28,6 +28,7 @@
 #include "Panel.h"
 #include "Protocol.h"
 #include "Random.h"
+#include "WebUpdate.h"  // sha256Hex
 #if DAW_BRIDGE_NATIVE
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
@@ -823,10 +824,12 @@ void Bridge::onOpen(Connection::Ptr c) {
                    if (songs_) can.push_back("exportRun");  // mixes and stems made here (NativeExport.h)
                    if (songs_ && platform_.m4a) can.push_back("exportM4a");
                    if (songs_ && platform_.shareVideo) can.push_back("exportVideo");
+                   if (songs_ && platform_.cutVideo) can.push_back("exportCut");  // a cut list's picture (ShareVideo.h cutPlan)
                    if (songs_) can.push_back("exportAudio");  // Commit, Consolidate, Render with Plug-in made here
                    if (songs_) can.push_back("exportSave");   // the page's own exports straight into Bounced Files
                    if (songs_) can.push_back("songAlts");     // alternatives in a project's folder, Combine into One Project
                    if (songs_ && platform_.pictureCells) can.push_back("pictureRead");  // cuts, prints, guide (PictureRead.h)
+                   if (songs_) can.push_back("pictureProxy");  // songPicture {proxy}: Picture/Proxies (agent video rec 3)
                    if (songs_) can.push_back("exportMeasure");  // Measure Loudness made here, nothing written (rec 13)
                    if (songs_) can.push_back("analyze");        // beats, hits and levels of the project's files (rec 11)
                    if (songs_) can.push_back("linkedRead");     // an AAF's linked media from disk (rec 15)
@@ -2012,9 +2015,20 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         const fs::path folder = songs_->folder(project);
         json r = {{"t", "songPictured"}, {"req", req}};
         if (folder.empty() || !plainName(name)) return send(s, r), true;
-        const fs::path dir = folder / "Picture";
-        fs::path file = dir / name;
+        // {proxy: true}: the small copy `togeda cut` made in Picture/Proxies/<name's stem>.mp4 (agent video rec 3),
+        // none when there isn't one (the window then plays the file itself).
+        const bool proxy = msg.contains("proxy") && msg["proxy"].is_boolean() && msg["proxy"].get<bool>();
+        const fs::path dir = proxy ? folder / "Picture" / "Proxies" : folder / "Picture";
+        fs::path file = dir / (proxy ? fs::path(name).stem().string() + ".mp4" : name);
         std::error_code ec;
+        if (proxy) {
+            if (!directlyIn(dir, file) || !fs::is_regular_file(file, ec)) return send(s, r), true;
+            Offer o{randomHex(12), "picture", file.stem().string(), file};
+            offers_[o.token] = o;
+            r["token"] = o.token;
+            r["size"] = uint64_t(fs::file_size(file, ec));
+            return send(s, r), true;
+        }
         if (!directlyIn(dir, file)) {
             // A video the person picked in the app's panel (Add Video in the window, rec 7), wherever it is.
             auto it = picked_.find(project + "/" + name);
@@ -3250,13 +3264,52 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     std::shared_ptr<ShareVideoJob> video;
     if (msg.contains("video") && msg["video"].is_object()) {
         const json& v = msg["video"];
-        if (!platform_.shareVideo) return fail("unsupported", "This version of the app can't make videos.");
-        const auto pic = offers_.find(str(v, "picture", 64));
-        if (pic == offers_.end() || pic->second.kind != "picture") return fail("unknown", "The picture isn't in the project's folder.");
+        const bool cut = v.contains("cut") && v["cut"].is_object();
+        if (cut ? !platform_.cutVideo : !platform_.shareVideo) return fail("unsupported", "This version of the app can't make videos.");
         const std::string name = str(v, "name", 250);
-        if (!plainName(name) || fs::u8path(name).extension() != ".mp4") return fail("bad-request", "That file name can't be used.");
+        if (!plainName(name) || fs::u8path(name).extension() != (cut ? ".mov" : ".mp4")) return fail("bad-request", "That file name can't be used.");
         video = std::make_shared<ShareVideoJob>();
-        video->picture = u8(pic->second.file);
+        if (cut) {
+            // The page names each file by its plain name; here they become the project's Picture files. The stretches'
+            // keys take in each file's size and time, so a file replaced in Picture renders again.
+            json plan = v["cut"].value("plan", json::object());
+            const json& segs = v["cut"].value("segments", json::array());
+            if (!plan.is_object() || !segs.is_array() || segs.empty() || segs.size() > 100000) return fail("bad-request", "The cut list is empty.");
+            const fs::path pic = song / "Picture";
+            std::string stamp, missingFile;
+            const auto place = [&](json& o) {
+                if (!o.is_object() || !o.contains("path")) return;
+                const std::string n = o["path"].is_string() ? o["path"].get<std::string>() : "";
+                const fs::path f = pic / fs::u8path(n);
+                std::error_code e2;
+                if (!plainName(n) || !fs::is_regular_file(f, e2) || !unlinked(song, f)) { missingFile = n; return; }
+                stamp += n + ":" + std::to_string(fs::file_size(f, e2)) + ":" +
+                         std::to_string((long long)fs::last_write_time(f, e2).time_since_epoch().count()) + ";";
+                o["path"] = u8(f);
+            };
+            for (auto* list : {&plan["shots"], &plan["layers"]})
+                if (list->is_array())
+                    for (json& o : *list) {
+                        place(o);
+                        if (o.contains("fx") && o["fx"].is_array())
+                            for (json& f : o["fx"]) place(f);
+                    }
+            if (!missingFile.empty()) return fail("unknown", missingFile + " isn't in the project's Picture folder.");
+            json keyed = json::array();
+            for (const json& g : segs) {
+                const std::string k = g.is_object() ? g.value("key", std::string()) : "";
+                if (k.empty() || k.size() > 64) return fail("bad-request", "A stretch of the cut has no key.");
+                keyed.push_back({{"from", g.value("from", 0.0)}, {"to", g.value("to", 0.0)}, {"key", sha256Hex(k + "|" + stamp).substr(0, 32)}});
+            }
+            if (!unlinked(song, pic)) return fail("write", "Picture is a link to somewhere else.");
+            video->cutPlan = plan.dump();
+            video->cutSegments = keyed.dump();
+            video->cutCache = u8(pic / "Render Cache");
+        } else {
+            const auto pic = offers_.find(str(v, "picture", 64));
+            if (pic == offers_.end() || pic->second.kind != "picture") return fail("unknown", "The picture isn't in the project's folder.");
+            video->picture = u8(pic->second.file);
+        }
         const std::string free = freeName(bounced, name);
         if (free.empty()) return fail("write", "Bounced Files has no free name for " + name + ".");
         video->out = u8(bounced / fs::u8path(free));
@@ -3303,7 +3356,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     auto onMain = onMain_;
     const int conn = s.conn->id;
     auto toM4a = platform_.m4a;
-    auto toVideo = platform_.shareVideo;
+    auto toVideo = video && !video->cutPlan.empty() ? platform_.cutVideo : platform_.shareVideo;
     std::thread([this, onMain, job, cancel, id, conn, m4a, toM4a, video, toVideo, toAudio, measureOnly, project]() mutable {
         auto last = std::make_shared<std::atomic<double>>(0);
         const auto progress = [&, last](double p) {

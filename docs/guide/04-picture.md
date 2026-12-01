@@ -410,6 +410,36 @@ the picture: title sequences, lyric videos, UI animations, generative visuals. C
 - It plays in a sealed frame: it can't reach Togeda, your account or the internet.
 - Pop-out windows and the filmstrip show videos only.
 
+### A cut list as the picture
+
+**Edit picture as fast as you edit code.** A **.cut** file is the picture as a list: shots from the
+videos in the project's Picture folder, and titles, shapes, logos and effects over them. Togeda plays
+it live from the files, so a change shows on the same frame, with no render. It's made for agents:
+Claude cuts the picture while it scores it, and you watch it play.
+
+- **Shots:** a file's in and out, crossfades, fit or fill, a slow zoom, speed. A small copy of each
+  video (in Picture/Proxies) keeps play and scrubbing light.
+- **Layers:** text that comes in by letter, word or line; boxes; shapes that draw on; PNG and JPEG
+  logos; blur, glow, color grade, LUTs and vignette; blend modes, masks and track mattes; keys with
+  easing on place, size, rotation, opacity and draw-on.
+- **Motion from the music:** a layer can follow the mix's loudness or its low, mid or high band,
+  and keys can sit on bars and beats.
+- **Export** renders once on the Mac and keeps each stretch, so the next export renders only what
+  changed. A LUT shows in exports and stills.
+
+- **Cut to the music:** cuts, titles and keys snap to bars, beats or the score plan's cues, and a
+  shot can fill exactly the bars you give it.
+- **Point at it:** pin a spot of the frame ("smaller", "later") and Claude knows which title, shape
+  or shot is there.
+- **Raw footage:** Claude finds the shots in long videos (where each starts, a still, how bright and
+  how much moves) and picks from them.
+
+To export one: **Export › Video**, **To Share**, in the Togeda app on a Mac. Each stretch it draws is
+kept in Picture/Render Cache, so exporting again after a small change takes seconds.
+
+To make one: ask Claude, or run `togeda video <project> add film.mov` and the commands in
+`togeda help video`.
+
 ## Offset for you
 
 **Match your screen.** Some screens and TVs show the picture slightly late.

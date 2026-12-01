@@ -235,11 +235,14 @@ endif()
 if(APPLE)
   # Cuts and fingerprints by the app's own code (core/PictureRead.cpp over mac/ReadPicture.mm), so `togeda conform`
   # and the window's Conform see the same cuts.
-  add_executable(togeda-picture src/tools/togeda-picture.mm src/core/PictureRead.cpp src/core/Util.cpp src/mac/ReadPicture.mm)
+  # A cut list's picture too (mac/CutRender.mm: stills, sheets, brightness, proxies, the cached export).
+  add_executable(togeda-picture src/tools/togeda-picture.mm src/core/PictureRead.cpp src/core/Util.cpp src/mac/ReadPicture.mm
+    src/mac/CutRender.mm)
   target_include_directories(togeda-picture PRIVATE src/core src/mac)
   target_compile_options(togeda-picture PRIVATE -fobjc-arc)
-  target_link_libraries(togeda-picture PRIVATE mbedcrypto "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
-    "-framework ImageIO" "-framework CoreGraphics" "-framework UniformTypeIdentifiers")
+  target_link_libraries(togeda-picture PRIVATE mbedcrypto nlohmann_json::nlohmann_json "-framework Foundation" "-framework AVFoundation"
+    "-framework CoreMedia" "-framework CoreVideo" "-framework ImageIO" "-framework CoreGraphics" "-framework UniformTypeIdentifiers"
+    "-framework CoreText" "-framework CoreImage")
 endif()
 # togeda-listen: a song at a link (YouTube, SoundCloud, Bandcamp) heard in a hidden web view, this app's own sound
 # taken with ScreenCaptureKit, for taste profiles (Mac, macOS 13+; togeda.ts taste add <link>). Nothing is downloaded.
@@ -323,11 +326,11 @@ if(APPLE)
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
   set_source_files_properties(src/mac/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/Keychain.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/Http.mm src/mac/PlayableCopy.mm src/mac/ShareVideo.mm src/mac/ReadPicture.mm src/mac/AppAudio.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
+  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/Keychain.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/Http.mm src/mac/PlayableCopy.mm src/mac/ShareVideo.mm src/mac/CutRender.mm src/mac/ReadPicture.mm src/mac/AppAudio.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
     src/mac/ClapEditor.mm src/mac/MidiMac.mm src/mac/AppIcon.icns)
   target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework ServiceManagement" "-framework SystemConfiguration"
     "-framework WebKit" "-framework UniformTypeIdentifiers" "-framework Security"
-    "-framework CoreText" "-framework CoreVideo" "-framework CoreMedia")
+    "-framework CoreText" "-framework CoreVideo" "-framework CoreMedia" "-framework CoreImage" "-framework ImageIO")
   target_compile_options(DawBridge PRIVATE -fobjc-arc)
   set_target_properties(DawBridge PROPERTIES
     OUTPUT_NAME "Togeda"

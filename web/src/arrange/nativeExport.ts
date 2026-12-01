@@ -27,7 +27,7 @@ export function inAppExport(ctx: ExportContext, opts: ExportOptions, printing: b
   const b = ctx.bridge;
   if (!inApp) return false;
   if (!b || b.state !== "ready" || !b.can.has("exportRun") || !ctx.projectId || !ctx.engine.exportSnap) return false;
-  if (opts.kind === "video" ? opts.videoFor !== "share" || !opts.appVideo || !b.can.has("exportVideo") : opts.kind !== "mix" && opts.kind !== "stems") return false;
+  if (opts.kind === "video" ? opts.videoFor !== "share" || !opts.appVideo || !b.can.has(opts.appVideo.cut ? "exportCut" : "exportVideo") : opts.kind !== "mix" && opts.kind !== "stems") return false;
   if (opts.m4a && !b.can.has("exportM4a")) return false; // the page's own AAC encoder needs the WAV in the page
   if (opts.measure && !b.can.has("exportMeasure")) return false; // an older app would write the mix into Bounced Files
   return !printing || !chains(ctx.model).some((t) => t.fx.some((x) => x.plugin.startsWith("Hardware:") && !fxOff(t, x)));

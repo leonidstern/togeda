@@ -26,6 +26,9 @@ struct ShareVideoJob {
     int64_t tcStart = 0;
     bool df = false, top = false;
     int size = 1;
+    // A cut list instead of a picture file (agent video pick 1, Leo 2026-12-01): its plan (mac/CutRender.h readCutPlan,
+    // every file a full path in the project's Picture), its stretches ([{from, to, key}]) and where each is kept.
+    std::string cutPlan, cutSegments, cutCache;
 };
 
 // HH:MM:SS:FF (HH:MM:SS;FF in drop frame) for a frame count, as web/src/arrange/timecode.ts framesToTc.

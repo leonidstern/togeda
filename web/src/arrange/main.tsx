@@ -493,6 +493,13 @@ function newPic() {
     if (!f || (!v.code && v.size && f.size !== v.size)) return null; // another file by that name: not this cut
     return new File([await bridge.openRead(f.token) as BlobPart], v.name, { type: v.code === "svg" ? "image/svg+xml" : v.code ? "text/html" : /\.webm$/i.test(v.name) ? "video/webm" : /\.mov$/i.test(v.name) ? "video/quicktime" : "video/mp4" });
   };
+  // A cut list's shots (agent video rec 1): files of the project folder's Picture/, their proxies first (rec 3).
+  if (inApp && !REVIEW) p.pictureFile = async (name, proxy) => {
+    if (bridge.state !== "ready" || !songFolderShown(project)) return null;
+    const f = await bridge.songPicture(project, name, proxy);
+    if (!f) return null;
+    return new File([await bridge.openRead(f.token) as BlobPart], name, { type: proxy ? "video/mp4" : /\.mov$/i.test(name) ? "video/quicktime" : /\.webm$/i.test(name) ? "video/webm" : "video/mp4" });
+  };
   // The picture read by the app (rec 6, ./nativeExport.ts): the cut in Picture/ or picked in Link Video, this very file.
   if (inApp && !REVIEW) {
     const token = async (v: Video) => {
@@ -7914,6 +7921,7 @@ function exportPicture(): ExportPicture | undefined {
     rate: rateLabel(r), size: `${v.w}×${v.h}`, file: original, r, tcFrames: v.tc, burn: { top: pic.overlay.top, size: pic.overlay.size },
     shareFile: pic.state === "linked" ? pic.file : null, shareFrom: pic.state === "linked" && pic.source !== "code" ? pic.source : null,
     instead: pic.state === "linked" && pic.source === "copy" && copy ? `the shared ${copy.h}p copy` : "nothing",
+    cut: v.code === "cut" ? model.videoCode(v.id) : null,
   };
 }
 
