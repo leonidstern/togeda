@@ -2,7 +2,7 @@
 //! `trackMenu`): on a clip, inside selected time, on an empty lane, on the ruler and on a track's header. Each lists
 //! what can be done there now, in Pro Tools' order, and ends with Add Comment… and Ask Agent… on that place.
 //! Comments go to the Chat's box (`Doc::compose`); an ask starts with @Claude, as in a browser.
-use super::{Timeline, HEADER_W, RULER_H, TRACK_H};
+use super::{Timeline, HEADER_W, RULER_H};
 use gpui::{AnyElement, App, Context, Pixels, Point, WeakEntity, Window, anchored, deferred, div, prelude::*};
 use crate::commands::key_label;
 use crate::edit;
@@ -42,8 +42,8 @@ impl Timeline {
     pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
         let lanes_x = self.view.lanes_x();
         let beat = |t: &Timeline| edit::snap((t.view.x_beats + (x - lanes_x) as f64 / t.view.ppb).max(0.0), edit::grid_step(t.view.ppb));
-        let row = ((y - RULER_H + self.view.y_px) / TRACK_H).floor();
-        let track = (y >= RULER_H && row >= 0.0).then(|| self.data.project.tracks.get(row as usize).map(|t| t.id.clone())).flatten();
+        // A take lane's menu is its track's (Show Takes, Copy to Main).
+        let track = (y >= RULER_H).then(|| self.data.rows.track_at(y - RULER_H + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone());
         let what = if y < RULER_H && x >= lanes_x {
             Ctx::Ruler { tick: beat(self) * PPQ }
         } else if x < HEADER_W && y >= RULER_H {
@@ -54,7 +54,7 @@ impl Timeline {
             let tick = beat(self) * PPQ;
             let raw = (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb) * PPQ;
             let in_range = self.range(cx).is_some_and(|r| raw >= r.s && raw < r.e && track.as_ref().is_some_and(|t| r.tracks.contains(t)));
-            let hit = edit::hit(&self.data.project, x - lanes_x, y - RULER_H, self.view.x_beats, self.view.y_px, self.view.ppb, TRACK_H);
+            let hit = edit::hit(&self.data.project, x - lanes_x, y - RULER_H, self.view.x_beats, self.view.y_px, self.view.ppb, &self.data.rows);
             if let Some(t) = &track { if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(t.clone()), cx)); } }
             match hit {
                 // Inside selected time the range's menu, and the range stays.
@@ -218,8 +218,13 @@ impl Timeline {
                 let mut items = vec![
                     MenuItem::sub("Track Color", colors),
                     MenuItem::new("Select Clips on Track", act(&me, move |tl, cx| tl.select_track_clips(&id, cx))),
-                    MenuItem::Divider,
                 ];
+                if !t.lanes.is_empty() {
+                    let id = t.id.clone();
+                    let word = if self.takes_shown.contains(&t.id) { "Hide Takes" } else { "Show Takes" };
+                    items.push(MenuItem::new(word, act(&me, move |tl, cx| tl.toggle_takes(&id, cx))));
+                }
+                items.push(MenuItem::Divider);
                 items.extend(comment("Add Comment to Track…", json!({ "k": "time", "s": 0, "e": null, "track": t.id }), format!("On {}", t.name)));
                 items
             }

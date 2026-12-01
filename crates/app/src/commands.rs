@@ -48,6 +48,8 @@ actions!(
         /// Control+Shift+↑ and ↓: the selected clips' gain 1 dB up or down.
         ClipGainUp,
         ClipGainDown,
+        /// U: the selected track's take lanes show or hide (Pro Tools' Playlists view).
+        ShowTakes,
         /// Option+Shift+. and ,: the picture's next and previous cut mark.
         NextCut,
         PreviousCut,
@@ -119,6 +121,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Select All", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-a"]), action: || Box::new(SelectAll), line: true },
     Command { name: "Deselect", menu: "Edit", place: Place::Timeline, keys: same(&["escape"]), action: || Box::new(Deselect), line: false },
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
+    Command { name: "Show or Hide Takes", menu: "View", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: same(&["space"]), action: || Box::new(PlayStop), line: false },
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
     Command { name: "Next Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-."]), action: || Box::new(NextCut), line: true },

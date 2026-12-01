@@ -95,7 +95,7 @@ pub fn build(inp: &SnapshotInput) -> Built {
         let soloed = !t.off && (solo.contains(t.id.as_str())
             || v.is_some_and(|v| !v.off && solo.contains(v.id.as_str()))
             || (t.safe && if t.ret { solo_r } else { solo_t }));
-        sw.track(i as u32, gain, t.pan, mute, soloed, -1);
+        sw.track(i as u32, gain, t.pan, mute, soloed, inp.links.get(&t.id).copied().unwrap_or(-1));
         if let Some(v) = v { sw.vca(i as u32, db_to_gain(v.volume_db)); }
     }
     for (ri, r) in inp.returns.iter().enumerate() {
@@ -311,6 +311,7 @@ pub fn build(inp: &SnapshotInput) -> Built {
         let source = src.source(key);
         sw.clip(ti as i32, p.start, p.length, source, ro, p.ch.unwrap_or(-1), db_to_gain(p.gain_db), d.0 as i32, d.1 as i32, 0.0, 0.0, p.order, -1, 0, -1, 0.0);
     }
+    if let Some(k) = inp.main_link { sw.master_link(k); }
     if let Some(db) = inp.master_db { sw.master(db_to_gain(db)); }
     let sources = src.ids.iter().enumerate().map(|(i, h)| (i as u32, h.clone())).collect();
     // The renders the snapshot names, for the app to make (engine.ts sendSong: renderSpec of each warp key).

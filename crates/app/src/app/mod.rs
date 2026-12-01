@@ -83,6 +83,8 @@ pub struct Data {
     pub end_beats: f64,
     /// Name bars taller than one line (a MIDI clip's wrapped name), by clip id, as last painted; the hit test reads them.
     pub heads: Mutex<HashMap<String, f32>>,
+    /// The rows from top to bottom: each track, then its take lanes when they show (editor_core::rows).
+    pub rows: Arc<crate::rows::Rows>,
 }
 
 /// What the painter adds over the project: the selection and where a drag would drop.

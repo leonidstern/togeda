@@ -258,7 +258,10 @@ launch_once() {
   # perl starts the app with no shell in between, says its pid and stamps each line the app prints.
   perl -MTime::HiRes=time -e '
     $| = 1;
-    my $pid = open(my $out, "-|", @ARGV) or die "cannot start $ARGV[0]: $!";
+    # Fork and exec by hand: open "-|" with a one-element list runs it through the shell, which splits the
+    # bundle path at its space ("Togeda Dev.app").
+    my $pid = open(my $out, "-|") // die "cannot fork: $!";
+    if ($pid == 0) { exec { $ARGV[0] } @ARGV; die "cannot start $ARGV[0]: $!" }
     printf "%.3f PID %d\n", time, $pid;
     while (<$out>) { printf "%.3f %s", time, $_ }
   ' "$EXE" ${PROJECT:+"$PROJECT"} >> "$RUN_LOG" 2>&1 &
