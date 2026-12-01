@@ -23,6 +23,7 @@ pub mod rows;
 pub mod samples;
 pub mod session;
 pub mod timefmt;
+pub mod versions;
 pub mod lanes {
     pub mod geo;
     pub mod plan;
