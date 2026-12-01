@@ -7,6 +7,7 @@ use gpui::{
 };
 use crate::kit::theme::{self, T_BASE, T_SM, T_XS};
 use crate::{lanes, samples};
+use crate::edit::{name_head, NAME_H, NAME_LINE};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -361,6 +362,24 @@ fn tri(window: &mut Window, x: f32, y: f32, s: f32, color: Hsla) {
     pb.close();
     if let Ok(p) = pb.build() { window.paint_path(p, color); }
 }
+/// `s` in lines of at most `w` px, broken between words, at most `most` lines (the last takes the rest; a single word
+/// wider than `w` stays whole and the clip's edge cuts it).
+fn wrap_lines(window: &mut Window, s: &str, size: f32, w: f32, most: usize) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut cur = String::new();
+    for word in s.split(' ') {
+        let next = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+        if cur.is_empty() || out.len() + 1 >= most || text_width(window, &next, size) <= w {
+            cur = next;
+        } else {
+            out.push(std::mem::take(&mut cur));
+            cur = word.to_string();
+        }
+    }
+    if !cur.is_empty() || out.is_empty() { out.push(cur); }
+    out
+}
+
 /// A name in at most two lines of `w` px, broken between words (no "…": Leo).
 fn wrap2(window: &mut Window, s: &str, size: f32, w: f32) -> Vec<String> {
     let mut width = |t: &str| text_width(window, t, size);
@@ -397,8 +416,21 @@ fn paint_clip(
     window: &mut Window,
     cx: &mut App,
 ) {
-    const NAME_H: f32 = 16.0;
     let clip = rect(x0, y0, cw, ch);
+    // Visible slice of the clip, in px.
+    let vx0 = x0.max(ax);
+    let vx1 = (x0 + cw).min(ax + aw);
+    // A MIDI clip's name too long for its name bar wraps to more name-bar lines (CLAUDE.md "MIDI clips on the
+    // timeline"; no "…"), at most as many as leave half the clip for the notes. The hit test reads the same height.
+    let names = if cw > 28.0 && vx1 > vx0 {
+        let most = if midi { (((ch * 0.5 - NAME_H) / NAME_LINE).floor() as usize + 1).max(1) } else { 1 };
+        wrap_lines(window, &c.name, T_XS, (vx1 - vx0 - 8.0).max(1.0), most)
+    } else { vec![] };
+    let head = name_head(names.len());
+    {
+        let mut heads = data.heads.lock().unwrap();
+        if head > NAME_H { heads.insert(c.id.clone(), head); } else { heads.remove(&c.id); }
+    }
     window.paint_quad(quad(
         clip,
         Corners::all(px(theme::R2)),
@@ -408,21 +440,18 @@ fn paint_clip(
         transparent_black(),
         BorderStyle::default(),
     ));
-    window.paint_quad(fill(rect(x0, y0, cw, NAME_H), hex(color)));
-    // Visible slice of the clip, in px.
-    let vx0 = x0.max(ax);
-    let vx1 = (x0 + cw).min(ax + aw);
+    window.paint_quad(fill(rect(x0, y0, cw, head), hex(color)));
     if vx1 <= vx0 {
         return;
     }
     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-        if cw > 28.0 {
-            // inkOn (web/src/palette.ts): white on dark track colors, ink on light ones.
-            let lum = ((color >> 16) & 255) as f32 * 0.299 + ((color >> 8) & 255) as f32 * 0.587 + (color & 255) as f32 * 0.114;
-            text(window, cx, &c.name, vx0 + 4.0, y0 + 1.0, T_XS, hex(if lum < 120.0 { theme::WHITE } else { theme::PAGE }));
+        // inkOn (web/src/palette.ts): white on dark track colors, ink on light ones.
+        let lum = ((color >> 16) & 255) as f32 * 0.299 + ((color >> 8) & 255) as f32 * 0.587 + (color & 255) as f32 * 0.114;
+        for (k, line) in names.iter().enumerate() {
+            text(window, cx, line, vx0 + 4.0, y0 + 1.0 + k as f32 * NAME_LINE, T_XS, hex(if lum < 120.0 { theme::WHITE } else { theme::PAGE }));
         }
-        let by = y0 + NAME_H;
-        let bh = ch - NAME_H;
+        let by = y0 + head;
+        let bh = ch - head;
         let mid = by + bh * 0.5;
         let dark = mix(color, theme::EDGE.rgb, 0.55);
         if midi {

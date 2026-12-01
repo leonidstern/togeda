@@ -35,7 +35,7 @@ pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bo
         .iter()
         .flat_map(|t| t.clips.iter().map(|c| c.start_beats + c.len_beats))
         .fold(16.0, f64::max);
-    Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats }
+    Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats, heads: Mutex::new(HashMap::new()) }
 }
 
 /// The project the window shows: a made-up one, or a real one through the full reader. `opened` is kept for the app.

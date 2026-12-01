@@ -81,6 +81,8 @@ pub struct Data {
     /// Longest clip per track, so a visible-range search can start from a binary search.
     pub max_len: Vec<f64>,
     pub end_beats: f64,
+    /// Name bars taller than one line (a MIDI clip's wrapped name), by clip id, as last painted; the hit test reads them.
+    pub heads: Mutex<HashMap<String, f32>>,
 }
 
 /// What the painter adds over the project: the selection and where a drag would drop.
