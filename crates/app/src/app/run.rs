@@ -188,9 +188,12 @@ pub fn run() -> anyhow::Result<()> {
                         play_from: None,
                         ctx_menu: None,
                         hover_clip: None,
+                        looped: Default::default(),
+                        loop_drag: None,
                         lanes,
                     }
                 });
+                timeline.update(cx, |t, cx| t.load_loop(cx));
                 let focus = timeline.read(cx).focus.clone();
                 window.focus(&focus, cx);
                 #[cfg(feature = "native")]

@@ -95,6 +95,8 @@ pub struct Data {
 #[derive(Default, Clone)]
 pub struct Overlay {
     pub sel: Arc<HashSet<String>>,
+    /// This person's loop (beats): the brace, and lines down the tracks while it plays.
+    pub looped: crate::looping::Loop,
     /// (track row, start, length) in beats.
     pub ghosts: Vec<(usize, f64, f64)>,
     /// Each track's volume (dB) and pan as this person hears them now (a held knob included), for the header knobs.
@@ -183,6 +185,8 @@ struct Shared {
     sends: Arc<Sends>,
     status: Mutex<String>,
     sig: Mutex<(u32, u32)>,
+    /// This person's loop: sent once the app connects (timeline_loop.rs).
+    looped: Mutex<crate::looping::Loop>,
 }
 
 /// The engine's snapshots go out in the order they were made, from whichever thread: each takes a turn when it is
