@@ -29,6 +29,8 @@ const RANGE_EDGE_PX: f32 = 4.0;
 const DRAW_TOL: f64 = 0.75;
 /// The picker lists at most this many lanes.
 const MENU_MAX: usize = 60;
+/// A plug-in's parameters per page in the Show Plug-in Lane menu, once there are more than two pages of them.
+const PARAM_PAGE: usize = 100;
 
 /// What the timeline knows right now: the timeline view, the song, the view's geometry and where the canvas sits.
 pub struct Env<'a> {
@@ -227,6 +229,7 @@ impl Lanes {
                     return (true, Some(plan::remove_points(&node, &target, &[id])));
                 }
                 if self.sel.node != node || self.sel.target != target { self.sel = Sel { node: node.clone(), target: target.clone(), ids: BTreeSet::new(), range: None }; }
+                self.sel.range = None; // picking points leaves the time selection: Delete must take the points, not the old range
                 if m.shift { self.sel.ids.insert(id.clone()); } else if !self.sel.ids.contains(&id) { self.sel.ids = BTreeSet::from([id.clone()]); }
                 let orig: Vec<AutoPt> = pts.iter().filter(|p| self.sel.ids.contains(&p.id)).cloned().collect();
                 let grab = pts.iter().find(|p| p.id == id).map_or(0.0, |p| p.tick);
@@ -452,7 +455,8 @@ impl Lanes {
         match key {
             "a" if !m.shift => { self.show = !self.show; self.drag = None; self.menu = None; (true, None) }
             "escape" if self.drag.is_some() || self.menu.is_some() => { self.drag = None; self.menu = None; (true, None) }
-            "delete" | "backspace" if self.show && self.delete_plan(song).is_some() => (true, self.delete_selected(song)),
+            // A time selection owns Delete even when it holds no points: the timeline's clips must not take it.
+            "delete" | "backspace" if self.show && (self.delete_plan(song).is_some() || self.sel.range.is_some_and(|(s, e)| e > s)) => (true, self.delete_selected(song)),
             _ => (false, None),
         }
     }
@@ -601,7 +605,7 @@ impl Lanes {
         if fx.is_empty() { return None; }
         let (cur, mine) = (self.shown(song, track), self.own_of(track));
         let plugs = fx.iter().map(|f| {
-            let params: Vec<MenuItem> = f.params.iter().take(300).map(|(id, pname)| {
+            let items: Vec<MenuItem> = f.params.iter().map(|(id, pname)| {
                 let target = super::values::fx_target(&f.key, id);
                 let on = mine.contains(&target) || cur == target;
                 let (this, node, cur, label) = (this.clone(), track.to_string(), cur.clone(), format!("{} {}", f.name, pname));
@@ -614,6 +618,12 @@ impl Lanes {
                     cx.notify();
                 }); }).checked(on)
             }).collect();
+            // A plug-in with hundreds of parameters pages them: "1 – 100", "101 – 200"... so none is out of reach.
+            let params = if items.len() <= PARAM_PAGE * 2 { items } else {
+                let n = items.len();
+                let mut it = items.into_iter();
+                (0..n.div_ceil(PARAM_PAGE)).map(|p| MenuItem::sub(format!("{} – {}", p * PARAM_PAGE + 1, ((p + 1) * PARAM_PAGE).min(n)), it.by_ref().take(PARAM_PAGE).collect())).collect()
+            };
             MenuItem::sub(f.name.clone(), params).disabled(f.params.is_empty())
         }).collect();
         Some(MenuItem::sub("Show Plug-in Lane", plugs))
@@ -681,6 +691,51 @@ mod tests {
         let song = (*d.song()).clone();
         let w = l.write_to_selection(&song).expect("a range is selected");
         assert_eq!(w.name, "Write Automation to Selection");
+    }
+
+    /// Presses empty lane space at the bottom of the row (beat `b0`) and drags to beat `b1`: a time selection.
+    fn range(l: &mut Lanes, e: &Env, b0: f32, b1: f32) {
+        let y = 20.0 + 70.0;
+        assert!(l.press(e, 100.0 + b0 * 10.0, y, Mods::default(), 1).0);
+        l.moved(e, 100.0 + b1 * 10.0, y, Mods::default());
+        l.finish(e);
+    }
+
+    #[test]
+    fn delete_belongs_to_a_lane_time_selection_even_when_it_holds_no_points() {
+        let (_, tl, song, node) = setup();
+        let mut l = Lanes::default();
+        let e = env(&tl, &song);
+        range(&mut l, &e, 99.0, 103.0);
+        assert!(l.has_range(&node, "vol"));
+        let (used, edit) = l.key_core("delete", Mods::default(), &song);
+        assert!(used && edit.is_none(), "the key is taken (the timeline's clips don't lose theirs) and nothing is written");
+        // and without any selection the key is not the lanes'
+        let mut l = Lanes::default();
+        assert!(!l.key_core("delete", Mods::default(), &song).0);
+    }
+
+    #[test]
+    fn picking_a_point_leaves_the_time_selection_so_delete_takes_the_point() {
+        let (mut d, tl, _, node) = setup();
+        for (t, v) in [(96_000.0, -3.0), (97_920.0, -6.0), (105_600.0, -9.0)] {
+            let song = d.song();
+            apply(&mut d, Some(plan::add_point(&node, "vol", ops::points(&song, &node, "vol"), t, v)));
+        }
+        let song = (*d.song()).clone();
+        let mut l = Lanes::default();
+        let e = env(&tl, &song);
+        range(&mut l, &e, 99.0, 103.0); // beats 990..1030 hold the first two points
+        assert!(l.sel.range.is_some());
+        let third = ops::points(&song, &node, "vol").iter().find(|p| p.tick == 105_600.0).unwrap().clone();
+        let g = e.geo.clone();
+        let (px_, py) = (100.0 + (third.tick / 96.0) as f32, 20.0 + g.y_of(0, crate::lanes::values::to_frac("vol", third.v)));
+        let (took, _) = l.press(&e, px_, py, Mods::default(), 1);
+        assert!(took);
+        l.finish(&e);
+        assert!(l.sel.range.is_none() && l.selected().contains(&third.id), "the range is let go");
+        let del = l.delete_selected(&song).expect("a delete");
+        assert_eq!(del.remove, vec![third.id.clone()], "only the picked point goes");
     }
 
     #[test]

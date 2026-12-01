@@ -65,7 +65,8 @@ impl Render for PinCard {
         let Some(t) = d.editor().threads().into_iter().find(|t| t.id == self.thread) else {
             return div().id("pin-card");
         };
-        let msgs = chat(&d.song, std::slice::from_ref(&t), &d.user);
+        let me = d.user.clone();
+        let msgs = chat(&d.song, std::slice::from_ref(&t), &d.user, &d.reads);
         let place = crate::pins::pin_of(&d.song, &t).map(|p| p.place).unwrap_or_else(|| "The whole project".into());
         let resolved = t.resolved.is_some();
         let dot = theme::PERSON[crate::pins::person_color(&t.author)];
@@ -99,7 +100,7 @@ impl Render for PinCard {
             )
             .child(
                 div().id("pin-msgs").flex().flex_col().gap(theme::sp(2.)).max_h(theme::sp(80.)).overflow_y_scroll()
-                    .children(msgs.iter().enumerate().map(|(i, m)| message(i, m))),
+                    .children(msgs.iter().enumerate().map(|(i, m)| message(i, m, &me))),
             )
             .child(self.field.clone())
             .child(

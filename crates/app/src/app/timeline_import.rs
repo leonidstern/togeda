@@ -78,13 +78,13 @@ impl Timeline {
         let tick = edit::snap(self.position(), self.grid_step()) * PPQ;
         let items = vec![(f.hash.clone(), f.frames, f.name.clone())];
         let w = Where { onto: sel.clone(), after: sel, tick, paste: false };
-        self.place_sounds(items, w, cx);
+        self.place_sounds(items, vec![tick; 1], w, cx);
     }
 
     /// Reads and keeps the files, then places them (`place_sounds`).
     pub(in crate::app) fn import_audio(&mut self, paths: Vec<PathBuf>, w: Where, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        let (folder, rate) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }) };
+        let (folder, rate, song) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }, d.song.clone()) };
         let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
         self.status(format!("Adding {} file{}...", paths.len(), if paths.len() == 1 { "" } else { "s" }));
         cx.spawn(async move |this, cx| {
@@ -92,16 +92,22 @@ impl Timeline {
             let _ = this.update(cx, |this, cx| {
                 if let Some(f) = fails.first() { *shared.status.lock().unwrap() = format!("Couldn't add {} file{}: {f}", fails.len(), if fails.len() == 1 { "" } else { "s" }); }
                 let items: Vec<(String, f64, String)> = sounds.iter().map(|s| (s.hash.clone(), s.frames, s.name.clone())).collect();
-                if !items.is_empty() { this.place_sounds(items, w, cx); }
+                // A WAV with a BWF time stamp lands at its recorded time (ENG-55), counted from the project's Start Timecode.
+                let stamps: Vec<Option<f64>> = sounds.iter().map(|s| s.stamp).collect();
+                let map = project::edit::map_of(&song);
+                let tick_of = |sec: f64| map.tick_at(sec * song.rate);
+                let (ticks, note) = imp::stamped_places(&stamps, editor_core::export::start_seconds(&song), w.tick, &tick_of);
+                if !items.is_empty() { this.place_sounds(items, ticks, w, cx); }
+                if !note.is_empty() { *shared.status.lock().unwrap() = note; }
             });
         }).detach();
     }
 
     /// Puts kept sounds on the timeline as one Undo step, selects what came in and brings it into view.
-    fn place_sounds(&mut self, items: Vec<(String, f64, String)>, w: Where, cx: &mut Context<Self>) {
+    fn place_sounds(&mut self, items: Vec<(String, f64, String)>, ticks: Vec<f64>, w: Where, cx: &mut Context<Self>) {
         let n = items.len();
         let name = if n == 1 { if w.paste { "Paste Audio".to_string() } else { "Import Audio".to_string() } } else { format!("{} {n} Files", if w.paste { "Paste" } else { "Import" }) };
-        let Some(got) = self.write(&name, cx, |e| imp::place_audio(e, &items, w.onto.as_deref(), w.after.as_deref(), w.tick, w.paste)) else { return };
+        let Some(got) = self.write(&name, cx, |e| imp::place_audio_at(e, &items, w.onto.as_deref(), w.after.as_deref(), &ticks, w.paste)) else { return };
         if got.clips.is_empty() { return self.status("Nothing added: a protected track keeps its clips"); }
         self.sel.replace(got.clips.clone());
         self.share_sel(cx);
@@ -124,7 +130,7 @@ pub(super) async fn ingest(paths: &[PathBuf], folder: &std::path::Path, rate: f6
                 Some(l) => {
                     let (hash, frames, pk) = l.clone().import(imp::name_of(p), bytes.clone(), rate).await?;
                     if let Some(pk) = pk { peaks.lock().unwrap().insert(hash.clone(), pk); }
-                    imp::Sound { hash, frames: frames.round(), name: imp::name_of(p) }
+                    imp::Sound { hash, frames: frames.round(), name: imp::name_of(p), stamp: imp::stamp_of(&bytes) }
                 }
                 None => imp::local(p, &bytes, rate)?,
             };

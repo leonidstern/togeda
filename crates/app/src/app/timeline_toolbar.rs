@@ -349,9 +349,15 @@ impl Timeline {
 
     /// The right-hand strip: Comments, History, Share, Export, Import.
     pub(super) fn tb_strip(&self, cx: &mut Context<Self>) -> AnyElement {
+        // The Comments button counts the threads with something new (its New line sits in the Chat).
+        let unread = self.doc.as_ref().map_or(0, |d| d.read(cx).unread());
         gpui::div().flex_none().flex().items_center().gap(theme::sp(1.))
-            .child(info::tip(icon::button("tb-comments", Icon::Comment, "Comments", false, false), "Comments: the project's chat and pins")
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("chat")))))
+            .child(gpui::div().relative().flex_none()
+                .child(info::tip(icon::button("tb-comments", Icon::Comment, "Comments", false, false), "Comments: the project's chat and pins")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("chat")))))
+                .when(unread > 0, |d| d.child(
+                    gpui::div().absolute().top(theme::sp(-0.5)).right(theme::sp(-0.5)).px(theme::sp(1.)).rounded_full().bg(theme::c(theme::FILL_4))
+                        .text_size(px(theme::T_XS)).text_color(theme::c(theme::WHITE)).child(unread.to_string()))))
             .child(info::tip(icon::button("tb-history", Icon::History, "History", false, false), "History: versions and undo steps")
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions")))))
             .child(info::tip(icon::button("tb-share", Icon::Share, "Share", false, false), "Share: put the project online and invite people")

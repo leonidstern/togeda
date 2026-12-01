@@ -61,6 +61,12 @@ pub(super) fn open_path(cx: &mut App, path: PathBuf) -> bool {
     run(cx, move |t, window, cx| t.open(path, window, cx))
 }
 
+/// A line on the status of the tab in front.
+#[cfg(feature = "native")]
+pub(super) fn say_front(cx: &mut App, line: String) {
+    run(cx, move |t, _, cx| t.say(cx, line));
+}
+
 /// A new project in a new tab.
 pub(super) fn new_project(cx: &mut App) {
     run(cx, |t, window, cx| t.new_project(window, cx));
@@ -135,6 +141,15 @@ impl Tabs {
 
     /// A project into a tab: its tab if it has one, else a new tab.
     pub(super) fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        // A copy of a project this Mac has (from another Mac, a download): the project here opens, and the copy's
+        // new edits are offered (Bring In), never a second project with the same id.
+        if let Some(twin) = editor_core::bringin::twin_of(&path, &crate::panels::state::Library::projects_root()) {
+            self.open(twin, window, cx);
+            if let Some(shell) = self.tabs.get(self.front).and_then(|t| t.body.as_ref()).map(|b| b.shell.clone()) {
+                shell.update(cx, |s, cx| s.offer_bring_in(path, window, cx));
+            }
+            return;
+        }
         if let Some(i) = self.find(&path, cx) { return self.select(i, window, cx); }
         self.closed.retain(|f| !same_project(f, &path));
         let name = name_of(&path);

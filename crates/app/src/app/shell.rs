@@ -2,6 +2,7 @@
 use super::*;
 
 mod alternatives;
+mod bringin;
 mod lock;
 mod projects;
 mod trackcopy;
@@ -85,7 +86,8 @@ impl Shell {
                     B::AddFile(hash) => tl2.update(cx, |t, cx| t.add_project_file(hash, cx)),
                     B::OpenPlace(_) => tl2.update(cx, |t, _| t.status("Browsing a Place's files isn't built yet: drag audio from the Finder onto a track.")),
                     // Projects: the sheets and the window need `window`, which the active window has.
-                    B::OpenProject(_) | B::NewProject | B::RenameProject(_) | B::RevealProject(_) | B::TrashProjects(_) | B::DeleteProjects(_) => {
+                    B::OpenProject(_) | B::NewProject | B::RenameProject(_) | B::RevealProject(_) | B::TrashProjects(_) | B::DeleteProjects(_)
+                    | B::CopyAgentLink(_) | B::LockProject(..) | B::ImportTracksFrom(_) | B::Combine(_) => {
                         let (ev, this) = (ev.clone(), this.clone());
                         cx.defer(move |cx| {
                             if let Some(w) = cx.windows().into_iter().next() {
@@ -120,6 +122,19 @@ impl Shell {
                 crate::panels::detail::BarEvent::Reverse => this.timeline.update(cx, |t, cx| { t.reverse_clips(cx); cx.notify() }),
             }).detach();
             cx.observe(d, |_, _, cx| cx.notify()).detach();
+        }
+        // Bring Back Tracks… asks for the window's sheet.
+        if let Some(d) = &doc {
+            let this = cx.entity();
+            cx.subscribe(d, move |_, _, ev: &crate::panels::DocEvent, cx| {
+                let crate::panels::DocEvent::BringBack(id) = ev else { return };
+                let (id, this) = (id.clone(), this.clone());
+                cx.defer(move |cx| {
+                    if let Some(w) = cx.windows().into_iter().next() {
+                        let _ = w.update(cx, move |_, window, cx| this.update(cx, |s, cx| s.bring_back(&id, window, cx)));
+                    }
+                });
+            }).detach();
         }
         timeline.update(cx, |t, _| t.in_shell = true);
         // The toolbar's Comments and History pick the side panel's tab.
@@ -195,8 +210,15 @@ impl Shell {
         }
         let tl = self.timeline.clone();
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
-        let menu = cx.new(|cx| crate::panels::audio::AudioMenu::new(live, cx));
-        cx.subscribe_in(&menu, window, |this, _, _: &crate::panels::audio::AudioEvent, window, cx| this.toggle_audio(window, cx)).detach();
+        let tl2 = self.timeline.clone();
+        let heavy: crate::panels::audio::HeavyOf = Rc::new(move |cx: &App| tl2.read(cx).heaviest(cx));
+        let menu = cx.new(|cx| crate::panels::audio::AudioMenu::new(live, cx).with_heavy(heavy));
+        cx.subscribe_in(&menu, window, |this, _, ev: &crate::panels::audio::AudioEvent, window, cx| match ev {
+            crate::panels::audio::AudioEvent::Close => this.toggle_audio(window, cx),
+            crate::panels::audio::AudioEvent::Track(id) => this.timeline.update(cx, |t, cx| { t.show_track(id); cx.notify(); }),
+            crate::panels::audio::AudioEvent::Monitor => this.timeline.update(cx, |t, cx| t.sync_monitor(cx)),
+            crate::panels::audio::AudioEvent::Jump(frame) => this.timeline.update(cx, |t, cx| t.jump_to_frame(*frame, cx)),
+        }).detach();
         window.focus(&menu.read(cx).focus_handle().clone(), cx);
         self.audio = Some(menu);
         cx.notify();
@@ -512,6 +534,13 @@ fn loader_state(&self, cx: &App) -> Option<(Option<editor_core::loader::Progress
 
 }
 
+impl Shell {
+    /// View › Show Comments, Notes, Version History, Undo History: the side panel on that tab.
+    fn show_side(&mut self, tab: &str, cx: &mut Context<Self>) {
+        if let Some((_, _, side)) = self.panels.clone() { side.update(cx, |s, cx| s.show(tab, cx)); }
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let floating = self.floating(cx);
@@ -576,6 +605,12 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Export, window, cx| this.open_export(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Share, window, cx| this.open_share(window, cx)))
+            // The Comments panel's buttons and C (Pick a Spot): the timeline owns the pins and the place.
+            .on_action(cx.listener(|this, _: &commands::AddComment, _, cx| this.timeline.update(cx, |t, cx| t.new_comment(editor_core::chat::Where::PickSpot, cx))))
+            .on_action(cx.listener(|this, _: &commands::NextComment, _, cx| this.timeline.update(cx, |t, cx| t.step_comment(true, cx))))
+            .on_action(cx.listener(|this, _: &commands::PreviousComment, _, cx| this.timeline.update(cx, |t, cx| t.step_comment(false, cx))))
+            .on_action(cx.listener(|this, _: &commands::ExportCommentsCsv, _, cx| this.timeline.update(cx, |t, cx| t.export_comments(false, cx))))
+            .on_action(cx.listener(|this, _: &commands::ExportCommentsMidi, _, cx| this.timeline.update(cx, |t, cx| t.export_comments(true, cx))))
             .on_action(cx.listener(|this, _: &commands::ProjectSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ImportAudio, window, cx| this.open_import_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))
@@ -592,6 +627,10 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::DeleteAlternative, window, cx| this.delete_alternative(window, cx)))
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowComments, _, cx| this.show_side("chat", cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowNotes, _, cx| this.show_side("notes", cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowVersionHistory, _, cx| this.show_side("versions", cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowUndoHistory, _, cx| this.show_side("undo", cx)))
             .on_action(cx.listener(|this, _: &commands::MeasureLoudness, window, cx| this.measure_loudness(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ExpandClipView, _, cx| this.expand_clip_view(cx)))
             .on_action(cx.listener(|this, _: &commands::ShowDetailView, _, cx| this.toggle_detail(cx)))

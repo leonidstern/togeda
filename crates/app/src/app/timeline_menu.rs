@@ -1,7 +1,7 @@
 //! The timeline's right-click menus (M1 of the native parity audit; web main.tsx `canvasMenu`, `rulerMenu`,
 //! `trackMenu`): on a clip, inside selected time, on an empty lane, on the ruler and on a track's header. Each lists
 //! what can be done there now, in Pro Tools' order, and ends with Add Comment… and Ask Agent… on that place.
-//! Comments go to the Chat's box (`Doc::compose`); an ask starts with @Claude, as in a browser.
+//! Comments go to the Chat's box (`Doc::compose`); an ask is sent to the agent with the comment (`Doc::ask_agent`).
 use super::{Timeline, HEADER_W, RULER_H};
 use gpui::{AnyElement, App, Context, Pixels, Point, WeakEntity, Window, anchored, deferred, div, prelude::*};
 use crate::commands::key_label;
@@ -367,7 +367,7 @@ impl Timeline {
                     }));
                 }
                 items.push(MenuItem::Divider);
-                items.extend(comment("Add Comment to Track…", json!({ "k": "time", "s": 0, "e": null, "track": t.id }), format!("On {}", t.name)));
+                items.extend(comment("Add Comment to Track…", json!({ "k": "time", "s": 0, "e": null, "track": t.id, "piece": { "k": "track" } }), format!("On {}", t.name)));
                 items
             }
         }

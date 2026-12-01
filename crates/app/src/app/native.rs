@@ -239,6 +239,13 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
             }
         }
         Req::Open(path) => {
+            // A .dawproject opens as a new local project made from it.
+            let path = if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("dawproject")) {
+                match editor_core::dawproject::import_new(&path, &crate::panels::state::Library::projects_root()) {
+                    Ok(r) => { let line = r.line(); mac::note_recent(&r.file); super::tabs::say_front(cx, line); r.file }
+                    Err(e) => { super::tabs::say_front(cx, format!("Couldn't open {}: {e}", path.display())); return; }
+                }
+            } else { path };
             // A project opens in a tab of the window (or comes to its tab); nothing closes, so no save question.
             if super::tabs::open_path(cx, path.clone()) {
                 return;

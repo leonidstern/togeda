@@ -275,6 +275,12 @@ pub enum BrowserEvent {
     /// Move to Trash for one or several (the open one too), and Delete Immediately / Empty Trash…, asked first.
     TrashProjects(Vec<std::path::PathBuf>),
     DeleteProjects(Vec<std::path::PathBuf>),
+    /// Copy Link for Agent, Lock to This Mac (true) or Unlock from This Mac (false), Import Tracks… from it, and
+    /// Combine into One Project… (several picked), each on the project's .togeda.
+    CopyAgentLink(std::path::PathBuf),
+    LockProject(std::path::PathBuf, bool),
+    ImportTracksFrom(std::path::PathBuf),
+    Combine(Vec<std::path::PathBuf>),
 }
 
 impl gpui::EventEmitter<BrowserEvent> for BrowserPanel {}
@@ -469,6 +475,20 @@ impl BrowserPanel {
             items.push(MenuItem::new("Show in Finder", act(view.clone(), Box::new(move |_, cx| cx.emit(BrowserEvent::RevealProject(g.clone()))))));
             let g = f.clone();
             items.push(MenuItem::new("Rename Project…", act(view.clone(), Box::new(move |_, cx| cx.emit(BrowserEvent::RenameProject(g.clone()))))));
+            items.push(MenuItem::Divider);
+            let g = f.clone();
+            items.push(MenuItem::new("Import Tracks…", act(view.clone(), Box::new(move |_, cx| cx.emit(BrowserEvent::ImportTracksFrom(g.clone()))))));
+            let g = f.clone();
+            items.push(MenuItem::new("Copy Link for Agent", act(view.clone(), Box::new(move |_, cx| cx.emit(BrowserEvent::CopyAgentLink(g.clone()))))));
+            // Lock to This Mac: the app keeps the flag by the project's id.
+            let locked = project::read_parts(&f).ok().and_then(|p| p.project)
+                .is_some_and(|id| editor_core::mac_lock::is_locked(&editor_core::session::default_data_dir(), &id));
+            let g = f.clone();
+            items.push(MenuItem::new(if locked { "Unlock from This Mac" } else { "Lock to This Mac" }, act(view.clone(), Box::new(move |_, cx| cx.emit(BrowserEvent::LockProject(g.clone(), !locked))))));
+            if self.picked.len() > 1 && self.picked.contains(&f) {
+                let list = self.picked.clone();
+                items.push(MenuItem::new(format!("Combine {} into One Project…", list.len()), act(view.clone(), Box::new(move |t, cx| { t.picked.clear(); cx.emit(BrowserEvent::Combine(list.clone())) }))));
+            }
             items.push(MenuItem::Divider);
             // Several picked (Cmd or Shift-click): all of them.
             let many = self.picked.len() > 1 && self.picked.contains(&f);
