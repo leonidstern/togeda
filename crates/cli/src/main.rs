@@ -13,6 +13,7 @@ mod ops_edit;
 mod ops_midi;
 mod ops_music;
 mod plan;
+mod check;
 mod midi;
 mod project;
 mod util;
@@ -205,7 +206,7 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     }
     if cmd == "batch" { return batch(&rest, &agent, as_json, dry, &wrap); }
     let Some(op) = find_op(&cmd) else {
-        if ["alt", "fold", "guide", "schema", "agent-brief", "similar", "sounds", "listen", "taste", "music", "picture", "plugins", "patterns", "library", "watch", "tui", "serve", "bounce", "fx", "process", "warm", "auto", "warp", "send", "words", "check", "kit", "loop"].contains(&cmd.as_str()) {
+        if ["alt", "fold", "guide", "schema", "agent-brief", "similar", "sounds", "listen", "taste", "music", "picture", "plugins", "patterns", "library", "watch", "tui", "serve", "bounce", "fx", "process", "warm", "auto", "warp", "send", "words", "kit", "loop"].contains(&cmd.as_str()) {
             bail!("togeda {cmd} isn't ported to the Rust CLI yet (see crates/cli/README.md)");
         }
         bail!("no command \"{cmd}\": togeda help");

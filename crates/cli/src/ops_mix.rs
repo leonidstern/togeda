@@ -220,7 +220,7 @@ fn reply(o: &mut Open, a: &Args) -> Result<Out> {
 
 // ---------- MIDI ----------
 
-const DRUMS: &[(&str, i64)] = &[("kick", 36), ("kick 2", 35), ("rim", 37), ("snare", 38), ("clap", 39), ("snare 2", 40), ("tom 3", 43), ("floor tom", 41), ("hat", 42), ("closed hat", 42), ("pedal hat", 44),
+pub(crate) const DRUMS: &[(&str, i64)] = &[("kick", 36), ("kick 2", 35), ("rim", 37), ("snare", 38), ("clap", 39), ("snare 2", 40), ("tom 3", 43), ("floor tom", 41), ("hat", 42), ("closed hat", 42), ("pedal hat", 44),
     ("tom 2", 47), ("open hat", 46), ("tom 1", 50), ("high tom", 50), ("mid tom", 47), ("low tom", 45), ("crash", 49), ("ride", 51), ("china", 52), ("ride bell", 53), ("tambourine", 54),
     ("splash", 55), ("cowbell", 56), ("crash 2", 57), ("shaker", 70), ("conga high", 62), ("conga low", 64)];
 fn drum_name(p: i64) -> Option<&'static str> {

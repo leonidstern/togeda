@@ -369,7 +369,7 @@ pub fn bars_range(s: &Song, bars: &str) -> Result<(f64, f64)> {
 }
 /// The MIDI clips of a track over timeline ticks [a, b).
 fn clips_over<'a>(s: &'a Song, track: &str, a: f64, b: f64) -> Vec<&'a Clip> {
-    s.clips.iter().filter(|c| c.span.t == track && c.notes.is_some() && c.lane.is_none() && c.span.s < b && c.end_tick > a).collect()
+    s.clips.iter().filter(|c| c.span.t == track && c.notes.is_some() && c.lane.is_none() && c.span.s < b && c.end_tick > a).map(|c| &**c).collect()
 }
 pub struct BarNote { pub id: String, pub clip: String, pub p: i64, pub at: f64, pub length: f64, pub v: i64, pub lk: bool, pub c: Option<f64> }
 /// midiOps.ts readBars.
@@ -414,7 +414,7 @@ pub fn edit_bars(o: &mut Open, track: &str, bars: &str, clear: bool, add: &[Valu
     if !add.is_empty() {
         if clips.is_empty() {
             let Some(id) = o.ed.add_midi_clip(track, a, b - a, Some("MIDI"), &[], None, true) else { bail!("{} is protected", tr.name) };
-            clips = vec![song(o).clips.iter().find(|c| c.id == id).cloned().unwrap()];
+            clips = vec![song(o).clips.iter().find(|c| c.id == id).map(|c| (**c).clone()).unwrap()];
         }
         let first = bars.split('-').next().unwrap_or("");
         for (i, nv) in add.iter().enumerate() {
@@ -642,7 +642,7 @@ fn midi_export(o: &mut Open, a: &Args) -> Result<Out> {
     let sg = song(o);
     let out_path = a.pos.first().cloned().unwrap_or_else(|| "undefined".into());
     let ids: Option<Vec<String>> = if a.pos.len() > 1 { Some(a.pos[1..].iter().map(|r| clip_ref(&sg, r).map(|c| c.id)).collect::<Result<_>>()?) } else { None };
-    let clips: Vec<&Clip> = sg.clips.iter().filter(|c| c.notes.is_some() && c.lane.is_none() && !c.mute && ids.as_ref().is_none_or(|i| i.contains(&c.id))).collect();
+    let clips: Vec<&Clip> = sg.clips.iter().filter(|c| c.notes.is_some() && c.lane.is_none() && !c.mute && ids.as_ref().is_none_or(|i| i.contains(&c.id))).map(|c| &**c).collect();
     if clips.is_empty() { bail!("no MIDI clips to export"); }
     let m = map(&sg);
     let origin = m.tick_of_bar((m.bar_at(clips.iter().map(|c| c.span.s).fold(f64::INFINITY, f64::min)) + 1e-9).floor());

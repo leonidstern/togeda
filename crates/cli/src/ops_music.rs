@@ -8,7 +8,7 @@ use crate::project::Open;
 use crate::util::*;
 use crate::view::{bar, tick};
 use anyhow::{anyhow, bail, Result};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use togeda_project::tempo::PPQ;
 use togeda_project::types::Song;
 
@@ -23,6 +23,8 @@ pub const OPS5: &[Op] = &[
         help: "the person's plan from the window's Plan row, to read before every ask: key and tempo, the phrase length, each section's vibe words and tension, what changes at which bar (and whether the last check heard it), bars locked from Claude (a run that changes them is refused), the Words list from Notes and bars kept as what a word means. --vibe, --mark, --tension, --phrase and --means write it; --lock locks bars (only the person unlocks them, in the window)", run: plan },
     Op { name: "brief", usage: "brief <project> [<text> | --file <f> | --add <line>]", write: true,
         help: "the plan in the project's Notes (what was asked, the reference, mood, length, sections): show it, write it, or add a line", run: brief },
+    Op { name: "check", usage: "check <project> [--rules <text>] [--mix <wav>] [--against <project>] [--repeats 8]", write: true,
+        help: "the brief's rules checked against the MIDI (in scale, <part> below/above <note>, no <part> in bars a-b, max n notes a beat, no low voicings) and the score plan: chords by bar, a hit within 30 ms of each cue, each section's energy and its direction at the changes (the MIDI's, and the sound's with --mix, a bounce of the project); with --mix it also writes what it heard to the Plan row (tension per bar on the plan's scale, each mark heard or not)", run: check },
     Op { name: "time", usage: "time <project> insert --at <bar> (--bars n | --seconds s) | time <project> delete --from <bar> --to <bar>", write: true,
         help: "Insert Silence or Delete Time across the whole project: clips, automation, sections and comments move with it (refused while a track is protected)", run: time },
 ];
@@ -112,7 +114,7 @@ fn write_plan(o: &mut Open, q: &J) {
 
 fn tick_of_second(s: &Song, sec: f64) -> f64 { s.tempo.as_ref().unwrap().tick_at(sec * RATE) }
 /// score.ts cueBar: bar.beat of a second.
-fn cue_bar(s: &Song, sec: f64) -> String {
+pub(crate) fn cue_bar(s: &Song, sec: f64) -> String {
     let map = s.tempo.as_ref().unwrap();
     let tk = tick_of_second(s, sec);
     let b = (map.bar_at(tk) + 1e-9).floor() + 1.0;
@@ -226,4 +228,46 @@ fn time(o: &mut Open, a: &Args) -> Result<Out> {
         }
         _ => bail!("time <project> insert --at <bar> --bars n | delete --from <bar> --to <bar>"),
     }
+}
+
+// ---------- check ----------
+
+fn check(o: &mut Open, a: &Args) -> Result<Out> {
+    o.read_only = true;
+    let sg = song(o);
+    let brief = if a.has("rules") { a.str("rules").unwrap_or_default() } else { sg.notes.clone() };
+    let (rules, broken) = crate::check::check_brief(&sg, &brief)?;
+    let plan = read_plan(&sg);
+    if plan.is_some() && sp(a, "mix").is_some() { bail!("check --mix (hearing a bounce) isn't ported to the Rust CLI yet"); }
+    let mut pc: Option<(Vec<String>, Vec<String>)> = None;
+    if let Some(p) = &plan {
+        let (mut lines, mut br) = crate::check::check_plan(&sg, p)?;
+        let reference = match sp(a, "against") { Some(r) => Some(crate::project::open(&r)?.ed.song()), None => None };
+        let (pl, pb) = crate::check::check_parts(&sg, p, reference.as_deref(), crate::ops_midi::fnum(a, "repeats", "repeats")?)?;
+        lines.extend(pl); br.extend(pb);
+        pc = Some((lines, br));
+    }
+    let (together, rows) = crate::check::together(&sg)?;
+    let strs = |v: &[String]| arr(v.iter().map(|x| J::Str(x.clone())).collect());
+    if crate::json_out() || a.has("json") {
+        let mut f = vec![("rules", strs(&rules)), ("broken", strs(&broken))];
+        if let Some((l, b)) = &pc { f.push(("plan", obj(vec![("lines", strs(l)), ("broken", strs(b))]))); }
+        f.push(("together", rows));
+        return Ok(Out::Json(obj(f)));
+    }
+    if rules.is_empty() && pc.is_none() && together.is_empty() { return t("no rules in the brief to check (lines like: in scale · bass below C3 · no hats in bars 1-8 · max 4 notes a beat) and no score plan (togeda score)"); }
+    let mut out: Vec<String> = vec![];
+    if !rules.is_empty() {
+        out.push(format!("rules: {}", rules.join(" · ")));
+        out.push(if broken.is_empty() { "all kept".into() } else { format!("broken ({}):", broken.len()) });
+        out.extend(broken.iter().take(40).map(|x| format!("  {x}")));
+    }
+    if let Some((l, b)) = &pc {
+        out.push("score plan:".into());
+        out.extend(l.iter().map(|x| format!("  {x}")));
+        out.push(if b.is_empty() { "  all on the plan".into() } else { format!("  off the plan ({}):", b.len()) });
+        out.extend(b.iter().take(40).map(|x| format!("    {x}")));
+    }
+    out.extend(together);
+    t(out.join("\n"))
 }

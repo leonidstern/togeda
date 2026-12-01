@@ -84,13 +84,12 @@ pub const DEFAULT_PHRASE: f64 = 16.0;
 #[derive(Clone, Debug)] pub struct Example { pub word: String, pub from: f64, pub to: f64 }
 #[derive(Clone, Debug)] pub struct Heard { pub tension: Vec<Option<f64>>, pub marks: Map<String, Value>, pub at: f64 }
 #[derive(Clone, Debug)]
-pub struct PagePlan { pub vibes: Vec<(String, String)>, pub marks: Vec<Mark>, pub phrase: f64, pub locks: Vec<Lock>, pub heard: Option<Heard>, pub examples: Vec<Example>, pub line: String, pub energy: Vec<EnergyMark> }
+pub struct PagePlan { pub vibes: Vec<(String, String)>, pub marks: Vec<Mark>, pub phrase: f64, pub locks: Vec<Lock>, pub heard: Option<Heard>, pub examples: Vec<Example>, pub energy: Vec<EnergyMark> }
 
 fn int(v: &Value) -> Option<f64> { v.as_f64().filter(|x| x.fract() == 0.0) }
 fn slice_u16(s: &str, n: usize) -> String { let u: Vec<u16> = s.encode_utf16().take(n).collect(); String::from_utf16_lossy(&u) }
 /// plan.ts wordOf.
 pub fn word_of(w: &str) -> String { slice_u16(&w.trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join(" "), 40) }
-pub fn line_kind(v: Option<&Value>) -> String { let _ = v; "tension".into() } // LINES holds tension only
 
 pub fn stored_plan(s: &Song) -> Map<String, Value> { match &s.score_plan { Some(Value::Object(m)) => m.clone(), _ => Map::new() } }
 
@@ -137,9 +136,8 @@ pub fn page_plan_of(p: &Map<String, Value>) -> PagePlan {
         let w = x.get("word")?.as_str()?; let (f, t) = (int(x.get("from")?)?, int(x.get("to")?)?);
         (!word_of(w).is_empty() && f >= 1.0 && t >= f).then(|| Example { word: word_of(w), from: f, to: t })
     }).collect()).unwrap_or_default();
-    let line = line_kind(p.get("line"));
     let energy = energy_of(p.get("energy"));
-    PagePlan { vibes, marks, phrase, locks: merge_locks(&locks), heard, examples, line, energy }
+    PagePlan { vibes, marks, phrase, locks: merge_locks(&locks), heard, examples, energy }
 }
 /// plan.ts planEmpty.
 pub fn plan_empty(p: &Map<String, Value>) -> bool {
@@ -152,7 +150,6 @@ fn read_extra_counts(p: &Map<String, Value>) -> (bool, bool, bool, bool) {
     let x = page_plan_of(p);
     (!x.vibes.is_empty(), !x.marks.is_empty(), !x.locks.is_empty(), !x.examples.is_empty())
 }
-pub fn locks_value(ls: &[Lock]) -> Value { Value::Array(ls.iter().map(|l| json!({"from": l.from, "to": l.to})).collect()) }
 
 // ---------- The view (togeda plan) ----------
 
@@ -433,3 +430,20 @@ pub fn j_value(v: &J) -> Value {
 /// `q[k] = v` on a JS object: an existing key keeps its place, a new one goes last.
 pub fn j_set(q: &mut Vec<(String, J)>, k: &str, v: J) { if let Some(x) = q.iter_mut().find(|x| x.0 == k) { x.1 = v; } else { q.push((k.to_string(), v)); } }
 pub fn energy_j(e: &[EnergyMark]) -> J { arr(e.iter().map(|e| { let mut o = vec![("from", n(e.from))]; if let Some(t) = e.to { o.push(("to", n(t))); } o.push(("level", match e.level { Level::Build => s("build"), Level::N(x) => n(x) })); obj(o) }).collect()) }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnergySection { pub from: f64, pub to: f64, pub level: f64, pub build: bool }
+/// plan.ts energySections: runs of bars at one level (or one build).
+pub fn energy_sections(marks: &[EnergyMark], bars: usize) -> Vec<EnergySection> {
+    let (level, build) = energy_bars(marks, bars);
+    let mut out: Vec<EnergySection> = vec![];
+    for b in 1..=bars {
+        let bf = b as f64;
+        let start = marks.iter().any(|m| m.from == bf);
+        if let Some(last) = out.last_mut() {
+            if !start && build[b - 1] == last.build { last.to = bf; if last.build { last.level = level[b - 1]; } continue; }
+        }
+        out.push(EnergySection { from: bf, to: bf, level: level[b - 1], build: build[b - 1] });
+    }
+    out
+}
