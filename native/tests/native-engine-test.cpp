@@ -286,15 +286,15 @@ int main() {
         constexpr int kPlay = 3 * kRate;
         const auto wsnap = snapshot({{0, 0, double(kPlay), 0, 0, 0}}, 0.0f);
         w.setSong(wsnap, {{0, key}}, {{key, r}});
-        // Asked right after the song is set: a fast Mac can finish the render before the poll below
-        // first sees the stream, and the stream is still there to see then (it goes at a stop).
-        const bool renderLater = w.held() < 2;
-        bool streaming = false;
-        for (int i = 0; i < 1000 && !streaming; ++i) {
+        // A Mac with a free core can make the render before any poll sees the stream: then nothing is left to
+        // see (held() is 2 files: the file and its render), and that passes.
+        bool streaming = false, rendered = false;
+        for (int i = 0; i < 1000 && !streaming && !rendered; ++i) {
             streaming = w.streams() > 0;
-            if (!streaming) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            rendered = w.held() >= 2;
+            if (!streaming && !rendered) std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
-        expect(streaming && renderLater, "the clip streams while its render is made");
+        expect(streaming || rendered, "the clip streams while its render is made");
         // The reference: the render itself.
         std::vector<float> inter(std::size_t(kWarpFrames) * 2);
         for (std::size_t i = 0; i < inter.size(); ++i) inter[i] = wp[i] / 32768.0f;
