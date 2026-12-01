@@ -71,11 +71,16 @@ pub struct Overlay {
     pub ghosts: Vec<(usize, f64, f64)>,
     /// Each track's volume (dB) and pan as this person hears them now (a held knob included), for the header knobs.
     pub mix: HashMap<String, (f64, f64)>,
+    pub launcher: Option<LauncherOv>,
 }
 
 /// A volume or pan knob held on a track header: the track, which knob, its value (0..1) and the pointer's y at the start.
 #[derive(Clone)]
 struct KnobDrag { id: String, pan: bool, v0: f32, y0: f32, moved: bool }
+
+/// A press in the clip launcher: a scene head or a cell; a drag past the launcher puts its clips on the timeline.
+#[derive(Clone)]
+struct LaunchDrag { scene: String, track: Option<String>, x0: f32, y0: f32, at: Option<(f32, f32)> }
 
 /// A pointer drag on a clip: where it began and where it is.
 struct Drag {
@@ -96,6 +101,33 @@ pub struct View {
     pub y_px: f32,
     pub ppb: f64,
     pub playhead: f64,
+    /// The clip launcher's width between the headers and the lanes (0 while hidden).
+    pub launch_w: f32,
+}
+impl View {
+    /// Where the lanes start: after the headers and the clip launcher.
+    pub fn lanes_x(&self) -> f32 { HEADER_W + self.launch_w }
+}
+
+/// A scene's column in the arrangement's clip launcher (Launcher.tsx CELL), and how many show before it scrolls.
+pub const CELL: f32 = 76.0;
+pub const CELLS_SHOWN: usize = 4;
+/// A cell's strip at the top of its track's row.
+pub const CELL_H: f32 = 20.0;
+
+/// The clip launcher beside the headers (Bitwig, Logic's Live Loops): scene heads over the ruler, one cell per track row.
+#[derive(Default, Clone)]
+pub struct LauncherOv {
+    /// Scene names (numbered when unnamed) from the first one shown.
+    pub scenes: Vec<String>,
+    /// (track row, shown column) → (clip name, played state: 0 idle, 1 playing, 2 waiting to start, 3 stopping, phase 0..1).
+    pub cells: HashMap<(usize, usize), (String, u8, f32)>,
+    /// Rows whose arrangement clips a launched clip plays over (greyed).
+    pub over: HashSet<usize>,
+    /// Back to Arrangement shows over the headers' corner.
+    pub back: bool,
+    /// Columns hidden to the left (scrolled).
+    pub first: usize,
 }
 
 /// What the app thread tells the window.
@@ -128,9 +160,110 @@ struct Timeline {
     mix: Entity<Mix>,
     patch: playback::Patch,
     knob: Option<KnobDrag>,
+    /// The clip launcher shows (View › Show Clip Launcher on the web), its sideways scroll, and a press in it.
+    launcher_on: bool,
+    launch_first: usize,
+    launch_drag: Option<LaunchDrag>,
 }
 
 impl Timeline {
+    fn scenes(&self, cx: &App) -> Vec<(String, String)> {
+        self.doc.as_ref().map(|d| d.read(cx).song.session.scenes.iter().map(|s| (s.id.clone(), s.name.clone())).collect()).unwrap_or_default()
+    }
+    /// Shows or hides the clip launcher.
+    fn toggle_launcher(&mut self, cx: &mut Context<Self>) {
+        self.launcher_on = !self.launcher_on && self.doc.is_some();
+        self.fit_launcher(cx);
+        cx.notify();
+    }
+    fn fit_launcher(&mut self, cx: &App) {
+        let n = self.scenes(cx).len();
+        self.launch_first = self.launch_first.min(n.saturating_sub(CELLS_SHOWN));
+        self.view.launch_w = if self.launcher_on { n.clamp(1, CELLS_SHOWN) as f32 * CELL + 1.0 } else { 0.0 };
+    }
+    /// The scene column and track row under a launcher point (x, y in canvas px); row None on the heads.
+    fn launch_at(&self, x: f32, y: f32, cx: &App) -> Option<(String, Option<usize>)> {
+        if !self.launcher_on || x < HEADER_W || x >= self.view.lanes_x() { return None; }
+        let col = self.launch_first + ((x - HEADER_W) / CELL) as usize;
+        let (sc, _) = self.scenes(cx).get(col)?.clone();
+        if y < RULER_H { return Some((sc, None)); }
+        let row = ((y - RULER_H + self.view.y_px) / TRACK_H).floor();
+        (row >= 0.0 && (row as usize) < self.data.project.tracks.len()).then(|| (sc, Some(row as usize)))
+    }
+    fn launch_down(&mut self, x: f32, y: f32, cx: &mut Context<Self>) -> bool {
+        let Some((scene, row)) = self.launch_at(x, y, cx) else { return false };
+        let track = row.map(|r| self.data.project.tracks[r].id.clone());
+        self.launch_drag = Some(LaunchDrag { scene, track, x0: x, y0: y, at: None });
+        true
+    }
+    /// The Session clips a launcher drag carries: a cell's clip, or a scene's clips (each with its track).
+    fn launch_items(&self, d: &LaunchDrag, cx: &App) -> Vec<project::types::SessionClip> {
+        let Some(doc) = &self.doc else { return vec![] };
+        let song = doc.read(cx).song.clone();
+        let slot = |t: &str| song.session.slots.get(&format!("{t}/{}", d.scene)).and_then(|id| song.session.clips.iter().find(|c| &c.id == id)).cloned();
+        match &d.track {
+            Some(t) => slot(t).into_iter().collect(),
+            None => self.data.project.tracks.iter().filter_map(|t| slot(&t.id)).collect(),
+        }
+    }
+    /// Where a launcher drag drops on the timeline: the bar under the pointer and, for a cell, the row under it.
+    fn launch_drop(&self, x: f32, y: f32) -> Option<(f64, Option<usize>)> {
+        if x < self.view.lanes_x() || y < RULER_H { return None; }
+        let beat = self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb;
+        let bar = (beat / BEATS_PER_BAR).round().max(0.0) * BEATS_PER_BAR;
+        let row = ((y - RULER_H + self.view.y_px) / TRACK_H).floor();
+        Some((bar, (row >= 0.0 && (row as usize) < self.data.project.tracks.len()).then_some(row as usize)))
+    }
+    fn launch_move(&mut self, x: f32, y: f32) {
+        if let Some(d) = self.launch_drag.as_mut() {
+            if d.at.is_some() || (x - d.x0).abs() + (y - d.y0).abs() > 4.0 { d.at = Some((x, y)); }
+        }
+    }
+    /// Release: a click launches (an empty cell stops its track); a drag onto the lanes puts the clips there, one Undo step.
+    fn launch_up(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.launch_drag.take() else { return };
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        match d.at {
+            None => self.mix.update(cx, |m, cx| match &d.track {
+                Some(t) if song.session.slots.contains_key(&format!("{t}/{}", d.scene)) => m.launch(&song, t, &d.scene, cx),
+                Some(t) => m.stop_track(&song, t, cx),
+                None => m.launch_scene(&song, &d.scene, cx),
+            }),
+            Some((x, y)) => {
+                let Some((bar, row)) = self.launch_drop(x, y) else { return };
+                let to = match (&d.track, row) { (Some(_), Some(r)) => Some(self.data.project.tracks[r].id.clone()), _ => None };
+                let items: Vec<(String, Option<String>)> = self.launch_items(&d, cx).into_iter().map(|c| (c.id, to.clone())).collect();
+                if items.is_empty() { return; }
+                let name = if d.track.is_some() { "Clip to Arrangement" } else { "Scene to Arrangement" };
+                let tick = bar * project::PPQ;
+                doc.update(cx, |d, cx| { d.write(name, cx, |e| e.to_arrangement(&items, tick)); });
+            }
+        }
+    }
+    /// The launcher's picture for this frame.
+    fn launcher_ov(&self, ov: &mut Overlay, cx: &App) {
+        let Some(doc) = self.doc.as_ref().filter(|_| self.launcher_on) else { return };
+        let song = doc.read(cx).song.clone();
+        let m = self.mix.read(cx);
+        let pos = m.transport.pos;
+        let mut l = LauncherOv { first: self.launch_first, back: m.launcher.overriding(), ..Default::default() };
+        let scenes = &song.session.scenes;
+        for (k, sc) in scenes.iter().enumerate().skip(self.launch_first).take(CELLS_SHOWN) {
+            l.scenes.push(if sc.name.is_empty() { (k + 1).to_string() } else { sc.name.clone() });
+        }
+        for (r, t) in self.data.project.tracks.iter().enumerate() {
+            let st = m.launcher.state(&t.id, pos);
+            if m.launcher.overridden(&t.id) { l.over.insert(r); }
+            for (c, sc) in scenes.iter().skip(self.launch_first).take(CELLS_SHOWN).enumerate() {
+                let Some(clip) = song.session.slots.get(&format!("{}/{}", t.id, sc.id)).and_then(|id| song.session.clips.iter().find(|c| &c.id == id)) else { continue };
+                let mine = st.playing.as_deref() == Some(clip.id.as_str());
+                let state = if st.pending.as_deref() == Some(clip.id.as_str()) { 2 } else if mine && st.stopping { 3 } else if mine { 1 } else { 0 };
+                l.cells.insert((r, c), (clip.name.clone(), state, if mine { st.phase as f32 } else { 0.0 }));
+            }
+        }
+        ov.launcher = Some(l);
+    }
     /// A press on a track header: the volume or pan knob starts a drag (double-click resets it, one Undo step).
     fn header_down(&mut self, x: f32, y: f32, dbl: bool, cx: &mut Context<Self>) -> bool {
         let Some(doc) = self.doc.clone() else { return false };
@@ -332,7 +465,7 @@ impl Timeline {
     /// Scrolls so `beat` shows near the left edge (a section or comment picked in a panel).
     fn show(&mut self, beat: f64) {
         let (_, _, w, _) = self.area.get();
-        let right = self.view.x_beats + (w - HEADER_W).max(0.0) as f64 / self.view.ppb;
+        let right = self.view.x_beats + (w - self.view.lanes_x()).max(0.0) as f64 / self.view.ppb;
         if beat < self.view.x_beats || beat > right - 1.0 {
             self.view.x_beats = (beat - 2.0).max(-BEATS_PER_BAR);
         }
@@ -340,7 +473,7 @@ impl Timeline {
     /// `x` and `y` are in the canvas (its top-left corner is 0, 0; the ruler is its top strip).
     fn mouse_down(&mut self, x: f32, y: f32, shift: bool, alt: bool, snap: bool, cx: &mut Context<Self>) {
         let ppb = self.view.ppb;
-        let (ax, ay) = (x - HEADER_W, y - RULER_H);
+        let (ax, ay) = (x - self.view.lanes_x(), y - RULER_H);
         let hit = edit::hit(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, ppb, TRACK_H);
         let Some(h) = hit else {
             if !shift {
@@ -400,6 +533,17 @@ impl Timeline {
             let m = self.mix.read(cx);
             ov.mix = self.data.project.tracks.iter().map(|t| (t.id.clone(), (m.volume(&song, &t.id), m.pan(&song, &t.id)))).collect();
         }
+        self.launcher_ov(&mut ov, cx);
+        // A launcher drag over the lanes: where its clips would land, one loop long each.
+        if let Some(d) = &self.launch_drag {
+            if let Some((bar, row)) = d.at.and_then(|(x, y)| self.launch_drop(x, y)) {
+                let rows: HashMap<&str, usize> = self.data.project.tracks.iter().enumerate().map(|(i, t)| (t.id.as_str(), i)).collect();
+                for c in self.launch_items(d, cx) {
+                    let r = if d.track.is_some() { row } else { rows.get(c.track.as_str()).copied() };
+                    if let Some(r) = r { ov.ghosts.push((r, bar, c.len.max(1.0) / project::PPQ)); }
+                }
+            }
+        }
         if let Some(d) = self.drag.as_ref().filter(|d| d.moved && !matches!(d.hit.zone, Zone::Body)) {
             let spec = self.spec(d);
             let p = edit::plan(&self.data.project, &spec);
@@ -456,7 +600,7 @@ impl Render for Timeline {
             if self.want_playing {
                 self.view.playhead = l.beat_of_frame(l.transport().pos);
                 // Follow it: when it leaves the window, page to it.
-                let right = self.view.x_beats + (cw - HEADER_W) as f64 / self.view.ppb;
+                let right = self.view.x_beats + (cw - self.view.lanes_x()) as f64 / self.view.ppb;
                 if self.view.playhead > right - 1.0 || self.view.playhead < self.view.x_beats {
                     self.view.x_beats = self.view.playhead - 2.0;
                 }
@@ -468,6 +612,9 @@ impl Render for Timeline {
             window.request_animation_frame();
         }
 
+        self.fit_launcher(cx);
+        if self.launcher_on && live.is_none() { self.feed_mix(false, cx); } // the playhead for launches without the app
+        if self.launcher_on && self.mix.read(cx).launcher.active() { window.request_animation_frame(); }
         let data = self.data.clone();
         let ov = self.overlay(cx);
         let view = self.view;
@@ -528,6 +675,14 @@ impl Render for Timeline {
                     .child(div().font_weight(FontWeight::MEDIUM).child(pos))
                     .child(div().text_color(draw::hex(0xa1a1a6)).child(meter))
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_color(draw::hex(0xa1a1a6)).child(status))
+                    .when(self.doc.is_some(), |d| d.child(
+                        // View › Show Clip Launcher on the web: lit while it shows.
+                        div().id("clip-launcher").flex_none().px_2().py(px(3.0)).rounded(px(2.0)).cursor_pointer()
+                            .bg(draw::hex(if self.launcher_on { 0x0a84ff } else { 0x48484a }))
+                            .text_color(draw::hex(if self.launcher_on { 0xffffff } else { 0xe5e5e7 }))
+                            .child("Clip Launcher")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_launcher(cx))),
+                    ))
             )
             .child(
                 div()
@@ -538,8 +693,18 @@ impl Render for Timeline {
                             // A click on the ruler moves the playhead (the app plays on from there while playing).
                             let (ox, oy, _, _) = this.area.get();
                             let (x, y) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
-                            if (0.0..RULER_H).contains(&y) && x >= HEADER_W {
-                                let beat = this.view.x_beats + ((x - HEADER_W) as f64) / this.view.ppb;
+                            if y < RULER_H && x < HEADER_W && this.launcher_on && this.mix.read(cx).launcher.overriding() {
+                                this.mix.update(cx, |m, cx| m.back_to_arrangement(cx)); // the corner's Back to Arrangement
+                                cx.notify();
+                                return;
+                            }
+                            if this.launch_down(x, y, cx) {
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                                return;
+                            }
+                            if (0.0..RULER_H).contains(&y) && x >= this.view.lanes_x() {
+                                let beat = this.view.x_beats + ((x - this.view.lanes_x()) as f64) / this.view.ppb;
                                 this.relocate(beat.max(0.0));
                             }
                             if y >= RULER_H && x < HEADER_W && this.header_down(x, y, ev.click_count >= 2, cx) {
@@ -547,7 +712,7 @@ impl Render for Timeline {
                                 cx.notify();
                                 return;
                             }
-                            if y >= RULER_H && x >= HEADER_W {
+                            if y >= RULER_H && x >= this.view.lanes_x() {
                                 this.mouse_down(x, y, ev.modifiers.shift, ev.modifiers.alt, !ev.modifiers.platform, cx);
                             }
                             window.focus(&this.focus, cx);
@@ -555,6 +720,11 @@ impl Render for Timeline {
                         }),
                     )
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                        if this.launch_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) {
+                            let (ox, oy, _, _) = this.area.get();
+                            this.launch_move(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
+                            cx.notify();
+                        }
                         if this.knob.is_some() && ev.pressed_button == Some(MouseButton::Left) {
                             let (_, oy, _, _) = this.area.get();
                             this.knob_move(f32::from(ev.position.y) - oy, ev.modifiers.shift, cx);
@@ -567,11 +737,13 @@ impl Render for Timeline {
                         }
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        this.launch_up(cx);
                         this.knob_up(cx);
                         this.mouse_up(cx);
                         cx.notify();
                     }))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        this.launch_up(cx);
                         this.knob_up(cx);
                         this.mouse_up(cx);
                         cx.notify();
@@ -585,12 +757,18 @@ impl Render for Timeline {
                         let (dx, dy) = (f32::from(d.x), f32::from(d.y));
                         if ev.modifiers.platform || ev.modifiers.control {
                             // Zoom around the pointer: the beat under it stays put.
-                            let mx = (f32::from(ev.position.x) - ox - HEADER_W).max(0.0) as f64;
+                            let mx = (f32::from(ev.position.x) - ox - this.view.lanes_x()).max(0.0) as f64;
                             let notches = dy as f64 / 40.0;
                             let at = this.view.x_beats + mx / this.view.ppb;
                             this.view.ppb *= ZOOM_NOTCH.powf(notches);
                             this.view.ppb = this.view.ppb.clamp(MIN_PPB, MAX_PPB);
                             this.view.x_beats = at - mx / this.view.ppb;
+                        } else if this.launcher_on && (HEADER_W..this.view.lanes_x()).contains(&(f32::from(ev.position.x) - ox)) && (dx.abs() > dy.abs() || ev.modifiers.shift) {
+                            // Sideways over the launcher: its scene columns scroll, a column at a time.
+                            let d = if ev.modifiers.shift { dy } else { dx };
+                            let n = this.scenes(cx).len();
+                            let f = this.launch_first as i64 - (d / 30.0).round() as i64;
+                            this.launch_first = f.clamp(0, n.saturating_sub(CELLS_SHOWN) as i64) as usize;
                         } else {
                             let (dx, dy) = if ev.modifiers.shift { (dy, dx) } else { (dx, dy) };
                             this.view.x_beats -= dx as f64 / this.view.ppb;
@@ -897,7 +1075,7 @@ fn main() -> anyhow::Result<()> {
                         })
                         .collect();
                     Timeline {
-                        view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 0.0 },
+                        view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 0.0, launch_w: 0.0 },
                         bench: bench.then(|| bench::Bench::new(spec.clone())),
                         quit_at: seconds.map(|s| Instant::now() + Duration::from_secs_f64(s)),
                         shared,
@@ -917,6 +1095,9 @@ fn main() -> anyhow::Result<()> {
                         },
                         patch: Default::default(),
                         knob: None,
+                        launcher_on: false,
+                        launch_first: 0,
+                        launch_drag: None,
                     }
                 });
                 let focus = timeline.read(cx).focus.clone();
