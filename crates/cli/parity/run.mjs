@@ -174,7 +174,7 @@ const FIX = { kick1: clipOf("kick", 0), kick2: clipOf("kick", 1), kick3: clipOf(
 const S = (cmd, args, o = {}) => ({ cmd, args, ...o });
 const script = [
   S("help", ["help"], { subset: true }),
-  ...["info", "version", "versions", "json", "import", "track", "comments", "rename", "delete", "mix", "move", "copy", "split", "hits", "strip", "quantize-audio", "trim", "diff", "history", "tempo", "section", "new", "return", "comment", "reply", "gain", "send", "route", "group", "vca", "mix-group", "midi-track", "midi", "notes", "auto", "warp", "fade", "batch", "scene"].map((c) => S("help", ["help", c])),
+  ...["info", "version", "versions", "json", "import", "track", "comments", "rename", "delete", "mix", "move", "copy", "split", "hits", "strip", "quantize-audio", "trim", "diff", "history", "tempo", "section", "new", "return", "comment", "reply", "gain", "send", "route", "group", "vca", "mix-group", "midi-track", "midi", "notes", "auto", "warp", "fade", "batch", "scene", "spectrum", "loop", "compare", "match", "ab", "level", "masking", "analyze"].map((c) => S("help", ["help", c])),
   S("help", ["help", "nosuchcommand"]),
   S("info", ["info", "{P}"]), S("info", ["info", "--json", "{P}"]), S("info", ["info", "{P}/Fixture.togeda"]),
   S("json", ["json", "{P}"]), S("json", ["json", "--json", "{P}"]),
@@ -975,6 +975,19 @@ const script = [
       S("spectrum", ["spectrum", "{P}", "--file", "{A}/rich.wav", "--like", "Nope"], { env: T }), S("spectrum", ["spectrum", "{P}", "--file", "{A}/rich.wav", "--like", "Gone"], { env: T }),
       S("spectrum", ["spectrum", "{P}", "--file", "{A}/rich.wav", "--like"], { env: T }),
       S("spectrum", ["spectrum", "{P}", "--file", "{A}/nosuch.wav"], { env: T }), S("spectrum", ["spectrum", "{P}", "--file", "{A}/words.txt"], { env: T }),
+    ];
+  })(),
+  // level, masking, analyze, compare, match, ab (crates/cli/src/ops_measure.rs): what comes before they hear the project
+  ...(() => {
+    const R = { TOGEDA_RENDER: RENDER };
+    return [
+      S("analyze", ["analyze", "{P}", "--from", "5", "--to", "2"], { env: R }), S("analyze", ["analyze", "{P}", "--from", "x"], { env: R }),
+      S("analyze", ["analyze", "{P}", "--to", "nope"], { env: R }), S("analyze", ["analyze", "{P}", "--at", "Kick"], { env: R }),
+      S("analyze", ["analyze", "{P}", "--at", "Kick/1", "--vs"], { env: R }), S("analyze", ["analyze", "{P}", "--vs", "nosuch.togeda"], { env: R }),
+      S("analyze", ["analyze", "{P}", "--vs", "10x"], { env: R }), S("analyze", ["analyze", "{P}", "--vs", "2025-13-01", "--from", "9", "--to", "3"], { env: R }),
+      S("compare", ["compare", "{P}", "--from", "5", "--to", "2"], { env: R }), S("compare", ["compare", "{P}", "{A}/kick.wav", "--from", "x"], { env: R }),
+      S("match", ["match", "{P}"], { env: R, write: true }),
+      S("ab", ["ab", "{P}"], { env: R }), S("ab", ["ab", "{P}", "{A}/nosuch.wav"], { env: R }),
     ];
   })(),
 ];

@@ -21,6 +21,13 @@ pub struct Req {
     pub dry: bool,
 }
 
+/// The engine snapshot togeda-render reads (`song.esn1` and `sources.tsv`, togeda.ts prepRender) for `analyze`, `level`,
+/// `compare` and what hears the project without a bounce. Not ported either (it needs the snapshot of the whole project
+/// and the warp renders it names): refused here, in one place, until it is.
+pub fn prep_render(cmd: &str, _o: &Open) -> Result<PathBuf> {
+    bail!("togeda {cmd} (the project's engine snapshot for togeda-render) isn't ported to the Rust CLI yet (see crates/cli/README.md)")
+}
+
 /// Bounces the project as `cmd` needs it. For now: refused, as every command that needs `bounce`.
 pub fn bounce(cmd: &str, _o: &Open, _r: &Req) -> Result<()> {
     bail!("togeda {cmd} (the project bounced first) isn't ported to the Rust CLI yet (see crates/cli/README.md)")

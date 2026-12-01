@@ -125,6 +125,11 @@ that play needs the plug-in host, so `bounce` without `--dry`, `consolidate` of 
 `spectrum` is ported for `--file <wav>` (the DSP of spectrum.ts and hearing.ts is `spectrum.rs`); without `--file` it needs
 `bounce`. Every measuring command that bounces the project asks through the one function `readbounce::bounce`, which
 refuses until `bounce` is ported.
+`level`, `masking`, `analyze` (plain, `--at`, `--vs`), `compare`, `match` and `ab` are in `ops_measure.rs` up to the point
+where they hear the project: their flags, tool and range checks and error texts are Node's, then they ask `readbounce`
+(`prep_render` for what togeda-render reads as an engine snapshot, `bounce` for a WAV) and are refused. What follows
+that call (the analysis text, the comparison rows, the EQ, the A/B WAV) is still Node-only. `match --cut` needs the
+plug-in list and is refused; `compare --taste` alone needs `taste check` and is refused.
 
 MIDI tools ported: `cc`, `scale`, `transform` (all tools, `feel` too: drummers' takes, lean or saved parts), `bars`, `grid`,
 `harmony`, `copy-bars`, `midi-import`, `midi-export`, `role`, `alias` (notes are written through
