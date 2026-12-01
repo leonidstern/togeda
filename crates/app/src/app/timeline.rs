@@ -28,6 +28,10 @@ pub(crate) mod timeline_quantize;
 mod timeline_strip;
 #[path = "timeline_kit.rs"]
 mod timeline_kit;
+// Crossfade, Trim Clip, Heal, Repeat, Normalize, Reverse, Mute and Lock Clip, Rename Clip.
+#[path = "timeline_verbs.rs"]
+mod timeline_verbs;
+use timeline_verbs::TrackCmd;
 // Recording a take on the armed track.
 #[path = "timeline_record.rs"]
 mod timeline_record;
@@ -167,6 +171,8 @@ pub(super) struct Timeline {
     pub(super) quant: Option<timeline_quantize::Quant>,
     /// Render with Plug-in's open panel (timeline_process.rs).
     pub(super) process: Option<timeline_process::Process>,
+    /// Repeat…, Normalize… and Rename Clip…: the small panel that asks one value (timeline_verbs.rs).
+    pub(super) ask: Option<timeline_verbs::Ask>,
     /// Where that panel floats (timeline_float.rs).
     pub(super) float: timeline_float::Float,
     /// The comments with a place, in timeline order, and the card open beside one's dot (timeline_pins.rs).
@@ -598,6 +604,7 @@ impl Timeline {
             _ => what,
         };
         self.run_behind(cx);
+        self.sync_menus(cx);
         cx.notify();
     }
     /// Runs what edits left to do off the window's thread, one round at a time, the newest of each kind only: the
@@ -926,6 +933,11 @@ impl Timeline {
         match p {
             Plan::Move { dbeats, dtracks } => {
                 let name = if d.copy { "Copy" } else { "Move" };
+                // Lock Clip: locked clips stay (an Option-copy of them still works); the line says so.
+                if !d.copy {
+                    let n = doc_song(self, cx).map_or(0, |s| editor_core::clipverbs::movable(&s, &d.ids).1);
+                    if n > 0 { self.status(editor_core::clipverbs::locked_words(n)); }
+                }
                 if let Some(r) = self.edit(name, cx, |e| e.move_clips(&d.ids, dbeats, dtracks, d.copy)) {
                     if d.copy {
                         self.sel.replace(r);
@@ -934,6 +946,9 @@ impl Timeline {
                 }
             }
             Plan::Trim { left, edge } => {
+                if doc_song(self, cx).is_some_and(|s| editor_core::clipverbs::movable(&s, &[d.hit.id.clone()]).1 > 0) {
+                    return self.status(editor_core::clipverbs::locked_words(1));
+                }
                 self.edit("Trim", cx, |e| e.trim(&d.hit.id, left, edge));
             }
             Plan::Fade { fade_in, beats } => self.set_fade(&d.hit.id, fade_in, beats, cx),
@@ -1124,7 +1139,7 @@ impl Render for Timeline {
         ov.quant = self.quant_ov(cx);
         ov.pins = self.pin_dots(cx);
         let pin_card = self.pin_card_element(cx);
-        let strip_panel = self.strip_panel((vw, vh), cx).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx));
+        let strip_panel = self.strip_panel((vw, vh), cx).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
         let view = self.view;
         let name = data.project.name.clone();
         let info = format!(
@@ -1205,6 +1220,57 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::NewMidiTrack, _, cx| { this.new_track(true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::CaptureMidi, _, cx| this.capture_midi(cx)))
             .on_action(cx.listener(|this, _: &commands::Consolidate, _, cx| this.consolidate(cx)))
+            .on_action(cx.listener(|this, _: &commands::Repeat, window, cx| this.repeat_clips(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::Heal, _, cx| { this.heal(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Crossfade, _, cx| { this.crossfade(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::RemoveCrossfade, _, cx| { this.remove_crossfade(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::TrimToSelection, _, cx| { this.trim_to_selection(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::TrimStartToInsertLine, _, cx| { this.trim_to_insert(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::TrimEndToInsertLine, _, cx| { this.trim_to_insert(false, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::TrimToNextClip, _, cx| { this.trim_to_neighbor(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::TrimToPreviousClip, _, cx| { this.trim_to_neighbor(false, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::RevertLastAgentEdit, _, cx| { this.revert_last_agent_edit(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::RenameClip, window, cx| this.rename_clip(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::MuteClip, _, cx| { this.mute_clips(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::LockClip, _, cx| { this.lock_clips(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::ResetClipGain, _, cx| { this.reset_gain(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::NormalizeClips, window, cx| this.normalize_clips(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ReverseClips, _, cx| { this.reverse_clips(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::RenameTrack, window, cx| this.track_menu_cmd(TrackCmd::Rename, window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TimebaseBars, window, cx| this.track_menu_cmd(TrackCmd::Timebase("bars"), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TimebaseTime, window, cx| this.track_menu_cmd(TrackCmd::Timebase("time"), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ProtectTrack, window, cx| this.track_menu_cmd(TrackCmd::Protect, window, cx)))
+            .on_action(cx.listener(|this, _: &commands::MakeInactive, window, cx| this.track_menu_cmd(TrackCmd::Inactive, window, cx)))
+            .on_action(cx.listener(|this, _: &commands::DuplicateTrack, window, cx| this.track_menu_cmd(TrackCmd::Duplicate, window, cx)))
+            .on_action(cx.listener(|this, _: &commands::DeleteTrack, window, cx| this.track_menu_cmd(TrackCmd::Delete, window, cx)))
+            .on_action(cx.listener(|this, _: &commands::CommitTrack, window, cx| this.track_menu_cmd(TrackCmd::Commit, window, cx)))
+            .on_action(cx.listener(|this, _: &commands::NewAudioTrack, _, cx| { this.new_track(false, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::NewReturnTrack, _, cx| { this.new_return(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::ClipColorTrack, _, cx| this.clip_color(None, cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor0, _, cx| this.clip_color(Some(0), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor1, _, cx| this.clip_color(Some(1), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor2, _, cx| this.clip_color(Some(2), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor3, _, cx| this.clip_color(Some(3), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor4, _, cx| this.clip_color(Some(4), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor5, _, cx| this.clip_color(Some(5), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor6, _, cx| this.clip_color(Some(6), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor7, _, cx| this.clip_color(Some(7), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor8, _, cx| this.clip_color(Some(8), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor9, _, cx| this.clip_color(Some(9), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor10, _, cx| this.clip_color(Some(10), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor11, _, cx| this.clip_color(Some(11), cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor0, window, cx| this.track_menu_cmd(TrackCmd::Color(0), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor1, window, cx| this.track_menu_cmd(TrackCmd::Color(1), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor2, window, cx| this.track_menu_cmd(TrackCmd::Color(2), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor3, window, cx| this.track_menu_cmd(TrackCmd::Color(3), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor4, window, cx| this.track_menu_cmd(TrackCmd::Color(4), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor5, window, cx| this.track_menu_cmd(TrackCmd::Color(5), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor6, window, cx| this.track_menu_cmd(TrackCmd::Color(6), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor7, window, cx| this.track_menu_cmd(TrackCmd::Color(7), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor8, window, cx| this.track_menu_cmd(TrackCmd::Color(8), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor9, window, cx| this.track_menu_cmd(TrackCmd::Color(9), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor10, window, cx| this.track_menu_cmd(TrackCmd::Color(10), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor11, window, cx| this.track_menu_cmd(TrackCmd::Color(11), window, cx)))
             .on_action(cx.listener(|this, _: &commands::RenderWithPlugin, _, cx| this.process_clips(cx)))
             .on_action(cx.listener(|this, _: &commands::Split, _, cx| { if !this.split(cx) { this.split_at_playhead(cx); } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Cut, _, cx| { this.cut(cx); cx.notify() }))
@@ -1227,7 +1293,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ClipGainUp, _, cx| { this.gain_step(1.0, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ClipGainDown, _, cx| { this.gain_step(-1.0, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SelectAll, _, cx| { this.select_all(cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process.is_some() { this.process_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process.is_some() { this.process_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Selected automation points go first, then the selected clips.
                 if !this.tempo_delete_selected(cx) && !this.plan_clear_sel(cx) && !this.clear_take(cx)
@@ -1562,3 +1628,6 @@ pub(super) fn cut_beats(song: &project::types::Song) -> Vec<f64> {
     pm::cut_secs(song).into_iter().map(|t| pm::beat_of_secs(song, t)).collect()
 }
 
+
+/// The project's song as of the last write, for the checks that read it.
+fn doc_song(t: &Timeline, cx: &gpui::App) -> Option<std::rc::Rc<project::Song>> { t.doc.as_ref().map(|d| d.read(cx).song.clone()) }

@@ -192,6 +192,10 @@ impl Timeline {
             self.relocate(at.max(0.0));
             return;
         }
+        // Lock Clip: locked clips don't nudge.
+        let (ids, locked) = match self.doc.as_ref() { Some(d) => editor_core::clipverbs::movable(&d.read(cx).song, &ids), None => (ids, 0) };
+        if locked > 0 { self.status(editor_core::clipverbs::locked_words(locked)); }
+        if ids.is_empty() { return; }
         self.edit(if dir < 0.0 { "Nudge Left" } else { "Nudge Right" }, cx, |e| e.move_clips(&ids, dir * step, 0, false));
     }
     pub(crate) fn delete_time(&mut self, cx: &mut Context<Self>) {

@@ -141,7 +141,19 @@ timeline view's clips carry their fades in beats (`project::Clip::fades`); `draw
 puts the handles on the waveform's top corners for the selected clips and the one under the pointer; a handle is a
 hit zone (`Zone::FadeIn`/`FadeOut`) and its drag is `Plan::Fade`. D and G, Delete Fades and Clip Gain ±1 dB are
 commands (`commands.rs`), also in the clip menu's Fades and Clip Gain submenus. Not yet: the curve's diamond (bending
-a fade), crossfades between clips (F), the Fades… sheet.
+a fade), the Fades… sheet.
+
+The clip verbs of Pro Tools' Edit and Clip menus are `editor_core::clipverbs` (plans: Crossfade F and Remove Crossfade,
+Trim Clip ▸ to Selection / Start and End to the insert line / End to Next / Start to Previous, Normalize's gains,
+Reverse's mirrored place) with `timeline_verbs.rs` writing each as one named Undo step; Heal and Reverse's file switch
+are `project::edit::verbs`. Repeat…, Normalize… and Rename Clip… ask one value in a small floating panel (`Ask`);
+Normalize reads the file's levels and Reverse its samples through the app (`live.levels`, `live.pcm`, then `import`).
+Lock Clip is Pro Tools' Time Lock: `clipverbs::movable` keeps locked clips out of a move, nudge or trim (an
+Option-copy still works) and the status line says so; a locked or muted clip's name bar reads "Locked · Muted · Name".
+The menu bar follows the project (`commands::MenuState`, set by `Timeline::sync_menus`): Undo and Redo carry the step's
+name, Mute Clip, Lock Clip, Protect Track and the Timebase pair carry check marks, Make Inactive flips to Make Active,
+and Clip Color and Track Color are submenus of the twelve names. Not built: Close Gaps (Leo removed Remove Gaps and
+Quantize Clip Starts; Close Gaps stays with the other Time ▸ items), Spot, Trim by dragging past the window edge.
 
 ## Loop Playback
 

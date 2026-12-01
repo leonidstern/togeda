@@ -216,7 +216,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let (e0, e1) = (ex(k.start_beats) + 1.0, ex(k.start_beats + k.len_beats));
                 if e1 - e0 < 0.5 { continue; }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
-                let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], color: take.color, mute: take.mute, fades: None };
+                let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], color: take.color, mute: take.mute, lock: false, fades: None };
                 paint_clip(data, &peaks, t.color, t.midi, &c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, window, cx);
             }
         }
@@ -818,7 +818,7 @@ fn paint_clip(
     // timeline"; no "…"), at most as many as leave half the clip for the notes. The hit test reads the same height.
     let names = if cw > 28.0 && vx1 > vx0 {
         let most = if midi { (((ch * 0.5 - NAME_H) / NAME_LINE).floor() as usize + 1).max(1) } else { 1 };
-        wrap_lines(window, &c.name, T_XS, (vx1 - vx0 - 8.0).max(1.0), most)
+        wrap_lines(window, &clip_label(c), T_XS, (vx1 - vx0 - 8.0).max(1.0), most)
     } else { vec![] };
     let head = name_head(names.len());
     {
@@ -1006,4 +1006,9 @@ fn paint_samples(window: &mut Window, cols: &[Option<(f32, f32)>], x: f32, step:
             if let Ok(p) = band.build() { window.paint_path(p, dark); }
         }
     }
+}
+
+/// A clip's name as its name bar shows it: "Locked · Muted · Name" (main.tsx's clip label).
+fn clip_label(c: &project::Clip) -> String {
+    format!("{}{}{}", if c.lock { "Locked · " } else { "" }, if c.mute { "Muted · " } else { "" }, c.name)
 }

@@ -7,6 +7,7 @@ pub mod alternatives;
 pub mod audio;
 pub mod chains;
 pub mod clipprops;
+pub mod clipverbs;
 pub mod collections;
 pub mod commit;
 pub mod detail;
