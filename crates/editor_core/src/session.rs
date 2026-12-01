@@ -216,6 +216,8 @@ pub struct Live {
     pub plugins: Arc<Mutex<PluginList>>,
     /// What the Audio menu and Settings show of the app (output, dropouts, plug-ins, MIDI, Hardware Interface).
     pub audio: Arc<Mutex<crate::audio::AudioStatus>>,
+    /// The project's id as the app knows it (its folder).
+    pub project: String,
     /// The app's media store and the runtime its connection lives on (files dropped in are imported through it).
     pub media: Arc<Media>,
     pub handle: tokio::runtime::Handle,
@@ -225,7 +227,7 @@ pub struct Live {
     pub chains: Arc<Mutex<Chains>>,
     /// The project file's plug-in settings kept by hash (`plugins/<sha256>`).
     pub states: Mutex<Arc<BTreeMap<String, Vec<u8>>>>,
-    project: (String, String),
+    chain_project: (String, String),
     /// The last snapshot's input without links: a chain the app starts (or loses) sends it again with new links.
     last: Arc<Mutex<Option<snapshot::SnapshotInput>>>,
 }
@@ -349,6 +351,8 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     // The plug-ins found and the MIDI controllers, for the Audio menu and Settings.
     let _ = client.send(&applink::msg::ClientMsg::Plugins);
     let _ = client.send(&applink::msg::ClientMsg::MidiOn);
+    let _ = client.send(&applink::msg::ClientMsg::Settings); // an older app doesn't answer: Settings shows less
+    let _ = client.send(&applink::msg::ClientMsg::Places);
     Ok(Live {
         client,
         rate,
@@ -365,11 +369,12 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         interface_pairs,
         plugins,
         audio,
+        project: op.id.clone(),
         media: Arc::new(media),
         handle: tokio::runtime::Handle::current(),
         chains,
         states: Mutex::new(states),
-        project: (op.id.clone(), op.song.name.clone()),
+        chain_project: (op.id.clone(), op.song.name.clone()),
         last,
     })
 }
@@ -384,13 +389,7 @@ impl Live {
             let h = got.meta.hash.clone();
             let r = got.meta.rate.max(1) as f64;
             me.frames.lock().unwrap().insert(h.clone(), got.meta.frames as f64 * me.rate as f64 / r);
-            let mut peaks = None;
-            if let Ok(pk) = me.media.peaks(&h).await {
-                let cache = std::env::temp_dir().join(format!("togeda-gpui-drop-{}", std::process::id()));
-                let _ = std::fs::create_dir_all(cache.join("cache"));
-                if std::fs::write(cache.join("cache").join(format!("{h}.peaks-v1")), pk).is_ok() { peaks = project::peaks(&cache, &h); }
-                let _ = std::fs::remove_file(cache.join("cache").join(format!("{h}.peaks-v1")));
-            }
+            let peaks = me.media.peaks(&h).await.ok().and_then(|pk| project::peaks_from(&pk));
             Ok((h, got.meta.frames as f64 * song_rate / r, peaks))
         }).await.map_err(|e| anyhow!("import stopped: {e}"))?
     }
@@ -439,7 +438,7 @@ impl Live {
         let input = snapshot_input(song, tl, self.rate, &self.frames.lock().unwrap(), patch);
         let states = self.states.lock().unwrap().clone();
         let mut chains = self.chains.lock().unwrap();
-        for m in chains.plan(song, &states, &self.project.0, &self.project.1, self.rate as f64) { self.client.send(&m)?; }
+        for m in chains.plan(song, &states, &self.chain_project.0, &self.chain_project.1, self.rate as f64) { self.client.send(&m)?; }
         *self.map.lock().unwrap() = map_at(song, self.rate);
         *self.last.lock().unwrap() = Some(input.clone());
         send_linked(&self.client, &chains, input)
@@ -478,10 +477,65 @@ impl Live {
     pub fn midi_set(&self, port: &str, input: bool, on: bool) {
         let _ = self.client.send(&applink::msg::ClientMsg::MidiSet { port: port.into(), dir: if input { "in" } else { "out" }.into(), on });
     }
+    /// Settings › Plug-ins: a format listed in the picker or not, plug-in windows in front or not.
+    pub fn set_format(&self, format: &str, on: bool) {
+        let _ = self.client.send(&applink::msg::ClientMsg::SetFormat { format: format.into(), on });
+        let _ = self.client.send(&applink::msg::ClientMsg::Plugins);
+    }
+    pub fn set_in_front(&self, on: bool) { let _ = self.client.send(&applink::msg::ClientMsg::SetInFront { on }); }
+    /// Settings › Places: the system's folder dialog (the app answers with the list), or a place taken off.
+    pub fn add_place(&self) { let _ = self.client.send(&applink::msg::ClientMsg::AddPlace); }
+    pub fn remove_place(&self, id: &str) {
+        let _ = self.client.send(&applink::msg::ClientMsg::RemovePlace { place: id.into() });
+        let _ = self.client.send(&applink::msg::ClientMsg::Places);
+    }
+    /// The app's version (its `hello`).
+    pub fn version(&self) -> String { self.client.hello().version.clone() }
     /// The Hardware Interface outboard gear plays through ("" automatic); the app answers with its state.
     pub fn hw_pick(&self, id: &str) {
         let _ = self.client.send(&applink::msg::ClientMsg::HwPick { id: id.into() });
         let _ = self.client.send(&applink::msg::ClientMsg::HwStatus);
+    }
+    /// An export made by the app into the project's Bounced Files (`body` from `export::run_body`); `progress`
+    /// hears 0..1. `cancel` set to true stops it ("cancelled").
+    pub async fn export(self: Arc<Self>, body: serde_json::Value, progress: impl Fn(f64) + Send + 'static,
+        cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            use applink::msg::ClientMsg;
+            let serde_json::Value::Object(map) = body else { return Err("bad export".to_string()) };
+            // Listen first: a short export can end before the answer to the request is read.
+            let mut rx = me.client.events();
+            let first = me.client.request(move |req| { let mut m = map; m.insert("req".into(), req.into()); ClientMsg::ExportRun(m) }).await
+                .map_err(|e| format!("Togeda couldn't export: {e}."))?;
+            let raw = match first { ServerMsg::Unknown(v) => v, other => return Err(format!("Togeda sent something else: {other:?}")) };
+            if raw.get("t").and_then(|t| t.as_str()) == Some("exportDone") { return crate::export::read_done(&raw); }
+            let job = raw.get("job").and_then(|j| j.as_i64()).ok_or("Togeda didn't start the export.")?;
+            let mut asked = false;
+            loop {
+                if !asked && cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    asked = true;
+                    let _ = me.client.send(&ClientMsg::ExportCancel { job });
+                }
+                let msg = match tokio::time::timeout(Duration::from_millis(200), rx.recv()).await {
+                    Err(_) => continue,
+                    Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
+                    Ok(Err(_)) | Ok(Ok(ServerMsg::Closed)) => return Err("Togeda closed the connection.".into()),
+                    Ok(Ok(m)) => m,
+                };
+                let ServerMsg::Unknown(v) = msg else { continue };
+                if v.get("job").and_then(|j| j.as_i64()) != Some(job) { continue; }
+                match v.get("t").and_then(|t| t.as_str()) {
+                    Some("exportProgress") => progress(v.get("p").and_then(|p| p.as_f64()).unwrap_or(0.0)),
+                    Some("exportDone") => return crate::export::read_done(&v),
+                    _ => {}
+                }
+            }
+        }).await.map_err(|e| format!("The export stopped: {e}"))?
+    }
+    /// Show in Finder: the file an export wrote, or its folder.
+    pub fn reveal(&self, token: &str, folder: bool) {
+        let _ = self.client.send(&applink::msg::ClientMsg::ExportReveal { token: token.into(), folder });
     }
     /// A copy of what the Audio menu shows.
     pub fn audio(&self) -> crate::audio::AudioStatus { self.audio.lock().unwrap().clone() }

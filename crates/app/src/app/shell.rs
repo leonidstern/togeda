@@ -35,10 +35,16 @@ pub(super) struct Shell {
     in_session: bool,
     /// The piano roll: it takes the device chain's place while a MIDI clip is selected.
     roll: Option<Entity<RollView>>,
+    /// Clip View: it takes the device chain's place while an audio clip is selected.
+    clip_view: Option<Entity<crate::panels::clip::ClipPanel>>,
     /// The info bar along the window's bottom edge.
     info: Entity<crate::info::InfoBar>,
     /// The Audio menu while it is open (Audio in the info bar).
     audio: Option<Entity<crate::panels::audio::AudioMenu>>,
+    /// A sheet over the window: Export, an export running or done, Project Settings.
+    sheet: Option<gpui::AnyView>,
+    /// The export the app is rendering: set to stop it.
+    export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Shell {
@@ -60,6 +66,7 @@ impl Shell {
             (browser, devices, side)
         });
         let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
+        let clip_view = doc.clone().map(|doc| { let mix = mix.clone(); cx.new(|cx| crate::panels::clip::ClipPanel::new(doc, mix, cx)) });
         // Expand changes the shell's split: redraw it only when that flips, not on every roll redraw.
         if let Some(r) = &roll {
             let mut was = r.read(cx).expanded();
@@ -68,7 +75,7 @@ impl Shell {
         timeline.update(cx, |t, _| t.in_shell = true);
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, info, audio: None }
+        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, info, audio: None, sheet: None, export_cancel: None }
     }
     /// Audio in the info bar: the Audio menu over the bar's right end, or closes it.
     fn toggle_audio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -92,6 +99,123 @@ impl Shell {
             .child(div().id("audio-away").absolute().inset_0()
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.toggle_audio(window, cx))))
             .child(div().absolute().right(theme::sp(2.)).bottom(theme::sp(7.)).occlude().child(menu)))
+    }
+    fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sheet = None;
+        window.focus(&self.timeline.read(cx).focus.clone(), cx);
+        cx.notify();
+    }
+    /// Togeda › Settings… (Cmd+,): the app's Settings as a sheet, or closes it.
+    fn open_app_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::panels::app_settings::{AppSettings, AppSettingsEvent, System};
+        if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
+        let tl = self.timeline.clone();
+        let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
+        #[allow(unused_mut)]
+        let mut system = System::default();
+        #[cfg(all(feature = "native", target_os = "macos"))]
+        {
+            use macshell::mac;
+            system.login = mac::open_at_login().map(|on| (on, Rc::new(mac::set_open_at_login) as Rc<dyn Fn(bool) -> bool>));
+            system.check_updates = Some(Rc::new(|| { mac::check_for_updates(); }));
+        }
+        let v = cx.new(|cx| AppSettings::new(live, system, cx));
+        cx.subscribe_in(&v, window, |this, _, _: &AppSettingsEvent, window, cx| this.close_sheet(window, cx)).detach();
+        window.focus(&v.read(cx).focus_handle().clone(), cx);
+        self.sheet = Some(v.into());
+        cx.notify();
+    }
+    /// File › Project Settings…
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let v = cx.new(|cx| crate::panels::settings::SettingsSheet::new(doc, true, cx));
+        cx.subscribe_in(&v, window, |this, _, _: &crate::panels::settings::SettingsEvent, window, cx| this.close_sheet(window, cx)).detach();
+        self.sheet = Some(v.into());
+        cx.notify();
+    }
+    /// File › Export…: the sheet, then the app renders into Bounced Files with its progress and how it ended.
+    fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        if self.export_cancel.is_some() { return; } // one at a time; its status shows
+        let has_sel = doc.read(cx).range.is_some();
+        let v = cx.new(|cx| crate::panels::export::ExportSheet::new(doc, false, has_sel, cx));
+        cx.subscribe_in(&v, window, |this, _, ev: &crate::panels::export::ExportEvent, window, cx| match ev {
+            crate::panels::export::ExportEvent::Cancel => this.close_sheet(window, cx),
+            crate::panels::export::ExportEvent::Run(o) => this.run_export(o.clone(), false, window, cx),
+        }).detach();
+        self.sheet = Some(v.into());
+        cx.notify();
+    }
+    /// Measure Loudness… (right-click on selected time or a lane): the mix of the selection, else the whole
+    /// project, measured in the app without writing a file.
+    fn measure_loudness(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::panels::export::{ExportOpts, Kind, Range};
+        let Some(doc) = self.doc.clone() else { return };
+        if self.export_cancel.is_some() { return; }
+        let d = doc.read(cx);
+        let mut o = ExportOpts::new(&d.song);
+        o.kind = Kind::Mix;
+        o.range = if d.range.is_some() { Range::Selection } else { Range::Song };
+        self.run_export(o, true, window, cx);
+    }
+    /// The app renders `o` (or, `measure`, only measures its mix) with its progress and how it ended.
+    fn run_export(&mut self, o: crate::panels::export::ExportOpts, measure: bool, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::panels::export::{ExportStatus, Status, StatusEvent, Range};
+        let Some(doc) = self.doc.clone() else { return };
+        let status = cx.new(|cx| ExportStatus::new(measure, cx));
+        let live = self.timeline.read(cx).live();
+        cx.subscribe_in(&status, window, |this, _, ev: &StatusEvent, window, cx| match ev {
+            StatusEvent::Cancel => if let Some(c) = &this.export_cancel { c.store(true, std::sync::atomic::Ordering::Relaxed) },
+            StatusEvent::Close => this.close_sheet(window, cx),
+            StatusEvent::Reveal(t) => if let Some(l) = this.timeline.read(cx).live() { l.reveal(t, false) },
+        }).detach();
+        window.focus(&status.read(cx).focus_handle().clone(), cx);
+        self.sheet = Some(status.clone().into());
+        cx.notify();
+        let Some(live) = live else {
+            return status.update(cx, |s, cx| s.set(Status::Failed("Exports are made in the Togeda app, which isn't connected.".into()), cx));
+        };
+        let d = doc.read(cx);
+        let song = d.song.clone();
+        let range = match o.range { Range::Selection => d.range.as_ref().map(|r| (r.s, r.e)), _ => None };
+        let job = o.job(d.name(), range);
+        let tl = song.timeline();
+        let built = crate::session::build_snapshot(&song, &tl, live.rate, &live.frames.lock().unwrap());
+        let ids = crate::session::snapshot_track_ids(&song, &tl);
+        let stems: Vec<(String, String)> = crate::panels::export::stem_tracks(&song);
+        let end = song.clips.iter().map(|c| c.end_tick).fold(0.0, f64::max);
+        let body = crate::export_job::run_body(&song, &job, &live.project, &built.bytes, &built.sources,
+            &|id| ids.iter().position(|t| t == id), &stems, end);
+        let mut body = match body { Ok(b) => b, Err(e) => return status.update(cx, |s, cx| s.set(Status::Failed(e), cx)) };
+        if measure { body["to"] = "measure".into(); }
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.export_cancel = Some(cancel.clone());
+        let progress = Arc::new(Mutex::new(0.0f64));
+        let p2 = progress.clone();
+        let stems_kind = job.stems;
+        let result: Arc<Mutex<Option<Result<crate::export_job::Done, String>>>> = Arc::default();
+        let r2 = result.clone();
+        let l2 = live.clone();
+        live.handle.spawn(async move {
+            let r = l2.export(body, move |p| *p2.lock().unwrap() = p, cancel).await;
+            *r2.lock().unwrap() = Some(r);
+        });
+        cx.spawn(async move |this, cx| {
+            // Progress a few times a second until the app says it's done.
+            let done = loop {
+                cx.background_executor().timer(Duration::from_millis(150)).await;
+                if let Some(r) = result.lock().unwrap().take() { break r; }
+                let p = *progress.lock().unwrap();
+                status.update(cx, |s, cx| s.set(Status::Running(p), cx));
+            };
+            let _ = this.update(cx, |this, _| this.export_cancel = None);
+            status.update(cx, |s, cx| s.set(match done {
+                Ok(d) if measure => Status::Measured(crate::export_job::loudness_rows(&d)),
+                Ok(d) => Status::Done { line: crate::export_job::done_line(&d, stems_kind), token: d.files.first().map(|f| f.token.clone()) },
+                Err(e) if e.starts_with("cancel") => Status::Failed(if measure { "Measure canceled." } else { "Export canceled. Nothing was kept." }.into()),
+                Err(e) => Status::Failed(e),
+            }, cx));
+        }).detach();
     }
     /// The app's plug-in list into the Library (the browser's Plug-ins, the chain's picker), whenever it sends one.
     fn feed_plugins(timeline: Entity<Timeline>, lib: Entity<Library>, cx: &mut Context<Self>) {
@@ -137,8 +261,10 @@ impl Render for Shell {
             return div().size_full().relative().flex().flex_col()
                 .key_context("Editor")
                 .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
+                .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
                 .child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone())
-                .children(floating);
+                .children(floating)
+                .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)));
         };
         // The timeline isn't drawn while the Session View shows: feed the mix its transport and meters from here.
         let main: gpui::AnyView = match (&self.session, self.in_session) {
@@ -154,6 +280,9 @@ impl Render for Shell {
         // The detail area: the piano roll for a selected MIDI clip, else the selected track's device chain.
         let clip = self.doc.as_ref().and_then(|d| roll::first_midi_clip(&d.read(cx).song, d.read(cx).selected_clips.ids()));
         let roll = self.roll.clone().filter(|r| { r.update(cx, |r, cx| r.set_clip(clip.clone(), cx)); clip.is_some() });
+        // else Clip View for a selected audio clip.
+        let audio = if roll.is_some() { None } else { self.doc.as_ref().and_then(|d| crate::panels::clip::first_audio_clip(&d.read(cx).song, d.read(cx).selected_clips.ids())) };
+        let clip_view = self.clip_view.clone().filter(|v| { v.update(cx, |v, cx| v.set_clip(audio.clone(), cx)); audio.is_some() });
         div()
             .size_full()
             // The window's commands; the timeline answers Play, Undo and Redo itself while it has the keyboard.
@@ -163,6 +292,10 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| this.timeline.update(cx, |t, cx| t.undo(false, cx))))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| this.timeline.update(cx, |t, cx| t.undo(true, cx))))
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::Export, window, cx| this.open_export(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ProjectSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::MeasureLoudness, window, cx| this.measure_loudness(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ExpandClipView, _, cx| {
                 let Some(r) = this.roll.clone() else { return };
                 r.update(cx, |r, cx| r.toggle_expanded(cx));
@@ -208,18 +341,20 @@ impl Render for Shell {
                     .flex()
                     .flex_col()
                     .child(div().flex_1().min_h_0().child(main))
-                    .child(match roll {
+                    .child(match (roll, clip_view) {
                         // Expand (pick 72): the Clip View takes the tracks' room, leaving the web's 280 px for them.
-                        Some(r) => {
+                        (Some(r), _) => {
                             let h = if r.read(cx).expanded() { (f32::from(window.viewport_size().height) - 280.).max(crate::panels::devices::HEIGHT) } else { crate::panels::devices::HEIGHT };
                             div().flex_none().h(px(h)).child(r)
                         }
-                        None => div().flex_none().h(px(crate::panels::devices::HEIGHT)).child(devices.cached(kept())),
+                        (None, Some(v)) => div().flex_none().h(px(crate::panels::devices::HEIGHT)).child(v),
+                        (None, None) => div().flex_none().h(px(crate::panels::devices::HEIGHT)).child(devices.cached(kept())),
                     }),
             )
             .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side.cached(kept()))))
             .child(self.info.clone())
             .children(floating)
+            .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)))
     }
 }
 

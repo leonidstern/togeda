@@ -20,11 +20,15 @@ pub const NAME_LINE: f32 = 13.0;
 /// A clip's name bar for a name in `lines` lines.
 pub fn name_head(lines: usize) -> f32 { NAME_H + lines.saturating_sub(1) as f32 * NAME_LINE }
 pub const EDGE_PX: f32 = 6.0;
+/// How near a fade handle, in px, a press grabs it (canvas.ts FADE_GRAB).
+pub const FADE_GRAB: f32 = 7.0;
+/// A fade handle's center under the clip's name bar (canvas.ts `handleY`): `head` is the name bar's height.
+pub fn fade_handle_y(head: f32) -> f32 { 1.0 + head + 4.0 }
 /// Shortest clip a trim leaves, in beats.
 pub const MIN_LEN: f64 = 1.0 / 16.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Zone { Name, Body, EdgeL, EdgeR }
+pub enum Zone { Name, Body, EdgeL, EdgeR, FadeIn, FadeOut }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hit { pub track: usize, pub clip: usize, pub id: String, pub zone: Zone }
@@ -48,6 +52,13 @@ pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64,
         let x0 = ((c.start_beats - x_beats) * ppb) as f32 + 1.0;
         let w = (c.len_beats * ppb) as f32 - 1.0;
         if x < x0 || x > x0 + w { continue; }
+        // Fade handles sit on the waveform's top corners (at the fade's length in) and win over the edges.
+        if let Some(([fin, fout], _)) = &c.fades {
+            let near = |hx: f32| (x - hx).abs() <= FADE_GRAB && (ty - fade_handle_y(head(&c.id))).abs() <= FADE_GRAB;
+            let (hin, hout) = (x0 + (*fin * ppb) as f32, x0 + w - (*fout * ppb) as f32);
+            if near(hin) { return Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone: Zone::FadeIn }); }
+            if near(hout) { return Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone: Zone::FadeOut }); }
+        }
         let edge = EDGE_PX.min(w / 3.0);
         let zone = if x < x0 + edge { Zone::EdgeL } else if x > x0 + w - edge { Zone::EdgeR } else if ty < 1.0 + head(&c.id) { Zone::Name } else { Zone::Body };
         return Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone });
@@ -134,10 +145,20 @@ pub enum Plan {
     Move { dbeats: f64, dtracks: isize },
     /// The new start (left) or end (right) of the grabbed clip, in beats.
     Trim { left: bool, edge: f64 },
+    /// The grabbed clip's fade in or out, its new length in beats (never past the other fade).
+    Fade { fade_in: bool, beats: f64 },
 }
 
 pub fn plan(tl: &Project, d: &DragSpec) -> Plan {
     match d.zone {
+        Zone::FadeIn | Zone::FadeOut => {
+            let fade_in = d.zone == Zone::FadeIn;
+            let c = tl.tracks.iter().flat_map(|t| &t.clips).find(|c| c.id == d.grab_id);
+            let [fin, fout] = c.and_then(|c| c.fades.as_ref().map(|f| f.0)).unwrap_or([0.0, 0.0]);
+            let (now, other) = if fade_in { (fin, fout) } else { (fout, fin) };
+            let beats = (now + if fade_in { d.raw_beats } else { -d.raw_beats }).clamp(0.0, (d.grab_len - other).max(0.0));
+            Plan::Fade { fade_in, beats }
+        }
         Zone::EdgeL | Zone::EdgeR => {
             let left = d.zone == Zone::EdgeL;
             let raw = if left { d.grab_start } else { d.grab_start + d.grab_len } + d.raw_beats;
@@ -419,7 +440,7 @@ mod tests {
     use super::*;
     use project::{Clip, Track};
 
-    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![], color: None, mute: false } }
+    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![], color: None, mute: false, fades: None } }
     fn tl() -> Project {
         Project { name: "t".into(), bpm: 120.0, tracks: vec![
             Track { id: "a".into(), name: "A".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)] },
@@ -452,6 +473,22 @@ mod tests {
         let head = |id: &str| if id == "a1" { name_head(2) } else { NAME_H };
         assert_eq!(hit_with(&t, 40.0, 22.0, 0.0, 0.0, 10.0, &r, &head).unwrap().zone, Zone::Name);
         assert_eq!(hit(&t, 40.0, 22.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::Body);
+    }
+
+    #[test]
+    fn fade_handles_win_over_edges_and_drag_within_the_clip() {
+        let mut t = tl();
+        // a1: beats 0..8 at 10 px a beat; a 1-beat fade in, no fade out.
+        t.tracks[0].clips[0].fades = Some(([1.0, 0.0], [project::Shape::Lin, project::Shape::Lin]));
+        let y = fade_handle_y(NAME_H);
+        assert_eq!(hit(&t, 12.0, y, 0.0, 0.0, 10.0, &crate::rows::Rows::uniform(t.tracks.len(), 64.0)).unwrap().zone, Zone::FadeIn);
+        assert_eq!(hit(&t, 78.0, y, 0.0, 0.0, 10.0, &crate::rows::Rows::uniform(t.tracks.len(), 64.0)).unwrap().zone, Zone::FadeOut, "a fade of 0 sits on the edge");
+        assert_eq!(hit(&t, 78.0, 40.0, 0.0, 0.0, 10.0, &crate::rows::Rows::uniform(t.tracks.len(), 64.0)).unwrap().zone, Zone::EdgeR, "lower down, the edge trims");
+        let c = &t.tracks[0].clips[0];
+        let spec = |zone, raw| DragSpec { zone, ids: vec![], grab_id: "a1".into(), grab_start: c.start_beats, grab_len: c.len_beats, raw_beats: raw, raw_tracks: 0, step: None, marks: vec![], mark_tol: 0.0 };
+        assert_eq!(plan(&t, &spec(Zone::FadeIn, 2.0)), Plan::Fade { fade_in: true, beats: 3.0 });
+        assert_eq!(plan(&t, &spec(Zone::FadeOut, -100.0)), Plan::Fade { fade_in: false, beats: c.len_beats - 1.0 }, "never past the fade in");
+        assert_eq!(plan(&t, &spec(Zone::FadeIn, -5.0)), Plan::Fade { fade_in: true, beats: 0.0 });
     }
 
     #[test]

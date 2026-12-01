@@ -36,6 +36,14 @@ fn act(me: &WeakEntity<Timeline>, f: impl Fn(&mut Timeline, &mut Context<Timelin
     let me = me.clone();
     move |_, cx| { me.update(cx, |t, cx| { t.ctx_menu = None; f(t, cx); cx.notify(); }).ok(); }
 }
+/// Measure Loudness…: the shell measures (the selection's mix, else the whole project) in a sheet of its own.
+fn measure(me: &WeakEntity<Timeline>) -> MenuItem {
+    let me = me.clone();
+    MenuItem::new("Measure Loudness…", move |window: &mut Window, cx: &mut App| {
+        me.update(cx, |t, cx| { t.ctx_menu = None; cx.notify(); }).ok();
+        window.dispatch_action(Box::new(crate::commands::MeasureLoudness), cx);
+    })
+}
 fn keyed(item: MenuItem, command: &str) -> MenuItem { match key_label(command) { Some(k) => item.key(k), None => item } }
 
 impl Timeline {
@@ -127,11 +135,29 @@ impl Timeline {
                     keyed(MenuItem::new("Duplicate", act(&me, |t, cx| t.duplicate(cx))), "Duplicate"),
                     keyed(MenuItem::new("Delete", act(&me, |t, cx| t.delete_selected(cx))), "Delete"),
                     MenuItem::Divider,
+                    keyed(MenuItem::new("Consolidate", act(&me, |t, cx| t.consolidate(cx))), "Consolidate"),
+                    MenuItem::Divider,
                 ];
+                // Pro Tools' Fades and Clip Gain (the page's clip menu): fades at the press, the gain nudges and reset.
+                let midi = c.notes.is_some();
+                if !midi {
+                    let (f1, f2) = (id.clone(), id.clone());
+                    items.push(MenuItem::sub("Fades", vec![
+                        keyed(MenuItem::new("Fade In to Here", act(&me, move |t, cx| t.fade_at(&f1, at, true, cx))), "Fade In to Insert Line"),
+                        keyed(MenuItem::new("Fade Out from Here", act(&me, move |t, cx| t.fade_at(&f2, at, false, cx))), "Fade Out from Insert Line"),
+                        MenuItem::Divider,
+                        keyed(MenuItem::new("Delete Fades", act(&me, |t, cx| t.delete_fades(cx))), "Delete Fades"),
+                    ]));
+                }
                 let g = ids.clone();
-                items.push(MenuItem::new("Reset Clip Gain", act(&me, move |t, cx| {
-                    t.write("Reset Clip Gain", cx, |e| for id in &g { e.set_clip(id, project::edit::ClipFields { gain_db: Some(0.0), ..Default::default() }); });
-                })).disabled(song.clips.iter().filter(|c| ids.contains(&c.id)).all(|c| c.gain_db == 0.0)));
+                items.push(MenuItem::sub("Clip Gain", vec![
+                    keyed(MenuItem::new("Clip Gain Up 1 dB", act(&me, |t, cx| t.gain_step(1.0, cx))), "Clip Gain Up 1 dB"),
+                    keyed(MenuItem::new("Clip Gain Down 1 dB", act(&me, |t, cx| t.gain_step(-1.0, cx))), "Clip Gain Down 1 dB"),
+                    MenuItem::Divider,
+                    MenuItem::new("Reset Clip Gain", act(&me, move |t, cx| {
+                        t.write("Reset Clip Gain", cx, |e| for id in &g { e.set_clip(id, project::edit::ClipFields { gain_db: Some(0.0), ..Default::default() }); });
+                    })).disabled(song.clips.iter().filter(|c| ids.contains(&c.id)).all(|c| c.gain_db == 0.0)),
+                ]));
                 items.push(MenuItem::Divider);
                 let mut colors = vec![{
                     let g = ids.clone();
@@ -169,6 +195,9 @@ impl Timeline {
                     MenuItem::Divider,
                     keyed(MenuItem::new("Insert Silence", act(&me, |t, cx| t.insert_silence(cx))), "Insert Silence"),
                     keyed(MenuItem::new("Delete Time", act(&me, |t, cx| t.delete_time(cx))), "Delete Time"),
+                    MenuItem::Divider,
+                    keyed(MenuItem::new("Consolidate", act(&me, |t, cx| t.consolidate(cx))), "Consolidate"),
+                    measure(&me),
                 ]);
                 items
             }
@@ -187,6 +216,8 @@ impl Timeline {
                     MenuItem::Divider,
                     MenuItem::new("New Audio Track", act(&me, |t, cx| t.new_track(false, cx))),
                     MenuItem::new("New MIDI Track", act(&me, |t, cx| t.new_track(true, cx))),
+                    MenuItem::Divider,
+                    measure(&me),
                 ]);
                 items
             }

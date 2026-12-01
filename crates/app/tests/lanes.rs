@@ -81,12 +81,11 @@ const HEADER_W: f32 = 260.0;
 const RULER_H: f32 = 56.0;
 fn with_env<R>(d: &EditDoc, f: impl FnOnce(&LaneEnv) -> R) -> R {
     let (tl, song) = (d.timeline(), d.song());
-    f(&LaneEnv { tl: &tl, song: &song, geo: geo(tl.tracks.len()), header_w: HEADER_W, ruler_h: RULER_H, origin: (0.0, 0.0) })
+    f(&LaneEnv { tl: &tl, song: &song, geo: Geo::new(0.0, 0.0, 10.0, std::sync::Arc::new(gpui_timeline::rows::Rows::uniform(8, 64.0))), header_w: HEADER_W, ruler_h: RULER_H, origin: (0.0, 0.0) })
 }
-fn geo(tracks: usize) -> Geo { Geo::new(0.0, 0.0, 10.0, std::sync::Arc::new(gpui_timeline::rows::Rows::uniform(tracks, 64.0))) }
 /// Canvas coordinates of beat `b` at `frac` (0..1) of the lane in track row `ti`.
 fn at(b: f64, ti: usize, frac: f64) -> (f32, f32) {
-    let g = geo(ti + 1);
+    let g = Geo::new(0.0, 0.0, 10.0, std::sync::Arc::new(gpui_timeline::rows::Rows::uniform(8, 64.0)));
     (HEADER_W + g.x_of(b * 960.0), RULER_H + g.y_of(ti, frac))
 }
 const NONE: Mods = Mods { shift: false, alt: false, cmd: false };

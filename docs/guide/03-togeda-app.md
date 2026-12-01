@@ -447,9 +447,7 @@ export, Togeda asks first.
 **Always there, never in the way.** Togeda runs in the background,
 like a sync app.
 
-- **Mac:** Togeda is in the **Dock**. Turn on **Show in the menu bar** in
-  Settings › General and its icon shows in the **menu bar** too. Click it to
-  see your plug-ins, MIDI and updates at a glance. Right-click it for a menu.
+- **Mac:** Togeda is in the **Dock**.
 - **Windows:** its icon is in the **notification area** at the right of the
   taskbar while the Togeda window is closed. If you don't see it, click the
   **^** arrow. You can drag it out so it always shows. Click it to see your
@@ -459,7 +457,6 @@ like a sync app.
 On a Mac, closing its window doesn't stop it. To stop it, choose **Quit
 Togeda** (Mac) or **Exit** (Windows).
 
-![The Togeda menu bar panel](images/bridge-menu.png)
 ![The Togeda panel from the Windows notification area: plug-ins ready](images/bridge-tray.png)
 
 ## Settings
@@ -467,13 +464,13 @@ Togeda** (Mac) or **Exit** (Windows).
 **Set it up your way.** On a Mac, choose **Togeda › Settings…** (**Cmd+,**).
 One window, four tabs:
 
-- **General:** **Open at login**, **Show in the menu bar**, the version and
-  **Check for Updates…**.
-- **Plug-ins:** which formats Togeda lists (AU, VST3, CLAP), **Keep plug-in
-  windows in front** (on by default), how many were found with **Rescan**,
-  any that didn't load with **Try Again**, and the CPU they take.
-- **MIDI:** the controllers in use.
-- **Places:** the folders Togeda lists under Places, with **Remove**.
+- **General:** **Open at Login**, the version and **Check for Updates…**.
+- **Plug-ins:** which formats the plug-in picker lists (AU, VST3, CLAP),
+  **Keep plug-in windows in front** (on by default), and how many were found,
+  with **Rescan**. A project still plays a plug-in in a format you hide.
+- **MIDI:** your controllers, with **Use** and **Feedback**.
+- **Places:** the folders Togeda lists under Places, with **Add Folder…** and
+  **Remove**.
 
 ![Togeda Settings on a Mac, the Plug-ins tab](images/togeda-settings.png)
 

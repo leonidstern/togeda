@@ -1,0 +1,239 @@
+//! Clip View for an audio clip (web ui/Bottom.tsx `ClipProps`, Live's Clip View): in the Detail View's place while an
+//! audio clip is selected. Left: Name, Start and End with Set (the playhead), Length, Gain with Bitwig's −6 −1 +1 +6,
+//! Fade In and Fade Out in ms with one shape, and Mute. Right: Live's Warp button, its mode and Seg. BPM with ÷2 ×2.
+//! Typed values go in on Return; Esc puts the clip's value back. Each change is one named Undo step.
+use super::state::Doc;
+use crate::clipprops::{self as cp, Shape};
+use crate::kit::{theme, Checkbox, FieldEvent, Push, Select, TextField, Tone};
+use crate::mixer::Mix;
+use gpui::{Context, Entity, Focusable, SharedString, Subscription, Window, div, prelude::*, px};
+use project::edit::ClipFields;
+use project::types::{Clip, Warp};
+use std::sync::Arc;
+
+const COL_W: f32 = 252.0; // the clip column (web 244 + its padding)
+const WARP_W: f32 = 220.0; // the warp column
+const LABEL_W: f32 = 64.0; // row labels: "Fade Out", "Seg. BPM"
+const FIELD_W: f32 = 84.0; // a position field holds "999.4.4.240"
+const NUM_W: f32 = 56.0; // a number field
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum F { Name, Start, End, Length, Gain, FadeIn, FadeOut, Bpm }
+const ALL: [F; 8] = [F::Name, F::Start, F::End, F::Length, F::Gain, F::FadeIn, F::FadeOut, F::Bpm];
+
+pub struct ClipPanel {
+    doc: Entity<Doc>,
+    mix: Entity<Mix>,
+    clip: Option<String>,
+    fields: Vec<(F, Entity<TextField>)>,
+    /// What the fields last showed, so a change elsewhere (a drag, Undo) refreshes them.
+    shown: Option<(String, cp::Texts, String)>,
+    _subs: Vec<Subscription>,
+}
+
+impl ClipPanel {
+    pub fn new(doc: Entity<Doc>, mix: Entity<Mix>, cx: &mut Context<Self>) -> Self {
+        let mut subs = vec![cx.observe(&doc, |_, _, cx| cx.notify())];
+        let fields: Vec<_> = ALL.iter().map(|&f| (f, cx.new(|cx| TextField::new("", cx)))).collect();
+        for (f, e) in &fields {
+            let f = *f;
+            subs.push(cx.subscribe(e, move |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Submit(s) => { this.apply(f, s.trim(), cx); this.shown = None; cx.notify(); }
+                FieldEvent::Cancel => { this.shown = None; cx.notify(); }
+                FieldEvent::Changed(_) => {}
+            }));
+        }
+        ClipPanel { doc, mix, clip: None, fields, shown: None, _subs: subs }
+    }
+    /// The clip Clip View shows (the shell's pick: the first selected audio clip).
+    pub fn set_clip(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if self.clip != id { self.clip = id; self.shown = None; cx.notify(); }
+    }
+    fn field(&self, f: F) -> Entity<TextField> { self.fields.iter().find(|x| x.0 == f).unwrap().1.clone() }
+    fn current(&self, cx: &gpui::App) -> Option<Arc<Clip>> {
+        let id = self.clip.as_ref()?;
+        self.doc.read(cx).song.clips.iter().find(|c| &c.id == id).cloned()
+    }
+    fn playhead(&self, cx: &gpui::App) -> f64 {
+        let song = self.doc.read(cx).song.clone();
+        song.tempo.as_ref().map_or(0.0, |m| m.tick_at(self.mix.read(cx).transport.pos))
+    }
+
+    /// A typed value goes in as one Undo step; nothing changes when it can't be read or is the same.
+    fn apply(&mut self, f: F, s: &str, cx: &mut Context<Self>) {
+        let Some(c) = self.current(cx) else { return };
+        let song = self.doc.read(cx).song.clone();
+        let Some(map) = song.tempo.as_ref() else { return };
+        let frames = cp::frames_of(&song, &c);
+        match f {
+            F::Name => if !s.is_empty() && s != c.name {
+                let n = s.to_string();
+                self.write("Rename Clip", cx, move |e| e.set_clip(&c.id, ClipFields { name: Some(n), ..Default::default() }));
+            },
+            F::Start => if let Some(t) = crate::timefmt::parse_pos(map, s) { self.trim_start(&c, t, cx) },
+            F::End => if let Some(t) = crate::timefmt::parse_pos(map, s) { self.trim_end(&c, t - c.span.s, cx) },
+            F::Length => {
+                let (tpb, beat) = (map.ticks_per_bar_at(c.span.s), map.beat_ticks_at(c.span.s));
+                if let Some(len) = crate::timefmt::parse_bars(s, tpb, beat, true) { self.trim_end(&c, len, cx) }
+            }
+            F::Gain => if let Some(db) = cp::parse_num(s) { self.gain(&c, db.clamp(cp::GAIN_MIN, cp::GAIN_MAX), "Clip Gain", cx) },
+            F::FadeIn | F::FadeOut => if let Some(ms) = cp::parse_num(s) {
+                let now = cp::fades_of(&c, frames);
+                let next = cp::with_fade(&song, &c, &now, f == F::FadeIn, ms);
+                if next != now { self.write("Change Fades", cx, move |e| e.set_clip(&c.id, ClipFields { fades: Some(next.value()), ..Default::default() })); }
+            },
+            F::Bpm => if let Some(b) = cp::parse_num(s) { self.seg_bpm(&c, b, cx) },
+        }
+    }
+    fn write(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut project::edit::Editor)) {
+        self.doc.update(cx, |d, cx| d.write(name, cx, f));
+    }
+    fn trim_start(&mut self, c: &Clip, to: f64, cx: &mut Context<Self>) {
+        let song = self.doc.read(cx).song.clone();
+        if let Some(span) = cp::trim_start(&song, c, to) { let id = c.id.clone(); self.write("Trim Clip Start", cx, move |e| e.set_span(&id, span, true)); }
+    }
+    fn trim_end(&mut self, c: &Clip, ticks: f64, cx: &mut Context<Self>) {
+        let song = self.doc.read(cx).song.clone();
+        if let Some(span) = cp::trim_to(&song, c, ticks, cp::frames_of(&song, c)) { let id = c.id.clone(); self.write("Trim Clip End", cx, move |e| e.set_span(&id, span, true)); }
+    }
+    fn gain(&mut self, c: &Clip, db: f64, name: &str, cx: &mut Context<Self>) {
+        if db == c.gain_db { return; }
+        let id = c.id.clone();
+        self.write(name, cx, move |e| e.set_clip(&id, ClipFields { gain_db: Some(db), ..Default::default() }));
+    }
+    fn seg_bpm(&mut self, c: &Clip, b: f64, cx: &mut Context<Self>) {
+        let w = c.warp.clone().unwrap_or(Warp { on: false, mode: "complex".into(), transpose: 0.0, formants: false });
+        let id = c.id.clone();
+        self.write("Seg. BPM", cx, move |e| e.set_warp(&id, &w, Some(b)));
+    }
+
+    /// Puts the clip's values in the fields when they changed elsewhere; a field being typed in keeps its text.
+    fn refresh(&mut self, c: &Clip, window: &Window, cx: &mut Context<Self>) {
+        let song = self.doc.read(cx).song.clone();
+        let t = cp::texts(&song, c, cp::frames_of(&song, c));
+        if self.shown.as_ref().is_some_and(|(id, x, n)| id == &c.id && x == &t && n == &c.name) { return; }
+        let first = self.shown.as_ref().is_none_or(|(id, ..)| id != &c.id);
+        for (f, e) in self.fields.clone() {
+            if !first && e.read(cx).focus_handle(cx).is_focused(window) && self.shown.is_some() { continue; }
+            let s = match f {
+                F::Name => c.name.clone(), F::Start => t.start.clone(), F::End => t.end.clone(), F::Length => t.length.clone(),
+                F::Gain => t.gain.clone(), F::FadeIn => t.fin.clone(), F::FadeOut => t.fout.clone(), F::Bpm => t.bpm.clone(),
+            };
+            e.update(cx, |x, cx| x.set_text(s, cx));
+        }
+        self.shown = Some((c.id.clone(), t, c.name.clone()));
+    }
+}
+
+fn label(s: &str) -> impl IntoElement {
+    div().w(px(LABEL_W)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(s.to_string())
+}
+fn row() -> gpui::Div { div().flex().items_center().gap(theme::sp(1.5)).min_h(px(theme::H_CTL_SM)) }
+fn unit(s: &str) -> impl IntoElement { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.to_string()) }
+fn boxed(e: Entity<TextField>, w: f32) -> impl IntoElement { div().w(px(w)).flex_none().child(e) }
+
+impl Render for ClipPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let base = div()
+            .id("clip-view")
+            .flex()
+            .h(px(super::devices::HEIGHT))
+            .w_full()
+            .bg(theme::c(theme::PAGE))
+            .border_t_1()
+            .border_color(theme::c(theme::EDGE))
+            .text_color(theme::c(theme::FG))
+            .text_size(px(theme::T_SM));
+        let Some(c) = self.current(cx) else { return base.into_any_element() };
+        self.refresh(&c, window, cx);
+        let song = self.doc.read(cx).song.clone();
+        let frames = cp::frames_of(&song, &c);
+        let fades = cp::fades_of(&c, frames);
+        let me = cx.entity().downgrade();
+        let playhead = self.playhead(cx);
+        let on = |me: &gpui::WeakEntity<Self>, f: Box<dyn Fn(&mut ClipPanel, &Clip, &mut Context<ClipPanel>)>| {
+            let me = me.clone();
+            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                me.update(cx, |p, cx| if let Some(c) = p.current(cx) { f(p, &c, cx) }).ok();
+            }
+        };
+        let steps = [-6.0, -1.0, 1.0, 6.0].map(|n: f64| {
+            let label = if n > 0.0 { format!("+{n}") } else { format!("−{}", -n) };
+            Push::new(SharedString::from(format!("gain{n}")), label).small()
+                .disabled(cp::gain_step(c.gain_db, n).is_none())
+                .on_click(on(&me, Box::new(move |p, c, cx| if let Some(db) = cp::gain_step(c.gain_db, n) {
+                    p.gain(c, db, if n > 0.0 { "Raise Clip Gain" } else { "Lower Clip Gain" }, cx)
+                })))
+        });
+        let shape = match (&fades.sin, &fades.sout) { (Shape::Lin, Shape::Lin) => "lin", (Shape::Eqp, Shape::Eqp) => "eqp", _ => "curve" };
+        let me2 = me.clone();
+        let shape_sel = Select::new("fade-shape", shape).width(NUM_W * 2.0)
+            .option("eqp", "Equal Power").option("lin", "Linear").when(shape == "curve", |s| s.option("curve", "Curved"))
+            .on_change(move |v, _, cx| {
+                let sh = match v.as_ref() { "eqp" => Shape::Eqp, "lin" => Shape::Lin, _ => return };
+                me2.update(cx, |p, cx| if let Some(c) = p.current(cx) {
+                    let song = p.doc.read(cx).song.clone();
+                    let mut f = cp::fades_of(&c, cp::frames_of(&song, &c));
+                    f.sin = sh.clone(); f.sout = sh;
+                    let id = c.id.clone();
+                    p.write("Fade Shape", cx, move |e| e.set_clip(&id, ClipFields { fades: Some(f.value()), ..Default::default() }));
+                }).ok();
+            });
+        let me3 = me.clone();
+        let mute = Checkbox::new("clip-mute", "Mute", c.mute).on_toggle(move |v, _, cx| {
+            me3.update(cx, |p, cx| if let Some(c) = p.current(cx) { let ids = vec![c.id.clone()]; p.write(if v { "Mute Clip" } else { "Unmute Clip" }, cx, move |e| e.set_clip_look(&ids, Some(v), None, None)) }).ok();
+        });
+        let warp_on = c.warp.as_ref().is_some_and(|w| w.on);
+        let has_audio = c.blob.is_some();
+        let mode = c.warp.as_ref().map(|w| w.mode.clone()).unwrap_or_else(|| "complex".into());
+        let me4 = me.clone();
+        let mode_sel = Select::new("warp-mode", SharedString::from(mode)).width(NUM_W * 2.0).disabled(!has_audio)
+            .option("beats", "Beats").option("repitch", "Re-Pitch").option("complex", "Complex")
+            .on_change(move |v, _, cx| {
+                let m = v.to_string();
+                me4.update(cx, |p, cx| if let Some(c) = p.current(cx) {
+                    let mut w = c.warp.clone().unwrap_or(Warp { on: false, mode: "complex".into(), transpose: 0.0, formants: false });
+                    w.mode = m;
+                    let id = c.id.clone();
+                    p.write("Warp Mode", cx, move |e| e.set_warp(&id, &w, None));
+                }).ok();
+            });
+        let bpm = c.wb.unwrap_or_else(|| song.tempo.as_ref().map_or(120.0, |m| m.bpm_at(c.span.s)));
+        let left = div()
+            .flex().flex_col().gap(theme::sp(1.)).w(px(COL_W)).flex_none().p(theme::sp(2.5))
+            .child(row().child(label("Name")).child(div().flex_1().child(self.field(F::Name))))
+            .child(row().child(label("Start")).child(boxed(self.field(F::Start), FIELD_W))
+                .child(Push::new("start-set", "Set").small().on_click(on(&me, Box::new(move |p, c, cx| p.trim_start(c, playhead, cx))))))
+            .child(row().child(label("End")).child(boxed(self.field(F::End), FIELD_W))
+                .child(Push::new("end-set", "Set").small().disabled(playhead <= c.span.s)
+                    .on_click(on(&me, Box::new(move |p, c, cx| p.trim_end(c, playhead - c.span.s, cx))))))
+            .child(row().child(label("Length")).child(boxed(self.field(F::Length), FIELD_W)).child(unit("bars")))
+            .child(row().child(label("Gain")).child(boxed(self.field(F::Gain), NUM_W)).child(unit("dB")).children(steps))
+            .child(row().child(label("Fade In")).child(boxed(self.field(F::FadeIn), NUM_W)).child(unit("ms")))
+            .child(row().child(label("Fade Out")).child(boxed(self.field(F::FadeOut), NUM_W)).child(unit("ms")).child(shape_sel))
+            .child(row().child(label("")).child(mute));
+        let right = div()
+            .flex().flex_col().gap(theme::sp(1.)).w(px(WARP_W)).flex_none().p(theme::sp(2.5))
+            .border_l_1().border_color(theme::c(theme::FILL_2))
+            .child(row()
+                .child(Push::new("clip-warp", "Warp").small().tone(if warp_on { Tone::Lit } else { Tone::Plain }).disabled(!has_audio)
+                    .on_click(on(&me, Box::new(move |p, c, cx| {
+                        let mut w = c.warp.clone().unwrap_or(Warp { on: false, mode: "complex".into(), transpose: 0.0, formants: false });
+                        w.on = !w.on;
+                        let wb = if c.wb.is_none() { Some(bpm) } else { None };
+                        let id = c.id.clone();
+                        p.write(if w.on { "Warp On" } else { "Warp Off" }, cx, move |e| e.set_warp(&id, &w, wb));
+                    }))))
+                .child(mode_sel))
+            .child(row().child(label("Seg. BPM")).child(boxed(self.field(F::Bpm), NUM_W))
+                .child(Push::new("bpm-half", "÷2").small().disabled(!has_audio || bpm / 2.0 < 20.0).on_click(on(&me, Box::new(move |p, c, cx| p.seg_bpm(c, bpm / 2.0, cx)))))
+                .child(Push::new("bpm-double", "×2").small().disabled(!has_audio || bpm * 2.0 > 999.0).on_click(on(&me, Box::new(move |p, c, cx| p.seg_bpm(c, bpm * 2.0, cx))))))
+            .when(!warp_on, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Plays at its own speed.")));
+        base.child(left).child(right).into_any_element()
+    }
+}
+
+/// The audio clip Clip View shows: the first selected clip that isn't MIDI.
+pub fn first_audio_clip(song: &project::Song, ids: &[String]) -> Option<String> {
+    ids.iter().find(|id| song.clips.iter().any(|c| &c.id == *id && !c.midi && c.notes.is_none())).cloned()
+}

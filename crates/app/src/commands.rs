@@ -41,6 +41,15 @@ actions!(
         Deselect,
         /// Tab: Arrangement and Session View.
         ToggleSessionView,
+        /// D: the clips under the insert line fade in from their start to it.
+        FadeIn,
+        /// G: they fade out from it to their end.
+        FadeOut,
+        /// The selected clips' fades and crossfades off.
+        DeleteFades,
+        /// Control+Shift+↑ and ↓: the selected clips' gain 1 dB up or down.
+        ClipGainUp,
+        ClipGainDown,
         /// U: the selected track's take lanes show or hide (Pro Tools' Playlists view).
         ShowTakes,
         /// Shift+Option+↑: the selection on a take lane plays on its track (Pro Tools' Copy Selection to Target Playlist).
@@ -48,6 +57,16 @@ actions!(
         /// Option+Shift+. and ,: the picture's next and previous cut mark.
         NextCut,
         PreviousCut,
+        /// File › Export…: the Export sheet (a mix or stems rendered by the app into Bounced Files).
+        Export,
+        /// File › Project Settings…: the Start Timecode and frame rate.
+        ProjectSettings,
+        /// Option+Shift+3 (Pro Tools, Logic), Cmd+J (Live): the selection on each track becomes one new clip.
+        Consolidate,
+        /// Measure Loudness… (right-click menus, no key): the mix of the selected time, else the whole project.
+        MeasureLoudness,
+        /// Togeda › Settings… (Cmd+,): the app's Settings (General, Plug-ins, MIDI, Places).
+        AppSettings,
         /// The info bar's Audio: the Audio menu (Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI), or closes it.
         ShowAudio,
         /// Option+Shift+E: the Clip View takes the tracks' room, and back (Bitwig's Edit view, pick 72).
@@ -96,6 +115,10 @@ const fn same(k: &'static [&'static str]) -> [&'static [&'static str]; 3] { [k, 
 
 pub static COMMANDS: &[Command] = &[
     Command { name: "Save", menu: "File", place: Place::Timeline, keys: same(&["cmd-s"]), action: || Box::new(Save), line: false },
+    // Pro Tools' Bounce Mix, Live's Export Audio/Video, Logic's Bounce (docs/guide/11-shortcuts.md).
+    Command { name: "Export…", menu: "File", place: Place::Editor, keys: [&["cmd-alt-b"], &["cmd-shift-e"], &["cmd-b"]], action: || Box::new(Export), line: true },
+    // No key in any set: the menu only.
+    Command { name: "Project Settings…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ProjectSettings), line: false },
     Command { name: "Undo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-z"]), action: || Box::new(Undo), line: false },
     Command { name: "Redo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-shift-z"]), action: || Box::new(Redo), line: false },
     // Split is Cmd+E in every set; Pro Tools also has B (Separate Clip).
@@ -110,6 +133,12 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Nudge Right", menu: "Edit", place: Place::Timeline, keys: [&["right"], &["right"], &["alt-right"]], action: || Box::new(NudgeRight), line: false },
     Command { name: "Delete Time", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-backspace"], &["cmd-shift-backspace"], &["ctrl-cmd-x", "cmd-shift-backspace"]], action: || Box::new(DeleteTime), line: true },
     Command { name: "Insert Silence", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-e", "cmd-i"], &["cmd-i"], &["ctrl-cmd-i", "cmd-i"]], action: || Box::new(InsertSilence), line: false },
+    Command { name: "Fade In to Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["d"]), action: || Box::new(FadeIn), line: true },
+    Command { name: "Fade Out from Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["g"]), action: || Box::new(FadeOut), line: false },
+    Command { name: "Delete Fades", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-alt-backspace"]), action: || Box::new(DeleteFades), line: false },
+    Command { name: "Clip Gain Up 1 dB", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-shift-up"]), action: || Box::new(ClipGainUp), line: false },
+    Command { name: "Clip Gain Down 1 dB", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-shift-down"]), action: || Box::new(ClipGainDown), line: false },
+    Command { name: "Consolidate", menu: "Edit", place: Place::Timeline, keys: [&["alt-shift-3"], &["cmd-j"], &["alt-shift-3"]], action: || Box::new(Consolidate), line: true },
     Command { name: "Copy Selection to Main", menu: "Edit", place: Place::Timeline, keys: same(&["alt-shift-up"]), action: || Box::new(CopyToMain), line: true },
     Command { name: "Select All", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-a"]), action: || Box::new(SelectAll), line: true },
     Command { name: "Deselect", menu: "Edit", place: Place::Timeline, keys: same(&["escape"]), action: || Box::new(Deselect), line: false },
@@ -121,6 +150,8 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
     Command { name: "Next Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-."]), action: || Box::new(NextCut), line: true },
     Command { name: "Previous Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-,"]), action: || Box::new(PreviousCut), line: false },
+    // No key (web: Edit, keys []): the mix of the selected time, else the whole project, measured by the app.
+    Command { name: "Measure Loudness…", menu: "Edit", place: Place::Editor, keys: same(&[]), action: || Box::new(MeasureLoudness), line: false },
 ];
 
 /// The menus in the bar's order (the shell's own Togeda, Window and Help go around them).
@@ -170,7 +201,8 @@ pub fn bindings(set: KeySet, cx: &App) -> Vec<KeyBinding> {
 
 /// Once at start (after `kit::init`): binds this person's key set.
 pub fn init(cx: &mut App) {
-    let keys = bindings(KeySet::saved(), cx);
+    let mut keys = bindings(KeySet::saved(), cx);
+    keys.push(KeyBinding::new("cmd-,", AppSettings, None)); // the Mac's own key in every key set, not in the table
     cx.bind_keys(keys);
 }
 
@@ -202,7 +234,6 @@ mod tests {
         for set in KeySet::ALL {
             let mut seen: HashMap<(&str, &str), &str> = HashMap::new();
             for c in COMMANDS {
-                assert!(!c.keys_in(set).is_empty(), "{} has no key in {}", c.name, set.name());
                 for k in c.keys_in(set) {
                     assert!(gpui::Keystroke::parse(k).is_ok(), "{k} ({})", c.name);
                     // A key bound for the whole editor also counts inside the timeline.

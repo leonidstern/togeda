@@ -554,6 +554,17 @@ impl Editor {
         ])).unwrap();
         if commit { self.commit(); }
     }
+    /// A file's BWF time stamp in seconds (Spot to Original Time Stamp; model.ts setFileStamp).
+    pub fn set_file_stamp(&mut self, hash: &str, stamp: f64, commit: bool) {
+        let song = self.song();
+        let Some(f) = song.files.iter().find(|x| x.hash == hash) else { return };
+        if f.stamp == Some(stamp) { return; }
+        let mut p = vec![("name", LoroValue::from(f.name.as_str())), ("frames", lnum(f.frames)), ("folder", f.folder.as_deref().map_or(LoroValue::Null, LoroValue::from)),
+            ("by", LoroValue::from(f.by.as_str())), ("at", lnum(f.at)), ("stamp", lnum(stamp.max(0.0)))];
+        if f.deleted { p.push(("deleted", LoroValue::Bool(true))); }
+        self.doc.get_map("files").insert(hash, lobj(p)).unwrap();
+        if commit { self.commit(); }
+    }
     /// Takes files out of the list for everyone.
     pub fn delete_files(&mut self, hashes: &[String]) {
         let song = self.song();
