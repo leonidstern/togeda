@@ -126,7 +126,8 @@ if (/property="og:title"/.test(html)) {
   const image = html.match(/og:image" content="([^"]+)"/)?.[1] ?? "";
   const img = await fetch(image.replace(/^https?:\/\/[^/]+\//, APP));
   ok("preview picture is the card", image.includes(`/p/night-drive/${code}/card.png`) && img.ok && img.headers.get("content-type") === "image/png", image);
-  ok("the page keeps its isolation headers", (await fetch(link)).headers.get("cross-origin-embedder-policy") === "require-corp");
+  const pageHeaders = (await fetch(link)).headers;
+  ok("the page keeps its own headers, without cross-origin isolation", pageHeaders.get("cross-origin-opener-policy") === "same-origin" && pageHeaders.get("cross-origin-embedder-policy") === null);
 } else console.log("SKIP preview tags: the app isn't served through edge/pages");
 
 // 4. A signed-out visitor opens it: the song, view only, the address as it was.

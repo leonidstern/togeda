@@ -1403,6 +1403,10 @@ auto-numbered split names, and pencil waveform repair.
   plug-in server lets in only the window's own page (127.0.0.1:47801), the
   Vite dev server in local builds and `DAW_BRIDGE_ORIGINS` (the CLI, tests):
   no site's origin, so a new DAW domain needs no Bridge change (2026-11-30).
+- Pages are not cross-origin isolated (Leo 2026-12-01, "recs" on the web removal page, step 2): no
+  `Cross-Origin-Embedder-Policy` from Pages, the share-link Function or the dev server, since only the Wasm engine
+  needed SharedArrayBuffer. COOP `same-origin` and CORP `same-origin` stay; the old app's AppServer keeps its
+  headers until it is deleted with the web view.
 - Chrome needs Local Network Access ("Apps on device") granted for a page
   to reach Bridge on 127.0.0.1: since B3 only the local stack's dev users do.
 
