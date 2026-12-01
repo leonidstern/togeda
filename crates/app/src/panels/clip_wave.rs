@@ -36,13 +36,15 @@ struct Drag { i: usize, beat: f64, x0: f32, moved: bool }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind { Pt(usize), Line, Fade(bool), Curve(bool, f64) }
 #[derive(Clone, Copy, Debug)]
-struct Grab { kind: Kind, x0: f32, y0: f32, moved: bool }
+struct Grab { kind: Kind, x0: f32, y0: f32, moved: bool, gain0: f64 }
 
 pub struct WavePane {
     /// A gain or fade gesture in progress and what it has so far (the clip's own until it ends).
     grab: Option<Grab>,
     draft_gp: Option<Vec<ge::Pt>>,
     draft_gain: Option<f64>,
+    /// The clip's gain and points when the gesture began: it ends unwritten if they change under it (an edit brought in).
+    gbase: Option<(f64, Vec<ge::Pt>)>,
     draft_fades: Option<cp::Fades>,
     /// The picked gain point (Delete removes it).
     pt: Option<usize>,
@@ -73,7 +75,7 @@ struct Ctx { clip: Arc<Clip>, rate: f64, bpm: f64, src: f64 }
 impl WavePane {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
         cx.observe(&doc, |this, _, cx| { this.want_hits(cx); cx.notify(); }).detach();
-        WavePane { grab: None, draft_gp: None, draft_gain: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new() }
+        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new() }
     }
     pub fn set_live(&mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) { self.live = Some(live); self.want_hits(cx); }
     /// Asks the app for the shown warped clip's hits once (never blocks; no hits yet draws and snaps as before).
@@ -96,7 +98,7 @@ impl WavePane {
     fn hits_of(&self, clip: &Clip) -> Arc<Vec<f64>> { clip.blob.as_ref().and_then(|b| self.hits.get(b)).cloned().unwrap_or_default() }
     pub fn set_peaks(&mut self, peaks: Arc<Mutex<HashMap<String, project::Peaks>>>) { self.peaks = peaks; }
     pub fn set_clip(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        if self.clip != id { self.clip = id; self.pt = None; (self.grab, self.draft_gp, self.draft_gain, self.draft_fades) = (None, None, None, None); self.picked = None; self.drag = None; self.draft = None; self.want_hits(cx); cx.notify(); }
+        if self.clip != id { self.clip = id; self.pt = None; (self.grab, self.draft_gp, self.draft_gain, self.draft_fades, self.gbase) = (None, None, None, None, None); self.picked = None; self.drag = None; self.draft = None; self.want_hits(cx); cx.notify(); }
     }
 
     fn ctx(&self, cx: &gpui::App) -> Option<Ctx> {
@@ -166,11 +168,12 @@ impl WavePane {
         let f = self.fades(&c);
         match gb.kind {
             Kind::Pt(i) if i < c.clip.gp.len() => self.draft_gp = Some(ge::moved(c.clip.gain_db, &c.clip.gp, i, at, ge::db_at(y, top, bottom), c.src)),
-            Kind::Line => self.draft_gain = Some((ge::db_at(y, top, bottom) * 10.0).round() / 10.0),
+            Kind::Line => self.draft_gain = Some(ge::shifted(gb.gain0, gb.y0, y, top, bottom)),
             Kind::Fade(true) => self.draft_fades = Some(cp::Fades { fin: (at - sp.o).clamp(0.0, sp.n).min(sp.n - f.fout).round(), ..f }),
             Kind::Fade(false) => self.draft_fades = Some(cp::Fades { fout: (sp.o + sp.n - at).clamp(0.0, sp.n).min(sp.n - f.fin).round(), ..f }),
             Kind::Curve(fade_in, from) => {
-                let s = ge::bend_of(from, y - gb.y0, ev.modifiers.shift);
+                let _ = from;
+                let s = ge::bend_shape(&if fade_in { f.sin.clone() } else { f.sout.clone() }, y - gb.y0, ev.modifiers.shift);
                 self.draft_fades = Some(if fade_in { cp::Fades { sin: s, ..f } } else { cp::Fades { sout: s, ..f } });
             }
             _ => {}
@@ -180,7 +183,7 @@ impl WavePane {
     }
     /// A gain or fade gesture ends: a click on the line adds a point, a drag writes what it made, one Undo step.
     fn grab_up(&mut self, cx: &mut Context<Self>) {
-        let (gb, gp, gain, fades) = (self.grab.take(), self.draft_gp.take(), self.draft_gain.take(), self.draft_fades.take());
+        let (gb, gp, gain, fades, base) = (self.grab.take(), self.draft_gp.take(), self.draft_gain.take(), self.draft_fades.take(), self.gbase.take());
         let (Some(gb), Some(c)) = (gb, self.ctx(cx)) else { return cx.notify() };
         let id = c.clip.id.clone();
         if !gb.moved {
@@ -197,6 +200,9 @@ impl WavePane {
             }
             return cx.notify();
         }
+        // Dropped when the line changed under the gesture (a collaborator's edit): theirs stays.
+        let same = base.as_ref().is_none_or(|b| b.0 == c.clip.gain_db && b.1 == c.clip.gp);
+        if !same && (gp.is_some() || gain.is_some()) { return cx.notify(); }
         if let Some(gp) = gp { self.write_fields("Move Gain Point", &id, project::edit::ClipFields { gp: Some(ge::tidy(&gp)), ..Default::default() }, cx); }
         else if let Some(db) = gain { self.write_fields("Clip Gain", &id, project::edit::ClipFields { gain_db: Some(db), ..Default::default() }, cx); }
         else if let Some(f) = fades {
@@ -217,7 +223,8 @@ impl WavePane {
                 let id = c.clip.id.clone();
                 self.write_fields("Delete Gain Point", &id, project::edit::ClipFields { gp: Some(ge::removed(&c.clip.gp, i)), ..Default::default() }, cx);
             } else {
-                self.grab = Some(Grab { kind, x0: x, y0: y, moved: false });
+                self.grab = Some(Grab { kind, x0: x, y0: y, moved: false, gain0: c.clip.gain_db });
+                self.gbase = Some((c.clip.gain_db, c.clip.gp.clone()));
                 if !matches!(kind, Kind::Pt(_)) { self.pt = None; }
             }
             return cx.notify();
@@ -366,11 +373,12 @@ impl WavePane {
             "delete" | "backspace" if self.pt.is_some() => {
                 let (Some(c), Some(i)) = (self.ctx(cx), self.pt.take()) else { return };
                 if i >= c.clip.gp.len() { return; }
+                (self.grab, self.draft_gp, self.draft_gain, self.gbase) = (None, None, None, None); // releasing must not put it back
                 let id = c.clip.id.clone();
                 self.write_fields("Delete Gain Point", &id, project::edit::ClipFields { gp: Some(ge::removed(&c.clip.gp, i)), ..Default::default() }, cx);
                 cx.stop_propagation();
             }
-            "escape" if self.grab.is_some() => { (self.grab, self.draft_gp, self.draft_gain, self.draft_fades) = (None, None, None, None); cx.notify(); cx.stop_propagation(); }
+            "escape" if self.grab.is_some() => { (self.grab, self.draft_gp, self.draft_gain, self.draft_fades, self.gbase) = (None, None, None, None, None); cx.notify(); cx.stop_propagation(); }
             "delete" | "backspace" => {
                 let (Some(c), Some(f)) = (self.ctx(cx), self.picked) else { return };
                 let Some(i) = c.clip.wm.iter().position(|m| m.f == f) else { return };

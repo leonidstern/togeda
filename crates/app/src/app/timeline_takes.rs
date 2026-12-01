@@ -44,7 +44,7 @@ impl Timeline {
             return true;
         }
         if x < self.view.lanes_x() { return false; }
-        if self.take_edit_down(x, y, free, cx) { return true; }
+        if clicks < 2 && self.take_edit_down(x, y, free, cx) { return true; }
         self.sel.clear();
         self.share_sel(cx);
         self.play_from = None;
@@ -118,7 +118,7 @@ impl Timeline {
             }
             None => {
                 let s = match step { Some(st) => crate::edit::snap(d.grab_start + raw, st), None => d.grab_start + raw }.max(0.0);
-                let t = &self.data.project.tracks[d.track];
+                let t = self.data.project.tracks.get(d.track)?;
                 let lane = match self.slot_at(d.cur.1) {
                     Some(Slot::Lane(ti, k)) if ti == d.track => Some(t.lanes.get(k).map(|l| l.id.clone())),
                     Some(Slot::Track(ti)) if ti == d.track => Some(None),
@@ -132,7 +132,7 @@ impl Timeline {
     pub(super) fn take_ghost(&self) -> Option<(usize, Option<usize>, f64, f64)> {
         let d = self.take_edit.as_ref()?;
         let (s, len, lane) = self.take_plan()?;
-        let t = &self.data.project.tracks[d.track];
+        let t = self.data.project.tracks.get(d.track)?;
         let k = match &lane { Some(Some(l)) => t.lanes.iter().position(|x| &x.id == l), Some(None) => None, None => match self.slot_at(d.y0) { Some(Slot::Lane(_, k)) => Some(k), _ => None } };
         Some((d.track, k, s, len))
     }

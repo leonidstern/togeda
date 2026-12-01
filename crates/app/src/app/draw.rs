@@ -960,14 +960,15 @@ fn paint_gain(window: &mut Window, seen: (f32, f32), top: f32, bottom: f32, pts:
             // Only the part on screen: a clip can be millions of px wide when zoomed deep.
             let dx = x2 - x1;
             let (t0, t1) = if dx.abs() < 1e-3 { (0.0, 1.0) } else { let (a, b) = ((seen.0 - x1) / dx, (seen.1 - x1) / dx); (a.min(b).clamp(0.0, 1.0), a.max(b).clamp(0.0, 1.0)) };
-            let mut d = (t0 * len / 7.0).floor() * 7.0;
-            while d < t1 * len {
+            // An integer dash index, so every pass advances even when positions are huge (f32 `d += 7` stalls past 2^27).
+            let (k0, k1) = ((t0 as f64 * len as f64 / 7.0).floor() as i64, (t1 as f64 * len as f64 / 7.0).ceil() as i64);
+            for k in k0..k1.min(k0 + 4000) {
+                let d = (k as f64 * 7.0) as f32;
                 let (a, b) = (d / len, (d + 4.0).min(len) / len);
                 let mut p = gpui::PathBuilder::stroke(px(theme::LINE_W));
                 p.move_to(point(px(x1 + (x2 - x1) * a), px(y1 + (y2 - y1) * a)));
                 p.line_to(point(px(x1 + (x2 - x1) * b), px(y1 + (y2 - y1) * b)));
                 if let Ok(p) = p.build() { window.paint_path(p, ink); }
-                d += 7.0;
             }
         }
         for p in pts {
