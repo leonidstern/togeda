@@ -558,6 +558,18 @@ const script = [
       S("music", ["music", "{A}/kick.wav", "--drums-to", "{R}/mt4", "--dry-run"], { env: taste, dry: true, after: [["json", "{R}/mt4"], ["history", "{R}/mt4"]] }),
     ];
   })(),
+  // listen and taste (crates/cli/src/ops_taste*.rs): the ear is made up by fake-render-ear.mjs (FAKE_EAR=1), the same for both CLIs
+  ...(() => {
+    const t = { TOGEDA_RENDER: RENDER, TOGEDA_TASTE_DIR: "{R}/taste", FAKE_EAR: "1", HOME: "{R}/home" };
+    const files = (s) => { mkdirSync(join(s.root, "ear"), { recursive: true }); for (const n of ["Alpha.wav", "Beta Song.wav", "short one.wav", "bad one.wav", "quiet intro.wav"]) copyFileSync(join(audio, "kick.wav"), join(s.root, "ear", n)); };
+    const L = (args, o = {}) => S("listen", ["listen", ...args], { env: t, prep: files, ...o });
+    return [
+      L(["{R}/ear/Alpha.wav"]), L(["{R}/ear/Alpha.wav", "--json"]), L(["{R}/ear/Beta Song.wav", "--every", "4"]), L(["{R}/ear/Beta Song.wav", "--every", "x"]),
+      L(["{R}/ear/quiet intro.wav"]), L(["{R}/ear/short one.wav"]), L(["{R}/ear/bad one.wav"]), L(["{R}/ear/nosuch.wav"]), L([]),
+      L(["{P}"]), L(["{P}", "--json"]), L(["{P}", "--every", "2"]), L(["{P}/Fixture.togeda"]),
+      L(["{R}/ear/Alpha.wav", "--dry-run"]),
+    ];
+  })(),
   // score --file: parts rendered into clips, the plan, sections; groups by name family; tidy
   S("score", ["score", "{P}", "--file", "{A}/score1.json"], { write: true }),
   S("score", ["score", "{P}", "--file", "{A}/score2.json", "--keep"], { write: true }),

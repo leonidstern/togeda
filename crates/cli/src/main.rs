@@ -37,6 +37,11 @@ mod ops_freq;
 mod readbounce;
 mod spectrum;
 mod loops;
+mod ops_taste;
+mod ops_taste_cmd;
+mod taste;
+mod taste_profile;
+mod vibe;
 mod ops_offer;
 mod ops_render;
 mod print;
@@ -268,6 +273,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     }
     if let Some(r) = ops_hear::global(&cmd, &rest, &agent, dry, as_json, &wrap) { return r; }
     if cmd == "picture" { return ops_picture::picture(&rest, &agent, as_json, dry); }
+    if let Some(r) = ops_taste::global(&cmd, &rest, &agent, as_json) { return r; }
     if cmd == "batch" { return batch(&rest, &agent, as_json, dry, &icon, &wrap); }
     if let Some(r) = ops_project::global(&cmd, &rest) { return r; } // (their text is printed as it is, --json and --dry-run or not, as in togeda.ts)
     if cmd == "loop" && rest.iter().any(|x| x == "--in") { return Ok(match ops_loop::loop_folder(&rest, dry)? { Out::Json(j) => wrap(j, None), Out::Text(t) => t }); }
@@ -275,7 +281,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
         return Ok(match ops_loop::loop_file(&rest, as_json, &agent, dry)? { Out::Json(j) => wrap(j, None), Out::Text(t) => t });
     }
     let Some(op) = find_op(&cmd) else {
-        if ["listen", "taste", "auto", "warp", "send", "kit"].contains(&cmd.as_str()) {
+        if ["auto", "warp", "send", "kit"].contains(&cmd.as_str()) {
             bail!("togeda {cmd} isn't ported to the Rust CLI yet (see crates/cli/README.md)");
         }
         bail!("no command \"{cmd}\": togeda help");

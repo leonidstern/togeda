@@ -28,6 +28,12 @@ if [ "$1" = analyze-wav ]; then
   exit 0
 fi
 if [ "$1" = beats ]; then echo '{"bpm":123.96,"confidence":3.5}'; exit 0; fi
+# the taste ear: `ear` on a bounce, and `music` with an ear in it (FAKE_EAR=1; fake-render-ear.mjs)
+if [ "$1" = ear ]; then exec node "$(dirname "$0")/fake-render-ear.mjs" "$@"; fi
+if [ "$1" = music ] && [ -n "$FAKE_EAR" ]; then
+  case "$2" in *bad*) echo '{"error":"not audio"}'; exit 0;; esac
+  exec node "$(dirname "$0")/fake-render-ear.mjs" "$@"
+fi
 case "$1" in
   *.esn1) exec node "$(dirname "$0")/fake-render-bounce.mjs" "$@" ;;
 esac

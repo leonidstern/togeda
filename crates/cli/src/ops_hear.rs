@@ -559,7 +559,7 @@ fn patterns(rest: &[String], _agent: &str, _dry: bool, as_json: bool, _wrap: Wra
 // ---------- similar (similar.ts) ----------
 
 fn home_dir() -> String { std::env::var("HOME").unwrap_or_default() }
-fn keep_dir() -> std::path::PathBuf { std::path::PathBuf::from(home_dir()).join(".togeda") }
+pub(crate) fn keep_dir() -> std::path::PathBuf { std::path::PathBuf::from(home_dir()).join(".togeda") }
 const AUDIO_EXT: [&str; 9] = ["wav", "wave", "aif", "aiff", "flac", "mp3", "m4a", "ogg", "caf"];
 fn audio_name(n: &str) -> bool { n.rsplit_once('.').is_some_and(|(_, e)| AUDIO_EXT.contains(&e.to_lowercase().as_str())) }
 /// togeda.ts soundRoots: the app's Places (settings.json), ~/Music and ~/Splice that exist.
@@ -575,7 +575,7 @@ pub(crate) fn sound_roots(extra: Option<&str>) -> Vec<std::path::PathBuf> {
     places.into_iter().chain([h.join("Music"), h.join("Splice")]).filter(|d| d.exists()).collect()
 }
 /// similar.ts audioUnder: audio files under folders (not app bundles, libraries, Backups), at most 8 deep.
-fn audio_under(roots: &[std::path::PathBuf], max: usize) -> Vec<String> {
+pub(crate) fn audio_under(roots: &[std::path::PathBuf], max: usize) -> Vec<String> {
     fn walk(d: &std::path::Path, depth: usize, out: &mut Vec<String>, max: usize) {
         if out.len() >= max || depth > 8 { return; }
         let Ok(rd) = std::fs::read_dir(d) else { return };
@@ -601,7 +601,7 @@ fn stat_of(f: &str) -> Option<(f64, f64)> {
     Some((m.len() as f64, m.mtime() as f64 * 1000.0 + m.mtime_nsec() as f64 / 1e6))
 }
 /// similar.ts featuresFor: fingerprints from ~/.togeda/similar/features-5.json or `togeda-render features`, in parallel.
-fn features_for(files: &[String]) -> Result<Vec<(String, Value)>> {
+pub(crate) fn features_for(files: &[String]) -> Result<Vec<(String, Value)>> {
     let dir = keep_dir().join("similar");
     let cache_file = dir.join("features-5.json");
     let cache: serde_json::Map<String, Value> = match std::fs::read_to_string(&cache_file) {
@@ -666,9 +666,9 @@ fn group(g: &str, f: &Value) -> Vec<f64> {
         _ => { let mut o: Vec<f64> = nums(f, "chroma").into_iter().map(|x| x * 20.0).collect(); o.push(if f.get("minor").and_then(Value::as_bool).unwrap_or(false) { 1.0 } else { 0.0 }); o }
     }
 }
-type Ranked = Vec<(String, f64, Vec<(&'static str, f64)>)>;
+pub(crate) type Ranked = Vec<(String, f64, Vec<(&'static str, f64)>)>;
 /// similar.ts rank: files by distance from `reference` (0: the same), each part's features scaled across the set.
-fn rank(reference: &Value, items: &[(String, Value)], by: &str) -> Ranked {
+pub(crate) fn rank(reference: &Value, items: &[(String, Value)], by: &str) -> Ranked {
     const ALL: [&str; 3] = ["timbre", "rhythm", "harmony"];
     let weight = |g: &str| match g { "timbre" => 0.45, "rhythm" => 0.35, _ => 0.2 };
     let parts: Vec<&'static str> = if by == "all" { ALL.to_vec() } else { ALL.iter().copied().filter(|g| *g == by).collect() };
