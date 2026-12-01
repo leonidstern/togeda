@@ -15,6 +15,10 @@ use applink::client::Transport;
 use applink::msg::ServerMsg;
 use applink::{AppLink, Client, Media};
 
+/// The plug-ins the app lists, and whether it is still looking for more. `count` counts the lists that came.
+#[derive(Clone, Debug, Default)]
+pub struct PluginList { pub list: Vec<applink::msg::PluginDesc>, pub scanning: bool, pub count: u64 }
+
 pub struct Opened {
     pub song: Song,
     pub tl: Project,
@@ -157,6 +161,8 @@ pub struct Live {
     pub errors: Arc<Mutex<Vec<String>>>,
     /// Input pairs of the app's audio interface (`hwStatus`), for the Input menu.
     pub interface_pairs: Arc<std::sync::atomic::AtomicU32>,
+    /// The app's plug-ins (its scan, asked for once connected; it sends the list again as a scan finds more).
+    pub plugins: Arc<Mutex<PluginList>>,
     /// The app's media store and the runtime its connection lives on (files dropped in are imported through it).
     pub media: Arc<Media>,
     pub handle: tokio::runtime::Handle,
@@ -222,19 +228,27 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     let errors = Arc::new(Mutex::new(vec![]));
     let mut rx = client.events();
     let interface_pairs = Arc::new(std::sync::atomic::AtomicU32::new(0));
-    let (m2, e2, p2) = (meters.clone(), errors.clone(), interface_pairs.clone());
+    let plugins = Arc::new(Mutex::new(PluginList::default()));
+    let (m2, e2, p2, pl2) = (meters.clone(), errors.clone(), interface_pairs.clone(), plugins.clone());
     tokio::spawn(async move {
         while let Ok(msg) = rx.recv().await {
             match msg {
                 ServerMsg::NativeState { peaks, .. } => *m2.lock().unwrap() = peaks,
                 ServerMsg::Error { code, message, .. } => e2.lock().unwrap().push(format!("{code:?}: {message:?}")),
                 ref hw @ ServerMsg::HwStatus { .. } => p2.store(hw.input_pairs().unwrap_or(0), std::sync::atomic::Ordering::Relaxed),
+                ServerMsg::Plugins { list, hidden, scanning } => {
+                    let mut p = pl2.lock().unwrap();
+                    p.list = list.into_iter().filter(|x| !hidden.contains(&x.id)).collect();
+                    p.scanning = scanning.unwrap_or(false);
+                    p.count += 1;
+                }
                 _ => {}
             }
         }
     });
     client.song(&built.bytes, &built.sources, &BTreeMap::new(), &[])?;
     let _ = client.send(&applink::msg::ClientMsg::HwStatus); // an older app without hardware just doesn't answer
+    let _ = client.send(&applink::msg::ClientMsg::Plugins);
     Ok(Live {
         client,
         rate,
@@ -248,6 +262,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         meters,
         errors,
         interface_pairs,
+        plugins,
         media: Arc::new(media),
         handle: tokio::runtime::Handle::current(),
     })

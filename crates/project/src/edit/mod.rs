@@ -27,6 +27,7 @@ mod range;
 mod template;
 mod auto2;
 mod clipboard;
+pub mod fx;
 
 use crate::read::{read_song, read_song_with, Dirty, Inputs, ReadCache};
 use crate::tempo::{TempoMap, WarpMap, PPQ};
@@ -43,6 +44,7 @@ pub use tracks::TrackFields;
 pub use scene2::notes_in_range;
 pub use session::{launch_q_label, notes_in, NewSlotClip, SlotFields, LAUNCH_Q};
 pub use undo::{Done, Step};
+pub use fx::{NewFx, RackFields};
 
 pub const MAIN_OUT: &str = "master";
 pub const MAX_RETURNS: usize = 4;

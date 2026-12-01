@@ -1,0 +1,154 @@
+//! The plug-in chain's writes (edit/fx.rs, model.ts "Plug-in slots"): add, bypass, fold, reorder, racks, swap, delete,
+//! macros, and that each is one undo step that two replicas merge. mix.togeda: Kick has EQ and Comp in a rack, then a
+//! Limiter; Vox has three loose plug-ins.
+use std::path::Path;
+use togeda_project::edit::{Editor, Env, NewFx, RackFields};
+use togeda_project::types::Track;
+
+const KICK: &str = "9@16607850090080060497";
+const VOX: &str = "51@16607850090080060497";
+
+fn open(peer: u64) -> Editor {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/mix.togeda");
+    let ed = Editor::open(&p, "u1", Env::fixed_from(1_700_000_000_000.0, peer * 1000)).unwrap();
+    ed.doc.set_peer_id(peer).unwrap();
+    ed
+}
+fn track(ed: &Editor, id: &str) -> Track { ed.song().tracks.iter().find(|t| t.id == id).unwrap().clone() }
+fn keys(ed: &Editor, id: &str) -> Vec<String> { track(ed, id).fx.iter().map(|s| s.key.clone()).collect() }
+fn plug(key: &str, inst: bool) -> NewFx { NewFx { key: key.into(), plugin: format!("AU:{key}"), name: key.to_uppercase(), vendor: "Apple".into(), format: "AU".into(), inst } }
+
+#[test]
+fn add_goes_last_and_an_instrument_first() {
+    let mut ed = open(1);
+    ed.tx("Add Plug-in", |e| e.add_fx(VOX, &plug("rev", false), true));
+    assert_eq!(keys(&ed, VOX), ["51eq", "51comp", "51lim", "rev"]);
+    let s = track(&ed, VOX).fx.into_iter().find(|s| s.key == "rev").unwrap();
+    assert_eq!((s.plugin.as_str(), s.name.as_str(), s.vendor.as_str(), s.format.as_str(), s.bypass, s.by.as_str()), ("AU:rev", "REV", "Apple", "AU", false, "u1"));
+    ed.add_fx(VOX, &plug("synth", true), true);
+    assert_eq!(keys(&ed, VOX)[0], "synth");
+    assert!(track(&ed, VOX).fx[0].inst);
+    ed.undo();
+    ed.undo();
+    assert_eq!(keys(&ed, VOX), ["51eq", "51comp", "51lim"]);
+}
+
+#[test]
+fn bypass_fold_and_param() {
+    let mut ed = open(1);
+    ed.set_fx_bypass(VOX, "51comp", true);
+    ed.set_fx_folded(VOX, "51eq", true);
+    ed.set_fx_param(VOX, "51lim", "gain", 0.75, true);
+    let t = track(&ed, VOX);
+    assert!(t.fx[1].bypass && t.fx[0].folded && !t.fx[2].bypass);
+    assert_eq!(t.fx[2].params.get("gain"), Some(&0.75));
+    ed.set_fx_folded(VOX, "51eq", false);
+    assert!(!track(&ed, VOX).fx[0].folded);
+}
+
+#[test]
+fn place_moves_a_slot_into_and_out_of_a_rack() {
+    let mut ed = open(1);
+    // The Limiter between EQ and Comp joins their rack.
+    ed.place_unit(KICK, "9@lim", 1);
+    let t = track(&ed, KICK);
+    assert_eq!(keys(&ed, KICK), ["9@eq", "9@lim", "9@comp"]);
+    assert!(t.fx.iter().all(|s| s.rack.as_deref() == Some("68ITZswU-DBlgqaw")));
+    // Out in front, it leaves the rack.
+    ed.place_unit(KICK, "9@lim", 0);
+    assert_eq!(keys(&ed, KICK), ["9@lim", "9@eq", "9@comp"]);
+    assert!(track(&ed, KICK).fx[0].rack.is_none());
+    // A rack moves whole.
+    ed.place_unit(KICK, "rack:68ITZswU-DBlgqaw", 1);
+    assert_eq!(keys(&ed, KICK), ["9@lim", "9@eq", "9@comp"]);
+    ed.move_rack(KICK, "68ITZswU-DBlgqaw", -1);
+    assert_eq!(keys(&ed, KICK), ["9@eq", "9@comp", "9@lim"]);
+    ed.place_fx(VOX, "51lim", 0, true);
+    assert_eq!(keys(&ed, VOX), ["51lim", "51eq", "51comp"]);
+}
+
+#[test]
+fn group_ungroup_and_rack_fields() {
+    let mut ed = open(1);
+    let id = ed.group_fx(VOX, &["51lim".into(), "51eq".into()]).unwrap();
+    let t = track(&ed, VOX);
+    assert_eq!(keys(&ed, VOX), ["51eq", "51lim", "51comp"]);
+    assert_eq!(t.racks.len(), 1);
+    assert_eq!((t.racks[0].id.as_str(), t.racks[0].name.as_str()), (id.as_str(), "Rack"));
+    ed.set_rack(VOX, &id, RackFields { name: Some(" Vocal Chain ".into()), bypass: Some(true), folded: Some(true), show_macros: Some(true), macro_count: Some(12), ..Default::default() });
+    let r = track(&ed, VOX).racks[0].clone();
+    assert_eq!((r.name.as_str(), r.bypass, r.folded, r.show_macros, r.macro_count), ("Vocal Chain", true, true, true, 8));
+    ed.ungroup_fx(VOX, &id);
+    let t = track(&ed, VOX);
+    assert!(t.racks.is_empty() && t.fx.iter().all(|s| s.rack.is_none()));
+    assert_eq!(keys(&ed, VOX), ["51eq", "51lim", "51comp"]);
+}
+
+#[test]
+fn swap_keeps_place_rack_and_switch() {
+    let mut ed = open(1);
+    ed.set_fx_bypass(KICK, "9@comp", true);
+    ed.swap_fx(KICK, "9@comp", &plug("glue", false));
+    let t = track(&ed, KICK);
+    assert_eq!(keys(&ed, KICK), ["9@eq", "glue", "9@lim"]);
+    assert!(t.fx[1].bypass && t.fx[1].rack.as_deref() == Some("68ITZswU-DBlgqaw") && t.fx[1].params.is_empty());
+}
+
+#[test]
+fn delete_units_and_a_rack_with_its_plugins() {
+    let mut ed = open(1);
+    ed.tx("Delete", |e| e.remove_units(KICK, &["rack:68ITZswU-DBlgqaw".into()]));
+    let t = track(&ed, KICK);
+    assert_eq!(keys(&ed, KICK), ["9@lim"]);
+    assert!(t.racks.is_empty());
+    ed.undo();
+    assert_eq!(keys(&ed, KICK), ["9@eq", "9@comp", "9@lim"]);
+    ed.remove_units(VOX, &["51comp".into()]);
+    assert_eq!(keys(&ed, VOX), ["51eq", "51lim"]);
+}
+
+#[test]
+fn macros_map_once_and_take_the_value() {
+    let mut ed = open(1);
+    let r = "68ITZswU-DBlgqaw";
+    // Macro 3 (index 2) already turns EQ's freq: mapping it again takes it off.
+    ed.map_macro(KICK, r, 2, "9@eq", "freq", 0.3, true);
+    assert!(track(&ed, KICK).racks[0].macros[2].maps.is_empty());
+    ed.map_macro(KICK, r, 4, "9@comp", "attack", 0.3, true);
+    let m = &track(&ed, KICK).racks[0].macros[4];
+    assert_eq!((m.v, m.maps.len()), (0.3, 1));
+    // To another macro: it moves there, and that macro's first mapping takes the value.
+    ed.map_macro(KICK, r, 5, "9@comp", "attack", 0.9, true);
+    let rk = track(&ed, KICK).racks[0].clone();
+    assert!(rk.macros[4].maps.is_empty() && rk.macros[5].maps.len() == 1 && rk.macros[5].v == 0.9);
+    ed.set_macro(KICK, r, 5, 0.5, true);
+    ed.set_macro_name(KICK, r, 5, Some("Tone"));
+    let rk = track(&ed, KICK).racks[0].clone();
+    assert_eq!((rk.macros[5].v, rk.macros[5].name.as_deref()), (0.5, Some("Tone")));
+    ed.unmap_macro(KICK, r, 5, "9@comp", "attack");
+    assert!(track(&ed, KICK).racks[0].macros[5].maps.is_empty());
+}
+
+#[test]
+fn two_people_reorder_and_bypass_merge() {
+    let mut a = open(1);
+    let mut b = open(2);
+    a.place_unit(VOX, "51lim", 0);
+    b.set_fx_bypass(VOX, "51lim", true);
+    a.import(&b.export_snapshot()).unwrap();
+    b.import(&a.export_snapshot()).unwrap();
+    for e in [&a, &b] {
+        assert_eq!(keys(e, VOX), ["51lim", "51eq", "51comp"]);
+        assert!(track(e, VOX).fx[0].bypass);
+    }
+}
+
+#[test]
+fn a_protected_track_refuses() {
+    let mut ed = open(1);
+    ed.set_protected(&[VOX.to_string()], true, "Anna");
+    assert!(!ed.add_fx(VOX, &plug("x", false), true));
+    ed.set_fx_bypass(VOX, "51eq", true);
+    assert!(!track(&ed, VOX).fx[0].bypass);
+    assert!(ed.refused.is_some());
+}
