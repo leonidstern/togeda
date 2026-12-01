@@ -38,6 +38,7 @@ pub mod restore;
 pub mod presets;
 mod loops;
 mod offers;
+pub mod picture;
 
 use crate::read::{read_song, read_song_with, Dirty, Inputs, ReadCache};
 use crate::tempo::{TempoMap, WarpMap, PPQ};

@@ -27,7 +27,7 @@ const RS = process.env.TOGEDA_RS ?? [join(HERE, "../../../target/release/togeda"
 // The native tools both CLIs call. Stand-ins by default (this container can't build them); the Mac job
 // (.github/workflows/cli-parity-mac.yml) sets these to the real togeda-render, togeda-picture and plug-in host.
 const RENDER = process.env.TOGEDA_PARITY_RENDER ?? join(HERE, "fake-render.sh");
-const PICTURE = process.env.TOGEDA_PARITY_PICTURE ?? null;
+const PICTURE = process.env.TOGEDA_PARITY_PICTURE ?? join(HERE, "fake-picture.sh");
 const HOST = process.env.TOGEDA_PARITY_HOST ?? null;
 const argv = process.argv.slice(2);
 const keep = argv.includes("--keep"), verbose = argv.includes("--verbose");
@@ -41,6 +41,8 @@ delete env.TOGEDA_AGENT; delete env.TOGEDA_THREAD; delete env.TOGEDA_GUARD;
 if (process.env.TOGEDA_PARITY_RENDER) env.TOGEDA_RENDER = process.env.TOGEDA_PARITY_RENDER;
 if (HOST) env.TOGEDA_PLUGIN_HOST = HOST;
 if (PICTURE) env.TOGEDA_PICTURE = PICTURE;
+
+if (process.env.TOGEDA_PARITY_PICTURE) env.TOGEDA_PICTURE = process.env.TOGEDA_PARITY_PICTURE;
 const run = (who, args, extra = {}) => {
   const [bin, pre] = who === "node" ? [process.execPath, [NODE_CLI]] : [RS, []];
   // Saved parts (groove save) go to a folder per side, compared after the step.
@@ -889,6 +891,56 @@ const script = [
       S("icon", ["batch", "{P}", "--lines", "mix snare --pan 0.1\\ntrack Z", "--icon", "{A}/icon.svg", "--agent", "Batcher"], { write: true }),
       S("icon", ["batch", "{P}", "--lines", "mix snare --pan 0.1", "--icon", "{A}/icon.svg", "--agent", "Batcher"], { write: true }),
       S("icon", ["mix", "{P}", "snare", "--volume", "-8", "--icon", "{A}/icon.svg", "--alt", D, "--agent", "AltIcon"], { write: true, after: alt(D), dump: [["{P}", "--alt", D]] }),
+    ];
+  })(),
+  // picture (crates/cli/src/ops_picture.rs): a stand-in togeda-picture (fake-picture.mjs) answers from small JSON "videos"
+  ...(() => {
+    const pic = { TOGEDA_PICTURE: PICTURE };
+    const files = () => {
+      writeFileSync(join(audio, "clip.mov"), JSON.stringify({ w: 1920, h: 1080, fps: 25, dur: 12.5, tc: 90000, cuts: [3.5, 7.25] }));
+      writeFileSync(join(audio, "clip2.mov"), JSON.stringify({ w: 1280, h: 720, fps: 23.976, dur: 20.04, tc: 86400, cuts: [2, 4.0004, 9.5] }));
+      writeFileSync(join(audio, "ntsc.mov"), JSON.stringify({ w: 1920, h: 1080, fps: 29.97, dur: 61.5, tc: 107892, cuts: [1.001, 30.03] }));
+      writeFileSync(join(audio, "nocuts.mov"), JSON.stringify({ w: 640, h: 360, fps: 30, dur: 2, tc: 0 }));
+      writeFileSync(join(audio, "broken.mov"), JSON.stringify({ broken: true }));
+      writeFileSync(join(audio, "anim.svg"), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 500" data-fps="24" data-cuts="2 3.5 99"><rect width="10" height="10"><animate attributeName="x" dur="4s" begin="1s" repeatCount="2"/></rect></svg>');
+      writeFileSync(join(audio, "anim2.svg"), '<svg width="300px" height="200"><circle r="5"><set dur="0:01:30" begin="500ms"/></circle></svg>');
+      writeFileSync(join(audio, "loop.svg"), '<svg><animate dur="2s" repeatCount="indefinite"/></svg>');
+      writeFileSync(join(audio, "bad.svg"), "<html>no svg</html>");
+      writeFileSync(join(audio, "page.html"), '<!doctype html><html data-duration="8.5" data-size="1280x720"><head><meta name="togeda:fps" content="60"><meta name="togeda:cuts" content="1, 2.5 20"><meta name="togeda:duration" content="12"></head><body></body></html>');
+      writeFileSync(join(audio, "plain.htm"), "<p>hello</p>");
+      writeFileSync(join(audio, "huge.html"), `<html>${"x".repeat(2_100_000)}</html>`);
+      writeFileSync(join(audio, "list.cut"), JSON.stringify({ w: 1281, h: 721, fps: 24, shots: [{ src: "a.mov", in: 0, out: 4 }, { src: "b.mov", in: 1, out: 3, xf: 0.5 }], layers: [{ kind: "text", text: "Hello", from: 1, to: 5, fade: 0.2 }] }));
+      writeFileSync(join(audio, "bad.cut"), '{"shots":[{"src":"a.mov","in":2,"out":1}]}');
+      writeFileSync(join(audio, "worse.cut"), "{nope");
+    };
+    const to = (...x) => ["picture", ...x];
+    return [
+      S("picture", to(), { env: pic, prep: files }), S("picture", to("{A}/nosuch.mov"), { env: pic }), S("picture", to("{A}/clip.mov", "--json")),
+      S("picture", to("{A}/clip.mov"), { env: pic }), S("picture", to("{A}/clip.mov", "--json"), { env: pic }), S("picture", to("{A}/ntsc.mov"), { env: pic }), S("picture", to("{A}/clip2.mov", "--json"), { env: pic }),
+      S("picture", to("{A}/nocuts.mov"), { env: pic }), S("picture", to("{A}/broken.mov"), { env: pic }), S("picture", to("{A}/broken.mov", "--json"), { env: pic }),
+      S("picture", to("{A}/clip.mov", "--frames", "{R}/stills"), { env: pic }), S("picture", to("{A}/clip2.mov", "--frames", "{R}/stills2", "--json"), { env: pic }),
+      S("picture", to("{A}/clip.mov", "--to", "{P}"), { env: pic }), S("picture", to("{A}/clip2.mov", "--to", "{P}", "--json"), { env: pic }), S("picture", to("{A}/clip.mov", "--to", "{R}/nosuch"), { env: pic }),
+      S("picture", to("{A}/clip.mov", "--to"), { env: pic }),
+      // markers on a project of its own: the fixture has a section at bar 1, and which of two markers at one tick shows is down to their random ids
+      S("setup", ["new", "{R}/Marked"], { setup: true }),
+      S("picture", to("{A}/clip.mov", "--to", "{R}/Marked", "--markers"), { env: pic, after: [["json", "{R}/Marked"], ["history", "{R}/Marked"]], dump: [["{R}/Marked"]] }),
+      S("picture", to("{A}/clip2.mov", "--to", "{R}/Marked", "--attach", "--markers", "--json"), { env: pic, after: [["json", "{R}/Marked"], ["history", "{R}/Marked"]], dump: [["{R}/Marked"]], cmp: "Marked/Picture/clip2.mov" }),
+      S("picture", to("{A}/clip.mov", "--to", "{P}", "--attach", "--dry-run"), { env: pic, write: true, dry: true }),
+      S("picture", to("{A}/clip.mov", "--to", "{P}", "--attach"), { env: pic, write: true, cmp: "Fixture/Picture/clip.mov" }),
+      S("picture", to("{A}/clip.mov", "--to", "{P}", "--attach", "--agent", "Cutter"), { env: pic, write: true }),
+      S("picture", to("{A}/ntsc.mov", "--to", "{P}", "--attach", "--json"), { env: pic, write: true, cmp: "Fixture/Picture/ntsc.mov" }),
+      S("picture", to("{A}/nocuts.mov", "--to", "{P}", "--attach"), { env: pic, write: true }),
+      // code pictures: svg, html and cut lists (their numbers come from the text)
+      S("picture", to("{A}/anim.svg")), S("picture", to("{A}/anim.svg", "--json")), S("picture", to("{A}/anim2.svg")), S("picture", to("{A}/loop.svg", "--json")), S("picture", to("{A}/bad.svg")),
+      S("picture", to("{A}/bad.svg", "--json")), S("picture", to("{A}/page.html")), S("picture", to("{A}/page.html", "--json")), S("picture", to("{A}/plain.htm")), S("picture", to("{A}/huge.html")),
+      S("picture", to("{A}/list.cut")), S("picture", to("{A}/list.cut", "--json")), S("picture", to("{A}/bad.cut")), S("picture", to("{A}/worse.cut"), { gap: true }),
+      S("picture", to("{A}/anim.svg", "--to", "{P}")), S("picture", to("{A}/anim.svg", "--to", "{P}", "--json")),
+      S("picture", to("{A}/anim.svg", "--to", "{P}", "--attach", "--dry-run"), { write: true, dry: true }),
+      S("picture", to("{A}/anim.svg", "--to", "{P}", "--attach"), { write: true, cmp: "Fixture/Picture/anim.svg" }),
+      S("picture", to("{A}/anim.svg", "--to", "{P}", "--attach"), { write: true }),
+      S("picture", to("{A}/page.html", "--to", "{P}", "--attach", "--json"), { write: true }),
+      S("picture", to("{A}/list.cut", "--to", "{P}", "--attach"), { write: true }),
+      S("picture", to("{A}/anim2.svg", "--to", "{P}", "--attach"), { write: true }),
     ];
   })(),
   // a write while the window has the project open is handed to it (.togeda-inbox/<id>.togeda), which writes the file
