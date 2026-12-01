@@ -52,6 +52,8 @@ fn separate_menu(me: &WeakEntity<Timeline>) -> MenuItem {
 }
 /// Quantize Audio… (the clip and range menus, as the web's).
 fn quantize_item(me: &WeakEntity<Timeline>) -> MenuItem { MenuItem::new("Quantize Audio…", act(me, |t, cx| t.quantize_audio(cx))) }
+/// Render with Plug-in… (the clip and range menus; audio clips only).
+fn process_item(me: &WeakEntity<Timeline>) -> MenuItem { keyed(MenuItem::new("Render with Plug-in…", act(me, |t, cx| t.process_clips(cx))), "Render with Plug-in…") }
 fn keyed(item: MenuItem, command: &str) -> MenuItem { match key_label(command) { Some(k) => item.key(k), None => item } }
 
 impl Timeline {
@@ -150,6 +152,7 @@ impl Timeline {
                     keyed(MenuItem::new("Delete", act(&me, |t, cx| t.delete_selected(cx))), "Delete"),
                     MenuItem::Divider,
                     keyed(MenuItem::new("Consolidate", act(&me, |t, cx| t.consolidate(cx))), "Consolidate"),
+                    process_item(&me),
                     MenuItem::Divider,
                 ];
                 // Pro Tools' Fades and Clip Gain (the page's clip menu): fades at the press, the gain nudges and reset.
@@ -213,6 +216,7 @@ impl Timeline {
                     keyed(MenuItem::new("Delete Time", act(&me, |t, cx| t.delete_time(cx))), "Delete Time"),
                     MenuItem::Divider,
                     keyed(MenuItem::new("Consolidate", act(&me, |t, cx| t.consolidate(cx))), "Consolidate"),
+                    process_item(&me),
                     measure(&me),
                 ]);
                 items

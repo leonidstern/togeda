@@ -187,6 +187,7 @@ pub fn run() -> anyhow::Result<()> {
                         rec_busy: false,
                         strip: None,
                         quant: None,
+                        process: None,
                         float: Default::default(),
                         pins: vec![],
                         pin_open: None,
