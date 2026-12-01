@@ -141,7 +141,11 @@ caller's clock leads: `frame(t, playing, w, h)` every display frame with the eng
 runs alongside and is moved when it drifts over two frames (not again within 0.25 s); stopped, it seeks to t exactly
 and the last frame stays until the new one is decoded. A new plan keeps the place and rebuilds only when the shots
 change. The GPUI app reaches it through libtogeda_engine's C interface (`togeda_engine_cut_open/list/frame/close`: `list` takes the .cut text and the Picture folder, `cutListPlan` places the shots and draws the shapes as cutList.ts cutPlan does, proxies first).
-The export composites the same way (`gpuFrame` per frame, layers kept per stretch); `TOGEDA_CUT_CPU=1` draws both
+The export composites the same way (`gpuFrame` per frame, layers kept per stretch), and so do stills and sheets
+(`gpuFrames`: frames close together come from one reader decoding straight through, far apart from one image
+generator, a frame at a time); To Share's scaling and burn-in run on the same GPU context (mac/Gpu.h,
+ShareVideo.mm). A plain picture file plays through the same player (`setVideo`, `togeda_engine_cut_video`: one shot,
+its proxy when there is one; `togeda-picture --video <file> --play …`). `TOGEDA_CUT_CPU=1` draws both
 with Core Graphics on the CPU as before (live at most 1080p) to compare.
 Timed with `togeda-picture --cut <plan or Picture/<name>.cut> --play <secs> [--from s] [--size WxH] [--window] [--still t out.jpg]`
 (frame times, late frames, stopped seeks).

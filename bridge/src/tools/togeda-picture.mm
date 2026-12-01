@@ -18,6 +18,8 @@
 // A cut list's picture (Leo 2026-12-01, agent video; mac/CutRender.h draws it from the plan `togeda cut` makes):
 //   togeda-picture --cut <plan.json> --stills <s>=<jpg>… [--max-w <px>]   {"stills":[path…]}
 //   togeda-picture --cut <plan.json> --sheet <jpg> --at <s,s…> [--labels <a|b…>] [--cols <n>]
+//   togeda-picture --share <picture> <out.mp4> [--size WxH] [--fps n] [--burn] [--wav mix.wav]   To Share, timed: {"secs":…}
+//   togeda-picture --video <file> --play <secs> [--from s] [--size WxH] [--window] [--still t out.jpg]  (a plain picture, live)
 //   togeda-picture --cut <plan.json> --luma <s,s…>                          {"frame":[…],"shots":[…]}
 //   togeda-picture --cut <plan.json> --render <mov> --cache <dir> --segments <json> [--codec h264|prores] [--audio <wav>]
 //   togeda-picture --proxy <video> <mp4> [--width <px>]
@@ -31,6 +33,7 @@
 
 #include "CutRender.h"
 #include "ReadPictureMac.h"
+#include "ShareVideoMac.h"
 
 #include <nlohmann/json.hpp>
 
@@ -169,9 +172,10 @@ int fail(const std::string& why) {
 // app would. `secs` of playing at 60 frames a second from `from`, then stopped seeks to `seeks` places; prints the
 // time each frame took, frames late and how long a stopped seek took to show. With `still` the paused frame at
 // `stillAt` is saved as a JPEG (what the window shows there). With `window` it's shown on screen meanwhile.
-int playMain(const std::string& planText, double secs, double from, int w, int h, bool window, const std::string& still, double stillAt) {
+int playMain(const std::string& planText, double secs, double from, int w, int h, bool window, const std::string& still, double stillAt,
+             bool video) {
     bridge::CutLive live;
-    if (const std::string err = live.setPlan(planText); !err.empty()) return fail(err);
+    if (const std::string err = video ? live.setVideo(planText) : live.setPlan(planText); !err.empty()) return fail(err);
     NSWindow* win = nil;
     CALayer* layer = nil;
     if (window) {
@@ -273,12 +277,14 @@ int cutMain(int argc, char** argv) {
         return 0;
     }
     if (argc < 3) return fail("--cut <plan.json>");
-    std::ifstream in(argv[2]);
+    // --video <file>: a plain picture file through the same live player (--play only).
+    const bool video = std::string(argv[1]) == "--video";
+    std::ifstream in(video ? "" : argv[2]);
     std::stringstream ss;
     ss << in.rdbuf();
     // A cut list's own .cut (the copy in a project's Picture folder) is made into the plan here, its files found next
     // to it (proxies first); --fonts <dir> with Inter-Medium.ttf for the titles' font.
-    std::string planText = ss.str();
+    std::string planText = video ? std::string(argv[2]) : ss.str();
     const std::string arg2 = argv[2];
     if (arg2.size() > 4 && arg2.compare(arg2.size() - 4, 4, ".cut") == 0) {
         std::string fonts;
@@ -288,7 +294,8 @@ int cutMain(int argc, char** argv) {
         if (const std::string err = bridge::cutListPlan(planText, dir.UTF8String, fonts, true, planText); !err.empty()) return fail(err);
     }
     bridge::CutPlan plan;
-    if (const std::string err = bridge::readCutPlan(planText, plan); !err.empty()) return fail(err);
+    if (!video)
+        if (const std::string err = bridge::readCutPlan(planText, plan); !err.empty()) return fail(err);
     std::vector<std::pair<double, std::string>> stills;
     std::vector<double> at;
     std::vector<std::string> labels;
@@ -322,7 +329,8 @@ int cutMain(int argc, char** argv) {
         else if (a == "--window") window = true;
         else if (a == "--still" && i + 2 < argc) stillAt = std::atof(argv[++i]), still = argv[++i];
     }
-    if (playSecs >= 0) return playMain(planText, playSecs, playFrom, playW, playH, window, still, stillAt);
+    if (playSecs >= 0) return playMain(planText, playSecs, playFrom, playW, playH, window, still, stillAt, video);
+    if (video) return fail("--video needs --play");
     if (!stills.empty()) {
         for (const auto& s : stills)
             [NSFileManager.defaultManager createDirectoryAtPath:@(s.second.c_str()).stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
@@ -368,7 +376,25 @@ int cutMain(int argc, char** argv) {
 
 int main(int argc, char** argv) {
     @autoreleasepool {
-        if (argc >= 2 && (std::string(argv[1]) == "--cut" || std::string(argv[1]) == "--proxy")) return cutMain(argc, argv);
+        if (argc >= 4 && std::string(argv[1]) == "--share") {
+            bridge::ShareVideoJob j;
+            j.picture = argv[2], j.out = argv[3];
+            for (int i = 4; i < argc; ++i) {
+                const std::string a = argv[i];
+                const bool more = i + 1 < argc;
+                if (a == "--size" && more) std::sscanf(argv[++i], "%dx%d", &j.w, &j.h);
+                else if (a == "--fps" && more) j.fps = std::atof(argv[++i]);
+                else if (a == "--wav" && more) j.wav = argv[++i];
+                else if (a == "--burn") j.burn = true;
+            }
+            std::atomic<bool> cancel{false};
+            const double t0 = CACurrentMediaTime();
+            const std::string err = bridge::macShareVideo(j, [](double) {}, cancel);
+            if (!err.empty()) return fail(err);
+            std::printf("{\"secs\":%.3f}\n", CACurrentMediaTime() - t0);
+            return 0;
+        }
+        if (argc >= 2 && (std::string(argv[1]) == "--cut" || std::string(argv[1]) == "--video" || std::string(argv[1]) == "--proxy")) return cutMain(argc, argv);
         if (argc < 2) {
             std::fprintf(stderr, "usage: togeda-picture <video> [--frames <dir>] [--no-cuts] [--prints <file>] [--pin <s> <x> <y> <w> <h> <jpg>]...\n");
             return 1;

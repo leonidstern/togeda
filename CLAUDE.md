@@ -657,7 +657,9 @@ follow, add one line here in the same PR.
   shots, the same layer drawing as the export, CVPixelBuffer frames on the engine's clock) for the GPUI app's picture
   through `togeda_engine_cut_*`; the web view's cutPlayer.ts stays until the web view goes. Drawn on the GPU (Leo
   2026-12-01, "1"): live and export composite the layers with Core Image on Metal, each layer rasterized once, up to 4K
-  live; `TOGEDA_CUT_CPU=1` keeps the Core Graphics path to compare.
+  live; `TOGEDA_CUT_CPU=1` keeps the Core Graphics path to compare. Then (Leo "go" on recs 1-3): To Share and agents'
+  stills and sheets on the GPU too, and plain picture files play through the same player (`togeda_engine_cut_video`)
+  for the native app's picture.
 - Picture pins and formats (Leo 2026-11-29, "do recs" 1-6, 8, 9, 11, 12,
   14-17, 20 on the picture pins page): Pin in the picture window comments on a
   point or box of a frame (anchor piece `spot`, parts of the picture; only its

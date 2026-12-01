@@ -237,7 +237,7 @@ if(APPLE)
   # and the window's Conform see the same cuts.
   # A cut list's picture too (mac/CutRender.mm: stills, sheets, brightness, proxies, the cached export).
   add_executable(togeda-picture src/tools/togeda-picture.mm src/core/PictureRead.cpp src/core/Util.cpp src/mac/ReadPicture.mm
-    src/mac/CutRender.mm)
+    src/mac/CutRender.mm src/mac/ShareVideo.mm)
   target_include_directories(togeda-picture PRIVATE src/core src/mac)
   target_compile_options(togeda-picture PRIVATE -fobjc-arc)
   target_link_libraries(togeda-picture PRIVATE mbedcrypto nlohmann_json::nlohmann_json "-framework Foundation" "-framework AVFoundation"

@@ -91,6 +91,9 @@ public:
     std::string setPlan(const std::string& json);
     // The same from the cut list's own text and the project's Picture folder (cutListPlan, proxies first).
     std::string setList(const std::string& list, const std::string& picture, const std::string& fonts);
+    // A plain picture file (.mov, .mp4…) played the same way: one shot, its own size, rate and length, its proxy
+    // (Proxies/<stem>.mp4 beside it) when there is one.
+    std::string setVideo(const std::string& path);
     // The frame at `t` seconds of the picture, fitted in w×h (the plan's shape, at most 4K; 1080p with TOGEDA_CUT_CPU), as a CVPixelBufferRef (+1, BGRA or
     // with `ycc` 4:2:0 full range, IOSurface backed); nullptr before a plan.
     void* frame(double t, bool playing, int w, int h, bool ycc = false);
@@ -112,6 +115,8 @@ void* togeda_engine_cut_open(void);
 int togeda_engine_cut_plan(void* cut, const char* json, char* err, unsigned long len);
 // The cut list's own text (the project's .cut), its Picture folder and a folder with Inter-Medium.ttf (or null).
 int togeda_engine_cut_list(void* cut, const char* list, const char* picture, const char* fonts, char* err, unsigned long len);
+// A plain picture file instead of a cut list (CutLive::setVideo); 0 on success, else the error in err.
+int togeda_engine_cut_video(void* cut, const char* path, char* err, unsigned long len);
 // A CVPixelBufferRef (+1; CVPixelBufferRelease it) or null.
 void* togeda_engine_cut_frame(void* cut, double t, int playing, int w, int h, int ycc);
 void togeda_engine_cut_close(void* cut);

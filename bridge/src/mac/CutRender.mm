@@ -14,10 +14,12 @@
 #import <VideoToolbox/VideoToolbox.h>
 
 #include "CutRender.h"
+#include "Gpu.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <functional>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -702,9 +704,8 @@ CGImageRef shotsAt(const Built& b, double t, double maxW) {
     return [g copyCGImageAtTime:T(t) actualTime:nil error:&e];
 }
 
-bool saveJpeg(CGContextRef g, const std::string& path) {
+bool saveJpeg(CGImageRef img, const std::string& path) {
     [NSFileManager.defaultManager createDirectoryAtPath:ns(path).stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-    CGImageRef img = CGBitmapContextCreateImage(g);
     CGImageDestinationRef dst = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:ns(path)], (__bridge CFStringRef)UTTypeJPEG.identifier, 1, nil);
     bool ok = false;
     if (dst && img) {
@@ -712,6 +713,11 @@ bool saveJpeg(CGContextRef g, const std::string& path) {
         ok = CGImageDestinationFinalize(dst);
     }
     if (dst) CFRelease(dst);
+    return ok;
+}
+bool saveJpeg(CGContextRef g, const std::string& path) {
+    CGImageRef img = CGBitmapContextCreateImage(g);
+    const bool ok = saveJpeg(img, path);
     if (img) CGImageRelease(img);
     return ok;
 }
@@ -999,6 +1005,83 @@ void gpuInto(CVPixelBufferRef px, CIImage* frame, double W, double H) {
     static CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     [gpu() render:frame toCVPixelBuffer:px bounds:CGRectMake(0, 0, W, H) colorSpace:srgb];
 }
+// The shots' frames at `ts` (W×H, nil: black), read in time order. Close together (a sheet, a strip, a run of
+// stills) one reader decodes straight through, each time taking the newest frame by its half-frame mark as the
+// export does; far apart one image generator seeks to each (a new generator per frame set up the decoders again).
+// `fn(i, image)` gets them one at a time in time order (only one decoded frame held: the decoder's pool stays small).
+void shotsFrames(const Built& b, const CutPlan& p, const std::vector<double>& ts, double W, double H,
+                 const std::function<void(size_t, CIImage*)>& fn) {
+    std::vector<size_t> order(ts.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t c) { return ts[a] < ts[c]; });
+    if (!b.any || ts.empty()) {
+        for (size_t i : order) fn(i, nil);
+        return;
+    }
+    const double fd = 1.0 / std::max(1.0, p.fps), lo = ts[order.front()], hi = ts[order.back()];
+    const bool dense = ts.size() >= 3 && (hi - lo) / double(ts.size() - 1) <= 1.0;
+    if (dense) {
+        NSError* e = nil;
+        AVAssetReader* r = [AVAssetReader assetReaderWithAsset:b.comp error:&e];
+        AVAssetReaderVideoCompositionOutput* ro = [AVAssetReaderVideoCompositionOutput
+            assetReaderVideoCompositionOutputWithVideoTracks:[b.comp tracksWithMediaType:AVMediaTypeVideo]
+                                               videoSettings:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+                                                               (id)kCVPixelBufferIOSurfacePropertiesKey : @{}}];
+        ro.videoComposition = b.vc;
+        ro.alwaysCopiesSampleData = NO;
+        const double from = std::max(0.0, lo - 2 * fd);
+        r.timeRange = CMTimeRangeMake(T(from), T(hi - from + 2 * fd));
+        if (r && [r canAddOutput:ro]) {
+            [r addOutput:ro];
+            if ([r startReading]) {
+                static CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                CIImage* have = nil;
+                CMSampleBufferRef next = [ro copyNextSampleBuffer];
+                for (size_t i : order) {
+                    while (next && CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(next)) <= ts[i] + fd / 2) {
+                        if (CVPixelBufferRef px = CMSampleBufferGetImageBuffer(next))
+                            have = [CIImage imageWithCVPixelBuffer:px options:@{kCIImageColorSpace : (__bridge id)srgb}];
+                        CFRelease(next);
+                        next = [ro copyNextSampleBuffer];
+                    }
+                    fn(i, have);
+                }
+                have = nil;
+                if (next) CFRelease(next);
+                [r cancelReading];
+                return;
+            }
+        }
+    }
+    AVAssetImageGenerator* g = [AVAssetImageGenerator assetImageGeneratorWithAsset:b.comp];
+    g.videoComposition = b.vc;
+    g.maximumSize = CGSizeMake(std::max(W, H), std::max(W, H));
+    g.requestedTimeToleranceBefore = kCMTimeZero;
+    g.requestedTimeToleranceAfter = kCMTimeZero;
+    for (size_t i : order) {
+        @autoreleasepool {
+            NSError* e = nil;
+            CGImageRef img = [g copyCGImageAtTime:T(ts[i]) actualTime:nil error:&e];
+            fn(i, img ? [CIImage imageWithCGImage:img] : nil);
+            if (img) CGImageRelease(img);
+        }
+    }
+}
+
+// Each whole frame (shots and layers) at `ts`, W×H, composited on the GPU, as CGImages (+1 each; nullptr: failed).
+std::vector<CGImageRef> gpuFrames(const Built& b, const CutPlan& p, const std::vector<double>& ts, double W, double H) {
+    static CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    GpuLayers kept;
+    std::vector<CGImageRef> out(ts.size(), nullptr);
+    shotsFrames(b, p, ts, W, H, [&](size_t i, CIImage* shots) {
+        @autoreleasepool {
+            CIImage* f = gpuFrame(shots, p, ts[i], W, H, kept);
+            out[i] = [gpu() createCGImage:f fromRect:CGRectMake(0, 0, W, H) format:kCIFormatBGRA8 colorSpace:srgb];
+        }
+    });
+    return out;
+}
+
 // A BGRA frame of the shots as an image (sRGB).
 CIImage* shotsImage(CVPixelBufferRef px) {
     static CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -1011,6 +1094,11 @@ bool onCpu() {
 }
 
 }  // namespace
+
+// mac/Gpu.h: the same context and render for the app's other picture work (To Share).
+CIContext* gpuContext() { return gpu(); }
+void gpuRender(CVPixelBufferRef px, CIImage* frame, double W, double H) { gpuInto(px, frame, W, H); }
+bool gpuOff() { return onCpu(); }
 
 std::string readCutPlan(const std::string& text, CutPlan& p) {
     const json j = json::parse(text, nullptr, false);
@@ -1102,6 +1190,17 @@ std::string cutStills(const CutPlan& p, const std::vector<std::pair<double, std:
         Built b;
         std::string err = build(p, W, H, b);
         if (!err.empty()) return err;
+        if (!onCpu()) {
+            std::vector<double> ts;
+            for (const auto& st : stills) ts.push_back(st.first);
+            std::vector<CGImageRef> imgs = gpuFrames(b, p, ts, W, H);
+            std::string failed;
+            for (size_t i = 0; i < imgs.size(); ++i) {
+                if (failed.empty() && !(imgs[i] && saveJpeg(imgs[i], stills[i].second))) failed = "can't write " + stills[i].second;
+                if (imgs[i]) CGImageRelease(imgs[i]);
+            }
+            return failed;
+        }
         for (const auto& [t, path] : stills) {
             CGContextRef g = frameAt(b, p, t, W, H);
             const bool ok = saveJpeg(g, path);
@@ -1126,15 +1225,21 @@ std::string cutSheet(const CutPlan& p, const std::vector<double>& at, const std:
         CGContextSetRGBFillColor(g, 0.11, 0.11, 0.12, 1);
         CGContextFillRect(g, CGRectMake(0, 0, W, H));
         CTFontRef font = fontOf(p, false, 16);
+        std::vector<CGImageRef> gpuImgs;
+        if (!onCpu()) gpuImgs = gpuFrames(b, p, at, tw, th);
         for (size_t i = 0; i < at.size(); ++i) {
             const int c = int(i) % cols, r = int(i) / cols;
             const double x = gap + c * (tw + gap), yTop = gap + r * (th + lab + gap);
-            CGContextRef f = frameAt(b, p, at[i], tw, th);
-            CGImageRef img = CGBitmapContextCreateImage(f);
+            CGImageRef img = nullptr;
+            if (i < gpuImgs.size()) {
+                img = gpuImgs[i];
+            } else {
+                CGContextRef f = frameAt(b, p, at[i], tw, th);
+                img = CGBitmapContextCreateImage(f);
+                CGContextRelease(f);
+            }
             // Core Graphics counts from the bottom.
-            CGContextDrawImage(g, CGRectMake(x, H - yTop - th, tw, th), img);
-            CGImageRelease(img);
-            CGContextRelease(f);
+            if (img) CGContextDrawImage(g, CGRectMake(x, H - yTop - th, tw, th), img), CGImageRelease(img);
             if (i < labels.size()) {
                 const std::vector<std::u16string> one = splitLines(ns(labels[i]));
                 CTLineRef line = lineOf(one.empty() ? std::u16string() : one[0],
@@ -1744,6 +1849,31 @@ std::string CutLive::setList(const std::string& list, const std::string& picture
     return setPlan(plan);
 }
 
+std::string CutLive::setVideo(const std::string& path) {
+    @autoreleasepool {
+        // Its proxy (Picture/Proxies/<stem>.mp4, as cut lists play) when there is one.
+        NSString* file = ns(path);
+        NSString* proxy = [[file.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Proxies"]
+            stringByAppendingPathComponent:[file.lastPathComponent.stringByDeletingPathExtension stringByAppendingPathExtension:@"mp4"]];
+        AVURLAsset* a = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:file] options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
+        AVAssetTrack* v = [a tracksWithMediaType:AVMediaTypeVideo].firstObject;
+        if (!v) return "the picture has no video the Mac can read";
+        const CGSize turned = CGRectApplyAffineTransform(CGRectMake(0, 0, v.naturalSize.width, v.naturalSize.height), v.preferredTransform).size;
+        const int w = std::max(2, int(std::lround(std::fabs(turned.width)))), h = std::max(2, int(std::lround(std::fabs(turned.height))));
+        const double dur = CMTimeGetSeconds(a.duration), fps = v.nominalFrameRate > 0 ? v.nominalFrameRate : 25;
+        if (!(dur > 0)) return "the picture has no length";
+        // One shot: the whole file at its own size, rate and length, no layers.
+        json shot = json::object();
+        shot["path"] = fileThere(proxy.UTF8String) ? std::string(proxy.UTF8String) : path;
+        shot["start"] = 0, shot["end"] = dur, shot["srcIn"] = 0, shot["speed"] = 1, shot["fit"] = "fit";
+        json j = json::object();
+        j["w"] = w, j["h"] = h, j["fps"] = fps, j["dur"] = dur;
+        j["shots"] = json::array({shot});
+        j["layers"] = json::array();
+        return setPlan(j.dump());
+    }
+}
+
 void* CutLive::frame(double t, bool playing, int w, int h, bool ycc) {
     std::lock_guard<std::mutex> lock(d_->m);
     Impl& d = *d_;
@@ -1808,6 +1938,13 @@ int togeda_engine_cut_plan(void* cut, const char* json, char* err, unsigned long
 int togeda_engine_cut_list(void* cut, const char* list, const char* picture, const char* fonts, char* err, unsigned long len) {
     if (!cut || !list || !picture) return 1;
     const std::string e = static_cast<bridge::CutLive*>(cut)->setList(list, picture, fonts ? fonts : "");
+    if (e.empty()) return 0;
+    if (err && len) std::snprintf(err, len, "%s", e.c_str());
+    return 1;
+}
+int togeda_engine_cut_video(void* cut, const char* path, char* err, unsigned long len) {
+    if (!cut || !path) return 1;
+    const std::string e = static_cast<bridge::CutLive*>(cut)->setVideo(path);
     if (e.empty()) return 0;
     if (err && len) std::snprintf(err, len, "%s", e.c_str());
     return 1;
