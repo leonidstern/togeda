@@ -9,7 +9,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
+import { chromium } from "playwright";
 
 const APP = process.argv[2], SHOTS = process.argv[3];
 const API = process.env.API_URL ?? "http://localhost:8081";

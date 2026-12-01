@@ -1,4 +1,4 @@
-// Updates (step 3 of the shell plan): Sparkle 2's standard updater, as the old Togeda.app has it (App.mm): checked
+// Updates (step 3 of the shell plan): Sparkle 2's standard updater, checked
 // hourly, downloaded quietly, Sparkle's own window for the rest (Apple's guidelines: the standard update flow,
 // Togeda > Check for Updates…). Sparkle.framework is loaded at run time from the bundle's Contents/Frameworks, so
 // the shell links nothing of it: a development build (no framework, or no SUPublicEDKey) simply has no updater.

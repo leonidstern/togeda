@@ -49,7 +49,7 @@ mod ffi {
     }
 }
 
-/// The window's origin, as the old app's web server has it (AppServer kAppPort): app-link.json carries it, and
+/// The editor's origin (the address the old web view was served from, kept so installed pairings still match): app-link.json carries it, and
 /// the engine lets only that origin play, open songs, keep media and upload.
 pub const APP_ORIGIN: &str = "http://127.0.0.1:47801";
 

@@ -1,5 +1,5 @@
-//! Asking before Quit or an update's restart cuts something off: the wording of App.mm/AppBasics.mm
-//! `confirmStopping`, kept in Rust so Linux tests check it; the Mac shows it as an alert (mac.rs `confirm`).
+//! Asking before Quit or an update's restart cuts something off: the wording of the question,
+//! kept in Rust so Linux tests check it; the Mac shows it as an alert (mac.rs `confirm`).
 
 /// What the question says, or None when nothing would stop (go ahead without asking).
 /// `busy`: what's running in the editor and the engine ("Playback", "An export"); `uploads`: files the app still

@@ -409,7 +409,7 @@ ok("24-bit little-endian PCM sound reads as the sound, on its frames", pcm.ch ==
 
 // Export › Video (For the Editor: the .mov copied byte for byte with the mix as PCM; To Share: an .mp4) was tested here with
 // the page's own download and its blob. In the window the app makes both into the project's Bounced Files (AVFoundation,
-// Mac only), so it needs the Mac app's test driver (web/scripts/app/, APP_DRIVER=1), not daw-bridge-headless: left out.
+// Mac only), so it is not covered here (daw-bridge-headless has no AVFoundation export): left out.
 
 // Remove: gone for everyone; the file stays on each computer.
 await anna.evaluate(() => void __arrange.picEdit.remove());

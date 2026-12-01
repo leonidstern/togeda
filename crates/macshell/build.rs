@@ -16,7 +16,7 @@ fn main() {
         a => a,
     }
     .to_string();
-    // The app's floor (native/old_app/mac/Info.plist.in LSMinimumSystemVersion).
+    // The app's floor (LSMinimumSystemVersion in the bundle's Info.plist, crates/app/macos/bundle.sh).
     let min = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "12.0".into());
     let target = format!("{arch}-apple-macos{min}");
     let release = env::var("PROFILE").as_deref() == Ok("release");

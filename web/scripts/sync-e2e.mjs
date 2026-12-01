@@ -8,7 +8,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
+import { chromium } from "playwright";
 import { LoroDoc, LoroMap } from "loro-crdt";
 
 const APP = process.argv[2];

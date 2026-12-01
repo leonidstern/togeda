@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "./app/playwright.mjs";
+import { chromium } from "playwright";
 
 const APP = process.argv[2], OUT = process.argv[3];
 if (!APP || !process.env.RELAY_BIN || !process.env.DATABASE_URL) throw new Error("usage: RELAY_BIN=... DATABASE_URL=... cutting-e2e.mjs <app url> [out dir]");

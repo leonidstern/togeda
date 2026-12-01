@@ -9,7 +9,7 @@ layer does what only AppKit can. The browser page (`web/`) is for listening and 
 
 - the **editor**: the GPUI app in `crates/app` (windows, timeline, panels, project model through `crates/project`),
 - the **engine**: `libtogeda_engine.dylib`, the C++ in `native/` built with `-DDAW_BRIDGE_EMBED=ON` by
-  `crates/engine/build.rs`. It plays the project, hosts plug-ins, stores media and uploads, as the old app did,
+  `crates/engine/build.rs`. It plays the project, hosts plug-ins, stores media and uploads (the old web-view app, deleted 2026-12-01, did the same),
 - the **Swift shell**: `crates/macshell`, for the Quit question, recent projects, login launch, links, files and updates.
 
 The app's `native` feature (`crates/app/Cargo.toml`) turns on the engine and the shell (`crates/app/src/app/native.rs`).
@@ -65,7 +65,7 @@ Today the direct calls only start, feed and stop it. `native/include/togeda_engi
 `togeda_engine_run_helper`, `_start`, `_port`, `_offer_file`, `_uploads_pending`, `_set_plugin_keys` and `_stop`.
 Everything else goes over the loopback WebSocket on
 `127.0.0.1:47800`. The editor finds it through `<data>/app-link.json` (`{port, origin, id, token}`, mode 0600) and
-opens it with an HMAC hello: the same pairing the old window used (`crates/applink/README.md`). Direct calls for the
+opens it with an HMAC hello: the pairing the old window used (`crates/applink/README.md`). Direct calls for the
 hot paths are planned, not built.
 
 ## The Swift boundary

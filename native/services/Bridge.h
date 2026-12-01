@@ -47,8 +47,8 @@ struct Platform {
     std::function<void(std::function<void()>)> postMain;
     // Status changed (main thread), for the window.
     std::function<void()> changed;
-    // A window connection (the native editor) changed the app's state (AppState.h): the web window's pages hear it
-    // (Studio.mm). Main thread; `value` null when the key was removed.
+    // A window connection (the native editor) changed the app's state (AppState.h): a host that shows the state hears it.
+    // Main thread; `value` null when the key was removed.
     std::function<void(const std::string& key, const std::string* value)> appStateChanged;
     // The sign-in session goes here instead of app-state.json (the Mac's Keychain). Unset: the file (0600).
     SecretStore secrets;
@@ -115,7 +115,7 @@ struct BridgeOptions {
     std::vector<std::string> extraOrigins;  // DAW_BRIDGE_ORIGINS, for local dev and tests
     std::vector<std::string> uploadHosts;   // DAW_BRIDGE_UPLOAD_HOSTS: more api/edge addresses to upload to (local stacks, tests)
     std::string fixedCode;                  // tests only
-    // The Togeda window's page (AppServer.h), let in like the DAW's own sites;
+    // The editor's origin, let in like the DAW's own sites;
     // "" when the app has no window.
     std::string appOrigin;
     // Where the Togeda window keeps its songs (~/Music/Togeda); empty: none.
