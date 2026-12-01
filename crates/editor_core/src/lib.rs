@@ -25,6 +25,7 @@ pub mod timefmt;
 pub mod lanes {
     pub mod geo;
     pub mod plan;
+    pub mod record;
     pub mod values;
 }
 pub mod roll {
