@@ -1524,6 +1524,11 @@ auto-numbered split names, and pencil waveform repair.
   that needs an off-screen header or slot scrolls to it or reads the model,
   never the page. Session View's reads cache on `model.sessionStamp()`, so a
   track edit doesn't re-read every Session clip. A track header redraws only when its `rowSig` (Headers.tsx) changes: anything new a header reads goes into it; Project Audio's list caches on `model.audioStamp()`. Session View is built hidden once the page is idle and nothing plays, so the first Tab only shows it; `ctx.others()` is read once per task.
+- Reading a project in Rust (crates/project): `Editor::song()` re-reads only the roots and clips Loro's events named
+  (`read::ReadCache`, `Dirty`), clips are `Arc<Clip>` shared between reads, and a save exports only the changes since
+  the last one into a kept copy of the file (`FileSnapshot`; a snapshot export of the live doc keeps a file's worth of
+  memory each time). A new thing a clip's read depends on goes into `CtxKey`; run tests and parity with
+  `TOGEDA_VERIFY_READ=1`. One edit of 5,000 clips: 85 → 18 ms (`bench --edit`).
 - The web view goes from the Mac app (Leo 2026-12-01, "removing webview"): what the page keeps between launches
   (projects on this Mac, the sign-in session, per-person settings) goes through `appState` (web/src/appState.ts),
   never `localStorage` directly; in the Mac window the app keeps it in app-state.json (bridge core/AppState.h) for
