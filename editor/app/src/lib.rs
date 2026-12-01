@@ -8,3 +8,4 @@ pub mod panels;
 pub mod mixer;
 pub mod session_view;
 pub mod picture;
+pub mod roll;

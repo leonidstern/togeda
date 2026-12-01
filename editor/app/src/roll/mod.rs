@@ -1,0 +1,538 @@
+//! The piano roll in GPUI (M5a; web/src/arrange/ui/PianoRoll.tsx, CLAUDE.md "MIDI tracks and the piano roll"): a MIDI
+//! clip's notes in the detail area under the timeline. Keys with their names and a ruler with bar numbers, the grid
+//! with Fold (all rows, the clip's pitches, the scale's), notes drawn from the model, a lane under the grid (Velocity
+//! or Chance), a toolbar of the kit's controls (Select/Draw, grid, Fold, lane, Snap to Key, Quantize).
+//!
+//! Mouse (Live's, as the web roll): double-click the grid adds a note, double-click a note removes it, drag a note to
+//! move it (Option copies), its right edge changes the length, its left edge the start; drag on the empty grid selects
+//! with a box (Shift adds); drag a stem in the lane for velocity or chance; a click on a key selects that pitch's notes;
+//! drag on the ruler: sideways scrolls, up/down zooms. Draw mode (B): click and drag lay one note per grid cell. Keys:
+//! Delete, arrows (Shift: octave), Cmd+A, Cmd+U Quantize, B, Cmd+Z / Cmd+Shift+Z. Each gesture is one named undo step
+//! written through `Doc::write` (`Editor::write_notes`), so the timeline's snapshot resend and save follow by themselves.
+//!
+//! Pure parts: `layout` (geometry, hit tests, rows, Fold), `ops` (move, resize, lane value, box, nudge, Quantize),
+//! `view` (zoom and scroll), `prefs` (per person). `paint` draws a `Frame`; this file wires the gestures.
+pub mod layout;
+pub mod ops;
+pub mod paint;
+pub mod prefs;
+pub mod view;
+
+use crate::kit::{theme, Push, Seg, Tone};
+use crate::panels::state::{Doc, DocEvent};
+use gpui::{
+    Bounds, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    ScrollDelta, ScrollEvent, Window, canvas, div, point, prelude::*, px,
+};
+use layout::*;
+use ops::*;
+use paint::Frame;
+use prefs::{Prefs, GRIDS};
+use project::tempo::ticks_per_bar;
+use project::types::Note;
+use project::{Song, PPQ};
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::rc::Rc;
+use view::View;
+
+/// The first MIDI clip among `ids` (what the timeline has selected), the one the roll shows.
+pub fn first_midi_clip(song: &Song, ids: &[String]) -> Option<String> {
+    ids.iter().find(|id| song.clips.iter().any(|c| &c.id == *id && c.notes.is_some())).cloned()
+}
+
+/// What the roll reads of its clip.
+#[derive(Clone, Debug)]
+pub struct ClipData {
+    pub id: String,
+    pub name: String,
+    pub track: String,
+    pub color: u32,
+    pub notes: Vec<Note>,
+    /// Timeline tick of source tick 0, and where the clip starts and ends on the timeline.
+    pub shift: f64,
+    pub clip: (f64, f64),
+    pub bar: f64,
+    pub scale: Option<Scale>,
+}
+
+/// Reads a MIDI clip the way the roll shows it (model.ts: a MIDI clip's source ticks are the timeline's, shifted by its
+/// offset).
+pub fn clip_data(song: &Song, id: &str) -> Option<ClipData> {
+    let c = song.clips.iter().find(|c| c.id == id)?;
+    let notes = c.notes.clone()?;
+    let fpt = 60.0 / 120.0 / PPQ * song.rate;
+    let (o, len) = (c.span.o / fpt, c.span.n / fpt);
+    let t = song.tracks.iter().find(|t| t.id == c.span.t);
+    Some(ClipData {
+        id: c.id.clone(),
+        name: c.name.clone(),
+        track: t.map(|t| t.name.clone()).unwrap_or_default(),
+        color: project::PALETTE[t.map_or(0, |t| t.color.rem_euclid(12)) as usize],
+        notes,
+        shift: c.span.s - o,
+        clip: (c.span.s, c.span.s + len),
+        bar: ticks_per_bar(song.sig.0, song.sig.1),
+        scale: song.scale.as_ref().map(|s| (s.root.round() as i64, s.mode.clone())),
+    })
+}
+
+/// A held mouse button.
+#[derive(Clone, Debug)]
+enum Drag {
+    /// A note (or the selection) taken by `part`; `copy`: Option held, the originals stay.
+    Notes { part: Part, grab: Note, ids: Vec<String>, x0: f32, y0: f32, copy: bool, moved: bool },
+    Box { x0: f32, y0: f32, x1: f32, y1: f32, add: bool, base: BTreeSet<String> },
+    /// A stem in the lane.
+    Stem { grab: Note, ids: Vec<String>, moved: bool },
+    /// Draw mode: the cells given a note so far.
+    Paint { p: i64, cells: BTreeSet<i64>, made: Vec<Note> },
+    /// The ruler: where it was taken and the view then.
+    Ruler { x0: f32, y0: f32, v0: f64, ppt: f64, at: f64 },
+}
+
+pub struct RollView {
+    doc: Entity<Doc>,
+    focus: FocusHandle,
+    clip: Option<String>,
+    sel: BTreeSet<String>,
+    prefs: Prefs,
+    view: Rc<RefCell<View>>,
+    drag: Option<Drag>,
+    /// The notes a drag in progress shows in place of the model's (copies and new notes have ids `copy:…` / `new:…`).
+    draft: Vec<Note>,
+    draw: bool,
+    /// The length of the last note given one (a new note takes it, as Live).
+    last_len: f64,
+    /// What the toolbar's line says about the last thing done.
+    pub info: String,
+    /// Where the canvas was last painted: its origin in window px and the geometry of that frame.
+    placed: Rc<RefCell<((f32, f32), Geom)>>,
+}
+
+impl RollView {
+    pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> RollView {
+        cx.subscribe(&doc, |_, _, _: &DocEvent, cx| cx.notify()).detach();
+        RollView {
+            doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
+            drag: None, draft: vec![], draw: false, last_len: 0.0, info: String::new(), placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))),
+        }
+    }
+    /// The same with the person's saved settings (the window's own; tests and shots use `new`).
+    pub fn with_saved_prefs(mut self) -> RollView { self.prefs = Prefs::load(); self }
+    pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
+    pub fn clip(&self) -> Option<&str> { self.clip.as_deref() }
+    pub fn prefs(&self) -> &Prefs { &self.prefs }
+    pub fn set_fold(&mut self, f: Fold) { self.prefs.fold = f; }
+    /// Selects the given notes (shots and tests).
+    pub fn select(&mut self, ids: impl IntoIterator<Item = String>) { self.sel = ids.into_iter().collect(); }
+    pub fn selected(&self) -> &BTreeSet<String> { &self.sel }
+    pub fn set_clip(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if self.clip != id {
+            self.clip = id;
+            self.sel.clear();
+            self.drag = None;
+            self.draft.clear();
+            cx.notify();
+        }
+    }
+
+    fn data(&self, cx: &gpui::App) -> Option<ClipData> { clip_data(&self.doc.read(cx).song, self.clip.as_deref()?) }
+    fn step(&self) -> f64 { grid_ticks(&self.prefs.grid) }
+    fn keep(&self) { self.prefs.save(); }
+
+    /// The geometry of a frame `w` x `h` px for this clip, fitting the view the first time.
+    fn geom(&self, d: &ClipData, w: f32, h: f32) -> Geom {
+        let row = self.prefs.row;
+        let list = rows_list(self.prefs.fold, &d.notes, d.scale.as_ref());
+        let lane_h = clamp_lane(self.prefs.lane_h, h, row);
+        let mut g = Geom { w, h, row, v0: 0.0, ppt: 0.1, list, top: 0, lane_h, shift: d.shift };
+        let mut v = self.view.borrow_mut();
+        if v.fitted.as_deref() != Some(d.id.as_str()) || v.x.is_none() {
+            v.x = Some(view::fit(d.clip.0, d.clip.1, g.grid_w()));
+            v.top_p = Some(view::top_pitch(&d.notes.iter().map(|n| n.p).collect::<Vec<_>>(), g.rows()));
+            v.fitted = Some(d.id.clone());
+        }
+        let (v0, ppt) = v.x.unwrap();
+        g.v0 = v0;
+        g.ppt = ppt;
+        g.top = view::top_index(&g.list, v.top_p.unwrap_or(127), g.rows());
+        g
+    }
+    fn local(&self, p: gpui::Point<Pixels>) -> (f32, f32) {
+        let (o, _) = *self.placed.borrow();
+        (f32::from(p.x) - o.0, f32::from(p.y) - o.1)
+    }
+    fn geom_now(&self) -> Geom { self.placed.borrow().1.clone() }
+
+    /// The clip's notes as shown: the drag's draft in place of the originals.
+    fn shown(&self, d: &ClipData) -> Vec<Note> {
+        let mut v: Vec<Note> = d.notes.iter().map(|n| self.draft.iter().find(|x| x.id == n.id).cloned().unwrap_or_else(|| n.clone())).collect();
+        v.extend(self.draft.iter().filter(|n| n.id.starts_with("copy:") || n.id.starts_with("new:")).cloned());
+        v
+    }
+
+    // ---------- writing ----------
+
+    /// One named undo step writing notes (an empty id is a new note) and taking `remove` out. Returns the ids written.
+    fn write(&mut self, name: &str, put: Vec<Note>, remove: Vec<String>, cx: &mut Context<Self>) -> Vec<String> {
+        let Some(clip) = self.clip.clone() else { return vec![] };
+        let put: Vec<Note> = put.into_iter().map(|mut n| { if n.id.starts_with("copy:") || n.id.starts_with("new:") { n.id.clear(); } n }).collect();
+        let r = self.doc.update(cx, |d, cx| d.write(name, cx, |e| e.write_notes(&clip, &put, &remove, true)));
+        match r {
+            Some(ids) => { self.info = name.to_string(); ids }
+            None => { self.info = format!("{name}: this clip can't change here"); vec![] }
+        }
+    }
+    fn selected_notes(&self, d: &ClipData) -> Vec<Note> { d.notes.iter().filter(|n| self.sel.contains(&n.id)).cloned().collect() }
+    fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self.sel.iter().cloned().collect();
+        if ids.is_empty() { return; }
+        self.write(if ids.len() == 1 { "Delete Note" } else { "Delete Notes" }, vec![], ids, cx);
+        self.sel.clear();
+    }
+    fn quantize(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.data(cx) else { return };
+        let picked = if self.sel.is_empty() { d.notes.clone() } else { self.selected_notes(&d) };
+        if picked.is_empty() { return; }
+        // the grid counts from the clip's bar line: source ticks whose timeline tick is a multiple of a bar
+        let origin = (-d.shift).rem_euclid(d.bar);
+        let q = quantize(&picked, Quantize::to_grid(self.step()), origin);
+        let changed: Vec<Note> = q.into_iter().zip(&picked).filter(|(a, b)| a.t != b.t || a.d != b.d).map(|(a, _)| a).collect();
+        if changed.is_empty() { self.info = "Quantize: already on the grid".into(); return; }
+        let n = changed.len();
+        self.write("Quantize Notes", changed, vec![], cx);
+        self.info = format!("Quantized {n} note{}", if n == 1 { "" } else { "s" });
+    }
+
+    // ---------- the mouse ----------
+
+    fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        let Some(d) = self.data(cx) else { return };
+        let g = self.geom_now();
+        let (x, y) = self.local(ev.position);
+        let m = ev.modifiers;
+        let free = m.platform || m.control;
+        let shown = self.shown(&d);
+        match g.region(x, y) {
+            Region::Ruler => {
+                let (v0, ppt) = self.view.borrow().x.unwrap_or((g.v0, g.ppt));
+                self.drag = Some(Drag::Ruler { x0: x, y0: y, v0, ppt, at: g.tick(x) });
+            }
+            Region::Keys => {
+                let p = g.pitch_at(y);
+                let ids: BTreeSet<String> = d.notes.iter().filter(|n| n.p == p).map(|n| n.id.clone()).collect();
+                if m.shift { self.sel.extend(ids); } else { self.sel = ids; }
+                self.info = format!("{}: {} note{} selected", note_name(p), self.sel.len(), if self.sel.len() == 1 { "" } else { "s" });
+            }
+            Region::Grid if self.draw => {
+                if let Some((i, _)) = g.hit_note(&shown, x, y) {
+                    let id = shown[i].id.clone();
+                    self.sel.remove(&id);
+                    self.write("Delete Note", vec![], vec![id], cx);
+                } else {
+                    let n = self.drawn(&g, &d, x, y, free);
+                    let cell = n.t as i64;
+                    self.draft = vec![Note { id: format!("new:{cell}"), ..n.clone() }];
+                    self.drag = Some(Drag::Paint { p: n.p, cells: BTreeSet::from([cell]), made: vec![n] });
+                }
+            }
+            Region::Grid => match g.hit_note(&shown, x, y) {
+                Some((i, part)) => {
+                    let grab = shown[i].clone();
+                    if ev.click_count >= 2 {
+                        self.sel.remove(&grab.id);
+                        self.write("Delete Note", vec![], vec![grab.id], cx);
+                        return;
+                    }
+                    if m.shift { if !self.sel.remove(&grab.id) { self.sel.insert(grab.id.clone()); } } else if !self.sel.contains(&grab.id) { self.sel = BTreeSet::from([grab.id.clone()]); }
+                    let ids: Vec<String> = self.sel.iter().cloned().collect();
+                    if self.sel.contains(&grab.id) { self.drag = Some(Drag::Notes { part, grab, ids, x0: x, y0: y, copy: m.alt, moved: false }); }
+                }
+                None if ev.click_count >= 2 => {
+                    let n = new_note(&g, x, y, self.step(), d.bar, self.last_len, free, self.snap_scale(&d));
+                    self.last_len = n.d;
+                    let ids = self.write("Add Note", vec![n], vec![], cx);
+                    self.sel = ids.into_iter().collect();
+                }
+                None => {
+                    let base = if m.shift { self.sel.clone() } else { BTreeSet::new() };
+                    if !m.shift { self.sel.clear(); }
+                    self.drag = Some(Drag::Box { x0: x, y0: y, x1: x, y1: y, add: m.shift, base });
+                }
+            },
+            Region::Lane => {
+                if let Some(i) = g.stem_at(&shown, x) {
+                    let grab = shown[i].clone();
+                    if !self.sel.contains(&grab.id) { self.sel = BTreeSet::from([grab.id.clone()]); }
+                    let ids: Vec<String> = self.sel.iter().cloned().collect();
+                    self.drag = Some(Drag::Stem { grab, ids, moved: false });
+                    self.mouse_drag(x, y, m, cx);
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Draw mode's note for the cell under the pointer.
+    fn drawn(&self, g: &Geom, d: &ClipData, x: f32, y: f32, free: bool) -> Note {
+        let step = self.step();
+        let cell = cell_start(g.tick(x), step, d.bar);
+        let p = if free { g.pitch_at(y) } else { snap_to_scale(self.snap_scale(d), g.pitch_at(y)) };
+        Note { id: String::new(), p, t: (cell - g.shift).max(0.0), d: step, v: 100, lk: false, c: None, r: None, off: false, op: None }
+    }
+    fn snap_scale<'a>(&self, d: &'a ClipData) -> Option<&'a Scale> { if self.prefs.snap_key { d.scale.as_ref() } else { None } }
+
+    fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.drag.is_none() || ev.pressed_button != Some(MouseButton::Left) { return; }
+        let (x, y) = self.local(ev.position);
+        self.mouse_drag(x, y, ev.modifiers, cx);
+        cx.notify();
+    }
+
+    fn mouse_drag(&mut self, x: f32, y: f32, m: gpui::Modifiers, cx: &mut Context<Self>) {
+        let Some(d) = self.data(cx) else { return };
+        let g = self.geom_now();
+        let (step, free) = (self.step(), m.platform || m.control);
+        let Some(drag) = self.drag.clone() else { return };
+        match drag {
+            Drag::Notes { part, grab, ids, x0, y0, copy, moved } => {
+                if !moved && (x - x0).abs() + (y - y0).abs() < 4.0 { return; }
+                let moving: Vec<Note> = d.notes.iter().filter(|n| ids.contains(&n.id)).cloned().collect();
+                let raw_dt = (x - x0) as f64 / g.ppt;
+                let mut out = match part {
+                    Part::Move => move_notes(&moving, &grab, raw_dt, ((y - y0) / g.row).round() as i32, &g, step, d.bar, free),
+                    Part::Len => resize_len(&moving, &grab, g.tick(x), &g, step, d.bar, free),
+                    Part::Start => resize_start(&moving, &grab, g.tick(x), &g, step, d.bar, free),
+                };
+                if copy && part == Part::Move { for n in &mut out { n.id = format!("copy:{}", n.id); } }
+                self.draft = out;
+                self.drag = Some(Drag::Notes { part, grab, ids, x0, y0, copy, moved: true });
+            }
+            Drag::Box { x0, y0, add, base, .. } => {
+                let mut ids = box_select(&d.notes, &g, (g.tick(x0), g.tick(x)), y0, y);
+                if add { ids.extend(base.iter().cloned()); }
+                self.sel = ids;
+                self.drag = Some(Drag::Box { x0, y0, x1: x, y1: y, add, base });
+            }
+            Drag::Stem { grab, ids, .. } => {
+                let moving: Vec<Note> = d.notes.iter().filter(|n| ids.contains(&n.id)).cloned().collect();
+                self.draft = set_lane_value(&moving, &grab, self.prefs.lane, g.lane_value(y));
+                self.drag = Some(Drag::Stem { grab, ids, moved: true });
+            }
+            Drag::Paint { p, mut cells, mut made } => {
+                // a note per grid cell along the row the stroke started on
+                let probe = Note { id: String::new(), ..self.drawn(&g, &d, x, y, free) };
+                let cell = probe.t as i64;
+                if cells.insert(cell) {
+                    made.push(Note { p, ..probe });
+                    self.draft = made.iter().map(|n| Note { id: format!("new:{}", n.t as i64), ..n.clone() }).collect();
+                }
+                self.drag = Some(Drag::Paint { p, cells, made });
+            }
+            Drag::Ruler { x0, y0, v0, ppt, at } => {
+                // sideways scrolls, down zooms in (Live), up out; the tick first taken stays under the pointer
+                let ppt2 = (ppt * 1.01f64.powf((y - y0) as f64)).clamp(view::MIN_PPT, view::MAX_PPT);
+                let v = (at - (x0 - KEYS) as f64 / ppt2 - (x - x0) as f64 / ppt2).max(0.0);
+                let _ = v0;
+                self.view.borrow_mut().x = Some((v, ppt2));
+            }
+        }
+    }
+
+    fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag.take() else { return };
+        let draft = std::mem::take(&mut self.draft);
+        match drag {
+            Drag::Notes { part, moved: true, copy, .. } => {
+                let n = draft.len();
+                let name = match (part, copy) {
+                    (Part::Move, true) => "Copy Notes",
+                    (Part::Move, false) => if n == 1 { "Move Note" } else { "Move Notes" },
+                    _ => if n == 1 { "Resize Note" } else { "Resize Notes" },
+                };
+                let ids = self.write(name, draft, vec![], cx);
+                if copy { self.sel = ids.into_iter().collect(); }
+            }
+            Drag::Notes { grab, ids, moved: false, .. } => {
+                // a click on one of several selected notes picks just that one
+                if ids.len() > 1 && !self.sel.is_empty() { self.sel = BTreeSet::from([grab.id]); }
+            }
+            Drag::Stem { moved: true, .. } => {
+                let what = if self.prefs.lane == Lane::Chance { "Chance" } else { "Velocity" };
+                self.write(&format!("Set {what}"), draft, vec![], cx);
+            }
+            Drag::Paint { .. } if !draft.is_empty() => {
+                if let Some(l) = draft.first().map(|n| n.d) { self.last_len = l; }
+                let ids = self.write(if draft.len() == 1 { "Draw Note" } else { "Draw Notes" }, draft, vec![], cx);
+                self.sel = ids.into_iter().collect();
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn scroll(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
+        let Some(d) = self.data(cx) else { return };
+        let g = self.geom_now();
+        let dl = match ev.delta { ScrollDelta::Pixels(p) => p, ScrollDelta::Lines(l) => point(px(l.x * 40.0), px(l.y * 40.0)) };
+        let (dx, dy) = (f32::from(dl.x), f32::from(dl.y));
+        let (px_, _) = self.local(ev.position);
+        let m = ev.modifiers;
+        if m.platform || m.control {
+            let (v0, ppt) = view::zoom_at(g.v0, g.ppt, px_.max(KEYS), view::ZOOM_NOTCH.powf(dy as f64 / 40.0));
+            self.view.borrow_mut().x = Some((v0, ppt));
+        } else if m.alt {
+            self.prefs.row = view::row_after(self.prefs.row, dy);
+            self.keep();
+        } else if m.shift || dx.abs() > dy.abs() {
+            let along = if m.shift && dx.abs() <= dy.abs() { dy } else { dx };
+            let v0 = (g.v0 - along as f64 / g.ppt).max(0.0);
+            self.view.borrow_mut().x = Some((v0, g.ppt));
+        } else {
+            let rows = (-dy / g.row).round() as i64;
+            let top = (g.top as i64 + rows).clamp(0, g.max_top() as i64) as usize;
+            self.view.borrow_mut().top_p = Some(g.list.get(top).copied().unwrap_or(127) as i64);
+        }
+        let _ = d;
+        cx.notify();
+    }
+
+    // ---------- keys ----------
+
+    fn key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let m = ev.keystroke.modifiers;
+        let cmd = m.platform || m.control;
+        let Some(d) = self.data(cx) else { return };
+        let step = self.step();
+        let g = self.geom_now();
+        let nudge_sel = |this: &mut Self, dt: f64, dp: i64, cx: &mut Context<Self>| {
+            let picked = this.selected_notes(&d);
+            if picked.is_empty() { return; }
+            let moved = nudge(&picked, dt, dp, this.snap_scale(&d));
+            this.write(if picked.len() == 1 { "Move Note" } else { "Move Notes" }, moved, vec![], cx);
+        };
+        match ev.keystroke.key.as_str() {
+            "z" if cmd => {
+                let redo = m.shift;
+                let n = self.doc.update(cx, |d, cx| if redo { d.redo(cx) } else { d.undo(cx) });
+                self.info = n.map_or_else(|| format!("Nothing to {}", if redo { "redo" } else { "undo" }), |n| format!("{} {n}", if redo { "Redo" } else { "Undo" }));
+            }
+            "a" if cmd => self.sel = d.notes.iter().map(|n| n.id.clone()).collect(),
+            "u" if cmd => self.quantize(cx),
+            "b" if !cmd => { self.draw = !self.draw; self.info = if self.draw { "Draw mode".into() } else { "Select mode".into() }; }
+            "delete" | "backspace" if !cmd => self.delete_selected(cx),
+            "escape" => { self.sel.clear(); }
+            "up" if !cmd => nudge_sel(self, 0.0, if m.shift { 12 } else { 1 }, cx),
+            "down" if !cmd => nudge_sel(self, 0.0, if m.shift { -12 } else { -1 }, cx),
+            "left" if !cmd => nudge_sel(self, -step, 0, cx),
+            "right" if !cmd => nudge_sel(self, step, 0, cx),
+            _ => return,
+        }
+        let _ = g;
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    // ---------- the toolbar ----------
+
+    fn toolbar(&self, d: &ClipData, cx: &mut Context<Self>) -> gpui::Div {
+        let me = cx.entity().downgrade();
+        let set = |f: fn(&mut RollView, &str)| bind(me.clone(), f);
+        let has_scale = d.scale.as_ref().is_some_and(|s| scale_steps(&s.1).is_some());
+        let mut grid = Seg::new("roll-grid", self.prefs.grid.clone());
+        for g in GRIDS { grid = grid.item(g, format!("1/{g}")); }
+        let mut fold = Seg::new("roll-fold", match self.prefs.fold { Fold::All => "all", Fold::Notes => "notes", Fold::Scale => "scale" }).item("all", "All").item("notes", "Notes");
+        if has_scale { fold = fold.item("scale", "Scale"); }
+        let snap_key = self.prefs.snap_key;
+        let info = if self.info.is_empty() { format!("{} notes", d.notes.len()) } else { self.info.clone() };
+        let sel_n = self.sel.len();
+        let me2 = me.clone();
+        let me3 = me.clone();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::sp(2.))
+            .px(theme::sp(2.))
+            .h(px(theme::H_BAR))
+            .bg(theme::c(theme::FILL_1))
+            .border_b_1()
+            .border_color(theme::c(theme::EDGE))
+            .text_size(px(theme::T_SM))
+            .child(div().flex_none().text_size(px(theme::T_BASE)).child(if d.track.is_empty() { d.name.clone() } else { format!("{} · {}", d.track, d.name) }))
+            .child(Seg::new("roll-tool", if self.draw { "draw" } else { "select" }).item("select", "Select").item("draw", "Draw").on_change(set(|t, v| t.draw = v == "draw")))
+            .child(grid.on_change(set(|t, v| { t.prefs.grid = v.to_string(); t.keep(); })))
+            .child(fold.on_change(set(|t, v| { t.prefs.fold = match v { "notes" => Fold::Notes, "scale" => Fold::Scale, _ => Fold::All }; t.keep(); })))
+            .child(Seg::new("roll-lane", if self.prefs.lane == Lane::Chance { "chance" } else { "vel" }).item("vel", "Velocity").item("chance", "Chance").on_change(set(|t, v| { t.prefs.lane = if v == "chance" { Lane::Chance } else { Lane::Velocity }; t.keep(); })))
+            .children(has_scale.then(|| {
+                Push::new("roll-key", "Snap to Key").tone(if snap_key { Tone::Lit } else { Tone::Plain }).on_click(move |_, _, cx| {
+                    let _ = me2.update(cx, |t, cx| { t.prefs.snap_key = !t.prefs.snap_key; t.keep(); cx.notify(); });
+                })
+            }))
+            .child(Push::new("roll-quantize", "Quantize").on_click(move |_, _, cx| { let _ = me3.update(cx, |t, cx| { t.quantize(cx); cx.notify(); }); }))
+            .child(div().flex_1())
+            .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(if sel_n > 0 { format!("{info} · {sel_n} selected") } else { info }))
+    }
+}
+
+/// A toolbar control's change handler: runs `f` on the roll and redraws.
+fn bind(me: gpui::WeakEntity<RollView>, f: fn(&mut RollView, &str)) -> impl Fn(&gpui::SharedString, &mut Window, &mut gpui::App) + 'static {
+    move |v, _, cx| { let _ = me.update(cx, |t, cx| { f(t, v.as_ref()); cx.notify(); }); }
+}
+
+impl Render for RollView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(d) = self.data(cx) else {
+            return div().size_full().bg(theme::c(theme::PAGE)).flex().items_center().justify_center().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Select a MIDI clip to edit its notes.").into_any_element();
+        };
+        // notes a collaborator or Undo took out leave the selection
+        let have: BTreeSet<&str> = d.notes.iter().map(|n| n.id.as_str()).collect();
+        self.sel.retain(|id| have.contains(id.as_str()));
+        let toolbar = self.toolbar(&d, cx);
+        let shown = self.shown(&d);
+        let (step, lane, color, scale, clip, bar) = (self.step(), self.prefs.lane, d.color, d.scale.clone(), d.clip, d.bar);
+        let (sel, ghosts) = (self.sel.clone(), vec![]);
+        let boxed = match &self.drag { Some(Drag::Box { x0, y0, x1, y1, .. }) => Some((*x0, *y0, *x1, *y1)), _ => None };
+        let placed = self.placed.clone();
+        let this = cx.entity();
+        let data = d.clone();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .track_focus(&self.focus)
+            .bg(theme::c(theme::PAGE))
+            .text_color(theme::c(theme::FG))
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
+            .child(toolbar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                    .on_mouse_move(cx.listener(Self::mouse_move))
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+                    .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.scroll(ev, cx)))
+                    .child(
+                        canvas(
+                            move |b: Bounds<Pixels>, _, cx| {
+                                let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+                                let g = this.read(cx).geom(&data, w, h);
+                                *placed.borrow_mut() = ((f32::from(b.origin.x), f32::from(b.origin.y)), g.clone());
+                                g
+                            },
+                            move |b, g, window, cx| {
+                                let f = Frame { geom: g, notes: shown.clone(), ghosts: ghosts.clone(), sel: sel.clone(), color, scale: scale.clone(), lane, bar, step, clip, boxed };
+                                paint::paint(&f, b, window, cx);
+                            },
+                        )
+                        .size_full(),
+                    ),
+            )
+            .into_any_element()
+    }
+}
