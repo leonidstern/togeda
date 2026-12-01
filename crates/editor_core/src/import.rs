@@ -75,7 +75,7 @@ pub fn place_audio(e: &mut project::edit::Editor, items: &[(String, f64, String)
             None => { let t = e.add_track(&name, None, after.as_deref()); out.tracks.push(t.clone()); t }
         };
         after = Some(track.clone());
-        if paste { let end = tick + frames_to_ticks(e, *frames); e.clear_range(&[track.clone()], tick, end); }
+        if paste { let end = tick + frames_to_ticks(e, *frames); e.clear_range(std::slice::from_ref(&track), tick, end); }
         let id = e.add_clip(project::edit::NewClip { track, tick: tick.max(0.0), blob: Some(hash.clone()), frames: *frames, name, offset: 0.0, lane: None, ch: None }, false);
         out.clips.push(id);
     }
