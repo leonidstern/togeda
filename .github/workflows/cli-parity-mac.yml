@@ -13,14 +13,11 @@ on:
         description: One command only (empty for all)
         default: ""
 
-concurrency:
-  group: cli-parity-mac
-  cancel-in-progress: false
-
 jobs:
   parity:
     if: vars.CI_RUNNER != ''
-    # A long manual job: the heavy label (one runner copy), so it never holds up pull requests (install-mac.sh).
+    # A long manual job: the heavy label (one runner copy), so it never holds up pull requests (install-mac.sh), and runs
+    # dispatched together wait for it one by one (no concurrency group, which would drop all but the newest).
     runs-on: ${{ format('{0}-heavy', vars.CI_RUNNER) }}
     timeout-minutes: 90
     steps:
