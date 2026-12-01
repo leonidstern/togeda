@@ -812,6 +812,11 @@ impl Timeline {
             if ay + self.view.y_px < self.total_h() { self.range_down(x, y, shift, !snap, cx); }
             return;
         };
+        if shift && h.zone == Zone::Body {
+            // Shift on a clip's body grows the selected time (or the insert line) to here, as on an empty lane.
+            self.range_down(x, y, true, !snap, cx);
+            return;
+        }
         if !matches!(h.zone, Zone::Body) || !shift {
             if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| { d.set_range(None, cx); d.set_insert(None, cx); }); }
         }

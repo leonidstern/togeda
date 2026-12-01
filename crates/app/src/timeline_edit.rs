@@ -66,7 +66,8 @@ impl Timeline {
         let b = self.snap_beat(self.beat_at(x), d.free);
         let r = TimeRange { s: d.beat0.min(b) * PPQ, e: d.beat0.max(b) * PPQ, tracks: ranges::tracks_between(&rows, d.row0, self.row_at(y)) };
         let Some(doc) = self.doc.clone() else { return };
-        let picked = ranges::clips_in(&doc.read(cx).song, &r);
+        // Straight down without a grid step: no time yet, so no clips either (Delete would take them whole).
+        let picked = if r.e > r.s { ranges::clips_in(&doc.read(cx).song, &r) } else { vec![] };
         self.sel.replace(picked);
         self.share_sel(cx);
         self.play_from = Some(r.s / PPQ);
@@ -85,6 +86,7 @@ impl Timeline {
 
     /// Esc: no clips, no selected time, no insert line.
     pub(crate) fn deselect(&mut self, cx: &mut Context<Self>) {
+        self.range_drag = None; // a drag held through Esc doesn't bring the range back
         self.sel.clear();
         self.share_sel(cx);
         self.play_from = None;
@@ -126,8 +128,8 @@ impl Timeline {
     /// selected track (the page's Cmd+V rule).
     fn paste_at(&self, cx: &gpui::App) -> (f64, usize) {
         let rows = self.rows();
-        if let Some(r) = self.range(cx) {
-            let row = r.tracks.first().and_then(|t| rows.iter().position(|x| x == t)).unwrap_or(0);
+        // A range whose first track is gone (deleted since) falls through, never onto the first row.
+        if let Some((r, row)) = self.range(cx).and_then(|r| r.tracks.first().and_then(|t| rows.iter().position(|x| x == t)).map(|row| (r, row))) {
             return (r.s, row);
         }
         if let Some(i) = self.insert(cx) {
@@ -150,6 +152,10 @@ impl Timeline {
         let rows = self.rows();
         if let Some(r) = self.range(cx) {
             if let Some(next) = self.write("Duplicate", cx, |e| ranges::duplicate_range(e, &rows, &r)).flatten() {
+                // The copy is selected now, so the arrows move it, not the original.
+                let picked = self.doc.as_ref().map(|d| ranges::clips_in(&d.read(cx).song, &next)).unwrap_or_default();
+                self.sel.replace(picked);
+                self.share_sel(cx);
                 self.play_from = Some(next.s / PPQ);
                 self.set_marks(Some(next), None, cx);
             }
