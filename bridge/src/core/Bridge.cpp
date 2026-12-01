@@ -28,7 +28,6 @@
 #include "Panel.h"
 #include "Protocol.h"
 #include "Random.h"
-#include "WebUpdate.h"  // sha256Hex
 #if DAW_BRIDGE_NATIVE
 #include "daw/media.h"
 #include "daw/snapshot_io.h"

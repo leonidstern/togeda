@@ -37,7 +37,7 @@ use room::{DocKind, Room, RoomMsg};
 /// A room with no connections unloads after this long (CD-57).
 /// Close code for a page older than this relay (common::PROTOCOL): the page
 /// stops reconnecting and shows "Reload to keep working".
-const CLOSE_RELOAD: u16 = 4426;
+const CLOSE_RELOAD: u16 = togeda_wire::CLOSE_RELOAD;
 const IDLE: Duration = Duration::from_secs(300);
 
 struct App {
@@ -386,7 +386,7 @@ async fn join(
             let _ = socket.send(Message::Close(Some(close))).await;
         });
     }
-    ws.max_message_size(256 * 1024) // loro-protocol message cap (CD-50)
+    ws.max_message_size(togeda_wire::MAX_MESSAGE) // loro-protocol message cap (CD-50)
         .on_upgrade(move |socket| client(socket, q, app))
 }
 
@@ -448,7 +448,7 @@ async fn client(socket: WebSocket, q: JoinQuery, app: Shared) {
         Err(Fail::Refused(e)) => {
             tracing::info!(project = %q.project, "join refused: {e}");
             let _ = sink
-                .send(frame(REJECT, 0, &[Reason::Unauthorized as u8]))
+                .send(frame(REJECT, 0, &[Reason::Unauthorized.to_u8()]))
                 .await;
             let _ = sink.close().await;
             return;

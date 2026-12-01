@@ -28,7 +28,8 @@ Kept as validated JSON, not typed: presets, `was`, `offers`, `info`, `pv`, `scor
     pnpm install                        # at the repo root (web/ dependencies, vite)
     npm install                         # in crates/project (loro-crdt for the bench)
     cargo build --release
-    node parity/make-projects.mjs       # writes ../fixtures/parity/*.togeda (git-ignored)
+    node parity/make-projects.mjs       # writes ../fixtures/parity/*.togeda (checked in; ids and times differ on every run)
+    node parity/golden.mjs              # the TS model's answers for them, as files tests/golden.rs reads (no Node there)
     node parity/compare.mjs ../fixtures/parity/*.togeda ../fixtures/big.togeda
 
 It prints PASS or FAIL per file and the first differences; the exit code is 1 on any FAIL. The feature

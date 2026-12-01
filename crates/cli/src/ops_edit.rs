@@ -1,7 +1,7 @@
 //! More commands from `togeda.ts`: fade, split (several bars, --every), the rest of `section`. Same words as the Node CLI.
 use crate::args::Args;
 use crate::json::*;
-use crate::ops::{Op, Out};
+use crate::ops_core::{Op, Out};
 use crate::project::Open;
 use crate::util::*;
 use crate::view::*;

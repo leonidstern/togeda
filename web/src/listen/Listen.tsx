@@ -1,4 +1,4 @@
-// The listen view's bar and stage (../listen.ts; Leo 2026-11-30, B2 of "browser
+// The listen view's bar and stage (./player.ts; Leo 2026-11-30, B2 of "browser
 // will be now just for listening mostly or reviewing"): the project's name,
 // Share and Open in Togeda on top; the newest mix as one big
 // waveform with the comments' pins and the sections under it, and the
@@ -10,17 +10,17 @@
 // first, and opens one here; Open in Togeda takes it to the app, in a tab.
 
 import { useEffect, useMemo, useState } from "react";
-import { ago, api, projectUrl } from "../../account";
-import { projectsReply } from "../../replies";
-import { Icon } from "../../ui/Icon";
-import { cx, Push, ToolToggle } from "../../ui/kit";
-import { useSignal } from "../../ui/store";
-import { sectionAt } from "../../review/data";
-import { Scrub, usePhone, type ScrubPin } from "../../review/mixView";
-import { LISTEN } from "../listen";
-import { useApp, type MenuEntry } from "./ctx";
-import { appLink } from "../bridge/name";
-import { clock } from "../voice";
+import { ago, api, projectUrl } from "../account";
+import { projectsReply } from "../replies";
+import { Icon } from "../ui/Icon";
+import { cx, Push, ToolToggle } from "../ui/kit";
+import { useSignal } from "../ui/store";
+import { sectionAt } from "../review/data";
+import { Scrub, usePhone, type ScrubPin } from "../review/mixView";
+import { LISTEN } from "./player";
+import { useApp, type MenuEntry } from "../arrange/ui/ctx";
+import { appLink } from "../arrange/bridge/name";
+import { clock } from "../arrange/voice";
 
 /** Projects: yours and the ones shared with you, newest edit first, each opening in this listen view. */
 async function projectsMenu(here: string): Promise<MenuEntry[]> {

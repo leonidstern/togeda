@@ -1,7 +1,7 @@
 //! More commands from `togeda.ts`, model work only: comments, mixing and routing. Same words as the Node CLI.
 use crate::args::Args;
 use crate::json::*;
-use crate::ops::{Op, Out};
+use crate::ops_core::{Op, Out};
 use crate::project::Open;
 use crate::util::*;
 use crate::view::*;

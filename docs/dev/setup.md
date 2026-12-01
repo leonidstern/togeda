@@ -21,7 +21,7 @@ psql "$DATABASE_URL" -f ../db/seeds/dev.sql
 PORT=8080 cargo run -p relay   # dev sign-in while SUPABASE_URL is unset
 cargo test                     # relay tests use DATABASE_URL when set
 
-# Web app (dev server sends COOP/COEP).
+# Web app (dev server sends COOP, as production does).
 cd web && cp .env.example .env.local && pnpm install && pnpm dev
 
 # Or only the frontend, against the staging servers (no Postgres or Rust). Open
@@ -225,7 +225,9 @@ cargo build --release -p gpui-timeline --features native   # the app with engine
 crates/app/macos/bundle.sh                                 # Togeda.app
 ```
 
-Parity tests with the TypeScript model need `pnpm install` and `node crates/project/parity/make-projects.mjs` first.
+`cargo test` needs no Node: the TypeScript model's answers are checked in (`crates/fixtures/README.md`).
+Chores: `cargo xtask` lists them (`fixtures` regenerates the answers with Node, `tokens --check`, `licenses` runs
+cargo-deny, `bundle [--dev]`, `ci`; see native.md "Chores").
 
 ## Pages
 
@@ -236,7 +238,7 @@ Parity tests with the TypeScript model need `pnpm install` and `node crates/proj
 | `/p/<id>` (or `/arrange?project=<id>`) | A project. `&link=<token>` opens an older share link, `&version=<id>` an earlier version read-only |
 | `/r/<song-name>-v<n>/<code>` | A reviewer's link (older ones are `/r/<token>`) |
 | `/connect` | The Session app's "Connect with Togeda" sign-in sheet |
-| `/check.html` | Staging check: cross-origin isolation, api and database health, relay, sign-in (no engine check since the Wasm engine was removed) |
+| `/check.html` | Staging check: api and database health, relay, sign-in (no engine check since the Wasm engine was removed) |
 
 With the dev services, add `?dev_user=anna` (or `ben`, `carl`) to sign in
 without Supabase. `?record=1` shows the hidden recording controls.

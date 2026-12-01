@@ -1,12 +1,12 @@
 //! The tempo map and warp map (web/src/arrange/tempomap.ts, warpmap.ts), ported one for one.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const PPQ: f64 = 960.0;
 pub const MIN_BPM: f64 = 20.0;
 pub const MAX_BPM: f64 = 999.0;
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct TempoPoint { pub id: String, pub tick: f64, pub bpm: f64, pub ramp: bool }
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TempoPoint { pub id: String, pub tick: f64, pub bpm: f64, #[serde(default)] pub ramp: bool }
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SigChange { pub id: String, pub bar: f64, pub n: u32, pub d: u32 }
 

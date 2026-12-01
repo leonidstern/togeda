@@ -12,7 +12,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { api, ApiError } from "./account";
-import { whenAt } from "./arrange/browser";
+import { whenAt } from "./arrange/when";
 import { albumLink } from "./links";
 import { personColor } from "./palette";
 import { albumReviewsReply, albumSentReply, reviewsReply } from "./replies";
