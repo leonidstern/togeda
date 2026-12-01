@@ -12,7 +12,7 @@ pub fn sheet(title: impl Into<SharedString>, w: f32, body: impl IntoElement) -> 
         .items_start()
         .justify_center()
         .pt(px(64.))
-        .bg(theme::ca(theme::LINE, 0.45))
+        .bg(theme::ca(theme::EDGE, 0.45))
         .child(
             div()
                 .flex()
@@ -25,11 +25,11 @@ pub fn sheet(title: impl Into<SharedString>, w: f32, body: impl IntoElement) -> 
                 .pt(px(14.))
                 .pb(px(14.))
                 .rounded(px(theme::R2))
-                .bg(theme::c(theme::PANEL))
+                .bg(theme::c(theme::FLOAT))
                 .border_1()
                 .border_color(theme::ca(theme::WHITE, 0.08))
-                .shadow_lg()
-                .text_color(theme::c(theme::TEXT))
+                .shadow(theme::shadow_sheet())
+                .text_color(theme::c(theme::FG))
                 .text_size(px(theme::T_BASE))
                 .child(div().text_size(px(theme::T_TITLE)).font_weight(FontWeight::MEDIUM).child(title.into()))
                 .child(body),
@@ -41,15 +41,15 @@ pub fn field_row(label: &str, label_w: f32, control: impl IntoElement, line: Opt
     div()
         .flex()
         .flex_col()
-        .gap(px(3.))
+        .gap(px(2.))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(div().w(px(label_w)).flex_none().text_size(px(theme::T_SM)).text_color(theme::c(theme::TEXT2)).child(label.to_string()))
+                .child(div().w(px(label_w)).flex_none().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(label.to_string()))
                 .child(control),
         )
-        .when_some(line, |d, l| d.child(div().pl(px(label_w + 10.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(l)))
+        .when_some(line, |d, l| d.child(div().pl(px(label_w + 10.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(l)))
         .into_any_element()
 }

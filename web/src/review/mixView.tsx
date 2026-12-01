@@ -53,7 +53,7 @@ export function Scrub<T extends ScrubPin>({ duration, peaks, time, threads, open
       let v = 0;
       for (let i = i0; i < i1 && i < peaks.length; i++) v = Math.max(v, peaks[i]);
       const h = Math.max(1, v * (H - 6));
-      g.fillStyle = x / w < played ? css.getPropertyValue("--color-track-7") : css.getPropertyValue("--color-sel");
+      g.fillStyle = x / w < played ? css.getPropertyValue("--color-track-7") : css.getPropertyValue("--color-fill-4");
       g.fillRect(x, (H - h) / 2, 1.5, h);
     }
   }, [w, time, peaks, duration, H]);
@@ -70,7 +70,7 @@ export function Scrub<T extends ScrubPin>({ duration, peaks, time, threads, open
         <span className="absolute top-0 bottom-0 w-[2px] -ml-px bg-white pointer-events-none" style={{ left: `${(time / duration) * 100}%` }} />
         {threads.filter((t) => t.at !== null && !t.done).map((t) => (
           <Button key={t.id} data-pin={t.id} aria-label={`Comment ${t.n} by ${t.name}`} onPress={() => onPin(t)}
-            className={cx("absolute -top-6 -translate-x-1/2 min-w-[22px] h-ctl-sm px-1 border-0 rounded-[11px_11px_11px_2px] text-ink text-xs font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
+            className={cx("absolute -top-6 -translate-x-1/2 min-w-[22px] h-ctl-sm px-1 border-0 rounded-[11px_11px_11px_2px] text-page text-xs font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
               open === t.id && "outline-2 outline-solid outline-white")}
             style={{ left: `${((t.at ?? 0) / duration) * 100}%`, background: t.color ?? personColor(t.name) }}>{t.n}</Button>
         ))}
@@ -81,7 +81,7 @@ export function Scrub<T extends ScrubPin>({ duration, peaks, time, threads, open
           {sections.map((x, i) => {
             const a = x.s / duration, b = (sections[i + 1]?.s ?? duration) / duration;
             return (
-              <span key={i} data-section={x.name} className="absolute top-0 h-full pl-1 border-l border-sel text-micro leading-[13px] text-text2 overflow-hidden break-words"
+              <span key={i} data-section={x.name} className="absolute top-0 h-full pl-1 border-l border-fill-4-solid text-micro leading-[13px] text-fg-2 overflow-hidden break-words"
                 style={{ left: `${a * 100}%`, width: `${(b - a) * 100}%` }}>{(b - a) * w >= 28 ? x.name : ""}</span>
             );
           })}

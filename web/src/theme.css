@@ -1,5 +1,5 @@
-/* One palette for the panels (Tailwind utilities such as bg-panel or
-   text-text2) and the CanvasKit timeline (../palette.ts reads the same
+/* One palette for the panels (Tailwind utilities such as bg-fill-2 or
+   text-fg-2) and the CanvasKit timeline (../palette.ts reads the same
    variables). macOS dark look (Apple HIG, Leo 2026-10-26).
    Design board: https://claude.ai/artifact/Cbx4bVXe1CdE556RwaRtdR */
 @import "tailwindcss";
@@ -7,9 +7,11 @@
 /* Leave the dev pages (sync, media, check) out. */
 @source not "../public";
 
-/* The Mac's own font (SF Pro) on Apple devices; everywhere else Inter, which
-   ships with the app (SIL OFL, fonts/Inter-LICENSE.txt). Browsers only fetch
-   it when the system font is missing. */
+/* SF Pro Display at every size (Leo 2026-12-01, "i like display more") where
+   it is installed, else the Mac's own font (SF Pro) on Apple devices;
+   everywhere else Inter, which ships with the app (SIL OFL,
+   fonts/Inter-LICENSE.txt). Browsers only fetch it when the system font is
+   missing. The native editor picks the same (editor/app/src/kit/theme.rs). */
 @font-face {
   font-family: Inter;
   font-style: normal;
@@ -19,16 +21,10 @@
 }
 
 @theme static {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
+  --font-sans: "SF Pro Display", -apple-system, BlinkMacSystemFont, Inter, sans-serif;
 
-  /* Sizes on the 4 px grid (Tailwind's spacing step is 4 px: p-1, gap-2).
-     Control heights as on the Mac: h-ctl-sm, h-ctl and h-ctl-lg. A segmented
-     control is h-ctl outside, with h-seg items inside its 2 px padding. Bars
-     (the panel tops) are h-bar; the timeline ruler and the bars level with
-     it (track headers, browser search) are h-ruler; the timeline rows read track,
-     take and Main. The canvas reads these too (../ui/sizes.ts). */
-  /* Type: six sizes (design audit, Leo 2026-10-28). Line heights are left to
-     the text around them, as the typed sizes were. */
+  /* tokens.json: begin (made by design/tokens.mjs, don't edit by hand) */
+  /* Six sizes (design audit, Leo 2026-10-28), Regular and Medium only. */
   --text-*: initial;
   --text-micro: 10px;
   --text-xs: 11px;
@@ -37,81 +33,68 @@
   --text-title: 15px;
   --text-display: 22px;
 
-  /* Corners: 1 px for small parts (20 px tall and under), 2 px for controls,
-     menus, sheets and clips; round only for avatars, dots and radios. */
+  /* 1 px for small parts (20 px tall and under), 2 px for controls, menus,
+     sheets and clips; round only for avatars, dots and radios. */
   --radius-*: initial;
   --radius-1: 1px;
   --radius-2: 2px;
 
-  /* Shadows: a menu or pop-up, a sheet, a chosen segment. */
+  /* A menu or pop-up, a sheet (a chosen segment has none: it is lighter, Leo
+     2026-12-01). GPUI draws the light inset edge as the owner's border. */
   --shadow-*: initial;
   --shadow-pop: 0 10px 30px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.1);
   --shadow-sheet: 0 20px 60px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-  --shadow-seg: 0 1px 1px rgba(0, 0, 0, 0.3);
 
+  /* On the 4 px grid. Controls h-ctl-xs to h-ctl; a segmented control is h-ctl
+     outside with items 2 px in (24); bars are the panel tops; the ruler and the
+     bars level with it; the timeline's rows. Main's row is a track row, a take
+     lane is ctl, a list row with a second line is bar (Leo 2026-12-01: same
+     values, one name; sizes used in one place live there). */
   --spacing-ctl-xs: 18px;
   --spacing-ctl-sm: 22px;
   --spacing-ctl: 28px;
-  --spacing-ctl-lg: 32px;
-  --spacing-seg: 24px;
   --spacing-bar: 40px;
   --spacing-toolbar: 52px;
   --spacing-ruler: 56px;
   --spacing-track: 64px;
-  --spacing-take: 32px;
-  --spacing-main: 64px;
-  --spacing-picture: 104px;
-  --spacing-review-mix: 144px;
 
-  /* Nine greys, darkest first; every surface is one of them (design audit,
-     Leo 2026-10-28). The timeline (../palette.ts) reads the same ones. */
-  --color-line: #000000;
-  --color-well: #161617; /* meters, the Main lane, folder lanes */
-  --color-lane: #1c1c1e; /* lanes, fields, the page */
-  --color-raised: #222224; /* beat lines, the selected lane, the markers strip */
-  --color-side: #262628; /* the browser panel, take lanes, the ruler */
-  --color-panel: #2c2c2e; /* toolbar, track headers, sheets, bar lines */
-  --color-seg: #3a3a3c; /* segmented controls, edges, a selected header */
-  --color-ctl: #48484a; /* buttons, ticks */
-  --color-sel: #636366; /* a chosen segment, bar ticks */
-
-  --color-text: #e5e5e7;
-  --color-text2: #a1a1a6;
-  --color-text3: #6e6e73;
-  --color-ink: var(--color-lane); /* text on light fills: avatars, pins, mute */
+  /* Hard surfaces are solid: the page, what floats over it (menus, pop-ups,
+     sheets) and the black edges. Everything in the flow is soft: white (or
+     black) at an opacity over what it sits on, so a part one level deeper comes
+     out a step lighter by itself (Leo 2026-12-01, hard and soft surfaces; four
+     fill steps, 4 8 12 20 %). */
+  --color-edge: #000000; /* edges and lines between parts */
+  --color-page: #1c1c1e; /* the page, lanes, fields; text on light fills (avatars, pins, a lit mute) */
+  --color-float: #2c2c2e; /* menus, pop-ups, sheets: hard surfaces over the flow */
   --color-white: #ffffff;
-
-  --color-accent: #0a84ff;
-  --color-green: #30d158;
-  --color-yellow: #ffd60a;
-  --color-red: #ff453a;
-  --color-orange: #ff9f0a; /* a compressor's squash meter, as in Live */
-
-  /* The ruler, lighter than the lanes as in Live (Leo 2026-10-28) */
-  --color-ruler-play: #424244;
-  --color-ruler-tick: #8e8e93;
-  --color-ruler-text: #d1d1d6;
-  /* Selected time and clips, Live's light blue (Leo 2026-10-28) */
-  --color-sel-time: #a3d2e5;
+  --color-sunk: rgb(0 0 0 / 20%); /* meters, the Main lane, folder lanes */
+  --color-fill-1: rgb(255 255 255 / 4%); /* the browser panel, take lanes, the ruler, the selected lane */
+  --color-fill-2: rgb(255 255 255 / 8%); /* toolbar, track headers, a segmented control's track, a selected row, dividers */
+  --color-fill-3: rgb(255 255 255 / 12%); /* buttons */
+  --color-fill-4: rgb(255 255 255 / 20%); /* a chosen segment, a lit toggle */
+  --color-fg: rgb(255 255 255 / 88%);
+  --color-fg-2: rgb(255 255 255 / 60%); /* secondary text */
+  --color-fg-3: rgb(255 255 255 / 36%); /* tertiary text, placeholders */
+  --color-sunk-solid: #161618;
+  --color-fill-1-solid: #252527; /* the soft fills made solid where they usually sit, for the canvas and parts drawn over content */
+  --color-fill-2-solid: #2e2e30;
+  --color-fill-2-twice-solid: #3f3f41; /* fill-2 on fill-2: a segment track on a panel, the ruler's play strip */
+  --color-fill-3-solid: #474749; /* a button on a panel */
+  --color-fill-4-solid: #656567; /* a chosen segment on its track */
+  --color-accent: #0a84ff; /* on or selected, nothing else */
+  --color-level: #30d158; /* meters */
+  --color-warning: #ffd60a; /* problems, and a compressor's squash meter (Leo 2026-12-01: orange dropped) */
+  --color-danger: #ff453a; /* problems; End, Leave, Delete */
+  --color-ruler-tick: #8e8e8f; /* the ruler, lighter than the lanes as in Live (Leo 2026-10-28) */
+  --color-ruler-text: #d3d3d4;
+  --color-sel-time: #a3d2e5; /* selected time and clips, Live's light blue (Leo 2026-10-28) */
   --color-insert: #5cc8ee;
 
-  /* Presence colours by the relay's colour index (CD-48) */
-  --color-person-0: var(--color-accent);
-  --color-person-1: #ff375f;
-  --color-person-2: var(--color-green);
-  --color-person-3: var(--color-yellow);
-  --color-person-4: #bf5af2;
-  --color-person-5: var(--color-orange);
-  --color-person-6: #64d2ff;
-  --color-person-7: #5e5ce6;
-  --color-person-8: var(--color-red);
-  --color-person-9: #ac8e68;
-  --color-person-10: #66d4cf;
-  --color-person-11: #ff6482;
-
-  /* Track colours by the model's colour index (CD-10). Leo's palette
-     (2026-10-27): the first five are his, the rest are picked to match.
-     New tracks take them in order. */
+  /* Track colors by the model's color index (CD-10). Leo's palette
+     (2026-10-27): the first five are his, the rest picked to match; new tracks
+     take them in order. People's avatars, cursors and pins take the same colors
+     by their color index (Leo 2026-12-01, "reuse what we have"). GPUI:
+     project::PALETTE (checked). */
   --color-track-0: #f18701; /* tiger orange */
   --color-track-1: #7678ed; /* medium slate blue */
   --color-track-2: #f7b801; /* amber flame */
@@ -124,11 +107,12 @@
   --color-track-9: #9d4edd; /* amethyst */
   --color-track-10: #b8b8ff; /* lavender */
   --color-track-11: #8d99ae; /* slate grey */
+  /* tokens.json: end */
 }
 
 @layer base {
   html, body { margin: 0; }
-  body { background: var(--color-lane); color: var(--color-text); font: 13px/1.35 var(--font-sans); -webkit-font-smoothing: antialiased; }
+  body { background: var(--color-page); color: var(--color-fg); font: 13px/1.35 var(--font-sans); -webkit-font-smoothing: antialiased; }
   /* Leo: Regular by default, Medium at most, never Semibold or Bold. */
   b, strong, th { font-weight: 500; }
   button { cursor: default; }
@@ -190,7 +174,7 @@ html.in-tabs body { display: flex; flex-direction: column; }
 html.in-tabs #root { flex: 1 1 auto; min-height: 0; height: auto; }
 #tabbar {
   flex: none; height: 32px; display: flex; align-items: stretch; position: relative; z-index: 101; /* over the loader (#boot): tabs switch and close while a project opens */
-  background: var(--color-well); border-bottom: 1px solid var(--color-line); color: var(--color-text2);
+  background: var(--color-sunk); border-bottom: 1px solid var(--color-edge); color: var(--color-fg-2);
   font-size: var(--text-sm); user-select: none; padding-left: 78px;
 }
 html.full-screen #tabbar { padding-left: 8px; }
@@ -198,32 +182,32 @@ html.full-screen #tabbar { padding-left: 8px; }
 #tabbar .tabbar-tabs::-webkit-scrollbar { display: none; }
 #tabbar .tab {
   flex: 0 1 auto; min-width: 120px; max-width: 220px; display: flex; align-items: center; gap: 6px;
-  padding: 0 4px 0 10px; border-right: 1px solid var(--color-line); cursor: default; position: relative;
+  padding: 0 4px 0 10px; border-right: 1px solid var(--color-edge); cursor: default; position: relative;
 }
-#tabbar .tab:first-child { border-left: 1px solid var(--color-line); }
-#tabbar .tab:hover { background: var(--color-raised); }
-#tabbar .tab.front { background: var(--color-panel); color: var(--color-text); }
-#tabbar .tab.front::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--color-panel); }
+#tabbar .tab:first-child { border-left: 1px solid var(--color-edge); }
+#tabbar .tab:hover { background: var(--color-fill-1); }
+#tabbar .tab.front { background: var(--color-fill-2); color: var(--color-fg); }
+#tabbar .tab.front::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--color-fill-2); }
 #tabbar .tab-name {
   flex: 1 1 auto; min-width: 0; line-height: 13px; max-height: 26px; overflow: hidden;
   overflow-wrap: anywhere; word-break: normal;
 }
-#tabbar .tab-play { flex: none; color: var(--color-green); display: grid; }
-#tabbar .tab-state { flex: none; font-size: var(--text-xs); color: var(--color-text3); }
+#tabbar .tab-play { flex: none; color: var(--color-level); display: grid; }
+#tabbar .tab-state { flex: none; font-size: var(--text-xs); color: var(--color-fg-3); }
 #tabbar .tab-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
 #tabbar .tab-x {
   flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 1px;
-  color: var(--color-text3); background: transparent;
+  color: var(--color-fg-3); background: transparent;
 }
-#tabbar .tab.front .tab-x { color: var(--color-text2); }
-#tabbar .tab-x:hover { background: var(--color-seg); color: var(--color-text); }
-#tabbar .tabbar-new { flex: none; width: 32px; display: grid; place-items: center; color: var(--color-text2); background: transparent; border-radius: 0; }
-#tabbar .tabbar-new:hover { background: var(--color-raised); color: var(--color-text); }
+#tabbar .tab.front .tab-x { color: var(--color-fg-2); }
+#tabbar .tab-x:hover { background: var(--color-fill-2); color: var(--color-fg); }
+#tabbar .tabbar-new { flex: none; width: 32px; display: grid; place-items: center; color: var(--color-fg-2); background: transparent; border-radius: 0; }
+#tabbar .tabbar-new:hover { background: var(--color-fill-1); color: var(--color-fg); }
 #tabbar .tabbar-more {
-  flex: none; margin-left: auto; padding: 0 10px; border-left: 1px solid var(--color-line); color: var(--color-text);
+  flex: none; margin-left: auto; padding: 0 10px; border-left: 1px solid var(--color-edge); color: var(--color-fg);
   background: transparent; border-radius: 0; white-space: nowrap;
 }
-#tabbar .tabbar-more:hover { background: var(--color-raised); }
+#tabbar .tabbar-more:hover { background: var(--color-fill-1); }
 #tabbar .tabbar-mark { position: absolute; top: 4px; bottom: 4px; width: 1px; background: var(--color-accent); pointer-events: none; }
 
 /* The Togeda window on Windows (bridge/src/win/Studio.cpp, Leo 2026-11-10
@@ -235,23 +219,23 @@ html.in-win body { display: flex; flex-direction: column; }
 html.in-win #root { flex: 1 1 auto; min-height: 0; height: auto; }
 #winbar {
   flex: none; height: 30px; display: grid; grid-template-columns: auto auto 1fr auto; align-items: stretch;
-  background: var(--color-well); border-bottom: 1px solid var(--color-line); color: var(--color-text2);
+  background: var(--color-sunk); border-bottom: 1px solid var(--color-edge); color: var(--color-fg-2);
   font-size: var(--text-sm); app-region: drag; -webkit-app-region: drag; user-select: none; position: relative; z-index: 101; /* over the loader (#boot), so the window moves and closes while a project opens */
 }
 html.full-screen #winbar { display: none; }
 #winbar .winbar-mark { width: 16px; height: 16px; align-self: center; margin: 0 6px 0 10px; }
 #winbar .winbar-menus { display: flex; app-region: no-drag; -webkit-app-region: no-drag; }
 #winbar .winbar-menus button {
-  padding: 0 8px; color: var(--color-text); border-radius: 0; background: transparent;
+  padding: 0 8px; color: var(--color-fg); border-radius: 0; background: transparent;
 }
-#winbar .winbar-menus button:hover { background: var(--color-panel); }
-#winbar .winbar-menus button.on { background: var(--color-seg); }
+#winbar .winbar-menus button:hover { background: var(--color-fill-2); }
+#winbar .winbar-menus button.on { background: var(--color-fill-2); }
 #winbar .winbar-title {
-  align-self: center; justify-self: center; overflow: hidden; white-space: nowrap; padding: 0 12px; color: var(--color-text2);
+  align-self: center; justify-self: center; overflow: hidden; white-space: nowrap; padding: 0 12px; color: var(--color-fg-2);
 }
 #winbar .winbar-caption { display: flex; app-region: no-drag; -webkit-app-region: no-drag; }
 #winbar .winbar-caption button {
-  width: 46px; display: grid; place-items: center; color: var(--color-text); background: transparent; border-radius: 0;
+  width: 46px; display: grid; place-items: center; color: var(--color-fg); background: transparent; border-radius: 0;
 }
-#winbar .winbar-caption button:hover { background: var(--color-panel); }
-#winbar .winbar-caption [data-cap=close]:hover { background: var(--color-red); color: var(--color-white); }
+#winbar .winbar-caption button:hover { background: var(--color-fill-2); }
+#winbar .winbar-caption [data-cap=close]:hover { background: var(--color-danger); color: var(--color-white); }

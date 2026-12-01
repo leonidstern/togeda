@@ -53,12 +53,12 @@ impl RenderOnce for Select {
             .h(px(theme::H_CTL))
             .px(px(8.))
             .rounded(px(theme::R2))
-            .bg(theme::c(theme::CTL))
+            .bg(theme::c(theme::FILL_3))
             .text_size(px(theme::T_BASE))
-            .text_color(theme::c(theme::TEXT))
+            .text_color(theme::c(theme::FG))
             .when(self.disabled, |d| d.opacity(0.4))
             .child(div().flex_1().child(label))
-            .child(div().text_color(theme::c(theme::TEXT2)).child("⌄"))
+            .child(div().text_color(theme::c(theme::FG_2)).child("⌄"))
             .when(!self.disabled, |d| d.on_click(move |_, _, cx| o1.update(cx, |o, cx| { *o = !*o; cx.notify(); })))
             .when(is_open, |d| {
                 d.child(deferred(

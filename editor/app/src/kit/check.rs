@@ -30,7 +30,7 @@ impl RenderOnce for Checkbox {
             .gap(px(8.))
             .min_h(px(theme::H_CTL_SM))
             .text_size(px(theme::T_BASE))
-            .text_color(theme::c(theme::TEXT))
+            .text_color(theme::c(theme::FG))
             .child(
                 div()
                     .flex()
@@ -40,8 +40,8 @@ impl RenderOnce for Checkbox {
                     .size(px(14.))
                     .rounded(px(theme::R1))
                     .border_1()
-                    .border_color(theme::c(if on { theme::ACCENT } else { theme::SEL }))
-                    .bg(theme::c(if on { theme::ACCENT } else { theme::LANE }))
+                    .border_color(theme::c(if on { theme::ACCENT } else { theme::FILL_4 }))
+                    .bg(theme::c(if on { theme::ACCENT } else { theme::PAGE }))
                     .text_size(px(theme::T_MICRO))
                     .text_color(theme::c(theme::WHITE))
                     .when(on, |d| d.child("✓")),

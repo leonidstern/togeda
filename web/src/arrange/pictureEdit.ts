@@ -19,7 +19,7 @@ import type { MenuEntry } from "./ui/ctx";
 import { fmtSize, PictureTrack, type Overlay } from "./video";
 import { isCodeName, readCode } from "./codePicture";
 import { applyConform, compareCuts, findFlash, unchanged, type Comparison } from "./conform";
-import { C } from "../palette";
+import { C, solid } from "../palette";
 
 export type PictureDeps = {
   model: Model; pic: PictureTrack; user: () => string;
@@ -88,7 +88,7 @@ export function createPictureEdit(d: PictureDeps) {
   /** The picture track's row, first in the arrangement, when the project has a video. */
   function addRow(rows: Row[], y: number, h: number): number {
     if (!model.video()) return y;
-    rows.push({ key: "picture", kind: "picture", trackId: "picture", y, h, color: C.text });
+    rows.push({ key: "picture", kind: "picture", trackId: "picture", y, h, color: solid(C.text) });
     return y + h;
   }
 

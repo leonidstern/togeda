@@ -252,12 +252,12 @@ export function ProcessColumn({ c }: { c: Clip }) {
   const noMenu = !edit || !!job || changing !== null;
   // One line says what's going on, the most important first (UX review 2026-10-28).
   const after = changing !== null && pv ? pv.steps.length - changing : 0;
-  const [note, tone] = status?.status === "failed" ? [`Didn't load: ${status.error ?? ""}`, "text-red"]
-    : status?.status === "stopped" ? [`Stopped working: ${status.error ?? ""}`, "text-red"]
+  const [note, tone] = status?.status === "failed" ? [`Didn't load: ${status.error ?? ""}`, "text-danger"]
+    : status?.status === "stopped" ? [`Stopped working: ${status.error ?? ""}`, "text-danger"]
     : pick && !ok && ready ? ["Loading the plug-in…", ""]
     : mine ? ["", ""]
     : changing !== null ? [`Renders ${changing} again${after ? `, and the ${after === 1 ? "version" : `${after} versions`} after it` : ""}.`, ""]
-    : later && pick ? [`Render drops ${later === 1 ? `version ${pv!.steps.length}` : `versions ${pv!.on + 1}–${pv!.steps.length}`} · ${keyLabel("Mod+Z")} undoes`, "text-orange"]
+    : later && pick ? [`Render drops ${later === 1 ? `version ${pv!.steps.length}` : `versions ${pv!.on + 1}–${pv!.steps.length}`} · ${keyLabel("Mod+Z")} undoes`, "text-warning"]
     : previewing ? [`Preview on ${vName} · only you hear it`, ""]
     : !ready ? [`${CONNECT_BRIDGE}${PLUGINS_HERE ? " in Track View" : ""}.`, ""]
     : !pick ? ["Pick a plug-in to render onto this clip.", ""]
@@ -267,11 +267,11 @@ export function ProcessColumn({ c }: { c: Clip }) {
     <div id="process" className="w-[264px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
       <span className="flex items-center gap-1.5 font-medium">
         {changing !== null ? "Edit Settings" : "Clip FX"}
-        {!ready && <span className="text-text2 font-normal">· needs {BRIDGE}</span>}
+        {!ready && <span className="text-fg-2 font-normal">· needs {BRIDGE}</span>}
       </span>
       {/* What plays: Preview hears it and Render stacks on it. */}
       <span className="flex items-center gap-1.5">
-        <span className="text-text2 w-[52px] flex-none">Version</span>
+        <span className="text-fg-2 w-[52px] flex-none">Version</span>
         <ButtonMenu label="Versions" placement="bottom start" data={{ "proc-versions": "" }} items={[
           { id: "v0", label: "Original", checked: !pv || pv.on === 0, data: { "proc-version": "0" }, run: () => { if (pv && pv.on !== 0) playNow(0); } },
           ...(pv?.steps.map((x, i): MenuEntry => ({ id: `v${i + 1}`, label: `${i + 1} ${x.p.name}`, hint: `${x.by}, ${when(x.t)}`, checked: pv.on === i + 1,
@@ -284,19 +284,19 @@ export function ProcessColumn({ c }: { c: Clip }) {
           <Button id="proc-versions" aria-label="Version" isDisabled={!edit || !!mine || changing !== null}
             className={cx(popup, changing !== null && "shadow-[inset_0_0_0_1px_var(--color-accent)] !opacity-100")}>
             <span className="flex-1 whitespace-nowrap overflow-x-clip">{vName}</span>
-            <Icon name="updown" className="flex-none text-text2" />
+            <Icon name="updown" className="flex-none text-fg-2" />
           </Button>
         </ButtonMenu>
       </span>
-      <span className="h-px bg-seg flex-none my-0.5" />
+      <span className="h-px bg-fill-2 flex-none my-0.5" />
       {/* A new render: the plug-in, its window and Preview, then Render. */}
       <DialogTrigger isOpen={picking} onOpenChange={(o) => {
         if (o && !ready) { toast(`Clip FX runs in ${BRIDGE}. ${REACH_BRIDGE}`); return; }
         setPicking(o);
       }}>
         <Button id="proc-pick" aria-label="Clip FX plug-in" isDisabled={!edit || !ready || changing !== null || !!mine} className={cx(popup, "flex-none w-full")}>
-          <span className={cx("flex-1 whitespace-nowrap overflow-x-clip", !pick && "text-text2")}>{pick?.name ?? "Choose Plug-in"}</span>
-          <Icon name="updown" className="flex-none text-text2" />
+          <span className={cx("flex-1 whitespace-nowrap overflow-x-clip", !pick && "text-fg-2")}>{pick?.name ?? "Choose Plug-in"}</span>
+          <Icon name="updown" className="flex-none text-fg-2" />
         </Button>
         <Popover placement="bottom start" offset={4} containerPadding={8}
           className={cx("w-[260px] h-[280px]", popPanel)}>
@@ -311,13 +311,13 @@ export function ProcessColumn({ c }: { c: Clip }) {
         <Button id="proc-window" isDisabled={!ok || !!mine} onPress={() => inst && bridge.openEditor(inst, "p")} className={small}>Plug-in Window</Button>
         {/* Lit while on, as Warp; its label stays, so nothing moves. */}
         <Button id="proc-preview" aria-pressed={previewing} isDisabled={!ok || !!mine} onPress={() => { if (!previewing) act.stopForPreview(); setPreviewing(!previewing); }}
-          className={cx(small, previewing && "!bg-yellow !text-ink")}>Preview</Button>
+          className={cx(small, previewing && "!bg-warning !text-page")}>Preview</Button>
         <span className="flex-1" />
-        <span className="text-text2 text-xs whitespace-nowrap">Handles {HANDLE / RATE} s</span>
+        <span className="text-fg-2 text-xs whitespace-nowrap">Handles {HANDLE / RATE} s</span>
       </span>
       {mine ? (
         <span data-proc-progress className="flex items-center gap-1.5">
-          <span className="relative flex-1 h-ctl-sm bg-seg rounded-2 overflow-hidden">
+          <span className="relative flex-1 h-ctl-sm bg-fill-2 rounded-2 overflow-hidden">
             <span className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${mine.done * 100}%` }} />
             <span className="absolute inset-0 flex items-center px-2 text-sm whitespace-nowrap">Rendering {Math.round(mine.done * 100)}%</span>
           </span>
@@ -326,13 +326,13 @@ export function ProcessColumn({ c }: { c: Clip }) {
       ) : (
         <span className="flex items-center gap-1.5">
           {changing !== null ? <>
-            <Push small primary key="change" id="proc-change" isDisabled={!canRun} className={cx(!canRun && "!bg-ctl !text-text")} onPress={() => void changeNow()}>Render</Push>
+            <Push small primary key="change" id="proc-change" isDisabled={!canRun} className={cx(!canRun && "!bg-fill-3 !text-fg")} onPress={() => void changeNow()}>Render</Push>
             <Push small id="proc-change-cancel" onPress={() => choose(null)}>Cancel</Push>
           </> : <>
-            <Push small primary key="run" id="proc-run" isDisabled={!canRun} className={cx(!canRun && "!bg-ctl !text-text")} onPress={() => void processNow()}>Render</Push>
+            <Push small primary key="run" id="proc-run" isDisabled={!canRun} className={cx(!canRun && "!bg-fill-3 !text-fg")} onPress={() => void processNow()}>Render</Push>
             <span className="flex-1" />
             {share.length > 1 && (
-              <span role="radiogroup" aria-label="Which clips" className="flex gap-0.5 p-0.5 bg-seg rounded-2">
+              <span role="radiogroup" aria-label="Which clips" className="flex gap-0.5 p-0.5 bg-fill-2 rounded-2">
                 {([[true, `All ${share.length} Copies`], [false, "This Clip"]] as const).map(([v, text]) => (
                   <button key={text} type="button" role="radio" aria-checked={all === v} {...{ [v ? "data-proc-all" : "data-proc-one"]: "" }} disabled={!edit}
                     onClick={() => setAll(v)} className={cx(segItemSm, all === v && segOn)}>{text}</button>
@@ -342,7 +342,7 @@ export function ProcessColumn({ c }: { c: Clip }) {
           </>}
         </span>
       )}
-      <span data-proc-note className={cx("min-h-4 text-xs leading-4 text-text2", tone)}>{note}</span>
+      <span data-proc-note className={cx("min-h-4 text-xs leading-4 text-fg-2", tone)}>{note}</span>
     </div>
   );
 }

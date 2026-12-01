@@ -33,7 +33,7 @@ import { keyLabel } from "../keys";
 import { useApp } from "./ctx";
 import { toBase64 } from "../../bytes";
 
-const iconButton = "size-ctl-xs p-0 border-0 rounded-2 bg-transparent text-text2 inline-flex items-center justify-center hover:bg-white/6 hover:text-text";
+const iconButton = "size-ctl-xs p-0 border-0 rounded-2 bg-transparent text-fg-2 inline-flex items-center justify-center hover:bg-white/6 hover:text-fg";
 
 export function ShortcutsButton() {
   const { act } = useApp();
@@ -130,7 +130,7 @@ export function FeedbackButton() {
     }
     setBusy(false);
   };
-  const note = "pl-[22px] -mt-1.5 text-sm text-text2";
+  const note = "pl-5.5 -mt-1.5 text-sm text-fg-2";
   return (
     <>
       <Button id="send-feedback" aria-label="Send Feedback" data-info="Send Feedback: tell the Togeda team which features you'd like and what should work better."
@@ -138,7 +138,7 @@ export function FeedbackButton() {
       <Sheet isOpen={open} onOpenChange={close} id="feedback" label="Send Feedback" className="w-[min(440px,calc(100vw-32px))]">
         <div className={sheetBody}>
           <h2 className={sheetH2}>Send Feedback</h2>
-          <p className="m-0 text-text2">Togeda is in beta. Which features would you like, and what should work better?</p>
+          <p className="m-0 text-fg-2">Togeda is in beta. Which features would you like, and what should work better?</p>
           <textarea id="feedback-body" rows={6} maxLength={4000} placeholder="I'd like…" aria-label="Your feedback" value={body} disabled={sent}
             onChange={(e) => setBody(e.target.value)} className={cx(fieldClass.replace("h-ctl ", ""), "w-full resize-none px-2 py-1.5 leading-[1.35]")} />
           {!sent && (
@@ -146,7 +146,7 @@ export function FeedbackButton() {
               data-info="Record: say what's wrong or what you'd like, up to a minute. The team hears it with your feedback.">
               <div className="flex items-center gap-2">
                 <RecordButton rec={rec} />
-                {rec.state !== "recording" && rec.state !== "done" && <span className="text-sm text-text2">Or say it: a voice note of up to a minute goes with your words.</span>}
+                {rec.state !== "recording" && rec.state !== "done" && <span className="text-sm text-fg-2">Or say it: a voice note of up to a minute goes with your words.</span>}
               </div>
               <TakeBar rec={rec} />
             </div>
@@ -162,7 +162,7 @@ export function FeedbackButton() {
                     {chosen ? `Include an earlier session (${lengthText(chosen.to - chosen.from)})` : "Include an earlier session (none yet in this browser)"}
                   </Checkbox>
                   {withSession && sessions.length > 1 && (
-                    <div className="pl-[22px]">
+                    <div className="pl-5.5">
                       <Select id="feedback-session-pick" label="Session" value={chosen?.id ?? ""} onChange={(v) => { setPick(v); setShown(null); }}
                         options={sessions.map((x) => ({ id: x.id, label: `${whenText(x.from)} · ${lengthText(x.to - x.from)}` }))} />
                     </div>
@@ -173,11 +173,11 @@ export function FeedbackButton() {
               )}
               <div><Push small id="feedback-show" onPress={() => void show()}>{shown === null ? "Show What's Sent" : "Hide What's Sent"}</Push></div>
               {shown !== null && (
-                <pre id="feedback-preview" className="m-0 max-h-[200px] overflow-auto rounded-2 bg-lane px-2 py-1.5 text-xs leading-[1.4] whitespace-pre-wrap break-all select-text">{shown}</pre>
+                <pre id="feedback-preview" className="m-0 max-h-[200px] overflow-auto rounded-2 bg-page px-2 py-1.5 text-xs leading-[1.4] whitespace-pre-wrap break-all select-text">{shown}</pre>
               )}
             </div>
           )}
-          <p className={cx("m-0", msg.err ? "text-red" : "text-text2")} role="status" id="feedback-msg">{msg.text}</p>
+          <p className={cx("m-0", msg.err ? "text-danger" : "text-fg-2")} role="status" id="feedback-msg">{msg.text}</p>
           <div className="flex justify-end gap-2">
             {sent ? <Push primary data-done onPress={() => close(false)}>Done</Push> : (
               <>

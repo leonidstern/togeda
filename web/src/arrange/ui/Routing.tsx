@@ -11,7 +11,7 @@ import { useApp } from "./ctx";
 import { RECORDING } from "../features";
 import { MIC, deviceInput, interfacePairs, pairInput, pairName } from "../inputs";
 
-const lbl = "text-text3 text-micro font-medium w-5 flex-none";
+const lbl = "text-fg-3 text-micro font-medium w-5 flex-none";
 
 export function TrackIO({ t }: { t: Track }) {
   const { model, act, canEdit, rec, bridge } = useApp();

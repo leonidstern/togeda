@@ -112,31 +112,31 @@ impl Render for PictureView {
             window.request_animation_frame(); // the decoder is still on its way: look again next frame
         }
         let tc: SharedString = look.timecode.clone().into();
-        let mut frame = div().relative().h_full().max_w_full().aspect_ratio(look.aspect).bg(theme::c(0x000000));
+        let mut frame = div().relative().h_full().max_w_full().aspect_ratio(look.aspect).bg(theme::c(theme::EDGE));
         if let Some(image) = look.image {
             frame = frame.child(img(image).size_full().object_fit(ObjectFit::Contain));
         }
         // Pins on this frame (a pin shows from its frame until the next one in M7; the spike matches the frame only).
         for p in self.pins.iter().filter(|p| p.frame == look.index) {
-            frame = frame.child(div().absolute().left(relative(p.x)).top(relative(p.y)).size(px(12.0)).rounded_full().bg(theme::c(theme::ACCENT)).border_1().border_color(theme::c(theme::WHITE)));
+            frame = frame.child(div().absolute().left(relative(p.x)).top(relative(p.y)).size(theme::sp(3.)).rounded_full().bg(theme::c(theme::ACCENT)).border_1().border_color(theme::c(theme::WHITE)));
         }
         frame = frame.child(
             div()
                 .absolute()
-                .left(px(8.0))
-                .bottom(px(8.0))
-                .px(px(6.0))
-                .py(px(2.0))
+                .left(theme::sp(2.))
+                .bottom(theme::sp(2.))
+                .px(theme::sp(1.5))
+                .py(theme::sp(0.5))
                 .rounded(px(theme::R2))
-                .bg(gpui::black().opacity(0.6))
+                .bg(theme::ca(theme::EDGE, 0.6))
                 .text_color(theme::c(theme::WHITE))
                 .text_size(px(theme::T_BASE))
                 .font_weight(FontWeight::MEDIUM)
                 .child(tc),
         );
         if let Some(e) = self.model.error() {
-            frame = frame.child(div().absolute().top(px(8.0)).left(px(8.0)).text_color(theme::c(theme::ORANGE)).text_size(px(theme::T_SM)).child(SharedString::from(e)));
+            frame = frame.child(div().absolute().top(theme::sp(2.)).left(theme::sp(2.)).text_color(theme::c(theme::WARNING)).text_size(px(theme::T_SM)).child(SharedString::from(e)));
         }
-        div().flex().items_center().justify_center().size_full().bg(theme::c(theme::WELL)).child(frame)
+        div().flex().items_center().justify_center().size_full().bg(theme::c(theme::SUNK)).child(frame)
     }
 }

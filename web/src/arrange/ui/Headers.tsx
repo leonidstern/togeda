@@ -53,14 +53,14 @@ export function Headers() {
   const shown = useRef<React.ReactElement | null>(null);
   if (app.st.view === "session" && shown.current) return shown.current;
   return shown.current = (
-    <div id="headers" className="w-[260px] max-[699px]:w-[132px] flex-none flex flex-col border-r border-line">
+    <div id="headers" className="w-[260px] max-[699px]:w-[132px] flex-none flex flex-col border-r border-edge">
       {/* Back to Arrangement gets a line of its own under the buttons, so all of them show in full. */}
-      {REVIEW ? <div id="headers-top" className="h-ruler flex-none flex flex-col justify-center px-2.5 bg-panel border-b border-line leading-[1.3]">
+      {REVIEW ? <div id="headers-top" className="h-ruler flex-none flex flex-col justify-center px-2.5 bg-fill-2 border-b border-edge leading-[1.3]">
         {/* A reviewer's page: what was sent, by whom; no project tools (Leo 2026-10-28). */}
         <span className="text-sm font-medium">{reviewTitle(REVIEW.data)}</span>
-        <span className="text-xs text-text2">Sent by {REVIEW.data.by || "the team"}</span>
+        <span className="text-xs text-fg-2">Sent by {REVIEW.data.by || "the team"}</span>
       </div>
-      : <div id="headers-top" className="h-ruler flex-none flex flex-col justify-center gap-1 px-2.5 bg-panel border-b border-line">
+      : <div id="headers-top" className="h-ruler flex-none flex flex-col justify-center gap-1 px-2.5 bg-fill-2 border-b border-edge">
         <div className="flex items-center gap-1">
           {/* Two kinds of track, two buttons (Leo 2026-11-28, "ui for adding midi track vs audio track"). */}
           <Button id="add-track" className={topButton} onPress={() => act.addTrack("audio")}
@@ -72,7 +72,7 @@ export function Headers() {
             >{lbl("Automation")}</ToggleButton>
           {!model.video() && app.canEdit() ? <Button id="add-video" className={cx(topButton, "max-[699px]:hidden")} onPress={() => void app.picture.edit.add()}
             data-info="Add Video…: the picture to work to (.mp4, .mov, .webm, .mkv, or an animated .svg or .html page)">{lbl("+ Video")}</Button>
-            : <span id="track-count" className="lbl ml-1 text-text3 text-xs whitespace-nowrap">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>}
+            : <span id="track-count" className="lbl ml-1 text-fg-3 text-xs whitespace-nowrap">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>}
         </div>
         {/* Tracks I've hidden (the Tracks list): a line of its own under the buttons, so all of them show in full; a click shows them again. */}
         {app.st.hidden.size > 0 && <Button id="hidden-count" className={cx(topButton, "self-start !text-xs !font-normal")} onPress={() => act.hideTracks([...app.st.hidden], false)}
@@ -103,8 +103,8 @@ export function Headers() {
 }
 
 // The buttons above the headers: one height, fill and type, square as in Live, sized so all three show in full (Leo 2026-10-28).
-const topButton = "h-ctl-sm flex-none px-1.5 inline-flex items-center rounded-2 border-0 bg-ctl text-text text-xs whitespace-nowrap "
-  + "hover:bg-sel data-selected:bg-accent data-selected:text-white";
+const topButton = "h-ctl-sm flex-none px-1.5 inline-flex items-center rounded-2 border-0 bg-fill-3 text-fg text-xs whitespace-nowrap "
+  + "hover:bg-fill-4 data-selected:bg-accent data-selected:text-white";
 
 const th = "th absolute inset-x-0 flex border-b overflow-hidden";
 // Main's rows follow it to the bottom of the view when the tracks don't fit (main.tsx pinOf sets --pin), over the tracks.
@@ -118,9 +118,9 @@ function MasterRow({ r, auto }: { r: Row; auto?: Row }) {
   // Laid out as a track's header (Leo 2026-10-28): Mono and Bypass where a track has its number and S, the volume under
   // them; on the left the name with the loudness, then Main's inserts one per line.
   return (
-    <div className={cx(th, "master border-line select-none", st.selectedTrack === "master" ? "selected bg-seg" : "bg-side")} style={{ top: r.y, height: r.h, ...pinned }}
+    <div className={cx(th, "master border-edge select-none", st.selectedTrack === "master" ? "selected bg-fill-2-solid" : "bg-fill-1-solid")} style={{ top: r.y, height: r.h, ...pinned }}
       data-track="master" onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-insert]")) act.selectTrack("master"); }}>
-      <div className={strip} style={{ background: "var(--color-text)" }} />
+      <div className={strip} style={{ background: "var(--color-fg)" }} />
       <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
         <div className="h-ctl-xs flex-none flex items-center min-w-0">
           <span className="name text-sm font-medium whitespace-nowrap">Main</span>
@@ -152,15 +152,15 @@ function TempoRow({ r }: { r: Row }) {
   const t = playhead(), [n, d] = model.sigAt(t), bpm = model.bpmAt(t);
   const menu = (e: { clientX: number; clientY: number }) => act.openMenu(e.clientX, e.clientY, app.tempo.menu(t, -1, -1));
   return (
-    <div className={cx(th, "tempo border-main bg-side select-none")} style={{ top: r.y, height: r.h }} data-track="tempo"
+    <div className={cx(th, "tempo border-main bg-fill-1-solid select-none")} style={{ top: r.y, height: r.h }} data-track="tempo"
       onContextMenu={(e) => { e.preventDefault(); menu(e); }}>
       <div className={strip} style={{ background: "var(--color-accent)" }} />
       <div className="body flex-1 min-w-0 pl-2 pr-2 pt-1 pb-1 flex flex-col gap-0.5">
         <div className="h-ctl-xs flex-none flex items-center gap-2 min-w-0">
           <span className="name text-sm font-medium whitespace-nowrap">Tempo</span>
-          <span className="text-xs text-text2 whitespace-nowrap tabular-nums" data-tempo-here>{Number(bpm.toFixed(2))} BPM · {n}/{d}</span>
+          <span className="text-xs text-fg-2 whitespace-nowrap tabular-nums" data-tempo-here>{Number(bpm.toFixed(2))} BPM · {n}/{d}</span>
         </div>
-        <span className="text-xs text-text3 leading-[1.3]">{canEdit() ? "Double-click the line to add a tempo change, the top strip a time signature" : "Tempo and time signature changes"}</span>
+        <span className="text-xs text-fg-3 leading-[1.3]">{canEdit() ? "Double-click the line to add a tempo change, the top strip a time signature" : "Tempo and time signature changes"}</span>
       </div>
     </div>
   );
@@ -177,13 +177,13 @@ function PlanRow({ r }: { r: Row }) {
   const sc = model.scale();
   const menu = (e: { clientX: number; clientY: number }) => act.openMenu(e.clientX, e.clientY, app.plan.menu(app.playhead(), -1, -1));
   return (
-    <div className={cx(th, "plan border-line bg-side select-none")} style={{ top: r.y, height: r.h }} data-track="plan"
+    <div className={cx(th, "plan border-edge bg-fill-1-solid select-none")} style={{ top: r.y, height: r.h }} data-track="plan"
       onContextMenu={(e) => { e.preventDefault(); menu(e); }}>
       <div className={strip} style={{ background: app.personColor("Claude") }} />
       <div className="body flex-1 min-w-0 pl-2 pr-2 pt-1 pb-1 flex flex-col gap-1">
         <div className="h-ctl-xs flex-none flex items-center gap-2 min-w-0">
           <span className="name text-sm font-medium whitespace-nowrap">Plan</span>
-          {sc && <span className="text-xs text-text2 whitespace-nowrap" data-plan-key>{scaleName(sc)}</span>}
+          {sc && <span className="text-xs text-fg-2 whitespace-nowrap" data-plan-key>{scaleName(sc)}</span>}
         </div>
       </div>
     </div>
@@ -204,7 +204,7 @@ function AutoRow({ r }: { r: Row }) {
   const track = r.trackId, target = r.laneId as AutoTarget;
   if (track !== "master" && !model.track(track)) return null; // deleted since the rows were built
   return (
-    <div className={cx(th, "auto bg-side border-well items-center gap-1.5 pr-2 pl-5")} style={{ top: r.y, height: r.h, ...(track === "master" && pinned) }}
+    <div className={cx(th, "auto bg-fill-1-solid border-sunk items-center gap-1.5 pr-2 pl-5")} style={{ top: r.y, height: r.h, ...(track === "master" && pinned) }}
       data-auto={`${track}/${target}`}
       onContextMenu={(e) => { e.preventDefault(); act.autoMenu(track, target, e.clientX, e.clientY); }}>
       <div className={strip} style={{ background: r.color, opacity: 0.5 }} />
@@ -239,7 +239,7 @@ function AutoControls({ r }: { r: Row }) {
         className={cx(r.over ? "w-[72px]" : "w-[78px]", "flex-none")} data-auto-target={`${track}/${target}`} options={targets}
         onChange={(v) => act.autoTarget(track, target, v as AutoTarget)}
         data-info={r.over ? `Automation drawn on this track${parseFxTarget(target) ? ` (${targetName(target, node)})` : ""}: pick Volume, Pan or a plug-in's lane · right-click the line for another lane under the track or a plug-in parameter (A hides automation)` : undefined} />
-      <Select small label="Automation mode" value={mode} className={cx("w-[66px] flex-none", (mode === "touch" || mode === "latch") && "[&_.lbl]:text-red")}
+      <Select small label="Automation mode" value={mode} className={cx("w-[66px] flex-none", (mode === "touch" || mode === "latch") && "[&_.lbl]:text-danger")}
         data-auto-mode={track} isDisabled={!canEdit()} options={MODES} onChange={(v) => act.autoMode(track, v as never)}
         data-info="Off: the lanes don't play, for everyone · Read: they play · Touch and Latch: your moves while playing are recorded (only you are in Touch or Latch)" />
     </div>
@@ -259,11 +259,11 @@ function AutoValue({ track, target }: { track: string; target: AutoTarget }) {
     const id = setInterval(show, 200);
     return () => clearInterval(id);
   }, [app, track, target]);
-  return <span ref={el} data-auto-value={`${track}/${target}`} className="flex-1 text-right text-micro text-text2 tabular-nums whitespace-nowrap"
+  return <span ref={el} data-auto-value={`${track}/${target}`} className="flex-1 text-right text-micro text-fg-2 tabular-nums whitespace-nowrap"
     data-info={`${targetName(target, app.autoNode(track))} at the playhead`} />;
 }
 
-export const auditionBtn = "audition size-ctl-sm flex-none border-0 rounded-2 p-0 bg-ctl text-white grid place-items-center data-selected:bg-accent";
+export const auditionBtn = "audition size-ctl-sm flex-none border-0 rounded-2 p-0 bg-fill-3 text-white grid place-items-center data-selected:bg-accent";
 
 function LaneRow({ r, t }: { r: Row; t: Track }) {
   const { st, act, personColor, canEdit } = useApp();
@@ -271,7 +271,7 @@ function LaneRow({ r, t }: { r: Row; t: Track }) {
   if (!lane) return null; // deleted since the rows were built
   const on = st.audition?.track === t.id && st.audition.lane === lane.id;
   return (
-    <div className={cx(th, "lane bg-side border-well items-center gap-2 pr-2 pl-5")} style={{ top: r.y, height: r.h }}>
+    <div className={cx(th, "lane bg-fill-1-solid border-sunk items-center gap-2 pr-2 pl-5")} style={{ top: r.y, height: r.h }}>
       <ToggleButton className={auditionBtn} data-audition={`${t.id}/${lane.id}`} isSelected={on} aria-label={`Audition ${lane.name}`}
         onChange={() => act.audition(`${t.id}/${lane.id}`)}><Icon name="playSm" /></ToggleButton>
       <span className="dot size-2 rounded-full flex-none" style={{ background: personColor(lane.by) }} />
@@ -331,7 +331,7 @@ function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track
 }
 
 // The before: box gives the small buttons a few more px to hit, without changing their look (C6).
-const tb = "tb relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-6 flex-none h-ctl-xs border-0 rounded-1 p-0 bg-ctl text-micro font-medium grid place-items-center";
+const tb = "tb relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-6 flex-none h-ctl-xs border-0 rounded-1 p-0 bg-fill-3-solid text-micro font-medium grid place-items-center";
 
 /** The header's bottom edge: drag for this track's height, Option/Alt+drag for every track, double-click to reset (C5). */
 export function HeightGrip({ id, h, reset = 64 }: { id: string; h: number; reset?: number }) {
@@ -361,12 +361,12 @@ function ReviewMixRow({ r, t }: { r: Row; t: Track }) {
   const app = useApp();
   const sent = REVIEW!.data;
   return (
-    <div className={cx(th, "border-line select-none bg-panel")} data-track={t.id} style={{ top: r.y, height: r.h }}>
+    <div className={cx(th, "border-edge select-none bg-fill-2-solid")} data-track={t.id} style={{ top: r.y, height: r.h }}>
       <div className={strip} style={{ background: app.trackColor(t) }} />
       <div className="body flex-1 min-w-0 pl-2 pr-2 pt-1 flex flex-col gap-0.5">
         <span className="name text-sm font-medium whitespace-nowrap">{t.name}</span>
-        <span className="text-xs text-text2">The mix as you hear it</span>
-        {sent.people.length > 1 && <span className="text-xs text-text3 whitespace-normal">Reviewers: {sent.people.map((p) => p.name).join(", ")}</span>}
+        <span className="text-xs text-fg-2">The mix as you hear it</span>
+        {sent.people.length > 1 && <span className="text-xs text-fg-3 whitespace-normal">Reviewers: {sent.people.map((p) => p.name).join(", ")}</span>}
       </div>
     </div>
   );
@@ -437,9 +437,9 @@ const TrackRow = memo(function TrackRow({ r, t, grab, dragging, auto }: { r: Row
   // After the inserts, where the sound goes next: Audio To when it isn't Main, a feedback loop, Audio From.
   const tail = [
     ...(toName ? [<TailLine key="to" data-to-tag={t.id} data-info={`Plays into ${toName}`}>→ {toName}</TailLine>] : []),
-    ...(route?.problem === "loop" ? [<TailLine key="loop" data-to-tag={t.id} className="loop !text-red"
+    ...(route?.problem === "loop" ? [<TailLine key="loop" data-to-tag={t.id} className="loop !text-danger"
       data-info="Its Output would make a feedback loop, so this track plays to the Main track.">Loop: plays to Main</TailLine>] : []),
-    ...(mix ? [<TailLine key="mix" data-mix-tag={t.id} className={cx(!mix.on && "!text-text3")}
+    ...(mix ? [<TailLine key="mix" data-mix-tag={t.id} className={cx(!mix.on && "!text-fg-3")}
       data-info={mix.on ? `In mix group ${mix.name}: its volume, mute, solo and selection move with the group's other tracks.` : `In mix group ${mix.name}, which is off: the track moves on its own.`}>
       Mix group: {mix.name}{mix.on ? "" : " (off)"}</TailLine>] : []),
     ...(vca?.vca ? [<TailLine key="vca" data-vca-tag={t.id} data-info={`Follows ${vca.name}: its fader, mute and solo move this track too.`}>VCA: {vca.name}</TailLine>] : []),
@@ -450,7 +450,7 @@ const TrackRow = memo(function TrackRow({ r, t, grab, dragging, auto }: { r: Row
       <Icon name="lock" />Protected by {t.protect.name}</TailLine>] : []),
   ];
   return (
-    <div className={cx(th, "border-line select-none", t.mute && "muted", t.off && "inactive", dragging && "opacity-50", app.selectedTracks().includes(t.id) ? "selected bg-seg" : "bg-panel hover:bg-[color-mix(in_srgb,var(--color-panel),white_3%)]",
+    <div className={cx(th, "border-edge select-none", t.mute && "muted", t.off && "inactive", dragging && "opacity-50", app.selectedTracks().includes(t.id) ? "selected bg-fill-2-solid" : "bg-fill-2-solid hover:bg-[color-mix(in_srgb,var(--color-fill-2),white_3%)]",
       over && "shadow-[inset_0_0_0_1px_var(--color-accent)]")}
       data-track={t.id} style={{ top: r.y, height: r.h }}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-height-grip], [data-insert]")) act.selectTrack(t.id, e.metaKey || e.ctrlKey ? "toggle" : e.shiftKey ? "extend" : undefined); }}
@@ -469,13 +469,13 @@ const TrackRow = memo(function TrackRow({ r, t, grab, dragging, auto }: { r: Row
         <div ref={nameRef} className="min-h-[18px] flex-none flex items-start gap-x-1 min-w-0">
           <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-1 gap-y-0.5">
             {t.group && (
-              <Button className="fold size-4 border-0 p-0 bg-transparent text-text2 grid place-items-center" data-group-fold={t.id}
+              <Button className="fold size-4 border-0 p-0 bg-transparent text-fg-2 grid place-items-center" data-group-fold={t.id}
                 aria-expanded={groupOpen} aria-label={groupOpen ? "Close group" : "Open group"} onPress={() => act.foldGroup(t.id)}>
                 <Icon name="chevron" className={cx("transition-transform duration-150", !groupOpen && "-rotate-90")} />
               </Button>
             )}
             {t.lanes.length > 0 && (
-              <Button className="fold size-4 border-0 p-0 bg-transparent text-text2 grid place-items-center" data-fold={t.id}
+              <Button className="fold size-4 border-0 p-0 bg-transparent text-fg-2 grid place-items-center" data-fold={t.id}
                 aria-expanded={!folded} aria-label={folded ? "Show takes" : "Hide takes"} onPress={() => act.fold(t.id)}>
                 <Icon name="chevron" className={cx("transition-transform duration-150", folded && "-rotate-90")} />
               </Button>
@@ -491,31 +491,31 @@ const TrackRow = memo(function TrackRow({ r, t, grab, dragging, auto }: { r: Row
                 }
                 app.ui.bump();
               }} />
-              : <span className={cx("name text-sm leading-[14px] font-medium shrink-0 max-w-full line-clamp-2 [overflow-wrap:anywhere]", (t.mute || t.off) && "text-text3")} data-rename={t.id}
+              : <span className={cx("name text-sm leading-[14px] font-medium shrink-0 max-w-full line-clamp-2 [overflow-wrap:anywhere]", (t.mute || t.off) && "text-fg-3")} data-rename={t.id}
                 data-info="Double-click to rename" onDoubleClick={() => { if (canEdit()) setRenaming(true); }}>{nameBreaks(t.name)}</span>}
-            {t.lanes.length > 0 && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap">{t.lanes.length} take{t.lanes.length === 1 ? "" : "s"}</span>}
-            {(t.group || t.vca) && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-group-count={t.id}>{t.vca ? "VCA · " : ""}{memberCount} track{memberCount === 1 ? "" : "s"}</span>}
+            {t.lanes.length > 0 && <span className="chip text-micro bg-fill-3 rounded-1 px-1.5 py-px whitespace-nowrap">{t.lanes.length} take{t.lanes.length === 1 ? "" : "s"}</span>}
+            {(t.group || t.vca) && <span className="chip text-micro bg-fill-3 rounded-1 px-1.5 py-px whitespace-nowrap" data-group-count={t.id}>{t.vca ? "VCA · " : ""}{memberCount} track{memberCount === 1 ? "" : "s"}</span>}
             {/* Pro Tools' timebase (Leo 2026-10-28): a Time track keeps its clips at their time when the tempo changes. */}
             {/* Pro Tools' Make Inactive: the header greys out; the chip says why it's silent. */}
-            {t.off && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap text-text2" data-inactive={t.id}
+            {t.off && <span className="chip text-micro bg-fill-3 rounded-1 px-1.5 py-px whitespace-nowrap text-fg-2" data-inactive={t.id}
               data-info="Inactive: plays nothing and its plug-ins don't run, for everyone · right-click the header: Make Active">Inactive</span>}
             {/* Something an agent added and is still building (Leo 2026-11-30): quiet for you until it's done. */}
             {(() => {
               const h = heldBy(st, t.id);
               if (!h) return null;
               const who = h.slice(2), track = h.startsWith("t:");
-              return <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px text-text2" data-held={t.id}
+              return <span className="chip text-micro bg-fill-3 rounded-1 px-1.5 py-px text-fg-2" data-held={t.id}
                 data-info={track ? `New from ${who}: muted for you while ${who} works on it, back on when it's done` : `A plug-in ${who} added: off for you while ${who} works on it, on when it's done`}>
                 {track ? `Muted while ${who} works` : `New plug-in off while ${who} works`}</span>;
             })()}
             {/* MIDI and audio tracks hold different clips (Leo 2026-11-28): the chip says which this is. */}
-            {t.midi && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-midi-track={t.id}
+            {t.midi && <span className="chip text-micro bg-fill-3 rounded-1 px-1.5 py-px whitespace-nowrap" data-midi-track={t.id}
               data-info="MIDI track: holds MIDI clips (notes) and plays them through its instrument · audio goes on audio tracks">MIDI</span>}
-            {t.timebase === "time" && <span className="timebase chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-timebase={t.id}
+            {t.timebase === "time" && <span className="timebase chip text-micro bg-fill-3 rounded-1 px-1.5 py-px whitespace-nowrap" data-timebase={t.id}
               data-info="Time track: clips and automation stay at their time when the tempo changes · right-click the header to change the timebase">Time</span>}
           </div>
           {/* MIDI tracks too (pick 1): an armed MIDI track records and plays what a controller plays. */}
-          {RECORDING && <ToggleButton className={cx(tb, "arm text-red data-selected:bg-red data-selected:text-white !rounded-1")} data-arm={t.id} isSelected={st.armed === t.id}
+          {RECORDING && <ToggleButton className={cx(tb, "arm text-danger data-selected:bg-danger data-selected:text-white !rounded-1")} data-arm={t.id} isSelected={st.armed === t.id}
             aria-label={`Arm ${t.name} for recording`} isDisabled={!canEdit()} onChange={() => act.arm(t.id)}>
             <Icon name="arm" />
           </ToggleButton>}
@@ -547,7 +547,7 @@ export function RenameField({ name, onDone }: { name: string; onDone: (name: str
   const { ref, early } = useTypingFocus<HTMLInputElement>();
   return (
     <input ref={ref} value={v} aria-label="Track name" onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()}
-      className="w-[140px] text-sm font-medium bg-lane border-0 rounded-1 outline-none shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]"
+      className="w-[140px] text-sm font-medium bg-page border-0 rounded-1 outline-none shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]"
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.key === "Enter") finish(true);

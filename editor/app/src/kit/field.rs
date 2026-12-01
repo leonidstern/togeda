@@ -40,6 +40,8 @@ pub struct TextField {
     focus_handle: FocusHandle,
     pub content: SharedString,
     pub placeholder: SharedString,
+    /// A glyph before the text (the search field's magnifier).
+    pub lead: Option<SharedString>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -512,7 +514,7 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), theme::c(theme::TEXT3))
+            (input.placeholder.clone(), theme::c(theme::FG_3))
         } else {
             (content, style.color)
         };
@@ -643,6 +645,7 @@ impl TextField {
             focus_handle: cx.focus_handle(),
             content: "".into(),
             placeholder: placeholder.into(),
+            lead: None,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -726,12 +729,13 @@ impl Render for TextField {
             .w_full()
             .px(px(8.))
             .rounded(px(theme::R2))
-            .bg(theme::c(theme::LANE))
+            .bg(theme::c(theme::PAGE))
             .border_1()
-            .border_color(theme::c(if focused { theme::ACCENT } else { theme::SEG }))
-            .text_color(theme::c(theme::TEXT))
+            .border_color(theme::c(if focused { theme::ACCENT } else { theme::FILL_2 }))
+            .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_BASE))
             .line_height(px(18.))
+            .when_some(self.lead.clone(), |d, g| d.gap(px(6.)).child(div().flex_none().text_color(theme::c(theme::FG_3)).child(g)))
             .child(TextElement { input: cx.entity() })
     }
 }

@@ -57,18 +57,18 @@ impl RenderOnce for Menu {
             .min_w(px(self.min_w))
             .p(px(4.))
             .rounded(px(theme::R2))
-            .bg(theme::c(theme::PANEL))
+            .bg(theme::c(theme::FLOAT))
             .border_1()
             .border_color(theme::ca(theme::WHITE, 0.1))
-            .shadow_lg()
+            .shadow(theme::shadow_pop())
             .text_size(px(theme::T_BASE))
-            .text_color(theme::c(theme::TEXT))
+            .text_color(theme::c(theme::FG))
             .when_some(close.clone(), |d, f| d.on_mouse_down_out(move |_, w, cx| f(w, cx)))
             .children(self.items.into_iter().enumerate().map(move |(i, it)| match it {
-                MenuItem::Divider => div().my(px(4.)).h(px(1.)).bg(theme::c(theme::SEG)).into_any_element(),
+                MenuItem::Divider => div().my(px(4.)).h(px(1.)).bg(theme::c(theme::FILL_2)).into_any_element(),
                 MenuItem::Heading(t) => div()
                     .px(px(8.)).pt(px(4.)).pb(px(2.))
-                    .text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3))
+                    .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3))
                     .child(t).into_any_element(),
                 MenuItem::Item { label, key, checked, disabled, act } => {
                     let close = close.clone();
@@ -77,7 +77,7 @@ impl RenderOnce for Menu {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .h(px(theme::H_SEG))
+                        .h(px(super::seg::SEG_ITEM))
                         .px(px(8.))
                         .rounded(px(theme::R1))
                         .when(disabled, |d| d.opacity(0.4))
@@ -90,7 +90,7 @@ impl RenderOnce for Menu {
                         })
                         .child(div().w(px(12.)).child(if checked { "✓" } else { "" }))
                         .child(div().flex_1().child(label))
-                        .when_some(key, |d, k| d.child(div().text_color(theme::c(theme::TEXT3)).child(k)))
+                        .when_some(key, |d, k| d.child(div().text_color(theme::c(theme::FG_3)).child(k)))
                         .into_any_element()
                 }
             }))

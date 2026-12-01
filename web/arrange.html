@@ -13,12 +13,12 @@
   <body class="h-full overflow-hidden select-none leading-[1.3] tabular-nums">
     <div id="root" class="h-full flex flex-col"></div>
     <!-- Shown from the first moment until the canvas and engine are ready (src/arrange/boot.ts loads the app; main.tsx removes it). -->
-    <div id="boot" role="status" class="fixed inset-0 z-[100] grid place-content-center justify-items-center gap-2.5 bg-lane">
+    <div id="boot" role="status" class="fixed inset-0 z-[100] grid place-content-center justify-items-center gap-2.5 bg-page">
       <svg viewBox="-4 0 28 20" width="104" height="74.2857" aria-hidden="true"></svg>
-      <span class="text-sm text-text3">Opening the project</span>
+      <span class="text-sm text-fg-3">Opening the project</span>
       <!-- In the Mac app: the project's plug-ins loading (src/arrange/openWait.ts), as ui/ProjectLoader.tsx. -->
-      <span data-progress class="text-xs text-text3"></span>
-      <div data-bar class="h-0.5 w-40 rounded-[1px] bg-seg" style="visibility: hidden"><div class="h-full rounded-[1px] bg-text3"></div></div>
+      <span data-progress class="text-xs text-fg-3"></span>
+      <div data-bar class="h-0.5 w-40 rounded-[1px] bg-fill-2" style="visibility: hidden"><div class="h-full rounded-[1px] bg-fg-3"></div></div>
     </div>
     <script type="module" src="/src/arrange/boot.ts"></script>
   </body>
