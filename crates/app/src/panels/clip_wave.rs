@@ -8,6 +8,7 @@
 use super::state::Doc;
 use crate::kit::menu::{self, MenuItem};
 use crate::kit::{theme, toggle};
+use editor_core::gain_env as ge;
 use editor_core::warp_view::{self as wv, Geo};
 use gpui::{
     Bounds, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
@@ -30,7 +31,21 @@ const COL_STEP: f32 = 2.0;
 #[derive(Clone, Copy, Debug)]
 struct Drag { i: usize, beat: f64, x0: f32, moved: bool }
 
+/// What a press on the waveform grabbed besides a warp marker: a gain point, the gain line, a fade's handle or its
+/// curve diamond (with the shape's value when the press began).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind { Pt(usize), Line, Fade(bool), Curve(bool, f64) }
+#[derive(Clone, Copy, Debug)]
+struct Grab { kind: Kind, x0: f32, y0: f32, moved: bool }
+
 pub struct WavePane {
+    /// A gain or fade gesture in progress and what it has so far (the clip's own until it ends).
+    grab: Option<Grab>,
+    draft_gp: Option<Vec<ge::Pt>>,
+    draft_gain: Option<f64>,
+    draft_fades: Option<cp::Fades>,
+    /// The picked gain point (Delete removes it).
+    pt: Option<usize>,
     doc: Entity<Doc>,
     clip: Option<String>,
     peaks: Arc<Mutex<HashMap<String, project::Peaks>>>,
@@ -58,7 +73,7 @@ struct Ctx { clip: Arc<Clip>, rate: f64, bpm: f64, src: f64 }
 impl WavePane {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
         cx.observe(&doc, |this, _, cx| { this.want_hits(cx); cx.notify(); }).detach();
-        WavePane { doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new() }
+        WavePane { grab: None, draft_gp: None, draft_gain: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new() }
     }
     pub fn set_live(&mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) { self.live = Some(live); self.want_hits(cx); }
     /// Asks the app for the shown warped clip's hits once (never blocks; no hits yet draws and snaps as before).
@@ -81,7 +96,7 @@ impl WavePane {
     fn hits_of(&self, clip: &Clip) -> Arc<Vec<f64>> { clip.blob.as_ref().and_then(|b| self.hits.get(b)).cloned().unwrap_or_default() }
     pub fn set_peaks(&mut self, peaks: Arc<Mutex<HashMap<String, project::Peaks>>>) { self.peaks = peaks; }
     pub fn set_clip(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        if self.clip != id { self.clip = id; self.picked = None; self.drag = None; self.draft = None; self.want_hits(cx); cx.notify(); }
+        if self.clip != id { self.clip = id; self.pt = None; (self.grab, self.draft_gp, self.draft_gain, self.draft_fades) = (None, None, None, None); self.picked = None; self.drag = None; self.draft = None; self.want_hits(cx); cx.notify(); }
     }
 
     fn ctx(&self, cx: &gpui::App) -> Option<Ctx> {
@@ -106,14 +121,112 @@ impl WavePane {
         self.doc.update(cx, |d, cx| d.write(name, cx, move |e| e.set_warp_markers(&id, &next, src)));
     }
 
+
+    /// The pane's geometry for a clip (the waveform runs from `top` to `bottom`).
+    fn lay<'a>(&self, c: &'a Ctx) -> (WarpMap<'a>, Geo, f32, f32) {
+        let wb = c.clip.wb.unwrap_or(c.bpm);
+        let none: &[WarpMarker] = &[];
+        let map = WarpMap::new(if is_warped(&c.clip) { &c.clip.wm } else { none }, wb, c.rate);
+        let g = Geo::of(&map, &c.clip.span, self.width());
+        (map, g, RULER + 4.0, self.placed.get().3 - 4.0)
+    }
+    fn fades(&self, c: &Ctx) -> cp::Fades { cp::fades_of(&c.clip, c.src.is_finite().then_some(c.src)) }
+    /// What the pointer at (x, y) would grab: fade handles, curve diamonds, gain points, then the gain line.
+    fn grab_at(&self, c: &Ctx, x: f32, y: f32) -> Option<Kind> {
+        let (map, g, top, bottom) = self.lay(c);
+        let (sp, w) = (&c.clip.span, self.width());
+        let f = self.fades(c);
+        let (xin, xout) = (g.x_of_frame(&map, sp.o + f.fin), g.x_of_frame(&map, sp.o + sp.n - f.fout));
+        if (y - top).abs() <= 8.0 && (x - xin).abs() <= 8.0 { return Some(Kind::Fade(true)); }
+        if (y - top).abs() <= 8.0 && (x - xout).abs() <= 8.0 { return Some(Kind::Fade(false)); }
+        for (x0, x1, shape, fade_in) in [(0.0, xin, &f.sin, true), (xout, w, &f.sout, false)] {
+            if x1 - x0 < 20.0 { continue; }
+            let (dx, dy) = ge::diamond(x0, x1, shape, top, bottom);
+            if (x - dx).abs() <= 7.0 && (y - dy).abs() <= 7.0 { return Some(Kind::Curve(fade_in, ge::bend_value(shape))); }
+        }
+        let pts: Vec<(f32, f32)> = c.clip.gp.iter().map(|p| (g.x_of_frame(&map, p.0), ge::y_of(ge::line_db(c.clip.gain_db, &c.clip.gp, p.0), top, bottom))).collect();
+        if let Some(i) = ge::point_at(&pts, x, y) { return Some(Kind::Pt(i)); }
+        let ly = ge::y_of(ge::line_db(c.clip.gain_db, &c.clip.gp, g.frame_at(&map, x)), top, bottom);
+        if (0.0..=w).contains(&x) && (y - ly).abs() <= ge::LINE_PX { return Some(Kind::Line); }
+        None
+    }
+    fn write_fields(&mut self, name: &str, id: &str, f: project::edit::ClipFields, cx: &mut Context<Self>) {
+        let id = id.to_string();
+        self.doc.update(cx, |d, cx| d.write(name, cx, move |e| e.set_clip(&id, f)));
+    }
+    fn grab_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(mut gb) = self.grab else { return };
+        let Some(c) = self.ctx(cx) else { return };
+        let (x, y) = self.local(ev.position);
+        if !gb.moved && (x - gb.x0).abs() < 3.0 && (y - gb.y0).abs() < 3.0 { return; }
+        gb.moved = true;
+        let (map, g, top, bottom) = self.lay(&c);
+        let sp = &c.clip.span;
+        let at = g.frame_at(&map, x);
+        let f = self.fades(&c);
+        match gb.kind {
+            Kind::Pt(i) if i < c.clip.gp.len() => self.draft_gp = Some(ge::moved(c.clip.gain_db, &c.clip.gp, i, at, ge::db_at(y, top, bottom), c.src)),
+            Kind::Line => self.draft_gain = Some((ge::db_at(y, top, bottom) * 10.0).round() / 10.0),
+            Kind::Fade(true) => self.draft_fades = Some(cp::Fades { fin: (at - sp.o).clamp(0.0, sp.n).min(sp.n - f.fout).round(), ..f }),
+            Kind::Fade(false) => self.draft_fades = Some(cp::Fades { fout: (sp.o + sp.n - at).clamp(0.0, sp.n).min(sp.n - f.fin).round(), ..f }),
+            Kind::Curve(fade_in, from) => {
+                let s = ge::bend_of(from, y - gb.y0, ev.modifiers.shift);
+                self.draft_fades = Some(if fade_in { cp::Fades { sin: s, ..f } } else { cp::Fades { sout: s, ..f } });
+            }
+            _ => {}
+        }
+        self.grab = Some(gb);
+        cx.notify();
+    }
+    /// A gain or fade gesture ends: a click on the line adds a point, a drag writes what it made, one Undo step.
+    fn grab_up(&mut self, cx: &mut Context<Self>) {
+        let (gb, gp, gain, fades) = (self.grab.take(), self.draft_gp.take(), self.draft_gain.take(), self.draft_fades.take());
+        let (Some(gb), Some(c)) = (gb, self.ctx(cx)) else { return cx.notify() };
+        let id = c.clip.id.clone();
+        if !gb.moved {
+            match gb.kind {
+                Kind::Pt(i) => self.pt = Some(i),
+                Kind::Line => {
+                    let (map, g, ..) = self.lay(&c);
+                    if let Some(next) = ge::added(c.clip.gain_db, &c.clip.gp, g.frame_at(&map, gb.x0)) {
+                        self.pt = next.iter().position(|p| p.0 == g.frame_at(&map, gb.x0).round());
+                        self.write_fields("Add Gain Point", &id, project::edit::ClipFields { gp: Some(next), ..Default::default() }, cx);
+                    }
+                }
+                _ => {}
+            }
+            return cx.notify();
+        }
+        if let Some(gp) = gp { self.write_fields("Move Gain Point", &id, project::edit::ClipFields { gp: Some(ge::tidy(&gp)), ..Default::default() }, cx); }
+        else if let Some(db) = gain { self.write_fields("Clip Gain", &id, project::edit::ClipFields { gain_db: Some(db), ..Default::default() }, cx); }
+        else if let Some(f) = fades {
+            let name = match gb.kind { Kind::Fade(true) => "Fade In", Kind::Fade(false) => "Fade Out", _ => "Fade Shape" };
+            self.write_fields(name, &id, project::edit::ClipFields { fades: Some(f.value()), ..Default::default() }, cx);
+        }
+        cx.notify();
+    }
+
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         let Some(c) = self.ctx(cx) else { return };
-        if !is_warped(&c.clip) { return; }
+        let (x, y) = self.local(ev.position);
+        if let Some(kind) = self.grab_at(&c, x, y) {
+            // A gain point goes with a double-click or an Option-click; otherwise the press starts a gesture.
+            if let (Kind::Pt(i), true) = (kind, ev.click_count >= 2 || ev.modifiers.alt) {
+                self.pt = None;
+                let id = c.clip.id.clone();
+                self.write_fields("Delete Gain Point", &id, project::edit::ClipFields { gp: Some(ge::removed(&c.clip.gp, i)), ..Default::default() }, cx);
+            } else {
+                self.grab = Some(Grab { kind, x0: x, y0: y, moved: false });
+                if !matches!(kind, Kind::Pt(_)) { self.pt = None; }
+            }
+            return cx.notify();
+        }
+        self.pt = None;
+        if !is_warped(&c.clip) { return cx.notify(); }
         let wb = c.clip.wb.unwrap_or(c.bpm);
         let map = WarpMap::new(&c.clip.wm, wb, c.rate);
         let g = Geo::of(&map, &c.clip.span, self.width());
-        let (x, _) = self.local(ev.position);
         let xs: Vec<f32> = c.clip.wm.iter().map(|m| g.x_of_beat(m.b)).collect();
         let id = c.clip.id.clone();
         if let Some(i) = wv::hit_marker(&xs, x) {
@@ -143,6 +256,7 @@ impl WavePane {
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.grab.is_some() { return self.grab_move(ev, cx); }
         let Some(d) = self.drag else { return self.hover(ev, cx) };
         let Some(c) = self.ctx(cx) else { return };
         if self.base.as_ref() != Some(&c.clip.wm) { self.drag = None; self.draft = None; self.base = None; return cx.notify(); }
@@ -161,7 +275,9 @@ impl WavePane {
 
     /// The resize cursor shows over a marker's line.
     fn hover(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let over = self.ctx(cx).filter(|c| is_warped(&c.clip)).is_some_and(|c| {
+        let (px, py) = self.local(ev.position);
+        let on_gain = self.ctx(cx).is_some_and(|c| self.grab_at(&c, px, py).is_some());
+        let over = on_gain || self.ctx(cx).filter(|c| is_warped(&c.clip)).is_some_and(|c| {
             let map = WarpMap::new(&c.clip.wm, c.clip.wb.unwrap_or(c.bpm), c.rate);
             let g = Geo::of(&map, &c.clip.span, self.width());
             let xs: Vec<f32> = c.clip.wm.iter().map(|m| g.x_of_beat(m.b)).collect();
@@ -170,42 +286,75 @@ impl WavePane {
         if over != self.over { self.over = over; cx.notify(); }
     }
 
-    /// Right-click: Delete Warp Marker (on one), Add Warp Marker (elsewhere), Clear Warp Markers.
+    /// Right-click: Add or Delete Gain Point, Clear Gain Points, and on a warped clip Delete Warp Marker (on one), Add
+    /// Warp Marker (elsewhere) and Clear Warp Markers.
     fn context(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         let Some(c) = self.ctx(cx) else { return };
-        if !is_warped(&c.clip) || !menu::native(cx) { return; }
-        let map = WarpMap::new(&c.clip.wm, c.clip.wb.unwrap_or(c.bpm), c.rate);
-        let g = Geo::of(&map, &c.clip.span, self.width());
-        let (x, _) = self.local(ev.position);
-        let xs: Vec<f32> = c.clip.wm.iter().map(|m| g.x_of_beat(m.b)).collect();
-        let (id, src) = (c.clip.id.clone(), c.src);
+        if !menu::native(cx) { return; }
+        let (map, g, ..) = self.lay(&c);
+        let (x, y) = self.local(ev.position);
         let me: WeakEntity<Self> = cx.entity().downgrade();
-        let base = c.clip.wm.clone();
-        let run = move |name: &'static str, next: Vec<WarpMarker>| {
-            let (me, id, base) = (me.clone(), id.clone(), base.clone());
-            move |_: &mut Window, cx: &mut gpui::App| {
-                me.update(cx, |p, cx| {
-                    // Markers changed while the menu was open (an edit brought in): do nothing rather than undo it.
-                    if p.doc.read(cx).song.clips.iter().find(|c| c.id == id).is_none_or(|c| c.wm != base) { return; }
-                    p.picked = None;
-                    p.write(name, &id, next.clone(), src, cx);
-                    cx.notify();
-                }).ok();
+        let id = c.clip.id.clone();
+        // Gain points: on a point delete it, else add one on the line at the press; Clear drops them all.
+        let gp = c.clip.gp.clone();
+        let gain_run = {
+            let (me, id, base) = (me.clone(), id.clone(), gp.clone());
+            move |name: &'static str, next: Vec<ge::Pt>| {
+                let (me, id, base) = (me.clone(), id.clone(), base.clone());
+                move |_: &mut Window, cx: &mut gpui::App| {
+                    me.update(cx, |p, cx| {
+                        if p.doc.read(cx).song.clips.iter().find(|c| c.id == id).is_none_or(|c| c.gp != base) { return; }
+                        p.pt = None;
+                        p.write_fields(name, &id, project::edit::ClipFields { gp: Some(next.clone()), ..Default::default() }, cx);
+                        cx.notify();
+                    }).ok();
+                }
             }
         };
-        let first = match wv::hit_marker(&xs, x) {
-            Some(i) => MenuItem::new("Delete Warp Marker", run("Delete Warp Marker", wv::removed(&c.clip.wm, i))),
-            None => match wv::added(&c.clip.wm, &map, &c.clip.span, wv::snap_to_hit(&self.hits_of(&c.clip), &g, &map, &c.clip.span, x), c.src) {
-                Some(next) => MenuItem::new("Add Warp Marker", run("Add Warp Marker", next)),
-                None => MenuItem::new("Add Warp Marker", |_, _| {}).disabled(true),
+        let mut items = vec![];
+        items.push(match self.grab_at(&c, x, y) {
+            Some(Kind::Pt(i)) => MenuItem::new("Delete Gain Point", gain_run("Delete Gain Point", ge::removed(&gp, i))),
+            _ => match ge::added(c.clip.gain_db, &gp, g.frame_at(&map, x)) {
+                Some(next) => MenuItem::new("Add Gain Point", gain_run("Add Gain Point", next)),
+                None => MenuItem::new("Add Gain Point", |_, _| {}).disabled(true),
             },
-        };
-        let clear = MenuItem::new("Clear Warp Markers", run("Clear Warp Markers", vec![])).disabled(c.clip.wm.is_empty());
-        menu::pop(vec![first, MenuItem::Divider, clear], ev.position, window, cx, |_, _| {});
+        });
+        items.push(MenuItem::new("Clear Gain Points", gain_run("Clear Gain Points", vec![])).disabled(gp.is_empty()));
+        if is_warped(&c.clip) {
+            let xs: Vec<f32> = c.clip.wm.iter().map(|m| g.x_of_beat(m.b)).collect();
+            let src = c.src;
+            let base = c.clip.wm.clone();
+            let run = {
+                let (me, id) = (me.clone(), id.clone());
+                move |name: &'static str, next: Vec<WarpMarker>| {
+                    let (me, id, base) = (me.clone(), id.clone(), base.clone());
+                    move |_: &mut Window, cx: &mut gpui::App| {
+                        me.update(cx, |p, cx| {
+                            // Markers changed while the menu was open (an edit brought in): do nothing rather than undo it.
+                            if p.doc.read(cx).song.clips.iter().find(|c| c.id == id).is_none_or(|c| c.wm != base) { return; }
+                            p.picked = None;
+                            p.write(name, &id, next.clone(), src, cx);
+                            cx.notify();
+                        }).ok();
+                    }
+                }
+            };
+            items.push(MenuItem::Divider);
+            items.push(match wv::hit_marker(&xs, x) {
+                Some(i) => MenuItem::new("Delete Warp Marker", run("Delete Warp Marker", wv::removed(&c.clip.wm, i))),
+                None => match wv::added(&c.clip.wm, &map, &c.clip.span, wv::snap_to_hit(&self.hits_of(&c.clip), &g, &map, &c.clip.span, x), c.src) {
+                    Some(next) => MenuItem::new("Add Warp Marker", run("Add Warp Marker", next)),
+                    None => MenuItem::new("Add Warp Marker", |_, _| {}).disabled(true),
+                },
+            });
+            items.push(MenuItem::new("Clear Warp Markers", run("Clear Warp Markers", vec![])).disabled(c.clip.wm.is_empty()));
+        }
+        menu::pop(items, ev.position, window, cx, |_, _| {});
     }
 
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.grab.is_some() { return self.grab_up(cx); }
         let (drag, draft, base) = (self.drag.take(), self.draft.take(), self.base.take());
         let (Some(d), Some(next), Some(c)) = (drag, draft, self.ctx(cx)) else { return cx.notify() };
         if base.as_ref() == Some(&c.clip.wm) && d.moved && next != c.clip.wm { let id = c.clip.id.clone(); self.write("Move Warp Marker", &id, next, c.src, cx); }
@@ -214,6 +363,14 @@ impl WavePane {
 
     fn key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         match ev.keystroke.key.as_str() {
+            "delete" | "backspace" if self.pt.is_some() => {
+                let (Some(c), Some(i)) = (self.ctx(cx), self.pt.take()) else { return };
+                if i >= c.clip.gp.len() { return; }
+                let id = c.clip.id.clone();
+                self.write_fields("Delete Gain Point", &id, project::edit::ClipFields { gp: Some(ge::removed(&c.clip.gp, i)), ..Default::default() }, cx);
+                cx.stop_propagation();
+            }
+            "escape" if self.grab.is_some() => { (self.grab, self.draft_gp, self.draft_gain, self.draft_fades) = (None, None, None, None); cx.notify(); cx.stop_propagation(); }
             "delete" | "backspace" => {
                 let (Some(c), Some(f)) = (self.ctx(cx), self.picked) else { return };
                 let Some(i) = c.clip.wm.iter().position(|m| m.f == f) else { return };
@@ -242,6 +399,9 @@ struct Frame {
     /// The clip's color (its own, else its track's), its gain, and the tempo map the ruler's bar lines come from.
     color: u32,
     gain_db: f64,
+    gp: Vec<ge::Pt>,
+    fades: cp::Fades,
+    pt: Option<usize>,
     tempo: Option<project::tempo::TempoMap>,
 }
 
@@ -288,10 +448,10 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
         Some(pk) => {
             let k = pk.rate as f64 / f.rate;
             let n = (w / COL_STEP).ceil() as usize;
-            let gain = 10f64.powf(f.gain_db / 20.0) as f32;
             for i in 0..n {
                 let x = i as f32 * COL_STEP;
                 let (a, z) = (g.frame_at(&map, x), g.frame_at(&map, x + COL_STEP));
+                let gain = 10f64.powf(ge::line_db(f.gain_db, &f.gp, (a + z) * 0.5) / 20.0) as f32;
                 let (lo, hi) = (a.min(z).max(0.0), a.max(z).max(0.0));
                 let (mn, mx) = pk.columns((lo * k) as u64, ((hi - lo) * k).max(1.0), 1)[0];
                 let (mn, mx) = ((mn * gain).max(-1.0), (mx * gain).min(1.0));
@@ -302,11 +462,52 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
         None => toggle::text(window, cx, if f.clip.blob.is_some() { "Loading audio…" } else { "No audio" }, ox + w * 0.5, oy + mid - 6.0, theme::T_SM, ink, TextAlign::Center, false),
     }
     drop(peaks);
-    // Clip gain: a dashed line and its value.
-    let gy = (bottom - ((f.gain_db.clamp(cp::GAIN_MIN, cp::GAIN_MAX) - cp::GAIN_MIN) / (cp::GAIN_MAX - cp::GAIN_MIN)) as f32 * (bottom - top)).round();
+    // Fades: the part a fade quiets shaded, its curve as a line, handles on the top corners, a diamond in the middle.
+    let sp = &f.clip.span;
+    let (xin, xout) = (g.x_of_frame(&map, sp.o + f.fades.fin).clamp(0.0, w), g.x_of_frame(&map, sp.o + sp.n - f.fades.fout).clamp(0.0, w));
+    let shade = gpui::Hsla { a: 0.45, ..ink };
+    for (x0, x1, shape, rising) in [(0.0, xin, &f.fades.sin, true), (xout, w, &f.fades.sout, false)] {
+        if x1 - x0 < 1.0 { continue; }
+        let mut x = x0;
+        while x < x1 {
+            let u = ((x + COL_STEP * 0.5 - x0) / (x1 - x0)).clamp(0.0, 1.0) as f64;
+            let gn = shape.gain(if rising { u } else { 1.0 - u }) as f32;
+            let cy = bottom - gn * (bottom - top);
+            quad(window, x, top, COL_STEP.min(x1 - x), cy - top, shade);
+            quad(window, x, cy, COL_STEP.min(x1 - x), 1.0, gpui::Hsla { a: 0.9, ..theme::c(theme::FG) });
+            x += COL_STEP;
+        }
+        if x1 - x0 >= 20.0 {
+            let (dx, dy) = ge::diamond(x0, x1, shape, top, bottom);
+            for r in -3i32..=3 {
+                let half = 3 - r.abs();
+                quad(window, dx - half as f32, dy + r as f32, 2.0 * half as f32 + 1.0, 1.0, theme::c(theme::FG));
+            }
+        }
+    }
+    for hx in [xin, xout] { quad(window, (hx - 3.0).clamp(0.0, w - 6.0), top - 3.0, 6.0, 6.0, theme::c(theme::FG)); }
+    // Clip gain: a dashed line (through its points) and its value.
+    let line_y = |fr: f64| ge::y_of(ge::line_db(f.gain_db, &f.gp, fr), top, bottom).round();
     let mut x = 0.0;
-    while x < w { quad(window, x, gy, 4.0f32.min(w - x), 1.0, gpui::Hsla { a: 0.7, ..theme::c(theme::FG) }); x += 7.0; }
-    let label = format!("Gain {}{:.1} dB", if f.gain_db > 0.0 { "+" } else if f.gain_db < 0.0 { "−" } else { "" }, f.gain_db.abs());
+    let mut prev = line_y(g.frame_at(&map, 0.0));
+    let mut i = 0;
+    while x < w {
+        let y1 = line_y(g.frame_at(&map, x + COL_STEP));
+        if i % 4 < 2 { quad(window, x, prev.min(y1), COL_STEP, (prev - y1).abs() + 1.0, gpui::Hsla { a: 0.8, ..theme::c(theme::FG) }); }
+        prev = y1;
+        x += COL_STEP;
+        i += 1;
+    }
+    for (k, p) in f.gp.iter().enumerate() {
+        let (px_, py_) = (g.x_of_frame(&map, p.0).round(), line_y(p.0));
+        if !(-4.0..=w + 4.0).contains(&px_) { continue; }
+        let c = if f.pt == Some(k) { theme::c(theme::WARNING) } else { theme::c(theme::FG) };
+        quad(window, px_ - 3.0, py_ - 3.0, 7.0, 7.0, c);
+        quad(window, px_ - 2.0, py_ - 2.0, 5.0, 5.0, gpui::Hsla { a: 0.9, ..col });
+    }
+    let gy = line_y(g.frame_at(&map, w * 0.5)).max(top).min(bottom);
+    let label = format!("Gain {}{:.1} dB{}", if f.gain_db > 0.0 { "+" } else if f.gain_db < 0.0 { "−" } else { "" }, f.gain_db.abs(),
+        if f.gp.is_empty() { String::new() } else { format!(" · {} point{}", f.gp.len(), if f.gp.len() == 1 { "" } else { "s" }) });
     let ly = (gy - 18.0).clamp(top + 2.0, bottom - 16.0);
     quad(window, 8.0, ly, 6.0 * label.chars().count() as f32 + 10.0, 15.0, gpui::Hsla { a: 0.85, ..theme::c(theme::PAGE) });
     toggle::text(window, cx, &label, ox + 13.0, oy + ly + 2.0, theme::T_XS, theme::c(theme::FG), TextAlign::Left, false);
@@ -350,9 +551,10 @@ impl Render for WavePane {
             let track = d.song.tracks.iter().find(|t| t.id == c.clip.span.t);
             (project::PALETTE[c.clip.color.or(track.map(|t| t.color)).unwrap_or(0).rem_euclid(12) as usize], d.song.tempo.clone())
         };
-        let gain_db = c.clip.gain_db;
+        let gain_db = self.draft_gain.unwrap_or(c.clip.gain_db);
+        let fades = self.draft_fades.clone().unwrap_or_else(|| self.fades(&c));
         let frame = Frame {
-            color, gain_db, tempo,
+            color, gain_db, tempo, fades, pt: self.pt, gp: self.draft_gp.clone().unwrap_or_else(|| c.clip.gp.clone()),
             wm: self.draft.clone().unwrap_or_else(|| c.clip.wm.clone()),
             clip: c.clip, picked: self.picked, rate: c.rate, bpm: c.bpm, warped, peaks: self.peaks.clone(), hits,
         };
@@ -365,7 +567,7 @@ impl Render for WavePane {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
-            .when(self.drag.is_some() || self.over, |d| d.cursor_ew_resize())
+            .when(self.drag.is_some() || self.grab.is_some() || self.over, |d| d.cursor_ew_resize())
             .child(
                 canvas(
                     move |b: Bounds<Pixels>, _, _| { placed.set((f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height))); },
