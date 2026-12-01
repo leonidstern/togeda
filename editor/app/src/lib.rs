@@ -11,6 +11,7 @@ pub mod prefs;
 pub mod import;
 pub mod lanes;
 pub mod picture;
+pub mod picture_mount;
 pub mod roll;
 pub mod collab;
 pub mod agents;

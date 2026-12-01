@@ -170,6 +170,9 @@ struct Timeline {
     launch_drag: Option<LaunchDrag>,
     /// Automation lanes drawn over the clips: pointer, keys and the header picker (lanes/).
     lanes: Entity<Lanes>,
+    /// The picture window (View › Picture): the project's video in its Picture folder, under the playhead.
+    picture: Option<Entity<gpui_timeline::picture::PictureView>>,
+    picture_on: bool,
 }
 
 impl Timeline {
@@ -217,6 +220,37 @@ impl Timeline {
         }).detach();
     }
     /// Shows or hides the clip launcher.
+    /// Shows or hides the picture; the first time it finds the video in the project folder and opens it.
+    fn toggle_picture(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        self.picture_on = !self.picture_on;
+        if self.picture_on && self.picture.is_none() {
+            let (folder, name, at) = {
+                let d = doc.read(cx);
+                (d.folder(), d.song.picture.video.as_ref().and_then(|v| v["name"].as_str().map(str::to_string)), d.song.picture.at)
+            };
+            let status = |m: String| *self.shared.status.lock().unwrap() = m;
+            match gpui_timeline::picture_mount::find_picture(&folder, name.as_deref()) {
+                None => { self.picture_on = false; status("No picture in this project's Picture folder".into()); }
+                Some(path) => match togeda_video::open_native(&path) {
+                    Ok(src) => self.picture = Some(gpui_timeline::picture::mount(cx, src, at)),
+                    Err(e) => { self.picture_on = false; status(format!("Can't open the picture: {e}")); }
+                },
+            }
+        }
+        cx.notify();
+    }
+    /// Feeds the picture the clock and its pins (called each render while it shows).
+    fn feed_picture(&mut self, secs: f64, cx: &mut Context<Self>) {
+        let (Some(pv), Some(doc)) = (self.picture.clone(), self.doc.clone()) else { return };
+        let playing = self.want_playing;
+        let pins = {
+            let d = doc.read(cx);
+            let info = pv.read(cx).model().info().clone();
+            gpui_timeline::picture_mount::pins_of(&d.editor().threads(), &info, d.song.tempo.as_ref().map_or(120.0, |_| self.data.project.bpm), pv.read(cx).model().offset)
+        };
+        pv.update(cx, |p, cx| { p.set_position(secs, playing, cx); p.set_pins(pins, cx); });
+    }
     fn toggle_launcher(&mut self, cx: &mut Context<Self>) {
         self.launcher_on = !self.launcher_on && self.doc.is_some();
         gpui_timeline::prefs::set("launcher", self.launcher_on.into()); // per person, like the web's togeda.launcher
@@ -686,6 +720,7 @@ impl Render for Timeline {
             window.request_animation_frame();
         }
 
+        if self.picture_on { let secs = self.view.playhead * 60.0 / self.data.project.bpm.max(1.0); self.feed_picture(secs, cx); }
         self.fit_launcher(cx);
         if self.launcher_on && live.is_none() { self.feed_mix(false, cx); } // the playhead for launches without the app
         if self.launcher_on && self.mix.read(cx).launcher.active() { window.request_animation_frame(); }
@@ -761,6 +796,13 @@ impl Render for Timeline {
                     .child(div().flex_none().whitespace_nowrap().font_weight(FontWeight::MEDIUM).child(pos))
                     .child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(meter))
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(status))
+                    .when(self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()), |d| d.child(
+                        div().id("picture").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
+                            .bg(theme::c(if self.picture_on { theme::ACCENT } else { theme::FILL_3 }))
+                            .text_color(theme::c(if self.picture_on { theme::WHITE } else { theme::FG }))
+                            .child("Picture")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_picture(cx))),
+                    ))
                     .when(self.doc.is_some(), |d| d.child(
                         // View › Show Clip Launcher on the web: lit while it shows.
                         div().id("clip-launcher").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
@@ -781,6 +823,9 @@ impl Render for Timeline {
                             }))
                     })
             )
+            .when_some(self.picture.clone().filter(|_| self.picture_on), |d, pv| {
+                d.child(div().h(theme::sp(70.)).flex_none().border_b_1().border_color(theme::c(theme::EDGE)).child(pv))
+            })
             .child(
                 div()
                     .flex_1()
@@ -1235,6 +1280,8 @@ fn main() -> anyhow::Result<()> {
                         patch: Default::default(),
                         knob: None,
                         launcher_on: gpui_timeline::prefs::get_bool("launcher").unwrap_or(false),
+                        picture: None,
+                        picture_on: false,
                         launch_first: 0,
                         launch_drag: None,
                         lanes,
