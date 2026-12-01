@@ -3,6 +3,8 @@
 //! ruler moves the playhead. Editing (edit.rs, through `project::edit::Editor`): click selects (Shift adds), the name bar
 //! drags clips (snap to grid, Cmd frees it, across tracks, Option copies), edges trim, S splits at the playhead, Delete
 //! removes, Cmd+Z / Cmd+Shift+Z undo and redo; every edit resends the snapshot and saves the .togeda.
+//! Tab switches to the Session View (clip launcher and mixer, session_view/ and mixer/): while it shows, the project's
+//! `Editor` moves into its `Doc`, so both views keep one Editor and one Undo; its writes save and resend as edits here.
 //! Usage: gpui-timeline [project folder | file.togeda | synthetic:TxC] [--app-data DIR] [--no-app] [--play]
 //!                      [--seconds N] [--media DIR]
 //!        gpui-timeline --check <project> [--app-data DIR] [--seconds N]   (no window: connect, play, print)
@@ -17,7 +19,10 @@ use gpui::{
 };
 use gpui_platform::application;
 use gpui_timeline::edit::{self, DragSpec, EditDoc, Hit, Plan, Zone};
+use gpui_timeline::mixer::{Mix, MixEvent, playback};
+use gpui_timeline::panels::state::{Doc, DocEvent};
 use gpui_timeline::session::{self, Live, Opened};
+use gpui_timeline::session_view::SessionView;
 use project::{Peaks, Project};
 use std::{
     collections::{HashMap, HashSet},
@@ -103,6 +108,11 @@ struct Timeline {
     doc: Option<EditDoc>,
     sel: Vec<String>,
     drag: Option<Drag>,
+    /// This person's mix (solo, launches, meters) and, once Tab showed it, the Session View with its `Doc`.
+    mix: gpui::Entity<Mix>,
+    patch: playback::Patch,
+    sv: Option<(gpui::Entity<Doc>, gpui::Entity<SessionView>)>,
+    in_session: bool,
 }
 
 impl Timeline {
@@ -153,7 +163,8 @@ impl Timeline {
         self.sel.retain(|id| have.contains(id.as_str()));
         let mut note = String::new();
         if let Some(l) = self.shared.live.lock().unwrap().clone() {
-            match l.resend(&song, &tl) {
+            let patch = self.patch.clone();
+            match l.resend_with(&song, &tl, |i| patch.apply(i)) {
                 Ok(n) => note = format!(", snapshot {n} bytes sent"),
                 Err(e) => note = format!(", snapshot not sent: {e}"),
             }
@@ -254,6 +265,70 @@ impl Timeline {
         }
         ov
     }
+    /// Runs `f` with the Editor back in `self.doc` (it sits in the Session View's `Doc` while that shows).
+    fn with_editor<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Self, &mut Context<Self>) -> R) -> R {
+        let swap = |this: &mut Self, cx: &mut Context<Self>| {
+            if let (true, Some((doc, _)), Some(ed)) = (this.in_session, this.sv.as_ref(), this.doc.as_mut()) {
+                doc.update(cx, |d, _| std::mem::swap(&mut d.editor, &mut ed.ed));
+            }
+        };
+        swap(self, cx);
+        let r = f(self, cx);
+        swap(self, cx);
+        r
+    }
+    /// Tab: the Session View in place of the timeline, and back.
+    fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ed) = self.doc.as_mut() else {
+            *self.shared.status.lock().unwrap() = "Session View needs a project file".into();
+            return;
+        };
+        if self.sv.is_none() {
+            let blank = project::edit::Editor::new(loro::LoroDoc::new(), None, "gpui", project::edit::Env::real());
+            let doc = cx.new(|_| Doc::new(blank, ed.path.clone(), "gpui".into()));
+            cx.subscribe(&doc, |this: &mut Self, _, ev: &DocEvent, cx| {
+                if matches!(ev, DocEvent::Changed) && this.in_session {
+                    this.with_editor(cx, |this, _| this.refresh("Session View"));
+                }
+            })
+            .detach();
+            let mix = self.mix.clone();
+            let view = cx.new(|cx| SessionView::new(doc.clone(), mix, cx));
+            self.sv = Some((doc, view));
+        }
+        let (doc, view) = self.sv.clone().unwrap();
+        let ed = self.doc.as_mut().unwrap();
+        doc.update(cx, |d, cx| {
+            std::mem::swap(&mut d.editor, &mut ed.ed);
+            d.song = d.editor.song();
+            cx.notify();
+        });
+        self.in_session = !self.in_session;
+        if self.in_session {
+            let f = view.read(cx).focus_handle().clone();
+            window.focus(&f, cx);
+        } else {
+            self.drag = None;
+            window.focus(&self.focus, cx);
+        }
+    }
+    /// Solo or launches changed: send the snapshot with this person's mix.
+    fn on_mix(&mut self, mix: gpui::Entity<Mix>, ev: &MixEvent, cx: &mut Context<Self>) {
+        if matches!(ev, MixEvent::Live { .. }) {
+            return; // no live-mix message to the app yet: the doc write on release resends
+        }
+        self.with_editor(cx, |this, cx| {
+            let Some(ed) = this.doc.as_ref() else { return };
+            let (song, tl) = (ed.song(), ed.timeline());
+            this.patch = mix.update(cx, |m, _| playback::Patch::of(m, &song));
+            if let Some(l) = this.live() {
+                let patch = this.patch.clone();
+                if let Err(e) = l.resend_with(&song, &tl, |i| patch.apply(i)) {
+                    *this.shared.status.lock().unwrap() = format!("Snapshot not sent: {e}");
+                }
+            }
+        });
+    }
     fn total_h(&self) -> f32 {
         self.data.project.tracks.len() as f32 * TRACK_H
     }
@@ -289,6 +364,21 @@ impl Render for Timeline {
         let live = self.live();
         let status = self.shared.status.lock().unwrap().clone();
         if let Some(l) = &live {
+            if let Some(ed) = self.doc.as_ref().filter(|_| !self.in_session) {
+                let song = ed.song();
+                let t = l.transport();
+                self.mix.update(cx, |m, cx| m.set_transport(playback::transport(t.playing, t.pos, l.rate as f64, &song), cx));
+            } else if let Some((doc, _)) = self.sv.as_ref().filter(|_| self.in_session) {
+                let song = doc.read(cx).song.clone();
+                let t = l.transport();
+                let ids: Vec<String> = self.data.project.tracks.iter().map(|t| t.id.clone()).collect();
+                let peaks = l.meters.lock().unwrap().clone();
+                self.mix.update(cx, |m, cx| {
+                    m.set_transport(playback::transport(t.playing, t.pos, l.rate as f64, &song), cx);
+                    m.set_meters(playback::meters(&ids, &peaks));
+                });
+                window.request_animation_frame();
+            }
             if self.autoplay {
                 self.autoplay = false;
                 self.toggle_play();
@@ -329,19 +419,31 @@ impl Render for Timeline {
             .flex()
             .flex_col()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let k = &ev.keystroke;
                 let cmd = k.modifiers.platform || k.modifiers.control;
                 match k.key.as_str() {
                     "space" => this.toggle_play(),
                     "home" => this.relocate(0.0),
+                    "tab" if !cmd => this.toggle_session(window, cx),
+                    "z" if cmd && this.in_session => {
+                        // The Editor is in the Session View's Doc: undo there; its Changed saves and resends.
+                        if let Some((doc, _)) = this.sv.clone() {
+                            doc.update(cx, |d, cx| {
+                                if if k.modifiers.shift { d.editor.redo() } else { d.editor.undo() }.is_some() {
+                                    d.changed(cx);
+                                }
+                            });
+                        }
+                    }
                     "z" if cmd => this.undo(k.modifiers.shift),
                     "s" if cmd => {
-                        if let Some(d) = this.doc.as_mut() {
-                            let r = d.save();
+                        let r = this.with_editor(cx, |this, _| this.doc.as_mut().map(|d| d.save()));
+                        if let Some(r) = r {
                             *this.shared.status.lock().unwrap() = match r { Ok(()) => "Saved".into(), Err(e) => format!("Not saved: {e}") };
                         }
                     }
+                    _ if this.in_session => return, // the Session View has its own keys
                     "s" => this.split_at_playhead(),
                     "delete" | "backspace" => this.delete_selected(),
                     _ => return,
@@ -368,7 +470,8 @@ impl Render for Timeline {
                     .child(div().text_color(draw::hex(0xa1a1a6)).child(meter))
                     .child(div().text_color(draw::hex(0xa1a1a6)).child(status)),
             )
-            .child(
+            .when_some(self.sv.as_ref().filter(|_| self.in_session).map(|(_, v)| v.clone()), |d, v| d.child(div().flex_1().min_h_0().child(v)))
+            .when(!self.in_session, |d| d.child(
                 div()
                     .flex_1()
                     .on_mouse_down(
@@ -433,7 +536,7 @@ impl Render for Timeline {
                         )
                         .size_full(),
                     ),
-            )
+            ))
     }
 }
 
@@ -603,6 +706,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     application().run(move |cx: &mut App| {
+        gpui_timeline::kit::init(cx);
         if bench {
             gpui::set_trace_enabled(true);
         }
@@ -613,6 +717,7 @@ fn main() -> anyhow::Result<()> {
                 ..Default::default()
             },
             move |window, cx| {
+                let mix = cx.new(|_| Mix::new());
                 let view = cx.new(|cx| Timeline {
                     view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 0.0 },
                     bench: bench.then(|| bench::Bench::new(spec.clone())),
@@ -625,6 +730,13 @@ fn main() -> anyhow::Result<()> {
                     doc,
                     sel: vec![],
                     drag: None,
+                    mix: {
+                        cx.subscribe(&mix, Timeline::on_mix).detach();
+                        mix
+                    },
+                    patch: Default::default(),
+                    sv: None,
+                    in_session: false,
                     data,
                 });
                 let focus = view.read(cx).focus.clone();

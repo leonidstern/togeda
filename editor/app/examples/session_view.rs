@@ -1,5 +1,6 @@
 //! The Session View on its own, for a look and for screenshots: a demo project made here, or a real one.
-//! Usage: cargo run --example session_view [project folder | file.togeda] [--mixer N] [--seconds N]
+//! Usage: cargo run --example session_view [project folder | file.togeda] [--mixer N] [--seconds N] [--save-demo F]
+//! `--save-demo F` writes the demo project to F (a .togeda) and quits, for trying it in the editor.
 use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_platform::application;
 use gpui_timeline::mixer::{Mix, Transport};
@@ -48,6 +49,12 @@ fn main() -> anyhow::Result<()> {
         match a.as_str() {
             "--mixer" => mixer_h = it.next().and_then(|s| s.parse().ok()),
             "--seconds" => seconds = it.next().and_then(|s| s.parse().ok()),
+            "--save-demo" => {
+                let f = PathBuf::from(it.next().map(String::as_str).unwrap_or("Demo.togeda"));
+                demo().save(&f, None, "Demo", 0.0, Default::default(), vec![])?;
+                println!("saved {}", f.display());
+                return Ok(());
+            }
             s => path = Some(PathBuf::from(s)),
         }
     }

@@ -23,19 +23,43 @@ pub fn meters(track_ids: &[String], peaks: &[f64]) -> HashMap<String, (f64, f64)
     m
 }
 
-/// Puts this person's solo and launches into a snapshot input before `snapshot::build`. Frames are scaled from the
-/// song's rate to the input's (the device's).
+/// This person's part of the snapshot (solo, launched pieces, cut stretches of the arrangement), in song frames.
+/// Taken from the `Mix` when it changes, so the window can rebuild the snapshot later without the Mix at hand.
+#[derive(Clone, Debug, Default)]
+pub struct Patch {
+    pub solo: Vec<String>,
+    pub launch: Vec<LaunchPiece>,
+    pub cuts: HashMap<String, (f64, f64)>,
+    pub song_rate: f64,
+}
+
+impl Patch {
+    pub fn of(mix: &mut Mix, song: &Song) -> Patch {
+        let warped: std::collections::HashSet<String> = song.session.clips.iter()
+            .filter(|c| c.midi || c.warp.as_ref().is_some_and(|w| w.on)).map(|c| c.id.clone()).collect();
+        let pos = mix.transport.pos;
+        Patch {
+            solo: mix.solo.iter().cloned().collect(),
+            launch: mix.launcher.pieces(pos).into_iter().map(|p| LaunchPiece {
+                warped: warped.contains(&p.id), track: p.track, start: p.start, length: p.length,
+                blob: p.blob, offset: p.offset, ch: p.ch.map(|c| c as i32), gain_db: p.gain_db, order: 0.0,
+            }).collect(),
+            cuts: mix.launcher.cuts().iter().map(|(t, o)| (t.clone(), (o.from, o.to))).collect(),
+            song_rate: if song.rate > 0.0 { song.rate } else { 48000.0 },
+        }
+    }
+    /// Puts it into a snapshot input before `snapshot::build`, scaled from the song's rate to the input's.
+    pub fn apply(&self, input: &mut SnapshotInput) {
+        let k = input.rate / self.song_rate.max(1.0);
+        input.solo = self.solo.clone();
+        input.launch = self.launch.iter().cloned().map(|p| LaunchPiece { start: (p.start * k).round(), length: (p.length * k).round(), ..p }).collect();
+        input.cuts = self.cuts.iter().map(|(t, (a, b))| (t.clone(), (a * k, if b.is_finite() { b * k } else { f64::INFINITY }))).collect();
+    }
+}
+
+/// Puts this person's solo and launches into a snapshot input before `snapshot::build`.
 pub fn apply(mix: &mut Mix, song: &Song, input: &mut SnapshotInput) {
-    input.solo = mix.solo.iter().cloned().collect();
-    let k = input.rate / if song.rate > 0.0 { song.rate } else { 48000.0 };
-    let pos = mix.transport.pos;
-    let warped: std::collections::HashSet<String> = song.session.clips.iter()
-        .filter(|c| c.midi || c.warp.as_ref().is_some_and(|w| w.on)).map(|c| c.id.clone()).collect();
-    input.launch = mix.launcher.pieces(pos).into_iter().map(|p| LaunchPiece {
-        warped: warped.contains(&p.id), track: p.track, start: (p.start * k).round(), length: (p.length * k).round(),
-        blob: p.blob, offset: p.offset, ch: p.ch.map(|c| c as i32), gain_db: p.gain_db, order: 0.0,
-    }).collect();
-    input.cuts = mix.launcher.cuts().iter().map(|(t, o)| (t.clone(), (o.from * k, if o.to.is_finite() { o.to * k } else { f64::INFINITY }))).collect();
+    Patch::of(mix, song).apply(input);
 }
 
 #[cfg(test)]
