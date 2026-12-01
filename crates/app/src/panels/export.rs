@@ -3,7 +3,8 @@
 //! left, each with one grey line saying what it does; the file name and the files on the right (stems: a tick per
 //! track, All, None, Selected Tracks); the summary and Export at the foot. Export hands the options to the root
 //! view, which asks the Togeda app to render (the app writes into the project's Bounced Files).
-//! Not yet here: Video and To Share, the clipped-file step, quick copies, progress (the root's).
+//! Not yet here: Video and To Share (the engine and the app link have no picture export call), the clipped-file step.
+//! Stems also get Session info.txt (editor_core session_info); quick copies are asked before it runs (panels/quickwait.rs).
 use super::state::Doc;
 use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Seg, TextField, Tone};
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px};

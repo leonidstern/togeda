@@ -13,6 +13,7 @@ pub mod detail;
 pub mod devices;
 pub mod pin_card;
 pub mod export;
+pub mod quickwait;
 pub mod feedback;
 pub mod presets;
 pub mod settings;

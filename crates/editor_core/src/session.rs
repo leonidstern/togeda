@@ -761,6 +761,17 @@ impl Live {
             }
         }).await.map_err(|e| format!("The export stopped: {e}"))?
     }
+    /// Writes a text file into the export's folder in Bounced Files (Session info.txt, beside stems).
+    pub async fn export_note(self: Arc<Self>, folder: &str, name: &str, text: &str) -> std::result::Result<(), String> {
+        let (project, folder, name, text) = (self.project.clone(), folder.to_string(), name.to_string(), text.to_string());
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            let mut map = serde_json::Map::new();
+            for (k, v) in [("project", project), ("folder", folder), ("name", name), ("text", text)] { map.insert(k.into(), v.into()); }
+            me.client.request(move |req| { let mut m = map; m.insert("req".into(), req.into()); applink::msg::ClientMsg::ExportNote(m) }).await
+                .map(|_| ()).map_err(|e| format!("Session info.txt couldn't be written: {e}."))
+        }).await.map_err(|e| format!("Session info.txt couldn't be written: {e}"))?
+    }
     /// Show in Finder: the file an export wrote, or its folder.
     pub fn reveal(&self, token: &str, folder: bool) {
         let _ = self.client.send(&applink::msg::ClientMsg::ExportReveal { token: token.into(), folder });

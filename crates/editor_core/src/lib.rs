@@ -34,6 +34,8 @@ pub mod track_layout;
 pub mod nav;
 pub mod header;
 pub mod export;
+pub mod session_info;
+pub mod quick;
 pub mod fixture;
 pub mod import;
 pub mod inserts;

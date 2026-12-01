@@ -20,7 +20,28 @@ async fn print_copy(live: &Arc<Live>, song: &project::Song, track: &str, cx: &mu
 }
 
 impl Timeline {
+    /// Runs `then` once no file of `only` (the tracks' files; None: the whole project) plays from a quick copy: the
+    /// window checks and asks (When Ready / With Quick Copies, panels/quickwait.rs). A project only here, or alone
+    /// without a window around it, has none to wait for.
+    pub(crate) fn originals_first(&mut self, what: &'static str, verb: &'static str, only: Option<&[String]>, cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
+        let hashes = match self.doc.as_ref() {
+            Some(d) if self.in_shell && editor_core::quick::online_id(d.read(cx).edit.project_id()).is_some() => editor_core::quick::used_hashes(&d.read(cx).song, only),
+            _ => vec![],
+        };
+        if hashes.is_empty() { return then(self, cx); }
+        cx.emit(super::timeline::OriginalsAsk { what, verb, hashes, then: Rc::new(RefCell::new(Some(Box::new(then)))) });
+    }
+
     pub(crate) fn consolidate(&mut self, cx: &mut Context<Self>) {
+        let tracks: Option<Vec<String>> = self.doc.as_ref().and_then(|doc| {
+            let d = doc.read(cx);
+            let range = d.range.as_ref().map(|r| (r.s, r.e, r.tracks.as_slice()));
+            editor_core::export::consolidate_plan(&d.song, range, d.selected_clips.ids()).ok().map(|p| p.tracks.iter().map(|t| t.id.clone()).collect())
+        });
+        self.originals_first("Consolidate", "Consolidate", tracks.as_deref(), cx, |t, cx| t.consolidate_run(cx));
+    }
+    fn consolidate_run(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let shared = self.shared.clone();
         let say = |m: String| *shared.status.lock().unwrap() = m;
@@ -70,6 +91,10 @@ impl Timeline {
     /// Commit Track on `ids` (the header's menu: the selected tracks when it was one of them): each printed by the app
     /// through a print copy of its plug-ins, then one Undo step puts the new tracks in.
     pub(crate) fn commit_tracks(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        let only = ids.clone();
+        self.originals_first("Commit Track", "Commit", Some(&only), cx, move |t, cx| t.commit_run(ids, cx));
+    }
+    fn commit_run(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let shared = self.shared.clone();
         let say = |m: String| *shared.status.lock().unwrap() = m;
