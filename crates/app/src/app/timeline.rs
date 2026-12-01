@@ -1150,11 +1150,11 @@ impl Render for Timeline {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                            // Our own menu for what is under the pointer (timeline_menu.rs); never a system one.
+                            // The menu for what is under the pointer (timeline_menu.rs): the Mac's own in the Mac app.
                             let (ox, oy, _, _) = this.area.get();
                             let (x, y) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
                             this.lanes.update(cx, |l, cx| l.close_menu(cx));
-                            if this.context_down(x, y, ev.position, cx) { window.focus(&this.focus, cx); }
+                            if this.context_down(x, y, ev.position, window, cx) { window.focus(&this.focus, cx); }
                         }),
                     )
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
