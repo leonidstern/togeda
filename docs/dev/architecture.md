@@ -29,6 +29,17 @@ The native Mac app (editor, engine, Swift shell, helpers) is described in [nativ
 Specs live in [docs/specs](../specs/README.md);
 requirement IDs such as CD-54 or ENG-87 in code comments point there.
 
+## The listen page
+
+A project link (`/p/<id>`) is served by `arrange.html` for everyone, but `arrange/boot.ts` decides before it
+loads anything heavy (`listen/decide.ts`): a browser gets the listen view, the Togeda window, a version's
+preview and a dev user on the local stack (`?listen` there shows the view) get the editor. The listen view is its
+own entry, `listen/main.tsx` (page `listen/App.tsx`, bar and stage `listen/Listen.tsx`, the mix's `<audio>` in
+`listen/player.ts`): it never imports `arrange/main.tsx`, the timeline (CanvasKit), the engine or the bridge client.
+It still shares the model, `collab.ts`, `ui/Collab.tsx` and `sync/client.ts` (Loro) with the editor. The service
+worker's file list leaves out the editor chunk and CanvasKit (`vite.config.ts` offline plugin). The editor has no
+listen branches; the comments' panel reads `LISTEN` from `listen/player.ts`, which only the listen entry sets.
+
 ## Collaboration
 
 A project is one Loro document (CRDT). Each browser edits its own copy and

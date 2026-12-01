@@ -1,6 +1,7 @@
 #include "Util.h"
 
 #include <mbedtls/base64.h>
+#include <mbedtls/sha256.h>
 
 #include <algorithm>
 #include <atomic>
@@ -362,5 +363,17 @@ std::vector<PresetFile> presetFiles(const std::vector<fs::path>& roots, const st
 static std::atomic<int64_t> gNetCpuUs{0};
 void addNetCpuMs(double ms) { gNetCpuUs.fetch_add(int64_t(ms * 1000.0), std::memory_order_relaxed); }
 double netCpuMs() { return gNetCpuUs.load(std::memory_order_relaxed) / 1000.0; }
+
+std::string sha256Hex(const std::string& data) {
+    unsigned char h[32];
+    mbedtls_sha256(reinterpret_cast<const unsigned char*>(data.data()), data.size(), h, 0);
+    static const char* hex = "0123456789abcdef";
+    std::string s;
+    for (const unsigned char c : h) {
+        s += hex[c >> 4];
+        s += hex[c & 15];
+    }
+    return s;
+}
 
 }  // namespace bridge

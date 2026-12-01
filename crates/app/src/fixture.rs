@@ -3,9 +3,7 @@
 //! Three audio tracks play two generated WAV files, one MIDI track holds a riff.
 use anyhow::Result;
 use loro::{ExportMode, LoroDoc, LoroMap, LoroValue, TreeParentId};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const RATE: u32 = 48000;
@@ -67,7 +65,7 @@ pub fn make_project(root: &Path, name: &str) -> Result<Fixture> {
     let mut sounds = vec![];
     for (n, b) in &files {
         std::fs::write(audio.join(n), b)?;
-        sounds.push((n.to_string(), hex::encode(Sha256::digest(b))));
+        sounds.push((n.to_string(), project::audio::sha256_hex(b)));
     }
     let (chords, bass) = (sounds[0].1.clone(), sounds[1].1.clone());
 
@@ -137,16 +135,7 @@ pub fn make_project(root: &Path, name: &str) -> Result<Fixture> {
     let snap = doc.export(ExportMode::Snapshot)?;
 
     let togeda = folder.join(format!("{name}.togeda"));
-    let mut z = zip::ZipWriter::new(std::fs::File::create(&togeda)?);
-    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    z.start_file("togeda.json", opts)?;
-    z.write_all(serde_json_info(name).as_bytes())?;
-    z.start_file("song.loro", opts)?;
-    z.write_all(&snap)?;
-    z.finish()?;
+    let parts = project::Parts { project: Some("00000000-0000-4000-8000-0000000000a2".into()), name: Some(name.into()), song: snap, ..Default::default() };
+    project::file::write_parts(&togeda, &parts, 0.0)?;
     Ok(Fixture { folder, togeda, sounds })
-}
-
-fn serde_json_info(name: &str) -> String {
-    format!(r#"{{"format":1,"project":"00000000-0000-4000-8000-0000000000a2","name":"{name}","at":0}}"#)
 }

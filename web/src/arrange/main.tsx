@@ -125,7 +125,6 @@ import { editHits, gridLines, normalGains, piecesAt, PRE_HIT, type HitEdits } fr
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "./quantize";
 import { MidiControl } from "./midi/control";
 import { fmtTime, peaksOf, REVIEW, reviewTitle } from "../review/data";
-import { LISTEN, ListenPlayer, listenFirst, setListen } from "./listen";
 import { buildReviewDoc, reviewInfo } from "../review/doc";
 import { createdReply, meReply, projectsReply, reviewCreatedReply, reviewersAddedReply, versionsReply } from "../replies";
 import type { FromWorker, ReviewMix } from "./video-worker";
@@ -260,8 +259,6 @@ function downloadOriginals() {
   try { appState.setItem(ORIGINALS_OK, JSON.stringify([...new Set([...(JSON.parse(appState.getItem(ORIGINALS_OK) ?? "[]") as string[]), project])].slice(-500))); } catch { /* asked again next time */ }
   media.releaseOriginals();
 }
-// The listen view never decodes: its pipeline has no backend and only streams (./listen.ts).
-const listening = listenFirst(project, { review: !!REVIEW, version, dev: !!devUser });
 const newPipe = () => {
   const p = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project), quick: quickCopies, app: appUploads,
     ...(inApp && isMac && !REVIEW ? { askAbove: { bytes: 2e9, ok: () => originalsOk(project) }, convert: (f: File) => bridge.convertAudio(f) } : {}),
@@ -272,11 +269,6 @@ const newPipe = () => {
 let pipe = newPipe();
 const newMedia = () => new Media(pipe);
 let media = newMedia();
-// The listen view in a browser (./listen.ts, Leo 2026-11-30 B2): the newest mix plays; the tracks' audio doesn't load.
-if (listening) {
-  setListen(new ListenPlayer(project, pipe));
-  void LISTEN!.load();
-}
 if (REVIEW) {
   const r = REVIEW.data;
   pipe.useTokens({ ...r.media.voices, [r.mix]: r.media.mix, ...(r.picture && r.media.picture ? { [r.picture]: r.media.picture } : {}) }, r.media.expires);
@@ -1740,7 +1732,6 @@ function heardLagMs(): number {
  * jump it waits at the start until the sound gets there.
  */
 function heardTick(): number {
-  if (LISTEN) return model.framesToTicks(LISTEN.time() * model.rate());
   const playing = engine.playing();
   if (!playing) { heardClock.read(0, false, 0); return st.stopTick; }
   const raw = engine.position(), pos = heardClock.read(raw, playing, model.rate()), lag = heardLagMs() / 1000 * model.rate();
@@ -2473,7 +2464,6 @@ function meterFrame() {
 
 // Cold open (CD-84): every clip's audio, the visible ones and those nearest the playhead first.
 function openMedia() {
-  if (LISTEN) return; // the listen view plays the mix, not the tracks
   const ph = playheadTick();
   const v0 = st.scrollTick, v1 = st.scrollTick + size.w / st.pxPerTick;
   const items = new Map<string, { hash: string; distance: number; visible: boolean }>();
@@ -2758,7 +2748,6 @@ function toggleStopReturn() {
  */
 const stopPlace = () => (stopReturns() && playStart !== null ? playStart : heardTick());
 function play() {
-  if (LISTEN) { LISTEN.play(); return; }
   stopClipPreview(); // the transport takes over from a Clip FX preview
   if (!engine.ready) return;
   if (model.clips().some((c) => c.notes?.some((n) => n.c !== undefined || n.r))) engine.reroll(); // a new roll of chance and velocity range each play
@@ -2801,7 +2790,6 @@ function localPlay(pos = engine.playing() ? engine.position() : model.ticksToFra
     held: st.held.tracks.size ? new Set(st.held.tracks.keys()) : undefined };
 }
 function stop() {
-  if (LISTEN) { LISTEN.pause(); return; }
   ownTransport();
   autoStop();
   launcher.stopped();
@@ -2825,7 +2813,6 @@ function playFromCursor() {
   play();
 }
 function togglePlay() {
-  if (LISTEN) { LISTEN.toggle(); return; }
   if (!engine.playing()) { playFromCursor(); return; }
   autoStop(); st.stopTick = stopPlace(); endStopAt(); launcher.stopped(); dirtyEngine = true; engine.stop(); sync.setPresence({ play: null });
   showTick(st.stopTick);
@@ -2854,7 +2841,6 @@ function showTick(t: number) {
  * A newer locate, a Stop or Play/Stop drops it.
  */
 function locate(tick: number) {
-  if (LISTEN) { LISTEN.seek(model.ticksToFrames(Math.max(0, tick)) / model.rate()); return; }
   st.stopTick = Math.max(0, tick);
   endStopAt();
   if (!engine.playing()) { showTick(st.stopTick); playheadWins = { mark, range: st.range }; }
@@ -2981,7 +2967,6 @@ let clockChosen = false;
 // Where you were (Leo 2026-10-27: a reload puts you back): view, playhead, loop,
 // selection and panels, this browser's per project. Saved as the page goes away.
 function saveView() {
-  if (LISTEN) return; // the listen view keeps the editor's view as it was
   const { view, scrollTick, pxPerTick, scrollY, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock } = st;
   // While playing, where it plays now: Preview of a version (a reload) then opens at the same spot, for an A/B.
   const stopTick = engine.playing() ? heardTick() : st.stopTick;
@@ -2991,7 +2976,6 @@ addEventListener("pagehide", saveView);
 document.addEventListener("visibilitychange", () => { if (document.hidden) saveView(); });
 /** Track heights, the armed track and where you were, this browser's for the project. */
 function restoreView() {
-  if (LISTEN) { st.clock = "time"; clockChosen = true; return; } // comments' places in minutes and seconds, as the mix
   try { for (const [k, v] of JSON.parse(appState.getItem(HEIGHTS_KEY) ?? "[]")) st.heights.set(k, v); } catch { /* private window */ }
   try { st.armed = appState.getItem(ARMED_KEY); } catch { /* private window */ }
   try { for (const id of JSON.parse(appState.getItem(HIDDEN_KEY) ?? "[]")) if (typeof id === "string") st.hidden.add(id); } catch { /* private window */ }
@@ -6667,8 +6651,6 @@ addEventListener("blur", () => { space = null; setCursor(); });
 // A reviewer's keys: play, move, zoom and the picture; nothing that opens the project's tools.
 const REVIEW_KEYS = new Set(["start", "back", "forward", "loop", "select-all", "deselect", "nudge-frame-left", "nudge-frame-right", "taller", "shorter",
   "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "fit", "picture-window", "go-tc", "clock", "info-help", "shortcuts", "play-sel", "section-prev", "section-next", "cut-prev", "cut-next", "comment-next", "comment-prev", "follow", "wave-up", "wave-down"]);
-// The listen view's keys: Space plays (transport), the rest moves between comments; nothing edits.
-const LISTEN_KEYS = new Set(["comment-next", "comment-prev", "shortcuts", "info-help"]);
 // What only means something on the timeline; the Session View has its own keys (sessionKey).
 const ARRANGE_ONLY = new Set(["center-playhead", "cut", "copy", "paste", "duplicate", "split", "heal", "crossfade", "fade-in", "fade-out", "remove-crossfade", "gain-up", "gain-down", "delete-time", "insert-time", "delete", "select-all", "deselect",
   "nudge-left", "nudge-right", "clip-prev", "clip-next", "nudge-frame-left", "nudge-frame-right", "spot", "hit-next", "hit-prev", "hit-extend", "hit-extend-back", "track-up", "track-down", "taller", "shorter", "fold",
@@ -6686,7 +6668,6 @@ function canRun(c: Command): boolean {
   if (dragging()) return false; // no undo or edits in the middle of a drag (N4)
   if (st.view === "session" && ARRANGE_ONLY.has(c.id)) return false;
   if ((!c.viewer && !canEdit()) || (c.enabled && !c.enabled())) return false;
-  if (LISTEN) return LISTEN_KEYS.has(c.id);
   return !REVIEW || REVIEW_KEYS.has(c.id);
 }
 addEventListener("keydown", (ev) => {
@@ -6740,7 +6721,7 @@ let cueSent: { from: number; tick: number } | null = null;
 function appKeyState() {
   const play = commands.find((c) => c.id === "play");
   const t = (document.activeElement as HTMLElement | null) ?? document.body;
-  const take = !!play && engine.ready && engine.nativeOn && !LISTEN && !rec.on && !dragging() && clipPreviewAt() === null && canRun(play);
+  const take = !!play && engine.ready && engine.nativeOn && !rec.on && !dragging() && clipPreviewAt() === null && canRun(play);
   const free = !take || !play ? [] : play.keys.filter((k) => {
     const ev = fakeKey(k) as KeyboardEvent;
     if (keysTaken(t, ev) || (ev.key === "Enter" && t.closest("button, a, [role=button]"))) return false;
@@ -6770,7 +6751,6 @@ function heardAt(raw: number): number {
 }
 /** The app played or stopped Native on a key, at once: the rest of Play and Stop here (togglePlay's, without the engine). */
 function appTransport(did: "play" | "stop", at: number) {
-  if (LISTEN) return;
   ownTransport();
   cmdFrom = "key";
   trace.event("cmd", { id: "play", from: "app" });
@@ -7781,7 +7761,7 @@ function takeMixSlot(): Promise<() => void> {
 
 function versionMix(pid: string, id: string, name: string): void {
   // The project it was saved in, still open: another one opened meanwhile renders something else.
-  if (pid !== project || !inApp || REVIEW || LISTEN || version || !canEdit() || isLocalProject(project) || !model.clips().length) return;
+  if (pid !== project || !inApp || REVIEW || version || !canEdit() || isLocalProject(project) || !model.clips().length) return;
   void takeMixSlot().then(async (release) => {
     const c = collab;
     if (!c || project !== pid) { release(); return; }
@@ -7816,7 +7796,7 @@ function onlineMixWanted(id: string): void {
   if (!inApp) return;
   try { sessionStorage.setItem(ONLINE_MIX, id); } catch { /* this page only */ }
 }
-if (inApp && !REVIEW && !LISTEN && !version) {
+if (inApp && !REVIEW && !version) {
   addEventListener("togeda:online", (e) => onlineMixWanted(String((e as CustomEvent).detail)));
   setInterval(() => {
     let want: string | null = null;
@@ -8478,14 +8458,12 @@ function showBootProgress(boot: HTMLElement, p: OpenProgress | null) {
 
 // ---------- Canvas, engine, layout ----------
 
-// The listen view has no engine (it plays the mix in an <audio>).
-if (LISTEN) engine.ready = false;
 canvas = await ArrangeCanvas.create(canvasEl);
 // The service worker keeps the app for offline use: registered once the project shows and the page is idle.
 registerServiceWorkerLater();
 // A browser paired before reconnects by itself on every load (it needs the
 // engine, so after attach); the first time is the user's click.
-if (!REVIEW && !LISTEN && PLUGINS_HERE && appState.getItem("daw.bridge")) void bridge.connect(true);
+if (!REVIEW && PLUGINS_HERE && appState.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 // The page's own loader (arrange.html, ./boot.ts) stays until the project's plug-ins have loaded (in the Mac app,
 // ./openWait.ts), then the whole arrangement shows at once.
@@ -9038,7 +9016,6 @@ const collabHooks = (): Parameters<typeof mountCollab>[0] => ({
   },
 });
 collab = await mountCollab(collabHooks());
-if (LISTEN) collab?.showChat(); // the listen view opens on the project's Chat
 if (albumMix()?.project === project) collab?.openShare("review");
 invalidate();
 // ---------- Native, always (./native.ts) ----------
@@ -9449,7 +9426,7 @@ let switchSerial = 0;
 // A variant of a project on this computer lives inside it, as Logic's Project Alternatives: the toolbar's name and
 // File › Alternatives list them, and switching between them keeps the spot (switchProject).
 /** Alternatives are on this computer only for now (online later, rec 8). */
-function altsHere(): boolean { return !REVIEW && !LISTEN && !version && isLocalProject(project); }
+function altsHere(): boolean { return !REVIEW && !version && isLocalProject(project); }
 function altItems(): MenuEntry[] {
   if (!altsHere()) return [];
   const main = altFamily(project), alt = !!mainOf(project), ed = canEdit();
@@ -9568,7 +9545,7 @@ async function switchProject(id: string, push = true) {
     setTimeout(() => { if (!switching) { st.loading = false; ui.bump(); } }, 4000);
   };
   // A take, an export, an import or a Commit still writing into this project: the page loads instead (it asks first).
-  if (REVIEW || LISTEN || version || rec.on || rec.saving || exporting || importing || sendingReviews || committing.size) { load(); return; }
+  if (REVIEW || version || rec.on || rec.saving || exporting || importing || sendingReviews || committing.size) { load(); return; }
   switching = true;
   // A switch that never finishes (Leo 2026-11-28, "it hangs": a step waited for ever, the page idle under the loader)
   // loads the project's page instead, as a reload opens it from scratch.

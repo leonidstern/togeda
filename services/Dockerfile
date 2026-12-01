@@ -10,6 +10,11 @@ ARG GIT_SHA=dev
 WORKDIR /src
 COPY services services
 COPY db db
+# togeda-wire (the relay protocol, shared with the Rust client) is a path
+# dependency of services/ at ../crates/wire. Only this crate is copied, not
+# the root Cargo.toml: its manifest has no `workspace = true` keys, so cargo
+# finds no enclosing workspace here and builds it as a plain path dependency.
+COPY crates/wire crates/wire
 RUN test -n "$SERVICE" \
  && cd services \
  && GIT_SHA=$GIT_SHA cargo build --release --locked -p "$SERVICE" \
