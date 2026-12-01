@@ -16,33 +16,62 @@ pub struct Move { pub id: String, pub span: Span, /// `Some(None)` takes it off 
 pub struct ClipFields { pub gain_db: Option<f64>, pub name: Option<String>, pub fades: Option<Value>, pub gp: Option<Vec<(f64, f64)>> }
 
 /// The clips by id, in creation order, for an edit that writes many (model.ts workingClips + indexWork).
-pub(super) struct Work {
+/// Built per edit, so it copies no id and lists a lane only when an edit asks for it.
+pub(super) struct Work<'a> {
     clips: Vec<Option<std::sync::Arc<Clip>>>,
-    at: HashMap<String, usize>,
+    /// The song's clips by id (borrowed), and the ones the edit added.
+    at: HashMap<&'a str, usize>,
+    added: HashMap<String, usize>,
+    /// Lanes asked for since `index`, and the ids `index` left out. The first lane asked for is found alone (a
+    /// move touches one); a second one lists every lane in the same pass (`all`), so a many-lane edit scans once.
     lanes: HashMap<String, Vec<usize>>,
+    left_out: HashSet<String>,
+    all: bool,
 }
 pub(super) fn lane_key(track: &str, lane: &Option<String>) -> String { match lane { Some(l) if !l.is_empty() => format!("{track}/{l}"), _ => track.to_string() } }
-impl Work {
+impl<'a> Work<'a> {
     /// Shares the song's clips: only the ones an edit sets are new.
-    pub(super) fn new(clips: &[std::sync::Arc<Clip>]) -> Work {
-        let mut w = Work { clips: Vec::with_capacity(clips.len()), at: HashMap::with_capacity(clips.len()), lanes: HashMap::new() };
-        for c in clips { w.at.insert(c.id.clone(), w.clips.len()); w.clips.push(Some(c.clone())); }
+    pub(super) fn new(clips: &'a [std::sync::Arc<Clip>]) -> Work<'a> {
+        let mut w = Work { clips: Vec::with_capacity(clips.len()), at: HashMap::with_capacity(clips.len()), added: HashMap::new(), lanes: HashMap::new(), left_out: HashSet::new(), all: false };
+        for c in clips { w.at.insert(c.id.as_str(), w.clips.len()); w.clips.push(Some(c.clone())); }
         w
     }
+    fn idx(&self, id: &str) -> Option<usize> { self.at.get(id).or_else(|| self.added.get(id)).copied() }
     pub(super) fn set(&mut self, c: Clip) {
         let c = std::sync::Arc::new(c);
-        match self.at.get(&c.id) { Some(&i) => self.clips[i] = Some(c), None => { self.at.insert(c.id.clone(), self.clips.len()); self.clips.push(Some(c)); } }
+        match self.idx(&c.id) { Some(i) => self.clips[i] = Some(c), None => { self.added.insert(c.id.clone(), self.clips.len()); self.clips.push(Some(c)); } }
     }
-    pub(super) fn get(&self, id: &str) -> Option<&Clip> { self.at.get(id).and_then(|&i| self.clips[i].as_deref()) }
-    pub(super) fn delete(&mut self, id: &str) { if let Some(&i) = self.at.get(id) { self.clips[i] = None; } }
-    /// Lanes as they are now, leaving out `keep`; pieces split off later are appended.
+    pub(super) fn get(&self, id: &str) -> Option<&Clip> { self.idx(id).and_then(|i| self.clips[i].as_deref()) }
+    pub(super) fn delete(&mut self, id: &str) { if let Some(i) = self.idx(id) { self.clips[i] = None; } }
+    /// Lanes as they are from now on, leaving out `keep`; pieces split off later are appended.
     pub(super) fn index(&mut self, keep: &HashSet<String>) {
         self.lanes.clear();
-        for (i, c) in self.clips.iter().enumerate() {
-            let Some(c) = c else { continue };
-            if keep.contains(&c.id) { continue; }
-            self.lanes.entry(lane_key(&c.span.t, &c.lane)).or_default().push(i);
+        self.all = false;
+        self.left_out = keep.clone();
+    }
+    /// The clips in one lane (their places in `clips`), in creation order. `clear_span` checks each one again.
+    fn lane(&mut self, track: &str, lane: &Option<String>) -> &mut Vec<usize> {
+        let key = lane_key(track, lane);
+        if !self.all && !self.lanes.contains_key(&key) {
+            let left_out = &self.left_out;
+            fn live<'c>(c: &'c Option<std::sync::Arc<Clip>>, left_out: &HashSet<String>) -> Option<&'c Clip> { c.as_deref().filter(|c| !left_out.contains(&c.id)) }
+            if self.lanes.is_empty() {
+                let same = |c: &Clip| c.span.t == track && c.lane.as_deref().filter(|l| !l.is_empty()) == lane.as_deref().filter(|l| !l.is_empty());
+                let one = self.clips.iter().enumerate().filter(|(_, c)| live(c, left_out).is_some_and(|c| same(c))).map(|(i, _)| i).collect();
+                self.lanes.insert(key.clone(), one);
+            } else {
+                // Lanes listed before keep their lists: they hold pieces split off since.
+                let mut rest: HashMap<String, Vec<usize>> = HashMap::new();
+                for (i, c) in self.clips.iter().enumerate() {
+                    let Some(c) = live(c, left_out) else { continue };
+                    let k = lane_key(&c.span.t, &c.lane);
+                    if !self.lanes.contains_key(&k) { rest.entry(k).or_default().push(i); }
+                }
+                self.lanes.extend(rest);
+                self.all = true;
+            }
         }
+        self.lanes.entry(key).or_default()
     }
 }
 
@@ -314,9 +343,8 @@ impl Editor {
     }
 
     /// Trims, splits or removes the clips in one lane of a track between ticks s0 and s1.
-    pub(super) fn clear_span(&mut self, song: &Rc<Song>, track: &str, lane: &Option<String>, s0: f64, s1: f64, keep: &HashSet<String>, work: &mut Work) {
-        let key = lane_key(track, lane);
-        let list: Vec<usize> = work.lanes.get(&key).cloned().unwrap_or_default();
+    pub(super) fn clear_span(&mut self, song: &Rc<Song>, track: &str, lane: &Option<String>, s0: f64, s1: f64, keep: &HashSet<String>, work: &mut Work<'_>) {
+        let list: Vec<usize> = work.lane(track, lane).clone();
         let at = self.now();
         for i in list {
             let Some(c) = work.clips[i].clone() else { continue };
@@ -337,8 +365,8 @@ impl Editor {
                 self.copy_sound(&tail, &c, false);
                 let piece = Clip { id: tail.clone(), span: Span { t: c.span.t.clone(), s: s1, o: c.span.o + tail_off, n: c.span.n - tail_off }, fades: None, lg: None, ..Clip::clone(&c) };
                 work.set(piece);
-                let idx = work.at[&tail];
-                work.lanes.entry(key.clone()).or_default().push(idx);
+                let idx = work.idx(&tail).unwrap();
+                work.lane(track, lane).push(idx);
             } else if c0 < s0 { // overlaps the start: trim the end
                 span(self, work, Span { n: ticks_to_src(song, &c, s0 - c0, c.span.o), ..c.span.clone() });
             } else { // overlaps the end: trim the start
@@ -349,7 +377,7 @@ impl Editor {
     }
 
     /// Clips as they are now, in creation order (model.ts workingClips values), for range edits.
-    pub(super) fn work_values(work: &Work) -> Vec<std::sync::Arc<Clip>> { work.clips.iter().flatten().cloned().collect() }
+    pub(super) fn work_values(work: &Work<'_>) -> Vec<std::sync::Arc<Clip>> { work.clips.iter().flatten().cloned().collect() }
 
     /// Pieces as new clips at their spans, what lay under them cleared, one commit (model.ts pasteClips).
     pub(crate) fn paste_pieces(&mut self, items: Vec<(Clip, Span)>) -> Vec<String> {

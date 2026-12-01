@@ -23,7 +23,14 @@ pub enum DocEvent {
     ClipsSelected,
     /// A panel asks the timeline to show a place (a section, a comment's bars), in ticks.
     Show { tick: f64 },
+    /// A menu's Add Comment… or Ask Agent…: the Chat's box takes the keyboard for `Doc::draft`.
+    Compose,
 }
+
+/// A comment being written on one place (a menu's Add Comment… or Ask Agent…; the page's `collab.commentOn`): its
+/// anchor as the comments doc keeps it, the place in words for the box, and whether it goes to the agent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Draft { pub anchor: serde_json::Value, pub place: String, pub ask: bool }
 
 pub struct Doc {
     /// The project being edited: its `Editor` (one undo history for the timeline and every panel), file and versions.
@@ -51,6 +58,8 @@ pub struct Doc {
     pub range: Option<crate::ranges::TimeRange>,
     /// Where a click left the insert line: Paste, Split and Play start there.
     pub insert: Option<crate::ranges::Insert>,
+    /// The comment being written on a place, if any (sent from the Chat's box).
+    pub draft: Option<Draft>,
 }
 
 impl EventEmitter<DocEvent> for Doc {}
@@ -58,7 +67,7 @@ impl EventEmitter<DocEvent> for Doc {}
 impl Doc {
     pub fn new(edit: EditDoc, user: String) -> Doc {
         let song = edit.song();
-        Doc { edit, song, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, last_step: None, range: None, insert: None }
+        Doc { edit, song, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, last_step: None, range: None, insert: None, draft: None }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -176,6 +185,12 @@ impl Doc {
     pub fn set_range(&mut self, r: Option<crate::ranges::TimeRange>, cx: &mut Context<Self>) {
         let r = r.filter(|r| r.e > r.s && !r.tracks.is_empty());
         if self.range != r { self.range = r; cx.notify(); }
+    }
+    /// Starts a comment on a place: the Chat's box takes it from here.
+    pub fn compose(&mut self, d: Draft, cx: &mut Context<Self>) {
+        self.draft = Some(d);
+        cx.emit(DocEvent::Compose);
+        cx.notify();
     }
     pub fn set_insert(&mut self, i: Option<crate::ranges::Insert>, cx: &mut Context<Self>) {
         if self.insert != i { self.insert = i; cx.notify(); }

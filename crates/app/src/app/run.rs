@@ -139,7 +139,7 @@ pub fn run() -> anyhow::Result<()> {
                                     this.show(tick / project::PPQ);
                                     cx.notify();
                                 }
-                                DocEvent::Selected(_) | DocEvent::ClipsSelected => {}
+                                DocEvent::Selected(_) | DocEvent::ClipsSelected | DocEvent::Compose => {}
                             })
                         })
                         .collect();
@@ -181,6 +181,7 @@ pub fn run() -> anyhow::Result<()> {
                         range_drag: None,
                         clipboard: Default::default(),
                         play_from: None,
+                        ctx_menu: None,
                         lanes,
                     }
                 });
