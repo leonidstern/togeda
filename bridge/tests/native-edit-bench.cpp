@@ -305,8 +305,8 @@ int main(int argc, char** argv) {
     engine.stop();
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     engine.setSong(a, sources);
+    phase = 3;  // before play: a stopped engine's position doesn't move, so only blocks after play(0) are hashed
     engine.play(0);
-    phase = 3;
     std::this_thread::sleep_for(std::chrono::seconds(6));
     phase = 0;
     const uint32_t missHash = daw::Player::takeDiskMisses();

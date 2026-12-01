@@ -296,9 +296,9 @@ measure() {
     if [ "$kind" = warm ]; then
       sleep "$IDLE"
       local vm fp
-      vm=$(vmmap --summary "$APP_PID" 2>/dev/null | sed -n 's/^Physical footprint:[[:space:]]*\([0-9.]*[KMGB]\).*/\1/p' | head -1)
+      vm=$(vmmap --summary "$APP_PID" 2>/dev/null | sed -n 's/^Physical footprint:[[:space:]]*\([0-9.]*[KMGB]\).*/\1/p' | head -1 || true)
       [ -z "$vm" ] || vms="$vms $(to_mb "$vm")"
-      fp=$(footprint -p "$APP_PID" 2>/dev/null | sed -n 's/.*Footprint:[[:space:]]*\([0-9.]*\) *\([KMG]\)B.*/\1\2/p' | head -1)
+      fp=$(footprint -p "$APP_PID" 2>/dev/null | sed -n 's/.*Footprint:[[:space:]]*\([0-9.]*\) *\([KMG]\)B.*/\1\2/p' | head -1 || true)
       [ -z "$fp" ] || fps="$fps $(to_mb "$fp")"
       rss="$rss $(ps -o rss= -p "$APP_PID" | awk '{ printf "%.1f", $1 / 1024 }')"
     fi

@@ -528,7 +528,8 @@ int decode(double seconds) {
             auto f = enc.finish(error);
             char name[32];
             std::snprintf(name, sizeof name, "flacenc %d", rate);
-            line(name, msSince(t0), hashBytes(kSeed, f.data(), f.size()), "(24-bit FLAC with verify, a take or an imported m4a)");
+            const double encMs = msSince(t0);
+            line(name, encMs, hashBytes(kSeed, f.data(), f.size()), "(24-bit FLAC with verify, a take or an imported m4a)");
             files.push_back({"flac24", std::move(f)});
         }
         {  // SHA-256 of the 24-bit file: an import's hash, an export's, a print's key (every input sample)
@@ -557,7 +558,8 @@ int decode(double seconds) {
             const auto peaks = pk.finish(uint32_t(rate));
             char label[32];
             std::snprintf(label, sizeof label, "peaks %d", rate);
-            line(label, msSince(t0), hashBytes(kSeed, peaks.data(), peaks.size()));
+            const double peaksMs = msSince(t0);
+            line(label, peaksMs, hashBytes(kSeed, peaks.data(), peaks.size()));
             ProxyEncoder px(uint32_t(rate), 2);
             t0 = clk::now();
             for (size_t i = 0; i < src.size() / 2; i += 4096) px.add(src.data() + 2 * i, std::min<size_t>(4096, src.size() / 2 - i));
@@ -570,7 +572,8 @@ int decode(double seconds) {
             t0 = clk::now();
             decodeProxy(proxy.data(), proxy.size(), ch, back);
             std::snprintf(label, sizeof label, "proxydec %d", rate);
-            line(label, msSince(t0), hashF(kSeed, back.data(), back.size()));
+            const double decMs = msSince(t0);
+            line(label, decMs, hashF(kSeed, back.data(), back.size()));
         }
     }
     return 0;

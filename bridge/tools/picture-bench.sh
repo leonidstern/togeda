@@ -160,11 +160,13 @@ PREP=""
 measure() {
   local name="$1" what="$2" unit="$3" best="" rss="" foot="" v r f n=0
   shift 3
+  rm -f "$DIR/best.out"
   while [ "$n" -lt "$RUNS" ]; do
     n=$((n + 1))
     [ -z "$PREP" ] || eval "$PREP"
     if ! /usr/bin/time -l -o "$DIR/time.txt" "$@" >"$DIR/run.out" 2>"$DIR/run.err"; then
       printf '%-34s failed: %s\n' "$name" "$(tail -1 "$DIR/run.out" 2>/dev/null) $(tail -1 "$DIR/run.err" 2>/dev/null)"
+      rm -f "$DIR/best.out"
       return 0
     fi
     if [ "$what" = "real" ]; then
@@ -174,6 +176,7 @@ measure() {
     fi
     if [ -z "$v" ]; then
       printf '%-34s failed: no "%s" in %s\n' "$name" "$what" "$(tail -1 "$DIR/run.out")"
+      rm -f "$DIR/best.out"
       return 0
     fi
     # Bytes on macOS.
