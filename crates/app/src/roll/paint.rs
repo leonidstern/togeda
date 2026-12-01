@@ -3,11 +3,11 @@
 //! color (lighter at a low velocity, dimmer with a chance under 100 %), the lane with its stems. Colors and sizes come
 //! from the kit's tokens; the pixel positions come from `layout::Geom`, the same numbers a click is tested against.
 use super::layout::*;
-use super::ops::{lane_of, Lane};
+use super::ops::{lane_of, Lane, Shown};
 use crate::kit::{theme, toggle};
-use gpui::{App, Bounds, ContentMask, Hsla, Pixels, TextAlign, Window, fill, point, px, size};
+use gpui::{App, Bounds, ContentMask, Hsla, PathBuilder, Pixels, TextAlign, Window, fill, point, px, size};
 use project::types::Note;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Everything one frame paints.
 pub struct Frame {
@@ -20,7 +20,9 @@ pub struct Frame {
     /// The track's color.
     pub color: u32,
     pub scale: Option<Scale>,
-    pub lane: Lane,
+    /// The lanes under the grid, top to bottom, and the clip's controller lanes (a drag's applied).
+    pub lanes: Vec<Shown>,
+    pub cc: BTreeMap<String, Vec<(f64, f64)>>,
     /// Ticks in a bar, and the grid step in ticks.
     pub bar: f64,
     pub step: f64,
@@ -109,29 +111,55 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     });
     block(window, ox, oy, KEYS - 1.0, RULER, 1.0, gb - RULER, theme::c(theme::EDGE));
 
-    // ----- the lane -----
+    // ----- the bar over the lanes (its buttons are elements over it), then each lane -----
     block(window, ox, oy, 0.0, gb, g.w, LANE_BAR, theme::c(theme::FILL_1_SOLID));
     block(window, ox, oy, 0.0, gb, g.w, 1.0, theme::c(theme::EDGE));
-    let name = match f.lane { Lane::Velocity => "Velocity", Lane::Chance => "Chance" };
-    label(window, cx, ox, oy, name, 6.0, gb, LANE_BAR, theme::T_XS, theme::c(theme::FG_2), TextAlign::Left);
-    if g.lane_h > 0.0 {
-        let ly = g.lane_y();
+    for (i, shown) in f.lanes.iter().enumerate().take(g.lanes) {
+        let ly = g.lane_y(i);
+        if i > 0 { block(window, ox, oy, 0.0, ly - 1.0, g.w, 1.0, theme::c(theme::EDGE)); }
         window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, KEYS, ly, g.grid_w(), g.lane_h) }), |window| {
             block(window, ox, oy, KEYS, ly, g.grid_w(), g.lane_h, theme::c(theme::SUNK));
-            for v in [0.0, 0.5, 1.0] { block(window, ox, oy, KEYS, g.lane_at(v), g.grid_w(), 1.0, theme::c(theme::FILL_2)); }
             vlines(f, window, ox, oy, ly, ly + g.lane_h);
-            for n in &f.notes {
-                let x = g.x(n.t + g.shift);
-                if x < KEYS - 4.0 || x > g.w + 4.0 { continue; }
-                let on = f.sel.contains(&n.id);
-                let y = g.lane_at(lane_of(n, f.lane));
-                let col = if on { theme::c(theme::ACCENT) } else { theme::c(f.color) };
-                block(window, ox, oy, x, y, 1.0, ly + g.lane_h - y, col);
-                window.paint_quad(fill(rb(ox, oy, x - 2.0, y - 2.0, 5.0, 5.0), col).corner_radii(theme::round(5.0)));
+            match shown {
+                Shown::Note(lane) => {
+                    for v in [0.0, 0.5, 1.0] { block(window, ox, oy, KEYS, g.lane_at(i, v), g.grid_w(), 1.0, theme::c(theme::FILL_2)); }
+                    for n in &f.notes {
+                        let x = g.x(n.t + g.shift);
+                        if x < KEYS - 4.0 || x > g.w + 4.0 { continue; }
+                        let on = f.sel.contains(&n.id);
+                        let y = g.lane_at(i, lane_of(n, *lane));
+                        let col = if on { theme::c(theme::ACCENT) } else { theme::c(f.color) };
+                        block(window, ox, oy, x, y, 1.0, ly + g.lane_h - y, col);
+                        window.paint_quad(fill(rb(ox, oy, x - 2.0, y - 2.0, 5.0, 5.0), col).corner_radii(theme::round(5.0)));
+                    }
+                }
+                Shown::Cc(id) => cc_lane(f, i, id, window, ox, oy),
             }
         });
+        // its short name under the keys: a click there picks what the lane shows
         block(window, ox, oy, 0.0, ly, KEYS - 1.0, g.lane_h, theme::c(theme::PAGE));
         block(window, ox, oy, KEYS - 1.0, ly, 1.0, g.lane_h, theme::c(theme::EDGE));
+        let name = match shown { Shown::Note(Lane::Velocity) => "Vel".to_string(), Shown::Note(Lane::Chance) => "Chance".to_string(), Shown::Cc(id) => snapshot::cc::cc_short(id) };
+        label(window, cx, ox, oy, &format!("{name} ▾"), 4.0, ly + 2.0, 14.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left);
+    }
+}
+
+/// A controller lane: its line in the track's color, flat before the first point and after the last, the points as
+/// small squares; pitch bend's middle (and Pan's) as a line.
+fn cc_lane(f: &Frame, i: usize, id: &str, window: &mut Window, ox: f32, oy: f32) {
+    let g = &f.geom;
+    let vy = |v: f64| g.lane_at(i, v);
+    if id == "pb" || id == "10" { block(window, ox, oy, KEYS, vy(0.5).round(), g.grid_w(), 1.0, theme::c(theme::FILL_3)); }
+    let Some(pts) = f.cc.get(id).filter(|p| !p.is_empty()) else { return };
+    let at = |x: f32, y: f32| point(px(x + ox), px(y + oy));
+    let mut pb = PathBuilder::stroke(px(1.5)); // ds-ok: the web lane line
+    pb.move_to(at(KEYS, vy(pts[0].1)));
+    for &(t, v) in pts { pb.line_to(at(g.x(t + g.shift), vy(v))); }
+    pb.line_to(at(g.w, vy(pts[pts.len() - 1].1)));
+    if let Ok(p) = pb.build() { window.paint_path(p, theme::c(f.color)); }
+    for &(t, v) in pts {
+        let x = g.x(t + g.shift);
+        if x >= KEYS - 3.0 && x <= g.w + 3.0 { block(window, ox, oy, x.round() - 2.0, vy(v).round() - 2.0, 4.0, 4.0, theme::c(theme::WHITE)); }
     }
 }
 

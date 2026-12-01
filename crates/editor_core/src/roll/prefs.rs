@@ -2,7 +2,7 @@
 //! Fold, the grid, the lane and Snap to Key, kept in a small JSON file in the person's config folder, never in the
 //! project. A missing or broken file gives the defaults.
 use super::layout::{clamp_row, Fold, LANE_DEFAULT, LANE_MIN, ROW_DEFAULT};
-use super::ops::Lane;
+use super::ops::{Lane, Shown};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -15,12 +15,13 @@ pub struct Prefs {
     pub lane_h: f32,
     pub fold: Fold,
     pub grid: String,
-    pub lane: Lane,
+    /// The lanes under the roll, top to bottom (at most two).
+    pub lanes: Vec<Shown>,
     pub snap_key: bool,
 }
 
 impl Default for Prefs {
-    fn default() -> Self { Prefs { row: ROW_DEFAULT, lane_h: LANE_DEFAULT, fold: Fold::All, grid: "16".into(), lane: Lane::Velocity, snap_key: false } }
+    fn default() -> Self { Prefs { row: ROW_DEFAULT, lane_h: LANE_DEFAULT, fold: Fold::All, grid: "16".into(), lanes: vec![Shown::Note(Lane::Velocity)], snap_key: false } }
 }
 
 fn fold_name(f: Fold) -> &'static str { match f { Fold::All => "all", Fold::Notes => "notes", Fold::Scale => "scale" } }
@@ -35,13 +36,18 @@ impl Prefs {
             lane_h: num("laneH", LANE_MIN as f64, 2000.0, d.lane_h as f64).round() as f32,
             fold: match v.get("fold").and_then(Value::as_str) { Some("notes") => Fold::Notes, Some("scale") => Fold::Scale, _ => Fold::All },
             grid: v.get("grid").and_then(Value::as_str).filter(|g| GRIDS.contains(g)).map_or(d.grid, str::to_string),
-            lane: if v.get("lane").and_then(Value::as_str) == Some("chance") { Lane::Chance } else { Lane::Velocity },
+            lanes: match v.get("lanes").and_then(Value::as_array) {
+                Some(a) => { let mut l: Vec<Shown> = a.iter().filter_map(|x| x.as_str().and_then(Shown::parse)).collect(); l.truncate(2); l }
+                // the older single lane
+                None if v.get("lane").and_then(Value::as_str) == Some("chance") => vec![Shown::Note(Lane::Chance)],
+                None => d.lanes,
+            },
             snap_key: v.get("snapKey").and_then(Value::as_bool).unwrap_or(false),
         }
     }
     pub fn to_json(&self) -> String {
         json!({ "row": self.row, "laneH": self.lane_h, "fold": fold_name(self.fold), "grid": self.grid,
-                "lane": if self.lane == Lane::Chance { "chance" } else { "vel" }, "snapKey": self.snap_key })
+                "lanes": self.lanes.iter().map(Shown::id).collect::<Vec<_>>(), "snapKey": self.snap_key })
         .to_string()
     }
     /// `…/Togeda/roll.json` in the person's config folder.
@@ -67,17 +73,19 @@ mod tests {
     #[test]
     fn defaults_match_the_web() {
         let d = Prefs::default();
-        assert_eq!((d.row, d.lane_h, d.fold, d.grid.as_str(), d.lane), (10.0, 52.0, Fold::All, "16", Lane::Velocity));
+        assert_eq!((d.row, d.lane_h, d.fold, d.grid.as_str(), d.lanes.clone()), (10.0, 52.0, Fold::All, "16", vec![Shown::Note(Lane::Velocity)]));
     }
 
     #[test]
     fn round_trips_and_clamps() {
-        let p = Prefs { row: 18.0, lane_h: 80.0, fold: Fold::Notes, grid: "8".into(), lane: Lane::Chance, snap_key: true };
+        let p = Prefs { row: 18.0, lane_h: 80.0, fold: Fold::Notes, grid: "8".into(), lanes: vec![Shown::Note(Lane::Chance), Shown::Cc("pb".into())], snap_key: true };
         assert_eq!(Prefs::parse(&p.to_json()), p);
         // out of range values fall back to the defaults, a row height to the range
         let bad = Prefs::parse(r#"{"row": 99, "laneH": 3, "fold": "x", "grid": "7", "lane": 4}"#);
         assert_eq!(bad, Prefs::default());
         assert_eq!(Prefs::parse("not json"), Prefs::default());
         assert_eq!(Prefs::parse(r#"{"row": 7.4}"#).row, 7.0);
+        assert_eq!(Prefs::parse(r#"{"lane": "chance"}"#).lanes, vec![Shown::Note(Lane::Chance)], "the older single lane");
+        assert!(Prefs::parse(r#"{"lanes": []}"#).lanes.is_empty(), "no lanes is a choice");
     }
 }
