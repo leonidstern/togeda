@@ -103,6 +103,9 @@ pub struct Editor {
     kept: RefCell<ReadCache>,
     changed: std::sync::Arc<std::sync::Mutex<Option<Dirty>>>,
     _changes: loro::Subscription,
+    /// Set by a doc event that isn't this editor's own write (an import from the relay or a file): `shifts` and
+    /// `ct_max` are read again before their next use, even if `remote_changed` hasn't been called yet.
+    outside: std::sync::Arc<std::sync::atomic::AtomicBool>,
     song_file: std::sync::Arc<FileSnapshot>,
     comments_file: std::sync::Arc<FileSnapshot>,
     ct_max: Cell<Option<f64>>,
@@ -247,8 +250,13 @@ impl Editor {
         // None until the first read: nothing is kept yet, so there is nothing to mark.
         let changed = std::sync::Arc::new(std::sync::Mutex::new(None::<Dirty>));
         let c2 = changed.clone();
-        let _changes = doc.subscribe_root(std::sync::Arc::new(move |ev| { if let Some(d) = c2.lock().unwrap().as_mut() { d.note(&ev); } }));
-        Editor { doc, comments, user: user.to_string(), undo, env, refused: None, cache: RefCell::new(None), kept: RefCell::new(ReadCache::default()), changed, _changes, song_file: Default::default(), comments_file: Default::default(), ct_max: Cell::new(None), last_ct: Cell::new(0.0), shifts: RefCell::new(None), slot_ct: Cell::new(None) }
+        let outside = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let o2 = outside.clone();
+        let _changes = doc.subscribe_root(std::sync::Arc::new(move |ev| {
+            if !matches!(ev.triggered_by, loro::EventTriggerKind::Local) { o2.store(true, std::sync::atomic::Ordering::Relaxed); }
+            if let Some(d) = c2.lock().unwrap().as_mut() { d.note(&ev); }
+        }));
+        Editor { doc, comments, user: user.to_string(), undo, env, refused: None, cache: RefCell::new(None), kept: RefCell::new(ReadCache::default()), changed, _changes, outside, song_file: Default::default(), comments_file: Default::default(), ct_max: Cell::new(None), last_ct: Cell::new(0.0), shifts: RefCell::new(None), slot_ct: Cell::new(None) }
     }
     /// Opens a `.togeda` (zip or bare snapshot).
     pub fn open(path: &std::path::Path, user: &str, env: Env) -> Result<Editor> {
@@ -294,6 +302,8 @@ impl Editor {
     /// The doc changed from outside this editor's own writes (an import, undo): the Delete Time counters and the
     /// highest creation stamp are read again too. Its own writes keep both current (`shift_by`, `next_ct`).
     pub(crate) fn fresh(&self) { self.touch(); *self.shifts.borrow_mut() = None; self.ct_max.set(None); }
+    /// Drops the kept counters and creation stamp when the doc took someone else's edits since they were read.
+    fn settle(&self) { if self.outside.swap(false, std::sync::atomic::Ordering::Relaxed) { *self.shifts.borrow_mut() = None; self.ct_max.set(None); } }
     /// The doc took edits from the relay: what's read is stale (undo history keeps only your own steps).
     pub fn remote_changed(&self) { self.fresh(); }
 
@@ -411,6 +421,7 @@ impl Editor {
     // ---------- creation stamps ----------
 
     fn max_ct(&self) -> f64 {
+        self.settle();
         if let Some(m) = self.ct_max.get() { return m; }
         let clips = self.doc.get_map("clips");
         let mut m = 0.0f64;
@@ -441,6 +452,7 @@ impl Editor {
     }
     /// A clip's Delete Time counter.
     pub(crate) fn shift_of(&self, id: &str) -> f64 {
+        self.settle();
         let mut c = self.shifts.borrow_mut();
         let m = c.get_or_insert_with(|| {
             let mut m = std::collections::HashMap::new();

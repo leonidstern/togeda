@@ -111,3 +111,21 @@ fn saved_files_load_again() {
     let s = togeda_project::open_song(&f).unwrap();
     assert!(s.tracks.iter().any(|t| t.name == "Saved"));
 }
+
+/// The relay's edits reach the doc before the editor is told (`remote_changed`): a move made in between still
+/// stores its place against the Delete Time counters as they are now, not as they were last read.
+#[test]
+fn a_move_right_after_a_collaborators_delete_time_lands_where_asked() {
+    let mut a = open(1);
+    let mut b = open(2);
+    let c = a.song().clips.iter().max_by(|x, y| x.span.s.total_cmp(&y.span.s)).unwrap().clone();
+    let mut span = c.span.clone();
+    span.s += 960.0;
+    a.set_span(&c.id, span.clone(), true); // reads the counters
+    b.delete_time(0.0, 480.0);
+    a.doc.import(&b.export_snapshot()).unwrap();
+    span.s += 960.0;
+    a.set_span(&c.id, span.clone(), true);
+    a.remote_changed();
+    assert_eq!(a.song().clips.iter().find(|x| x.id == c.id).unwrap().span.s, span.s);
+}
