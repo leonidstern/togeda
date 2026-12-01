@@ -402,6 +402,14 @@ impl Live {
             Ok((h, got.meta.frames as f64 * song_rate / r, peaks))
         }).await.map_err(|e| anyhow!("import stopped: {e}"))?
     }
+    /// A file's samples at `rate` (the song's: clips count source frames at it), the whole file, a Vec a channel.
+    pub async fn pcm(self: Arc<Self>, hash: String, rate: u32) -> Result<Vec<Vec<f32>>> {
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            let got = me.media.pcm(&hash, rate, 0, u32::MAX as u64).await.with_context(|| format!("samples of {hash}"))?;
+            Ok(got.channels)
+        }).await.map_err(|e| anyhow!("reading samples stopped: {e}"))?
+    }
     /// The onsets and levels of each file in `hashes`, found in the app once each (Analyze.cpp), by hash.
     pub async fn analysis(self: Arc<Self>, hashes: Vec<String>) -> Result<HashMap<String, Arc<(Vec<f64>, Vec<f32>, f64)>>> {
         let me = self.clone();
