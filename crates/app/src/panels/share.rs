@@ -231,7 +231,7 @@ impl ShareSheet {
                 this.invited = true;
                 this.typed.clear();
                 this.email.update(cx, |f, cx| f.set_text("", cx));
-                this.reload(cx);
+                this.reload(false, cx);
             }
             Err(_) => this.msg = Some(("invite", "Couldn't save the change. Try again.".into(), true)),
         });
@@ -245,18 +245,19 @@ impl ShareSheet {
         self.run(cx, move |client, site| async move {
             sync::Api::new(site.api.clone(), share::credentials(&client, &site)).set_link_mode(&id, &mode).await
         }, |this, got, cx| match got {
-            Ok(()) => { this.msg = None; this.reload(cx); }
+            Ok(()) => { this.msg = None; this.reload(true, cx); }
             Err(_) => { this.linking = false; this.msg = Some(("link", "Couldn't save the change. Try again.".into(), true)); }
         });
     }
 
     /// The people and the link again, after a change that was saved.
-    fn reload(&mut self, cx: &mut Context<Self>) {
+    /// `link`: after a link change, whose wait ends with this refresh (an invite's refresh leaves it alone).
+    fn reload(&mut self, link: bool, cx: &mut Context<Self>) {
         let Stage::Online { id, .. } = &self.stage else { return };
         let id = id.clone();
         self.run(cx, move |client, site| async move {
             sync::Api::new(site.api.clone(), share::credentials(&client, &site)).project(&id).await
-        }, |this, got, _| match { this.linking = false; (got, &mut this.stage) } {
+        }, move |this, got, _| match { if link { this.linking = false; } (got, &mut this.stage) } {
             (Ok(new), Stage::Online { info, .. }) => *info = new,
             (Err(_), _) => this.msg = Some((this.msg.as_ref().map_or("invite", |m| m.0), "The change was saved, but the list couldn't refresh. Close and reopen Share to see it.".into(), true)),
             _ => {}
