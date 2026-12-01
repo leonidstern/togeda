@@ -1,0 +1,154 @@
+//! The editor's commands, in one table: each has a name (as its menu item reads), the menu it sits in, where it works
+//! (a GPUI key context) and its keys in each key set (Pro Tools, Live, Logic: docs/guide/11-shortcuts.md). The menu
+//! bar, the key bindings and whatever lists shortcuts are all built from `COMMANDS`, so a key is written once.
+//! A view takes a command with `.on_action(cx.listener(...))` inside its `.key_context(...)`; a key nobody bound
+//! still reaches `on_key_down`. A new command: one `actions!` name, one row here, one `on_action` in its view.
+//! Text fields keep every key: no command runs while one is typed in.
+use gpui::{actions, Action, App, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem};
+use std::rc::Rc;
+
+actions!(
+    togeda,
+    [
+        /// Space: play from the playhead, or stop.
+        PlayStop,
+        GoToStart,
+        Undo,
+        Redo,
+        /// Togeda saves by itself; this writes the file now.
+        Save,
+        /// Splits the selected clips (or every clip under the playhead) at the playhead.
+        Split,
+        Delete,
+        /// Tab: Arrangement and Session View.
+        ToggleSessionView,
+    ]
+);
+
+/// Which keys the keyboard follows (the web's `togeda.keys`; kept per person in the editor's prefs as "keys").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum KeySet { #[default] ProTools, Live, Logic }
+
+impl KeySet {
+    pub const ALL: [KeySet; 3] = [KeySet::ProTools, KeySet::Live, KeySet::Logic];
+    pub fn code(self) -> &'static str { match self { KeySet::ProTools => "pt", KeySet::Live => "live", KeySet::Logic => "logic" } }
+    pub fn name(self) -> &'static str { match self { KeySet::ProTools => "Pro Tools", KeySet::Live => "Live", KeySet::Logic => "Logic" } }
+    /// A saved code; anything else (a set removed since) reads as Pro Tools.
+    pub fn from_code(c: &str) -> KeySet { KeySet::ALL.into_iter().find(|k| k.code() == c).unwrap_or_default() }
+    pub fn saved() -> KeySet { crate::prefs::get("keys").and_then(|v| v.as_str().map(KeySet::from_code)).unwrap_or_default() }
+}
+
+/// Where a command's keys work. `Editor` is the whole window (the shell and a timeline alone both carry it),
+/// `Timeline` the arrangement while it has the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place { Editor, Timeline }
+
+impl Place {
+    pub fn context(self) -> &'static str { match self { Place::Editor => "Editor", Place::Timeline => "Timeline" } }
+    /// The binding's predicate: never while a text field is typed in.
+    fn predicate(self) -> String { format!("{} && !TextField", self.context()) }
+}
+
+pub struct Command {
+    /// The menu item's words.
+    pub name: &'static str,
+    /// The menu bar's menu it sits in.
+    pub menu: &'static str,
+    pub place: Place,
+    /// GPUI keystrokes ("cmd-shift-z") per key set: Pro Tools, Live, Logic. The first is the one a menu shows.
+    pub keys: [&'static [&'static str]; 3],
+    pub action: fn() -> Box<dyn Action>,
+    /// A line before it in its menu.
+    pub line: bool,
+}
+
+const fn same(k: &'static [&'static str]) -> [&'static [&'static str]; 3] { [k, k, k] }
+
+pub static COMMANDS: &[Command] = &[
+    Command { name: "Save", menu: "File", place: Place::Timeline, keys: same(&["cmd-s"]), action: || Box::new(Save), line: false },
+    Command { name: "Undo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-z"]), action: || Box::new(Undo), line: false },
+    Command { name: "Redo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-shift-z"]), action: || Box::new(Redo), line: false },
+    // Split is Cmd+E in every set; Pro Tools also has B (Separate Clip).
+    Command { name: "Split", menu: "Edit", place: Place::Timeline, keys: [&["cmd-e", "b"], &["cmd-e"], &["cmd-e"]], action: || Box::new(Split), line: true },
+    Command { name: "Delete", menu: "Edit", place: Place::Timeline, keys: same(&["backspace", "delete"]), action: || Box::new(Delete), line: false },
+    Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
+    Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: same(&["space"]), action: || Box::new(PlayStop), line: false },
+    Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
+];
+
+/// The menus in the bar's order (the shell's own Togeda, Window and Help go around them).
+pub const MENUS: [&str; 4] = ["File", "Edit", "View", "Transport"];
+
+impl Command {
+    pub fn keys_in(&self, set: KeySet) -> &'static [&'static str] { self.keys[set as usize] }
+}
+
+/// The key bindings of a key set. Later ones win in GPUI, so a command's first key (the one its menu shows) goes last.
+pub fn bindings(set: KeySet, cx: &App) -> Vec<KeyBinding> {
+    let mut out = vec![];
+    for c in COMMANDS {
+        for k in c.keys_in(set).iter().rev() {
+            let when = KeyBindingContextPredicate::parse(&c.place.predicate()).expect("a place's predicate parses");
+            out.push(KeyBinding::load(k, (c.action)(), Some(Rc::new(when)), false, None, cx).expect("a key in COMMANDS parses"));
+        }
+    }
+    out
+}
+
+/// Once at start (after `kit::init`): binds this person's key set.
+pub fn init(cx: &mut App) {
+    let keys = bindings(KeySet::saved(), cx);
+    cx.bind_keys(keys);
+}
+
+/// The editor's part of the menu bar, from the table. The bar shows each item's key from the bindings.
+pub fn menus() -> Vec<Menu> {
+    MENUS.iter().map(|&name| {
+        let mut items = vec![];
+        for c in COMMANDS.iter().filter(|c| c.menu == name) {
+            if c.line && !items.is_empty() { items.push(MenuItem::separator()); }
+            items.push(MenuItem::Action { name: c.name.into(), action: (c.action)(), os_action: None, checked: false, disabled: false });
+        }
+        Menu { name: name.into(), items, disabled: false }
+    }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn every_key_parses_and_no_key_runs_two_commands_in_one_place() {
+        for set in KeySet::ALL {
+            let mut seen: HashMap<(&str, &str), &str> = HashMap::new();
+            for c in COMMANDS {
+                assert!(!c.keys_in(set).is_empty(), "{} has no key in {}", c.name, set.name());
+                for k in c.keys_in(set) {
+                    assert!(gpui::Keystroke::parse(k).is_ok(), "{k} ({})", c.name);
+                    // A key bound for the whole editor also counts inside the timeline.
+                    for place in if c.place == Place::Editor { vec!["Editor", "Timeline"] } else { vec!["Timeline"] } {
+                        if let Some(other) = seen.insert((place, k), c.name) {
+                            panic!("{k} runs both {other} and {} in {} ({})", c.name, place, set.name());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_command_is_in_a_menu_of_the_bar() {
+        let bar = menus();
+        assert_eq!(bar.iter().map(|m| m.name.to_string()).collect::<Vec<_>>(), MENUS);
+        for c in COMMANDS { assert!(MENUS.contains(&c.menu), "{} sits in no menu", c.name); }
+        let items: usize = bar.iter().map(|m| m.items.iter().filter(|i| matches!(i, MenuItem::Action { .. })).count()).sum();
+        assert_eq!(items, COMMANDS.len());
+    }
+
+    #[test]
+    fn a_removed_key_set_reads_as_pro_tools() {
+        assert_eq!(KeySet::from_code("live"), KeySet::Live);
+        assert_eq!(KeySet::from_code("cubase"), KeySet::ProTools);
+    }
+}

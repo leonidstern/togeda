@@ -172,7 +172,8 @@ pub struct Song {
     pub tempo_points: Vec<TempoPoint>, pub sig_changes: Vec<SigChange>,
     pub tracks: Vec<Track>, pub returns: Vec<Track>, pub main: Option<Track>,
     pub routes: Vec<(String, Route)>,
-    pub clips: Vec<Clip>,
+    /// Arrangement clips in creation order. Shared with the reader, so an edit of one clip copies one clip.
+    pub clips: Vec<std::sync::Arc<Clip>>,
     pub auto_lanes: Vec<AutoLane>, pub markers: Vec<Marker>, pub sections: Vec<Section>,
     pub mix_groups: Vec<MixGroup>, pub files: Vec<ProjectFile>, pub folders: Vec<ProjectFolder>,
     pub scale: Option<Scale>, pub grooves: Vec<Value>, pub score_plan: Option<Value>, pub tempo_protect: Option<Value>,

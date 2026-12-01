@@ -50,6 +50,11 @@ impl RenderOnce for ListRow {
         let (one, two) = (self.on_click, self.on_double);
         div()
             .id(self.id)
+            // VoiceOver: a list row by its title (its second line as the description), selected or not.
+            .role(gpui::Role::ListItem)
+            .aria_label(self.title.clone())
+            .when_some(self.sub.clone(), |d, s| d.aria_description(s))
+            .aria_selected(self.selected)
             .flex()
             .flex_none()
             .items_center()
@@ -112,6 +117,9 @@ impl RenderOnce for GroupRow {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         div()
             .id(self.id)
+            .role(gpui::Role::Button) // a section header: opens and closes its rows
+            .aria_label(self.title.clone())
+            .aria_expanded(self.open)
             .flex()
             .flex_none()
             .items_center()
