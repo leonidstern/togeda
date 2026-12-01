@@ -17,6 +17,7 @@
 
 #include <functional>
 #include <map>
+#include <set>
 #include <optional>
 #include <string>
 
@@ -65,6 +66,7 @@ private:
     fs::path file_;
     SecretStore secrets_;
     std::map<std::string, std::string> values_;
+    std::set<std::string> plain_;  // secret keys the SecretStore refused on load: they stay in the file
 };
 
 }  // namespace bridge
