@@ -987,6 +987,13 @@ impl Render for Timeline {
     }
 }
 
+/// A panel drawn once and kept: GPUI reuses its last drawing until the panel (or something it read) is notified, so
+/// a frame of playback redraws the timeline alone, not the browser list, the Chat and the device chain with it.
+/// A kept view takes its size from this style, not from its content: each panel fills the box the shell gives it.
+fn kept() -> gpui::StyleRefinement {
+    gpui::StyleRefinement::default().size_full()
+}
+
 /// The window: the timeline alone for a made-up project, else the panels around it.
 struct Shell {
     /// A press on the sidebar's top strip (title_bar).
@@ -1099,7 +1106,7 @@ impl Render for Shell {
                             .border_color(theme::c(theme::EDGE))
                             .map(|d| title_bar(d, &self.chrome_move)),
                     )
-                    .child(div().flex_1().min_h_0().child(browser)),
+                    .child(div().flex_1().min_h_0().child(browser.cached(kept()))),
             )
             .child(
                 div()
@@ -1111,10 +1118,10 @@ impl Render for Shell {
                     .child(div().flex_1().min_h_0().child(main))
                     .child(match roll {
                         Some(r) => div().flex_none().h(px(gpui_timeline::panels::devices::HEIGHT)).child(r),
-                        None => div().flex_none().child(devices),
+                        None => div().flex_none().h(px(gpui_timeline::panels::devices::HEIGHT)).child(devices.cached(kept())),
                     }),
             )
-            .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side))
+            .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side.cached(kept())))
     }
 }
 
