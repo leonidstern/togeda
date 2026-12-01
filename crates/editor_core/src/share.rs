@@ -790,9 +790,22 @@ pub struct PutOpts {
     pub new_id: String,
 }
 
+/// The clean copy's docs as they went up, for the caller to make the copy a project on this computer
+/// (`share_copy::place`).
+#[derive(Clone, Default)]
+pub struct Clean {
+    pub song: Option<LoroDoc>,
+    pub comments: Option<LoroDoc>,
+}
+impl std::fmt::Debug for Clean {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "Clean {{ song: {}, comments: {} }}", self.song.is_some(), self.comments.is_some()) }
+}
+
 /// How it went.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Online {
+    /// The clean copy's docs (None when the project itself went up with its history).
+    pub copy: Clean,
     /// The online project's id: the project's own with its history, the copy's otherwise.
     pub id: String,
     /// Audio files sent or already there.
@@ -857,10 +870,13 @@ pub async fn put_online(net: &Net, song: &LoroDoc, comments: Option<&LoroDoc>, p
         Err(e) => return Err(PutError::of(e)),
     }
     say("Sending the project…".into());
+    // What the window will hold when it moves to the copy: forks, as they were when the relay had them.
+    let kept = (!o.history).then(|| (doc.fork(), notes.as_ref().map(LoroDoc::fork)));
     seed(net, &id, DocKind::Project, doc).await?;
     if let Some(n) = notes.filter(|n| !n.get_map("comments").is_empty()) { seed(net, &id, DocKind::Comments, n).await?; }
 
     let mut out = Online { id: id.clone(), ..Default::default() };
+    if let Some((song, comments)) = kept { out.copy = Clean { song: Some(song), comments }; }
     let label = |f: &ShareFile| if f.name.is_empty() { "Untitled".to_string() } else { f.name.clone() };
     let (here, away): (Vec<&ShareFile>, Vec<&ShareFile>) = files.into_iter().partition(|f| f.path.is_some());
     out.left.extend(away.iter().map(|f| label(f)));
