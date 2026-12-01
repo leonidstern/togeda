@@ -13,9 +13,21 @@ void prepareRouting(Snapshot& s);
 
 namespace {
 
-float shape(FadeShape s, float curve, float x) {
-    if (s == FadeShape::EqualPower) return std::sin(x * 1.57079633f);
-    return curve == 0.0f ? x : std::pow(x, std::exp2(-2.0f * curve));
+// A fade's gain over n frames into g (multiplied in): frame j is `first + step * j` of `length` fade frames along
+// (step 1 a fade in, -1 a fade out; both within 0..length, so 32 bits hold them). The same values as
+// gain = shape(x) frame by frame, with the straight fade a plain loop the compiler vectorizes and a curved
+// fade's power worked out once instead of every frame.
+void fadeGains(FadeShape s, float curve, int32_t first, int32_t step, int32_t length, int n, float* g) {
+    float x[Player::kMaxBlock];
+    for (int j = 0; j < n; ++j) x[j] = float(first + step * j) / float(length);
+    if (s == FadeShape::EqualPower) {
+        for (int j = 0; j < n; ++j) g[j] *= std::sin(x[j] * 1.57079633f);
+    } else if (curve == 0.0f) {
+        for (int j = 0; j < n; ++j) g[j] *= x[j];
+    } else {
+        const float power = std::exp2(-2.0f * curve);
+        for (int j = 0; j < n; ++j) g[j] *= std::pow(x[j], power);
+    }
 }
 
 }  // namespace
@@ -345,12 +357,12 @@ void renderClips(const Snapshot& s, int t, int64_t pos, int frames, float* tl, f
         std::fill(g, g + n, 1.0f);
         if (c.fadeIn > 0 && k0 < c.fadeIn) {
             const int m = int(std::min<int64_t>(n, c.fadeIn - k0));
-            for (int j = 0; j < m; ++j) g[j] *= shape(c.inShape, c.inCurve, float(k0 + j) / float(c.fadeIn));
+            fadeGains(c.inShape, c.inCurve, int32_t(k0), 1, c.fadeIn, m, g);
         }
         if (c.fadeOut > 0) {
             // rem = length - k, 1 at the last frame; the fade is where rem <= fadeOut.
             const int j0 = int(std::max<int64_t>(0, c.length - c.fadeOut - k0));
-            for (int j = j0; j < n; ++j) g[j] *= shape(c.outShape, c.outCurve, float(c.length - (k0 + j) - 1) / float(c.fadeOut));
+            if (j0 < n) fadeGains(c.outShape, c.outCurve, int32_t(c.length - (k0 + j0) - 1), -1, c.fadeOut, n - j0, g + j0);
         }
         for (int j = 0; j < n; ++j) g[j] = c.gain * g[j];
         if (c.env >= 0 && std::size_t(c.env) < s.envs.size()) {
