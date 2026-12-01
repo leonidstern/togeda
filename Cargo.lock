@@ -2051,12 +2051,10 @@ dependencies = [
  "anyhow",
  "gpui",
  "gpui_platform",
- "hex",
  "image",
  "libc",
  "loro",
  "serde_json",
- "sha2",
  "smallvec",
  "tempfile",
  "togeda-applink",
@@ -2068,7 +2066,6 @@ dependencies = [
  "togeda-video",
  "tokio",
  "unicode-segmentation",
- "zip",
 ]
 
 [[package]]
@@ -5847,7 +5844,6 @@ dependencies = [
  "libc",
  "loro",
  "serde_json",
- "sha2",
  "togeda-project",
 ]
 

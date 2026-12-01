@@ -37,9 +37,6 @@ applink = { path = "../applink", package = "togeda-applink" }
 snapshot = { path = "../snapshot", package = "togeda-snapshot" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 loro.workspace = true
-zip = { version = "2", default-features = false, features = ["deflate"] }
-sha2 = "0.10"
-hex = "0.4"
 togeda-video = { path = "../video" }
 image = { version = "0.25", default-features = false }
 smallvec = "1"
