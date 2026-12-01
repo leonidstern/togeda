@@ -233,7 +233,7 @@ impl Timeline {
 
     /// Reverse (Option+Shift+R): each clip plays its audio backwards from a new file, with two seconds of handles either
     /// side so it can still be trimmed. Clips on the same file share one reversed copy.
-    pub(super) fn reverse_clips(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reverse_clips(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.live() else { return self.tell("Reverse writes a new file in the Togeda app, which isn't connected") };
         let Some(song) = self.song_now(cx) else { return };
         let clips: Vec<Clip> = self.verb_clips(cx).into_iter().filter(|c| c.blob.is_some() && c.notes.is_none() && c.lane.is_none()).collect();

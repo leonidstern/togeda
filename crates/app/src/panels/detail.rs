@@ -1,5 +1,5 @@
 //! The Detail View's bar (web ui/Bottom.tsx): Clip | Track, the open clip's color square, editable name and
-//! "on <track>" (Track View: the track's name and plug-in count), and on the right Mute, Zoom to Clip, Expand and
+//! "on <track>" (Track View: the track's name and plug-in count), and on the right Mute, Reverse, Zoom to Clip, Expand and
 //! Hide with their keys. The bar owns the person's Clip/Track switch and whether the Detail View is hidden (both
 //! kept per person); the shell mounts what it chooses under it. Reverse is left out until a Reverse command exists.
 use super::state::Doc;
@@ -11,7 +11,7 @@ use project::edit::ClipFields;
 
 /// What the bar asks of the shell.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum BarEvent { Expand, Zoom, Hide }
+pub enum BarEvent { Expand, Zoom, Hide, Reverse }
 
 pub struct DetailBar {
     doc: Entity<Doc>,
@@ -139,6 +139,7 @@ impl Render for DetailBar {
                 bar = bar
                     .child(Push::new("detail-mute", if c.mute { "Muted" } else { "Mute" }).small().tone(if c.mute { Tone::Lit } else { Tone::Plain })
                         .on_click(move |_, _, cx| { let _ = m.update(cx, |b, cx| b.mute(cx)); }))
+                    .child(Push::new("detail-reverse", format!("Reverse{}", key("Reverse"))).small().on_click(ev(BarEvent::Reverse)))
                     .child(Push::new("detail-zoom", format!("Zoom to Clip{}", key("Zoom to Selection"))).small().on_click(ev(BarEvent::Zoom)));
             }
             bar = bar.child(Push::new("detail-expand", format!("{}{}", if self.expanded { "Collapse" } else { "Expand" }, key("Expand Clip View")))

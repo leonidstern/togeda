@@ -97,6 +97,7 @@ impl Shell {
                 crate::panels::detail::BarEvent::Expand => this.expand_clip_view(cx),
                 crate::panels::detail::BarEvent::Zoom => this.zoom_to_clips(cx),
                 crate::panels::detail::BarEvent::Hide => this.toggle_detail(cx),
+                crate::panels::detail::BarEvent::Reverse => this.timeline.update(cx, |t, cx| { t.reverse_clips(cx); cx.notify() }),
             }).detach();
             cx.observe(d, |_, _, cx| cx.notify()).detach();
         }
