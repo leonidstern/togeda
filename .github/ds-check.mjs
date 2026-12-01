@@ -27,8 +27,8 @@ const code = (l) => l.replace(/(^|[^:"'])\/\/.*$/, "$1");
 // Lines a ds-ok or the line before's ds-ok-next excuses.
 const excused = (ls, i) => ls[i].includes("ds-ok:") || (i > 0 && ls[i - 1].includes("ds-ok-next:"));
 
-// ---------- the native editor (GPUI, editor/app/src) ----------
-const GPUI = join(ROOT, "editor/app/src");
+// ---------- the native editor (GPUI, crates/app/src) ----------
+const GPUI = join(ROOT, "crates/app/src");
 const THEME_RS = join(GPUI, "kit/theme.rs");
 const SCALE_OK = (n) => Number.isFinite(n) && Math.abs(n * 4 - Math.round(n * 4)) < 1e-9; // whole px, Tailwind's steps
 const rsRules = [
@@ -64,11 +64,11 @@ for (const file of walk(GPUI, (p) => p.endsWith(".rs"))) {
 // project crate, so it is compared here.
 const css = readFileSync(join(ROOT, "web/src/theme.css"), "utf8");
 const hex = (v) => (v || "").toLowerCase().replace(/^0x/, "#");
-const palette = (readFileSync(join(ROOT, "editor/project/src/lib.rs"), "utf8").match(/PALETTE: \[u32; \d+\] = \[([^\]]+)\]/) || [, ""])[1]
+const palette = (readFileSync(join(ROOT, "crates/project/src/lib.rs"), "utf8").match(/PALETTE: \[u32; \d+\] = \[([^\]]+)\]/) || [, ""])[1]
   .split(",").map((s) => s.trim()).filter(Boolean).map(hex);
 palette.forEach((v, i) => {
   const m = css.match(new RegExp(`--color-track-${i}:\\s*([^;]+);`));
-  if (!m || hex(m[1].trim()) !== v) problems.push(`editor/project/src/lib.rs  token drift: PALETTE[${i}] is ${v}, ${m ? m[1].trim() : "missing"} in web/src/theme.css`);
+  if (!m || hex(m[1].trim()) !== v) problems.push(`crates/project/src/lib.rs  token drift: PALETTE[${i}] is ${v}, ${m ? m[1].trim() : "missing"} in web/src/theme.css`);
 });
 
 // ---------- the web app (web/src) ----------
@@ -103,4 +103,4 @@ if (problems.length) {
   console.error(problems.join("\n"));
   process.exit(1);
 }
-console.log("Design system check: clean (web/src, editor/app/src, GPUI tokens match theme.css).");
+console.log("Design system check: clean (web/src, crates/app/src, GPUI tokens match theme.css).");
