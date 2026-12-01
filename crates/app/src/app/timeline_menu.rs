@@ -367,7 +367,7 @@ impl Timeline {
                     }));
                 }
                 items.push(MenuItem::Divider);
-                items.extend(comment("Add Comment to Track…", json!({ "k": "time", "s": 0, "e": null, "track": t.id }), format!("On {}", t.name)));
+                items.extend(comment("Add Comment to Track…", json!({ "k": "time", "s": 0, "e": null, "track": t.id, "piece": { "k": "track" } }), format!("On {}", t.name)));
                 items
             }
         }

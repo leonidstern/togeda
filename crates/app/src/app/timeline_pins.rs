@@ -90,7 +90,7 @@ impl Timeline {
 
     /// Go to Next / Previous Comment: the view and playhead go there, it selects its bars (or its clip), playback
     /// stops, and its card opens. Space plays it.
-    pub(super) fn step_comment(&mut self, forward: bool, cx: &mut Context<Self>) {
+    pub(in crate::app) fn step_comment(&mut self, forward: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let open = self.pin_open.as_ref().map(|o| o.card.read(cx).thread().to_string());
         let at = self.position() * PPQ;
@@ -136,5 +136,73 @@ impl Timeline {
         let (ox, oy, _, _) = self.area.get();
         let at = point(px(ox + x + PIN_R + 4.0), px(oy + y + PIN_R + 2.0));
         Some(deferred(anchored().position(at).snap_to_window_with_margin(theme::sp(2.)).child(o.card.clone())).into_any_element())
+    }
+
+    /// The Chat's New Comment pop-up (and C): a comment on the selection, the clip, the playhead or the whole project
+    /// opens the Chat's box on that place; Pick a Spot waits for the next click or drag on the timeline.
+    pub(in crate::app) fn new_comment(&mut self, w: editor_core::chat::Where, cx: &mut Context<Self>) {
+        use editor_core::chat::{anchor_for, Here, Where};
+        let Some(doc) = self.doc.clone() else { return };
+        if w == Where::PickSpot {
+            doc.update(cx, |d, cx| { d.pick_spot = true; cx.notify(); });
+            self.status("Click a moment on the timeline, or drag across bars, to comment there. Esc cancels.");
+            return cx.notify();
+        }
+        let at = self.position() * PPQ;
+        let found = {
+            let d = doc.read(cx);
+            let (range, clips) = (d.range.clone(), d.selected_clips.ids().to_vec());
+            let here = Here { range: range.as_ref(), clips: &clips, track: d.selected_track.as_deref(), playhead: at };
+            anchor_for(w, &d.song, &here)
+        };
+        match found {
+            Some((anchor, place)) => doc.update(cx, |d, cx| d.compose(crate::panels::state::Draft { anchor, place, ask: false, plan: false }, cx)),
+            None => self.status(match w { Where::Selection => "Select some time first.", _ => "Select a clip first." }),
+        }
+        cx.notify();
+    }
+    /// Esc while a spot is being picked.
+    pub(in crate::app) fn cancel_pick(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(doc) = self.doc.clone() else { return false };
+        if !doc.read(cx).pick_spot { return false; }
+        doc.update(cx, |d, cx| { d.pick_spot = false; cx.notify(); });
+        self.status("");
+        true
+    }
+    /// The mouse went up while a spot is being picked: the selected time is a range, else the insert line (or, on the
+    /// ruler, the playhead) a moment.
+    pub(in crate::app) fn finish_pick(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        if !doc.read(cx).pick_spot { return; }
+        let at = self.position() * PPQ;
+        let (anchor, place) = {
+            let d = doc.read(cx);
+            match (&d.range, &d.insert) {
+                (Some(r), _) => editor_core::chat::spot(&d.song, r.s, r.e, (r.tracks.len() == 1).then(|| r.tracks[0].as_str())),
+                (None, Some(i)) => editor_core::chat::spot(&d.song, i.tick, i.tick, Some(&i.track)),
+                _ => editor_core::chat::spot(&d.song, at, at, None),
+            }
+        };
+        doc.update(cx, |d, cx| { d.pick_spot = false; d.compose(crate::panels::state::Draft { anchor, place, ask: false, plan: false }, cx); });
+        cx.notify();
+    }
+
+    /// Export Comments: the open comments, as a spreadsheet or as markers, into the project's Bounced Files.
+    pub(in crate::app) fn export_comments(&mut self, mid: bool, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let words = {
+            let d = doc.read(cx);
+            let threads = d.editor().threads();
+            let n = editor_core::comment_export::count(&threads, false);
+            if n == 0 { "No open comments to export.".to_string() } else {
+                let folder = d.path().parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+                match editor_core::comment_export::write(&folder, d.name(), &d.song, &threads, mid, false) {
+                    Ok((p, n)) => format!("{} exported to Bounced Files › {}", if n == 1 { "1 comment".to_string() } else { format!("{n} comments") }, p.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned())),
+                    Err(e) => format!("Couldn't export the comments: {e}"),
+                }
+            }
+        };
+        self.status(&words);
+        cx.notify();
     }
 }

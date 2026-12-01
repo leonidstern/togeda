@@ -633,6 +633,16 @@ impl DevicePanel {
         let label = match &card { Card::Rack { name, .. } => format!("Delete {name} and Its Plug-ins"), _ if several => format!("Delete {} Plug-ins", units.len()), c => format!("Delete {}", c.name()) };
         let (this2, u) = (this.clone(), units);
         v.push(MenuItem::new(label, move |_, cx| { let _ = this2.update(cx, |p, cx| { p.menu = None; p.delete(u.clone(), cx) }); }).key("⌫"));
+        // Add Comment… and Ask Agent… on this plug-in (anchor piece `fx`; a rack is a plug-in group, named as is).
+        {
+            let doc = self.doc.clone();
+            let key = match &card { Card::Slot { key, .. } => key.clone(), Card::Rack { .. } => unit.to_string() };
+            let name = card.name().to_string();
+            let (anchor, place) = editor_core::chat::piece_anchor("fx", &key, "", &format!("{name} · {}", t.name));
+            let anchor = { let mut a = anchor; a["piece"]["name"] = serde_json::Value::from(name); a };
+            v.push(MenuItem::Divider);
+            v.extend(super::side::comment_items(&doc, "Add Comment to Plug-in…", anchor, place));
+        }
         v
     }
 
