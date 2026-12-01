@@ -1,6 +1,6 @@
 // Things done with no network that go to the server later (Togeda for Mac,
 // plan item 11, Leo 2026-11-08 "1,2,3"): Save Version, Move to Trash and
-// Restore, and saving presets. Each is an api call kept in IndexedDB, in the
+// Restore, and saving presets. Each is an api call kept (./kept.ts), in the
 // order it was made, and sent when the network is back: on the `online`
 // event, every 30 s, and when a page opens. Every call can be sent twice
 // safely (ids made here, PATCH and PUT), so a lost answer costs nothing.
@@ -14,6 +14,7 @@
 // whoever signs in, as the song it's about does (security review 2026-11-09).
 
 import { api, ApiError, knownUserId, myUserId } from "./account";
+import { listKept, putKept } from "./kept";
 import { isLocalProject } from "./localProjects";
 import { signal } from "./ui/store";
 
@@ -48,31 +49,40 @@ export function onOutboxRefused(f: (text: string) => void): void {
 }
 
 let items: OutItem[] = [];
-let dbp: Promise<IDBDatabase> | null = null;
-function db(): Promise<IDBDatabase> {
-  dbp ??= new Promise((ok, err) => {
+// Each item is kept under "outbox:<id>" (./kept.ts: in the Mac window the app keeps them, so the native editor
+// sends the same calls). Items from before were in IndexedDB's "togeda-outbox": moved over once.
+const KEY = "outbox:";
+const keep = (i: OutItem) => putKept(KEY + i.id, i);
+const drop = (i: OutItem) => putKept(KEY + i.id, null);
+
+async function oldItems(): Promise<OutItem[]> {
+  const db = await new Promise<IDBDatabase>((ok, err) => {
     const r = indexedDB.open("togeda-outbox", 1);
     r.onupgradeneeded = () => r.result.createObjectStore("items", { keyPath: "id" });
     r.onsuccess = () => ok(r.result);
     r.onerror = () => err(r.error);
   });
-  return dbp;
-}
-async function store(mode: IDBTransactionMode, f: (s: IDBObjectStore) => void): Promise<void> {
-  const tx = (await db()).transaction("items", mode);
-  f(tx.objectStore("items"));
-  await new Promise<void>((ok, err) => { tx.oncomplete = () => ok(); tx.onerror = () => err(tx.error); });
+  try {
+    const all = await new Promise<OutItem[]>((ok, err) => {
+      const r = db.transaction("items").objectStore("items").getAll();
+      r.onsuccess = () => ok(r.result as OutItem[]);
+      r.onerror = () => err(r.error);
+    });
+    if (all.length) {
+      for (const i of all) await keep(i);
+      const tx = db.transaction("items", "readwrite");
+      tx.objectStore("items").clear();
+      await new Promise<void>((ok) => { tx.oncomplete = () => ok(); tx.onerror = () => ok(); });
+    }
+    return all;
+  } finally { db.close(); }
 }
 
 const loaded: Promise<void> = (async () => {
   if (typeof indexedDB === "undefined") return; // node tests
   try {
-    const tx = (await db()).transaction("items");
-    const all = await new Promise<OutItem[]>((ok, err) => {
-      const r = tx.objectStore("items").getAll();
-      r.onsuccess = () => ok(r.result as OutItem[]);
-      r.onerror = () => err(r.error);
-    });
+    await oldItems().catch(() => []);
+    const all = (await listKept<OutItem>(KEY)).map(([, i]) => i).filter((i) => i && typeof i.id === "string");
     items = all.sort((a, b) => a.at - b.at);
     outboxChanged.bump();
   } catch { /* private window: this page only */ }
@@ -110,7 +120,7 @@ export async function sendOrKeep(item: Omit<OutItem, "id" | "at">): Promise<bool
   const kept: OutItem = { ...item, id: crypto.randomUUID(), at, ...(user ? { user } : {}) };
   if (first) items.unshift(kept); else items.push(kept);
   outboxChanged.bump();
-  await store("readwrite", (s) => s.put(kept)).catch(() => {});
+  await keep(kept);
   return false;
 }
 
@@ -146,14 +156,14 @@ export async function flushOutbox(): Promise<void> {
         const stuck = e instanceof ApiError && e.status === 409;
         if (stuck && Date.now() - (i.waitingSince ??= Date.now()) < WAIT_409_MS) {
           held.add(lane(i));
-          await store("readwrite", (s) => s.put(i)).catch(() => {});
+          await keep(i);
           continue;
         }
         if (later(e) && !stuck) return;
         toast?.(`Couldn't ${i.what.charAt(0).toLowerCase()}${i.what.slice(1)}: ${e instanceof Error ? e.message : String(e)}.`);
       }
       items = items.filter((x) => x !== i);
-      await store("readwrite", (s) => s.delete(i.id)).catch(() => {});
+      await drop(i);
       outboxChanged.bump();
       sent.forEach((f) => f(i, ok));
     }

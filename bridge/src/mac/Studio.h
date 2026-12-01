@@ -47,6 +47,11 @@ extern TBStudioTest* gStudioTest;
 - (NSString*)studioAppState;
 - (void)studioAppStateSet:(NSString*)key value:(NSString*)value;
 - (void)studioAppStateMerge:(NSDictionary<NSString*, NSString*>*)values;
+// The page's offline store (core/KeptStore.h): a key's JSON (nil: none), set (nil or "" removes), every key and value
+// that starts with a prefix.
+- (NSString*)studioKeptGet:(NSString*)key;
+- (BOOL)studioKeptPut:(NSString*)key value:(NSString*)value;
+- (NSArray<NSArray<NSString*>*>*)studioKeptList:(NSString*)prefix;
 // Sign-in on the web (core/SignIn.h): {supabase, key, landing}; done once with nil (signed in) or why not ("canceled").
 - (void)studioSignIn:(NSDictionary<NSString*, NSString*>*)site done:(void (^)(NSString* error))done;
 @end

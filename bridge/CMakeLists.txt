@@ -158,6 +158,7 @@ add_library(daw_bridge_core STATIC
   src/core/AppState.cpp
   src/core/SignIn.cpp
   src/core/DocStore.cpp
+  src/core/KeptStore.cpp
   src/core/Zip.cpp
   src/core/PictureRead.cpp
   src/core/Uploads.cpp
@@ -207,6 +208,8 @@ add_executable(sign-in-test tests/sign-in-test.cpp)
 target_link_libraries(sign-in-test PRIVATE daw_bridge_core)
 add_executable(doc-store-test tests/doc-store-test.cpp)
 target_link_libraries(doc-store-test PRIVATE daw_bridge_core)
+add_executable(kept-store-test tests/kept-store-test.cpp)
+target_link_libraries(kept-store-test PRIVATE daw_bridge_core)
 add_executable(library-test tests/library-test.cpp)
 target_link_libraries(library-test PRIVATE daw_bridge_core)
 if(NOT WIN32)

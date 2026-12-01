@@ -339,6 +339,7 @@ Bridge::Bridge(BridgeOptions options, Platform platform)
         songs_ = std::make_unique<SongFolders>(options_.songsDir, options_.dataDir / "song-folders.json");
         state_ = std::make_unique<AppState>(options_.dataDir / "app-state.json", platform_.secrets);
         docs_ = std::make_unique<DocStore>(options_.dataDir / "Docs");
+        kept_ = std::make_unique<KeptStore>(options_.dataDir / "Kept");
         if (platform_.trash) songs_->trash = platform_.trash;  // the system's Trash (else <root>/.Trash)
         media_ = std::make_unique<MediaStore>(options_.dataDir / "Media");
         // A project's sound in its Audio Files: asked on the main thread (SongFolders is the main thread's).

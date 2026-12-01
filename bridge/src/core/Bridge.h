@@ -34,6 +34,7 @@
 #include "ShareVideo.h"
 #include "AppState.h"
 #include "DocStore.h"
+#include "KeptStore.h"
 #include "SignIn.h"
 #include "SongFolders.h"
 #include "Uploads.h"
@@ -205,6 +206,7 @@ public:
     // thread. A change made here through the platform (the web window's pages) goes to the socket's window
     // connections with appStateTold.
     AppState* appState() { return state_.get(); }
+    KeptStore* kept() { return kept_.get(); }  // KeptStore.h: the window's offline store
     void appStateTold(const std::string& key, const std::string* value);
     // Sign-in on the web (SignIn.h), main thread: start it (done once: "" signed in, "canceled", or why not), and
     // the togeda-bridge://auth link it comes back on (false: not this sign-in's).
@@ -296,6 +298,7 @@ private:
     // Songs in a folder (SongFolders.h): only the Togeda window's connection.
     std::unique_ptr<SongFolders> songs_;
     std::unique_ptr<AppState> state_;  // AppState.h: the window's connections only
+    std::unique_ptr<KeptStore> kept_;  // KeptStore.h: the page's offline store, through Studio
     std::unique_ptr<SignIn> signIn_;   // SignIn.h: made with state_
     std::unique_ptr<DocStore> docs_;   // DocStore.h: projects' working copies for the native editor
     std::unique_ptr<SongWorker> signInWork_;  // its HTTP calls, off the main thread; after signIn_, so it ends first

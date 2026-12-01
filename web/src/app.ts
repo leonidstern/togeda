@@ -185,6 +185,21 @@ export function moveToAppState(values: Record<string, string>): void {
   void ask({ t: "appStateMerge", values }).catch(() => {});
 }
 
+/** The page's offline store kept by the app (./kept.ts, bridge/src/core/KeptStore.h): a key's JSON, or null. */
+export async function keptGet(key: string): Promise<string | null> {
+  const r = await ask({ t: "keptGet", key });
+  return typeof r.value === "string" ? r.value : null;
+}
+/** Sets a key's JSON; null removes it. False when the app refused it. */
+export async function keptPut(key: string, value: string | null): Promise<boolean> {
+  return (await ask({ t: "keptPut", key, value })).ok === true;
+}
+/** Every key starting with `prefix` and its JSON, by key. */
+export async function keptList(prefix: string): Promise<[string, string][]> {
+  const r = await ask({ t: "keptList", prefix });
+  return Array.isArray(r.items) ? r.items.filter((x): x is [string, string] => Array.isArray(x) && typeof x[0] === "string" && typeof x[1] === "string") : [];
+}
+
 export function onAppEvent(f: (e: AppEvent) => void): void {
   listeners.push(f);
 }

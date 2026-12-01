@@ -886,6 +886,23 @@ static NSString* projectPathIn(NSString* link) {
     if (!s->merge(m)) return;
     for (const auto& [k, v] : m) _bridge->appStateTold(k, &v);
 }
+- (NSString*)studioKeptGet:(NSString*)key {
+    KeptStore* k = _bridge ? _bridge->kept() : nullptr;
+    if (!k) return nil;
+    const std::string v = k->get(key.UTF8String ?: "");
+    return v.empty() ? nil : ns(v);
+}
+- (BOOL)studioKeptPut:(NSString*)key value:(NSString*)value {
+    KeptStore* k = _bridge ? _bridge->kept() : nullptr;
+    return k && k->put(key.UTF8String ?: "", value.UTF8String ?: "");
+}
+- (NSArray<NSArray<NSString*>*>*)studioKeptList:(NSString*)prefix {
+    KeptStore* k = _bridge ? _bridge->kept() : nullptr;
+    NSMutableArray* out = [NSMutableArray new];
+    if (k)
+        for (const auto& [key, value] : k->list(prefix.UTF8String ?: "")) [out addObject:@[ ns(key), ns(value) ]];
+    return out;
+}
 - (void)studioPicked:(NSArray<NSURL*>*)urls {
     std::vector<fs::path> files;
     for (NSURL* u in urls)

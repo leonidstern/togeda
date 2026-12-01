@@ -1471,7 +1471,9 @@ auto-numbered split names, and pencil waveform repair.
 - The web view goes from the Mac app (Leo 2026-12-01, "removing webview"): what the page keeps between launches
   (projects on this Mac, the sign-in session, per-person settings) goes through `appState` (web/src/appState.ts),
   never `localStorage` directly; in the Mac window the app keeps it in app-state.json (bridge core/AppState.h) for
-  the native editor too, elsewhere it is localStorage.
+  the native editor too, elsewhere it is localStorage. What it keeps to work offline (presets, settings, voice notes,
+  the outbox, pending uploads) goes through web/src/kept.ts, never its own IndexedDB (app: Kept/, core/KeptStore.h);
+  each project's docs are handed to the app as working copies (Docs/, core/DocStore.h, docs/dev/doc-store.md).
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never

@@ -6,7 +6,7 @@
 #import "AppBasics.h"
 
 // What the page may ask (web/src/app.ts): signIn, open, hello, checkUpdates,
-// installUpdate, appStateSet, appStateMerge. Songs in a folder go through Bridge's own socket instead
+// installUpdate, appStateSet, appStateMerge, keptGet, keptPut, keptList. Songs in a folder go through Bridge's own socket instead
 // (core/SongFolders.h, web/src/arrange/songFolder.ts). Answers go back through window.togedaApp.reply, events
 // through window.togedaApp.event.
 
@@ -751,6 +751,18 @@ static NSString* const kStatePrefix = @"window.togedaAppState=";
         }];
         [_host studioAppStateMerge:values];
         [self reply:@{@"id" : rid} to:from];
+    } else if ([t isEqualToString:@"keptGet"]) {
+        // The page's offline store (web/src/kept.ts, core/KeptStore.h): any tab, answered at once.
+        NSString* key = [msg[@"key"] isKindOfClass:NSString.class] ? msg[@"key"] : @"";
+        NSString* value = [_host studioKeptGet:key];
+        [self reply:value ? @{@"id" : rid, @"value" : value} : @{@"id" : rid} to:from];
+    } else if ([t isEqualToString:@"keptPut"]) {
+        NSString* key = [msg[@"key"] isKindOfClass:NSString.class] ? msg[@"key"] : @"";
+        NSString* value = [msg[@"value"] isKindOfClass:NSString.class] ? msg[@"value"] : nil;
+        [self reply:@{@"id" : rid, @"ok" : @([_host studioKeptPut:key value:value])} to:from];
+    } else if ([t isEqualToString:@"keptList"]) {
+        NSString* prefix = [msg[@"prefix"] isKindOfClass:NSString.class] ? msg[@"prefix"] : @"";
+        [self reply:@{@"id" : rid, @"items" : [_host studioKeptList:prefix]} to:from];
     } else if ([t isEqualToString:@"checkUpdates"]) {
         [_host studioCheckForUpdates];
     } else if ([t isEqualToString:@"installUpdate"]) {
