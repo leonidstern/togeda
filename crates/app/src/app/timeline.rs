@@ -68,6 +68,8 @@ pub(super) struct Timeline {
     pub(super) play_from: Option<f64>,
     /// The open right-click menu (timeline_menu.rs).
     pub(super) ctx_menu: Option<timeline_menu::CtxMenu>,
+    /// The clip under the pointer (its fade handles show).
+    pub(super) hover_clip: Option<String>,
     /// Tracks whose take lanes show, for this person (main.tsx `takesShown`): hidden until asked for.
     pub(super) takes_shown: HashSet<String>,
     /// Selected time on one take lane, and the press that makes it (timeline_takes.rs).
@@ -703,6 +705,9 @@ impl Timeline {
             info::drag(cx, &info::drag_words(&song, &p, d.ids.len(), d.copy && matches!(p, Plan::Move { .. })));
             return;
         }
+        let (ax, ay) = (x - self.view.lanes_x(), y - RULER_H);
+        let under = (ax >= 0.0).then(|| edit::hit(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, self.view.ppb, &self.data.rows)).flatten().map(|h| h.id);
+        if under != self.hover_clip { self.hover_clip = under; cx.notify(); }
         let over = self.over_at(x, y, &song, cx);
         info::canvas(cx, &info::words(&over, &song, true));
         let pointer = (x >= self.view.lanes_x() && y >= 0.0).then(|| {
@@ -788,7 +793,22 @@ impl Timeline {
             Plan::Trim { left, edge } => {
                 self.edit("Trim", cx, |e| e.trim(&d.hit.id, left, edge));
             }
+            Plan::Fade { fade_in, beats } => self.set_fade(&d.hit.id, fade_in, beats, cx),
         }
+    }
+    /// A fade handle let go: the fade's new length (beats) in the clip's source frames, one Undo step.
+    fn set_fade(&mut self, id: &str, fade_in: bool, beats: f64, cx: &mut Context<Self>) {
+        use crate::clipprops as cp;
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let Some(c) = song.clips.iter().find(|c| c.id == id).cloned() else { return };
+        let now = cp::fades_of(&c, cp::frames_of(&song, &c));
+        let frames = cp::fade_from_ticks(&song, &c, &now, fade_in, beats * project::PPQ);
+        let mut next = now.clone();
+        if fade_in { next.fin = frames } else { next.fout = frames }
+        if next == now { return; }
+        let v = next.value();
+        self.write(if fade_in { "Fade In" } else { "Fade Out" }, cx, |e| e.set_clip(&c.id, project::edit::ClipFields { fades: Some(v), ..Default::default() }));
     }
     fn overlay(&self, cx: &App) -> Overlay {
         let mut ov = Overlay { sel: self.sel.set(), ..Default::default() };
@@ -829,7 +849,9 @@ impl Timeline {
             let spec = self.spec(d, cx);
             let p = edit::plan(&self.data.project, &spec);
             ov.ghosts = edit::ghosts(&self.data.project, &spec, &p);
+            if let Plan::Fade { fade_in, beats } = p { ov.fade = Some((d.hit.id.clone(), fade_in, beats)); }
         }
+        ov.hover = self.hover_clip.clone();
         ov
     }
     fn total_h(&self) -> f32 { self.data.rows.total() }
@@ -992,6 +1014,11 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::NudgeRight, _, cx| { this.nudge(1.0, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::DeleteTime, _, cx| { this.delete_time(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::InsertSilence, _, cx| { this.insert_silence(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::FadeIn, _, cx| { this.fade_to(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::FadeOut, _, cx| { this.fade_to(false, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::DeleteFades, _, cx| { this.delete_fades(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::ClipGainUp, _, cx| { this.gain_step(1.0, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::ClipGainDown, _, cx| { this.gain_step(-1.0, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SelectAll, _, cx| { this.select_all(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { this.deselect(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {

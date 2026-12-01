@@ -39,6 +39,15 @@ actions!(
         Deselect,
         /// Tab: Arrangement and Session View.
         ToggleSessionView,
+        /// D: the clips under the insert line fade in from their start to it.
+        FadeIn,
+        /// G: they fade out from it to their end.
+        FadeOut,
+        /// The selected clips' fades and crossfades off.
+        DeleteFades,
+        /// Control+Shift+↑ and ↓: the selected clips' gain 1 dB up or down.
+        ClipGainUp,
+        ClipGainDown,
         /// U: the selected track's take lanes show or hide (Pro Tools' Playlists view).
         ShowTakes,
         /// Shift+Option+↑: the selection on a take lane plays on its track (Pro Tools' Copy Selection to Target Playlist).
@@ -122,6 +131,11 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Nudge Right", menu: "Edit", place: Place::Timeline, keys: [&["right"], &["right"], &["alt-right"]], action: || Box::new(NudgeRight), line: false },
     Command { name: "Delete Time", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-backspace"], &["cmd-shift-backspace"], &["ctrl-cmd-x", "cmd-shift-backspace"]], action: || Box::new(DeleteTime), line: true },
     Command { name: "Insert Silence", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-e", "cmd-i"], &["cmd-i"], &["ctrl-cmd-i", "cmd-i"]], action: || Box::new(InsertSilence), line: false },
+    Command { name: "Fade In to Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["d"]), action: || Box::new(FadeIn), line: true },
+    Command { name: "Fade Out from Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["g"]), action: || Box::new(FadeOut), line: false },
+    Command { name: "Delete Fades", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-alt-backspace"]), action: || Box::new(DeleteFades), line: false },
+    Command { name: "Clip Gain Up 1 dB", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-shift-up"]), action: || Box::new(ClipGainUp), line: false },
+    Command { name: "Clip Gain Down 1 dB", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-shift-down"]), action: || Box::new(ClipGainDown), line: false },
     Command { name: "Consolidate", menu: "Edit", place: Place::Timeline, keys: [&["alt-shift-3"], &["cmd-j"], &["alt-shift-3"]], action: || Box::new(Consolidate), line: true },
     Command { name: "Copy Selection to Main", menu: "Edit", place: Place::Timeline, keys: same(&["alt-shift-up"]), action: || Box::new(CopyToMain), line: true },
     Command { name: "Select All", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-a"]), action: || Box::new(SelectAll), line: true },

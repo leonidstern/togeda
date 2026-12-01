@@ -35,6 +35,8 @@ pub(super) struct Shell {
     in_session: bool,
     /// The piano roll: it takes the device chain's place while a MIDI clip is selected.
     roll: Option<Entity<RollView>>,
+    /// Clip View: it takes the device chain's place while an audio clip is selected.
+    clip_view: Option<Entity<crate::panels::clip::ClipPanel>>,
     /// The info bar along the window's bottom edge.
     info: Entity<crate::info::InfoBar>,
     /// The Audio menu while it is open (Audio in the info bar).
@@ -64,6 +66,7 @@ impl Shell {
             (browser, devices, side)
         });
         let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
+        let clip_view = doc.clone().map(|doc| { let mix = mix.clone(); cx.new(|cx| crate::panels::clip::ClipPanel::new(doc, mix, cx)) });
         // Expand changes the shell's split: redraw it only when that flips, not on every roll redraw.
         if let Some(r) = &roll {
             let mut was = r.read(cx).expanded();
@@ -72,7 +75,7 @@ impl Shell {
         timeline.update(cx, |t, _| t.in_shell = true);
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, info, audio: None, sheet: None, export_cancel: None }
+        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, info, audio: None, sheet: None, export_cancel: None }
     }
     /// Audio in the info bar: the Audio menu over the bar's right end, or closes it.
     fn toggle_audio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -277,6 +280,9 @@ impl Render for Shell {
         // The detail area: the piano roll for a selected MIDI clip, else the selected track's device chain.
         let clip = self.doc.as_ref().and_then(|d| roll::first_midi_clip(&d.read(cx).song, d.read(cx).selected_clips.ids()));
         let roll = self.roll.clone().filter(|r| { r.update(cx, |r, cx| r.set_clip(clip.clone(), cx)); clip.is_some() });
+        // else Clip View for a selected audio clip.
+        let audio = if roll.is_some() { None } else { self.doc.as_ref().and_then(|d| crate::panels::clip::first_audio_clip(&d.read(cx).song, d.read(cx).selected_clips.ids())) };
+        let clip_view = self.clip_view.clone().filter(|v| { v.update(cx, |v, cx| v.set_clip(audio.clone(), cx)); audio.is_some() });
         div()
             .size_full()
             // The window's commands; the timeline answers Play, Undo and Redo itself while it has the keyboard.
@@ -335,13 +341,14 @@ impl Render for Shell {
                     .flex()
                     .flex_col()
                     .child(div().flex_1().min_h_0().child(main))
-                    .child(match roll {
+                    .child(match (roll, clip_view) {
                         // Expand (pick 72): the Clip View takes the tracks' room, leaving the web's 280 px for them.
-                        Some(r) => {
+                        (Some(r), _) => {
                             let h = if r.read(cx).expanded() { (f32::from(window.viewport_size().height) - 280.).max(crate::panels::devices::HEIGHT) } else { crate::panels::devices::HEIGHT };
                             div().flex_none().h(px(h)).child(r)
                         }
-                        None => div().flex_none().h(px(crate::panels::devices::HEIGHT)).child(devices.cached(kept())),
+                        (None, Some(v)) => div().flex_none().h(px(crate::panels::devices::HEIGHT)).child(v),
+                        (None, None) => div().flex_none().h(px(crate::panels::devices::HEIGHT)).child(devices.cached(kept())),
                     }),
             )
             .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side.cached(kept()))))
