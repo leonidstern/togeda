@@ -471,6 +471,8 @@ impl Timeline {
         let have: HashSet<&str> = tl.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.as_str())).collect();
         self.sel.keep(|id| have.contains(id));
         self.share_sel(cx);
+        // An auditioned take plays what its lane holds now.
+        if self.patch.audition.is_some() { let m = self.mix.clone(); self.patch = m.update(cx, |m, _| playback::Patch::of(m, &hsong)); }
         if let Some(live) = self.live() {
             self.behind.send = Some(SendJob { live, song: (*hsong).clone(), tl: htl, patch: self.patch.clone(), turn: self.shared.sends.next() });
         }
@@ -736,7 +738,7 @@ impl Timeline {
             let l = &t.lanes[k];
             let by = if l.by.is_empty() { String::new() } else { format!(" by {}", l.by) };
             return Over::Said(if x < HEADER_W {
-                format!("Take “{}”{by} on {}: Copy to Main plays the selection on it, or all of it, on the track", l.name, t.name)
+                format!("Take “{}”{by} on {}: ▶ hears it throughout (for you) · Copy to Main plays the selection on it, or all of it, on the track", l.name, t.name)
             } else {
                 format!("Take “{}”{by}: drag to select time, then Copy to Main (Shift+Option+↑) · double-click: the whole take · lit parts play on {}", l.name, t.name)
             });
@@ -797,6 +799,10 @@ impl Timeline {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
             ov.mix = self.data.project.tracks.iter().map(|t| (t.id.clone(), (m.volume(&song, &t.id), m.pan(&song, &t.id)))).collect();
+            ov.audition = m.audition.as_ref().and_then(|(t, l)| {
+                let ti = self.data.project.tracks.iter().position(|x| &x.id == t)?;
+                Some((ti, self.data.project.tracks[ti].lanes.iter().position(|x| &x.id == l)?))
+            });
             if song.picture.video.is_some() { ov.cuts = cut_beats(&song); }
         }
         self.launcher_ov(&mut ov, cx);

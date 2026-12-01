@@ -331,10 +331,15 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 window.paint_quad(fill(rect(ox, ly, 3.0, lh), hex(t.color)));
                 window.paint_quad(fill(rect(ox, ly + lh - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
                 window.paint_quad(fill(rect(ox + HEADER_W - 1.0, ly, 1.0, lh), hex(theme::EDGE)));
-                let dot = rect(ox + 20.0, ly + lh / 2.0 - 4.0, 8.0, 8.0);
+                // Play: hear this take throughout instead of the comp (blue while on).
+                let p = super::TAKE_PLAY_BTN;
+                let on = ov.audition == Some((i, k));
+                window.paint_quad(quad(rect(ox + p.0, ly + p.1, p.2, p.3), Corners::all(px(theme::R2)), hex(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), Edges::default(), transparent_black(), BorderStyle::default()));
+                tri(window, ox + p.0 + 7.0, ly + p.1 + p.3 / 2.0 - 4.0, 8.0, hex(theme::FG));
+                let dot = rect(ox + 38.0, ly + lh / 2.0 - 4.0, 8.0, 8.0);
                 window.paint_quad(quad(dot, Corners::all(theme::round(8.0)), hex(person_color(&lane.by)), Edges::default(), transparent_black(), BorderStyle::default()));
                 let name = if lane.by.is_empty() { lane.name.clone() } else { format!("{} · {}", lane.name, lane.by) };
-                text(window, cx, &name, ox + 34.0, ly + lh / 2.0 - 7.0, T_XS, hex(theme::FG));
+                text(window, cx, &name, ox + 52.0, ly + lh / 2.0 - 7.0, T_XS, hex(theme::FG));
                 // Pro Tools' up arrow on a playlist lane: the range selected on this take (or all of it) plays on the track.
                 let b = super::TAKE_COPY_BTN;
                 window.paint_quad(quad(rect(ox + b.0, ly + b.1, b.2, b.3), Corners::all(px(theme::R2)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));

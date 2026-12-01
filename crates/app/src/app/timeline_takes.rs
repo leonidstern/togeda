@@ -34,8 +34,9 @@ impl Timeline {
         if x < HEADER_W {
             let Some(Slot::Lane(ti, k)) = self.slot_at(y) else { return true };
             let top = super::RULER_H + self.data.rows.lane_top(ti, k) - self.view.y_px;
-            let b = super::TAKE_COPY_BTN;
-            if x >= b.0 && x < b.0 + b.2 && y >= top + b.1 && y < top + b.1 + b.3 { self.copy_to_main(Some((track, lane)), cx); }
+            let inside = |b: (f32, f32, f32, f32)| x >= b.0 && x < b.0 + b.2 && y >= top + b.1 && y < top + b.1 + b.3;
+            if inside(super::TAKE_COPY_BTN) { self.copy_to_main(Some((track, lane)), cx); }
+            else if inside(super::TAKE_PLAY_BTN) { self.mix.update(cx, |m, cx| m.toggle_audition(&track, &lane, cx)); }
             return true;
         }
         if x < self.view.lanes_x() { return false; }

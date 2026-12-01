@@ -64,6 +64,8 @@ pub const RULER_H: f32 = theme::H_RULER; // --spacing-ruler: as tall as the bars
 pub const TRACK_H: f32 = theme::H_TRACK; // --spacing-track
 /// A take lane header's Copy to Main button, from the header's left and the lane's top: x, y, w, h.
 pub const TAKE_COPY_BTN: (f32, f32, f32, f32) = (HEADER_W - 96.0, 4.0, 88.0, theme::H_CTL - 8.0);
+/// A take lane header's play button (hear this take throughout), the same way.
+pub const TAKE_PLAY_BTN: (f32, f32, f32, f32) = (10.0, 4.0, 20.0, theme::H_CTL - 8.0);
 pub const HEADER_W: f32 = theme::W_HEADER; // the web's track headers
 pub const BEATS_PER_BAR: f64 = 4.0;
 pub const ZOOM_NOTCH: f64 = 1.28; // Leo: 1.28x per wheel notch
@@ -108,6 +110,8 @@ pub struct Overlay {
     pub insert: Option<(f64, usize)>,
     /// Selected time on a take lane: track row, lane, start and end in beats.
     pub take_sel: Option<(usize, usize, f64, f64)>,
+    /// The take this person hears throughout its track: track row, lane.
+    pub audition: Option<(usize, usize)>,
 }
 
 /// A volume or pan knob held on a track header: the track, which knob, its value (0..1) and the pointer's y at the start.
