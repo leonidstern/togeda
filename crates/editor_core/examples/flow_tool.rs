@@ -71,13 +71,7 @@ fn render(a: &[String]) -> Result<()> {
         let b = std::fs::read(p).ok()?;
         project::audio::wav_info(&b, false).map(|(f, _)| (h.clone(), f))
     }).collect();
-    let mut built = session::build_snapshot(&op.song, &op.tl, RATE, &frames_of);
-    // Diagnosis only (FLOW_RENDER_FRAMES=1): tell the writer how long each warp render is, as the old app's media
-    // does (web/scripts/headless/togeda.ts `renderFrames`), to see whether that alone closes a warp difference.
-    if std::env::var_os("FLOW_RENDER_FRAMES").is_some() {
-        let lens: Vec<(String, f64)> = built.renders.iter().filter_map(|r| Some((r.key.clone(), (r.map.get(r.map.len().checked_sub(2)?)? - r.map.first()?).round()))).collect();
-        built = session::build_snapshot_with(&op.song, &op.tl, RATE, &frames_of, |i| { for (k, f) in &lens { i.files.insert(k.clone(), *f); } });
-    }
+    let built = session::build_snapshot(&op.song, &op.tl, RATE, &frames_of);
     let file_of = |h: &str| index.get(h).map(|(p, _)| p.display().to_string()).unwrap_or_default();
     let scratch = tempfile::tempdir()?;
     std::fs::write(scratch.path().join("song.esn1"), &built.bytes)?;

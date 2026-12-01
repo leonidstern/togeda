@@ -327,8 +327,7 @@ model through apply-ts.mjs, bounced with its own snapshot; new: the Rust CLI, `E
 Share's plan, and the snapshot and export the app hands the engine, all in `crates/editor_core/examples/flow_tool.rs`),
 then compares the project (ids masked) and the rendered mix and every stem WAV (bit-identical or a null of -100 dB).
 Flows: open, mix, edit, fades, warp, automation, tempo, gestures, record, share, plugins. `cargo test -p
-togeda-editor-core --test flows` holds the Node-free part; its two `#[ignore]` tests state the parity bugs the flows
-found. The manual workflow `.github/workflows/gpui-flows.yml` runs all of it on the Mac Studio (plus Apple's AUDelay and
+togeda-editor-core --test flows` holds the Node-free part (fades and warp renders reach the snapshot as the old app's do). The manual workflow `.github/workflows/gpui-flows.yml` runs all of it on the Mac Studio (plus Apple's AUDelay and
 AULowpass, the headless engine playing the Rust snapshot, and GPUI's view tests) and uploads a short report.
 
 ## Measuring

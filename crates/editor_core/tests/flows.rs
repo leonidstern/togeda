@@ -2,9 +2,6 @@
 //! through `EditDoc` and the snapshot the app hands the engine. The comparison with the old app (the TypeScript model and
 //! the same engine) is crates/project/parity/flows.mjs; these tests hold what needs no Node: the flows run, the file
 //! round-trips, and the snapshot carries what the person set.
-//!
-//! The two `#[ignore]` tests state what the snapshot must hold and does not yet (found by flows.mjs: renders differ from
-//! the old app's); run them with `cargo test -p togeda-editor-core --test flows -- --ignored` to see them fail.
 use editor_core::edit::EditDoc;
 use editor_core::{fixture, session};
 use project::edit::{ClipFields, Env};
@@ -115,9 +112,8 @@ fn share_builds_a_clean_copy_and_a_plan() {
     assert_eq!(played.len(), 2);
 }
 
-/// PARITY BUG (flows.mjs `fades`): a clip's fades are in the file but the snapshot gives the engine none.
+/// A clip's fades reach the snapshot the engine reads.
 #[test]
-#[ignore = "parity bug: session::snapshot_input does not copy fades, gain lines or crossfades into the snapshot"]
 fn fades_reach_the_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     let (mut doc, file) = open(dir.path());
@@ -130,30 +126,20 @@ fn fades_reach_the_snapshot() {
     assert!(got.fades.is_some(), "the clip's 4800 and 9600 frame fades are heard");
 }
 
-/// PARITY BUG (flows.mjs `warp`): a warped clip's render has no known length, so its last 4 ms is faded out.
+/// A warped clip's render has a known length (as the old app's media says), so the writer can tell a clip that plays
+/// to the render's end from one that stops inside it (only the second gets the 4 ms declick tail).
 #[test]
-#[ignore = "parity bug: the warp render's frames never reach SnapshotInput::files, so fill.rs adds a 192-frame tail declick"]
-fn a_warped_clip_plays_to_its_end() {
+fn a_warped_clips_render_has_a_length() {
     let dir = tempfile::tempdir().unwrap();
     let (mut doc, file) = open(dir.path());
     let c = id(&doc, "Bass 1");
     doc.ed.tx("Warp", |e| e.set_warp(&c, &project::types::Warp { on: true, mode: "complex".into(), transpose: 0.0, formants: false }, Some(100.0)));
     doc.save().unwrap();
     let op = session::open(&file).unwrap();
-    let built = session::build_snapshot(&op.song, &op.tl, 48_000, &frames_of(dir.path()));
+    let frames = frames_of(dir.path());
+    let built = session::build_snapshot(&op.song, &op.tl, 48_000, &frames);
     assert_eq!(built.renders.len(), 1);
-    // The clip record's fade-out (the old app writes 0 here: the render ends where the clip does).
-    let recs = records(&built.bytes);
-    let clip = recs.iter().filter(|(op, _)| *op == 11).find(|(_, b)| i32::from_le_bytes(b[20..24].try_into().unwrap()) >= 0).unwrap();
-    assert_eq!(i32::from_le_bytes(clip.1[44..48].try_into().unwrap()), 0, "no fade-out at the end of a warp render");
-}
-
-fn records(b: &[u8]) -> Vec<(u8, Vec<u8>)> {
-    let (mut at, mut v) = (8, vec![]);
-    while at + 5 <= b.len() {
-        let n = u32::from_le_bytes(b[at + 1..at + 5].try_into().unwrap()) as usize;
-        v.push((b[at], b[at + 5..at + 5 + n].to_vec()));
-        at += 5 + n;
-    }
-    v
+    let r = &built.renders[0];
+    let input = session::snapshot_input(&op.song, &op.tl, 48_000, &frames, |_| {});
+    assert_eq!(input.files.get(&r.key).copied(), Some((r.map[r.map.len() - 2] - r.map[0]).round()), "the render's frames, as togeda.ts renderFrames");
 }

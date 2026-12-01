@@ -122,6 +122,18 @@ pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
         c.span.n = (sc.span.n * scale).round();
         c.gain_db = sc.gain_db;
         c.mute = sc.mute;
+        // Everything else the engine reads of a clip (engine.ts fill): fades, gain line, crossfade, channel, order.
+        c.ct = sc.ct;
+        c.ch = sc.ch.map(|n| n as i32);
+        c.fades = sc.fades.as_ref().and_then(|v| serde_json::from_value::<(f64, f64, snapshot::input::Shape, snapshot::input::Shape)>(v.clone()).ok())
+            .map(|(i, o, a, b)| ((i * scale).round(), (o * scale).round(), a, b));
+        c.gp = sc.gp.iter().map(|&(f, db)| (f * scale, db)).collect();
+        c.xf = sc.xf.map(|x| x * scale);
+        c.xs = sc.xs.as_deref().and_then(|x| serde_json::from_value(serde_json::Value::String(x.into())).ok());
+        // A Time clip starts on its anchor frame while the tempo map is the one it was anchored under (Model.clipFrame).
+        if let (Some(tf), Some(m)) = (&sc.tf, &song.tempo) {
+            if tf.0 == sc.span.s && tf.2 == project::edit::map_hash(m) { c.frame = Some(tf.1 * scale); }
+        }
         if !c.midi && sc.warp.is_some() {
             // Warped audio plays its render (snapshot warp.rs); markers are in the file's own frames.
             c.warp = sc.warp.as_ref().map(|w| snapshot::warp::WarpIn { on: w.on, mode: w.mode.clone(), transpose: w.transpose, formants: w.formants });
@@ -142,6 +154,13 @@ pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
         project::edit::Editor::comp_pieces(song, t, None).into_iter().map(|(c, s, e)| snapshot::input::CompIn { track: t.id.clone(), clip: c.id.clone(), s, e })
     }).collect();
     patch(&mut input);
+    // Warped clips play their renders, whose lengths the first pass learns (togeda.ts `snapshot`: a second pass with
+    // `renderFrames`), so a clip that plays to the render's end gets no declick tail.
+    if input.clips.iter().any(|c| !c.midi && c.warp.as_ref().is_some_and(|w| w.on)) {
+        for r in snapshot::build(&input).renders {
+            if r.map.len() >= 2 { input.files.insert(r.key.clone(), (r.map[r.map.len() - 2] - r.map[0]).round()); }
+        }
+    }
     input
 }
 
