@@ -448,17 +448,26 @@ impl Timeline {
         k.moved = true;
         let k = k.clone();
         let v = Self::knob_value(&k, y, fine);
-        self.mix.update(cx, |m, cx| m.set_live(&Self::knob_key(&k), Some(v), cx));
+        let key = Self::knob_key(&k);
+        self.mix.update(cx, |m, cx| m.set_live(&key, Some(v), cx));
+        if let Some(doc) = self.doc.clone() {
+            let song = doc.read(cx).song.clone();
+            self.mix.update(cx, |m, _| m.auto_drag(&song, &key, v));
+        }
     }
     /// Release: the held value is written (one Undo step) and the live value goes.
     fn knob_up(&mut self, cx: &mut Context<Self>) {
         let (Some(k), Some(doc)) = (self.knob.take(), self.doc.clone()) else { return };
         let key = Self::knob_key(&k);
         let v = self.mix.read(cx).live.get(&key).copied();
-        if let Some(v) = v.filter(|_| k.moved) {
+        // While Touch or Latch records, the move is automation's and the static value stays.
+        let song = doc.read(cx).song.clone();
+        let rec = if k.moved { self.mix.update(cx, |m, _| m.auto_drop(&song, &key)) } else { None };
+        if let Some(v) = v.filter(|_| k.moved && rec.is_none()) {
             if k.pan { mixer::write_pan(&doc, &k.id, v, cx) } else { mixer::write_volume(&doc, &k.id, v, cx) }
         }
-        self.mix.update(cx, |m, cx| m.set_live(&key, None, cx));
+        if rec != Some(lanes::record::AutoMode::Latch) { self.mix.update(cx, |m, cx| m.set_live(&key, None, cx)); } // Latch holds it until Stop
+        mixer::flush_auto(&self.mix, &doc, cx);
     }
     pub(super) fn live(&self) -> Option<Arc<Live>> {
         self.shared.live.lock().unwrap().clone()
@@ -661,10 +670,12 @@ impl Timeline {
         self.mix.update(cx, |m, cx| {
             m.interface_pairs = pairs;
             m.set_transport(playback::transport(t.playing, t.pos, l.rate as f64, &song), cx);
+            m.auto_tick(&song);
             if meters {
                 m.set_meters(playback::meters(&ids, &peaks));
             }
         });
+        mixer::flush_auto(&self.mix, &doc, cx); // Touch and Latch passes that ended (Stop, a wrap)
     }
     pub(super) fn undo(&mut self, redo: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
@@ -1063,7 +1074,7 @@ impl Render for Timeline {
         let show_info = show_meter && room >= fixed + est(&meter) + est(&info);
         let area = self.area.clone();
         let (deep_live, me) = (live.clone(), cx.entity().downgrade());
-        let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); self.lanes.read(cx).menu_element(&self.lanes, doc, &song) });
+        let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t)); self.lanes.read(cx).menu_element(&self.lanes, doc, &self.mix, mode, &song) });
         let ctx_menu = self.context_menu(cx);
 
         div()
