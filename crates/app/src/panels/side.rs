@@ -103,6 +103,8 @@ pub struct SidePanel {
     field: Entity<TextField>,
     /// A menu asked for the box (Add Comment…, Ask Agent…): it takes the keyboard on the next frame.
     want_focus: bool,
+    /// The Versions tab: its list, ··· menus and Save/Rename/Restore/Delete questions (versions.rs).
+    versions: Entity<super::versions::VersionsPanel>,
     _subs: Vec<Subscription>,
 }
 
@@ -134,9 +136,17 @@ impl SidePanel {
                 }
             }),
         ];
-        SidePanel { doc, kind, tab: if kind == Kind::Comments { Tab::Chat } else { Tab::Versions }, field, want_focus: false, _subs: subs }
+        let versions = cx.new(|cx| super::versions::VersionsPanel::new(doc.clone(), cx));
+        SidePanel { versions, doc, kind, tab: if kind == Kind::Comments { Tab::Chat } else { Tab::Versions }, field, want_focus: false, _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
+    /// File › Save Version…: the Versions tab with its name field focused.
+    pub fn save_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show("versions", cx);
+        self.versions.update(cx, |v, cx| v.begin_save(cx));
+        let h = self.versions.read(cx).field_focus(cx);
+        window.focus(&h, cx);
+    }
     pub fn set_kind(&mut self, kind: Kind, cx: &mut Context<Self>) {
         self.kind = kind;
         self.tab = if kind == Kind::Comments { Tab::Chat } else { Tab::Versions };
@@ -277,27 +287,6 @@ impl SidePanel {
         div().id("notes").flex_1().p(theme::sp(3.)).overflow_y_scroll().text_size(px(theme::T_BASE)).child(notes).into_any_element()
     }
 
-    fn versions(&self, cx: &App) -> gpui::AnyElement {
-        let d = self.doc.read(cx);
-        if d.versions().next().is_none() {
-            return hint("No versions yet. Togeda saves one by itself as you work; File › Save Version names one.").into_any_element();
-        }
-        let now = super::now_ms();
-        div()
-            .id("versions")
-            .flex()
-            .flex_col()
-            .gap(theme::sp(0.25))
-            .p(theme::sp(2.))
-            .overflow_y_scroll()
-            .flex_1()
-            .children(d.versions().rev().enumerate().map(|(i, v)| {
-                let name = v.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| "Auto version".into());
-                crate::kit::ListRow::new(i, name).right(super::ago(v.at, now)).dim(v.name.is_none())
-            }))
-            .into_any_element()
-    }
-
     fn undo(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (undos, redos) = self.doc.read(cx).editor().undo_steps();
         if undos.is_empty() && redos.is_empty() {
@@ -366,7 +355,7 @@ impl Render for SidePanel {
         let body = match self.tab {
             Tab::Chat => self.chat_list(cx),
             Tab::Notes => self.notes(cx),
-            Tab::Versions => self.versions(cx),
+            Tab::Versions => self.versions.clone().into_any_element(),
             Tab::Undo => self.undo(cx),
         };
         div()

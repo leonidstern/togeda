@@ -100,6 +100,12 @@ impl Shell {
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.toggle_audio(window, cx))))
             .child(div().absolute().right(theme::sp(2.)).bottom(theme::sp(7.)).occlude().child(menu)))
     }
+    /// While a version is previewed it is shown read-only: a layer over the timeline takes the mouse (the wheel still
+    /// scrolls), so nothing can be dragged, clicked or dropped on what isn't the project.
+    fn preview_guard(&self, area: gpui::Div, cx: &App) -> gpui::Div {
+        let on = self.doc.as_ref().is_some_and(|d| d.read(cx).preview.is_some());
+        area.when(on, |a| a.child(div().id("preview-guard").absolute().inset_0().block_mouse_except_scroll()))
+    }
     fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sheet = None;
         window.focus(&self.timeline.read(cx).focus.clone(), cx);
@@ -295,7 +301,10 @@ impl Render for Shell {
             return div().size_full().relative().flex().flex_col()
                 .key_context("Editor")
                 .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
-                .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
+                .on_action(cx.listener(|this, _: &commands::SaveVersion, window, cx| {
+                if let Some((_, _, side)) = this.panels.clone() { side.update(cx, |s, cx| s.save_version(window, cx)); }
+            }))
+            .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
                 .child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone())
                 .children(floating)
                 .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)));
@@ -374,7 +383,8 @@ impl Render for Shell {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .child(div().flex_1().min_h_0().child(main))
+                    .children(self.doc.as_ref().and_then(|d| crate::panels::versions::banner(d, cx)))
+                    .child(self.preview_guard(div().flex_1().min_h_0().relative().child(main), cx))
                     .child(match (roll, clip_view) {
                         // Expand (pick 72): the Clip View takes the tracks' room, leaving the web's 280 px for them.
                         (Some(r), _) => {

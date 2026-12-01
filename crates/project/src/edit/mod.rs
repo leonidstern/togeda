@@ -32,6 +32,7 @@ mod auto2;
 pub mod notes2;
 mod clipboard;
 pub mod fx;
+pub mod restore;
 
 use crate::read::{read_song, read_song_with, Dirty, Inputs, ReadCache};
 use crate::tempo::{TempoMap, WarpMap, PPQ};

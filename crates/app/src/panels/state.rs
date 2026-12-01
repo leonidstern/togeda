@@ -52,6 +52,9 @@ pub struct Doc {
     /// The agent edit this person hears the project without (Before), for them only: the engine gets that
     /// project, the doc, the file and everyone else stay as they are.
     pub hear_before: Option<String>,
+    /// The version this person is previewing (Versions › Preview): the timeline draws it and the engine plays it,
+    /// read-only; the doc, the file and everyone else stay as they are. Back or Restore ends it.
+    pub preview: Option<editor_core::versions::Preview>,
     /// The name of the last step written, undone or redone (the timeline's status line).
     pub last_step: Option<String>,
     /// Selected time (ranges.rs): the timeline draws it, the info bar types it, the menus act on it.
@@ -67,7 +70,7 @@ impl EventEmitter<DocEvent> for Doc {}
 impl Doc {
     pub fn new(edit: EditDoc, user: String) -> Doc {
         let song = edit.song();
-        Doc { edit, song, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, last_step: None, range: None, insert: None, draft: None }
+        Doc { edit, song, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, last_step: None, range: None, insert: None, draft: None }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -82,6 +85,11 @@ impl Doc {
     pub fn versions(&self) -> impl DoubleEndedIterator<Item = &LocalVersion> { self.edit.versions.iter().filter(|v| !v.deleted) }
     /// Runs one named undo step and tells everyone the song changed.
     pub fn write<R>(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Editor) -> R) -> R {
+        // A version is shown read-only: a key's edit lands on a throwaway copy of it, never on the project.
+        if self.preview.is_some() {
+            let mut scratch = Editor::new(self.edit.ed.doc.fork(), None, "preview", project::edit::Env::real());
+            return f(&mut scratch);
+        }
         let r = self.edit.ed.tx(name, f);
         self.edit.dirty = true;
         self.last_step = Some(name.to_string());
@@ -131,7 +139,12 @@ impl Doc {
     }
     /// What the engine plays: the project, or the project without the run being compared.
     pub fn heard(&self) -> (Rc<Song>, project::Project) {
+        if let Some(p) = &self.preview { return (p.song.clone(), p.tl.clone()); }
         self.heard_without().unwrap_or_else(|| (self.song.clone(), self.edit.timeline()))
+    }
+    /// What the timeline draws: the version being previewed, else the project.
+    pub fn shown(&self) -> (Rc<Song>, project::Project) {
+        match &self.preview { Some(p) => (p.song.clone(), p.tl.clone()), None => (self.song.clone(), self.edit.timeline()) }
     }
     /// Before / After on an agent's card: hear the project without it, or with it again.
     pub fn hear(&mut self, id: &str, before: bool, cx: &mut Context<Self>) {

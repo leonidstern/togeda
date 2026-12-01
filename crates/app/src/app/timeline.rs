@@ -522,7 +522,8 @@ impl Timeline {
                 if save.is_none() { here = Some(d.edit.save()); }
             }
             let (hsong, htl) = d.heard();
-            (d.edit.timeline(), d.song.clone(), d.last_step.clone().unwrap_or_else(|| "Edit".into()), save, here, hsong, htl)
+            let (song, tl) = d.shown();
+            (tl, song, d.last_step.clone().unwrap_or_else(|| "Edit".into()), save, here, hsong, htl)
         });
         let have: HashSet<&str> = tl.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.as_str())).collect();
         self.sel.keep(|id| have.contains(id));
