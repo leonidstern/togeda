@@ -1558,6 +1558,8 @@ auto-numbered split names, and pencil waveform repair.
   `TOGEDA_VERIFY_READ=1`. One edit of 5,000 clips: 85 → 18 ms (`bench --edit`). A tempo change re-times the kept clips' ends
   instead of reading them again (75 → 7 ms, `bench --tempo`); an edit that knows which roots its pending writes touched
   reads through `song_after`; `Work` (an edit's clips by id) borrows the song's ids and lists a lane only when asked.
+  The `togeda` CLI's allocator is mimalloc (Leo 2026-12-01, "CLI only" after the Mac numbers: `info` 30 → 23 ms, same
+  memory); the editor keeps the system allocator (it would hold about 20 MB more for 1 ms an edit): don't raise again.
 - The web view goes from the Mac app (Leo 2026-12-01, "removing webview"): what the page keeps between launches
   (projects on this Mac, the sign-in session, per-person settings) goes through `appState` (web/src/appState.ts),
   never `localStorage` directly; in the Mac window the app keeps it in app-state.json (bridge services/AppState.h) for

@@ -40,14 +40,43 @@ macro_rules! same {
     )* };
 }
 same!(audio_fades_gain = "audio-fades-gain", sends_returns = "sends-returns", midi_notes = "midi-notes",
-    tempo_map = "tempo-map", automation = "automation", groups_vca_solo = "groups-vca-solo");
+    tempo_map = "tempo-map", automation = "automation", groups_vca_solo = "groups-vca-solo", takes_comp = "takes-comp");
 
-/// Known gap: a warped clip's render. The Rust says so (Built::gaps) and the bytes differ from the TypeScript's.
+/// Warped clips: the bytes match (warp.rs places each render as the page does), and the renders the snapshot
+/// names have the page's keys and recipes (`<name>.renders.json`, from `Warps.renderSpec`).
 #[test]
-fn warp_is_a_listed_gap() {
-    let inp: SnapshotInput = serde_json::from_slice(&std::fs::read(out().join("warp-gap.json")).unwrap()).unwrap();
-    let got = build(&inp);
-    assert_eq!(got.gaps.len(), 1, "{:?}", got.gaps);
-    let want = std::fs::read(out().join("warp-gap.bin")).unwrap();
-    assert_ne!(got.bytes, want, "the gap closed: make warp a normal scenario");
+fn warp() {
+    let (gaps, ok) = compare("warp");
+    assert!(ok);
+    assert!(gaps.is_empty(), "{gaps:?}");
+    let inp: SnapshotInput = serde_json::from_slice(&std::fs::read(out().join("warp.json")).unwrap()).unwrap();
+    let got = serde_json::to_value(&build(&inp).renders).unwrap();
+    let want: serde_json::Value = serde_json::from_slice(&std::fs::read(out().join("warp.renders.json")).unwrap()).unwrap();
+    assert!(want.as_array().unwrap().len() >= 4, "{want}");
+    let (g, w) = (got.as_array().unwrap(), want.as_array().unwrap());
+    assert_eq!(g.len(), w.len(), "{got}\n{want}");
+    for (g, w) in g.iter().zip(w) {
+        for k in ["key", "blob", "formants"] { assert_eq!(g[k], w[k], "{k}: {g} vs {w}"); }
+        for k in ["mode", "transpose"] { assert_eq!(g[k].as_f64(), w[k].as_f64(), "{k}: {g} vs {w}"); }
+        let (gm, wm) = (g["map"].as_array().unwrap(), w["map"].as_array().unwrap());
+        assert_eq!(gm.len(), wm.len(), "{}", w["key"]);
+        for (x, y) in gm.iter().zip(wm) { assert!((x.as_f64().unwrap() - y.as_f64().unwrap()).abs() < 1e-6, "{} map {x} vs {y}", w["key"]); }
+    }
+}
+
+/// The Rust reader's comp (`Editor::comp_pieces`) is the TypeScript's `Model.compPieces` for the same song: the
+/// takes-comp scenario writes its doc too (`takes-comp.loro`), and its JSON lists what the TS comp plays.
+#[test]
+fn comp_pieces_match_the_model() {
+    let doc = loro::LoroDoc::new();
+    doc.import(&std::fs::read(out().join("takes-comp.loro")).unwrap()).unwrap();
+    let song = togeda_project::read::read_song(togeda_project::read::Inputs {
+        doc: &doc, project_id: None, name_hint: "parity".into(), comments: None, versions: vec![], plugins: Default::default(),
+    });
+    let inp: SnapshotInput = serde_json::from_slice(&std::fs::read(out().join("takes-comp.json")).unwrap()).unwrap();
+    let ours: Vec<_> = song.tracks.iter().filter(|t| !t.lanes.is_empty()).flat_map(|t| {
+        togeda_project::edit::Editor::comp_pieces(&song, t, None).into_iter().map(|(c, s, e)| togeda_snapshot::input::CompIn { track: t.id.clone(), clip: c.id.clone(), s, e })
+    }).collect();
+    assert!(inp.comps.len() > 5, "the scenario has a comp: {:?}", inp.comps);
+    assert_eq!(ours, inp.comps);
 }

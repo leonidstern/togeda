@@ -48,7 +48,7 @@ fn extra_of(d: &V, keys: &[&str], prefixes: &[&str]) -> Extra {
 
 // ---------- Plug-ins ----------
 
-fn read_fx(d: &V) -> Vec<FxSlot> {
+pub(crate) fn read_fx(d: &V) -> Vec<FxSlot> {
     let mut out: Vec<FxSlot> = vec![];
     for k in mkeys(d) {
         let Some(key) = k.strip_prefix("fx:") else { continue };

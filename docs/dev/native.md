@@ -17,7 +17,7 @@ Without it the editor connects to a running Togeda app instead.
 
 The editor's own code is in the library: `crates/app/src/main.rs` only calls `gpui_timeline::app::run()`, and
 `src/app/` holds the window (`timeline.rs`: the timeline view and its edits; `shell.rs`: the panels round it;
-`open.rs`: reading a project and `--check`; `timeline_edit.rs`: selected time, clipboard, the insert line; `run.rs`: arguments and start; `draw.rs`, `bench.rs`, `native.rs`,
+`open.rs`: reading a project and `--check`; `timeline_edit.rs`: selected time, clipboard, the insert line; `timeline_menu.rs`: right-click menus; `run.rs`: arguments and start; `draw.rs`, `bench.rs`, `native.rs`,
 `native_menus.rs`). Tests and other binaries reach the same code through the library.
 
 What needs no window is in `crates/editor_core` (no GPUI in its dependencies, so it builds and tests on Linux too):
@@ -118,6 +118,14 @@ inside it from beats in f64.
 its own view, redraws only when they change. The timeline writes what the pointer is over (`Over`, `words`) and the
 drag in progress (`drag_words`) on each pointer move; a control gets words with `info::tip(element, words)`, the
 web's `data-info`. Positions read as bar.beat.sixteenth through the tempo map (`crates/editor_core/src/timefmt.rs`).
+
+## Selection and right-click menus
+
+`crates/app/src/app/timeline_edit.rs` is the page's selected time and insert line (`Doc::range`, `Doc::insert`; the edits
+in `ranges.rs` and `project::edit::clipboard`). `timeline_menu.rs` is the page's `canvasMenu`, `rulerMenu` and
+`trackMenu`: a clip, selected time, an empty lane, the ruler and a header each get our own `kit::menu::Menu` (with
+submenus), listing only what the native editor does today. Add Comment… and Ask Agent… start a comment on that place
+in the Chat's box (`Doc::compose`, `panels::state::Draft`); an ask starts with @Claude, as in a browser.
 
 ## Design tokens
 

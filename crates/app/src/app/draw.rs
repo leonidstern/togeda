@@ -164,6 +164,17 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
                 paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, x1 - x0, TRACK_H - 2.0, ax, aw, v.ppb, left, window, cx);
             }
+            // What the track plays from its takes (model.ts compPieces), named by its take, as the web draws it.
+            for k in &t.comp {
+                if k.start_beats > right || k.start_beats + k.len_beats < left { continue; }
+                let Some(take) = t.lanes.iter().find(|l| l.id == k.lane).and_then(|l| l.clips.iter().find(|c| c.id == k.clip)) else { continue };
+                let ex = |beat: f64| ax as f64 + (beat - left) * v.ppb;
+                let (e0, e1) = (ex(k.start_beats) + 1.0, ex(k.start_beats + k.len_beats));
+                if e1 - e0 < 0.5 { continue; }
+                let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
+                let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], color: take.color, mute: take.mute };
+                paint_clip(data, &peaks, t.color, t.midi, &c, x0, y + 1.0, x1 - x0, TRACK_H - 2.0, ax, aw, v.ppb, left, window, cx);
+            }
         }
         // Tracks a launched clip plays over: their arrangement clips grey out until Back to Arrangement.
         if let Some(l) = &ov.launcher {
@@ -416,6 +427,7 @@ fn paint_clip(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let color = c.color.unwrap_or(color); // Clip Color, else the track's
     let clip = rect(x0, y0, cw, ch);
     // Visible slice of the clip, in px.
     let vx0 = x0.max(ax);
@@ -520,6 +532,8 @@ fn paint_clip(
             window.paint_quad(fill(rect(x, top, step - 0.5, (bot - top).max(1.0)), dark));
         }
     });
+    // Clip Mute: faded as the web's (alpha 0.4 over the track).
+    if c.mute { window.paint_quad(quad(clip, Corners::all(px(theme::R2)), Hsla { a: 0.6, ..hex(theme::PAGE) }, Edges::default(), transparent_black(), BorderStyle::default())); }
 }
 
 /// A deep-zoomed waveform, a column every `step` px from `x`, every shape one antialiased path (quads aren't):

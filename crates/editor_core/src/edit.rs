@@ -7,6 +7,7 @@ use project::edit::{src_to_ticks, ticks_to_src, Editor, Env, Move};
 use project::types::{Song, Span};
 use project::{Project, PPQ};
 use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -223,6 +224,8 @@ pub struct EditDoc {
     pub behind: bool,
     /// The file as this window last wrote or read it (time and size): anything else on disk is another writer's.
     wrote: Arc<Mutex<Stamp>>,
+    /// Counts this window's saves from the doc: a job made before one of them would write an older song over it.
+    saves: Arc<AtomicU64>,
 }
 
 /// A file's modified time and size.
@@ -243,16 +246,20 @@ pub struct SaveJob {
     plugins: Arc<BTreeMap<String, Vec<u8>>>,
     versions: Vec<project::types::LocalVersion>,
     wrote: Arc<Mutex<Stamp>>,
+    saves: Arc<AtomicU64>,
+    /// `saves` when the job was made.
+    seen: u64,
 }
 impl SaveJob {
     /// The song's version this save holds.
     pub fn version(&self) -> &loro::VersionVector { self.save.version() }
-    /// Writes the file. False when another writer (an agent) changed it since this window's last write: the
-    /// window then saves from the doc, which brings those edits in first.
+    /// Writes the file. False when another writer (an agent) changed it since this window's last write, or this
+    /// window saved from the doc after the job was made (the file may hold newer edits than the job): the window
+    /// then saves from the doc, which brings those edits in first.
     pub fn run(&self) -> Result<bool> {
         let _lock = crate::lock::lock(&self.path)?;
         let mut wrote = self.wrote.lock().unwrap();
-        if stamp(&self.path) != *wrote { return Ok(false); }
+        if self.saves.load(Ordering::SeqCst) != self.seen || stamp(&self.path) != *wrote { return Ok(false); }
         let tmp = self.path.with_extension("togeda.tmp");
         self.save.write(&tmp, self.project.as_deref(), &self.name, self.at, (*self.plugins).clone(), self.versions.clone())?;
         std::fs::rename(&tmp, &self.path)?;
@@ -267,7 +274,7 @@ impl EditDoc {
         let parts = project::read_parts(path)?;
         let ed = Editor::open(path, user, env)?;
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))) })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default() })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// The timeline view, redrawn from the model.
@@ -374,6 +381,7 @@ impl EditDoc {
     pub fn save(&mut self) -> Result<()> {
         // One writer at a time (agents' `togeda` takes the same lock), and what an agent saved meanwhile comes in first.
         let _lock = crate::lock::lock(&self.path)?;
+        self.saves.fetch_add(1, Ordering::SeqCst); // under the lock: a job checks it there
         self.bring_in()?;
         let tmp = self.path.with_extension("togeda.tmp");
         let at = self.ed.now();
@@ -390,7 +398,7 @@ impl EditDoc {
         let save = self.ed.save_behind()?;
         self.dirty = false;
         self.behind = true;
-        Some(SaveJob { save, path: self.path.clone(), project: self.project.clone(), name: self.name.clone(), at: self.ed.now(), plugins: self.plugins.clone(), versions: self.versions.clone(), wrote: self.wrote.clone() })
+        Some(SaveJob { save, path: self.path.clone(), project: self.project.clone(), name: self.name.clone(), at: self.ed.now(), plugins: self.plugins.clone(), versions: self.versions.clone(), wrote: self.wrote.clone(), saves: self.saves.clone(), seen: self.saves.load(Ordering::SeqCst) })
     }
     /// A job ran: the file holds the doc when nothing was written since the job was taken.
     pub fn saved_behind(&mut self, job: &SaveJob) {
@@ -409,12 +417,12 @@ mod tests {
     use super::*;
     use project::{Clip, Track};
 
-    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![] } }
+    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![], color: None, mute: false } }
     fn tl() -> Project {
         Project { name: "t".into(), bpm: 120.0, tracks: vec![
-            Track { id: "a".into(), name: "A".into(), color: 0, midi: false, clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)] },
-            Track { id: "b".into(), name: "B".into(), color: 0, midi: false, clips: vec![clip("b1", 2.0, 4.0)] },
-            Track { id: "m".into(), name: "M".into(), color: 0, midi: true, clips: vec![clip("m1", 0.0, 4.0)] },
+            Track { id: "a".into(), name: "A".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)] },
+            Track { id: "b".into(), name: "B".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("b1", 2.0, 4.0)] },
+            Track { id: "m".into(), name: "M".into(), color: 0, midi: true, lanes: vec![], comp: vec![], clips: vec![clip("m1", 0.0, 4.0)] },
         ] }
     }
 
@@ -505,6 +513,13 @@ mod tests {
         doc.flush().unwrap();
         assert!(!doc.behind);
         assert_eq!(EditDoc::open(&file, "u3").unwrap().timeline().tracks[0].clips.len(), before - 1);
+
+        // A job made before a later edit and a save from the doc must not write the older song over it.
+        let stale = doc.save_job().unwrap();
+        doc.redo();
+        doc.save().unwrap();
+        assert!(!stale.run().unwrap(), "a save from the doc ran after the job was made");
+        assert_eq!(EditDoc::open(&file, "u4").unwrap().timeline().tracks[0].clips.len(), before - 2);
     }
 
     #[test]

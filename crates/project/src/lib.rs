@@ -34,13 +34,32 @@ pub const PALETTE: [u32; 12] = [
 #[derive(Debug, Clone)]
 pub struct Project { pub name: String, pub bpm: f64, pub tracks: Vec<Track> }
 #[derive(Debug, Clone)]
-pub struct Track { pub id: String, pub name: String, pub color: u32, pub midi: bool, pub clips: Vec<Clip> }
+pub struct Track {
+    pub id: String, pub name: String, pub color: u32, pub midi: bool,
+    /// The track's own clips (not on a take lane), by start.
+    pub clips: Vec<Clip>,
+    /// Take lanes (Pro Tools' playlists), in their order, each with its clips by start.
+    pub lanes: Vec<TakeLane>,
+    /// What the track plays from its takes (model.ts compPieces), by start: drawn on the track's row.
+    pub comp: Vec<CompPiece>,
+}
+#[derive(Debug, Clone)]
+pub struct TakeLane { pub id: String, pub name: String, pub by: String, pub clips: Vec<Clip> }
+/// A stretch of a take that plays on its track: the lane clip `clip` from `start_beats` for `len_beats`.
+#[derive(Debug, Clone)]
+pub struct CompPiece { pub key: String, pub clip: String, pub lane: String, pub name: String, pub start_beats: f64, pub len_beats: f64 }
+/// A comp piece's own name for drawing caches and source offsets: its take and where it starts, in ticks.
+pub fn comp_key(clip: &str, s: f64) -> String { format!("{clip}@{}", s.round() as i64) }
 #[derive(Debug, Clone)]
 pub struct Clip {
     pub id: String, pub name: String, pub start_beats: f64, pub len_beats: f64,
     pub hash: Option<String>,
     /// (pitch, start, len) in beats from the clip's source start (MIDI clips only).
     pub notes: Vec<(u8, f64, f64)>,
+    /// Its own color (Clip Color), else the track's draws it.
+    pub color: Option<u32>,
+    /// Clip Mute: drawn faded, not heard.
+    pub mute: bool,
 }
 impl Project {
     pub fn clip_count(&self) -> usize { self.tracks.iter().map(|t| t.clips.len()).sum() }
@@ -54,17 +73,34 @@ impl Song {
         let mut index = std::collections::HashMap::new();
         for t in self.tracks.iter().filter(|t| !t.group && !t.vca) {
             index.insert(t.id.clone(), tracks.len());
-            tracks.push(Track { id: t.id.clone(), name: t.name.clone(), color: PALETTE[t.color.rem_euclid(12) as usize], midi: t.midi, clips: vec![] });
+            let lanes = t.lanes.iter().map(|l| TakeLane { id: l.id.clone(), name: l.name.clone(), by: l.by.clone(), clips: vec![] }).collect();
+            let comp = edit::Editor::comp_pieces(self, t, None).into_iter().map(|(c, s, e)| {
+                let lane = c.lane.clone().unwrap_or_default();
+                // Named by its take, as the web draws it ("Take 2 · Anna").
+                let name = t.lanes.iter().find(|l| l.id == lane).map_or_else(|| c.name.clone(), |l| if l.by.is_empty() { l.name.clone() } else { format!("{} \u{b7} {}", l.name, l.by) });
+                CompPiece { key: comp_key(&c.id, s), clip: c.id.clone(), lane, name, start_beats: s / PPQ, len_beats: (e - s) / PPQ }
+            }).collect();
+            tracks.push(Track { id: t.id.clone(), name: t.name.clone(), color: PALETTE[t.color.rem_euclid(12) as usize], midi: t.midi, clips: vec![], lanes, comp });
         }
         for c in &self.clips {
             let Some(&ti) = index.get(&c.span.t) else { continue };
             let notes = c.notes.iter().flatten().map(|n| (n.p as u8, n.t / PPQ, n.d / PPQ)).collect();
-            tracks[ti].clips.push(Clip {
+            let clip = Clip {
                 id: c.id.clone(), name: c.name.clone(), start_beats: c.span.s / PPQ, len_beats: (c.end_tick - c.span.s) / PPQ,
                 hash: c.blob.clone(), notes,
-            });
+                color: c.color.map(|i| PALETTE[i.rem_euclid(12) as usize]), mute: c.mute,
+            };
+            match &c.lane {
+                None => tracks[ti].clips.push(clip),
+                // A take on a lane the track no longer lists plays nowhere and shows nowhere (model.ts: lane rows only).
+                Some(l) => if let Some(lane) = tracks[ti].lanes.iter_mut().find(|x| &x.id == l) { lane.clips.push(clip) },
+            }
         }
-        for t in &mut tracks { t.clips.sort_by(|a, b| a.start_beats.partial_cmp(&b.start_beats).unwrap()); }
+        let by_start = |a: &Clip, b: &Clip| a.start_beats.partial_cmp(&b.start_beats).unwrap();
+        for t in &mut tracks {
+            t.clips.sort_by(by_start);
+            for l in &mut t.lanes { l.clips.sort_by(by_start); }
+        }
         Project { name: self.name.clone(), bpm: self.bpm, tracks }
     }
 }
@@ -91,8 +127,9 @@ pub fn synthetic(tracks: usize, clips_per_track: usize) -> Project {
             start_beats: j as f64 * 16.0 + (rnd() * 4.0).floor(), len_beats: if midi { 4.0 } else { 2.0 + (rnd() * 14.0).floor() },
             hash: (!midi).then(|| format!("{:064x}", (i * 31 + j) % 300)),
             notes: if midi { (0..16).map(|k| (48 + (rnd() * 24.0) as u8, k as f64 * 0.5, 0.5)).collect() } else { vec![] },
+            color: None, mute: false,
         }).collect();
-        Track { id: format!("t{i}"), name: format!("Track {}", i + 1), color: PALETTE[i % 12], midi, clips }
+        Track { id: format!("t{i}"), name: format!("Track {}", i + 1), color: PALETTE[i % 12], midi, clips, lanes: vec![], comp: vec![] }
     }).collect();
     Project { name: "Synthetic".into(), bpm: 124.0, tracks }
 }
