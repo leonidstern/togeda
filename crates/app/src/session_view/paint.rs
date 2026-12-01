@@ -16,6 +16,8 @@ pub struct ColView {
     pub sends: Vec<(f64, bool)>,
     pub input: String, pub output: String,
     pub selected: bool,
+    /// A group track: Some(closed for me). Its chevron folds it.
+    pub fold: Option<bool>,
 }
 /// What one slot's clip shows.
 #[derive(Clone, Debug)]
@@ -143,7 +145,12 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             let col = &f.cols[*c];
             toggle::boxed(window, bnd, theme::c(if col.selected { theme::FILL_2_TWICE_SOLID } else { theme::FILL_2_SOLID }), None);
             window.paint_quad(fill(rb(R::new(r.x, r.y, 3.0, r.h), ox, oy), theme::c(col.color)));
-            label(window, cx, &col.name, r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_BASE, theme::FG, TextAlign::Left, false);
+            // A group's chevron (Live): right while closed, down while open; a click there folds it.
+            let lead = match col.fold {
+                Some(closed) => { fold_chevron(window, R::new(r.x + 3.0, r.y, FOLD_W, r.h), closed, ox, oy); FOLD_W }
+                None => 4.0,
+            };
+            label(window, cx, &col.name, r.inset(lead, 0.0, 0.0, 0.0), ox, oy, theme::T_BASE, theme::FG, TextAlign::Left, false);
         }
         Hit::AddReturn => {
             toggle::boxed(window, bnd, theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_SOLID)));
@@ -289,6 +296,24 @@ fn menu_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &st
     pb.move_to(point(px(cx0), px(cy0)));
     pb.line_to(point(px(cx0 + 3.5), px(cy0 + 3.5)));
     pb.line_to(point(px(cx0 + 7.0), px(cy0)));
+    if let Ok(p) = pb.build() { window.paint_path(p, theme::c(theme::FG_2)); }
+}
+
+/// The part of a group's column head its chevron takes (a click there folds the group).
+pub const FOLD_W: f32 = 16.0;
+/// A 1 px chevron, 4 x 7 pointing right (closed) or 7 x 4 pointing down (open), centered in `b`.
+fn fold_chevron(window: &mut Window, b: R, closed: bool, ox: f32, oy: f32) {
+    let (mx, my) = (b.x + b.w / 2.0 + ox, b.y + b.h / 2.0 + oy);
+    let mut pb = PathBuilder::stroke(px(theme::LINE_W));
+    if closed {
+        pb.move_to(point(px(mx - 1.5), px(my - 3.5)));
+        pb.line_to(point(px(mx + 2.0), px(my)));
+        pb.line_to(point(px(mx - 1.5), px(my + 3.5)));
+    } else {
+        pb.move_to(point(px(mx - 3.5), px(my - 1.5)));
+        pb.line_to(point(px(mx), px(my + 2.0)));
+        pb.line_to(point(px(mx + 3.5), px(my - 1.5)));
+    }
     if let Ok(p) = pb.build() { window.paint_path(p, theme::c(theme::FG_2)); }
 }
 

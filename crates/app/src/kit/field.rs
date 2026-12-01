@@ -701,6 +701,11 @@ impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus_handle.is_focused(window);
         div()
+            // VoiceOver: a text field named by its placeholder ("Search"), with what is typed as its value.
+            .id(("text-field", cx.entity_id()))
+            .role(gpui::Role::TextInput)
+            .aria_label(self.placeholder.clone())
+            .aria_value(self.content.clone())
             .flex()
             .items_center()
             .key_context("TextField")

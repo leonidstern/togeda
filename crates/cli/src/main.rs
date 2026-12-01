@@ -3,7 +3,9 @@
 mod args;
 mod comments;
 mod export;
+mod frames;
 mod hist;
+mod hits;
 mod json;
 mod ops_core;
 mod ops_mix;
@@ -213,7 +215,8 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     let path = a.pos.remove(0);
     let file = song_file_of(&path)?;
     let _run = if op.write { Some(run_lock(&file)?) } else { None };
-    let mut o = open(&path)?;
+    // The process ends after this command: leave the opened project to the OS instead of freeing it piece by piece.
+    let mut o = std::mem::ManuallyDrop::new(open(&path)?);
     o.agent = agent.clone();
     o.what = what_of(&cmd, &rest.iter().filter(|x| **x != path).cloned().collect::<Vec<_>>());
     o.ed.doc.set_record_timestamp(true);
@@ -277,7 +280,8 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, wrap: &dyn Fn(J
     let lines: Vec<String> = body.split('\n').map(|l| l.trim().to_string()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
     let file = song_file_of(&path)?;
     let _run = run_lock(&file)?;
-    let mut o = open(&path)?;
+    // The process ends after this command: leave the opened project to the OS instead of freeing it piece by piece.
+    let mut o = std::mem::ManuallyDrop::new(open(&path)?);
     o.agent = agent.to_string();
     o.what = if lines.len() == 1 { lines[0].clone() } else { format!("batch of {}", lines.len()) };
     let said: Vec<String> = lines.iter().map(|l| { let w = words(l); what_of(w.first().map_or("", |x| x), w.get(1..).unwrap_or(&[])) }).collect();

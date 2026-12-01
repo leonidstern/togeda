@@ -53,7 +53,7 @@ fn fade(o: &mut Open, a: &Args) -> Result<Out> {
     for p in &a.pos {
         if p.starts_with('#') || sg.clips.iter().any(|c| &c.id == p) { let c = find_clip(&sg, p.strip_prefix('#').unwrap_or(p))?; add(c, &mut cs); continue; }
         let tr = find_track(&sg, p)?;
-        let mut lane: Vec<&Clip> = sg.clips.iter().filter(|c| c.span.t == tr.id && c.lane.as_deref().unwrap_or("").is_empty()).collect();
+        let mut lane: Vec<&Clip> = sg.clips.iter().map(|c| &**c).filter(|c| c.span.t == tr.id && c.lane.as_deref().unwrap_or("").is_empty()).collect();
         lane.sort_by(|x, y| x.span.s.partial_cmp(&y.span.s).unwrap());
         for c in lane { if c.blob.is_some() { add(c, &mut cs); } }
     }
@@ -76,7 +76,7 @@ fn fade(o: &mut Open, a: &Args) -> Result<Out> {
         let mut tracks: Vec<&String> = vec![];
         for c in &cs { if !tracks.contains(&&c.span.t) { tracks.push(&c.span.t); } }
         for tr in tracks {
-            let mut lane: Vec<&Clip> = sg.clips.iter().filter(|c| &c.span.t == tr && c.lane.as_deref().unwrap_or("").is_empty() && c.blob.is_some()).collect();
+            let mut lane: Vec<&Clip> = sg.clips.iter().map(|c| &**c).filter(|c| &c.span.t == tr && c.lane.as_deref().unwrap_or("").is_empty() && c.blob.is_some()).collect();
             lane.sort_by(|x, y| x.span.s.partial_cmp(&y.span.s).unwrap());
             let mut ends: HashMap<i64, &Clip> = HashMap::new();
             for c in &lane { ends.insert(js_round(c.end_tick) as i64, c); }
@@ -145,7 +145,7 @@ pub fn audio_clips_of(o: &Open, refs: &[String], what: &str) -> Result<Vec<Clip>
     for r in refs {
         if r.starts_with('#') || sg.clips.iter().any(|c| &c.id == r) { add(find_clip(&sg, r.strip_prefix('#').unwrap_or(r))?, &mut cs); continue; }
         let tr = find_track(&sg, r)?;
-        let mut lane: Vec<&Clip> = sg.clips.iter().filter(|c| c.span.t == tr.id && c.lane.as_deref().unwrap_or("").is_empty()).collect();
+        let mut lane: Vec<&Clip> = sg.clips.iter().map(|c| &**c).filter(|c| c.span.t == tr.id && c.lane.as_deref().unwrap_or("").is_empty()).collect();
         lane.sort_by(|x, y| x.span.s.partial_cmp(&y.span.s).unwrap());
         for c in lane { if c.blob.is_some() && c.notes.is_none() { add(c, &mut cs); } }
     }
@@ -159,7 +159,6 @@ fn bar_list(sg: &togeda_project::Song, v: Option<String>) -> Result<Vec<f64>> {
 }
 
 pub fn split_cut(o: &mut Open, a: &Args) -> Result<Out> {
-    if a.has("hits") { bail!("split: --hits needs togeda-render (not ported to the Rust CLI yet); --at and --every split"); }
     let sg = song(o);
     let cs = audio_clips_of(o, &a.pos, "split")?;
     let map = map_of(&sg);
@@ -169,10 +168,30 @@ pub fn split_cut(o: &mut Open, a: &Args) -> Result<Out> {
     let s = r.map_or(0.0, |r| r.0).max(cs.iter().fold(f64::INFINITY, |m, c| m.min(c.span.s)));
     let e = r.map_or(f64::INFINITY, |r| r.1).min(cs.iter().fold(f64::NEG_INFINITY, |m, c| m.max(c.end_tick)));
     if e <= s { bail!("split: --to must be after --from, inside the clips"); }
+    // Where each clip is cut: one list for all (--at, --every), or per track (--hits: each track's own, or the lead's).
+    let mut per: HashMap<String, Vec<f64>> = HashMap::new();
+    let mut lead: Option<String> = None;
     let (ts, what): (Vec<f64>, String) = if a.has("at") {
         let ts = bar_list(&sg, a.str("at"))?;
         let w = format!("at {}", ts.iter().map(|t| bar(&sg, *t)).collect::<Vec<_>>().join(", "));
         (ts, w)
+    } else if a.has("hits") {
+        let mut tracks: Vec<String> = vec![];
+        for c in &cs { if !tracks.contains(&c.span.t) { tracks.push(c.span.t.clone()); } }
+        lead = match a.str("lead") { Some(l) => Some(find_track(&sg, &l)?.id.clone()), None => None };
+        if lead.as_ref().is_some_and(|l| !tracks.contains(l)) { bail!("--lead must be one of the tracks split"); }
+        let sens = match a.str("sensitivity") { Some(v) => num_of(&v, "sensitivity")?.clamp(0.0, 100.0) / 100.0, None => 0.5 };
+        let hits = crate::hits::hits_in(o, &sg, &tracks, s, e)?;
+        let (add, remove) = (bar_list(&sg, a.str("add"))?, bar_list(&sg, a.str("remove"))?);
+        let tol = crate::hits::ticks_for(&sg, s, crate::hits::RATE * 0.03);
+        let pre = crate::hits::ticks_for(&sg, s, crate::hits::PRE_HIT);
+        for t in lead.as_ref().map_or(tracks.clone(), |l| vec![l.clone()]) {
+            let found = crate::hits::cuts(&hits, Some(&t), sens, tol, s, e);
+            per.insert(t, crate::hits::edit_hits(found, &add, &remove, tol).into_iter().map(|x| x - pre).collect());
+        }
+        let n: usize = per.values().map(Vec::len).sum();
+        let lead_name = lead.as_ref().and_then(|l| togeda_project::edit::find_track(&sg, l)).map(|t| t.name.clone()).unwrap_or_default();
+        (vec![], format!("at {n} hit{}{}", if n == 1 { "" } else { "s" }, if lead.is_some() { format!(" of {lead_name}, the same places on each track") } else { String::new() }))
     } else {
         let every = a.str("every").unwrap();
         let g = every.to_lowercase();
@@ -199,7 +218,8 @@ pub fn split_cut(o: &mut Open, a: &Args) -> Result<Out> {
         let c1 = c0 + length_ticks(&sg, c);
         let (lo, hi) = (c0.max(r.map_or(f64::NEG_INFINITY, |r| r.0)), c1.min(r.map_or(f64::INFINITY, |r| r.1)));
         let mut frames: Vec<f64> = vec![];
-        for t in &ts {
+        let at = if a.has("hits") { per.get(lead.as_ref().unwrap_or(&c.span.t)).map_or(&[][..], Vec::as_slice) } else { &ts[..] };
+        for t in at {
             if *t < lo || *t > hi { continue; }
             let f = js_round(o0 + ticks_to_src(&sg, c, t - c0, c.span.o));
             if f - o0 < MIN_PIECE || end - f < MIN_PIECE || frames.last().is_some_and(|l| f - l < MIN_PIECE) { continue; }

@@ -2,6 +2,7 @@
 //! app (media, ESN1 snapshot, play/stop, position) through `applink`, no window needed.
 pub mod fixture;
 pub mod session;
+pub mod commands;
 pub mod edit;
 pub mod kit;
 pub mod panels;
@@ -15,3 +16,5 @@ pub mod picture_mount;
 pub mod roll;
 pub mod collab;
 pub mod agents;
+#[cfg(test)]
+mod view_tests;

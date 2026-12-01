@@ -62,6 +62,12 @@ export function script(d) {
   if (t0) s.push({ op: "moveTrack", id: "$m", before: t1 ?? null });
   s.push({ op: "addVca", ids: ["$m"], name: "Edit VCA", as: "vca" });
   s.push({ op: "ungroup", id: "$g" });
+  s.push({ op: "addMixGroup", ids: ["$a", "$b"], name: "Edit Mix", as: "mg" });
+  s.push({ op: "setMixGroup", id: "$mg", on: false, name: "Edit Mix Off" });
+  s.push({ op: "setMix", id: "$b", group: null });
+  s.push({ op: "addMixGroup", ids: ["$m"], name: "Gone Mix", as: "mg2" });
+  s.push({ op: "setMix", id: "$a", group: "$mg2" });
+  s.push({ op: "deleteMixGroup", id: "$mg2" });
   s.push({ op: "addMarker", tick: 3840 * 4 + 7, name: "Edit section", as: "mk" });
   s.push({ op: "setMarker", id: "$mk", tick: 3840 * 6, name: "Moved section", color: 2 });
   s.push({ op: "addMarker", tick: 3840 * 9, name: "Other", as: "mk2" });

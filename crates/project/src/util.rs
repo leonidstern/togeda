@@ -30,14 +30,14 @@ pub fn truthy(v: Option<&V>) -> bool {
         Some(V::Bool(b)) => *b,
         Some(V::Double(d)) => *d != 0.0 && !d.is_nan(),
         Some(V::I64(i)) => *i != 0,
-        Some(V::String(s)) => !s.to_string().is_empty(),
+        Some(V::String(s)) => !s.is_empty(),
         Some(_) => true,
     }
 }
 pub fn js_round(x: f64) -> f64 { (x + 0.5).floor() }
 /// `peer.or(schema, value, fallback)`: the checked value, or None for the fallback.
 pub fn or(s: &S, v: Option<&V>) -> Option<Value> {
-    match v? { V::Null => None, x => schema::or(s, Some(&json(x))) }
+    schema::or_lv(s, v)
 }
 pub fn or_str(v: Option<&V>) -> Option<String> {
     match v? { V::String(s) => Some(s.to_string()), _ => None }

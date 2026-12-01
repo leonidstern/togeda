@@ -82,6 +82,10 @@ impl Runner {
             "addVca" => json!(ed.add_vca(&strs(&a, "ids"), a["name"].as_str().unwrap_or("VCA"))),
             "setVca" => { ed.set_vca(&s(&a, "id"), os(&a, "vca").as_deref()); Value::Null }
             "ungroup" => { ed.ungroup(&s(&a, "id")); Value::Null }
+            "addMixGroup" => json!(ed.add_mix_group(&strs(&a, "ids"), a["name"].as_str().unwrap_or("Mix"))),
+            "setMixGroup" => { ed.set_mix_group(&s(&a, "id"), os(&a, "name").as_deref(), a["on"].as_bool()); Value::Null }
+            "setMix" => { ed.set_mix(&s(&a, "id"), os(&a, "group").as_deref()); Value::Null }
+            "deleteMixGroup" => { ed.delete_mix_group(&s(&a, "id")); Value::Null }
             "addClip" => json!(ed.add_clip(NewClip { track: s(&a, "track"), tick: f(&a, "tick"), blob: os(&a, "blob"), frames: f(&a, "frames"), name: s(&a, "name"), offset: f(&a, "offset"), lane: os(&a, "lane"), ch: a["ch"].as_i64() }, true)),
             "addMidiClip" => {
                 let notes: Vec<(i64, f64, f64, i64)> = a["notes"].as_array().map(|n| n.iter().map(|x| (x[0].as_i64().unwrap(), x[1].as_f64().unwrap(), x[2].as_f64().unwrap(), x[3].as_i64().unwrap())).collect()).unwrap_or_default();

@@ -12,7 +12,8 @@ on:
 jobs:
   bench:
     if: vars.CI_RUNNER != ''
-    runs-on: ${{ vars.CI_RUNNER }}
+    # The heavy label: one runner copy on the Mac Studio, so a bench never holds up pull requests (install-mac.sh).
+    runs-on: ${{ format('{0}-heavy', vars.CI_RUNNER) }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4

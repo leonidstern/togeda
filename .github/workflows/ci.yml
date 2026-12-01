@@ -12,9 +12,11 @@ on:
     paths-ignore: ["bridge/**", "**/*.md"]
   workflow_dispatch:
 
+# A new push cancels a pull request's older run; on main a run finishes (the
+# next waits, only the newest one waiting is kept), so main gets its results.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # Which parts this change touches. Each job below runs only for its part; a
@@ -146,9 +148,6 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 15
-    env:
-      # Relay tests run against it (they skip when it is unset).
-      DATABASE_URL: ${{ vars.CI_RUNNER && 'postgres://postgres:postgres@localhost:5433/togeda_ci' || 'postgres://postgres:postgres@localhost:5432/postgres' }}
     defaults:
       run:
         working-directory: services
@@ -160,9 +159,10 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v4
-      - if: runner.environment == 'self-hosted'
-        working-directory: .
-        run: bash .github/runner/postgres.sh
+      # DATABASE_URL for the relay tests (they skip when it is unset): this
+      # runner copy's own empty database on the Mac Studio (.github/runner/slot.sh).
+      - working-directory: .
+        run: bash .github/runner/slot.sh ${{ runner.environment }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -385,20 +385,13 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 15
-    env:
-      DATABASE_URL: ${{ vars.CI_RUNNER && 'postgres://postgres:postgres@localhost:5433/togeda_ci' || 'postgres://postgres:postgres@localhost:5432/postgres' }}
-      # On the Mac Studio the dev api, relay and edge may already be up on 8081/8080/8787,
-      # so the smoke test takes ports of its own there (1xxxx).
-      API_PORT: ${{ vars.CI_RUNNER && '18081' || '8081' }}
-      MAIN_RELAY_PORT: ${{ vars.CI_RUNNER && '18080' || '8080' }}
-      RELAY_PORT: ${{ vars.CI_RUNNER && '18090' || '8090' }}
-      MEDIA_PORT: ${{ vars.CI_RUNNER && '18787' || '8787' }}
-      MEDIA_JOBS_PORT: ${{ vars.CI_RUNNER && '18092' || '8092' }}
-      PREVIEW_PORT: ${{ vars.CI_RUNNER && '14173' || '4173' }}
     steps:
       - uses: actions/checkout@v4
-      - if: runner.environment == 'self-hosted'
-        run: bash .github/runner/postgres.sh
+      # DATABASE_URL and the ports (API_PORT, MAIN_RELAY_PORT, RELAY_PORT, MEDIA_PORT,
+      # MEDIA_JOBS_PORT, PREVIEW_PORT): the usual ones on GitHub; on the Mac Studio
+      # each runner copy's own, clear of the dev stack and of the other copies'
+      # jobs (.github/runner/slot.sh).
+      - run: bash .github/runner/slot.sh ${{ runner.environment }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:

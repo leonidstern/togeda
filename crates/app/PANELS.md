@@ -33,8 +33,17 @@ saves to, versions) and the `Song` read after the last change (`doc.song`).
   `d.with_edit(cx, |edit_doc| edit_doc.move_clips(...))` for an `EditDoc` edit (set `d.last_step` first for the status
   line). Undo and Redo: `d.undo(cx)`, `d.redo(cx)`. Each ends in `DocEvent::Changed` when something changed.
 - React: `cx.subscribe(&doc, |this, _, ev: &DocEvent, cx| ...)`. On `Changed` the timeline (`Timeline::refresh`)
-  saves the .togeda, resends the snapshot to the app and redraws; nobody else needs to save or resend. Panels that
+  redraws at once and leaves the save and the engine's snapshot to another thread (`run_behind`: the newest of each
+  only; `EditDoc::save_job`, and `flush` before the window closes); nobody else needs to save or resend. Panels that
   only draw use `cx.observe(&doc, ...)`.
+- The shell keeps the browser, Chat and device chain as cached views (`kept()` in main.rs): they are drawn again only
+  when they or something they read notifies, so a panel must `cx.observe` every entity it draws from.
+- Selected clips are `doc.selected_clips` (`edit::Selection`: the ids in order plus a shared set); the timeline writes
+  it, `DocEvent::ClipsSelected` says it changed.
+- Keys and menus come from one table, `src/commands.rs`: a new command is one `actions!` name, one row there and one
+  `.on_action` in its view. Don't match command keys in `on_key_down`; text fields keep every key.
+- Kit controls carry VoiceOver roles, labels and values; a control built outside the kit needs `.id()`, `.role()` and
+  `.aria_label()` itself. View tests that click and type with no screen are in `src/view_tests.rs`.
 - `DocEvent::Selected(track)` when the selected track changes (a clip click selects its track),
   `DocEvent::Show { tick }` when a panel asks the timeline to show a place.
 
