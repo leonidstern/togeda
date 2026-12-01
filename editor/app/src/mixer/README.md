@@ -8,8 +8,8 @@ The root view owns both and does three things:
    Focus it with `view.read(cx).focus_handle()` when it shows.
 2. **Every frame while connected** (where the timeline reads `Live::transport`):
    - `mix.update(cx, |m, cx| m.set_transport(playback::transport(t.playing, t.pos, live.rate as f64, &song), cx))`
-   - `mix.update(cx, |m, _| m.set_meters(playback::meters(&snapshot_track_ids, &live.meters.lock().unwrap())))`,
-     where `snapshot_track_ids` are `input.tracks` ids in order (the app's meters come in that order, Main last).
+   - `mix.update(cx, |m, _| m.set_meters(playback::meters(&session::snapshot_track_ids(&song, &tl), &live.meters.lock().unwrap())))`:
+     the snapshot's tracks in order (audio tracks, then groups and VCAs, then returns; Main's level comes last).
 3. **Rebuild the snapshot** on `MixEvent::Solo`, `MixEvent::Launch` and `DocEvent::Changed`
    (`cx.subscribe(&mix, ...)`): build the `SnapshotInput` as today, then
    `mix.update(cx, |m, _| playback::apply(m, &song, &mut input))`, then `snapshot::build(&input)` and send it.
@@ -18,3 +18,6 @@ The root view owns both and does three things:
 
 Launch pieces are made 90 s ahead; `set_transport` emits `MixEvent::Launch` again when they run low, so step 3 keeps
 them coming. Warped and MIDI launched clips are listed in `Built::gaps` for now.
+
+The snapshot carries the whole mix (`session::build_snapshot_with`): group and VCA tracks, returns, sends, each
+track's Output and Main's volume, so sends and returns sound in Native.

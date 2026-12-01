@@ -78,6 +78,7 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
             t.safe = s.safe;
         }
     }
+    mix_of(song, &mut input);
     let scale = rate as f64 / song.rate.max(1.0);
     let fpt = (60.0 / 120.0 / project::PPQ) * rate as f64;
     let by_clip: HashMap<&str, &project::types::Clip> = song.clips.iter().map(|c| (c.id.as_str(), c)).collect();
@@ -93,6 +94,38 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
     }
     patch(&mut input);
     snapshot::build(&input)
+}
+
+/// The mix around the clips, which the timeline's `Project` doesn't carry: group and VCA tracks (after the audio
+/// tracks, so the audio tracks keep their places), returns, sends, each track's Output and Main's volume.
+fn mix_of(song: &Song, input: &mut snapshot::SnapshotInput) {
+    let fields = |t: &project::types::Track, ret: bool| snapshot::input::TrackIn {
+        id: t.id.clone(), ret, vca: t.vca, off: t.off, mute: t.mute, safe: t.safe, vca_of: t.vca_of.clone(),
+        pan: t.pan, volume_db: t.volume_db,
+        sends: t.sends.iter().map(|(r, (db, pre))| (r.clone(), *db, *pre)).collect(),
+        ..Default::default()
+    };
+    let by_id: HashMap<&str, &project::types::Track> = song.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
+    for t in &mut input.tracks {
+        if let Some(s) = by_id.get(t.id.as_str()) {
+            t.vca_of = s.vca_of.clone();
+            t.sends = s.sends.iter().map(|(r, (db, pre))| (r.clone(), *db, *pre)).collect();
+        }
+    }
+    for t in song.tracks.iter().filter(|t| t.group || t.vca) {
+        input.tracks.push(fields(t, false));
+    }
+    input.returns = song.returns.iter().map(|r| fields(r, true)).collect();
+    input.routes = song.routes.iter().map(|(id, r)| (id.clone(), r.to.clone())).collect();
+    input.master_db = Some(song.main.as_ref().map_or(0.0, |m| m.volume_db));
+}
+
+/// The snapshot's tracks in its order (the app's meters come in this order, then Main).
+pub fn snapshot_track_ids(song: &Song, tl: &Project) -> Vec<String> {
+    tl.tracks.iter().map(|t| t.id.clone())
+        .chain(song.tracks.iter().filter(|t| t.group || t.vca).map(|t| t.id.clone()))
+        .chain(song.returns.iter().map(|r| r.id.clone()))
+        .collect()
 }
 
 /// The Mac app's data folder unless `DAW_BRIDGE_DATA` says otherwise.

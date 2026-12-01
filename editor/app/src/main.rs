@@ -211,7 +211,7 @@ impl Timeline {
         let (Some(l), Some(doc)) = (self.live(), self.doc.clone()) else { return };
         let song = doc.read(cx).song.clone();
         let t = l.transport();
-        let ids: Vec<String> = if meters { self.data.project.tracks.iter().map(|t| t.id.clone()).collect() } else { vec![] };
+        let ids: Vec<String> = if meters { session::snapshot_track_ids(&song, &self.data.project) } else { vec![] };
         let peaks = if meters { l.meters.lock().unwrap().clone() } else { vec![] };
         self.mix.update(cx, |m, cx| {
             m.set_transport(playback::transport(t.playing, t.pos, l.rate as f64, &song), cx);
@@ -547,6 +547,9 @@ impl Shell {
     }
     /// Keys while the Session View has the focus that belong to the window (the timeline isn't on the key path then).
     fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_session && self.session.as_ref().is_some_and(|v| v.read(cx).typing()) {
+            return; // a name is being typed in the Session View
+        }
         let k = &ev.keystroke;
         let cmd = k.modifiers.platform || k.modifiers.control;
         match k.key.as_str() {
