@@ -48,6 +48,9 @@ pub(super) struct Shell {
     sheet: Option<gpui::AnyView>,
     /// The export the app is rendering: set to stop it.
     export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// When the project began opening, and whether the loader over the window is done.
+    pub(super) opened: std::time::Instant,
+    loader_done: bool,
 }
 
 impl Shell {
@@ -85,7 +88,7 @@ impl Shell {
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, info, audio: None, sheet: None, export_cancel: None }
+        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, info, audio: None, sheet: None, export_cancel: None, opened: std::time::Instant::now(), loader_done: false }
     }
     /// Audio in the info bar: the Audio menu over the bar's right end, or closes it.
     fn toggle_audio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -304,9 +307,33 @@ impl Shell {
     }
 }
 
+impl Shell {
+    /// What the loader shows now, and whether the wait is over: `app` is the connection (None: still connecting).
+fn loader_state(&self, cx: &App) -> Option<(Option<editor_core::loader::Progress>, bool)> {
+    let doc = self.doc.as_ref()?;
+    let ms = self.opened.elapsed().as_millis() as u64;
+    let sh = &self.timeline.read(cx).shared;
+    let failed = sh.status.lock().unwrap().starts_with("No app");
+    let p = self.timeline.read(cx).live().map(|l| editor_core::loader::progress(&doc.read(cx).song, &l.chains.lock().unwrap()));
+    // TOGEDA_LOADER_HOLD_MS keeps the loader up that long (to look at it).
+        let hold = std::env::var("TOGEDA_LOADER_HOLD_MS").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        let done = ms >= hold && editor_core::loader::finished(p.as_ref(), p.is_some(), failed, ms);
+    Some((p, done))
+}
+
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let floating = self.floating(cx);
+        // The loader waits for the project's plug-ins (60 s at most), then the whole editor shows.
+        let loading = if self.loader_done { None } else {
+            match self.loader_state(cx) {
+                Some((p, false)) => { window.request_animation_frame(); Some(super::loader::view(p.as_ref(), self.opened.elapsed().as_millis() as u64)) }
+                Some((_, true)) => { self.loader_done = true; None }
+                None => None,
+            }
+        };
         let Some((browser, devices, side)) = self.panels.clone() else {
             return div().size_full().relative().flex().flex_col()
                 .key_context("Editor")
@@ -417,6 +444,7 @@ impl Render for Shell {
             .child(self.info.clone())
             .children(floating)
             .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)))
+            .children(loading)
     }
 }
 
