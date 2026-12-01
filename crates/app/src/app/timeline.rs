@@ -907,7 +907,7 @@ impl Render for Timeline {
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(status))
                     .when(self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()), |d| d.child(
                         div().id("picture").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
-                            .bg(theme::c(if self.picture_on { theme::FILL_4 } else { theme::FILL_3 })) // a lit toggle is grey: blue is for the main action
+                            .bg(theme::c(if self.picture_on { theme::FILL_4 } else { theme::FILL_3 })) // a lit toggle is gray: blue is for the main action
                             .text_color(theme::c(if self.picture_on { theme::WHITE } else { theme::FG }))
                             .child("Picture")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_picture(cx))),
