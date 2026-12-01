@@ -25,6 +25,7 @@ use gpui::{
     MouseUpEvent, ScrollDelta, ScrollEvent, Window, WindowBounds, WindowOptions, canvas, div, point, prelude::*, px, size,
 };
 use gpui_platform::application;
+use gpui_timeline::commands;
 use gpui_timeline::edit::{self, DragSpec, EditDoc, Hit, Plan, Zone};
 use gpui_timeline::kit::{self, theme};
 use gpui_timeline::lanes::{self, Lanes};
@@ -779,29 +780,34 @@ impl Render for Timeline {
             .flex()
             .flex_col()
             .track_focus(&self.focus)
+            // Commands come from the table (commands.rs); a key no command took still reaches the lanes here.
+            .key_context("Editor Timeline")
+            .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| { this.toggle_play(); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::GoToStart, _, cx| { this.relocate(0.0); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Undo, _, cx| { this.undo(false, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Redo, _, cx| { this.undo(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Save, _, cx| {
+                if let Some(doc) = this.doc.clone() {
+                    let r = doc.update(cx, |d, _| d.edit.save());
+                    *this.shared.status.lock().unwrap() = match r { Ok(()) => "Saved".into(), Err(e) => format!("Not saved: {e}") };
+                }
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &commands::Split, _, cx| { this.split_at_playhead(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
+                // Selected automation points go first, then the selected clips.
+                if this.lane_call(cx, |l, _, d, lc| l.key("delete", lanes::Mods { shift: false, alt: false, cmd: false }, d, lc)) != Some(true) {
+                    this.delete_selected(cx);
+                }
+                cx.notify();
+            }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 let k = &ev.keystroke;
                 let cmd = k.modifiers.platform || k.modifiers.control;
                 let m = lanes::Mods { shift: k.modifiers.shift, alt: k.modifiers.alt, cmd };
                 if this.lane_call(cx, |l, _, d, lc| l.key(k.key.as_str(), m, d, lc)) == Some(true) {
                     cx.notify();
-                    return;
                 }
-                match k.key.as_str() {
-                    "space" => this.toggle_play(),
-                    "home" => this.relocate(0.0),
-                    "z" if cmd => this.undo(k.modifiers.shift, cx),
-                    "s" if cmd => {
-                        if let Some(doc) = this.doc.clone() {
-                            let r = doc.update(cx, |d, _| d.edit.save());
-                            *this.shared.status.lock().unwrap() = match r { Ok(()) => "Saved".into(), Err(e) => format!("Not saved: {e}") };
-                        }
-                    }
-                    "s" => this.split_at_playhead(cx),
-                    "delete" | "backspace" => this.delete_selected(cx),
-                    _ => return,
-                }
-                cx.notify();
             }))
             .bg(theme::c(theme::PAGE))
             .text_color(theme::c(theme::FG))
@@ -1041,25 +1047,6 @@ impl Shell {
         window.focus(&f, cx);
         cx.notify();
     }
-    /// Keys while the Session View has the focus that belong to the window (the timeline isn't on the key path then).
-    fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.in_session && self.session.as_ref().is_some_and(|v| v.read(cx).typing()) {
-            return; // a name is being typed in the Session View
-        }
-        let k = &ev.keystroke;
-        let cmd = k.modifiers.platform || k.modifiers.control;
-        match k.key.as_str() {
-            "tab" if !cmd && !k.modifiers.alt => self.toggle_session(window, cx),
-            _ if !self.in_session && !self.roll.as_ref().is_some_and(|r| r.read(cx).focus_handle().is_focused(window)) => return,
-            "space" => self.timeline.update(cx, |t, cx| { t.toggle_play(); cx.notify() }),
-            "z" if cmd => {
-                let redo = k.modifiers.shift;
-                self.timeline.update(cx, |t, cx| t.undo(redo, cx));
-            }
-            _ => return,
-        }
-        cx.stop_propagation();
-    }
 }
 
 impl Render for Shell {
@@ -1083,7 +1070,12 @@ impl Render for Shell {
         let roll = self.roll.clone().filter(|r| { r.update(cx, |r, cx| r.set_clip(clip.clone(), cx)); clip.is_some() });
         div()
             .size_full()
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
+            // The window's commands; the timeline answers Play, Undo and Redo itself while it has the keyboard.
+            .key_context("Editor")
+            .on_action(cx.listener(|this, _: &commands::ToggleSessionView, window, cx| this.toggle_session(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| this.timeline.update(cx, |t, cx| { t.toggle_play(); cx.notify() })))
+            .on_action(cx.listener(|this, _: &commands::Undo, _, cx| this.timeline.update(cx, |t, cx| t.undo(false, cx))))
+            .on_action(cx.listener(|this, _: &commands::Redo, _, cx| this.timeline.update(cx, |t, cx| t.undo(true, cx))))
             .flex()
             .bg(theme::c(theme::PAGE))
             .child(
@@ -1341,6 +1333,9 @@ fn main() -> anyhow::Result<()> {
             },
             move |window, cx| {
                 kit::init(cx);
+                commands::init(cx);
+                #[cfg(feature = "native")]
+                native_menus::set_editor_menus(cx, std::sync::Arc::new(commands::menus));
                 let doc = doc.map(|d| cx.new(|_| d));
                 #[cfg(feature = "native")]
                 native::set_open(opened_path.clone(), doc.clone(), cx); // the save question and Open know it

@@ -80,3 +80,37 @@ fn a_kept_panel_is_drawn_again_only_when_what_it_reads_changes(cx: &mut TestAppC
     cx.run_until_parked();
     assert_eq!(kept.get(), k0 + 1, "a change to what it reads draws it again");
 }
+
+/// A stand-in for the timeline: it takes the table's commands in its key context and holds a text field.
+struct Keys { focus: gpui::FocusHandle, field: Entity<crate::kit::field::TextField>, ran: Vec<&'static str>, loose: Vec<String> }
+impl Render for Keys {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::commands as c;
+        div().size_full().track_focus(&self.focus).key_context("Editor Timeline")
+            .on_action(cx.listener(|v, _: &c::PlayStop, _, _| v.ran.push("play")))
+            .on_action(cx.listener(|v, _: &c::Split, _, _| v.ran.push("split")))
+            .on_action(cx.listener(|v, _: &c::Delete, _, _| v.ran.push("delete")))
+            .on_action(cx.listener(|v, _: &c::Redo, _, _| v.ran.push("redo")))
+            .on_key_down(cx.listener(|v, ev: &gpui::KeyDownEvent, _, _| v.loose.push(ev.keystroke.key.clone())))
+            .child(self.field.clone())
+    }
+}
+
+/// Keys run the table's commands in their place; a key no command has still reaches the view; a text field keeps
+/// every key it is typed.
+#[gpui::test]
+fn a_key_runs_its_command_but_never_while_a_text_field_is_typed_in(cx: &mut TestAppContext) {
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let (view, cx) = cx.add_window_view(|_, cx| Keys { focus: cx.focus_handle(), field: cx.new(|cx| crate::kit::field::TextField::new("Name", cx)), ran: vec![], loose: vec![] });
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("space cmd-e b backspace cmd-shift-z a");
+    assert_eq!(view.read_with(cx, |v, _| v.ran.clone()), ["play", "split", "split", "delete", "redo"]);
+    assert_eq!(view.read_with(cx, |v, _| v.loose.clone()), ["a"], "a key with no command reaches the view");
+
+    view.update_in(cx, |v, window, cx| { let f = gpui::Focusable::focus_handle(v.field.read(cx), cx); window.focus(&f, cx) });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("b space");
+    cx.simulate_input("ass");
+    assert_eq!(view.read_with(cx, |v, _| v.ran.len()), 5, "no command ran from the field");
+}
