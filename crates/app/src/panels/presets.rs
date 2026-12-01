@@ -7,7 +7,7 @@
 //! released knob is one Undo step (project::edit::presets).
 use super::devices::DevicePanel;
 use crate::kit::{knob, sheet, theme, FieldEvent, Menu, MenuItem, Push, TextField, Tone, Tool};
-use editor_core::presets::{Entry, Store, COLLECTIONS};
+use editor_core::presets::{Compare, CompareStep, Entry, Store, COLLECTIONS};
 use gpui::{
     anchored, canvas, deferred, div, point, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, MouseDownEvent,
     SharedString, Subscription, WeakEntity, Window,
@@ -42,12 +42,13 @@ pub struct PresetUi {
     colors: i64,
     drag: Option<MacroDrag>,
     live: Option<(String, i64, f32)>,
+    compare: Compare,
 }
 
 impl PresetUi {
     pub fn new(cx: &mut Context<DevicePanel>) -> Self {
         let name = cx.new(|cx| TextField::new("Preset name", cx));
-        PresetUi { store: Store::load(), menu: None, ask: None, name, draft: String::new(), colors: 0, drag: None, live: None }
+        PresetUi { store: Store::load(), menu: None, ask: None, name, draft: String::new(), colors: 0, drag: None, live: None, compare: Compare::default() }
     }
     /// The sheet's name field: Return saves, Esc cancels.
     pub fn subscribe(&self, cx: &mut Context<DevicePanel>) -> Subscription {
@@ -113,7 +114,20 @@ impl DevicePanel {
         let index = replace.as_deref().map_or(t.fx.len(), |u| index_of(t, u));
         let mut made = None;
         self.write(what, cx, |e, tid| made = e.place_preset(tid, body, index, replace.as_deref(), pref.as_ref()));
-        if let Some(u) = made { self.sel = vec![u]; }
+        if let Some(u) = made { self.presets.compare.rekey(&u); self.sel = vec![u]; }
+    }
+
+    /// Compare: the preset as saved, and back to the edits (web `backToPreset`).
+    fn compare_press(&mut self, unit: &str, cx: &mut Context<Self>) {
+        let Some(t) = self.track(cx) else { return };
+        let Some(rack) = unit.strip_prefix("rack:").and_then(|r| t.racks.iter().find(|x| x.id == r)) else { return };
+        let (base, now) = (pref_base(&rack.preset), preset_of(&t, unit));
+        let changed = matches!((&base, &now), (Some(b), Some(n)) if !same_preset(n, b));
+        let Some(step) = self.presets.compare.press(&t.id, unit, changed, now, base.as_ref()) else { return };
+        let (body, what) = match step { CompareStep::Show(b) => (b, "Compare: Preset"), CompareStep::Restore(e) => (e, "Compare: Edits") };
+        let pref = rack.preset.clone();
+        self.load_body(&t, &body, Some(unit.to_string()), pref, what, cx);
+        cx.notify();
     }
     fn user(&self, cx: &gpui::App) -> String { self.doc.read(cx).edit.ed.user.clone() }
 
@@ -203,6 +217,9 @@ impl DevicePanel {
         let unit = format!("rack:{rack_id}");
         let name = pref_name(&rack.preset);
         let changed = match (pref_base(&rack.preset), preset_of(t, &unit)) { (Some(base), Some(now)) => !same_preset(&now, &base), _ => false };
+        self.presets.compare.settle(&t.id, &unit, changed);
+        let comparing = self.presets.compare.showing(&t.id, &unit, changed);
+        let no_compare = self.presets.compare.disabled(&t.id, &unit, changed);
         let racks: Vec<String> = self.presets.store.racks().iter().map(|e| e.id.clone()).collect();
         let at = pref_id(&rack.preset).and_then(|i| racks.iter().position(|r| *r == i));
         let step = |dir: i64| {
@@ -215,7 +232,8 @@ impl DevicePanel {
             })
         };
         let (u2, id2) = (unit.clone(), rack_id.to_string());
-        let (this2, this3) = (this.clone(), this.clone());
+        let (this2, this3, this4) = (this.clone(), this.clone(), this.clone());
+        let u3 = unit.clone();
         div()
             .flex().flex_wrap().items_center().gap_x(theme::sp(0.5)).px(theme::sp(1.))
             .border_b_1().border_color(theme::c(theme::EDGE))
@@ -234,6 +252,8 @@ impl DevicePanel {
                 .when(changed, |d| d.child(div().flex_none().px(theme::sp(1.)).border_1().border_color(theme::c(theme::FILL_4)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2)).child("Changed")))
                 .child(div().flex_none().text_color(theme::c(theme::FG_2)).child("▾")))
             .child(Tool::new(format!("fx-next-{rack_id}"), "›").named("").on_click(step(1)))
+            .child(Push::new(format!("fx-compare-preset-{rack_id}"), "Compare").small().tone(if comparing { Tone::Lit } else { Tone::Plain }).disabled(no_compare)
+                .on_click(on(&this4, move |p, _, cx| p.compare_press(&u3, cx))))
             .child(Push::new(format!("fx-save-preset-{rack_id}"), "Save").small().on_click(on(&this3, move |p, w, cx| p.ask_save(&u2, w, cx))))
             .into_any_element()
     }
