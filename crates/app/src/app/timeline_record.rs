@@ -2,7 +2,7 @@
 //! the toolbar's Record) records a take on the track with Record Enable, else on the selected track while it holds
 //! no clips, from the track's Input (the microphone, an interface pair, another track's output). The app records on
 //! the output's clock; Stop (Space, or Record again) brings the take back as a new take lane that plays on the track.
-//! Over a loop each pass round becomes its own lane and the last whole pass plays.
+//! Over Loop Playback each pass round becomes its own lane and the last whole pass plays.
 use super::Timeline;
 use crate::record::{self, Source};
 use crate::session;
@@ -48,8 +48,9 @@ impl Timeline {
                     Err(e) => t.say(format!("Can't record: {e}")),
                     Ok(()) => {
                         if !t.want_playing { t.toggle_play(); }
-                        // No Loop Playback in the window yet: a take runs straight on (`lp` cuts it once there is).
-                        t.rec = Some(Rec { track, source, from: t.view.playhead, lp: None });
+                        // Over Loop Playback each time round is a pass (Live's and the web's loop recording).
+                        let lp = t.looped.heard().then(|| (live.frame_of_beat(t.looped.s) as f64, live.frame_of_beat(t.looped.e) as f64));
+                        t.rec = Some(Rec { track, source, from: t.view.playhead, lp });
                         t.say("Recording");
                     }
                 }
@@ -89,9 +90,11 @@ impl Timeline {
         }).detach();
     }
 
-    /// The take growing while it records: its track row and where it started (beats).
+    /// The take growing while it records: its track row and where it started (beats); once a loop has gone round,
+    /// the loop's start (the pass recording now).
     pub(super) fn recording_ov(&self) -> Option<(usize, f64)> {
         let r = self.rec.as_ref()?;
-        Some((self.data.project.tracks.iter().position(|t| t.id == r.track)?, r.from))
+        let from = if r.lp.is_some() && self.looped.heard() && self.view.playhead < r.from { self.looped.s } else { r.from };
+        Some((self.data.project.tracks.iter().position(|t| t.id == r.track)?, from))
     }
 }
