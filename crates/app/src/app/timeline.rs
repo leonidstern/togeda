@@ -530,7 +530,7 @@ impl Timeline {
         self.sel.keep(|id| have.contains(id));
         self.share_sel(cx);
         // An auditioned take plays what its lane holds now.
-        if self.patch.audition.is_some() { let m = self.mix.clone(); self.patch = m.update(cx, |m, _| playback::Patch::of(m, &hsong)); }
+        if self.mix.read(cx).audition.is_some() { let m = self.mix.clone(); self.patch = m.update(cx, |m, _| playback::Patch::of(m, &hsong)); }
         if let Some(live) = self.live() {
             self.behind.send = Some(SendJob { live, song: (*hsong).clone(), tl: htl, patch: self.patch.clone(), turn: self.shared.sends.next() });
         }
@@ -1323,6 +1323,7 @@ impl Render for Timeline {
                         this.section_up(cx);
                         this.ov_up(cx);
                         this.launch_up(cx);
+                        this.take_up();
                         this.lane_call(cx, |l, e, d, lc| l.up(e, d, lc));
                         this.knob_up(cx);
                         this.mouse_up(cx);
