@@ -28,8 +28,10 @@ pub struct Rows {
     track_h: f32,
     /// Each track's own height (a header grows to fit its inserts); missing ones are `track_h`.
     heights: Vec<f32>,
-    /// Main's row.
+    /// Main's row (its header's height).
     main_h: f32,
+    /// Automation lanes in their own rows under Main (they stay with it, pinned at the bottom).
+    main_autos: usize,
     lane_h: f32,
     auto_h: f32,
     /// Each track's top, then the bottom of the last one's block (its lanes included): tracks + 1 values.
@@ -63,10 +65,12 @@ impl Rows {
             y += h + n as f32 * lane_h + a as f32 * auto_h;
         }
         tops.push(y);
-        Rows { track_h, heights, main_h: track_h, lane_h, auto_h, tops, lanes, autos }
+        Rows { track_h, heights, main_h: track_h, main_autos: 0, lane_h, auto_h, tops, lanes, autos }
     }
     /// The same rows with Main's row `h` tall (never under the default track height).
     pub fn with_main(mut self, h: f32) -> Rows { self.main_h = h.max(self.track_h); self }
+    /// The same rows with `n` automation lanes in their own rows under Main.
+    pub fn with_main_autos(mut self, n: usize) -> Rows { self.main_autos = n; self }
     /// Every track one row tall, no lanes.
     pub fn uniform(tracks: usize, track_h: f32) -> Rows { Rows::new(track_h, LANE_H, std::iter::repeat_n(0, tracks)) }
     pub fn tracks(&self) -> usize { self.lanes.len() }
@@ -76,6 +80,12 @@ impl Rows {
     pub fn track_h_of(&self, ti: usize) -> f32 { self.heights.get(ti).copied().unwrap_or(self.track_h) }
     /// Main's row height.
     pub fn main_h(&self) -> f32 { self.main_h }
+    /// The automation lanes shown in their own rows under Main.
+    pub fn main_autos(&self) -> usize { self.main_autos }
+    /// Main's whole block: its row and its own automation rows. `main_top` and the helpers after it take this height.
+    pub fn main_block_h(&self) -> f32 { self.main_h + self.main_autos as f32 * self.auto_h }
+    /// Own automation row `k` of Main: its top from the top of Main's row.
+    pub fn main_auto_top(&self, k: usize) -> f32 { self.main_h + k as f32 * self.auto_h }
     pub fn lane_h(&self) -> f32 { self.lane_h }
     /// The take lanes shown under track `ti`.
     pub fn lanes_of(&self, ti: usize) -> usize { self.lanes.get(ti).copied().unwrap_or(0) }
@@ -139,7 +149,7 @@ impl Rows {
 /// Main's row (web main.tsx `pinOf`): not one of `Rows`' tracks. It sits under the last track while the tracks fit and
 /// stays at the bottom of the view when they don't, the tracks scrolling behind it. `total` is the tracks' height,
 /// `y_px` the scroll, `avail` the arrangement's height (under the ruler), `main_h` Main's row. Returns its top in the
-/// arrangement area.
+/// arrangement area. `main_h` is Main's whole block (`Rows::main_block_h`: its row and its own automation rows).
 pub fn main_top(total: f32, y_px: f32, avail: f32, main_h: f32) -> f32 { (total - y_px).min(avail - main_h).max(0.0) }
 /// Whether Main is pinned to the bottom (the tracks reach under it).
 pub fn main_pinned(total: f32, y_px: f32, avail: f32, main_h: f32) -> bool { total - y_px > avail - main_h }
@@ -169,6 +179,23 @@ mod tests {
         assert!(!main_pinned(640.0, 304.0, 400.0, 64.0), "at the end the last track ends where Main starts");
         assert_eq!(main_scroll_max(128.0, 400.0, 64.0), 0.0);
         assert!(!over_main(10.0, 128.0, 0.0, 0.0, 64.0), "nothing before the first paint");
+    }
+    #[test]
+    fn main_takes_its_own_automation_rows_with_it() {
+        let r = Rows::uniform(10, 64.0).with_main(64.0).with_main_autos(2);
+        assert_eq!((r.main_h(), r.main_autos(), r.main_block_h()), (64.0, 2, 152.0));
+        assert_eq!((r.main_auto_top(0), r.main_auto_top(1)), (64.0, 108.0));
+        // 10 tracks in 400 px: the block is pinned at the bottom, its rows under Main's own.
+        let (total, avail, blk) = (r.total(), 400.0, r.main_block_h());
+        assert_eq!(main_top(total, 0.0, avail, blk), 248.0);
+        assert!(main_pinned(total, 0.0, avail, blk));
+        assert_eq!(main_scroll_max(total, avail, blk), 640.0 - 248.0);
+        assert!(over_main(399.0, total, 0.0, avail, blk), "an own row is on Main's block");
+        assert!(!over_main(247.0, total, 0.0, avail, blk));
+        // few tracks: right under the last one, the block's rows after it
+        let few = Rows::uniform(2, 64.0).with_main_autos(1);
+        assert_eq!(main_top(few.total(), 0.0, 400.0, few.main_block_h()), 128.0);
+        assert_eq!(Rows::uniform(2, 64.0).main_block_h(), 64.0);
     }
     #[test]
     fn uniform_rows_are_the_old_fixed_layout() {

@@ -216,8 +216,22 @@ playhead through it) and header (white strip, "Main", the volume knob and its dB
 Shift fine, double-click 0 dB; one Undo step through `mixer::write_volume` on `MAIN_ID`); Main has no pan, as on the
 web. `timeline_main.rs` holds the pointer side: `in_main(y)` is asked before any hit test that takes a canvas y
 (`slot_at`, clip hits, ranges, the right-click menu), so Main is never a track. Main's inserts and meter are built (see Header buttons and inserts); its height is `rows.main_h()`, which the `main_*`
-helpers take, so Main grows with its plug-ins. Not built: Mono and Bypass, the loudness line, its height grip and its
-automation lanes (the lane code walks the tracks by row index); no right-click menu.
+helpers take, so Main grows with its plug-ins. Main's automation is built like a track's (below). Not built: Mono and
+Bypass, the loudness line, its height grip; no right-click menu.
+
+Main's automation: Main is still not one of `Rows`' tracks, so the lane code names it with `lanes::geo::MAIN` (a `usize::MAX`
+track index, `RowFrame::ti`) and a node, the project's Main track (`ops::main_node`, `song.master_id`; not the mixer's
+`MAIN_ID` key). Its block is the row plus its own automation rows (`Rows::with_main_autos`, `main_block_h()`,
+`main_auto_top(k)`); `main_top`, `main_pinned`, `main_scroll_max` and `over_main` take that block height, so the rows stay
+pinned with Main at the bottom. A lane is placed by `Geo::main_row(top, h)` (a focus row at the given top under the
+arrangement, whatever the scroll), the same way an own row is. `lanes::Env::main` carries Main's top and height
+(`Timeline::main_span`); `Lanes::under` checks Main's block first, so presses, hover words, the picker and Read/Off/Hide
+all reach it, and `Frame::main` lets `paint(.., main = true)` draw Main's lanes inside Main's own mask (`draw.rs`).
+`Lanes::own_counts(tl, main)` ends with Main's count (`rows_of` splits it off). The picker lists Volume and the plug-in
+parameters (no Pan: Main has none). Read, Off, Touch and Latch work: a drag of Main's header knob records into its lane
+(`Mix::auto_lane_of` maps the `MAIN_ID` key to the node). The engine already plays Main's volume lane
+(`snapshot::autos` with `main_id`, record kind 0 on index -1); plug-in lanes are the host's, as for tracks.
+Test: `tests/lanes.rs` `main_has_lanes_like_a_track_and_plays_its_volume`, `rows.rs` and `geo.rs` unit tests.
 
 ## Track headers
 
@@ -256,7 +270,7 @@ the "+" line that adds one.
 
 Main's header takes the same inserts (Main's own chain, `song.main`, the same lines, bypass square and height) and a
 level meter at its right edge: the engine's output level (`Mix::meters` under `MAIN_ID`, the Session View strip's source;
-tracks have no meter in the timeline header). Main's automation lanes are not built.
+tracks have no meter in the timeline header). Main's automation lanes are built (see Main's row).
 
 ## Design tokens
 
