@@ -3,6 +3,7 @@
 // the audio interface, Audio Units).
 #include "Engine.h"
 
+#include <cstdlib>
 #include <atomic>
 #include <condition_variable>
 #include <cstring>
@@ -262,10 +263,13 @@ extern "C" TogedaEngine* togeda_engine_start(const TogedaEngineConfig* c, char* 
     e->bridge->setMidi(makeSystemMidi());
     if (!c->null_out) {
         const std::string mac = togeda_embed::macComputerName();
-        e->bridge->setHardware(std::make_shared<HardwareHub>(makeSystemDuplex(), makeHardwareMidi(makeSystemMidi()), o.dataDir, mac));
+        // TOGEDA_NO_HW / TOGEDA_NO_MIC leave one out (finding what asks for the microphone at launch).
+        if (!std::getenv("TOGEDA_NO_HW"))
+            e->bridge->setHardware(std::make_shared<HardwareHub>(makeSystemDuplex(), makeHardwareMidi(makeSystemMidi()), o.dataDir, mac));
         std::error_code ec;
         fs::create_directories(o.dataDir / "mic", ec);
-        e->bridge->setMic(std::make_shared<HardwareHub>(makeSystemMic(), nullptr, o.dataDir / "mic", mac));
+        if (!std::getenv("TOGEDA_NO_MIC"))
+            e->bridge->setMic(std::make_shared<HardwareHub>(makeSystemMic(), nullptr, o.dataDir / "mic", mac));
     }
 #endif
     if (!e->bridge->start()) return fail(e->bridge->status().error);
