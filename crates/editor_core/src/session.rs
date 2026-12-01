@@ -582,6 +582,38 @@ impl Live {
         let _ = self.client.send(&applink::msg::ClientMsg::HwPick { id: id.into() });
         let _ = self.client.send(&applink::msg::ClientMsg::HwStatus);
     }
+    /// Calibrate (Audio menu › Recording; web main.tsx calibrateLatency, Bridge `hwCalibrate`, `nativeMicCalibrate`):
+    /// a click out of the interface into its input through a cable (when an interface with inputs is open), else a
+    /// beep out of the Mac's speakers into its microphone. The app keeps the round trip per interface and buffer
+    /// and moves every take back by it (`record_stop`'s start is already corrected); the status shows the number
+    /// once the app's `hwStatus` follows. Runs in the background; the outcome lands in the audio status.
+    pub fn calibrate(self: &Arc<Self>) {
+        if !self.audio.lock().unwrap().calibrate_begin() { return; }
+        let interface = self.audio.lock().unwrap().calibrates_interface();
+        let me = self.clone();
+        self.handle.spawn(async move {
+            let r: std::result::Result<(), String> = async {
+                if interface {
+                    use applink::msg::ClientMsg;
+                    let mut rx = me.client.events();
+                    me.client.send(&ClientMsg::HwCalibrate { out: 0, inp: 0 }).map_err(|e| e.to_string())?;
+                    let (ok, err) = applink::Client::wait_for(&mut rx, "hwCalibrate", Duration::from_secs(20), |m| match m {
+                        ServerMsg::HwCalibrated { ok, error, .. } => Some((*ok, error.clone())),
+                        _ => None,
+                    }).await.map_err(|e| e.to_string())?;
+                    if ok { Ok(()) } else { Err(err.unwrap_or_else(|| "no sound came back".into())) }
+                } else {
+                    match me.client.request_within(Duration::from_secs(15), |req| applink::msg::ClientMsg::NativeMicCalibrate { req }).await.map_err(|e| e.to_string())? {
+                        ServerMsg::NativeMicCalibrated { ok: true, .. } => Ok(()),
+                        ServerMsg::NativeMicCalibrated { error, .. } => Err(error.unwrap_or_else(|| "the microphone didn't hear the beep".into())),
+                        other => Err(format!("Togeda sent something else: {other:?}")),
+                    }
+                }
+            }.await;
+            let _ = me.client.send(&applink::msg::ClientMsg::HwStatus);
+            me.audio.lock().unwrap().calibrate_end(r);
+        });
+    }
     /// An export made by the app into the project's Bounced Files (`body` from `export::run_body`); `progress`
     /// hears 0..1. `cancel` set to true stops it ("cancelled").
     pub async fn export(self: Arc<Self>, body: serde_json::Value, progress: impl Fn(f64) + Send + 'static,
