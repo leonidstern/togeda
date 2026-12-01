@@ -53,16 +53,13 @@ void fillMacPlatform(Platform& p) {
         return bool([NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:ns(path.string())] resultingItemURL:nil error:&error]);
     };
     // Sign-in on the web (services/SignIn.h) opens in the person's browser. The session goes in the Keychain, where
-    // the web-view app kept it (same service for the released app, so an update stays signed in); another bundle
-    // (Togeda Dev) has its own items, and with no bundle (tests, tools) it stays in the 0600 file.
+    // the web-view app kept it, so an update stays signed in. Togeda Dev shares the data folder and so the same
+    // items (macOS asks once for it); with no bundle (tests, tools) the session stays in the 0600 file.
     p.openUrl = [](const std::string& url) {
         NSURL* u = [NSURL URLWithString:ns(url)];
         return u && [NSWorkspace.sharedWorkspace openURL:u];
     };
-    if (NSString* bundle = NSBundle.mainBundle.bundleIdentifier) {
-        const bool released = [bundle isEqualToString:@"com.leonidstern.dawbridge"];
-        p.secrets = macKeychain(released ? "Togeda" : "Togeda (" + std::string(bundle.UTF8String) + ")");
-    }
+    if (NSBundle.mainBundle.bundleIdentifier) p.secrets = macKeychain();
     p.http = macHttp;          // uploads through the Mac's own networking (services/Uploads.h)
     p.download = macDownload;
     p.playableCopy = [](const std::string& dir, std::function<void(double)> progress,
