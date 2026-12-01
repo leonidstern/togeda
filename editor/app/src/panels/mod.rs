@@ -5,9 +5,12 @@
 
 pub mod browser;
 pub mod devices;
+pub mod export;
+pub mod settings;
 pub mod side;
 pub mod state;
 pub mod tabs;
+pub mod timecode;
 
 pub use browser::BrowserPanel;
 pub use devices::DevicePanel;

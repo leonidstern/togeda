@@ -7,6 +7,8 @@ pub mod field;
 pub mod menu;
 pub mod row;
 pub mod seg;
+pub mod select;
+pub mod sheet;
 pub mod theme;
 
 pub use button::{Push, Tone, Tool};
@@ -15,6 +17,7 @@ pub use field::{FieldEvent, TextField};
 pub use menu::{Menu, MenuItem};
 pub use row::{GroupRow, ListRow};
 pub use seg::Seg;
+pub use select::Select;
 pub use theme::{c, ca};
 
 use gpui::{ClickEvent, App, Window};

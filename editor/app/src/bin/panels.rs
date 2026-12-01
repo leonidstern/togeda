@@ -2,12 +2,15 @@
 //! guide's screenshots until the root view mounts them. The plug-ins, Places and the device chain's plug-ins are made
 //! up here (no app connected); everything else is the project's own data read and written through the editor.
 //! Usage: panels [project folder | file.togeda] [--seconds N] [--side chat|notes|versions|undo] [--section NAME]
+//!               [--sheet export|settings]
 use gpui::{App, AppContext, Bounds, Context, Entity, Window, WindowBounds, WindowOptions, div, prelude::*, px, size};
 use gpui_platform::application;
 use gpui_timeline::kit::{self, theme};
 use gpui_timeline::panels::{
     browser::{BrowserPanel, Section, SECTIONS},
     devices::{self, DevicePanel},
+    export::ExportSheet,
+    settings::SettingsSheet,
     side::{Kind, SidePanel},
     state::{Doc, Library},
     tabs::{TabInfo, TabRow},
@@ -20,6 +23,7 @@ struct Root {
     browser: Entity<BrowserPanel>,
     side: Entity<SidePanel>,
     devices: Entity<DevicePanel>,
+    sheet: Option<gpui::AnyView>,
 }
 
 impl Render for Root {
@@ -29,6 +33,7 @@ impl Render for Root {
             .flex()
             .flex_col()
             .bg(theme::c(theme::LANE))
+            .relative()
             .font_family(".SystemUIFont")
             .child(self.tabs.clone())
             .child(
@@ -58,6 +63,7 @@ impl Render for Root {
                     )
                     .child(div().w(px(300.)).flex_none().h_full().child(self.side.clone())),
             )
+            .when_some(self.sheet.clone(), |d, s| d.child(s))
     }
 }
 
@@ -142,6 +148,7 @@ fn main() -> anyhow::Result<()> {
     let mut seconds = None;
     let mut side = "chat".to_string();
     let mut section = "Project Audio".to_string();
+    let mut sheet = String::new();
     let mut spec = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -149,6 +156,7 @@ fn main() -> anyhow::Result<()> {
             "--seconds" => seconds = it.next().and_then(|s| s.parse::<f64>().ok()),
             "--side" => side = it.next().cloned().unwrap_or(side),
             "--section" => section = it.next().cloned().unwrap_or(section),
+            "--sheet" => sheet = it.next().cloned().unwrap_or_default(),
             s => spec = Some(PathBuf::from(s)),
         }
     }
@@ -191,7 +199,12 @@ fn main() -> anyhow::Result<()> {
                 TabInfo { name: "Field recordings".into(), asleep: true },
             ]));
             let _ = (Section::Projects, devices::HEIGHT);
-            cx.new(|_| Root { tabs, browser, side: side_panel, devices })
+            let sheet: Option<gpui::AnyView> = match sheet.as_str() {
+                "export" => Some(cx.new(|cx| ExportSheet::new(doc.clone(), true, false, cx)).into()),
+                "settings" => Some(cx.new(|cx| SettingsSheet::new(doc.clone(), true, cx)).into()),
+                _ => None,
+            };
+            cx.new(|_| Root { tabs, browser, side: side_panel, devices, sheet })
         })
         .unwrap();
         cx.activate(true);
