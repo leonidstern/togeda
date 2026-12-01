@@ -245,6 +245,10 @@ impl Timeline {
                 ];
                 items.extend(here(*tick));
                 items.extend(comment("Add Comment Here…", json!({ "k": "time", "s": tick.round(), "e": null, "track": track }), format!("At {}", bars(*tick, None))));
+                // Another automation lane in a row of its own under the track (web: Show Pan in Own Lane).
+                if let Some(t) = track.as_deref().filter(|_| self.lanes.read(cx).show) {
+                    items.extend([MenuItem::Divider, self.lanes.read(cx).own_sub(&self.lanes, &song, t)]);
+                }
                 items.extend([
                     MenuItem::Divider,
                     MenuItem::new("New Audio Track", act(&me, |t, cx| t.new_track(false, cx))),

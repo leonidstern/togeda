@@ -90,6 +90,8 @@ pub struct Data {
     pub heads: Mutex<HashMap<String, f32>>,
     /// The rows from top to bottom: each track, then its take lanes when they show (editor_core::rows).
     pub rows: Arc<crate::rows::Rows>,
+    /// Automation lanes in their own rows under each track, as laid out in `rows`.
+    pub autos: Vec<usize>,
 }
 
 /// What the painter adds over the project: the selection and where a drag would drop.

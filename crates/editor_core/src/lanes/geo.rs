@@ -18,22 +18,30 @@ pub const ONLINE: f32 = 5.0;
 pub const PICKER: (f32, f32, f32, f32) = (168.0, 34.0, 84.0, 18.0);
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Geo { pub x_beats: f64, pub y_px: f32, pub ppb: f64, pub rows: Arc<Rows> }
+pub struct Geo {
+    pub x_beats: f64, pub y_px: f32, pub ppb: f64, pub rows: Arc<Rows>,
+    /// A lane in its own row: the row's top (from the first row, before the scroll) and height. The lane's range is then
+    /// this row's, whatever `ti` the functions are given (they still name the track).
+    focus: Option<(f32, f32)>,
+}
 
 impl Geo {
-    pub fn new(x_beats: f64, y_px: f32, ppb: f64, rows: Arc<Rows>) -> Geo { Geo { x_beats, y_px, ppb, rows } }
+    pub fn new(x_beats: f64, y_px: f32, ppb: f64, rows: Arc<Rows>) -> Geo { Geo { x_beats, y_px, ppb, rows, focus: None } }
+    /// This geometry for track `ti`'s own automation row `k`.
+    pub fn own(&self, ti: usize, k: usize) -> Geo { Geo { focus: Some((self.rows.auto_top(ti, k), self.rows.auto_h())), ..self.clone() } }
+    pub fn is_own(&self) -> bool { self.focus.is_some() }
     pub fn x_of(&self, tick: f64) -> f32 { ((tick / PPQ - self.x_beats) * self.ppb) as f32 }
     pub fn tick_at(&self, x: f32) -> f64 { ((x as f64 / self.ppb + self.x_beats) * PPQ).max(0.0) }
     pub fn row_top(&self, ti: usize) -> f32 { self.rows.top(ti) - self.y_px }
     /// The track whose own row is under `y` (a take lane under it is not its row).
     pub fn row_at(&self, y: f32) -> Option<usize> {
         if y < 0.0 { return None; }
-        match self.rows.at(y + self.y_px) { Some(Slot::Track(t)) => Some(t), Some(Slot::Lane(..)) => None, None => self.rows.track_at(y + self.y_px) }
+        match self.rows.at(y + self.y_px) { Some(Slot::Track(t)) => Some(t), Some(Slot::Lane(..) | Slot::Auto(..)) => None, None => self.rows.track_at(y + self.y_px) }
     }
     /// The lane's range inside row `ti`: (top, bottom) in px.
     pub fn range(&self, ti: usize) -> (f32, f32) {
-        let t = self.row_top(ti);
-        (t + BOX_PAD, t + self.rows.track_h() - BOX_PAD)
+        let (t, h) = match self.focus { Some((top, h)) => (top - self.y_px, h), None => (self.row_top(ti), self.rows.track_h()) };
+        (t + BOX_PAD, t + h - BOX_PAD)
     }
     pub fn y_of(&self, ti: usize, frac: f64) -> f32 {
         let (top, bottom) = self.range(ti);
@@ -97,6 +105,14 @@ pub fn polyline(geo: &Geo, ti: usize, pts: &[AutoPt], target: &str, static_v: f6
     out
 }
 
+/// The buttons in the header of a lane in its own row: Read and Off (the lane's switch), Hide (the row goes, the points stay).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnBtn { Read, Off, Hide }
+/// Their rectangles for a header whose top-left is (x, y): x, y, w, h.
+pub fn own_buttons(x: f32, y: f32) -> [(OwnBtn, (f32, f32, f32, f32)); 3] {
+    [(OwnBtn::Read, (x + 112.0, y + 13.0, 42.0, 18.0)), (OwnBtn::Off, (x + 158.0, y + 13.0, 32.0, 18.0)), (OwnBtn::Hide, (x + 194.0, y + 13.0, 38.0, 18.0))]
+}
+
 /// The picker chip's rectangle for a header whose top-left is (x, y).
 pub fn picker_rect(x: f32, y: f32) -> (f32, f32, f32, f32) { (x + PICKER.0, y + PICKER.1, PICKER.2, PICKER.3) }
 pub fn in_rect(r: (f32, f32, f32, f32), x: f32, y: f32) -> bool { x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3 }
@@ -124,6 +140,26 @@ mod tests {
         let s = Geo::new(2.0, 64.0, 10.0, Arc::new(Rows::uniform(4, 64.0)));
         assert_eq!(s.x_of(960.0 * 2.0), 0.0);
         assert_eq!(s.row_at(0.0), Some(1));
+    }
+    #[test]
+    fn an_own_row_has_its_own_range() {
+        let rows = Arc::new(Rows::with_autos(64.0, 28.0, [0, 0], 44.0, [1, 0]));
+        let g = Geo::new(0.0, 10.0, 10.0, rows);
+        let o = g.own(0, 0); // the row under track 0: 64..108, scrolled up by 10
+        assert_eq!(o.range(0), (60.0, 92.0));
+        assert_eq!(o.y_of(0, 1.0), 60.0);
+        assert_eq!(o.frac_at(0, 76.0), 0.5);
+        assert!(o.is_own() && !g.is_own());
+        assert_eq!(g.row_at(60.0), None, "an own row is not the track's own row");
+        // a point in the row is found there
+        let pts = vec![p("a", 0.0, 0.0)];
+        assert_eq!(hit(&o, 0, &pts, "pan", 0.0, 1.0, 76.0), LaneHit::Point("a".into()));
+    }
+    #[test]
+    fn own_header_buttons_do_not_overlap() {
+        let b = own_buttons(0.0, 100.0);
+        for w in b.windows(2) { assert!(w[0].1 .0 + w[0].1 .2 <= w[1].1 .0); }
+        assert!(in_rect(b[2].1, 200.0, 120.0) && !in_rect(b[2].1, 100.0, 120.0));
     }
     #[test]
     fn snaps_to_the_grid_of_the_zoom() {

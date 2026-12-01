@@ -28,6 +28,9 @@ mod timeline_kit;
 // Recording a take on the armed track.
 #[path = "timeline_record.rs"]
 mod timeline_record;
+
+#[path = "timeline_midi_rec.rs"]
+mod timeline_midi_rec;
 // Consolidate and Commit Track: sounds the app renders into Audio Files, placed as new clips.
 #[path = "timeline_render.rs"]
 mod timeline_render;
@@ -123,6 +126,9 @@ pub(super) struct Timeline {
     /// The take being recorded (timeline_record.rs), and whether the app is starting or saving one.
     pub(super) rec: Option<timeline_record::Rec>,
     pub(super) rec_busy: bool,
+    /// The MIDI take being recorded, and the track the app's instrument plays for the controllers (timeline_midi_rec.rs).
+    pub(super) midi_rec: Option<timeline_midi_rec::MidiRec>,
+    pub(super) midi_thru: Option<String>,
     /// Strip Silence's open panel (timeline_strip.rs).
     pub(super) strip: Option<timeline_strip::Strip>,
     /// Quantize Audio's open panel (timeline_quantize.rs).
@@ -491,7 +497,7 @@ impl Timeline {
     }
     /// Space: play or stop; while recording, stop keeps the take.
     pub(super) fn play_stop(&mut self, cx: &mut Context<Self>) {
-        if self.rec.is_some() { self.stop_record(cx) } else { self.toggle_play() }
+        if self.midi_rec.is_some() { self.stop_midi_record(cx) } else if self.rec.is_some() { self.stop_record(cx) } else { self.toggle_play() }
     }
     /// Play from where the playhead stands, or stop where it is.
     pub(super) fn toggle_play(&mut self) {
@@ -558,7 +564,7 @@ impl Timeline {
         self.sel.keep(|id| have.contains(id));
         self.share_sel(cx);
         // An auditioned take plays what its lane holds now.
-        if self.patch.audition.is_some() { let m = self.mix.clone(); self.patch = m.update(cx, |m, _| playback::Patch::of(m, &hsong)); }
+        if self.mix.read(cx).audition.is_some() { let m = self.mix.clone(); self.patch = m.update(cx, |m, _| playback::Patch::of(m, &hsong)); }
         if let Some(live) = self.live() {
             self.behind.send = Some(SendJob { live, song: (*hsong).clone(), tl: htl, patch: self.patch.clone(), turn: self.shared.sends.next() });
         }
@@ -566,7 +572,8 @@ impl Timeline {
         self.behind.what = what.clone();
         self.takes_shown.retain(|id| tl.tracks.iter().any(|t| &t.id == id && !t.lanes.is_empty()));
         if self.lane_sel.as_ref().is_some_and(|r| !tl.tracks.iter().any(|t| t.id == r.track && t.lanes.iter().any(|l| l.id == r.lane))) { self.lane_sel = None; }
-        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown);
+        let autos = self.lanes.read(cx).own_counts(&tl);
+        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown, &autos);
         data.samples = self.data.samples.clone(); // the files' samples stay: an edit doesn't change them
         self.data = Arc::new(data);
         self.refresh_pins(cx);
@@ -853,6 +860,9 @@ impl Timeline {
                 format!("Take “{}”{by}: drag to select time, then Copy to Main (Shift+Option+↑) · double-click: the whole take · lit parts play on {}", l.name, t.name)
             });
         }
+        if matches!(slot, Slot::Auto(..)) && x < HEADER_W {
+            return Over::Said(format!("Automation lane on {}: Read plays it, Off keeps the fader's value · Hide takes the row away, the points stay", t.name));
+        }
         if x < HEADER_W {
             let top = self.row_top(row);
             let (vol, pan) = draw::header_knobs(0.0, top);
@@ -962,9 +972,24 @@ impl Timeline {
     pub(super) fn toggle_takes(&mut self, id: &str, cx: &mut Context<Self>) {
         if !self.data.project.tracks.iter().any(|t| t.id == id && !t.lanes.is_empty()) { return; }
         if !self.takes_shown.remove(id) { self.takes_shown.insert(id.to_string()); }
+        self.relayout(cx);
+    }
+    /// Lays the rows out again when the automation lanes in their own rows changed (the picker's Show in Own Lane, A).
+    fn sync_autos(&mut self, cx: &mut Context<Self>) {
+        if self.lanes.read(cx).own_counts(&self.data.project) != self.data.autos {
+            self.relayout(cx);
+            // Rows taken away can leave the scroll past the end.
+            let (_, _, _, ah) = self.area.get();
+            if ah > 0.0 { self.clamp(ah); }
+        }
+    }
+    /// The same project with its rows laid out again (take lanes, own automation lanes).
+    fn relayout(&mut self, cx: &mut Context<Self>) {
         let d = &self.data;
-        let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown);
+        let autos = self.lanes.read(cx).own_counts(&d.project);
+        let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown, &autos);
         data.samples = d.samples.clone();
+        data.heads = Mutex::new(d.heads.lock().unwrap().clone());
         self.data = Arc::new(data);
         cx.notify();
     }
@@ -980,7 +1005,7 @@ impl Timeline {
     /// What a canvas y is over: a track's row or one of its take lanes.
     pub(super) fn slot_at(&self, y: f32) -> Option<Slot> { if y < RULER_H { None } else { self.data.rows.at(y - RULER_H + self.view.y_px) } }
     /// The track whose own row is under a canvas y (a take lane is not).
-    pub(super) fn track_row(&self, y: f32) -> Option<usize> { match self.slot_at(y)? { Slot::Track(t) => Some(t), Slot::Lane(..) => None } }
+    pub(super) fn track_row(&self, y: f32) -> Option<usize> { match self.slot_at(y)? { Slot::Track(t) => Some(t), Slot::Lane(..) | Slot::Auto(..) => None } }
     /// A track row's top in the canvas.
     /// Scrolls the track's top (its name) to the strip's top: Expand leaves a short strip, often without the open clip's track.
     pub(super) fn show_track(&mut self, id: &str) {
@@ -1000,6 +1025,7 @@ impl Timeline {
 
 impl Render for Timeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_autos(cx);
         let vs = window.viewport_size();
         let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
         // The canvas's size: the window's until it is painted inside the shell.
@@ -1028,6 +1054,7 @@ impl Render for Timeline {
         if live.is_some() {
             self.feed_mix(false, cx);
         }
+        self.midi_thru(cx);
         if let Some(l) = &live {
             if self.autoplay {
                 self.autoplay = false;
@@ -1123,6 +1150,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ShowTakes, _, cx| this.show_takes(cx)))
             .on_action(cx.listener(|this, _: &commands::CopyToMain, _, cx| { this.copy_to_main(None, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::PreviousCut, _, cx| { this.go_to_cut(false, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::CaptureMidi, _, cx| this.capture_midi(cx)))
             .on_action(cx.listener(|this, _: &commands::Consolidate, _, cx| this.consolidate(cx)))
             .on_action(cx.listener(|this, _: &commands::RenderWithPlugin, _, cx| this.process_clips(cx)))
             .on_action(cx.listener(|this, _: &commands::Split, _, cx| { if !this.split(cx) { this.split_at_playhead(cx); } cx.notify() }))
@@ -1315,7 +1343,7 @@ impl Render for Timeline {
                                 return;
                             }
                             if this.lane_sel.take().is_some() { cx.notify(); } // a press anywhere else lets a take's selection go
-                            if y >= RULER_H && x < HEADER_W && this.lane_call(cx, |l, e, _, lc| l.header_down(e, x, y, lc)) == Some(true) {
+                            if y >= RULER_H && x < HEADER_W && this.lane_call(cx, |l, e, d, lc| l.header_down(e, d, x, y, lc)) == Some(true) {
                                 window.focus(&this.focus, cx);
                                 cx.notify();
                                 return;
@@ -1396,6 +1424,7 @@ impl Render for Timeline {
                         this.section_up(cx);
                         this.ov_up(cx);
                         this.launch_up(cx);
+                        this.take_up();
                         this.lane_call(cx, |l, e, d, lc| l.up(e, d, lc));
                         this.knob_up(cx);
                         this.mouse_up(cx);

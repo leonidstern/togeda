@@ -10,6 +10,7 @@ pub mod clipprops;
 pub mod commit;
 pub mod loader;
 pub mod looping;
+pub mod midi;
 pub mod overview;
 pub mod pins;
 pub mod process;
@@ -27,6 +28,7 @@ pub mod rows;
 pub mod samples;
 pub mod session;
 pub mod timefmt;
+pub mod warp_view;
 pub mod versions;
 pub mod trackcopy;
 pub mod lanes {
