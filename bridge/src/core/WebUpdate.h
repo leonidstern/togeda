@@ -64,7 +64,4 @@ private:
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);  // read by queued notifications
 };
 
-// SHA-256 of `data` in lowercase hex.
-std::string sha256Hex(const std::string& data);
-
 }  // namespace bridge
