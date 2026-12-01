@@ -224,6 +224,16 @@ pub(super) enum ToolbarEvent {
 }
 impl gpui::EventEmitter<ToolbarEvent> for Timeline {}
 
+/// A job that would print quick copies asks the window to check first (Shell::originals_first): `then` runs when it
+/// may (originals here, or With Quick Copies); canceled, it is dropped.
+pub(super) struct OriginalsAsk {
+    pub what: &'static str,
+    pub verb: &'static str,
+    pub hashes: Vec<String>,
+    pub then: Rc<RefCell<Option<Box<dyn FnOnce(&mut Timeline, &mut Context<Timeline>)>>>>,
+}
+impl gpui::EventEmitter<OriginalsAsk> for Timeline {}
+
 impl Timeline {
     fn scenes(&self, cx: &App) -> Vec<(String, String)> {
         self.doc.as_ref().map(|d| d.read(cx).song.session.scenes.iter().map(|s| (s.id.clone(), s.name.clone())).collect()).unwrap_or_default()

@@ -453,3 +453,14 @@ the logic. The View menu has Show Clip Launcher (no toolbar button).
   Node one until the Rust one catches up (`crates/cli/README.md` lists what works).
 - The browser's listen and review pages in `web/`.
 - The engine in `native/` stays C++ and Objective-C++ (plug-in hosting, media, exports, uploads).
+
+## Export extras: Session info.txt and quick copies
+
+Stems exports write `Session info.txt` into their folder in Bounced Files (`editor_core::session_info`, the web's
+`sessionInfo`: project, shared Notes, format, reference mix loudness, tracks with fader, pan and peak, routing, plug-ins,
+sends, sections, tempo changes, open comments, warnings) through the app's `exportNote` message (`Live::export_note`).
+Files that played from quick copies are named in Warnings. Export, Commit Track, Render with Plug-in and Consolidate
+ask the api (`/v1/blobs/status`, `editor_core::quick`) which of the files they print are still quick copies (online
+projects only); if any, `panels/quickwait.rs` asks When Ready (waits, polling every 3 s) or With Quick Copies
+(`shell/originals.rs`; Timeline jobs ask the window through `OriginalsAsk`). Export Video › To Share is not built: the
+engine and the app link have no picture export call yet. When Ready only waits; it does not download originals.

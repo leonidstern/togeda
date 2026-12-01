@@ -4,6 +4,7 @@ use super::*;
 mod alternatives;
 mod bringin;
 mod lock;
+mod originals;
 mod projects;
 mod trackcopy;
 
@@ -63,6 +64,8 @@ pub(super) struct Shell {
     /// When the project began opening, and whether the loader over the window is done.
     pub(super) opened: std::time::Instant,
     loader_done: bool,
+    /// The window, once it has drawn (a Timeline job asks for a sheet through it).
+    win: Option<gpui::AnyWindowHandle>,
 }
 
 impl Shell {
@@ -146,6 +149,8 @@ impl Shell {
                 super::timeline::ToolbarEvent::Side(tab) => side.update(cx, |s, cx| s.show(tab, cx)),
             }).detach();
         }
+        // Consolidate, Commit Track and Render with Plug-in check for quick copies through the window.
+        cx.subscribe(&timeline, |this, _, ask: &super::timeline::OriginalsAsk, cx| this.timeline_originals(ask, cx)).detach();
         // An online project's window joins its rooms once the app is connected (and again after Put Online).
         if let Some(d) = &doc {
             let (tl, sh) = (timeline.clone(), timeline.read(cx).shared.clone());
@@ -158,7 +163,7 @@ impl Shell {
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false };
+        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, win: None };
         shell.claim_sign_in(cx);
         shell
     }
@@ -412,10 +417,16 @@ impl Shell {
         let v = cx.new(|cx| crate::panels::export::ExportSheet::new(doc, false, has_sel, cx));
         cx.subscribe_in(&v, window, |this, _, ev: &crate::panels::export::ExportEvent, window, cx| match ev {
             crate::panels::export::ExportEvent::Cancel => this.close_sheet(window, cx),
-            crate::panels::export::ExportEvent::Run(o) => this.run_export(o.clone(), false, window, cx),
+            crate::panels::export::ExportEvent::Run(o) => this.export_originals(o.clone(), window, cx),
         }).detach();
         self.set_sheet(v.into(), cx);
         cx.notify();
+    }
+    /// Export waits for the originals of the files it prints, or goes ahead With Quick Copies (shell/originals.rs).
+    fn export_originals(&mut self, o: crate::panels::export::ExportOpts, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let hashes = editor_core::quick::used_hashes(&doc.read(cx).song, (o.kind == crate::panels::export::Kind::Stems).then_some(o.tracks.as_slice()));
+        self.originals_first("Export", "Export", hashes, window, cx, Box::new(move |this, quick, window, cx| this.run_export(o, false, quick, window, cx)));
     }
     /// Measure Loudness… (right-click on selected time or a lane): the mix of the selection, else the whole
     /// project, measured in the app without writing a file.
@@ -427,11 +438,11 @@ impl Shell {
         let mut o = ExportOpts::new(&d.song);
         o.kind = Kind::Mix;
         o.range = if d.range.is_some() { Range::Selection } else { Range::Song };
-        self.run_export(o, true, window, cx);
+        self.run_export(o, true, vec![], window, cx);
     }
     /// The app renders `o` (or, `measure`, only measures its mix) with its progress and how it ended. With plug-ins
     /// printed, each chain's print copy loads first, one after another (nativeExport.ts renderInApp).
-    fn run_export(&mut self, o: crate::panels::export::ExportOpts, measure: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn run_export(&mut self, o: crate::panels::export::ExportOpts, measure: bool, quick: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         use crate::panels::export::{ExportStatus, Status, StatusEvent, Range};
         let Some(doc) = self.doc.clone() else { return };
         let status = cx.new(|cx| ExportStatus::new(measure, cx));
@@ -453,12 +464,34 @@ impl Shell {
         let job = o.job(d.name(), range);
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.export_cancel = Some(cancel.clone());
-        let (stems_kind, printed) = (job.stems, o.printed);
+        let (stems_kind, print) = (job.stems, o.printed);
+        let (project_name, version) = (d.name().to_string(), None::<(String, f64)>);
+        // Tracks whose plug-ins are printed, for Session info.txt (the same list render_in_app prints).
+        let printed: std::collections::HashSet<String> = if print { editor_core::chains::print_tracks(&song).into_iter().collect() } else { Default::default() };
+        let (info_song, info_job) = (song.clone(), job.clone());
         cx.spawn(async move |this, cx| {
             let tell = RefCell::new(cx.clone());
             let st = status.clone();
-            let done = crate::mix_render::render_in_app(live, song, job, printed, measure, cancel, Rc::new(move |p| { let _ = st.update(&mut *tell.borrow_mut(), |s, cx| s.set(Status::Running(p), cx)); }), cx).await;
+            let done = crate::mix_render::render_in_app(live.clone(), song, job, print, measure, cancel, Rc::new(move |p| { let _ = st.update(&mut *tell.borrow_mut(), |s, cx| s.set(Status::Running(p), cx)); }), cx).await;
             let _ = this.update(cx, |this, _| this.export_cancel = None);
+            // Stems get Session info.txt beside them (the project's Notes, quick copies used, warnings).
+            let done = match done {
+                Ok(d) if stems_kind && !measure => {
+                    let site = editor_core::share::Site::from_env();
+                    let user = match editor_core::share::session(&live.client, &site).await { Some(s) => s.who(), None => "Togeda".to_string() };
+                    let text = editor_core::session_info::session_info(&editor_core::session_info::Context {
+                        song: &info_song, project: &project_name, version: version.as_ref().map(|(n, a)| (n.as_str(), *a)), user: &user,
+                        now_ms: crate::panels::now_ms(), printed: &printed, quick: &quick,
+                    }, &info_job, &d);
+                    let folder = std::path::Path::new(&d.dir).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+                    let l = live.clone();
+                    // A note that can't be written doesn't undo the export; the line says so.
+                    let wrote = live.handle.spawn(async move { l.export_note(&folder, "Session info.txt", &text).await }).await;
+                    let _ = wrote;
+                    Ok(d)
+                }
+                other => other,
+            };
             status.update(cx, |s, cx| s.set(match done {
                 Ok(d) if measure => Status::Measured(crate::export_job::loudness_rows(&d)),
                 Ok(d) => Status::Done { line: crate::export_job::done_line(&d, stems_kind), token: d.files.first().map(|f| f.token.clone()) },
@@ -530,6 +563,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let floating = self.floating(cx);
+        self.win = Some(window.window_handle());
         // The loader waits for the project's plug-ins (60 s at most), then the whole editor shows.
         let loading = if self.loader_done { None } else {
             match self.loader_state(cx) {
