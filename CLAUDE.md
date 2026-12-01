@@ -649,7 +649,10 @@ follow, add one line here in the same PR.
   masks, track mattes, keys with easing, values following the mix); agents look at stills, sheets, strips and
   `describe` instead of renders, and export renders once on the Mac, kept per stretch (`togeda video`,
   togeda-picture --cut, mac/CutRender.mm). Not taken: precomps (later), expressions, 3D and particles, Remotion,
-  ffmpeg, AI clips.
+  ffmpeg, AI clips. Next picks (Leo 2026-12-01, "1,3,4,5"): Export Video › To Share of a cut list made in the Mac app
+  (whole list, kept per stretch), pins on its frame name the layer or shot under them, `video shots` for raw
+  footage, cutting to bars, beats and cues (`grid`, `snap`, `fit`). Not taken: live loop with Before/After (2), shot
+  sound (6), title packs (7), two cuts (8), captions (9).
 - Picture pins and formats (Leo 2026-11-29, "do recs" 1-6, 8, 9, 11, 12,
   14-17, 20 on the picture pins page): Pin in the picture window comments on a
   point or box of a frame (anchor piece `spot`, parts of the picture; only its

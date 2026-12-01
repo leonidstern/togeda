@@ -9,15 +9,16 @@
  */
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { LoroDoc } from "loro-crdt";
 import type { Model } from "../../src/arrange/model";
-import { BLENDS, cutAt, cutLength, cutText, EFFECTS, KEY_PROPS, parseCut, placeShots, segments, shapeLines, textPieces, type CutList, type Envelope, type Key, type Layer, type Placed, type TextLayer } from "../../src/arrange/cutList";
+import { BLENDS, cutAt, cutPlan, cutLength, cutText, EFFECTS, KEY_PROPS, parseCut, placeShots, segments, shapeLines, textPieces, type CutList, type Envelope, type Key, type Layer, type Placed, type TextLayer } from "../../src/arrange/cutList";
 import { readCode } from "../../src/arrange/codeInfo";
 import { nearestRate } from "../../src/arrange/timecode";
 import { readWav } from "./wav";
+import { getPlan } from "./score";
 
 export type CutOpen = { model: Model; doc: LoroDoc; dir: string; readOnly?: boolean };
 export type CutArgs = { pos: string[]; flags: Record<string, string | true> };
@@ -27,8 +28,8 @@ const RATE = 48000;
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
 const VIDEO = /\.(mov|mp4|m4v)$/i;
 
-export const CUT_USAGE = "video <project> [show | file <list.cut> | add <video> [--in s] [--out s] [--at t] [--xf s] [--fit] [--zoom a,b] [--speed n] | set shot|layer <n> <key>=<value>… | remove shot|layer <n> | move shot|layer <n> <to> | layer <text|box|shape|image|adjust> <key>=<value>… | title \"<words>\" --from t --to t [<key>=<value>…] | key <layer> t=<s> <prop>=<v>… [ease=…] | follow <layer> <prop> <loudness|low|mid|high> <amount> [--mix <wav>] | env --mix <wav> | frames --at t,t… [--out dir] | sheet [--at t,t… | --every s] [--cols n] [--out jpg] | strip <from> <to> [--n 8] [--out jpg] | describe <t> | check [--mix <wav>] | diff [<other.cut>] | proxies | export [<out.mov>] [--codec h264|prores] [--mix <wav>]]";
-export const CUT_HELP = "the picture as a cut list an agent edits like code (Mac draws it): shots from Picture/ (crossfades, fit or fill, zoom, speed) and layers over them (text by letter or word, boxes, shapes drawn on, images, effects: blur, glow, grade, vignette, LUT; blend modes, masks, track mattes; keys with easing; values following the mix); frames, sheet and strip are JPEGs to look at, describe says what's on screen in words, check finds black and flash frames, text off frame, too small or hard to read, and cuts off the beat; export renders once and keeps each stretch, so the next one renders only what changed. Times: seconds, \"bar 9\" or \"beat 33\". togeda schema video for the format";
+export const CUT_USAGE = "video <project> [show | shots [<video>…] [--min s] | grid [<from> <to>] [--by bar|beat|half|cue] | snap [--to bar|beat|half|cue] [--what cuts|layers|keys|all] [--max s] | fit <shot> <from> <to> [--stretch] | spot <t> <x>,<y>[,<w>,<h>] | file <list.cut> | add <video> [--in s] [--out s] [--at t] [--xf s] [--fit] [--zoom a,b] [--speed n] | set shot|layer <n> <key>=<value>… | remove shot|layer <n> | move shot|layer <n> <to> | layer <text|box|shape|image|adjust> <key>=<value>… | title \"<words>\" --from t --to t [<key>=<value>…] | key <layer> t=<s> <prop>=<v>… [ease=…] | follow <layer> <prop> <loudness|low|mid|high> <amount> [--mix <wav>] | env --mix <wav> | frames --at t,t… [--out dir] | sheet [--at t,t… | --every s] [--cols n] [--out jpg] | strip <from> <to> [--n 8] [--out jpg] | describe <t> | check [--mix <wav>] | diff [<other.cut>] | proxies | export [<out.mov>] [--codec h264|prores] [--mix <wav>]]";
+export const CUT_HELP = "the picture as a cut list an agent edits like code (Mac draws it): shots from Picture/ (crossfades, fit or fill, zoom, speed) and layers over them (text by letter or word, boxes, shapes drawn on, images, effects: blur, glow, grade, vignette, LUT; blend modes, masks, track mattes; keys with easing; values following the mix); frames, sheet and strip are JPEGs to look at, describe says what's on screen in words, check finds black and flash frames, text off frame, too small or hard to read, and cuts off the beat; export renders once and keeps each stretch, so the next one renders only what changed. shots finds the shots in raw footage (still, brightness, moving or not); grid, snap and fit cut to the music (bars, beats, the score plan's cues); spot says what's at a point of the frame (as a pin on it means). Times: seconds, \"bar 9\", \"beat 33\" or \"cue <name>\". togeda schema video for the format";
 
 /** The format for agents (togeda schema video): fields, units and defaults, as cutList.ts reads them. */
 export const cutSchema = {
@@ -111,12 +112,19 @@ export function timeOf(o: CutOpen, s: string): number {
     const b = Number(beat[1]) - 1, tick = b * m.beatTicksAt(0);
     return r3(m.ticksToFrames(tick) / RATE - m.videoAt());
   }
-  throw new Error(`"${s}" isn't a time: seconds (12.5), "bar 9" or "beat 33"`);
+  const cue = /^cue\s*(.+)$/.exec(t);
+  if (cue) {
+    const cues = getPlan(m)?.cues ?? [], k = cue[1].trim();
+    const c = cues.find((x) => (x.label ?? "").toLowerCase() === k) ?? (/^\d+$/.test(k) ? cues[Number(k) - 1] : undefined);
+    if (!c) throw new Error(`no cue ${cue[1]} in the score plan (${cues.map((x, i) => x.label ?? String(i + 1)).join(", ") || "it has none: togeda score --cues"})`);
+    return r3(c.at - m.videoAt());
+  }
+  throw new Error(`"${s}" isn't a time: seconds (12.5), "bar 9", "beat 33" or "cue <name>"`);
 }
 const TIME_KEYS = new Set(["from", "to", "at", "t"]);
 /** key=value: a JSON value when it reads as one (numbers, [..], {..}, true), else words; times take bars and beats. */
 function valueOf(o: CutOpen, k: string, v: string): unknown {
-  if (TIME_KEYS.has(k) && /^(bar|beat)/i.test(v.trim())) return timeOf(o, v);
+  if (TIME_KEYS.has(k) && /^(bar|beat|cue)/i.test(v.trim())) return timeOf(o, v);
   if (TIME_KEYS.has(k) && /^-?\d+(\.\d+)?s$/.test(v.trim())) return Number(v.trim().slice(0, -1));
   try { return JSON.parse(v); } catch { return v; }
 }
@@ -212,23 +220,13 @@ function inter(e: CutEnv, weight: string): string {
   return existsSync(f) ? f : "";
 }
 /** The plan the Mac draws: shots placed with full paths, layers with full paths and shapes as polylines, envelopes. */
-function plan(o: CutOpen, e: CutEnv, list: CutList, placed = placeShots(list)) {
+function plan(o: CutOpen, e: CutEnv, list: CutList) {
   const pic = join(o.dir, "Picture");
-  const file = (s: string) => {
+  return cutPlan(list, (s) => {
     const f = join(pic, s);
     if (!existsSync(f)) throw new Error(`${s} isn't in the project's Picture folder`);
     return f;
-  };
-  return {
-    w: list.w, h: list.h, fps: list.fps, dur: cutLength(list, placed), font: inter(e, "Medium"), fontRegular: inter(e, "Regular"),
-    shots: placed.map((p) => ({ path: file(p.shot.src), start: p.start, end: p.end, srcIn: p.srcIn, speed: p.speed, xf: p.xf, fit: p.fit, zoom: p.zoom })),
-    layers: list.layers.map((l) => ({
-      ...l, ...(l.kind === "image" ? { path: file(l.src) } : {}),
-      ...(l.kind === "shape" ? { lines: shapeLines(l, 1, 1) } : {}),
-      ...(l.fx ? { fx: l.fx.map((f) => (f.file ? { ...f, path: file(f.file) } : f)) } : {}),
-    })),
-    env: list.env ?? {},
-  };
+  }, { font: inter(e, "Medium"), fontRegular: inter(e, "Regular") });
 }
 function draw(o: CutOpen, e: CutEnv, list: CutList, args: string[]): Record<string, unknown> {
   const exe = e.tool();
@@ -336,6 +334,145 @@ function offBeat(o: CutOpen, list: CutList, out: string[]) {
   });
 }
 
+// ---------- The music's grid (cut to the music, pick 5) ----------
+
+type Grid = "bar" | "beat" | "half" | "cue";
+/** Grid points in picture seconds from 0 to `len` (and a little past): bars, beats, half beats or the plan's cues. */
+function gridOf(o: CutOpen, by: Grid, len: number): { t: number; name: string }[] {
+  const m = o.model, off = m.videoAt(), out: { t: number; name: string }[] = [];
+  if (by === "cue") return (getPlan(m)?.cues ?? []).map((c, i) => ({ t: r3(c.at - off), name: `cue ${c.label ?? i + 1}` })).filter((x) => x.t >= 0 && x.t <= len + 1);
+  const end = m.framesToTicks((len + off + 4) * RATE);
+  let tick = 0;
+  for (let n = 0; tick <= end && n < 20000; n++) {
+    const t = r3(m.ticksToFrames(tick) / RATE - off);
+    if (t >= -1e-6) out.push({ t: Math.max(0, t), name: `bar ${m.barsText(tick)}` });
+    const step = by === "bar" ? m.ticksPerBarAt(tick) : by === "beat" ? m.beatTicksAt(tick) : m.beatTicksAt(tick) / 2;
+    tick += step;
+  }
+  return out;
+}
+const nearest = (g: { t: number; name: string }[], t: number) => g.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a), g[0]);
+
+/** Cuts, layer edges and keys moved onto the grid when they're within `max` seconds of it; the moves as lines. */
+function snap(o: CutOpen, list: CutList, by: Grid, what: string, max: number): string[] {
+  const g = gridOf(o, by, cutLength(list) + 2);
+  if (!g.length) throw new Error(by === "cue" ? "no cues in the score plan (togeda score --cues …)" : "no grid");
+  const lines: string[] = [];
+  const near = (t: number) => { const x = nearest(g, t); return Math.abs(x.t - t) <= max && Math.abs(x.t - t) > 1e-4 ? x : null; };
+  if (what === "cuts" || what === "all") {
+    for (let i = 1; i < list.shots.length; i++) {
+      const placed = placeShots(list), p = placed.find((x) => x.i === i)!, prev = placed.find((x) => x.i === i - 1)!;
+      const to = near(p.start);
+      if (!to) continue;
+      const sh = list.shots[i], ps = list.shots[i - 1];
+      const out = r3(ps.in + (to.t + p.xf - prev.start) * prev.speed);
+      if (out <= ps.in + 0.04) continue;
+      sh.at = to.t;
+      if (out !== ps.out) ps.out = out;
+      lines.push(`cut to shot ${i + 1}: ${sec(p.start)} → ${sec(to.t)} (${to.name}); shot ${i} now ends at ${r3(out)} s of ${ps.src}`);
+    }
+  }
+  if (what === "layers" || what === "all") list.layers.forEach((l, i) => {
+    const a = near(l.from), b = near(l.to);
+    const from = a?.t ?? l.from, to = b && b.t > from ? b.t : l.to;
+    if (from !== l.from || to !== l.to) { lines.push(`layer ${i + 1}: ${sec(l.from)}-${sec(l.to)} → ${sec(from)}-${sec(to)}${a ? ` (${a.name})` : ""}`); l.from = from; l.to = to; }
+  });
+  if (what === "keys" || what === "all") list.layers.forEach((l, i) => {
+    // A key moves only between its neighbours, so a fade or a move keeps its keys apart.
+    const ks = l.keys ?? [];
+    ks.forEach((k, j) => {
+      const x = near(l.from + k.t), t = x ? r3(x.t - l.from) : k.t;
+      if (!x || t < 0 || (j > 0 && t <= ks[j - 1].t + 1e-3) || (j + 1 < ks.length && t >= ks[j + 1].t - 1e-3)) return;
+      lines.push(`layer ${i + 1} key ${sec(k.t)} → ${sec(t)} (${x.name})`);
+      k.t = t;
+    });
+    l.keys?.sort((a, b) => a.t - b.t);
+  });
+  return lines;
+}
+
+// ---------- Shots in raw footage (pick 4) ----------
+
+type FoundShot = { start: number; end: number; bright: number; motion: number; still: string };
+/** Every shot of a video (as the app's cut marks find them) with a still, its brightness and how much moves in it. */
+function shotsOf(o: CutOpen, e: CutEnv, file: string): FoundShot[] {
+  const st = statSync(file), key = `${st.size}:${Math.round(st.mtimeMs)}`;
+  const kept = looks(o, "shots", `${basename(file)}.json`);
+  try { const k = JSON.parse(readFileSync(kept, "utf8")); if (k.key === key) return k.shots; } catch { /* read it */ }
+  const exe = e.tool();
+  if (!exe) throw new Error("no togeda-picture (Mac only): cmake --build build-bridge --target togeda-picture");
+  const dir = looks(o, "shots", basename(file).replace(/\.[^.]+$/, ""));
+  mkdirSync(dir, { recursive: true });
+  const prints = join(tmpdir(), `togeda-shots-${process.pid}.prints`);
+  try {
+    let raw = "";
+    try { raw = execFileSync(exe, [file, "--frames", dir, "--prints", prints], { encoding: "utf8", maxBuffer: 64 << 20 }); } catch (x) { raw = String((x as { stdout?: string }).stdout ?? ""); }
+    const v = JSON.parse(raw.trim() || "{}");
+    if (v.error) throw new Error(`${basename(file)}: ${v.error}`);
+    const buf = readFileSync(prints), rec = 8 + 144, n = Math.floor(buf.length / rec);
+    const at = (i: number) => buf.readDoubleLE(i * rec);
+    const px = (i: number, k: number) => buf[i * rec + 8 + k];
+    const bounds = [0, ...(v.cuts as number[]), v.dur as number];
+    const shots: FoundShot[] = [];
+    for (let s = 0; s + 1 < bounds.length; s++) {
+      let b = 0, mo = 0, cnt = 0, pairs = 0;
+      for (let i = 0; i < n; i++) {
+        const t = at(i);
+        if (t < bounds[s] || t >= bounds[s + 1]) continue;
+        let sum = 0, diff = 0;
+        for (let k = 0; k < 144; k++) { sum += px(i, k); if (i > 0 && at(i - 1) >= bounds[s]) diff += Math.abs(px(i, k) - px(i - 1, k)); }
+        b += sum / 144 / 255; cnt++;
+        if (i > 0 && at(i - 1) >= bounds[s]) { mo += diff / 144 / 255; pairs++; }
+      }
+      shots.push({ start: r3(bounds[s]), end: r3(bounds[s + 1]), bright: r3(cnt ? b / cnt : 0), motion: r3(pairs ? mo / pairs : 0), still: (v.frames as string[])[s] ?? "" });
+    }
+    mkdirSync(dirname(kept), { recursive: true });
+    writeFileSync(kept, JSON.stringify({ key, shots }));
+    return shots;
+  } finally { rmSync(prints, { force: true }); }
+}
+const moves = (m: number) => (m < 0.008 ? "still" : m < 0.03 ? "moving" : "fast");
+
+// ---------- What's at a spot (pick 3: a pin on the picture) ----------
+
+/** About where a layer is drawn at `t`, as [x0, y0, x1, y1] in parts of the frame (rotation left out). */
+function boxOf(list: CutList, l: Layer, now: { x: number; y: number; scale: number }): [number, number, number, number] {
+  const s = now.scale, x = now.x, y = now.y, A = list.w / list.h;
+  if (l.kind === "adjust") return [0, 0, 1, 1];
+  if (l.kind === "text") {
+    const lines = l.text.split("\n"), size = (l.size ?? 0.06) * s;
+    const w = Math.max(...lines.map((q) => q.length)) * size * 0.55 / A, h = lines.length * size * 1.25, pad = l.box ? size / 3 : 0;
+    const x0 = l.align === "left" ? x : l.align === "right" ? x - w : x - w / 2;
+    return [x0 - pad / A, y - h / 2 - pad, x0 + w + pad / A, y + h / 2 + pad];
+  }
+  if (l.kind === "box") { const [ax, ay] = l.anchor ?? [0, 0], w = l.w * s, h = l.h * s; return [x - ax * w, y - ay * h, x - ax * w + w, y - ay * h + h]; }
+  if (l.kind === "image") { const [ax, ay] = l.anchor ?? [0.5, 0.5], w = l.w * s, h = w * A * 0.6; return [x - ax * w, y - ay * h, x - ax * w + w, y - ay * h + h]; }
+  const pts = shapeLines(l, 1, 1).flatMap((q) => q.pts);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i + 1 < pts.length; i += 2) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]); }
+  if (!Number.isFinite(x0)) return [x, y, x, y];
+  return [x + x0 * s, y + y0 * s, x + x1 * s, y + y1 * s];
+}
+/** What the picture shows at a point or box of its frame at `t`: the layers over it, topmost first, then the shot. */
+export function under(list: CutList, t: number, x: number, y: number, w = 0, h = 0): string[] {
+  const at = cutAt(list, t), out: string[] = [];
+  for (const l of [...at.layers].reverse()) {
+    const [x0, y0, x1, y1] = boxOf(list, l.l, l);
+    if (x + w < x0 || x > x1 || y + h < y0 || y > y1) continue;
+    out.push(`${layerLine(l.l, l.i)}, drawn about ${r3(x0)}-${r3(x1)} across, ${r3(y0)}-${r3(y1)} down`);
+  }
+  const s = at.shots[at.shots.length - 1];
+  out.push(s ? `shot ${s.p.i + 1}: ${s.p.shot.src} at ${r3(s.src)} s of the file` : "no shot: black");
+  return out;
+}
+/** For `togeda comments`: what a pin on a cut list's frame points at (null for a picture that isn't one). */
+export function underPin(m: Model, videoSeconds: number, x: number, y: number, w: number, h: number): string[] | null {
+  const v = m.video();
+  if (!v || v.code !== "cut") return null;
+  const r = parseCut(m.videoCode(v.id) ?? "");
+  return "error" in r ? null : under(r.list, videoSeconds, x, y, w, h);
+}
+
 // ---------- The command ----------
 
 export async function cutCommand(o: CutOpen, a: CutArgs, e: CutEnv): Promise<string> {
@@ -385,6 +522,24 @@ export async function cutCommand(o: CutOpen, a: CutArgs, e: CutEnv): Promise<str
       if (!existsSync(p)) { mkdirSync(dirname(p), { recursive: true }); try { execFileSync(exe, ["--proxy", dest, p], { encoding: "utf8" }); proxy = "  (proxy made)"; } catch { proxy = "  (no proxy: the window plays the file)"; } }
     }
     return `${show(need(o))}${proxy}`;
+  }
+  if (sub === "shots") {
+    read();
+    const files = args.length ? args.map((x) => resolve(x)) : (() => {
+      const pic = join(o.dir, "Picture");
+      return existsSync(pic) ? readdirSync(pic).filter((n) => VIDEO.test(n) && !n.startsWith(".")).map((n) => join(pic, n)) : [];
+    })();
+    if (!files.length) throw new Error("no videos in the project's Picture folder: togeda video <project> shots <video>…");
+    const min = f.min !== undefined ? Number(f.min) : 0;
+    const out: string[] = [];
+    for (const file of files) {
+      if (!existsSync(file)) throw new Error(`no ${file}`);
+      const found = shotsOf(o, e, file).filter((x) => x.end - x.start >= min);
+      out.push(`${basename(file)}: ${found.length} shot${found.length === 1 ? "" : "s"}`);
+      found.forEach((x, k) => out.push(`  shot ${k + 1}  ${x.start.toFixed(2)}-${x.end.toFixed(2)} s (${(x.end - x.start).toFixed(1)} s)  brightness ${x.bright.toFixed(2)}  ${moves(x.motion)}${x.still ? `  ${x.still}` : ""}`));
+    }
+    out.push("add one: togeda video <project> add <video> --in <start> --out <end>");
+    return out.join("\n");
   }
   const c = need(o);
   const list = JSON.parse(JSON.stringify(c.list)) as CutList;
@@ -444,6 +599,42 @@ export async function cutCommand(o: CutOpen, a: CutArgs, e: CutEnv): Promise<str
       l.follow = [...(l.follow ?? []).filter((x) => !(x.prop === prop && x.by === by)), { prop: prop as (typeof KEY_PROPS)[number], by, amount }];
     }
     return write(list);
+  }
+  if (sub === "grid") {
+    read();
+    const by = (typeof f.by === "string" ? f.by : "bar") as Grid;
+    if (!["bar", "beat", "half", "cue"].includes(by)) throw new Error("--by bar, beat, half or cue");
+    const a = args[0] ? timeOf(o, args[0]) : 0, b = args[1] ? timeOf(o, args[1]) : cutLength(list);
+    const g = gridOf(o, by, b).filter((x) => x.t >= a - 1e-6 && x.t <= b + 1e-6);
+    return g.slice(0, 400).map((x) => `${x.name.padEnd(12)} ${x.t.toFixed(3)} s`).join("\n") || "nothing in that stretch";
+  }
+  if (sub === "snap") {
+    const by = (typeof f.to === "string" ? f.to : "beat") as Grid, what = typeof f.what === "string" ? f.what : "all";
+    if (!["bar", "beat", "half", "cue"].includes(by)) throw new Error("--to bar, beat, half or cue");
+    if (!["cuts", "layers", "keys", "all"].includes(what)) throw new Error("--what cuts, layers, keys or all");
+    const lines = snap(o, list, by, what, f.max !== undefined ? Math.max(0, Number(f.max)) : by === "bar" || by === "cue" ? 0.5 : 0.25);
+    if (!lines.length) { read(); return `everything is on the ${by === "cue" ? "cues" : `${by}s`} already (or further than --max from them)`; }
+    store(o, e, c, checked(list));
+    return lines.join("\n");
+  }
+  if (sub === "fit") {
+    const i = index(args[0], list.shots.length, "shot");
+    if (!args[1] || !args[2]) throw new Error('usage: togeda video <project> fit <shot> <from> <to> [--stretch]: "bar 5" "bar 9" plays the shot over those bars');
+    const a = timeOf(o, args[1]), b = timeOf(o, args[2]), sh = list.shots[i];
+    if (b <= a) throw new Error("fit: <to> after <from>");
+    sh.at = a;
+    if (f.stretch) {
+      const sp = (sh.out - sh.in) / (b - a);
+      if (sp < 0.25 || sp > 4) throw new Error(`fit --stretch: that needs speed ${r3(sp)}; 0.25 to 4`);
+      sh.speed = r3(sp);
+    } else sh.out = r3(sh.in + (b - a) * (sh.speed ?? 1));
+    return write(list);
+  }
+  if (sub === "spot") {
+    read();
+    const xy = (args[1] ?? "").split(",").map(Number);
+    if (!args[0] || xy.length < 2 || xy.some((n) => !Number.isFinite(n))) throw new Error("usage: togeda video <project> spot <time> <x>,<y>[,<w>,<h>] (parts of the frame from its top left)");
+    return under(list, timeOf(o, args[0]), xy[0], xy[1], xy[2] ?? 0, xy[3] ?? 0).join("\n");
   }
   if (sub === "diff") {
     read();

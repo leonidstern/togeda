@@ -427,6 +427,16 @@ Claude cuts the picture while it scores it, and you watch it play.
 - **Export** renders once on the Mac and keeps each stretch, so the next export renders only what
   changed. A LUT shows in exports and stills.
 
+- **Cut to the music:** cuts, titles and keys snap to bars, beats or the score plan's cues, and a
+  shot can fill exactly the bars you give it.
+- **Point at it:** pin a spot of the frame ("smaller", "later") and Claude knows which title, shape
+  or shot is there.
+- **Raw footage:** Claude finds the shots in long videos (where each starts, a still, how bright and
+  how much moves) and picks from them.
+
+To export one: **Export › Video**, **To Share**, in the Togeda app on a Mac. Each stretch it draws is
+kept in Picture/Render Cache, so exporting again after a small change takes seconds.
+
 To make one: ask Claude, or run `togeda video <project> add film.mov` and the commands in
 `togeda help video`.
 

@@ -561,3 +561,23 @@ export function segments(c: CutList, files: Record<string, string>, hash: (s: st
   }
   return out;
 }
+
+// ---------- The plan the Mac draws ----------
+
+/**
+ * The list as the Mac draws it (bridge mac/CutRender.h readCutPlan): shots placed, each file through `path` (a full
+ * path for togeda-picture, the plain name for the window's export, which the app finds in the project's Picture),
+ * shapes as polylines in parts of the frame from their point, the envelopes as they are.
+ */
+export function cutPlan(c: CutList, path: (name: string) => string, fonts: { font?: string; fontRegular?: string } = {}, placed = placeShots(c)) {
+  return {
+    w: c.w, h: c.h, fps: c.fps, dur: cutLength(c, placed), font: fonts.font ?? "", fontRegular: fonts.fontRegular ?? "",
+    shots: placed.map((p) => ({ path: path(p.shot.src), start: p.start, end: p.end, srcIn: p.srcIn, speed: p.speed, xf: p.xf, fit: p.fit, zoom: p.zoom })),
+    layers: c.layers.map((l) => ({
+      ...l, ...(l.kind === "image" ? { path: path(l.src) } : {}),
+      ...(l.kind === "shape" ? { lines: shapeLines(l, 1, 1) } : {}),
+      ...(l.fx ? { fx: l.fx.map((f) => (f.file ? { ...f, path: path(f.file) } : f)) } : {}),
+    })),
+    env: c.env ?? {},
+  };
+}

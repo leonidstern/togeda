@@ -123,6 +123,13 @@ fill/fit and zoom as transforms) with the layers drawn by Core Graphics, Core Te
 frame, in Picture/Render Cache/<key>.mov per stretch (`cutList.ts segments`: a stretch per shot start, keyed
 by its shots, files, layers and envelope slice) joined without encoding again. The window and the Mac draw by
 the same rules; the browser's filters only approximate the Core Image grade, and a LUT shows only on the Mac.
+Then picks 1, 3, 4, 5 (Leo 2026-12-01, "1,3,4,5"): the window's Export Video › To Share sends a cut list to the
+app (`appVideo.cut`: the plan with plain file names and the stretches; Bridge `exportCut` resolves them in Picture/,
+adds each file's size and time to the keys, and `platform.cutVideo` runs CutRender with the mix); `togeda comments`
+gives a pin on a cut list's frame what's `under` it, and `video spot` the same for any point; `video shots` reads
+raw footage once (togeda-picture --frames --prints: cuts, a still a shot, brightness and motion from the 16×9
+prints, kept in Picture/Looks/shots); `video grid|snap|fit` and `cue <name>` times cut to bars, beats, half beats
+and the score plan's cues (a key snaps only between its neighbours).
 
 **Picture** (Leo 2026-11-28): `togeda picture <video>` runs `togeda-picture`
 (bridge/src/tools, Mac: AVFoundation, no other library): size, rate, start

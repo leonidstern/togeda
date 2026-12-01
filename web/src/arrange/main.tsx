@@ -8086,6 +8086,7 @@ function exportPicture(): ExportPicture | undefined {
     rate: rateLabel(r), size: `${v.w}×${v.h}`, file: original, r, tcFrames: v.tc, burn: { top: pic.overlay.top, size: pic.overlay.size },
     shareFile: pic.state === "linked" ? pic.file : null, shareFrom: pic.state === "linked" && pic.source !== "code" ? pic.source : null,
     instead: pic.state === "linked" && pic.source === "copy" && copy ? `the shared ${copy.h}p copy` : "nothing",
+    cut: v.code === "cut" ? model.videoCode(v.id) : null,
   };
 }
 

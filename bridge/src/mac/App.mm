@@ -42,6 +42,7 @@
 #include "ReadPictureMac.h"
 #include "AppAudio.h"
 #include "ShareVideoMac.h"
+#include "CutRender.h"
 #import "AppBasics.h"
 #import "Keychain.h"
 
@@ -619,6 +620,30 @@ static NSString* projectPathIn(NSString* link) {
     };
     p.m4a = macM4a;  // an export's AAC copy of the mix, made in the app (core/NativeExport.h)
     p.shareVideo = macShareVideo;  // Export Video, To Share, made in the app (core/ShareVideo.h)
+    // Export Video of a cut list (agent video pick 1): drawn as togeda-picture --cut draws it (mac/CutRender.h), in
+    // Inter from the window's web build, each stretch kept in the project's Picture/Render Cache.
+    p.cutVideo = [](const bridge::ShareVideoJob& j, const std::function<void(double)>& progress, const std::atomic<bool>& cancel) -> std::string {
+        bridge::CutPlan plan;
+        if (std::string why = bridge::readCutPlan(j.cutPlan, plan); !why.empty()) return why;
+        const char* webDir = getenv("DAW_BRIDGE_WEB_DIR");
+        NSString* fonts = [(webDir ? @(webDir) : [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"web"]) stringByAppendingPathComponent:@"fonts"];
+        NSString* medium = [fonts stringByAppendingPathComponent:@"Inter-Medium.ttf"], *regular = [fonts stringByAppendingPathComponent:@"Inter-Regular.ttf"];
+        if (plan.font.empty() && [NSFileManager.defaultManager fileExistsAtPath:medium]) plan.font = medium.UTF8String;
+        if (plan.fontRegular.empty() && [NSFileManager.defaultManager fileExistsAtPath:regular]) plan.fontRegular = regular.UTF8String;
+        const nlohmann::json js = nlohmann::json::parse(j.cutSegments, nullptr, false);
+        std::vector<bridge::CutSegment> segs;
+        if (js.is_array())
+            for (const auto& g : js) segs.push_back({g.value("from", 0.0), g.value("to", 0.0), g.value("key", std::string())});
+        if (segs.empty()) return "the cut list is empty";
+        if (cancel.load()) return "cancelled";
+        [NSFileManager.defaultManager createDirectoryAtPath:@(j.cutCache.c_str()) withIntermediateDirectories:YES attributes:nil error:nil];
+        int rendered = 0;
+        progress(0.05);
+        std::string why = bridge::cutRender(plan, segs, j.cutCache, j.out, "h264", j.wav, rendered);
+        if (why.empty() && cancel.load()) { [NSFileManager.defaultManager removeItemAtPath:@(j.out.c_str()) error:nil]; return "cancelled"; }
+        progress(1);
+        return why;
+    };
     p.pictureCells = macPictureCells;  // cut marks and fingerprints read in the app (core/PictureRead.h)
     p.pictureSound = macPictureSound;  // ... and the guide track
     p.decodeAudio = macDecodeAudio;    // files only Apple's decoders read, converted for import (rec 9)

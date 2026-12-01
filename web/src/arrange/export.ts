@@ -70,6 +70,8 @@ export type ExportOptions = {
 
 /** To Share for the app (bridge core/ShareVideo.h): as the page's worker gets it (./mp4share.ts packShare). */
 export type AppVideo = {
+  /** A cut list's picture (agent video pick 1): its plan, files by plain name, and its stretches; `picture` is "". */
+  cut?: { plan: unknown; segments: { from: number; to: number; key: string }[] };
   picture: string; name: string; first: number; count: number; fps: number; w: number; h: number; bitrate: number;
   tc: { start: number; df: boolean; top: boolean; size: 0 | 1 | 2 } | null;
 };
@@ -108,6 +110,8 @@ export type ExportPicture = {
   burn: { top: boolean; size: "small" | "medium" | "large" };
   /** "the shared 720p copy", "nothing": what plays here when there's no original. */
   instead: string;
+  /** A cut list (./cutList.ts) as the picture: its text. The Togeda app on a Mac draws and exports it. */
+  cut?: string | null;
 };
 
 /** Video: the picture's first to last frame, in engine frames. `dur` is the picture track's own length when read. */
