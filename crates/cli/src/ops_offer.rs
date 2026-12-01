@@ -208,7 +208,7 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
             struct Src { path: String, name: String, from: f64 }
             let mut srcs: Vec<Src> = vec![];
             for p in &a.pos[1..] {
-                if p.len() >= 10 && p[..10].eq_ignore_ascii_case("freesound:") { return Err(nope("a Freesound sound")); }
+                if p.get(..10).is_some_and(|x| x.eq_ignore_ascii_case("freesound:")) { return Err(nope("a Freesound sound")); }
                 let path = resolve(p);
                 if !path.exists() { bail!("no file {p}"); }
                 srcs.push(Src { path: path.to_string_lossy().to_string(), name: strip_ext(&basename(&path)), from: 0.0 });
