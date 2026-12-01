@@ -184,7 +184,7 @@ impl ShareSheet {
         self.run(cx, move |client, site| async move {
             share::put_online_from_app(&client, &site, &song, comments.as_ref(), &plan, &o, move |s| *said.lock().unwrap() = s).await
         }, |this, got: Result<Online, PutError>, cx| match got {
-            Ok(online) => { this.stage = Stage::Loading; this.load(Some(online.line()), cx); }
+            Ok(online) => { crate::collab::recheck(cx); this.stage = Stage::Loading; this.load(Some(online.line()), cx); }
             Err(e) => if let Stage::Local(l) = &mut this.stage { l.going = None; l.error = Some(e.text()); },
         });
         cx.notify();
@@ -321,9 +321,10 @@ impl ShareSheet {
         let (owner, can_invite) = (info.role == "owner", matches!(info.role.as_str(), "owner" | "editor"));
         let address = share::invite_url(&self.site.web, id);
         let view = cx.entity().downgrade();
-        // The native editor doesn't keep an online project in step with the relay yet: say so where people are invited.
+        // A clean copy went online: this window's project is the one from before sharing, kept on this Mac alone.
+        let here = self.project(cx) != id;
         let mut body = div().flex().flex_col().gap(theme::sp(3.)).when_some(note.clone(), |d, n| d.child(grey(n)))
-            .child(danger("Edits you make in this window don't go online yet. Collaborators see the project as it was put online."));
+            .when(here, |d| d.child(grey("This window has the project from before sharing: its edits stay on this Mac. People you invite work in the online copy.")));
         if can_invite {
             let v = view.clone();
             let mut roles = Select::new("invite-role", self.role.clone()).width(120.0).on_change(move |r: &SharedString, _, cx: &mut App| {

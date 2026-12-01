@@ -256,8 +256,14 @@ reorder, the insert menu.
 The services are the one environment's; `TOGEDA_API_URL`, `TOGEDA_RELAY_URL`, `TOGEDA_MEDIA_URL`,
 `TOGEDA_WEB_ORIGIN`, `TOGEDA_SUPABASE_URL` and `TOGEDA_SUPABASE_KEY` name a local stack, and `TOGEDA_DEV_USER` is
 its sign-in (no browser). Tests use a local fake api and edge and `sync::fake::FakeRelay`, never a real service.
-Not here yet: the editor doesn't keep an online project in step with the relay after it went up, the clean copy
-isn't a second project on this computer, voice notes and plug-in settings don't go up, and uploads run in the editor
+Working together (`crates/app/src/collab.rs`): once the app is connected, a window whose project is online under its
+own id (it went up with its history, or opened as an online project) and that the signed-in person can open joins its
+two rooms, the project's and the comments' (`share::rooms`), on the app connection's runtime. Edits flow both ways
+(a remote one re-reads the song, tells every panel and saves the file), edits from earlier sessions of the window on
+this Mac go up as the person's (`share::own_peers`, web adoptPeers), the status line says "Saved", "Saving 2
+changes…" or "Offline" with who else is here, and Put Online and Share asks the window to check again
+(`collab::recheck`). Not yet: others' playheads and selections, Follow.
+Not here yet: the clean copy isn't a second project on this computer, voice notes and plug-in settings don't go up, and uploads run in the editor
 (not the app's upload queue). Review, role changes, Remove, Make New Link and Stop Sharing are the web's still.
 
 ## Design tokens

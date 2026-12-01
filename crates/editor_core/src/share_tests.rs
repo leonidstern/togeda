@@ -440,3 +440,43 @@ async fn invite_and_the_link_mode_reach_the_api() {
     assert_eq!(calls(&srv, "POST", &format!("/v1/projects/{P}/members"))[1].1, json!({ "email": "cleo@dev.local", "role": "commenter" }));
     assert_eq!(calls(&srv, "PUT", &format!("/v1/projects/{P}/link"))[0].1, json!({ "mode": "view" }));
 }
+
+#[test]
+fn rooms_carry_the_person_and_the_web_origin() {
+    let site = Site { api: String::new(), relay: "wss://relay.example/v1".into(), media: String::new(), web: "https://studio.togeda.app".into(), supabase: String::new(), supabase_key: String::new(), dev_user: None };
+    let song = room(&site, P, DocKind::Project, Credentials::dev("anna"), "Anna");
+    assert_eq!((song.project.as_str(), song.relay_url.as_str(), song.origin.as_deref()), (P, "wss://relay.example/v1", Some("https://studio.togeda.app")));
+    assert_eq!(song.presence, json!({ "user": "Anna" }));
+    let notes = room(&site, P, DocKind::Comments, Credentials::dev("anna"), "Anna");
+    assert!(notes.doc == DocKind::Comments && notes.presence == json!({}));
+}
+
+/// The window in its room: what earlier sessions on this Mac wrote goes up as the person's, and a collaborator's edit
+/// comes into the window's doc.
+#[tokio::test]
+async fn a_window_in_its_room_sends_earlier_sessions_and_takes_others_edits() {
+    let relay = FakeRelay::new();
+    let doc = LoroDoc::new();
+    doc.set_peer_id(7).unwrap(); // an earlier session of the window
+    doc.get_map("meta").insert("name", "Night Drive").unwrap();
+    doc.commit();
+    doc.set_peer_id(8).unwrap(); // this one
+    doc.get_map("meta").insert("bpm", 98).unwrap();
+    doc.commit();
+    let site = Site { api: String::new(), relay: "ws://fake/v1".into(), media: String::new(), web: "https://studio.togeda.app".into(), supabase: String::new(), supabase_key: String::new(), dev_user: None };
+    let mut o = room(&site, P, DocKind::Project, Credentials::dev("anna"), "Anna");
+    o.adopted_peers = own_peers(&doc);
+    assert_eq!(o.adopted_peers, vec![7]);
+    let window = RelayClient::spawn(doc.clone(), o, Arc::new(relay.clone()));
+    window.flush(Duration::from_secs(5)).await.unwrap();
+    assert_eq!(deep(&relay.doc())["meta"], json!({ "name": "Night Drive", "bpm": 98 }));
+
+    // Ben, in the browser, renames the project.
+    let ben_doc = LoroDoc::new();
+    let ben = RelayClient::spawn(ben_doc.clone(), RelayOptions::new(P, "ws://fake/v1", Credentials::dev("ben")), Arc::new(relay.clone()));
+    tokio::time::timeout(Duration::from_secs(5), async { while deep(&ben_doc)["meta"]["bpm"] != json!(98) { tokio::time::sleep(Duration::from_millis(20)).await; } }).await.unwrap();
+    ben_doc.get_map("meta").insert("name", "Night Drive II").unwrap();
+    ben_doc.commit();
+    ben.flush(Duration::from_secs(5)).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async { while deep(&doc)["meta"]["name"] != json!("Night Drive II") { tokio::time::sleep(Duration::from_millis(20)).await; } }).await.unwrap();
+}

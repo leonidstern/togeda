@@ -94,6 +94,11 @@ impl Shell {
         cx.set_global(crate::panels::share::SignInLink(Arc::new(move |url| {
             if let Some(l) = shared.live.lock().unwrap().clone() { let _ = l.client.send(&applink::ClientMsg::SignInBack { url }); }
         })));
+        // An online project's window joins its rooms once the app is connected (and again after Put Online).
+        if let Some(d) = &doc {
+            let (tl, sh) = (timeline.clone(), timeline.read(cx).shared.clone());
+            crate::collab::follow(d, move |cx| tl.read(cx).live(), cx, move |_, line| *sh.status.lock().unwrap() = line);
+        }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
         Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, info, audio: None, sheet: None, export_cancel: None, opened: std::time::Instant::now(), loader_done: false }

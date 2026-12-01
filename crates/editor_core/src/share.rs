@@ -818,7 +818,7 @@ async fn seed(net: &Net, project: &str, kind: DocKind, doc: LoroDoc) -> Result<(
     o.doc = kind;
     o.origin = net.origin.clone();
     // Edits that came from the file or from other people on this computer go up as this person's (web adoptPeers).
-    o.adopted_peers = sync::relay::peers_of(&doc).into_iter().filter(|p| *p != doc.peer_id()).collect();
+    o.adopted_peers = own_peers(&doc);
     let client = RelayClient::spawn(doc, o, net.transport.clone());
     let mut status = client.watch_status();
     let joined = tokio::time::timeout(net.wait, async {
@@ -930,6 +930,45 @@ pub async fn standing(client: &applink::Client, site: &Site, project: &str) -> R
         Err(sync::Error::Network(_)) => Err("Can't open sharing while offline. Check your connection and try again.".into()),
         Err(_) => Err("Couldn't open sharing. Try again in a moment.".into()),
     }
+}
+
+// ---------- the open window in its rooms (sync/client.ts) ----------
+
+/// The two rooms an online project's window joins, as this person: its project and its comments.
+pub struct Rooms {
+    pub song: RelayOptions,
+    pub comments: RelayOptions,
+}
+
+/// One room of `project` on `site`. The project's room carries the person's presence (`user`: the name the web's
+/// toolbar shows); the comments room has none of its own.
+pub fn room(site: &Site, project: &str, kind: DocKind, credentials: Credentials, user: &str) -> RelayOptions {
+    let mut o = RelayOptions::new(project, site.relay.clone(), credentials);
+    o.doc = kind;
+    o.origin = Some(site.web.clone());
+    if kind == DocKind::Project { o.presence = json!({ "user": user }); }
+    o
+}
+
+/// Edits in `doc` from earlier sessions on this computer (a new peer each time the project opens) go up as this
+/// person's (web adoptPeers); a peer the relay already has in full sends nothing.
+pub fn own_peers(doc: &LoroDoc) -> Vec<loro::PeerID> {
+    sync::relay::peers_of(doc).into_iter().filter(|p| *p != doc.peer_id()).collect()
+}
+
+/// When `project` is online under its own id and this person can open it: its rooms. None when signed out, only on
+/// this computer, shared as a clean copy (the copy is another project), offline or refused.
+pub async fn rooms(client: &applink::Client, site: &Site, project: &str) -> Option<Rooms> {
+    match standing(client, site, project).await {
+        Ok(Standing::Online { id, .. }) if id == project => {}
+        _ => return None,
+    }
+    let user = match &site.dev_user {
+        Some(u) => u.clone(),
+        None => session(client, site).await.map(|s| if s.name.is_empty() { s.email } else { s.name }).unwrap_or_default(),
+    };
+    let c = credentials(client, site);
+    Some(Rooms { song: room(site, project, DocKind::Project, c.clone(), &user), comments: room(site, project, DocKind::Comments, c, &user) })
 }
 
 /// Put Online and Share from the app: `put_online`, then what this computer notes about it in the app's state (a
