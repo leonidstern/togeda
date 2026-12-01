@@ -170,16 +170,57 @@ impl Timeline {
     fn scenes(&self, cx: &App) -> Vec<(String, String)> {
         self.doc.as_ref().map(|d| d.read(cx).song.session.scenes.iter().map(|s| (s.id.clone(), s.name.clone())).collect()).unwrap_or_default()
     }
+    /// Audio files dropped on a slot: kept in Audio Files, read by the app (WAV only without it), then placed from
+    /// that slot down (one Undo step, "Add Audio"). Their waveforms come with them when the app is connected.
+    fn drop_files(&mut self, paths: Vec<PathBuf>, track: String, scene: Option<String>, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let (folder, song_rate) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }) };
+        let live = self.live();
+        let (peaks, shared) = (self.data.peaks.clone(), self.shared.clone());
+        *shared.status.lock().unwrap() = format!("Adding {} file{}...", paths.len(), if paths.len() == 1 { "" } else { "s" });
+        cx.spawn(async move |this, cx| {
+            let mut sounds = vec![];
+            let mut fails = vec![];
+            for p in &paths {
+                let got: anyhow::Result<gpui_timeline::import::Sound> = async {
+                    let bytes = std::fs::read(p)?;
+                    gpui_timeline::import::keep(&folder, p, &bytes)?;
+                    match &live {
+                        Some(l) => {
+                            let (hash, frames, pk) = l.clone().import(gpui_timeline::import::name_of(p), bytes, song_rate).await?;
+                            if let Some(pk) = pk { peaks.lock().unwrap().insert(hash.clone(), pk); }
+                            Ok(gpui_timeline::import::Sound { hash, frames: frames.round(), name: gpui_timeline::import::name_of(p) })
+                        }
+                        None => gpui_timeline::import::local(p, &bytes, song_rate),
+                    }
+                }.await;
+                match got { Ok(s) => sounds.push(s), Err(e) => fails.push(e.to_string()) }
+            }
+            let _ = this.update(cx, |_, cx| {
+                let items: Vec<(String, f64, String)> = sounds.iter().map(|s| (s.hash.clone(), s.frames, s.name.clone())).collect();
+                let made = if items.is_empty() { vec![] } else {
+                    doc.update(cx, |d, cx| d.write("Add Audio", cx, |e| e.place_files(&track, scene.as_deref(), &items)))
+                };
+                *shared.status.lock().unwrap() = match (made.len(), fails.first()) {
+                    (_, Some(f)) => format!("Couldn't add {} file{}: {f}", fails.len(), if fails.len() == 1 { "" } else { "s" }),
+                    (0, None) => "Nothing added: a protected track keeps its slots".into(),
+                    (n, None) => format!("Added {n} clip{}", if n == 1 { "" } else { "s" }),
+                };
+                cx.notify();
+            });
+        }).detach();
+    }
     /// Shows or hides the clip launcher.
     fn toggle_launcher(&mut self, cx: &mut Context<Self>) {
         self.launcher_on = !self.launcher_on && self.doc.is_some();
+        gpui_timeline::prefs::set("launcher", self.launcher_on.into()); // per person, like the web's togeda.launcher
         self.fit_launcher(cx);
         cx.notify();
     }
     fn fit_launcher(&mut self, cx: &App) {
         let n = self.scenes(cx).len();
         self.launch_first = self.launch_first.min(n.saturating_sub(CELLS_SHOWN));
-        self.view.launch_w = if self.launcher_on { n.clamp(1, CELLS_SHOWN) as f32 * CELL + 1.0 } else { 0.0 };
+        self.view.launch_w = if self.launcher_on && self.doc.is_some() { n.clamp(1, CELLS_SHOWN) as f32 * CELL + 1.0 } else { 0.0 };
     }
     /// The scene column and track row under a launcher point (x, y in canvas px); row None on the heads.
     fn launch_at(&self, x: f32, y: f32, cx: &App) -> Option<(String, Option<usize>)> {
@@ -387,6 +428,8 @@ impl Timeline {
                 *self.shared.status.lock().unwrap() = format!("Snapshot not sent: {e}");
             }
         }
+        // Launching while stopped starts the transport (Live; sessionActions.ts go()).
+        if matches!(ev, MixEvent::Start) && !self.want_playing { self.toggle_play(); cx.notify(); }
     }
     /// A fader, pan or send under a held drag, to the app as it moves (engine.ts `live`, bridge `nativeLive`):
     /// keys are a track id or "master" (volume, dB), "pan:<id>" and "send:<id>:<return>" (dB).
@@ -683,6 +726,17 @@ impl Render for Timeline {
                             .child("Clip Launcher")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_launcher(cx))),
                     ))
+                    .when_some(self.doc.clone().filter(|_| self.launcher_on), |d, doc| {
+                        // Launch Quantize beside the launcher, as the web's toolbar select (shared, like the tempo).
+                        let lq = doc.read(cx).song.session.launch_q.clone();
+                        let mut sel = kit::select::Select::new("launch-q", lq).width(84.0);
+                        for q in project::edit::LAUNCH_Q { sel = sel.option(q, project::edit::launch_q_label(q)); }
+                        d.child(div().flex_none().text_color(draw::hex(0xa1a1a6)).child("Launch"))
+                            .child(sel.on_change(move |v, _, cx| {
+                                let v = v.to_string();
+                                doc.update(cx, |d, cx| { d.write("Launch Quantize", cx, |e| e.set_launch_q(&v)); });
+                            }))
+                    })
             )
             .child(
                 div()
@@ -817,7 +871,16 @@ impl Shell {
         let Some(doc) = self.doc.clone() else { return };
         let mix = self.mix.clone();
         let peaks = self.timeline.read(cx).data.peaks.clone();
-        let view = self.session.get_or_insert_with(|| cx.new(|cx| { let mut v = SessionView::new(doc, mix, cx); v.set_peaks(peaks); v })).clone();
+        if self.session.is_none() {
+            let v = cx.new(|cx| { let mut v = SessionView::new(doc, mix, cx); v.set_peaks(peaks); v });
+            let tl = self.timeline.clone();
+            cx.subscribe(&v, move |_, _, ev: &gpui_timeline::session_view::SessionEvent, cx| match ev {
+                gpui_timeline::session_view::SessionEvent::Files { paths, track, scene } =>
+                    tl.update(cx, |t, cx| t.drop_files(paths.clone(), track.clone(), scene.clone(), cx)),
+            }).detach();
+            self.session = Some(v);
+        }
+        let view = self.session.clone().unwrap();
         self.in_session = !self.in_session;
         let f = if self.in_session { view.read(cx).focus_handle().clone() } else { self.timeline.read(cx).focus.clone() };
         window.focus(&f, cx);
@@ -1095,7 +1158,7 @@ fn main() -> anyhow::Result<()> {
                         },
                         patch: Default::default(),
                         knob: None,
-                        launcher_on: false,
+                        launcher_on: gpui_timeline::prefs::get_bool("launcher").unwrap_or(false),
                         launch_first: 0,
                         launch_drag: None,
                     }

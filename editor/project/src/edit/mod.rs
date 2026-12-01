@@ -32,7 +32,7 @@ use std::rc::Rc;
 pub use clips::{ClipFields, Move, NewClip};
 pub use time::TempoPut;
 pub use tracks::TrackFields;
-pub use session::{launch_q_label, NewSlotClip, SlotFields, LAUNCH_Q};
+pub use session::{launch_q_label, notes_in, NewSlotClip, SlotFields, LAUNCH_Q};
 pub use undo::{Done, Step};
 
 pub const MAIN_OUT: &str = "master";
