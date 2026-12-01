@@ -37,6 +37,13 @@ if(WIN32)
   endif()
 endif()
 
+# The engine as a library for the GPUI app (src/embed/Engine.h, editor/engine): everything it links must be
+# position independent.
+option(DAW_BRIDGE_EMBED "Build libtogeda_engine, the engine for the GPUI app" OFF)
+if(DAW_BRIDGE_EMBED)
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
+
 include(FetchContent)
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
@@ -272,6 +279,30 @@ endif()
 
 set(MAC_FRAMEWORKS "-framework Foundation" "-framework AudioToolbox" "-framework AVFoundation"
   "-framework CoreAudioKit" "-framework AppKit")
+
+# The engine inside the GPUI app (step 9 of the Mac shell plan): one shared library with a C interface
+# (src/embed/Engine.h); editor/engine's build.rs builds it with -DDAW_BRIDGE_EMBED=ON.
+if(DAW_BRIDGE_EMBED)
+  add_library(togeda_engine SHARED src/embed/Engine.cpp)
+  target_link_libraries(togeda_engine PRIVATE daw_bridge_core)
+  target_include_directories(togeda_engine PUBLIC src/embed)
+  if(APPLE)
+    target_sources(togeda_engine PRIVATE src/embed/EngineMac.mm src/mac/Http.mm src/mac/PlayableCopy.mm src/mac/ShareVideo.mm
+      src/mac/ReadPicture.mm src/mac/AppAudio.mm src/mac/MidiMac.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm src/mac/ClapEditor.mm)
+    target_include_directories(togeda_engine PRIVATE src/mac)
+    target_compile_definitions(togeda_engine PRIVATE DAW_BRIDGE_AU=1)
+    target_compile_options(togeda_engine PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+    target_link_libraries(togeda_engine PRIVATE ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework SystemConfiguration"
+      "-framework UniformTypeIdentifiers" "-framework CoreText" "-framework CoreVideo" "-framework CoreMedia")
+    # Only the C interface leaves the library.
+    target_link_options(togeda_engine PRIVATE "-Wl,-exported_symbol,_togeda_engine_*" -Wl,-dead_strip
+      "-Wl,-install_name,@rpath/libtogeda_engine.dylib")
+  elseif(UNIX)
+    target_link_options(togeda_engine PRIVATE "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/embed/exports.map" -Wl,--gc-sections)
+  endif()
+  install(TARGETS togeda_engine LIBRARY DESTINATION lib)
+  install(FILES src/embed/Engine.h DESTINATION include)
+endif()
 
 add_executable(daw-bridge-headless src/headless/main.cpp)
 target_link_libraries(daw-bridge-headless PRIVATE daw_bridge_core)
