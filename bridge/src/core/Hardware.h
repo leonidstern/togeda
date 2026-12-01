@@ -60,6 +60,7 @@
 #include <vector>
 
 #include "Host.h"
+#include "daw/rt.h"
 #include "Midi.h"
 #include "Util.h"
 
@@ -152,7 +153,7 @@ public:
     // ---- Hardware plug-ins (any thread unless said) ----
     void retain();   // the interface stays open while any plug-in holds it
     void release();
-    bool running() const override { return running_.load(std::memory_order_acquire); }
+    bool running() const DAW_NONBLOCKING override { return running_.load(std::memory_order_acquire); }
     // A chain run inside the interface's I/O cycle (Host.h Cycler): called
     // after the cycle's input is in and before its output is taken.
     bool attach(CycleClient* client) override;
@@ -178,7 +179,7 @@ public:
     // A plug-in going away lets go of the pairs it played through.
     void unclaim(const void* who);
     // What input pair `pair` recorded at io frames [at, at + n) (silence where it hasn't yet).
-    void read(int pair, int64_t at, float* l, float* r, int n) const;
+    void read(int pair, int64_t at, float* l, float* r, int n) const DAW_NONBLOCKING;
     // The host clock at io frame `frame`, for MIDI.
     uint64_t hostAt(int64_t frame) const;
     // The io frame playing out at host time `host` (hostAt backwards).

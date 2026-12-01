@@ -20,16 +20,20 @@ private final class Shell {
     static var activity: NSObjectProtocol?
     static var shouldQuit: (TGVoid, TGCtx)?
     static var quitAsking = false
+    static var quitApproved = false  // the editor answered yes: the next terminate goes through
 }
 
 // GPUI's delegate (GPUIApplicationDelegate) has no applicationShouldTerminate: or
 // applicationShouldTerminateAfterLastWindowClosed:, so they're added to its class here.
 private let shouldTerminate: @convention(c) (AnyObject, Selector, NSApplication) -> UInt = { _, _, _ in
     guard let (fn, ctx) = Shell.shouldQuit else { return NSApplication.TerminateReply.terminateNow.rawValue }
+    if Shell.quitApproved { return NSApplication.TerminateReply.terminateNow.rawValue }  // the editor said yes
     if Shell.quitAsking { return NSApplication.TerminateReply.terminateCancel.rawValue }  // already asking
     Shell.quitAsking = true
-    fn(ctx)  // the editor answers with togeda_shell_reply_quit
-    return NSApplication.TerminateReply.terminateLater.rawValue
+    // Cancel for now, not terminateLater: that holds the run loop in a mode where GPUI's own tasks (the save
+    // question, saving) don't run. The editor answers with togeda_shell_reply_quit, which quits again.
+    fn(ctx)
+    return NSApplication.TerminateReply.terminateCancel.rawValue
 }
 private let afterLastWindow: @convention(c) (AnyObject, Selector, NSApplication) -> Bool = { _, _, _ in false }
 
@@ -78,7 +82,10 @@ public func togeda_shell_on_should_quit(_ ctx: TGCtx, _ fn: TGVoid?) {
 @_cdecl("togeda_shell_reply_quit")
 public func togeda_shell_reply_quit(_ go: Int32) {
     Shell.quitAsking = false
-    NSApp.reply(toApplicationShouldTerminate: go != 0)
+    if go != 0 {
+        Shell.quitApproved = true
+        NSApp.terminate(nil)
+    }
 }
 
 // MARK: - Asking before something stops
@@ -97,6 +104,28 @@ public func togeda_shell_confirm(_ title: UnsafePointer<CChar>?, _ text: UnsafeP
     let action = a.addButton(withTitle: str(ok))
     if #available(macOS 11.0, *) { action.hasDestructiveAction = true }
     let answer = { (r: NSApplication.ModalResponse) -> Void in _ = done?(ctx, r == .alertSecondButtonReturn ? 1 : 0) }
+    if let w = NSApp.keyWindow ?? NSApp.mainWindow, w.isVisible {
+        a.beginSheetModal(for: w, completionHandler: answer)
+    } else {
+        answer(a.runModal())
+    }
+}
+
+/// Apple's save question before a project closes (Quit, opening another): Save (default), Don't Save, Cancel.
+/// `done` gets 1 Save, 2 Don't Save, 0 Cancel.
+@_cdecl("togeda_shell_ask_save")
+public func togeda_shell_ask_save(_ name: UnsafePointer<CChar>?, _ ctx: TGCtx, _ done: TGBool?) {
+    let a = NSAlert()
+    a.messageText = "Do you want to save the changes made to the project “\(str(name))”?"
+    a.informativeText = "Your changes will be lost if you don’t save them."
+    a.addButton(withTitle: "Save")
+    let dont = a.addButton(withTitle: "Don’t Save")
+    if #available(macOS 11.0, *) { dont.hasDestructiveAction = true }
+    a.addButton(withTitle: "Cancel")
+    let answer = { (r: NSApplication.ModalResponse) -> Void in
+        let code: Int32 = r == .alertFirstButtonReturn ? 1 : r == .alertSecondButtonReturn ? 2 : 0
+        done?(ctx, code)
+    }
     if let w = NSApp.keyWindow ?? NSApp.mainWindow, w.isVisible {
         a.beginSheetModal(for: w, completionHandler: answer)
     } else {

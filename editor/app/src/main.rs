@@ -51,6 +51,16 @@ pub const TOOLBAR_H: f32 = theme::H_TOOLBAR; // --spacing-toolbar
 /// (three 14 px buttons 20 px apart, then the toolbar's own gap), as the web window's `html.in-app`.
 const CHROME_X: f32 = 18.0; // ds-ok: AppKit window buttons
 const CHROME_W: f32 = 86.0; // ds-ok: AppKit window buttons
+
+/// A Mac title bar's behavior on a bar of ours: its empty space moves the window, and a double-click does what System
+/// Settings says (zoom or minimize). A press moves it only once the pointer moves, so buttons on it still click.
+fn title_bar(d: gpui::Stateful<gpui::Div>, pressed: &Rc<Cell<bool>>) -> gpui::Stateful<gpui::Div> {
+    let (down, up, moved) = (pressed.clone(), pressed.clone(), pressed.clone());
+    d.on_mouse_down(MouseButton::Left, move |_, _, _| down.set(true))
+        .on_mouse_up(MouseButton::Left, move |_, _, _| up.set(false))
+        .on_mouse_move(move |_, window, _| if moved.replace(false) { window.start_window_move() })
+        .on_click(|ev, window, _| if ev.click_count() == 2 { window.titlebar_double_click() })
+}
 pub const RULER_H: f32 = theme::H_RULER; // --spacing-ruler: as tall as the bars level with it
 pub const TRACK_H: f32 = theme::H_TRACK; // --spacing-track
 pub const HEADER_W: f32 = theme::W_HEADER; // the web's track headers
@@ -153,6 +163,8 @@ struct Shared {
 struct Timeline {
     /// A press on the toolbar's empty space, until the pointer moves (then the window moves) or lets go.
     chrome_move: Rc<Cell<bool>>,
+    /// Inside the window's columns (the sidebar's top holds the window buttons), not alone in the window.
+    in_shell: bool,
     data: Arc<Data>,
     shared: Arc<Shared>,
     focus: FocusHandle,
@@ -180,6 +192,9 @@ struct Timeline {
     launch_drag: Option<LaunchDrag>,
     /// Automation lanes drawn over the clips: pointer, keys and the header picker (lanes/).
     lanes: Entity<Lanes>,
+    /// The picture window (View › Picture): the project's video in its Picture folder, under the playhead.
+    picture: Option<Entity<gpui_timeline::picture::PictureView>>,
+    picture_on: bool,
 }
 
 impl Timeline {
@@ -227,16 +242,55 @@ impl Timeline {
         }).detach();
     }
     /// Shows or hides the clip launcher.
+    /// Shows or hides the picture; the first time it finds the video in the project folder and opens it.
+    fn toggle_picture(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        self.picture_on = !self.picture_on;
+        if self.picture_on && self.picture.is_none() {
+            let (folder, name, at) = {
+                let d = doc.read(cx);
+                (d.folder(), d.song.picture.video.as_ref().and_then(|v| v["name"].as_str().map(str::to_string)), d.song.picture.at)
+            };
+            let status = |m: String| *self.shared.status.lock().unwrap() = m;
+            match gpui_timeline::picture_mount::find_picture(&folder, name.as_deref()) {
+                None => { self.picture_on = false; status("No picture in this project's Picture folder".into()); }
+                Some(path) => match togeda_video::open_native(&path) {
+                    Ok(src) => self.picture = Some(gpui_timeline::picture::mount(cx, src, at)),
+                    Err(e) => { self.picture_on = false; status(format!("Can't open the picture: {e}")); }
+                },
+            }
+        }
+        cx.notify();
+    }
+    /// Feeds the picture the clock and its pins (called each render while it shows).
+    fn feed_picture(&mut self, secs: f64, cx: &mut Context<Self>) {
+        let (Some(pv), Some(doc)) = (self.picture.clone(), self.doc.clone()) else { return };
+        let playing = self.want_playing;
+        let pins = {
+            let d = doc.read(cx);
+            let info = pv.read(cx).model().info().clone();
+            gpui_timeline::picture_mount::pins_of(&d.editor().threads(), &info, d.song.tempo.as_ref().map_or(120.0, |_| self.data.project.bpm), pv.read(cx).model().offset)
+        };
+        pv.update(cx, |p, cx| { p.set_position(secs, playing, cx); p.set_pins(pins, cx); });
+    }
     fn toggle_launcher(&mut self, cx: &mut Context<Self>) {
         self.launcher_on = !self.launcher_on && self.doc.is_some();
         gpui_timeline::prefs::set("launcher", self.launcher_on.into()); // per person, like the web's togeda.launcher
         self.fit_launcher(cx);
         cx.notify();
     }
+    /// Scene columns that fit: at most CELLS_SHOWN, and never more than about a third of the width past the headers,
+    /// so a narrow window keeps most of its room for the timeline (the launcher scrolls sideways for the rest).
+    fn cells_shown(&self) -> usize {
+        let (_, _, w, _) = self.area.get();
+        if w <= 0.0 { return CELLS_SHOWN; }
+        (((w - HEADER_W) * 0.35 / CELL).floor() as usize).clamp(1, CELLS_SHOWN)
+    }
     fn fit_launcher(&mut self, cx: &App) {
         let n = self.scenes(cx).len();
-        self.launch_first = self.launch_first.min(n.saturating_sub(CELLS_SHOWN));
-        self.view.launch_w = if self.launcher_on && self.doc.is_some() { n.clamp(1, CELLS_SHOWN) as f32 * CELL + 1.0 } else { 0.0 };
+        let shown = self.cells_shown();
+        self.launch_first = self.launch_first.min(n.saturating_sub(shown));
+        self.view.launch_w = if self.launcher_on && self.doc.is_some() { n.clamp(1, shown) as f32 * CELL + 1.0 } else { 0.0 };
     }
     /// The scene column and track row under a launcher point (x, y in canvas px); row None on the heads.
     fn launch_at(&self, x: f32, y: f32, cx: &App) -> Option<(String, Option<usize>)> {
@@ -306,13 +360,13 @@ impl Timeline {
         let pos = m.transport.pos;
         let mut l = LauncherOv { first: self.launch_first, back: m.launcher.overriding(), ..Default::default() };
         let scenes = &song.session.scenes;
-        for (k, sc) in scenes.iter().enumerate().skip(self.launch_first).take(CELLS_SHOWN) {
+        for (k, sc) in scenes.iter().enumerate().skip(self.launch_first).take(self.cells_shown()) {
             l.scenes.push(if sc.name.is_empty() { (k + 1).to_string() } else { sc.name.clone() });
         }
         for (r, t) in self.data.project.tracks.iter().enumerate() {
             let st = m.launcher.state(&t.id, pos);
             if m.launcher.overridden(&t.id) { l.over.insert(r); }
-            for (c, sc) in scenes.iter().skip(self.launch_first).take(CELLS_SHOWN).enumerate() {
+            for (c, sc) in scenes.iter().skip(self.launch_first).take(self.cells_shown()).enumerate() {
                 let Some(clip) = song.session.slots.get(&format!("{}/{}", t.id, sc.id)).and_then(|id| song.session.clips.iter().find(|c| &c.id == id)) else { continue };
                 let mine = st.playing.as_deref() == Some(clip.id.as_str());
                 let state = if st.pending.as_deref() == Some(clip.id.as_str()) { 2 } else if mine && st.stopping { 3 } else if mine { 1 } else { 0 };
@@ -413,7 +467,7 @@ impl Timeline {
     /// new snapshot, save the file.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        let (tl, song, what, saved) = doc.update(cx, |d, _| {
+        let (tl, song, what, saved, hsong, htl) = doc.update(cx, |d, _| {
             let saved = if d.edit.dirty {
                 match d.edit.save() {
                     Ok(()) => "saved".to_string(),
@@ -422,14 +476,15 @@ impl Timeline {
             } else {
                 "saved".to_string()
             };
-            (d.edit.timeline(), d.song.clone(), d.last_step.clone().unwrap_or_else(|| "Edit".into()), saved)
+            let (hsong, htl) = d.heard();
+            (d.edit.timeline(), d.song.clone(), d.last_step.clone().unwrap_or_else(|| "Edit".into()), saved, hsong, htl)
         });
         let have: HashSet<&str> = tl.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.as_str())).collect();
         self.sel.retain(|id| have.contains(id.as_str()));
         let mut note = String::new();
         if let Some(l) = self.shared.live.lock().unwrap().clone() {
             let patch = self.patch.clone();
-            match l.resend_with(&song, &tl, |i| patch.apply(i)) {
+            match l.resend_with(&hsong, &htl, |i| patch.apply(i)) {
                 Ok(n) => note = format!(", snapshot {n} bytes sent"),
                 Err(e) => note = format!(", snapshot not sent: {e}"),
             }
@@ -445,7 +500,7 @@ impl Timeline {
             return;
         }
         let Some(doc) = self.doc.clone() else { return };
-        let (song, tl) = { let d = doc.read(cx); (d.song.clone(), d.edit.timeline()) };
+        let (song, tl) = { let d = doc.read(cx); d.heard() };
         self.patch = mix.update(cx, |m, _| playback::Patch::of(m, &song));
         if let Some(l) = self.live() {
             let patch = self.patch.clone();
@@ -687,6 +742,7 @@ impl Render for Timeline {
             window.request_animation_frame();
         }
 
+        if self.picture_on { let secs = self.view.playhead * 60.0 / self.data.project.bpm.max(1.0); self.feed_picture(secs, cx); }
         self.fit_launcher(cx);
         if self.launcher_on && live.is_none() { self.feed_mix(false, cx); } // the playhead for launches without the app
         if self.launcher_on && self.mix.read(cx).launcher.active() { window.request_animation_frame(); }
@@ -750,22 +806,28 @@ impl Render for Timeline {
                     .items_center()
                     .gap(theme::sp(4.))
                     .px(theme::sp(3.))
-                    .when(!window.is_fullscreen(), |d| d.pl(px(CHROME_W))) // the window buttons' room; full screen hides them
+                    .when(!self.in_shell && !window.is_fullscreen(), |d| d.pl(px(CHROME_W))) // alone: the window buttons' room
                     .bg(theme::c(theme::FILL_2))
                     .border_b_1()
                     .border_color(theme::c(theme::EDGE))
-                    // Its empty space moves the window, and a double-click does what System Settings says (zoom or
-                    // minimize), as a Mac title bar. A press moves it only once the pointer moves, so buttons still click.
                     .id("toolbar")
-                    .on_mouse_down(MouseButton::Left, { let m = self.chrome_move.clone(); move |_, _, _| m.set(true) })
-                    .on_mouse_up(MouseButton::Left, { let m = self.chrome_move.clone(); move |_, _, _| m.set(false) })
-                    .on_mouse_move({ let m = self.chrome_move.clone(); move |_, window, _| if m.replace(false) { window.start_window_move() } })
-                    .on_click(|ev, window, _| if ev.click_count() == 2 { window.titlebar_double_click() })
-                    .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                    .child(div().text_color(theme::c(theme::FG_2)).child(info))
-                    .child(div().font_weight(FontWeight::MEDIUM).child(pos))
-                    .child(div().text_color(theme::c(theme::FG_2)).child(meter))
+                    .map(|d| title_bar(d, &self.chrome_move))
+                    // The toolbar never grows past its column (its controls stayed over the side panel's tabs):
+                    // the name and info give way first, the position and the launcher controls keep their place.
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().font_weight(FontWeight::MEDIUM).child(name))
+                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(info))
+                    .child(div().flex_none().whitespace_nowrap().font_weight(FontWeight::MEDIUM).child(pos))
+                    .child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(meter))
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(status))
+                    .when(self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()), |d| d.child(
+                        div().id("picture").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
+                            .bg(theme::c(if self.picture_on { theme::ACCENT } else { theme::FILL_3 }))
+                            .text_color(theme::c(if self.picture_on { theme::WHITE } else { theme::FG }))
+                            .child("Picture")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_picture(cx))),
+                    ))
                     .when(self.doc.is_some(), |d| d.child(
                         // View › Show Clip Launcher on the web: lit while it shows.
                         div().id("clip-launcher").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
@@ -786,6 +848,9 @@ impl Render for Timeline {
                             }))
                     })
             )
+            .when_some(self.picture.clone().filter(|_| self.picture_on), |d, pv| {
+                d.child(div().h(theme::sp(70.)).flex_none().border_b_1().border_color(theme::c(theme::EDGE)).child(pv))
+            })
             .child(
                 div()
                     .flex_1()
@@ -888,7 +953,7 @@ impl Render for Timeline {
                             let d = if ev.modifiers.shift { dy } else { dx };
                             let n = this.scenes(cx).len();
                             let f = this.launch_first as i64 - (d / 30.0).round() as i64;
-                            this.launch_first = f.clamp(0, n.saturating_sub(CELLS_SHOWN) as i64) as usize;
+                            this.launch_first = f.clamp(0, n.saturating_sub(this.cells_shown()) as i64) as usize;
                         } else {
                             let (dx, dy) = if ev.modifiers.shift { (dy, dx) } else { (dx, dy) };
                             this.view.x_beats -= dx as f64 / this.view.ppb;
@@ -914,6 +979,8 @@ impl Render for Timeline {
 
 /// The window: the timeline alone for a made-up project, else the panels around it.
 struct Shell {
+    /// A press on the sidebar's top strip (title_bar).
+    chrome_move: Rc<Cell<bool>>,
     timeline: Entity<Timeline>,
     panels: Option<(Entity<BrowserPanel>, Entity<DevicePanel>, Entity<SidePanel>)>,
     /// The Session View (made the first time Tab shows it) and whether it shows in the timeline's place.
@@ -934,7 +1001,8 @@ impl Shell {
             (browser, devices, side)
         });
         let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
-        Shell { timeline, panels, doc, mix, session: None, in_session: false, roll }
+        timeline.update(cx, |t, _| t.in_shell = true);
+        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll }
     }
     /// Tab: the Session View in the timeline's place, and back.
     fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1001,7 +1069,28 @@ impl Render for Shell {
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
             .flex()
             .bg(theme::c(theme::PAGE))
-            .child(div().w(px(theme::W_BROWSER)).flex_none().h_full().child(browser))
+            .child(
+                // The sidebar runs the window's height, as Finder's and Mail's: its top strip, level with the toolbar,
+                // holds the window buttons and moves the window.
+                div()
+                    .w(px(theme::W_BROWSER))
+                    .flex_none()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("sidebar-top")
+                            .h(px(TOOLBAR_H))
+                            .flex_none()
+                            .bg(theme::c(theme::FILL_2))
+                            .border_b_1()
+                            .border_r_1()
+                            .border_color(theme::c(theme::EDGE))
+                            .map(|d| title_bar(d, &self.chrome_move)),
+                    )
+                    .child(div().flex_1().min_h_0().child(browser)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -1236,6 +1325,8 @@ fn main() -> anyhow::Result<()> {
             move |window, cx| {
                 kit::init(cx);
                 let doc = doc.map(|d| cx.new(|_| d));
+                #[cfg(feature = "native")]
+                native::set_open(opened_path.clone(), doc.clone(), cx); // the save question and Open know it
                 if let Some(d) = &doc {
                     gpui_timeline::agents::attach(d, cx, |m| eprintln!("agents: {m}"));
                 }
@@ -1272,6 +1363,7 @@ fn main() -> anyhow::Result<()> {
                         data,
                         area: Rc::new(Cell::new((0.0, TOOLBAR_H, 0.0, 0.0))),
                         chrome_move: Rc::default(),
+                        in_shell: false,
                         _subs: subs,
                         mix: {
                             cx.subscribe(&mix, Timeline::on_mix).detach();
@@ -1280,6 +1372,8 @@ fn main() -> anyhow::Result<()> {
                         patch: Default::default(),
                         knob: None,
                         launcher_on: gpui_timeline::prefs::get_bool("launcher").unwrap_or(false),
+                        picture: None,
+                        picture_on: false,
                         launch_first: 0,
                         launch_drag: None,
                         lanes,

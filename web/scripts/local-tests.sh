@@ -322,7 +322,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e ardour-details-e2e "$R"
   run_e2e ardour-edits-e2e "$R"
   # Sample cutting (Leo 2026-11-30): Quantize Audio's hits fixed by hand and Separate, Separate Clip at Transients
-  # and on Grid, Find Loop's list and Make Loop (silent, about 15 s).
+  # and on Grid (silent, about 15 s).
   run_e2e cutting-e2e "$R"
   run_e2e waitlist-e2e "API_BIN=$S/api"
   run_e2e picture-pins-e2e "$R"

@@ -18,6 +18,7 @@ mod sys {
         pub fn togeda_shell_on_should_quit(ctx: *mut c_void, f: Void);
         pub fn togeda_shell_reply_quit(go: i32);
         pub fn togeda_shell_confirm(title: *const c_char, text: *const c_char, ok: *const c_char, cancel: *const c_char, ctx: *mut c_void, done: Bool);
+        pub fn togeda_shell_ask_save(name: *const c_char, ctx: *mut c_void, done: Bool);
         pub fn togeda_shell_note_recent(path: *const c_char);
         pub fn togeda_shell_note_song_folder(folder: *const c_char);
         pub fn togeda_shell_recent(ctx: *mut c_void, each: Str);
@@ -122,6 +123,37 @@ pub fn confirm(title: &str, text: &str, ok: &str, cancel: &str, done: impl FnOnc
     {
         let _ = (title, text, ok, cancel);
         done(true)
+    }
+}
+
+/// What to do with unsaved changes before a project closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveAnswer {
+    Save,
+    DontSave,
+    Cancel,
+}
+
+/// Apple's "Do you want to save the changes…" (Save, Don't Save, Cancel). Without a Mac: Save.
+pub fn ask_save(name: &str, done: impl FnOnce(SaveAnswer) + 'static) {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" fn tramp(ctx: *mut c_void, code: i32) {
+            let f = Box::from_raw(ctx as *mut Box<dyn FnOnce(SaveAnswer)>);
+            f(match code {
+                1 => SaveAnswer::Save,
+                2 => SaveAnswer::DontSave,
+                _ => SaveAnswer::Cancel,
+            });
+        }
+        let boxed: Box<Box<dyn FnOnce(SaveAnswer)>> = Box::new(Box::new(done));
+        let n = c(name);
+        unsafe { sys::togeda_shell_ask_save(n.as_ptr(), Box::into_raw(boxed) as *mut c_void, Some(tramp)) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = name;
+        done(SaveAnswer::Save)
     }
 }
 

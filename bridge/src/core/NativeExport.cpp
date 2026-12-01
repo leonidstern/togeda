@@ -45,17 +45,17 @@ std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, 
     };
     auto inbox = std::make_shared<Inbox>();
     const int stream = chain.stream();
-    chain.setTap(std::make_shared<const Chain::Sender>([inbox](std::vector<uint8_t> b) {
+    chain.setTap(std::make_shared<const Chain::Tap>([inbox](std::vector<uint8_t>& b) {
         {
             std::lock_guard<std::mutex> l(inbox->m);
-            inbox->q.push_back(std::move(b));
+            inbox->q.push_back(b);  // a copy: the chain uses its buffer again
         }
         inbox->cv.notify_one();
     }));
     // Blocks still in the chain when the print is whole (the silence fed past its end) go nowhere, not to the page.
     struct Untap {
         Chain& c;
-        ~Untap() { c.setTap(std::make_shared<const Chain::Sender>([](std::vector<uint8_t>) {})); }
+        ~Untap() { c.setTap(std::make_shared<const Chain::Tap>([](std::vector<uint8_t>&) {})); }
     } untap{chain};
 
     std::vector<float> l(kBlock), r(kBlock);

@@ -9,6 +9,7 @@
 
 #include "AudioPriority.h"
 #include "Protocol.h"
+#include "ShmWait.h"
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
 #include "daw/words.h"
@@ -73,9 +74,11 @@ NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move
                 AudioHelper rt(0.5);  // makes sound for the output: its priority and workgroup
                 while (!linkQuit_.load(std::memory_order_relaxed)) {
                     rt.refresh();
+                    const uint32_t bell = warpBell_.load(std::memory_order_acquire);
                     const int did = warp_.work(i, kStreamWorkers);
                     if (did == 2) continue;
-                    std::this_thread::sleep_for(std::chrono::milliseconds(did == 1 ? 2 : 10));
+                    // A new stream (an edit) or a Play rings them: its first blocks start at once, not at the next look.
+                    if (!linkQuit_.load(std::memory_order_relaxed)) shm::waitHere(&warpBell_, bell, did == 1 ? 2000 : 10000);
                 }
             });
     } catch (...) {
@@ -86,6 +89,11 @@ NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move
 
 void NativeEngine::joinWorkers() {
     linkQuit_ = true;
+    linkBell_.fetch_add(1, std::memory_order_seq_cst);
+    shm::wakeHere(&linkBell_);
+    pagerBell_.fetch_add(1, std::memory_order_seq_cst);
+    shm::wakeHere(&pagerBell_);
+    ringWarp();
     if (linkThread_.joinable()) linkThread_.join();
     if (pagerThread_.joinable()) pagerThread_.join();  // ends with linkQuit_ too
     for (auto& t : streamThreads_)
@@ -337,6 +345,7 @@ void NativeEngine::planStreams(Song& song) {
             use.src = src;
             use.sig = sig;
             warp_.set(slot, std::move(plan));
+            ringWarp();
         }
         keepSlots.insert(slot);
         for (daw::ClipPlay* c : w.clips) {
@@ -581,10 +590,16 @@ bool NativeEngine::cued(const std::vector<Use>& uses, int64_t from) {
     return true;
 }
 
+// The pager rests up to `ms`, or until a Play waiting for pages has rung since `seen` (read before it looked).
+void NativeEngine::restPager(uint32_t seen, int ms) {
+    if (!linkQuit_.load(std::memory_order_relaxed)) shm::waitHere(&pagerBell_, seen, uint32_t(ms) * 1000);
+}
+
 void NativeEngine::pager() {
     audio_priority::userInitiated();  // keeps 8 s ahead, never before sound
     std::set<std::pair<Decoded*, int64_t>> want;
     while (!linkQuit_.load(std::memory_order_relaxed)) {
+        const uint32_t bell = pagerBell_.load(std::memory_order_acquire);
         std::vector<Use> uses;
         bool ready = false;  // the pool exists
         {
@@ -598,7 +613,7 @@ void NativeEngine::pager() {
             uint64_t pc = playCmd_.load(std::memory_order_acquire);
             if (cmdOf(pc) == 3) playCmd_.compare_exchange_strong(pc, cmdMake(1, genOf(pc)), std::memory_order_acq_rel);
             reclaimSlots(ready);
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            restPager(bell, 20);
             continue;
         }
         const int64_t pos = position_.load(std::memory_order_relaxed);
@@ -705,7 +720,7 @@ void NativeEngine::pager() {
         // Slots of files no song uses any more go back.
         reclaimSlots(ready);
         if (readFailed) std::this_thread::sleep_for(std::chrono::milliseconds(250));  // not a spin on a failing disk
-        else if (!did) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        else if (!did) restPager(bell, 10);
     }
 }
 
@@ -839,6 +854,11 @@ void NativeEngine::loader() {
     }
 }
 
+void NativeEngine::ringWarp() {
+    warpBell_.fetch_add(1, std::memory_order_release);
+    shm::wakeHere(&warpBell_);
+}
+
 void NativeEngine::play(int64_t from) {
     // A new request: its place and cue time are written while the word says "being set up", so neither the
     // pager nor the audio thread pairs this place with an older request's pages.
@@ -852,6 +872,10 @@ void NativeEngine::play(int64_t from) {
         const bool wait = !pool_.empty() && !cued(uses_, from);
         cueSince_.store(steadyMs(), std::memory_order_relaxed);
         playCmd_.store(cmdMake(wait ? 3 : 1, gen), std::memory_order_release);
+        if (wait) {
+            pagerBell_.fetch_add(1, std::memory_order_release);  // its reads start now, not at its next look
+            shm::wakeHere(&pagerBell_);
+        }
         // Files only: a render that failed isn't made again on every Play.
         for (auto it = failed_.begin(); it != failed_.end();) {
             if (renders_.count(*it)) {
@@ -863,6 +887,7 @@ void NativeEngine::play(int64_t from) {
         }
     }
     wake_.notify_all();
+    ringWarp();  // live warp streams fill from the new place
 }
 void NativeEngine::stop() {
     playCmd_.store(cmdMake(2, playGen_.fetch_add(1, std::memory_order_relaxed) + 1), std::memory_order_release);
@@ -886,6 +911,10 @@ void NativeEngine::setTempo(double bpm, int num, int den) {
 
 namespace {
 constexpr int kBaseHorizon = 14400;  // 300 ms on top of the chain's latency, as the page asks
+// The link thread's longest sleep between rings: playing (a ring missed: a block still goes within 2 ms) and stopped
+// (latencies and the focus looked at 200 times a second, not 1,000).
+constexpr uint32_t kLinkWaitPlayingUs = 2000;
+constexpr uint32_t kLinkWaitUs = 5000;
 constexpr int kMaxHorizon = daw::kBridgeRet - 4 * daw::kBridgeBlock;
 // A lane the person is touching (setFocus): two blocks and a half on top of its latency, about 53 ms at 48 kHz.
 constexpr int kLiveHorizon = 2 * daw::kBridgeBlock + daw::kBridgeBlock / 2;
@@ -918,7 +947,7 @@ void NativeEngine::setLinks(const std::vector<std::pair<int, std::shared_ptr<Cha
         w.sink->engine = this;
         w.sink->link = k;
         std::shared_ptr<Sink> sink = w.sink;
-        chain->setTap(std::make_shared<const Chain::Sender>([sink](std::vector<uint8_t> b) {
+        chain->setTap(std::make_shared<const Chain::Tap>([sink](std::vector<uint8_t>& b) {
             std::lock_guard<std::mutex> sl(sink->m);
             if (sink->engine) sink->engine->receive(sink->link, b);
         }));
@@ -985,7 +1014,12 @@ void NativeEngine::linkThread() {
                 pump(k, *w.chain);
             }
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        // Until render rings (it wrote send blocks) or the wait is over: latencies and the focus are looked at then.
+        const uint32_t seen = linkBell_.load(std::memory_order_seq_cst);
+        linkSleeping_.store(true, std::memory_order_seq_cst);
+        if (!linkQuit_.load(std::memory_order_relaxed) && linkBell_.load(std::memory_order_seq_cst) == seen)
+            shm::waitHere(&linkBell_, seen, playing_.load(std::memory_order_relaxed) ? kLinkWaitPlayingUs : kLinkWaitUs);
+        linkSleeping_.store(false, std::memory_order_relaxed);
     }
 }
 
@@ -1016,12 +1050,9 @@ void NativeEngine::pump(int k, Chain& chain) {
         // An instrument's notes go along (Leo 2026-11-28): the engine's NoteEvent is the bridge's MidiEvent.
         const int events = std::clamp(slot.events, 0, daw::kBridgeEvents);
         h.events = events;
-        std::vector<uint8_t> block(sizeof h + std::size_t(frames) * 2 * sizeof(float) + std::size_t(events) * sizeof(MidiEvent));
-        std::memcpy(block.data(), &h, sizeof h);
-        std::memcpy(block.data() + sizeof h, slot.left, std::size_t(frames) * sizeof(float));
-        std::memcpy(block.data() + sizeof h + std::size_t(frames) * sizeof(float), slot.right, std::size_t(frames) * sizeof(float));
-        if (events) std::memcpy(block.data() + sizeof h + std::size_t(frames) * 2 * sizeof(float), slot.event, std::size_t(events) * sizeof(MidiEvent));
-        chain.push(std::move(block));
+        // Straight into the chain's ring: nothing allocated per block (C++ upgrades pick 2).
+        static_assert(sizeof(daw::NoteEvent) == sizeof(MidiEvent), "the engine's NoteEvent is the bridge's MidiEvent");
+        chain.pushBlock(h, slot.left, slot.right, events ? reinterpret_cast<const MidiEvent*>(slot.event) : nullptr);
     }
     L.sendR.store(r, std::memory_order_release);
 }
@@ -1097,7 +1128,7 @@ NativeEngine::State NativeEngine::take() {
     return st;
 }
 
-void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
+void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NONBLOCKING {
     constexpr int B = daw::Player::kMaxBlock;
     int done = 0;
     // Plug-ins played live while stopped (playLive) wait for their helper process at most half this cycle's time;
@@ -1105,7 +1136,9 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
     int64_t liveDeadline = 0;
     {
         const auto half = std::chrono::nanoseconds(int64_t(5e8 * double(std::max(frames, B)) / kRate));
+        DAW_RT_TRUSTED_BEGIN  // reads the clock: no lock, no allocation
         liveDeadline = std::chrono::duration_cast<std::chrono::nanoseconds>((std::chrono::steady_clock::now() + half).time_since_epoch()).count();
+        DAW_RT_TRUSTED_END
     }
     // What's left of the last block first.
     while (done < frames && leftAt_ < leftN_) {
@@ -1180,8 +1213,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
             }
         }
         warp_.transport(transport_.position, transport_.playing);
-        static const daw::Snapshot kEmpty;
-        const daw::Snapshot& s = current_ ? current_->snapshot : kEmpty;
+        const daw::Snapshot& s = current_ ? current_->snapshot : empty_;
         float peaks[daw::kMaxTracks];
         float master = 0.0f;
         // This block's take and monitoring, each read once: what they say holds for the whole block, and the
@@ -1326,6 +1358,15 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
         position_.store(transport_.position, std::memory_order_relaxed);
         recAck_.store(recWord, std::memory_order_release);  // this block is done with the take it began under
         monAck_.store(mon->gen, std::memory_order_release);
+    }
+    // The link thread takes this cycle's send blocks to the plug-in chains now (pump), not at its next look.
+    if (transport_.playing) {
+        linkBell_.fetch_add(1, std::memory_order_seq_cst);
+        if (linkSleeping_.load(std::memory_order_seq_cst)) {
+            DAW_RT_TRUSTED_BEGIN  // one wake (futex / __ulock / WakeByAddress) a cycle at most, only while it sleeps
+            shm::wakeHere(&linkBell_);
+            DAW_RT_TRUSTED_END
+        }
     }
     // Calibrate's click (rec 18): from this cycle's first frame, heard at `host`.
     if (frames > 0)

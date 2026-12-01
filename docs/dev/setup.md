@@ -194,7 +194,7 @@ RELAY_BIN=services/target/debug/relay BRIDGE_BIN=build-bridge/daw-bridge-headles
 # version.json turn away; no services needed. Optional screenshot folder.
 cd web && node scripts/update-e2e.mjs http://localhost:4173/
 
-# DAWproject import and export: reader and writer on their own, then end to end in the app
+# DAWproject import and export: reader and writer on their own, then the import end to end in the app
 # (a second browser, one undo)
 cd web && node scripts/dawproject-test.mjs
 RELAY_BIN=services/target/debug/relay node web/scripts/dawproject-e2e.mjs http://localhost:4173/

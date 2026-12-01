@@ -1,5 +1,6 @@
 // To Share made in the app (core/ShareVideo.h) with AVFoundation: AVAssetReader decodes the picture (BGRA) and
-// the mix (float), Core Graphics scales each frame and draws the burn-in, AVAssetWriter encodes H.264 (the Mac's
+// the mix (float), the GPU (Core Image on Metal, mac/Gpu.h) scales each frame and lays the burn-in on it (Core
+// Graphics on the CPU with TOGEDA_CUT_CPU=1, as before), AVAssetWriter encodes H.264 (the Mac's
 // hardware encoder) and AAC at 256 kbps into an .mp4. The page's worker (web/src/arrange/video-worker.ts share)
 // is the reference for what goes where: frame N of the file is frame first + N of the picture, at exact frame
 // times; a frame the file skips repeats the one before; keyframes every two seconds; the burn-in white on a
@@ -8,6 +9,7 @@
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
 
+#include "Gpu.h"
 #include "ShareVideoMac.h"
 
 #include <algorithm>
@@ -75,7 +77,8 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
         vread.timeRange = CMTimeRangeMake(CMTimeMaximum(kCMTimeZero, from), kCMTimePositiveInfinity);
         AVAssetReaderTrackOutput* vout = [AVAssetReaderTrackOutput
             assetReaderTrackOutputWithTrack:vtrack
-                             outputSettings:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)}];
+                             outputSettings:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+                                              (id)kCVPixelBufferIOSurfacePropertiesKey : @{}, (id)kCVPixelBufferMetalCompatibilityKey : @YES}];
         vout.alwaysCopiesSampleData = NO;
         [vread addOutput:vout];
         AVAssetReader* aread = withAudio ? [AVAssetReader assetReaderWithAsset:mix error:&e] : nil;
@@ -110,6 +113,8 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
                                            (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
                                            (id)kCVPixelBufferWidthKey : @(j.w),
                                            (id)kCVPixelBufferHeightKey : @(j.h),
+                                           (id)kCVPixelBufferIOSurfacePropertiesKey : @{},
+                                           (id)kCVPixelBufferMetalCompatibilityKey : @YES,
                                        }];
         AudioChannelLayout stereo{};
         stereo.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo;
@@ -146,9 +151,40 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
             CFRelease(line);
             burn.boxH = std::round(burn.px * 1.5);
         }
+        // On the GPU: the newest decoded frame, scaled into each slot, the burn-in drawn small and laid on it.
+        const bool gpu = !gpuOff();
+        CVPixelBufferRef now = nullptr;
         const auto cleanup = [&] {
             CGContextRelease(pic);
             CGColorSpaceRelease(space);
+            if (now) CVPixelBufferRelease(now);
+        };
+        const auto gpuSlot = [&](CVPixelBufferRef px, int64_t at) {
+            @autoreleasepool {
+                CIImage* im = [CIImage imageWithCVPixelBuffer:now options:@{kCIImageColorSpace : (__bridge id)space}];
+                const CGRect e = im.extent;
+                if (e.size.width != double(w) || e.size.height != double(h))
+                    im = [im imageByApplyingTransform:CGAffineTransformMakeScale(double(w) / e.size.width, double(h) / e.size.height)
+                                 highQualityDownsample:YES];
+                im = [im imageByCroppingToRect:CGRectMake(0, 0, w, h)];
+                if (j.burn) {
+                    const double x = std::round((double(w) - burn.boxW) / 2), margin = std::round(burn.px * 0.8);
+                    const double y = j.top ? double(h) - margin - burn.boxH : margin;
+                    const size_t bw = size_t(burn.boxW), bh = size_t(burn.boxH);
+                    CGContextRef b = CGBitmapContextCreate(nullptr, bw, bh, 8, 0, space, bgra);
+                    CGContextSetRGBFillColor(b, 0, 0, 0, 0.75);
+                    CGContextFillRect(b, CGRectMake(0, 0, bw, bh));
+                    drawText(b, timecode(j.tcStart + at, j.fps, j.df), burn.font, double(bw) / 2, double(bh) / 2);
+                    CGImageRef bi = CGBitmapContextCreateImage(b);
+                    CGContextRelease(b);
+                    if (bi) {
+                        CIImage* box = [[CIImage imageWithCGImage:bi] imageByApplyingTransform:CGAffineTransformMakeTranslation(x, y)];
+                        CGImageRelease(bi);
+                        im = [box imageByApplyingFilter:@"CISourceOverCompositing" withInputParameters:@{kCIInputBackgroundImageKey : im}];
+                    }
+                }
+                gpuRender(px, im, double(w), double(h));
+            }
         };
 
         int64_t made = 0;
@@ -185,6 +221,9 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
                 failed = "the Mac ran out of video memory";
                 return false;
             }
+            if (gpu) {
+                gpuSlot(px, at);
+            } else {
             CVPixelBufferLockBaseAddress(px, 0);
             CGContextRef g = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(px), w, h, 8, CVPixelBufferGetBytesPerRow(px), space, bgra);
             CGImageRef img = CGBitmapContextCreateImage(pic);
@@ -200,6 +239,7 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
             }
             CGContextRelease(g);
             CVPixelBufferUnlockBaseAddress(px, 0);
+            }
             const BOOL ok = [adaptor appendPixelBuffer:px withPresentationTime:frameTime(at, j.fps)];
             CVPixelBufferRelease(px);
             if (!ok) failed = "the video encoder stopped";
@@ -232,7 +272,11 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
             }
             if (have && !late)
                 while (made < n && made < count && slot(made)) ++made;
-            // This frame, scaled into the picture.
+            // This frame, scaled into the picture (on the GPU: kept, scaled as each slot is made).
+            if (gpu) {
+                if (now) CVPixelBufferRelease(now);
+                now = CVPixelBufferRetain(image);
+            } else {
             CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
             CGContextRef src = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(image), CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image), 8,
                                                      CVPixelBufferGetBytesPerRow(image), space, bgra);
@@ -241,6 +285,7 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
             CGImageRelease(img);
             CGContextRelease(src);
             CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
+            }
             CFRelease(s);
             have = true;
             if (late) continue;

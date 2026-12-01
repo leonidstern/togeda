@@ -44,6 +44,7 @@ mod ffi {
         pub fn togeda_engine_port(engine: *const TogedaEngine) -> c_int;
         pub fn togeda_engine_offer_file(engine: *mut TogedaEngine, path: *const c_char);
         pub fn togeda_engine_uploads_pending(engine: *mut TogedaEngine) -> c_int;
+        pub fn togeda_engine_set_plugin_keys(engine: *mut TogedaEngine, combos: *const *const c_char, count: c_int);
         pub fn togeda_engine_stop(engine: *mut TogedaEngine);
     }
 }
@@ -59,6 +60,9 @@ pub enum Event {
     Opened,
     /// The open song's folder (File › Open Recent and the Dock menu note its .togeda).
     SongFolder(PathBuf),
+    /// One of Togeda's keys pressed in a plug-in's window (`set_plugin_keys`), in bridge/src/mac/Keys.h's words
+    /// ("Mod+Shift+Z", "Space"); `repeat` while it's held.
+    Key { combo: String, repeat: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -171,6 +175,7 @@ unsafe extern "C" fn on_event(ctx: *mut c_void, kind: *const c_char, text: *cons
     match kind.as_ref() {
         "opened" => sink(Event::Opened),
         "songFolder" if !text.is_empty() => sink(Event::SongFolder(text.into())),
+        "key" | "keyRepeat" if !text.is_empty() => sink(Event::Key { combo: text, repeat: kind == "keyRepeat" }),
         _ => {}
     }
 }
@@ -221,6 +226,13 @@ impl Engine {
     pub fn offer_file(&self, path: &Path) {
         let p = cpath(path);
         unsafe { ffi::togeda_engine_offer_file(self.raw, p.as_ptr()) }
+    }
+
+    /// The keys a plug-in's window hands back to the editor (`Event::Key`); the rest stay the plug-in's.
+    pub fn set_plugin_keys(&self, combos: &[&str]) {
+        let owned: Vec<CString> = combos.iter().map(|c| CString::new(*c).unwrap_or_default()).collect();
+        let ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
+        unsafe { ffi::togeda_engine_set_plugin_keys(self.raw, ptrs.as_ptr(), ptrs.len() as c_int) }
     }
 
     /// Files still uploading, for the Quit question (they go on next time).

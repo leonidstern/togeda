@@ -651,6 +651,24 @@ follow, add one line here in the same PR.
   Copy is uploaded only when the owner chooses it from the track menu (never
   prompted right after Add Video). Review links: reviewers only comment, no
   approvals.
+- Agent video (Leo 2026-12-01, "do recs" 1-5 on the video page, then the After Effects list 1-7 and diff; page
+  1n1U4YKRFgJAHCG3Zq2Wcb): the picture can be a cut list (code kind `cut`, `.cut` JSON kept like .svg/.html;
+  arrange/cutList.ts) played live in the window from Picture/ (proxies in Picture/Proxies), titles and motion drawn
+  natively (text by letter/word/line, boxes, shapes with draw-on, images, blur/glow/grade/LUT/vignette, blend modes,
+  masks, track mattes, keys with easing, values following the mix); agents look at stills, sheets, strips and
+  `describe` instead of renders, and export renders once on the Mac, kept per stretch (`togeda video`,
+  togeda-picture --cut, mac/CutRender.mm). Not taken: precomps (later), expressions, 3D and particles, Remotion,
+  ffmpeg, AI clips. Next picks (Leo 2026-12-01, "1,3,4,5"): Export Video › To Share of a cut list made in the Mac app
+  (whole list, kept per stretch), pins on its frame name the layer or shot under them, `video shots` for raw
+  footage, cutting to bars, beats and cues (`grid`, `snap`, `fit`). Not taken: live loop with Before/After (2), shot
+  sound (6), title packs (7), two cuts (8), captions (9).
+  Played natively (Leo 2026-12-01, "do it now web leaves app soon"): `CutLive` in mac/CutRender.mm (AVPlayer for the
+  shots, the same layer drawing as the export, CVPixelBuffer frames on the engine's clock) for the GPUI app's picture
+  through `togeda_engine_cut_*`; the web view's cutPlayer.ts stays until the web view goes. Drawn on the GPU (Leo
+  2026-12-01, "1"): live and export composite the layers with Core Image on Metal, each layer rasterized once, up to 4K
+  live; `TOGEDA_CUT_CPU=1` keeps the Core Graphics path to compare. Then (Leo "go" on recs 1-3): To Share and agents'
+  stills and sheets on the GPU too, and plain picture files play through the same player (`togeda_engine_cut_video`)
+  for the native app's picture.
 - Picture pins and formats (Leo 2026-11-29, "do recs" 1-6, 8, 9, 11, 12,
   14-17, 20 on the picture pins page): Pin in the picture window comments on a
   point or box of a frame (anchor piece `spot`, parts of the picture; only its
@@ -706,7 +724,8 @@ follow, add one line here in the same PR.
   Apple's web view inside Togeda Bridge, not Electron (Electron ships LGPL
   FFmpeg); one app named Togeda (the web build adds about 6 MB zipped), the
   web build inside it served from 127.0.0.1:47801, paired by itself, Google
-  sign-in in Apple's sheet, updates through Sparkle with the bar's Restart,
+  sign-in on the web (Leo 2026-12-01, "move sign in to the web only", pick 1: the person's browser, then
+  studio.togeda.app/signed-in hands the code to the app, which keeps the session), updates through Sparkle with the bar's Restart,
   the browser engine. Songs in a folder (rec 3, first version): the window
   copies the open song to ~/Music/Togeda/<Song name>/ (the song file,
   Audio Files, Bounced Files, Backups: newest 10, one per 5 min); a copy only,
@@ -1027,6 +1046,8 @@ follow, add one line here in the same PR.
   `compare --deep` adds sections, arrangement, groove, low end and harmony,
   `match` an Apple AUNBandEQ from the band gaps, `ab` level-matched clips.
   Genre targets (compare 8) not built: no measured references.
+  Fingerprints decode only the 2 minutes they read (Leo 2026-12-01, "do recs" after the timing: mp3 seek table, Apple's
+  decoder for m4a; Ableton's locked pack AIFCs stay unread); audio work stays off the GPU (the math is ~0.2 s a song; real-time audio never). Every togeda-render command reads m4a/CAF through Apple's decoder too (Leo "give"); those that read a whole song still decode all of it.
 - Taste ear (Leo 2026-11-28, "do recs as well", recs 1-5): `togeda listen`
   (listening notes, monotony, transitions), taste profiles in
   ~/.togeda/taste (measurements only; links as below under Headless), and a local fit of Keep/Revert (and Keep Take rows from before 2026-11-29) that ranks agents' ideas
@@ -1102,15 +1123,21 @@ follow, add one line here in the same PR.
   bars and `--beats`, `loop --in … --save …` (a loop library of WAVs). Not
   taken: overlap-add seams, a self-similarity map, a bars-only read, beat
   warp markers, Find Loops in the app (mockups first), learning picks.
+- Clip trim (Leo 2026-12-01, "do it" on recs 1, 2, 3, 6 of the clip trim page, "what clip features can be
+  removed now with more agentic flow?"): Find Loop… left the app (agents: `togeda loop`), Remove Gaps… and
+  Quantize Clip Starts to Grid are gone; every other clip feature stays (Pro Tools/Logic users do them by hand).
+  Not taken: Combine into Kit agent only (4), Clip FX without versions (5). Round 2 (Leo 2026-12-01, "do it" on
+  recs 7, 8, 11): DAWproject export is agents' only (`togeda export --dawproject`; import stays) and the piano
+  roll's Notes tab has no Repeats or Plays (`togeda notes` writes `op`; the roll still draws them); the rest of
+  Export stays. Not taken: dropping Tail "2 s" (9), M4A copy agent only (10).
 - Sample cutting (Leo 2026-11-30, "do recs" on the sample cutting page): Separate
   Clip › At Transients / On Grid (clip and range menus, Edit menu; cuts just
   before each hit, `PRE_HIT`, nothing moves), hits fixed by hand in Quantize
   Audio (click a yellow line removes, Option-click adds; Separate there cuts
-  without moving), Find Loop… in the clip menu (the `loop` list, Listen, Make
-  Loop through `loopPlace.ts`), and the CLI's split --hits/--every, hits, trim,
+  without moving), and the CLI's split --hits/--every, hits, trim,
   heal, cut, normalize, reverse, consolidate (web/src/arrange/cutting.ts).
   Side sheets (`Sheet side`) are non-modal so the timeline stays clickable.
-  Find Loop folds a loop played again into one row (`also`, ALIKE 0.8). Drum
+  `togeda loop` folds a loop played again into one row (`also`, ALIKE 0.8). Drum
   kits (pick 5): Slice to MIDI Track (At Transients, On Grid, New Drum Kit
   from Clips; Mac window only) and `togeda kit` put WAV slices in Apple's
   AUSampler on a new MIDI track (keys 36-120, notes as long as their slices,
@@ -1280,6 +1307,14 @@ follow, add one line here in the same PR.
   CanvasKit and loro-crdt stay Wasm (timeline drawing and the data layer; a native Loro would make every editor read
   a round trip: Leo kept it, 2026-11-30). GPUI spike (spike/gpui, "lets try"): a native editor is only measured, not
   decided.
+- The Mac shell (Leo 2026-12-01, "rewrite", "do recs" 1-7, "do it" on 9, "use apple macos app gudelines"): one
+  process, the GPUI editor with the C++ engine in it (bridge/src/embed, editor/engine) and a thin Swift shell
+  (editor/macshell: Quit question, Open Recent, Dock menu, links, Sparkle); editor/app/macos/bundle.sh builds
+  Togeda.app (`--dev`: Togeda Dev beside the installed one, signed with the Mac's own identity so macOS keeps its
+  answers). The shell follows Apple's HIG, the editor's drawing the design system. The toolbar is the title bar
+  (window buttons inside it). Plug-in windows float above the editor, hide behind other apps and hand Togeda's keys
+  back (native.rs PLUGIN_KEYS). GPUI needs gpui_platform's `font-kit` feature on a Mac, else no text draws. A Mac
+  output with inputs (an interface) makes macOS ask for the microphone once: expected.
 - The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
   teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
   `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),
@@ -1381,6 +1416,14 @@ auto-numbered split names, and pencil waveform repair.
 - Every Bridge-to-page message needs a Zod schema in
   `web/src/arrange/bridge/messages.ts` or the page drops it.
 - Never stretch or scan plug-ins on a real-time or main thread.
+- Real-time code is marked `DAW_NONBLOCKING` (engine/include/daw/rt.h, Leo 2026-12-01, "do recs" 1-4 on the
+  C++ features page): Clang 20+ builds with `-Wfunction-effects` flag a lock, allocation or wait inside it; a new
+  function the audio thread calls gets the mark too, and a call that is safe on purpose sits between
+  `DAW_RT_TRUSTED_BEGIN/END` with a comment why. Blocks reach plug-in chains through a ring the chain's
+  thread reads without a lock (producers share a mutex; a full ring drops a live block, a print waits; the native
+  engine's `Chain::pushBlock` allocates nothing per block, the page's `push` still does); the FFT (ours and Signalsmith's) is Accelerate's vDSP on a Mac; the
+  Bridge core builds with precompiled headers (single-arch builds). Native's link thread, disk pager and warp
+  workers wait on a bell (`shm::waitHere`) that render, Play or a new stream rings, never a bare sleep poll.
 - Performance recs 10, 11 and 14 (Leo 2026-10-29, "do recs"): Bridge lanes
   share one catch-up budget per quantum (`BridgeStreams::kCatchUp`) and a
   loop change restarts a stream only when the audio sent can't follow; a
@@ -1476,6 +1519,12 @@ auto-numbered split names, and pencil waveform repair.
   that needs an off-screen header or slot scrolls to it or reads the model,
   never the page. Session View's reads cache on `model.sessionStamp()`, so a
   track edit doesn't re-read every Session clip. A track header redraws only when its `rowSig` (Headers.tsx) changes: anything new a header reads goes into it; Project Audio's list caches on `model.audioStamp()`. Session View is built hidden once the page is idle and nothing plays, so the first Tab only shows it; `ctx.others()` is read once per task.
+- The web view goes from the Mac app (Leo 2026-12-01, "removing webview"): what the page keeps between launches
+  (projects on this Mac, the sign-in session, per-person settings) goes through `appState` (web/src/appState.ts),
+  never `localStorage` directly; in the Mac window the app keeps it in app-state.json (bridge core/AppState.h) for
+  the native editor too, elsewhere it is localStorage. What it keeps to work offline (presets, settings, voice notes,
+  the outbox, pending uploads) goes through web/src/kept.ts, never its own IndexedDB (app: Kept/, core/KeptStore.h);
+  each project's docs are handed to the app as working copies (Docs/, core/DocStore.h, docs/dev/doc-store.md).
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never

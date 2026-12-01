@@ -1,7 +1,9 @@
 // Decoders for ENG-54's R1 list: WAV (incl. RF64, extensible, float), AIFF
 // and AIFC (uncompressed), FLAC, MP3. dr_libs does the format work; this file
 // sniffs the format, applies the ENG-57 limits and reads BWF time (ENG-55).
+#include <algorithm>
 #include <cstring>
+#include <vector>
 
 #define DR_WAV_IMPLEMENTATION
 #define DR_WAV_NO_STDIO
@@ -132,10 +134,24 @@ public:
     size_t read(float* out, size_t frames) override {
         return size_t(drmp3_read_pcm_frames_f32(&mp3_, frames, out));
     }
+    // dr_mp3 alone seeks by decoding every frame before the target (a 2-hour file's 15% mark took seconds). A seek
+    // table first, from the frame headers only (no decoding, about a point every 5 s), so a seek decodes a few frames.
+    bool seekFrame(uint64_t frame) override {
+        if (!tabled_) {
+            tabled_ = true;
+            drmp3_uint32 n = drmp3_uint32(std::clamp<uint64_t>(info_.frames / (uint64_t(info_.rate) * 5), 1, 4096));
+            seek_.resize(n);
+            if (drmp3_calculate_seek_points(&mp3_, &n, seek_.data()) && n > 0) seek_.resize(n), drmp3_bind_seek_table(&mp3_, n, seek_.data());
+            else seek_.clear();
+        }
+        return drmp3_seek_to_pcm_frame(&mp3_, frame) == DRMP3_TRUE;
+    }
 
 private:
     drmp3 mp3_{};
     bool open_ = false;
+    bool tabled_ = false;
+    std::vector<drmp3_seek_point> seek_;  // bound to mp3_: lives as long as it
 };
 
 Format sniff(const uint8_t* h, size_t n) {

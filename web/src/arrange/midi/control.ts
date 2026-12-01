@@ -14,6 +14,7 @@ import { supabase, devUser } from "../../account";
 import { decode, detectKnob, encode, relStep, sameSrc, srcText, type KnobMode, type Src } from "./decode";
 import { target, type MidiHost, type Target } from "./targets";
 import { QUIET } from "../undo";
+import { appState } from "../../appState";
 
 export type Takeover = "pickup" | "scale" | "none";
 export type Mapping = {
@@ -334,7 +335,7 @@ export class MidiControl {
       const { data } = await sb.auth.getUser();
       raw = (data.user?.user_metadata as { togedaMidi?: string } | undefined)?.togedaMidi ?? "";
     }
-    if (!raw) try { raw = localStorage.getItem(GLOBAL_STORE) ?? ""; } catch { /* private window */ }
+    if (!raw) try { raw = appState.getItem(GLOBAL_STORE) ?? ""; } catch { /* private window */ }
     // Mapped while this loaded: keep those too.
     this.globals = [...parse(raw).filter((g) => !this.globals.some((x) => sameSrc(x.src, g.src) || x.target === g.target)), ...this.globals];
     this.onChange();
@@ -344,7 +345,7 @@ export class MidiControl {
     this.onChange();
     if (global) {
       const raw = JSON.stringify(this.globals);
-      try { localStorage.setItem(GLOBAL_STORE, raw); } catch { /* private window */ }
+      try { appState.setItem(GLOBAL_STORE, raw); } catch { /* private window */ }
       const sb = devUser() ? null : supabase();
       if (sb) void sb.auth.updateUser({ data: { togedaMidi: raw } });
       return;

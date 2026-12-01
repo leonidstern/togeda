@@ -8,13 +8,14 @@
 import { api } from "../../account";
 import type { Param, PluginInfo } from "./client";
 import { BRIDGE_TITLE } from "./name";
+import { appState } from "../../appState";
 
 const OFF = "togeda.pluginCatalog.off", SENT = "togeda.pluginCatalog.sent", TOLD = "togeda.pluginCatalog.told";
 const BATCH = 20;
 
-const get = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+const get = (k: string) => { try { return appState.getItem(k); } catch { return null; } };
 const put = (k: string, v: string | null) => {
-  try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* private window: send again next time */ }
+  try { if (v === null) appState.removeItem(k); else appState.setItem(k, v); } catch { /* private window: send again next time */ }
 };
 
 // A switch turned off on this page stays off here even when the browser can't save it.

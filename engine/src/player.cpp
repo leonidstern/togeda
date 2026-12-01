@@ -20,7 +20,7 @@ float shape(FadeShape s, float curve, float x) {
 
 }  // namespace
 
-int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out, int max, bool chase) {
+int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out, int max, bool chase) DAW_NONBLOCKING {
     if ((s.notes.empty() && s.ctrls.empty()) || max <= 0) return 0;
     const int64_t end = pos + frames;
     int n = 0;
@@ -80,7 +80,7 @@ int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out
 }
 
 
-void soundingPitches(const Snapshot& s, int t, int64_t pos, uint64_t bits[2]) {
+void soundingPitches(const Snapshot& s, int t, int64_t pos, uint64_t bits[2]) DAW_NONBLOCKING {
     bits[0] = bits[1] = 0;
     if (s.notes.empty()) return;
     auto it = std::lower_bound(s.notes.begin(), s.notes.end(), t, [](const NotePlay& n, int track) { return n.track < track; });
@@ -279,7 +279,7 @@ void renderNotes(const Snapshot& s, int t, int64_t pos, int frames, float* tl, f
 // (clips above hide it), its samples, then one multiply-add. The per-sample
 // version branched on all of these for every frame (Ardour comparison
 // 2026-10-29: 5.5x a plain mix loop).
-void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int frames, float* tl, float* tr) {
+void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int frames, float* tl, float* tr) DAW_NONBLOCKING {
     constexpr int N = Player::kMaxBlock;
     bool covered[N];
     uint8_t crossed[N];  // crossfade edges heard at this frame so far
@@ -399,7 +399,7 @@ void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int fram
 
 uint32_t Player::takeDiskMisses() { return gDiskMisses.exchange(0, std::memory_order_relaxed); }
 
-void Player::renderDry(const Snapshot& s, int track, int64_t pos, float* outL, float* outR, int frames) {
+void Player::renderDry(const Snapshot& s, int track, int64_t pos, float* outL, float* outR, int frames) DAW_NONBLOCKING {
     frames = std::clamp(frames, 0, kMaxBlock);
     const auto first = std::lower_bound(s.clips.begin(), s.clips.end(), track,
                                         [](const ClipPlay& c, int t) { return c.track < t; });
@@ -642,7 +642,7 @@ void prepareRouting(Snapshot& s) {
 
 void Player::route(const Snapshot& s, int64_t pos, int frames, const float* const* ext, int extOffset,
                    int target, RouteBuffers& rb, float* outL, float* outR, float* trackPeaks, int tap,
-                   float* tapL, float* tapR, TrackSmooth* sm, const LiveControls* lv) {
+                   float* tapL, float* tapR, TrackSmooth* sm, const LiveControls* lv) DAW_NONBLOCKING {
     const bool mix = target < 0;
     const float alpha = 1.0f - std::exp(-float(frames) / kSmoothFrames);
     const int n = std::min(int(s.tracks.size()), int(s.receives.size()));  // 0 before prepare()
@@ -790,13 +790,13 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
 }
 
 void Player::renderInput(const Snapshot& s, int track, int64_t pos, float* outL, float* outR, int frames,
-                         RouteBuffers& rb, const float* const* ext, TrackSmooth* sm, const LiveControls* lv) {
+                         RouteBuffers& rb, const float* const* ext, TrackSmooth* sm, const LiveControls* lv) DAW_NONBLOCKING {
     frames = std::clamp(frames, 0, kMaxBlock);
     route(s, pos, frames, ext, 0, std::max(0, track), rb, outL, outR, nullptr, -1, nullptr, nullptr, sm, lv);
 }
 
 void Player::renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames, RouteBuffers& rb,
-                       const float* const* ext, float* trackPeaks, TrackSmooth* sm, const LiveControls* lv) {
+                       const float* const* ext, float* trackPeaks, TrackSmooth* sm, const LiveControls* lv) DAW_NONBLOCKING {
     frames = std::clamp(frames, 0, kMaxBlock);
     std::fill(outL, outL + frames, 0.0f);
     std::fill(outR, outR + frames, 0.0f);
@@ -888,7 +888,7 @@ bool sameUnder(const Snapshot& a, const Snapshot& b, int64_t lo, int64_t hi) {
 }
 }  // namespace
 
-void Player::swapped(const Snapshot& old, const Snapshot& now) {
+void Player::swapped(const Snapshot& old, const Snapshot& now) DAW_NONBLOCKING {
     xfSnap_ = nullptr;
     if (!declick || !was_ || old.tracks.size() != now.tracks.size()) return;  // other tracks: other plug-in audio
     for (std::size_t i = 0; i < now.tracks.size(); ++i)
@@ -898,7 +898,7 @@ void Player::swapped(const Snapshot& old, const Snapshot& now) {
     xfLeft_ = kDeclick;
 }
 
-void Player::fade(const Snapshot& s, float* outL, float* outR, int frames) {
+void Player::fade(const Snapshot& s, float* outL, float* outR, int frames) DAW_NONBLOCKING {
     const int n = std::min(frames, fadeLeft_);
     if (n <= 0) return;
     float oL[kMaxBlock], oR[kMaxBlock];
@@ -912,7 +912,7 @@ void Player::fade(const Snapshot& s, float* outL, float* outR, int frames) {
     oldPos_ += n;
 }
 
-void Player::hold(const Snapshot& s, float* outL, float* outR, int frames) {
+void Player::hold(const Snapshot& s, float* outL, float* outR, int frames) DAW_NONBLOCKING {
     frames = std::clamp(frames, 0, kMaxBlock);
     std::fill(outL, outL + frames, 0.0f);
     std::fill(outR, outR + frames, 0.0f);
@@ -929,7 +929,7 @@ void Player::hold(const Snapshot& s, float* outL, float* outR, int frames) {
 
 void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, int frames,
                      float* trackPeaks, float& masterPeak, const float* const* ext, int tap, float* tapOut,
-                     const float* masterExt, const float* masterPeaks) {
+                     const float* masterExt, const float* masterPeaks) DAW_NONBLOCKING {
     frames = std::clamp(frames, 0, kMaxBlock);
     std::fill(outL, outL + frames, 0.0f);
     std::fill(outR, outR + frames, 0.0f);

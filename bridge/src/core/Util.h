@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "daw/rt.h"
+
 namespace bridge {
 
 namespace fs = std::filesystem;
@@ -86,7 +88,7 @@ bool base64Decode(const std::string& s, std::vector<uint8_t>& out);
 std::string hex(const uint8_t* data, size_t n);
 
 // Seconds since the epoch, and a monotonic clock in milliseconds.
-double nowMs();
+double nowMs() DAW_NONBLOCKING;  // the steady clock, in ms (audio threads too)
 // CPU time the calling thread has used, in milliseconds (not time spent waiting).
 double threadCpuMs();
 // CPU time of the whole process, in ms.

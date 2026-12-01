@@ -162,6 +162,10 @@ add_library(daw_bridge_core STATIC
   src/core/RemoteHost.cpp
   src/core/ShmWait.cpp
   src/core/SongFolders.cpp
+  src/core/AppState.cpp
+  src/core/SignIn.cpp
+  src/core/DocStore.cpp
+  src/core/KeptStore.cpp
   src/core/Zip.cpp
   src/core/PictureRead.cpp
   src/core/Uploads.cpp
@@ -186,6 +190,16 @@ if(WIN32)
   target_sources(daw_bridge_core PRIVATE src/core/NativeOutWasapi.cpp)
 endif()
 target_compile_options(daw_bridge_core PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W3,-Wall;-Wextra>")
+if(DAW_HAS_FUNCTION_EFFECTS)  # engine/CMakeLists.txt checked it: the real-time checks of daw/rt.h
+  target_compile_options(daw_bridge_core PRIVATE -Wfunction-effects -Wno-perf-constraint-implies-noexcept)
+endif()
+# The headers nearly every file reads, parsed once (Leo 2026-12-01, C++ upgrades pick 4): 25% less compile CPU
+# for the core. Left out of universal builds (two -arch flags), where a precompiled header can't be shared.
+list(LENGTH CMAKE_OSX_ARCHITECTURES daw_archs)
+if(daw_archs LESS_EQUAL 1)
+  target_precompile_headers(daw_bridge_core PRIVATE <algorithm> <atomic> <chrono> <filesystem> <functional> <map>
+    <memory> <mutex> <sstream> <string> <thread> <vector> <nlohmann/json.hpp>)
+endif()
 # Updates (Sparkle on macOS, win/Updater.cpp on Windows) are checked only by
 # builds with the public key; CI derives it from the SPARKLE_PRIVATE_KEY secret.
 set(DAW_BRIDGE_ED_KEY "" CACHE STRING "Update signing public key, base64 (Sparkle's SUPublicEDKey)")
@@ -205,6 +219,14 @@ add_executable(remote-host-test tests/remote-host-test.cpp)
 target_link_libraries(remote-host-test PRIVATE daw_bridge_core)
 add_executable(uploads-test tests/uploads-test.cpp)
 target_link_libraries(uploads-test PRIVATE daw_bridge_core)
+add_executable(app-state-test tests/app-state-test.cpp)
+target_link_libraries(app-state-test PRIVATE daw_bridge_core)
+add_executable(sign-in-test tests/sign-in-test.cpp)
+target_link_libraries(sign-in-test PRIVATE daw_bridge_core)
+add_executable(doc-store-test tests/doc-store-test.cpp)
+target_link_libraries(doc-store-test PRIVATE daw_bridge_core)
+add_executable(kept-store-test tests/kept-store-test.cpp)
+target_link_libraries(kept-store-test PRIVATE daw_bridge_core)
 add_executable(library-test tests/library-test.cpp)
 target_link_libraries(library-test PRIVATE daw_bridge_core)
 if(NOT WIN32)
@@ -230,11 +252,14 @@ endif()
 if(APPLE)
   # Cuts and fingerprints by the app's own code (core/PictureRead.cpp over mac/ReadPicture.mm), so `togeda conform`
   # and the window's Conform see the same cuts.
-  add_executable(togeda-picture src/tools/togeda-picture.mm src/core/PictureRead.cpp src/core/Util.cpp src/mac/ReadPicture.mm)
+  # A cut list's picture too (mac/CutRender.mm: stills, sheets, brightness, proxies, the cached export).
+  add_executable(togeda-picture src/tools/togeda-picture.mm src/core/PictureRead.cpp src/core/Util.cpp src/mac/ReadPicture.mm
+    src/mac/CutRender.mm src/mac/ShareVideo.mm)
   target_include_directories(togeda-picture PRIVATE src/core src/mac)
   target_compile_options(togeda-picture PRIVATE -fobjc-arc)
-  target_link_libraries(togeda-picture PRIVATE mbedcrypto "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
-    "-framework ImageIO" "-framework CoreGraphics" "-framework UniformTypeIdentifiers")
+  target_link_libraries(togeda-picture PRIVATE mbedcrypto nlohmann_json::nlohmann_json "-framework Foundation" "-framework AVFoundation"
+    "-framework CoreMedia" "-framework CoreVideo" "-framework ImageIO" "-framework CoreGraphics" "-framework UniformTypeIdentifiers"
+    "-framework CoreText" "-framework CoreImage" "-framework VideoToolbox" "-framework QuartzCore" "-framework Metal" "-framework AppKit")
 endif()
 # togeda-listen: a song at a link (YouTube, SoundCloud, Bandcamp) heard in a hidden web view, this app's own sound
 # taken with ScreenCaptureKit, for taste profiles (Mac, macOS 13+; togeda.ts taste add <link>). Nothing is downloaded.
@@ -250,12 +275,17 @@ if(NOT WIN32)
   # Native playback under load, old priorities vs real time and workgroups (not in CI: it takes the whole machine).
   add_executable(native-load-bench tests/native-load-bench.cpp)
   target_link_libraries(native-load-bench PRIVATE daw_bridge_core)
+  # A block into a plug-in chain and back: time and heap allocations (C++ upgrades pick 2; not in CI).
+  add_executable(chain-handoff-bench tests/chain-handoff-bench.cpp)
+  target_link_libraries(chain-handoff-bench PRIVATE daw_bridge_core)
 endif()
 if(UNIX AND NOT APPLE)
   target_link_libraries(daw_bridge_core PUBLIC rt)  # shm_open (plug-ins in their own process, core/RemoteHost.cpp)
 endif()
 if(WIN32)
-  target_link_libraries(daw_bridge_core PUBLIC ws2_32 ole32 avrt)  # avrt: MMCSS for chain threads and the output (core/Realtime.cpp, NativeOutWasapi.cpp)
+  # avrt: MMCSS for chain threads and the output (core/Realtime.cpp, NativeOutWasapi.cpp); synchronization:
+  # WaitOnAddress, a chain's thread waiting for blocks (core/ShmWait.cpp)
+  target_link_libraries(daw_bridge_core PUBLIC ws2_32 ole32 avrt synchronization)
 elseif(APPLE)
   target_link_libraries(daw_bridge_core PUBLIC "-framework AudioToolbox" "-framework CoreAudio")  # audio work intervals (core/Realtime.cpp), output device (core/NativeOut.cpp)
   target_sources(daw_bridge_core PRIVATE src/mac/HardwareMac.cpp)  # the audio interface for hardware plug-ins (core/Hardware.h)
@@ -348,11 +378,12 @@ if(APPLE)
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
   set_source_files_properties(src/mac/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/Http.mm src/mac/PlayableCopy.mm src/mac/ShareVideo.mm src/mac/ReadPicture.mm src/mac/AppAudio.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
+  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/Keychain.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/Http.mm src/mac/PlayableCopy.mm src/mac/ShareVideo.mm src/mac/CutRender.mm src/mac/ReadPicture.mm src/mac/AppAudio.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
     src/mac/ClapEditor.mm src/mac/MidiMac.mm src/mac/AppIcon.icns)
   target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework ServiceManagement" "-framework SystemConfiguration"
-    "-framework WebKit" "-framework AuthenticationServices" "-framework UniformTypeIdentifiers"
-    "-framework CoreText" "-framework CoreVideo" "-framework CoreMedia")
+    "-framework WebKit" "-framework UniformTypeIdentifiers" "-framework Security"
+    "-framework CoreText" "-framework CoreVideo" "-framework CoreMedia" "-framework CoreImage" "-framework ImageIO"
+    "-framework VideoToolbox" "-framework QuartzCore" "-framework Metal")
   target_compile_options(DawBridge PRIVATE -fobjc-arc)
   set_target_properties(DawBridge PROPERTIES
     OUTPUT_NAME "Togeda"

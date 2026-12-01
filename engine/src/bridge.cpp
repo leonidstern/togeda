@@ -88,7 +88,7 @@ int BridgeStreams::cost(const Snapshot& s, int track, bool input) {
     return n;
 }
 
-void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo, bool urgent) {
+void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo, bool urgent) DAW_NONBLOCKING {
     Lane& L = lanes_[k];
     BridgeLink& B = links_[k];
     const bool master = track < 0;
@@ -361,7 +361,7 @@ void BridgeStreams::keep(int k, const Transport& t, bool restart, bool jump) {
 }
 
 bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart, int frames,
-                            const BridgeTempo& tempo, const float** ext, int extSize) {
+                            const BridgeTempo& tempo, const float** ext, int extSize) DAW_NONBLOCKING {
     const int n = std::min(int(s.tracks.size()), extSize);
     std::fill(ext, ext + n, nullptr);
     bool seen[kBridgeLinks] = {};
@@ -529,7 +529,7 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
     return true;
 }
 
-void BridgeStreams::advance(int frames) {
+void BridgeStreams::advance(int frames) DAW_NONBLOCKING {
     for (int k = 0; k < kBridgeLinks; ++k)
         if (lanes_[k].active) links_[k].playPos.fetch_add(frames, std::memory_order_relaxed);
 }

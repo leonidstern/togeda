@@ -11,8 +11,6 @@ import { Button } from "react-aria-components";
 import { Checkbox, cx, fieldClass, Push, segItem, segOn, Sheet } from "../../ui/kit";
 import { aafSequence } from "../aaf/sequence";
 import { writeAaf } from "../aaf/write";
-import { writeDawproject } from "../dawproject/write";
-import { fxState, loadFxState } from "../fxstates";
 import {
   download, exportFileName, fmtDb, formatBytes, frameSpan, m4aName, missingAudio, outName, pack, packFiles, packVideo, pictureSpan, quickAudio, rangeLabel, rangeTicks, render,
   sessionInfo, shareFrames,
@@ -34,6 +32,18 @@ import { BRIDGE, CONNECT_BRIDGE } from "../bridge/name";
 import { useApp } from "./ctx";
 import { gbText } from "./OriginalsBar";
 import { stillQuick } from "./QuickWait";
+import { appState } from "../../appState";
+import { cutPlan, parseCut, segments as cutSegments, type CutList } from "../cutList";
+
+/** A stretch's key (the app adds its files' sizes and times and hashes it again): FNV-1a 64, twice, as hex. */
+function keyOf(s: string): string {
+  const one = (seed: bigint) => {
+    let h = seed;
+    for (let i = 0; i < s.length; i++) { h ^= BigInt(s.charCodeAt(i)); h = (h * 0x100000001b3n) & 0xffffffffffffffffn; }
+    return h.toString(16).padStart(16, "0");
+  };
+  return one(0xcbf29ce484222325n) + one(0x84222325cbf29ce4n);
+}
 
 type Result = Awaited<ReturnType<typeof render>>;
 type Stage = "setup" | "running" | "clipped" | "done";
@@ -51,12 +61,12 @@ const textBtn = "text-fg text-xs px-1 rounded-2 hover:bg-white/6 disabled:text-f
 type Saved = Pick<ExportOptions, "kind" | "mode" | "format" | "rate" | "m4a" | "plugins" | "tail" | "range" | "videoFor" | "lines" | "burnIn"> & { addMix: boolean; target?: number | null };
 const savedKey = (ctx: ExportContext) => `togeda.export.${ctx.projectId ?? "local"}`;
 function loadSaved(ctx: ExportContext): Partial<Saved> {
-  try { return JSON.parse(localStorage.getItem(savedKey(ctx)) ?? "{}") as Partial<Saved>; } catch { return {}; }
+  try { return JSON.parse(appState.getItem(savedKey(ctx)) ?? "{}") as Partial<Saved>; } catch { return {}; }
 }
 function save(ctx: ExportContext, o: ExportOptions, addMix: boolean, target: number | null) {
   const s: Saved = { kind: o.kind, mode: o.mode, format: o.kind === "video" && o.videoFor === "share" ? (loadSaved(ctx).format ?? "int24") : o.format, rate: o.rate, m4a: o.m4a, plugins: o.plugins, tail: o.tail,
     range: o.range === "bars" ? "song" : o.range, videoFor: o.videoFor, lines: o.lines, burnIn: o.burnIn, addMix, target };
-  try { localStorage.setItem(savedKey(ctx), JSON.stringify(s)); } catch { /* private window: not remembered */ }
+  try { appState.setItem(savedKey(ctx), JSON.stringify(s)); } catch { /* private window: not remembered */ }
 }
 
 const clock = (sec: number) => `${Math.floor(sec / 60)}:${(sec % 60).toFixed(1).padStart(4, "0")}`;
@@ -97,7 +107,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     const map = model.tempoMap();
     const songBars = Math.max(1, Math.ceil(map.barAt(model.songEndTick()) - 1e-9));
     return {
-      kind: s.kind === "video" && !ctx.picture ? "mix" : s.kind ?? "stems", mode: s.mode ?? "mixing", format: s.format ?? "int24", range,
+      kind: s.kind === "video" && !ctx.picture ? "mix" : (s.kind as string) === "project" ? "stems" : s.kind ?? "stems", mode: s.mode ?? "mixing", format: s.format ?? "int24", range,
       rate: s.rate === 44100 ? 44100 : 48000, m4a: !!s.m4a,
       plugins: bridgeOn && s.plugins !== "off" ? "printed" : "off", tail: s.tail ?? "silent",
       bars: ctx.loop ?? [0, map.tickOfBar(songBars)], name: "",
@@ -158,12 +168,14 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   useEffect(() => { let live = true; void m4aSupported(rate).then((v) => { if (live) setM4aOk(v); }); return () => { live = false; }; }, [rate]);
 
   const stems = opts.kind === "stems";
-  const project = opts.kind === "project";
   const aaf = opts.kind === "aaf";
-  const asFile = project || aaf; // one file of the arrangement, nothing rendered
+  const asFile = aaf; // one file of the arrangement, nothing rendered
   const video = opts.kind === "video";
   const toShare = video && opts.videoFor === "share";
   const picture = ctx.picture;
+  // A cut list as the picture (agent video pick 1): only the Togeda app on a Mac draws it, and only To Share.
+  const cutList: CutList | null = (() => { const r = picture?.cut ? parseCut(picture.cut) : null; return r && "list" in r ? r.list : null; })();
+  const cutApp = !!cutList && ctx.bridge?.state === "ready" && ctx.bridge.can.has("exportCut") && !!ctx.projectId;
   const range = asFile || video ? null : rangeTicks(ctx, opts);
   const fx = withPlugins(model); // printed through Togeda Bridge, or left out
   // Outboard gear (Hardware Insert and Instrument) only plays in real time.
@@ -171,18 +183,20 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const gear = gearTracks.length ? gearTracks.join(", ") : "";
   const printing = opts.plugins === "printed" && fx.length > 0;
   // The app takes To Share only without gear to print (../nativeExport.ts inAppExport); else the page makes it.
-  const appShare = appPic && !(printing && gear);
+  const appShare = (cutList ? cutApp : appPic) && !(printing && gear);
   const aac = appShare || aacOk;
   const busy = stage !== "setup";
   const set = (patch: Partial<ExportOptions>) => { setOpts((o) => ({ ...o, ...patch, gainDb: new Map() })); setStage("setup"); setDetail(null); };
 
   // ---------- What you get ----------
   const picDur = (picture?.shareFrom === "original" ? src?.dur : null) || picture?.dur || 0;
-  const shareRange = toShare ? shareFrames(ctx, { range: opts.range, bars: opts.bars }, picDur) : null;
+  // A cut list goes out whole: its stretches are kept by their place in the whole list.
+  const shareRange = !toShare ? null : cutList ? (picDur > 0 ? { first: 0, count: Math.round(picDur * (picture?.r.fps ?? 25)) } : null)
+    : shareFrames(ctx, { range: opts.range, bars: opts.bars }, picDur);
   const span = !video || !picture ? null : toShare ? (shareRange ? frameSpan(picture, shareRange.first, shareRange.count) : [0, 0] as [number, number])
     : pictureSpan(picture, src?.dur || picture.dur);
-  const shareDims = shareSrc ? shareSize(shareSrc, opts.lines ?? 1080) : null;
-  const shareRate = shareDims ? shareBitrate(shareDims.w, shareDims.h, { size: picture?.shareFile?.size ?? 0, ...shareSrc! }) : 0;
+  const shareDims = cutList ? { w: cutList.w, h: cutList.h } : shareSrc ? shareSize(shareSrc, opts.lines ?? 1080) : null;
+  const shareRate = cutList ? 0 : shareDims ? shareBitrate(shareDims.w, shareDims.h, { size: picture?.shareFile?.size ?? 0, ...shareSrc! }) : 0;
   const frames = span ? span[1] - span[0] : range ? model.ticksToFrames(range[1]) - model.ticksToFrames(range[0]) : songFrames;
   const seconds = frames / RATE;
   const bytes = formatBytes(opts.format) * (rate / RATE); // per engine frame
@@ -194,7 +208,12 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     : frames * bytes * (2 + picked.reduce((n, t) => n + stemCh(t), 0)) + (video ? picture?.file?.size ?? 0 : 0);
   // For the Editor needs the original: it copies the picture as it is. To Share decodes the original or the shared copy.
   const shareTc = (f: number) => picture ? framesToTc(picture.tcFrames + f, picture.r) : "";
-  const noVideo = !video ? null : toShare
+  const noVideo = !video ? null : cutList
+    ? !cutApp ? "A cut list is drawn and exported by the Togeda app on a Mac: open the project there."
+      : !toShare ? "For the Editor copies a video file as it is, and a cut list has none: use To Share."
+      : printing && gear ? `Outboard gear (${gear}) prints in real time, so this mix can't go into the cut list's video.`
+      : !shareRange ? "The cut list is empty." : null
+    : toShare
     ? !picture?.shareFile ? `Link your video first. To Share is made from ${picture?.name ?? "the picture"} or its shared copy, on this computer.`
       : aac === false ? "This browser can't make AAC, so To Share isn't here. Chrome, Edge and Safari can; For the Editor works in every browser."
       : shareSrc === null ? `Can't read ${picture.shareFrom === "copy" ? "the shared copy" : picture.name}.`
@@ -394,30 +413,6 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       files: r.files.map((f) => ({ name: f.name, channels: f.channels, frames: f.frames, peakDb: f.peakDb, overs: f.overs, gainDb: f.gainDb })) };
   };
 
-  // A .dawproject: the arrangement, audio files and plug-in settings, nothing rendered.
-  const goProject = async (o: ExportOptions) => {
-    setMissing(missingAudio(model, media));
-    // Plug-in settings stored by hash come from the bucket first.
-    const hashes = model.fxTracks().flatMap((t) => t.fx).map((s) => s.stateHash).filter((h): h is string => !!h);
-    if (ctx.projectId) await Promise.all(hashes.map((h) => loadFxState(ctx.projectId!, h)));
-    // Long files play from disk: read them in while the project is written.
-    const done = await media.inMemory(model.clips().flatMap((c) => c.blob ? [c.blob] : []));
-    let r: ReturnType<typeof writeDawproject>;
-    try {
-      r = writeDawproject(model, { title: ctx.project, format: o.format === "float32" ? "float32" : "int24", audioName: (h) => media.name(h), fxState,
-        audio: (h) => { const a = media.get(h); return a?.channels ? { channels: a.channels, frames: a.frames } : undefined; } });
-    } finally { done(); }
-    const name = outName(ctx, o);
-    setStage("running"); // while it saves: Export can't start another, Cancel stops this one
-    const head = await deliver([{ name, data: r.blob }], null, name, () => download(name, r.blob));
-    if (head === CANCELED) return;
-    saved.current = null;
-    setDetail(<div className={ok}>{head}{r.files} audio file{r.files === 1 ? "" : "s"}{r.lanes ? `, ${r.lanes} automation lane${r.lanes === 1 ? "" : "s"}` : ""}.
-      {r.report.length > 0 && <ul className="mt-1 mb-0 pl-4.5 list-disc">{r.report.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
-    setStage("done");
-    (window as unknown as { __lastExport?: unknown }).__lastExport = { name, size: r.blob.size, report: r.report, files: r.files, plugins: r.plugins, lanes: r.lanes };
-  };
-
   // An .aaf for Pro Tools and video editors: the clips as they sit, the audio inside (./aaf/).
   const goAaf = async (o: ExportOptions) => {
     setMissing(missingAudio(model, media));
@@ -468,7 +463,6 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     if (o.kind === "video") o = { ...o, span: span!, tail: "none", m4a: false, rate: RATE,
       format: o.videoFor === "share" ? "float32" : o.format === "int16" ? "int16" : "int24" };
     save(ctx, o, addMix, target);
-    if (o.kind === "project") { await goProject(o); return; }
     const shownOpts = o;
     if (oneOff) o = { ...o, ...oneOff };
     if (o.kind === "aaf") { await goAaf(o); return; }
@@ -484,7 +478,11 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     let r: Result;
     try {
       // To Share made in the Togeda app (../nativeExport.ts), when the original is the project folder's Picture.
-      if (toShare && appShare && picture && shareSrc && shareRange && shareDims && ctx.projectId && ctx.bridge) {
+      if (toShare && appShare && cutList && picture && shareRange && shareDims && ctx.projectId && ctx.bridge) {
+        // The app finds each file in the project's Picture by its name, and keeps every stretch it drew by its key.
+        o = { ...o, appVideo: { cut: { plan: cutPlan(cutList, (n) => n), segments: cutSegments(cutList, {}, keyOf).map(({ from, to, key }) => ({ from, to, key })) },
+          picture: "", name: outName(ctx, o).replace(/\.mp4$/i, ".mov"), ...shareRange, fps: picture.r.fps, ...shareDims, bitrate: 0, tc: null } };
+      } else if (toShare && appShare && picture && shareSrc && shareRange && shareDims && ctx.projectId && ctx.bridge) {
         const pic = await ctx.bridge.songPicture(ctx.projectId, picture.name);
         if (ctl.signal.aborted) throw new Error("cancelled");
         if (pic && pic.size === picture.shareFile?.size)
@@ -566,10 +564,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
 
   const left = (
     <div className="grid grid-cols-[58px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1.5 content-start">
-      <span className={label}>Export</span>{seg("kind", [["stems", "Stems"], ["mix", "Mix"], ...(picture ? [["video", "Video"] as [string, string]] : []), ["project", "DAWproject"], ["aaf", "AAF"]], opts.kind)}
+      <span className={label}>Export</span>{seg("kind", [["stems", "Stems"], ["mix", "Mix"], ...(picture ? [["video", "Video"] as [string, string]] : []), ["aaf", "AAF"]], opts.kind)}
       <span className={subRow}>{stems ? "One ZIP: a WAV per track, all the same length, plus the reference mix and Session info.txt."
         : video ? "The picture with the Main mix as its sound. The video's own sound is left out."
-        : project ? "One .dawproject file for Bitwig Studio, Cubase, Studio One and others: tracks, clips with their audio, sends, plug-ins with their settings, automation and sections."
         : aaf ? `One .aaf file for Pro Tools, Media Composer, Premiere Pro and Resolve: each track's clips with their audio inside, clip gain, fades and crossfades, volume and pan, and markers${picture ? `, starting at the picture's timecode` : ""}. Tracks go dry: plug-ins and sends stay here.`
         : `One stereo WAV. No limiter, no normalizing${opts.format === "int16" ? "; 16-bit is dithered" : ", no dither"}.`}</span>
       {video && picture && <>
@@ -615,13 +612,10 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       </>}
       <span className={label}>{toShare ? "Sound" : "Format"}</span>{aaf
         ? segOf("format", [["int24", "24-bit WAV"]], "int24", () => {})
-        : project
-        ? seg("format", [["int24", "24-bit WAV"], ["float32", "32-bit Float WAV"]], opts.format === "float32" ? "float32" : "int24")
         : toShare ? segOf("sound", [["aac", `AAC ${SHARE_AUDIO / 1000} kbps`]], "aac", () => {})
         : video ? seg("format", [["int24", "24-bit"], ["int16", "16-bit"]], opts.format === "int16" ? "int16" : "int24")
         : seg("format", [["int24", "24-bit"], ["int16", "16-bit"], ["float32", "32-bit Float"]], opts.format)}
       <span className={subRow}>{aaf ? `${RATE / 1000} kHz, the project rate, a mono file per channel inside the .aaf, as Pro Tools keeps them. Warped clips go as they play here.`
-        : project ? `${RATE / 1000} kHz, the project rate. For the audio files in the project.`
         : toShare ? `The Main mix, stereo, ${RATE / 1000} kHz.`
         : video ? `Stereo PCM at ${RATE / 1000} kHz, the rate for video${opts.format === "int16" ? ", with triangular dither" : ", no dither"}.`
         : opts.format === "int16" ? "WAV files with triangular dither, for CD and players that need 16-bit."
@@ -685,7 +679,6 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             <span className="text-fg-2">Timecode</span><span className="tabular-nums">{picture.tc}</span>
             <span className="text-fg-2">Length</span><span className="tabular-nums">{clock(seconds)}{picture.file ? ` · about ${mb(totalBytes)}` : ""}</span>
           </div>
-          : project ? fileRow("project", outName(ctx, opts), "DAWproject", "Every track, clip, send, plug-in setting and automation lane")
           : aaf ? fileRow("aaf", outName(ctx, opts), "AAF", `Every track's clips and audio, fades, clip gain, volume and pan${picture ? `, from ${picture.tc}` : ""}`)
             : !stems ? fileRow("mix", outName(ctx, opts), "Stereo", printing ? `Every track's plug-ins; ${mainLine}` : "Plug-ins left out")
             : <>
@@ -725,7 +718,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             {missing.slice(0, 6).map((g, i) => <li key={i}>{g.clip} on {g.track}, bar {g.bar}</li>)}
             {missing.length > 6 && <li>and {missing.length - 6} more</li>}
           </ul>
-          {asFile ? `They're left out of the ${aaf ? ".aaf" : ".dawproject"} file.` : "They export as silence and are listed in Session info.txt."}</div>
+          {asFile ? "They're left out of the .aaf file." : "They export as silence and are listed in Session info.txt."}</div>
       )}
       {noVideo && <div data-no-video className={warn}>{noVideo}</div>}
       {quick.length > 0 && stage === "setup" && (

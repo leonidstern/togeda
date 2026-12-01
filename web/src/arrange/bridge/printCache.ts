@@ -8,6 +8,7 @@
 // the project folder's Print Cache (bridge core/NativeExport.h), by printKeyOf's chain key and what went in.
 
 import { hex } from "../../bytes";
+import { appState } from "../../appState";
 
 const DIR = "print-cache";
 const MAX_BYTES = 2 * 1024 ** 3;
@@ -18,7 +19,7 @@ const enc = new TextEncoder();
 
 /** Every print made fresh, none kept (localStorage `togeda.freshPrints`, as TOGEDA_FRESH_PRINTS): the app's too. */
 export function freshPrints(): boolean {
-  try { return localStorage.getItem("togeda.freshPrints") === "1"; } catch { return false; } // no storage: cache on
+  try { return appState.getItem("togeda.freshPrints") === "1"; } catch { return false; } // no storage: cache on
 }
 
 async function dir(): Promise<FileSystemDirectoryHandle | null> {

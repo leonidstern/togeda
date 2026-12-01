@@ -18,6 +18,7 @@
 import type { LoroDoc } from "loro-crdt/web";
 import { addLocalProject, localProjects, setLocalProject, type LocalProject } from "../localProjects";
 import { seed } from "./openFile";
+import { appState } from "../appState";
 export { lookAlikes, suffixName } from "./lookAlikes";
 
 /** The Main this project is an alternative of, or null. */
@@ -38,7 +39,7 @@ export function mainName(main: string): string {
   const local = localProjects().find((p) => p.id === main);
   if (local) return local.name;
   try {
-    const v = JSON.parse(localStorage.getItem(`daw.info.${main}`) ?? "null") as { name?: unknown } | null;
+    const v = JSON.parse(appState.getItem(`daw.info.${main}`) ?? "null") as { name?: unknown } | null;
     if (v && typeof v.name === "string") return v.name;
   } catch { /* storage blocked */ }
   return "Project";

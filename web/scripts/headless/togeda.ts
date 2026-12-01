@@ -35,6 +35,7 @@ import { familyOf, kitFromAudio, kitPads, kitSourceTracks, kitStateOf, keepSourc
 import { isKit, kitZones, localKit, padSlice, padWav } from "../../src/arrange/sampler";
 import { findPlace, MAX_OFFERS, offersAt, onAt, placeName, useOffer, type OfferPlace } from "../../src/arrange/offers";
 import { isCodeName, readCode } from "../../src/arrange/codeInfo";
+import { CUT_HELP, CUT_USAGE, cutCommand, cutSchema } from "./cut";
 import { alikeIn, bestLoops, placeLoop } from "../../src/arrange/loopPlace";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "../../src/arrange/quantize";
 import { editHits, gridLines, normalGains, peakDb, piecesAt, PRE_HIT, reversedPlace } from "../../src/arrange/cutting";
@@ -102,6 +103,8 @@ const round = (x: number, d: number) => Math.round(x * 10 ** d) / 10 ** d;
 const hzText = (x: number) => (x >= 1000 ? `${x / 1000} kHz` : `${x} Hz`);
 /** A slot key, as the page makes ids (16 url-safe characters). */
 const newKey = () => randomUUID().replace(/-/g, "").slice(0, 16);
+/** This run's --dry-run, for `cut` (its files: Picture/ copies, proxies, renders). */
+let cutDry = false;
 
 type Scale = NonNullable<ReturnType<typeof parseScale>>;
 /** Modes that sound minor: a minor loop goes to a major key's relative minor. */
@@ -6236,6 +6239,11 @@ export const OPS: Record<string, Op> = {
       track: typeof a.flags.track === "string" ? a.flags.track : undefined, stems: !!a.flags.stems, heard: !!a.flags.heard, dry: !!a.flags.dry, app: !!a.flags.app,
     }),
   },
+  // Agent video at code speed (Leo 2026-12-01, "do recs" on the video page and the After Effects list): ./cut.ts.
+  video: {
+    usage: CUT_USAGE, write: true, help: CUT_HELP,
+    run: (o, a) => cutCommand(o, a, { agent: o.agent ?? "agent", dry: cutDry, tool: () => process.env.TOGEDA_PICTURE ?? builtTool("togeda-picture"), newKey, root: ROOT }),
+  },
   warm: {
     usage: "warm <project>",
     help: "the project's plug-ins printed now, silently, into the print cache (and kept loaded under serve), so the next bounce is quick; serve does it by itself for a project it opens",
@@ -7295,6 +7303,7 @@ async function runCommand(argv: string[], stdin?: () => string): Promise<string>
   const flag = (f: string) => { const i = argv.indexOf(f); if (i < 0) return false; argv.splice(i, 1); return true; };
   const asJson = flag("--json"), dry = flag("--dry-run");
   jsonOut = asJson;
+  cutDry = dry;
   // --icon <file> (Leo 2026-11-28, "2"): the agent's own picture for the person's toolbar, kept in the project
   // (meta agentIcon:<agent>) with its next write. SVG, PNG, JPEG or WebP, up to 16 KB.
   const ii = argv.indexOf("--icon");
@@ -7304,7 +7313,8 @@ async function runCommand(argv: string[], stdin?: () => string): Promise<string>
   const plain = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
   const text = (v: unknown, chg?: Change[] | null) => {
     if (asJson) return JSON.stringify({ ok: true, command: cmd, result: v, ...(chg ? { changes: chg.map(changeLine) } : {}), ...(dry ? { dryRun: true } : {}) });
-    if (dry) return chg?.length ? `would change:\n${chg.map(changeLine).join("\n")}` : "would change nothing";
+    // A video edit changes the cut file, not the project: it says its own result (cut.ts saves nothing while dry).
+    if (dry) return chg?.length ? `would change:\n${chg.map(changeLine).join("\n")}` : cmd === "video" ? `dry run, nothing saved:\n${plain(v)}` : "would change nothing";
     return plain(v);
   };
   if (cmd === "help" && rest[0]) {
@@ -7344,7 +7354,7 @@ async function runCommand(argv: string[], stdin?: () => string): Promise<string>
   if (cmd === "schema") {
     // JSON Schema of a command's --json answer (Leo 2026-11-30, the Plan row's CLI follow-up): plan, and error for
     // the envelope every failed command answers with.
-    const known: Record<string, unknown> = { plan: planSchema, error: errorSchema };
+    const known: Record<string, unknown> = { plan: planSchema, error: errorSchema, video: cutSchema };
     if (!rest[0] || !known[rest[0]]) throw new CliError(rest[0] ? "not_found" : "usage", `usage: togeda schema ${Object.keys(known).join("|")}${rest[0] ? ` (no schema for "${rest[0]}" yet)` : ""}`);
     return JSON.stringify(known[rest[0]], null, 2);
   }

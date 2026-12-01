@@ -5,12 +5,93 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use gpui::App;
+use gpui::{App, Entity, Global};
+use gpui_timeline::panels::Doc;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use macshell::{mac, Link};
 
 /// Held for the app's life: dropping it stops the engine.
 pub struct Native {
     pub engine: Arc<Mutex<Option<togeda_engine::Engine>>>,
+    /// What the shell, the engine and the Finder ask of the editor, handled on the app's thread (`in_app`).
+    tx: Tx,
+    rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<Req>>>,
+}
+
+type Tx = tokio::sync::mpsc::UnboundedSender<Req>;
+
+/// A request for the app's thread (where the project and the windows are).
+enum Req {
+    /// Togeda's key pressed in a plug-in's window (GPUI's words, "cmd-shift-z").
+    Key(String),
+    /// A project from the Finder, File › Open…, Open Recent or the Dock.
+    Open(PathBuf),
+    /// Quit was chosen: the save question, then what's still running.
+    Quit,
+    /// The save question's answer, and what was waiting on it.
+    Saved(mac::SaveAnswer, Then),
+}
+
+enum Then {
+    Quit,
+    Open(PathBuf),
+}
+
+/// The open project, for the save question and Open: the window sets it (`set_open`).
+struct OpenProject {
+    path: Option<PathBuf>,
+    doc: Option<Entity<Doc>>,
+}
+impl Global for OpenProject {}
+
+/// The window's project (its file or folder) and its document.
+pub fn set_open(path: Option<PathBuf>, doc: Option<Entity<Doc>>, cx: &mut App) {
+    cx.set_global(OpenProject { path, doc });
+}
+
+/// Set once the person answered the save question for a project that's closing, so Quit doesn't ask again.
+static ANSWERED: AtomicBool = AtomicBool::new(false);
+
+/// The editor's keys a plug-in's window gives back (bridge/src/mac/Keys.h's words), as Logic and Live do: transport,
+/// Undo, Save, Split and the app's own commands. Arrows, Tab, Esc, Delete and Cut/Copy/Paste/Select All stay the
+/// plug-in's, as in the old app (CLAUDE.md "Native keys in the Mac app"); so does Cmd+W, which closes the plug-in.
+const PLUGIN_KEYS: &[&str] = &["Space", "Home", "S", "Mod+Z", "Mod+Shift+Z", "Mod+S", "Mod+O", "Mod+Q", "Mod+H", "Mod+Alt+H", "Mod+,"];
+
+/// "Mod+Shift+Z" (Keys.h) as GPUI writes a keystroke ("cmd-shift-z").
+fn keystroke_of(combo: &str) -> Option<String> {
+    let mut parts: Vec<&str> = combo.split('+').collect();
+    // "Mod+," and "Mod++" end in the key itself.
+    let key = if combo.ends_with("++") { parts.truncate(parts.len().saturating_sub(2)); "+" } else { parts.pop()? };
+    let mut out = String::new();
+    for m in parts {
+        out.push_str(match m {
+            "Mod" => "cmd-",
+            "Ctl" => "ctrl-",
+            "Alt" => "alt-",
+            "Shift" => "shift-",
+            _ => return None,
+        });
+    }
+    let key = match key {
+        "Space" => "space".to_string(),
+        "Return" | "NumEnter" => "enter".into(),
+        "Delete" => "backspace".into(),
+        "Escape" => "escape".into(),
+        "Tab" => "tab".into(),
+        "Home" => "home".into(),
+        "End" => "end".into(),
+        "PageUp" => "pageup".into(),
+        "PageDown" => "pagedown".into(),
+        "ArrowLeft" => "left".into(),
+        "ArrowRight" => "right".into(),
+        "ArrowUp" => "up".into(),
+        "ArrowDown" => "down".into(),
+        k if k.starts_with("Num") && k.len() == 4 => k[3..].into(),
+        k => k.to_lowercase(),
+    };
+    out.push_str(&key);
+    Some(out)
 }
 
 /// First thing in main: this program is also the engine's helpers (plug-in scans, plug-ins in their own process).
@@ -27,16 +108,23 @@ pub fn start_engine(app_data: &Path, no_window: bool) -> Native {
     cfg.data_dir = app_data.to_path_buf();
     cfg.own_thread = no_window;
     cfg.null_out = !cfg!(target_os = "macos"); // Linux has no output of the engine's: a clock pulls it
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let key_tx = tx.clone();
     let engine = match togeda_engine::Engine::start_with_events(
         cfg,
-        Some(Box::new(|ev| {
-            if let togeda_engine::Event::SongFolder(dir) = ev {
-                mac::note_song_folder(&dir); // the engine posts on the main thread
+        Some(Box::new(move |ev| match ev {
+            togeda_engine::Event::SongFolder(dir) => mac::note_song_folder(&dir), // the engine posts on the main thread
+            togeda_engine::Event::Key { combo, .. } => {
+                if let Some(k) = keystroke_of(&combo) {
+                    let _ = key_tx.send(Req::Key(k));
+                }
             }
+            _ => {}
         })),
     ) {
         Ok(e) => {
             println!("engine in this process on port {}", e.port());
+            e.set_plugin_keys(PLUGIN_KEYS);
             Some(e)
         }
         Err(e) => {
@@ -44,47 +132,177 @@ pub fn start_engine(app_data: &Path, no_window: bool) -> Native {
             None
         }
     };
-    Native { engine: Arc::new(Mutex::new(engine)) }
+    Native { engine: Arc::new(Mutex::new(engine)), tx, rx: Mutex::new(Some(rx)) }
 }
 
 /// Inside `application().run`, before any window: the Mac shell and where files and links go.
 pub fn in_app(native: &Native, cx: &mut App) {
     mac::launch();
-    // The menu bar, Dock menu and Apple's standard keys (native_menus.rs); a project opened from them goes to the
-    // engine as a Finder file does.
-    let engine = native.engine.clone();
+    if let Some(mut rx) = native.rx.lock().unwrap().take() {
+        let tx = native.tx.clone();
+        let engine = native.engine.clone();
+        cx.spawn(async move |cx| {
+            while let Some(r) = rx.recv().await {
+                let _ = cx.update(|cx| handle(r, &tx, &engine, cx));
+            }
+        })
+        .detach();
+    }
+    // The menu bar, Dock menu and Apple's standard keys (native_menus.rs); a project opened from them opens as a
+    // Finder file does.
+    let tx = native.tx.clone();
     crate::native_menus::install(
         cx,
         Arc::new(move |path| {
-            if let Some(e) = engine.lock().unwrap().as_ref() {
-                e.offer_file(&path);
-            }
+            let _ = tx.send(Req::Open(path));
         }),
     );
     if let Some(dir) = std::env::var_os("HOME").map(|h| Path::new(&h).join("Library/Application Support/DAW Bridge")) {
         mac::start_watchdog(&dir, 4.0);
     }
-    // Quit: ask before cutting off what's running (exports and recordings join this list as the editor gets them),
-    // and files still uploading.
-    let engine = native.engine.clone();
+    // Quit: unsaved changes first (Apple's save question), then what's still running and files still uploading.
+    let tx = native.tx.clone();
     mac::on_should_quit(move || {
-        let uploads = engine.lock().unwrap().as_ref().map_or(0, |e| e.uploads_pending());
-        let busy: Vec<String> = Vec::new();
-        mac::confirm_stopping(&busy, uploads, "Quit Togeda?", "Quit", mac::reply_quit);
+        if tx.send(Req::Quit).is_err() {
+            mac::reply_quit(true);
+        }
     });
+}
+
+fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &mut App) {
+    match r {
+        // A key from a plug-in's window goes to the editor's window as if pressed there; the plug-in window keeps
+        // the keyboard (Logic, Live).
+        Req::Key(k) => {
+            let Ok(ks) = gpui::Keystroke::parse_with_os(&k, gpui::OperatingSystem::Mac) else { return };
+            if let Some(w) = cx.windows().into_iter().next() {
+                let _ = w.update(cx, |_, window, cx| window.dispatch_keystroke(ks, cx));
+            }
+        }
+        Req::Open(path) => {
+            if is_open(&path, cx) {
+                return; // already the window's project
+            }
+            close_then(Then::Open(path), tx, engine, cx);
+        }
+        Req::Quit => {
+            if ANSWERED.load(Ordering::Relaxed) {
+                finish(Then::Quit, engine, cx);
+            } else {
+                close_then(Then::Quit, tx, engine, cx);
+            }
+        }
+        Req::Saved(answer, then) => match answer {
+            mac::SaveAnswer::Save => {
+                let doc = cx.try_global::<OpenProject>().and_then(|o| o.doc.clone());
+                let saved = doc.map_or(Ok(()), |d| d.update(cx, |d, _| d.edit.save()));
+                match saved {
+                    Ok(()) => finish(then, engine, cx),
+                    Err(e) => {
+                        let name = project_name(cx);
+                        mac::confirm(&format!("“{name}” couldn’t be saved."), &e.to_string(), "OK", "Cancel", |_| {});
+                        if matches!(then, Then::Quit) {
+                            mac::reply_quit(false);
+                        }
+                    }
+                }
+            }
+            mac::SaveAnswer::DontSave => finish(then, engine, cx),
+            mac::SaveAnswer::Cancel => {
+                if matches!(then, Then::Quit) {
+                    mac::reply_quit(false);
+                }
+            }
+        },
+    }
+}
+
+fn project_name(cx: &App) -> String {
+    cx.try_global::<OpenProject>()
+        .and_then(|o| o.doc.as_ref())
+        .map(|d| d.read(cx).edit.name.clone())
+        .unwrap_or_else(|| "Untitled".into())
+}
+
+/// The window's project is `path` (its .togeda, or its folder).
+fn is_open(path: &Path, cx: &App) -> bool {
+    let Some(open) = cx.try_global::<OpenProject>().and_then(|o| o.path.clone()) else { return false };
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let (a, b) = (canon(path), canon(&open));
+    a == b || a.parent() == Some(b.as_path()) || b.parent() == Some(a.as_path())
+}
+
+/// Before the project closes: Apple's save question when it has unsaved changes, then `then`.
+fn close_then(then: Then, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &mut App) {
+    let dirty = cx.try_global::<OpenProject>().and_then(|o| o.doc.as_ref()).is_some_and(|d| d.read(cx).edit.dirty);
+    if !dirty {
+        return finish(then, engine, cx);
+    }
+    let tx = tx.clone();
+    mac::ask_save(&project_name(cx), move |a| {
+        let _ = tx.send(Req::Saved(a, then));
+    });
+}
+
+fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &mut App) {
+    match then {
+        Then::Quit => {
+            let uploads = engine.lock().unwrap().as_ref().map_or(0, |e| e.uploads_pending());
+            let busy: Vec<String> = Vec::new(); // exports and recordings join this as the editor gets them
+            mac::confirm_stopping(&busy, uploads, "Quit Togeda?", "Quit", |go| {
+                if !go {
+                    ANSWERED.store(false, Ordering::Relaxed);
+                }
+                mac::reply_quit(go)
+            });
+        }
+        // One project a window for now: Togeda opens again on the other one once this one has closed (as Logic
+        // closes a project to open another).
+        Then::Open(path) => {
+            ANSWERED.store(true, Ordering::Relaxed);
+            reopen_on(&path);
+            cx.quit();
+        }
+    }
+}
+
+/// Starts this app again on `path` once this process has ended (the engine's port is free then).
+fn reopen_on(path: &Path) {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let app = exe.ancestors().nth(3).filter(|a| a.extension().is_some_and(|x| x == "app")).map(Path::to_path_buf);
+    let mut open = match &app {
+        Some(app) => {
+            let mut c = vec!["open".to_string(), "-n".into(), app.to_string_lossy().into_owned()];
+            if let Ok(port) = std::env::var("DAW_BRIDGE_PORT") {
+                c.extend(["--env".into(), format!("DAW_BRIDGE_PORT={port}")]);
+            }
+            c.extend(["--args".into(), path.to_string_lossy().into_owned()]);
+            c
+        }
+        None => vec![exe.to_string_lossy().into_owned(), path.to_string_lossy().into_owned()],
+    };
+    // Waits up to 30 s for this process to end, then starts the next.
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let cmd: Vec<String> = open.drain(..).map(|a| quote(&a)).collect();
+    let script = format!(
+        "i=0; while kill -0 {} 2>/dev/null; do i=$((i+1)); [ $i -gt 300 ] && exit 0; sleep 0.1; done; exec {}",
+        std::process::id(),
+        cmd.join(" ")
+    );
+    let _ = std::process::Command::new("/bin/sh")
+        .args(["-c", &format!("({script}) >/dev/null 2>&1 &")])
+        .spawn();
 }
 
 /// Files from the Finder and togeda-bridge:// links (GPUI's `Application::on_open_urls`, set before `run`).
 pub fn open_urls(native: &Native) -> impl FnMut(Vec<String>) + 'static {
-    let engine = native.engine.clone();
+    let tx = native.tx.clone();
     move |urls: Vec<String>| {
         for url in urls {
             match macshell::parse_link(&url) {
                 Link::File(path) => {
                     mac::note_recent(&path);
-                    if let Some(e) = engine.lock().unwrap().as_ref() {
-                        e.offer_file(&path);
-                    }
+                    let _ = tx.send(Req::Open(path));
                 }
                 // Opening another project and sign-in go to the editor's session once it has them (applink
                 // `signInBack`, the Projects list); until then they're noted.

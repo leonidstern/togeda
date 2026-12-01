@@ -7,8 +7,8 @@ import { useState } from "react";
 import { ToggleButton } from "react-aria-components";
 import { cx, Push, Seg, segItemSm, segOn, Select } from "../../ui/kit";
 import { useSignal } from "../../ui/store";
-import { PPQ, type Clip, type Note, type NoteOps } from "../model";
-import { PLAYS, playsOf, ROOTS, SCALES, TOOLS, UTILITIES, toolDefaults, transform, type Tool, type ToolSettings } from "../midiTools";
+import { PPQ, type Clip, type Note } from "../model";
+import { ROOTS, SCALES, TOOLS, UTILITIES, toolDefaults, transform, type Tool, type ToolSettings } from "../midiTools";
 import { useApp } from "./ctx";
 import { ScrubField } from "./ScrubField";
 import { noteName } from "./PianoRoll";
@@ -18,7 +18,6 @@ const GRIDS = [
   { id: String(PPQ), label: "1/4" }, { id: String(PPQ / 2), label: "1/8" }, { id: String(PPQ / 4), label: "1/16" }, { id: String(PPQ / 8), label: "1/32" },
   { id: String(Math.round(PPQ / 3)), label: "1/8T" }, { id: String(Math.round(PPQ / 6)), label: "1/16T" },
 ];
-/** Occurrence and recurrence as one pick (pick 64): which passes of the clip's loop a note plays on. */
 const grid = "grid grid-cols-[56px_minmax(0,1fr)] gap-x-1.5 gap-y-1.5 items-center";
 const rowLabel = "text-fg-2 whitespace-nowrap";
 const pct = "w-[52px] h-ctl-sm bg-page border-0 rounded-2 px-2 text-sm shadow-[inset_0_0_0_1px_var(--color-fill-2)] disabled:opacity-40";
@@ -58,13 +57,6 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
     bump();
   };
   const fold = st.rollFold;
-  /** One value for every selected note, or "mixed". */
-  const common = <T,>(f: (n: Note) => T) => { const vs = [...new Set(picked.map((n) => String(f(n))))]; return vs.length === 1 ? vs[0] : "mixed"; };
-  const setOps = (name: string, f: (o: NoteOps) => NoteOps) => {
-    if (!edit || !picked.length) return;
-    undo.step(name, () => { model.editNotes(c.id, { put: picked.map((n) => { const op = f({ ...(n.op ?? {}) }); for (const k of Object.keys(op) as (keyof NoteOps)[]) if (op[k] === undefined) delete op[k]; return { ...n, op: Object.keys(op).length ? op : undefined }; }) }); });
-    bump();
-  };
   return (
     <div className="flex-1 min-h-0 px-2.5 py-2 flex flex-col gap-1.5 overflow-y-auto [&>*]:shrink-0">
       {part === "notes" && <>
@@ -127,22 +119,6 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
       </Push>
       </>}
       {part === "notes" && <>
-      {/* 63, 64: Bitwig's Operators on the selected notes: repeats, and which loop passes they play on. */}
-      {picked.length > 0 && <div className={grid}>
-        <span className={rowLabel}>Repeats</span>
-        <span className="flex items-center gap-1">
-          <Select id="op-repeats" label="Repeats inside each note" small className="w-fit" value={String(common((n) => n.op?.rp ?? 1))}
-            options={[{ id: "1", label: "Off" }, ...[2, 3, 4, 6, 8, 12, 16].map((k) => ({ id: String(k), label: `${k}×` })), { id: "mixed", label: "Mixed", disabled: true }]}
-            onChange={(v) => setOps("Repeats", (o) => ({ ...o, rp: Number(v) > 1 ? Number(v) : undefined }))} />
-          <Select id="op-curve" label="Repeats speed up or slow down" small className="w-fit" value={String(common((n) => n.op?.rc ?? 0))}
-            options={[{ id: "-0.6", label: "Slower" }, { id: "0", label: "Even" }, { id: "0.6", label: "Faster" }, { id: "mixed", label: "Mixed", disabled: true }]}
-            onChange={(v) => setOps("Repeat Curve", (o) => ({ ...o, rc: Number(v) || undefined }))} />
-        </span>
-        <span className={rowLabel}>Plays</span>
-        <Select id="op-plays" label="Which loop passes the notes play on" small className="w-fit" value={common((n) => playsOf(n.op))}
-          options={[...PLAYS.map((x) => ({ id: x.id, label: x.label })), { id: "mixed", label: "Mixed", disabled: true }]}
-          onChange={(v) => setOps("Plays On", (o) => { const x = PLAYS.find((p) => p.id === v)!; return { ...o, oc: x.oc, rec: x.rec }; })} />
-      </div>}
       {/* 41: Pitch and Time, one click each, on the same notes. */}
       <div className="flex flex-wrap gap-1 mt-1" role="group" aria-label="Pitch and Time">
         {UTILITIES.map((u) => (

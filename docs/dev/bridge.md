@@ -139,8 +139,13 @@ that arrives once a page runs waits for the bar's Restart (`webReady`).
   and paired once by Bridge itself (`Bridge::appPairing`, "Togeda window",
   kept by Forget Paired Browsers); a user script puts the pairing where the page
   keeps a browser's (`daw.bridge`), so the page never shows a code.
-- `web/src/app.ts` is the page's side: Google sign-in through
-  `ASWebAuthenticationSession` (PKCE, ends on `togeda://auth`), links to other
+- `web/src/app.ts` is the page's side: Google sign-in on the web (`signInOnWeb`: the app
+  makes the PKCE verifier, opens Supabase's authorize in the person's browser, studio.togeda.app/signed-in
+  hands the code back as `togeda-bridge://auth`, and the app trades it: core/SignIn.h; the app is the session's
+  only holder and refreshes it on `sessionRefresh`, kept in the Keychain, mac/Keychain.mm, the rest of the app's
+  state in app-state.json, core/AppState.h; each project's docs handed over as working copies in Docs/,
+  core/DocStore.h, docs/dev/doc-store.md; what the page kept in IndexedDB to work offline (presets, settings,
+  voice notes, the outbox, pending uploads: web/src/kept.ts) in Kept/, core/KeptStore.h), links to other
   sites in the browser, the update bar's Restart (Sparkle's install), and the
   page's flush before the window closes or the app quits. Shared links use
   `WEB_ORIGIN` (studio.togeda.app), never the local address.
@@ -786,7 +791,7 @@ the page waits out the request's time (`web/scripts/bridge-replies-test.mjs`).
   (`NativeExport.h runProcess`, process.ts): a stretch of one file through a
   chain loaded for it, the page's length and tail rules, mono in mono out.
 - `exportSave {project, folder?, fresh?, name, offset, size, data}`
-  (`exportSave`): what the page still makes (AAF, DAWproject, M4A, gear
+  (`exportSave`): what the page still makes (AAF, M4A, gear
   prints, video) into Bounced Files a piece at a time (`.<name>.<conn>.part`,
   then a free name); `exportSaved {offset, folder?, done, name, token}`.
   nativeExport.ts saveToBounced, ExportDialog `deliver`.
@@ -837,8 +842,8 @@ page checks and a fallback to the page's own way:
   findBeats / findHits (all cores but one, `setParallelFor`) or the 128-frame
   levels → `analyzed {frames, at?, bpm?, downbeat?, confidence?, levels?
   (base64 float32)}`. warp.ts `inApp` (beats, hits: Auto-Warp, At
-  Transients, Quantize Audio, Find Loop's input), main.tsx `diskLevelsOf`
-  (Strip Silence). Find Loop's ranking stays in loops.ts.
+  Transients, Quantize Audio), main.tsx `diskLevelsOf`
+  (Strip Silence). `togeda loop`'s ranking stays in loops.ts.
 - **Save to Computer** (14): `exportCopy {project, hash, name?}`
   (`exportCopy`) copies the sound from Audio Files into Bounced Files under a
   free name → `exportCopied {token, name}`; the page sends `exportReveal`. A

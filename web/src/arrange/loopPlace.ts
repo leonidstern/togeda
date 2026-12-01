@@ -1,5 +1,5 @@
-// Making a loop found in a recording (loops.ts) into clips: `togeda loop --pick` and the page's Find Loop (Leo
-// 2026-11-30, sample cutting pick 4) both go through here, so a loop sounds the same made either way. The loop goes
+// Making a loop found in a recording (loops.ts) into clips for `togeda loop --pick` (Leo 2026-11-30, sample cutting
+// pick 4; the page's Find Loop was left to agents 2026-12-01). The loop goes
 // on its own track (or the one given), warped to exactly its bars at the project's tempo with a marker on each of
 // its bar lines when the take drifts, repeated, each repeat crossfaded in from the take's own audio before the loop,
 // or (wrap) with the take playing on past each seam into the repeat.

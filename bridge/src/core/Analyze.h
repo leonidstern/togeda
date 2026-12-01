@@ -6,12 +6,12 @@
 //   beats   Auto-Warp's beat grid (findBeats, 4 to a bar): frames, tempo,
 //           which beat starts bar 1, how sure (web/src/arrange/warp.ts BeatGrid)
 //   hits    transients and soft hits (findHits): Separate at Transients,
-//           Quantize Audio, warp marker snaps, Find Loop's bar lines
+//           Quantize Audio, warp marker snaps
 //   levels  the loudest sample of every 128 frames, of one channel or all
 //           (web/src/arrange/strip.ts levels): Strip Silence
 //
-// All at 48 kHz, as the page decodes. Find Loop's own ranking stays in the page
-// (loops.ts, also `togeda loop`), fed the beats and hits found here.
+// All at 48 kHz, as the page decodes. `togeda loop`'s own ranking stays in
+// loops.ts.
 #pragma once
 
 #include <cstdint>

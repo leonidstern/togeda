@@ -32,7 +32,6 @@ import { StripPanel } from "./StripPanel";
 import { ProjectSettingsSheet } from "./ProjectSettings";
 import { FindTrack } from "./FindTrack";
 import { QuantizeSheet } from "./QuantizeSheet";
-import { LoopSheet } from "./LoopSheet";
 import { SavePresetHost } from "./Presets";
 import { ProjectLoader } from "./ProjectLoader";
 import { REVIEW } from "../../review/data";
@@ -101,7 +100,6 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <FadesSheet key={k("FadesSheet")} />
       <StripPanel key={k("StripPanel")} />
       <QuantizeSheet key={k("QuantizeSheet")} />
-      <LoopSheet key={k("LoopSheet")} />
       <ProjectSettingsSheet key={k("ProjectSettingsSheet")} />
       <FindTrack key={k("FindTrack")} />
       <ShareSheet key={k("ShareSheet")} />
