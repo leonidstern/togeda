@@ -49,7 +49,7 @@ fn keyed(item: MenuItem, command: &str) -> MenuItem { match key_label(command) {
 impl Timeline {
     /// A right press in the canvas (x, y) at `at` in the window: opens the menu for what is there. False where there
     /// is no menu (the launcher, past the last track's header).
-    pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let lanes_x = self.view.lanes_x();
         let beat = |t: &Timeline| edit::snap((t.view.x_beats + (x - lanes_x) as f64 / t.view.ppb).max(0.0), edit::grid_step(t.view.ppb));
         // A take lane's menu is its track's (Show Takes, Copy to Main).
@@ -86,7 +86,13 @@ impl Timeline {
         } else {
             return false;
         };
-        self.ctx_menu = Some(CtxMenu { at, what });
+        if crate::kit::menu::native(cx) {
+            // The Mac's own menu (kit::menu::pop); the items act as from ours.
+            let items = self.menu_items(&what, cx);
+            crate::kit::menu::pop(items, at, window, cx, |_, _| {});
+        } else {
+            self.ctx_menu = Some(CtxMenu { at, what });
+        }
         cx.notify();
         true
     }

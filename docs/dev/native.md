@@ -123,8 +123,12 @@ web's `data-info`. Positions read as bar.beat.sixteenth through the tempo map (`
 
 `crates/app/src/app/timeline_edit.rs` is the page's selected time and insert line (`Doc::range`, `Doc::insert`; the edits
 in `ranges.rs` and `project::edit::clipboard`). `timeline_menu.rs` is the page's `canvasMenu`, `rulerMenu` and
-`trackMenu`: a clip, selected time, an empty lane, the ruler and a header each get our own `kit::menu::Menu` (with
-submenus), listing only what the native editor does today. Add Comment… and Ask Agent… start a comment on that place
+`trackMenu`: a clip, selected time, an empty lane, the ruler and a header each get their items as `kit::menu::MenuItem`s
+(with submenus), listing only what the native editor does today. In the Mac app they show as the Mac's own menus (Leo
+2026-12-01): `native.rs` installs `kit::menu::NativePopup`, and `kit::menu::pop` hands the items to the Swift shell
+(`macshell::mac::popup`, swift/Popup.swift: an NSMenu with check marks, greyed items, submenus and each command's
+key); the pick runs in a GPUI task after the menu closes. Session View's right-click menus do the same. Elsewhere
+(Linux, tests, `--no-app` without the shell) the owner draws `kit::menu::Menu`. Pull-down menus from buttons stay ours. Add Comment… and Ask Agent… start a comment on that place
 in the Chat's box (`Doc::compose`, `panels::state::Draft`); an ask starts with @Claude, as in a browser.
 
 ## Clip View and fades

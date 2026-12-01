@@ -1,9 +1,12 @@
-//! Our own menus (no native or browser menu): a pop-up list at least as wide as its button, same font size, rows
-//! 24 px, check marks for picks, a key shown in grey, dividers. The owner keeps `open` and draws `Menu` inside a
-//! `deferred(anchored())` next to the button; a click outside closes it. A submenu (`MenuItem::sub`) opens to the
-//! right of its row when the pointer is over it, as the Mac's do.
+//! Our own menus: a pop-up list at least as wide as its button, same font size, rows 24 px, check marks for picks, a
+//! key shown in grey, dividers. The owner keeps `open` and draws `Menu` inside a `deferred(anchored())` next to the
+//! button; a click outside closes it. A submenu (`MenuItem::sub`) opens to the right of its row when the pointer is
+//! over it, as the Mac's do.
+//! Right-click menus are the Mac's own in the Mac app (Leo 2026-12-01, "yes" to native context menus): where the
+//! shell installed `NativePopup`, `native(cx)` is true and `pop` shows the same items as an NSMenu; elsewhere (Linux,
+//! tests) the owner draws `Menu` as before.
 use super::theme;
-use gpui::{App, Bounds, ElementId, Pixels, SharedString, Window, canvas, div, prelude::*, px};
+use gpui::{App, Bounds, ElementId, Global, Pixels, Point, SharedString, Window, canvas, div, prelude::*, px};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -149,5 +152,100 @@ impl RenderOnce for Menu {
                         .into_any_element()
                 }
             }))
+    }
+}
+
+/// The Mac shell's context menu (macshell `mac::popup`): the menu as `spec` lines, where to show it in the window
+/// (points from its top left), and `done` with the picked item's number. False when it couldn't show.
+pub struct NativePopup(pub Rc<dyn Fn(&str, f64, f64, Box<dyn FnOnce(Option<usize>)>) -> bool>);
+impl Global for NativePopup {}
+
+/// Right-click menus are the system's here.
+pub fn native(cx: &App) -> bool { cx.has_global::<NativePopup>() }
+
+/// Shows `items` as the system's context menu at `at` (window coordinates); the picked item runs, then `after`.
+/// Without `NativePopup` it does nothing: callers check `native` first.
+pub fn pop(items: Vec<MenuItem>, at: Point<Pixels>, window: &mut Window, cx: &mut App, after: impl FnOnce(&mut Window, &mut App) + 'static) {
+    let Some(hook) = cx.try_global::<NativePopup>().map(|h| h.0.clone()) else { return };
+    let mut spec = String::new();
+    let mut acts = Vec::new();
+    flatten(items, &mut spec, &mut acts);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    if !hook(&spec, f32::from(at.x) as f64, f32::from(at.y) as f64, Box::new(move |p| { let _ = tx.send(p); })) { return; }
+    let handle = window.window_handle();
+    // The menu answers from AppKit's run loop, outside any GPUI update: the pick runs in a task of its own.
+    cx.spawn(async move |cx| {
+        let picked = rx.await.ok().flatten();
+        let _ = handle.update(cx, |_, w, cx| {
+            if let Some(f) = picked.and_then(|i| acts.get(i)) { f(w, cx) }
+            after(w, cx);
+        });
+    })
+    .detach();
+}
+
+/// One line per row: `I\t<checked>\t<disabled>\t<modifier mask>\t<key equivalent>\t<label>`, `-` a divider,
+/// `H\t<label>` a heading, `S\t<label>` … `E` a submenu. Items are numbered in order, as `acts`.
+fn flatten(items: Vec<MenuItem>, spec: &mut String, acts: &mut Vec<Rc<dyn Fn(&mut Window, &mut App)>>) {
+    let clean = |s: &str| s.replace(['\t', '\n'], " ");
+    for it in items {
+        match it {
+            MenuItem::Divider => spec.push_str("-\n"),
+            MenuItem::Heading(t) => spec.push_str(&format!("H\t{}\n", clean(&t))),
+            MenuItem::Sub { label, items } => {
+                spec.push_str(&format!("S\t{}\n", clean(&label)));
+                flatten(items, spec, acts);
+                spec.push_str("E\n");
+            }
+            MenuItem::Item { label, key, checked, disabled, act } => {
+                let (mods, k) = key.as_deref().map(key_equivalent).unwrap_or((0, String::new()));
+                spec.push_str(&format!("I\t{}\t{}\t{mods}\t{k}\t{}\n", checked as u8, disabled as u8, clean(&label)));
+                acts.push(act);
+            }
+        }
+    }
+}
+
+/// A shown key ("Cmd+Shift+E", "Option+←", "D") as AppKit's key equivalent: NSEvent modifier flags and the key's
+/// character (arrows and Forward Delete are AppKit's function-key characters).
+pub fn key_equivalent(label: &str) -> (u64, String) {
+    let mut parts: Vec<&str> = label.split('+').collect();
+    let key = parts.pop().unwrap_or("");
+    let mut mods = 0u64;
+    for m in parts {
+        mods |= match m { "Shift" => 1 << 17, "Control" => 1 << 18, "Option" => 1 << 19, "Cmd" => 1 << 20, _ => 0 };
+    }
+    let k = match key {
+        "Delete" => "\u{8}".to_string(),
+        "Forward Delete" => "\u{f728}".into(),
+        "Esc" => "\u{1b}".into(),
+        "←" => "\u{f702}".into(),
+        "→" => "\u{f703}".into(),
+        "↑" => "\u{f700}".into(),
+        "↓" => "\u{f701}".into(),
+        "Return" => "\r".into(),
+        "Space" => " ".into(),
+        "Tab" => "\t".into(),
+        k => k.to_lowercase(),
+    };
+    (mods, k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn menus_flatten_for_the_mac_with_their_keys() {
+        let items = vec![
+            MenuItem::new("Split Here", |_, _| {}),
+            MenuItem::Divider,
+            MenuItem::sub("Fades", vec![MenuItem::new("Fade In", |_, _| {}).key("D").checked(true)]),
+            MenuItem::new("Paste", |_, _| {}).key("Cmd+V").disabled(true),
+        ];
+        let (mut spec, mut acts) = (String::new(), vec![]);
+        flatten(items, &mut spec, &mut acts);
+        assert_eq!(spec, "I\t0\t0\t0\t\tSplit Here\n-\nS\tFades\nI\t1\t0\t0\td\tFade In\nE\nI\t0\t1\t1048576\tv\tPaste\n");
+        assert_eq!(acts.len(), 3);
+        assert_eq!(key_equivalent("Option+Shift+←"), ((1 << 19) | (1 << 17), "\u{f702}".into()));
     }
 }
