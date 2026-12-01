@@ -182,7 +182,7 @@ follow, add one line here in the same PR.
 
 - **Design system** (Leo 2026-12-01, "create ds rules and system to stay in it"): the rules are
   docs/dev/design-system.md, for the web app and the native GPUI editor alike. Tokens only (theme.css on the web,
-  `editor/app/src/kit/theme.rs` in GPUI, one for one), controls only from the kits, nothing raw in a screen.
+  `crates/app/src/kit/theme.rs` in GPUI, one for one), controls only from the kits, nothing raw in a screen.
   `node .github/ds-check.mjs` (CI's `changes` job) fails raw colors, sizes, corners, weights, GPUI presets and
   token drift; run it before pushing UI code. A token is written only in design/tokens.json; `node design/tokens.mjs` writes theme.css's and theme.rs's blocks. Tokens
   (Leo 2026-12-01, options 2, 4, 5 and recs on the tokens page): semantic names, hard surfaces solid (page, float,
@@ -1308,8 +1308,8 @@ follow, add one line here in the same PR.
   a round trip: Leo kept it, 2026-11-30). GPUI spike (spike/gpui, "lets try"): a native editor is only measured, not
   decided.
 - The Mac shell (Leo 2026-12-01, "rewrite", "do recs" 1-7, "do it" on 9, "use apple macos app gudelines"): one
-  process, the GPUI editor with the C++ engine in it (bridge/src/embed, editor/engine) and a thin Swift shell
-  (editor/macshell: Quit question, Open Recent, Dock menu, links, Sparkle); editor/app/macos/bundle.sh builds
+  process, the GPUI editor with the C++ engine in it (bridge/src/embed, crates/engine) and a thin Swift shell
+  (crates/macshell: Quit question, Open Recent, Dock menu, links, Sparkle); crates/app/macos/bundle.sh builds
   Togeda.app (`--dev`: Togeda Dev beside the installed one, signed with the Mac's own identity so macOS keeps its
   answers). The shell follows Apple's HIG, the editor's drawing the design system. The toolbar is the title bar
   (window buttons inside it). Plug-in windows float above the editor, hide behind other apps and hand Togeda's keys
@@ -1419,6 +1419,11 @@ auto-numbered split names, and pencil waveform repair.
   edits). Effect-TS is not used.
 - Every Bridge-to-page message needs a Zod schema in
   `web/src/arrange/bridge/messages.ts` or the page drops it.
+- Repo layout (Leo 2026-12-01, "do recs" on the native map): the app side is one Cargo workspace at the root
+  (`crates/*`, one Cargo.lock, one toolchain file); `cargo test` takes the default members, `crates/engine` and
+  `crates/macshell` are named with -p or come with the app's `native` feature. `services/` keeps its own workspace.
+  GPUI comes from Zed's repository at one commit in `[workspace.dependencies]`; only its Apache-2.0 crates may be
+  added (never Zed's GPL `ui`, `theme`, `settings`, `editor`, `rope`, `text`). docs/dev/native.md.
 - Never stretch or scan plug-ins on a real-time or main thread.
 - Real-time code is marked `DAW_NONBLOCKING` (engine/include/daw/rt.h, Leo 2026-12-01, "do recs" 1-4 on the
   C++ features page): Clang 20+ builds with `-Wfunction-effects` flag a lock, allocation or wait inside it; a new

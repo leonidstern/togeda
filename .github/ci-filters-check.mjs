@@ -13,6 +13,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // Which code each filtered job runs, and how a path in that code is read.
 const JOBS = {
   web: { files: ["web/src", "web/scripts/*-test.mjs", "web/vite.config.ts", "edge"], ext: /\.(m?[jt]sx?)$/, refs: jsRefs, bases: (f) => [dirname(f)] },
+  editor: { files: ["crates"], ext: /\.rs$/, refs: rustRefs, bases: (f) => [dirname(f), crateOf(f)] },
   services: { files: ["services"], ext: /\.rs$/, refs: rustRefs, bases: (f) => [dirname(f), crateOf(f)] },
 };
 

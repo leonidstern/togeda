@@ -11,3 +11,4 @@ web/scenario-fixtures/
 web/scenario-results/
 /optimize/
 /.opt-linux/
+*.tsbuildinfo

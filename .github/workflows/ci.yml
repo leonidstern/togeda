@@ -32,6 +32,7 @@ jobs:
       web: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.web == 'true' }}
       smoke: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.smoke == 'true' }}
       engine: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.engine == 'true' }}
+      editor: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.editor == 'true' }}
     steps:
       - uses: actions/checkout@v4
       # Fails when a job's code reads a file in another folder that its
@@ -66,6 +67,14 @@ jobs:
             engine:
               - *all
               - engine/**
+            editor:
+              - *all
+              - crates/**
+              - Cargo.toml
+              - Cargo.lock
+              - rust-toolchain.toml
+              - design/tokens.json
+              - engine/tests/snapshot_v1.bin
             smoke:
               - *all
               - engine/**
@@ -97,6 +106,33 @@ jobs:
         run: cmake --build build
       - if: steps.cache.outputs.cache-hit != 'true'
         run: ctest --test-dir build --output-on-failure
+
+  # The native editor's crates (docs/dev/native.md). `crates/engine` builds
+  # bridge/ with CMake and is not tested here. GPUI needs system libraries on
+  # Linux, so its own tests run on a Mac only.
+  editor:
+    needs: changes
+    if: needs.changes.outputs.editor == 'true'
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      # The editor tests open a project the TypeScript model makes.
+      - run: pnpm install --frozen-lockfile
+      - run: node crates/project/parity/make-projects.mjs
+      - run: command -v rustup >/dev/null || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+      # rust-toolchain.toml pins the version; rustup installs it on first use.
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: editor-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - run: cargo test --locked -p togeda-project -p togeda-snapshot -p togeda-sync -p togeda-applink -p togeda-cli -p togeda-video -p togeda-macshell
+      - if: runner.os == 'macOS'
+        run: cargo test --locked -p gpui-timeline --lib
 
   services:
     needs: changes

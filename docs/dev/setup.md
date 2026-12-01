@@ -215,6 +215,18 @@ cd web && node scripts/bwf-test.mjs
 RELAY_BIN=services/target/debug/relay node web/scripts/bwf-e2e.mjs http://localhost:4173/
 ```
 
+## Native editor
+
+The Mac app's Rust crates are one Cargo workspace at the root; how they fit is in [native.md](native.md).
+
+```sh
+cargo test                                                 # default members (not engine, macshell)
+cargo build --release -p gpui-timeline --features native   # the app with engine and Swift shell (Mac)
+crates/app/macos/bundle.sh                                 # Togeda.app
+```
+
+Parity tests with the TypeScript model need `pnpm install` and `node crates/project/parity/make-projects.mjs` first.
+
 ## Pages
 
 | Address | What |
