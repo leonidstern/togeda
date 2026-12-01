@@ -371,14 +371,14 @@ pub fn bars_range(s: &Song, bars: &str) -> Result<(f64, f64)> {
 fn clips_over<'a>(s: &'a Song, track: &str, a: f64, b: f64) -> Vec<&'a Clip> {
     s.clips.iter().filter(|c| c.span.t == track && c.notes.is_some() && c.lane.is_none() && c.span.s < b && c.end_tick > a).map(|c| &**c).collect()
 }
-pub struct BarNote { pub id: String, pub clip: String, pub p: i64, pub at: f64, pub length: f64, pub v: i64, pub lk: bool, pub c: Option<f64> }
+pub struct BarNote { pub id: String, pub clip: String, pub p: i64, pub at: f64, pub length: f64, pub v: i64, pub lk: bool, pub c: Option<f64>, pub off: bool }
 /// midiOps.ts readBars.
 pub fn read_bars(s: &Song, track: &str, bars: &str) -> Result<Vec<BarNote>> {
     let (a, b) = bars_range(s, bars)?;
     let mut out: Vec<BarNote> = vec![];
     for c in clips_over(s, track, a, b) { for n in c.notes.as_ref().unwrap() {
         let tt = on_timeline(s, c, n.t);
-        if tt >= a && tt < b { out.push(BarNote { id: n.id.clone(), clip: c.id.clone(), p: n.p, at: round3((tt - a) / PPQ), length: round3(n.d / PPQ), v: n.v, lk: n.lk, c: n.c.filter(|c| *c < 1.0) }); }
+        if tt >= a && tt < b { out.push(BarNote { id: n.id.clone(), clip: c.id.clone(), p: n.p, at: round3((tt - a) / PPQ), length: round3(n.d / PPQ), v: n.v, lk: n.lk, c: n.c.filter(|c| *c < 1.0), off: n.off }); }
     } }
     out.sort_by(|x, y| x.at.partial_cmp(&y.at).unwrap().then(x.p.cmp(&y.p)));
     Ok(out)
@@ -406,7 +406,7 @@ pub fn edit_bars(o: &mut Open, track: &str, bars: &str, clear: bool, add: &[Valu
             let ids: Vec<String> = c.notes.as_ref().unwrap().iter().filter(|n| { let x = on_timeline(&sg, c, n.t); x >= a && x < b }).map(|n| n.id.clone()).collect();
             let before = sg.clips.iter().find(|x| x.id == c.id).and_then(|x| x.notes.as_ref()).map_or(0, |n| n.len());
             drop(sg);
-            locked = o.ed.edit_notes_full(&c.id, &[], &ids, false, true).locked;
+            locked += o.ed.edit_notes_full(&c.id, &[], &ids, false, true).locked;
             let after = song(o).clips.iter().find(|x| x.id == c.id).and_then(|x| x.notes.as_ref()).map_or(before, |n| n.len());
             gone += before as i64 - after as i64;
         }
@@ -430,7 +430,7 @@ pub fn edit_bars(o: &mut Open, track: &str, bars: &str, clear: bool, add: &[Valu
             let e = NoteEdit { id: None, p: p as f64, t: js_round(source_tick(&sg, &c, tt)).max(0.0), d: js_round(len * PPQ).max(1.0), v: js_round(vel), lk: None, c: Some(cc), r: Some(rr), off: None, op: Some(op) };
             drop(sg);
             let r = o.ed.edit_notes_full(&c.id, &[e], &[], false, true);
-            locked = r.locked;
+            locked += r.locked;
             if r.ids.is_some_and(|v| !v.is_empty()) { made += 1; }
         }
     }
@@ -613,7 +613,7 @@ pub fn home(p: &str) -> std::path::PathBuf {
 
 fn midi_import(o: &mut Open, a: &Args) -> Result<Out> {
     let file = home(a.pos.first().map_or("", |x| x));
-    let bytes = std::fs::read(&file).map_err(|_| anyhow!("ENOENT: no such file or directory, open '{}'", file.display()))?;
+    let bytes = std::fs::read(&file).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow!("ENOENT: no such file or directory, open '{}'", file.display()) } else { anyhow!("{}: {e}", file.display()) })?;
     let sg = song(o);
     let at = match a.str("at") { Some(b) => crate::view::tick(&sg, &b)?, None => 0.0 };
     let onto = match a.str("track") { Some(r) => Some(find_track(&sg, &r)?.clone()), None => None };
@@ -640,7 +640,7 @@ fn midi_import(o: &mut Open, a: &Args) -> Result<Out> {
 
 fn midi_export(o: &mut Open, a: &Args) -> Result<Out> {
     let sg = song(o);
-    let out_path = a.pos.first().cloned().unwrap_or_else(|| "undefined".into());
+    let out_path = a.pos.first().cloned().ok_or_else(|| anyhow!("usage: togeda midi-export <project> <out.mid> [#clip…]"))?;
     let ids: Option<Vec<String>> = if a.pos.len() > 1 { Some(a.pos[1..].iter().map(|r| clip_ref(&sg, r).map(|c| c.id)).collect::<Result<_>>()?) } else { None };
     let clips: Vec<&Clip> = sg.clips.iter().filter(|c| c.notes.is_some() && c.lane.is_none() && !c.mute && ids.as_ref().is_none_or(|i| i.contains(&c.id))).map(|c| &**c).collect();
     if clips.is_empty() { bail!("no MIDI clips to export"); }
@@ -658,6 +658,7 @@ fn midi_export(o: &mut Open, a: &Args) -> Result<Out> {
     }
     let bytes = write_smf(&parts.into_iter().map(|p| p.1).collect::<Vec<_>>(), sg.bpm, sg.sig);
     let file = home(&out_path);
+    if std::fs::canonicalize(&file).is_ok_and(|f| std::fs::canonicalize(&o.file).is_ok_and(|g| g == f)) { bail!("{} is the open project: give another file for the MIDI", file.display()); }
     std::fs::write(&file, &bytes)?;
     t(format!("{} ({} bytes)", file.display(), bytes.len()))
 }

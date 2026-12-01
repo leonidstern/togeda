@@ -15,7 +15,8 @@ fn mean(v: &[f64]) -> f64 { if v.is_empty() { 0.0 } else { v.iter().sum::<f64>()
 fn maxf(v: impl IntoIterator<Item = f64>) -> f64 { v.into_iter().fold(f64::NEG_INFINITY, f64::max) }
 fn minf(v: impl IntoIterator<Item = f64>) -> f64 { v.into_iter().fold(f64::INFINITY, f64::min) }
 fn bar_of_tick(s: &Song, t: f64) -> f64 { (map(s).bar_at(t) + 1e-9).floor() + 1.0 }
-fn beat_ticks(s: &Song) -> f64 { PPQ * 4.0 / s.sig.1 as f64 }
+// score.ts beatTicks: a bar's ticks over its quarter notes, so a quarter note (read_bars gives `at` in quarters).
+fn beat_ticks(_s: &Song) -> f64 { PPQ }
 fn sec_of_tick(s: &Song, t: f64) -> f64 { map(s).frame_at(t) / RATE }
 fn has(name: &str, words: &[&str]) -> bool { let l = name.to_lowercase(); words.iter().any(|w| l.contains(w)) }
 const KIT_WORDS: &[&str] = &["kick", "snare", "hat", "clap", "crash", "ride", "tom", "shaker", "rim"];
@@ -272,7 +273,7 @@ pub fn check_plan(s: &Song, plan: &ScorePlan) -> Result<(Vec<String>, Vec<String
     for t in s.tracks.iter().filter(|x| x.midi && !x.mute) {
         let drums = t.role.as_deref() == Some("drums") || (piece_of_track(&t.name).is_some() && has(&t.name, &[KIT_WORDS, &["drum"]].concat()));
         for x in read_bars(s, &t.id, &format!("1-{}", num(n)))? {
-            if s.clips.iter().find(|c| c.id == x.clip).is_some_and(|c| c.mute) { continue; }
+            if x.off || s.clips.iter().find(|c| c.id == x.clip).is_some_and(|c| c.mute) { continue; }
             let tick = m.tick_of_bar(0.0) + x.at * bt;
             notes.push(PN { track: t.name.clone(), drums, p: x.p, v: x.v, len: x.length, bar: bar_of_tick(s, tick), sec: sec_of_tick(s, tick) });
         }
@@ -390,7 +391,7 @@ fn part_notes(s: &Song) -> Result<Vec<PartNote>> {
     for t in s.tracks.iter().filter(|x| x.midi && !x.mute) {
         let Some(part) = part_of_track(&t.name, t.role.as_deref()) else { continue };
         for x in read_bars(s, &t.id, &format!("1-{}", num(last)))? {
-            if s.clips.iter().find(|c| c.id == x.clip).is_some_and(|c| c.mute) { continue; }
+            if x.off || s.clips.iter().find(|c| c.id == x.clip).is_some_and(|c| c.mute) { continue; }
             let tick = m.tick_of_bar(0.0) + x.at * bt;
             let bar = bar_of_tick(s, tick);
             let p = if part == "drums" { piece_of(x.p).to_string() } else { part.clone() };

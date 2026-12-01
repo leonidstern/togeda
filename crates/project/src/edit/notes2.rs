@@ -136,7 +136,7 @@ impl Editor {
         let Some(c) = song.clips.iter().find(|c| c.id == lead).cloned() else { return };
         drop(song);
         if c.notes.is_none() || self.clip(&lead).is_none() || self.free(&[lead.clone()]).is_empty() || !find_track(&self.song(), &c.span.t).is_some_and(|t| t.midi) { return; }
-        // model.ts readCcPts: points at a tick of 0 or more, values 0..1, at most 4,096, sorted by tick; none is no lane.
+        // model.ts readCcPts: points at a tick of 0 or more, values 0..1, at most 4,000, sorted by tick; none is no lane.
         let clean: Option<Vec<(f64, f64)>> = pts.and_then(|p| {
             let mut v: Vec<(f64, f64)> = p.iter().filter(|(t, x)| t.is_finite() && x.is_finite() && *t >= 0.0).take(4000).map(|(t, x)| (*t, x.clamp(0.0, 1.0))).collect();
             v.sort_by(|a, b| crate::util::sorted_cmp(a.0, b.0));
