@@ -178,6 +178,9 @@ pub fn run() -> anyhow::Result<()> {
                         pop_at: None,
                         launch_first: 0,
                         launch_drag: None,
+                        range_drag: None,
+                        clipboard: Default::default(),
+                        play_from: None,
                         lanes,
                     }
                 });

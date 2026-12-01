@@ -1,6 +1,10 @@
 //! The timeline view: the tracks, clips, ruler, launcher column and the keys and mouse that edit them.
 use super::*;
 
+// Time selection, clipboard and the insert line: a child module, so it reaches the timeline's own parts.
+#[path = "timeline_edit.rs"]
+mod timeline_edit;
+
 pub(super) struct Timeline {
     pub(super) behind: Behind,
     /// A press on the toolbar's empty space, until the pointer moves (then the window moves) or lets go.
@@ -46,6 +50,12 @@ pub(super) struct Timeline {
     pub(super) pop_check: u64,
     /// The head pop (seconds) the last check read: a moved pop checks again.
     pub(super) pop_at: Option<f64>,
+    /// A press on a lane that becomes selected time once it moves (timeline_edit.rs).
+    pub(super) range_drag: Option<timeline_edit::RangeDrag>,
+    /// What Cut and Copy kept, for Paste.
+    pub(super) clipboard: crate::ranges::Clipboard,
+    /// Where Play starts while stopped: the selected time or the insert line, until the playhead is moved by hand.
+    pub(super) play_from: Option<f64>,
 }
 
 impl Timeline {
@@ -385,12 +395,15 @@ impl Timeline {
             self.want_playing = false;
         } else {
             let sig = *self.shared.sig.lock().unwrap();
-            if l.play_from(self.stopped_at, sig).is_ok() {
+            let from = self.play_from.unwrap_or(self.stopped_at);
+            if l.play_from(from, sig).is_ok() {
+                self.stopped_at = from;
                 self.want_playing = true;
             }
         }
     }
     fn relocate(&mut self, beat: f64) {
+        self.play_from = None; // a playhead moved by hand wins until the next click
         self.stopped_at = beat;
         self.view.playhead = beat;
         if let (true, Some(l)) = (self.want_playing, self.live()) {
@@ -608,8 +621,13 @@ impl Timeline {
                 self.sel.clear();
                 self.share_sel(cx);
             }
+            // An empty lane: selected time from here, or the insert line on a click.
+            if ay + self.view.y_px < self.total_h() { self.range_down(x, y, shift, !snap, cx); }
             return;
         };
+        if !matches!(h.zone, Zone::Body) || !shift {
+            if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| { d.set_range(None, cx); d.set_insert(None, cx); }); }
+        }
         if shift {
             let on = self.sel.toggle(&h.id);
             self.share_sel(cx);
@@ -621,6 +639,11 @@ impl Timeline {
         if let Some(doc) = self.doc.clone() {
             let track = self.data.project.tracks[h.track].id.clone();
             doc.update(cx, |d, cx| d.select_track(Some(track), cx));
+        }
+        if h.zone == Zone::Body {
+            // Below the name bar a clip selects time, as in Live; the name bar moves it.
+            self.range_down(x, y, false, !snap, cx);
+            return;
         }
         let c = &self.data.project.tracks[h.track].clips[h.clip];
         let ids = if matches!(h.zone, Zone::Name) { self.sel.ids().to_vec() } else { vec![h.id.clone()] };
@@ -701,6 +724,7 @@ impl Timeline {
     }
     fn mouse_up(&mut self, cx: &mut Context<Self>) {
         crate::info::drag(cx, "");
+        self.range_up(cx);
         let Some(d) = self.drag.take() else { return };
         if !d.moved || matches!(d.hit.zone, Zone::Body) || self.doc.is_none() {
             return;
@@ -723,6 +747,7 @@ impl Timeline {
     }
     fn overlay(&self, cx: &App) -> Overlay {
         let mut ov = Overlay { sel: self.sel.set(), ..Default::default() };
+        (ov.range, ov.insert) = self.marks_ov(cx);
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
@@ -861,10 +886,22 @@ impl Render for Timeline {
             }))
             .on_action(cx.listener(|this, _: &commands::NextCut, _, cx| { this.go_to_cut(true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::PreviousCut, _, cx| { this.go_to_cut(false, cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::Split, _, cx| { this.split_at_playhead(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Split, _, cx| { if !this.split(cx) { this.split_at_playhead(cx); } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Cut, _, cx| { this.cut(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Copy, _, cx| { this.copy(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Paste, _, cx| { this.paste(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Duplicate, _, cx| { this.duplicate(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::NudgeLeft, _, cx| { this.nudge(-1.0, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::NudgeRight, _, cx| { this.nudge(1.0, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::DeleteTime, _, cx| { this.delete_time(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::InsertSilence, _, cx| { this.insert_silence(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::SelectAll, _, cx| { this.select_all(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { this.deselect(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Selected automation points go first, then the selected clips.
-                if this.lane_call(cx, |l, _, d, lc| l.key("delete", lanes::Mods { shift: false, alt: false, cmd: false }, d, lc)) != Some(true) {
+                if this.lane_call(cx, |l, _, d, lc| l.key("delete", lanes::Mods { shift: false, alt: false, cmd: false }, d, lc)) != Some(true)
+                    && !this.clear_range(cx)
+                {
                     this.delete_selected(cx);
                 }
                 cx.notify();
@@ -997,6 +1034,10 @@ impl Render for Timeline {
                         if this.knob.is_some() && ev.pressed_button == Some(MouseButton::Left) {
                             let (_, oy, _, _) = this.area.get();
                             this.knob_move(f32::from(ev.position.y) - oy, ev.modifiers.shift, cx);
+                            cx.notify();
+                        }
+                        if this.range_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) {
+                            this.range_move(lx, ly, cx);
                             cx.notify();
                         }
                         if this.drag.is_some() {

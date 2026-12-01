@@ -17,7 +17,7 @@ Without it the editor connects to a running Togeda app instead.
 
 The editor's own code is in the library: `crates/app/src/main.rs` only calls `gpui_timeline::app::run()`, and
 `src/app/` holds the window (`timeline.rs`: the timeline view and its edits; `shell.rs`: the panels round it;
-`open.rs`: reading a project and `--check`; `run.rs`: arguments and start; `draw.rs`, `bench.rs`, `native.rs`,
+`open.rs`: reading a project and `--check`; `timeline_edit.rs`: selected time, clipboard, the insert line; `run.rs`: arguments and start; `draw.rs`, `bench.rs`, `native.rs`,
 `native_menus.rs`). Tests and other binaries reach the same code through the library.
 
 ## Helper processes

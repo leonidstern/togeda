@@ -96,6 +96,10 @@ pub struct Overlay {
     pub lanes: lanes::Frame,
     /// The picture's cut marks, in beats (yellow lines in the ruler).
     pub cuts: Vec<f64>,
+    /// Selected time: start and end in beats, the rows it covers.
+    pub range: Option<(f64, f64, Vec<usize>)>,
+    /// The insert line: beat and row.
+    pub insert: Option<(f64, usize)>,
 }
 
 /// A volume or pan knob held on a track header: the track, which knob, its value (0..1) and the pointer's y at the start.

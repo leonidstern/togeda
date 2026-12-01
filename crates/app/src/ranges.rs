@@ -1,0 +1,149 @@
+//! A selection of time (Pro Tools' Selector, Live's time selection; web main.tsx `st.range`) and the insert line, and
+//! the edits that work on them: Cut, Copy, Paste at the insert line, Duplicate, Delete Time and Insert Silence. Pure
+//! over `project::edit::Editor` and the song, no window. Positions are ticks; `rows` is the timeline's track order (the
+//! tracks that hold clips), which a paste counts tracks down from.
+use project::edit::{length_ticks, Editor};
+use project::types::{Clip, Song, Span};
+use std::collections::HashSet;
+
+/// Ticks `s` to `e` on `tracks` (in the timeline's order).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimeRange { pub s: f64, pub e: f64, pub tracks: Vec<String> }
+
+/// Where a click left the insert line: a tick on one track.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Insert { pub tick: f64, pub track: String }
+
+/// The tracks from row `a` to row `b` (either order).
+pub fn tracks_between(rows: &[String], a: usize, b: usize) -> Vec<String> {
+    let (lo, hi) = (a.min(b), a.max(b).min(rows.len().saturating_sub(1)));
+    rows.get(lo..=hi).map(<[String]>::to_vec).unwrap_or_default()
+}
+
+/// The arrangement's clips (not take lanes) a range touches: what it selects with it.
+pub fn clips_in(song: &Song, r: &TimeRange) -> Vec<String> {
+    let on: HashSet<&str> = r.tracks.iter().map(String::as_str).collect();
+    song.clips.iter()
+        .filter(|c| c.lane.as_deref().is_none_or(str::is_empty) && on.contains(c.span.t.as_str()))
+        .filter(|c| c.span.s < r.e && c.end_tick > r.s)
+        .map(|c| c.id.clone()).collect()
+}
+
+/// What Copy keeps: clips (pieces of them for a range) by where they sit from the copy's start and first row.
+#[derive(Clone, Debug, Default)]
+pub struct Clipboard { pub items: Vec<(Clip, f64, usize)>, pub len: f64 }
+
+impl Clipboard {
+    pub fn is_empty(&self) -> bool { self.items.is_empty() }
+
+    /// A range's pieces, cut at its edges.
+    pub fn of_range(ed: &Editor, rows: &[String], r: &TimeRange) -> Clipboard {
+        let first = r.tracks.iter().filter_map(|t| rows.iter().position(|x| x == t)).min().unwrap_or(0);
+        let items = ed.range_pieces(&r.tracks, r.s, r.e).into_iter().filter_map(|c| {
+            let row = rows.iter().position(|x| *x == c.span.t)?;
+            let at = c.span.s - r.s;
+            Some((c, at, row - first))
+        }).collect();
+        Clipboard { items, len: r.e - r.s }
+    }
+
+    /// Whole clips.
+    pub fn of_clips(song: &Song, rows: &[String], ids: &[String]) -> Clipboard {
+        let pick: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let sel: Vec<&Clip> = song.clips.iter().map(|c| &**c).filter(|c| pick.contains(c.id.as_str())).collect();
+        let Some(s) = sel.iter().map(|c| c.span.s).reduce(f64::min) else { return Clipboard::default() };
+        let e = sel.iter().map(|c| c.span.s + length_ticks(song, c)).fold(s, f64::max);
+        let first = sel.iter().filter_map(|c| rows.iter().position(|x| *x == c.span.t)).min().unwrap_or(0);
+        let items = sel.into_iter().filter_map(|c| {
+            let row = rows.iter().position(|x| *x == c.span.t)?;
+            Some((c.clone(), c.span.s - s, row - first))
+        }).collect();
+        Clipboard { items, len: e - s }
+    }
+
+    /// Puts the clips in at `tick` from track row `row` down (a copy from a track past the last row stays out).
+    /// Returns the new clips.
+    pub fn paste(&self, ed: &mut Editor, rows: &[String], tick: f64, row: usize) -> Vec<String> {
+        let items = self.items.iter().filter_map(|(c, at, r)| {
+            let t = rows.get(row + r)?;
+            Some((c.clone(), Span { t: t.clone(), s: (tick + at).round().max(0.0), ..c.span.clone() }))
+        }).collect();
+        ed.paste_clips(items)
+    }
+}
+
+/// Cut: the range's pieces go to the clipboard and out of their tracks; clips without a range go whole.
+pub fn cut(ed: &mut Editor, rows: &[String], range: Option<&TimeRange>, ids: &[String]) -> Clipboard {
+    match range {
+        Some(r) => {
+            let cb = Clipboard::of_range(ed, rows, r);
+            ed.clear_range(&r.tracks, r.s, r.e);
+            cb
+        }
+        None => {
+            let cb = Clipboard::of_clips(&ed.song(), rows, ids);
+            ed.soft_delete(ids);
+            cb
+        }
+    }
+}
+
+/// Duplicate a range: its copy goes right after it on the same tracks, and the range moves onto the copy.
+pub fn duplicate_range(ed: &mut Editor, rows: &[String], r: &TimeRange) -> Option<TimeRange> {
+    let cb = Clipboard::of_range(ed, rows, r);
+    let row = r.tracks.iter().filter_map(|t| rows.iter().position(|x| x == t)).min()?;
+    cb.paste(ed, rows, r.e, row);
+    Some(TimeRange { s: r.e, e: r.e + (r.e - r.s), tracks: r.tracks.clone() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn editor() -> (tempfile::TempDir, Editor) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Ranges").unwrap().togeda;
+        let ed = Editor::open(&file, "t", project::edit::Env::real()).unwrap();
+        (dir, ed)
+    }
+    fn rows(ed: &Editor) -> Vec<String> { ed.song().timeline().tracks.iter().map(|t| t.id.clone()).collect() }
+
+    #[test]
+    fn rows_between_either_way() {
+        let r: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(tracks_between(&r, 2, 1), vec!["b".to_string(), "c".into()]);
+        assert_eq!(tracks_between(&r, 0, 9), r);
+    }
+
+    #[test]
+    fn copy_and_paste_a_range_lands_where_the_insert_line_is() {
+        let (_d, mut ed) = editor();
+        let rows = rows(&ed);
+        let song = ed.song();
+        let c = song.clips.iter().find(|c| c.blob.is_some()).unwrap().clone();
+        let row = rows.iter().position(|t| *t == c.span.t).unwrap();
+        let r = TimeRange { s: c.span.s, e: c.span.s + 480.0, tracks: vec![c.span.t.clone()] };
+        assert_eq!(clips_in(&song, &r), vec![c.id.clone()]);
+        let cb = Clipboard::of_range(&ed, &rows, &r);
+        assert_eq!((cb.items.len(), cb.len), (1, 480.0));
+        let far = song.clips.iter().map(|c| c.end_tick).fold(0.0, f64::max) + 3840.0;
+        let made = cb.paste(&mut ed, &rows, far, row);
+        assert_eq!(made.len(), 1);
+        let n = ed.song().clips.iter().find(|x| x.id == made[0]).unwrap().clone();
+        assert_eq!((n.span.s, n.span.t.as_str()), (far, c.span.t.as_str()));
+        assert!((n.end_tick - n.span.s - 480.0).abs() < 1.0, "only the range's length");
+    }
+
+    #[test]
+    fn duplicate_puts_the_range_after_itself_and_moves_the_range_there() {
+        let (_d, mut ed) = editor();
+        let rows = rows(&ed);
+        let c = ed.song().clips.iter().find(|c| c.blob.is_some()).unwrap().clone();
+        let r = TimeRange { s: c.span.s, e: c.span.s + 960.0, tracks: vec![c.span.t.clone()] };
+        let n = ed.song().clips.len();
+        let next = duplicate_range(&mut ed, &rows, &r).unwrap();
+        assert_eq!((next.s, next.e), (r.e, r.e + 960.0));
+        assert!(ed.song().clips.len() > n);
+        assert!(!ed.range_pieces(&r.tracks, next.s, next.e).is_empty());
+    }
+}
