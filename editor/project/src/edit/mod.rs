@@ -229,6 +229,22 @@ impl Editor {
     pub(crate) fn siblings(&self, n: TreeID) -> Vec<TreeID> {
         match self.parent_of(n) { Some(p) => self.tree().children(TreeParentId::Node(p)).unwrap_or_default(), None => self.tree().roots() }
     }
+    /// How many audio tracks the song has (what `song().tracks.len()` says), read from the tree alone: no clips read.
+    pub(crate) fn count_tracks(&self) -> usize {
+        fn go(ed: &Editor, nodes: Vec<TreeID>, depth: usize) -> usize {
+            let mut n = 0;
+            for t in nodes {
+                let Some(d) = ed.tree().get_meta(t).ok() else { continue };
+                if truthy(getv(&d, "deleted")) { continue; }
+                if getstr(&d, "kind").as_deref() == Some("audio") { n += 1; }
+                if matches!(getv(&d, "group"), Some(LoroValue::Bool(true))) && depth < MAX_DEPTH {
+                    n += go(ed, ed.tree().children(TreeParentId::Node(t)).unwrap_or_default(), depth + 1);
+                }
+            }
+            n
+        }
+        go(self, self.tree().roots(), 0)
+    }
     pub(crate) fn index_of(&self, n: TreeID) -> usize { self.siblings(n).iter().position(|x| *x == n).unwrap_or(0) }
     pub fn tree_id_string(t: TreeID) -> String { t.to_string() }
 

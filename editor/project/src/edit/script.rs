@@ -5,7 +5,7 @@ use super::*;
 use serde_json::json;
 use std::collections::HashMap;
 
-pub struct Runner { pub vars: HashMap<String, Value> }
+pub struct Runner { pub vars: HashMap<String, Value>, nested: bool }
 
 fn sub(v: &Value, vars: &HashMap<String, Value>) -> Value {
     match v {
@@ -28,8 +28,19 @@ fn span(v: &Value) -> Span { Span { t: s(v, "t"), s: f(v, "s"), o: f(v, "o"), n:
 fn ids(v: Vec<String>) -> Value { json!(v) }
 
 impl Runner {
-    pub fn new() -> Runner { Runner { vars: HashMap::new() } }
-    pub fn run(&mut self, ed: &mut Editor, steps: &[Value]) -> Result<()> { for st in steps { self.step(ed, st)?; } Ok(()) }
+    pub fn new() -> Runner { Runner { vars: HashMap::new(), nested: false } }
+    pub fn run(&mut self, ed: &mut Editor, steps: &[Value]) -> Result<()> {
+        let timed = std::env::var("APPLY_TIMES").is_ok();
+        let depth0 = !self.nested;
+        self.nested = true;
+        for st in steps {
+            let t = std::time::Instant::now();
+            self.step(ed, st)?;
+            if timed && depth0 { eprintln!("  {:>8.1} ms  {}", t.elapsed().as_secs_f64() * 1e3, st["name"].as_str().or(st["op"].as_str()).unwrap_or("")); }
+        }
+        self.nested = !depth0;
+        Ok(())
+    }
     fn step(&mut self, ed: &mut Editor, raw: &Value) -> Result<()> {
         let a = sub(raw, &self.vars);
         let op = s(&a, "op");

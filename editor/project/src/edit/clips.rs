@@ -174,6 +174,9 @@ impl Editor {
     /// Before these clips change: the takes among them keep the comp as it sounds.
     fn keep_takes(&mut self, ids: &[String]) {
         for id in ids {
+            // Only a clip on a take lane needs the song read.
+            let on_lane = self.clip(id).is_some_and(|m| matches!(getv(&m, "lane"), Some(LoroValue::String(s)) if !s.is_empty()));
+            if !on_lane { continue; }
             let song = self.song();
             if let Some(c) = song.clips.iter().find(|c| &c.id == id) {
                 if let Some(l) = c.lane.clone() { let end = c.end_tick; self.keep_comp(&c.span.t.clone(), &l, c.span.s, end); }

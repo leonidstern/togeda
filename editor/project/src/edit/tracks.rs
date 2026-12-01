@@ -23,8 +23,7 @@ impl Editor {
     /// A new audio track, at the end or right after track `after`. Returns its id.
     pub fn add_track(&mut self, name: &str, color: Option<i64>, after: Option<&str>) -> String {
         let node = self.new_node();
-        self.touch();
-        let count = self.song().tracks.len() as i64 + 1; // the model counts after the new node exists, kindless as it is
+        let count = self.count_tracks() as i64 + 1; // the model counts after the new node exists, kindless as it is // the model counts after the new node exists, kindless as it is
         if let Some(prev) = after.and_then(|a| self.node(a)) { let _ = self.tree().mov_after(node, prev); }
         self.base_fields(&self.data(node), "audio", name, color.unwrap_or(count % 12));
         self.commit();
