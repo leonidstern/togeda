@@ -7,7 +7,7 @@ work. This folder's parts:
 | Module | What it is | Web source |
 | --- | --- | --- |
 | `src/kit/` | Togeda's own controls: `theme` (theme.css tokens), `Push`, `Tool`, `Seg`, `Select`, `Checkbox`, `ListRow`, `GroupRow`, `Menu`, `TextField` (IME, selection, copy and paste), `sheet` | `web/src/ui/kit.tsx`, `theme.css` |
-| `src/panels/state.rs` | `Doc` (the open project: `Editor`, `Song`, selected track, hidden tracks, versions) and `Library` (Mac projects, the app's plug-ins and Places) | `arrange/ui/ctx.ts` |
+| `src/panels/state.rs` | `Doc` (the open project: its `EditDoc`, `Song`, selected track, hidden tracks, last step's name) and `Library` (Mac projects, the app's plug-ins and Places) | `arrange/ui/ctx.ts` |
 | `src/panels/browser.rs` | Browser: search, sections (Projects, Project Audio, Tracks, Sections, Plug-ins, Places), list | `Browser.tsx` |
 | `src/panels/side.rs` | Comments (Chat · Notes) and History (Versions · Undo) | `Collab.tsx`, History |
 | `src/panels/devices.rs` | The selected track's device chain (read only for now) | `TrackView.tsx` |
@@ -22,18 +22,37 @@ Rules every panel keeps (Leo): 1 px and 2 px corners, Regular and Medium weights
 only on hover, long names wrap), no native controls, blue only for the main action and a picked box, US spelling.
 Numbers come from `kit::theme`, never literals.
 
+## The shared doc
+
+The window (`src/main.rs`) owns one `Entity<Doc>`; the timeline and every panel read and write the same one, so there
+is one undo history and one selected track. `Doc` holds the timeline's `EditDoc` (`doc.edit`: the `Editor`, the file it
+saves to, versions) and the `Song` read after the last change (`doc.song`).
+
+- Write: `doc.update(cx, |d, cx| d.write("Step Name", cx, |editor| ...))` for an `Editor` write, or
+  `d.with_edit(cx, |edit_doc| edit_doc.move_clips(...))` for an `EditDoc` edit (set `d.last_step` first for the status
+  line). Undo and Redo: `d.undo(cx)`, `d.redo(cx)`. Each ends in `DocEvent::Changed` when something changed.
+- React: `cx.subscribe(&doc, |this, _, ev: &DocEvent, cx| ...)`. On `Changed` the timeline (`Timeline::refresh`)
+  saves the .togeda, resends the snapshot to the app and redraws; nobody else needs to save or resend. Panels that
+  only draw use `cx.observe(&doc, ...)`.
+- `DocEvent::Selected(track)` when the selected track changes (a clip click selects its track),
+  `DocEvent::Show { tick }` when a panel asks the timeline to show a place.
+
 ## Mounting
 
-The root view owns one `Entity<Doc>` and one `Entity<Library>` and builds each panel with them:
+`Shell` in `src/main.rs` lays out a real project: the browser (280 px) on the left, the timeline with the device chain
+under it in the middle, Comments and History (300 px; Chat, Notes, Versions, Undo in one row) on the right. A made-up
+project (`synthetic:`, `--bench`) shows the timeline alone. The timeline paints into whatever box it gets and reads
+its canvas's place for the mouse (`Timeline::area`), so panels can move around it. Each panel is built from the doc:
 `BrowserPanel::new(doc, lib, cx)`, `SidePanel::new(doc, Kind::Comments, cx)`, `DevicePanel::new(doc, cx)`,
 `TabRow::new(tabs)`, `ExportSheet::new(doc, has_loop, has_selection, cx)`, `SettingsSheet::new(doc, can_edit, cx)`.
 Call `kit::init(cx)` once at start (text field keys). Panels answer with events the root handles:
-`DocEvent::Show { tick }` (show a place on the timeline), `BrowserEvent` (open a project, add a file or plug-in,
-open a Place), `TabEvent` (select, close, new), `ExportEvent::Run(opts)` (ask the app to render) and
-`SettingsEvent::Close`. Writes go through `Doc::write(name, cx, |editor| ...)`, one named undo step.
+`DocEvent::Show { tick }`, `BrowserEvent` (open a project, add a file or plug-in, open a Place), `TabEvent` (select,
+close, new), `ExportEvent::Run(opts)` (ask the app to render) and `SettingsEvent::Close`. Not wired in the window yet:
+`BrowserEvent`, the tab row (one project per window for now), the Export and Settings sheets (no menu to open them).
 
 ## Trying it
 
+`cargo run --bin gpui-timeline -- <project folder> [--no-app]` opens the real window with the panels.
 `cargo run --bin panels` opens every panel around a stand-in for the timeline on a made-up project (the plug-ins,
 Places, versions and the device chain's plug-ins are made up there; comments, files, sections and undo are real
 writes). `--section Projects|"Project Audio"|Tracks|Sections|Plug-ins|Places`, `--side chat|notes|versions|undo`,

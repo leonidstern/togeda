@@ -77,13 +77,13 @@ fn demo_doc(folder: PathBuf) -> anyhow::Result<Doc> {
     let hash_of = |i: usize| used.get(i).cloned().unwrap_or_else(|| format!("{:064x}", i + 1));
     let ppb = project::PPQ;
     let bar = 4.0 * ppb;
-    let ed = &mut d.editor;
+    let ed = &mut d.edit.ed;
     for (name, at) in [("Intro", 0.0), ("Verse", 4.0), ("Chorus", 12.0), ("Outro", 20.0)] {
         ed.tx(&format!("Add Section {name}"), |e| { e.add_marker(at * bar, name); });
     }
     let files: Vec<(String, f64)> = vec![("Chords.wav".into(), 16.0), ("Bass.wav".into(), 16.0), ("Vocal take 3.wav".into(), 41.5), ("Room tone.wav".into(), 7.2)];
     let hashes: Vec<String> = (0..files.len()).map(hash_of).collect();
-    let ed = &mut d.editor;
+    let ed = &mut d.edit.ed;
     for (i, (n, s)) in files.iter().enumerate() {
         let hash = hashes[i].clone();
         ed.tx(&format!("Import {n}"), |e| e.add_file(&hash, n, s * 48000.0, None, true));
@@ -118,7 +118,7 @@ fn demo_doc(folder: PathBuf) -> anyhow::Result<Doc> {
     song.notes = "Anna's call, Monday\n- Chords 10 ms later in the verse\n- Bass a touch louder in the chorus\n- Print stems at 48 kHz".into();
     d.song = std::rc::Rc::new(song);
     let now = gpui_timeline::panels::now_ms();
-    d.versions = vec![
+    d.edit.versions = vec![
         project::types::LocalVersion { id: "v1".into(), kind: "named".into(), name: Some("First mix".into()), at: now - 86_400_000.0 * 2.0, by: "leo".into(), vv: String::new(), deleted: false, ed: None },
         project::types::LocalVersion { id: "v2".into(), kind: "auto".into(), name: None, at: now - 3_600_000.0 * 5.0, by: "leo".into(), vv: String::new(), deleted: false, ed: None },
         project::types::LocalVersion { id: "v3".into(), kind: "named".into(), name: Some("Before Anna's notes".into()), at: now - 600_000.0, by: "leo".into(), vv: String::new(), deleted: false, ed: None },
@@ -173,7 +173,7 @@ fn main() -> anyhow::Result<()> {
     };
     let doc = demo_doc(folder)?;
     let lib = demo_library(&tmp);
-    let name = doc.name.clone();
+    let name = doc.name().to_string();
 
     application().run(move |cx: &mut App| {
         kit::init(cx);

@@ -240,11 +240,11 @@ impl BrowserPanel {
         let lib = self.lib.read(cx);
         let now = super::now_ms();
         if self.query.trim().is_empty() {
-            return items(self.section, &doc.song, &doc.name, lib, &doc.hidden, self.unused_only, now);
+            return items(self.section, &doc.song, doc.name(), lib, &doc.hidden, self.unused_only, now);
         }
         let mut v = vec![];
         for s in SECTIONS {
-            let found: Vec<Item> = items(s, &doc.song, &doc.name, lib, &doc.hidden, false, now)
+            let found: Vec<Item> = items(s, &doc.song, doc.name(), lib, &doc.hidden, false, now)
                 .into_iter()
                 .filter(|i| i.what != What::Header && matches(&i.title, &self.query))
                 .map(|mut i| { i.indent = 0; i })

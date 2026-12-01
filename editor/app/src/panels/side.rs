@@ -116,6 +116,7 @@ impl SidePanel {
         ];
         SidePanel { doc, kind, tab: if kind == Kind::Comments { Tab::Chat } else { Tab::Versions }, field, _subs: subs }
     }
+    pub fn kind(&self) -> Kind { self.kind }
     pub fn set_kind(&mut self, kind: Kind, cx: &mut Context<Self>) {
         self.kind = kind;
         self.tab = if kind == Kind::Comments { Tab::Chat } else { Tab::Versions };
@@ -139,7 +140,9 @@ impl SidePanel {
             return;
         }
         let sent = self.doc.update(cx, |d, cx| {
-            let id = d.editor.add_comment(&serde_json::json!({ "k": "song" }), &body, &[], None);
+            let id = d.edit.ed.add_comment(&serde_json::json!({ "k": "song" }), &body, &[], None);
+            d.edit.dirty = true;
+            d.last_step = Some("Add Comment".into());
             d.changed(cx);
             id.is_some()
         });
@@ -150,7 +153,7 @@ impl SidePanel {
 
     fn chat_list(&self, cx: &App) -> gpui::AnyElement {
         let d = self.doc.read(cx);
-        let msgs = chat(&d.song, &d.editor.threads(), &d.user);
+        let msgs = chat(&d.song, &d.editor().threads(), &d.user);
         if msgs.is_empty() {
             return hint("No comments yet. Write one below, or right-click a clip or bars and pick Add Comment.").into_any_element();
         }
@@ -217,7 +220,7 @@ impl SidePanel {
 
     fn versions(&self, cx: &App) -> gpui::AnyElement {
         let d = self.doc.read(cx);
-        if d.versions.is_empty() {
+        if d.versions().next().is_none() {
             return hint("No versions yet. Togeda saves one by itself as you work; File › Save Version names one.").into_any_element();
         }
         let now = super::now_ms();
@@ -229,7 +232,7 @@ impl SidePanel {
             .p(px(8.))
             .overflow_y_scroll()
             .flex_1()
-            .children(d.versions.iter().rev().enumerate().map(|(i, v)| {
+            .children(d.versions().rev().enumerate().map(|(i, v)| {
                 let name = v.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| "Auto version".into());
                 crate::kit::ListRow::new(i, name).right(super::ago(v.at, now)).dim(v.name.is_none())
             }))
@@ -237,7 +240,7 @@ impl SidePanel {
     }
 
     fn undo(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let (undos, redos) = self.doc.read(cx).editor.undo_steps();
+        let (undos, redos) = self.doc.read(cx).editor().undo_steps();
         if undos.is_empty() && redos.is_empty() {
             return hint("Nothing to undo yet.").into_any_element();
         }
@@ -269,17 +272,20 @@ impl SidePanel {
                     .selected(k == 0)
                     .on_click(move |_, _, cx| {
                         doc.update(cx, |d, cx| {
+                            // One step at a time, so each keeps a collaborator's newer values (Undo's rule).
+                            let mut last = None;
                             if k < 0 {
-                                for _ in 0..(-k) { d.editor.redo(); }
+                                for _ in 0..(-k) { last = d.edit.redo().map(|n| format!("Redo {n}")).or(last); }
                             } else {
-                                for _ in 0..k { d.editor.undo(); }
+                                for _ in 0..k { last = d.edit.undo().map(|n| format!("Undo {n}")).or(last); }
                             }
+                            if last.is_some() { d.last_step = last; }
                             d.changed(cx);
                         })
                     })
             }))
             .child(div().h(px(4.)))
-            .child(div().px(px(8.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(format!("{n_undo} steps")))
+            .child(div().px(px(8.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(if n_undo == 1 { "1 step".to_string() } else { format!("{n_undo} steps") }))
             .into_any_element()
     }
 }
@@ -290,12 +296,8 @@ fn hint(s: &str) -> impl IntoElement {
 
 impl Render for SidePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (a, b) = match self.kind {
-            Kind::Comments => (("chat", "Chat", Tab::Chat), ("notes", "Notes", Tab::Notes)),
-            Kind::History => (("versions", "Versions", Tab::Versions), ("undo", "Undo", Tab::Undo)),
-        };
-        let cur = if self.tab == a.2 { a.0 } else { b.0 };
-        let (ta, tb) = (a.2, b.2);
+        // All four tabs in one row (the window has room; nothing hides behind a switch). Kind only picks the start tab.
+        let cur = match self.tab { Tab::Chat => "chat", Tab::Notes => "notes", Tab::Versions => "versions", Tab::Undo => "undo" };
         let view = cx.entity().downgrade();
         let body = match self.tab {
             Tab::Chat => self.chat_list(cx),
@@ -322,10 +324,17 @@ impl Render for SidePanel {
                     .flex_none()
                     .border_b_1()
                     .border_color(theme::c(theme::LINE))
-                    .child(Seg::new("side-tabs", cur).item(a.0, a.1).item(b.0, b.1).on_change(move |v: &SharedString, _, cx| {
-                        let t = if v.as_ref() == a.0 { ta } else { tb };
-                        view.update(cx, |this, cx| { this.tab = t; cx.notify(); }).ok();
-                    })),
+                    .child(
+                        Seg::new("side-tabs", cur)
+                            .item("chat", "Chat")
+                            .item("notes", "Notes")
+                            .item("versions", "Versions")
+                            .item("undo", "Undo")
+                            .on_change(move |v: &SharedString, _, cx| {
+                                let v = v.to_string();
+                                view.update(cx, |this, cx| this.show(&v, cx)).ok();
+                            }),
+                    ),
             )
             .child(body)
             .when(self.tab == Tab::Chat, |d| {

@@ -100,7 +100,7 @@ impl EventEmitter<ExportEvent> for ExportSheet {}
 impl ExportSheet {
     pub fn new(doc: Entity<Doc>, has_loop: bool, has_selection: bool, cx: &mut Context<Self>) -> Self {
         let opts = ExportOpts::new(&doc.read(cx).song);
-        let auto = auto_name(&doc.read(cx).name, opts.kind);
+        let auto = auto_name(doc.read(cx).name(), opts.kind);
         let name = cx.new(|cx| TextField::new(auto, cx));
         let subs = vec![cx.subscribe(&name, |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
@@ -118,7 +118,7 @@ impl ExportSheet {
     }
     fn set(&mut self, f: impl FnOnce(&mut ExportOpts), cx: &mut Context<Self>) {
         f(&mut self.opts);
-        let auto = auto_name(&self.doc.read(cx).name, self.opts.kind);
+        let auto = auto_name(self.doc.read(cx).name(), self.opts.kind);
         self.name.update(cx, |n, cx| { n.placeholder = auto.into(); cx.notify(); });
         cx.notify();
     }
@@ -138,7 +138,7 @@ impl Render for ExportSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let o = self.opts.clone();
         let song = self.doc.read(cx).song.clone();
-        let project_name = self.doc.read(cx).name.clone();
+        let project_name = self.doc.read(cx).name().to_string();
         let selected_track = self.doc.read(cx).selected_track.clone();
         let fx = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).any(|t| !t.fx.is_empty());
         let as_file = matches!(o.kind, Kind::DawProject | Kind::Aaf);
