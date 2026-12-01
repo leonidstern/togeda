@@ -336,7 +336,8 @@ async fn put_online_sends_a_clean_copy_with_the_audio_it_plays() {
     let said = Mutex::new(vec![]);
     let before = doc.oplog_vv();
     let online = put_online(&net, &doc, Some(&comments), &plan, &opts(false, vec![]), |s| said.lock().unwrap().push(s)).await.unwrap();
-    assert_eq!(online, Online { id: NEW.into(), sent: 2, left: vec![] });
+    assert_eq!((online.id.as_str(), online.sent, online.left.len()), (NEW, 2, 0));
+    assert!(online.copy.song.is_some() && online.copy.comments.is_some(), "a clean copy hands its docs back");
     assert_eq!(online.line(), "The project is online.");
     // The api made a new project under the copy's id, made by the client.
     assert_eq!(calls(&srv, "POST", "/v1/projects"), vec![("/v1/projects".to_string(), json!({ "name": "Night Drive", "id": NEW, "genesis": "client" }))]);
@@ -397,7 +398,8 @@ async fn include_history_puts_the_project_itself_online() {
     let plan = plan(&doc, 1, &index).unwrap();
     let online = put_online(&net, &doc, None, &plan, &opts(true, vec![]), |_| {}).await.unwrap();
     // Its own id, its whole history (both writers'), every file of Project Audio that is here.
-    assert_eq!(online, Online { id: P.into(), sent: 2, left: vec!["bass.wav".into()] });
+    assert_eq!((online.id.as_str(), online.sent, online.left.clone()), (P, 2, vec!["bass.wav".to_string()]));
+    assert!(online.copy.song.is_none(), "with history the project itself went up");
     assert_eq!(online.line(), "The project is online. 1 audio file didn't go up: bass.wav.");
     assert_eq!(calls(&srv, "POST", "/v1/projects")[0].1, json!({ "name": "Night Drive", "id": P, "genesis": "client" }));
     assert_eq!(rooms.song.doc().oplog_vv(), doc.oplog_vv());

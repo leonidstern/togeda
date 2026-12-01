@@ -173,7 +173,10 @@ impl Shell {
         let tl = self.timeline.clone();
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
         let v = cx.new(|cx| ShareSheet::new(doc, live, cx));
-        cx.subscribe_in(&v, window, |this, _, _: &ShareEvent, window, cx| this.close_sheet(window, cx)).detach();
+        cx.subscribe_in(&v, window, |this, _, ev: &ShareEvent, window, cx| {
+            this.close_sheet(window, cx);
+            if let ShareEvent::Moved(placed, online) = ev { this.moved_to_copy(placed, online, cx); }
+        }).detach();
         window.focus(&v.read(cx).focus_handle().clone(), cx);
         self.sheet = Some(v.into());
         cx.notify();

@@ -39,6 +39,19 @@ impl Shell {
         if !open_project(&file, cx) { self.say(cx, format!("Open {} with File › Open…", file.display())); }
     }
 
+    /// A clean copy went online and is a project on this Mac (`editor_core::share_copy`): the window, which now holds
+    /// "<Name> (before sharing)", opens the copy the way an alternative opens.
+    pub(super) fn moved_to_copy(&mut self, placed: &editor_core::share_copy::Placed, online: &str, cx: &mut Context<Self>) {
+        #[cfg(feature = "native")]
+        if let Some(doc) = self.doc.clone() { let path = doc.read(cx).edit.path.clone(); super::super::native::set_open(Some(path), Some(doc), cx); }
+        if let Some((browser, _, _)) = &self.panels {
+            browser.read(cx).library().update(cx, |l, cx| { l.projects = Library::scan_projects(&Library::projects_root()); cx.notify(); });
+        }
+        let spot = self.timeline.read(cx).spot(placed.file.clone(), None);
+        spot.hand_over();
+        if open_project(&placed.file, cx) { self.say(cx, placed.line(online)); } else { self.say(cx, placed.where_line(online)); }
+    }
+
     /// File › Alternatives…: Main and each alternative; one picked opens.
     pub(super) fn open_alternatives(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = self.alt_file(cx) else { return };
