@@ -163,9 +163,11 @@ template <class Fill>
 void Chain::pushWith(Fill&& fill) {
     std::lock_guard<std::mutex> lock(pushMutex_);
     const uint32_t w = queueW_.load(std::memory_order_relaxed);
-    // Full: the chain's thread is kQueue blocks behind (a plug-in stuck, a page sending faster than it plays).
-    for (int waited = 0; w - queueR_.load(std::memory_order_acquire) >= kQueue; ++waited) {
-        if (waited >= kFullWaitMs || quit_.load(std::memory_order_relaxed)) {
+    // Full: the chain's thread is kQueue blocks behind (a plug-in stuck, a page sending faster than it plays). A
+    // live chain drops the block at once, so the thread feeding every track never waits on one; a print waits, as
+    // it needs every block.
+    while (w - queueR_.load(std::memory_order_acquire) >= kQueue) {
+        if (live_ || quit_.load(std::memory_order_relaxed)) {
             late_.fetch_add(1, std::memory_order_relaxed);
             return;
         }
@@ -201,7 +203,8 @@ void Chain::pushBlock(const BlockHeader& h, const float* left, const float* righ
 }
 
 size_t Chain::backlog() const {
-    return size_t(queueW_.load(std::memory_order_acquire) - queueR_.load(std::memory_order_acquire));
+    const uint32_t r = queueR_.load(std::memory_order_acquire);  // first: it never passes a W read after it
+    return size_t(queueW_.load(std::memory_order_acquire) - r);
 }
 
 Chain::Stats Chain::takeStats() {
@@ -739,11 +742,10 @@ void Chain::sendOut(const BlockHeader& h, int32_t pos, int frames, const float* 
     std::memcpy(out.data(), &o, sizeof o);
     std::memcpy(out.data() + sizeof o, left, size_t(frames) * sizeof(float));
     std::memcpy(out.data() + sizeof o + size_t(frames) * sizeof(float), right, size_t(frames) * sizeof(float));
-    const Tap* tap = nullptr;
+    std::shared_ptr<const Tap> tap;  // a count, no allocation: an old tap goes as soon as setTap drops it
     {
         std::lock_guard<std::mutex> l(tapMutex_);  // never held for long: setTap swaps a pointer under it
-        if (tap_.get() != tapNow_.get()) tapNow_ = tap_;
-        tap = tapNow_.get();
+        tap = tap_;
     }
     if (tap) (*tap)(out);
     else send_(out);

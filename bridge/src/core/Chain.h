@@ -157,8 +157,8 @@ public:
 
     // I/O thread (or the native engine's link thread, an export): one block, a BlockHeader then its samples.
     // pushBlock writes it straight into the ring (nothing allocated once the ring's buffers have grown).
-    // Producers take a lock among themselves only; when the chain is kQueue blocks behind they wait for room up
-    // to kFullWaitMs, then drop the block (counted as late).
+    // Producers take a lock among themselves only; when the chain is kQueue blocks behind a live chain drops the
+    // block (counted as late) and a print's producer waits for room.
     void push(std::vector<uint8_t> block);
     void pushBlock(const BlockHeader& h, const float* left, const float* right, const MidiEvent* events);
     size_t backlog() const;
@@ -255,8 +255,8 @@ private:
     // kQueue blocks, each keeping its buffer. Producers fill queue_[queueW_] under pushMutex_ and publish queueW_;
     // the chain's thread reads queue_[queueR_] with no lock and publishes queueR_ when done with it. bell_ counts
     // pushes; the chain's thread sleeps on it (sleeping_ says so, so a push wakes it only then).
-    static constexpr uint32_t kQueue = 512;  // 1.4 s of 128-frame blocks
-    static constexpr int kFullWaitMs = 200;
+    static constexpr uint32_t kQueue = 128;  // 2.7 s of the 1024-frame blocks live chains get (kBridgeBlock)
+    
     struct Queued {
         double at = 0;  // nowMs() on arrival
         std::vector<uint8_t> block;
@@ -298,7 +298,6 @@ private:
     mutable std::mutex tapMutex_;
     std::shared_ptr<const Tap> tap_;
     std::vector<uint8_t> outBuf_;  // chain thread: the block sendOut hands a tap, used again each time
-    std::shared_ptr<const Tap> tapNow_;  // chain thread: the tap it uses, taken from tap_ when that changes
     // A slot that waits in pace() (outboard gear): only then does each block look at the slots before it locks
     // them (set with the slots).
     std::atomic<bool> pacers_{false};
