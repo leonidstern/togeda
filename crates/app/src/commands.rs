@@ -69,6 +69,7 @@ actions!(
         /// Cmd+Option+O: the overview above the ruler on or off (per person).
         ShowOverview,
         ShowTempoTrack,
+        ShowPlanRow,
         /// Shift+Option+↑: the selection on a take lane plays on its track (Pro Tools' Copy Selection to Target Playlist).
         CopyToMain,
         /// L (Cmd+Shift+L): the selected time becomes the loop, else the loop goes on or off (timeline_loop.rs).
@@ -192,6 +193,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
     Command { name: "Show or Hide Overview", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-o"]), action: || Box::new(ShowOverview), line: false },
     Command { name: "Show or Hide Tempo Track", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowTempoTrack), line: false },
+    Command { name: "Show or Hide Plan", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowPlanRow), line: false },
     Command { name: "Show or Hide Takes", menu: "Track", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
     Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
     // The info bar's Audio button as a menu item: Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI.

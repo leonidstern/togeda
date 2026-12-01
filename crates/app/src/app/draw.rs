@@ -20,6 +20,9 @@ pub fn hex(h: impl theme::Tok) -> Hsla {
     theme::c(h)
 }
 
+#[path = "draw_plan.rs"]
+mod draw_plan;
+
 /// Mix two 0xRRGGBB colors, t = 0 is a, t = 1 is b.
 fn mix(a: u32, b: u32, t: f32) -> Hsla {
     let ch = |s: u32| ((a >> s) & 255) as f32 * (1.0 - t) + ((b >> s) & 255) as f32 * t;
@@ -440,7 +443,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
         paint_launcher(l, tracks, rows, v, ox, oy, ah, first, last, window, cx);
     }
+    if let Some(p) = &ov.plan { draw_plan::paint_plan_locks(window, p, v, ox, oy, oy + v.top(), w, h); }
     if let Some(t) = &ov.tempo { paint_tempo(window, cx, t, v, ox, oy + RULER_H, w); }
+    if let Some(p) = &ov.plan { draw_plan::paint_plan(window, cx, p, v, ox, oy + RULER_H + p.y, w); }
 
     // Comment pins: the author's dot at its start on its track, or on the ruler.
     let mask = rect(ax, oy, aw, h);

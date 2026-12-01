@@ -42,6 +42,9 @@ mod timeline_loop;
 mod timeline_sections;
 pub(super) use timeline_sections::SectionOv;
 pub(super) use timeline_tempo::TempoOv;
+#[path = "timeline_plan.rs"]
+mod timeline_plan;
+pub(super) use timeline_plan::PlanOv;
 // The overview above the ruler.
 #[path = "timeline_overview.rs"]
 mod timeline_overview;
@@ -124,6 +127,8 @@ pub(super) struct Timeline {
     pub(super) tempo_sel: Option<String>,
     pub(super) tempo_drag: Option<timeline_tempo::TempoDrag>,
     pub(super) tempo_hover: Option<String>,
+    /// The Plan row (timeline_plan.rs).
+    pub(super) plan: timeline_plan::PlanState,
     /// Tracks whose take lanes show, for this person (main.tsx `takesShown`): hidden until asked for.
     pub(super) takes_shown: HashSet<String>,
     /// Selected time on one take lane, and the press that makes it (timeline_takes.rs).
@@ -831,6 +836,7 @@ impl Timeline {
             });
         }
         if self.in_tempo(y) { return Over::Said(self.tempo_words(x, y, cx)); }
+        if self.in_plan(y) { return Over::Said(self.plan_words(x, y, cx)); }
         if y < RULER_H {
             if x < self.view.lanes_x() { return Over::Nothing; }
             let beat = (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0);
@@ -927,7 +933,7 @@ impl Timeline {
         self.write(if fade_in { "Fade In" } else { "Fade Out" }, cx, |e| e.set_clip(&c.id, project::edit::ClipFields { fades: Some(v), ..Default::default() }));
     }
     fn overlay(&self, cx: &App) -> Overlay {
-        let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), ..Default::default() };
+        let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), plan: self.plan_ov(cx), ..Default::default() };
         (ov.range, ov.insert) = self.marks_ov(cx);
         ov.take_sel = self.lane_sel.as_ref().and_then(|r| {
             let ti = self.data.project.tracks.iter().position(|t| t.id == r.track)?;
@@ -1052,7 +1058,9 @@ impl Render for Timeline {
             window.request_animation_frame();
         }
 
-        let band = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
+        self.plan.on = self.plan_shown(cx);
+        self.plan.tempo_h = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
+        let band = self.plan.tempo_h + if self.plan.on { crate::plan_row::H } else { 0.0 };
         if band != self.view.band_h { self.view.band_h = band; self.clamp(ch); } // the tracks' room changed: keep the scroll in range
         let live = self.live();
         let status = self.shared.status.lock().unwrap().clone();
@@ -1170,6 +1178,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::LoopPlayback, _, cx| this.loop_selection(cx)))
             .on_action(cx.listener(|this, _: &commands::ShowOverview, _, cx| this.toggle_overview(cx)))
             .on_action(cx.listener(|this, _: &commands::ShowTempoTrack, _, cx| this.toggle_tempo(cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowPlanRow, _, cx| this.toggle_plan(cx)))
             .on_action(cx.listener(|this, _: &commands::SetLoopStart, _, cx| this.loop_edge(true, cx)))
             .on_action(cx.listener(|this, _: &commands::SetLoopEnd, _, cx| this.loop_edge(false, cx)))
             .on_action(cx.listener(|this, _: &commands::FadeOut, _, cx| { this.fade_to(false, cx); cx.notify() }))
@@ -1180,7 +1189,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process.is_some() { this.process_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Selected automation points go first, then the selected clips.
-                if !this.tempo_delete_selected(cx) && !this.clear_take(cx)
+                if !this.tempo_delete_selected(cx) && !this.plan_clear_sel(cx) && !this.clear_take(cx)
                     && this.lane_call(cx, |l, _, d, lc| l.key("delete", lanes::Mods { shift: false, alt: false, cmd: false }, d, lc)) != Some(true)
                     && !this.clear_range(cx)
                 {
@@ -1338,6 +1347,13 @@ impl Render for Timeline {
                                 cx.notify();
                                 return;
                             }
+                            if this.in_plan(y) {
+                                // The Plan row: sections, marks and the tension line (timeline_plan.rs).
+                                this.plan_down(x, y, ev.modifiers.shift, ev.modifiers.alt, ev.click_count, window, cx);
+                                if this.naming.is_some() { window.prevent_default(); } else { window.focus(&this.focus, cx); }
+                                cx.notify();
+                                return;
+                            }
                             if this.in_play_strip(x, y) {
                                 // The play strip: the loop brace's ends, the loop itself, a new loop, or play from here.
                                 this.loop_down(x);
@@ -1414,6 +1430,7 @@ impl Render for Timeline {
                         if this.loop_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.loop_move(lx, cx); }
                         if this.sec_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.section_move(lx, cx); }
                         if this.tempo_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.tempo_move(lx, ly, ev.modifiers.shift, cx); }
+                        if (this.plan.drag_or_sel()) && ev.pressed_button == Some(MouseButton::Left) { this.plan_move(lx, ly, ev.modifiers.shift, cx); }
                         if this.ov_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.ov_move(f32::from(ev.position.x), cx); }
                         if this.drag.is_some() {
                             let (ox, oy, _, _) = this.area.get();
@@ -1421,12 +1438,14 @@ impl Render for Timeline {
                             cx.notify();
                         }
                         this.tempo_hover_at(lx, ly, cx);
+                        this.plan_hover_at(lx, ly, cx);
                         this.hover(lx, ly, cx);
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
                         this.loop_up(cx);
                         this.section_up(cx);
                         this.tempo_up(cx);
+                        this.plan_up(cx);
                         this.ov_up(cx);
                         this.launch_up(cx);
                         this.take_up();
@@ -1439,6 +1458,7 @@ impl Render for Timeline {
                         this.loop_up(cx);
                         this.section_up(cx);
                         this.tempo_up(cx);
+                        this.plan_up(cx);
                         this.ov_up(cx);
                         this.launch_up(cx);
                         this.lane_call(cx, |l, e, d, lc| l.up(e, d, lc));

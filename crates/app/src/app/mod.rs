@@ -133,6 +133,8 @@ pub struct Overlay {
     pub tempo: Option<TempoOv>,
     /// Comment pins (timeline_pins.rs).
     pub pins: Vec<PinOv>,
+    /// The Plan row under the tempo track while it shows.
+    pub plan: Option<PlanOv>,
 }
 
 /// A comment's dot on the timeline: its thread, track row (None: the ruler), start (beats), a shift sideways when

@@ -10,6 +10,7 @@ pub mod commit;
 pub mod looping;
 pub mod overview;
 pub mod pins;
+pub mod plan_row;
 pub mod process;
 pub mod sections;
 pub mod tempo_track;

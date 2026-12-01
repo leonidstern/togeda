@@ -203,7 +203,7 @@ pub fn run() -> anyhow::Result<()> {
                         overview_on: crate::prefs::get_bool("overview").unwrap_or(true),
                         ov_drag: None,
                         ov_held: None,
-                        ov_strip: Default::default(), tempo_choice: crate::prefs::get_bool("tempoTrack"), tempo_sel: None, tempo_drag: None, tempo_hover: None,
+                        ov_strip: Default::default(), tempo_choice: crate::prefs::get_bool("tempoTrack"), tempo_sel: None, tempo_drag: None, tempo_hover: None, plan: Default::default(),
                         lanes,
                     }
                 });

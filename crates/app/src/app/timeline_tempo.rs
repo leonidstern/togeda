@@ -50,7 +50,7 @@ impl Timeline {
         cx.notify();
     }
     /// The row: under the ruler, from the headers' edge to the lanes' end.
-    pub(super) fn in_tempo(&self, y: f32) -> bool { self.view.band_h > 0.0 && (RULER_H..RULER_H + H).contains(&y) }
+    pub(super) fn in_tempo(&self, y: f32) -> bool { self.plan.tempo_h > 0.0 && (RULER_H..RULER_H + H).contains(&y) }
 
     /// The map as drawn: a drag's change where the drag has it.
     fn shown_map(&self, cx: &gpui::App) -> Option<TempoMap> {
@@ -255,7 +255,7 @@ impl Timeline {
 
     /// The row for the overlay (None while hidden).
     pub(super) fn tempo_ov(&self, cx: &gpui::App) -> Option<TempoOv> {
-        if self.view.band_h <= 0.0 { return None; }
+        if self.plan.tempo_h <= 0.0 { return None; }
         let m = self.shown_map(cx)?;
         let range = self.tempo_range(&m);
         let at = self.view.playhead * PPQ;

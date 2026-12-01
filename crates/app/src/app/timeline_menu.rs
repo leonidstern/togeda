@@ -24,6 +24,8 @@ pub enum Ctx {
     Header { track: String },
     /// The tempo track (timeline_tempo.rs): the tick, and where in the canvas.
     Tempo { tick: f64, x: f32, y: f32 },
+    /// The Plan row (timeline_plan.rs): the tick, and where in the canvas.
+    Plan { tick: f64, x: f32, y: f32 },
 }
 
 pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx }
@@ -85,6 +87,8 @@ impl Timeline {
             // A right press on a change picks it, so Delete then removes it.
             self.tempo_sel = (x >= lanes_x).then(|| self.tempo_map(cx).and_then(|m| self.tempo_point_at(&m, x, y))).flatten().map(|p| p.id);
             Ctx::Tempo { tick: (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ, x, y }
+        } else if self.in_plan(y) {
+            Ctx::Plan { tick: (self.view.x_beats + (x.max(lanes_x) - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ, x, y }
         } else if y < RULER_H && x >= lanes_x {
             Ctx::Ruler { tick: beat(self) * PPQ }
         } else if x < HEADER_W && y >= self.view.top() {
@@ -274,6 +278,7 @@ impl Timeline {
                 items
             }
             Ctx::Tempo { tick, x, y } => self.tempo_items(*tick, *x, *y, cx),
+            Ctx::Plan { tick, x, y } => self.plan_items(*tick, *x, *y, cx),
             Ctx::Take { track, lane, tick } => {
                 let Some(l) = song.tracks.iter().find(|t| &t.id == track).and_then(|t| t.lanes.iter().find(|l| &l.id == lane)) else { return vec![] };
                 let sel = self.lane_sel.as_ref().filter(|r| &r.track == track && &r.lane == lane);

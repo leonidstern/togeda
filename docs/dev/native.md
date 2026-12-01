@@ -183,6 +183,20 @@ tempo or signature, hides the row and clears the changes. It shows when the proj
 chooses (View › Show or Hide Tempo Track, prefs `tempoTrack`). Rows that stay put under the ruler add to
 `View::band_h`; `View::top()` is where the tracks start.
 
+## Plan row
+
+A row under the ruler, below the tempo track (`crates/editor_core/src/plan_row.rs` its reading, writing and geometry,
+`app/timeline_plan.rs` the pointer and edits, `draw_plan.rs` the painting): the person's intent for the song in words,
+kept in meta `scorePlan` beside what agents write there (anything it doesn't know stays as it was). The header is "Plan"
+in Claude's color and the project's key. Along the top the sections (the markers) with their vibe words, under them the
+marks written on phrase lines ("hats in"), then one tension line. Drag a point up or down (Shift: fine) or sideways
+onto another phrase line (Shift: any bar); double-click adds a point, or removes the one under it, Option-click removes
+it; double-click a section for its vibe words, the marks strip for a mark. A drag across the row selects bars on phrase
+lines; the right-click menu asks Claude about them (a comment on those bars sent to the agent) or locks them from
+Claude (shaded down every track, a padlock in the ruler). It shows when the project has a plan until the person chooses
+(View › Show or Hide Plan, prefs `planRow`). Tension only, no Line or Phrase picker (the web's simpler row B). Left
+out: the "Claude working" glow and landing line for an ask, and the heard line (`togeda check`'s dashed line).
+
 ## Design tokens
 
 `design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into
