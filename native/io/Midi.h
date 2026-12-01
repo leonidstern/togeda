@@ -19,7 +19,7 @@ namespace bridge {
 class MidiPorts {
 public:
     struct Callbacks {
-        // The list of ports changed (any thread). Bridge also looks every second.
+        // The list of ports changed (any thread). Bridge looks every second where `notifies()` is false.
         std::function<void()> changed;
         // One complete message from an open input (any thread).
         std::function<void(const std::string& input, const uint8_t* data, size_t n)> message;
@@ -28,6 +28,8 @@ public:
     };
     virtual ~MidiPorts() = default;
     virtual void start(Callbacks cb) = 0;
+    // True when `changed` fires by itself on every plug and unplug (CoreMIDI), so Bridge needn't look every second.
+    virtual bool notifies() const { return false; }
     virtual std::vector<std::string> inputs() = 0;
     virtual std::vector<std::string> outputs() = 0;
     // false with error set: "In use by another app" when Windows won't share it.

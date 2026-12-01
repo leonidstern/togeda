@@ -1,0 +1,104 @@
+//! MIDI from controllers (parity; web main.tsx midiTarget, beginMidiRecording, putMidiTake, captureMidi; Leo
+//! 2026-11-28, pick 1). A controller plays the armed MIDI track (else the selected one): its instrument sounds
+//! right away (`midiThru`), Record takes what is played while the song plays into notes and lanes, and Capture
+//! MIDI (Cmd+Shift+C, Live's key) keeps the last phrase played without Record. The ring and the note making are in
+//! editor_core's midi.rs; this is the window's side.
+use super::Timeline;
+use editor_core::midi::{self, Played};
+use gpui::Context;
+use project::PPQ;
+
+/// A MIDI take being recorded.
+pub struct MidiRec {
+    pub track: String,
+}
+
+impl Timeline {
+    /// The MIDI track a controller plays now.
+    fn midi_target(&self, cx: &Context<Self>) -> Option<String> {
+        let doc = self.doc.clone()?;
+        let armed = self.mix.read(cx).armed.clone();
+        let d = doc.read(cx);
+        midi::target(&d.song, armed.as_deref(), d.selected_track.as_deref())
+    }
+
+    /// Keeps the app's instrument for the controllers on the right track (the web does it every 200 ms): asked of
+    /// every frame, sent only when the track changes.
+    pub(super) fn midi_thru(&mut self, cx: &Context<Self>) {
+        let Some(l) = self.live() else { return };
+        let track = self.midi_target(cx);
+        if track != self.midi_thru {
+            let _ = l.client.send(&applink::msg::ClientMsg::MidiThru { track: track.clone() });
+            self.midi_thru = track;
+        }
+    }
+
+    /// Record on a MIDI track: starts a take (and the song), or stops the one recording. False when this is not
+    /// a MIDI take (the audio recording goes on as before).
+    pub(super) fn midi_record(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.midi_rec.is_some() { self.stop_midi_record(cx); return true; }
+        let Some(track) = self.midi_target(cx) else { return false };
+        let Some(l) = self.live() else { return false };
+        self.mix.update(cx, |m, cx| m.set_armed(Some(track.clone()), cx));
+        l.midi.lock().unwrap().begin_take();
+        if !self.want_playing { self.toggle_play(); }
+        if !self.want_playing {
+            // Notes played while stopped have no place, so the take would come out empty.
+            l.midi.lock().unwrap().end_take();
+            self.status("Can't record MIDI: the song didn't start playing");
+            cx.notify();
+            return true;
+        }
+        self.midi_rec = Some(MidiRec { track });
+        self.status("Recording MIDI: play on your controller, then Stop");
+        cx.notify();
+        true
+    }
+
+    /// Stop while recording MIDI: the notes and lanes played go into the track, one Undo step ("Record MIDI").
+    pub(super) fn stop_midi_record(&mut self, cx: &mut Context<Self>) {
+        let Some(r) = self.midi_rec.take() else { return };
+        let Some(l) = self.live() else { return };
+        let end = l.beat_of_frame(l.transport().pos) * PPQ;
+        if self.want_playing { self.toggle_play(); }
+        let played = l.midi.lock().unwrap().end_take();
+        let evs: Vec<(f64, Vec<u8>)> = played.into_iter().filter_map(|p| Some((l.beat_of_frame(p.pos?) * PPQ, p.d))).collect();
+        let last = evs.iter().map(|e| e.0).fold(end, f64::max);
+        self.put_midi_take(&r.track, midi::to_take(&evs, last), "Record MIDI", cx);
+    }
+
+    /// Capture MIDI (Live's, Logic's Capture as Recording): the last phrase played on the MIDI track, kept without
+    /// Record. Played with the song it lands where it was played; played stopped it starts on the playhead's bar.
+    pub(super) fn capture_midi(&mut self, cx: &mut Context<Self>) {
+        let (Some(track), Some(l), Some(doc)) = (self.midi_target(cx), self.live(), self.doc.clone()) else {
+            return self.status("Select or arm a MIDI track, play something on your controller, then Capture MIDI.");
+        };
+        let ph: Vec<Played> = l.midi.lock().unwrap().phrase();
+        if ph.is_empty() { return self.status("Nothing played to capture: play on your controller first (through the Togeda app's MIDI)."); }
+        let evs: Vec<(f64, Vec<u8>)> = if ph[0].pos.is_some() {
+            ph.iter().map(|p| (l.beat_of_frame(p.pos.unwrap_or(0.0)) * PPQ, p.d.clone())).collect()
+        } else {
+            let song = doc.read(cx).song.clone();
+            let Some(map) = song.tempo.as_ref() else { return };
+            let at = self.stopped_at * PPQ;
+            let start = map.tick_of_bar((map.bar_at(at) + 1e-9).floor());
+            midi::place_stopped(&ph, start, map.bpm_at(start) / 60.0 / 1000.0 * PPQ)
+        };
+        let last = evs.iter().map(|e| e.0).fold(0.0, f64::max);
+        let take = midi::to_take(&evs, last + PPQ / 4.0);
+        let n = take.notes.len();
+        if self.put_midi_take(&track, take, "Capture MIDI", cx) {
+            l.midi.lock().unwrap().clear();
+            self.status(format!("Captured {n} note{}.", if n == 1 { "" } else { "s" }));
+        }
+    }
+
+    /// A take into the project as one Undo step; the new (or joined) clip is selected. False when nothing was written.
+    fn put_midi_take(&mut self, track: &str, take: midi::Take, name: &str, cx: &mut Context<Self>) -> bool {
+        if take.notes.is_empty() && take.cc.is_empty() { self.status("Nothing was played."); return false; }
+        match self.write(name, cx, |e| midi::put_take(e, track, &take, name)).flatten() {
+            Some(id) => { self.sel.replace(vec![id]); self.share_sel(cx); cx.notify(); true }
+            None => { self.status("Couldn't put the take on the track (it may be protected)."); false }
+        }
+    }
+}

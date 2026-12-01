@@ -39,7 +39,7 @@ export type ScoreFile = {
 
 /** Bars like "3-21", "12,18", "9-11,13": the bar numbers (1-based). */
 function barList(s: string): number[] {
-  return String(s).split(",").flatMap((x) => { const m = /^\s*(\d+)\s*(?:-\s*(\d+))?\s*$/.exec(x); if (!m) throw new Error(`bars "${x}": like 3-21 or 12,18`); const a = Number(m[1]), b = Number(m[2] ?? m[1]); return Array.from({ length: b - a + 1 }, (_, i) => a + i); });
+  return String(s).split(",").flatMap((x) => { const m = /^\s*(\d+)\s*(?:-\s*(\d+))?\s*$/.exec(x); if (!m) throw new Error(`bars "${x}": like 3-21 or 12,18`); const a = Number(m[1]), b = Number(m[2] ?? m[1]); if (b < a) throw new Error(`bars "${x}": like 3-21 or 12,18`); return Array.from({ length: b - a + 1 }, (_, i) => a + i); });
 }
 const asList = <T,>(v: T | T[] | undefined): T[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
 const pick = <T,>(v: T | T[] | undefined, i: number, d: T): T => (v === undefined ? d : Array.isArray(v) ? (v.length ? v[i % v.length] : d) : v);
@@ -91,7 +91,7 @@ export function renderScore(m: Model, f: ScoreFile, opts: { by: string; replace?
   };
   const endBeat = Math.max(barBeats, ...Object.values(f.parts).flatMap((p) => [
     ...(p.bars ? barList(p.bars).map((b) => b * barBeats) : []), ...Object.keys(p.at ?? {}).flatMap((k) => barList(k).map((b) => b * barBeats)),
-    ...(p.notes ?? []).flatMap((n) => at(n.at).map((x) => x + (n.length ?? 1))), ...(p.generate ?? []).map((g) => at(g.at)[0] + (g.bars ?? 1) * barBeats),
+    ...(p.notes ?? []).flatMap((n) => at(n.at).map((x) => x + (n.length ?? 1))), ...(p.generate ?? []).map((g) => at(g.at)[0] + (g.bars ?? allPatterns().find((x) => x.name.toLowerCase() === String(g.pattern ?? "").toLowerCase())?.bars ?? 1) * barBeats),
   ]), ...plan.chords.map((c) => c.bar * barBeats));
   const songBars = Math.ceil(endBeat / barBeats - 1e-6);
   const said: string[] = [];
@@ -163,7 +163,12 @@ export function renderScore(m: Model, f: ScoreFile, opts: { by: string; replace?
   for (const [track, notes] of extra) {
     const part = Object.values(f.parts).find((p) => (p.track ?? "") === track) ?? f.parts[track];
     const t = m.tracks().find((x) => x.midi && x.name.toLowerCase() === track.toLowerCase())?.id ?? midiTrack(m, track, { by: opts.by, ...(part?.role ? { role: part.role as never } : {}) });
-    if (opts.replace !== false) { const old = m.clips().filter((c) => c.span.t === t && !c.lane).map((c) => c.id); if (old.length) m.softDelete(old); }
+    if (opts.replace !== false) {
+      const old = m.clips().filter((c) => c.span.t === t && !c.lane), held = old.filter((c) => c.nl || c.notes?.some((n) => n.lk));
+      // Notes locked for agents (piano roll pick 15) stay, as with delete: the score doesn't write over them.
+      if (held.length) throw new Error(`${track}: ${held.map((c) => c.name).join(", ")} has notes locked for agents, so the score leaves it (--keep writes beside it)`);
+      if (old.length) m.softDelete(old.map((c) => c.id));
+    }
     const id = midiClip(m, t, 0, songBars, notes.sort((a, b) => a.at - b.at), { name: `score: ${track}`, by: opts.by });
     out.push(`${track}: ${notes.length} notes  #${id}`);
   }
@@ -186,7 +191,9 @@ export function renderScore(m: Model, f: ScoreFile, opts: { by: string; replace?
   // The plan: chords, sections' energy and markers, cues.
   const energy = (f.sections ?? []).filter((s) => s.energy !== undefined).map((s) => { const b = barList(s.bars); return { from: b[0], ...(s.energy === "build" ? { to: b[b.length - 1] } : {}), level: s.energy! } as S.EnergyMark; });
   const cueList = [...cues.entries()].flatMap(([k, v]) => v.map((beat) => ({ at: Math.round((m.ticksToFrames(beat * beatTicks) / 48000) * 1000) / 1000, label: k })));
-  setPlan(m, { chords: plan.chords, energy: energy.length ? energy : plan.energy, cues: cueList.length ? cueList.sort((a, b) => a.at - b.at) : plan.cues });
+  // The stored plan's other keys (the Plan row: vibes, marks, locks, line…) stay as they are.
+  const raw = m.meta.get("scorePlan"), kept = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  setPlan(m, { ...kept, chords: plan.chords, energy: energy.length ? energy : plan.energy, cues: cueList.length ? cueList.sort((a, b) => a.at - b.at) : plan.cues });
   for (const s of f.sections ?? []) { const b = barList(s.bars)[0]; if (!m.markers().some((k) => Math.round(map.barAt(k.tick)) === b - 1)) m.addMarker(map.tickOfBar(b - 1), s.name); }
   return [`${songBars} bars, ${out.length} tracks:`, ...out.map((x) => `  ${x}`), ...said, ...grouped];
 }

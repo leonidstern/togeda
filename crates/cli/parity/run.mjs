@@ -91,6 +91,15 @@ const audio = join(work, "audio");
 mkdirSync(audio);
 wav(join(audio, "kick.wav"), 60, 1.5); wav(join(audio, "snare.wav"), 220, 0.9); wav(join(audio, "bass.wav"), 55, 6); wav(join(audio, "pad.wav"), 330, 3.25);
 
+// Score files and a made-up lean set (one loop, one fill) for pattern, score --file and transform … feel.
+const LEAN = [{"name":"lean-funk-1","source":"lean","kind":"drums","style":"funk","bpm":100,"bars":2,"tags":["funk","loop","d1"],"credit":"Groove MIDI (CC BY 4.0)","drummer":"d1","notes":[[36,0.016,0.1,94],[42,0.478,0.1,118],[42,1.006,0.1,100],[38,1.01,0.1,100],[42,1.505,0.1,98],[36,1.971,0.1,113],[42,2.498,0.1,95],[42,2.984,0.1,105],[38,3.01,0.1,100],[42,3.498,0.1,113],[36,4.003,0.1,85],[42,4.508,0.1,69],[42,4.984,0.1,69],[38,5.01,0.1,100],[42,5.522,0.1,93],[36,5.993,0.1,60],[42,6.51,0.1,64],[42,6.98,0.1,97],[38,7.01,0.1,100],[42,7.473,0.1,109]]},{"name":"lean-fill-funk-1","source":"lean","kind":"drums","style":"funk","bpm":100,"bars":1,"fill":true,"tags":["funk","fill"],"credit":"Groove MIDI (CC BY 4.0)","drummer":"d1","notes":[[45,0.0,0.1,90],[48,0.25,0.1,91],[51,0.5,0.1,92],[45,0.75,0.1,93],[48,1.0,0.1,94],[51,1.25,0.1,95],[45,1.5,0.1,96],[48,1.75,0.1,97],[51,2.0,0.1,98],[45,2.25,0.1,99],[48,2.5,0.1,100],[51,2.75,0.1,101],[45,3.0,0.1,102],[48,3.25,0.1,103],[51,3.5,0.1,104],[45,3.75,0.1,105]]}];
+for (const who of ["node", "rust"]) { mkdirSync(join(work, `${who}-patterns`), { recursive: true }); writeFileSync(join(work, `${who}-patterns`, "lean.json"), JSON.stringify(LEAN)); }
+const SCORES = { "score1.json": {"swing":0.1,"chords":"1=Fmaj9 3=Bbmaj9 5=Am7 7=C/E","cues":{"land":"4.25s","hit":["9.3",30]},"voicings":{"warm":{"Fmaj9":["F2","A3","E4","G4"]}},"sections":[{"name":"Intro","bars":"1-4","energy":2},{"name":"Drop","bars":"5-8","energy":"build"},{"name":"Out","bars":"9-10","energy":7}],"parts":{"kick":{"track":"Kick","role":"drums","bars":"1-10","rest":["4"],"pattern":{"at":[0,1,2,3],"pitch":36,"velocity":[110,90]},"group":"Drums"},"hat":{"track":"Hat","bars":"2-10","pattern":[{"at":[0.5,1.5,2.5,3.5],"pitch":42},{"at":[0.5,1.5,2.5,3.25,3.5],"pitch":42,"velocity":70}],"swing":0.2,"group":"Drums","vary":[{"ghosts":0.3,"bars":"5-8"}]},"bass":{"track":"Bass","role":"bass","pattern":{"at":[0,1.5,3],"pitch":["root","fifth","root+12"],"length":[1,0.5,1]},"at":{"9-10":null}},"keys":{"track":"Keys","voicing":"warm","velocity":80,"pattern":{"at":[0],"pitch":"chord","length":4},"notes":[{"at":"land","pitch":"C5","length":2},{"at":["hit","2.1"],"pitch":"third","velocity":120}]}}}, "score2.json": {"chords":["Am","F","C","G"],"parts":{"drums":{"track":"Kick","generate":[{"pattern":"lean-funk-1","at":0,"bars":6},{"pattern":"lean-fill-funk-1","at":"7.1","bars":1}]},"line":{"track":"Keys","role":"bass","generate":[{"pattern":"Keys/part","at":0,"bars":4,"loop":true}],"vary":[{"seed":3,"ghosts":0.5,"rotate":1,"busier":0.3}]},"pad":{"track":"Pad Synth","pattern":{"at":[0],"pitch":"chord","length":4},"feel":"lean-funk-1","amount":0.8,"feelAs":"hat"}}}, "score3.json": {"parts":{"Whoosh A":{"pattern":{"at":[0,2],"pitch":60,"length":0.5},"bars":"1-4"},"Whoosh B":{"pattern":{"at":[0,2],"pitch":60,"length":0.5},"bars":"1-4"},"Whoosh C":{"pattern":{"at":[0,2],"pitch":60,"length":0.5},"bars":"1-4"},"Riser 1":{"pattern":{"at":[0,2],"pitch":60,"length":0.5},"bars":"1-4"},"Riser 2":{"pattern":{"at":[0,2],"pitch":60,"length":0.5},"bars":"1-4"},"Pad Low":{"pattern":{"at":[0],"pitch":60,"length":4},"bars":"1-4"},"Pad High":{"pattern":{"at":[0],"pitch":60,"length":4},"bars":"1-4"},"Strings":{"pattern":{"at":[0],"pitch":60,"length":4},"bars":"1-4"},"Choir":{"pattern":{"at":[0],"pitch":60,"length":4},"bars":"1-4"}},"sections":[{"name":"A","bars":"1-2","energy":3},{"name":"B","bars":"3-4"}],"cues":{"z":"2s","a":["1.3","3"]}},
+  "noparts.json": { chords: "1=F" }, "badbars.json": { parts: { x: { bars: "3-x", pattern: { at: [0] } } } },
+  "nochords.json": { parts: { x: { track: "Pads", pattern: { at: [0], pitch: "chord" } } } }, "nopattern.json": { parts: { x: { generate: [{ pattern: "nope", at: 0 }] } } },
+  "revbars.json": { parts: { x: { bars: "4-1", pattern: { at: [0] } } } }, "genbars.json": { parts: { Groove: { generate: [{ pattern: "lean-funk-1", at: 0 }] } } } };
+for (const [f, v] of Object.entries(SCORES)) writeFileSync(join(audio, f), JSON.stringify(v));
+
 const fixDir = join(work, "fixture", "Fixture");
 const setup = [
   ["new", fixDir], ["import", fixDir, join(audio, "kick.wav"), "--at", "1"], ["import", fixDir, join(audio, "snare.wav"), "--at", "2"],
@@ -352,6 +361,17 @@ const script = [
   S("groove", ["groove", "{P}", "save", "x", "--tracks", "Nope"], { write: true }), S("groove", ["groove", "{P}", "save", "x"], { write: true }),
   S("groove", ["groove", "{P}", "save"], { write: true }), S("groove", ["groove", "{P}", "list"]),
   S("groove", ["groove", "{P}", "remove", "Beat", "One"], { write: true }), S("groove", ["groove", "{P}", "remove", "Beat", "One"], { write: true }),
+  // pattern: a take (lean here) or a saved part into a clip; transform … feel
+  S("pattern", ["pattern", "{P}", "lean-funk-1", "--at", "50", "--bars", "3"], { write: true, cmp: "Fixture/Credits.txt" }),
+  S("pattern", ["pattern", "{P}", "lean-fill-funk-1", "--at", "53", "--track", "Toms"], { write: true }),
+  S("pattern", ["pattern", "{P}", "keys/part", "--at", "54", "--chords", "Am F", "--bars", "2"], { write: true }),
+  S("pattern", ["pattern", "{P}", "lean-funk-1", "--at", "57", "--loop", "--steps", "12", "--feel", "lean-fill-funk-1", "--amount", "0.5", "--track", "Beat"], { write: true }),
+  S("pattern", ["pattern", "{P}", "nope"], { write: true }), S("pattern", ["pattern", "{P}", "gmd-x"], { write: true }), S("pattern", ["pattern", "{P}"], { write: true }),
+  S("transform", ["transform", "{P}", "#{beat}", "feel", "--take", "lean-funk-1", "--amount", "0.50"], { write: true }),
+  S("transform", ["transform", "{P}", "#{keys}", "feel", "--take", "keys/part", "--as", "hat"], { write: true }),
+  S("notes", ["notes", "{P}", "#{beat}"]),
+  S("transform", ["transform", "{P}", "#{beat}", "feel"], { write: true }), S("transform", ["transform", "{P}", "#{beat}", "feel", "--take", "funk"], { write: true }),
+  S("transform", ["transform", "{P}", "#{beat}", "feel", "--take", "lean-funk-1", "--as", "x"], { write: true }),
   // plans: plan, score, brief, time
   S("plan", ["plan", "{P}"]), S("plan", ["plan", "{P}", "--json"]),
   S("plan", ["plan", "{P}", "--vibe", "Verse=dark, dry"], { write: true }),
@@ -380,6 +400,15 @@ const script = [
   S("check", ["check", "{P}", "--repeats", "2"]), S("check", ["check", "{P}", "--against", "{P}"]),
   S("score", ["score", "{P}", "--clear"], { write: true }),
   S("check", ["check", "{P}"]), S("check", ["check", "{P}", "--json"]),
+  // score --file: parts rendered into clips, the plan, sections; groups by name family; tidy
+  S("score", ["score", "{P}", "--file", "{A}/score1.json"], { write: true }),
+  S("score", ["score", "{P}", "--file", "{A}/score2.json", "--keep"], { write: true }),
+  S("plan", ["plan", "{P}"]), S("score", ["score", "{P}", "--json"], { anyKeyOrder: true }),
+  S("score", ["score", "{P}", "--file", "{A}/score3.json", "--no-tidy"], { write: true }),
+  S("tidy", ["tidy", "{P}", "--dry"], { write: true }), S("tidy", ["tidy", "{P}", "--dry", "--no-kit"], { write: true }),
+  S("tidy", ["tidy", "{P}", "--no-kit"], { write: true }), S("tidy", ["tidy", "{P}", "--no-kit"], { write: true }),
+  S("score", ["score", "{P}", "--file", "{A}/score3.json"], { write: true }),
+  ...["noparts", "badbars", "revbars", "nochords", "nopattern", "missing", "genbars"].map((f) => S("score", ["score", "{P}", "--file", `{A}/${f}.json`], { write: true })),
   S("time", ["time", "{P}", "insert", "--at", "3", "--bars", "2"], { write: true }),
   S("time", ["time", "{P}", "insert", "--at", "18.2", "--seconds", "1.5"], { write: true }),
   S("time", ["time", "{P}", "delete", "--from", "4", "--to", "5.3"], { write: true }),

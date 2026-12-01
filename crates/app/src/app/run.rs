@@ -154,6 +154,7 @@ pub fn run() -> anyhow::Result<()> {
                                     this.show(tick / project::PPQ);
                                     cx.notify();
                                 }
+                                DocEvent::OpenPin(id) => this.open_pin(id, cx),
                                 DocEvent::Selected(_) | DocEvent::ClipsSelected | DocEvent::Compose => {}
                             })
                         })
@@ -199,9 +200,14 @@ pub fn run() -> anyhow::Result<()> {
                         lane_drag: None,
                         rec: None,
                         rec_busy: false,
+                        midi_rec: None,
+                        midi_thru: None,
                         strip: None,
                         quant: None,
+                        process: None,
                         float: Default::default(),
+                        pins: vec![],
+                        pin_open: None,
                         clipboard: Default::default(),
                         play_from: None,
                         ctx_menu: None,
@@ -218,7 +224,10 @@ pub fn run() -> anyhow::Result<()> {
                         lanes,
                     }
                 });
-                timeline.update(cx, |t, cx| t.load_loop(cx));
+                timeline.update(cx, |t, cx| { t.load_loop(cx); t.refresh_pins(cx); });
+                // Opened from another alternative of the project: the same spot (editor_core::alternatives::Spot).
+                let spot = doc.as_ref().and_then(|d| editor_core::alternatives::Spot::take(&d.read(cx).edit.path));
+                if let Some(s) = &spot { timeline.update(cx, |t, cx| t.apply_spot(s, cx)); }
                 // Playing or recording keeps the Mac awake; idle Togeda lets it sleep (exports join when the editor has them).
                 #[cfg(feature = "native")]
                 {
@@ -287,7 +296,9 @@ pub fn run() -> anyhow::Result<()> {
                     })
                     .detach();
                 }
-                cx.new(|cx| Shell::new(timeline, doc, side, mix, cx))
+                let shell = cx.new(|cx| Shell::new(timeline, doc, side, mix, cx));
+                if let Some(from) = spot.and_then(|s| s.bring_from) { shell.update(cx, |s, cx| s.resume_alt(Some(from), window, cx)); }
+                shell
             },
         )
         .unwrap();

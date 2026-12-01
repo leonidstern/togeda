@@ -236,6 +236,8 @@ pub struct Live {
     looped: Mutex<crate::looping::Loop>,
     /// Files' levels of one channel (or all: None) found in the app (`levels`), for Strip Silence.
     levels: Mutex<HashMap<(String, Option<i32>), Arc<Vec<f32>>>>,
+    /// What the MIDI controllers played lately and the take being recorded (midi.rs).
+    pub midi: Arc<Mutex<crate::midi::MidiIn>>,
 }
 
 /// The song's tempo map at `rate` frames a second (steady at its tempo when it has none).
@@ -325,6 +327,8 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         if let Some(out) = &out { a.take(&ServerMsg::NativeOut { out: out.clone() }); }
     }
     let plugins = Arc::new(Mutex::new(PluginList::default()));
+    let midi = Arc::new(Mutex::new(crate::midi::MidiIn::default()));
+    let (mi2, rate2) = (midi.clone(), rate as f64);
     let (m2, e2, p2, a2, pl2) = (meters.clone(), errors.clone(), interface_pairs.clone(), audio.clone(), plugins.clone());
     let (c2, l2, cl2) = (chains.clone(), last.clone(), client.clone());
     tokio::spawn(async move {
@@ -332,6 +336,16 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
             a2.lock().unwrap().take(&msg);
             match msg {
                 ServerMsg::NativeState { peaks, .. } => *m2.lock().unwrap() = peaks,
+                // A controller played: kept where it was heard (the playhead less how long ago the app got it).
+                ServerMsg::Midi { ev, age } => {
+                    let (now, t) = (crate::midi::now_ms(), cl2.transport());
+                    let mut m = mi2.lock().unwrap();
+                    for (i, (_, d)) in ev.into_iter().enumerate() {
+                        let a = age.get(i).copied().unwrap_or(0.0).max(0.0);
+                        let pos = t.playing.then(|| (t.pos - a / 1000.0 * rate2).max(0.0));
+                        m.add(crate::midi::Played { at: now - a, pos, d });
+                    }
+                }
                 ServerMsg::Error { code, message, .. } => e2.lock().unwrap().push(format!("{code:?}: {message:?}")),
                 ref hw @ ServerMsg::HwStatus { .. } => p2.store(hw.input_pairs().unwrap_or(0), std::sync::atomic::Ordering::Relaxed),
                 ServerMsg::Plugins { list, hidden, scanning } => {
@@ -357,6 +371,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     // The plug-ins found and the MIDI controllers, for the Audio menu and Settings.
     let _ = client.send(&applink::msg::ClientMsg::Plugins);
     let _ = client.send(&applink::msg::ClientMsg::MidiOn);
+    let _ = client.send(&applink::msg::ClientMsg::MidiFocus); // this window plays and records them
     let _ = client.send(&applink::msg::ClientMsg::Settings); // an older app doesn't answer: Settings shows less
     let _ = client.send(&applink::msg::ClientMsg::Places);
     Ok(Live {
@@ -385,6 +400,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         last,
         found: Mutex::new(HashMap::new()),
         levels: Mutex::new(HashMap::new()),
+        midi,
     })
 }
 
@@ -401,6 +417,14 @@ impl Live {
             let peaks = me.media.peaks(&h).await.ok().and_then(|pk| project::peaks_from(&pk));
             Ok((h, got.meta.frames as f64 * song_rate / r, peaks))
         }).await.map_err(|e| anyhow!("import stopped: {e}"))?
+    }
+    /// A file's samples at `rate` (the song's: clips count source frames at it), the whole file, a Vec a channel.
+    pub async fn pcm(self: Arc<Self>, hash: String, rate: u32) -> Result<Vec<Vec<f32>>> {
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            let got = me.media.pcm(&hash, rate, 0, u32::MAX as u64).await.with_context(|| format!("samples of {hash}"))?;
+            Ok(got.channels)
+        }).await.map_err(|e| anyhow!("reading samples stopped: {e}"))?
     }
     /// The onsets and levels of each file in `hashes`, found in the app once each (Analyze.cpp), by hash.
     pub async fn analysis(self: Arc<Self>, hashes: Vec<String>) -> Result<HashMap<String, Arc<(Vec<f64>, Vec<f32>, f64)>>> {
@@ -492,6 +516,17 @@ impl Live {
         self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
         Ok(id)
     }
+    /// Loads a print copy of one plug-in with its settings (Render with Plug-in); its id. Wait for it with `print_ready`,
+    /// let it go with `unload_print`.
+    pub fn load_print_plugin(&self, name: &str, plugin: &str, state: Option<String>, params: std::collections::BTreeMap<String, f64>) -> std::result::Result<String, String> {
+        let (id, msg) = self.chains.lock().unwrap().print_plugin(name, plugin, state, params, &self.chain_project.0, &self.chain_project.1);
+        self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
+        Ok(id)
+    }
+    /// The settings of a track insert, kept by hash in the project file or in the slot.
+    pub fn slot_state(&self, s: &project::types::FxSlot) -> Option<String> {
+        crate::chains::Chains::slot_state(s, &self.states.lock().unwrap())
+    }
     pub fn print_ready(&self, id: &str) -> Option<std::result::Result<(), String>> { self.chains.lock().unwrap().print_ready(id) }
     pub fn unload_print(&self, id: &str) {
         self.chains.lock().unwrap().prints.remove(id);
@@ -574,9 +609,50 @@ impl Live {
         let _ = self.client.send(&applink::msg::ClientMsg::HwPick { id: id.into() });
         let _ = self.client.send(&applink::msg::ClientMsg::HwStatus);
     }
+    /// Calibrate (Audio menu › Recording; web main.tsx calibrateLatency, Bridge `hwCalibrate`, `nativeMicCalibrate`):
+    /// a click out of the interface into its input through a cable (when an interface with inputs is open), else a
+    /// beep out of the Mac's speakers into its microphone. The app keeps the round trip per interface and buffer
+    /// and moves every take back by it (`record_stop`'s start is already corrected); the status shows the number
+    /// once the app's `hwStatus` follows. Runs in the background; the outcome lands in the audio status.
+    pub fn calibrate(self: &Arc<Self>) {
+        if !self.audio.lock().unwrap().calibrate_begin() { return; }
+        let interface = self.audio.lock().unwrap().calibrates_interface();
+        let me = self.clone();
+        self.handle.spawn(async move {
+            let r: std::result::Result<(), String> = async {
+                if interface {
+                    use applink::msg::ClientMsg;
+                    let mut rx = me.client.events();
+                    me.client.send(&ClientMsg::HwCalibrate { out: 0, inp: 0 }).map_err(|e| e.to_string())?;
+                    let (ok, err) = applink::Client::wait_for(&mut rx, "hwCalibrate", Duration::from_secs(20), |m| match m {
+                        ServerMsg::HwCalibrated { ok, error, .. } => Some((*ok, error.clone())),
+                        _ => None,
+                    }).await.map_err(|e| e.to_string())?;
+                    if ok { Ok(()) } else { Err(err.unwrap_or_else(|| "no sound came back".into())) }
+                } else {
+                    match me.client.request_within(Duration::from_secs(15), |req| applink::msg::ClientMsg::NativeMicCalibrate { req }).await.map_err(|e| e.to_string())? {
+                        ServerMsg::NativeMicCalibrated { ok: true, .. } => Ok(()),
+                        ServerMsg::NativeMicCalibrated { error, .. } => Err(error.unwrap_or_else(|| "the microphone didn't hear the beep".into())),
+                        other => Err(format!("Togeda sent something else: {other:?}")),
+                    }
+                }
+            }.await;
+            let _ = me.client.send(&applink::msg::ClientMsg::HwStatus);
+            me.audio.lock().unwrap().calibrate_end(r);
+        });
+    }
     /// An export made by the app into the project's Bounced Files (`body` from `export::run_body`); `progress`
     /// hears 0..1. `cancel` set to true stops it ("cancelled").
     pub async fn export(self: Arc<Self>, body: serde_json::Value, progress: impl Fn(f64) + Send + 'static,
+        cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
+        self.run_job(body, false, progress, cancel).await
+    }
+    /// Render with Plug-in made by the app (`processRun`): answered like an export, the file in Audio Files.
+    pub async fn process(self: Arc<Self>, body: serde_json::Value, progress: impl Fn(f64) + Send + 'static,
+        cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
+        self.run_job(body, true, progress, cancel).await
+    }
+    async fn run_job(self: Arc<Self>, body: serde_json::Value, process: bool, progress: impl Fn(f64) + Send + 'static,
         cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
         let me = self.clone();
         self.handle.clone().spawn(async move {
@@ -584,7 +660,7 @@ impl Live {
             let serde_json::Value::Object(map) = body else { return Err("bad export".to_string()) };
             // Listen first: a short export can end before the answer to the request is read.
             let mut rx = me.client.events();
-            let first = me.client.request(move |req| { let mut m = map; m.insert("req".into(), req.into()); ClientMsg::ExportRun(m) }).await
+            let first = me.client.request(move |req| { let mut m = map; m.insert("req".into(), req.into()); if process { ClientMsg::ProcessRun(m) } else { ClientMsg::ExportRun(m) } }).await
                 .map_err(|e| format!("Togeda couldn't export: {e}."))?;
             let raw = match first { ServerMsg::Unknown(v) => v, other => return Err(format!("Togeda sent something else: {other:?}")) };
             if raw.get("t").and_then(|t| t.as_str()) == Some("exportDone") { return crate::export::read_done(&raw); }

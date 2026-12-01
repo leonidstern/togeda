@@ -219,7 +219,7 @@ impl Editor {
                 let from = ticks_to_src(song, c, a - c0, c.span.o);
                 let to = ticks_to_src(song, c, b - c0, c.span.o);
                 let id = self.add_clip(NewClip { track: track.into(), tick: a, blob: c.blob.clone(), frames: to - from, name: c.name.clone(), offset: c.span.o + from, lane: None, ch: c.ch }, false);
-                self.copy_sound(&id, c, false);
+                self.copy_sound(&id, c, a == c0 && b == c0 + length_ticks(song, c));
                 kept.push((a, b));
             }
         }
@@ -295,9 +295,16 @@ impl Editor {
     pub fn clear_take(&mut self, track: &str, lane: &str, s: f64, e: f64, commit: bool) -> Vec<(f64, f64)> {
         if self.shut(track) { return vec![]; }
         let song = self.song();
-        let Some(t) = find_track(&song, track) else { return vec![] };
+        let (Some(t), Some(node)) = (find_track(&song, track), self.node(track)) else { return vec![] };
+        if !(e > s) { return vec![]; }
         let used: Vec<(f64, f64)> = Self::comp_plan(&song, t).into_iter().filter(|p| p.2 == lane && p.1 > s && p.0 < e).map(|p| (p.0.max(s), p.1.min(e))).collect();
         let kept = self.copy_used(&song, track, lane, &used);
+        let d = self.data(node);
+        for u in &kept { // no take placed here later plays on top of the kept copy
+            let at = self.comp_at(&d);
+            let id = self.new_id();
+            d.insert(&format!("cmp:{id}"), lobj(vec![("s", lnum(js_round(u.0))), ("e", lnum(js_round(u.1))), ("lane", LoroValue::from("")), ("at", lnum(at))])).unwrap();
+        }
         let song = self.song();
         let mut work = Work::new(&song.clips);
         work.index(&HashSet::new());
@@ -461,6 +468,29 @@ impl Editor {
         if let Some(x) = f.name { m.insert("name", x).unwrap(); }
         if let Some(x) = f.fades { m.insert("fades", lv(&x)).unwrap(); }
         if let Some(x) = f.gp { m.insert("gp", llist(x.iter().map(|(a, b)| llist(vec![lnum(*a), lnum(*b)])).collect())).unwrap(); }
+        self.commit();
+    }
+    /// Clips onto another file of the same recording (Render with Plug-in, model.ts setClipAudio): `blob` plays, the
+    /// source offset, gain points and warp markers move by `shift` frames, `pv` (the clip's versions) is kept or
+    /// taken off, `ch` is the channel it plays (None: both).
+    pub fn set_clip_audio(&mut self, ids: &[String], blob: &str, shift: f64, pv: Option<&Value>, ch: Option<i64>) {
+        let song = self.song();
+        for id in self.free(ids) {
+            let Some(c) = song.clips.iter().find(|c| c.id == id) else { continue };
+            let Some(m) = self.clip(&id) else { continue };
+            m.insert("blob", blob).unwrap();
+            match ch { Some(x) => m.insert("ch", LoroValue::I64(x)).unwrap(), None => { let _ = m.delete("ch"); } }
+            if shift != 0.0 {
+                let span = Span { o: (c.span.o + shift).max(0.0), ..c.span.clone() };
+                m.insert("span", self.stored(&id, &span)).unwrap();
+                if !c.gp.is_empty() {
+                    m.insert("gp", llist(c.gp.iter().map(|(f, db)| llist(vec![lnum((f + shift).max(0.0)), lnum(*db)])).collect())).unwrap();
+                }
+                for w in &c.wm { let _ = m.delete(&format!("wm:{}", w.f)); }
+                for w in &c.wm { m.insert(&format!("wm:{}", w.f + shift), lnum(w.b)).unwrap(); }
+            }
+            match pv { Some(v) => m.insert("pv", lv(v)).unwrap(), None => { let _ = m.delete("pv"); } }
+        }
         self.commit();
     }
     /// Clip Mute, color and Lock on several clips. `color`: Some(None) is the track's again.

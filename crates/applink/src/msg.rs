@@ -365,6 +365,30 @@ pub enum ServerMsg {
         device: Option<HwDevice>,
         #[serde(default)]
         error: Option<String>,
+        /// Frames a take from the interface's inputs moves back by (the app keeps it per interface and buffer).
+        #[serde(default, rename = "roundTrip")]
+        round_trip: Option<f64>,
+        /// Whether `round_trip` was measured by Calibrate, else estimated.
+        #[serde(default)]
+        measured: bool,
+    },
+    /// Calibrate through the interface is done (`hwCalibrate`): the round trip in frames, or why not.
+    HwCalibrated {
+        ok: bool,
+        #[serde(default, deserialize_with = "num0")]
+        frames: f64,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// Calibrate through the Mac's microphone is done (`nativeMicCalibrate`).
+    NativeMicCalibrated {
+        ok: bool,
+        #[serde(default, deserialize_with = "num0")]
+        frames: f64,
+        #[serde(default)]
+        error: Option<String>,
+        #[serde(default)]
+        req: Option<i64>,
     },
     /// The MIDI controllers on this computer (after `midiOn`, and whenever they change).
     MidiPorts {
@@ -372,6 +396,16 @@ pub enum ServerMsg {
         ins: Vec<MidiPort>,
         #[serde(default)]
         outs: Vec<MidiPort>,
+    },
+    /// Whether this client's window owns the MIDI controllers (the newest page that asked, or the last `midiFocus`).
+    MidiOwner { mine: bool },
+    /// What the controllers played since the last one: `ev` is (port, one complete message), `age` how many ms ago
+    /// each came in (the app batches them), so a recording keeps them where they were heard.
+    Midi {
+        #[serde(default)]
+        ev: Vec<(String, Vec<u8>)>,
+        #[serde(default)]
+        age: Vec<f64>,
     },
     /// Settings › Plug-ins: the formats this computer hosts, those hidden from the picker, plug-in windows in front.
     Settings {
@@ -408,6 +442,7 @@ impl ServerMsg {
             | ServerMsg::PresetLoaded { req, .. }
             | ServerMsg::NativeRec { req, .. }
             | ServerMsg::NativeTake { req, .. }
+            | ServerMsg::NativeMicCalibrated { req, .. }
             | ServerMsg::NativeTakeData { req, .. }
             | ServerMsg::Error { req, .. }
             | ServerMsg::MediaKey { req, .. } => *req,
@@ -557,8 +592,17 @@ pub enum ClientMsg {
     HwStatus,
     /// The Hardware Interface outboard gear plays through ("" automatic).
     HwPick { id: String },
+    /// Calibrate through the interface: a click out of pair `out` into pair `in` (0 is 1-2) through a cable; the app
+    /// keeps the round trip for this interface and buffer and answers `hwCalibrated`, then `hwStatus`.
+    HwCalibrate { out: u32, #[serde(rename = "in")] inp: u32 },
+    /// Calibrate through the Mac's microphone: Native beeps out of the output; answers `nativeMicCalibrated`.
+    NativeMicCalibrate { req: i64 },
     /// Asks for the MIDI controllers ([`ServerMsg::MidiPorts`]) and their messages.
     MidiOn,
+    /// The track whose instrument plays what the controllers play right away (None: none), as `midiThru`.
+    MidiThru { track: Option<String> },
+    /// Takes the controllers for this window (it owns their messages and lights).
+    MidiFocus,
     /// A controller used (`dir` "in") or given feedback (`dir` "out"), or not.
     MidiSet { port: String, dir: String, on: bool },
     /// Hits, beats or levels of a project's file (Analyze.cpp); answers `analyzed`.
@@ -605,6 +649,8 @@ pub enum ClientMsg {
     /// The whole body as the editor builds it (editor_core export.rs `run_body`), with `req`: answered by
     /// `exportStarted {job}` (then `exportProgress` and `exportDone` by job) or at once by `exportDone`.
     ExportRun(serde_json::Map<String, Value>),
+    /// Render with Plug-in (Bridge.cpp processRun): the body NativeExport's runProcess takes, answered like an export.
+    ProcessRun(serde_json::Map<String, Value>),
     ExportCancel { job: i64 },
     /// Show in Finder: the file the token names, or with `folder` the folder it's in.
     ExportReveal { token: String, folder: bool },
@@ -627,6 +673,20 @@ mod hw_tests {
         let m = ServerMsg::parse(r#"{"t":"hwStatus","devices":[{"id":"a","name":"Mac","ins":2,"outs":2},{"id":"b","name":"UAD","ins":8,"outs":8}],"picked":"b","open":false,"mac":"x","midi":[]}"#).unwrap();
         assert_eq!(m.input_pairs(), Some(4));
         assert_eq!(ClientMsg::HwStatus.to_text(), r#"{"t":"hwStatus"}"#);
+        assert_eq!(ClientMsg::HwCalibrate { out: 0, inp: 1 }.to_text(), r#"{"t":"hwCalibrate","out":0,"in":1}"#);
+        assert_eq!(ClientMsg::NativeMicCalibrate { req: 5 }.to_text(), r#"{"t":"nativeMicCalibrate","req":5}"#);
+        let m = ServerMsg::parse(r#"{"t":"nativeMicCalibrated","ok":true,"frames":312,"req":5}"#).unwrap();
+        assert!(matches!(m, ServerMsg::NativeMicCalibrated { ok: true, frames, req: Some(5), .. } if frames == 312.0));
+        assert_eq!(m.req(), Some(5));
+    }
+    #[test]
+    fn midi_messages_come_with_their_age() {
+        let m = ServerMsg::parse(r#"{"t":"midi","ev":[["Keys",[144,60,100]],["Keys",[128,60,0]]],"age":[12.5,3.0]}"#).unwrap();
+        assert_eq!(m, ServerMsg::Midi { ev: vec![("Keys".into(), vec![144, 60, 100]), ("Keys".into(), vec![128, 60, 0])], age: vec![12.5, 3.0] });
+        // An older app sends no ages.
+        let ServerMsg::Midi { age, .. } = ServerMsg::parse(r#"{"t":"midi","ev":[]}"#).unwrap() else { panic!() };
+        assert!(age.is_empty());
+        assert_eq!(ServerMsg::parse(r#"{"t":"midiOwner","mine":true}"#).unwrap(), ServerMsg::MidiOwner { mine: true });
     }
     #[test]
     fn midi_ports_and_picks() {
@@ -640,9 +700,13 @@ mod hw_tests {
         let m = ServerMsg::parse(r#"{"t":"settings","formats":["AU","VST3"],"hidden":["VST3"],"inFront":true}"#).unwrap();
         assert_eq!(m, ServerMsg::Settings { formats: vec!["AU".into(), "VST3".into()], hidden: vec!["VST3".into()], in_front: true });
         assert_eq!(ClientMsg::MidiOn.to_text(), r#"{"t":"midiOn"}"#);
+        assert_eq!(ClientMsg::MidiFocus.to_text(), r#"{"t":"midiFocus"}"#);
+        assert_eq!(ClientMsg::MidiThru { track: Some("t1".into()) }.to_text(), r#"{"t":"midiThru","track":"t1"}"#);
+        assert_eq!(ClientMsg::MidiThru { track: None }.to_text(), r#"{"t":"midiThru","track":null}"#);
         let mut m = serde_json::Map::new();
         m.insert("req".into(), 4.into());
-        assert_eq!(ClientMsg::ExportRun(m).to_text(), r#"{"t":"exportRun","req":4}"#);
+        assert_eq!(ClientMsg::ExportRun(m.clone()).to_text(), r#"{"t":"exportRun","req":4}"#);
+        assert_eq!(ClientMsg::ProcessRun(m).to_text(), r#"{"t":"processRun","req":4}"#);
     }
     #[test]
     fn recording_messages() {

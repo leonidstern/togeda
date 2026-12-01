@@ -25,13 +25,16 @@ mod cut;
 pub mod cutting;
 pub mod strip;
 pub mod quantize;
+pub mod kit;
 mod scene2;
 mod range;
 mod template;
+pub mod trackcopy;
 mod auto2;
 pub mod notes2;
 mod clipboard;
 pub mod fx;
+pub mod restore;
 
 use crate::read::{read_song, read_song_with, Dirty, Inputs, ReadCache};
 use crate::tempo::{TempoMap, WarpMap, PPQ};

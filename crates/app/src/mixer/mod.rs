@@ -7,6 +7,7 @@ pub use editor_core::mixer::values;
 
 use crate::panels::state::Doc;
 use crate::session_view::launcher::{LaunchClip, Launcher};
+use crate::lanes::record::{AutoMode, Recorder};
 use gpui::{Context, Entity, EventEmitter};
 use project::Song;
 use project::types::SessionClip;
@@ -57,6 +58,10 @@ pub struct Mix {
     pub audition: Option<(String, String)>,
     /// The track Record records on, for this person (main.tsx `st.armed`, Record Enable): one at a time.
     pub armed: Option<String>,
+    /// My Touch or Latch per track (Pro Tools' modes, personal as `st.autoMode`); Read when unset.
+    pub auto_modes: HashMap<String, AutoMode>,
+    /// Passes of volume and pan moves being recorded while playing (lanes::record).
+    pub rec: Recorder,
 }
 
 impl EventEmitter<MixEvent> for Mix {}
@@ -241,10 +246,60 @@ impl Mix {
         cx.emit(MixEvent::Launch);
         cx.notify();
     }
+    // ---------- Touch and Latch ----------
+
+    pub fn auto_mode(&self, id: &str) -> AutoMode { self.auto_modes.get(id).copied().unwrap_or_default() }
+    pub fn set_auto_mode(&mut self, id: &str, m: AutoMode, cx: &mut Context<Self>) {
+        if m == AutoMode::Read { self.auto_modes.remove(id); } else { self.auto_modes.insert(id.to_string(), m); }
+        cx.notify();
+    }
+    fn auto_ticks(&self, song: &Song) -> f64 { self.transport.pos / Self::frames_per_tick(song) }
+    /// The lane a fader or pan drag key ("id" or "pan:id") records into: (track, target); None for sends and Main.
+    fn auto_lane_of(key: &str) -> Option<(&str, &'static str)> {
+        if key.starts_with("send:") { return None; }
+        let (id, target) = match key.strip_prefix("pan:") { Some(id) => (id, "pan"), None => (key, "vol") };
+        (id != MAIN_ID).then_some((id, target))
+    }
+    /// A held fader or knob moved to `v` (live key as in `live`): while playing in Touch or Latch with the lane
+    /// reading, the move goes to the recorder. True when it did, so the static value stays as it is.
+    pub fn auto_drag(&mut self, song: &Song, key: &str, v: f64) -> bool {
+        let Some((id, target)) = Self::auto_lane_of(key) else { return false };
+        let mode = self.auto_mode(id);
+        if !mode.records() || !self.transport.playing || !crate::lanes::ops::reads(song, id, target) { return false; }
+        let ppq_ms = song.bpm.max(1.0) / 60.0 * PPQ / 1000.0;
+        self.rec.return_ticks = 100.0 * ppq_ms;
+        self.rec.min_ticks = 10.0 * ppq_ms;
+        let base = crate::lanes::ops::static_value(song, id, target);
+        let tick = self.auto_ticks(song);
+        self.rec.r#move(id, target, mode, tick, v, base);
+        true
+    }
+    /// The control was let go. Some(mode) when a pass was open: Touch writes now (flush), Latch goes on until Stop and
+    /// keeps its live value; the caller then writes no static value.
+    pub fn auto_drop(&mut self, song: &Song, key: &str) -> Option<AutoMode> {
+        let (id, target) = Self::auto_lane_of(key)?;
+        if !self.rec.recording(id, target) { return None; }
+        let tick = self.auto_ticks(song);
+        self.rec.release(id, target, tick);
+        Some(self.auto_mode(id))
+    }
+
+    /// Each frame while playing: held controls and latched passes write on, a loop wrap ends a pass.
+    pub fn auto_tick(&mut self, song: &Song) {
+        if self.transport.playing && self.rec.any() { let t = self.auto_ticks(song); self.rec.tick(t); }
+    }
     /// The root view calls this as the transport moves.
     pub fn set_transport(&mut self, t: Transport, cx: &mut Context<Self>) {
         let was = self.transport;
         self.transport = t;
+        if was.playing && !t.playing {
+            let latched = self.rec.latched();
+            self.rec.stop();
+            for (id, target) in latched {
+                let key = if target == "pan" { format!("pan:{id}") } else { id };
+                self.set_live(&key, None, cx);
+            }
+        }
         if was.playing && !t.playing {
             self.launcher.stopped();
             cx.emit(MixEvent::Launch);
@@ -254,6 +309,17 @@ impl Mix {
             if self.launcher.version != before || self.launcher.needs_more(t.pos) { cx.emit(MixEvent::Launch); }
         }
         cx.notify();
+    }
+}
+
+/// Writes the passes the recorder finished: one named Undo step each ("Record Automation"), replacing the lane's points
+/// in the pass's range. The root view calls it after the transport moved and a drag ended.
+pub fn flush_auto(mix: &Entity<Mix>, doc: &Entity<Doc>, cx: &mut gpui::App) {
+    let done = mix.update(cx, |m, _| m.rec.take_done());
+    for d in done {
+        let song = doc.read(cx).song.clone();
+        let e = d.edit(crate::lanes::ops::points(&song, &d.node, &d.target));
+        crate::lanes::ops::commit(doc, &e, cx);
     }
 }
 
