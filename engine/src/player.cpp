@@ -281,11 +281,11 @@ void renderNotes(const Snapshot& s, int t, int64_t pos, int frames, float* tl, f
 // 2026-10-29: 5.5x a plain mix loop).
 void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int frames, float* tl, float* tr) DAW_NONBLOCKING {
     constexpr int N = Player::kMaxBlock;
-    bool covered[N];
+    uint8_t covered[N];  // 1: a clip above hides this frame
     uint8_t crossed[N];  // crossfade edges heard at this frame so far
     std::fill(tl, tl + frames, 0.0f);
     std::fill(tr, tr + frames, 0.0f);
-    std::fill(covered, covered + frames, false);
+    std::fill(covered, covered + frames, uint8_t(0));
     std::fill(crossed, crossed + frames, uint8_t(0));
     int open = frames;  // frames no clip hides yet
     const int64_t blockEnd = pos + frames;
@@ -331,13 +331,23 @@ void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int fram
         const bool edges = (c.xfadeIn && k0 < c.fadeIn) || (c.xfadeOut && c.length - (k0 + n - 1) <= c.fadeOut);
         if (open < frames)  // something above it in this block
             for (int j = 0; j < n; ++j) if (covered[i0 + j]) g[j] = 0.0f;
-        for (int j = 0; j < n; ++j) {
-            const int i = i0 + j;
-            if (covered[i]) continue;
-            const int64_t k = k0 + j;
-            if (!edges || !((c.xfadeIn && k < c.fadeIn) || (c.xfadeOut && c.length - k <= c.fadeOut)) || ++crossed[i] == 2) {
-                covered[i] = true;
-                --open;
+        if (!edges) {
+            // No crossfade edge in this block (nearly every clip, every block): it hides all its frames, counted
+            // and set in two straight passes instead of a branch a frame.
+            int were = 0;
+            if (open < frames)
+                for (int j = 0; j < n; ++j) were += covered[i0 + j];
+            std::fill(covered + i0, covered + i0 + n, uint8_t(1));
+            open -= n - were;
+        } else {
+            for (int j = 0; j < n; ++j) {
+                const int i = i0 + j;
+                if (covered[i]) continue;
+                const int64_t k = k0 + j;
+                if (!((c.xfadeIn && k < c.fadeIn) || (c.xfadeOut && c.length - k <= c.fadeOut)) || ++crossed[i] == 2) {
+                    covered[i] = 1;
+                    --open;
+                }
             }
         }
         // Its samples.
