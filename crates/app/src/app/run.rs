@@ -184,6 +184,8 @@ pub fn run() -> anyhow::Result<()> {
                         lane_drag: None,
                         rec: None,
                         rec_busy: false,
+                        midi_rec: None,
+                        midi_thru: None,
                         strip: None,
                         quant: None,
                         float: Default::default(),

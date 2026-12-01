@@ -397,6 +397,16 @@ pub enum ServerMsg {
         #[serde(default)]
         outs: Vec<MidiPort>,
     },
+    /// Whether this client's window owns the MIDI controllers (the newest page that asked, or the last `midiFocus`).
+    MidiOwner { mine: bool },
+    /// What the controllers played since the last one: `ev` is (port, one complete message), `age` how many ms ago
+    /// each came in (the app batches them), so a recording keeps them where they were heard.
+    Midi {
+        #[serde(default)]
+        ev: Vec<(String, Vec<u8>)>,
+        #[serde(default)]
+        age: Vec<f64>,
+    },
     /// Settings › Plug-ins: the formats this computer hosts, those hidden from the picker, plug-in windows in front.
     Settings {
         #[serde(default)]
@@ -589,6 +599,10 @@ pub enum ClientMsg {
     NativeMicCalibrate { req: i64 },
     /// Asks for the MIDI controllers ([`ServerMsg::MidiPorts`]) and their messages.
     MidiOn,
+    /// The track whose instrument plays what the controllers play right away (None: none), as `midiThru`.
+    MidiThru { track: Option<String> },
+    /// Takes the controllers for this window (it owns their messages and lights).
+    MidiFocus,
     /// A controller used (`dir` "in") or given feedback (`dir` "out"), or not.
     MidiSet { port: String, dir: String, on: bool },
     /// Hits, beats or levels of a project's file (Analyze.cpp); answers `analyzed`.
@@ -664,6 +678,15 @@ mod hw_tests {
         assert_eq!(m.req(), Some(5));
     }
     #[test]
+    fn midi_messages_come_with_their_age() {
+        let m = ServerMsg::parse(r#"{"t":"midi","ev":[["Keys",[144,60,100]],["Keys",[128,60,0]]],"age":[12.5,3.0]}"#).unwrap();
+        assert_eq!(m, ServerMsg::Midi { ev: vec![("Keys".into(), vec![144, 60, 100]), ("Keys".into(), vec![128, 60, 0])], age: vec![12.5, 3.0] });
+        // An older app sends no ages.
+        let ServerMsg::Midi { age, .. } = ServerMsg::parse(r#"{"t":"midi","ev":[]}"#).unwrap() else { panic!() };
+        assert!(age.is_empty());
+        assert_eq!(ServerMsg::parse(r#"{"t":"midiOwner","mine":true}"#).unwrap(), ServerMsg::MidiOwner { mine: true });
+    }
+    #[test]
     fn midi_ports_and_picks() {
         let m = ServerMsg::parse(r#"{"t":"midiPorts","ins":[{"name":"Push 3","on":true,"open":true}],"outs":[{"name":"Push 3","on":false,"open":false,"error":"busy"}]}"#).unwrap();
         let ServerMsg::MidiPorts { ins, outs } = m else { panic!("{m:?}") };
@@ -675,6 +698,9 @@ mod hw_tests {
         let m = ServerMsg::parse(r#"{"t":"settings","formats":["AU","VST3"],"hidden":["VST3"],"inFront":true}"#).unwrap();
         assert_eq!(m, ServerMsg::Settings { formats: vec!["AU".into(), "VST3".into()], hidden: vec!["VST3".into()], in_front: true });
         assert_eq!(ClientMsg::MidiOn.to_text(), r#"{"t":"midiOn"}"#);
+        assert_eq!(ClientMsg::MidiFocus.to_text(), r#"{"t":"midiFocus"}"#);
+        assert_eq!(ClientMsg::MidiThru { track: Some("t1".into()) }.to_text(), r#"{"t":"midiThru","track":"t1"}"#);
+        assert_eq!(ClientMsg::MidiThru { track: None }.to_text(), r#"{"t":"midiThru","track":null}"#);
         let mut m = serde_json::Map::new();
         m.insert("req".into(), 4.into());
         assert_eq!(ClientMsg::ExportRun(m).to_text(), r#"{"t":"exportRun","req":4}"#);

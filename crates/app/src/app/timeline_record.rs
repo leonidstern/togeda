@@ -24,6 +24,7 @@ impl Timeline {
     /// Record: starts a take, or stops the one recording and keeps it.
     pub(super) fn record(&mut self, cx: &mut Context<Self>) {
         if self.rec.is_some() { return self.stop_record(cx); }
+        if self.midi_record(cx) { return; }
         if self.rec_busy { return; }
         let Some(doc) = self.doc.clone() else { return };
         let Some(live) = self.live() else { return self.say("Recording needs the Togeda app") };
