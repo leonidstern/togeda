@@ -25,6 +25,7 @@ mod cut;
 pub mod cutting;
 pub mod strip;
 pub mod quantize;
+pub mod kit;
 mod scene2;
 mod range;
 mod template;
