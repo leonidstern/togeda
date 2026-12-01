@@ -1676,7 +1676,9 @@ struct CutLive::Impl {
     CutPlan plan;
     bool hasPlan = false;
     std::string shotsKey;  // the shots as text: the composition is built again only when they change
-    int W = 0, H = 0;      // the size the composition is drawn at
+    int W = 0, H = 0;      // the size frames are given at
+    int bW = 0, bH = 0;    // the size the composition is drawn at (0: to build); behind W×H while the size is changing
+    double sizedAt = 0;    // when W×H last changed (host seconds)
     Built built;
     AVPlayer* player = nil;
     AVPlayerItem* item = nil;
@@ -1742,7 +1744,7 @@ struct CutLive::Impl {
         [player pause];
         player = nil, item = nil, out = nil;
         built = Built{};
-        if (const std::string err = build(plan, W, H, built); !err.empty()) return err;
+        if (const std::string err = build(plan, bW, bH, built); !err.empty()) return err;
         if (!built.any) return "";
         item = [AVPlayerItem playerItemWithAsset:built.comp];
         item.videoComposition = built.vc;
@@ -1875,7 +1877,7 @@ std::string CutLive::setPlan(const std::string& json) {
     d_->late = d_->asked = 0;
     if (same) return "";
     d_->shotsKey = key;
-    d_->W = 0;  // built at the next frame's size
+    d_->bW = 0;  // built at the next frame's size
     return "";
 }
 
@@ -1920,10 +1922,19 @@ void* CutLive::frame(double t, bool playing, int w, int h, bool ycc) {
     const double cw = cpu ? 1920 : 3840, ch = cpu ? 1080 : 2160;
     const double k = std::min({double(w) / d.plan.w, double(h) / d.plan.h, cw / d.plan.w, ch / d.plan.h});
     const int W = std::max(2, int(std::lround(d.plan.w * k / 2)) * 2), H = std::max(2, int(std::lround(d.plan.h * k / 2)) * 2);
+    const double now = CACurrentMediaTime();
     if (W != d.W || H != d.H) {
         d.W = W, d.H = H;
         d.dropPools();
         d.kept.clear();
+        d.sizedAt = now;
+    }
+    // The shots' composition and player at this size: at once for new shots, but after a change of size only when
+    // it has held a quarter second. A window being dragged asks for a new size every frame, and a new composition,
+    // player and decoders for each took far longer than a frame; meanwhile the shots' frames at the size before
+    // are scaled as they are drawn.
+    if (d.bW == 0 || ((d.bW != W || d.bH != H) && now - d.sizedAt >= 0.25)) {
+        d.bW = W, d.bH = H;
         if (!d.rebuild().empty()) d.player = nil, d.out = nil;  // drawn without shots: the layers still show
     }
     if (d.poolW != W || d.poolH != H || d.poolYcc != ycc) {
