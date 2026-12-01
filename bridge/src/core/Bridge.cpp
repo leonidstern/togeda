@@ -337,7 +337,7 @@ Bridge::Bridge(BridgeOptions options, Platform platform)
     : options_(std::move(options)), platform_(std::move(platform)) {
     if (!options_.songsDir.empty() && !options_.appOrigin.empty()) {
         songs_ = std::make_unique<SongFolders>(options_.songsDir, options_.dataDir / "song-folders.json");
-        state_ = std::make_unique<AppState>(options_.dataDir / "app-state.json");
+        state_ = std::make_unique<AppState>(options_.dataDir / "app-state.json", platform_.secrets);
         if (platform_.trash) songs_->trash = platform_.trash;  // the system's Trash (else <root>/.Trash)
         media_ = std::make_unique<MediaStore>(options_.dataDir / "Media");
         // A project's sound in its Audio Files: asked on the main thread (SongFolders is the main thread's).
@@ -359,6 +359,20 @@ Bridge::Bridge(BridgeOptions options, Platform platform)
             if (auto a = alive.lock(); a && *a) fn();
         });
     };
+    if (state_) {
+        signInWork_ = std::make_unique<SongWorker>();
+        signIn_ = std::make_unique<SignIn>(
+            *state_, platform_.http ? platform_.http : HttpFn(plainHttp), platform_.openUrl,
+            [this](std::function<void()> job) { signInWork_->post(std::move(job)); }, onMain_,
+            [](size_t bytes) {
+                std::vector<uint8_t> b(bytes);
+                return random().fill(b.data(), b.size()) ? base64Url(b.data(), b.size()) : std::string();
+            });
+        signIn_->changed = [this](const std::string& key, const std::string* value) {
+            appStateTold(key, value);
+            if (platform_.appStateChanged) platform_.appStateChanged(key, value);
+        };
+    }
 }
 
 Bridge::~Bridge() {
@@ -3670,11 +3684,32 @@ void Bridge::startUploads() {
 //                                           window's pages get appStateChanged {key, value|null}
 // Only the window's own origin: a browser never reads the sign-in session or the projects on this Mac.
 bool Bridge::handleAppState(const SessionPtr& sp, const std::string& t, const json& msg) {
-    if (t != "appState" && t != "appStateSet") return false;
+    if (t != "appState" && t != "appStateSet" && t != "signIn" && t != "signInBack" && t != "sessionRefresh") return false;
     Session& s = *sp;
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
     if (!state_ || options_.appOrigin.empty() || s.conn->origin != options_.appOrigin) {
         send(s, {{"t", "error"}, {"code", "unsupported"}, {"for", t}, {"message", "Only the Togeda app keeps its state."}, {"req", req}});
+        return true;
+    }
+    // Sign-in on the web and the session (SignIn.h), for a client with no web view (the native editor):
+    //   signIn {supabase, key, landing, req}  ->  signedIn {req, error?} once the browser came back (or canceled)
+    //   signInBack {url}                       the togeda-bridge://auth link, when the client got it
+    //   sessionRefresh {req}                   ->  sessionRefreshed {req, error?}; the session itself as appStateChanged
+    if (t == "signIn" || t == "sessionRefresh") {
+        std::weak_ptr<Session> weak = sp;
+        auto answer = [this, weak, req, r = t == "signIn" ? "signedIn" : "sessionRefreshed"](const std::string& error) {
+            auto s = weak.lock();
+            if (!s) return;
+            json m = {{"t", r}, {"req", req}};
+            if (!error.empty()) m["error"] = error;
+            send(*s, m);
+        };
+        if (t == "sessionRefresh") return signIn_->refresh(answer), true;
+        SupabaseSite site{str(msg, "supabase", 300), str(msg, "key", 2000), str(msg, "landing", 300)};
+        return signIn(site, answer), true;
+    }
+    if (t == "signInBack") {
+        signInBack(str(msg, "url", 4000));
         return true;
     }
     if (t == "appState") {
@@ -3699,6 +3734,13 @@ bool Bridge::handleAppState(const SessionPtr& sp, const std::string& t, const js
     if (platform_.appStateChanged) platform_.appStateChanged(key, removing ? nullptr : &value);
     return true;
 }
+
+void Bridge::signIn(const SupabaseSite& site, SignIn::Done done) {
+    if (!signIn_) return done("Sign-in needs the Togeda window.");
+    signIn_->start(site, std::move(done));
+}
+
+bool Bridge::signInBack(const std::string& url) { return signIn_ && signIn_->back(url); }
 
 void Bridge::appStateTold(const std::string& key, const std::string* value) {
     const json m = {{"t", "appStateChanged"}, {"key", key}, {"value", value ? json(*value) : json(nullptr)}};

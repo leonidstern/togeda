@@ -33,6 +33,7 @@
 #include "PictureRead.h"
 #include "ShareVideo.h"
 #include "AppState.h"
+#include "SignIn.h"
 #include "SongFolders.h"
 #include "Uploads.h"
 #include "Util.h"
@@ -47,6 +48,10 @@ struct Platform {
     // A window connection (the native editor) changed the app's state (AppState.h): the web window's pages hear it
     // (Studio.mm). Main thread; `value` null when the key was removed.
     std::function<void(const std::string& key, const std::string* value)> appStateChanged;
+    // The sign-in session goes here instead of app-state.json (the Mac's Keychain). Unset: the file (0600).
+    SecretStore secrets;
+    // Opens a web address in the person's browser (sign-in on the web, SignIn.h). Unset: no sign-in.
+    std::function<bool(const std::string& url)> openUrl;
     // Shows the folder dialog for Places; answers with the path, or "" when
     // cancelled, on the main thread. Unset: pages can't add places.
     std::function<void(std::function<void(std::string path)>)> pickFolder;
@@ -200,6 +205,10 @@ public:
     // connections with appStateTold.
     AppState* appState() { return state_.get(); }
     void appStateTold(const std::string& key, const std::string* value);
+    // Sign-in on the web (SignIn.h), main thread: start it (done once: "" signed in, "canceled", or why not), and
+    // the togeda-bridge://auth link it comes back on (false: not this sign-in's).
+    void signIn(const SupabaseSite& site, SignIn::Done done);
+    bool signInBack(const std::string& url);
     // Files the app still has to upload (Uploads.h): Quit says they go on next time.
     int uploadsPending() const { return uploads_ ? uploads_->pending() : 0; }
     // Places (see Places.h). Main thread.
@@ -286,6 +295,8 @@ private:
     // Songs in a folder (SongFolders.h): only the Togeda window's connection.
     std::unique_ptr<SongFolders> songs_;
     std::unique_ptr<AppState> state_;  // AppState.h: the window's connections only
+    std::unique_ptr<SignIn> signIn_;   // SignIn.h: made with state_
+    std::unique_ptr<SongWorker> signInWork_;  // its HTTP calls, off the main thread; after signIn_, so it ends first
     bool handleAppState(const SessionPtr& sp, const std::string& t, const nlohmann::json& msg);
     // The window's media made here (MediaStore.h): its own connection, let in with mediaKey_ (given only to the
     // window's own authenticated page); mediaConns_ under ioMutex_, as binary frames come on I/O threads.

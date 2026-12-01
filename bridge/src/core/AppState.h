@@ -15,7 +15,9 @@
 // appStateChanged to every other window connection).
 #pragma once
 
+#include <functional>
 #include <map>
+#include <optional>
 #include <string>
 
 #include "Util.h"
@@ -25,9 +27,18 @@ namespace bridge {
 constexpr size_t kAppStateKeyMax = 200;
 constexpr size_t kAppStateMax = 16u << 20;  // all values together; localStorage itself stops at 5 MB
 
+// Where the sign-in session goes instead of the file (the Mac's Keychain, mac/Keychain.mm). Unset: the file.
+struct SecretStore {
+    std::function<std::optional<std::string>(const std::string& key)> read;
+    std::function<bool(const std::string& key, const std::string* value)> write;  // null value: delete
+};
+
 class AppState {
 public:
-    explicit AppState(fs::path file);
+    explicit AppState(fs::path file, SecretStore secrets = {});
+    // Supabase's session and its PKCE verifier ("sb-<ref>-auth-token…"): kept in the SecretStore when there is one;
+    // the file only says the key exists ({"keychain": true}).
+    static bool secretKey(const std::string& key);
 
     // Every key and its value.
     const std::map<std::string, std::string>& all() const { return values_; }
@@ -49,7 +60,10 @@ private:
     bool save();
     size_t size() const;
 
+    bool keepSecret(const std::string& key, const std::string* value);
+
     fs::path file_;
+    SecretStore secrets_;
     std::map<std::string, std::string> values_;
 };
 

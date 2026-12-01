@@ -63,6 +63,7 @@ jobs:
       - run: build/web-pack-test
       - run: build/uploads-test
       - run: build/app-state-test
+      - run: build/sign-in-test
       - run: build/library-test
       - run: build/app-server-test
       - run: build/remote-host-test

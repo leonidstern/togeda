@@ -43,6 +43,7 @@
 #include "AppAudio.h"
 #include "ShareVideoMac.h"
 #import "AppBasics.h"
+#import "Keychain.h"
 
 namespace bridge {
 std::unique_ptr<Host> makeAuHost();
@@ -478,9 +479,15 @@ static NSString* projectPathIn(NSString* link) {
 }
 
 - (void)openLink:(NSAppleEventDescriptor*)event withReply:(NSAppleEventDescriptor*)reply {
-    // Sign-in on the web coming back (Studio.mm signInCameBack).
+    // Sign-in on the web coming back (core/SignIn.h): the app trades the code; Togeda comes to the front.
     NSURL* link = [NSURL URLWithString:[event paramDescriptorForKeyword:keyDirectObject].stringValue ?: @""];
-    if ([link.scheme isEqualToString:@"togeda-bridge"] && [link.host isEqualToString:@"auth"]) return [_studio signInCameBack:link];
+    if ([link.scheme isEqualToString:@"togeda-bridge"] && [link.host isEqualToString:@"auth"]) {
+        if (_bridge && _bridge->signInBack(link.absoluteString.UTF8String)) {
+            if (_studio) [self showStudio:nil];
+            [NSApp activateIgnoringOtherApps:YES];
+        }
+        return;
+    }
     if (NSString* path = projectPathIn([event paramDescriptorForKeyword:keyDirectObject].stringValue)) {
         if (_studio) { [_studio openPath:path]; [self showStudio:nil]; }
         else _linkPath = path;  // a cold start: the window opens there (applicationDidFinishLaunching)
@@ -591,6 +598,12 @@ static NSString* projectPathIn(NSString* link) {
         if (AppDelegate* s = weakSelf) s->_songFolder = path.empty() ? nil : ns(path);
         if (!path.empty()) [TBAppBasics noteSongFolder:ns(path)];  // File › Open Recent, the Dock menu
     };
+    // Sign-in on the web (core/SignIn.h) opens in the person's browser; the session goes in the Keychain (Keychain.h).
+    p.openUrl = [](const std::string& url) {
+        NSURL* u = [NSURL URLWithString:ns(url)];
+        return u && [NSWorkspace.sharedWorkspace openURL:u];
+    };
+    p.secrets = macKeychain();
     // The native editor changed the app's state (core/AppState.h): the web window's pages hear it.
     p.appStateChanged = [weakSelf](const std::string& key, const std::string* value) {
         if (AppDelegate* s = weakSelf) [s->_studio appStateChanged:ns(key) value:value ? ns(*value) : nil except:nil];
@@ -857,6 +870,13 @@ static NSString* projectPathIn(NSString* link) {
     const std::string v = value.UTF8String ?: "";
     if (!(value ? s->set(k, v) : s->remove(k))) return;
     _bridge->appStateTold(k, value ? &v : nullptr);
+}
+- (void)studioSignIn:(NSDictionary<NSString*, NSString*>*)site done:(void (^)(NSString* error))done {
+    if (!_bridge) return done(@"Couldn't start sign-in.");
+    auto get = [&](NSString* k) { return std::string(site[k].UTF8String ?: ""); };
+    void (^keep)(NSString*) = [done copy];
+    _bridge->signIn({get(@"supabase"), get(@"key"), get(@"landing")},
+                    [keep](const std::string& error) { keep(error.empty() ? nil : ns(error)); });
 }
 - (void)studioAppStateMerge:(NSDictionary<NSString*, NSString*>*)values {
     AppState* s = _bridge ? _bridge->appState() : nullptr;

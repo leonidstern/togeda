@@ -1,8 +1,6 @@
 #import "Studio.h"
 #import "TestControl.h"
 
-#import <CommonCrypto/CommonDigest.h>
-#import <Security/SecRandom.h>
 #import <WebKit/WebKit.h>
 
 #import "AppBasics.h"
@@ -138,8 +136,6 @@ bool outsideScheme(NSURL* u) {
     NSMutableArray<NSDictionary*>* _closed;  // {url, name, project}, newest last
     NSArray<NSString*>* _pendingOpen;        // Open in Togeda before the window was made: address, project
     dispatch_source_t _pressure;       // macOS running low on memory: tabs behind fall asleep
-    // A sign-in waiting for the browser to come back (signIn): its page and request, PKCE verifier, state, Supabase.
-    NSDictionary* _signIn;
     BOOL _closing;
     BOOL _pageTabs;                    // the page draws the tab row (an older web build doesn't)
 }
@@ -710,15 +706,18 @@ static NSString* const kStatePrefix = @"window.togedaAppState=";
         // The tab row from the start.
         dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf tabsChanged]; });
     } else if ([t isEqualToString:@"signIn"]) {
-        // Sign-in is on the web (Leo 2026-12-01, "move sign in to the web only"): the person's browser, the app's code.
-        NSString* sb = [msg[@"supabase"] isKindOfClass:NSString.class] ? msg[@"supabase"] : nil;
-        NSString* key = [msg[@"key"] isKindOfClass:NSString.class] ? msg[@"key"] : nil;
-        NSString* landing = [msg[@"landing"] isKindOfClass:NSString.class] ? msg[@"landing"] : nil;
-        NSURL* sbu = sb ? [NSURL URLWithString:sb] : nil, *lu = landing ? [NSURL URLWithString:landing] : nil;
-        if (![sbu.scheme isEqualToString:@"https"] || !key.length || !([lu.scheme isEqualToString:@"https"] || [lu.host isEqualToString:@"localhost"]))
-            return [self reply:@{@"id" : rid, @"error" : @"Couldn't start sign-in."} to:from];
-        [self signInWith:sbu key:key landing:lu replyTo:rid from:from];
-    }    } else if ([t isEqualToString:@"open"]) {
+        // Sign-in is on the web (Leo 2026-12-01, pick 1), and the app owns the session (core/SignIn.h): the page
+        // waits for the browser to come back, then reads the session from the app's state like its own.
+        NSMutableDictionary* site = [NSMutableDictionary new];
+        for (NSString* k in @[ @"supabase", @"key", @"landing" ])
+            if ([msg[k] isKindOfClass:NSString.class]) site[k] = msg[k];
+        [_host studioSignIn:site
+                       done:^(NSString* error) {
+                         TBStudio* s = weakSelf;
+                         if (!s || ![s.pages containsObject:from]) return;
+                         [s reply:error.length ? @{@"id" : rid, @"error" : error} : @{@"id" : rid, @"ok" : @YES} to:from];
+                       }];
+    } else if ([t isEqualToString:@"open"]) {
         NSURL* u = [msg[@"url"] isKindOfClass:NSString.class] ? [NSURL URLWithString:msg[@"url"]] : nil;
         if (u && outsideScheme(u)) [NSWorkspace.sharedWorkspace openURL:u];
     } else if ([t isEqualToString:@"menus"]) {
@@ -762,115 +761,6 @@ static NSString* const kStatePrefix = @"window.togedaAppState=";
 - (NSString*)originOf:(WKSecurityOrigin*)o {
     return o.port ? [NSString stringWithFormat:@"%@://%@:%ld", o.protocol, o.host, (long)o.port]
                   : [NSString stringWithFormat:@"%@://%@", o.protocol, o.host];
-}
-
-// Sign-in on the web (Leo 2026-12-01, "move sign in to the web only", pick 1): the person's own browser opens
-// Google's sign-in through Supabase, where they're usually signed in already, and lands on studio.togeda.app's
-// signed-in page, which hands the code back to the app (togeda-bridge://auth, App.mm openLink). The app made the PKCE
-// verifier, so a code caught by anyone else is worth nothing; it trades the code for the session itself and keeps it
-// with the app's state (core/AppState.h), where the page's Supabase client and the native editor read it.
-static NSString* base64url(NSData* d) {
-    return [[[[d base64EncodedStringWithOptions:0] stringByReplacingOccurrencesOfString:@"+" withString:@"-"]
-        stringByReplacingOccurrencesOfString:@"/" withString:@"_"] stringByReplacingOccurrencesOfString:@"=" withString:@""];
-}
-static NSString* randomText(size_t bytes) {
-    NSMutableData* d = [NSMutableData dataWithLength:bytes];
-    if (SecRandomCopyBytes(kSecRandomDefault, bytes, d.mutableBytes) != errSecSuccess) return nil;
-    return base64url(d);
-}
-static NSString* query(NSString* s) {
-    return [s stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet];
-}
-constexpr double kSignInWaitSec = 15 * 60;  // a browser that never comes back: the page stops waiting
-
-- (void)signInWith:(NSURL*)supabase key:(NSString*)key landing:(NSURL*)landing replyTo:(NSNumber*)rid from:(WKWebView*)from {
-    [self endSignIn:@{@"error" : @"canceled"}];  // one at a time: an older wait ends
-    NSString* verifier = randomText(48), *state = randomText(24);
-    if (!verifier || !state) return [self reply:@{@"id" : rid, @"error" : @"Couldn't start sign-in."} to:from];
-    NSData* v = [verifier dataUsingEncoding:NSUTF8StringEncoding];
-    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256(v.bytes, CC_LONG(v.length), digest);
-    NSString* challenge = base64url([NSData dataWithBytes:digest length:sizeof digest]);
-    NSURLComponents* back = [NSURLComponents componentsWithURL:landing resolvingAgainstBaseURL:NO];
-    back.queryItems = @[ [NSURLQueryItem queryItemWithName:@"state" value:state] ];
-    NSString* authorize = [NSString stringWithFormat:@"%@/auth/v1/authorize?provider=google&redirect_to=%@&code_challenge=%@&code_challenge_method=s256",
-                                                     supabase.absoluteString, query(back.URL.absoluteString), challenge];
-    NSURL* u = [NSURL URLWithString:authorize];
-    if (!u) return [self reply:@{@"id" : rid, @"error" : @"Couldn't start sign-in."} to:from];
-    _signIn = @{@"rid" : rid, @"from" : from, @"verifier" : verifier, @"state" : state, @"supabase" : supabase.absoluteString, @"key" : key};
-    [NSWorkspace.sharedWorkspace openURL:u];
-    __weak TBStudio* weakSelf = self;
-    NSDictionary* mine = _signIn;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(kSignInWaitSec * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-      TBStudio* s = weakSelf;
-      if (s && s->_signIn == mine) [s endSignIn:@{@"error" : @"canceled"}];
-    });
-}
-
-// The waiting page hears how it went ({ok}, or {error}); nothing waits after.
-- (void)endSignIn:(NSDictionary*)answer {
-    NSDictionary* w = _signIn;
-    _signIn = nil;
-    if (!w) return;
-    NSMutableDictionary* r = [answer mutableCopy];
-    r[@"id"] = w[@"rid"];
-    WKWebView* from = w[@"from"];
-    if ([self.pages containsObject:from]) [self reply:r to:from];
-}
-
-- (void)signInCameBack:(NSURL*)url {
-    NSDictionary* w = _signIn;
-    if (!w) return;  // nothing asked for it (an old link, someone else's): ignored
-    NSURLComponents* c = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
-    NSString *code = nil, *state = nil, *error = nil;
-    for (NSURLQueryItem* q in c.queryItems) {
-        if ([q.name isEqualToString:@"code"]) code = q.value;
-        else if ([q.name isEqualToString:@"state"]) state = q.value;
-        else if ([q.name isEqualToString:@"error_description"]) error = q.value;
-    }
-    if (!state || ![state isEqualToString:w[@"state"]]) return;  // not this sign-in's
-    if (!code.length) return [self endSignIn:@{@"error" : error ?: @"Sign-in didn't finish."}];
-    [self show];
-    [NSApp activateIgnoringOtherApps:YES];
-    NSMutableURLRequest* req = [NSMutableURLRequest
-        requestWithURL:[NSURL URLWithString:[w[@"supabase"] stringByAppendingString:@"/auth/v1/token?grant_type=pkce"]]];
-    req.HTTPMethod = @"POST";
-    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    [req setValue:w[@"key"] forHTTPHeaderField:@"apikey"];
-    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"auth_code" : code, @"code_verifier" : w[@"verifier"]} options:0 error:nil];
-    __weak TBStudio* weakSelf = self;
-    [[NSURLSession.sharedSession dataTaskWithRequest:req
-                                   completionHandler:^(NSData* data, NSURLResponse* resp, NSError* netError) {
-                                     dispatch_async(dispatch_get_main_queue(), ^{
-                                       [weakSelf sessionCame:data status:((NSHTTPURLResponse*)resp).statusCode error:netError for:w];
-                                     });
-                                   }] resume];
-}
-
-- (void)sessionCame:(NSData*)data status:(NSInteger)status error:(NSError*)netError for:(NSDictionary*)w {
-    if (_signIn != w) return;  // ended meanwhile
-    id j = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    NSDictionary* session = [j isKindOfClass:NSDictionary.class] ? j : nil;
-    if (netError || status != 200 || ![session[@"access_token"] isKindOfClass:NSString.class] ||
-        ![session[@"refresh_token"] isKindOfClass:NSString.class]) {
-        NSString* why = [session[@"error_description"] isKindOfClass:NSString.class] ? session[@"error_description"]
-                        : [session[@"msg"] isKindOfClass:NSString.class]                ? session[@"msg"]
-                                                                                        : (netError.localizedDescription ?: @"Sign-in didn't finish.");
-        return [self endSignIn:@{@"error" : why}];
-    }
-    // Kept as Supabase's own client keeps it (its storage key, expires_at in seconds), so the page reads it as its own.
-    NSMutableDictionary* keep = [session mutableCopy];
-    if (![keep[@"expires_at"] isKindOfClass:NSNumber.class] && [keep[@"expires_in"] isKindOfClass:NSNumber.class])
-        keep[@"expires_at"] = @((long long)NSDate.date.timeIntervalSince1970 + [keep[@"expires_in"] longLongValue]);
-    NSString* host = [NSURL URLWithString:w[@"supabase"]].host;
-    NSString* ref = [host componentsSeparatedByString:@"."].firstObject ?: @"";
-    NSString* storageKey = [NSString stringWithFormat:@"sb-%@-auth-token", ref];
-    NSData* d = [NSJSONSerialization dataWithJSONObject:keep options:0 error:nil];
-    NSString* value = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : nil;
-    if (!value) return [self endSignIn:@{@"error" : @"Sign-in didn't finish."}];
-    [_host studioAppStateSet:storageKey value:value];
-    [self appStateChanged:storageKey value:value except:nil];
-    [self endSignIn:@{@"ok" : @YES}];
 }
 
 // ---------- Navigation: our page stays, other sites open in the browser ----------
@@ -1133,7 +1023,6 @@ constexpr double kSignInWaitSec = 15 * 60;  // a browser that never comes back: 
 - (void)windowWillClose:(NSNotification*)n {
     // Nothing plays on with the window gone: the pages and their engines go with it. The tabs are kept for the
     // window's next opening (none when the last tab was closed).
-    [self endSignIn:@{@"error" : @"canceled"}];
     [self tabsChanged];
     for (TBTab* t in _tabs) {
         [self drop:t.web];
