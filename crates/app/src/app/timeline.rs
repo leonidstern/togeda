@@ -81,15 +81,17 @@ impl Timeline {
             for p in &paths {
                 let got: anyhow::Result<crate::import::Sound> = async {
                     let bytes = std::fs::read(p)?;
-                    crate::import::keep(&folder, p, &bytes)?;
-                    match &live {
+                    // Kept in Audio Files only once it reads: a file refused leaves no copy behind.
+                    let sound = match &live {
                         Some(l) => {
-                            let (hash, frames, pk) = l.clone().import(crate::import::name_of(p), bytes, song_rate).await?;
+                            let (hash, frames, pk) = l.clone().import(crate::import::name_of(p), bytes.clone(), song_rate).await?;
                             if let Some(pk) = pk { peaks.lock().unwrap().insert(hash.clone(), pk); }
-                            Ok(crate::import::Sound { hash, frames: frames.round(), name: crate::import::name_of(p) })
+                            crate::import::Sound { hash, frames: frames.round(), name: crate::import::name_of(p) }
                         }
-                        None => crate::import::local(p, &bytes, song_rate),
-                    }
+                        None => crate::import::local(p, &bytes, song_rate)?,
+                    };
+                    crate::import::keep(&folder, p, &bytes)?;
+                    Ok(sound)
                 }.await;
                 match got { Ok(s) => sounds.push(s), Err(e) => fails.push(e.to_string()) }
             }
@@ -251,7 +253,9 @@ impl Timeline {
     /// The scene column and track row under a launcher point (x, y in canvas px); row None on the heads.
     fn launch_at(&self, x: f32, y: f32, cx: &App) -> Option<(String, Option<usize>)> {
         if !self.launcher_on || x < HEADER_W || x >= self.view.lanes_x() { return None; }
-        let col = self.launch_first + ((x - HEADER_W) / CELL) as usize;
+        let i = ((x - HEADER_W) / CELL) as usize;
+        if i as f32 * CELL + CELL > self.view.launch_w { return None; } // the column's 1 px right border, not a hidden scene
+        let col = self.launch_first + i;
         let (sc, _) = self.scenes(cx).get(col)?.clone();
         if y < RULER_H { return Some((sc, None)); }
         let row = ((y - RULER_H + self.view.y_px) / TRACK_H).floor();
