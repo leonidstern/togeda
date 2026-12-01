@@ -21,6 +21,7 @@ mod draw;
 mod rss;
 mod timeline;
 mod shell;
+mod loader;
 mod open;
 mod run;
 
@@ -87,6 +88,8 @@ pub struct Data {
     pub end_beats: f64,
     /// Name bars taller than one line (a MIDI clip's wrapped name), by clip id, as last painted; the hit test reads them.
     pub heads: Mutex<HashMap<String, f32>>,
+    /// Where each track header's chips start (after its name and takes chip), from the header's left, as last painted.
+    pub chips_x: Mutex<HashMap<String, f32>>,
     /// The rows from top to bottom: each track, then its take lanes when they show (editor_core::rows).
     pub rows: Arc<crate::rows::Rows>,
     /// Automation lanes in their own rows under each track, as laid out in `rows`.
@@ -106,9 +109,13 @@ pub struct Overlay {
     pub ghosts: Vec<(usize, f64, f64)>,
     /// Each track's volume (dB) and pan as this person hears them now (a held knob included), for the header knobs.
     pub mix: HashMap<String, (f64, f64)>,
+    /// Each track header's chips and Record Enable (timeline_header.rs).
+    pub heads: HashMap<String, crate::header::Head>,
     pub launcher: Option<LauncherOv>,
     /// The automation lanes in view (lanes/).
     pub lanes: lanes::Frame,
+    /// Each track's insert lines in its header (timeline_header.rs).
+    pub inserts: HashMap<String, Vec<crate::inserts::Line>>,
     /// The picture's cut marks, in beats (yellow lines in the ruler).
     pub cuts: Vec<f64>,
     /// Selected time: start and end in beats, the rows it covers.
@@ -129,8 +136,12 @@ pub struct Overlay {
     pub strip: Vec<(usize, f64, f64, bool)>,
     /// Quantize Audio's preview: its tracks' rows, and each hit with where it goes (beats).
     pub quant: Option<(Vec<usize>, Vec<(f64, f64)>)>,
+    /// The tempo track under the ruler while it shows.
+    pub tempo: Option<TempoOv>,
     /// Comment pins (timeline_pins.rs).
     pub pins: Vec<PinOv>,
+    /// The Plan row under the tempo track while it shows.
+    pub plan: Option<PlanOv>,
 }
 
 /// A comment's dot on the timeline: its thread, track row (None: the ruler), start (beats), a shift sideways when
@@ -169,8 +180,12 @@ pub struct View {
     pub playhead: f64,
     /// The clip launcher's width between the headers and the lanes (0 while hidden).
     pub launch_w: f32,
+    /// The rows under the ruler that stay put (the tempo track), 0 when none show.
+    pub band_h: f32,
 }
 impl View {
+    /// Where the tracks start: under the ruler and the rows that stay put.
+    pub fn top(&self) -> f32 { RULER_H + self.band_h }
     /// Where the lanes start: after the headers and the clip launcher.
     pub fn lanes_x(&self) -> f32 { HEADER_W + self.launch_w }
 }

@@ -99,16 +99,36 @@ pub fn run_helper_if_asked() {
     togeda_engine::run_helper_if_asked();
 }
 
-/// Before the editor connects: the engine in this process, on the editor's data folder (so app-link.json is where
-/// the editor looks). An engine that can't start (another Togeda already holds the port) leaves the editor to
-/// connect to that one.
-/// `no_window`: `--check`, where nothing runs the Mac's main queue, so the engine keeps a thread of its own.
+/// The channel the shell, the engine and the Finder talk to the editor through, with no engine yet: `boot` starts it
+/// (after the first frame, so the window comes first).
+pub fn prepare() -> Native {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    Native { engine: Arc::new(Mutex::new(None)), tx, rx: Mutex::new(Some(rx)) }
+}
+
+/// What `boot` needs, owned, so a frame callback can start the engine later.
+pub fn booter(native: &Native) -> Booter {
+    Booter(native.engine.clone(), native.tx.clone())
+}
+
+pub struct Booter(Arc<Mutex<Option<togeda_engine::Engine>>>, Tx);
+
+/// `--check` and anything that has no window to wait for: the engine now.
 pub fn start_engine(app_data: &Path, no_window: bool) -> Native {
+    let n = prepare();
+    boot(&booter(&n), app_data, no_window);
+    n
+}
+
+/// The engine in this process, on the editor's data folder (so app-link.json is where the editor looks). An engine
+/// that can't start (another Togeda already holds the port) leaves the editor to connect to that one.
+/// `no_window`: `--check`, where nothing runs the Mac's main queue, so the engine keeps a thread of its own.
+/// Main thread: the engine posts back to it.
+pub fn boot(Booter(slot, tx): &Booter, app_data: &Path, no_window: bool) {
     let mut cfg = togeda_engine::Config::app();
     cfg.data_dir = app_data.to_path_buf();
     cfg.own_thread = no_window;
     cfg.null_out = !cfg!(target_os = "macos"); // Linux has no output of the engine's: a clock pulls it
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let key_tx = tx.clone();
     let engine = match togeda_engine::Engine::start_with_events(
         cfg,
@@ -132,7 +152,8 @@ pub fn start_engine(app_data: &Path, no_window: bool) -> Native {
             None
         }
     };
-    Native { engine: Arc::new(Mutex::new(engine)), tx, rx: Mutex::new(Some(rx)) }
+    mac::mark("engine ready");
+    *slot.lock().unwrap() = engine;
 }
 
 /// Inside `application().run`, before any window: the Mac shell and where files and links go.

@@ -194,7 +194,7 @@ fn read_groove(v: &Value) -> Option<Groove> {
 fn transform_op(o: &mut Open, a: &Args) -> Result<Out> {
     let r = a.pos.first().cloned();
     let tool = a.pos.get(1).cloned().unwrap_or_else(|| "undefined".into());
-    if tool == "feel" { bail!("transform feel (a drummer's take on your notes) isn't ported to the Rust CLI yet"); }
+    if tool == "feel" { return feel_op(o, a, r.as_deref().unwrap_or("")); }
     let set = settings(o, a)?;
     let sg = song(o);
     let ids: Vec<String> = match &r {
@@ -669,4 +669,32 @@ fn midi_export(o: &mut Open, a: &Args) -> Result<Out> {
     if same_file(&file, &o.file) { bail!("{} is the open project: give another file for the MIDI", file.display()); }
     std::fs::write(&file, &bytes)?;
     t(format!("{} ({} bytes)", file.display(), bytes.len()))
+}
+
+/// togeda.ts transform … feel: a drummer's (or a saved part's) feel on notes someone wrote, per piece and per 16th.
+fn feel_op(o: &mut Open, a: &Args, r: &str) -> Result<Out> {
+    let Some(take) = a.flags.get("take").cloned().flatten() else { bail!("transform <project> <#clip> feel --take <gmd-…|egmd-…|lean-…|saved part|style> [--amount 0-1] [--as kick|snare|hat|all]") };
+    let sg = song(o);
+    let c = find_clip(&sg, r.strip_prefix('#').unwrap_or(r))?.clone();
+    let tname = sg.tracks.iter().find(|t| t.id == c.span.t).map_or(String::new(), |t| t.name.clone());
+    let as_: Option<String> = match a.flags.get("as").cloned().flatten() {
+        Some(x) => Some(x),
+        None => match crate::check::piece_of_track(&tname) { Some("kick") => Some("kick".into()), Some("snare" | "clap" | "rim") => Some("snare".into()), Some("hat" | "openhat" | "ride" | "shaker") => Some("hat".into()), _ => None },
+    };
+    if let Some(x) = &as_ { if !["kick", "snare", "hat", "all"].contains(&x.as_str()) { bail!("--as kick, snare, hat or all"); } }
+    let Some(ns) = &c.notes else { bail!("clip {} isn't a MIDI clip", c.id) };
+    let off = c.span.o / crate::midi::fpt(&sg);
+    let before: Vec<crate::gen::NoteIn> = ns.iter().map(|n| crate::gen::NoteIn { pitch: n.p, at: crate::midi::round3((n.t - off) / PPQ), length: crate::midi::round3(n.d / PPQ), velocity: n.v as f64 }).collect();
+    let have = sg.notes.clone();
+    drop(sg);
+    let amount = fnum(a, "amount", "amount")?;
+    let (notes, credits, from) = crate::patterns::with_feel(&before, &take, Some(amount.unwrap_or(1.0)), as_.as_deref())?;
+    let add: Vec<Value> = notes.iter().map(|n| serde_json::json!({"pitch": n.pitch, "at": n.at, "length": n.length, "velocity": n.velocity})).collect();
+    crate::ops_mix::put_notes(o, &c.id, &add, &[], true)?;
+    let mut text = have;
+    for cr in &credits { if !text.contains(cr.as_str()) { text = format!("{text}{}{cr}", if !text.is_empty() && !text.ends_with('\n') { "\n" } else { "" }); } }
+    if !credits.is_empty() { o.ed.set_song_notes(&text); }
+    o.ed.commit();
+    let shown = a.flags.get("amount").cloned().map_or("1".to_string(), |v| v.unwrap_or_else(|| "true".into()));
+    t(format!("feel of {from}{} at {shown} on {}: {} notes", as_.as_ref().map_or(String::new(), |x| format!(" (its {x})")), c.name, notes.len()))
 }

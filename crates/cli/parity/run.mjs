@@ -17,6 +17,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, readFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -66,7 +67,7 @@ function canonDump(text) {
       e.sort((a, b) => (a[0] + JSON.stringify(a[1])).localeCompare(b[0] + JSON.stringify(b[1])));
       return Object.fromEntries(e);
     }
-    if (typeof v === "string") return /^\d{15,}$/.test(v) ? "<PEER>" : ID16.test(v) ? "ID" : maskId(v);
+    if (typeof v === "string") return /^\d{15,}$/.test(v) ? "<PEER>" : ID16.test(v) || /^[0-9a-f]{8}$/.test(v) ? "ID" : maskId(v);
     if (typeof v === "number" && v > 1e12 && v < 1e14) return "<TIME>";
     return v;
   };
@@ -90,6 +91,15 @@ const work = mkdtempSync(join(tmpdir(), "togeda-parity-"));
 const audio = join(work, "audio");
 mkdirSync(audio);
 wav(join(audio, "kick.wav"), 60, 1.5); wav(join(audio, "snare.wav"), 220, 0.9); wav(join(audio, "bass.wav"), 55, 6); wav(join(audio, "pad.wav"), 330, 3.25);
+
+// Score files and a made-up lean set (one loop, one fill) for pattern, score --file and transform … feel.
+const LEAN = [{"name":"lean-funk-1","source":"lean","kind":"drums","style":"funk","bpm":100,"bars":2,"tags":["funk","loop","d1"],"credit":"Groove MIDI (CC BY 4.0)","drummer":"d1","notes":[[36,0.016,0.1,94],[42,0.478,0.1,118],[42,1.006,0.1,100],[38,1.01,0.1,100],[42,1.505,0.1,98],[36,1.971,0.1,113],[42,2.498,0.1,95],[42,2.984,0.1,105],[38,3.01,0.1,100],[42,3.498,0.1,113],[36,4.003,0.1,85],[42,4.508,0.1,69],[42,4.984,0.1,69],[38,5.01,0.1,100],[42,5.522,0.1,93],[36,5.993,0.1,60],[42,6.51,0.1,64],[42,6.98,0.1,97],[38,7.01,0.1,100],[42,7.473,0.1,109]]},{"name":"lean-fill-funk-1","source":"lean","kind":"drums","style":"funk","bpm":100,"bars":1,"fill":true,"tags":["funk","fill"],"credit":"Groove MIDI (CC BY 4.0)","drummer":"d1","notes":[[45,0.0,0.1,90],[48,0.25,0.1,91],[51,0.5,0.1,92],[45,0.75,0.1,93],[48,1.0,0.1,94],[51,1.25,0.1,95],[45,1.5,0.1,96],[48,1.75,0.1,97],[51,2.0,0.1,98],[45,2.25,0.1,99],[48,2.5,0.1,100],[51,2.75,0.1,101],[45,3.0,0.1,102],[48,3.25,0.1,103],[51,3.5,0.1,104],[45,3.75,0.1,105]]}];
+for (const who of ["node", "rust"]) { mkdirSync(join(work, `${who}-patterns`), { recursive: true }); writeFileSync(join(work, `${who}-patterns`, "lean.json"), JSON.stringify(LEAN)); }
+const SCORES = { "score1.json": {"swing":0.1,"chords":"1=Fmaj9 3=Bbmaj9 5=Am7 7=C/E","cues":{"land":"4.25s","hit":["9.3",30]},"voicings":{"warm":{"Fmaj9":["F2","A3","E4","G4"]}},"sections":[{"name":"Intro","bars":"1-4","energy":2},{"name":"Drop","bars":"5-8","energy":"build"},{"name":"Out","bars":"9-10","energy":7}],"parts":{"kick":{"track":"Kick","role":"drums","bars":"1-10","rest":["4"],"pattern":{"at":[0,1,2,3],"pitch":36,"velocity":[110,90]},"group":"Drums"},"hat":{"track":"Hat","bars":"2-10","pattern":[{"at":[0.5,1.5,2.5,3.5],"pitch":42},{"at":[0.5,1.5,2.5,3.25,3.5],"pitch":42,"velocity":70}],"swing":0.2,"group":"Drums","vary":[{"ghosts":0.3,"bars":"5-8"}]},"bass":{"track":"Bass","role":"bass","pattern":{"at":[0,1.5,3],"pitch":["root","fifth","root+12"],"length":[1,0.5,1]},"at":{"9-10":null}},"keys":{"track":"Keys","voicing":"warm","velocity":80,"pattern":{"at":[0],"pitch":"chord","length":4},"notes":[{"at":"land","pitch":"C5","length":2},{"at":["hit","2.1"],"pitch":"third","velocity":120}]}}}, "score2.json": {"chords":["Am","F","C","G"],"parts":{"drums":{"track":"Kick","generate":[{"pattern":"lean-funk-1","at":0,"bars":6},{"pattern":"lean-fill-funk-1","at":"7.1","bars":1}]},"line":{"track":"Keys","role":"bass","generate":[{"pattern":"Keys/part","at":0,"bars":4,"loop":true}],"vary":[{"seed":3,"ghosts":0.5,"rotate":1,"busier":0.3}]},"pad":{"track":"Pad Synth","pattern":{"at":[0],"pitch":"chord","length":4},"feel":"lean-funk-1","amount":0.8,"feelAs":"hat"}}}, "score3.json": {"parts":{"Whoosh A":{"pattern":{"at":[0,2],"pitch":60,"length":0.5},"bars":"1-4"},"Whoosh B":{"pattern":{"at":[0,2],"pitch":60,"length":0.5},"bars":"1-4"},"Whoosh C":{"pattern":{"at":[0,2],"pitch":60,"length":0.5},"bars":"1-4"},"Riser 1":{"pattern":{"at":[0,2],"pitch":60,"length":0.5},"bars":"1-4"},"Riser 2":{"pattern":{"at":[0,2],"pitch":60,"length":0.5},"bars":"1-4"},"Pad Low":{"pattern":{"at":[0],"pitch":60,"length":4},"bars":"1-4"},"Pad High":{"pattern":{"at":[0],"pitch":60,"length":4},"bars":"1-4"},"Strings":{"pattern":{"at":[0],"pitch":60,"length":4},"bars":"1-4"},"Choir":{"pattern":{"at":[0],"pitch":60,"length":4},"bars":"1-4"}},"sections":[{"name":"A","bars":"1-2","energy":3},{"name":"B","bars":"3-4"}],"cues":{"z":"2s","a":["1.3","3"]}},
+  "noparts.json": { chords: "1=F" }, "badbars.json": { parts: { x: { bars: "3-x", pattern: { at: [0] } } } },
+  "nochords.json": { parts: { x: { track: "Pads", pattern: { at: [0], pitch: "chord" } } } }, "nopattern.json": { parts: { x: { generate: [{ pattern: "nope", at: 0 }] } } },
+  "revbars.json": { parts: { x: { bars: "4-1", pattern: { at: [0] } } } }, "genbars.json": { parts: { Groove: { generate: [{ pattern: "lean-funk-1", at: 0 }] } } } };
+for (const [f, v] of Object.entries(SCORES)) writeFileSync(join(audio, f), JSON.stringify(v));
 
 const fixDir = join(work, "fixture", "Fixture");
 const setup = [
@@ -352,6 +362,17 @@ const script = [
   S("groove", ["groove", "{P}", "save", "x", "--tracks", "Nope"], { write: true }), S("groove", ["groove", "{P}", "save", "x"], { write: true }),
   S("groove", ["groove", "{P}", "save"], { write: true }), S("groove", ["groove", "{P}", "list"]),
   S("groove", ["groove", "{P}", "remove", "Beat", "One"], { write: true }), S("groove", ["groove", "{P}", "remove", "Beat", "One"], { write: true }),
+  // pattern: a take (lean here) or a saved part into a clip; transform … feel
+  S("pattern", ["pattern", "{P}", "lean-funk-1", "--at", "50", "--bars", "3"], { write: true, cmp: "Fixture/Credits.txt" }),
+  S("pattern", ["pattern", "{P}", "lean-fill-funk-1", "--at", "53", "--track", "Toms"], { write: true }),
+  S("pattern", ["pattern", "{P}", "keys/part", "--at", "54", "--chords", "Am F", "--bars", "2"], { write: true }),
+  S("pattern", ["pattern", "{P}", "lean-funk-1", "--at", "57", "--loop", "--steps", "12", "--feel", "lean-fill-funk-1", "--amount", "0.5", "--track", "Beat"], { write: true }),
+  S("pattern", ["pattern", "{P}", "nope"], { write: true }), S("pattern", ["pattern", "{P}", "gmd-x"], { write: true }), S("pattern", ["pattern", "{P}"], { write: true }),
+  S("transform", ["transform", "{P}", "#{beat}", "feel", "--take", "lean-funk-1", "--amount", "0.50"], { write: true }),
+  S("transform", ["transform", "{P}", "#{keys}", "feel", "--take", "keys/part", "--as", "hat"], { write: true }),
+  S("notes", ["notes", "{P}", "#{beat}"]),
+  S("transform", ["transform", "{P}", "#{beat}", "feel"], { write: true }), S("transform", ["transform", "{P}", "#{beat}", "feel", "--take", "funk"], { write: true }),
+  S("transform", ["transform", "{P}", "#{beat}", "feel", "--take", "lean-funk-1", "--as", "x"], { write: true }),
   // plans: plan, score, brief, time
   S("plan", ["plan", "{P}"]), S("plan", ["plan", "{P}", "--json"]),
   S("plan", ["plan", "{P}", "--vibe", "Verse=dark, dry"], { write: true }),
@@ -380,6 +401,57 @@ const script = [
   S("check", ["check", "{P}", "--repeats", "2"]), S("check", ["check", "{P}", "--against", "{P}"]),
   S("score", ["score", "{P}", "--clear"], { write: true }),
   S("check", ["check", "{P}"]), S("check", ["check", "{P}", "--json"]),
+  // match-groove and words (crates/cli/src/ops_ear.rs): a stand-in togeda-render (fake-render.sh) answers `music`
+  ...(() => {
+    const render = join(HERE, "fake-render.sh");
+    const music = readFileSync(render, "utf8").split("<<'JSON'\n")[1].split("\nJSON")[0];
+    const taste = { TOGEDA_RENDER: render, TOGEDA_TASTE_DIR: "{R}/taste" };
+    const link = "https://www.youtube.com/watch?v=abc123&t=5", linkKey = "played:www.youtube.com/watch?v=abc123";
+    const profile = (name, songs) => (s) => {
+      mkdirSync(join(s.root, "taste", "links", "music"), { recursive: true });
+      const sha = createHash("sha1").update(linkKey).digest("hex").slice(0, 20);
+      writeFileSync(join(s.root, "taste", "links", "music", `${sha}.json`), music);
+      writeFileSync(join(s.root, "taste", `${name}.json`), JSON.stringify({ name, made: "x", songs: songs.map((f) => ({ file: f === "link" ? link : join(audio, f), title: f, measures: {}, added: "x", via: f === "link" ? "link" : "file" })) }));
+    };
+    const prep = (s) => { profile("Mine", ["kick.wav"])(s); profile("Linked", ["nosuch.wav", "link"])(s); profile("Nothing", ["nosuch.wav"])(s); };
+    const words = (list) => (s) => { mkdirSync(join(s.root, "taste"), { recursive: true }); writeFileSync(join(s.root, "taste", "words.json"), JSON.stringify(list)); };
+    // (setup: run by the Node CLI on both copies, so `--only match-groove` has the drums and bass it matches)
+    const setup = (...args) => S("setup", args, { setup: true });
+    return [
+      setup("role", "{P}", "Drum Kit", "drums"), setup("midi-track", "{P}", "Hats Top"), setup("role", "{P}", "Hats Top", "drums"),
+      setup("midi", "{P}", "Hats Top", "--at", "40", "--bars", "2", "--notes", '[{"pitch":"C3","at":0.5,"length":0.2},{"pitch":"C3","at":1.5,"length":0.2},{"pitch":"C3","at":2.52,"length":0.2},{"pitch":"C3","at":5,"length":0.2}]'),
+      setup("midi-track", "{P}", "Bass Synth"), setup("midi", "{P}", "Bass Synth", "--at", "40", "--bars", "2", "--notes", '[{"pitch":"C1","at":0,"length":2},{"pitch":"G1","at":2,"length":1},{"pitch":"D1","at":4,"length":3.5}]'),
+      S("match-groove", ["match-groove", "{P}", "{A}/kick.wav"], { env: taste, write: true }),
+      S("match-groove", ["match-groove", "{P}", "{A}/kick.wav", "--at", "40"], { env: taste, write: true }),
+      S("match-groove", ["match-groove", "{P}", "{A}/kick.wav", "--at", "3", "--json"], { env: taste, write: true }),
+      S("match-groove", ["match-groove", "{P}", "{A}/kick.wav", "--at", "40", "--json"], { env: taste, write: true }),
+      S("match-groove", ["match-groove", "{P}", "{A}/kick.wav", "--at", "x"], { env: taste, write: true }),
+      S("match-groove", ["match-groove", "{P}", "{A}/nosuch.wav"], { env: taste, write: true }),
+      S("match-groove", ["match-groove", "{P}"], { env: taste, write: true }),
+      S("match-groove", ["match-groove", "{P}", "--like", "Nope"], { env: taste, write: true, prep }),
+      S("match-groove", ["match-groove", "{P}", "--like", "Nothing"], { env: taste, write: true }),
+      S("match-groove", ["match-groove", "{P}", "--like", "Mine", "--at", "40"], { env: taste, write: true }),
+      S("match-groove", ["match-groove", "{P}", "--like", "Mine", "--at", "40", "--json"], { env: taste, write: true }),
+      S("match-groove", ["match-groove", "{P}", "--like", "Linked", "--at", "3"], { env: taste, write: true }),
+      S("match-groove", ["match-groove", "{P}", "--like", "Mine", "--keep", "--at", "40"], { env: taste, write: true }),
+      S("match-groove", ["match-groove", "{P}", "--like", "Linked", "--keep"], { env: taste, write: true }),
+      S("match-groove", ["match-groove", "{P}", "--like", "Mine", "--keep", "--dry-run"], { env: taste, write: true, dry: true }),
+      S("plan", ["plan", "{P}"]),
+      // words: the paths that need no hearing (examples all measured already, or none to hold a section to)
+      S("words", ["words", "{P}"], { env: taste, prep: words([{ word: "dark night", project: fixJson.project, from: 5, to: 8, x: {}, at: 1 }, { word: "bright", project: "other", from: 1, to: 2, x: {}, at: 1 }]) }),
+      S("words", ["words", "{P}", "--json"], { env: taste }),
+      S("words", ["words", "{P}"], { env: taste, prep: words([{ word: "bright", project: "other", from: 1, to: 2, x: {}, at: 1 }, { word: "dark night", project: "other", from: 5, to: 8, x: {}, at: 1 }]), gap: true }),
+    ];
+  })(),
+  // score --file: parts rendered into clips, the plan, sections; groups by name family; tidy
+  S("score", ["score", "{P}", "--file", "{A}/score1.json"], { write: true }),
+  S("score", ["score", "{P}", "--file", "{A}/score2.json", "--keep"], { write: true }),
+  S("plan", ["plan", "{P}"]), S("score", ["score", "{P}", "--json"], { anyKeyOrder: true }),
+  S("score", ["score", "{P}", "--file", "{A}/score3.json", "--no-tidy"], { write: true }),
+  S("tidy", ["tidy", "{P}", "--dry"], { write: true }), S("tidy", ["tidy", "{P}", "--dry", "--no-kit"], { write: true }),
+  S("tidy", ["tidy", "{P}", "--no-kit"], { write: true }), S("tidy", ["tidy", "{P}", "--no-kit"], { write: true }),
+  S("score", ["score", "{P}", "--file", "{A}/score3.json"], { write: true }),
+  ...["noparts", "badbars", "revbars", "nochords", "nopattern", "missing", "genbars"].map((f) => S("score", ["score", "{P}", "--file", `{A}/${f}.json`], { write: true })),
   S("time", ["time", "{P}", "insert", "--at", "3", "--bars", "2"], { write: true }),
   S("time", ["time", "{P}", "insert", "--at", "18.2", "--seconds", "1.5"], { write: true }),
   S("time", ["time", "{P}", "delete", "--from", "4", "--to", "5.3"], { write: true }),
@@ -387,6 +459,42 @@ const script = [
   S("time", ["time", "{P}", "insert", "--at", "3"], { write: true }),
   S("time", ["time", "{P}"], { write: true }),
   S("section", ["section", "{P}", "list"]), S("comments", ["comments", "{P}", "--all"]),
+  S("info", ["info", "{P}"]),
+  // sound options (offer): files and cuts with --no-match, then list, keep, clear (other offers need a render or the plug-in host)
+  S("offer", ["offer", "{P}", "#{kick1}"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "--list"]),
+  S("offer", ["offer", "{P}", "#nosuch", "--list"]),
+  S("offer", ["offer", "{P}", "nosuchtrack/1", "--list"]),
+  S("offer", ["offer", "{P}", "kick/1"]),
+  S("offer", ["offer", "{P}", "#{kick1}", "{A}/snare.wav", "--no-match", "--why", "tighter"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "--list"]),
+  S("offer", ["offer", "{P}", "#{kick1}", "{A}/pad.wav", "--cut", "{A}/bass.wav@0.5-1.25", "--name", "Long pad", "--name", "Bass bit", "--why", "wide", "--why", "low", "--bars", "2-3", "--no-match"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "--cut", "{A}/bass.wav@1-2", "--bars", "x", "--no-match"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "--cut", "nocut", "--no-match"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "--cut", "{A}/nosuch.wav@1-2", "--no-match"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "{A}/nosuch.wav", "--no-match"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "--no-match"], { write: true }),
+  S("offer", ["offer", "{P}", "#{keys}", "{A}/snare.wav", "--no-match"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "--keep", "3"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "--list"]),
+  S("offer", ["offer", "{P}", "#{kick1}", "--keep", "long pad"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "--keep", "Original"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "--keep", "nope"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "--keep", "9"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "--keep"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "{A}/kick.wav", "--no-match", "--replace", "--json"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "--list", "--json"]),
+  ...Array.from({ length: 8 }, (_, i) => S("offer", ["offer", "{P}", "#{kick1}", "--cut", `{A}/bass.wav@${i}-${i + 1}`, "--no-match"], { write: true })),
+  S("offer", ["offer", "{P}", "#{kick1}", "--clear"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "--clear"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "--list"]),
+  S("offer", ["offer", "{P}", "#{kick1}", "{A}/snare.wav", "--no-match", "--agent", "Claude", "--dry-run"], { write: true, dry: true }),
+  S("offer", ["offer", "{P}", "#{kick2}", "{A}/snare.wav", "--no-match", "--by", "me"], { write: true }),
+  S("offer", ["offer", "{P}", "kick/1", "--list"]),
+  S("offer", ["offer", "{P}", "kick/1", "--clear"], { write: true }),
+  S("offer", ["offer", "{P}", "kick/1", "{A}/snare.wav"], { write: true }),
+  S("offer", ["offer", "{P}", "kick/1", "--now"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick2}", "--keep", "2"], { write: true }),
   S("info", ["info", "{P}"]),
   // automation and warp
   S("auto", ["auto", "{P}", "kick"]),

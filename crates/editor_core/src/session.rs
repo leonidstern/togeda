@@ -238,6 +238,8 @@ pub struct Live {
     looped: Mutex<crate::looping::Loop>,
     /// Files' levels of one channel (or all: None) found in the app (`levels`), for Strip Silence.
     levels: Mutex<HashMap<(String, Option<i32>), Arc<Vec<f32>>>>,
+    /// What the MIDI controllers played lately and the take being recorded (midi.rs).
+    pub midi: Arc<Mutex<crate::midi::MidiIn>>,
 }
 
 /// The song's tempo map at `rate` frames a second (steady at its tempo when it has none).
@@ -327,6 +329,8 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         if let Some(out) = &out { a.take(&ServerMsg::NativeOut { out: out.clone() }); }
     }
     let plugins = Arc::new(Mutex::new(PluginList::default()));
+    let midi = Arc::new(Mutex::new(crate::midi::MidiIn::default()));
+    let (mi2, rate2) = (midi.clone(), rate as f64);
     let (m2, e2, p2, a2, pl2) = (meters.clone(), errors.clone(), interface_pairs.clone(), audio.clone(), plugins.clone());
     let (c2, l2, cl2) = (chains.clone(), last.clone(), client.clone());
     let plug_params = Arc::new(Mutex::new(crate::plugparams::PlugParams::default()));
@@ -337,6 +341,16 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
             pp2.lock().unwrap().take(&msg);
             match msg {
                 ServerMsg::NativeState { peaks, .. } => *m2.lock().unwrap() = peaks,
+                // A controller played: kept where it was heard (the playhead less how long ago the app got it).
+                ServerMsg::Midi { ev, age } => {
+                    let (now, t) = (crate::midi::now_ms(), cl2.transport());
+                    let mut m = mi2.lock().unwrap();
+                    for (i, (_, d)) in ev.into_iter().enumerate() {
+                        let a = age.get(i).copied().unwrap_or(0.0).max(0.0);
+                        let pos = t.playing.then(|| (t.pos - a / 1000.0 * rate2).max(0.0));
+                        m.add(crate::midi::Played { at: now - a, pos, d });
+                    }
+                }
                 ServerMsg::Error { code, message, .. } => e2.lock().unwrap().push(format!("{code:?}: {message:?}")),
                 ref hw @ ServerMsg::HwStatus { .. } => p2.store(hw.input_pairs().unwrap_or(0), std::sync::atomic::Ordering::Relaxed),
                 ServerMsg::Plugins { list, hidden, scanning } => {
@@ -362,6 +376,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     // The plug-ins found and the MIDI controllers, for the Audio menu and Settings.
     let _ = client.send(&applink::msg::ClientMsg::Plugins);
     let _ = client.send(&applink::msg::ClientMsg::MidiOn);
+    let _ = client.send(&applink::msg::ClientMsg::MidiFocus); // this window plays and records them
     let _ = client.send(&applink::msg::ClientMsg::Settings); // an older app doesn't answer: Settings shows less
     let _ = client.send(&applink::msg::ClientMsg::Places);
     Ok(Live {
@@ -391,6 +406,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         last,
         found: Mutex::new(HashMap::new()),
         levels: Mutex::new(HashMap::new()),
+        midi,
     })
 }
 
@@ -599,12 +615,18 @@ impl Live {
         let _ = self.client.send(&applink::msg::ClientMsg::HwPick { id: id.into() });
         let _ = self.client.send(&applink::msg::ClientMsg::HwStatus);
     }
+    /// Calibrate plays a click or beep and listens, so it waits while the song plays or a take (audio or MIDI)
+    /// records (the web disables it while recording).
+    pub fn calibrate_blocked(&self) -> bool {
+        self.transport().playing || self.audio.lock().unwrap().recording || self.midi.lock().unwrap().recording()
+    }
     /// Calibrate (Audio menu › Recording; web main.tsx calibrateLatency, Bridge `hwCalibrate`, `nativeMicCalibrate`):
     /// a click out of the interface into its input through a cable (when an interface with inputs is open), else a
     /// beep out of the Mac's speakers into its microphone. The app keeps the round trip per interface and buffer
     /// and moves every take back by it (`record_stop`'s start is already corrected); the status shows the number
     /// once the app's `hwStatus` follows. Runs in the background; the outcome lands in the audio status.
     pub fn calibrate(self: &Arc<Self>) {
+        if self.calibrate_blocked() { return; }
         if !self.audio.lock().unwrap().calibrate_begin() { return; }
         let interface = self.audio.lock().unwrap().calibrates_interface();
         let me = self.clone();

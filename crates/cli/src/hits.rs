@@ -29,7 +29,7 @@ pub fn render_bin() -> Result<PathBuf> {
 }
 
 /// One togeda-render command's JSON answer.
-fn render_json(args: &[&str]) -> Result<serde_json::Value> {
+pub fn render_json(args: &[&str]) -> Result<serde_json::Value> {
     let bin = render_bin()?;
     let out = Command::new(&bin).args(args).output().with_context(|| format!("can't run {}", bin.display()))?;
     let text = String::from_utf8_lossy(&out.stdout);

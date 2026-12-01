@@ -37,7 +37,7 @@ pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bo
         .flat_map(|t| t.clips.iter().map(|c| c.start_beats + c.len_beats))
         .fold(16.0, f64::max);
     let rows = Arc::new(rows_of(&project, takes, autos));
-    Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats, heads: Mutex::new(HashMap::new()), rows, autos: autos.to_vec() }
+    Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats, heads: Mutex::new(HashMap::new()), chips_x: Mutex::default(), rows, autos: autos.to_vec() }
 }
 
 /// The rows of `project` with the take lanes of the tracks in `takes` showing and `autos` automation lanes in their own

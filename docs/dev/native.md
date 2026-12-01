@@ -173,6 +173,68 @@ blue box for what the timeline shows. Drag the box to scroll (it keeps its size;
 an end of it to zoom, click elsewhere to go there, double-click to fit the project. Cmd+Option+O (View › Show or Hide
 Overview) shows or hides it, per person (prefs `overview`).
 
+## Tempo track
+
+A row under the ruler that stays put (`crates/editor_core/src/tempo_track.rs` its geometry and typed values,
+`app/timeline_tempo.rs` the edits, `draw.rs` `paint_tempo`): signatures as tags along its top, the tempo as a line with
+each change as a square. Double-click adds a change at that height (on a change removes it, in the top strip types a
+signature), a drag moves one (Shift: fine), Option-click or Delete removes it, the menu switches Step or Ramp, types a
+tempo or signature, hides the row and clears the changes. It shows when the project has changes until the person
+chooses (View › Show or Hide Tempo Track, prefs `tempoTrack`). Rows that stay put under the ruler add to
+`View::band_h`; `View::top()` is where the tracks start.
+
+## Plan row
+
+A row under the ruler, below the tempo track (`crates/editor_core/src/plan_row.rs` its reading, writing and geometry,
+`app/timeline_plan.rs` the pointer and edits, `draw_plan.rs` the painting): the person's intent for the song in words,
+kept in meta `scorePlan` beside what agents write there (anything it doesn't know stays as it was). The header is "Plan"
+in Claude's color and the project's key. Along the top the sections (the markers) with their vibe words, under them the
+marks written on phrase lines ("hats in"), then one tension line. Drag a point up or down (Shift: fine) or sideways
+onto another phrase line (Shift: any bar); double-click adds a point, or removes the one under it, Option-click removes
+it; double-click a section for its vibe words, the marks strip for a mark. A drag across the row selects bars on phrase
+lines; the right-click menu asks Claude about them (a comment on those bars sent to the agent) or locks them from
+Claude (shaded down every track, a padlock in the ruler). It shows when the project has a plan until the person chooses
+(View › Show or Hide Plan, prefs `planRow`). Tension only, no Line or Phrase picker (the web's simpler row B). Left
+out: the "Claude working" glow and landing line for an ask, and the heard line (`togeda check`'s dashed line).
+
+## Main's row
+
+Main (web main.tsx `pinOf`, Headers.tsx MasterRow) is a track-height row that is not one of `Rows`' tracks. Its place is
+editor_core/rows.rs `main_top`: right under the last track while the tracks fit, at the bottom of the arrangement when
+they don't, the tracks scrolling behind it (`main_scroll_max` is the vertical scroll range, so the last track ends at
+Main's top). `draw.rs` paints the tracks inside a shorter area when Main is pinned, then Main's lane (no clips, the
+playhead through it) and header (white strip, "Main", the volume knob and its dB). The knob works like a track's (drag,
+Shift fine, double-click 0 dB; one Undo step through `mixer::write_volume` on `MAIN_ID`); Main has no pan, as on the
+web. `timeline_main.rs` holds the pointer side: `in_main(y)` is asked before any hit test that takes a canvas y
+(`slot_at`, clip hits, ranges, the right-click menu), so Main is never a track. Not built: Main's inserts, Mono and
+Bypass, the loudness line, its meter, its height grip and its automation lanes; no right-click menu.
+
+## Track headers
+
+Track actions on the headers (`crates/editor_core/src/header.rs`: chips, hit zones, the toast words; `app/timeline_header.rs`).
+A double-click on a name types a new one in place (Return keeps, Esc leaves; also Rename Track… in the menu). Chips after
+the name (on its line) say Protected by <who>, Inactive and Time (Headers.tsx's words, with their info-bar text); an inactive header's
+name, knobs and M/S fade. A round Record Enable button sits left of M and S on audio tracks (red dot, red when armed, this
+person's, one track at a time). The header's right-click menu adds Timebase ▸ (Bars: Follows the Tempo, Time: Stays at Its
+Time, Set All Tracks to Bars/Time), Make Inactive / Make Active and Protect Track (checked). Protect and Make Inactive act
+on all selected tracks when the clicked one is among them; each is one Undo step, said in the info bar. An edit a
+protected track refuses is said as "X is protected by Y: no edits on it until it's unprotected." where these writes run.
+
+## Header buttons and inserts
+
+The corner left of the ruler holds "+ Audio" and "+ MIDI" (kit button look, `FILL_3`) and the track count under them
+(`crates/editor_core/src/inserts.rs` has the geometry and words, `app/timeline_inserts.rs` paints and handles them). Both
+add a track after the selected one, the same `new_track` the right-click menu's New Audio Track / New MIDI Track use;
+New MIDI Track also has Cmd+Option+Shift+T (Track menu). While the clip launcher overrides the arrangement the corner
+shows Back to Arrangement instead. There is no "+ Video": the native app has no Link Video flow yet, so the web's
+track count stands in its place.
+
+Each header shows its track's inserts one per line right of the knobs, as the web's Inserts.tsx does: a square (accent
+while on, an outline while off), the plug-in's name without maker or format, a rack as one line, dimmed when off. A
+64 px header has one line (the automation picker sits under it): the first insert and "+N" for the rest. A click selects the track (the device chain
+follows it), the square turns a plug-in on or off (`set_fx_bypass`, one Undo step). Not yet: each insert's latency in ms, drag to
+reorder, the insert menu.
+
 ## Design tokens
 
 `design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into

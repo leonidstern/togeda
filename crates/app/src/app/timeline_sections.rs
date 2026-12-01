@@ -12,8 +12,8 @@ use project::PPQ;
 /// A press on a section's pill: which marker, where it began, where it was, and where it is being dragged to.
 pub struct SectionDrag { pub id: String, pub x0: f32, pub beat0: f64, pub at: f64, pub moved: bool }
 
-/// A section's name being typed in place, over its pill.
-pub struct Naming { pub x: f32, pub field: Entity<TextField> }
+/// A name or value typed in place: a section's over its pill, a tempo or signature over the tempo track.
+pub struct Naming { pub x: f32, pub y: f32, pub field: Entity<TextField> }
 
 /// A section as the overlay draws it (beats; `color` a palette index).
 #[derive(Clone, Debug, Default)]
@@ -122,14 +122,14 @@ impl Timeline {
         let x = (self.view.lanes_x() + ((m.tick / PPQ - self.view.x_beats) * self.view.ppb) as f32).max(self.view.lanes_x());
         let h = gpui::Focusable::focus_handle(f.read(cx), cx);
         window.focus(&h, cx);
-        self.naming = Some(Naming { x, field: f });
+        self.naming = Some(Naming { x, y: 0.0, field: f });
         cx.notify();
     }
     /// The name field, placed over the section strip (window coordinates from the timeline's area).
     pub(super) fn naming_element(&self) -> Option<gpui::AnyElement> {
         let n = self.naming.as_ref()?;
         let (ox, oy, _, _) = self.area.get();
-        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + n.x), px(oy))).child(
+        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + n.x), px(oy + n.y))).child(
             gpui::div().occlude().w(px(crate::kit::theme::W_HEADER * 0.6)).child(n.field.clone()),
         )).with_priority(1).into_any_element())
     }

@@ -18,6 +18,7 @@ private func str(_ p: UnsafePointer<CChar>?) -> String { p.map { String(cString:
 private final class Shell {
     static var launchedAtLogin = false
     static var activity: NSObjectProtocol?
+    static var busyActivity: NSObjectProtocol?  // while playing, recording or exporting: the Mac stays awake
     static var shouldQuit: (TGVoid, TGCtx)?
     static var quitAsking = false
     static var quitApproved = false  // the editor answered yes: the next terminate goes through
@@ -69,12 +70,27 @@ public func togeda_shell_launch() {
     NSApp.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
     // Keep processing on time while another app is in front (no App Nap).
     Shell.activity = ProcessInfo.processInfo.beginActivity(
-        options: [.userInitiated, .latencyCritical], reason: "Processing audio for Togeda tracks")
+        options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "Processing audio for Togeda tracks")
     if let delegate = NSApp.delegate, let cls = object_getClass(delegate) {
         addMethod(cls, #selector(NSApplicationDelegate.applicationShouldTerminate(_:)),
                   unsafeBitCast(shouldTerminate, to: IMP.self), "Q@:@")
         addMethod(cls, #selector(NSApplicationDelegate.applicationShouldTerminateAfterLastWindowClosed(_:)),
                   unsafeBitCast(afterLastWindow, to: IMP.self), "B@:@")
+    }
+}
+
+/// Busy (playing, recording, exporting) keeps the Mac from idle sleep; idle Togeda lets it sleep. The launch's
+/// activity above keeps App Nap off either way but allows sleep.
+@_cdecl("togeda_shell_set_busy")
+public func togeda_shell_set_busy(_ busy: Int32) {
+    if busy != 0 {
+        if Shell.busyActivity == nil {
+            Shell.busyActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .latencyCritical], reason: "Togeda is playing, recording or exporting")
+        }
+    } else if let a = Shell.busyActivity {
+        ProcessInfo.processInfo.endActivity(a)
+        Shell.busyActivity = nil
     }
 }
 

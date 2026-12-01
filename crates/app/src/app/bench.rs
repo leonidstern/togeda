@@ -41,6 +41,7 @@ impl Bench {
             ppb,
             playhead: centre + t * 2.0 % BEATS_PER_BAR,
             launch_w: 0.0,
+            band_h: 0.0,
         })
     }
 

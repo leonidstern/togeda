@@ -68,6 +68,8 @@ actions!(
         ShowTakes,
         /// Cmd+Option+O: the overview above the ruler on or off (per person).
         ShowOverview,
+        ShowTempoTrack,
+        ShowPlanRow,
         /// Shift+Option+↑: the selection on a take lane plays on its track (Pro Tools' Copy Selection to Target Playlist).
         CopyToMain,
         /// L (Cmd+Shift+L): the selected time becomes the loop, else the loop goes on or off (timeline_loop.rs).
@@ -91,10 +93,28 @@ actions!(
         ImportTracks,
         /// File › Save as New Project… (and a track header's menu): the selected tracks as a project of their own.
         SaveAsNewProject,
+        /// File › Alternatives…: Main and the project's alternatives; one picked opens, at the same spot.
+        Alternatives,
+        /// File › New Alternative…: the project as it is now, as an alternative inside its folder (Logic's Project Alternatives).
+        NewAlternative,
+        /// File › Use as Main: the open alternative becomes the Main; the old Main is kept as "Main before …".
+        UseAsMain,
+        /// File › Bring Tracks to Main…: the Main opens with this alternative's tracks to pick.
+        BringTracksToMain,
+        /// File › Lock to This Mac: the project never goes online and the app uploads nothing of it (on and off).
+        LockToThisMac,
+        /// File › Unlock from This Mac: Share can put it online again.
+        UnlockFromThisMac,
+        /// File › Copy Link for Agent: `togeda://project/<id>/<name>` and what to run, on the clipboard.
+        CopyLinkForAgent,
+        RenameAlternative,
+        DeleteAlternative,
         /// Option+Shift+3 (Pro Tools, Logic), Cmd+J (Live): the selection on each track becomes one new clip.
         Consolidate,
         /// Option+Shift+P (Pro Tools), Option+R (Live, Logic): a plug-in rendered onto the selected clips (AudioSuite).
         RenderWithPlugin,
+        /// Cmd+Option+Shift+T: a new MIDI track after the selected one (the corner's "+ MIDI").
+        NewMidiTrack,
         /// Measure Loudness… (right-click menus, no key): the mix of the selected time, else the whole project.
         MeasureLoudness,
         /// Togeda › Settings… (Cmd+,): the app's Settings (General, Plug-ins, MIDI, Places).
@@ -103,6 +123,8 @@ actions!(
         ShowAudio,
         /// Option+Shift+E: the Clip View takes the tracks' room, and back (Bitwig's Edit view, pick 72).
         ExpandClipView,
+        /// Cmd+Shift+C (Live's): the last phrase played on a controller, kept as a MIDI clip without Record.
+        CaptureMidi,
     ]
 );
 
@@ -155,6 +177,17 @@ pub static COMMANDS: &[Command] = &[
     // Pro Tools' Import Session Data key in every set (docs/guide/11-shortcuts.md); Save as New Project has none.
     Command { name: "Import Tracks…", menu: "File", place: Place::Editor, keys: same(&["alt-shift-i"]), action: || Box::new(ImportTracks), line: true },
     Command { name: "Save as New Project…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsNewProject), line: false },
+    // Alternatives (no key in any set, as the web's File › Alternatives).
+    Command { name: "Alternatives…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(Alternatives), line: true },
+    Command { name: "New Alternative…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(NewAlternative), line: false },
+    Command { name: "Use as Main", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(UseAsMain), line: false },
+    Command { name: "Bring Tracks to Main…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(BringTracksToMain), line: false },
+    Command { name: "Rename Alternative…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(RenameAlternative), line: false },
+    Command { name: "Delete Alternative…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(DeleteAlternative), line: false },
+    // No key in any set. Two commands, not a toggle (the menu bar has no check marks yet): a lock is lifted only by name.
+    Command { name: "Lock to This Mac", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(LockToThisMac), line: true },
+    Command { name: "Unlock from This Mac", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(UnlockFromThisMac), line: false },
+    Command { name: "Copy Link for Agent", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(CopyLinkForAgent), line: false },
     Command { name: "Undo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-z"]), action: || Box::new(Undo), line: false },
     Command { name: "Redo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-shift-z"]), action: || Box::new(Redo), line: false },
     // Split is Cmd+E in every set; Pro Tools also has B (Separate Clip).
@@ -186,16 +219,20 @@ pub static COMMANDS: &[Command] = &[
     // Pro Tools' Option+R is Repeat, so Render with Plug-in sits on Option+Shift+P there; the other sets keep Option+R.
     Command { name: "Render with Plug-in…", menu: "Clip", place: Place::Timeline, keys: [&["alt-shift-p"], &["alt-r"], &["alt-r"]], action: || Box::new(RenderWithPlugin), line: false },
     Command { name: "Copy Selection to Main", menu: "Track", place: Place::Timeline, keys: same(&["alt-shift-up"]), action: || Box::new(CopyToMain), line: false },
+    Command { name: "New MIDI Track", menu: "Track", place: Place::Timeline, keys: same(&["cmd-alt-shift-t"]), action: || Box::new(NewMidiTrack), line: false },
     Command { name: "Select All", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-a"]), action: || Box::new(SelectAll), line: true },
     Command { name: "Deselect", menu: "Edit", place: Place::Timeline, keys: same(&["escape"]), action: || Box::new(Deselect), line: false },
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
     Command { name: "Show or Hide Overview", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-o"]), action: || Box::new(ShowOverview), line: false },
+    Command { name: "Show or Hide Tempo Track", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowTempoTrack), line: false },
+    Command { name: "Show or Hide Plan", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowPlanRow), line: false },
     Command { name: "Show or Hide Takes", menu: "Track", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
     Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
     // The info bar's Audio button as a menu item: Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI.
     Command { name: "Audio Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowAudio), line: false },
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: same(&["space"]), action: || Box::new(PlayStop), line: false },
     Command { name: "Record", menu: "Transport", place: Place::Timeline, keys: same(&["r", "f9"]), action: || Box::new(Record), line: false },
+    Command { name: "Capture MIDI", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-c"]), action: || Box::new(CaptureMidi), line: false },
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
     Command { name: "Loop Playback", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-l", "l"]), action: || Box::new(LoopPlayback), line: true },
     Command { name: "Set Loop Start", menu: "Transport", place: Place::Timeline, keys: same(&["i"]), action: || Box::new(SetLoopStart), line: false },
