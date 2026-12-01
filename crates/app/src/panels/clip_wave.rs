@@ -157,10 +157,13 @@ impl WavePane {
         let xs: Vec<f32> = c.clip.wm.iter().map(|m| g.x_of_beat(m.b)).collect();
         let (id, src) = (c.clip.id.clone(), c.src);
         let me: WeakEntity<Self> = cx.entity().downgrade();
+        let base = c.clip.wm.clone();
         let run = move |name: &'static str, next: Vec<WarpMarker>| {
-            let (me, id) = (me.clone(), id.clone());
+            let (me, id, base) = (me.clone(), id.clone(), base.clone());
             move |_: &mut Window, cx: &mut gpui::App| {
                 me.update(cx, |p, cx| {
+                    // Markers changed while the menu was open (an edit brought in): do nothing rather than undo it.
+                    if p.ctx(cx).is_none_or(|c| c.clip.wm != base) { return; }
                     p.picked = None;
                     p.write(name, &id, next.clone(), src, cx);
                     cx.notify();

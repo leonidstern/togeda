@@ -68,9 +68,9 @@ impl Timeline {
         let Some(r) = self.rec.take() else { return };
         if self.want_playing { self.toggle_play(); }
         let (Some(doc), Some(live)) = (self.doc.clone(), self.live()) else { return };
-        live.audio.lock().unwrap().recording = false;
         let (song, folder, user) = { let d = doc.read(cx); (d.song.clone(), d.folder(), d.user.clone()) };
-        let Some(t) = song.tracks.iter().find(|t| t.id == r.track) else { return };
+        // Calibrate stays off until the take is saved (cleared when saving ends).
+        let Some(t) = song.tracks.iter().find(|t| t.id == r.track) else { live.audio.lock().unwrap().recording = false; return };
         let name = format!("{} take {}", t.name, t.lanes.len() + 1);
         let (src, mic) = (r.source.words(&song), r.source == Source::Mic);
         self.rec_busy = true;
