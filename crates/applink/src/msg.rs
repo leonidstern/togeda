@@ -652,6 +652,9 @@ pub enum ClientMsg {
         alt_of: Option<String>,
     },
     SongClose,
+    /// The project's picture from its folder's Picture, offered as a token (To Share reads it): answered by
+    /// `songPictured {token?, size?}` (none when it isn't there).
+    SongPicture { req: i64, project: String, name: String },
     /// Lock to This Mac on or off for a project that has a folder; answers `songLocked`.
     SongLock { req: i64, project: String, on: bool },
 
@@ -822,6 +825,7 @@ mod hw_tests {
         assert_eq!(ClientMsg::ExportRun(m.clone()).to_text(), r#"{"t":"exportRun","req":4}"#);
         assert_eq!(ClientMsg::ProcessRun(m.clone()).to_text(), r#"{"t":"processRun","req":4}"#);
         assert_eq!(ClientMsg::ExportNote(m).to_text(), r#"{"t":"exportNote","req":4}"#);
+        assert_eq!(ClientMsg::SongPicture { req: 5, project: "p".into(), name: "Ep3.mov".into() }.to_text(), r#"{"t":"songPicture","req":5,"project":"p","name":"Ep3.mov"}"#);
     }
     #[test]
     fn recording_messages() {

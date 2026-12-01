@@ -217,6 +217,8 @@ pub struct Done {
     pub m4a: Option<String>,
     pub m4a_name: Option<String>,
     pub m4a_error: Option<String>,
+    /// To Share's .mp4 (`exportDone` `video`): its name and token (to Show in Finder).
+    pub video: Option<(String, String)>,
 }
 
 /// Reads `exportDone` (an error comes back as Err with the app's sentence; "cancelled" for a Cancel).
@@ -251,6 +253,8 @@ pub fn read_done(v: &Value) -> Result<Done, String> {
         m4a: v.get("m4a").and_then(|m| m.get("token").and_then(Value::as_str).or_else(|| m.as_str())).map(Into::into),
         m4a_name: v.get("m4a").and_then(|m| m.get("name")).and_then(Value::as_str).map(Into::into),
         m4a_error: v.get("m4aError").and_then(Value::as_str).map(Into::into),
+        video: v.get("video").filter(|m| m.is_object()).map(|m| (
+            m.get("name").and_then(Value::as_str).unwrap_or("").to_string(), m.get("token").and_then(Value::as_str).unwrap_or("").to_string())),
     })
 }
 
@@ -268,6 +272,7 @@ pub fn loudness_rows(d: &Done) -> Vec<(&'static str, String)> {
 
 /// The line after an export: where it went, and a warning when a file clips.
 pub fn done_line(d: &Done, stems: bool) -> String {
+    if let Some((name, _)) = &d.video { return format!("{name} in Bounced Files."); }
     let folder = std::path::Path::new(&d.dir).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
     let what = if stems { format!("{} files in Bounced Files › {folder}", d.files.len()) } else {
         format!("{} in Bounced Files", d.files.first().map_or("The mix", |f| f.name.as_str()))
@@ -430,5 +435,8 @@ mod tests {
         let d = read_done(&json!({"t":"exportDone","job":3,"dir":"/x/Bounced Files/Song - stems","files":[{"name":"a.wav","token":"ab","overs":2,"peakDb":0.4},{"name":"b.wav","token":"cd","overs":0,"peakDb":-3}]})).unwrap();
         assert_eq!(done_line(&d, true), "2 files in Bounced Files › Song - stems. 1 file clips above 0 dB.");
         assert_eq!(read_done(&json!({"error":"cancelled"})), Err("cancelled".into()));
+        let v = read_done(&json!({"files": [], "video": {"name": "Ep 3 - Cut.mp4", "token": "t9", "size": 5}})).unwrap();
+        assert_eq!(v.video, Some(("Ep 3 - Cut.mp4".into(), "t9".into())));
+        assert_eq!(done_line(&v, false), "Ep 3 - Cut.mp4 in Bounced Files.");
     }
 }
