@@ -219,7 +219,7 @@ impl Editor {
                 let from = ticks_to_src(song, c, a - c0, c.span.o);
                 let to = ticks_to_src(song, c, b - c0, c.span.o);
                 let id = self.add_clip(NewClip { track: track.into(), tick: a, blob: c.blob.clone(), frames: to - from, name: c.name.clone(), offset: c.span.o + from, lane: None, ch: c.ch }, false);
-                self.copy_sound(&id, c, false);
+                self.copy_sound(&id, c, a == c0 && b == c0 + length_ticks(song, c));
                 kept.push((a, b));
             }
         }
@@ -295,9 +295,16 @@ impl Editor {
     pub fn clear_take(&mut self, track: &str, lane: &str, s: f64, e: f64, commit: bool) -> Vec<(f64, f64)> {
         if self.shut(track) { return vec![]; }
         let song = self.song();
-        let Some(t) = find_track(&song, track) else { return vec![] };
+        let (Some(t), Some(node)) = (find_track(&song, track), self.node(track)) else { return vec![] };
+        if !(e > s) { return vec![]; }
         let used: Vec<(f64, f64)> = Self::comp_plan(&song, t).into_iter().filter(|p| p.2 == lane && p.1 > s && p.0 < e).map(|p| (p.0.max(s), p.1.min(e))).collect();
         let kept = self.copy_used(&song, track, lane, &used);
+        let d = self.data(node);
+        for u in &kept { // no take placed here later plays on top of the kept copy
+            let at = self.comp_at(&d);
+            let id = self.new_id();
+            d.insert(&format!("cmp:{id}"), lobj(vec![("s", lnum(js_round(u.0))), ("e", lnum(js_round(u.1))), ("lane", LoroValue::from("")), ("at", lnum(at))])).unwrap();
+        }
         let song = self.song();
         let mut work = Work::new(&song.clips);
         work.index(&HashSet::new());
