@@ -20,8 +20,28 @@ actions!(
         /// Splits the selected clips (or every clip under the playhead) at the playhead.
         Split,
         Delete,
+        /// The selected time's audio, or the selected clips, to the clipboard and out of the project.
+        Cut,
+        Copy,
+        /// At the insert line (else the playhead), from its track (else the selected one) down.
+        Paste,
+        /// The selected time right after itself, or the clips right after themselves.
+        Duplicate,
+        /// The selected clips (or the playhead) one grid step earlier or later.
+        NudgeLeft,
+        NudgeRight,
+        /// The selected time out of the whole project; what follows moves up.
+        DeleteTime,
+        /// The selected time's length of silence into the whole project at its start.
+        InsertSilence,
+        SelectAll,
+        /// Esc: no clips and no time selected.
+        Deselect,
         /// Tab: Arrangement and Session View.
         ToggleSessionView,
+        /// Option+Shift+. and ,: the picture's next and previous cut mark.
+        NextCut,
+        PreviousCut,
     ]
 );
 
@@ -71,9 +91,22 @@ pub static COMMANDS: &[Command] = &[
     // Split is Cmd+E in every set; Pro Tools also has B (Separate Clip).
     Command { name: "Split", menu: "Edit", place: Place::Timeline, keys: [&["cmd-e", "b"], &["cmd-e"], &["cmd-e"]], action: || Box::new(Split), line: true },
     Command { name: "Delete", menu: "Edit", place: Place::Timeline, keys: same(&["backspace", "delete"]), action: || Box::new(Delete), line: false },
+    Command { name: "Cut", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-x"]), action: || Box::new(Cut), line: true },
+    Command { name: "Copy", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-c"]), action: || Box::new(Copy), line: false },
+    Command { name: "Paste", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-v"]), action: || Box::new(Paste), line: false },
+    Command { name: "Duplicate", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-d"]), action: || Box::new(Duplicate), line: false },
+    // Pro Tools and Live nudge on the arrows (and Keypad − +), Logic on Option+arrows (its arrows pick clips).
+    Command { name: "Nudge Left", menu: "Edit", place: Place::Timeline, keys: [&["left"], &["left"], &["alt-left"]], action: || Box::new(NudgeLeft), line: true },
+    Command { name: "Nudge Right", menu: "Edit", place: Place::Timeline, keys: [&["right"], &["right"], &["alt-right"]], action: || Box::new(NudgeRight), line: false },
+    Command { name: "Delete Time", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-backspace"], &["cmd-shift-backspace"], &["ctrl-cmd-x", "cmd-shift-backspace"]], action: || Box::new(DeleteTime), line: true },
+    Command { name: "Insert Silence", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-e", "cmd-i"], &["cmd-i"], &["ctrl-cmd-i", "cmd-i"]], action: || Box::new(InsertSilence), line: false },
+    Command { name: "Select All", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-a"]), action: || Box::new(SelectAll), line: true },
+    Command { name: "Deselect", menu: "Edit", place: Place::Timeline, keys: same(&["escape"]), action: || Box::new(Deselect), line: false },
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: same(&["space"]), action: || Box::new(PlayStop), line: false },
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
+    Command { name: "Next Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-."]), action: || Box::new(NextCut), line: true },
+    Command { name: "Previous Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-,"]), action: || Box::new(PreviousCut), line: false },
 ];
 
 /// The menus in the bar's order (the shell's own Togeda, Window and Help go around them).

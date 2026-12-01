@@ -54,9 +54,9 @@ pub fn set_open(path: Option<PathBuf>, doc: Option<Entity<Doc>>, cx: &mut App) {
 static ANSWERED: AtomicBool = AtomicBool::new(false);
 
 /// The editor's keys a plug-in's window gives back (bridge/src/mac/Keys.h's words), as Logic and Live do: transport,
-/// Undo, Save, Split and the app's own commands. Arrows, Tab, Esc, Delete and Cut/Copy/Paste/Select All stay the
+/// Undo, Save, Split (Cmd+E, and B in the Pro Tools set: commands.rs) and the app's own commands. Arrows, Tab, Esc, Delete and Cut/Copy/Paste/Select All stay the
 /// plug-in's, as in the old app (CLAUDE.md "Native keys in the Mac app"); so does Cmd+W, which closes the plug-in.
-const PLUGIN_KEYS: &[&str] = &["Space", "Home", "S", "Mod+Z", "Mod+Shift+Z", "Mod+S", "Mod+O", "Mod+Q", "Mod+H", "Mod+Alt+H", "Mod+,"];
+const PLUGIN_KEYS: &[&str] = &["Space", "Home", "B", "Mod+E", "Mod+Z", "Mod+Shift+Z", "Mod+S", "Mod+O", "Mod+Q", "Mod+H", "Mod+Alt+H", "Mod+,"];
 
 /// "Mod+Shift+Z" (Keys.h) as GPUI writes a keystroke ("cmd-shift-z").
 fn keystroke_of(combo: &str) -> Option<String> {

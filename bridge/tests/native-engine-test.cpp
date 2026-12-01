@@ -286,12 +286,14 @@ int main() {
         constexpr int kPlay = 3 * kRate;
         const auto wsnap = snapshot({{0, 0, double(kPlay), 0, 0, 0}}, 0.0f);
         w.setSong(wsnap, {{0, key}}, {{key, r}});
+        // Asked right after the song is set: a fast Mac can finish the render before the poll below
+        // first sees the stream, and the stream is still there to see then (it goes at a stop).
+        const bool renderLater = w.held() < 2;
         bool streaming = false;
         for (int i = 0; i < 1000 && !streaming; ++i) {
             streaming = w.streams() > 0;
             if (!streaming) std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
-        const bool renderLater = w.held() < 2;
         expect(streaming && renderLater, "the clip streams while its render is made");
         // The reference: the render itself.
         std::vector<float> inter(std::size_t(kWarpFrames) * 2);
@@ -422,6 +424,27 @@ int main() {
         }
         expect(loud > 0.1 && differ == 0, "from disk, 17 s of it, it plays what it plays from memory (" + std::to_string(differ) + " samples differ, peak " +
                                                 std::to_string(loud) + ")");
+        // Round a loop whose start and end sit on no page line: the pager has the loop's start read before
+        // the wrap, whatever page the window's end is in.
+        {
+            const int64_t l0 = 3 * int64_t(kRate) + 50, l1 = 9 * int64_t(kRate) + 777;
+            mem.setLoop(true, l0, l1);
+            disk.setLoop(true, l0, l1);
+            mem.play(8 * kRate);
+            disk.play(8 * kRate);
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            int ldiffer = 0;
+            for (int at = 0; at < 9 * kRate; at += 128) {  // past the wrap, and once more round
+                float a[2][128], b[2][128];
+                mem.render(a[0], a[1], 128);
+                disk.render(b[0], b[1], 128);
+                for (int i = 0; i < 128; ++i) ldiffer += (a[0][i] != b[0][i]) + (a[1][i] != b[1][i]);
+                if (at % 4096 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            mem.setLoop(false, 0, 0);
+            disk.setLoop(false, 0, 0);
+            expect(ldiffer == 0, "from disk round a loop off the page lines, it plays what it plays from memory (" + std::to_string(ldiffer) + " samples differ)");
+        }
         // The cache's cap (part 3): least recently used copies go, never one a song here
         // uses. Two old copies no song uses, a half-written one, and the long file's.
         const fs::path cache = dir / "cache";

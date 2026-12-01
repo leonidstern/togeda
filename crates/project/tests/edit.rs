@@ -128,4 +128,20 @@ fn a_move_right_after_a_collaborators_delete_time_lands_where_asked() {
     a.set_span(&c.id, span.clone(), true);
     a.remote_changed();
     assert_eq!(a.song().clips.iter().find(|x| x.id == c.id).unwrap().span.s, span.s);
+
+#[test]
+fn a_range_comes_out_and_goes_back_in_elsewhere() {
+    use togeda_project::types::Span;
+    let mut ed = open(1);
+    let song = ed.song();
+    let c = song.clips.iter().find(|c| c.blob.is_some() && c.lane.is_none() && c.end_tick - c.span.s > 960.0).expect("an audio clip").clone();
+    let (t, s, e) = (c.span.t.clone(), c.span.s, c.span.s + 960.0);
+    let pieces = ed.range_pieces(&[t.clone()], s, e);
+    assert_eq!(pieces.len(), 1, "the range holds one piece");
+    ed.clear_range(&[t.clone()], s, e);
+    assert!(ed.range_pieces(&[t.clone()], s, e).is_empty(), "nothing is left in the range after Cut");
+    let to = song.clips.iter().map(|c| c.end_tick).fold(0.0, f64::max) + 960.0 * 4.0;
+    let made = ed.paste_clips(pieces.into_iter().map(|p| { let sp = Span { s: to, ..p.span.clone() }; (p, sp) }).collect());
+    assert_eq!(made.len(), 1);
+    assert_eq!(ed.range_pieces(&[t], to, to + 960.0).len(), 1, "pasted where asked");
 }

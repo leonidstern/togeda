@@ -206,12 +206,13 @@ void NativeEngine::publish() {
         song->keep.push_back(it->second);
     }
     // The clips of files played from disk, for the pager.
-    uses_.clear();
+    auto uses = std::make_shared<std::vector<Use>>();
     for (const auto& c : song->snapshot.clips) {
         if (c.source < 0 || std::size_t(c.source) >= song->snapshot.sources.size() || !song->snapshot.sources[std::size_t(c.source)].pages)
             continue;
-        for (const auto& d : byId[std::size_t(c.source)]) uses_.push_back({d, c.start, c.length, c.offset});
+        for (const auto& d : byId[std::size_t(c.source)]) uses->push_back({d, c.start, c.length, c.offset});
     }
+    uses_ = std::move(uses);  // the pager takes this whole list with one pointer copy
     // Warped clips whose render isn't made yet play a live stream of it.
     planStreams(*song);
     song->snapshot.streams = &warp_;
@@ -234,6 +235,9 @@ void NativeEngine::publish() {
         for (int k = 0; k < daw::kBridgeLinks; ++k) below_[k].store(below[k], std::memory_order_relaxed);
     }
     delete pending_.exchange(song, std::memory_order_acq_rel);
+    // A new song's first pages are read now, not at the pager's next look.
+    pagerBell_.fetch_add(1, std::memory_order_release);
+    shm::wakeHere(&pagerBell_);
 }
 
 // ---------- Live warp streams (daw/stream.h) ----------
@@ -598,22 +602,37 @@ void NativeEngine::restPager(uint32_t seen, int ms) {
 void NativeEngine::pager() {
     audio_priority::userInitiated();  // keeps 8 s ahead, never before sound
     std::set<std::pair<Decoded*, int64_t>> want;
+    // What the last full pass planned from. While it matches and that pass read nothing, the plan is the same.
+    struct PlanKey {
+        const void* uses = nullptr;
+        bool ready = false, loop = false;
+        int64_t page = 0, ls = 0, le = 0;
+        int cmd = 0;
+        bool operator==(const PlanKey&) const = default;
+    };
+    PlanKey lastKey;
+    std::shared_ptr<const std::vector<Use>> lastUses;  // held so its address can't be reused by another list
+    bool lastIdle = false;                             // the last full pass read nothing and didn't fail
+    const auto restMs = [&](int playing) { return playingOrAsked() ? playing : 50; };
     while (!linkQuit_.load(std::memory_order_relaxed)) {
         const uint32_t bell = pagerBell_.load(std::memory_order_acquire);
-        std::vector<Use> uses;
+        std::shared_ptr<const std::vector<Use>> uses;
         bool ready = false;  // the pool exists
         {
             std::lock_guard<std::mutex> l(mutex_);
             ready = !pool_.empty();
             if (ready) uses = uses_;
         }
-        if (uses.empty()) {
+        if (!uses || uses->empty()) {
             // Nothing plays from disk: a Play waiting for pages has none to wait for, and what an earlier song
             // left in the pool goes back.
             uint64_t pc = playCmd_.load(std::memory_order_acquire);
             if (cmdOf(pc) == 3) playCmd_.compare_exchange_strong(pc, cmdMake(1, genOf(pc)), std::memory_order_acq_rel);
+            lastUses.reset();  // the old list would hold its files, and their slots, past their songs
+            lastKey = PlanKey{};
             reclaimSlots(ready);
-            restPager(bell, 20);
+            lastIdle = false;
+            restPager(bell, restMs(20));
             continue;
         }
         const int64_t pos = position_.load(std::memory_order_relaxed);
@@ -625,6 +644,18 @@ void NativeEngine::pager() {
         const int cmd = cmdOf(pc);
         const int64_t from = cmd == 1 || cmd == 3 ? playFrom_.load(std::memory_order_relaxed) : pos;
         if (playCmd_.load(std::memory_order_acquire) != pc) continue;  // a new request came in: start over with it
+        // Same plan as the last pass, which read nothing: only the slots are looked at again. A Play cueing its
+        // pages (3) or being set up (4) is never skipped: its wait is time-based.
+        // The plan is made for the whole timeline page `from` is in (see `plan`), so the key needs only that page.
+        const PlanKey key{uses.get(), ready, loop, from >> daw::kPageShift, loop ? ls : 0, loop ? le : 0, cmd};
+        if (lastIdle && cmd != 3 && cmd != 4 && key == lastKey) {
+            if (reclaimSlots(ready)) lastIdle = false;
+            restPager(bell, restMs(10));
+            continue;
+        }
+        lastKey = key;
+        lastUses = uses;
+        lastIdle = false;
         // Wanted pages, the ones heard first first: a page at a time across
         // the files, so no track waits behind another's whole window, and the
         // window shortened until it fits the pool with room to spare, as the
@@ -633,29 +664,34 @@ void NativeEngine::pager() {
         // their tracks played silent (Ardour benchmark 2026-11-09).
         struct Run {
             int64_t heard;
-            std::shared_ptr<Decoded> d;
+            const std::shared_ptr<Decoded>* d;  // into `uses`, which the pass holds
             int64_t first, last;
         };
         std::vector<std::pair<std::shared_ptr<Decoded>, int64_t>> order;
+        // The windows are those of every place in `from`'s timeline page together (a page back from the page's
+        // start, `ahead` past its end), so a pass that is skipped while `from` stays in the page misses nothing:
+        // a clip's offset or a loop's start needn't sit on a page line, and the window's end crosses file pages
+        // and the loop's end in the middle of a timeline page.
+        const int64_t page0 = (from >> daw::kPageShift) << daw::kPageShift, page1 = page0 + daw::kPageFrames;
         const auto plan = [&](int64_t ahead) {
-            std::vector<std::pair<int64_t, int64_t>> windows = {{std::max<int64_t>(0, from - daw::kPageFrames), from + ahead}};
-            if (loop && le > ls && from < le && from + ahead > le) windows.push_back({ls, ls + (from + ahead - le)});
+            std::vector<std::pair<int64_t, int64_t>> windows = {{std::max<int64_t>(0, page0 - daw::kPageFrames), page1 + ahead}};
+            if (loop && le > ls && page0 < le && page1 + ahead > le) windows.push_back({ls, ls + (page1 + ahead - le)});
             order.clear();
             want.clear();
             for (const auto& [w0, w1] : windows) {
                 std::vector<Run> runs;
-                for (const Use& u : uses) {
+                for (const Use& u : *uses) {
                     const int64_t a = std::max(w0, u.start), b = std::min(w1, u.start + u.length);
                     if (b <= a) continue;
                     const int64_t s0 = std::max<int64_t>(0, u.offset + (a - u.start)), s1 = std::min(u.d->frames, u.offset + (b - u.start));
-                    if (s1 > s0) runs.push_back({a, u.d, s0 >> daw::kPageShift, (s1 - 1) >> daw::kPageShift});
+                    if (s1 > s0) runs.push_back({a, &u.d, s0 >> daw::kPageShift, (s1 - 1) >> daw::kPageShift});
                 }
                 std::stable_sort(runs.begin(), runs.end(), [](const Run& x, const Run& y) { return x.heard < y.heard; });
                 for (bool more = true; more;) {
                     more = false;
                     for (Run& r : runs) {
                         if (r.first > r.last) continue;
-                        if (want.insert({r.d.get(), r.first}).second) order.push_back({r.d, r.first});
+                        if (want.insert({r.d->get(), r.first}).second) order.push_back({*r.d, r.first});
                         ++r.first;
                         more = true;
                     }
@@ -713,33 +749,40 @@ void NativeEngine::pager() {
         // late pages then fade in, as on the page). Without the wait it started at
         // once and missed a page right after Play (dropout test, 2026-11-09).
         // Only the request whose pages were checked is released: a newer Play changes the word, and the swap fails.
-        if (cmd == 3 && (cued(uses, from) || steadyMs() - cueSince_.load(std::memory_order_relaxed) >= kCueMs)) {
+        if (cmd == 3 && (cued(*uses, from) || steadyMs() - cueSince_.load(std::memory_order_relaxed) >= kCueMs)) {
             uint64_t expected = pc;
             playCmd_.compare_exchange_strong(expected, cmdMake(1, genOf(pc)), std::memory_order_acq_rel);
         }
         // Slots of files no song uses any more go back.
-        reclaimSlots(ready);
+        const bool freed = reclaimSlots(ready);
+        lastIdle = !did && !readFailed && !freed;
         if (readFailed) std::this_thread::sleep_for(std::chrono::milliseconds(250));  // not a spin on a failing disk
-        else if (!did) restPager(bell, 10);
+        else if (!did) restPager(bell, restMs(10));
     }
 }
 
 // Pager thread. Slots of files no song uses any more go back to the pool. A file's slots hold it together, so
 // it is let go when the slots are the only ones still holding it (no clip, snapshot or stream does).
-void NativeEngine::reclaimSlots(bool ready) {
-    if (!ready || slotUse_.empty()) return;
-    std::map<const Decoded*, long> held;
+bool NativeEngine::reclaimSlots(bool ready) {
+    if (!ready || slotUse_.empty()) return false;
+    // Slots held per file: the file's pointers sorted, counted in runs (no tree, no allocation per slot).
+    std::vector<const Decoded*> held;
+    held.reserve(slotUse_.size());
     for (const SlotUse& su : slotUse_)
-        if (su.d) ++held[su.d.get()];
+        if (su.d) held.push_back(su.d.get());
+    std::sort(held.begin(), held.end());
     std::vector<int> free;
     for (int i = 0; i < kSlots; ++i) {
         const SlotUse& su = slotUse_[std::size_t(i)];
-        if (su.d && su.d.use_count() == held[su.d.get()]) free.push_back(i);
+        if (!su.d) continue;
+        const auto r = std::equal_range(held.begin(), held.end(), su.d.get());
+        if (su.d.use_count() == r.second - r.first) free.push_back(i);
     }
     for (const int i : free) {
         slotUse_[std::size_t(i)] = SlotUse{};
         freeSlots_.push_back(i);
     }
+    return !free.empty();
 }
 
 void NativeEngine::publishSoon() {
@@ -869,13 +912,12 @@ void NativeEngine::play(int64_t from) {
     {
         std::lock_guard<std::mutex> l(mutex_);
         // Long files from disk: play once their first pages are in (the pager says so).
-        const bool wait = !pool_.empty() && !cued(uses_, from);
+        const bool wait = !pool_.empty() && uses_ && !cued(*uses_, from);
         cueSince_.store(steadyMs(), std::memory_order_relaxed);
         playCmd_.store(cmdMake(wait ? 3 : 1, gen), std::memory_order_release);
-        if (wait) {
-            pagerBell_.fetch_add(1, std::memory_order_release);  // its reads start now, not at its next look
-            shm::wakeHere(&pagerBell_);
-        }
+        // Its reads start now, not at the pager's next look (a Play that isn't waiting moves the plan too).
+        pagerBell_.fetch_add(1, std::memory_order_release);
+        shm::wakeHere(&pagerBell_);
         // Files only: a render that failed isn't made again on every Play.
         for (auto it = failed_.begin(); it != failed_.end();) {
             if (renders_.count(*it)) {
@@ -1089,6 +1131,8 @@ void NativeEngine::setLoop(bool on, int64_t start, int64_t end) {
     loopEnd_.store(end, std::memory_order_relaxed);
     loopOn_.store(on ? 1 : 0, std::memory_order_relaxed);
     loopSeq_.store(seq + 2, std::memory_order_release);
+    pagerBell_.fetch_add(1, std::memory_order_release);  // the pages of the loop's start
+    shm::wakeHere(&pagerBell_);
 }
 bool NativeEngine::readLoop(bool& on, int64_t& start, int64_t& end) const {
     for (int tries = 0; tries < 8; ++tries) {

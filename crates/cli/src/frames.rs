@@ -7,6 +7,10 @@ use crate::comments::{pins, Spot};
 use crate::project::Open;
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Set by main for `--dry-run`: a preview writes no files, the stills included.
+pub static DRY: AtomicBool = AtomicBool::new(false);
 
 /// Stills are at most this many pixels on a side (togeda-picture's AVAssetImageGenerator maximumSize).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -21,7 +25,18 @@ pub fn pinned_frames(o: &Open, dir: &Path, all: bool) -> Result<String> {
     };
     let list = pins(&s, o.ed.comments.as_ref(), all);
     if list.is_empty() { return Ok("no comments with a pin on the picture".into()); }
-    let file = std::env::var("TOGEDA_PICTURE_FILE").map(PathBuf::from).unwrap_or_else(|_| o.dir.join("Picture").join(&name));
+    if DRY.load(Ordering::Relaxed) { return Ok(format!("would save {} frame(s) to {}", list.len(), dir.display())); }
+    let file = match std::env::var("TOGEDA_PICTURE_FILE") {
+        Ok(f) => PathBuf::from(f),
+        Err(_) => {
+            // The stored name is the project's own claim: it stays inside the folder's Picture/.
+            let pics = o.dir.join("Picture");
+            let f = pics.join(&name);
+            let inside = std::fs::canonicalize(&f).ok().zip(std::fs::canonicalize(&pics).ok()).is_some_and(|(f, p)| f.starts_with(p));
+            if f.is_file() && !inside { bail!("comments --frames: the picture's name points outside the project's Picture/ folder"); }
+            f
+        }
+    };
     if !file.is_file() {
         bail!("comments --frames: {name} isn't in the project's folder (Picture/); togeda picture <video> --to <project> --attach puts it there");
     }

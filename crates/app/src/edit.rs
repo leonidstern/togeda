@@ -13,6 +13,10 @@ use std::rc::Rc;
 
 /// Height of a clip's name bar and width of its edge zones, in px (draw.rs paints the same name bar).
 pub const NAME_H: f32 = 16.0;
+/// Each further line of a wrapped clip name adds this to its name bar.
+pub const NAME_LINE: f32 = 13.0;
+/// A clip's name bar for a name in `lines` lines.
+pub fn name_head(lines: usize) -> f32 { NAME_H + lines.saturating_sub(1) as f32 * NAME_LINE }
 pub const EDGE_PX: f32 = 6.0;
 /// Shortest clip a trim leaves, in beats.
 pub const MIN_LEN: f64 = 1.0 / 16.0;
@@ -26,6 +30,12 @@ pub struct Hit { pub track: usize, pub clip: usize, pub id: String, pub zone: Zo
 /// What the pointer is over. `x` and `y` are relative to the arrangement's top-left corner (right of the headers, under
 /// the ruler); the view is its scroll (`x_beats`, `y_px`), zoom and the track height. Later clips are on top.
 pub fn hit(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64, track_h: f32) -> Option<Hit> {
+    hit_with(tl, x, y, x_beats, y_px, ppb, track_h, &|_| NAME_H)
+}
+
+/// `hit` with each clip's name bar as last painted (`head(id)`: taller where a MIDI clip's name wraps).
+#[allow(clippy::too_many_arguments)]
+pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64, track_h: f32, head: &dyn Fn(&str) -> f32) -> Option<Hit> {
     if x < 0.0 || y < 0.0 { return None; }
     let ti = ((y + y_px) / track_h).floor() as usize;
     let t = tl.tracks.get(ti)?;
@@ -36,7 +46,7 @@ pub fn hit(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64, trac
         let w = (c.len_beats * ppb) as f32 - 1.0;
         if x < x0 || x > x0 + w { continue; }
         let edge = EDGE_PX.min(w / 3.0);
-        let zone = if x < x0 + edge { Zone::EdgeL } else if x > x0 + w - edge { Zone::EdgeR } else if ty < 1.0 + NAME_H { Zone::Name } else { Zone::Body };
+        let zone = if x < x0 + edge { Zone::EdgeL } else if x > x0 + w - edge { Zone::EdgeR } else if ty < 1.0 + head(&c.id) { Zone::Name } else { Zone::Body };
         return Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone });
     }
     None
@@ -103,6 +113,17 @@ pub struct DragSpec {
     pub raw_beats: f64,
     pub raw_tracks: isize,
     pub step: Option<f64>,
+    /// Marks an edge snaps to when it comes within `mark_tol` beats (the picture's cut marks, with Snap on).
+    pub marks: Vec<f64>,
+    pub mark_tol: f64,
+}
+
+/// How near a cut mark, in pixels, a dragged edge snaps to it.
+pub const MARK_PX: f32 = 8.0;
+
+/// The nearest mark within `tol` of `beat`.
+pub fn near_mark(beat: f64, marks: &[f64], tol: f64) -> Option<f64> {
+    marks.iter().copied().filter(|m| (m - beat).abs() <= tol).min_by(|a, b| (a - beat).abs().total_cmp(&(b - beat).abs()))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -114,8 +135,26 @@ pub enum Plan {
 
 pub fn plan(tl: &Project, d: &DragSpec) -> Plan {
     match d.zone {
-        Zone::EdgeL | Zone::EdgeR => Plan::Trim { left: d.zone == Zone::EdgeL, edge: plan_trim(d.grab_start, d.grab_len, d.zone, d.raw_beats, d.step) },
-        _ => { let (dbeats, dtracks) = plan_move(tl, &d.ids, d.grab_start, d.raw_beats, d.raw_tracks, d.step); Plan::Move { dbeats, dtracks } }
+        Zone::EdgeL | Zone::EdgeR => {
+            let left = d.zone == Zone::EdgeL;
+            let raw = if left { d.grab_start } else { d.grab_start + d.grab_len } + d.raw_beats;
+            let edge = match near_mark(raw, &d.marks, d.mark_tol) {
+                // The trim's own limits still hold (plan_trim with the mark as the pointer).
+                Some(m) => plan_trim(d.grab_start, d.grab_len, d.zone, m - (raw - d.raw_beats), None),
+                None => plan_trim(d.grab_start, d.grab_len, d.zone, d.raw_beats, d.step),
+            };
+            Plan::Trim { left, edge }
+        }
+        _ => {
+            // The grabbed clip's start or end on a cut mark wins over the grid.
+            let (s0, e0) = (d.grab_start + d.raw_beats, d.grab_start + d.grab_len + d.raw_beats);
+            let to = near_mark(s0, &d.marks, d.mark_tol).map(|m| m - d.grab_start).or_else(|| near_mark(e0, &d.marks, d.mark_tol).map(|m| m - d.grab_start - d.grab_len));
+            let (dbeats, dtracks) = match to {
+                Some(raw) => plan_move(tl, &d.ids, d.grab_start, raw, d.raw_tracks, None),
+                None => plan_move(tl, &d.ids, d.grab_start, d.raw_beats, d.raw_tracks, d.step),
+            };
+            Plan::Move { dbeats, dtracks }
+        }
     }
 }
 
@@ -398,6 +437,10 @@ mod tests {
         let mut t2 = tl();
         t2.tracks[0].clips = vec![clip("s", 0.0, 0.6)];
         assert_eq!(hit(&t2, 3.0, 40.0, 0.0, 0.0, 10.0, 64.0).unwrap().zone, Zone::Body);
+        // a wrapped name (two lines): its name bar is taller, so a press under the first line still moves the clip.
+        let head = |id: &str| if id == "a1" { name_head(2) } else { NAME_H };
+        assert_eq!(hit_with(&t, 40.0, 22.0, 0.0, 0.0, 10.0, 64.0, &head).unwrap().zone, Zone::Name);
+        assert_eq!(hit(&t, 40.0, 22.0, 0.0, 0.0, 10.0, 64.0).unwrap().zone, Zone::Body);
     }
 
     #[test]
@@ -420,7 +463,7 @@ mod tests {
     fn a_drag_of_everything_is_cheap() {
         let t = project::synthetic(100, 50);
         let ids: Vec<String> = t.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
-        let d = DragSpec { zone: Zone::Name, ids, grab_id: "c0-0".into(), grab_start: t.tracks[0].clips[0].start_beats, grab_len: 4.0, raw_beats: 3.2, raw_tracks: 0, step: Some(1.0) };
+        let d = DragSpec { zone: Zone::Name, ids, grab_id: "c0-0".into(), grab_start: t.tracks[0].clips[0].start_beats, grab_len: 4.0, raw_beats: 3.2, raw_tracks: 0, step: Some(1.0), marks: vec![], mark_tol: 0.0 };
         let t0 = std::time::Instant::now();
         let p = plan(&t, &d);
         let g = ghosts(&t, &d, &p);
@@ -490,9 +533,25 @@ mod tests {
     }
 
     #[test]
+    fn edges_snap_to_cut_marks_before_the_grid() {
+        let tl = Project { name: String::new(), bpm: 120.0, tracks: vec![] };
+        let mut d = DragSpec { zone: Zone::Name, ids: vec![], grab_id: "c".into(), grab_start: 4.0, grab_len: 2.0, raw_beats: 1.3, raw_tracks: 0, step: Some(1.0), marks: vec![5.4, 20.0], mark_tol: 0.25 };
+        // Move: the start lands at 5.3, next to the cut at 5.4, so it goes there (not to the grid's 5).
+        assert_eq!(near_mark(5.3, &d.marks, d.mark_tol), Some(5.4));
+        d.ids = vec![];
+        // Trim the right edge from 6 to 5.5: the cut at 5.4 takes it.
+        d.zone = Zone::EdgeR;
+        d.raw_beats = -0.5;
+        assert_eq!(plan(&tl, &d), Plan::Trim { left: false, edge: 5.4 });
+        // Far from any cut, the grid as before.
+        d.raw_beats = 3.2;
+        assert_eq!(plan(&tl, &d), Plan::Trim { left: false, edge: 9.0 });
+    }
+
+    #[test]
     fn plans_and_ghosts() {
         let t = tl();
-        let mut d = DragSpec { zone: Zone::Name, ids: vec!["a1".into(), "b1".into()], grab_id: "a1".into(), grab_start: 0.0, grab_len: 8.0, raw_beats: 2.4, raw_tracks: 0, step: Some(1.0) };
+        let mut d = DragSpec { zone: Zone::Name, ids: vec!["a1".into(), "b1".into()], grab_id: "a1".into(), grab_start: 0.0, grab_len: 8.0, raw_beats: 2.4, raw_tracks: 0, step: Some(1.0), marks: vec![], mark_tol: 0.0 };
         let p = plan(&t, &d);
         assert_eq!(p, Plan::Move { dbeats: 2.0, dtracks: 0 });
         assert_eq!(ghosts(&t, &d, &p), vec![(0, 2.0, 8.0), (1, 4.0, 4.0)]);

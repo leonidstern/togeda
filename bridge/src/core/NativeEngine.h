@@ -284,7 +284,7 @@ private:
     std::vector<float> pool_;            // kSlots pages; allocated with the first long file, never moved
     std::vector<SlotUse> slotUse_;       // pager thread
     std::vector<int> freeSlots_;         // pager thread
-    std::vector<Use> uses_;              // under mutex_, from publish
+    std::shared_ptr<const std::vector<Use>> uses_;  // under mutex_, replaced whole by publish
     std::thread pagerThread_;
     std::atomic<int> pagerWake_{0};
     void loader();
@@ -298,7 +298,7 @@ private:
     void freeRetired();
     void joinWorkers();  // stops and joins every thread started (the destructor, or a failed construction)
     void reapMon(bool wait);
-    void reclaimSlots(bool ready);  // pager thread: pool slots of files nothing plays
+    bool reclaimSlots(bool ready);  // pager thread: pool slots of files nothing plays
     std::atomic<uint64_t> focus_{0};
     std::atomic<Chain*> thru_{nullptr};
     std::atomic<int> thruLink_{-1};

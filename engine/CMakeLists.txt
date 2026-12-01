@@ -67,6 +67,9 @@ target_include_directories(daw_media PUBLIC include PRIVATE third_party/dr_libs 
 # Stretch is heavy number crunching: optimise it even in Debug builds.
 set_source_files_properties(src/media/stretch.cpp src/media/beats.cpp src/media/hpss.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2>")
 target_link_libraries(daw_media PRIVATE opus FLAC)
+# The resampler gives the same samples however a file is cut into chunks (played from disk or from
+# memory) only without fused multiply-adds, which clang makes on arm64 Macs.
+set_source_files_properties(src/media/resample.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffp-contract=off>")
 if(APPLE)
   target_link_libraries(daw_media PUBLIC "-framework Accelerate")  # daw/fft.h on a Mac is vDSP
   target_compile_definitions(daw_media PRIVATE SIGNALSMITH_USE_ACCELERATE)  # and Signalsmith Stretch's FFTs
@@ -105,3 +108,10 @@ add_test(NAME snapshot_test COMMAND snapshot_test ${CMAKE_CURRENT_SOURCE_DIR}/te
 # Server tool for media-jobs (CD-79): probe, peaks and proxy in one pass.
 add_executable(daw-media tools/daw_media.cpp)
 target_link_libraries(daw-media PRIVATE daw_media)
+
+# Speed benches (not tests): a big song through the player and a bounce, block times and a hash of the samples.
+add_executable(player_bench tests/player_bench.cpp)
+target_link_libraries(player_bench PRIVATE daw_core)
+# Round 2 benches: snapshot parse and swap, stem passes, warp renders and live streams, decode, peaks, proxies, plug-in lanes.
+add_executable(round2_bench tests/round2_bench.cpp)
+target_link_libraries(round2_bench PRIVATE daw_core daw_media)
