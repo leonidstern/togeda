@@ -102,6 +102,10 @@ pub struct Overlay {
     pub range: Option<(f64, f64, Vec<usize>)>,
     /// The insert line: beat and row.
     pub insert: Option<(f64, usize)>,
+    /// A fade handle being dragged: the clip, which fade, its length in beats.
+    pub fade: Option<(String, bool, f64)>,
+    /// The clip under the pointer: it shows its fade handles, as the selected clips do.
+    pub hover: Option<String>,
 }
 
 /// A volume or pan knob held on a track header: the track, which knob, its value (0..1) and the pointer's y at the start.

@@ -182,6 +182,7 @@ pub fn run() -> anyhow::Result<()> {
                         clipboard: Default::default(),
                         play_from: None,
                         ctx_menu: None,
+                        hover_clip: None,
                         lanes,
                     }
                 });

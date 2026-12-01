@@ -39,6 +39,15 @@ actions!(
         Deselect,
         /// Tab: Arrangement and Session View.
         ToggleSessionView,
+        /// D: the clips under the insert line fade in from their start to it.
+        FadeIn,
+        /// G: they fade out from it to their end.
+        FadeOut,
+        /// The selected clips' fades and crossfades off.
+        DeleteFades,
+        /// Control+Shift+↑ and ↓: the selected clips' gain 1 dB up or down.
+        ClipGainUp,
+        ClipGainDown,
         /// Option+Shift+. and ,: the picture's next and previous cut mark.
         NextCut,
         PreviousCut,
@@ -102,6 +111,11 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Nudge Right", menu: "Edit", place: Place::Timeline, keys: [&["right"], &["right"], &["alt-right"]], action: || Box::new(NudgeRight), line: false },
     Command { name: "Delete Time", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-backspace"], &["cmd-shift-backspace"], &["ctrl-cmd-x", "cmd-shift-backspace"]], action: || Box::new(DeleteTime), line: true },
     Command { name: "Insert Silence", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-e", "cmd-i"], &["cmd-i"], &["ctrl-cmd-i", "cmd-i"]], action: || Box::new(InsertSilence), line: false },
+    Command { name: "Fade In to Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["d"]), action: || Box::new(FadeIn), line: true },
+    Command { name: "Fade Out from Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["g"]), action: || Box::new(FadeOut), line: false },
+    Command { name: "Delete Fades", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-alt-backspace"]), action: || Box::new(DeleteFades), line: false },
+    Command { name: "Clip Gain Up 1 dB", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-shift-up"]), action: || Box::new(ClipGainUp), line: false },
+    Command { name: "Clip Gain Down 1 dB", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-shift-down"]), action: || Box::new(ClipGainDown), line: false },
     Command { name: "Select All", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-a"]), action: || Box::new(SelectAll), line: true },
     Command { name: "Deselect", menu: "Edit", place: Place::Timeline, keys: same(&["escape"]), action: || Box::new(Deselect), line: false },
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
@@ -134,6 +148,8 @@ fn label(k: &str) -> String {
         "escape" => "Esc".into(),
         "left" => "←".into(),
         "right" => "→".into(),
+        "up" => "↑".into(),
+        "down" => "↓".into(),
         "enter" => "Return".into(),
         "space" => "Space".into(),
         "tab" => "Tab".into(),

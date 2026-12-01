@@ -221,5 +221,61 @@ impl Timeline {
         let i = self.insert(cx).and_then(|i| rows.iter().position(|t| *t == i.track).map(|row| (i.tick / PPQ, row)));
         (r, i)
     }
+
+    /// The clips an edit on "the selection" takes: the selected time's clips, else the selected clips.
+    fn picked_clips(&self, cx: &gpui::App) -> Vec<String> {
+        let Some(doc) = self.doc.as_ref() else { return vec![] };
+        match self.range(cx) { Some(r) => ranges::clips_in(&doc.read(cx).song, &r), None => self.sel.ids().to_vec() }
+    }
+    /// D and G: fades the clips under the insert line (or a range's end and start) in from their start to there,
+    /// or out from there to their end (Pro Tools' Fade In to / Fade Out from the insert line, web `fadeTo`).
+    pub(crate) fn fade_to(&mut self, fade_in: bool, cx: &mut Context<Self>) {
+        use crate::clipprops as cp;
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let (r, ins) = (self.range(cx), self.insert(cx));
+        let at = match (&r, &ins) { (Some(r), _) => if fade_in { r.e } else { r.s }, (None, Some(i)) => i.tick, _ => self.position() * PPQ };
+        let ids = self.sel.ids().to_vec();
+        let tracks: Vec<String> = match (&r, &ins) { (Some(r), _) => r.tracks.clone(), (None, Some(i)) => vec![i.track.clone()], _ => vec![] };
+        let asked: Vec<&project::types::Clip> = song.clips.iter().map(|c| &**c)
+            .filter(|c| c.lane.is_none() && if !ids.is_empty() && r.is_none() { ids.contains(&c.id) } else { tracks.contains(&c.span.t) })
+            .collect();
+        let edits = cp::fade_to(&song, &asked, at, fade_in);
+        if edits.is_empty() {
+            return self.status(format!("Click inside a clip first: {}", if fade_in { "D fades in from the clip's start to there" } else { "G fades out from there to the clip's end" }));
+        }
+        let xf: std::collections::HashMap<&str, Option<f64>> = asked.iter().map(|c| (c.id.as_str(), c.xf)).collect();
+        let edits: Vec<_> = edits.into_iter().map(|(id, v)| { let x = xf.get(id.as_str()).copied().flatten(); (id, v, x, None) }).collect();
+        self.write(if fade_in { "Fade In" } else { "Fade Out" }, cx, |e| e.set_fades(&edits));
+    }
+    /// The clip menu's Fade In to Here / Fade Out from Here: that clip only, at the press.
+    pub(crate) fn fade_at(&mut self, id: &str, tick: f64, fade_in: bool, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let Some(c) = song.clips.iter().find(|c| c.id == id) else { return };
+        let edits: Vec<_> = crate::clipprops::fade_to(&song, &[&**c], tick, fade_in).into_iter().map(|(id, v)| (id, v, c.xf, None)).collect();
+        if edits.is_empty() { return; }
+        self.write(if fade_in { "Fade In" } else { "Fade Out" }, cx, |e| e.set_fades(&edits));
+    }
+    /// Delete Fades: the picked clips' fades and crossfades off.
+    pub(crate) fn delete_fades(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let ids = self.picked_clips(cx);
+        let edits: Vec<_> = song.clips.iter().filter(|c| ids.contains(&c.id) && c.notes.is_none())
+            .map(|c| (c.id.clone(), crate::clipprops::no_fades(c), None, Some(None))).collect();
+        if edits.is_empty() { return self.status("Delete Fades: select clips first"); }
+        self.write("Delete Fades", cx, |e| e.set_fades(&edits));
+    }
+    /// Pro Tools' clip gain nudge (Control+Shift+↑ ↓): the picked clips `db` up or down, inside the gain's range.
+    pub(crate) fn gain_step(&mut self, db: f64, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let ids = self.picked_clips(cx);
+        let edits: Vec<(String, f64)> = song.clips.iter().filter(|c| ids.contains(&c.id))
+            .map(|c| (c.id.clone(), ((c.gain_db + db).clamp(crate::clipprops::GAIN_MIN, crate::clipprops::GAIN_MAX) * 10.0).round() / 10.0)).collect();
+        if edits.is_empty() { return self.status("Clip Gain: select clips first"); }
+        self.write("Clip Gain", cx, |e| for (id, g) in &edits { e.set_clip(id, project::edit::ClipFields { gain_db: Some(*g), ..Default::default() }); });
+    }
 }
 
