@@ -7,11 +7,9 @@ use editor_core::{agentlink, mac_lock};
 impl Shell {
     fn project_id(&self, cx: &App) -> Option<String> { self.doc.as_ref().and_then(|d| d.read(cx).edit.project_id().map(String::from)) }
 
-    /// Toggles the lock: the app is asked, and the status line says how it stands now.
-    pub(super) fn lock_to_this_mac(&mut self, cx: &mut Context<Self>) {
-        let dir = editor_core::session::default_data_dir();
-        let id = self.project_id(cx);
-        let (project, want) = match mac_lock::plan(id.as_deref(), id.as_deref().is_some_and(|p| mac_lock::is_locked(&dir, p))) {
+    /// Locks (`want`) or unlocks the project: the app is asked, and the status line says how it stands now.
+    pub(super) fn lock_to_this_mac(&mut self, want: bool, cx: &mut Context<Self>) {
+        let project = match mac_lock::plan(self.project_id(cx).as_deref()) {
             Ok(x) => x,
             Err(e) => return self.say(cx, e),
         };
