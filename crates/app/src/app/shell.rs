@@ -1,6 +1,8 @@
 //! The window: a Mac title bar on our own bar, and the shell (the panels around the timeline).
 use super::*;
 
+mod trackcopy;
+
 /// The Mac's window buttons in the toolbar: their left edge, and the toolbar's left padding that keeps them clear
 /// (three 14 px buttons 20 px apart, then the toolbar's own gap), as the web window's `html.in-app`.
 pub(super) const CHROME_X: f32 = 18.0; // ds-ok: AppKit window buttons
@@ -328,6 +330,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Export, window, cx| this.open_export(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ProjectSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::MeasureLoudness, window, cx| this.measure_loudness(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ExpandClipView, _, cx| {

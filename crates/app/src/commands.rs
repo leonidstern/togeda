@@ -76,6 +76,10 @@ actions!(
         Export,
         /// File › Project Settings…: the Start Timecode and frame rate.
         ProjectSettings,
+        /// Option+Shift+I: File › Import Tracks…, tracks of another project on this Mac (Pro Tools' Import Session Data).
+        ImportTracks,
+        /// File › Save as New Project… (and a track header's menu): the selected tracks as a project of their own.
+        SaveAsNewProject,
         /// Option+Shift+3 (Pro Tools, Logic), Cmd+J (Live): the selection on each track becomes one new clip.
         Consolidate,
         /// Measure Loudness… (right-click menus, no key): the mix of the selected time, else the whole project.
@@ -134,6 +138,9 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Export…", menu: "File", place: Place::Editor, keys: [&["cmd-alt-b"], &["cmd-shift-e"], &["cmd-b"]], action: || Box::new(Export), line: true },
     // No key in any set: the menu only.
     Command { name: "Project Settings…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ProjectSettings), line: false },
+    // Pro Tools' Import Session Data key in every set (docs/guide/11-shortcuts.md); Save as New Project has none.
+    Command { name: "Import Tracks…", menu: "File", place: Place::Editor, keys: same(&["alt-shift-i"]), action: || Box::new(ImportTracks), line: true },
+    Command { name: "Save as New Project…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsNewProject), line: false },
     Command { name: "Undo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-z"]), action: || Box::new(Undo), line: false },
     Command { name: "Redo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-shift-z"]), action: || Box::new(Redo), line: false },
     // Split is Cmd+E in every set; Pro Tools also has B (Separate Clip).

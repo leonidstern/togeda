@@ -28,6 +28,7 @@ pub mod quantize;
 mod scene2;
 mod range;
 mod template;
+pub mod trackcopy;
 mod auto2;
 pub mod notes2;
 mod clipboard;

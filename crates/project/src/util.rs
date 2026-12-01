@@ -72,3 +72,13 @@ pub fn utf16_prefix(s: &str, n: usize) -> String {
     String::from_utf16_lossy(&units)
 }
 pub fn sorted_cmp(a: f64, b: f64) -> std::cmp::Ordering { a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal) }
+
+/// A random version 4 UUID, as a project's id is written in a `.togeda`.
+pub fn uuid_v4() -> String {
+    let mut b = [0u8; 16];
+    getrandom::getrandom(&mut b).expect("random");
+    b[6] = b[6] & 0x0f | 0x40;
+    b[8] = b[8] & 0x3f | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
