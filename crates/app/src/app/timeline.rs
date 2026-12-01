@@ -716,7 +716,7 @@ impl Timeline {
         self.mix.update(cx, |m, cx| {
             m.interface_pairs = pairs;
             m.set_transport(playback::transport(t.playing, t.pos, l.rate as f64, &song), cx);
-            m.auto_tick(&song);
+            m.auto_tick(&song, cx);
             if meters {
                 m.set_meters(playback::meters(&ids, &peaks));
             }

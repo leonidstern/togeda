@@ -156,6 +156,16 @@ impl Recorder {
         }
         latched
     }
+    /// One lane's open pass ends (its lane went to Off or Read): written like a release now. True when it was a Latch pass.
+    pub fn end_lane(&mut self, node: &str, target: &str) -> bool {
+        let key = (node.to_string(), target.to_string());
+        let Some(p) = self.passes.get(&key) else { return false };
+        let (latch, end) = (p.mode == AutoMode::Latch, p.last_tick());
+        self.finish(&key, end, true);
+        latch
+    }
+    /// The lanes with an open pass.
+    pub fn open(&self) -> Vec<(String, String)> { self.passes.keys().cloned().collect() }
     /// Esc or a lost pointer: drops what isn't written yet.
     pub fn cancel(&mut self) { self.passes.clear(); }
     /// The passes finished since the last call.

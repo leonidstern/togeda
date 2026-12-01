@@ -312,7 +312,11 @@ impl Mix {
     }
 
     /// Each frame while playing: held controls and latched passes write on, a loop wrap ends a pass.
-    pub fn auto_tick(&mut self, song: &Song) {
+    pub fn auto_tick(&mut self, song: &Song, cx: &mut Context<Self>) {
+        // A lane switched to Off (or no longer reading) ends its pass, so a Latch pass stops writing there.
+        let off: Vec<_> = self.rec.open().into_iter().filter(|(n, t)| !crate::lanes::ops::reads(song, n, t)).collect();
+        let latched: Vec<_> = off.into_iter().filter(|(n, t)| self.rec.end_lane(n, t)).collect();
+        if !latched.is_empty() { self.clear_latched(latched, cx); }
         if self.transport.playing && self.rec.any() { let t = self.auto_ticks(song); self.rec.tick(t); }
     }
     /// Latched lanes let go: their live values go.
