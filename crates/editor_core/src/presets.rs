@@ -70,8 +70,10 @@ pub struct Store {
     kept: BTreeMap<String, Vec<u8>>,
 }
 
-/// A settings hash safe as a file name (hex or base64url, never a path).
-fn hash_ok(h: &str) -> bool { !h.is_empty() && h.len() <= 128 && h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') }
+/// A settings hash as the project names them (SHA-256, 64 lowercase hex), so safe as a file name.
+fn hash_ok(h: &str) -> bool { h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) }
+/// Bytes kept or handed on only under their own hash: a project whose bytes don't match never spreads them.
+fn bytes_ok(h: &str, b: &[u8]) -> bool { project::audio::sha256_hex(b) == h }
 
 impl Store {
     pub fn default_path() -> PathBuf { crate::session::default_data_dir().join("presets.json") }
@@ -106,7 +108,7 @@ impl Store {
         let dir = self.states_dir();
         if let Some(d) = &dir { let _ = std::fs::create_dir_all(d); }
         for h in body.slots.iter().filter_map(|s| s.sh.as_deref()).filter(|h| hash_ok(h)) {
-            let Some(b) = states.get(h) else { continue };
+            let Some(b) = states.get(h).filter(|b| bytes_ok(h, b)) else { continue };
             match &dir {
                 Some(d) => {
                     let f = d.join(h);
@@ -125,7 +127,7 @@ impl Store {
         for h in body.slots.iter().filter_map(|s| s.sh.as_deref()).filter(|h| hash_ok(h) && !have.contains_key(*h)) {
             if out.iter().any(|(k, _)| k == h) { continue; }
             let b = match &dir { Some(d) => std::fs::read(d.join(h)).ok(), None => self.kept.get(h).cloned() };
-            if let Some(b) = b { out.push((h.to_string(), b)); }
+            if let Some(b) = b.filter(|b| bytes_ok(h, b)) { out.push((h.to_string(), b)); }
         }
         out
     }
@@ -269,17 +271,22 @@ mod tests {
     #[test]
     fn settings_travel_with_the_preset_to_another_project() {
         let dir = tempfile::tempdir().unwrap();
+        let h = project::audio::sha256_hex(b"verb");
         let mut t = track();
-        t.fx[1].state_hash = Some("abc123".into());
+        t.fx[1].state_hash = Some(h.clone());
         t.fx[2].state_hash = Some("../evil".into());
-        let here = BTreeMap::from([("abc123".to_string(), b"verb".to_vec()), ("../evil".to_string(), b"x".to_vec())]);
+        t.fx[0].state_hash = Some(project::audio::sha256_hex(b"real"));
+        // Slot a's bytes don't match their hash (a damaged project): never kept.
+        let here = BTreeMap::from([(h.clone(), b"verb".to_vec()), ("../evil".to_string(), b"x".to_vec()), (project::audio::sha256_hex(b"real"), b"fake".to_vec())]);
         let mut s = Store::at(dir.path().join("presets.json"));
         let e = s.save_unit(&t, "rack:r", "Space", 0, "p1".into(), 1.0, &here).unwrap();
         // Another project (a fresh store reading the same folder) gets the settings it lacks, never a path.
         let back = Store::at(dir.path().join("presets.json"));
-        assert_eq!(back.states_for(&back.get("p1").unwrap().body, &BTreeMap::new()), vec![("abc123".to_string(), b"verb".to_vec())]);
+        assert_eq!(back.states_for(&back.get("p1").unwrap().body, &BTreeMap::new()), vec![(h.clone(), b"verb".to_vec())]);
         assert!(back.states_for(&e.body, &here).is_empty(), "a project that has them gets nothing");
         assert!(!dir.path().join("evil").exists());
+        let one = s.save_unit(&t, "a", "Clean", 0, "p2".into(), 2.0, &here).unwrap();
+        assert!(back.states_for(&one.body, &BTreeMap::new()).is_empty(), "bytes that don't match their hash stay behind");
         // A memory store keeps them in memory.
         let mut m = Store::memory();
         m.keep_states(&e.body, &here);
