@@ -1546,6 +1546,7 @@ impl Render for Timeline {
                         if ev.modifiers.platform || ev.modifiers.control {
                             // Zoom around the pointer: the beat under it stays put.
                             let mx = (f32::from(ev.position.x) - ox - this.view.lanes_x()).max(0.0) as f64;
+                            this.stop_following(); // the person's own zoom ends Follow, playing or not
                             let notches = dy as f64 / 40.0;
                             let at = this.view.x_beats + mx / this.view.ppb;
                             this.view.ppb *= ZOOM_NOTCH.powf(notches);
@@ -1559,6 +1560,7 @@ impl Render for Timeline {
                             this.launch_first = f.clamp(0, n.saturating_sub(this.cells_shown()) as i64) as usize;
                         } else {
                             let (dx, dy) = if ev.modifiers.shift { (dy, dx) } else { (dx, dy) };
+                            if dx != 0.0 { this.stop_following(); } // scrolling along the time ends Follow
                             this.view.x_beats -= dx as f64 / this.view.ppb;
                             this.view.y_px -= dy;
                         }

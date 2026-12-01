@@ -70,6 +70,8 @@ pub struct Outgoing {
     play_at: Option<Instant>,
     view: Option<(i64, i64)>,
     view_due: Option<Instant>,
+    /// The view waiting to stand still: a new one restarts the wait.
+    pending: Option<(i64, i64)>,
     sel: Vec<String>,
 }
 
@@ -97,14 +99,19 @@ impl Outgoing {
         // The view: once it has stood for 200 ms, and always the first time.
         let view = (ticks(mine.view.0), ticks(mine.view.1));
         if self.view != Some(view) {
-            let due = *self.view_due.get_or_insert(if self.view.is_none() { now } else { now + GAP });
-            if now >= due {
+            if self.pending != Some(view) {
+                self.pending = Some(view);
+                self.view_due = Some(if self.view.is_none() { now } else { now + GAP });
+            }
+            if self.view_due.is_some_and(|due| now >= due) {
                 self.view = Some(view);
                 self.view_due = None;
+                self.pending = None;
                 patch.insert("view".into(), json!([view.0, view.1]));
             }
         } else {
             self.view_due = None;
+            self.pending = None;
         }
         (!patch.is_empty()).then(|| Value::Object(patch))
     }
@@ -141,6 +148,7 @@ impl Follow {
         let Some(p) = room.iter().find(|p| p.key == self.key) else { return vec![Act::Left] };
         let mut out = vec![];
         if let Some(b) = p.play {
+            self.view = None; // the view pages with the playhead: their stopped view is new again
             if !here {
                 out.push(Act::Locate(b));
                 out.push(Act::Play);
@@ -242,6 +250,29 @@ mod tests {
         assert_eq!(f.step(&[person("2", None, Some((0.0, 16.0)))], false, 40.0, 1.5), vec![Act::View(0.0, 16.0)]);
         // They leave.
         assert_eq!(f.step(&[], false, 40.0, 1.5), vec![Act::Left]);
+    }
+
+    #[test]
+    fn a_stopped_view_seen_before_playing_is_shown_again_after() {
+        let mut f = Follow::new(&person("2", None, None));
+        let stopped = [person("2", None, Some((32.0, 64.0)))];
+        assert_eq!(f.step(&stopped, false, 0.0, 1.5), vec![Act::View(32.0, 64.0)]);
+        // They play (our view pages away with the playhead), then stop with the same view as before.
+        f.step(&[person("2", Some(40.0), Some((32.0, 64.0)))], false, 0.0, 1.5);
+        assert_eq!(f.step(&stopped, true, 40.0, 1.5), vec![Act::Stop, Act::Locate(40.0), Act::View(32.0, 64.0)]);
+    }
+
+    #[test]
+    fn the_view_goes_once_it_stands_still() {
+        let (mut out, t0) = (Outgoing::default(), Instant::now());
+        let mine = |s: f64| Mine { play: None, view: (s, s + 16.0), sel: vec![] };
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        assert!(out.next(&mine(0.0), ms(0)).is_some_and(|v| v.get("view").is_some())); // the first goes at once
+        assert!(out.next(&mine(1.0), ms(10)).is_none());
+        assert!(out.next(&mine(2.0), ms(200)).is_none()); // still moving: the wait starts again
+        assert!(out.next(&mine(2.0), ms(390)).is_none());
+        let v = out.next(&mine(2.0), ms(400)).unwrap();
+        assert_eq!(v["view"], json!([1920, 17280]));
     }
 
     /// Two clients in the fake relay: what one sends the other reads, in the web's fields.
