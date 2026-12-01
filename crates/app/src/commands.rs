@@ -93,6 +93,8 @@ actions!(
         SaveVersion,
         /// Option+Shift+I: File › Import Tracks…, tracks of another project on this Mac (Pro Tools' Import Session Data).
         ImportTracks,
+        /// Cmd+Shift+I: File › Import Audio…, audio files from the Finder on new tracks at the insert line (Pro Tools' Import Audio).
+        ImportAudio,
         /// File › Save as New Project… (and a track header's menu): the selected tracks as a project of their own.
         SaveAsNewProject,
         /// File › Alternatives…: Main and the project's alternatives; one picked opens, at the same spot.
@@ -179,7 +181,8 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Project Settings…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ProjectSettings), line: false },
     Command { name: "Save Version…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveVersion), line: false },
     // Pro Tools' Import Session Data key in every set (docs/guide/11-shortcuts.md); Save as New Project has none.
-    Command { name: "Import Tracks…", menu: "File", place: Place::Editor, keys: same(&["alt-shift-i"]), action: || Box::new(ImportTracks), line: true },
+    Command { name: "Import Audio…", menu: "File", place: Place::Editor, keys: same(&["cmd-shift-i"]), action: || Box::new(ImportAudio), line: true },
+    Command { name: "Import Tracks…", menu: "File", place: Place::Editor, keys: same(&["alt-shift-i"]), action: || Box::new(ImportTracks), line: false },
     Command { name: "Save as New Project…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsNewProject), line: false },
     // Alternatives (no key in any set, as the web's File › Alternatives).
     Command { name: "Alternatives…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(Alternatives), line: true },

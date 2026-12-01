@@ -16,12 +16,12 @@ pub struct RangeDrag { pub beat0: f64, pub row0: usize, pub x0: f32, pub y0: f32
 
 impl Timeline {
     pub(crate) fn rows(&self) -> Vec<String> { self.data.project.tracks.iter().map(|t| t.id.clone()).collect() }
-    fn beat_at(&self, x: f32) -> f64 { self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb }
+    pub(crate) fn beat_at(&self, x: f32) -> f64 { self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb }
     fn row_at(&self, y: f32) -> usize {
         let r = self.data.rows.track_at((y - self.view.top() + self.view.y_px).max(0.0)).unwrap_or(0);
         r.min(self.data.project.tracks.len().saturating_sub(1))
     }
-    fn snap_beat(&self, b: f64, free: bool) -> f64 { if free { b.max(0.0) } else { edit::snap(b.max(0.0), edit::grid_step(self.view.ppb)) } }
+    pub(crate) fn snap_beat(&self, b: f64, free: bool) -> f64 { if free { b.max(0.0) } else { edit::snap(b.max(0.0), edit::grid_step(self.view.ppb)) } }
     pub(crate) fn range(&self, cx: &gpui::App) -> Option<TimeRange> { self.doc.as_ref()?.read(cx).range.clone() }
     pub(crate) fn insert(&self, cx: &gpui::App) -> Option<Insert> { self.doc.as_ref()?.read(cx).insert.clone() }
     pub(crate) fn set_marks(&mut self, r: Option<TimeRange>, i: Option<Insert>, cx: &mut Context<Self>) {
@@ -121,6 +121,7 @@ impl Timeline {
             None => Clipboard::of_clips(&d.song, &rows, self.sel.ids()),
         };
         let n = self.clipboard.items.len();
+        if n > 0 { cx.write_to_clipboard(gpui::ClipboardItem::new_string("togeda-clips".into())); } // the last copy wins over Finder files
         self.status(if n == 0 { "Copy: select clips or time first".to_string() } else { format!("Copied {n} clip{}", if n == 1 { "" } else { "s" }) });
     }
     pub(crate) fn cut(&mut self, cx: &mut Context<Self>) {
@@ -128,7 +129,10 @@ impl Timeline {
         let ids = self.sel.ids().to_vec();
         if range.is_none() && ids.is_empty() { return self.status("Cut: select clips or time first"); }
         let rows = self.rows();
-        if let Some(cb) = self.write("Cut", cx, |e| ranges::cut(e, &rows, range.as_ref(), &ids)) { self.clipboard = cb; }
+        if let Some(cb) = self.write("Cut", cx, |e| ranges::cut(e, &rows, range.as_ref(), &ids)) {
+            if !cb.is_empty() { cx.write_to_clipboard(gpui::ClipboardItem::new_string("togeda-clips".into())); }
+            self.clipboard = cb;
+        }
         if range.is_none() { self.sel.clear(); self.share_sel(cx); }
     }
     /// Where Paste goes: a range's start on its first track, else the insert line, else the playhead on the
@@ -147,6 +151,10 @@ impl Timeline {
         Some((self.position() * PPQ, row))
     }
     pub(crate) fn paste(&mut self, cx: &mut Context<Self>) {
+        // Files copied in the Finder win while they are the last copy (a copy here puts its own marker on the clipboard).
+        if let Some(files) = cx.read_from_clipboard().and_then(|c| c.entries().iter().find_map(|e| match e { gpui::ClipboardEntry::ExternalPaths(p) => Some(p.paths().to_vec()), _ => None })) {
+            return self.paste_files(files, cx);
+        }
         if self.clipboard.is_empty() { return self.status("Paste: copy clips or time first"); }
         let Some((tick, row)) = self.paste_at(cx) else { return self.status("Paste: the selected time's track was removed") };
         let (cb, rows) = (self.clipboard.clone(), self.rows());

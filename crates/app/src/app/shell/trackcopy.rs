@@ -12,6 +12,17 @@ impl Shell {
         *self.timeline.read(cx).shared.status.lock().unwrap() = line.into();
     }
 
+    /// File › Import Audio…: the Finder picks audio files; they go on new tracks at the insert line.
+    pub(super) fn open_import_audio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.doc.is_none() || self.export_cancel.is_some() { return; }
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Import Audio".into()) });
+        let tl = self.timeline.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else { return };
+            let _ = tl.update(cx, |t, cx| t.import_picked(paths, cx));
+        }).detach();
+    }
+
     /// File › Import Tracks…: the Finder picks the other project (its folder or its .togeda), then its tracks show.
     pub(super) fn open_import_tracks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.doc.is_none() || self.export_cancel.is_some() { return; }

@@ -1,0 +1,137 @@
+//! Getting audio in (web main.tsx `importAt`, `dropItem`, the Cmd+V rule): File › Import Audio…, files dragged from the
+//! Finder onto the arrangement, Cmd+V with files copied in the Finder, and a double-click on a file in Project Audio.
+//! Each file is kept in the project's Audio Files and read by the app (WAV only without it), then goes in as one Undo
+//! step: the first onto the track it was put on, every other file on a new track right under it
+//! (editor_core::import::place_audio).
+use super::*;
+use crate::import as imp;
+use project::PPQ;
+use std::path::PathBuf;
+
+/// Where audio goes: the track it was put on (None: new tracks after `after`, else at the end) and the time.
+#[derive(Clone, Debug, Default)]
+pub struct Where { pub onto: Option<String>, pub after: Option<String>, pub tick: f64, pub paste: bool }
+
+impl Timeline {
+    /// The track under the pointer when it is over a track's row (not Main, not below the tracks).
+    pub(super) fn track_under_pointer(&self) -> Option<String> {
+        let (x, y) = self.pointer?;
+        self.track_at_xy(x, y)
+    }
+    fn track_at_xy(&self, x: f32, y: f32) -> Option<String> {
+        let _ = x;
+        if y < self.view.top() || self.in_main(y) { return None; }
+        let row = self.data.rows.track_at((y - self.view.top() + self.view.y_px).max(0.0))?;
+        self.data.project.tracks.get(row).map(|t| t.id.clone())
+    }
+    /// The time a file put at canvas x goes at: the grid line under it; over the headers, where Paste would go.
+    fn drop_tick(&self, x: f32, cx: &App) -> f64 {
+        if x >= self.view.lanes_x() { self.snap_beat(self.beat_at(x), false) * PPQ } else { self.default_tick(cx) }
+    }
+    /// The insert line's time, else the playhead's.
+    fn default_tick(&self, cx: &App) -> f64 {
+        self.insert(cx).map(|i| i.tick).unwrap_or_else(|| (self.position() * PPQ).round())
+    }
+
+    /// Files dropped from the Finder on the arrangement at window position `at`: on a track's lane they go there at
+    /// the grid line under the drop, below the tracks (or on Main) they make new tracks at the end.
+    pub(in crate::app) fn drop_on_arrangement(&mut self, paths: Vec<PathBuf>, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        let (ox, oy, _, _) = self.area.get();
+        let (x, y) = (f32::from(at.x) - ox, f32::from(at.y) - oy);
+        let files: Vec<PathBuf> = paths.into_iter().filter(|p| imp::is_sound(p)).collect();
+        if files.is_empty() { return self.status("Only audio files go on the timeline."); }
+        let onto = self.track_at_xy(x, y);
+        let after = if onto.is_none() { self.rows().last().cloned() } else { None };
+        let w = Where { onto, after, tick: self.drop_tick(x, cx), paste: false };
+        self.import_audio(files, w, cx);
+    }
+
+    /// Cmd+V with files copied in the Finder: the track under the pointer, else the insert line's track, else the
+    /// selected track; the time is the selected time's start, else the insert line, else the playhead.
+    pub(in crate::app) fn paste_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let files: Vec<PathBuf> = paths.into_iter().filter(|p| imp::is_sound(p)).collect();
+        if files.is_empty() { return self.status("Paste: only audio files can be pasted from the Finder."); }
+        let rows = self.rows();
+        let have = |t: &String| rows.contains(t);
+        let onto = self.track_under_pointer()
+            .or_else(|| self.range(cx).and_then(|r| r.tracks.first().cloned()).filter(have))
+            .or_else(|| self.insert(cx).map(|i| i.track).filter(have))
+            .or_else(|| self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()).filter(have));
+        let tick = self.range(cx).map(|r| r.s).unwrap_or_else(|| self.default_tick(cx));
+        self.import_audio(files, Where { onto, after: None, tick, paste: true }, cx);
+    }
+
+    /// File › Import Audio…: new tracks under the selected one (else at the end) at the insert line, else the playhead.
+    pub(in crate::app) fn import_picked(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let files: Vec<PathBuf> = paths.into_iter().filter(|p| imp::is_sound(p)).collect();
+        if files.is_empty() { return self.status("Import Audio: pick audio files (WAV, FLAC, AIFF, MP3, M4A, CAF, Ogg or Opus)."); }
+        let after = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()).filter(|t| self.rows().contains(t)).or_else(|| self.rows().last().cloned());
+        let w = Where { onto: None, after, tick: self.default_tick(cx), paste: false };
+        self.import_audio(files, w, cx);
+    }
+
+    /// A file of Project Audio put on the selected audio track at the playhead, else on a new track (double-click).
+    pub(in crate::app) fn add_project_file(&mut self, hash: &str, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let Some(f) = doc.read(cx).song.files.iter().find(|f| f.hash == hash && !f.deleted).cloned() else { return self.status("That file is gone from the project.") };
+        let sel = doc.read(cx).selected_track.clone().filter(|t| self.rows().contains(t));
+        let tick = edit::snap(self.position(), edit::grid_step(self.view.ppb)) * PPQ;
+        let items = vec![(f.hash.clone(), f.frames, f.name.clone())];
+        let w = Where { onto: sel.clone(), after: sel, tick, paste: false };
+        self.place_sounds(items, w, cx);
+    }
+
+    /// Reads and keeps the files, then places them (`place_sounds`).
+    pub(in crate::app) fn import_audio(&mut self, paths: Vec<PathBuf>, w: Where, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let (folder, rate) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }) };
+        let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
+        self.status(format!("Adding {} file{}...", paths.len(), if paths.len() == 1 { "" } else { "s" }));
+        cx.spawn(async move |this, cx| {
+            let (sounds, fails) = ingest(&paths, &folder, rate, live, peaks).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(f) = fails.first() { *shared.status.lock().unwrap() = format!("Couldn't add {} file{}: {f}", fails.len(), if fails.len() == 1 { "" } else { "s" }); }
+                let items: Vec<(String, f64, String)> = sounds.iter().map(|s| (s.hash.clone(), s.frames, s.name.clone())).collect();
+                if !items.is_empty() { this.place_sounds(items, w, cx); }
+            });
+        }).detach();
+    }
+
+    /// Puts kept sounds on the timeline as one Undo step, selects what came in and brings it into view.
+    fn place_sounds(&mut self, items: Vec<(String, f64, String)>, w: Where, cx: &mut Context<Self>) {
+        let n = items.len();
+        let name = if n == 1 { if w.paste { "Paste Audio".to_string() } else { "Import Audio".to_string() } } else { format!("{} {n} Files", if w.paste { "Paste" } else { "Import" }) };
+        let Some(got) = self.write(&name, cx, |e| imp::place_audio(e, &items, w.onto.as_deref(), w.after.as_deref(), w.tick, w.paste)) else { return };
+        if got.clips.is_empty() { return self.status("Nothing added: a protected track keeps its clips"); }
+        self.sel.replace(got.clips.clone());
+        self.share_sel(cx);
+        let first = got.tracks.first().cloned().or(w.onto.clone());
+        if let (Some(doc), Some(t)) = (self.doc.clone(), first.clone()) { doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
+        if let Some(t) = first { self.show_track(&t); }
+        self.status(format!("{} {} clip{}", if w.paste { "Pasted" } else { "Added" }, got.clips.len(), if got.clips.len() == 1 { "" } else { "s" }));
+        cx.notify();
+    }
+}
+
+/// Keeps each file in Audio Files (only once it reads: a file refused leaves no copy) and has the app read it
+/// (hash, length at the project's rate, peaks); without the app only WAV files are read here.
+pub(super) async fn ingest(paths: &[PathBuf], folder: &std::path::Path, rate: f64, live: Option<Arc<Live>>, peaks: Arc<Mutex<HashMap<String, Peaks>>>) -> (Vec<imp::Sound>, Vec<String>) {
+    let (mut sounds, mut fails) = (vec![], vec![]);
+    for p in paths {
+        let got: anyhow::Result<imp::Sound> = async {
+            let bytes = std::fs::read(p)?;
+            let sound = match &live {
+                Some(l) => {
+                    let (hash, frames, pk) = l.clone().import(imp::name_of(p), bytes.clone(), rate).await?;
+                    if let Some(pk) = pk { peaks.lock().unwrap().insert(hash.clone(), pk); }
+                    imp::Sound { hash, frames: frames.round(), name: imp::name_of(p) }
+                }
+                None => imp::local(p, &bytes, rate)?,
+            };
+            imp::keep(folder, p, &bytes)?;
+            Ok(sound)
+        }.await;
+        match got { Ok(s) => sounds.push(s), Err(e) => fails.push(e.to_string()) }
+    }
+    (sounds, fails)
+}

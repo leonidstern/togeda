@@ -208,6 +208,7 @@ pub fn run() -> anyhow::Result<()> {
                         float: Default::default(),
                         pins: vec![],
                         pin_open: None,
+                        pointer: None,
                         clipboard: Default::default(),
                         play_from: None,
                         ctx_menu: None,

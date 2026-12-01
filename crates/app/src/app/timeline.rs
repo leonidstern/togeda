@@ -58,6 +58,8 @@ mod timeline_overview;
 mod timeline_tempo;
 #[path = "timeline_pins.rs"]
 mod timeline_pins;
+#[path = "timeline_import.rs"]
+mod timeline_import;
 // Track actions on the headers: rename, protect, inactive, timebase, Record Enable.
 #[path = "timeline_header.rs"]
 mod timeline_header;
@@ -165,6 +167,8 @@ pub(super) struct Timeline {
     /// The comments with a place, in timeline order, and the card open beside one's dot (timeline_pins.rs).
     pub(super) pins: Vec<crate::pins::Pin>,
     pub(super) pin_open: Option<timeline_pins::OpenPin>,
+    /// Where the pointer last was in the canvas (None once it left): Cmd+V with Finder files pastes on the track under it.
+    pub(super) pointer: Option<(f32, f32)>,
 }
 
 /// What the toolbar asks of the window around the timeline.
@@ -188,25 +192,7 @@ impl Timeline {
         let (peaks, shared) = (self.data.peaks.clone(), self.shared.clone());
         *shared.status.lock().unwrap() = format!("Adding {} file{}...", paths.len(), if paths.len() == 1 { "" } else { "s" });
         cx.spawn(async move |this, cx| {
-            let mut sounds = vec![];
-            let mut fails = vec![];
-            for p in &paths {
-                let got: anyhow::Result<crate::import::Sound> = async {
-                    let bytes = std::fs::read(p)?;
-                    // Kept in Audio Files only once it reads: a file refused leaves no copy behind.
-                    let sound = match &live {
-                        Some(l) => {
-                            let (hash, frames, pk) = l.clone().import(crate::import::name_of(p), bytes.clone(), song_rate).await?;
-                            if let Some(pk) = pk { peaks.lock().unwrap().insert(hash.clone(), pk); }
-                            crate::import::Sound { hash, frames: frames.round(), name: crate::import::name_of(p) }
-                        }
-                        None => crate::import::local(p, &bytes, song_rate)?,
-                    };
-                    crate::import::keep(&folder, p, &bytes)?;
-                    Ok(sound)
-                }.await;
-                match got { Ok(s) => sounds.push(s), Err(e) => fails.push(e.to_string()) }
-            }
+            let (sounds, fails) = timeline_import::ingest(&paths, &folder, song_rate, live, peaks).await;
             let _ = this.update(cx, |_, cx| {
                 let items: Vec<(String, f64, String)> = sounds.iter().map(|s| (s.hash.clone(), s.frames, s.name.clone())).collect();
                 let made = if items.is_empty() { vec![] } else {
@@ -815,6 +801,7 @@ impl Timeline {
     /// and where it is on the timeline.
     fn hover(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
         use crate::info;
+        self.pointer = Some((x, y));
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         if let Some(d) = self.drag.as_ref().filter(|d| d.moved && !matches!(d.hit.zone, Zone::Body)) {
@@ -1339,7 +1326,14 @@ impl Render for Timeline {
                 div()
                     .id("timeline-area")
                     .flex_1()
-                    .on_hover(|over, _, cx| if !*over { crate::info::canvas(cx, ""); crate::info::pointer(cx, ""); })
+                    .on_hover(cx.listener(|this, over: &bool, _, cx| if !*over { this.pointer = None; crate::info::canvas(cx, ""); crate::info::pointer(cx, ""); }))
+                    // Audio files from the Finder: onto the track under the drop, or new tracks (timeline_import.rs).
+                    .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                        let at = window.mouse_position();
+                        this.drop_on_arrangement(paths.paths().to_vec(), at, cx);
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    }))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {

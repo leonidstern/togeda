@@ -64,10 +64,18 @@ impl Shell {
             let devices = cx.new(|cx| DevicePanel::new(doc, cx).with_library(lib.clone(), cx).with_live(live, cx));
             // Plug-ins in the browser: a double-click puts one on the selected track, as Add Plug-in does.
             let dv = devices.clone();
+            let tl2 = timeline.clone();
             cx.subscribe(&browser, move |_, _, ev: &crate::panels::browser::BrowserEvent, cx| {
-                if let crate::panels::browser::BrowserEvent::AddPlugin(id) = ev {
-                    let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
-                    if let Some(p) = p { dv.update(cx, |d, cx| { let _ = d.add(&p, cx); }); }
+                use crate::panels::browser::BrowserEvent as B;
+                match ev {
+                    B::AddPlugin(id) => {
+                        let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
+                        if let Some(p) = p { dv.update(cx, |d, cx| { let _ = d.add(&p, cx); }); }
+                    }
+                    // A file of Project Audio: on the selected track at the playhead, else a new track.
+                    B::AddFile(hash) => tl2.update(cx, |t, cx| t.add_project_file(hash, cx)),
+                    B::OpenPlace(_) => tl2.update(cx, |t, _| t.status("Browsing a Place's files isn't built yet: drag audio from the Finder onto a track.")),
+                    B::OpenProject(_) => {}
                 }
             }).detach();
             (browser, devices, side)
@@ -397,6 +405,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::Export, window, cx| this.open_export(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Share, window, cx| this.open_share(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ProjectSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ImportAudio, window, cx| this.open_import_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Alternatives, window, cx| this.open_alternatives(window, cx)))
