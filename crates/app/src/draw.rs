@@ -437,11 +437,14 @@ fn paint_clip(
             let f0 = (beat0 + data.offsets.get(&c.id).copied().unwrap_or(0.0)) * fpb;
             let finest = pk.levels.last().map_or(64, |l| l.frames_per_peak);
             if samples::deep(fpp, finest) {
-                let n = (vx1 - vx0).ceil() as usize + 1;
-                let (a, b) = (f0.floor() as i64 - samples::TAPS - 1, (f0 + n as f64 * fpp).ceil() as i64 + samples::TAPS + 1);
+                // A column a device pixel (two a point on Retina), so the curve's steps are half as wide.
+                let dpr = window.scale_factor().max(1.0);
+                let (n, fpd) = (((vx1 - vx0) * dpr).ceil() as usize + 1, fpp / dpr as f64);
+                let (a, b) = (f0.floor() as i64 - samples::TAPS - 1, (f0 + n as f64 * fpd).ceil() as i64 + samples::TAPS + 1);
                 let got = data.samples.lock().unwrap().range(h, a, b);
                 if let Some((off, d)) = got {
-                    paint_samples(window, &samples::columns(&d, off, f0, fpp, n), vx0, mid, amp, fpp, color, dark);
+                    let cols = samples::columns(&d, off, f0, fpd, n);
+                    paint_samples(window, &cols, vx0, 1.0 / dpr, mid, amp, samples::curve(fpd), color, dark);
                     return;
                 }
                 // Not here yet: the finest peaks, stretched, until they are.
@@ -469,28 +472,54 @@ fn paint_clip(
     });
 }
 
-/// A deep-zoomed waveform, a column a px from `x`: each column's lowest to highest sample while a px holds one or
-/// more; past that the curve the samples make, filled to the center line under it (the web's sample line).
+/// A deep-zoomed waveform, a column every `step` px from `x`, every shape one antialiased path (quads aren't):
+/// the curve the samples make, filled to the center line under it, while a device pixel holds under a few samples;
+/// past that the band from each column's lowest to highest sample, over the same fill to the center line.
 #[allow(clippy::too_many_arguments)]
-fn paint_samples(window: &mut Window, cols: &[Option<(f32, f32)>], x: f32, mid: f32, amp: f32, fpp: f64, color: u32, dark: Hsla) {
+fn paint_samples(window: &mut Window, cols: &[Option<(f32, f32)>], x: f32, step: f32, mid: f32, amp: f32, curve: bool, color: u32, dark: Hsla) {
     let y = |v: f32| mid - v.clamp(-1.0, 1.0) * amp;
-    if fpp >= 1.0 {
-        for (k, col) in cols.iter().enumerate() {
-            let Some((lo, hi)) = *col else { continue };
-            let (top, bot) = (y(hi), y(lo));
-            window.paint_quad(fill(rect(x + k as f32, top, 1.0, (bot - top).max(1.0)), dark));
-        }
-        return;
-    }
     let under = mix(color, theme::EDGE.rgb, 0.3);
-    let mut line = gpui::PathBuilder::stroke(px(theme::LINE_W));
-    let mut started = false;
-    for (k, col) in cols.iter().enumerate() {
-        let Some((v, _)) = *col else { started = false; continue };
-        let (cx_, cy) = (x + k as f32, y(v));
-        window.paint_quad(fill(rect(cx_, cy.min(mid), 1.0, (cy - mid).abs().max(0.5)), under));
-        if started { line.line_to(point(px(cx_), px(cy))); } else { line.move_to(point(px(cx_), px(cy))); started = true; }
+    let pt = |k: usize, py: f32| point(px(x + k as f32 * step), px(py));
+    // Runs of columns with samples (none outside the file).
+    let mut runs: Vec<(usize, usize)> = vec![];
+    for (k, c) in cols.iter().enumerate() {
+        match (c, runs.last_mut()) {
+            (Some(_), Some(r)) if r.1 == k => r.1 = k + 1,
+            (Some(_), _) => runs.push((k, k + 1)),
+            _ => {}
+        }
     }
-    if let Ok(p) = line.build() { window.paint_path(p, dark); }
+    for (a, b) in runs {
+        let run = || (a..b).map(|k| (k, cols[k].unwrap()));
+        // The fill: along the top (the curve, or the highs kept at or above the center), back along the bottom.
+        let mut f = gpui::PathBuilder::fill();
+        let (top, bot): (Vec<_>, Vec<_>) = if curve {
+            (run().map(|(k, (v, _))| pt(k, y(v))).collect(), vec![pt(b - 1, mid), pt(a, mid)])
+        } else {
+            (run().map(|(k, (_, hi))| pt(k, y(hi).min(mid))).collect(), run().rev().map(|(k, (lo, _))| pt(k, y(lo).max(mid))).collect())
+        };
+        for (i, p) in top.iter().chain(bot.iter()).enumerate() {
+            if i == 0 { f.move_to(*p) } else { f.line_to(*p) }
+        }
+        f.close();
+        if let Ok(p) = f.build() { window.paint_path(p, under); }
+        if curve {
+            let mut line = gpui::PathBuilder::stroke(px(theme::LINE_W));
+            for (i, (k, (v, _))) in run().enumerate() {
+                if i == 0 { line.move_to(pt(k, y(v))) } else { line.line_to(pt(k, y(v))) }
+            }
+            if let Ok(p) = line.build() { window.paint_path(p, dark); }
+        } else {
+            // The band: along the highs, back along the lows, at least a line wide.
+            let half = theme::LINE_W * 0.5;
+            let mut band = gpui::PathBuilder::fill();
+            let fwd = run().map(|(k, (lo, hi))| pt(k, y(hi).min((y(hi) + y(lo)) * 0.5 - half)));
+            let back = run().rev().map(|(k, (lo, hi))| pt(k, y(lo).max((y(hi) + y(lo)) * 0.5 + half)));
+            for (i, p) in fwd.chain(back).enumerate() {
+                if i == 0 { band.move_to(p) } else { band.line_to(p) }
+            }
+            band.close();
+            if let Ok(p) = band.build() { window.paint_path(p, dark); }
+        }
+    }
 }
-

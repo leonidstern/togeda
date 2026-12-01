@@ -17,6 +17,13 @@ pub fn max_ppb(bpm: f64) -> f64 {
     (16.0 * 48000.0 * 60.0 / bpm.max(1.0)).max(1000.0)
 }
 
+/// Under this many frames a column, the curve the samples make (smooth, as the web's line); at or over it, each
+/// column's lowest to highest sample (a few samples a column jitter as min/max).
+pub const CURVE: f64 = 4.0;
+pub fn curve(frames_per_col: f64) -> bool {
+    frames_per_col < CURVE
+}
+
 /// Draw the samples (not the peaks) once a pixel covers less than half the finest peak (canvas.ts `line`).
 pub fn deep(frames_per_px: f64, finest_per_peak: u32) -> bool {
     frames_per_px < finest_per_peak as f64 / 2.0
@@ -97,13 +104,13 @@ pub fn sample_at(data: &[f32], t: f64) -> f32 {
 }
 
 /// What a deep-zoomed waveform draws, `n` pixel columns from source frame `f0` at `fpp` frames a pixel, from `data`
-/// (starting at source frame `off`): a column's lowest and highest sample while a pixel holds one or more, else the
-/// curve the samples make, one point a pixel. None where the column is outside the samples.
+/// (starting at source frame `off`): a column's lowest and highest sample while it holds `CURVE` frames or more, else
+/// the curve the samples make, one point a column. None where the column is outside the samples.
 pub fn columns(data: &[f32], off: u64, f0: f64, fpp: f64, n: usize) -> Vec<Option<(f32, f32)>> {
     let len = data.len() as f64;
     (0..n).map(|i| {
         let a = f0 + i as f64 * fpp - off as f64;
-        if fpp >= 1.0 {
+        if !curve(fpp) {
             if a + fpp <= 0.0 || a >= len { return None; }
             let s = a.floor().max(0.0);
             let e = (a + fpp).floor().min(len).max(s + 1.0).min(len);
@@ -143,10 +150,12 @@ mod tests {
 
     #[test]
     fn columns_min_max_then_curve() {
-        let d: Vec<f32> = vec![0.0, 1.0, 0.0, -1.0, 0.0, 1.0, 0.0, -1.0];
-        let c = columns(&d, 0, 0.0, 2.0, 4);
-        assert_eq!(c[0], Some((0.0, 1.0)));
-        assert_eq!(c[1], Some((-1.0, 0.0)));
+        let d: Vec<f32> = vec![0.0, 1.0, 0.0, -1.0, 0.0, 0.5, 0.0, 0.0];
+        let c = columns(&d, 0, 0.0, 4.0, 2);
+        assert_eq!(c[0], Some((-1.0, 1.0)));
+        assert_eq!(c[1], Some((0.0, 0.5)));
+        // Under `CURVE` frames a column it is the curve, not min/max.
+        assert_eq!(columns(&d, 0, 1.0, 2.0, 1)[0].map(|(lo, hi)| lo == hi), Some(true));
         // On a sample the curve passes through it.
         let c = columns(&d, 0, 1.0, 0.25, 5);
         assert!((c[0].unwrap().0 - 1.0).abs() < 1e-6);
