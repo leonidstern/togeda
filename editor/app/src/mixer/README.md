@@ -13,8 +13,8 @@ The root view owns both and does three things:
 3. **Rebuild the snapshot** on `MixEvent::Solo`, `MixEvent::Launch` and `DocEvent::Changed`
    (`cx.subscribe(&mix, ...)`): build the `SnapshotInput` as today, then
    `mix.update(cx, |m, _| playback::apply(m, &song, &mut input))`, then `snapshot::build(&input)` and send it.
-   `MixEvent::Live { id }` comes while a fader, pan or send drag is held: send the live value (`mix.live[id]`) if
-   the app link gets a live-mix message; the doc write comes on release.
+   `MixEvent::Live { id }` comes while a fader, pan or send drag is held: main.rs `live_to_app` sends the held value
+   to the app (`nativeLive`, linear, the snapshot track's index); the doc write comes on release and resends.
 
 Launch pieces are made 90 s ahead; `set_transport` emits `MixEvent::Launch` again when they run low, so step 3 keeps
 them coming. Warped and MIDI launched clips are listed in `Built::gaps` for now.

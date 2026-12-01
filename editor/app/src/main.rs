@@ -25,7 +25,7 @@ use gpui_timeline::edit::{self, DragSpec, EditDoc, Hit, Plan, Zone};
 use gpui_timeline::kit;
 use gpui_timeline::panels::side::Kind as SideKind;
 use gpui_timeline::panels::{BrowserPanel, DevicePanel, Doc, DocEvent, Library, SidePanel};
-use gpui_timeline::mixer::{Mix, MixEvent, playback};
+use gpui_timeline::mixer::{self, Mix, MixEvent, playback};
 use gpui_timeline::session::{self, Live, Opened};
 use gpui_timeline::session_view::SessionView;
 use project::{Peaks, Project};
@@ -69,7 +69,13 @@ pub struct Overlay {
     pub sel: HashSet<String>,
     /// (track row, start, length) in beats.
     pub ghosts: Vec<(usize, f64, f64)>,
+    /// Each track's volume (dB) and pan as this person hears them now (a held knob included), for the header knobs.
+    pub mix: HashMap<String, (f64, f64)>,
 }
+
+/// A volume or pan knob held on a track header: the track, which knob, its value (0..1) and the pointer's y at the start.
+#[derive(Clone)]
+struct KnobDrag { id: String, pan: bool, v0: f32, y0: f32, moved: bool }
 
 /// A pointer drag on a clip: where it began and where it is.
 struct Drag {
@@ -121,9 +127,51 @@ struct Timeline {
     /// This person's mix (solo, launches, meters) and what of it goes into the snapshot.
     mix: Entity<Mix>,
     patch: playback::Patch,
+    knob: Option<KnobDrag>,
 }
 
 impl Timeline {
+    /// A press on a track header: the volume or pan knob starts a drag (double-click resets it, one Undo step).
+    fn header_down(&mut self, x: f32, y: f32, dbl: bool, cx: &mut Context<Self>) -> bool {
+        let Some(doc) = self.doc.clone() else { return false };
+        let row = ((y - RULER_H + self.view.y_px) / TRACK_H).floor();
+        let Some(t) = (row >= 0.0).then(|| self.data.project.tracks.get(row as usize)).flatten() else { return false };
+        let top = RULER_H + row * TRACK_H - self.view.y_px;
+        let (vol, pan) = draw::header_knobs(0.0, top);
+        let inside = |r: (f32, f32, f32, f32)| x >= r.0 && x < r.0 + r.2 + 40.0 && y >= r.1 && y < r.1 + r.3;
+        let is_pan = if inside(pan) { true } else if inside(vol) { false } else { return false };
+        let song = doc.read(cx).song.clone();
+        if dbl {
+            if is_pan { mixer::write_pan(&doc, &t.id, 0.0, cx) } else { mixer::write_volume(&doc, &t.id, 0.0, cx) }
+            return true;
+        }
+        let m = self.mix.read(cx);
+        let v0 = if is_pan { (m.pan(&song, &t.id) + 1.0) / 2.0 } else { mixer::values::db_to_pos(m.volume(&song, &t.id)) } as f32;
+        self.knob = Some(KnobDrag { id: t.id.clone(), pan: is_pan, v0, y0: y, moved: false });
+        true
+    }
+    fn knob_key(k: &KnobDrag) -> String { if k.pan { format!("pan:{}", k.id) } else { k.id.clone() } }
+    fn knob_value(k: &KnobDrag, y: f32, fine: bool) -> f64 {
+        let v = gpui_timeline::kit::knob::drag(k.v0, k.y0 - y, fine) as f64;
+        if k.pan { v * 2.0 - 1.0 } else { mixer::values::pos_to_db(v) }
+    }
+    fn knob_move(&mut self, y: f32, fine: bool, cx: &mut Context<Self>) {
+        let Some(k) = self.knob.as_mut() else { return };
+        k.moved = true;
+        let k = k.clone();
+        let v = Self::knob_value(&k, y, fine);
+        self.mix.update(cx, |m, cx| m.set_live(&Self::knob_key(&k), Some(v), cx));
+    }
+    /// Release: the held value is written (one Undo step) and the live value goes.
+    fn knob_up(&mut self, cx: &mut Context<Self>) {
+        let (Some(k), Some(doc)) = (self.knob.take(), self.doc.clone()) else { return };
+        let key = Self::knob_key(&k);
+        let v = self.mix.read(cx).live.get(&key).copied();
+        if let Some(v) = v.filter(|_| k.moved) {
+            if k.pan { mixer::write_pan(&doc, &k.id, v, cx) } else { mixer::write_volume(&doc, &k.id, v, cx) }
+        }
+        self.mix.update(cx, |m, cx| m.set_live(&key, None, cx));
+    }
     fn live(&self) -> Option<Arc<Live>> {
         self.shared.live.lock().unwrap().clone()
     }
@@ -193,8 +241,9 @@ impl Timeline {
     }
     /// Solo or launches changed: send the snapshot with this person's mix (nothing is saved: none of it is shared).
     fn on_mix(&mut self, mix: Entity<Mix>, ev: &MixEvent, cx: &mut Context<Self>) {
-        if matches!(ev, MixEvent::Live { .. }) {
-            return; // no live-mix message to the app yet: the doc write on release resends
+        if let MixEvent::Live { id } = ev {
+            self.live_to_app(&mix, id, cx); // heard from the next block; the doc write on release resends
+            return;
         }
         let Some(doc) = self.doc.clone() else { return };
         let (song, tl) = { let d = doc.read(cx); (d.song.clone(), d.edit.timeline()) };
@@ -206,14 +255,47 @@ impl Timeline {
             }
         }
     }
+    /// A fader, pan or send under a held drag, to the app as it moves (engine.ts `live`, bridge `nativeLive`):
+    /// keys are a track id or "master" (volume, dB), "pan:<id>" and "send:<id>:<return>" (dB).
+    fn live_to_app(&mut self, mix: &Entity<Mix>, key: &str, cx: &mut Context<Self>) {
+        let (Some(l), Some(doc)) = (self.live(), self.doc.clone()) else { return };
+        let song = doc.read(cx).song.clone();
+        let m = mix.read(cx);
+        let gain = |db: f64| if db <= -144.0 { 0.0 } else { 10f64.powf(db / 20.0) };
+        let index = |id: &str| session::snapshot_track_ids(&song, &self.data.project).iter().position(|t| t == id).map(|i| i as i32);
+        let sent = if let Some(id) = key.strip_prefix("pan:") {
+            index(id).map(|i| l.live(i, 1, m.pan(&song, id)))
+        } else if let Some(rest) = key.strip_prefix("send:") {
+            rest.split_once(':').and_then(|(id, ret)| {
+                let r = song.returns.iter().position(|x| x.id == ret)? as u32;
+                Some(l.live(index(id)?, 2 + r, gain(m.send(&song, id, ret).0)))
+            })
+        } else if key == mixer::MAIN_ID || song.main.as_ref().is_some_and(|x| x.id == key) {
+            Some(l.live(-1, 0, gain(m.volume(&song, key))))
+        } else {
+            index(key).map(|i| l.live(i, 0, gain(m.volume(&song, key))))
+        };
+        if let Some(Err(e)) = sent { *self.shared.status.lock().unwrap() = format!("Live mix not sent: {e}"); }
+    }
     /// Hands the Mix the app's transport and, with `meters`, its levels (each frame while the Session View shows).
     fn feed_mix(&mut self, meters: bool, cx: &mut Context<Self>) {
-        let (Some(l), Some(doc)) = (self.live(), self.doc.clone()) else { return };
+        let Some(doc) = self.doc.clone() else { return };
+        let Some(l) = self.live() else {
+            // No app: the playhead stands where the timeline put it (Scene to Arrangement goes there).
+            let song = doc.read(cx).song.clone();
+            let pos = song.tempo.as_ref().map_or(self.stopped_at * 60.0 / song.bpm.max(1.0) * song.rate, |m| m.frame_at(self.stopped_at * project::PPQ));
+            self.mix.update(cx, |m, cx| if m.transport.pos != pos || m.transport.playing {
+                m.set_transport(playback::transport(false, pos, song.rate, &song), cx);
+            });
+            return;
+        };
         let song = doc.read(cx).song.clone();
         let t = l.transport();
         let ids: Vec<String> = if meters { session::snapshot_track_ids(&song, &self.data.project) } else { vec![] };
         let peaks = if meters { l.meters.lock().unwrap().clone() } else { vec![] };
+        let pairs = l.interface_pairs.load(std::sync::atomic::Ordering::Relaxed);
         self.mix.update(cx, |m, cx| {
+            m.interface_pairs = pairs;
             m.set_transport(playback::transport(t.playing, t.pos, l.rate as f64, &song), cx);
             if meters {
                 m.set_meters(playback::meters(&ids, &peaks));
@@ -311,8 +393,13 @@ impl Timeline {
             }
         }
     }
-    fn overlay(&self) -> Overlay {
-        let mut ov = Overlay { sel: self.sel.iter().cloned().collect(), ghosts: vec![] };
+    fn overlay(&self, cx: &App) -> Overlay {
+        let mut ov = Overlay { sel: self.sel.iter().cloned().collect(), ..Default::default() };
+        if let Some(doc) = &self.doc {
+            let song = doc.read(cx).song.clone();
+            let m = self.mix.read(cx);
+            ov.mix = self.data.project.tracks.iter().map(|t| (t.id.clone(), (m.volume(&song, &t.id), m.pan(&song, &t.id)))).collect();
+        }
         if let Some(d) = self.drag.as_ref().filter(|d| d.moved && !matches!(d.hit.zone, Zone::Body)) {
             let spec = self.spec(d);
             let p = edit::plan(&self.data.project, &spec);
@@ -382,7 +469,7 @@ impl Render for Timeline {
         }
 
         let data = self.data.clone();
-        let ov = self.overlay();
+        let ov = self.overlay(cx);
         let view = self.view;
         let name = data.project.name.clone();
         let info = format!(
@@ -455,6 +542,11 @@ impl Render for Timeline {
                                 let beat = this.view.x_beats + ((x - HEADER_W) as f64) / this.view.ppb;
                                 this.relocate(beat.max(0.0));
                             }
+                            if y >= RULER_H && x < HEADER_W && this.header_down(x, y, ev.click_count >= 2, cx) {
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                                return;
+                            }
                             if y >= RULER_H && x >= HEADER_W {
                                 this.mouse_down(x, y, ev.modifiers.shift, ev.modifiers.alt, !ev.modifiers.platform, cx);
                             }
@@ -463,6 +555,11 @@ impl Render for Timeline {
                         }),
                     )
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                        if this.knob.is_some() && ev.pressed_button == Some(MouseButton::Left) {
+                            let (_, oy, _, _) = this.area.get();
+                            this.knob_move(f32::from(ev.position.y) - oy, ev.modifiers.shift, cx);
+                            cx.notify();
+                        }
                         if this.drag.is_some() {
                             let (ox, oy, _, _) = this.area.get();
                             this.mouse_move(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, ev.modifiers.alt, !ev.modifiers.platform);
@@ -470,10 +567,12 @@ impl Render for Timeline {
                         }
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        this.knob_up(cx);
                         this.mouse_up(cx);
                         cx.notify();
                     }))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        this.knob_up(cx);
                         this.mouse_up(cx);
                         cx.notify();
                     }))
@@ -539,7 +638,8 @@ impl Shell {
     fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let mix = self.mix.clone();
-        let view = self.session.get_or_insert_with(|| cx.new(|cx| SessionView::new(doc, mix, cx))).clone();
+        let peaks = self.timeline.read(cx).data.peaks.clone();
+        let view = self.session.get_or_insert_with(|| cx.new(|cx| { let mut v = SessionView::new(doc, mix, cx); v.set_peaks(peaks); v })).clone();
         self.in_session = !self.in_session;
         let f = if self.in_session { view.read(cx).focus_handle().clone() } else { self.timeline.read(cx).focus.clone() };
         window.focus(&f, cx);
@@ -816,6 +916,7 @@ fn main() -> anyhow::Result<()> {
                             mix.clone()
                         },
                         patch: Default::default(),
+                        knob: None,
                     }
                 });
                 let focus = timeline.read(cx).focus.clone();

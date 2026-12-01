@@ -116,6 +116,24 @@ pub struct Drops {
     pub disk: f64,
 }
 
+/// An audio interface the app sees (messages.ts hwDevice).
+#[derive(Clone, Debug, Deserialize, PartialEq, Default)]
+pub struct HwDevice {
+    pub id: String,
+    pub name: String,
+    pub ins: u32,
+    pub outs: u32,
+}
+impl ServerMsg {
+    /// The interface's input pairs to offer as Inputs (inputs.ts interfacePairs): the open interface's, else the
+    /// picked one's (or the first), at most 16.
+    pub fn input_pairs(&self) -> Option<u32> {
+        let ServerMsg::HwStatus { devices, picked, device, .. } = self else { return None };
+        let d = device.as_ref().or_else(|| devices.iter().find(|d| &d.id == picked)).or(devices.first());
+        Some((d.map_or(0, |d| d.ins) / 2).min(16))
+    }
+}
+
 /// Messages from the app. A kind this client has no type for is [`ServerMsg::Unknown`] with the raw JSON.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(tag = "t", rename_all = "camelCase")]
@@ -300,6 +318,18 @@ pub enum ServerMsg {
         #[serde(default)]
         progress: Option<Value>,
     },
+    /// The audio interface (Settings › Audio, the Hardware Interface): devices with their input and output counts,
+    /// the one picked, and the open one (`device`, with its buffer) while Native plays through it.
+    HwStatus {
+        #[serde(default)]
+        devices: Vec<HwDevice>,
+        #[serde(default)]
+        picked: String,
+        #[serde(default)]
+        open: bool,
+        #[serde(default)]
+        device: Option<HwDevice>,
+    },
     /// A kind (or a shape) this client doesn't type yet: the raw message.
     #[serde(skip)]
     Unknown(Value),
@@ -470,6 +500,8 @@ pub enum ClientMsg {
     NativeLoop { on: bool, start: i64, end: i64 },
     /// A fader (0), pan (1) or send (2 + r) dragged; `i` -1 is Main.
     NativeLive { i: i32, what: u32, v: f64 },
+    /// Asks for the audio interface's state ([`ServerMsg::HwStatus`]).
+    HwStatus,
     NativeFocus { tracks: Vec<String> },
     NativeMono { on: bool },
     NativeLoudReset,
@@ -478,5 +510,16 @@ pub enum ClientMsg {
 impl ClientMsg {
     pub fn to_text(&self) -> String {
         serde_json::to_string(self).expect("messages serialize")
+    }
+}
+
+#[cfg(test)]
+mod hw_tests {
+    use super::*;
+    #[test]
+    fn interface_pairs() {
+        let m = ServerMsg::parse(r#"{"t":"hwStatus","devices":[{"id":"a","name":"Mac","ins":2,"outs":2},{"id":"b","name":"UAD","ins":8,"outs":8}],"picked":"b","open":false,"mac":"x","midi":[]}"#).unwrap();
+        assert_eq!(m.input_pairs(), Some(4));
+        assert_eq!(ClientMsg::HwStatus.to_text(), r#"{"t":"hwStatus"}"#);
     }
 }
