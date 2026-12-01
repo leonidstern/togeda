@@ -20,6 +20,12 @@ The editor's own code is in the library: `crates/app/src/main.rs` only calls `gp
 `open.rs`: reading a project and `--check`; `timeline_edit.rs`: selected time, clipboard, the insert line; `run.rs`: arguments and start; `draw.rs`, `bench.rs`, `native.rs`,
 `native_menus.rs`). Tests and other binaries reach the same code through the library.
 
+What needs no window is in `crates/editor_core` (no GPUI in its dependencies, so it builds and tests on Linux too):
+`session`, `edit`, `ranges`, `samples`, `import`, `prefs`, `timefmt`, `fixture`, and the geometry and edit plans of
+`lanes`, `roll`, `session_view`, `mixer::values` and `panels::timecode`. `crates/app` re-exports each under its old
+path (`gpui_timeline::edit`, `crate::lanes::geo`), so callers did not change. New logic that draws nothing goes there;
+a module that imports `gpui` stays in `crates/app`.
+
 ## Helper processes
 
 Both are started by the engine and live in `Togeda.app/Contents/Helpers/` (laid out by `crates/app/macos/bundle.sh`):
@@ -38,7 +44,8 @@ One Cargo workspace at the root (`Cargo.toml`, one `Cargo.lock`, one `rust-toolc
 
 | Path | Package | What | Depends on |
 |---|---|---|---|
-| `crates/app` | `gpui-timeline` | The GPUI editor; binary `gpui-timeline`, tool `mkproject` | project, sync, applink, snapshot, video; optional engine and macshell |
+| `crates/app` | `gpui-timeline` | The GPUI editor; binary `gpui-timeline`, tool `mkproject` | editor_core, project, sync, applink, snapshot, video; optional engine and macshell |
+| `crates/editor_core` | `togeda-editor-core` | The editor without GPUI: opening a project for the engine, clip edits and save jobs, selected time, lane, piano roll and Session View geometry, mixer values, timecode | project, applink, snapshot |
 | `crates/project` | `togeda-project` | Reads and edits a `.togeda` (Loro) in plain Rust, same rules as `web/src/arrange/model.ts` | none of ours |
 | `crates/snapshot` | `togeda-snapshot` | Writes the engine's ESN1 snapshot from a project | project, applink |
 | `crates/wire` | `togeda-wire` | The relay protocol defined once: PROTOCOL, frame types, refusal reasons, frame layout; no dependencies; also a path dependency of `services/` (its Dockerfile copies it) | none |
@@ -98,7 +105,7 @@ In the editor (`crates/app/src/picture.rs`, `picture_mount.rs`), as the guide's 
 The timeline zooms in as far as the web's (`clampZoom`): 16 px a sample at 48 kHz, or 4000 px a bar when that is
 deeper (`samples::max_ppb`). Its waveforms come from each file's peaks (`project::Peaks`, finest 64 frames a peak)
 until a pixel covers less than half the finest peak; then they come from the file's own samples, read from the app's
-media store (`Media::pcm`) in chunks of 65,536 frames for the part on screen (`crates/app/src/samples.rs`, the
+media store (`Media::pcm`) in chunks of 65,536 frames for the part on screen (`crates/editor_core/src/samples.rs`, the
 newest 64 chunks kept). A frame asks for what it lacks and draws the peaks stretched meanwhile; the window fetches
 after the frame and redraws as each chunk arrives. A pixel with a sample or more draws its lowest to highest sample;
 past that, the curve the samples play (Lanczos-windowed sinc, as canvas.ts `sampleAt`) filled to the center line.
@@ -110,7 +117,7 @@ inside it from beats in f64.
 `crates/app/src/info.rs` is the web's info bar (InfoBar.tsx, info.ts): an `Info` global holds the words, and the bar,
 its own view, redraws only when they change. The timeline writes what the pointer is over (`Over`, `words`) and the
 drag in progress (`drag_words`) on each pointer move; a control gets words with `info::tip(element, words)`, the
-web's `data-info`. Positions read as bar.beat.sixteenth through the tempo map (`crates/app/src/timefmt.rs`).
+web's `data-info`. Positions read as bar.beat.sixteenth through the tempo map (`crates/editor_core/src/timefmt.rs`).
 
 ## Design tokens
 
