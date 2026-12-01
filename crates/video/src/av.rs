@@ -24,6 +24,8 @@ unsafe extern "C" {
     fn tv_seek(h: *mut c_void, t: f64);
     fn tv_read(h: *mut c_void, t: f64, rgba: *mut u8, cap: usize, w: *mut u32, hgt: *mut u32, err: *mut c_char, cap_err: usize) -> i32;
     fn tv_close(h: *mut c_void);
+    fn tv_playable_copy(src: *const c_char, dir: *const c_char, out: *mut c_char, outcap: usize, progress: *mut f64, err: *mut c_char, cap: usize) -> i32;
+    fn tv_export_sound(src: *const c_char, dst: *const c_char, err: *mut c_char, cap: usize) -> i32;
     fn tv_write_jpeg(path: *const c_char, rgba: *const u8, w: u32, h: u32, quality: f64, err: *mut c_char, cap: usize) -> i32;
 }
 
@@ -35,6 +37,34 @@ pub fn write_jpeg(path: &Path, f: &Frame, quality: f64) -> Result<()> {
     let c = CString::new(path.to_str().ok_or_else(|| Error::Open("path is not valid UTF-8".into()))?).map_err(|_| Error::Open("path has a NUL".into()))?;
     let mut err = [0u8; 256];
     let rc = unsafe { tv_write_jpeg(c.as_ptr(), f.rgba.as_ptr(), f.width, f.height, quality, err.as_mut_ptr() as *mut c_char, err.len()) };
+    if rc != 0 {
+        return Err(Error::Decode(message(&err)));
+    }
+    Ok(())
+}
+
+fn cpath(p: &Path) -> Result<CString> {
+    CString::new(p.to_str().ok_or_else(|| Error::Open("path is not valid UTF-8".into()))?).map_err(|_| Error::Open("path has a NUL".into()))
+}
+
+/// Make Playable Copy: an H.264 `.mov` of `src` (same frames, same timecode) into `dir`; returns its path. Blocks until
+/// done, so call it off the window's thread. `progress` gets 0..1 about ten times a second (`f64` bits).
+pub fn make_playable_copy(src: &Path, dir: &Path, progress: &std::sync::atomic::AtomicU64) -> Result<std::path::PathBuf> {
+    let (s, d) = (cpath(src)?, cpath(dir)?);
+    let (mut out, mut err) = ([0u8; 2048], [0u8; 512]);
+    // The shim writes an f64; an AtomicU64 holds the same eight bytes.
+    let rc = unsafe { tv_playable_copy(s.as_ptr(), d.as_ptr(), out.as_mut_ptr() as *mut c_char, out.len(), progress.as_ptr() as *mut f64, err.as_mut_ptr() as *mut c_char, err.len()) };
+    if rc != 0 {
+        return Err(Error::Decode(message(&err)));
+    }
+    Ok(std::path::PathBuf::from(message(&out)))
+}
+
+/// The video's own sound as a 24-bit WAV at `dst` (the guide audio). Blocks until done.
+pub fn export_sound(src: &Path, dst: &Path) -> Result<()> {
+    let (s, d) = (cpath(src)?, cpath(dst)?);
+    let mut err = [0u8; 512];
+    let rc = unsafe { tv_export_sound(s.as_ptr(), d.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len()) };
     if rc != 0 {
         return Err(Error::Decode(message(&err)));
     }

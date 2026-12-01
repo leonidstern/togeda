@@ -67,6 +67,8 @@ pub enum PictureEvent {
     AddPin { spot: Spot, body: String, secs: f64 },
     MovePin { id: String, spot: Spot },
     CheckPop,
+    /// The last play's late frames: the playhead to where it began (seconds of the project).
+    GoTo(f64),
 }
 
 /// A pointer held on the picture: a new pin being placed, or one of yours being moved.
@@ -97,12 +99,14 @@ pub struct PictureModel {
     cache: FrameCache<Ready>,
     /// Where the picture's first frame sits on the project's timeline, seconds.
     pub offset: f64,
+    /// This person's Offset for You, seconds: the picture they see is shown this much later (never moves an edit).
+    pub shift: f64,
 }
 
 impl PictureModel {
     pub fn new(source: Box<dyn FrameSource>, offset_secs: f64) -> Self {
         // A second of frames at 24 fps, 6 decoded ahead; a 4K frame is 33 MB, so the app may lower the ring there.
-        PictureModel { cache: FrameCache::with_map(source, 24, 6, ready), offset: offset_secs }
+        PictureModel { cache: FrameCache::with_map(source, 24, 6, ready), offset: offset_secs, shift: 0.0 }
     }
     pub fn info(&self) -> &Info {
         self.cache.info()
@@ -110,7 +114,7 @@ impl PictureModel {
     /// The project's clock in seconds (the app's `nativeState` position divided by the engine rate) to a look.
     pub fn at(&self, project_secs: f64, playing: bool) -> Look {
         let info = self.cache.info();
-        let t = project_secs - self.offset;
+        let t = project_secs - self.offset - self.shift;
         let idx = info.index_at(t);
         match self.cache.want(t, playing) {
             Some(s) => Look { aspect: s.value.width as f32 / s.value.height as f32, image: Some(s.value.image.clone()), index: s.index, exact: s.exact, timecode: info.timecode(idx) },
@@ -138,12 +142,23 @@ pub struct PictureView {
     /// Whether the project has head pops, and what the last check found.
     has_pops: bool,
     pop: Option<PopCheck>,
+    /// This person's picture settings (offset, overlay, window size), kept per computer.
+    person: Person,
+    /// The picture fills the editor (View › Full Screen Picture).
+    full: bool,
+    /// The play going on: where it began, the frames that came late so far and the last one counted.
+    run: Option<(f64, i64, i64)>,
+    /// The last play's late frames and where it began (seconds of the project), for the bar's line.
+    pass: Option<(i64, f64)>,
     _subs: Vec<Subscription>,
 }
+
+use editor_core::picture_edit::Person;
 
 /// Makes the view. The caller keeps the entity, puts it in its layout and feeds it the clock.
 pub fn mount(cx: &mut App, source: Box<dyn FrameSource>, offset_secs: f64) -> Entity<PictureView> {
     cx.new(|cx| {
+        let person = Person::load();
         let field = cx.new(|cx| TextField::new("Comment on this spot…", cx));
         let subs = vec![cx.subscribe(&field, |this: &mut PictureView, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit(_) => this.send(cx),
@@ -151,7 +166,7 @@ pub fn mount(cx: &mut App, source: Box<dyn FrameSource>, offset_secs: f64) -> En
             FieldEvent::Changed(_) => {}
         })];
         PictureView {
-            model: PictureModel::new(source, offset_secs),
+            model: { let mut m = PictureModel::new(source, offset_secs); m.shift = person.offset / m.info().fps.max(1.0); m },
             pos: offset_secs,
             playing: false,
             pins: Vec::new(),
@@ -162,6 +177,10 @@ pub fn mount(cx: &mut App, source: Box<dyn FrameSource>, offset_secs: f64) -> En
             frame: Rc::new(Cell::new(Bounds::default())),
             has_pops: false,
             pop: None,
+            person,
+            full: false,
+            run: None,
+            pass: None,
             _subs: subs,
         }
     })
@@ -189,6 +208,10 @@ pub fn moved_spot(s: Spot, dx: f32, dy: f32) -> Spot {
 
 impl PictureView {
     pub fn set_position(&mut self, project_secs: f64, playing: bool, cx: &mut Context<Self>) {
+        if playing != self.playing {
+            if playing { self.run = Some((project_secs, 0, -1)); }
+            else if let Some((from, late, _)) = self.run.take() { self.pass = Some((late, from)); }
+        }
         if project_secs != self.pos || playing != self.playing {
             self.pos = project_secs;
             self.playing = playing;
@@ -218,6 +241,20 @@ impl PictureView {
     pub fn model(&self) -> &PictureModel {
         &self.model
     }
+    pub fn person(&self) -> &Person { &self.person }
+    /// Changes this person's settings, keeps them and shows them (Offset for You moves only the picture they see).
+    pub fn set_person(&mut self, p: Person, cx: &mut Context<Self>) {
+        self.model.shift = p.offset / self.model.info().fps.max(1.0);
+        p.save();
+        self.person = p;
+        cx.notify();
+    }
+    /// Where the picture's first frame plays (seconds of the project): Spot Video moves it.
+    pub fn set_at(&mut self, secs: f64, cx: &mut Context<Self>) { if (self.model.offset - secs).abs() > 1e-9 { self.model.offset = secs; cx.notify(); } }
+    pub fn full(&self) -> bool { self.full }
+    pub fn set_full(&mut self, on: bool, cx: &mut Context<Self>) { if self.full != on { self.full = on; cx.notify(); } }
+    /// The play's late frames ended with the last stop: how many, and where it began (seconds of the project).
+    pub fn last_pass(&self) -> Option<(i64, f64)> { self.pass }
     pub fn pinning(&self) -> bool {
         self.pinning
     }
@@ -336,6 +373,13 @@ fn pin_element(id: SharedString, n: Option<usize>, s: Spot, lit: bool, dot: bool
 impl Render for PictureView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = self.model.at(self.pos, self.playing);
+        // A frame the decoder hadn't ready while playing is one the person saw late (counted once per frame).
+        if let (Some((_, late, last)), false) = (self.run.as_mut(), look.exact)
+            && *last != look.index
+        {
+            *last = look.index;
+            *late += 1;
+        }
         if !look.exact && look.image.is_some() || look.image.is_none() && self.model.error().is_none() {
             window.request_animation_frame(); // the decoder is still on its way: look again next frame
         }
@@ -370,20 +414,17 @@ impl Render for PictureView {
         } else if let Some((s, _, _)) = self.draft.filter(|d| d.1 == look.index) {
             frame = frame.child(pin_element("pin-new".into(), Some(new_n), s, true, false));
         }
-        frame = frame.child(
-            div()
-                .absolute()
-                .left(theme::sp(2.))
-                .bottom(theme::sp(2.))
-                .px(theme::sp(1.5))
-                .py(theme::sp(0.5))
-                .rounded(px(theme::R2))
-                .bg(theme::ca(theme::EDGE, 0.6))
-                .text_color(theme::c(theme::WHITE))
-                .text_size(px(theme::T_BASE))
-                .font_weight(FontWeight::MEDIUM)
-                .child(tc),
-        );
+        // This person's timecode overlay (video.ts Overlay): on or off, top or bottom, the type's size as a share of the
+        // picture's height, and the box behind it.
+        let ov = self.person.overlay.clone();
+        if ov.on {
+            let h = f32::from(self.frame.get().size.height);
+            let size = if h > 40.0 { (h * ov.size.pct() / 100.0).max(theme::T_SM) } else { theme::T_BASE };
+            let mut badge = div().absolute().left(theme::sp(2.)).px(theme::sp(1.5)).py(theme::sp(0.5)).rounded(px(theme::R2))
+                .bg(theme::ca(theme::EDGE, (ov.box_pct / 100.0) as f32)).text_color(theme::c(theme::WHITE)).text_size(px(size)).font_weight(FontWeight::MEDIUM).child(tc);
+            badge = if ov.top { badge.top(theme::sp(2.)) } else { badge.bottom(theme::sp(2.)) };
+            frame = frame.child(badge);
+        }
         if let Some(e) = self.model.error() {
             frame = frame.child(div().absolute().top(theme::sp(2.)).left(theme::sp(2.)).text_color(theme::c(theme::WARNING)).text_size(px(theme::T_SM)).child(SharedString::from(e)));
         }
@@ -406,8 +447,18 @@ impl Render for PictureView {
                 let me = me.clone();
                 move |_, _, cx| me.update(cx, |v, cx| v.toggle_pin(cx))
             }));
+        bar = bar.child(Push::new("picture-full", if self.full { "Exit Full Screen" } else { "Full Screen" }).small().tone(if self.full { Tone::Lit } else { Tone::Plain }).on_click({
+            let me = me.clone();
+            move |_, _, cx| me.update(cx, |v, cx| v.set_full(!v.full, cx))
+        }));
         if self.pinning && self.draft.is_none() {
             bar = bar.child(div().text_color(theme::c(theme::FG_2)).child("Click a spot on the picture or drag over a box."));
+        }
+        // After a play that fell behind: how many frames came late and where it began (a click goes there).
+        if let Some((late, from)) = self.pass.filter(|p| p.0 > 0 && !self.playing) {
+            bar = bar.child(div().id("picture-late").cursor_pointer().text_color(theme::c(theme::WARNING))
+                .child(SharedString::from(format!("{late} frame{} came late in the last play, from {}", if late == 1 { "" } else { "s" }, self.model.info().timecode(self.model.info().index_at((from - self.model.offset - self.model.shift).max(0.0))))))
+                .on_click(cx.listener(|this, _, _, cx| if let Some((_, from)) = this.pass { cx.emit(PictureEvent::GoTo(from)); })));
         }
         if self.has_pops {
             let (text, col) = match &self.pop {
