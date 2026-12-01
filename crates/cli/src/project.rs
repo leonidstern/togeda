@@ -102,26 +102,10 @@ pub fn window_has(own: &Path) -> bool {
 
 // ---------- locks ----------
 
-/// One writer at a time: `<file>.lock`, made with O_EXCL; one older than 60 s is a crashed run's and is taken over.
-pub struct FileLock(PathBuf);
-impl Drop for FileLock { fn drop(&mut self) { let _ = fs::remove_file(&self.0); } }
+pub use togeda_project::file::FileLock;
+/// One writer at a time: `<file>.lock` (shared with the window), see `togeda_project::file::lock`.
 pub fn with_lock(file: &Path) -> Result<FileLock> {
-    let lock = PathBuf::from(format!("{}.lock", file.display()));
-    let until = now_ms() + 30_000.0;
-    loop {
-        match fs::OpenOptions::new().write(true).create_new(true).open(&lock) {
-            Ok(_) => return Ok(FileLock(lock)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if let Ok(m) = fs::metadata(&lock) {
-                    let age = m.modified().ok().and_then(|t| t.elapsed().ok()).map_or(0.0, |d| d.as_secs_f64() * 1000.0);
-                    if age > 60_000.0 { let _ = fs::remove_file(&lock); continue; }
-                }
-                if now_ms() > until { bail!("{} is being written by another run ({}); try again", basename(file), basename(&lock)); }
-                std::thread::sleep(Duration::from_millis(15 + (now_ms() as u64 % 30)));
-            }
-            Err(e) => return Err(e.into()),
-        }
-    }
+    togeda_project::file::lock(file, |f, l| format!("{} is being written by another run ({}); try again", basename(f), basename(l)))
 }
 /// The run lock a write command holds from open to save (`<file>.run.lock`, the process id in it).
 pub fn run_lock(file: &Path) -> Result<FileLock> {
@@ -129,7 +113,7 @@ pub fn run_lock(file: &Path) -> Result<FileLock> {
     let until = now_ms() + 60_000.0;
     loop {
         match fs::OpenOptions::new().write(true).create_new(true).open(&lock) {
-            Ok(mut f) => { use std::io::Write; let _ = write!(f, "{}", std::process::id()); return Ok(FileLock(lock)); }
+            Ok(mut f) => { use std::io::Write; let _ = write!(f, "{}", std::process::id()); return Ok(FileLock::own(lock)); }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 let mut stale = false;
                 match fs::read_to_string(&lock).ok().and_then(|s| s.trim().parse::<i32>().ok()) {

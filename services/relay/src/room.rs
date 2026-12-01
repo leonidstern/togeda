@@ -546,7 +546,7 @@ impl Room {
     }
 
     fn reject(&self, conn: u64, seq: u32, reason: Reason) {
-        let mut body = vec![reason as u8];
+        let mut body = vec![reason.to_u8()];
         body.extend_from_slice(&self.doc.oplog_vv().encode());
         self.send(conn, frame(REJECT, seq, &body));
     }

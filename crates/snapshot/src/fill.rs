@@ -3,7 +3,7 @@
 //! `Built::gaps`). Where a line says "as the TypeScript", the order of operations is kept so the floats match.
 
 use crate::input::*;
-use crate::tempo::{js_round, TempoMap, PPQ};
+use crate::tempo::{js_round, PPQ};
 use crate::writer::SnapshotWriter;
 use std::collections::HashMap;
 
@@ -48,7 +48,7 @@ impl Sources<'_> {
 pub fn build(inp: &SnapshotInput) -> Built {
     let mut gaps: Vec<String> = vec![];
     let mut sw = SnapshotWriter::new();
-    let map = TempoMap::new(inp.bpm, &inp.tempo, inp.rate);
+    let map = crate::tempo::map(inp.bpm, &inp.tempo, inp.rate);
     let ticks_to_frames = |t: f64| js_round(map.frame_at(t));
     let rate = inp.rate;
     let fpt = (60.0 / 120.0 / PPQ) * rate; // a MIDI clip's source frames per tick

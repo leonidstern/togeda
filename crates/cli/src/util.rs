@@ -2,7 +2,7 @@
 use std::path::{Component, Path, PathBuf};
 
 pub fn now_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64) }
-pub fn js_round(x: f64) -> f64 { (x + 0.5).floor() }
+pub use togeda_project::util::js_round;
 
 /// `x.toFixed(d)`: the exact binary value rounded half up (Rust's `{:.d}` rounds half to even), "-0.0" never.
 pub fn to_fixed(x: f64, d: usize) -> String {
@@ -100,7 +100,7 @@ pub fn uuid() -> String {
     format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
 }
 pub fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
-pub fn sha256_hex(b: &[u8]) -> String { use sha2::{Digest, Sha256}; hex(&Sha256::digest(b)) }
+pub use togeda_project::audio::sha256_hex;
 
 /// JavaScript's `Number(text)`: trimmed, "" is 0, 0x/0o/0b prefixes, else a decimal; NaN when it isn't a number.
 pub fn js_number(t: &str) -> f64 {

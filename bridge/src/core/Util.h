@@ -97,5 +97,7 @@ double processCpuMs();
 // milliseconds since start: the part of the bridge's CPU that isn't plug-ins.
 void addNetCpuMs(double ms);
 double netCpuMs();
+// SHA-256 of `data` in lowercase hex.
+std::string sha256Hex(const std::string& data);
 
 }  // namespace bridge

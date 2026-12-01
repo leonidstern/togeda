@@ -7,7 +7,6 @@
 // same thread goes on where it left off.
 import { inApp } from "../app";
 import type { BridgeClient } from "./bridge/client";
-import { flushSongFolder } from "./songFolder";
 import { appState } from "../appState";
 
 let bridge: BridgeClient | null = null;
@@ -49,7 +48,7 @@ export async function askAgent(project: string, thread: string, text: string): P
   failed.delete(thread);
   changed();
   try {
-    await flushSongFolder();
+    await (await import("./songFolder")).flushSongFolder(); // the Mac app only: a browser never asks
     await bridge.agentAsk(project, thread, text, sessions()[thread]);
   } catch (e) {
     working.delete(thread);

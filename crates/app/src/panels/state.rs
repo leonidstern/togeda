@@ -31,6 +31,9 @@ pub struct Doc {
     /// The account or local name writes go out as.
     pub user: String,
     pub selected_track: Option<String>,
+    /// More than one selected track (Cmd- or Shift-click on headers or column heads; the page's `st.trackSel`): empty
+    /// when one or none is. Edits that go to every selected track read `selected_tracks()`.
+    pub track_sel: Vec<String>,
     /// Tracks this person hid (the Tracks list), never shared.
     pub hidden: BTreeSet<String>,
     /// Agent edits this person kept (their cards go away); per session.
@@ -47,7 +50,7 @@ impl EventEmitter<DocEvent> for Doc {}
 impl Doc {
     pub fn new(edit: EditDoc, user: String) -> Doc {
         let song = edit.song();
-        Doc { edit, song, user, selected_track: None, hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, last_step: None }
+        Doc { edit, song, user, selected_track: None, track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, last_step: None }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -155,11 +158,27 @@ impl Doc {
         self.song = self.edit.song();
     }
     pub fn select_track(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if !self.track_sel.is_empty() { self.track_sel.clear(); cx.notify(); }
         if self.selected_track != id {
             self.selected_track = id.clone();
             cx.emit(DocEvent::Selected(id));
             cx.notify();
         }
+    }
+    /// Several tracks at once (the first is the selected one); one id is the same as `select_track`.
+    pub fn select_tracks(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        if ids.len() <= 1 { return self.select_track(ids.into_iter().next(), cx); }
+        let first = ids[0].clone();
+        self.track_sel = ids;
+        if self.selected_track.as_deref() != Some(first.as_str()) {
+            self.selected_track = Some(first.clone());
+            cx.emit(DocEvent::Selected(Some(first)));
+        }
+        cx.notify();
+    }
+    /// Every selected track, in the order they were picked.
+    pub fn selected_tracks(&self) -> Vec<String> {
+        if !self.track_sel.is_empty() { self.track_sel.clone() } else { self.selected_track.iter().cloned().collect() }
     }
     /// The project's folder (Audio Files, Bounced Files and Alternatives live here).
     pub fn folder(&self) -> PathBuf {
