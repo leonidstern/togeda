@@ -10,7 +10,7 @@ pub mod timecode;
 #[cfg(target_os = "macos")]
 pub mod av;
 #[cfg(target_os = "macos")]
-pub use av::{AvSource, write_jpeg};
+pub use av::{AvSource, export_sound, make_playable_copy, write_jpeg};
 pub use cache::{FrameCache, Shown};
 pub use fake::FakeSource;
 
@@ -101,4 +101,14 @@ pub fn open_native(path: &Path) -> Result<Box<dyn FrameSource>> {
 #[cfg(not(target_os = "macos"))]
 pub fn open_native(_: &Path) -> Result<Box<dyn FrameSource>> {
     Err(Error::Unsupported("native picture decoding is built for macOS only"))
+}
+
+/// Make Playable Copy and the guide audio read the file with AVFoundation: a Mac only.
+#[cfg(not(target_os = "macos"))]
+pub fn make_playable_copy(_: &Path, _: &Path, _: &std::sync::atomic::AtomicU64) -> Result<std::path::PathBuf> {
+    Err(Error::Unsupported("Make Playable Copy is built for macOS only"))
+}
+#[cfg(not(target_os = "macos"))]
+pub fn export_sound(_: &Path, _: &Path) -> Result<()> {
+    Err(Error::Unsupported("reading a video's sound is built for macOS only"))
 }

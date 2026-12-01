@@ -85,16 +85,15 @@ pub fn hit(px: f32, py: f32, n: usize) -> Option<(usize, bool)> {
     Some((i, px - X < NAME_X))
 }
 
-/// The buttons above the headers (Headers.tsx `topButton`): "+ Audio" and "+ MIDI" in the corner left of the ruler.
-/// The web's "+ Video" has no native picture flow yet, so the track count stands where it would.
+/// The buttons above the headers (Headers.tsx `topButton`): "+ Audio", "+ MIDI" and "+ Video" in the corner left of the ruler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Add { Audio, Midi }
+pub enum Add { Audio, Midi, Video }
 pub const ADD_X: f32 = 10.0;
 pub const ADD_Y: f32 = 10.0;
 pub const ADD_W: f32 = 56.0;
 pub const ADD_H: f32 = 22.0;
 pub const ADD_GAP: f32 = 4.0;
-pub const ADD: [(Add, &str); 2] = [(Add::Audio, "+ Audio"), (Add::Midi, "+ MIDI")];
+pub const ADD: [(Add, &str); 3] = [(Add::Audio, "+ Audio"), (Add::Midi, "+ MIDI"), (Add::Video, "+ Video")];
 
 /// A button's rectangle (x, y, w, h) in a corner whose top-left is (x, y).
 pub fn add_rect(x: f32, y: f32, i: usize) -> (f32, f32, f32, f32) { (x + ADD_X + i as f32 * (ADD_W + ADD_GAP), y + ADD_Y, ADD_W, ADD_H) }
@@ -104,6 +103,7 @@ pub fn add_words(a: Add) -> &'static str {
     match a {
         Add::Audio => "New Audio Track: for recordings and audio files",
         Add::Midi => "New MIDI Track: for notes, the piano roll and an instrument plug-in (Cmd+Option+Shift+T)",
+        Add::Video => "Add Video: the cut to score to (.mp4, .mov, .m4v), played in the picture window",
     }
 }
 
@@ -119,6 +119,7 @@ mod tests {
         use super::*;
         assert_eq!(add_at(ADD_X + 3.0, ADD_Y + 3.0), Some(Add::Audio));
         assert_eq!(add_at(ADD_X + ADD_W + ADD_GAP + 3.0, ADD_Y + 3.0), Some(Add::Midi));
+        assert_eq!(add_at(ADD_X + 2.0 * (ADD_W + ADD_GAP) + 3.0, ADD_Y + 3.0), Some(Add::Video));
         assert_eq!(add_at(ADD_X + ADD_W + 1.0, ADD_Y + 3.0), None); // the gap
         assert_eq!(add_at(ADD_X + 3.0, 2.0), None);
     }

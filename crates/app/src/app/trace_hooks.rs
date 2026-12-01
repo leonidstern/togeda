@@ -35,6 +35,9 @@ macro_rules! every_action {
     NudgeLeft, NudgeRight, DeleteTime, InsertSilence, SelectAll, Deselect, ToggleSessionView, FadeIn, FadeOut,
     DeleteFades, ClipGainUp, ClipGainDown, ShowTakes, ShowOverview, ShowTempoTrack, ShowPlanRow, CopyToMain,
     LoopPlayback, SetLoopStart, SetLoopEnd, NextCut, PreviousCut, NextComment, PreviousComment, Export, Share,
+    AddVideo, NewCut, SpotVideo, PictureOffset, PictureTimecode, LockPicture, AddPops, CheckPops, CutSections, GuideAudio,
+    PlayableCopy, DeletePicture, ShowPictureWindow, PictureFullScreen, PictureOverlay, PictureQuarter, PictureHalf, PictureActual,
+    PictureDouble,
     ProjectSettings, SaveVersion, ImportTracks, ImportAudio, SaveAsNewProject, ShowInFinder, CloseWindow,
     Alternatives, NewAlternative, UseAsMain, BringTracksToMain, LockToThisMac, UnlockFromThisMac,
     CopyLinkForAgent, RenameAlternative, DeleteAlternative, Consolidate, RenderWithPlugin, NewMidiTrack,
@@ -84,6 +87,7 @@ pub fn sheet_name(v: &gpui::AnyView) -> &'static str {
     else if v.clone().downcast::<ExportSheet>().is_ok() { "Export" }
     else if v.clone().downcast::<SettingsSheet>().is_ok() { "Project Settings" }
     else if v.clone().downcast::<FeedbackSheet>().is_ok() { "Send Feedback" }
+    else if v.clone().downcast::<crate::panels::picture_ask::AskSheet>().is_ok() { "Picture" }
     else if v.clone().downcast::<crate::panels::app_settings::AppSettings>().is_ok() { "Settings" }
     else { "sheet" }
 }

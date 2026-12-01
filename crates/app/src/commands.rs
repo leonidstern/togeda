@@ -100,6 +100,28 @@ actions!(
         /// Option+Shift+. and ,: the picture's next and previous cut mark.
         NextCut,
         PreviousCut,
+        /// File › Import Video… (and the corner's + Video): a video from the Finder becomes the picture, or a new cut.
+        AddVideo,
+        /// File › Picture ▸: the picture's own setup (web pictureEdit.ts menu).
+        NewCut,
+        SpotVideo,
+        PictureOffset,
+        PictureTimecode,
+        LockPicture,
+        AddPops,
+        CheckPops,
+        CutSections,
+        GuideAudio,
+        PlayableCopy,
+        DeletePicture,
+        /// View: Cmd+9 / Option+V the picture window, its size, full screen and the timecode overlay.
+        ShowPictureWindow,
+        PictureFullScreen,
+        PictureOverlay,
+        PictureQuarter,
+        PictureHalf,
+        PictureActual,
+        PictureDouble,
         /// Control+Option+. and ,: the next and previous comment's place (its bars selected, stopped, its card open).
         NextComment,
         PreviousComment,
@@ -425,6 +447,26 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Set Loop End", menu: "Transport", place: Place::Timeline, keys: same(&["o"]), action: || Box::new(SetLoopEnd), line: false },
     Command { name: "Next Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-."]), action: || Box::new(NextCut), line: true },
     Command { name: "Previous Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-,"]), action: || Box::new(PreviousCut), line: false },
+    // The picture (web pictureEdit.ts): File › Import Video… and File › Picture ▸, View's picture window and its sizes.
+    Command { name: "Import Video…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(AddVideo), line: false },
+    Command { name: "Picture ▸ Add New Cut…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(NewCut), line: false },
+    Command { name: "Picture ▸ Spot Video…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SpotVideo), line: false },
+    Command { name: "Picture ▸ Offset for You…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(PictureOffset), line: false },
+    Command { name: "Picture ▸ Set Picture Timecode…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(PictureTimecode), line: false },
+    Command { name: "Picture ▸ Lock Picture", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(LockPicture), line: false },
+    Command { name: "Picture ▸ Add Head and Tail Pops…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(AddPops), line: false },
+    Command { name: "Picture ▸ Check 2-Pop Sync", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(CheckPops), line: false },
+    Command { name: "Picture ▸ Sections from Cut Marks", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(CutSections), line: false },
+    Command { name: "Picture ▸ Add Guide Audio from Video", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(GuideAudio), line: false },
+    Command { name: "Picture ▸ Make Playable Copy…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(PlayableCopy), line: false },
+    Command { name: "Picture ▸ Delete Picture Track…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(DeletePicture), line: false },
+    Command { name: "Show Picture Window", menu: "View", place: Place::Editor, keys: [&["cmd-9", "alt-v"], &["cmd-9", "alt-v"], &["cmd-9"]], action: || Box::new(ShowPictureWindow), line: true },
+    Command { name: "Picture Size ▸ Quarter Size", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(PictureQuarter), line: false },
+    Command { name: "Picture Size ▸ Half Size", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(PictureHalf), line: false },
+    Command { name: "Picture Size ▸ Actual Size", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(PictureActual), line: false },
+    Command { name: "Picture Size ▸ Double Size", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(PictureDouble), line: false },
+    Command { name: "Full Screen Picture", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(PictureFullScreen), line: false },
+    Command { name: "Timecode Overlay", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(PictureOverlay), line: false },
     // Pro Tools' memory-location recall (Leo 2026-10-29): Control+Option on a Mac, the same in every key set.
     Command { name: "Go to Next Comment", menu: "Transport", place: Place::Editor, keys: same(&["ctrl-alt-."]), action: || Box::new(NextComment), line: true },
     Command { name: "Go to Previous Comment", menu: "Transport", place: Place::Editor, keys: same(&["ctrl-alt-,"]), action: || Box::new(PreviousComment), line: false },
@@ -552,7 +594,18 @@ pub fn menus_for(st: &MenuState) -> Vec<Menu> {
                 "Make Inactive" if st.inactive => label = "Make Active".into(),
                 _ => {}
             }
-            items.push(MenuItem::Action { name: label.into(), action: (c.action)(), os_action: None, checked: st.checked.contains(&c.name), disabled });
+            let item = MenuItem::Action { name: label.clone().into(), action: (c.action)(), os_action: None, checked: st.checked.contains(&c.name), disabled };
+            // "Picture ▸ Spot Video…": the words before the arrow name a submenu of this menu (made at its first item).
+            match c.name.split_once(" ▸ ") {
+                Some((sub, rest)) => {
+                    let item = MenuItem::Action { name: rest.to_string().into(), action: (c.action)(), os_action: None, checked: st.checked.contains(&c.name), disabled };
+                    match items.iter_mut().find_map(|i| match i { MenuItem::Submenu(m) if m.name.as_ref() == sub => Some(m), _ => None }) {
+                        Some(m) => m.items.push(item),
+                        None => items.push(MenuItem::submenu(Menu { name: sub.to_string().into(), items: vec![item], disabled: false })),
+                    }
+                }
+                None => items.push(item),
+            }
         }
         if name == "Clip" {
             items.push(MenuItem::separator());
@@ -600,7 +653,9 @@ mod tests {
         let bar = menus();
         assert_eq!(bar.iter().map(|m| m.name.to_string()).collect::<Vec<_>>(), MENUS);
         for c in COMMANDS { assert!(MENUS.contains(&c.menu), "{} sits in no menu", c.name); }
-        let items: usize = bar.iter().map(|m| m.items.iter().filter(|i| matches!(i, MenuItem::Action { .. })).count()).sum();
+        // Submenus made of "Name ▸ Item" commands count by their items.
+        let count = |items: &[MenuItem]| items.iter().map(|i| match i { MenuItem::Action { .. } => 1, MenuItem::Submenu(m) if m.name.as_ref().ends_with("Color") => 0, MenuItem::Submenu(m) => m.items.len(), _ => 0 }).sum::<usize>();
+        let items: usize = bar.iter().map(|m| count(&m.items)).sum();
         assert_eq!(items, COMMANDS.len());
     }
 

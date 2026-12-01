@@ -10,6 +10,17 @@ use togeda_video::{Frame, FrameSource, Info};
 
 const VIDEO_EXT: &[&str] = &["mov", "mp4", "m4v", "mxf"];
 
+/// Opens a picture file for the window: AVFoundation on a Mac. Elsewhere (screenshots and tests on Linux) the env
+/// `TOGEDA_FAKE_PICTURE=<w>x<h>@<fps>x<frames>` stands in with generated frames, whatever the file is.
+pub fn open_source(path: &Path) -> togeda_video::Result<Box<dyn FrameSource>> {
+    #[cfg(not(target_os = "macos"))]
+    if let Ok(spec) = std::env::var("TOGEDA_FAKE_PICTURE") {
+        let n: Vec<f64> = spec.split(['x', '@']).filter_map(|p| p.parse().ok()).collect();
+        if let [w, h, fps, frames] = n[..] { return Ok(Box::new(togeda_video::FakeSource::new(w as u32, h as u32, fps, frames as i64))); }
+    }
+    togeda_video::open_native(path)
+}
+
 /// The picture file in `<folder>/Picture/`: the one named like the project's video, else the newest video there.
 pub fn find_picture(folder: &Path, video_name: Option<&str>) -> Option<PathBuf> {
     let dir = folder.join("Picture");
