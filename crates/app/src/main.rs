@@ -226,6 +226,8 @@ struct Timeline {
     picture_song: (usize, usize),
     /// Counts 2-pop checks, so only the newest one's result shows.
     pop_check: u64,
+    /// The head pop (seconds) the last check read: a moved pop checks again.
+    pop_at: Option<f64>,
 }
 
 impl Timeline {
@@ -292,12 +294,13 @@ impl Timeline {
                         self.picture = Some(pv);
                         self.picture_path = Some(path);
                         self.picture_song = (0, 0);
-                        self.check_pop(cx); // the 2-pop line is there when the picture opens (pictureEdit.ts checks after Add Pops)
                     }
                     Err(e) => { self.picture_on = false; status(format!("Can't open the picture: {e}")); }
                 },
             }
         }
+        // The 2-pop line each time the picture shows (pictureEdit.ts checks after Add Pops).
+        if self.picture_on { self.check_pop(cx); }
         cx.notify();
     }
     /// Feeds the picture the clock, and its pins when the doc changed (called each render while it shows).
@@ -312,14 +315,17 @@ impl Timeline {
             let pins = (at != self.picture_song).then(|| {
                 self.picture_song = at;
                 let p = pv.read(cx);
-                (pm::pins_of(&d.song, &d.editor().threads(), p.model().info(), p.model().offset, &d.user), pm::head_pop_secs(&d.song).is_some())
+                (pm::pins_of(&d.song, &d.editor().threads(), p.model().info(), p.model().offset, &d.user), pm::head_pop_secs(&d.song))
             });
             (secs, pins)
         };
+        let pop_moved = pins.as_ref().is_some_and(|(_, pop)| pop.is_some() && *pop != self.pop_at);
+        if pins.as_ref().is_some_and(|(_, pop)| pop.is_none()) { self.pop_at = None; } // no pop, no line; a pop put back checks again
         pv.update(cx, |p, cx| {
             p.set_position(secs, playing, cx);
-            if let Some((pins, pops)) = pins { p.set_pins(pins, cx); p.set_has_pops(pops, cx); }
+            if let Some((pins, pop)) = pins { p.set_pins(pins, cx); p.set_has_pops(pop.is_some(), cx); }
         });
+        if pop_moved { self.check_pop(cx); } // the line never speaks for a pop that has moved
     }
     /// A pin placed, moved, or the 2-pop line clicked in the picture.
     fn on_picture(&mut self, ev: &PictureEvent, cx: &mut Context<Self>) {
@@ -354,6 +360,7 @@ impl Timeline {
     fn check_pop(&mut self, cx: &mut Context<Self>) {
         let (Some(pv), Some(doc), Some(path)) = (self.picture.clone(), self.doc.clone(), self.picture_path.clone()) else { return };
         let Some(pop) = pm::head_pop_secs(&doc.read(cx).song) else { return };
+        self.pop_at = Some(pop);
         let into = pop - pv.read(cx).model().offset;
         self.pop_check += 1;
         let check = self.pop_check;
@@ -766,7 +773,9 @@ impl Timeline {
         let (_, _, w, _) = self.area.get();
         let right = self.view.x_beats + (w - self.view.lanes_x()).max(0.0) as f64 / self.view.ppb;
         if beat < self.view.x_beats || beat > right - 1.0 {
-            self.view.x_beats = (beat - 2.0).max(-BEATS_PER_BAR);
+            // A little room before it, never more than a quarter of the view (zoomed in, 2 beats can be all of it).
+            let lead = (0.25 * (right - self.view.x_beats)).min(2.0);
+            self.view.x_beats = (beat - lead).max(-BEATS_PER_BAR);
         }
     }
     /// `x` and `y` are in the canvas (its top-left corner is 0, 0; the ruler is its top strip).
@@ -1565,6 +1574,7 @@ fn main() -> anyhow::Result<()> {
                         picture_sub: None,
                         picture_song: (0, 0),
                         pop_check: 0,
+                        pop_at: None,
                         launch_first: 0,
                         launch_drag: None,
                         lanes,
