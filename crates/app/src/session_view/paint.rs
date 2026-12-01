@@ -11,6 +11,8 @@ use std::collections::{BTreeSet, HashMap};
 pub struct ColView {
     pub id: String, pub name: String, pub label: String, pub color: u32, pub ret: bool, pub holds_clips: bool,
     pub mute: bool, pub safe: bool, pub off: bool, pub vca: bool, pub midi: bool,
+    /// Record Enable's dot shows (an audio track with clips, not MIDI).
+    pub can_arm: bool,
     pub volume: f64, pub pan: f64,
     /// Each return's send: dB and pre-fader.
     pub sends: Vec<(f64, bool)>,
@@ -48,6 +50,8 @@ pub struct Frame {
     pub overriding: bool,
     pub launch_q: String,
     pub editable: bool,
+    /// Record Enable's track, and Main's Mono and Bypass, for me.
+    pub armed: Option<String>, pub mono: bool, pub bypass: bool,
     /// For blinking: seconds since the view opened.
     pub t: f32,
 }
@@ -330,8 +334,21 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
     let pan = col.is_some_and(|c| !c.vca);
     let vol = col.map_or(f.main_volume, |c| c.volume);
     let meter = f.meters.get(id).copied().unwrap_or((0.0, 0.0));
-    for (b, part) in strip_parts(r, compact, col.is_some(), io, sends, pan) {
+    let arm = col.is_some_and(|c| c.can_arm);
+    for (b, part) in strip_parts(r, compact, col.is_some(), io, sends, pan, arm) {
         match part {
+            Part::Arm => {
+                let on = f.armed.as_deref() == Some(id);
+                toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::DANGER } else { theme::FILL_3_SOLID }), None);
+                let d = 8.0;
+                let dot = R::new(b.x + (b.w - d) / 2.0, b.y + (b.h - d) / 2.0, d, d);
+                window.paint_quad(gpui::quad(rb(dot, ox, oy), gpui::Corners::all(theme::round(d)), theme::c(if on { theme::FG } else { theme::DANGER }), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
+            }
+            Part::Mono | Part::Bypass => {
+                let (on, txt) = if part == Part::Mono { (f.mono, "Mono") } else { (f.bypass, "Bypass") };
+                toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), None);
+                label(window, cx, txt, b, ox, oy, theme::T_XS, if on { theme::WHITE } else { theme::FG }, TextAlign::Center, true);
+            }
             Part::Input => menu_box(window, cx, b, ox, oy, &col.unwrap().input, "In"),
             Part::Output => menu_box(window, cx, b, ox, oy, &col.unwrap().output, "Out"),
             Part::Send(i) => {

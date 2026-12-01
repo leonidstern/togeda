@@ -4,6 +4,7 @@
 //! shared switches. Where the web acts on the selected tracks when the clicked one is among them, so do these.
 use super::{Timeline, HEADER_W};
 use crate::header::{self, Head, Hit};
+use crate::mixer;
 use crate::kit::field::{FieldEvent, TextField};
 use crate::kit::menu::MenuItem;
 use gpui::{prelude::*, px, App, Context, Entity, WeakEntity, Window};
@@ -37,6 +38,9 @@ impl Timeline {
             protect: t.protect.as_ref().and_then(|p| p["name"].as_str()).map(str::to_string),
             armed: self.mix.read(cx).armed.as_deref() == Some(id),
             can_arm: project::edit::holds_clips(Some(t)) && !t.midi,
+            label: (doc.read(cx).song.tracks.iter().position(|x| x.id == id).unwrap_or(0) + 1).to_string(),
+            mute: t.mute,
+            solo: self.mix.read(cx).solo.contains(id),
         }
     }
     /// Where a header's chips start, as last painted (none before the first paint).
@@ -47,16 +51,45 @@ impl Timeline {
     }
 
     /// A press on a header's name (double-click renames) or Record Enable button. True when it was one of them.
-    pub(super) fn head_press(&mut self, x: f32, y: f32, dbl: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn head_press(&mut self, x: f32, y: f32, dbl: bool, alt: bool, cmd: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(row) = self.track_row(y) else { return false };
         let t = &self.data.project.tracks[row];
         let (id, folded) = (t.id.clone(), !t.lanes.is_empty());
         let top = self.row_top(row);
         match header::hit(&self.head_of(&id, cx), x, y - top, if folded { 22.0 } else { 12.0 }, self.chips_x(&id)) {
             Some(Hit::Arm) => { self.arm_track(&id, cx); true }
+            Some(Hit::Mute) => { self.mute_track(&id, alt, cx); true }
+            Some(Hit::Solo) => { self.solo_track(&id, alt, cmd, cx); true }
             Some(Hit::Name) if dbl => { self.rename_track(&id, window, cx); true }
             _ => false,
         }
+    }
+
+    /// The track's number (Live's activator): mutes or unmutes it for everyone, with the selected tracks and the mix
+    /// group it is linked to; Option-click does every track.
+    fn mute_track(&mut self, id: &str, alt: bool, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return };
+        let (mute, name) = (!t.mute, t.name.clone());
+        let ids: Vec<String> = if alt { song.tracks.iter().map(|t| t.id.clone()).collect() } else { mixer::targets(&song, id, &doc.read(cx).selected_tracks(), true) };
+        mixer::write_mute(&doc, &ids, mute, cx);
+        self.status(format!("{name} is {}.", if mute { "off (muted)" } else { "on" }));
+    }
+    /// S: solo for me only (Option-click: every track), Cmd-click Solo Safe for everyone.
+    fn solo_track(&mut self, id: &str, alt: bool, cmd: bool, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return };
+        if cmd {
+            mixer::write_solo_safe(&doc, id, !t.safe, cx);
+            return self.status(format!("Solo safe {} for {}.", if t.safe { "off" } else { "on" }, t.name));
+        }
+        let all: Vec<String> = song.tracks.iter().map(|t| t.id.clone()).collect();
+        let linked = mixer::targets(&song, id, &doc.read(cx).selected_tracks(), true);
+        let set = if alt { Some(all) } else if linked.len() > 1 { Some(linked) } else { None };
+        self.mix.update(cx, |m, cx| m.solo_tracks(id, set.as_deref(), alt, cx));
+        self.status(format!("Solo {}: for you only.", t.name));
     }
 
     /// Record Enable: this person's, one track at a time; not while a take records.

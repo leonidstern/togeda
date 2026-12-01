@@ -123,7 +123,7 @@ fn col_of(song: &Song, t: &project::types::Track, label: String, name: String, r
     let input = match t.input.as_deref() { None => "None".to_string(), Some("mic") => "Microphone".into(), Some(i) if i.starts_with("hw:") => format!("In {}", i[3..].parse::<usize>().map_or("1-2".into(), |n| format!("{}-{}", n * 2 + 1, n * 2 + 2))), Some(i) => name_of(i).unwrap_or_else(|| "None".into()) };
     ColView {
         id: t.id.clone(), name, label, color: project::PALETTE[t.color.rem_euclid(12) as usize], ret,
-        holds_clips: !ret && !t.group && !t.vca, mute: t.mute, safe: t.safe, off: t.off, vca: t.vca, midi: t.midi,
+        holds_clips: !ret && !t.group && !t.vca, can_arm: !ret && !t.group && !t.vca && !t.midi && t.kind == "audio", mute: t.mute, safe: t.safe, off: t.off, vca: t.vca, midi: t.midi,
         volume: mix.volume(song, &t.id), pan: mix.pan(song, &t.id),
         sends: song.returns.iter().map(|r| mix.send(song, &t.id, &r.id)).collect(),
         input: if t.midi { "MIDI".into() } else { input }, output,
@@ -254,6 +254,7 @@ impl SessionView {
             selected: self.sel.iter().cloned().collect(),
             focus, drop: self.drop, overriding: mix.launcher.overriding(),
             launch_q: song.session.launch_q.clone(), editable: self.editable(cx),
+            armed: mix.armed.clone(), mono: mix.mono, bypass: mix.bypass,
             t: self.opened.elapsed().as_secs_f32(),
             cols, scenes, clips, play,
         }
@@ -411,7 +412,7 @@ impl SessionView {
         let io = col.as_ref().is_some_and(|c| !c.ret && !c.vca);
         let sends = if io { song.returns.len() } else { 0 };
         let pan_on = col.as_ref().is_some_and(|c| !c.vca);
-        let parts = strip_parts(r, compact, col.is_some(), io, sends, pan_on);
+        let parts = strip_parts(r, compact, col.is_some(), io, sends, pan_on, col.as_ref().is_some_and(|c| c.can_arm));
         let Some((b, part)) = parts.into_iter().find(|(b, _)| b.contains(x, y)) else { return };
         let mix = self.mix.read(cx);
         let reset = dbl || m.alt;
@@ -473,6 +474,14 @@ impl SessionView {
                 self.menu = Some(IoMenu { what, at: (b.x + o.0, b.y + b.h + o.1 + 2.0), w: b.w.max(140.0) });
             }
             Part::Name => {}
+            Part::Arm => {
+                let on = mix.armed.as_deref() == Some(id.as_str());
+                self.mix.update(cx, |m, cx| m.set_armed((!on).then(|| id.clone()), cx));
+                let name = col.map(|c| c.name).unwrap_or_default();
+                self.info = format!("{name} is {}.", if on { "disarmed" } else { "armed: Record records on it (one track at a time)" });
+            }
+            Part::Mono => self.mix.update(cx, |m, cx| m.toggle_mono(cx)),
+            Part::Bypass => self.mix.update(cx, |m, cx| m.toggle_bypass(cx)),
         }
     }
 

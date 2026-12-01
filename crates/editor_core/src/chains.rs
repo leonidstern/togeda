@@ -30,6 +30,8 @@ pub struct Chains {
     /// None until it answers (client.ts loadPrint).
     pub prints: BTreeMap<String, Option<Vec<SlotStatus>>>,
     next_print: u64,
+    /// Bypass (Main's check, for me only): the snapshot carries no links, so every plug-in is skipped.
+    pub bypass: bool,
 }
 
 /// Why a print copy can't play, as client.ts `notUsable` says it.

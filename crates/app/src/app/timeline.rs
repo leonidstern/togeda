@@ -657,6 +657,13 @@ impl Timeline {
             self.live_to_app(&mix, id, cx); // heard from the next block; the doc write on release resends
             return;
         }
+        if matches!(ev, MixEvent::Checks) {
+            let (mono, bypass) = { let m = mix.read(cx); (m.mono, m.bypass) };
+            if let Some(l) = self.live() {
+                if let Err(e) = l.set_mono(mono).and_then(|_| l.set_bypass(bypass)) { *self.shared.status.lock().unwrap() = format!("Check not sent: {e}"); }
+            }
+            return;
+        }
         let Some(doc) = self.doc.clone() else { return };
         let (song, tl) = { let d = doc.read(cx); d.heard() };
         self.patch = mix.update(cx, |m, _| playback::Patch::of(m, &song));
@@ -964,6 +971,7 @@ impl Timeline {
         });
         ov.recording = self.recording_ov();
         ov.inserts = self.inserts_ov(cx);
+        ov.checks = { let m = self.mix.read(cx); (m.mono, m.bypass) };
         ov.main_meter = self.mix.read(cx).meters.get(mixer::MAIN_ID).map_or((0.0, 0.0), |(l, r)| (crate::kit::meter::level(*l), crate::kit::meter::level(*r)));
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
@@ -1432,7 +1440,7 @@ impl Render for Timeline {
                                 cx.notify();
                                 return;
                             }
-                            if y >= this.view.top() && x < HEADER_W && (this.head_press(x, y, ev.click_count >= 2, window, cx) || this.header_down(x, y, ev.click_count >= 2, cx)) {
+                            if y >= this.view.top() && x < HEADER_W && (this.head_press(x, y, ev.click_count >= 2, ev.modifiers.alt, ev.modifiers.platform, window, cx) || this.header_down(x, y, ev.click_count >= 2, cx)) {
                                 window.focus(&this.focus, cx);
                                 cx.notify();
                                 return;

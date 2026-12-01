@@ -368,6 +368,13 @@ impl Timeline {
         });
         if let Some(id) = id { doc.update(cx, |d, cx| d.select_track(Some(id), cx)); }
     }
+    /// New Return Track (Cmd+Option+R, Session View's + Return): at most four returns.
+    pub(crate) fn new_return(&mut self, cx: &mut Context<Self>) {
+        if self.doc.as_ref().is_some_and(|d| d.read(cx).song.returns.len() >= project::edit::MAX_RETURNS) {
+            return self.status(format!("A project has at most {} return tracks.", project::edit::MAX_RETURNS));
+        }
+        self.write("New Return Track", cx, |e| e.add_return("Return"));
+    }
     fn select_track_clips(&mut self, id: &str, cx: &mut Context<Self>) {
         let ids: Vec<String> = self.data.project.tracks.iter().filter(|t| t.id == id).flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
         self.sel.replace(ids);
