@@ -11,6 +11,12 @@ mod ops_alt;
 mod ops_core;
 mod ops_mix;
 mod ops_edit;
+mod ops_midi;
+mod ops_music;
+mod plan;
+mod check;
+mod gen;
+mod midi;
 mod ops_project;
 mod project;
 mod util;
@@ -62,7 +68,7 @@ fn help_lines() -> Vec<String> {
     let mut l = vec![NEW_LINE.to_string()];
     l.push(ops_alt::ALT_LINE.into());
     l.push(ops_alt::FOLD_LINE.into());
-    l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_project::OPS_PROJECT.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
+    l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_project::OPS_PROJECT.iter()).chain(ops_midi::OPS4.iter()).chain(ops_music::OPS5.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
     l.push("togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading".into());
     l.push("togeda agent-brief [--full]   the system prompt of an agent asked from the app or togeda tui: the rules and every command's usage (--full: the whole guide and help)".into());
@@ -213,7 +219,7 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     if cmd == "batch" { return batch(&rest, &agent, as_json, dry, &icon, &wrap); }
     if let Some(r) = ops_project::global(&cmd, &rest) { return r; } // (their text is printed as it is, --json and --dry-run or not, as in togeda.ts)
     let Some(op) = find_op(&cmd) else {
-        if ["similar", "sounds", "listen", "taste", "music", "picture", "plugins", "patterns", "library", "watch", "tui", "serve", "bounce", "fx", "process", "warm", "auto", "warp", "send", "score", "plan", "words", "check", "kit", "loop"].contains(&cmd.as_str()) {
+        if ["similar", "sounds", "listen", "taste", "music", "picture", "plugins", "patterns", "library", "watch", "tui", "serve", "bounce", "fx", "process", "warm", "auto", "warp", "send", "words", "kit", "loop"].contains(&cmd.as_str()) {
             bail!("togeda {cmd} isn't ported to the Rust CLI yet (see crates/cli/README.md)");
         }
         bail!("no command \"{cmd}\": togeda help");

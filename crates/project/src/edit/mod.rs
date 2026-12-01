@@ -26,6 +26,7 @@ mod scene2;
 mod range;
 mod template;
 mod auto2;
+pub mod notes2;
 mod clipboard;
 pub mod fx;
 
