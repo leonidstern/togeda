@@ -3,6 +3,7 @@ name = "togeda-sync"
 version = "0.1.0"
 edition = "2021"
 publish = false
+license = "LicenseRef-Proprietary"
 description = "Rust client of Togeda's relay (Loro sync, presence) and api, for the GPUI editor"
 
 [dependencies]

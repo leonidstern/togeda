@@ -1420,7 +1420,10 @@ auto-numbered split names, and pencil waveform repair.
   (`crates/*`, one Cargo.lock, one toolchain file); `cargo test` takes the default members, `crates/engine` and
   `crates/macshell` are named with -p or come with the app's `native` feature. `services/` keeps its own workspace.
   GPUI comes from Zed's repository at one commit in `[workspace.dependencies]`; only its Apache-2.0 crates may be
-  added (never Zed's GPL `ui`, `theme`, `settings`, `editor`, `rope`, `text`). docs/dev/native.md.
+  added (never Zed's GPL `ui`, `theme`, `settings`, `editor`, `rope`, `text`; `deny.toml` bans them by name and allows
+  permissive licenses only, `cargo xtask licenses`). The TypeScript model's answers are frozen as files in `crates/fixtures`, so
+  `cargo test` needs no Node (Leo 2026-12-01, "do recs" 9 and 11 of the native map); `cargo xtask` lists the chores.
+  docs/dev/native.md.
 - Never stretch or scan plug-ins on a real-time or main thread.
 - Real-time code is marked `DAW_NONBLOCKING` (engine/include/daw/rt.h, Leo 2026-12-01, "do recs" 1-4 on the
   C++ features page): Clang 20+ builds with `-Wfunction-effects` flag a lock, allocation or wait inside it; a new

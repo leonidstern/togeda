@@ -71,6 +71,8 @@ jobs:
             editor:
               - *all
               - crates/**
+              - tooling/**
+              - .cargo/**
               - Cargo.toml
               - Cargo.lock
               - rust-toolchain.toml
@@ -118,14 +120,7 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      # The editor tests open a project the TypeScript model makes.
-      - run: pnpm install --frozen-lockfile
-      - run: node crates/project/parity/make-projects.mjs
+      # No Node: the TypeScript model's answers are checked in (crates/fixtures/README.md).
       - run: command -v rustup >/dev/null || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
       # rust-toolchain.toml pins the version; rustup installs it on first use.
       - run: rustup show active-toolchain || rustup toolchain install

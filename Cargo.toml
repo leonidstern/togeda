@@ -2,8 +2,8 @@
 # services/ keeps its own workspace (Railway builds it alone) and web/ is pnpm's.
 [workspace]
 resolver = "3"
-members = ["crates/*"]
-# What plain `cargo build` and `cargo test` take. `engine` builds bridge/ with CMake and `macshell` needs swiftc:
+members = ["crates/*", "tooling/xtask"]
+# What plain `cargo build` and `cargo test` take (tooling/xtask is a member, not a default). `engine` builds bridge/ with CMake and `macshell` needs swiftc:
 # name them (-p togeda-engine) or build the app with --features native.
 default-members = [
   "crates/app", "crates/applink", "crates/cli", "crates/project",

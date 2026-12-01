@@ -84,15 +84,31 @@ cargo build --release -p gpui-timeline --features native   # the app with the en
 crates/app/macos/bundle.sh                          # Togeda.app, with helpers and Sparkle
 ```
 
-Some tests compare with the TypeScript model: run `pnpm install` and
-`node crates/project/parity/make-projects.mjs` first (it writes `crates/fixtures/parity/`, which git ignores).
-CI runs the `editor` job when `crates/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or
+`cargo test` needs no Node: the TypeScript model's answers are checked in under `crates/fixtures/` (parity
+projects, golden dumps, edit, merge and undo results; [crates/fixtures/README.md](../../crates/fixtures/README.md)).
+CI runs the `editor` job when `crates/**`, `tooling/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or
 `design/tokens.json` change. It tests every default member but the app, and the app's library on a Mac only (GPUI
 needs system libraries on Linux).
 
+## Chores
+
+`cargo xtask` (`tooling/xtask`, std only, a workspace member but not a default one) lists them:
+
+| Command | What |
+|---|---|
+| `cargo xtask fixtures` | `pnpm install`, then the Node generators: parity projects and the golden files. Review and commit the diff |
+| `cargo xtask tokens [--check]` | `node design/tokens.mjs`; `--check` fails when theme.rs or theme.css was edited by hand |
+| `cargo xtask licenses` | `cargo deny check licenses bans` with `deny.toml`, for the app workspace and `services/` |
+| `cargo xtask bundle [--dev]` | `crates/app/macos/bundle.sh` (macOS only) |
+| `cargo xtask ci` | what CI's `editor` job runs: tests of the default members |
+
+`deny.toml` allows permissive licenses only and bans Zed's GPL crates (`ui`, `theme`, `settings`, `editor`, `rope`,
+`text`, ...) coming from the zed repository. Our own crates are `LicenseRef-Proprietary` with `publish = false`.
+
 ## What is still web or Node
 
-- The parity harnesses in `crates/*/parity` (Node): they run the page's own code and compare with the Rust crates.
+- The parity generators in `crates/*/parity` (Node): they run the page's own code and write the frozen answers in
+  `crates/fixtures` and `crates/snapshot/parity/out`. Tests only read those files; Node is needed to regenerate them.
 - The Node `togeda` command line in `web/scripts/headless` (101 commands) against 38 in `crates/cli`. Agents use the
   Node one until the Rust one catches up (`crates/cli/README.md` lists what works).
 - The browser's listen and review pages in `web/`.

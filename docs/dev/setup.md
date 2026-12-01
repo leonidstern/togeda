@@ -225,7 +225,9 @@ cargo build --release -p gpui-timeline --features native   # the app with engine
 crates/app/macos/bundle.sh                                 # Togeda.app
 ```
 
-Parity tests with the TypeScript model need `pnpm install` and `node crates/project/parity/make-projects.mjs` first.
+`cargo test` needs no Node: the TypeScript model's answers are checked in (`crates/fixtures/README.md`).
+Chores: `cargo xtask` lists them (`fixtures` regenerates the answers with Node, `tokens --check`, `licenses` runs
+cargo-deny, `bundle [--dev]`, `ci`; see native.md "Chores").
 
 ## Pages
 
