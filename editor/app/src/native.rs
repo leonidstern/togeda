@@ -48,8 +48,19 @@ pub fn start_engine(app_data: &Path, no_window: bool) -> Native {
 }
 
 /// Inside `application().run`, before any window: the Mac shell and where files and links go.
-pub fn in_app(native: &Native, _cx: &mut App) {
+pub fn in_app(native: &Native, cx: &mut App) {
     mac::launch();
+    // The menu bar, Dock menu and Apple's standard keys (native_menus.rs); a project opened from them goes to the
+    // engine as a Finder file does.
+    let engine = native.engine.clone();
+    crate::native_menus::install(
+        cx,
+        Arc::new(move |path| {
+            if let Some(e) = engine.lock().unwrap().as_ref() {
+                e.offer_file(&path);
+            }
+        }),
+    );
     if let Some(dir) = std::env::var_os("HOME").map(|h| Path::new(&h).join("Library/Application Support/DAW Bridge")) {
         mac::start_watchdog(&dir, 4.0);
     }

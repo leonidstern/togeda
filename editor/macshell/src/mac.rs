@@ -26,6 +26,12 @@ mod sys {
         pub fn togeda_shell_window_place_name(ctx: *mut c_void, out: Str);
         pub fn togeda_shell_about();
         pub fn togeda_shell_start_watchdog(data_dir: *const c_char, seconds: f64);
+        pub fn togeda_shell_updates_start() -> i32;
+        pub fn togeda_shell_check_for_updates() -> i32;
+        pub fn togeda_shell_menus_set();
+        pub fn togeda_shell_bring_all_to_front();
+        pub fn togeda_shell_open_at_login() -> i32;
+        pub fn togeda_shell_set_open_at_login(on: i32) -> i32;
     }
 }
 
@@ -215,4 +221,65 @@ pub fn start_watchdog(data_dir: &Path, seconds: f64) {
     }
     #[cfg(not(target_os = "macos"))]
     let _ = (data_dir, seconds);
+}
+
+/// Starts Sparkle when the app bundle has it and its public key; false in development builds (no updater).
+pub fn updates_start() -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        return sys::togeda_shell_updates_start() != 0;
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+/// Togeda > Check for Updates…: Sparkle's own window. False without an updater.
+pub fn check_for_updates() -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        return sys::togeda_shell_check_for_updates() != 0;
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+/// Call after each `cx.set_menus`: "Window" and "Help" become the Mac's Window menu (its window list) and Help
+/// menu (the system's search field).
+pub fn menus_set() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        sys::togeda_shell_menus_set()
+    }
+}
+
+/// Window > Bring All to Front.
+pub fn bring_all_to_front() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        sys::togeda_shell_bring_all_to_front()
+    }
+}
+
+/// Open at Login (the system's login items): Some(on), or None where the Mac can't (before macOS 13, or no Mac).
+pub fn open_at_login() -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        let v = sys::togeda_shell_open_at_login();
+        return (v >= 0).then_some(v == 1);
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+/// Turns Open at Login on or off; true when it took.
+pub fn set_open_at_login(on: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        return sys::togeda_shell_set_open_at_login(on as i32) != 0;
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = on;
+        false
+    }
 }
