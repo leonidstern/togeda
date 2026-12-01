@@ -17,6 +17,8 @@ fn song(o: &Open) -> std::rc::Rc<Song> { o.ed.song() }
 const RATE: f64 = 48000.0;
 
 pub const OPS5: &[Op] = &[
+    Op { name: "offer", usage: "offer <project> <#clip | track/plug-in | kit track/pad> [files… | freesound:<id>…] [--cut <file>@<from s>-<to s>]… [--patch <name>]… [--preset <name>]… [--state <file>]… [--now] [--name <name>]… [--why <words>]… [--bars <a>-<b>] [--no-match] [--replace] | --list | --keep <n|name> | --clear", write: true,
+        help: "sounds to try in one place, without copies (Leo 2026-11-30, sound options): other audio for a clip (files, Freesound sounds by id, cuts from a take; it keeps its place, length, fades and bars), other files for a kit's pad, or other settings for a plug-in (Omnisphere patches, its own presets, a settings file, --now for what it plays now). Nothing heard changes: the person steps through them with ‹ › while playing (the Clip View, the kit's pad strip, the plug-in card's Claude list) and keeps one. Clip and pad sounds are measured and play at the original's loudness (--no-match: as they are). Up to 8 a place; --name and --why go with the sounds in order; --bars says where to listen. --list shows them, --keep puts one in (as Keep does), --clear takes them off (what plays stays). Use this instead of new tracks, scenes or project copies for a choice of sound", run: crate::ops_offer::offer },
     Op { name: "score", usage: "score <project> --file score.json [--keep] [--no-tidy] | score <project> [--chords \"1=Fmaj9 3=Bbmaj9 4=Am7\" | \"F Bb Am Gm C\"] [--energy \"1=2 3=4 5-8=build 9=9 22=2\"] [--cues 1.75s,4.25s=land | picture] [--add-cues …] [--cue-track] [--clear]", write: true,
         help: "--file: a score file an agent writes as the composer (parts with bar patterns, notes at beats, seconds or cue names, chords voiced by name, swing and velocity per part, rests; generators only where asked: fills, ghosts, vary, feel, takes) rendered into MIDI clips, one per part's track (--keep leaves what's there); a part's group puts its track in that group track (closed), and with no groups asked and 8 or more tracks the tracks that share a name are grouped by themselves (--no-tidy leaves them); its chords, sections and cues become the plan. Without --file, the score plan every generator follows: chords by bar (7ths, 9ths, sus, slash), an energy level 0-10 by bar (or a build between two), and cue hits in seconds (or the picture's cuts); kept in the project; --cue-track writes the cues as notes on a muted Cues track to see on the timeline; check tests the project against it", run: score },
     Op { name: "plan", usage: "plan <project> [--vibe \"Verse=dark, dry\"] [--mark \"9=hats in\" | \"9=\"] [--tension \"1=2 9=4 17-24=build 25=8\"] [--phrase 4|8|16|32] [--means \"dark=1-8\"] [--lock 33-40]", write: true,
@@ -40,7 +42,7 @@ pub const OPS5: &[Op] = &[
 fn sp(a: &Args, k: &str) -> Option<String> { a.flags.get(k).cloned().flatten() }
 
 /// togeda.ts barLines(o, songEnd(o)).length - 1: the bars up to the end of the last unmuted clip.
-fn song_bars(s: &Song) -> usize {
+pub fn song_bars(s: &Song) -> usize {
     let map = s.tempo.as_ref().expect("tempo map");
     let end = s.clips.iter().filter(|c| !c.mute && c.lane.is_none()).map(|c| map.frame_at(c.end_tick)).fold(0.0, f64::max);
     for b in 0..2000 { if map.frame_at(map.tick_of_bar(b as f64)) >= end { return b; } }

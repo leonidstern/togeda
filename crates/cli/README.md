@@ -59,6 +59,22 @@ Writes behave as in `togeda.ts`:
 - tests/mac_ports.rs: `split --hits` with a stand-in togeda-render (`TOGEDA_RENDER_REAL=<path>` also runs a real one),
   `comments --frames` on a movie ffmpeg makes (macOS with ffmpeg; skipped otherwise).
 
+## Commands that hear (src/ops_ear.rs)
+
+- `match-groove <project> <reference audio> [--at <bar>]` and `match-groove <project> --like <profile> [--keep]`:
+  the reference is read by `togeda-render music <file>` (same lookup as `split --hits`), then `matchReference` (drums
+  and bass against the reference's groove and bassline, step chances, timing against its template, the bars most
+  different) runs in Rust. `--like` reads the taste folder's profile (`TOGEDA_TASTE_DIR`, else ~/.togeda/taste), a
+  played link's kept numbers (sha1 of its `played:` key) or `music` of a file; `--keep` saves the groove template
+  into the project (meta `grooves`, newest 32). Nothing is kept in ~/.togeda/cache/analysis.
+- `words <project>`: the examples, the sections' vibe words and the taste folder's words.json are read here and
+  the "nothing new to hear" answers match Node. When an example is new or a section's vibe word has examples, Node
+  bounces the project dry and measures it (`ear`, transitions, region features): that step is not ported, the
+  command stops with "isn't ported" and writes nothing (it needs `bounce`).
+- Tests: parity steps `match-groove` and `words` use `parity/fake-render.sh` (a stand-in togeda-render, since
+  togeda-render needs a CMake build that fetches libraries); tests/ear.rs runs the same stand-in (or a real one
+  named by `TOGEDA_RENDER_REAL`).
+
 ## Parity
 
 `parity/run.mjs` makes a fixture with the Node CLI (tracks, audio clips, a tempo map with ramps and a 3/4 bar,
@@ -92,8 +108,12 @@ tracks; credits in the Notes and Credits.txt), `tidy` (`--dry`, and the groups; 
 through togeda-render, so without `--no-kit` it is refused when there is a kit to make). A score file's keys are read
 in JSON.parse's order (`json::JsKeys`), not serde_json's sorted one: parts, cues and bar overrides keep the file's order.
 
-Next in line: `offer` (its places, clip audio and pad files need the editor's offer writes, and new sounds a
-loudness measure), `match-groove` and `words` (both hear a bounce), `watch`, `tui`, `serve`.
+`offer` (src/ops_offer.rs): `--list`, `--keep` and `--clear` for a clip and for a plug-in's list, and new audio options for a
+clip from files or `--cut <file>@<from>-<to>` with `--no-match` (the same options, `orig` entry and document). Refused with
+"isn't ported to the Rust CLI yet": level matching (without `--no-match`), a warped clip (its tempo is measured),
+Freesound ids, a plug-in's settings (`--patch`, `--preset`, `--state`, `--now`, and `--keep` there), kit pads and Main's plug-ins.
+
+Next in line: `words` hearing the project (needs `bounce` and the ear analysis), `offer`'s level matching, `watch`, `tui`, `serve`.
 
 Inside the ported commands:
 

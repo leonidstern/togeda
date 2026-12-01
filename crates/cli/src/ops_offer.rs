@@ -1,0 +1,286 @@
+//! `offer` (togeda.ts `offerCmd`, web/src/arrange/offers.ts): sounds to try in one place. Ported: `--list`, `--keep`,
+//! `--clear` and new audio options for a clip from files or `--cut` with `--no-match`. Everything that needs a render,
+//! a measure, Freesound, the plug-in host or a kit's pads says it isn't ported yet.
+use crate::args::Args;
+use crate::json::num;
+use crate::ops_core::{add_audio, Out};
+use crate::project::Open;
+use crate::util::*;
+use crate::view::all_tracks;
+use anyhow::{anyhow, bail, Result};
+use serde_json::{json, Map, Value};
+use togeda_project::edit::OfferAudio;
+use togeda_project::types::{Clip, Song};
+
+const MAX_OFFERS: usize = 8;
+const RATE: f64 = 48000.0;
+const PLUGIN_FOLDER: &str = "Claude";
+
+fn song(o: &Open) -> std::rc::Rc<Song> { o.ed.song() }
+fn text(s: String) -> Result<Out> { Ok(Out::Text(s)) }
+fn nope(what: &str) -> anyhow::Error { anyhow!("offer: {what} isn't ported to the Rust CLI yet (use the Node togeda)") }
+
+enum Place { Clip(String), Fx { track: String, key: String } }
+
+/// offers.ts `findPlace`: `#<clip id or name>` or `<track>/<plug-in>`. A kit's pads and Main's plug-ins aren't ported.
+fn find_place(s: &Song, r: &str) -> Result<Option<Place>> {
+    if let Some(want) = r.strip_prefix('#') {
+        return Ok(s.clips.iter().find(|c| c.id == want).or_else(|| s.clips.iter().find(|c| c.name == want)).map(|c| Place::Clip(c.id.clone())));
+    }
+    let u: Vec<u16> = r.encode_utf16().collect();
+    let Some(cut) = u.iter().rposition(|c| *c == b'/' as u16).filter(|c| *c > 0) else { return Ok(None) };
+    let tn = String::from_utf16_lossy(&u[..cut]).trim().to_string();
+    let what = String::from_utf16_lossy(&u[cut + 1..]).trim().to_string();
+    let low = what.to_lowercase();
+    let all = all_tracks(s);
+    let digits = |x: &str| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit());
+    let t = all.iter().find(|x| x.id == tn).or_else(|| all.iter().find(|x| x.name.to_lowercase() == tn.to_lowercase())).copied()
+        .or_else(|| if digits(&tn) { tn.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| s.tracks.get(i)) } else { None });
+    let Some(t) = t else {
+        if tn.to_lowercase() == "main" && s.main.is_some() { return Err(nope("a plug-in on Main")); }
+        return Ok(None);
+    };
+    if t.fx.iter().any(|x| x.kit) { return Err(nope("a track with a kit (its pads)")); }
+    let slot = (if digits(&what) { what.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| t.fx.get(i)) } else { None })
+        .or_else(|| t.fx.iter().find(|x| x.key == what))
+        .or_else(|| t.fx.iter().find(|x| x.name.to_lowercase() == low))
+        .or_else(|| t.fx.iter().find(|x| x.name.to_lowercase().starts_with(&low)));
+    Ok(slot.map(|x| Place::Fx { track: t.id.clone(), key: x.key.clone() }))
+}
+
+fn clip_of(s: &Song, id: &str) -> Option<Clip> { s.clips.iter().find(|c| c.id == id).map(|c| (**c).clone()) }
+
+fn where_of(s: &Song, p: &Place) -> String {
+    match p {
+        Place::Clip(id) => { let n = clip_of(s, id).map(|c| c.name).unwrap_or_default(); if n.is_empty() { "a clip".into() } else { n } }
+        Place::Fx { track, key } => {
+            let t = all_tracks(s).into_iter().find(|t| t.id == *track);
+            let slot = t.and_then(|t| t.fx.iter().find(|x| x.key == *key));
+            format!("{} {}", t.map_or("a track", |t| t.name.as_str()), slot.map_or("plug-in", |x| x.name.as_str()))
+        }
+    }
+}
+
+fn list_at(s: &Song, p: &Place) -> Vec<Value> {
+    match p {
+        Place::Clip(id) => clip_of(s, id).and_then(|c| c.offers).and_then(|v| v.as_array().cloned()).unwrap_or_default(),
+        Place::Fx { track, key } => {
+            let slot = all_tracks(s).into_iter().find(|t| t.id == *track).and_then(|t| t.fx.iter().find(|x| x.key == *key));
+            slot.and_then(|x| x.offers.as_ref()).and_then(|v| v.as_array()).map(|a| a.iter().filter(|x| x.get("pad").is_none()).cloned().collect()).unwrap_or_default()
+        }
+    }
+}
+
+/// offers.ts `onAt`: the option that plays now (a clip's `offerOn`; for a plug-in, the one its preset names).
+fn on_at(s: &Song, p: &Place) -> Option<String> {
+    let list = list_at(s, p);
+    if list.is_empty() { return None; }
+    match p {
+        Place::Clip(id) => clip_of(s, id).and_then(|c| c.offer_on).or_else(|| list[0]["id"].as_str().map(String::from)),
+        Place::Fx { track, key } => {
+            let slot = all_tracks(s).into_iter().find(|t| t.id == *track).and_then(|t| t.fx.iter().find(|x| x.key == *key))?;
+            let r = slot.preset.as_ref()?;
+            if r["factory"].as_bool() == Some(true) && r["folder"].as_str() == Some(PLUGIN_FOLDER) {
+                list.iter().find(|x| x["name"] == r["name"]).and_then(|x| x["id"].as_str().map(String::from))
+            } else { None }
+        }
+    }
+}
+
+fn shown(s: &Song, p: &Place) -> String {
+    let (w, l) = (where_of(s, p), list_at(s, p));
+    if l.is_empty() { return format!("{w}: no sounds to try"); }
+    let on = on_at(s, p);
+    let mut out = vec![format!("{w}: {} sound{}", l.len(), if l.len() == 1 { "" } else { "s" })];
+    for (i, x) in l.iter().enumerate() {
+        let st = |k: &str| x[k].as_str().filter(|v| !v.is_empty());
+        let db = x["db"].as_f64().filter(|d| *d != 0.0);
+        out.push(format!("  {} {}{}{}{}{}", i + 1, x["name"].as_str().unwrap_or(""),
+            if on.as_deref() == x["id"].as_str() { "  (plays now)" } else { "" },
+            st("why").map_or(String::new(), |v| format!("  {v}")),
+            st("credit").map_or(String::new(), |v| format!("  [{v}]")),
+            db.map_or(String::new(), |d| format!("  matched {}{} dB", if d > 0.0 { "+" } else { "" }, num(d)))));
+    }
+    out.join("\n")
+}
+
+/// The list written back: a clip's, or a plug-in's with the kit pads' own kept.
+fn write(o: &mut Open, p: &Place, next: Option<Vec<Value>>) -> bool {
+    match p {
+        Place::Clip(id) => o.ed.set_clip_offers(id, next.as_deref()),
+        Place::Fx { track, key } => {
+            let sg = song(o);
+            let others: Vec<Value> = all_tracks(&sg).into_iter().find(|t| t.id == *track).and_then(|t| t.fx.iter().find(|x| x.key == *key))
+                .and_then(|x| x.offers.as_ref()).and_then(|v| v.as_array()).map(|a| a.iter().filter(|x| x.get("pad").is_some()).cloned().collect()).unwrap_or_default();
+            let all: Vec<Value> = others.into_iter().chain(next.unwrap_or_default()).collect();
+            let ok = o.ed.set_slot_offers(track, key, if all.is_empty() { None } else { Some(&all) });
+            o.ed.commit();
+            ok
+        }
+    }
+}
+
+fn trunc(s: &str, n: usize) -> String { let u: Vec<u16> = s.encode_utf16().take(n).collect(); String::from_utf16_lossy(&u) }
+
+pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
+    let r = a.pos.first().cloned().unwrap_or_default();
+    let sg = song(o);
+    let Some(place) = find_place(&sg, &r)? else {
+        bail!("offer: no place \"{r}\": a clip (#id or #name), <track>/<plug-in> (number or name) or <kit track>/<pad> (name or key)");
+    };
+    let w = where_of(&sg, &place);
+    drop(sg);
+    if a.has("list") { o.read_only = true; return text(shown(&song(o), &place)); }
+    if a.has("clear") {
+        if !write(o, &place, None) { bail!("{w} can't be changed (protected or locked)"); }
+        return text(format!("{w}: sounds to try cleared (what plays stays)"));
+    }
+    if let Some(want) = a.str("keep") {
+        let sg = song(o);
+        let l = list_at(&sg, &place);
+        let digits = !want.is_empty() && want.bytes().all(|b| b.is_ascii_digit());
+        let x = if digits { want.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| l.get(i)) }
+            else { l.iter().find(|y| y["name"].as_str().unwrap_or("").to_lowercase() == want.to_lowercase()) };
+        let Some(x) = x.cloned() else {
+            bail!("{w}: no sound \"{want}\"; {}", if l.is_empty() { "none offered".to_string() } else { l.iter().enumerate().map(|(i, y)| format!("{} {}", i + 1, y["name"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(", ") });
+        };
+        let Place::Clip(id) = &place else { return Err(nope("keeping a plug-in's settings")) };
+        let c = clip_of(&sg, id).ok_or_else(|| anyhow!("{w} couldn't go in"))?;
+        let Some(b) = x["b"].as_str() else { bail!("{w}: {} couldn't go in", x["name"].as_str().unwrap_or("")) };
+        // offers.ts clipAudioFor: trims since carry over, in the option's own frames
+        let on_id = on_at(&sg, &place);
+        let on = l.iter().find(|y| y["id"].as_str() == on_id.as_deref());
+        let warped = c.warp.as_ref().is_some_and(|w| w.on);
+        let wb_on = on.and_then(|y| y["wb"].as_f64()).or(c.wb);
+        let wb_x = x["wb"].as_f64().or(c.wb);
+        let rr = match (warped, wb_on, wb_x) { (true, Some(a), Some(b)) if a != 0.0 && b != 0.0 => a / b, _ => 1.0 };
+        let d = on.map_or(0.0, |y| c.span.o - y["o"].as_f64().unwrap_or(0.0));
+        let f = OfferAudio {
+            id: x["id"].as_str().unwrap_or("").to_string(), blob: b.to_string(),
+            o: (x["o"].as_f64().unwrap_or(0.0) + d * rr).max(0.0), n: c.span.n * rr,
+            wb: x["wb"].as_f64().or(c.wb), ch: x["ch"].as_i64(),
+            wm: x["wm"].as_array().map(|a| a.iter().map(|m| (m["f"].as_f64().unwrap_or(0.0), m["b"].as_f64().unwrap_or(0.0))).collect()).unwrap_or_default(),
+            gain_db: js_round((c.gain_db - on.and_then(|y| y["db"].as_f64()).unwrap_or(0.0) + x["db"].as_f64().unwrap_or(0.0)) * 10.0) / 10.0,
+        };
+        drop(sg);
+        o.ed.set_offer_audio(id, &f);
+        o.ed.commit();
+        return text(format!("{w}: {} plays now", x["name"].as_str().unwrap_or("")));
+    }
+
+    // New options, in the order given: files, then --cut (plug-in settings need the plug-in host).
+    let flags: Vec<(String, Option<String>)> = a.order.iter().filter(|(k, _)| ["cut", "patch", "preset", "state", "now"].contains(&k.as_str())).cloned().collect();
+    let flag_vals = |k: &str| -> Vec<String> { a.order.iter().filter(|(n, _)| n == k).map(|(_, v)| v.clone().unwrap_or_else(|| "true".into())).collect() };
+    let (names, whys) = (flag_vals("name"), flag_vals("why"));
+    let by = a.str("by").or_else(|| a.str("agent")).unwrap_or_else(|| o.agent.clone());
+    let at = o.ed.now();
+    let bars: Option<(f64, f64)> = match a.flags.get("bars") {
+        Some(Some(v)) => {
+            let bad = || anyhow!("--bars <from>-<to>, like 17-24");
+            let d = |x: &str| (!x.is_empty() && x.bytes().all(|c| c.is_ascii_digit())).then(|| x.parse::<f64>().unwrap());
+            let (b0, b1) = match v.split_once('-') { Some((x, y)) => (d(x).ok_or_else(bad)?, d(y).ok_or_else(bad)?), None => { let x = d(v).ok_or_else(bad)?; (x, x) } };
+            let sg = song(o);
+            let map = sg.tempo.as_ref().expect("tempo map");
+            Some((map.tick_of_bar(b0 - 1.0), map.tick_of_bar(b1)))
+        }
+        _ => None,
+    };
+    let mut made: Vec<Value> = vec![];
+    let mut add = |made: &mut Vec<Value>, x: Map<String, Value>, name: &str| {
+        let i = made.len();
+        let mut m = x;
+        m.insert("id".into(), json!(uuid()[..8].to_string()));
+        m.insert("by".into(), json!(by));
+        m.insert("at".into(), json!(at));
+        m.insert("name".into(), json!(trunc(names.get(i).map_or(name, |s| s.as_str()), 120)));
+        if let Some(wh) = whys.get(i) { m.insert("why".into(), json!(trunc(wh, 300))); }
+        if let Some((b0, b1)) = bars { m.insert("bars".into(), json!([b0, b1])); }
+        made.push(Value::Object(m));
+    };
+
+    match &place {
+        Place::Fx { .. } => {
+            if a.pos.len() > 1 { bail!("{w} is a plug-in: offer its settings with --patch, --preset, --state or --now, not files"); }
+            if !flags.is_empty() { return Err(nope("offering a plug-in's settings (--patch, --preset, --state, --now)")); }
+        }
+        Place::Clip(id) => {
+            if flags.iter().any(|(k, _)| k != "cut") { bail!("{w} takes audio: files, freesound:<id> or --cut <file>@<from>-<to>"); }
+            struct Src { path: String, name: String, from: f64 }
+            let mut srcs: Vec<Src> = vec![];
+            for p in &a.pos[1..] {
+                if p.len() >= 10 && p[..10].eq_ignore_ascii_case("freesound:") { return Err(nope("a Freesound sound")); }
+                let path = resolve(p);
+                if !path.exists() { bail!("no file {p}"); }
+                srcs.push(Src { path: path.to_string_lossy().to_string(), name: strip_ext(&basename(&path)), from: 0.0 });
+            }
+            for (_, v) in &flags {
+                let v = v.clone().unwrap_or_else(|| "true".into());
+                let bad = || anyhow!("--cut {v}: <file>@<from seconds>-<to seconds>, like take3.wav@12.5-14.5");
+                let (file, rest) = v.rsplit_once('@').ok_or_else(bad)?;
+                let secs = |x: &str| { let (i, f) = x.split_once('.').map_or((x, None), |(i, f)| (i, Some(f))); !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()) && f.map_or(true, |f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit())) };
+                let (from, to) = rest.split_once('-').filter(|(x, y)| secs(x) && secs(y)).ok_or_else(bad)?;
+                if file.is_empty() { return Err(bad()); }
+                let path = resolve(file);
+                if !path.exists() { bail!("no file {file}"); }
+                srcs.push(Src { path: path.to_string_lossy().to_string(), name: format!("{} {from}-{to} s", strip_ext(&basename(&path))), from: from.parse::<f64>().unwrap() });
+            }
+            if srcs.is_empty() { bail!("offer: which sounds? files, freesound:<id>, or --cut <file>@<from>-<to>"); }
+            let sg = song(o);
+            let c = clip_of(&sg, id).ok_or_else(|| anyhow!("{w} couldn't go in"))?;
+            drop(sg);
+            if c.notes.is_some() { bail!("{} is a MIDI clip: offer sounds for its instrument (<track>/<plug-in>), not audio", c.name); }
+            if !a.has("no-match") { return Err(nope("matching an option's loudness (use --no-match)")); }
+            if c.warp.as_ref().is_some_and(|w| w.on) { return Err(nope("offering audio for a warped clip (its tempo is measured)")); }
+            for x in &srcs {
+                let file = add_audio(o, &x.path)?;
+                let mut m = Map::new();
+                m.insert("name".into(), json!(x.name));
+                m.insert("b".into(), json!(file.hash));
+                m.insert("o".into(), json!(js_round(x.from * RATE)));
+                m.insert("wb".into(), Value::Null);
+                m.insert("ch".into(), Value::Null);
+                add(&mut made, m, &x.name);
+            }
+        }
+    }
+
+    // The list: the original first for a clip (what plays now), then what was there, then these.
+    // --replace keeps the original and whatever plays now; the rest go.
+    let sg = song(o);
+    let now_on = on_at(&sg, &place);
+    let cur = list_at(&sg, &place);
+    let is_fx = matches!(place, Place::Fx { .. });
+    let before: Vec<Value> = if a.has("replace") { cur.into_iter().filter(|x| (!is_fx && x["id"] == "orig") || x["id"].as_str() == now_on.as_deref()).collect() } else { cur };
+    let mut orig = vec![];
+    if let Place::Clip(id) = &place {
+        if before.is_empty() {
+            let c = clip_of(&sg, id).ok_or_else(|| anyhow!("{w} couldn't go in"))?;
+            let mut m = Map::new();
+            m.insert("id".into(), json!("orig"));
+            m.insert("name".into(), json!("Original"));
+            m.insert("by".into(), json!(""));
+            m.insert("at".into(), json!(at));
+            if let Some(b) = &c.blob { m.insert("b".into(), json!(b)); }
+            m.insert("o".into(), json!(c.span.o));
+            if let Some(wb) = c.wb { m.insert("wb".into(), json!(wb)); }
+            if let Some(ch) = c.ch { m.insert("ch".into(), json!(ch)); }
+            m.insert("wm".into(), Value::Array(c.wm.iter().map(|x| json!({"f": x.f, "b": x.b})).collect()));
+            m.insert("db".into(), json!(0));
+            orig.push(Value::Object(m));
+        }
+    }
+    drop(sg);
+    let next: Vec<Value> = orig.into_iter().chain(before).chain(made).collect();
+    let room = MAX_OFFERS + if is_fx { 0 } else { 1 };
+    if next.len() > room {
+        bail!("{w}: at most {MAX_OFFERS} sounds to try a place, and these would make {} (--replace swaps the ones there, --clear takes them off)", next.len() - (room - MAX_OFFERS));
+    }
+    if !write(o, &place, Some(next)) { bail!("{w} can't be changed (protected or locked)"); }
+    let mut out = vec![shown(&song(o), &place), "  Nothing heard changed: the person steps through them with ‹ › while playing and keeps one.".to_string()];
+    if is_fx { out.push("  In the plug-in card's sound line, Claude list.".to_string()); }
+    text(out.join("\n"))
+}
+
+fn strip_ext(n: &str) -> String {
+    match n.rfind('.') { Some(i) if i + 1 < n.len() => n[..i].to_string(), _ => n.to_string() }
+}

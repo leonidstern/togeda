@@ -53,7 +53,7 @@ pub const OPS: &[Op] = &[
     Op { name: "color", usage: "color <project> <track> <0-11>", write: true, help: "a track's color by index (Rust CLI only: the Node CLI has no color command)", run: color },
 ];
 
-pub fn find_op(name: &str) -> Option<&'static Op> { OPS.iter().chain(crate::ops_mix::OPS2.iter()).chain(crate::ops_edit::OPS3.iter()).chain(crate::ops_project::OPS_PROJECT.iter()).chain(crate::ops_midi::OPS4.iter()).chain(crate::ops_music::OPS5.iter()).find(|o| o.name == name) }
+pub fn find_op(name: &str) -> Option<&'static Op> { OPS.iter().chain(crate::ops_mix::OPS2.iter()).chain(crate::ops_edit::OPS3.iter()).chain(crate::ops_project::OPS_PROJECT.iter()).chain(crate::ops_midi::OPS4.iter()).chain(crate::ops_music::OPS5.iter()).chain(crate::ops_ear::OPS_EAR.iter()).find(|o| o.name == name) }
 
 fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 fn tick_of(o: &Open, s: &str) -> Result<f64> { tick(&song(o), s) }
@@ -127,14 +127,14 @@ fn history(o: &mut Open, a: &Args) -> Result<Out> {
 
 // ---------- audio files ----------
 
-struct Added { hash: String, name: String, frames: f64 }
+pub struct Added { pub hash: String, pub name: String, pub frames: f64 }
 /// A WAV's frames at 48 kHz; None when it isn't a WAV this reads (other formats need togeda-render).
 pub fn wav_frames(b: &[u8]) -> Option<f64> {
     let (frames, rate) = togeda_project::audio::wav_info(b, true)?;
     Some(js_round(frames * 48000.0 / rate))
 }
 /// Puts a file in the project's Audio Files (by content: the same sound once) and in its file list.
-fn add_audio(o: &mut Open, path: &str) -> Result<Added> {
+pub fn add_audio(o: &mut Open, path: &str) -> Result<Added> {
     let p = resolve(path);
     let bytes = fs::read(&p).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow!("ENOENT: no such file or directory, open '{}'", p.display()) } else { anyhow!("{}: {e}", p.display()) })?;
     let hash = sha256_hex(&bytes);
