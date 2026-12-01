@@ -16,25 +16,25 @@ pub struct Move { pub id: String, pub span: Span, /// `Some(None)` takes it off 
 pub struct ClipFields { pub gain_db: Option<f64>, pub name: Option<String>, pub fades: Option<Value>, pub gp: Option<Vec<(f64, f64)>> }
 
 /// The clips by id, in creation order, for an edit that writes many (model.ts workingClips + indexWork).
-struct Work {
+pub(super) struct Work {
     clips: Vec<Option<Clip>>,
     at: HashMap<String, usize>,
     lanes: HashMap<String, Vec<usize>>,
 }
-fn lane_key(track: &str, lane: &Option<String>) -> String { match lane { Some(l) if !l.is_empty() => format!("{track}/{l}"), _ => track.to_string() } }
+pub(super) fn lane_key(track: &str, lane: &Option<String>) -> String { match lane { Some(l) if !l.is_empty() => format!("{track}/{l}"), _ => track.to_string() } }
 impl Work {
-    fn new(clips: &[Clip]) -> Work {
+    pub(super) fn new(clips: &[Clip]) -> Work {
         let mut w = Work { clips: vec![], at: HashMap::new(), lanes: HashMap::new() };
         for c in clips { w.set(c.clone()); }
         w
     }
-    fn set(&mut self, c: Clip) {
+    pub(super) fn set(&mut self, c: Clip) {
         match self.at.get(&c.id) { Some(&i) => self.clips[i] = Some(c), None => { self.at.insert(c.id.clone(), self.clips.len()); self.clips.push(Some(c)); } }
     }
-    fn get(&self, id: &str) -> Option<&Clip> { self.at.get(id).and_then(|&i| self.clips[i].as_ref()) }
-    fn delete(&mut self, id: &str) { if let Some(&i) = self.at.get(id) { self.clips[i] = None; } }
+    pub(super) fn get(&self, id: &str) -> Option<&Clip> { self.at.get(id).and_then(|&i| self.clips[i].as_ref()) }
+    pub(super) fn delete(&mut self, id: &str) { if let Some(&i) = self.at.get(id) { self.clips[i] = None; } }
     /// Lanes as they are now, leaving out `keep`; pieces split off later are appended.
-    fn index(&mut self, keep: &HashSet<String>) {
+    pub(super) fn index(&mut self, keep: &HashSet<String>) {
         self.lanes.clear();
         for (i, c) in self.clips.iter().enumerate() {
             let Some(c) = c else { continue };
@@ -64,7 +64,7 @@ impl Editor {
     }
 
     /// A copy or a cut piece keeps how the clip sounds: gain, fades, warp and its markers.
-    fn copy_sound(&mut self, id: &str, src: &Clip, with_fades: bool) {
+    pub(crate) fn copy_sound(&mut self, id: &str, src: &Clip, with_fades: bool) {
         let Some(m) = self.clip(id) else { return };
         m.insert("gainDb", lnum(src.gain_db)).unwrap();
         if !src.gp.is_empty() { m.insert("gp", llist(src.gp.iter().map(|(a, b)| llist(vec![lnum(*a), lnum(*b)])).collect())).unwrap(); }
@@ -284,7 +284,7 @@ impl Editor {
     }
 
     /// Trims, splits or removes the clips in one lane of a track between ticks s0 and s1.
-    fn clear_span(&mut self, song: &Rc<Song>, track: &str, lane: &Option<String>, s0: f64, s1: f64, keep: &HashSet<String>, work: &mut Work) {
+    pub(super) fn clear_span(&mut self, song: &Rc<Song>, track: &str, lane: &Option<String>, s0: f64, s1: f64, keep: &HashSet<String>, work: &mut Work) {
         let key = lane_key(track, lane);
         let list: Vec<usize> = work.lanes.get(&key).cloned().unwrap_or_default();
         let at = self.now();
@@ -316,6 +316,41 @@ impl Editor {
                 span(self, work, Span { s: s1, o: c.span.o + cut, n: c.span.n - cut, t: c.span.t.clone() });
             }
         }
+    }
+
+    /// What lies under these clips goes, as Paste does (model.ts clearUnderClips, no commit).
+    pub(crate) fn clear_under_clips(&mut self, ids: &[String]) {
+        let song = self.song();
+        let mut work = Work::new(&song.clips);
+        let keep: HashSet<String> = ids.iter().cloned().collect();
+        work.index(&keep);
+        for id in ids {
+            if let Some(top) = work.get(id).cloned() { self.clear_span(&song, &top.span.t, &top.lane, top.span.s, top.span.s + length_ticks(&song, &top), &keep, &mut work); }
+        }
+    }
+
+    /// Clips as they are now, in creation order (model.ts workingClips values), for range edits.
+    pub(super) fn work_values(work: &Work) -> Vec<Clip> { work.clips.iter().flatten().cloned().collect() }
+
+    /// Pieces as new clips at their spans, what lay under them cleared, one commit (model.ts pasteClips).
+    pub(crate) fn paste_pieces(&mut self, items: Vec<(Clip, Span)>) -> Vec<String> {
+        let song = self.song();
+        let items: Vec<(Clip, Span)> = items.into_iter().filter(|(c, sp)| !self.shut(&sp.t) && fits_track(c, find_track(&song, &sp.t))).collect();
+        let mut work = Work::new(&song.clips);
+        let mut placed = vec![];
+        for (c, span) in items {
+            let id = self.add_clip(NewClip { track: span.t.clone(), tick: span.s, blob: c.blob.clone(), frames: span.n, name: c.name.clone(), offset: span.o, lane: None, ch: c.ch }, false);
+            self.copy_sound(&id, &c, true);
+            work.set(Clip { id: id.clone(), span: span.clone(), lane: None, lg: None, ..c });
+            placed.push(id);
+        }
+        let keep: HashSet<String> = placed.iter().cloned().collect();
+        work.index(&keep);
+        for id in &placed {
+            if let Some(top) = work.get(id).cloned() { self.clear_span(&song, &top.span.t, &top.lane, top.span.s, top.span.s + length_ticks(&song, &top), &keep, &mut work); }
+        }
+        self.commit();
+        placed
     }
 
     pub fn set_span(&mut self, id: &str, span: Span, commit: bool) {
