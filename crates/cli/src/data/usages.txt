@@ -1,0 +1,84 @@
+info <project>
+version <project> "<name>"
+versions <project>
+json <project>
+import <project> <files…> [--track <name|n|new>] [--at <bar>]
+track <project> <name> [--after <track>]
+pattern <project> <name> [--at <bar>] [--bars n] [--track <name>] [--chords "F Bb Am7"] [--feel <take, style or saved part>] [--amount 0-1] [--from <bar of the take> | --loop] [--steps n]
+vary <project> <#clip> [--busier 0-1] [--sparser 0-1] [--ghosts 0-1] [--accents beats|offbeats|shift] [--rotate n] [--swing 0.5-0.67] [--bar n] [--seed n]
+midi-track <project> <name> [--after <track>] [--role drums|bass|chords|lead|pad|none]
+midi <project> <track> --at <bar> [--bars n] [--notes json | --file notes.json] [--name n] [--loop beats]
+notes <project> <#clip> [--ids id,id] [--add json | --file notes.json] [--remove id,id] [--clear]
+cc <project> <#clip> [<lane> --points json | <lane> --clear]
+scale <project> <"A minor" | none>
+transform <project> <#clip | track> <quantize|velocity|spread|feel|fit|humanize|reverse|invert|stretch|length|transpose|thin|hold|strokes> [--take <drummer take or saved part> --amount 0-1 --as kick|snare|hat|all] [--semitones n] [thin: --grid 1/8 --bars a-b] [hold: --gap beats] [strokes: --grid 1/16 --push 100 --pull 62 --lean 0,6,2,9 (ms) --breathe 4 --rest 2 --ghost 0.8 --fill] [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--factor n] [--length beats] [--from v] [--to v]
+bars <project> <track> <5-8> [--clear] [--add json | --replace json | --file notes.json]
+grid <project> <5-8> [--tracks Bass,Keys] [--step 1/16]
+match-groove <project> <reference audio> [--at <bar>] | match-groove <project> --like <profile> [--keep]
+scene <project> list | from-sections | add <name> [--at n] | rename <scene> <name> | delete <scene> | <scene> --track <track> --clip <#clip> [--loop on|off] | <scene> --track <track> --clear | <scene> --to-arrangement --at <bar>
+score <project> --file score.json [--keep] [--no-tidy] | score <project> [--chords "1=Fmaj9 3=Bbmaj9 4=Am7" | "F Bb Am Gm C"] [--energy "1=2 3=4 5-8=build 9=9 22=2"] [--cues 1.75s,4.25s=land | picture] [--add-cues …] [--cue-track] [--clear]
+plan <project> [--vibe "Verse=dark, dry"] [--mark "9=hats in" | "9="] [--tension "1=2 9=4 17-24=build 25=8"] [--phrase 4|8|16|32] [--means "dark=1-8"] [--lock 33-40]
+words <project>
+check <project> [--rules <text>] [--mix <wav>] [--against <project>] [--repeats 8]
+groove <project> save <name> --tracks Kick,Snare,Hat [--bars 9-12] | groove <project> list | groove <project> remove <name>
+role <project> <track> <drums|bass|chords|lead|pad|none>
+alias <project> <#clip> <#clip>… | alias <project> <#clip> --unlink
+copy-bars <project> <track> <1-4> --to <bar> [--track-to <track>] [--tool quantize|velocity|humanize|… with its flags]
+harmony <project> [<5-8>]
+midi-import <project> <file.mid> [--at <bar>] [--track <track>]
+midi-export <project> <out.mid> [#clip…]
+comments <project> [--all] [--for <agent>] [--csv <file> | --mid <file> | --frames <dir>]
+comment <project> <words> [--track <track>] [--at <bar>] [--to <bar>] [--notes <#clip>[:id,id]] [--fx <n> --track <track>] [--spot x,y[,w,h] --at <bar>] [--suggest]
+reply <project> <comment id> <words> [--done] [--progress <what you're on>] [--choice <A> [--hint <why>] --choice <B> … --recommend A]
+return <project>
+rename <project> <track|#clip> <new name>
+delete <project> <track|#clip…>
+mix <project> <track|main> [--volume dB] [--pan -1..1] [--mute on|off]
+move <project> <#clip…> [--at <bar>] [--track <track>]
+copy <project> <#clip> --at <bar> [--track <track>]
+split <project> <#clip|track…> (--at <bar>[,<bar>…] | --hits [--sensitivity 50] [--lead <track>] [--add <bar,…>] [--remove <bar,…>] | --every 1/16|1/8t|beat|bar) [--from <bar> --to <bar>]
+hits <project> <#clip|track…> [--from <bar> --to <bar>] [--sensitivity 50] [--lead <track>]
+trim <project> <#clip…> [--start <bar>] [--end <bar>] [--slip <ms>]
+kit <project> <#clip|track…> [--hits [--sensitivity 50] [--add …] [--remove …] [--alike 0.88] | --every 1/16|beat|bar | --at <bar,…>] [--from <bar> --to <bar>] [--name …] [--no-check] | kit <project> --tracks <MIDI track,…> [--name …] | kit <project> <kit track> [--pad Tap=-3,…] [--mute|--unmute|--solo|--unsolo Tap,…] [--update]
+heal <project> <#clip|track…>
+cut <project> <track…> --from <bar> --to <bar> [--close]
+normalize <project> <#clip|track…> [--peak -1] [--loudest]
+reverse <project> <#clip…>
+consolidate <project> <track…> [--from <bar> --to <bar>]
+gain <project> <#clip…> <dB>
+fade <project> <#clip|track…> [--in seconds] [--out seconds] [--shape lin|eqp|fast|slow] [--in-shape …] [--out-shape …] [--xf ms [--place before|center|after] [--link auto|eqp|lin]]
+compare <project> <reference.wav…> [--deep] [--taste <profile>] | --before [--runs n] | --since 10m | --with <project> [--from <bar>] [--to <bar>]
+match <project> <reference.wav> [--track <track|main>] [--from <bar>] [--to <bar>] | match <project> --track <track> --cut <hz> [--db -4] [--width 0.66]
+ab <project> <reference.wav> [--from <bar> --to <bar>] [--seconds 10] [--out <file>]
+offer <project> <#clip | track/plug-in | kit track/pad> [files… | freesound:<id>…] [--cut <file>@<from s>-<to s>]… [--patch <name>]… [--preset <name>]… [--state <file>]… [--now] [--name <name>]… [--why <words>]… [--bars <a>-<b>] [--no-match] [--replace] | --list | --keep <n|name> | --clear
+level <project> [--target -20] [--tracks Bass,Keys]
+brief <project> [<text> | --file <f> | --add <line>]
+spectrum <project> [--like <profile>] [--from <bar>] [--to <bar>] [--file <wav>]
+masking <project> [--from <bar>] [--to <bar>] [--like <profile>] [--deltas] [--max 3]
+analyze <project> [--from <bar>] [--to <bar>] [--at <track>/<plug-in> | --vs [last|<runs>|<10m>|<backup.togeda>]]
+diff <project> [--runs n | --since 10m|<time> | --comment <id>]
+selection <project> [--json]
+show <project> <bar>[-<bar>] [--track <track>] [--play]
+history <project> [--all]
+bounce <project> [<out>] [--from <bar>] [--to <bar>] [--track <track> | --stems] [--heard] [--tail s] [--dry]
+video <project> [show | shots [<video>…] [--min s] | grid [<from> <to>] [--by bar|beat|half|cue] | snap [--to bar|beat|half|cue] [--what cuts|layers|keys|all] [--max s] | fit <shot> <from> <to> [--stretch] | spot <t> <x>,<y>[,<w>,<h>] | file <list.cut> | add <video> [--in s] [--out s] [--at t] [--xf s] [--fit] [--zoom a,b] [--speed n] | set shot|layer <n> <key>=<value>… | remove shot|layer <n> | move shot|layer <n> <to> | layer <text|box|shape|image|adjust> <key>=<value>… | title "<words>" --from t --to t [<key>=<value>…] | key <layer> t=<s> <prop>=<v>… [ease=…] | follow <layer> <prop> <loudness|low|mid|high> <amount> [--mix <wav>] | env --mix <wav> | frames --at t,t… [--out dir] | sheet [--at t,t… | --every s] [--cols n] [--out jpg] | strip <from> <to> [--n 8] [--out jpg] | describe <t> | check [--mix <wav>] | diff [<other.cut>] | proxies | export [<out.mov>] [--codec h264|prores] [--mix <wav>]]
+warm <project>
+fx <project> <track|main> [add <plug-in> [--at n] | rack <n…> [--name …] | macro <rack> [<1-8> [value] [--map <plug-in>/<param> [--min --max]] [--unmap …] [--name …]] | remove <n> | bypass <n> on|off | move <n> <to> | param <n> <param> <0-1 | value in its units: -16dB, 4:1, 30ms, a word> | show <n> | presets <n> [words] | preset <n> <name|number> | patch <n> <name or filters> | fxrack <n> <rack preset> [--part n] | effect <n> <effect> …]
+auto <project> <track|main> [vol|pan|<plug-in>/<parameter>] [<bar>=<value>[!]…] [--clear] [--from <bar> --to <bar>] [--shape duck|ramp|sine|triangle|saw|square --from <bar> --to <bar> [--every 1/4] [--low v --high v | --depth v] [--start v --end v]]
+warp <project> <#clip…> on|off [--bpm <its tempo>] [--mode complex|repitch|beats] [--transpose st] [--formants]
+tempo <project> <bpm> | tempo <project> [<bar>=<bpm> | <bar>=~<bpm>…] [--sig <bar>=<n>/<d>…] [--clear]
+section <project> <bar> <name> | list | <name|n> duplicate | <name|n> delete | <name|n> move|copy --to <name|n|bar|end>
+send <project> <track> [<return> <dB>|off] [--pre]
+quantize-audio <project> <track…> [--from <bar> --to <bar>] [--lead <track>] [--grid 1/16] [--strength 100] [--swing 0] [--sensitivity 50] [--add <bar,…>] [--remove <bar,…>] [--warp] [--no-fill] [--xfade 5]
+loop <project> <#clip> | loop <audio file> [--import <project>] | loop --in <folder> --save <folder> [--per 2] [--min 85] … [--bars 1,2,3,4,6,8,12,16] [--beats 4] [--max 8] [--pick <n> [--track <name|new>] [--at <bar>] [--times 4 | --to <bar>] [--xf 15 | --wrap [ms]] [--mode complex|repitch|beats] [--no-warp]]
+process <project> <#clip…> (<plug-in> [--param <id>=<0-1>…] | --like <track>/<n>)
+strip <project> <#clip|track…> [--from <bar> --to <bar>] [--db -48] [--silence 250] [--min 50] [--pre 10] [--post 80] [--separate]
+route <project> <track> [--output <track|group|return|main>]
+group <project> <name> <track,track…> | group <project> --ungroup <group>
+tidy <project> [--dry] [--no-kit]
+vca <project> <name> <track,track…>
+mix-group <project> <name> <track,track…> | mix-group <project> --delete <name>
+time <project> insert --at <bar> (--bars n | --seconds s) | time <project> delete --from <bar> --to <bar>
+commit <project> <track>
+conform <project> <new cut video> [--from <old cut video>]
+export <project> --m4a | --dawproject [<out>] [--from <bar>] [--to <bar>]

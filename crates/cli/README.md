@@ -15,7 +15,16 @@ slice of the CLI port in the GPUI migration plan. It opens a project folder or `
 `rename` (track, `#clip`, `--project`), `delete` (track or clips), `mix` (track and Main: volume, pan, mute), `move`,
 `copy`, `split --at <bar>`, `trim --start --end --slip`, `tempo` (set, steps, ramps, `--sig`, `--clear`, list),
 `section <bar> <name>`, `section list` and `section <name|n> duplicate|delete|move|copy [--to ...]`, `comments [--all] [--for] [--csv|--mid <file>|--frames <dir>]`, `fade` (shapes, `--xf`), `scene` (list, from-sections, add, rename, delete, slots, `--to-arrangement`), `batch` (many lines, one open and one save), `split` (`--at` lists, `--every`, `--hits`, `--from/--to`), `auto` holds (`5=-6!`), `new --from <project>` (template), `diff [--runs | --since | --comment]`, `history
-[--all]`, `version`, `versions`. Also `color <project> <track> <0-11>`, which only this CLI has.
+[--all]`, `version`, `versions`. `alt` (list, new, rename; `--alt "<name>"` on any command), `fold [--dry]`, project links (`togeda://project/<id>/<name>` or the studio address wherever a project goes: found through the app's song-folders.json, else by the id in each project folder; `TOGEDA_SONGS`, `DAW_BRIDGE_SONGS`, `DAW_BRIDGE_DATA`), `new`'s look-alike check with `--force` and the app's song-folders check (`TOGEDA_APP_DATA`), and `--icon` / `TOGEDA_AGENT_ICON`; their file-level code is `togeda_project::alt` and `::link`. Also `color <project> <track> <0-11>`, which only this CLI has.
+
+Project commands (`src/ops_project.rs`): `selection` and `show` ask the open Togeda window through its inbox
+(`.togeda-inbox/`, the `.togeda-window` heartbeat; every command first asks the window to write the song when it has
+unsaved edits, as `togeda.ts` `freshen` does); `schema plan|error|video`, `guide [<section> | --sections]` (the repo's
+togeda skill, built in) and `agent-brief [--full]`. Every write command and every line of `batch` is refused with the
+`locked` error (exit 4, nothing saved) when its changes reach bars locked from Claude in the Plan row (meta
+`scorePlan`.locks; `crates/project/src/locks.rs`). `schema` and `agent-brief` read the Node CLI's own text from
+`src/data/` (its `schema`, `help` and brief heads); `cargo test` checks that every line of this CLI's help is one of
+the Node help's. Refresh those files when the Node CLI's help or a schema changes.
 
 Global flags as in the Node CLI: `--json` (`{ok, command, result, changes}`, errors `{ok: false, command, error, code}`
 with exit codes 2 usage, 3 not_found, 4 locked, 5 busy, 1 failed), `--dry-run`, `--agent <name>` (or `TOGEDA_AGENT`),
@@ -74,23 +83,21 @@ score plan's chords, cues and energy, the parts, the notes together); `--mix` he
 `vary` (generative/vary.ts with its seeded random numbers, the same notes for the same seed), `groove save|list|remove`
 (saved parts in `$TOGEDA_PATTERNS` or ~/.togeda/patterns/saved, the same bytes; the harness compares the folders).
 
-Model work only, next in line: `match-groove`, `transform … feel`, `score --file`, `pattern`, `tidy`, `offer`, `selection`, `show`, `watch`, `tui`, `serve`, `guide`,
-`agent-brief`, `schema`, `alt`, `fold`.
+Model work only, next in line: `match-groove`, `transform … feel`, `score --file`, `pattern`, `tidy`, `offer`,
+`words`, `watch`, `tui`, `serve`.
 
 Inside the ported commands:
 
-- the window: when Togeda has the project open, `togeda.ts` asks it to write first (`.togeda-inbox/*.flush`) and hands
+- the window: when Togeda has the project open, a run asks it to write first (`.togeda-inbox/*.flush`, as `togeda.ts`), and `togeda.ts` hands
   it the edit; here `save` refuses with a message instead of writing under it (TODO in `src/project.rs`;
   `TOGEDA_NO_WINDOW=1` writes anyway);
-- `new`: the look-alike name check and `--force`, the song-folders check; `new --from` refuses a source with plug-ins
+- `new --from` refuses a source with plug-ins
   (tracks, returns or Main) or take lanes, which it doesn't copy yet (tempo, signature, returns, tracks, groups, mixer,
   routing, sends and the automation lanes' start values do);
 - `import` of anything but WAV (needs `togeda-render`);
 - `scene from-sections` on tracks with take lanes; `section ... duplicate|delete|move|copy` and `scene` need no
   written automation ranges (`autoWr`, made by the window), which the page settles first and this CLI refuses to guess;
-- a locked-bars check (the Plan row) isn't made for any command, `batch` included;
-- `--alt`, `--icon`, project links (`togeda://project/...`), the Plan row's locked bars check, the guard for runs asked
-  from a comment, `--agent` icons;
+- the guard for runs asked from a comment;
 - `info --json` plug-ins: the patch name (`preset`) read from a plug-in's saved state and `settings` of inline state;
   a comment's picture spot (frame, timecode); `trim` reads audio lengths from WAV headers only;
 - `diff --since` takes UTC times;

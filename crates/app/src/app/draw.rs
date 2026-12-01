@@ -1,13 +1,13 @@
 //! The arrangement painter: headers, ruler, clips, waveforms, MIDI notes, playhead.
 //! Everything is painted from one canvas; only what is in view is touched.
-use crate::{BEATS_PER_BAR, CELL, CELL_H, Data, HEADER_W, LAUNCH, LauncherOv, Overlay, RULER_H, TRACK_H, View};
+use super::{BEATS_PER_BAR, CELL, CELL_H, Data, HEADER_W, LAUNCH, LauncherOv, Overlay, RULER_H, TRACK_H, View};
 use gpui::{
     App, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, TextAlign, TextRun, Window, fill,
     point, px, quad, size, transparent_black, BorderStyle,
 };
-use gpui_timeline::kit::theme::{self, T_BASE, T_SM, T_XS};
-use gpui_timeline::{lanes, samples};
-use gpui_timeline::edit::{name_head, NAME_H, NAME_LINE};
+use crate::kit::theme::{self, T_BASE, T_SM, T_XS};
+use crate::{lanes, samples};
+use crate::edit::{name_head, NAME_H, NAME_LINE};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -255,10 +255,10 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             if let Some(&(db, pan)) = ov.mix.get(&t.id) {
                 let (kv, kp) = header_knobs(ox, y);
                 let b = |r: (f32, f32, f32, f32)| Bounds { origin: point(px(r.0), px(r.1)), size: size(px(r.2), px(r.3)) };
-                gpui_timeline::kit::knob::paint(window, b(kv), gpui_timeline::mixer::values::db_to_pos(db) as f32, 0.0, false);
-                text(window, cx, &gpui_timeline::mixer::values::fmt_vol(db), kv.0 + kv.2 + 4.0, kv.1 + 4.0, T_XS, hex(theme::FG_2));
-                gpui_timeline::kit::knob::paint(window, b(kp), ((pan + 1.0) / 2.0) as f32, 0.5, false);
-                text(window, cx, &gpui_timeline::mixer::values::fmt_pan(pan), kp.0 + kp.2 + 4.0, kp.1 + 4.0, T_XS, hex(theme::FG_2));
+                crate::kit::knob::paint(window, b(kv), crate::mixer::values::db_to_pos(db) as f32, 0.0, false);
+                text(window, cx, &crate::mixer::values::fmt_vol(db), kv.0 + kv.2 + 4.0, kv.1 + 4.0, T_XS, hex(theme::FG_2));
+                crate::kit::knob::paint(window, b(kp), ((pan + 1.0) / 2.0) as f32, 0.5, false);
+                text(window, cx, &crate::mixer::values::fmt_pan(pan), kp.0 + kp.2 + 4.0, kp.1 + 4.0, T_XS, hex(theme::FG_2));
             }
             if let Some(r) = ov.lanes.row(i) { lanes::paint::picker(window, cx, r, ox, y); } // which automation lane the track shows
             for (k, label) in ["M", "S"].iter().enumerate() {
@@ -393,7 +393,7 @@ fn wrap2(window: &mut Window, s: &str, size: f32, w: f32) -> Vec<String> {
 }
 
 /// Where a track header's volume and pan knobs sit, for a header whose top-left is (x, y): (x, y, w, h) each.
-/// The time/x mapping's neighbor for the header: main.rs hit-tests with the same boxes.
+/// The time/x mapping's neighbor for the header: timeline.rs hit-tests with the same boxes.
 pub fn header_knobs(x: f32, y: f32) -> ((f32, f32, f32, f32), (f32, f32, f32, f32)) {
     ((x + 10.0, y + 34.0, 22.0, 22.0), (x + 96.0, y + 34.0, 22.0, 22.0))
 }

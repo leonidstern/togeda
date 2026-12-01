@@ -1,0 +1,188 @@
+//! The GPUI app (M2b, M3b): opens a project folder or .togeda with the `project` crate's reader, draws its
+//! timeline, hands it to the Togeda app (media, ESN1 snapshot) and plays it there. Space plays and stops, a click on the
+//! ruler moves the playhead. Editing (edit.rs, through `project::edit::Editor`): click selects (Shift adds), the name bar
+//! drags clips (snap to grid, Cmd frees it, across tracks, Option copies), edges trim, S splits at the playhead, Delete
+//! removes, Cmd+Z / Cmd+Shift+Z undo and redo; every edit resends the snapshot and saves the .togeda.
+//! A real project opens in the shell: the browser panel on the left, the timeline with the device chain under it, and
+//! Comments or History on the right (panels/, PANELS.md). They share one `Entity<Doc>`: one undo history, one
+//! selection; every write ends in `DocEvent::Changed`, which is where the timeline resends the snapshot and saves.
+//! Tab swaps the timeline for the Session View (clip launcher and mixer: session_view/, mixer/); this person's solo and
+//! launches (`Mix`) go into every snapshot sent.
+//! Usage: gpui-timeline [project folder | file.togeda | synthetic:TxC] [--app-data DIR] [--no-app] [--play]
+//!                      [--seconds N] [--media DIR]
+//!        gpui-timeline --check <project> [--app-data DIR] [--seconds N]   (no window: connect, play, print)
+//!        gpui-timeline --bench <file.togeda | synthetic:100x50> [--media DIR]
+mod bench;
+#[cfg(feature = "native")]
+mod native;
+#[cfg(feature = "native")]
+mod native_menus;
+mod draw;
+mod rss;
+mod timeline;
+mod shell;
+mod open;
+mod run;
+
+pub use run::run;
+use timeline::*;
+use shell::*;
+use open::*;
+
+
+use gpui::{
+    App, Bounds, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, Subscription, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ScrollDelta, ScrollEvent, Window, WindowBounds, WindowOptions, canvas, div, point, prelude::*, px, size,
+};
+use gpui_platform::application;
+use crate::commands;
+use crate::edit::{self, DragSpec, EditDoc, Hit, Plan, Zone};
+use crate::picture::PictureEvent;
+use crate::picture_mount as pm;
+use crate::kit::{self, theme};
+use crate::lanes::{self, Lanes};
+use crate::panels::side::Kind as SideKind;
+use crate::panels::{BrowserPanel, DevicePanel, Doc, DocEvent, Library, SidePanel};
+use crate::mixer::{self, Mix, MixEvent, playback};
+use crate::session::{self, Live, Opened};
+use crate::roll::{self, RollView};
+use crate::session_view::SessionView;
+use project::{Peaks, Project};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
+pub static LAUNCH: OnceLock<Instant> = OnceLock::new();
+
+pub const TOOLBAR_H: f32 = theme::H_TOOLBAR; // --spacing-toolbar
+pub const RULER_H: f32 = theme::H_RULER; // --spacing-ruler: as tall as the bars level with it
+pub const TRACK_H: f32 = theme::H_TRACK; // --spacing-track
+pub const HEADER_W: f32 = theme::W_HEADER; // the web's track headers
+pub const BEATS_PER_BAR: f64 = 4.0;
+pub const ZOOM_NOTCH: f64 = 1.28; // Leo: 1.28x per wheel notch
+pub const MIN_PPB: f64 = 0.05;
+
+/// Everything the painter needs, shared cheaply with the canvas closure.
+pub struct Data {
+    pub project: Project,
+    /// Waveform summaries by file hash; the app's answers arrive after the window is up.
+    pub peaks: Arc<Mutex<HashMap<String, Peaks>>>,
+    /// Samples read for a deep zoom (past the finest peak), by file hash and chunk.
+    pub samples: Arc<Mutex<crate::samples::Samples>>,
+    /// Where a clip's audio starts inside its file, in beats (the full reader's `span.o`).
+    pub offsets: HashMap<String, f64>,
+    /// A made-up project: files without peaks draw a made-up waveform (a real project draws a flat line).
+    pub synth: bool,
+    /// Longest clip per track, so a visible-range search can start from a binary search.
+    pub max_len: Vec<f64>,
+    pub end_beats: f64,
+    /// Name bars taller than one line (a MIDI clip's wrapped name), by clip id, as last painted; the hit test reads them.
+    pub heads: Mutex<HashMap<String, f32>>,
+}
+
+/// What the painter adds over the project: the selection and where a drag would drop.
+#[derive(Default, Clone)]
+pub struct Overlay {
+    pub sel: Arc<HashSet<String>>,
+    /// (track row, start, length) in beats.
+    pub ghosts: Vec<(usize, f64, f64)>,
+    /// Each track's volume (dB) and pan as this person hears them now (a held knob included), for the header knobs.
+    pub mix: HashMap<String, (f64, f64)>,
+    pub launcher: Option<LauncherOv>,
+    /// The automation lanes in view (lanes/).
+    pub lanes: lanes::Frame,
+    /// The picture's cut marks, in beats (yellow lines in the ruler).
+    pub cuts: Vec<f64>,
+    /// Selected time: start and end in beats, the rows it covers.
+    pub range: Option<(f64, f64, Vec<usize>)>,
+    /// The insert line: beat and row.
+    pub insert: Option<(f64, usize)>,
+}
+
+/// A volume or pan knob held on a track header: the track, which knob, its value (0..1) and the pointer's y at the start.
+#[derive(Clone)]
+struct KnobDrag { id: String, pan: bool, v0: f32, y0: f32, moved: bool }
+
+/// A press in the clip launcher: a scene head or a cell; a drag past the launcher puts its clips on the timeline.
+#[derive(Clone)]
+struct LaunchDrag { scene: String, track: Option<String>, x0: f32, y0: f32, at: Option<(f32, f32)> }
+
+/// A pointer drag on a clip: where it began and where it is.
+struct Drag {
+    hit: Hit,
+    start: (f32, f32),
+    cur: (f32, f32),
+    copy: bool,
+    snap: bool,
+    moved: bool,
+    grab_start: f64,
+    grab_len: f64,
+    ids: Vec<String>,
+}
+
+#[derive(Clone, Copy)]
+pub struct View {
+    pub x_beats: f64,
+    pub y_px: f32,
+    pub ppb: f64,
+    pub playhead: f64,
+    /// The clip launcher's width between the headers and the lanes (0 while hidden).
+    pub launch_w: f32,
+}
+impl View {
+    /// Where the lanes start: after the headers and the clip launcher.
+    pub fn lanes_x(&self) -> f32 { HEADER_W + self.launch_w }
+}
+
+/// A scene's column in the arrangement's clip launcher (Launcher.tsx CELL), and how many show before it scrolls.
+pub const CELL: f32 = 76.0;
+pub const CELLS_SHOWN: usize = 4;
+/// A cell's strip at the top of its track's row.
+pub const CELL_H: f32 = 20.0;
+
+/// The clip launcher beside the headers (Bitwig, Logic's Live Loops): scene heads over the ruler, one cell per track row.
+#[derive(Default, Clone)]
+pub struct LauncherOv {
+    /// Scene names (numbered when unnamed) from the first one shown.
+    pub scenes: Vec<String>,
+    /// (track row, shown column) → (clip name, played state: 0 idle, 1 playing, 2 waiting to start, 3 stopping, phase 0..1).
+    pub cells: HashMap<(usize, usize), (String, u8, f32)>,
+    /// Rows whose arrangement clips a launched clip plays over (greyed).
+    pub over: HashSet<usize>,
+    /// Back to Arrangement shows over the headers' corner.
+    pub back: bool,
+    /// Columns hidden to the left (scrolled).
+    pub first: usize,
+}
+
+/// What the app thread tells the window.
+#[derive(Default)]
+struct Shared {
+    live: Mutex<Option<Arc<Live>>>,
+    sends: Arc<Sends>,
+    status: Mutex<String>,
+    sig: Mutex<(u32, u32)>,
+}
+
+/// The engine's snapshots go out in the order they were made, from whichever thread: each takes a turn when it is
+/// made, and one whose turn has passed (a newer one was made since) isn't sent.
+#[derive(Default)]
+struct Sends { made: std::sync::atomic::AtomicU64, gate: Mutex<()> }
+impl Sends {
+    fn next(&self) -> u64 { self.made.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 }
+    fn send<R>(&self, turn: u64, f: impl FnOnce() -> R) -> Option<R> {
+        let _gate = self.gate.lock().unwrap();
+        (self.made.load(std::sync::atomic::Ordering::SeqCst) == turn).then(f)
+    }
+}
+/// The engine's snapshot of the project as it was at an edit, to build and send off the window's thread.
+struct SendJob { live: Arc<Live>, song: project::Song, tl: Project, patch: playback::Patch, turn: u64 }
+/// What edits left for another thread (`Timeline::run_behind`): the newest save and snapshot only.
+#[derive(Default)]
+struct Behind { save: Option<edit::SaveJob>, send: Option<SendJob>, what: String, running: bool }
+

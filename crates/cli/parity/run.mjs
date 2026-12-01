@@ -13,7 +13,7 @@
 //     Rust file is also read back by the Node reader), `diff --runs 1` (same changes, same named commit), and the
 //     side effects (a backup in Backups/Agents, no lock files left).
 // It prints PASS or FAIL per step and a table per command; exit code 1 when anything fails.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, readFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -30,10 +30,10 @@ if (!RS || !existsSync(RS)) { console.error("no Rust binary: cargo build --relea
 
 const env = { ...process.env, TOGEDA_NO_WINDOW: "1", TOGEDA_AUTOSERVE: "0", TOGEDA_NO_WARM: "1", TOGEDA_AGENT: "", TOGEDA_THREAD: "", TOGEDA_GUARD: "" };
 delete env.TOGEDA_AGENT; delete env.TOGEDA_THREAD; delete env.TOGEDA_GUARD;
-const run = (who, args) => {
+const run = (who, args, extra = {}) => {
   const [bin, pre] = who === "node" ? [process.execPath, [NODE_CLI]] : [RS, []];
-  // Saved parts (groove save) go to a folder per side, compared after the run.
-  const r = spawnSync(bin, [...pre, ...args], { encoding: "utf8", env: { ...env, TOGEDA_PATTERNS: join(work, `${who}-patterns`) }, maxBuffer: 64 << 20 });
+  // Saved parts (groove save) go to a folder per side, compared after the step.
+  const r = spawnSync(bin, [...pre, ...args], { encoding: "utf8", env: { ...env, TOGEDA_PATTERNS: join(work, `${who}-patterns`), ...extra }, maxBuffer: 64 << 20 });
   return { code: r.status ?? -1, out: r.stdout ?? "", err: r.stderr ?? "" };
 };
 
@@ -70,6 +70,7 @@ function canonDump(text) {
     if (typeof v === "number" && v > 1e12 && v < 1e14) return "<TIME>";
     return v;
   };
+  if (!text.trim()) return "(no dump)";
   const j = JSON.parse(text);
   if (j.song) j.song = mask(j.song);
   if (j.comments) j.comments = mask(j.comments);
@@ -491,8 +492,124 @@ const script = [
   S("section", ["section", "{P}", "list"]),
   S("comments", ["comments", "{P}", "--all"]),
   S("info", ["info", "{P}"]),
-  // known gaps: the Node CLI does these, the Rust CLI says it doesn't yet (reported, not counted as failures)
-  S("gaps", ["info", "{P}", "--alt", "Nope"], { gap: true }),
+  // project commands: locks, window, schema
+  // Bars locked from Claude (Plan row): a write whose changes reach them is refused (code locked, exit 4), nothing saved;
+  // the same lines in a batch say which line; a write outside them passes. (The lock is written by the Node CLI on both copies.)
+  S("setup", ["plan", "{P}", "--lock", "41-48"], { setup: true }),
+  S("locks", ["import", "{P}", "{A}/pad.wav", "--track", "new", "--at", "41"], { write: true }),
+  S("locks", ["import", "{P}", "{A}/pad.wav", "--track", "new", "--at", "41", "--json"], { write: true }),
+  S("locks", ["import", "{P}", "{A}/pad.wav", "--track", "new", "--at", "41", "--dry-run"], { write: true, dry: true }),
+  S("locks", ["move", "{P}", "#{kick1}", "--at", "43"], { write: true }),
+  S("locks", ["batch", "{P}", "--lines", "track Lock Probe\\nimport {A}/pad.wav --track new --at 45"], { write: true }),
+  S("locks", ["batch", "{P}", "--lines", "track Lock Probe\\nimport {A}/pad.wav --track new --at 45", "--json"], { write: true }),
+  S("locks", ["import", "{P}", "{A}/pad.wav", "--track", "new", "--at", "60"], { write: true }),
+  S("locks", ["mix", "{P}", "kick", "--volume", "-3"], { write: true }),
+  S("locks", ["tempo", "{P}", "50=100"], { write: true }),
+  S("locks", ["batch", "{P}", "--lines", "track Lock Ok\\nmix kick --pan 0.2"], { write: true }),
+  S("setup", ["plan", "{P}", "--lock", "1-3"], { setup: true }),
+  S("locks", ["rename", "{P}", "#{snare}", "Snare B"], { write: true }),
+  S("locks", ["delete", "{P}", "#{bass}"], { write: true }),
+  S("locks", ["trim", "{P}", "#{pad}", "--end", "5"], { write: true }),
+  S("locks", ["fade", "{P}", "#{bass}", "--in", "0.1"], { write: true }),
+  S("locks", ["rename", "{P}", "kick", "Kick Track"], { write: true }),
+  S("locks", ["batch", "{P}", "--lines", "mix \"Kick Track\" --volume -4\\nrename #{snare} Nope"], { write: true }),
+  S("locks", ["batch", "{P}", "--lines", "mix \"Kick Track\" --volume -4\\nrename #{snare} Nope", "--json"], { write: true }),
+  S("locks", ["mix", "{P}", "main", "--volume", "-2.5"], { write: true }),
+  // selection and show ask the open window (a stand-in answers); not open: the words say so
+  S("window", ["selection", "{P}"]), S("window", ["selection", "{P}", "--json"]), S("window", ["selection", "{P}", "--dry-run"]), S("window", ["selection"]),
+  S("window", ["show", "{P}", "3"]), S("window", ["show", "{P}"]), S("window", ["show", "{P}", "-4"]), S("window", ["show", "{P}", "3-5", "--track", "kick", "--play"]),
+  S("window", ["selection", "{P}"], { window: "ok" }), S("window", ["selection", "{P}", "--json"], { window: "ok" }),
+  S("window", ["selection", "{P}", "--json"], { window: "dirty" }),
+  S("window", ["show", "{P}", "17-25"], { window: "ok" }), S("window", ["show", "{P}", "3"], { window: "ok" }), S("window", ["show", "{P}", "3-"], { window: "ok" }),
+  S("window", ["show", "{P}", "17-25", "--track", "Sub Bass", "--play"], { window: "ok" }), S("window", ["show", "{P}", "5", "--track"], { window: "ok" }),
+  S("window", ["show", "{P}", "5-6-7", "--json"], { window: "ok" }), S("window", ["show", "{P}", "5", "--dry-run"], { window: "ok" }),
+  S("window", ["show", "{P}", "-4"], { window: "ok" }),
+  S("window", ["show", "{P}", "3"], { window: "text" }), S("window", ["selection", "{P}"], { window: "text" }),
+  S("window", ["selection", "{P}"], { window: "old" }), S("window", ["show", "{P}", "3", "--json"], { window: "old" }),
+  S("window", ["selection", "{P}"], { window: "quiet" }),
+  S("window", ["info", "{P}"], { window: "dirty" }),
+  // schema, guide, agent-brief
+  ...["plan", "error", "video", "nosuch"].map((w) => S("schema", ["schema", w])),
+  S("schema", ["schema"]), S("schema", ["schema", "plan", "--json"]), S("schema", ["schema", "nosuch", "--json"]), S("schema", ["schema", "--json"]), S("schema", ["schema", "error", "--dry-run"]),
+  S("guide", ["guide"]), S("guide", ["guide", "--sections"]), S("guide", ["guide", "mix"]), S("guide", ["guide", "How", "things"]), S("guide", ["guide", "zzz"]), S("guide", ["guide", "--json"]), S("guide", ["guide", "mix", "--json"]),
+  S("agent-brief", ["agent-brief"]), S("agent-brief", ["agent-brief", "--full"]), S("agent-brief", ["agent-brief", "--json"]), S("agent-brief", ["agent-brief"], { env: { TOGEDA_BRIEF: "full" } }), S("agent-brief", ["agent-brief", "--full", "--dry-run"]),
+  S("help", ["help", "selection"]), S("help", ["help", "show"]), S("help", ["help", "guide"]), S("help", ["help", "agent-brief"]),
+  // alternatives (alt, --alt), fold, project links, new's look-alike check and --icon (crates/cli/src/ops_alt.rs)
+  ...(() => {
+    const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="6" fill="#7678ed"/></svg>';
+    const files = () => { writeFileSync(join(audio, "icon.svg"), SVG); writeFileSync(join(audio, "big.svg"), `<svg xmlns="http://www.w3.org/2000/svg">${"<g/>".repeat(6000)}</svg>`); writeFileSync(join(audio, "icon.txt"), "x"); writeFileSync(join(audio, "pic.PNG"), Buffer.alloc(100, 7)); wav(join(audio, "extra.wav"), 440, 0.5); };
+    const sounds = (s) => { // "Fixture v2" and "Fixture v3": sounds (one the main has too), a bounce, a picture file; v3 has an alternative of its own
+      files();
+      for (const [n, own] of [["Fixture v2", ["kick.wav", "extra.wav"]], ["Fixture v3", ["snare.wav"]]]) {
+        const d = join(s.root, n);
+        if (!existsSync(d)) continue;
+        for (const f of own) copyFileSync(join(audio, f), join(d, "Audio Files", f));
+        writeFileSync(join(d, "Bounced Files", "mix.wav"), "bounce"); mkdirSync(join(d, "Picture"), { recursive: true }); writeFileSync(join(d, "Picture", "cut.mov"), "picture");
+      }
+      if (existsSync(join(s.root, "Fixture v3")) && !existsSync(join(s.root, "Fixture v3", "Alternatives"))) run("node", ["alt", join(s.root, "Fixture v3"), "new", "Inner"]);
+    };
+    const link = { HOME: "{R}/home", TOGEDA_SONGS: "{R}", DAW_BRIDGE_DATA: "{R}/appdata", DAW_BRIDGE_SONGS: "" };
+    const index = (m) => (s) => { mkdirSync(join(s.root, "appdata"), { recursive: true }); writeFileSync(join(s.root, "appdata", "song-folders.json"), JSON.stringify(m)); };
+    const app = { HOME: "{R}/home", TOGEDA_APP_DATA: "{R}/appdata" };
+    const alt = (name) => [["json", "{P}", "--alt", name], ["versions", "{P}", "--alt", name], ["comments", "{P}", "--alt", name, "--all"], ["diff", "{P}", "--alt", name, "--runs", "1"]];
+    const C = "Claude cut", D = "Drums only";
+    return [
+      S("help", ["help", "alt"]), S("help", ["help", "fold"]), S("help", ["help", "--alt"]),
+      // alt
+      S("alt", ["info", "{P}", "--alt", "Nope"]), S("alt", ["alt", "{P}"]), S("alt", ["alt", "{P}", "list", "--json"]), S("alt", ["alt"]), S("alt", ["alt", "{P}", "wat"]),
+      S("alt", ["alt", "{P}", "new"]), S("alt", ["alt", "{P}", "new", C], { after: [["alt", "{P}"], ...alt(C)], dump: [["{P}", "--alt", C]], tree: true }),
+      S("alt", ["alt", "{P}", "new", C, "--json"], { after: [["alt", "{P}", "--json"]], tree: true }),
+      S("alt", ["alt", "{P}", "new", "a/b:c", "--dry-run"], { after: [["alt", "{P}"]] }), S("alt", ["alt", "{P}", "new", "Main"]), S("alt", ["alt", "{P}", "new", "  .Dots.  "]),
+      S("alt", ["alt", "{P}", "rename", C, D], { after: [["alt", "{P}"], ...alt(D)], dump: [["{P}", "--alt", D]], tree: true }),
+      S("alt", ["alt", "{P}", "rename", "nosuch", "x"]), S("alt", ["alt", "{P}", "rename", "Claude cut 2"]), S("alt", ["alt", "{P}", "rename", "Claude cut 2", "Main", "--json"], { after: [["alt", "{P}", "--json"]] }),
+      S("alt", ["alt", "{P}", "new", "Variant", "--alt", D], { after: [["alt", "{P}", "--json"], ...alt("Variant")], dump: [["{P}", "--alt", "Variant"]], tree: true }),
+      S("alt", ["alt", "{P}", "list", "--alt", "variant"]), S("alt", ["alt", "{P}/Fixture.togeda"]),
+      // --alt on a read and on a write
+      S("alt", ["info", "{P}", "--alt", D]), S("alt", ["info", "{P}", "--alt", "MAIN"]), S("alt", ["info", "{P}", "--alt", "drums only", "--json"]), S("alt", ["tempo", "{P}", "--alt", D]),
+      S("alt", ["info", "{P}", "--alt", "Nope"]), S("alt", ["info", "{P}", "--alt"]), S("alt", ["info", "--alt", D, "{P}"]), S("alt", ["comments", "{P}", "--alt", D, "--all"]),
+      S("alt", ["track", "{P}", "Alt Track", "--alt", D], { write: true, after: alt(D), dump: [["{P}", "--alt", D]] }),
+      S("alt", ["mix", "{P}", "snare", "--volume", "-9", "--alt", D, "--json"], { write: true, after: alt(D), dump: [["{P}", "--alt", D]] }),
+      S("alt", ["track", "{P}", "Dry Alt", "--alt", D, "--dry-run"], { write: true, dry: true, after: alt(D) }),
+      S("alt", ["batch", "{P}", "--alt", "Variant", "--lines", "track B1\\nmix snare --pan 0.5"], { write: true, after: alt("Variant"), dump: [["{P}", "--alt", "Variant"]] }),
+      S("alt", ["version", "{P}", "alt v", "--alt", D], { write: true, after: alt(D) }), S("alt", ["versions", "{P}", "--alt", D]),
+      S("alt", ["section", "{P}", "3", "Alt Section", "--alt", D, "--agent", "Alt Agent"], { write: true, after: alt(D), tree: true }),
+      S("alt", ["alt", "{P}", "new", "From Alt", "--alt", "Variant"], { after: [["alt", "{P}", "--json"], ...alt("From Alt")], dump: [["{P}", "--alt", "From Alt"]] }),
+      // new: look-alike names and the app's folders
+      S("new", ["new", "{R}/Fixture v2"]), S("new", ["new", "{R}/Fixture v2", "--json"]), S("new", ["new", "{R}/Made 2"]), S("new", ["new", "{R}/Plain copy", "--name", "Plain copy"]), S("new", ["new", "{R}/Tpl (take 2)"]),
+      S("new", ["new", "{R}/Fixture v2", "--force"], { newDir: "Fixture v2" }), S("new", ["new", "{R}/Fixture v3", "--force", "--name", "Third"], { newDir: "Fixture v3" }),
+      S("new", ["new", "{R}/Windhover v4"], { newDir: "Windhover v4" }), S("new", ["new", "{R}/Windhover test 2"]), S("new", ["new", "{R}/Windhover v5b", "--force"], { newDir: "Windhover v5b" }),
+      S("new", ["new", "{R}/Fixture"]),
+      S("new", ["new", "{R}/home/Music/Togeda/Keep Me"], { env: app, prep: index({ a1: { folder: "Keep Me", name: "My Beat" }, a2: { folder: "Bare" } }) }),
+      S("new", ["new", "{R}/home/Music/Togeda/Bare"], { env: app }),
+      S("new", ["new", "{R}/home/Music/Togeda/Fresh"], { env: app, newDir: "home/Music/Togeda/Fresh" }),
+      // fold
+      S("fold", ["fold", "{P}"]), S("fold", ["fold", "{P}", "{R}/Fixture"]), S("fold", ["fold", "{P}", "{P}/Alternatives/Drums only"]), S("fold", ["fold", "{P}", "{R}/nosuch"]), S("fold", ["fold", "{R}/nosuch", "{R}/Windhover v4"]),
+      S("fold", ["fold", "{P}", "{R}/Fixture v2", "{R}/Fixture v3", "--dry"], { prep: sounds, tree: true }),
+      S("fold", ["fold", "{P}", "{R}/Fixture v2", "{R}/Fixture v3", "--dry", "--json"]), S("fold", ["fold", "{P}", "{R}/Windhover v5b", "--dry-run"], { tree: true }),
+      S("fold", ["fold", "{P}", "{R}/Fixture v2", "{R}/Fixture v3"], { tree: true, after: [["alt", "{P}", "--json"], ["json", "{P}", "--alt", "v2"], ["json", "{P}", "--alt", "v3"], ["json", "{P}", "--alt", "Inner"]], dump: [["{P}", "--alt", "v2"], ["{P}", "--alt", "Inner"]] }),
+      S("fold", ["fold", "{P}", "{R}/Fixture v2"]), S("fold", ["fold", "{P}/Fixture.togeda", "{R}/Windhover v4", "--json"], { tree: true, after: [["alt", "{P}", "--json"]] }),
+      // project links: the app's index first, else the id inside each project
+      S("link", ["info", "togeda://project/{PID}/Fixture"], { env: link }), S("link", ["info", "https://studio.togeda.app/p/{PID}", "--json"], { env: link }),
+      S("link", ["mix", "togeda://project/{PID}/Fixture", "snare", "--volume", "-4", "--agent", "Linker"], { env: link, write: true }),
+      S("link", ["info", "togeda://project/{PID}", "--alt", D], { env: link }), S("link", ["alt", "togeda://project/{PID}/Fixture"], { env: link }),
+      S("link", ["info", "https://studio.togeda.app/p/some-name/ABCDEFGHIJKLMNOP"], { env: link }), S("link", ["info", "togeda://project/ffffffff-ffff-ffff-ffff-ffffffffffff", "--json"], { env: link }),
+      S("link", ["info", "togeda://project/short"], { env: link }), S("link", ["info", "http://localhost:5173/p/{PID}"], { env: link }), S("link", ["info", "togeda://project/{PID}/Fixture"], { env: { ...link, TOGEDA_SONGS: "{R}/nowhere" } }),
+      S("link", ["info", "togeda://project/11111111-2222-3333-4444-555555555555"], { env: link, prep: index({ "11111111-2222-3333-4444-555555555555": { folder: "Tpl" }, "22222222-2222-3333-4444-555555555555": { folder: "../Tpl" } }) }),
+      S("link", ["info", "togeda://project/22222222-2222-3333-4444-555555555555"], { env: link }),
+      // --icon
+      S("icon", ["mix", "{P}", "snare", "--volume", "-2", "--agent", "Codex", "--icon", "{A}/icon.svg"], { write: true, prep: files }),
+      S("icon", ["mix", "{P}", "snare", "--volume", "-2", "--agent", "Codex", "--icon", "{A}/icon.svg"], { write: true }),
+      S("icon", ["mix", "{P}", "snare", "--volume", "-3", "--icon", "{A}/icon.svg", "--agent", "Codex"], { write: true }),
+      S("icon", ["track", "{P}", "Iconic", "--icon", "{A}/pic.PNG", "--agent", "Other", "--json"], { write: true }), S("icon", ["track", "{P}", "Iconic 2", "--icon", "{A}/icon.svg", "--dry-run"], { write: true, dry: true }),
+      S("icon", ["info", "{P}", "--icon", "{A}/icon.svg"]), S("icon", ["info", "{P}", "--icon"]), S("icon", ["mix", "{P}", "snare", "--volume", "-5", "--icon"], { write: true }),
+      S("icon", ["mix", "{P}", "snare", "--volume", "-6", "--icon", "{A}/big.svg"], { write: true }), S("icon", ["mix", "{P}", "snare", "--volume", "-6", "--icon", "{A}/icon.txt", "--json"], { write: true }),
+      S("icon", ["mix", "{P}", "snare", "--volume", "-6", "--icon", "{A}/none.png"], { write: true }),
+      S("icon", ["mix", "{P}", "snare", "--volume", "-7", "--agent", "EnvAgent"], { write: true, env: { TOGEDA_AGENT_ICON: "{A}/icon.svg" } }),
+      S("icon", ["batch", "{P}", "--lines", "mix snare --pan 0.1\\ntrack Z", "--icon", "{A}/icon.svg", "--agent", "Batcher"], { write: true }),
+      S("icon", ["batch", "{P}", "--lines", "mix snare --pan 0.1", "--icon", "{A}/icon.svg", "--agent", "Batcher"], { write: true }),
+      S("icon", ["mix", "{P}", "snare", "--volume", "-8", "--icon", "{A}/icon.svg", "--alt", D, "--agent", "AltIcon"], { write: true, after: alt(D), dump: [["{P}", "--alt", D]] }),
+    ];
+  })(),
   // errors
   S("errors", ["info", "{P}/nosuch"]), S("errors", ["info", "{P}/nosuch", "--json"]), S("errors", ["frobnicate", "{P}"]), S("errors", ["info"]), S("errors", ["move", "{P}"]),
 ];
@@ -511,7 +628,8 @@ function compare(step, a, b, dirs, label) {
   if (step.anyKeyOrder && na !== nb) { const canon = (t) => { try { const sort = (v) => Array.isArray(v) ? v.map(sort) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])])) : v; return JSON.stringify(sort(JSON.parse(t))); } catch { return t; } }; [na, nb] = [canon(na), canon(nb)]; }
   if (na !== nb) fails.push(`stdout differs:\n--- node\n${na}\n--- rust\n${nb}`);
   if (a.code !== 0 && !step.args.includes("--json")) {
-    const [ea, eb] = [norm(a.err.trim(), dirs[0]), norm(b.err.trim(), dirs[1])];
+    // (the Node model warns once a run about a clip a collaborator wrote a value the page can't use; its locked-bars check reads every clip)
+    const [ea, eb] = [norm(a.err.split("\n").filter((l) => !l.startsWith("Project: skipped ")).join("\n").trim(), dirs[0]), norm(b.err.trim(), dirs[1])];
     if (ea !== eb) fails.push(`stderr differs:\n--- node\n${ea}\n--- rust\n${eb}`);
   }
   return fails;
@@ -527,15 +645,28 @@ function side(name) {
 }
 const A = side("node"), B = side("rust");
 const dirsOf = (s) => [s.dir, s.root, audio];
+// A stand-in Togeda window on a project folder (fakewindow.mjs), up once its heartbeat is there.
+function startWindow(dir, mode) {
+  const h = spawn(process.execPath, [join(HERE, "fakewindow.mjs"), dir, mode], { stdio: "ignore" });
+  const wait = new Int32Array(new SharedArrayBuffer(4));
+  for (let k = 0; k < 100 && !existsSync(join(dir, ".togeda-window")); k++) Atomics.wait(wait, 0, 0, 30);
+  return h;
+}
 
-function expand(args, s) { return args.map((x) => x.replace(/\{P\}/g, s.dir).replace(/\{R\}/g, s.root).replace(/\{A\}/g, audio).replace(/\{(\w+)\}/g, (m, k) => s.vars[k] ?? m)); }
+function expand(args, s) { return args.map((x) => x.replace(/\{P\}/g, s.dir).replace(/\{R\}/g, s.root).replace(/\{A\}/g, audio).replace(/\{PID\}/g, fixJson.project).replace(/\{(\w+)\}/g, (m, k) => s.vars[k] ?? m)); }
 
 for (const [i, step] of script.entries()) {
+  if (step.setup) { run("node", expand(step.args, A)); run("node", expand(step.args, B)); continue; } // setup: the Node CLI on both copies, not compared
   if (only && step.cmd !== only) continue;
   const fails = [];
   const [pa, pb] = [expand(step.args, A), expand(step.args, B)];
   let ra, rb;
-  if (!step.rustOnly) { ra = run("node", pa); rb = run("rust", pb); }
+  const envOf = (s) => Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => [k, expand([v], s)[0]]));
+  if (step.prep) { step.prep(A); step.prep(B); }
+  const helpers = step.window ? [A, B].map((s) => startWindow(s.dir, step.window)) : [];
+  const x = (s) => ({ ...(step.window ? { TOGEDA_NO_WINDOW: "" } : {}), ...envOf(s) });
+  if (!step.rustOnly) { ra = run("node", pa, x(A)); rb = run("rust", pb, x(B)); }
+  for (const h of helpers) h.kill("SIGTERM");
   if (step.rustOnly) {
     // No Node command to compare with: the Rust one runs on a throwaway copy of its project, must work and change it,
     // and the Node reader must read the result.
@@ -586,6 +717,21 @@ for (const [i, step] of script.entries()) {
     const read = (who) => { const d = join(work, `${who}-patterns`, "saved"); return existsSync(d) ? readdirSync(d).sort().map((f) => `${f}\n${readFileSync(join(d, f), "utf8")}`).join("\n") : ""; };
     const [pn, pr] = [read("node"), read("rust")];
     if (pn !== pr) fails.push(`saved parts differ:\n${firstDiff(pn, pr)}`);
+  }
+  // Extra reads after a step (each CLI on each side's files, so one reads the other's), the Loro documents of
+  // an alternative (`dump`) and the folder tree (`tree`).
+  for (const ex of step.after ?? []) {
+    const reads = [["node", A], ["node", B], ["rust", A], ["rust", B]].map(([who, s]) => { const r = run(who, expand(ex, s), envOf(s)); return norm(`${r.code}\n${r.out}${r.err}`, dirsOf(s)).replace(/Project: skipped clip .*\n/g, ""); });
+    if (new Set(reads).size !== 1) fails.push(`after ${ex.join(" ")} differs:\n${firstDiff(reads[0], reads.find((r) => r !== reads[0]))}`);
+  }
+  for (const ex of step.dump ?? []) {
+    const d = [A, B].map((s) => canonDump(run("rust", ["__dump", ...expand(ex, s)], envOf(s)).out));
+    if (d[0] !== d[1]) fails.push(`documents of ${ex.join(" ")} differ (Loro values):\n${firstDiff(d[0], d[1])}`);
+  }
+  if (step.tree) {
+    const walk = (base, d = base) => readdirSync(d, { withFileTypes: true }).flatMap((e) => { const p = join(d, e.name); return e.isDirectory() ? [`${p.slice(base.length)}/`, ...(e.name === "Backups" || e.name === ".render" ? [] : walk(base, p))] : [`${p.slice(base.length)}${e.name.endsWith(".togeda") ? "" : e.name === ".togeda-alt.json" ? ` ${readFileSync(p, "utf8")}` : ` ${readFileSync(p).length}`}`]; });
+    const [ta, tb] = [A, B].map((s) => norm(walk(s.root).filter((x) => !x.includes("/.render") && !x.includes("/.togeda/")).sort().join("\n"), dirsOf(s)));
+    if (ta !== tb) fails.push(`folder tree differs:\n${firstDiff(ta, tb)}`);
   }
   results.push({ i, cmd: step.cmd, line: pa.map((x) => x.replace(work, "~")).join(" "), ok: !fails.length || !!step.gap, gap: !!step.gap && fails.length > 0, fails });
 }

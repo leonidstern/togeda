@@ -68,6 +68,8 @@ follow, add one line here in the same PR.
 - **Merge only on Leo's word.** Open the PR, show the result, and wait for him
   to say "merge". Never auto-merge. When he says merge, don't hold it for CI;
   watch main afterwards and fix any red fast.
+- Until the native/GPUI migration is done (Leo 2026-12-01, "automerge all until done with native/gpui migration"):
+  a thread merges its own migration PRs once CI is green, no merge card; real choices still go to Leo.
 - **Research first for terse or new asks.** For a new feature, integration or
   a short/ambiguous request, write up options with a recommendation (and
   mockups for UI), then wait for his go before writing code.
@@ -1317,7 +1319,7 @@ follow, add one line here in the same PR.
   Togeda.app (`--dev`: Togeda Dev beside the installed one, signed with the Mac's own identity so macOS keeps its
   answers). The shell follows Apple's HIG, the editor's drawing the design system. The toolbar is the title bar
   (window buttons inside it). Plug-in windows float above the editor, hide behind other apps and hand Togeda's keys
-  back (native.rs PLUGIN_KEYS). GPUI needs gpui_platform's `font-kit` feature on a Mac, else no text draws. A Mac
+  back (app/native.rs PLUGIN_KEYS). GPUI needs gpui_platform's `font-kit` feature on a Mac, else no text draws. A Mac
   output with inputs (an interface) makes macOS ask for the microphone once: expected.
 - Qt ideas for the native editor (Leo 2026-12-01, "do recs" on the Qt page = 1-6, then "check 8 and 9 too"): an edit's
   save and engine snapshot run off the window's thread, newest only (`Timeline::run_behind`, `EditDoc::save_job`;
@@ -1432,7 +1434,9 @@ auto-numbered split names, and pencil waveform repair.
   `web/src/arrange/bridge/messages.ts` or the page drops it.
 - Repo layout (Leo 2026-12-01, "do recs" on the native map): the app side is one Cargo workspace at the root
   (`crates/*`, one Cargo.lock, one toolchain file); `cargo test` takes the default members, `crates/engine` and
-  `crates/macshell` are named with -p or come with the app's `native` feature. `services/` keeps its own workspace.
+  `crates/macshell` are named with -p or come with the app's `native` feature. The editor's logic that draws nothing is `crates/editor_core`
+  (no GPUI, tests run on Linux; `crates/app` re-exports its modules under their old paths) and `crates/app/src/main.rs` only
+  starts `gpui_timeline::app::run()` (the app's code is `crates/app/src/app/`). `services/` keeps its own workspace.
   GPUI comes from Zed's repository at one commit in `[workspace.dependencies]`; only its Apache-2.0 crates may be
   added (never Zed's GPL `ui`, `theme`, `settings`, `editor`, `rope`, `text`; `deny.toml` bans them by name and allows
   permissive licenses only, `cargo xtask licenses`). The TypeScript model's answers are frozen as files in `crates/fixtures`, so

@@ -12,11 +12,11 @@
 //!
 //! Pure parts: `layout` (geometry, hit tests, rows, Fold), `ops` (move, resize, lane value, box, nudge, Quantize),
 //! `view` (zoom and scroll), `prefs` (per person). `paint` draws a `Frame`; this file wires the gestures.
-pub mod layout;
-pub mod ops;
+pub use editor_core::roll::layout;
+pub use editor_core::roll::ops;
 pub mod paint;
-pub mod prefs;
-pub mod view;
+pub use editor_core::roll::prefs;
+pub use editor_core::roll::view;
 
 use crate::kit::{theme, Push, Seg, Tone};
 use crate::panels::state::{Doc, DocEvent};

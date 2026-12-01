@@ -1,0 +1,22 @@
+[package]
+name = "togeda-editor-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "LicenseRef-Proprietary"
+
+[lib]
+name = "editor_core"
+path = "src/lib.rs"
+
+[dev-dependencies]
+tempfile = "3"
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+project = { path = "../project", package = "togeda-project" }
+applink = { path = "../applink", package = "togeda-applink" }
+snapshot = { path = "../snapshot", package = "togeda-snapshot" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+loro.workspace = true

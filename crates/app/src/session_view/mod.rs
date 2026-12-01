@@ -6,8 +6,8 @@
 //! The shared edits go to the `Doc` (one named undo step each): moving and copying clips between slots, scenes,
 //! volume, pan, mute, sends, Solo Safe. Launches and solo are this person's and live in the `Mix` entity; the root
 //! view feeds them to playback on `MixEvent`s. Mount: `SessionView::new(doc, mix, cx)` from the view switch.
-pub mod launcher;
-pub mod layout;
+pub use editor_core::session_view::launcher;
+pub use editor_core::session_view::layout;
 pub mod paint;
 
 use crate::kit::menu::{Menu, MenuItem};
