@@ -11,6 +11,9 @@ mod timeline_menu;
 // Comping on take lanes: a take's selection, Copy to Main, Delete on a take.
 #[path = "timeline_takes.rs"]
 mod timeline_takes;
+// Separate Clip at Transients and on Grid.
+#[path = "timeline_cut.rs"]
+mod timeline_cut;
 // Recording a take on the armed track.
 #[path = "timeline_record.rs"]
 mod timeline_record;
@@ -1018,6 +1021,8 @@ impl Render for Timeline {
             .key_context("Editor Timeline")
             .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| { this.play_stop(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Record, _, cx| { this.record(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::SeparateAtTransients, _, cx| { this.separate(timeline_cut::At::Transients, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::SeparateOnGrid, _, cx| { this.separate(timeline_cut::At::Grid, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::GoToStart, _, cx| { this.relocate(0.0); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| { this.undo(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| { this.undo(true, cx); cx.notify() }))

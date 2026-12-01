@@ -22,6 +22,7 @@ mod tracks;
 mod session;
 mod view;
 mod cut;
+pub mod cutting;
 mod scene2;
 mod range;
 mod template;

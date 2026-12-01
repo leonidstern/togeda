@@ -33,6 +33,34 @@ pub fn hit_at(song: &Song, c: &Clip, f: f64, pcm: &[Vec<f32>], rate: f64) -> Hit
     Hit { track: c.span.t.clone(), tick: c.span.s + src_to_ticks(song, c, f - c.span.o, c.span.o), db: hit_db(pcm, f, rate) }
 }
 
+/// How loud a hit at source frame f is from a file's levels (the peak of every `LEVEL_BLOCK` frames, Analyze.cpp):
+/// the loudest block in its first 10 ms (to within 3 ms), in dB.
+pub fn level_db(levels: &[f32], f: f64, rate: f64) -> f64 {
+    let (a, b) = ((f / LEVEL_BLOCK).floor().max(0.0) as usize, (((f + rate * 0.01) / LEVEL_BLOCK).ceil() as usize).min(levels.len()));
+    let peak = levels.get(a..b.max(a)).unwrap_or(&[]).iter().fold(0f32, |m, x| m.max(x.abs()));
+    if peak > 0.0 { 20.0 * (peak as f64).log10() } else { -120.0 }
+}
+/// Frames per level (Analyze.cpp kLevelBlock, strip.ts STRIP_BLOCK).
+pub const LEVEL_BLOCK: f64 = 128.0;
+
+/// The hits in tracks' audio between ticks s and e (main.tsx quantHits): each unmuted audio clip on these tracks
+/// (takes left out), its file's onsets inside the clip at its place on the timeline, each with its attack's level.
+/// `found` gives a file's onsets and levels; a file it has nothing for yet is an `Err` with that clip's name.
+pub fn hits_in<'a>(song: &Song, tracks: &[String], s: f64, e: f64, found: impl Fn(&str) -> Option<(&'a [f64], &'a [f32])>) -> Result<Vec<Hit>, String> {
+    let mut hits = vec![];
+    for c in &song.clips {
+        if c.lane.as_deref().is_some_and(|l| !l.is_empty()) || c.mute || c.notes.is_some() || !tracks.contains(&c.span.t) { continue; }
+        let Some(blob) = c.blob.as_deref() else { continue };
+        let (c0, c1) = (c.span.s, c.span.s + length_ticks(song, c));
+        if c1 <= s || c0 >= e { continue; }
+        let (onsets, levels) = found(blob).ok_or_else(|| c.name.clone())?;
+        for &f in onsets.iter().filter(|f| **f >= c.span.o && **f < c.span.o + c.span.n) {
+            hits.push(Hit { track: c.span.t.clone(), tick: c0 + src_to_ticks(song, c, f - c.span.o, c.span.o), db: level_db(levels, f, RATE) });
+        }
+    }
+    Ok(hits)
+}
+
 /// The cuts: the lead's hits (or every track's), the quiet ones left out by the sensitivity (0 keeps hits within
 /// 6 dB of the loudest, 1 within 48 dB), and hits closer than `merge` ticks to the one before joined into it.
 pub fn cuts(hits: &[Hit], lead: Option<&str>, sensitivity: f64, merge: f64, s: f64, e: f64) -> Vec<f64> {
@@ -119,6 +147,15 @@ mod tests {
         assert_eq!(cuts(&hits, Some("a"), 1.0, 30.0, 100.0, 1920.0), vec![110.0]);
         // Sensitivity 1 keeps hits within 48 dB (-51 here: -60 is still out); merge 1 keeps 110 apart from 100.
         assert_eq!(cuts(&hits, Some("a"), 1.0, 1.0, 0.0, 1e9), vec![100.0, 110.0, 1920.0]);
+    }
+
+    #[test]
+    fn levels_give_a_hits_loudness() {
+        let mut lv = vec![0f32; 20];
+        lv[5] = 0.5; // frames 640-767
+        assert!((level_db(&lv, 600.0, RATE) - 20.0 * 0.5f64.log10()).abs() < 1e-9, "within its first 10 ms");
+        assert_eq!(level_db(&lv, 1000.0, RATE), -120.0);
+        assert_eq!(level_db(&lv, 1e9, RATE), -120.0);
     }
 
     #[test]

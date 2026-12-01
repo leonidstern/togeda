@@ -44,6 +44,14 @@ fn measure(me: &WeakEntity<Timeline>) -> MenuItem {
         window.dispatch_action(Box::new(crate::commands::MeasureLoudness), cx);
     })
 }
+/// Pro Tools' Separate Clip ▸ At Transients / On Grid (the clip and range menus).
+fn separate_menu(me: &WeakEntity<Timeline>) -> MenuItem {
+    use super::timeline_cut::At;
+    MenuItem::sub("Separate Clip", vec![
+        MenuItem::new("At Transients", act(me, |t, cx| t.separate(At::Transients, cx))),
+        MenuItem::new("On Grid", act(me, |t, cx| t.separate(At::Grid, cx))),
+    ])
+}
 fn keyed(item: MenuItem, command: &str) -> MenuItem { match key_label(command) { Some(k) => item.key(k), None => item } }
 
 impl Timeline {
@@ -146,6 +154,7 @@ impl Timeline {
                 ];
                 // Pro Tools' Fades and Clip Gain (the page's clip menu): fades at the press, the gain nudges and reset.
                 let midi = c.notes.is_some();
+                if !midi { items.insert(1, separate_menu(&me)); }
                 if !midi {
                     let (f1, f2) = (id.clone(), id.clone());
                     items.push(MenuItem::sub("Fades", vec![
@@ -192,6 +201,7 @@ impl Timeline {
                 items.extend([
                     MenuItem::Divider,
                     keyed(MenuItem::new("Split", act(&me, |t, cx| { t.split(cx); })), "Split"),
+                    separate_menu(&me),
                     MenuItem::Divider,
                     keyed(MenuItem::new("Cut", act(&me, |t, cx| t.cut(cx))), "Cut"),
                     keyed(MenuItem::new("Copy", act(&me, |t, cx| t.copy(cx))), "Copy"),

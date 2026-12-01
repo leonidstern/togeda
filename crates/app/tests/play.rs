@@ -174,3 +174,23 @@ async fn records_a_take_from_a_track_into_a_take_lane() {
     let errors: Vec<String> = live.errors.lock().unwrap().iter().filter(|e| !e.contains("unsupported")).cloned().collect();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_app_finds_a_files_hits_and_levels_once() {
+    let Some(bin) = std::env::var("DAW_BRIDGE_HEADLESS").ok().map(PathBuf::from) else {
+        eprintln!("SKIPPED: set DAW_BRIDGE_HEADLESS to a daw-bridge-headless built from this branch");
+        return;
+    };
+    let app = start(&bin);
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Hits").unwrap();
+    let op = session::open(&f.folder).unwrap();
+    let live = std::sync::Arc::new(session::connect(&op, &app.data, 256).await.unwrap());
+    let hash = f.sounds[0].1.clone();
+    let found = live.clone().analysis(vec![hash.clone()]).await.expect("the app analyzes the file");
+    let a = found.get(&hash).expect("that file's analysis");
+    assert!(!a.1.is_empty() && a.1.iter().any(|&l| l > 0.01), "levels of a sounding file");
+    // Asked again, it comes from what was found (the same Arc).
+    let again = live.clone().analysis(vec![hash.clone()]).await.unwrap();
+    assert!(std::sync::Arc::ptr_eq(a, again.get(&hash).unwrap()));
+}

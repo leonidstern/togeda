@@ -189,6 +189,10 @@ impl Client {
     /// Sends the message `build` makes from a fresh `req` and waits for the answer with that `req`; the app's
     /// `error` for it is an `Err`.
     pub async fn request(&self, build: impl FnOnce(i64) -> ClientMsg) -> Result<ServerMsg> {
+        self.request_within(REQUEST_TIMEOUT, build).await
+    }
+    /// [`Client::request`] for an answer that takes longer (an analysis of a long file).
+    pub async fn request_within(&self, within: Duration, build: impl FnOnce(i64) -> ClientMsg) -> Result<ServerMsg> {
         let req = self.req_id();
         let (tx, rx) = oneshot::channel();
         self.inner.pending.lock().unwrap().insert(req, tx);
@@ -196,7 +200,7 @@ impl Client {
             self.inner.pending.lock().unwrap().remove(&req);
             return Err(e);
         }
-        let answer = match tokio::time::timeout(REQUEST_TIMEOUT, rx).await {
+        let answer = match tokio::time::timeout(within, rx).await {
             Ok(Ok(m)) => m,
             Ok(Err(_)) => return Err(Error::Closed),
             Err(_) => {
@@ -325,6 +329,23 @@ impl Client {
     pub fn live(&self, i: i32, what: u32, v: f64) -> Result<()> {
         self.send(&ClientMsg::NativeLive { i, what, v })
     }
+    /// Hits ("hits": onsets, in the file's frames at 48 kHz) or levels ("levels": the peak of every 128 frames) of a
+    /// project's file, found in the app from its Audio Files (Analyze.cpp; client.ts `analyze`).
+    pub async fn analyze(&self, project: &str, hash: &str, what: &str) -> Result<Analysis> {
+        let (project, hash, what) = (project.to_string(), hash.to_string(), what.to_string());
+        match self.request_within(Duration::from_secs(300), |req| ClientMsg::Analyze { req, project, hash, what, ch: None }).await? {
+            ServerMsg::Analyzed { frames, at, levels, .. } => {
+                let levels = match levels {
+                    Some(b) => base64::engine::general_purpose::STANDARD.decode(b.as_bytes()).map_err(|e| Error::Other(format!("levels: {e}")))?
+                        .chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(),
+                    None => vec![],
+                };
+                Ok(Analysis { frames, at: at.unwrap_or_default(), levels })
+            }
+            other => Err(Error::Other(format!("expected analyzed, got {other:?}"))),
+        }
+    }
+
     // ---- recording (NativeEngine::recordStart; web main.tsx beginRecording, nativeTake) ----
 
     /// Starts a take from `from`; the app records on the output's clock from the next block.
@@ -359,6 +380,16 @@ impl Client {
         let pcm = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
         Ok(RecTake { start: start as i64, pcm, lost })
     }
+}
+
+/// A file's analysis in the app.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Analysis {
+    pub frames: f64,
+    /// Hits' (or beats') frames.
+    pub at: Vec<f64>,
+    /// The peak of every 128 frames, for "levels".
+    pub levels: Vec<f32>,
 }
 
 /// Where a take records from.
