@@ -144,6 +144,39 @@ pub fn version_label(c: &Clip) -> String {
     pv.steps[..pv.on].iter().filter_map(|s| s.get("p")?.get("name")?.as_str().map(String::from)).collect::<Vec<_>>().join(", ")
 }
 
+/// A clip's versions as the Clip View lists them: "Original" then each render's plug-in name, and the one playing
+/// (0 is the original). None for a clip that was never rendered.
+pub fn versions(c: &Clip) -> Option<(Vec<String>, usize)> {
+    let pv = c.pv.as_ref().and_then(read_pv)?;
+    let mut names = vec!["Original".to_string()];
+    names.extend(pv.steps.iter().enumerate().map(|(i, s)| {
+        let n = s.get("p").and_then(|p| p.get("name")).and_then(Value::as_str).unwrap_or("Render");
+        format!("{}. {n}", i + 1)
+    }));
+    Some((names, pv.on))
+}
+
+/// Plays version `on` (0: the original) on every clip that plays this audio (process.ts playVersion). Err when a clip
+/// would reach past what that version covers.
+pub fn play_version(ed: &mut Editor, song: &Song, clip: &str, on: usize, frames: &dyn Fn(&str) -> Option<f64>) -> Result<(), String> {
+    let c = song.clips.iter().find(|c| c.id == clip).ok_or("Select a clip.")?;
+    let pv = c.pv.as_ref().and_then(read_pv).ok_or("This clip has no versions.")?;
+    if on > pv.steps.len() || on == pv.on { return Ok(()); }
+    let group: Vec<&Arc<Clip>> = song.clips.iter().filter(|x| x.notes.is_none() && x.blob == c.blob && x.ch == c.ch && x.pv == c.pv).collect();
+    let next = Pv { ob: pv.ob.clone(), ch: pv.ch, on, steps: pv.steps.clone() };
+    let shift = proc_at(Some(&pv)) - proc_at(Some(&next));
+    let len = if on == 0 { frames(&pv.ob).unwrap_or(f64::INFINITY) } else { num(&pv.steps[on - 1], "n") };
+    if let Some(x) = group.iter().find(|c| c.span.o + shift < 0.0 || c.span.o + shift + c.span.n > len) {
+        return Err(format!("{} now reaches past what version {on} covers.", x.name));
+    }
+    let hash = if on == 0 { pv.ob.clone() } else { pv.steps[on - 1].get("b").and_then(Value::as_str).unwrap_or("").to_string() };
+    let mut v = c.pv.clone().unwrap_or(Value::Null);
+    v["on"] = json!(on);
+    let ids: Vec<String> = group.iter().map(|x| x.id.clone()).collect();
+    ed.set_clip_audio(&ids, &hash, shift, Some(&v), if on == 0 { pv.ch } else { None });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,6 +228,19 @@ mod tests {
         let n = doc.ed.song().clips.iter().find(|x| x.id == c.id).unwrap().clone();
         assert_eq!(n.span.o, c.span.o - job.at, "same start: no shift");
         assert_eq!(version_label(&n), "Test Gain, Test Gain");
+        // The Versions list: Original, 1, 2; picking one plays it and the offset follows its file.
+        let (names, on) = versions(&n).unwrap();
+        assert_eq!((names.len(), on), (3, 2));
+        let song = doc.ed.song();
+        doc.ed.tx("Play Version", |e| play_version(e, &song, &c.id, 0, &|_| Some(1.0e7)).unwrap());
+        let o = doc.ed.song().clips.iter().find(|x| x.id == c.id).unwrap().clone();
+        assert_eq!((o.blob.clone(), o.span.o), (c.blob.clone(), c.span.o), "the original plays at its own offset");
+        assert_eq!(versions(&o).unwrap().1, 0);
+        let song = doc.ed.song();
+        doc.ed.tx("Play Version", |e| play_version(e, &song, &c.id, 1, &|_| Some(1.0e7)).unwrap());
+        let n = doc.ed.song().clips.iter().find(|x| x.id == c.id).unwrap().clone();
+        assert_eq!((n.blob.as_deref(), versions(&n).unwrap().1), (Some("ab".repeat(32).as_str()), 1));
+        assert!(versions(&c).is_none());
     }
 
     #[test]

@@ -149,7 +149,7 @@ jobs:
           key: editor-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
       - run: cargo test --locked -p togeda-project -p togeda-editor-core -p togeda-snapshot -p togeda-sync -p togeda-applink -p togeda-cli -p togeda-video -p togeda-macshell
       - if: runner.os == 'macOS'
-        run: cargo test --locked -p gpui-timeline --lib
+        run: cargo test --locked -p gpui-timeline --lib --tests
 
   services:
     needs: changes

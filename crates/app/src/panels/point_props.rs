@@ -18,8 +18,11 @@ pub struct PointPanel {
     lanes: Entity<Lanes>,
     time: Entity<TextField>,
     value: Entity<TextField>,
-    /// What the fields last showed, so an edit elsewhere (a drag, Undo) refreshes them.
-    shown: Option<(String, String, f64, f64)>,
+    /// The lane the fields last showed, and per field the point value it shows (None: not shown yet), so an edit elsewhere
+    /// (a drag, Undo) refreshes each field on its own; a field held back by focus keeps its old mark and is retried.
+    shown: Option<(String, String)>,
+    time_at: Option<f64>,
+    value_at: Option<f64>,
     _subs: Vec<Subscription>,
 }
 
@@ -29,12 +32,12 @@ impl PointPanel {
         let mut subs = vec![cx.observe(&doc, |_, _, cx| cx.notify()), cx.observe(&lanes, |_, _, cx| cx.notify())];
         for (e, is_time) in [(time.clone(), true), (value.clone(), false)] {
             subs.push(cx.subscribe(&e, move |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
-                FieldEvent::Submit(s) => { this.apply(is_time, s.trim(), cx); this.shown = None; cx.notify(); }
-                FieldEvent::Cancel => { this.shown = None; cx.notify(); }
+                FieldEvent::Submit(s) => { this.apply(is_time, s.trim(), cx); this.forget(); cx.notify(); }
+                FieldEvent::Cancel => { this.forget(); cx.notify(); }
                 FieldEvent::Changed(_) => {}
             }));
         }
-        PointPanel { doc, lanes, time, value, shown: None, _subs: subs }
+        PointPanel { doc, lanes, time, value, shown: None, time_at: None, value_at: None, _subs: subs }
     }
 
     /// The picked points as the song has them now: (node, target, points in tick order).
@@ -67,17 +70,25 @@ impl PointPanel {
         ops::commit(&self.doc, &plan::toggle_hold(&node, &target, ops::points(&song, &node, &target), &ids), cx);
     }
 
+    /// The fields show nothing yet: the next draw writes both.
+    fn forget(&mut self) { self.shown = None; self.time_at = None; self.value_at = None; }
+
     fn refresh(&mut self, node: &str, target: &str, first: &AutoPt, window: &Window, cx: &mut Context<Self>) {
-        let key = (node.to_string(), target.to_string(), first.tick, first.v);
-        if self.shown.as_ref() == Some(&key) { return; }
-        let fresh = self.shown.as_ref().is_none_or(|k| k.0 != key.0 || k.1 != key.1);
+        let lane = (node.to_string(), target.to_string());
+        if self.shown.as_ref() != Some(&lane) { self.time_at = None; self.value_at = None; self.shown = Some(lane); }
         let song = self.doc.read(cx).song.clone();
         let at = song.tempo.as_ref().map(|m| crate::timefmt::pos(m, first.tick)).unwrap_or_default();
-        for (e, text) in [(self.time.clone(), at), (self.value.clone(), values::field_text(target, first.v))] {
-            if !fresh && e.read(cx).focus_handle(cx).is_focused(window) { continue; }
-            e.update(cx, |x, cx| x.set_text(text, cx));
+        let fresh = self.time_at.is_none() && self.value_at.is_none();
+        let (te, ve) = (self.time.clone(), self.value.clone());
+        // A field being typed in keeps its draft; its mark stays old, so it follows the point once focus leaves.
+        if self.time_at != Some(first.tick) && (fresh || !te.read(cx).focus_handle(cx).is_focused(window)) {
+            te.update(cx, |x, cx| x.set_text(at, cx));
+            self.time_at = Some(first.tick);
         }
-        self.shown = Some(key);
+        if self.value_at != Some(first.v) && (fresh || !ve.read(cx).focus_handle(cx).is_focused(window)) {
+            ve.update(cx, |x, cx| x.set_text(values::field_text(target, first.v), cx));
+            self.value_at = Some(first.v);
+        }
     }
 }
 

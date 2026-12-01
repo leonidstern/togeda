@@ -12,15 +12,24 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum AudioEvent { Close }
+pub enum AudioEvent { Close, /// A dropout in the list was clicked: the playhead goes there (frame at the app's rate).
+    Jump(f64),
+    /// Input Monitoring was switched (the pref is written, the window tells the app).
+    Monitor,
+    /// A line of the Heaviest list: go to that track.
+    Track(String) }
 
 /// How the menu reaches the app's connection (the window's; None until it connected, or with --no-app).
 pub type LiveOf = Rc<dyn Fn(&App) -> Option<Arc<Live>>>;
+
+/// The plug-ins taking the most of one core, from the open project.
+pub type HeavyOf = Rc<dyn Fn(&App) -> Vec<editor_core::plugparams::Heavy>>;
 
 pub const WIDTH: f32 = 340.0;
 
 pub struct AudioMenu {
     live: LiveOf,
+    heavy: Option<HeavyOf>,
     status: AudioStatus,
     focus: FocusHandle,
 }
@@ -28,6 +37,8 @@ pub struct AudioMenu {
 impl EventEmitter<AudioEvent> for AudioMenu {}
 
 impl AudioMenu {
+    pub fn with_heavy(mut self, h: HeavyOf) -> Self { self.heavy = Some(h); self }
+
     pub fn new(live: LiveOf, cx: &mut Context<Self>) -> Self {
         let status = live(cx).map(|l| l.audio()).unwrap_or_default();
         // The app's answers land in the connection's status: look at it a few times a second while the menu is open.
@@ -39,7 +50,7 @@ impl AudioMenu {
             });
             if alive.is_err() { break; }
         }).detach();
-        AudioMenu { live, status, focus: cx.focus_handle() }
+        AudioMenu { live, heavy: None, status, focus: cx.focus_handle() }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
     fn with_live(&self, cx: &App, f: impl FnOnce(&Arc<Live>)) {
@@ -78,6 +89,25 @@ pub fn controllers(st: &AudioStatus, live: bool, of: &LiveOf) -> gpui::Div {
         list = list.child(row);
     }
     list
+}
+
+impl AudioMenu {
+    /// Each dropout heard while playing, newest first: where, why; a click goes there (Ardour's xrun markers).
+    fn drop_list(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let live = (self.live)(cx);
+        let mut list = div().id("drop-rows").flex().flex_col().max_h(theme::sp(33.)).overflow_y_scroll().child(line("Click one to go there."));
+        for (i, l) in self.status.drop_log.iter().rev().take(50).enumerate() {
+            let beat = live.as_ref().map_or(0.0, |lv| lv.beat_of_frame(l.frame));
+            let (bar, in_bar) = ((beat / 4.0).floor() as i64 + 1, beat % 4.0 + 1.0);
+            let frame = l.frame;
+            list = list.child(div().id(("audio-drop", i)).flex().gap(theme::sp(2.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
+                .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Jump(frame))))
+                .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(format!("{bar}.{}", in_bar.floor() as i64)))
+                .child(div().min_w_0().child(format!("{}{}", audio::drop_words(l.cause), if l.n > 1 { format!(" · {} times", l.n) } else { String::new() }))));
+        }
+        list
+    }
 }
 
 impl Render for AudioMenu {
@@ -120,6 +150,7 @@ impl Render for AudioMenu {
                                 }))))))
                         .child(pair("Output device", format!("{}{}", if out.device.is_empty() { String::new() } else { format!("{} · ", out.device) }, audio::khz(out.rate)))))
                     .children(audio::drop_kinds(st).into_iter().map(line))
+                    .when(!st.drop_log.is_empty(), |d| d.child(self.drop_list(cx)))
                     .when(total > HIGH_LATENCY_MS, |d| d.child(warn("Slow output, likely Bluetooth: use wired headphones or your interface.")));
             }
         }
@@ -138,6 +169,13 @@ impl Render for AudioMenu {
                         cx.notify();
                     }))))
                 .child(line(if blocked { "Stop playing or recording to calibrate." } else { audio::calibrate_hint(interface) }));
+            {
+                let view = cx.entity().downgrade();
+                rec = rec.child(Checkbox::new("audio-monitor", "Input Monitoring", editor_core::record::monitoring()).on_toggle(move |on, _, cx| {
+                    editor_core::record::set_monitoring(on);
+                    view.update(cx, |_, cx| { cx.emit(AudioEvent::Monitor); cx.notify(); }).ok();
+                }));
+            }
             if let audio::Calibration::Failed(e) = &st.calibration { rec = rec.child(warn(format!("Couldn't calibrate: {e}"))); }
             body = body.child(rec);
         }
@@ -146,6 +184,20 @@ impl Render for AudioMenu {
             .child(div().flex_1().text_color(theme::c(theme::FG_2)).child(if !live { "The plug-in host isn't running.".to_string() }
                 else if st.scanning { format!("{} found, looking for more", st.plugins) } else { format!("{} found", st.plugins) }))
             .when(live, |d| d.child(Push::new("audio-rescan", "Rescan").small().on_click(cx.listener(|m, _, _, cx| m.with_live(cx, |l| l.rescan())))))));
+        // Heaviest: the plug-ins taking the most of one core while playing; a click goes to the track.
+        let top = self.heavy.as_ref().map(|h| h(cx)).unwrap_or_default();
+        if !top.is_empty() {
+            let mut list = section("Heaviest plug-ins").child(line("Share of one core"));
+            for (i, h) in top.into_iter().enumerate() {
+                let track = h.track.clone();
+                list = list.child(div().id(("audio-heavy", i)).flex().gap(theme::sp(2.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
+                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Track(track.clone()))))
+                    .child(div().flex_1().min_w_0().child(format!("{} · {}", h.name, h.track_name)))
+                    .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(if h.asleep { "Asleep".to_string() } else { format!("{:.*}%", if h.load < 0.1 { 1 } else { 0 }, h.load * 100.0) })));
+            }
+            body = body.child(list);
+        }
         // The Hardware Interface (only an app with outboard gear answers).
         if let Some(hw) = &st.hardware {
             let mut sel = Select::new("audio-hardware", hw.picked.clone()).width(WIDTH - 32.);

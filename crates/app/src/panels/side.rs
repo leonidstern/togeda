@@ -3,11 +3,10 @@
 //! the left with their name), each saying where it is ("Bar 9 to Bar 13 · Bass"); a click on one shows that place on
 //! the timeline. The box at the foot sends a comment on the whole project. Notes shows the project's shared notes.
 //! Versions lists named and auto versions (name and time only, Leo's rule), Undo lists your undo steps, newest on top.
-//! Agent edits show as cards with Revert and Keep. Not yet here: voice notes, Ask Agent, pins' cards on the timeline, the New line.
+//! Agent edits show as cards (agent_cards.rs) and Ask Agent runs the person's Claude Code (agent_state.rs). Not yet here: voice notes.
 use super::state::{Doc, DocEvent};
 use crate::kit::{theme, FieldEvent, Push, Seg, TextField, Tone};
 use gpui::{App, Context, Entity, Focusable, FontWeight, SharedString, Subscription, Window, div, prelude::*, px};
-use project::edit::agent_edits::AgentEdit;
 use project::types::Thread;
 use project::Song;
 use serde_json::Value;
@@ -29,8 +28,15 @@ pub struct Msg {
     pub tick: Option<f64>,
     pub mine: bool,
     pub resolved: bool,
-    /// The reply quotes the thread's first words.
+    /// The reply quotes the message it answers (the one before it in its thread).
     pub quote: Option<String>,
+    /// The message's own id (a reply's, or the thread's), and who it names with "@".
+    pub id: String,
+    pub mentions: Vec<String>,
+    /// Mine, and someone else wrote after it (or the thread was resolved): it gets a check mark.
+    pub answered: bool,
+    /// Someone else's, and newer than the thread's read time: the New line goes over the first of these.
+    pub new: bool,
 }
 
 /// "Claude" for `agent:claude`, else the author as stored.
@@ -50,6 +56,16 @@ fn bar_of(song: &Song, tick: f64) -> i64 {
 
 /// Where a comment points, in words, and its start tick (collab.ts whereOf + trackName); None for the whole project.
 pub fn place_of(song: &Song, anchor: &Value) -> (Option<String>, Option<f64>) {
+    let (place, tick) = place_without_piece(song, anchor);
+    // A piece (a plug-in, a lane, a slot, a scene, notes) says what the comment points at.
+    match (editor_core::chat::piece_text(song, anchor), place) {
+        (Some(p), Some(w)) => (Some(format!("{p} · {w}")), tick),
+        (Some(p), None) => (Some(p), tick),
+        (None, w) => (w, tick),
+    }
+}
+
+fn place_without_piece(song: &Song, anchor: &Value) -> (Option<String>, Option<f64>) {
     let k = anchor.get("k").and_then(Value::as_str).unwrap_or("song");
     let track_name = |id: Option<&str>| {
         id.and_then(|id| song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id)).map(|t| format!(" · {}", t.name)).unwrap_or_default()
@@ -78,18 +94,26 @@ pub fn place_of(song: &Song, anchor: &Value) -> (Option<String>, Option<f64>) {
     }
 }
 
-pub fn chat(song: &Song, threads: &[Thread], me: &str) -> Vec<Msg> {
+pub fn chat(song: &Song, threads: &[Thread], me: &str, reads: &editor_core::chat::Reads) -> Vec<Msg> {
+    use editor_core::chat::answered;
     let mut v = vec![];
     for t in threads {
         let (place, tick) = place_of(song, &t.anchor);
         let resolved = t.resolved.is_some();
+        let seen = reads.seen(&t.id);
         let first: String = t.body.chars().take(80).collect();
-        v.push(Msg { thread: t.id.clone(), author: t.author.clone(), at: t.at, body: t.body.clone(), place: place.clone(), tick, mine: t.author == me, resolved, quote: None });
+        v.push(Msg {
+            thread: t.id.clone(), author: t.author.clone(), at: t.at, body: t.body.clone(), place: place.clone(), tick, mine: t.author == me, resolved, quote: None,
+            id: t.id.clone(), mentions: t.mentions.clone(), answered: t.author == me && answered(t, t.at, me), new: t.author != me && t.at > seen,
+        });
+        let mut before = first;
         for r in &t.replies {
             v.push(Msg {
                 thread: t.id.clone(), author: r.author.clone(), at: r.at, body: r.body.clone(), place: place.clone(), tick,
-                mine: r.author == me, resolved, quote: Some(first.clone()),
+                mine: r.author == me, resolved, quote: Some(before.clone()),
+                id: r.id.clone(), mentions: r.mentions.clone(), answered: r.author == me && answered(t, r.at, me), new: r.author != me && r.at > seen,
             });
+            before = r.body.chars().take(80).collect();
         }
     }
     v.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal));
@@ -97,7 +121,8 @@ pub fn chat(song: &Song, threads: &[Thread], me: &str) -> Vec<Msg> {
 }
 
 /// One message as the Chat and a pin's card draw it: who, the words (quoting what it answers), where and when.
-pub fn message(id: impl Into<gpui::ElementId>, m: &Msg) -> gpui::Stateful<gpui::Div> {
+pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::Stateful<gpui::Div> {
+    let named = !m.mine && m.mentions.iter().any(|x| x == me);
     div()
         .id(id)
         .flex()
@@ -130,8 +155,20 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg) -> gpui::Stateful<gpui::
                 .text_color(theme::c(theme::FG_3))
                 .when_some(m.place.clone(), |d, p| d.child(p))
                 .child(super::ago(m.at, super::now_ms()))
-                .when(m.resolved, |d| d.child("Resolved")),
+                .when(m.resolved, |d| d.child("Resolved"))
+                .when(named, |d| d.child(div().px(theme::sp(1.)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_3)).text_color(theme::c(theme::FG)).child("Mentions You")))
+                .when(m.answered, |d| d.child(div().id("answered").aria_label("Answered").text_color(theme::c(theme::FG)).child("✓"))),
         )
+}
+
+/// Add Comment… and Ask Agent… for a right-click menu on one piece (a plug-in, a slot, a scene): the Chat's box opens
+/// on that piece (`anchor`'s `piece`), Ask Agent its main button.
+pub fn comment_items(doc: &Entity<Doc>, label: &str, anchor: Value, place: String) -> Vec<crate::kit::MenuItem> {
+    let go = |ask: bool| {
+        let (doc, anchor, place) = (doc.clone(), anchor.clone(), place.clone());
+        move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| d.compose(super::state::Draft { anchor: anchor.clone(), place: place.clone(), ask, plan: false }, cx))
+    };
+    vec![crate::kit::MenuItem::new(label.to_string(), go(false)), crate::kit::MenuItem::new("Ask Agent…", go(true))]
 }
 
 pub struct SidePanel {
@@ -141,41 +178,37 @@ pub struct SidePanel {
     field: Entity<TextField>,
     /// A menu asked for the box (Add Comment…, Ask Agent…): it takes the keyboard on the next frame.
     want_focus: bool,
+    /// The message the New line sits over: the first one that was new when the Chat opened (the Chat reads them).
+    line: Option<String>,
+    /// The New Comment pop-up (Selection, Clip, Playhead, Whole Project, Pick a Spot) and the panel's more list are open.
+    picker: bool,
+    more: bool,
     /// The Versions tab: its list, ··· menus and Save/Rename/Restore/Delete questions (versions.rs).
     versions: Entity<super::versions::VersionsPanel>,
     _subs: Vec<Subscription>,
 }
-
-/// An Ask Agent… message: in the native editor, as in a browser, a comment that starts with @Claude.
-const ASK: &str = "@Claude ";
 
 impl SidePanel {
     pub fn new(doc: Entity<Doc>, kind: Kind, cx: &mut Context<Self>) -> Self {
         let field = cx.new(|cx| TextField::new("Message the project…", cx));
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
-            cx.subscribe(&doc, |this: &mut Self, doc, ev: &DocEvent, cx| {
+            cx.subscribe(&doc, |this: &mut Self, _, ev: &DocEvent, cx| {
                 if let DocEvent::Compose = ev {
-                    let ask = doc.read(cx).draft.as_ref().is_some_and(|d| d.ask);
                     this.kind = Kind::Comments;
                     this.tab = Tab::Chat;
-                    // What was typed stays; an ask gets "@Claude " in front, a comment loses it.
-                    this.field.update(cx, |f, cx| {
-                        let typed = f.text().strip_prefix(ASK).unwrap_or(f.text()).to_string();
-                        f.set_text(if ask { format!("{ASK}{typed}") } else { typed }, cx);
-                    });
                     this.want_focus = true;
                     cx.notify();
                 }
             }),
             cx.subscribe(&field, |this: &mut Self, _, ev: &FieldEvent, cx| {
                 if let FieldEvent::Submit(_) = ev {
-                    this.send(cx);
+                    this.send(false, cx);
                 }
             }),
         ];
         let versions = cx.new(|cx| super::versions::VersionsPanel::new(doc.clone(), cx));
-        SidePanel { versions, doc, kind, tab: if kind == Kind::Comments { Tab::Chat } else { Tab::Versions }, field, want_focus: false, _subs: subs }
+        SidePanel { versions, doc, kind, tab: if kind == Kind::Comments { Tab::Chat } else { Tab::Versions }, field, want_focus: false, line: None, picker: false, more: false, _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
     /// File › Save Version…: the Versions tab with its name field focused.
@@ -202,24 +235,35 @@ impl SidePanel {
         self.tab = t;
         cx.notify();
     }
-    fn send(&mut self, cx: &mut Context<Self>) {
+    /// Send: a comment on the project (or the place the menu named). `ask`: it also goes to the agent, as a reply in
+    /// the thread whose answer is the newest message (Answer Claude), else as a new message (Ask Agent).
+    fn send(&mut self, ask: bool, cx: &mut Context<Self>) {
         let body = self.field.read(cx).text().trim().to_string();
-        if body.is_empty() || body == ASK.trim() { // an ask with no question yet
-            return;
-        }
+        if body.is_empty() { return; }
         let sent = self.doc.update(cx, |d, cx| {
             let draft = d.draft.take();
+            let ask = ask || draft.as_ref().is_some_and(|x| x.ask);
+            let answering = if ask && draft.is_none() { d.answering() } else { None };
             let plan = draft.as_ref().is_some_and(|x| x.plan && x.ask);
             let anchor = draft.map_or_else(|| serde_json::json!({ "k": "song" }), |x| x.anchor);
-            let id = d.edit.ed.add_comment(&anchor, &body, &[], None);
+            let people = editor_core::chat::people(&d.edit.ed.threads(), &d.user);
+            let mentions = editor_core::chat::mentions_in(&body, &people);
+            let id = match &answering {
+                Some(t) => d.edit.ed.reply(t, &body, &mentions).then(|| t.clone()),
+                None => d.edit.ed.add_comment(&anchor, &body, &mentions, None),
+            };
             if let (true, Some(id), Some(s)) = (plan, &id, anchor.get("s").and_then(|v| v.as_f64())) {
                 let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |t| t.as_millis() as f64);
                 d.plan_asks.retain(|a| editor_core::plan_row::working(a, at, false, false));
                 d.plan_asks.push(editor_core::plan_row::PlanAsk { thread: id.clone(), s, e: anchor.get("e").and_then(|v| v.as_f64()).unwrap_or(s), at });
             }
             d.edit.dirty = true;
-            d.last_step = Some("Add Comment".into());
+            d.last_step = Some(if answering.is_some() { "Reply".into() } else { "Add Comment".into() });
+            // Your own message never counts as new: the chat reads up to it.
+            d.reads.mark_all(super::now_ms());
             d.changed(cx);
+            let err = match (&id, ask) { (Some(id), true) => d.ask_agent(id, &body, cx).err(), _ => None };
+            if let Some(e) = err { d.last_step = Some(format!("Couldn't ask the agent: {e}")); }
             id.is_some()
         });
         if sent {
@@ -227,11 +271,76 @@ impl SidePanel {
         }
     }
 
+    /// The New Comment pop-up: where the comment goes (web NewComment). A place that isn't there is greyed.
+    fn picker_list(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use editor_core::chat::{available, Here, Where};
+        let (range, clips) = { let d = self.doc.read(cx); (d.range.clone(), d.selected_clips.ids().to_vec()) };
+        let here = Here { range: range.as_ref(), clips: &clips, track: None, playhead: 0.0 };
+        div().id("new-comment").flex().flex_col().gap(theme::sp(0.5)).px(theme::sp(2.)).pt(theme::sp(2.)).flex_none()
+            .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("New Comment"))
+            .children(Where::ALL.iter().map(|w| {
+                let w = *w;
+                let on = available(w, &here);
+                Push::new(SharedString::from(format!("nc-{w:?}")), w.label()).small().disabled(!on).on_click(cx.listener(move |this, _, _, cx| {
+                    this.picker = false;
+                    this.doc.update(cx, |_, cx| cx.emit(DocEvent::NewComment(w)));
+                    cx.notify();
+                }))
+            }).collect::<Vec<_>>())
+            .into_any_element()
+    }
+
+    /// The panel's more list: Mark All Read, Go to Next and Previous Comment, Export Comments.
+    fn more_list(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let (unread, open) = { let d = self.doc.read(cx); (d.unread(), editor_core::comment_export::count(&d.editor().threads(), false)) };
+        let export = |mid: bool| cx.listener(move |this, _, window, cx| {
+            this.more = false;
+            window.dispatch_action(if mid { Box::new(crate::commands::ExportCommentsMidi) } else { Box::new(crate::commands::ExportCommentsCsv) }, cx);
+            cx.notify();
+        });
+        div().id("more-comments").flex().flex_col().gap(theme::sp(0.5)).px(theme::sp(2.)).pt(theme::sp(2.)).flex_none()
+            .child(Push::new("mark-read", if unread > 0 { format!("Mark All Read ({unread} New)") } else { "Mark All Read".into() }).small().disabled(unread == 0)
+                .on_click(cx.listener(|this, _, _, cx| { this.more = false; this.doc.update(cx, |d, cx| d.mark_all_read(cx)); cx.notify(); })))
+            .child(Push::new("prev-comment", "Go to Previous Comment").small().on_click(cx.listener(|this, _, window, cx| { this.more = false; window.dispatch_action(Box::new(crate::commands::PreviousComment), cx); cx.notify(); })))
+            .child(Push::new("next-comment", "Go to Next Comment").small().on_click(cx.listener(|this, _, window, cx| { this.more = false; window.dispatch_action(Box::new(crate::commands::NextComment), cx); cx.notify(); })))
+            .child(div().pt(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(if open == 1 { "Export the Open Comment".to_string() } else { format!("Export the {open} Open Comments") }))
+            .child(Push::new("export-mid", "As Markers for Pro Tools, Cubase or Logic (.mid)").small().disabled(open == 0).on_click(export(true)))
+            .child(Push::new("export-csv", "As a Spreadsheet (.csv)").small().disabled(open == 0).on_click(export(false)))
+            .into_any_element()
+    }
+
+    /// What the agent is doing now: its progress line and Stop, a failed run's why, and what plays held back.
+    fn agent_status(&self, cx: &App) -> Vec<gpui::AnyElement> {
+        let d = self.doc.read(cx);
+        let mut out = vec![];
+        let line = |id: String, text: String, stop: Option<String>| {
+            let doc = self.doc.clone();
+            div().id(SharedString::from(id)).flex().items_center().gap(theme::sp(1.5)).px(theme::sp(2.)).py(theme::sp(1.5)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_1))
+                .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+                .child(div().flex_1().min_w_0().child(text))
+                .when_some(stop, move |d, t| d.child(Push::new(SharedString::from(format!("stop-{t}")), "Stop").small().on_click(move |_, _, cx| doc.update(cx, |d, _| d.stop_agent(&t)))))
+                .into_any_element()
+        };
+        let threads = d.editor().threads();
+        for t in d.agent.working.keys() {
+            let progress = threads.iter().find(|x| &x.id == t).and_then(|x| x.progress.as_ref()).and_then(|p| {
+                Some(format!("{} · {}", author_name(&format!("agent:{}", p.get("by")?.as_str()?.trim_start_matches("agent:"))), p.get("text")?.as_str()?))
+            });
+            out.push(line(format!("run-{t}"), progress.unwrap_or_else(|| "The agent is on it. Its answer and edits show here.".into()), Some(t.clone())));
+        }
+        for (t, why) in &d.agent.failed { if !d.agent.working.contains_key(t) { out.push(line(format!("failed-{t}"), format!("The agent stopped: {why}"), None)); } }
+        if let Some(h) = d.held_line() { out.push(line("held".into(), h, None)); }
+        out
+    }
+
     fn chat_list(&self, cx: &App) -> gpui::AnyElement {
         let d = self.doc.read(cx);
-        let msgs = chat(&d.song, &d.editor().threads(), &d.user);
+        let msgs = chat(&d.song, &d.editor().threads(), &d.user, &d.reads);
+        let me = d.user.clone();
+        let line = self.line.clone();
         let edits = d.open_agent_edits();
-        if msgs.is_empty() && edits.is_empty() {
+        let status = self.agent_status(cx);
+        if msgs.is_empty() && edits.is_empty() && status.is_empty() {
             return hint("No comments yet. Write one below.").into_any_element();
         }
         let doc = self.doc.clone();
@@ -243,50 +352,25 @@ impl SidePanel {
             .p(theme::sp(2.))
             .overflow_y_scroll()
             .flex_1()
-            .children(edits.into_iter().map(|e| self.edit_card(e, cx)).collect::<Vec<_>>())
+            .children(super::agent_cards::cards(&self.doc, cx))
+            .children(status)
             .children(msgs.into_iter().enumerate().map(move |(i, m)| {
                 let doc = doc.clone();
                 let thread = m.thread.clone();
                 let pinned = m.tick.is_some();
+                let new_line = line.as_deref() == Some(m.id.as_str());
                 // A pinned message opens its pin's card on the timeline (and the view goes there).
-                message(i, &m).when(pinned, |d| d.on_click(move |_, _, cx| doc.update(cx, |_, cx| cx.emit(super::DocEvent::OpenPin(thread.clone())))))
+                let msg = message(i, &m, &me).when(pinned, |d| d.on_click(move |_, _, cx| doc.update(cx, |_, cx| cx.emit(super::DocEvent::OpenPin(thread.clone())))));
+                // Over the first message you hadn't read: a line with "New".
+                div().flex().flex_col().gap(theme::sp(2.))
+                    .when(new_line, |d| d.child(
+                        div().flex().items_center().gap(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+                            .child(div().flex_1().h(theme::sp(0.25)).bg(theme::c(theme::FILL_4)))
+                            .child("New")
+                            .child(div().flex_1().h(theme::sp(0.25)).bg(theme::c(theme::FILL_4))),
+                    ))
+                    .child(div().flex().flex_col().child(msg))
             }))
-            .into_any_element()
-    }
-
-    /// An agent's run as a card: who, what, when, and Revert / Keep.
-    fn edit_card(&self, e: AgentEdit, cx: &App) -> gpui::AnyElement {
-        let (doc_r, doc_k, doc_h) = (self.doc.clone(), self.doc.clone(), self.doc.clone());
-        let before = self.doc.read(cx).hear_before.as_deref() == Some(e.id.as_str());
-        let id_h = e.id.clone();
-        let (id_r, id_k) = (e.id.clone(), e.id.clone());
-        div()
-            .id(SharedString::from(format!("edit-{}", e.id)))
-            .flex()
-            .flex_col()
-            .gap(theme::sp(1.))
-            .px(theme::sp(2.))
-            .py(theme::sp(1.5))
-            .rounded(px(theme::R2))
-            .bg(theme::c(theme::FILL_2))
-            .child(div().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(format!("{} changed the project", author_name(&e.by))))
-            .child(div().text_size(px(theme::T_BASE)).child(e.what.clone()))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme::sp(1.5))
-                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(super::ago(e.at, super::now_ms())))
-                    .child(Push::new(SharedString::from(format!("hear-{}", e.id)), if before { "After" } else { "Before" }).small().on_click(move |_, _, cx| {
-                        doc_h.update(cx, |d, cx| d.hear(&id_h, !before, cx))
-                    }))
-                    .child(Push::new(SharedString::from(format!("revert-{}", e.id)), "Revert").small().on_click(move |_, _, cx| {
-                        doc_r.update(cx, |d, cx| { d.revert_edit(&id_r, cx); })
-                    }))
-                    .child(Push::new(SharedString::from(format!("keep-{}", e.id)), "Keep").small().on_click(move |_, _, cx| {
-                        doc_k.update(cx, |d, cx| d.keep_edit(&id_k, cx))
-                    })),
-            )
             .into_any_element()
     }
 
@@ -359,7 +443,27 @@ impl Render for SidePanel {
             let h = self.field.read(cx).focus_handle(cx);
             window.focus(&h, cx);
         }
+        // Opening the Chat reads it: the New line stays over the first unread message until the Chat is left.
+        if self.tab == Tab::Chat {
+            let d = self.doc.read(cx);
+            let msgs = chat(&d.song, &d.editor().threads(), &d.user, &d.reads);
+            if let Some(m) = msgs.iter().find(|m| m.new) {
+                self.line = Some(m.id.clone());
+                self.doc.update(cx, |d, cx| d.mark_all_read(cx));
+            }
+        } else {
+            self.line = None;
+        }
+        self.doc.update(cx, |d, _| d.fill_places());
         let draft = self.doc.read(cx).draft.as_ref().map(|d| d.place.clone());
+        // Ask Agent, or Answer Claude while the agent's answer is the newest message (it goes on where it was).
+        let ask_label = {
+            let d = self.doc.read(cx);
+            d.can_ask_agent().then(|| match d.answering() {
+                Some(t) if d.draft.is_none() => format!("Answer {}", d.editor().threads().iter().find(|x| x.id == t).and_then(|x| x.replies.last()).map(|r| author_name(&r.author)).unwrap_or_else(|| "Claude".into())),
+                _ => "Ask Agent".to_string(),
+            })
+        };
         // All four tabs in one row (the window has room; nothing hides behind a switch). Kind only picks the start tab.
         let cur = match self.tab { Tab::Chat => "chat", Tab::Notes => "notes", Tab::Versions => "versions", Tab::Undo => "undo" };
         let view = cx.entity().downgrade();
@@ -402,7 +506,9 @@ impl Render for SidePanel {
             )
             .child(body)
             .when(self.tab == Tab::Chat, |d| {
-                d.when_some(draft, |d, place| d.child(
+                d.when(self.more, |d| d.child(self.more_list(cx)))
+                .when(self.picker, |d| d.child(self.picker_list(cx)))
+                .when_some(draft, |d, place| d.child(
                     // Where the comment goes, in full; × sends it to the whole project again.
                     div().flex().items_center().gap(theme::sp(1.5)).px(theme::sp(2.)).pt(theme::sp(2.)).flex_none()
                         .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
@@ -415,14 +521,18 @@ impl Render for SidePanel {
                 .child(
                     div()
                         .flex()
-                        .items_center()
+                        .flex_col()
                         .gap(theme::sp(1.5))
                         .p(theme::sp(2.))
                         .flex_none()
                         .border_t_1()
                         .border_color(theme::c(theme::EDGE))
-                        .child(div().flex_1().child(self.field.clone()))
-                        .child(Push::new("send", "Send").tone(Tone::Main).on_click(cx.listener(|this, _, _, cx| this.send(cx)))),
+                        .child(self.field.clone())
+                        .child(div().flex().items_center().justify_end().gap(theme::sp(1.5))
+                            .child(Push::new("more", "···").on_click(cx.listener(|this, _, _, cx| { this.more = !this.more; cx.notify(); })))
+                            .child(Push::new("pin", "Pin…").on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })))
+                            .child(Push::new("send", "Send").tone(if ask_label.is_some() { Tone::Plain } else { Tone::Main }).on_click(cx.listener(|this, _, _, cx| this.send(false, cx))))
+                            .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l).tone(Tone::Main).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))),
                 )
             })
     }
@@ -431,6 +541,26 @@ impl Render for SidePanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_chat_marks_new_answered_and_quotes_the_message_before() {
+        use editor_core::chat::Reads;
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Viewer: Demo").unwrap().togeda;
+        let mut doc = crate::edit::EditDoc::open(&file, "Anna").unwrap();
+        let id = doc.ed.add_comment(&serde_json::json!({"k":"song"}), "mine", &[], None).unwrap();
+        doc.ed.reply(&id, "answer", &[]);
+        let mut threads = doc.ed.threads();
+        threads[0].replies[0].author = "Ben".into();
+        threads[0].replies[0].at = threads[0].at + 5.0;
+        let song = doc.ed.song();
+        let v = chat(&song, &threads, "Anna", &Reads::default());
+        assert!(v[0].answered && !v[0].new && v[0].quote.is_none());
+        assert!(v[1].new && !v[1].mine && v[1].quote.as_deref() == Some("mine"));
+        let mut r = Reads::default();
+        r.mark_all(f64::MAX);
+        assert!(!chat(&song, &threads, "Anna", &r)[1].new);
+    }
+
     #[test]
     fn names() {
         assert_eq!(author_name("agent:claude"), "Claude");

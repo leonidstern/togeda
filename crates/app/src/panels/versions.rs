@@ -133,7 +133,7 @@ impl VersionsPanel {
         vec![
             MenuItem::new("Preview", run(|p, id, cx| p.preview(id, cx))),
             MenuItem::new("Restore", run(|p, id, _| p.ask = Some(Ask::Restore(id.to_string())))),
-            // Bring Back Tracks… goes here, calling `version_song` (built apart).
+            MenuItem::new("Bring Back Tracks…", run(|p, id, cx| { let id = id.to_string(); p.doc.update(cx, |_, cx| cx.emit(super::DocEvent::BringBack(id))); })),
             MenuItem::new("Rename…", run(|p, id, cx| p.begin_rename(id, cx))),
             MenuItem::Divider,
             MenuItem::new("Delete Version…", run(|p, id, _| p.ask = Some(Ask::Delete(id.to_string())))),
@@ -183,7 +183,7 @@ fn restore(d: &mut Doc, id: &str, cx: &mut Context<Doc>) {
 pub fn banner(doc: &Entity<Doc>, cx: &App) -> Option<gpui::AnyElement> {
     let p = doc.read(cx).preview.as_ref()?;
     let (id, name) = (p.id.clone(), p.name.clone());
-    let (d1, d2) = (doc.clone(), doc.clone());
+    let (d1, d2, d3, id3) = (doc.clone(), doc.clone(), doc.clone(), id.clone());
     Some(
         div()
             .id("version-banner")
@@ -199,6 +199,10 @@ pub fn banner(doc: &Entity<Doc>, cx: &App) -> Option<gpui::AnyElement> {
             .text_size(px(theme::T_BASE))
             .text_color(theme::c(theme::FG))
             .child(div().flex_1().min_w_0().child(format!("Previewing {name}. Read-only: nothing here changes the project.")))
+            .child(Push::new("preview-bring", "Bring Back Tracks…").small().on_click(move |_, _, cx| {
+                let id = id3.clone();
+                d3.update(cx, |_, cx| cx.emit(super::DocEvent::BringBack(id)));
+            }))
             .child(Push::new("preview-restore", "Restore").small().tone(Tone::Main).on_click(move |_, _, cx| {
                 let id = id.clone();
                 d1.update(cx, |d, cx| restore(d, &id, cx));

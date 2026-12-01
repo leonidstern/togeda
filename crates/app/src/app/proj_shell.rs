@@ -18,6 +18,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
     let doc = doc.map(|d| cx.new(|_| d));
     if let Some(d) = &doc {
         crate::agents::attach(d, cx, |m| eprintln!("agents: {m}"));
+        crate::housekeeping::attach(d, cx);
     }
     let mix = cx.new(|_| Mix::new());
     let side = doc.clone().map(|d| cx.new(|cx| SidePanel::new(d, SideKind::Comments, cx)));
@@ -34,7 +35,9 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                     }
                     DocEvent::OpenPin(id) => this.open_pin(id, cx),
                     DocEvent::Selected(_) | DocEvent::ClipsSelected => this.sync_menus(cx),
-                    DocEvent::Compose => {}
+                    DocEvent::Compose | DocEvent::BringBack(_) => {}
+                    DocEvent::NewComment(w) => this.new_comment(*w, cx),
+                    DocEvent::Listen { s, e } => this.listen_bars(*s, *e, cx),
                 })
             })
             .collect();
