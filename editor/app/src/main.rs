@@ -743,7 +743,7 @@ fn main() -> anyhow::Result<()> {
         }
     }
     #[cfg(feature = "native")]
-    let native = (!no_app && !bench).then(|| native::start_engine(&app_data));
+    let native = (!no_app && !bench).then(|| native::start_engine(&app_data, check_only));
     if check_only {
         return check(&spec, &app_data, seconds.unwrap_or(1.0));
     }

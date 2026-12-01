@@ -33,6 +33,8 @@ typedef struct TogedaEngineConfig {
     void* post_ctx;
     TogedaEventFn event;  // may be NULL
     void* event_ctx;
+    // 1: the engine's own thread even on a Mac (tests, where nothing runs the main queue; no Audio Unit views).
+    int own_thread;
 } TogedaEngineConfig;
 
 // Call first thing in main(): when this process was started as one of the bridge's helpers (a plug-in scan, plug-ins

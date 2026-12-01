@@ -95,7 +95,7 @@ public func togeda_shell_confirm(_ title: UnsafePointer<CChar>?, _ text: UnsafeP
     a.addButton(withTitle: str(cancel))
     let action = a.addButton(withTitle: str(ok))
     if #available(macOS 11.0, *) { action.hasDestructiveAction = true }
-    let answer = { (r: NSApplication.ModalResponse) in done?(ctx, r == .alertSecondButtonReturn ? 1 : 0) }
+    let answer = { (r: NSApplication.ModalResponse) -> Void in _ = done?(ctx, r == .alertSecondButtonReturn ? 1 : 0) }
     if let w = NSApp.keyWindow ?? NSApp.mainWindow, w.isVisible {
         a.beginSheetModal(for: w, completionHandler: answer)
     } else {

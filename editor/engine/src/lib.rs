@@ -36,6 +36,7 @@ mod ffi {
         pub post_ctx: *mut c_void,
         pub event: EventFn,
         pub event_ctx: *mut c_void,
+        pub own_thread: c_int,
     }
     extern "C" {
         pub fn togeda_engine_run_helper(argc: c_int, argv: *const *const c_char) -> c_int;
@@ -74,6 +75,9 @@ pub struct Config {
     pub plugin_helper: Option<PathBuf>,
     /// No sound card: a real-time clock pulls the native engine (tests, CI).
     pub null_out: bool,
+    /// The engine's main-thread work on a thread of its own even on a Mac: tests, where nothing runs the Mac's
+    /// main queue. The app leaves it off (Audio Unit views need the real main thread).
+    pub own_thread: bool,
 }
 
 impl Config {
@@ -85,14 +89,17 @@ impl Config {
         let data_dir = std::env::var_os("DAW_BRIDGE_DATA")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join("Library/Application Support/DAW Bridge"));
+        // DAW_BRIDGE_PORT: another port, beside a running Togeda.app (which holds 47800).
+        let port = std::env::var("DAW_BRIDGE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
         Config {
             data_dir,
-            port: 0,
+            port,
             app_origin: APP_ORIGIN.into(),
             songs_dir: Some(home.join("Music/Togeda")),
             formats: "au,vst3,clap".into(),
             plugin_helper: bundled_plugin_helper(),
             null_out: false,
+            own_thread: false,
         }
     }
 
@@ -107,6 +114,7 @@ impl Config {
             formats: "test".into(),
             plugin_helper: None,
             null_out: true,
+            own_thread: true,
         }
     }
 }
@@ -193,6 +201,7 @@ impl Engine {
             post_ctx: std::ptr::null_mut(),
             event: Some(on_event),
             event_ctx: &*events as *const Option<EventSink> as *mut c_void,
+            own_thread: config.own_thread as c_int,
         };
         let mut err = [0 as c_char; 512];
         let raw = unsafe { ffi::togeda_engine_start(&raw_cfg, err.as_mut_ptr(), err.len()) };

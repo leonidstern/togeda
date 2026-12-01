@@ -110,7 +110,7 @@ private:
 
 using Post = std::function<void(std::function<void()>)>;
 
-Post postFor(TogedaPostFn fn, void* ctx, std::shared_ptr<OwnLoop>& own) {
+Post postFor(TogedaPostFn fn, void* ctx, std::shared_ptr<OwnLoop>& own, bool ownThread = false) {
     if (fn)
         return [fn, ctx](std::function<void()> work) {
             auto* heap = new std::function<void()>(std::move(work));
@@ -121,7 +121,13 @@ Post postFor(TogedaPostFn fn, void* ctx, std::shared_ptr<OwnLoop>& own) {
             }, heap);
         };
 #ifdef __APPLE__
-    (void)own;
+    if (ownThread) {
+        own = std::make_shared<OwnLoop>();
+        std::weak_ptr<OwnLoop> weak = own;
+        return [weak](std::function<void()> work) {
+            if (auto l = weak.lock()) l->post(std::move(work));
+        };
+    }
     return [](std::function<void()> work) {
         auto* heap = new std::function<void()>(std::move(work));
         dispatch_async_f(dispatch_get_main_queue(), heap, [](void* a) {
@@ -131,6 +137,7 @@ Post postFor(TogedaPostFn fn, void* ctx, std::shared_ptr<OwnLoop>& own) {
         });
     };
 #else
+    (void)ownThread;
     own = std::make_shared<OwnLoop>();
     std::weak_ptr<OwnLoop> weak = own;
     return [weak](std::function<void()> work) {
@@ -214,7 +221,7 @@ extern "C" TogedaEngine* togeda_engine_start(const TogedaEngineConfig* c, char* 
     auto e = std::make_unique<TogedaEngine>();
     e->event = c->event;
     e->eventCtx = c->event_ctx;
-    const Post post = postFor(c->post, c->post_ctx, e->own);
+    const Post post = postFor(c->post, c->post_ctx, e->own, c->own_thread != 0);
 
     BridgeOptions o;
     o.dataDir = fs::u8path(c->data_dir);

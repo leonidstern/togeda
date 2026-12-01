@@ -21,9 +21,11 @@ pub fn run_helper_if_asked() {
 /// Before the editor connects: the engine in this process, on the editor's data folder (so app-link.json is where
 /// the editor looks). An engine that can't start (another Togeda already holds the port) leaves the editor to
 /// connect to that one.
-pub fn start_engine(app_data: &Path) -> Native {
+/// `no_window`: `--check`, where nothing runs the Mac's main queue, so the engine keeps a thread of its own.
+pub fn start_engine(app_data: &Path, no_window: bool) -> Native {
     let mut cfg = togeda_engine::Config::app();
     cfg.data_dir = app_data.to_path_buf();
+    cfg.own_thread = no_window;
     cfg.null_out = !cfg!(target_os = "macos"); // Linux has no output of the engine's: a clock pulls it
     let engine = match togeda_engine::Engine::start_with_events(
         cfg,
