@@ -38,10 +38,17 @@ jobs:
       - name: Metal toolchain (GPUI's shaders)
         run: xcrun -sdk macosx metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
       - name: GPUI timeline
+        # Needs a window and a GPU: under the hidden CI user there may be no window server, so each run gets 90 s
+        # and the step never fails the job (the open numbers above still upload). "no frames" in timeline.txt says so.
+        continue-on-error: true
+        timeout-minutes: 10
         working-directory: editor/app
         run: |
           cargo build --release
-          for i in 1 2 3; do ./target/release/gpui-timeline --bench ../fixtures/big.togeda 2>&1 | tee -a ../../timeline.txt || echo "run $i failed: $?" | tee -a ../../timeline.txt; done
+          for i in 1 2 3; do
+            perl -e 'alarm 90; exec @ARGV' ./target/release/gpui-timeline --bench ../fixtures/big.togeda 2>&1 | tee -a ../../timeline.txt
+            echo "run $i exit ${PIPESTATUS[0]} (142 = no frames in 90 s: no window server for this user)" | tee -a ../../timeline.txt
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: gpui-bench, path: "*.txt", retention-days: 1 }
