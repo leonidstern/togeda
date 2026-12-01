@@ -45,7 +45,7 @@ impl Shell {
             PickEvent::Go { ids, place } => this.run_import(src.clone(), v.clone(), ids.clone(), *place, window, cx),
         }).detach();
         window.focus(&v.read(cx).focus_handle().clone(), cx);
-        self.sheet = Some(v.into());
+        self.set_sheet(v.into(), cx);
         cx.notify();
     }
 
@@ -116,7 +116,7 @@ impl Shell {
             SaveEvent::Create { name, ids, only_range } => this.run_save_as_new(v.clone(), name.clone(), ids.clone(), range.filter(|_| *only_range), window, cx),
         }).detach();
         window.focus(&v.read(cx).name_field().read(cx).focus_handle(cx), cx);
-        self.sheet = Some(v.into());
+        self.set_sheet(v.into(), cx);
         cx.notify();
     }
 

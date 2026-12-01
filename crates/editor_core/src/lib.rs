@@ -44,6 +44,7 @@ pub mod rows;
 pub mod samples;
 pub mod session;
 pub mod share;
+pub mod share_copy;
 pub mod timefmt;
 pub mod toolbar;
 pub mod warp_view;
