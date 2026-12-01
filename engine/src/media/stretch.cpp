@@ -148,6 +148,7 @@ std::vector<float> repitch(const float* src, size_t srcFrames, uint32_t channels
         // an interior frame simply has the whole range.
         const int j0 = int(std::clamp<int64_t>(-first, 0, 2 * w));
         const int j1 = int(std::clamp<int64_t>(int64_t(srcFrames) - first, j0, 2 * w));
+        if (j0 == j1) continue;  // wholly outside the file: silence, and no pointer formed past it
         float* y = &out[o * channels];
         const float* tp = taps.data();
         const float* x = src + size_t(first + j0) * channels;
