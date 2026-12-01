@@ -958,7 +958,7 @@ impl Render for Timeline {
         let est = |s: &str| s.chars().count() as f32 * 6.3 + 16.0; // + the toolbar's gap
         let room = self.area.get().2;
         let fixed = est(&name).min(theme::W_HEADER) + est(&pos) + if self.in_shell { 0.0 } else { CHROME_W }
-            + if self.launcher_on { 260.0 } else { 120.0 } + if self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()) { 80.0 } else { 0.0 };
+            + if self.launcher_on { 260.0 } else { 120.0 } + if live.is_some() { est("Stop Recording") } else { 0.0 } + if self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()) { 80.0 } else { 0.0 };
         let show_status = room >= fixed + est(&status);
         let fixed = fixed + if show_status { est(&status) } else { 0.0 };
         let show_meter = room >= fixed + est(&meter);
