@@ -345,7 +345,7 @@ fn wrap_lines(window: &mut Window, s: &str, size: f32, w: f32, most: usize) -> V
     let mut cur = String::new();
     for word in s.split(' ') {
         let next = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
-        if cur.is_empty() || text_width(window, &next, size) <= w || out.len() + 1 >= most {
+        if cur.is_empty() || out.len() + 1 >= most || text_width(window, &next, size) <= w {
             cur = next;
         } else {
             out.push(std::mem::take(&mut cur));
