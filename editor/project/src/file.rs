@@ -104,3 +104,28 @@ pub fn open_song(path: &Path) -> Result<Song> {
         versions: parts.versions.clone(), plugins: parts.plugins.iter().map(|(k, v)| (k.clone(), v.len())).collect(),
     }))
 }
+
+/// Writes the parts as a `.togeda` zip (songFile.ts songFileBlob): togeda.json, song.loro, comments.loro,
+/// plugins/<sha256>, versions.json. `at` is the time in `togeda.json`.
+pub fn write_parts(path: &Path, parts: &Parts, at: f64) -> Result<()> {
+    use std::io::Write;
+    let mut z = zip::ZipWriter::new(File::create(path)?);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut info = serde_json::Map::new();
+    info.insert("format".into(), FORMAT.into());
+    info.insert("project".into(), parts.project.clone().map_or(Value::Null, Value::from));
+    info.insert("name".into(), parts.name.clone().map_or(Value::Null, Value::from));
+    info.insert("at".into(), at.into());
+    z.start_file("togeda.json", opts)?;
+    z.write_all(serde_json::to_string(&Value::Object(info))?.as_bytes())?;
+    z.start_file("song.loro", opts)?;
+    z.write_all(&parts.song)?;
+    if let Some(c) = &parts.comments { z.start_file("comments.loro", opts)?; z.write_all(c)?; }
+    for (h, b) in &parts.plugins { z.start_file(format!("plugins/{h}"), opts)?; z.write_all(b)?; }
+    if !parts.versions.is_empty() {
+        z.start_file("versions.json", opts)?;
+        z.write_all(serde_json::to_string(&serde_json::json!({ "versions": parts.versions }))?.as_bytes())?;
+    }
+    z.finish()?;
+    Ok(())
+}

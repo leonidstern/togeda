@@ -19,8 +19,8 @@ export async function load() {
     server: { middlewareMode: true }, optimizeDeps: { noDiscovery: true, include: [] },
   });
   const m = (p) => vite.ssrLoadModule(`/src/arrange/${p}`);
-  const [model, session, peer, songFile, localVersions, tempomap] = await Promise.all([
-    m("model.ts"), m("session.ts"), m("peer.ts"), m("songFile.ts"), m("localVersions.ts"), m("tempomap.ts"),
+  const [model, session, peer, songFile, localVersions, tempomap, undoMod] = await Promise.all([
+    m("model.ts"), m("session.ts"), m("peer.ts"), m("songFile.ts"), m("localVersions.ts"), m("tempomap.ts"), m("undo.ts"),
   ]);
-  return { loro, vite, ...model, ...session, peer, songFile, localVersions, tempomap, close: () => vite.close() };
+  return { loro, vite, ...model, ...session, peer, songFile, localVersions, tempomap, Undo: undoMod.Undo, close: () => vite.close() };
 }

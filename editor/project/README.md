@@ -40,3 +40,18 @@ must match the `*_KEYS` constants in `src/read.rs`.
 
     cargo run --release --bin bench -- ../fixtures/big.togeda 5
     node bench-js.mjs ../fixtures/big.togeda
+
+## Writing (`edit`)
+
+`togeda_project::edit::Editor` writes the same document as `web/src/arrange/model.ts`: tracks, returns, groups, VCAs, clips (move, trim,
+split, duplicate, soft delete, gain, fades, look), take lanes and comps, files, sections, tempo and signatures (Time tracks' clips and
+locked sections keep their time), and comments in their own doc. `Editor::tx(name, ..)` is one undo step; `undo`/`redo` port undo.ts
+(own steps only, a collaborator's newer value is kept, 200 steps, quiet origins). Spans go through `stored()` (Delete Time counters);
+`fitsTrack` and `shut` (Protect Track) are checked like the model does.
+
+- `parity/edit-parity.mjs`: one JSON script (`src/edit/script.rs`, `parity/apply-ts.mjs`) runs with the TS model and the Rust Editor on
+  each fixture; both outputs are read by both readers and the four dumps must be equal.
+- `parity/edit-merge.mjs`: a TS and a Rust replica edit concurrently and exchange updates (they converge); undo keeps a collaborator's
+  newer change; the 200-step cap.
+- `parity/edit-bench.mjs`: write time and file size on `fixtures/big.togeda`.
+- `cargo test`: `tests/edit.rs`.
