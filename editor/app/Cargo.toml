@@ -36,6 +36,9 @@ loro = "=1.19.1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 hex = "0.4"
+togeda-video = { path = "../video" }
+image = { version = "0.25", default-features = false }
+smallvec = "1"
 gpui = { git = "https://github.com/zed-industries/zed", rev = "6a55b1cc65b3eadd6134174b4ab202b47bba0641", features = ["profiler"] }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "6a55b1cc65b3eadd6134174b4ab202b47bba0641", features = ["x11", "wayland"] }
 
