@@ -1,13 +1,13 @@
 name: Video spike
 
-# Manual only. Builds editor/video on a Mac, decodes a generated movie with the AVFoundation source and prints decode
+# Manual only. Builds crates/video on a Mac, decodes a generated movie with the AVFoundation source and prints decode
 # ms per frame. Runs on Leo's Mac Studio runner while the repo variable CI_RUNNER is `togeda-mac`, else on GitHub's.
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch with editor/video
-        default: claude/project-thread-6c8qs5
+        description: Branch with crates/video
+        default: main
 
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 20
     defaults:
       run:
-        working-directory: editor/video
+        working-directory: crates/video
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ inputs.ref }}" }
@@ -31,8 +31,8 @@ jobs:
         with:
           path: |
             ~/.cargo/registry
-            editor/video/target
-          key: video-spike-${{ runner.os }}-${{ hashFiles('editor/video/Cargo.lock') }}
+            target
+          key: video-spike-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
       - name: Make a test movie
         run: |
           mkdir -p "$RUNNER_TEMP/video"

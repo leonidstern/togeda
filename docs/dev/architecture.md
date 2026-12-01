@@ -4,6 +4,7 @@
 |---|---|---|
 | `engine/` | Audio engine: native build for the Togeda app, tests and servers (no WebAssembly build since 2026-11-30) | C++20, CMake |
 | `engine/src/media`, `engine/tools` | Media library (decode, SHA-256, peaks, Opus proxies, FLAC takes, latency calibration): in the Togeda app's media connection, `daw-media` for media-jobs | C++20; dr_libs (MIT-0), libopus and libFLAC (BSD) |
+| `crates/` | The native Mac editor and its tools: the GPUI editor, the project reader and writer, the Rust `togeda` command line, the engine and Swift shell glue; one Cargo workspace at the root, see [native.md](native.md) | Rust, Swift |
 | `services/relay` | Sync relay: WebSocket rooms (section 6 of collab-data) | Rust |
 | `services/api` | REST API, runs `db/migrations` at start-up | Rust |
 | `services/media-jobs` | Upload verification, peaks, Opus proxies (runs `daw-media`); daily storage cleanup (trash after 30 days, unused blobs, stale uploads) | Rust |
@@ -22,6 +23,8 @@
 | `deploy/` | Staging setup and Railway service configs | |
 | `docs/guide/` | The user guide, published at https://togeda.app/docs by `docs/site/build.mjs` | Markdown |
 
+
+The native Mac app (editor, engine, Swift shell, helpers) is described in [native.md](native.md).
 
 Specs live in [docs/specs](../specs/README.md);
 requirement IDs such as CD-54 or ENG-87 in code comments point there.
@@ -88,7 +91,8 @@ the next edit of that lane deletes them.
 
 ## Engine
 
-The arranger engine (`daw_arrange`) runs in an AudioWorklet and renders the
+The arranger engine (`daw_arrange`) is native C++ (no WebAssembly or AudioWorklet
+since 2026-11-30): it runs in the Togeda app and renders the
 project at 48 kHz from a snapshot the main thread sends after each change.
 The snapshot goes over as one block of bytes (ENG-123, layout in
 `engine/include/daw/snapshot_io.h`): `Engine.fill` writes tracks, sends,
@@ -136,7 +140,7 @@ again only when the audio already sent can't follow it.
    first collaborator usually opens right after the share that queued it.
    A stored proxy's meta takes the source's rate and length from its header,
    so it plays (and draws its waveform) until the original replaces it.
-5. Scratch recording: the engine worklet copies one input channel into a
+5. Scratch recording: the app's engine copies one input channel into a
    ring; the take is shifted by the calibrated (or estimated) latency,
    stored as 24-bit FLAC and uploaded like a dropped file.
 6. Picture copies (video design B): Share Copy makes a copy of the linked

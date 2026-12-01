@@ -1,6 +1,6 @@
 # Design system
 
-One look for Togeda everywhere: the web app (`web/src`) and the native Mac editor in Rust and GPUI (`editor/app`).
+One look for Togeda everywhere: the web app (`web/src`) and the native Mac editor in Rust and GPUI (`crates/app`).
 These are Leo's rules (2026-10-27 to 2026-12-01, CLAUDE.md "UI rules"); this page is the short form every screen
 follows, and `node .github/ds-check.mjs` (run in CI's `changes` job) fails a change that leaves it.
 
@@ -8,8 +8,8 @@ follows, and `node .github/ds-check.mjs` (run in CI's `changes` job) fails a cha
 
 | | Web | Native editor (GPUI) |
 | --- | --- | --- |
-| Tokens | `design/tokens.json`, written into `web/src/theme.css` (`@theme`), read by the canvas through `palette.ts` and `ui/sizes.ts` | `editor/app/src/kit/theme.rs`, one for one with theme.css |
-| Controls | `web/src/ui/kit.tsx` (Push, Tool, ToolToggle, Seg, Select, Checkbox, Radio, Sheet, menus, Avatar) and `ui/Icon.tsx` | `editor/app/src/kit/` (Push, Tool, Seg, Select, Checkbox, Menu, TextField, ListRow, GroupRow, sheet, knob, meter, M/S toggles) |
+| Tokens | `design/tokens.json`, written into `web/src/theme.css` (`@theme`), read by the canvas through `palette.ts` and `ui/sizes.ts` | `crates/app/src/kit/theme.rs`, one for one with theme.css |
+| Controls | `web/src/ui/kit.tsx` (Push, Tool, ToolToggle, Seg, Select, Checkbox, Radio, Sheet, menus, Avatar) and `ui/Icon.tsx` | `crates/app/src/kit/` (Push, Tool, Seg, Select, Checkbox, Menu, TextField, ListRow, GroupRow, sheet, knob, meter, M/S toggles) |
 | Track colors | `--color-track-*` | `project::PALETTE` (re-exported as `theme::TRACK`) |
 
 `design/tokens.json` is the source: the only place a token's value is written. Primitives are its raw values; the
@@ -64,7 +64,7 @@ when either block was edited by hand, and still compares every color, size, corn
 
 `node .github/ds-check.mjs` reads the files (no build, about a second) and fails on:
 
-- GPUI (`editor/app/src`): a `0xRRGGBB` color or `rgb(…)` outside `theme.rs`; `px(<number>)` outside `kit/`;
+- GPUI (`crates/app/src`): a `0xRRGGBB` color or `rgb(…)` outside `theme.rs`; `px(<number>)` outside `kit/`;
   `theme::sp()` off whole pixels; a font named anywhere but `theme::font_family()`; a font weight other than NORMAL or MEDIUM; a corner that isn't `R1`, `R2` or
   `round()`; GPUI's presets (`rounded_md()`, `shadow_lg()`, `text_sm()`, `p_2()`, `gap_4()`); "Master",
   "Togeda Bridge" or British spellings in a string.

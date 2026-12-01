@@ -1,6 +1,6 @@
 name: GPUI editor on a Mac
 
-# Builds the native GPUI editor (editor/app) on macOS and runs its tests and the TypeScript parity. Runs on Leo's
+# Builds the native GPUI editor (crates/app) on macOS and runs its tests and the TypeScript parity. Runs on Leo's
 # Mac Studio runner while the repo variable CI_RUNNER is `togeda-mac`, else on GitHub's. Manual only. No window or
 # sound: the runner is a background service (a window would wait forever), so clicks and listening are tested on a
 # Mac by hand.
@@ -30,23 +30,21 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            editor/app/target
-            editor/project/target
-          key: gpui-mac-${{ runner.os }}-${{ hashFiles('editor/app/Cargo.lock') }}
+            target
+          key: gpui-mac-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: gpui-mac-${{ runner.os }}-
       - name: Build (release bins and examples)
-        working-directory: editor/app
+        working-directory: crates/app
         run: . "$HOME/.cargo/env" 2>/dev/null || true; cargo build --release --bins --examples
       - name: Parity fixtures
-        run: pnpm install --frozen-lockfile && node editor/project/parity/make-projects.mjs
+        run: pnpm install --frozen-lockfile && node crates/project/parity/make-projects.mjs
       - name: Tests (app, project, snapshot)
         run: |
           . "$HOME/.cargo/env" 2>/dev/null || true
-          export CARGO_TARGET_DIR="$PWD/editor/app/target"
-          for d in app project snapshot; do (cd editor/$d && cargo test --release) || exit 1; done
+          cargo test --release -p gpui-timeline -p togeda-project -p togeda-snapshot
       - name: Edit parity with the TypeScript
         run: |
           . "$HOME/.cargo/env" 2>/dev/null || true
-          (cd editor/project && cargo build --release --bins)
-          node editor/project/parity/edit-parity.mjs
-          node editor/project/parity/edit-merge.mjs
+          cargo build --release -p togeda-project --bins
+          node crates/project/parity/edit-parity.mjs
+          node crates/project/parity/edit-merge.mjs
