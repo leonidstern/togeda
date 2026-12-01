@@ -49,6 +49,9 @@ int togeda_engine_port(const TogedaEngine* engine);
 void togeda_engine_offer_file(TogedaEngine* engine, const char* path);
 // Files the app still has to upload (they go on next time): for the Quit question.
 int togeda_engine_uploads_pending(TogedaEngine* engine);
+// Togeda's keys ("Mod+Z", "Space": bridge/src/mac/Keys.h's words) that a plug-in's window hands back: each comes
+// as an event "key" (or "keyRepeat") with the combo as its text, on the main thread. Others stay the plug-in's.
+void togeda_engine_set_plugin_keys(TogedaEngine* engine, const char* const* combos, int count);
 // Stops it and frees it. With the host's own post (or the Mac's main queue), call it on that thread; with the
 // engine's own thread (Linux, no post), from any thread.
 void togeda_engine_stop(TogedaEngine* engine);

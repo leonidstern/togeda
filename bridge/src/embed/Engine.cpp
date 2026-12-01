@@ -3,6 +3,7 @@
 // the audio interface, Audio Units).
 #include "Engine.h"
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstring>
@@ -36,6 +37,8 @@ namespace togeda_embed {
 // EngineMac.mm: the Mac's own parts of the platform (as App.mm sets them), and the computer's name.
 void fillMacPlatform(bridge::Platform& p);
 std::string macComputerName();
+void watchPluginWindows(bridge::Bridge& b, std::function<void(const std::string& combo, bool repeat)> key);
+void unwatchPluginWindows();
 }  // namespace togeda_embed
 #endif
 
@@ -269,6 +272,13 @@ extern "C" TogedaEngine* togeda_engine_start(const TogedaEngineConfig* c, char* 
     }
 #endif
     if (!e->bridge->start()) return fail(e->bridge->status().error);
+#ifdef __APPLE__
+    // Plug-in windows above the editor, hidden behind other apps, and Togeda's keys back from them ("key").
+    if (!c->own_thread) {
+        TogedaEngine* me = e.get();
+        togeda_embed::watchPluginWindows(*e->bridge, [me](const std::string& combo, bool repeat) { me->say(repeat ? "keyRepeat" : "key", combo); });
+    }
+#endif
     return e.release();
 }
 
@@ -280,8 +290,20 @@ extern "C" void togeda_engine_offer_file(TogedaEngine* e, const char* path) {
 
 extern "C" int togeda_engine_uploads_pending(TogedaEngine* e) { return e && e->bridge ? e->bridge->uploadsPending() : 0; }
 
+extern "C" void togeda_engine_set_plugin_keys(TogedaEngine* e, const char* const* combos, int count) {
+    if (!e) return;
+    std::vector<std::string> keys;
+    for (int i = 0; i < count; ++i)
+        if (combos[i]) keys.emplace_back(combos[i]);
+    std::sort(keys.begin(), keys.end());
+    setPluginHelperKeys(keys);
+}
+
 extern "C" void togeda_engine_stop(TogedaEngine* e) {
     if (!e) return;
+#ifdef __APPLE__
+    if (!e->own) togeda_embed::unwatchPluginWindows();
+#endif
     // Our own loop: the bridge ends on it, after the work already queued for it (a closing connection's).
     if (e->own) e->own->finish([e] { e->bridge.reset(); });
     else e->bridge.reset();  // the host's main thread (the Mac's main queue): call this there

@@ -11,6 +11,49 @@ use macshell::{mac, Link};
 /// Held for the app's life: dropping it stops the engine.
 pub struct Native {
     pub engine: Arc<Mutex<Option<togeda_engine::Engine>>>,
+    /// Togeda's keys pressed in a plug-in's window, for `in_app` to hand the editor's window.
+    keys: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<String>>>,
+}
+
+/// The editor's keys a plug-in's window gives back (bridge/src/mac/Keys.h's words), as Logic and Live do: transport,
+/// Undo, Save, Split and the app's own commands. Arrows, Tab, Esc, Delete and Cut/Copy/Paste/Select All stay the
+/// plug-in's, as in the old app (CLAUDE.md "Native keys in the Mac app"); so does Cmd+W, which closes the plug-in.
+const PLUGIN_KEYS: &[&str] = &["Space", "Home", "S", "Mod+Z", "Mod+Shift+Z", "Mod+S", "Mod+O", "Mod+Q", "Mod+H", "Mod+Alt+H", "Mod+,"];
+
+/// "Mod+Shift+Z" (Keys.h) as GPUI writes a keystroke ("cmd-shift-z").
+fn keystroke_of(combo: &str) -> Option<String> {
+    let mut parts: Vec<&str> = combo.split('+').collect();
+    // "Mod+," and "Mod++" end in the key itself.
+    let key = if combo.ends_with("++") { parts.truncate(parts.len().saturating_sub(2)); "+" } else { parts.pop()? };
+    let mut out = String::new();
+    for m in parts {
+        out.push_str(match m {
+            "Mod" => "cmd-",
+            "Ctl" => "ctrl-",
+            "Alt" => "alt-",
+            "Shift" => "shift-",
+            _ => return None,
+        });
+    }
+    let key = match key {
+        "Space" => "space".to_string(),
+        "Return" | "NumEnter" => "enter".into(),
+        "Delete" => "backspace".into(),
+        "Escape" => "escape".into(),
+        "Tab" => "tab".into(),
+        "Home" => "home".into(),
+        "End" => "end".into(),
+        "PageUp" => "pageup".into(),
+        "PageDown" => "pagedown".into(),
+        "ArrowLeft" => "left".into(),
+        "ArrowRight" => "right".into(),
+        "ArrowUp" => "up".into(),
+        "ArrowDown" => "down".into(),
+        k if k.starts_with("Num") && k.len() == 4 => k[3..].into(),
+        k => k.to_lowercase(),
+    };
+    out.push_str(&key);
+    Some(out)
 }
 
 /// First thing in main: this program is also the engine's helpers (plug-in scans, plug-ins in their own process).
@@ -27,16 +70,22 @@ pub fn start_engine(app_data: &Path, no_window: bool) -> Native {
     cfg.data_dir = app_data.to_path_buf();
     cfg.own_thread = no_window;
     cfg.null_out = !cfg!(target_os = "macos"); // Linux has no output of the engine's: a clock pulls it
+    let (key_tx, key_rx) = tokio::sync::mpsc::unbounded_channel();
     let engine = match togeda_engine::Engine::start_with_events(
         cfg,
-        Some(Box::new(|ev| {
-            if let togeda_engine::Event::SongFolder(dir) = ev {
-                mac::note_song_folder(&dir); // the engine posts on the main thread
+        Some(Box::new(move |ev| match ev {
+            togeda_engine::Event::SongFolder(dir) => mac::note_song_folder(&dir), // the engine posts on the main thread
+            togeda_engine::Event::Key { combo, .. } => {
+                if let Some(k) = keystroke_of(&combo) {
+                    let _ = key_tx.send(k);
+                }
             }
+            _ => {}
         })),
     ) {
         Ok(e) => {
             println!("engine in this process on port {}", e.port());
+            e.set_plugin_keys(PLUGIN_KEYS);
             Some(e)
         }
         Err(e) => {
@@ -44,12 +93,26 @@ pub fn start_engine(app_data: &Path, no_window: bool) -> Native {
             None
         }
     };
-    Native { engine: Arc::new(Mutex::new(engine)) }
+    Native { engine: Arc::new(Mutex::new(engine)), keys: Mutex::new(Some(key_rx)) }
 }
 
 /// Inside `application().run`, before any window: the Mac shell and where files and links go.
 pub fn in_app(native: &Native, cx: &mut App) {
     mac::launch();
+    // A key from a plug-in's window goes to the editor's window as if pressed there; the plug-in window keeps the
+    // keyboard (Logic, Live).
+    if let Some(mut keys) = native.keys.lock().unwrap().take() {
+        cx.spawn(async move |cx| {
+            while let Some(k) = keys.recv().await {
+                let Ok(ks) = gpui::Keystroke::parse_with_os(&k, gpui::OperatingSystem::Mac) else { continue };
+                let _ = cx.update(|cx| {
+                    let Some(w) = cx.windows().into_iter().next() else { return };
+                    let _ = w.update(cx, |_, window, cx| window.dispatch_keystroke(ks, cx));
+                });
+            }
+        })
+        .detach();
+    }
     // The menu bar, Dock menu and Apple's standard keys (native_menus.rs); a project opened from them goes to the
     // engine as a Finder file does.
     let engine = native.engine.clone();

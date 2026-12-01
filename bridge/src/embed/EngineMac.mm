@@ -13,6 +13,7 @@
 #include "PlayableCopy.h"
 #include "ReadPictureMac.h"
 #include "ShareVideoMac.h"
+#include "Front.h"
 
 using namespace bridge;
 
@@ -64,6 +65,42 @@ void fillMacPlatform(Platform& p) {
     p.voiceStart = macVoiceStart;      // voice notes for comments
     p.voiceLevel = macVoiceLevel;
     p.voiceStop = macVoiceStop;
+}
+
+
+// Plug-in windows as App.mm keeps them (step 7 of the Mac shell plan): above the editor while Togeda or one of its
+// helpers is the app in front, hidden while another app is (Logic, Live), and Togeda's keys pressed in a plug-in's
+// window come back to the editor (`key`, on the main thread).
+static id gFrontObserver = nil;
+
+void watchPluginWindows(Bridge& b, std::function<void(const std::string& combo, bool repeat)> key) {
+    gPluginWindowsInFront = b.pluginWindowsInFront();
+    setPluginHelperSetting("front", gPluginWindowsInFront);
+    gFrontObserver = [NSWorkspace.sharedWorkspace.notificationCenter
+        addObserverForName:NSWorkspaceDidActivateApplicationNotification
+                    object:nil
+                     queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification*) {
+                  NSRunningApplication* front = NSWorkspace.sharedWorkspace.frontmostApplication;
+                  NSString* bundle = front.bundleIdentifier ?: @"";
+                  const bool shown = !front || front.processIdentifier == getpid() || [bundle hasPrefix:@"com.leonidstern.dawbridge"];
+                  if (shown == gPluginWindowsShown) return;
+                  showPluginWindows(shown);                // in-process plug-ins' windows
+                  setPluginHelperSetting("shown", shown);  // and every plug-in helper's
+                }];
+    auto hook = std::make_shared<std::function<void(const std::string&, bool)>>(std::move(key));
+    onPluginHelperKey([hook](const std::string& combo, bool repeat) {
+        std::string c = combo;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          (*hook)(c, repeat);
+        });
+    });
+}
+
+void unwatchPluginWindows() {
+    onPluginHelperKey(nullptr);
+    if (gFrontObserver) [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:gFrontObserver];
+    gFrontObserver = nil;
 }
 
 }  // namespace togeda_embed
