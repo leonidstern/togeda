@@ -608,8 +608,10 @@ void NativeEngine::pager() {
         bool ready = false, loop = false;
         int64_t page = 0, ls = 0, le = 0;
         int cmd = 0;
+        int64_t wrap = 0;  // the page the window's end reaches after the loop's start, +1 (0: it doesn't wrap)
         bool operator==(const PlanKey&) const = default;
     };
+    int64_t lastAhead = kAhead;  // how far the last full pass read ahead (shortened with many files)
     PlanKey lastKey;
     std::shared_ptr<const std::vector<Use>> lastUses;  // held so its address can't be reused by another list
     bool lastIdle = false;                             // the last full pass read nothing and didn't fail
@@ -628,6 +630,8 @@ void NativeEngine::pager() {
             // left in the pool goes back.
             uint64_t pc = playCmd_.load(std::memory_order_acquire);
             if (cmdOf(pc) == 3) playCmd_.compare_exchange_strong(pc, cmdMake(1, genOf(pc)), std::memory_order_acq_rel);
+            lastUses.reset();  // the old list would hold its files, and their slots, past their songs
+            lastKey = PlanKey{};
             reclaimSlots(ready);
             lastIdle = false;
             restPager(bell, restMs(20));
@@ -644,7 +648,9 @@ void NativeEngine::pager() {
         if (playCmd_.load(std::memory_order_acquire) != pc) continue;  // a new request came in: start over with it
         // Same plan as the last pass, which read nothing: only the slots are looked at again. A Play cueing its
         // pages (3) or being set up (4) is never skipped: its wait is time-based.
-        const PlanKey key{uses.get(), ready, loop, from >> daw::kPageShift, loop ? ls : 0, loop ? le : 0, cmd};
+        // With a short read-ahead the window can pass the loop's end inside one page of `from`: that is its own plan.
+        const int64_t wrap = loop && le > ls && from < le && from + lastAhead > le ? ((from + lastAhead - le) >> daw::kPageShift) + 1 : 0;
+        const PlanKey key{uses.get(), ready, loop, from >> daw::kPageShift, loop ? ls : 0, loop ? le : 0, cmd, wrap};
         if (lastIdle && cmd != 3 && cmd != 4 && key == lastKey) {
             if (reclaimSlots(ready)) lastIdle = false;
             restPager(bell, restMs(10));
@@ -691,9 +697,11 @@ void NativeEngine::pager() {
             }
         };
         plan(kAhead);
+        lastAhead = kAhead;
         for (int64_t ahead = kAhead; order.size() > std::size_t(kWindowPages) && ahead > daw::kPageFrames;) {
             ahead = std::max<int64_t>(daw::kPageFrames, int64_t(double(ahead) * std::min(0.9, double(kWindowPages) / double(order.size()))));
             plan(ahead);
+            lastAhead = ahead;
         }
         bool did = false, readFailed = false;
         for (const auto& [d, p] : order) {

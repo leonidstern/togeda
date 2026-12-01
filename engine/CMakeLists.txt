@@ -67,6 +67,9 @@ target_include_directories(daw_media PUBLIC include PRIVATE third_party/dr_libs 
 # Stretch is heavy number crunching: optimise it even in Debug builds.
 set_source_files_properties(src/media/stretch.cpp src/media/beats.cpp src/media/hpss.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2>")
 target_link_libraries(daw_media PRIVATE opus FLAC)
+# The resampler gives the same samples however a file is cut into chunks (played from disk or from
+# memory) only without fused multiply-adds, which clang makes on arm64 Macs.
+set_source_files_properties(src/media/resample.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffp-contract=off>")
 if(APPLE)
   target_link_libraries(daw_media PUBLIC "-framework Accelerate")  # daw/fft.h on a Mac is vDSP
   target_compile_definitions(daw_media PRIVATE SIGNALSMITH_USE_ACCELERATE)  # and Signalsmith Stretch's FFTs
