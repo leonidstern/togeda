@@ -1,7 +1,7 @@
 # togeda-applink
 
 The Rust client of the Togeda app's local WebSocket (M1c of the GPUI migration). The GPUI editor keeps its
-project in its own process and asks the C++ app (`bridge/`) only for what is native: playback, meters, media,
+project in its own process and asks the C++ app (`native/`) only for what is native: playback, meters, media,
 plug-ins, exports.
 
 ```
@@ -26,7 +26,7 @@ Why this and not an env secret or a unix socket: the handshake, the origin check
 stay exactly as they are (no second kind of window to audit), nothing is passed on a command line, and who can
 read the file is who owns the data folder, the same line that already protects `pairings.json`. A web page can't
 read it; another local program of the same user could, as it could read `pairings.json` today. Test:
-`bridge/tests/app-link-e2e.mjs`.
+`native/tests/app-link-e2e.mjs`.
 
 For the GPUI app to run with a window, the app must be started with an `appOrigin` (the Mac app has it while the
 web window's `AppServer` runs; a build without the web window should pass a fixed one, e.g.
@@ -48,7 +48,7 @@ web window's `AppServer` runs; a build without the web window should pass a fixe
 
 ## Not done here
 
-- The ESN1 snapshot writer: `song` takes bytes (the test uses `engine/tests/snapshot_v1.bin`).
+- The ESN1 snapshot writer: `song` takes bytes (the test uses `native/tests/engine/snapshot_v1.bin`).
 - Plug-in messages are typed (`chain`, `params`, `set`, `state`, `presets`, `editor`, ...) and parsed from
   recordings, but only a few are exercised live; the plug-in audio blocks (binary frames on the main socket) are
   ignored by the reader.
@@ -59,4 +59,4 @@ web window's `AppServer` runs; a build without the web window should pass a fixe
 
 `tests/recorded.jsonl` was captured from `daw-bridge-headless` (hello, ready, plugins, mediaKey, song, native,
 nativeOut, nativeState, error, and a Test Gain chain: chain, params, param, state, presets) with a throwaway
-script over `bridge/tests/ws.mjs`; `tests/messages.rs` parses every line into a typed message.
+script over `native/tests/ws.mjs`; `tests/messages.rs` parses every line into a typed message.

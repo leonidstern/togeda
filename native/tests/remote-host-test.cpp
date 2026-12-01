@@ -1,0 +1,237 @@
+// Plug-ins in their own process (plugin_host/RemoteHost.h), without a window or a
+// page: this program is both the bridge's side and the helper.
+//
+// - The test plug-ins give the same samples in a helper as in this process
+//   (Test Delay ×1.5, then Test Gain ×0.5), block after block.
+// - Parameters, state, latency changes and presets cross over.
+// - A helper that crashes (DAW_BRIDGE_TEST_CRASH, set for the helper only)
+//   makes the instance fail its blocks at once while this process goes on,
+//   and a new instance works again.
+// - The round trip per block, in and out of process (median and worst).
+//
+//   remote-host-test [blocks]
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#include "Host.h"
+#include "RemoteHost.h"
+#include "Util.h"
+
+using namespace bridge;
+
+#ifdef _WIN32
+// The helper started next reads its environment from this process's.
+static int setenv(const char* k, const char* v, int) { return _putenv_s(k, v); }
+static int unsetenv(const char* k) { return _putenv_s(k, ""); }
+#endif
+
+namespace {
+
+int bad = 0;
+void expect(bool ok, const std::string& what) {
+    std::printf("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    if (!ok) bad++;
+}
+
+// A tiny main loop for the helper side.
+std::mutex gMutex;
+std::condition_variable gCv;
+std::deque<std::function<void()>> gQueue;
+bool gQuit = false;
+void post(std::function<void()> fn) {
+    {
+        std::lock_guard<std::mutex> lock(gMutex);
+        gQueue.push_back(std::move(fn));
+    }
+    gCv.notify_one();
+}
+void loop(const std::function<void(std::function<void()>)>& setQuit) {
+    setQuit([] {
+        std::lock_guard<std::mutex> lock(gMutex);
+        gQuit = true;
+        gCv.notify_all();
+    });
+    for (;;) {
+        std::function<void()> fn;
+        {
+            std::unique_lock<std::mutex> lock(gMutex);
+            gCv.wait(lock, [] { return gQuit || !gQueue.empty(); });
+            if (gQueue.empty()) return;
+            fn = std::move(gQueue.front());
+            gQueue.pop_front();
+        }
+        fn();
+    }
+}
+
+std::unique_ptr<Plugin> make(Host& host, const std::string& id) {
+    std::mutex m;
+    std::condition_variable cv;
+    bool done = false;
+    std::unique_ptr<Plugin> out;
+    std::string error;
+    host.create(id, 48000, 512, [&](std::unique_ptr<Plugin> p, std::string e) {
+        std::lock_guard<std::mutex> lock(m);
+        out = std::move(p);
+        error = e;
+        done = true;
+        cv.notify_all();
+    });
+    std::unique_lock<std::mutex> lock(m);
+    cv.wait_for(lock, std::chrono::seconds(10), [&] { return done; });
+    if (!out) std::printf("     (%s: %s)\n", id.c_str(), error.c_str());
+    return out;
+}
+
+double ms(std::chrono::steady_clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); }
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (int rc = 0; runPluginHelper(argc, argv, rc, {[](const std::string&, const fs::path&) { return makeTestHost(); }, post, loop, {}}))
+        return rc;
+    const int blocks = argc > 1 ? std::atoi(argv[1]) : 2000;
+    const fs::path data = fs::temp_directory_path() / "remote-host-test";
+    fs::create_directories(data);
+    auto local = makeTestHost();
+    auto remote = makeRemoteHost(makeTestHost(), selfPath(), data);
+    setPluginProcess(PluginProcess::PerPlugin);
+
+    auto inDelay = make(*local, "Test:Bridge:Delay:1"), inGain = make(*local, "Test:Bridge:Gain:1");
+    auto outDelay = make(*remote, "Test:Bridge:Delay:1"), outGain = make(*remote, "Test:Bridge:Gain:1");
+    expect(outDelay && outGain, "test plug-ins made in a helper");
+    if (!outDelay || !outGain) return 1;
+    expect(outDelay->latency() == 1000, "latency comes across (" + std::to_string(outDelay->latency()) + ")");
+
+    for (Plugin* p : {inDelay.get(), outDelay.get()}) p->setParam(0, 0.75f);  // ×1.5
+    for (Plugin* p : {inGain.get(), outGain.get()}) p->setParam(0, 0.25f);   // ×0.5
+    float v = 0;
+    std::string text;
+    expect(outGain->paramValue(0, v, text) && std::fabs(v - 0.25f) < 1e-6 && text == "0.50x", "parameter value and text (" + text + ")");
+    expect(outDelay->params().size() == 2, "parameter list");
+
+    // Same samples in and out of process, every block.
+    const int frames = 128;
+    std::vector<float> a[2], b[2];
+    double worst = 0;
+    std::vector<double> inT, outT;
+    BlockTime t;
+    t.playing = true;
+    uint32_t seed = 1;
+    for (int n = 0; n < blocks; ++n) {
+        for (int c = 0; c < 2; ++c) {
+            a[c].resize(frames);
+            for (auto& x : a[c]) x = float((seed = seed * 1664525u + 1013904223u) >> 8) / float(1 << 24) - 0.5f;
+            b[c] = a[c];
+        }
+        const auto t0 = std::chrono::steady_clock::now();
+        bool ok = inDelay->process(a[0].data(), a[1].data(), frames, t) && inGain->process(a[0].data(), a[1].data(), frames, t);
+        const auto t1 = std::chrono::steady_clock::now();
+        ok = ok && outDelay->process(b[0].data(), b[1].data(), frames, t) && outGain->process(b[0].data(), b[1].data(), frames, t);
+        const auto t2 = std::chrono::steady_clock::now();
+        if (!ok) {
+            expect(false, std::string("every block processed (block ") + std::to_string(n) + ": " + outDelay->failure() + " / " + outGain->failure() + ")");
+            break;
+        }
+        if (n >= 20) {  // after the helpers' threads have settled
+            inT.push_back(ms(t1 - t0));
+            outT.push_back(ms(t2 - t1));
+        }
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < frames; ++i) worst = std::max(worst, double(std::fabs(a[c][size_t(i)] - b[c][size_t(i)])));
+        t.sample += frames;
+    }
+    expect(worst == 0, "out of process = in process, sample for sample (worst difference " + std::to_string(worst) + ")");
+    const auto stat = [](std::vector<double> v, double q) {
+        std::sort(v.begin(), v.end());
+        return v.empty() ? 0.0 : v[std::min(v.size() - 1, size_t(q * double(v.size())))];
+    };
+    std::printf("     two plug-ins, %d blocks of %d (after 20): in process median %.4f ms, worst %.4f; out of process median %.4f ms, p99 %.4f, worst %.4f\n",
+                int(inT.size()), frames, stat(inT, 0.5), stat(inT, 1.0), stat(outT, 0.5), stat(outT, 0.99), stat(outT, 1.0));
+
+    // State, presets and a latency change.
+    const auto state = outGain->state();
+    outGain->setParam(0, 0.5f);
+    expect(outGain->setState(state) && outGain->paramValue(0, v, text) && std::fabs(v - 0.25f) < 1e-6, "state goes out and back");
+    expect(outGain->presets().size() == 2 && outGain->loadPreset(1), "presets");
+    std::atomic<int> latencyCalls{0};
+    outDelay->onLatencyChanged = [&] { latencyCalls++; };
+    outDelay->setParam(1, 1.0f);
+    for (int i = 0; i < 100 && !latencyCalls; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    expect(latencyCalls > 0 && outDelay->latency() == 2000, "a latency change comes back (" + std::to_string(outDelay->latency()) + ")");
+
+    // An output deadline (Chain::playLive on the output's thread): a block not back by then plays silence and
+    // doesn't count as a failure; its late answer is dropped, and the blocks after it line up again.
+    {
+        auto late = make(*remote, "Test:Bridge:Gain:1");
+        expect(late != nullptr, "an instance for deadlines");
+        if (late) {
+            late->setParam(0, 0.25f);  // ×0.5
+            late->paramValue(0, v, text);  // answered after the setParam: it's in
+            int silent = 0, wrong = 0, failed = 0;
+            for (int n = 0; n < 400; ++n) {
+                std::vector<float> l(frames, 0.1f), r(frames, 0.1f);
+                BlockTime d = t;
+                // Every other block with a deadline already past.
+                if (n % 2 == 0)
+                    d.deadlineNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() - 1;
+                if (!late->process(l.data(), r.data(), frames, d)) {
+                    ++failed;
+                    continue;
+                }
+                const bool zero = l[0] == 0.0f && r[frames - 1] == 0.0f;
+                const bool right = std::fabs(l[0] - 0.05f) < 1e-6f && std::fabs(r[frames - 1] - 0.05f) < 1e-6f;
+                if (zero) ++silent;
+                if (!(zero && d.deadlineNs) && !right) ++wrong;
+            }
+            expect(failed == 0 && wrong == 0, "blocks past an output deadline play silence, the others line up (" + std::to_string(silent) +
+                                                  " silent, " + std::to_string(wrong) + " wrong, " + std::to_string(failed) + " failed)");
+        }
+    }
+
+    // A helper that crashes: its instance fails at once, this process goes on, a new one works.
+    setenv("DAW_BRIDGE_TEST_CRASH", "5", 1);  // read by the next helper started
+    setPluginProcess(PluginProcess::PerInstance);
+    auto crashing = make(*remote, "Test:Bridge:Delay:1");
+    unsetenv("DAW_BRIDGE_TEST_CRASH");
+    expect(crashing != nullptr, "an instance in a helper that will crash");
+    int failedAt = -1;
+    double failMs = 0;
+    for (int n = 0; crashing && n < 50; ++n) {
+        std::vector<float> l(frames, 0.1f), r(frames, 0.1f);
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool ok = crashing->process(l.data(), r.data(), frames, t);
+        if (!ok) {
+            failedAt = n;
+            failMs = ms(std::chrono::steady_clock::now() - t0);
+            expect(std::string(crashing->failure()).find("ended") != std::string::npos, std::string("it says why: ") + crashing->failure());
+            break;
+        }
+    }
+    expect(failedAt == 4, "the block its helper crashed in fails (block " + std::to_string(failedAt + 1) + ", after " + std::to_string(failMs) + " ms)");
+    std::vector<float> l(frames, 0.1f), r(frames, 0.1f);
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool again = crashing && crashing->process(l.data(), r.data(), frames, t);
+    expect(!again && ms(std::chrono::steady_clock::now() - t0) < 1.0, "later blocks fail at once (no wait)");
+    auto fresh = make(*remote, "Test:Bridge:Delay:1");
+    bool freshOk = fresh != nullptr;
+    for (int n = 0; fresh && n < 10; ++n) freshOk = freshOk && fresh->process(l.data(), r.data(), frames, t);
+    expect(freshOk, "Reload: a new instance in a new helper works");
+    expect(outGain->process(l.data(), r.data(), frames, t), "other helpers kept going");
+
+    crashing.reset();
+    fresh.reset();
+    outDelay.reset();
+    outGain.reset();
+    std::printf(bad ? "%d failed\n" : "all passed\n", bad);
+    return bad ? 1 : 0;
+}

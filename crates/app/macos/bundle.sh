@@ -7,7 +7,7 @@
 #     MacOS/Togeda                     the GPUI app (cargo --features native); also the engine's helpers
 #     Frameworks/libtogeda_engine.dylib
 #     Frameworks/Sparkle.framework     loaded at run time by the shell (macshell/swift/Updates.swift)
-#     Helpers/Togeda Helper.app        plug-in scans (bridge/src/mac/Helper.cpp)
+#     Helpers/Togeda Helper.app        plug-in scans (native/helpers/Helper.cpp)
 #     Helpers/Togeda Plug-ins.app      plug-ins in their own process, with their windows (PluginHelper.mm)
 #     Resources/AppIcon.icns
 #
@@ -69,7 +69,7 @@ if [ -n "$SPARKLE" ]; then
   # Not sandboxed: Sparkle's XPC services aren't needed (as in the old app's CMake).
   rm -rf "$C/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$C/Frameworks/Sparkle.framework/XPCServices"
 fi
-cp "$ROOT/bridge/src/mac/AppIcon.icns" "$C/Resources/"
+cp "$ROOT/crates/app/macos/AppIcon.icns" "$C/Resources/"
 sed -e "s|@BUNDLE_ID@|$BUNDLE_ID|" -e "s|@NAME@|$NAME|g" -e "s|@VERSION@|$VERSION|" -e "s|@BUILD@|$BUILD|" \
     -e "s|@FEED@|$FEED|" -e "s|@ED_KEY@|$ED_KEY|" "$APP_DIR/macos/Info.plist.in" > "$C/Info.plist"
 plutil -lint "$C/Info.plist" >/dev/null
@@ -89,7 +89,7 @@ fi
 echo "== Signing (${LOCAL_ID:--})"
 SIGN=(codesign --force --timestamp=none --sign "${LOCAL_ID:--}")
 if [ -n "${SIGN_ID:-}" ]; then SIGN=(codesign --force --timestamp --options runtime --sign "$SIGN_ID"); fi
-ENT="$ROOT/bridge/src/mac/DawBridge.entitlements"
+ENT="$ROOT/crates/app/macos/DawBridge.entitlements"
 if [ -d "$C/Frameworks/Sparkle.framework" ]; then "${SIGN[@]}" "$C/Frameworks/Sparkle.framework"; fi
 "${SIGN[@]}" "$C/Frameworks/libtogeda_engine.dylib"
 "${SIGN[@]}" --entitlements "$ENT" "$C/Helpers/Togeda Helper.app"

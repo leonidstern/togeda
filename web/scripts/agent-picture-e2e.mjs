@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { connect as wsConnect } from "../../bridge/tests/ws.mjs";
+import { connect as wsConnect } from "../../native/tests/ws.mjs";
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const VIDEO = resolve(process.env.VIDEO ?? join(ROOT, "web/scripts/fixtures/picture-h264-pcm.mov"));

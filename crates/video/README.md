@@ -68,7 +68,7 @@ web; that wiring is M7). fps comes from the track's minimum frame duration, so 2
 ## Audio
 
 Not played here. Togeda plays the picture's sound through the engine already (guide audio from `pictureRead`
-`sound`, `core/PictureRead.h`), locked to the same clock this view reads. This crate decodes the video track only, so
+`sound`, `services/PictureRead.h`), locked to the same clock this view reads. This crate decodes the video track only, so
 there is no A/V drift to manage: the picture is always the follower of the engine position.
 
 ## Tests

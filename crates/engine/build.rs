@@ -1,4 +1,4 @@
-//! Builds bridge/ (CMake, -DDAW_BRIDGE_EMBED=ON) into libtogeda_engine (a .dylib on a Mac, a .so on Linux) with
+//! Builds native/ (CMake, -DDAW_BRIDGE_EMBED=ON) into libtogeda_engine (a .dylib on a Mac, a .so on Linux) with
 //! everything it needs inside, and links the GPUI app to it. The first build compiles the C++ engine, its media
 //! code and the VST3 SDK (about a minute on 4 cores); later builds are cached in target/.
 //!
@@ -21,12 +21,13 @@ fn main() {
 
 fn build() -> PathBuf {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let bridge = manifest.join("../../bridge").canonicalize().expect("bridge/ next to crates/");
-    for dir in ["src/core", "src/embed", "src/mac", "CMakeLists.txt", "../engine/src", "../engine/include", "../engine/CMakeLists.txt"] {
+    let bridge = manifest.join("../../native").canonicalize().expect("native/ next to crates/");
+    for dir in ["base", "wire", "rt", "media", "io", "plugin_host", "services", "capi", "include", "third_party", "CMakeLists.txt"] {
         println!("cargo:rerun-if-changed={}", bridge.join(dir).display());
     }
     let mut cfg = cmake::Config::new(&bridge);
     cfg.define("DAW_BRIDGE_EMBED", "ON")
+        .define("TOGEDA_TESTS", "OFF")
         .define("CMAKE_BUILD_TYPE", "Release")
         .profile("Release")
         .build_target("togeda_engine")

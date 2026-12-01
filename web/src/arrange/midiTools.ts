@@ -75,7 +75,7 @@ export const drumName = (p: number) => DRUM_NAME.get(p) ?? null;
 // ---------- 55. Grooves ----------
 
 /**
- * A groove heard in a reference (`togeda music`, bridge/src/tools/togeda-render.cpp): for each 16th of a
+ * A groove heard in a reference (`togeda music`, native/tools/togeda-render.cpp): for each 16th of a
  * bar, where its hits land against the straight grid (a fraction of a 16th, below 0 early) and how strong
  * they are (0-1; 0 where nothing hit, which leaves a note's velocity alone).
  */

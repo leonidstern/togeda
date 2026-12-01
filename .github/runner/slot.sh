@@ -5,7 +5,7 @@
 #   - run: bash .github/runner/slot.sh ${{ runner.environment }}
 #
 # It writes to $GITHUB_ENV: DATABASE_URL, the smoke test's ports (API_PORT, MAIN_RELAY_PORT, RELAY_PORT,
-# MEDIA_PORT, MEDIA_JOBS_PORT, PREVIEW_PORT) and BRIDGE_TEST_PORT_SHIFT for bridge/tests. On GitHub's machines
+# MEDIA_PORT, MEDIA_JOBS_PORT, PREVIEW_PORT) and BRIDGE_TEST_PORT_SHIFT for native/tests. On GitHub's machines
 # everything stays at its usual place (Postgres from the job's service container). On the Mac Studio each
 # copy has its TOGEDA_CI_SLOT (0-4, from the runner's .env): ports move up 10000 (Togeda and Leo's own local
 # servers keep theirs) plus 1000 a slot (bridge tests: 100 a slot), and the job gets its own empty database

@@ -6,7 +6,7 @@ This spec replaces PUX-126 ("automation is out of R1"), CD-12 (point schema sket
 
 **Decisions, Leo 2026-10-26 22:29 ("1 yes 2 yes"):** (1) Volume, pan and master automation (build steps 1 and 2, no bridge needed) are in the MVP; plug-in lanes ship with the bridge app. (2) Moving, trimming or splitting clips leaves automation on the timeline (Ableton's default); only the section tools and Cmd+D on a time selection carry it (AUT-56).
 
-Code it builds on (repo LeonidStern/browser-daw, main at 55e5a37): track fields and the plug-in chain key `fx` in `web/src/arrange/model.ts`; the fader law `dbToPos`/`posToDb` in `web/src/arrange/main.ts`; the bridge wire format in `bridge/src/core/Protocol.h`, parameters in `bridge/src/core/Host.h` (`ParamInfo`: stable `id`, `name`, `unit`, normalised `value`, `text`, `steps`), the AU host in `bridge/src/mac/AuHost.mm`, and the browser side in `web/src/arrange/bridge/` (300 ms render horizon, `BASE_HORIZON` in `worker.ts`).
+Code it builds on (repo LeonidStern/browser-daw, main at 55e5a37): track fields and the plug-in chain key `fx` in `web/src/arrange/model.ts`; the fader law `dbToPos`/`posToDb` in `web/src/arrange/main.ts`; the bridge wire format in `native/wire/Protocol.h`, parameters in `native/plugin_host/Host.h` (`ParamInfo`: stable `id`, `name`, `unit`, normalised `value`, `text`, `steps`), the AU host in `native/plugin_host/AuHost.mm`, and the browser side in `web/src/arrange/bridge/` (300 ms render horizon, `BASE_HORIZON` in `worker.ts`).
 
 ## Summary
 

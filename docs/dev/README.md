@@ -3,7 +3,11 @@
 - [Run Togeda locally](setup.md): tools, builds, tests, dev sign-in
 - [How the code is laid out](architecture.md): folders, sync, engine, audio pipeline
 - [CI and deploy](deploy.md): workflows, hosts and domains
-- [Building the Togeda app (bridge/)](bridge.md): plug-in hosting, the Togeda window, projects on the Mac, the native engine
+- [The native Mac app](native.md): the GPUI editor, the crates, the engine and the Swift shell
+- [The app's C++ (native/)](bridge.md): plug-in hosting, the native engine, projects on the Mac, the old Togeda window
+- [Agents and the togeda command line](agents.md)
+- [Design system](design-system.md)
+- [Working copies of a project's docs](doc-store.md)
 - [Staging setup](../../deploy/STAGING.md): one-time accounts and secrets
 
 The user guide is in [docs/guide](../guide/README.md).

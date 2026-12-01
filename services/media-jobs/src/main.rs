@@ -1,5 +1,5 @@
 //! Media jobs (CD-79): verify uploaded audio, then build peaks and Opus
-//! proxies with the native engine build (`daw-media`, engine/tools).
+//! proxies with the native engine build (`daw-media`, native/tools).
 //!
 //! The Opus proxy only helps other computers load fast, so an upload gets
 //! one only when a project that has the file is shared (another member or a

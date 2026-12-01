@@ -53,7 +53,7 @@ pub fn set_open(path: Option<PathBuf>, doc: Option<Entity<Doc>>, cx: &mut App) {
 /// Set once the person answered the save question for a project that's closing, so Quit doesn't ask again.
 static ANSWERED: AtomicBool = AtomicBool::new(false);
 
-/// The editor's keys a plug-in's window gives back (bridge/src/mac/Keys.h's words), as Logic and Live do: transport,
+/// The editor's keys a plug-in's window gives back (native/plugin_host/Keys.h's words), as Logic and Live do: transport,
 /// Undo, Save, Split (Cmd+E, and B in the Pro Tools set: commands.rs) and the app's own commands. Arrows, Tab, Esc, Delete and Cut/Copy/Paste/Select All stay the
 /// plug-in's, as in the old app (CLAUDE.md "Native keys in the Mac app"); so does Cmd+W, which closes the plug-in.
 const PLUGIN_KEYS: &[&str] = &["Space", "Home", "B", "Mod+E", "Mod+Z", "Mod+Shift+Z", "Mod+S", "Mod+O", "Mod+Q", "Mod+H", "Mod+Alt+H", "Mod+,"];

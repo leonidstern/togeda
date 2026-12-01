@@ -1,4 +1,4 @@
-//! The Togeda engine (bridge/, C++) inside the GPUI app's own process (step 9 of the Mac shell plan, Leo
+//! The Togeda engine (native/, C++) inside the GPUI app's own process (step 9 of the Mac shell plan, Leo
 //! 2026-12-01 "do it"). It is the same bridge the old Togeda.app runs: plug-ins in their helper processes, the
 //! native engine, media, exports, uploads, the session. The editor keeps talking to it the way it does today, over
 //! the loopback WebSocket found through app-link.json (crates/applink), so nothing there changes; direct calls for
@@ -60,7 +60,7 @@ pub enum Event {
     Opened,
     /// The open song's folder (File › Open Recent and the Dock menu note its .togeda).
     SongFolder(PathBuf),
-    /// One of Togeda's keys pressed in a plug-in's window (`set_plugin_keys`), in bridge/src/mac/Keys.h's words
+    /// One of Togeda's keys pressed in a plug-in's window (`set_plugin_keys`), in native/plugin_host/Keys.h's words
     /// ("Mod+Shift+Z", "Space"); `repeat` while it's held.
     Key { combo: String, repeat: bool },
 }

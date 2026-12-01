@@ -1,5 +1,5 @@
 // A project link (web/src/agentLink.ts) as a folder on this computer: the Togeda app keeps each project it opens
-// in a folder (~/Music/Togeda/<name>, bridge/src/core/SongFolders.h) and remembers which folder is which project
+// in a folder (~/Music/Togeda/<name>, native/services/SongFolders.h) and remembers which folder is which project
 // id in song-folders.json in its data folder. A link is looked up there; a folder the index doesn't know (moved,
 // another data folder) is found by the id inside each project's .togeda. Nothing is fetched from anywhere.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
