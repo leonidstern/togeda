@@ -30,6 +30,8 @@ pub struct Hardware {
     pub round_trip: Option<f64>,
     /// Calibrate measured it (else the app estimates it).
     pub measured: bool,
+    /// The MIDI output ports a Hardware Instrument can pick.
+    pub midi: Vec<String>,
 }
 
 /// Calibrate (the Audio menu's Recording section) while it runs and how the last one ended.
@@ -108,9 +110,9 @@ impl AudioStatus {
                 self.midi_outs = outs.clone();
                 c
             }
-            ServerMsg::HwStatus { devices, picked, open, device, error, round_trip, measured } => {
+            ServerMsg::HwStatus { devices, picked, open, device, error, round_trip, measured, midi, .. } => {
                 let hw = Hardware { devices: devices.clone(), picked: picked.clone(), open: *open, device: device.clone(), error: error.clone(),
-                    round_trip: *round_trip, measured: *measured };
+                    round_trip: *round_trip, measured: *measured, midi: midi.clone() };
                 let c = self.hardware.as_ref() != Some(&hw);
                 self.hardware = Some(hw);
                 c

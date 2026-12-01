@@ -406,6 +406,34 @@ pub enum ServerMsg {
         /// Whether `round_trip` was measured by Calibrate, else estimated.
         #[serde(default)]
         measured: bool,
+        /// This Mac's name (where the gear is).
+        #[serde(default)]
+        mac: String,
+        /// The MIDI output ports a Hardware Instrument can pick.
+        #[serde(default)]
+        midi: Vec<String>,
+    },
+    /// A hardware plug-in's own state: on this Mac or where the gear is, and its MIDI port (`hw` without `op`).
+    Hw {
+        track: String,
+        key: String,
+        here: bool,
+        #[serde(default)]
+        mac: String,
+        #[serde(default)]
+        instrument: bool,
+        #[serde(default)]
+        port: String,
+    },
+    /// A Ping's round trip through the gear in frames (the Delay is set), or why it didn't work.
+    HwPing {
+        track: String,
+        key: String,
+        ok: bool,
+        #[serde(default, deserialize_with = "num0")]
+        frames: f64,
+        #[serde(default)]
+        error: Option<String>,
     },
     /// Calibrate through the interface is done (`hwCalibrate`): the round trip in frames, or why not.
     HwCalibrated {
@@ -654,6 +682,16 @@ pub enum ClientMsg {
     HwStatus,
     /// The Hardware Interface outboard gear plays through ("" automatic).
     HwPick { id: String },
+    /// A hardware plug-in: no `op` asks where its gear is (`hw`), "here" takes the gear to this Mac, "port" sets a
+    /// Hardware Instrument's MIDI port, "ping" measures the round trip (`hwPing`).
+    Hw {
+        track: String,
+        key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        op: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        port: Option<String>,
+    },
     /// Calibrate through the interface: a click out of pair `out` into pair `in` (0 is 1-2) through a cable; the app
     /// keeps the round trip for this interface and buffer and answers `hwCalibrated`, then `hwStatus`.
     HwCalibrate { out: u32, #[serde(rename = "in")] inp: u32 },
@@ -737,6 +775,10 @@ mod hw_tests {
         let m = ServerMsg::parse(r#"{"t":"hwStatus","devices":[{"id":"a","name":"Mac","ins":2,"outs":2},{"id":"b","name":"UAD","ins":8,"outs":8}],"picked":"b","open":false,"mac":"x","midi":[]}"#).unwrap();
         assert_eq!(m.input_pairs(), Some(4));
         assert_eq!(ClientMsg::HwStatus.to_text(), r#"{"t":"hwStatus"}"#);
+        assert_eq!(ClientMsg::Hw { track: "t".into(), key: "k".into(), op: Some("port".into()), port: Some("IAC".into()) }.to_text(), r#"{"t":"hw","track":"t","key":"k","op":"port","port":"IAC"}"#);
+        assert_eq!(ClientMsg::Hw { track: "t".into(), key: "k".into(), op: None, port: None }.to_text(), r#"{"t":"hw","track":"t","key":"k"}"#);
+        assert!(matches!(ServerMsg::parse(r#"{"t":"hw","track":"t","key":"k","here":false,"mac":"Studio","instrument":true,"port":""}"#).unwrap(), ServerMsg::Hw { here: false, instrument: true, .. }));
+        assert!(matches!(ServerMsg::parse(r#"{"t":"hwPing","track":"t","key":"k","ok":true,"frames":96}"#).unwrap(), ServerMsg::HwPing { ok: true, frames, .. } if frames == 96.0));
         assert_eq!(ClientMsg::AppState { req: 2 }.to_text(), r#"{"t":"appState","req":2}"#);
         assert_eq!(ClientMsg::AppStateSet { key: "k".into(), value: None, req: 3 }.to_text(), r#"{"t":"appStateSet","key":"k","value":null,"req":3}"#);
         assert_eq!(ClientMsg::SignInBack { url: "togeda-bridge://auth?code=1".into() }.to_text(), r#"{"t":"signInBack","url":"togeda-bridge://auth?code=1"}"#);

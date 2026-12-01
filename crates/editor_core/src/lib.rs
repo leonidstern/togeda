@@ -29,6 +29,8 @@ pub mod presence;
 pub mod plan_row;
 pub mod projects;
 pub mod process;
+pub mod hardware;
+pub mod picture;
 pub mod plugparams;
 pub mod window_settings;
 pub mod sections;
