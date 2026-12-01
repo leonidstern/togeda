@@ -4,9 +4,9 @@
 //! the timeline. The box at the foot sends a comment on the whole project. Notes shows the project's shared notes.
 //! Versions lists named and auto versions (name and time only, Leo's rule), Undo lists your undo steps, newest on top.
 //! Agent edits show as cards with Revert and Keep. Not yet here: voice notes, Ask Agent, pins' cards on the timeline, the New line.
-use super::state::Doc;
+use super::state::{Doc, DocEvent};
 use crate::kit::{theme, FieldEvent, Push, Seg, TextField, Tone};
-use gpui::{App, Context, Entity, FontWeight, SharedString, Subscription, Window, div, prelude::*, px};
+use gpui::{App, Context, Entity, Focusable, FontWeight, SharedString, Subscription, Window, div, prelude::*, px};
 use project::edit::agent_edits::AgentEdit;
 use project::types::Thread;
 use project::Song;
@@ -101,21 +101,40 @@ pub struct SidePanel {
     kind: Kind,
     tab: Tab,
     field: Entity<TextField>,
+    /// A menu asked for the box (Add Comment…, Ask Agent…): it takes the keyboard on the next frame.
+    want_focus: bool,
     _subs: Vec<Subscription>,
 }
+
+/// An Ask Agent… message: in the native editor, as in a browser, a comment that starts with @Claude.
+const ASK: &str = "@Claude ";
 
 impl SidePanel {
     pub fn new(doc: Entity<Doc>, kind: Kind, cx: &mut Context<Self>) -> Self {
         let field = cx.new(|cx| TextField::new("Message the project…", cx));
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
+            cx.subscribe(&doc, |this: &mut Self, doc, ev: &DocEvent, cx| {
+                if let DocEvent::Compose = ev {
+                    let ask = doc.read(cx).draft.as_ref().is_some_and(|d| d.ask);
+                    this.kind = Kind::Comments;
+                    this.tab = Tab::Chat;
+                    // What was typed stays; an ask gets "@Claude " in front, a comment loses it.
+                    this.field.update(cx, |f, cx| {
+                        let typed = f.text().strip_prefix(ASK).unwrap_or(f.text()).to_string();
+                        f.set_text(if ask { format!("{ASK}{typed}") } else { typed }, cx);
+                    });
+                    this.want_focus = true;
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&field, |this: &mut Self, _, ev: &FieldEvent, cx| {
                 if let FieldEvent::Submit(_) = ev {
                     this.send(cx);
                 }
             }),
         ];
-        SidePanel { doc, kind, tab: if kind == Kind::Comments { Tab::Chat } else { Tab::Versions }, field, _subs: subs }
+        SidePanel { doc, kind, tab: if kind == Kind::Comments { Tab::Chat } else { Tab::Versions }, field, want_focus: false, _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
     pub fn set_kind(&mut self, kind: Kind, cx: &mut Context<Self>) {
@@ -137,11 +156,12 @@ impl SidePanel {
     }
     fn send(&mut self, cx: &mut Context<Self>) {
         let body = self.field.read(cx).text().trim().to_string();
-        if body.is_empty() {
+        if body.is_empty() || body == ASK.trim() { // an ask with no question yet
             return;
         }
         let sent = self.doc.update(cx, |d, cx| {
-            let id = d.edit.ed.add_comment(&serde_json::json!({ "k": "song" }), &body, &[], None);
+            let anchor = d.draft.take().map_or_else(|| serde_json::json!({ "k": "song" }), |x| x.anchor);
+            let id = d.edit.ed.add_comment(&anchor, &body, &[], None);
             d.edit.dirty = true;
             d.last_step = Some("Add Comment".into());
             d.changed(cx);
@@ -334,7 +354,12 @@ fn hint(s: &str) -> impl IntoElement {
 }
 
 impl Render for SidePanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.want_focus) {
+            let h = self.field.read(cx).focus_handle(cx);
+            window.focus(&h, cx);
+        }
+        let draft = self.doc.read(cx).draft.as_ref().map(|d| d.place.clone());
         // All four tabs in one row (the window has room; nothing hides behind a switch). Kind only picks the start tab.
         let cur = match self.tab { Tab::Chat => "chat", Tab::Notes => "notes", Tab::Versions => "versions", Tab::Undo => "undo" };
         let view = cx.entity().downgrade();
@@ -377,7 +402,17 @@ impl Render for SidePanel {
             )
             .child(body)
             .when(self.tab == Tab::Chat, |d| {
-                d.child(
+                d.when_some(draft, |d, place| d.child(
+                    // Where the comment goes, in full; × sends it to the whole project again.
+                    div().flex().items_center().gap(theme::sp(1.5)).px(theme::sp(2.)).pt(theme::sp(2.)).flex_none()
+                        .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+                        .child(div().flex_1().child(place))
+                        .child(div().id("draft-off").px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
+                            .hover(|s| s.bg(theme::c(theme::FILL_2)))
+                            .child("×")
+                            .on_click(cx.listener(|this, _, _, cx| this.doc.update(cx, |d, cx| { d.draft = None; cx.notify(); })))),
+                ))
+                .child(
                     div()
                         .flex()
                         .items_center()

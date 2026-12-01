@@ -1,7 +1,8 @@
 #include "Uploads.h"
 
-#include <mbedtls/sha256.h>
 #include <nlohmann/json.hpp>
+
+#include "daw/media.h"
 
 #include <algorithm>
 #include <cctype>
@@ -59,25 +60,14 @@ std::string pct(const std::string& s) {
 std::string sha256File(const fs::path& file, const std::atomic<bool>* stop) {
     std::ifstream in(file, std::ios::binary);
     if (!in) return "";
-    mbedtls_sha256_context ctx;
-    mbedtls_sha256_init(&ctx);
-    mbedtls_sha256_starts(&ctx, 0);
+    daw::media::Sha256 sha;  // hardware SHA where the CPU has it; mbedtls's portable C code is several times slower
     std::vector<char> buf(1 << 20);
     while (in) {
-        if (stop && *stop) {
-            mbedtls_sha256_free(&ctx);
-            return "";
-        }
+        if (stop && *stop) return "";
         in.read(buf.data(), std::streamsize(buf.size()));
-        if (in.gcount() > 0) mbedtls_sha256_update(&ctx, reinterpret_cast<const unsigned char*>(buf.data()), size_t(in.gcount()));
+        if (in.gcount() > 0) sha.update(buf.data(), size_t(in.gcount()));
     }
-    unsigned char out[32];
-    mbedtls_sha256_finish(&ctx, out);
-    mbedtls_sha256_free(&ctx);
-    static const char* hex = "0123456789abcdef";
-    std::string s;
-    for (unsigned char c : out) s += {hex[c >> 4], hex[c & 15]};
-    return s;
+    return daw::media::Sha256::hex(sha.finish());
 }
 
 bool uploadBaseOk(const std::string& url) {

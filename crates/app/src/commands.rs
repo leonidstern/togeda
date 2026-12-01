@@ -116,6 +116,30 @@ impl Command {
     pub fn keys_in(&self, set: KeySet) -> &'static [&'static str] { self.keys[set as usize] }
 }
 
+/// A command's first key in this person's key set as a menu shows it, in Mac words ("Cmd+Shift+Delete"), for menus
+/// drawn in the window (the right-click menus); the menu bar shows its own.
+pub fn key_label(name: &str) -> Option<String> {
+    let c = COMMANDS.iter().find(|c| c.name == name)?;
+    Some(label(c.keys_in(KeySet::saved()).first()?))
+}
+fn label(k: &str) -> String {
+    let mut parts: Vec<&str> = k.split('-').collect();
+    let key = parts.pop().unwrap_or("");
+    let mut out: Vec<String> = parts.iter().map(|m| match *m { "cmd" => "Cmd", "shift" => "Shift", "alt" => "Option", "ctrl" => "Control", x => x }.to_string()).collect();
+    out.push(match key {
+        "backspace" => "Delete".into(),
+        "delete" => "Forward Delete".into(),
+        "escape" => "Esc".into(),
+        "left" => "←".into(),
+        "right" => "→".into(),
+        "enter" => "Return".into(),
+        "space" => "Space".into(),
+        "tab" => "Tab".into(),
+        x => x.to_uppercase(),
+    });
+    out.join("+")
+}
+
 /// The key bindings of a key set. Later ones win in GPUI, so a command's first key (the one its menu shows) goes last.
 pub fn bindings(set: KeySet, cx: &App) -> Vec<KeyBinding> {
     let mut out = vec![];
@@ -149,6 +173,12 @@ pub fn menus() -> Vec<Menu> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn key_labels_read_as_on_a_mac() {
+        assert_eq!(label("cmd-shift-backspace"), "Cmd+Shift+Delete");
+        assert_eq!(label("alt-left"), "Option+←");
+        assert_eq!(label("cmd-e"), "Cmd+E");
+    }
     use std::collections::HashMap;
 
     #[test]

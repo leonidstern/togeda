@@ -1704,7 +1704,17 @@ struct CutLive::Impl {
     // display faster than the clock moves) it is given again, nothing is composited.
     CVPixelBufferRef last = nullptr;
     double lastT = 0;
+    bool lastOn = false;  // a layer was showing at lastT
     uint64_t shotsGen = 0, lastGen = 0;  // counts the shots' frames taken or dropped
+
+    // Whether any layer shows at `t`: only the in and out times, as drawLayers and gpuFrame test them. Every kind of
+    // change over time (keys, follows, grade, blur, vignette, adjust layers) lives inside a layer, so with none
+    // showing the output is the shots' frame alone, whatever `t` is.
+    bool anyLayerAt(double t) const {
+        for (const CutLayer& l : plan.layers)
+            if (!(t < l.from || t >= l.to)) return true;
+        return false;
+    }
 
     void dropShots() {
         if (shots) CVPixelBufferRelease(shots);
@@ -1719,7 +1729,7 @@ struct CutLive::Impl {
     // `px` (+1, the caller's) is also kept as the frame given last.
     CVPixelBufferRef given(CVPixelBufferRef px, double t) {
         dropLast();
-        if (px) last = CVPixelBufferRetain(px), lastT = t, lastGen = shotsGen;
+        if (px) last = CVPixelBufferRetain(px), lastT = t, lastGen = shotsGen, lastOn = anyLayerAt(t);
         return px;
     }
     void dropPools() {
@@ -1960,8 +1970,10 @@ void* CutLive::frame(double t, bool playing, int w, int h, bool ycc) {
         CVPixelBufferGetPixelFormatType(d.shots) == kCVPixelFormatType_32BGRA)
         return CVPixelBufferRetain(d.shots);
     // The same time and the same shots' frame as the frame given last (the plan, the size and the format too, or it
-    // was dropped): that frame again. A frame is only its plan at `t` over the shots' frame.
-    if (d.last && t == d.lastT && d.shotsGen == d.lastGen) return CVPixelBufferRetain(d.last);
+    // was dropped): that frame again. A frame is only its plan at `t` over the shots' frame. With no layer showing
+    // then or now the time doesn't matter either: playing, `t` moves on every call but the shots' frame only at the
+    // picture's rate, and the composited frame (not the decoded one: its color differs a shade) is given again.
+    if (d.last && d.shotsGen == d.lastGen && (t == d.lastT || (!d.lastOn && !d.anyLayerAt(t)))) return CVPixelBufferRetain(d.last);
     if (!cpu) return d.given(d.drawGpu(t, d.pool), t);
     CVPixelBufferRef bgra = d.draw(t, d.bgraPool);
     if (!ycc || !bgra) return d.given(bgra, t);
