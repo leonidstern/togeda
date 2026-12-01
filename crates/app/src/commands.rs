@@ -91,6 +91,16 @@ actions!(
         ImportTracks,
         /// File › Save as New Project… (and a track header's menu): the selected tracks as a project of their own.
         SaveAsNewProject,
+        /// File › Alternatives…: Main and the project's alternatives; one picked opens, at the same spot.
+        Alternatives,
+        /// File › New Alternative…: the project as it is now, as an alternative inside its folder (Logic's Project Alternatives).
+        NewAlternative,
+        /// File › Use as Main: the open alternative becomes the Main; the old Main is kept as "Main before …".
+        UseAsMain,
+        /// File › Bring Tracks to Main…: the Main opens with this alternative's tracks to pick.
+        BringTracksToMain,
+        RenameAlternative,
+        DeleteAlternative,
         /// Option+Shift+3 (Pro Tools, Logic), Cmd+J (Live): the selection on each track becomes one new clip.
         Consolidate,
         /// Option+Shift+P (Pro Tools), Option+R (Live, Logic): a plug-in rendered onto the selected clips (AudioSuite).
@@ -155,6 +165,13 @@ pub static COMMANDS: &[Command] = &[
     // Pro Tools' Import Session Data key in every set (docs/guide/11-shortcuts.md); Save as New Project has none.
     Command { name: "Import Tracks…", menu: "File", place: Place::Editor, keys: same(&["alt-shift-i"]), action: || Box::new(ImportTracks), line: true },
     Command { name: "Save as New Project…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsNewProject), line: false },
+    // Alternatives (no key in any set, as the web's File › Alternatives).
+    Command { name: "Alternatives…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(Alternatives), line: true },
+    Command { name: "New Alternative…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(NewAlternative), line: false },
+    Command { name: "Use as Main", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(UseAsMain), line: false },
+    Command { name: "Bring Tracks to Main…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(BringTracksToMain), line: false },
+    Command { name: "Rename Alternative…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(RenameAlternative), line: false },
+    Command { name: "Delete Alternative…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(DeleteAlternative), line: false },
     Command { name: "Undo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-z"]), action: || Box::new(Undo), line: false },
     Command { name: "Redo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-shift-z"]), action: || Box::new(Redo), line: false },
     // Split is Cmd+E in every set; Pro Tools also has B (Separate Clip).

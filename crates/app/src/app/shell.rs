@@ -1,6 +1,7 @@
 //! The window: a Mac title bar on our own bar, and the shell (the panels around the timeline).
 use super::*;
 
+mod alternatives;
 mod trackcopy;
 
 /// The Mac's window buttons in the toolbar: their left edge, and the toolbar's left padding that keeps them clear
@@ -348,6 +349,12 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ProjectSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::Alternatives, window, cx| this.open_alternatives(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::NewAlternative, window, cx| this.new_alternative(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::UseAsMain, window, cx| this.use_as_main(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::BringTracksToMain, _, cx| this.bring_to_main(cx)))
+            .on_action(cx.listener(|this, _: &commands::RenameAlternative, window, cx| this.rename_alternative(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::DeleteAlternative, window, cx| this.delete_alternative(window, cx)))
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::MeasureLoudness, window, cx| this.measure_loudness(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ExpandClipView, _, cx| {
