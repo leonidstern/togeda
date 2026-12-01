@@ -18,6 +18,7 @@ pub mod midimap;
 pub mod midimap_targets;
 pub mod overview;
 pub mod picture_cuts;
+pub mod picture_conform;
 pub mod picture_edit;
 pub mod pins;
 pub mod plan_row;

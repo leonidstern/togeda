@@ -104,6 +104,8 @@ actions!(
         AddVideo,
         /// File › Picture ▸: the picture's own setup (web pictureEdit.ts menu).
         NewCut,
+        /// File › Picture ▸ Compare with Earlier Cut…: what changed between the cut before and this one, and Conform.
+        CompareCuts,
         SpotVideo,
         PictureOffset,
         PictureTimecode,
@@ -449,6 +451,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Previous Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-,"]), action: || Box::new(PreviousCut), line: false },
     // The picture (web pictureEdit.ts): File › Import Video… and File › Picture ▸, View's picture window and its sizes.
     Command { name: "Import Video…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(AddVideo), line: false },
+    Command { name: "Compare with Earlier Cut…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(CompareCuts), line: false },
     Command { name: "Picture ▸ Add New Cut…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(NewCut), line: false },
     Command { name: "Picture ▸ Spot Video…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SpotVideo), line: false },
     Command { name: "Picture ▸ Offset for You…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(PictureOffset), line: false },

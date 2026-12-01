@@ -16,6 +16,7 @@ pub mod pin_card;
 pub mod export;
 pub mod feedback;
 pub mod picture_ask;
+pub mod conform;
 pub mod presets;
 pub mod settings;
 pub mod share;

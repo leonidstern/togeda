@@ -61,6 +61,8 @@ pub(super) struct Shell {
     /// When the project began opening, and whether the loader over the window is done.
     pub(super) opened: std::time::Instant,
     loader_done: bool,
+    /// A comparison of two cuts waiting for the Conform sheet (the timeline can't open it: no window there).
+    conform_ask: Rc<std::cell::RefCell<Option<editor_core::picture_conform::Report>>>,
 }
 
 impl Shell {
@@ -123,11 +125,13 @@ impl Shell {
             cx.observe(d, |_, _, cx| cx.notify()).detach();
         }
         timeline.update(cx, |t, _| t.in_shell = true);
-        // The toolbar's Comments and History pick the side panel's tab.
-        if let Some((_, _, side)) = &panels {
-            let side = side.clone();
+        // The toolbar's Comments and History pick the side panel's tab; a comparison of cuts asks for the Conform sheet.
+        let conform_ask: Rc<std::cell::RefCell<Option<editor_core::picture_conform::Report>>> = Rc::default();
+        {
+            let (side, ask) = (panels.as_ref().map(|p| p.2.clone()), conform_ask.clone());
             cx.subscribe(&timeline, move |_, _, ev: &super::timeline::ToolbarEvent, cx| match ev {
-                super::timeline::ToolbarEvent::Side(tab) => side.update(cx, |s, cx| s.show(tab, cx)),
+                super::timeline::ToolbarEvent::Side(tab) => { if let Some(side) = &side { side.update(cx, |s, cx| s.show(tab, cx)) } }
+                super::timeline::ToolbarEvent::Conform(r) => { *ask.borrow_mut() = Some((**r).clone()); cx.notify(); }
             }).detach();
         }
         // An online project's window joins its rooms once the app is connected (and again after Put Online).
@@ -137,7 +141,7 @@ impl Shell {
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, opened: std::time::Instant::now(), loader_done: false };
+        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, opened: std::time::Instant::now(), loader_done: false, conform_ask };
         shell.claim_sign_in(cx);
         shell
     }
@@ -510,6 +514,8 @@ fn loader_state(&self, cx: &App) -> Option<(Option<editor_core::loader::Progress
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let asked = self.conform_ask.borrow_mut().take();
+        if let Some(r) = asked { self.open_conform(r, window, cx); }
         let floating = self.floating(cx);
         // The loader waits for the project's plug-ins (60 s at most), then the whole editor shows.
         let loading = if self.loader_done { None } else {
@@ -576,6 +582,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ImportAudio, window, cx| this.open_import_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::AddVideo, window, cx| this.open_import_video(window, cx)))
             .on_action(cx.listener(|this, _: &commands::NewCut, window, cx| this.open_import_video(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::CompareCuts, _, cx| this.timeline.update(cx, |t, cx| t.compare_cuts(None, cx))))
             .on_action(cx.listener(|this, _: &commands::PlayableCopy, window, cx| this.open_playable_copy(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SpotVideo, window, cx| this.ask_spot_video(window, cx)))
             .on_action(cx.listener(|this, _: &commands::PictureOffset, window, cx| this.ask_picture_offset(window, cx)))

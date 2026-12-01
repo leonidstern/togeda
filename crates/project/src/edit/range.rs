@@ -32,7 +32,7 @@ impl Editor {
     }
 
     /// The comments on a time: their ids, stored start and track.
-    fn time_comments(&self) -> Vec<(String, f64, Option<String>)> {
+    pub(super) fn time_comments(&self) -> Vec<(String, f64, Option<String>)> {
         let Some(doc) = &self.comments else { return vec![] };
         let map = doc.get_map("comments");
         let mut out = vec![];
