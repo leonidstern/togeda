@@ -70,4 +70,40 @@ std::string makeProxy(const std::string& src, const std::string& dst, int width)
 std::string cutRender(const CutPlan& p, const std::vector<CutSegment>& segs, const std::string& cache, const std::string& out,
                       const std::string& codec, const std::string& audio, int& rendered);
 
+// Plays a cut list live for a native window (the GPUI editor's picture, no web view; Leo 2026-12-01, "do it now web
+// leaves app soon"): the shots as one AVPlayer over the composition (the Mac decodes in hardware, proxies first),
+// the layers drawn over each frame at the window's size. The caller's clock leads: frame(t, playing) is asked every
+// display frame with the engine's position; while playing the player runs alongside and is moved when it drifts
+// more than two frames, stopped it seeks to t exactly and the last frame stays until the new one is decoded.
+class CutLive {
+public:
+    CutLive();
+    ~CutLive();
+    CutLive(const CutLive&) = delete;
+    CutLive& operator=(const CutLive&) = delete;
+    // The plan (as readCutPlan reads it; give proxies' paths for playing). A new plan keeps the place: only a change
+    // to the shots builds the composition again, a layer's edit shows on the next frame. "" or why not.
+    std::string setPlan(const std::string& json);
+    // The frame at `t` seconds of the picture, fitted in w×h (the plan's shape), as a CVPixelBufferRef (+1, BGRA or
+    // with `ycc` 4:2:0 full range, IOSurface backed); nullptr before a plan.
+    void* frame(double t, bool playing, int w, int h, bool ycc = false);
+    // How many frames came out late (the shots more than 1.5 frames behind t) and how many were asked, since the plan.
+    void lateness(int& late, int& asked) const;
+    // The last frame drew the shots at `t` (within half a frame), or there are none to wait for.
+    bool shownAt(double t) const;
+    struct Impl;
+private:
+    Impl* d_;
+};
+
 }  // namespace bridge
+
+// The same for the GPUI app through libtogeda_engine's C interface (exported as togeda_engine_*).
+extern "C" {
+void* togeda_engine_cut_open(void);
+// 0 when the plan was taken, else 1 with why in err (up to len bytes).
+int togeda_engine_cut_plan(void* cut, const char* json, char* err, unsigned long len);
+// A CVPixelBufferRef (+1; CVPixelBufferRelease it) or null.
+void* togeda_engine_cut_frame(void* cut, double t, int playing, int w, int h, int ycc);
+void togeda_engine_cut_close(void* cut);
+}

@@ -653,6 +653,9 @@ follow, add one line here in the same PR.
   (whole list, kept per stretch), pins on its frame name the layer or shot under them, `video shots` for raw
   footage, cutting to bars, beats and cues (`grid`, `snap`, `fit`). Not taken: live loop with Before/After (2), shot
   sound (6), title packs (7), two cuts (8), captions (9).
+  Played natively (Leo 2026-12-01, "do it now web leaves app soon"): `CutLive` in mac/CutRender.mm (AVPlayer for the
+  shots, the same layer drawing as the export, CVPixelBuffer frames on the engine's clock) for the GPUI app's picture
+  through `togeda_engine_cut_*`; the web view's cutPlayer.ts stays until the web view goes.
 - Picture pins and formats (Leo 2026-11-29, "do recs" 1-6, 8, 9, 11, 12,
   14-17, 20 on the picture pins page): Pin in the picture window comments on a
   point or box of a frame (anchor piece `spot`, parts of the picture; only its

@@ -9,6 +9,8 @@
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <QuartzCore/QuartzCore.h>
+#import <VideoToolbox/VideoToolbox.h>
 
 #include "CutRender.h"
 
@@ -17,6 +19,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <mutex>
 #include <set>
 #include <sstream>
 
@@ -1092,4 +1095,230 @@ std::string cutRender(const CutPlan& p, const std::vector<CutSegment>& segs, con
     }
 }
 
+// ---- Live: a cut list played in a native window (CutRender.h CutLive).
+
+struct CutLive::Impl {
+    std::mutex m;
+    CutPlan plan;
+    bool hasPlan = false;
+    std::string shotsKey;  // the shots as text: the composition is built again only when they change
+    int W = 0, H = 0;      // the size the composition is drawn at
+    Built built;
+    AVPlayer* player = nil;
+    AVPlayerItem* item = nil;
+    AVPlayerItemVideoOutput* out = nil;
+    CVPixelBufferRef shots = nullptr;  // the newest frame of the shots
+    double shotsAt = -1, seekTo = -1;  // its time; the place a seek is going to
+    double seekedAt = -1e9;            // when the last seek to catch up began (host seconds)
+    CVPixelBufferPoolRef pool = nullptr;
+    int poolW = 0, poolH = 0;
+    bool poolYcc = false;
+    VTPixelTransferSessionRef xfer = nullptr;
+    CVPixelBufferPoolRef bgraPool = nullptr;  // for a ycc frame: drawn in BGRA first
+    int late = 0, asked = 0;
+
+    void dropShots() {
+        if (shots) CVPixelBufferRelease(shots);
+        shots = nullptr;
+        shotsAt = -1;
+    }
+    void dropPools() {
+        if (pool) CVPixelBufferPoolRelease(pool);
+        if (bgraPool) CVPixelBufferPoolRelease(bgraPool);
+        pool = bgraPool = nullptr;
+        poolW = poolH = 0;
+    }
+    ~Impl() {
+        [player pause];
+        dropShots();
+        dropPools();
+        if (xfer) VTPixelTransferSessionInvalidate(xfer), CFRelease(xfer);
+    }
+
+    static CVPixelBufferPoolRef makePool(int w, int h, OSType format) {
+        NSDictionary* attrs = @{(id)kCVPixelBufferPixelFormatTypeKey : @(format), (id)kCVPixelBufferWidthKey : @(w),
+                                (id)kCVPixelBufferHeightKey : @(h), (id)kCVPixelBufferIOSurfacePropertiesKey : @{},
+                                (id)kCVPixelBufferMetalCompatibilityKey : @YES, (id)kCVPixelBufferCGBitmapContextCompatibilityKey : @YES};
+        CVPixelBufferPoolRef p = nullptr;
+        CVPixelBufferPoolCreate(nullptr, nullptr, (__bridge CFDictionaryRef)attrs, &p);
+        return p;
+    }
+
+    // The composition at W×H in a player whose frames come out as BGRA pixel buffers.
+    std::string rebuild() {
+        dropShots();
+        [player pause];
+        player = nil, item = nil, out = nil;
+        built = Built{};
+        if (const std::string err = build(plan, W, H, built); !err.empty()) return err;
+        if (!built.any) return "";
+        item = [AVPlayerItem playerItemWithAsset:built.comp];
+        item.videoComposition = built.vc;
+        out = [[AVPlayerItemVideoOutput alloc] initWithPixelBufferAttributes:@{
+            (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA), (id)kCVPixelBufferIOSurfacePropertiesKey : @{}}];
+        [item addOutput:out];
+        player = [AVPlayer playerWithPlayerItem:item];
+        player.muted = YES;  // the engine plays the sound
+        player.automaticallyWaitsToMinimizeStalling = NO;
+        player.actionAtItemEnd = AVPlayerActionAtItemEndPause;
+        seekTo = -1;
+        return "";
+    }
+
+    void seek(double t, double tol) {
+        seekTo = t;
+        const CMTime z = T(tol);
+        [player seekToTime:T(t) toleranceBefore:z toleranceAfter:z];
+    }
+
+    // Keeps the player with the caller's clock and takes its newest frame for `t`.
+    void follow(double t, bool playing) {
+        if (!player) return;
+        const double fd = 1.0 / std::max(1.0, plan.fps), at = CMTimeGetSeconds(player.currentTime);
+        if (playing) {
+            if (player.rate == 0) {
+                seek(t, 0);
+                player.rate = 1;
+            } else if (std::fabs(at - t) > 2 * fd && CACurrentMediaTime() - seekedAt > 0.25) {
+                // Drifted (a jump, a loop, a slow start): ahead a little, as the seek takes a moment while the clock
+                // runs on, and not again for a quarter second so a slow seek isn't started over and over.
+                seekedAt = CACurrentMediaTime();
+                seek(t + 0.05, fd);
+            }
+        } else {
+            if (player.rate != 0) player.rate = 0;
+            if (std::fabs(seekTo - t) > fd / 2 && std::fabs(shotsAt - t) > fd / 2) seek(t, 0);
+        }
+        const CMTime it = T(t);
+        if ([out hasNewPixelBufferForItemTime:it]) {
+            CMTime shown = kCMTimeInvalid;
+            if (CVPixelBufferRef px = [out copyPixelBufferForItemTime:it itemTimeForDisplay:&shown]) {
+                dropShots();
+                shots = px;
+                shotsAt = CMTIME_IS_VALID(shown) ? CMTimeGetSeconds(shown) : t;
+            }
+        }
+        ++asked;
+        if (playing && (shotsAt < 0 || t - shotsAt > 1.5 * fd)) ++late;
+    }
+
+    // The shots and the layers at `t` into a new BGRA buffer from the pool.
+    CVPixelBufferRef draw(double t, CVPixelBufferPoolRef from) {
+        CVPixelBufferRef px = nullptr;
+        if (!from || CVPixelBufferPoolCreatePixelBuffer(nullptr, from, &px) != kCVReturnSuccess || !px) return nullptr;
+        CVPixelBufferLockBaseAddress(px, 0);
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef g = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(px), size_t(W), size_t(H), 8, CVPixelBufferGetBytesPerRow(px), space, kBGRA);
+        if (g) {
+            CGContextSetRGBFillColor(g, 0, 0, 0, 1);
+            CGContextFillRect(g, CGRectMake(0, 0, W, H));
+            if (shots) {
+                CVPixelBufferLockBaseAddress(shots, kCVPixelBufferLock_ReadOnly);
+                CGContextRef s = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(shots), CVPixelBufferGetWidth(shots), CVPixelBufferGetHeight(shots), 8,
+                                                       CVPixelBufferGetBytesPerRow(shots), space, kBGRA);
+                CGImageRef img = s ? CGBitmapContextCreateImage(s) : nullptr;
+                if (img) CGContextDrawImage(g, CGRectMake(0, 0, W, H), img), CGImageRelease(img);
+                if (s) CGContextRelease(s);
+                CVPixelBufferUnlockBaseAddress(shots, kCVPixelBufferLock_ReadOnly);
+            }
+            @autoreleasepool {
+                drawLayers(g, plan, t, W, H);
+            }
+            CGContextRelease(g);
+        }
+        CGColorSpaceRelease(space);
+        CVPixelBufferUnlockBaseAddress(px, 0);
+        return px;
+    }
+};
+
+namespace {
+std::string shotsText(const CutPlan& p) {
+    std::ostringstream o;
+    o.precision(9);
+    for (const CutShot& s : p.shots)
+        o << s.path << '|' << s.start << '|' << s.end << '|' << s.srcIn << '|' << s.speed << '|' << s.xf << '|' << s.zoom0 << '|' << s.zoom1 << '|' << s.fit << ';';
+    o << p.dur << '|' << p.fps;
+    return o.str();
+}
+}  // namespace
+
+CutLive::CutLive() : d_(new Impl) {}
+CutLive::~CutLive() { delete d_; }
+
+std::string CutLive::setPlan(const std::string& json) {
+    CutPlan p;
+    if (const std::string err = readCutPlan(json, p); !err.empty()) return err;
+    std::lock_guard<std::mutex> lock(d_->m);
+    const std::string key = shotsText(p);
+    const bool same = d_->hasPlan && key == d_->shotsKey && p.w == d_->plan.w && p.h == d_->plan.h;
+    d_->plan = std::move(p);
+    d_->hasPlan = true;
+    d_->late = d_->asked = 0;
+    if (same) return "";
+    d_->shotsKey = key;
+    d_->W = 0;  // built at the next frame's size
+    return "";
+}
+
+void* CutLive::frame(double t, bool playing, int w, int h, bool ycc) {
+    std::lock_guard<std::mutex> lock(d_->m);
+    Impl& d = *d_;
+    if (!d.hasPlan || w < 2 || h < 2) return nullptr;
+    // The plan's shape fitted in w×h, even sides (4:2:0 needs them).
+    const double k = std::min(double(w) / d.plan.w, double(h) / d.plan.h);
+    const int W = std::max(2, int(std::lround(d.plan.w * k / 2)) * 2), H = std::max(2, int(std::lround(d.plan.h * k / 2)) * 2);
+    if (W != d.W || H != d.H) {
+        d.W = W, d.H = H;
+        d.dropPools();
+        if (!d.rebuild().empty()) d.player = nil, d.out = nil;  // drawn without shots: the layers still show
+    }
+    if (d.poolW != W || d.poolH != H || d.poolYcc != ycc) {
+        d.dropPools();
+        d.poolW = W, d.poolH = H, d.poolYcc = ycc;
+        d.bgraPool = Impl::makePool(W, H, kCVPixelFormatType_32BGRA);
+        if (ycc) d.pool = Impl::makePool(W, H, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange);
+    }
+    @autoreleasepool {
+        d.follow(t, playing);
+    }
+    CVPixelBufferRef bgra = d.draw(t, d.bgraPool);
+    if (!ycc || !bgra) return bgra;
+    if (!d.xfer && VTPixelTransferSessionCreate(nullptr, &d.xfer) != noErr) d.xfer = nullptr;
+    CVPixelBufferRef yuv = nullptr;
+    if (d.xfer && d.pool && CVPixelBufferPoolCreatePixelBuffer(nullptr, d.pool, &yuv) == kCVReturnSuccess && yuv &&
+        VTPixelTransferSessionTransferImage(d.xfer, bgra, yuv) == noErr) {
+        CVPixelBufferRelease(bgra);
+        return yuv;
+    }
+    if (yuv) CVPixelBufferRelease(yuv);
+    return bgra;  // the converter failed: BGRA it is
+}
+
+bool CutLive::shownAt(double t) const {
+    std::lock_guard<std::mutex> lock(d_->m);
+    if (!d_->player) return true;
+    return d_->shotsAt >= 0 && std::fabs(d_->shotsAt - t) <= 0.5 / std::max(1.0, d_->plan.fps);
+}
+
+void CutLive::lateness(int& late, int& asked) const {
+    std::lock_guard<std::mutex> lock(d_->m);
+    late = d_->late, asked = d_->asked;
+}
+
 }  // namespace bridge
+
+extern "C" {
+void* togeda_engine_cut_open(void) { return new bridge::CutLive(); }
+int togeda_engine_cut_plan(void* cut, const char* json, char* err, unsigned long len) {
+    if (!cut || !json) return 1;
+    const std::string e = static_cast<bridge::CutLive*>(cut)->setPlan(json);
+    if (e.empty()) return 0;
+    if (err && len) std::snprintf(err, len, "%s", e.c_str());
+    return 1;
+}
+void* togeda_engine_cut_frame(void* cut, double t, int playing, int w, int h, int ycc) {
+    return cut ? static_cast<bridge::CutLive*>(cut)->frame(t, playing != 0, w, h, ycc != 0) : nullptr;
+}
+void togeda_engine_cut_close(void* cut) { delete static_cast<bridge::CutLive*>(cut); }
+}
