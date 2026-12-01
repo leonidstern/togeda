@@ -139,9 +139,12 @@ fn join(doc: &Entity<Doc>, rooms: Rooms, live: &Live, cx: &App) -> Joined {
 /// Keeps the doc in step with the rooms until the window's doc is gone, then leaves them.
 async fn run(doc: WeakEntity<Doc>, j: Joined, cx: &mut AsyncApp, say: &impl Fn(&App, String)) {
     cx.update(|cx| say(cx, line(&j.song)));
+    // The clients start before their events are subscribed: the first pass reads the doc once anyway, so a
+    // remote merge in that gap isn't left out (and the window saves what the join brought in).
+    let mut first = true;
     loop {
         cx.background_executor().timer(Duration::from_millis(40)).await;
-        let (mut remote, mut status, mut old) = (false, false, false);
+        let (mut remote, mut status, mut old) = (std::mem::take(&mut first), false, false);
         while let Ok((is_song, e)) = j.events.try_recv() {
             match e {
                 Event::Doc { remote: true } => remote = true,
