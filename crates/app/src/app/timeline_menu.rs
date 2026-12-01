@@ -257,6 +257,13 @@ impl Timeline {
                     let word = if self.takes_shown.contains(&t.id) { "Hide Takes" } else { "Show Takes" };
                     items.push(MenuItem::new(word, act(&me, move |tl, cx| tl.toggle_takes(&id, cx))));
                 }
+                // The selected tracks when this is one of them (Pro Tools commits the selection).
+                let sel = doc.read(cx).selected_tracks();
+                let ids: Vec<String> = if sel.len() > 1 && sel.contains(&t.id) { sel } else { vec![t.id.clone()] };
+                let label = if ids.len() > 1 { format!("Commit {} Tracks", ids.len()) } else { "Commit Track".into() };
+                items.push(MenuItem::Divider);
+                // Enabled even when it can't run: the click says why (no hover-only reasons).
+                items.push(MenuItem::new(label, act(&me, move |tl, cx| tl.commit_tracks(ids.clone(), cx))));
                 items.push(MenuItem::Divider);
                 items.extend(comment("Add Comment to Track…", json!({ "k": "time", "s": 0, "e": null, "track": t.id }), format!("On {}", t.name)));
                 items

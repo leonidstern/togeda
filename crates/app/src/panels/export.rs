@@ -45,6 +45,10 @@ impl ExportOpts {
             format: match self.format { Format::Int24 => F::Int24, Format::Int16 => F::Int16, Format::Float32 => F::Float32 },
             rate: self.rate, m4a: self.m4a, name: self.name.clone(), tracks: self.tracks.clone(),
             project: project.to_string(),
+            // The print copies are loaded just before the app renders (shell.rs run_export).
+            prints: vec![],
+            tail: match self.tail { Tail::None => 0.0, Tail::Two => 2.0 * 48000.0, Tail::Silent => crate::export_job::TAIL_MAX_SECONDS * 48000.0 },
+            until_silent: self.tail == Tail::Silent,
         }
     }
     pub fn new(song: &Song) -> Self {

@@ -26,6 +26,41 @@ pub struct Chains {
     pub main: Option<String>,
     /// Counts the changes a card shows (statuses, links): the panel draws again when it moves.
     pub ticks: u64,
+    /// Print copies (`render:<n>:<track>`) loaded for an export the app makes: what the app says of each slot,
+    /// None until it answers (client.ts loadPrint).
+    pub prints: BTreeMap<String, Option<Vec<SlotStatus>>>,
+    next_print: u64,
+}
+
+/// Why a print copy can't play, as client.ts `notUsable` says it.
+fn not_usable(x: &SlotStatus) -> String {
+    let e = x.error.clone().unwrap_or_default();
+    let why = match x.status.as_str() {
+        "failed" => format!("didn't load ({e})"),
+        "missing" => "not installed".into(),
+        "limit" => "too many plug-ins open".into(),
+        "stopped" => format!("stopped working ({e})"),
+        "away" => if e.is_empty() { "its gear is on another Mac".into() } else { e },
+        s => s.into(),
+    };
+    format!("{}: {why}", x.name.clone().unwrap_or_else(|| x.plugin.clone()))
+}
+
+/// The tracks whose plug-ins print in an export (prints.ts `chains`): Main, returns and tracks with one on.
+pub fn print_tracks(song: &Song) -> Vec<String> {
+    ranked(song).into_iter().filter(|t| t.fx.iter().any(|s| !fx_off(t, s))).map(|t| t.id.clone()).collect()
+}
+
+/// A track's slots as the app takes them: settings kept by hash come from the project file.
+fn slots_of(t: &Track, states: &BTreeMap<String, Vec<u8>>) -> Vec<ChainSlot> {
+    let state = |s: &FxSlot| match &s.state_hash {
+        Some(h) => states.get(h).map(|b| base64::engine::general_purpose::STANDARD.encode(b)),
+        None => s.state.clone(),
+    };
+    t.fx.iter().map(|s| ChainSlot {
+        key: s.key.clone(), plugin: s.plugin.clone(), bypass: fx_off(t, s), state: state(s), by: s.by.clone(),
+        params: s.params.clone(), auto: serde_json::json!({}),
+    }).collect()
 }
 
 /// What a plug-in's card says under its title (TrackView.tsx `badge`), and whether it is a problem.
@@ -79,16 +114,9 @@ impl Chains {
         for t in fx.iter().filter(|t| self.links.contains_key(&t.id)) {
             let sig = serde_json::to_string(&t.fx.iter().map(|s| (&s.key, &s.plugin, fx_off(t, s))).collect::<Vec<_>>()).unwrap_or_default();
             if self.sent.get(&t.id) != Some(&sig) {
-                let state = |s: &FxSlot| match &s.state_hash {
-                    Some(h) => states.get(h).map(|b| base64::engine::general_purpose::STANDARD.encode(b)),
-                    None => s.state.clone(),
-                };
                 out.push(ClientMsg::Chain {
                     track: t.id.clone(), track_name: t.name.clone(), project: project.into(), project_name: project_name.into(), rate,
-                    slots: t.fx.iter().map(|s| ChainSlot {
-                        key: s.key.clone(), plugin: s.plugin.clone(), bypass: fx_off(t, s), state: state(s), by: s.by.clone(),
-                        params: s.params.clone(), auto: serde_json::json!({}),
-                    }).collect(),
+                    slots: slots_of(t, states),
                 });
             }
             want.insert(t.id.clone(), sig);
@@ -106,6 +134,7 @@ impl Chains {
 
     /// The app's answer for a track's chain. True when that changed which links play.
     pub fn on_status(&mut self, track: &str, slots: Vec<SlotStatus>) -> bool {
+        if let Some(p) = self.prints.get_mut(track) { *p = Some(slots); return false; }
         if !self.sent.contains_key(track) { return false; }
         let before = self.live_links();
         self.status.insert(track.to_string(), slots);
@@ -124,6 +153,26 @@ impl Chains {
     /// What the app says of one slot.
     pub fn slot(&self, track: &str, key: &str) -> Option<&SlotStatus> {
         self.status.get(track)?.iter().find(|s| s.key == key)
+    }
+
+    /// A print copy of `track`'s chain for an export (client.ts loadPrint): its id and the message that loads it,
+    /// at 48 kHz beside the playing one. None when the track has no plug-ins.
+    pub fn print(&mut self, song: &Song, states: &BTreeMap<String, Vec<u8>>, track: &str, project: &str, project_name: &str) -> Option<(String, ClientMsg)> {
+        let t = ranked(song).into_iter().find(|t| t.id == track)?;
+        let id = format!("render:{}:{track}", self.next_print);
+        self.next_print += 1;
+        self.prints.insert(id.clone(), None);
+        Some((id.clone(), ClientMsg::Chain {
+            track: id, track_name: format!("{} (render)", t.name), project: project.into(), project_name: project_name.into(), rate: 48000.0,
+            slots: slots_of(t, states),
+        }))
+    }
+    /// Whether a print copy is ready: None while it loads, Err naming the plug-ins that can't play.
+    pub fn print_ready(&self, id: &str) -> Option<Result<(), String>> {
+        let slots = self.prints.get(id)?.as_ref()?;
+        let bad: Vec<String> = slots.iter().filter(|x| x.status != "ok" && x.status != "loading").map(not_usable).collect();
+        if !bad.is_empty() { return Some(Err(bad.join("; "))); }
+        slots.iter().all(|x| x.status == "ok").then_some(Ok(()))
     }
 
     /// The app went away or came back: every chain is sent again with the next plan.

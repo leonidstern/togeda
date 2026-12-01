@@ -158,7 +158,8 @@ impl Shell {
         o.range = if d.range.is_some() { Range::Selection } else { Range::Song };
         self.run_export(o, true, window, cx);
     }
-    /// The app renders `o` (or, `measure`, only measures its mix) with its progress and how it ended.
+    /// The app renders `o` (or, `measure`, only measures its mix) with its progress and how it ended. With plug-ins
+    /// printed, each chain's print copy loads first, one after another (nativeExport.ts renderInApp).
     fn run_export(&mut self, o: crate::panels::export::ExportOpts, measure: bool, window: &mut Window, cx: &mut Context<Self>) {
         use crate::panels::export::{ExportStatus, Status, StatusEvent, Range};
         let Some(doc) = self.doc.clone() else { return };
@@ -178,36 +179,69 @@ impl Shell {
         let d = doc.read(cx);
         let song = d.song.clone();
         let range = match o.range { Range::Selection => d.range.as_ref().map(|r| (r.s, r.e)), _ => None };
-        let job = o.job(d.name(), range);
+        let mut job = o.job(d.name(), range);
         let tl = song.timeline();
         let built = crate::session::build_snapshot(&song, &tl, live.rate, &live.frames.lock().unwrap());
         let ids = crate::session::snapshot_track_ids(&song, &tl);
         let stems: Vec<(String, String)> = crate::panels::export::stem_tracks(&song);
         let end = song.clips.iter().map(|c| c.end_tick).fold(0.0, f64::max);
-        let body = crate::export_job::run_body(&song, &job, &live.project, &built.bytes, &built.sources,
-            &|id| ids.iter().position(|t| t == id), &stems, end);
-        let mut body = match body { Ok(b) => b, Err(e) => return status.update(cx, |s, cx| s.set(Status::Failed(e), cx)) };
-        if measure { body["to"] = "measure".into(); }
+        let main = song.main.as_ref().map(|m| m.id.clone());
+        let to_print: Vec<(i64, String)> = if o.printed {
+            editor_core::chains::print_tracks(&song).into_iter().filter_map(|t| {
+                if main.as_ref() == Some(&t) { return Some((-1, t)); }
+                ids.iter().position(|x| x == &t).map(|i| (i as i64, t))
+            }).collect()
+        } else { vec![] };
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.export_cancel = Some(cancel.clone());
-        let progress = Arc::new(Mutex::new(0.0f64));
-        let p2 = progress.clone();
         let stems_kind = job.stems;
-        let result: Arc<Mutex<Option<Result<crate::export_job::Done, String>>>> = Arc::default();
-        let r2 = result.clone();
-        let l2 = live.clone();
-        live.handle.spawn(async move {
-            let r = l2.export(body, move |p| *p2.lock().unwrap() = p, cancel).await;
-            *r2.lock().unwrap() = Some(r);
-        });
         cx.spawn(async move |this, cx| {
-            // Progress a few times a second until the app says it's done.
-            let done = loop {
-                cx.background_executor().timer(Duration::from_millis(150)).await;
-                if let Some(r) = result.lock().unwrap().take() { break r; }
-                let p = *progress.lock().unwrap();
+            let canceled = |c: &std::sync::atomic::AtomicBool| c.load(std::sync::atomic::Ordering::Relaxed);
+            let base = if to_print.is_empty() { 0.0 } else { 0.1 };
+            // The print copies, one after another: two copies of a plug-in starting at once can clash.
+            let mut loaded: Vec<String> = vec![];
+            let mut failed: Option<String> = None;
+            for (n, (index, track)) in to_print.iter().enumerate() {
+                let id = match live.load_print(&song, track) { Ok(id) => id, Err(e) => { failed = Some(e); break } };
+                loaded.push(id.clone());
+                let waited = std::time::Instant::now();
+                let ready = loop {
+                    if canceled(&cancel) { break Err("cancel".to_string()); }
+                    if let Some(r) = live.print_ready(&id) { break r; }
+                    if waited.elapsed() > Duration::from_secs(120) { break Err("The Togeda app took too long to load the plug-ins.".into()); }
+                    cx.background_executor().timer(Duration::from_millis(50)).await;
+                };
+                if let Err(e) = ready { failed = Some(e); break; }
+                job.prints.push((*index, id));
+                let p = base * (n + 1) as f64 / to_print.len() as f64;
                 status.update(cx, |s, cx| s.set(Status::Running(p), cx));
+            }
+            let body = match failed {
+                Some(e) => Err(e),
+                None => crate::export_job::run_body(&song, &job, &live.project, &built.bytes, &built.sources,
+                    &|id| ids.iter().position(|t| t == id), &stems, end),
             };
+            let done = match body {
+                Err(e) => Err(e),
+                Ok(mut body) => {
+                    if measure { body["to"] = "measure".into(); }
+                    let progress = Arc::new(Mutex::new(0.0f64));
+                    let result: Arc<Mutex<Option<Result<crate::export_job::Done, String>>>> = Arc::default();
+                    let (p2, r2, l2, c2) = (progress.clone(), result.clone(), live.clone(), cancel.clone());
+                    live.handle.spawn(async move {
+                        let r = l2.export(body, move |p| *p2.lock().unwrap() = p, c2).await;
+                        *r2.lock().unwrap() = Some(r);
+                    });
+                    // Progress a few times a second until the app says it's done.
+                    loop {
+                        cx.background_executor().timer(Duration::from_millis(150)).await;
+                        if let Some(r) = result.lock().unwrap().take() { break r; }
+                        let p = base + (1.0 - base) * *progress.lock().unwrap();
+                        status.update(cx, |s, cx| s.set(Status::Running(p), cx));
+                    }
+                }
+            };
+            for id in &loaded { live.unload_print(id); }
             let _ = this.update(cx, |this, _| this.export_cancel = None);
             status.update(cx, |s, cx| s.set(match done {
                 Ok(d) if measure => Status::Measured(crate::export_job::loudness_rows(&d)),
