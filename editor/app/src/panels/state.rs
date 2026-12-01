@@ -81,6 +81,18 @@ impl Doc {
         self.changed(cx);
         Some(n)
     }
+    /// The relay brought in edits: re-read and save them to the file too.
+    pub fn edit_remote_changed(&mut self) {
+        self.edit.ed.remote_changed();
+        self.edit.dirty = true;
+    }
+    pub fn dirty(&self) -> bool { self.edit.dirty }
+    /// An agent saved the file: merge what it holds into the open song and tell everyone.
+    pub fn bring_in(&mut self, cx: &mut Context<Self>) -> anyhow::Result<bool> {
+        let r = self.edit.bring_in()?;
+        if r { self.last_step = Some("Brought in an agent's edits".into()); self.changed(cx); }
+        Ok(r)
+    }
     pub fn changed(&mut self, cx: &mut Context<Self>) {
         self.song = self.edit.song();
         cx.emit(DocEvent::Changed);

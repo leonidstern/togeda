@@ -938,6 +938,9 @@ fn main() -> anyhow::Result<()> {
             move |window, cx| {
                 kit::init(cx);
                 let doc = doc.map(|d| cx.new(|_| d));
+                if let Some(d) = &doc {
+                    gpui_timeline::agents::attach(d, cx, |m| eprintln!("agents: {m}"));
+                }
                 let mix = cx.new(|_| Mix::new());
                 let side = doc.clone().map(|d| cx.new(|cx| SidePanel::new(d, SideKind::Comments, cx)));
                 let timeline = cx.new(|cx| {

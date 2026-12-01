@@ -184,6 +184,8 @@ impl Editor {
     /// A write happened (or an import): what's read is stale.
     pub(crate) fn touch(&self) { *self.cache.borrow_mut() = None; *self.shifts.borrow_mut() = None; self.slot_ct.set(None); }
     pub(crate) fn fresh(&self) { self.touch(); self.ct_max.set(None); }
+    /// The doc took edits from the relay: what's read is stale (undo history keeps only your own steps).
+    pub fn remote_changed(&self) { self.fresh(); }
 
     pub fn now(&mut self) -> f64 { (self.env.now)() }
     pub fn new_id(&mut self) -> String { (self.env.id)() }

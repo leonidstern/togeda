@@ -239,8 +239,24 @@ impl EditDoc {
         Some(d.name.unwrap_or_default())
     }
 
+    /// Imports what another writer (an agent's `togeda` run) saved into the file since: merges, never replaces.
+    /// True when the song or the comments gained edits.
+    pub fn bring_in(&mut self) -> Result<bool> {
+        let parts = project::read_parts(&self.path)?;
+        let before = (self.ed.doc.oplog_vv(), self.ed.comments.as_ref().map(|c| c.oplog_vv()));
+        self.ed.doc.import(&parts.song).map_err(|e| anyhow::anyhow!("song.loro: {e}"))?;
+        if let (Some(c), Some(b)) = (&self.ed.comments, &parts.comments) { c.import(b).map_err(|e| anyhow::anyhow!("comments.loro: {e}"))?; }
+        let after = (self.ed.doc.oplog_vv(), self.ed.comments.as_ref().map(|c| c.oplog_vv()));
+        let changed = before != after;
+        if changed { self.ed.remote_changed(); self.dirty = true; }
+        Ok(changed)
+    }
+
     /// Writes the `.togeda` (the file next to it is replaced only once the new one is whole).
     pub fn save(&mut self) -> Result<()> {
+        // One writer at a time (agents' `togeda` takes the same lock), and what an agent saved meanwhile comes in first.
+        let _lock = crate::agents::lock(&self.path)?;
+        self.bring_in()?;
         let tmp = self.path.with_extension("togeda.tmp");
         let at = self.ed.now();
         self.ed.save(&tmp, self.project.as_deref(), &self.name, at, self.plugins.clone(), self.versions.clone())?;
