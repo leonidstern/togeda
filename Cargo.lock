@@ -6260,6 +6260,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "togeda-project",
+ "togeda-snapshot",
  "togeda-video",
 ]
 

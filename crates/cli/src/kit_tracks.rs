@@ -42,7 +42,7 @@ fn track_hits(s: &Song, id: &str) -> Vec<(f64, f64)> {
     out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
     out
 }
-fn instrument_of(t: &Track) -> bool {
+pub fn instrument_of(t: &Track) -> bool {
     let Some(s) = t.fx.first() else { return false };
     t.midi && s.inst && !(t.off || s.bypass || s.rack.as_ref().is_some_and(|r| t.racks.iter().any(|x| &x.id == r && x.bypass)))
 }

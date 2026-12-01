@@ -24,6 +24,8 @@ mod ops_midi;
 mod ops_music;
 mod ops_ear;
 mod ops_offer;
+mod ops_render;
+mod render;
 mod plan;
 mod check;
 mod gen;
@@ -81,7 +83,7 @@ fn help_lines() -> Vec<String> {
     l.push(ops_alt::ALT_LINE.into());
     l.push(ops_alt::FOLD_LINE.into());
     l.push(PLUGINS_LINE.into());
-    l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_project::OPS_PROJECT.iter()).chain(ops_midi::OPS4.iter()).chain(ops_music::OPS5.iter()).chain(ops_ear::OPS_EAR.iter()).chain(ops_fx::OPS_FX.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
+    l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_project::OPS_PROJECT.iter()).chain(ops_midi::OPS4.iter()).chain(ops_music::OPS5.iter()).chain(ops_ear::OPS_EAR.iter()).chain(ops_fx::OPS_FX.iter()).chain(ops_render::OPS_RENDER.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
     l.push("togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading".into());
     l.push("togeda agent-brief [--full]   the system prompt of an agent asked from the app or togeda tui: the rules and every command's usage (--full: the whole guide and help)".into());

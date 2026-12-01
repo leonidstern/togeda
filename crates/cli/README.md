@@ -92,10 +92,16 @@ plug-in host only through `RENDER`, `PICTURE` and `HOST` in run.mjs. The manual 
 
 ## Not yet ported
 
-Needs the plug-in host or a render (out of scope here): `bounce`, `process`, `warm`, `listen`, `music`,
+Needs the plug-in host or a render (out of scope here): `process`, `warm`, `listen`, `music`,
 `compare`, `match`, `ab`, `analyze`, `spectrum`, `masking`, `level`, `brief`, `strip`, `quantize-audio`, `loop`,
-`kit`, `consolidate`, `commit`, `export`, `heal`, `cut`, `normalize`, `reverse`, `hits`, `picture`, `similar`,
+`kit`, `hits`, `picture`, `similar`,
 `sounds`, `taste`, `library`, `patterns`, `conform`.
+
+Render commands ported (they run `togeda-render` as a subprocess, `TOGEDA_RENDER` names it): `bounce`, `heal`, `cut`,
+`normalize`, `reverse`, `consolidate`, `export --m4a`. The snapshot handed to the tool is built by `togeda-snapshot` from the
+full reader and matches the Node CLI byte for byte (parity compares it through a fake render tool). A chain with plug-ins
+that play needs the plug-in host, so `bounce` without `--dry`, `consolidate` of such a track and `commit` stop with
+"isn't ported". `export --dawproject` and `conform` (the picture tool) are not ported.
 
 MIDI tools ported: `cc`, `scale`, `transform` (all tools, `feel` too: drummers' takes, lean or saved parts), `bars`, `grid`,
 `harmony`, `copy-bars`, `midi-import`, `midi-export`, `role`, `alias` (notes are written through

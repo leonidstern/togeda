@@ -22,7 +22,8 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../../..");
-const NODE_CLI = process.env.TOGEDA_NODE ?? join(ROOT, "web/scripts/headless/togeda.mjs");
+const RENDER = process.env.TOGEDA_PARITY_RENDER ?? join(HERE, "fake-render.sh"); const PICTURE = process.env.TOGEDA_PARITY_PICTURE ?? null; const HOST = process.env.TOGEDA_PARITY_HOST ?? null;
+const NODE_CLI =process.env.TOGEDA_NODE ?? join(ROOT, "web/scripts/headless/togeda.mjs");
 const RS = process.env.TOGEDA_RS ?? [join(HERE, "../../../target/release/togeda"), join(process.env.CARGO_TARGET_DIR ?? "", "release/togeda")].find((p) => existsSync(p));
 // The native tools both CLIs call. Stand-ins by default (this container can't build them); the Mac job
 // (.github/workflows/cli-parity-mac.yml) sets these to the real togeda-render, togeda-picture and plug-in host.
@@ -609,6 +610,32 @@ const script = [
   S("section", ["section", "{P}", "list"]),
   S("comments", ["comments", "{P}", "--all"]),
   S("info", ["info", "{P}"]),
+  // bounce, consolidate, heal, cut, normalize, reverse, commit, export (crates/cli/src/render.rs, ops_render.rs): a stand-in
+  // togeda-render (fake-render-bounce.mjs, or the real tool with TOGEDA_PARITY_RENDER) is handed the same snapshot, sources
+  // and arguments by both CLIs (rdump compares them byte for byte) and answers with a made-up WAV.
+  ...(() => {
+    const R = { TOGEDA_RENDER: RENDER, FAKE_RENDER_DUMP: "{R}/rdump" };
+    const rd = !process.env.TOGEDA_PARITY_RENDER;
+    const B = (args, o = {}) => S("bounce", ["bounce", ...args], { env: R, rdump: rd, tree: true, ...o });
+    const W = (cmd, args, o = {}) => S(cmd, [cmd, ...args], { write: true, env: R, rdump: rd && ["consolidate", "commit"].includes(cmd), ...o });
+    return [
+      S("help", ["help", "bounce"]), S("help", ["help", "consolidate"]), S("help", ["help", "export"]),
+      B(["{P}"]), B(["{P}", "--json"]), B(["{P}", "{R}/out/m.wav", "--from", "2", "--to", "5"]), B(["{P}", "--track", "kick"]), B(["{P}", "--track", "Sub Bass", "{R}/out/bass.wav"]),
+      B(["{P}", "--stems"]), B(["{P}", "{R}/stems", "--stems", "--from", "1", "--to", "3"]), B(["{P}", "--heard", "--tail", "2"]), B(["{P}", "--dry", "--from", "3.2", "--to", "4.3.1"]),
+      B(["{P}", "--to", "1"]), B(["{P}", "--from", "9", "--to", "2"]), B(["{P}", "--track", "nosuch"]), B(["{P}", "--from", "x"]), B(["{P}", "--stems", "--json"]),
+      W("heal", ["{P}", "Sub Bass"]), W("heal", ["{P}", "kick"]), W("heal", ["{P}", "#{snare}"]), W("heal", ["{P}"]), W("heal", ["{P}", "#{keys}"]), W("heal", ["{P}", "#nosuch"]), W("heal", ["{P}", "Sub Bass", "--json"]),
+      W("cut", ["{P}", "kick", "--from", "2", "--to", "3"]), W("cut", ["{P}", "Sub Bass", "pad", "--from", "4.2", "--to", "6", "--close"]), W("cut", ["{P}", "snare", "--from", "5", "--to", "4"]),
+      W("cut", ["{P}", "snare", "--from", "5"]), W("cut", ["{P}", "--from", "1", "--to", "2"]), W("cut", ["{P}", "nosuch", "--from", "1", "--to", "2"]), W("cut", ["{P}", "kick", "--from", "x", "--to", "2"]),
+      W("cut", ["{P}", "kick", "--from", "7", "--to", "8", "--close", "--json"]), W("cut", ["{P}", "kick", "--from", "2", "--to", "3", "--dry-run"], { dry: true }),
+      W("normalize", ["{P}", "kick"]), W("normalize", ["{P}", "kick", "snare", "--loudest"]), W("normalize", ["{P}", "pad", "--peak", "-3.5"]), W("normalize", ["{P}", "Sub Bass", "--peak", "-0.1", "--json"]),
+      W("normalize", ["{P}", "pad", "--peak", "5"]), W("normalize", ["{P}", "pad", "--peak", "-70"]), W("normalize", ["{P}", "pad", "--peak", "abc"]), W("normalize", ["{P}"]), W("normalize", ["{P}", "#{keys}"]),
+      W("reverse", ["{P}", "#{pad}"]), W("reverse", ["{P}", "snare"]), W("reverse", ["{P}", "Sub Bass", "--json"]), W("reverse", ["{P}", "#{keys}"]), W("reverse", ["{P}"]), W("reverse", ["{P}", "#nosuch"]),
+      W("consolidate", ["{P}", "kick"]), W("consolidate", ["{P}", "Sub Bass", "--from", "2", "--to", "3"]), W("consolidate", ["{P}", "pad", "snare"]), W("consolidate", ["{P}", "Keys"]), W("consolidate", ["{P}", "Return"]),
+      W("consolidate", ["{P}", "pad", "--from", "50", "--to", "60"]), W("consolidate", ["{P}", "nosuch"]), W("consolidate", ["{P}", "kick", "--json"]), W("consolidate", ["{P}"]),
+      W("commit", ["{P}", "kick"]), W("commit", ["{P}", "Keys"]), W("commit", ["{P}", "nosuch"]), W("commit", ["{P}"]),
+      S("export", ["export", "{P}"]), S("export", ["export", "{P}", "--m4a"], { env: R }), S("export", ["export", "{P}", "--m4a", "--json"], { env: R }),
+    ];
+  })(),
   // project commands: locks, window, schema
   // Bars locked from Claude (Plan row): a write whose changes reach them is refused (code locked, exit 4), nothing saved;
   // the same lines in a batch say which line; a write outside them passes. (The lock is written by the Node CLI on both copies.)
@@ -845,6 +872,7 @@ for (const [i, step] of script.entries()) {
   let ra, rb;
   const envOf = (s) => Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => [k, expand([v], s)[0]]));
   if (step.prep) { step.prep(A); step.prep(B); }
+  if (step.rdump) { rmSync(join(A.root, "rdump"), { recursive: true, force: true }); rmSync(join(B.root, "rdump"), { recursive: true, force: true }); }
   const helpers = step.window ? [A, B].map((s) => startWindow(s.dir, step.window)) : [];
   const x = (s) => ({ ...(step.window ? { TOGEDA_NO_WINDOW: "" } : {}), ...envOf(s) });
   if (!step.rustOnly) { ra = run("node", pa, x(A)); rb = run("rust", pb, x(B)); }
@@ -909,6 +937,22 @@ for (const [i, step] of script.entries()) {
   for (const ex of step.dump ?? []) {
     const d = [A, B].map((s) => canonDump(run("rust", ["__dump", ...expand(ex, s)], envOf(s)).out));
     if (d[0] !== d[1]) fails.push(`documents of ${ex.join(" ")} differ (Loro values):\n${firstDiff(d[0], d[1])}`);
+  }
+  if (step.rdump) {
+    // What each CLI handed the render tool (fake-render-bounce.mjs keeps it): the snapshot bytes, the sources and the arguments.
+    const list = (s) => existsSync(join(s.root, "rdump")) ? readdirSync(join(s.root, "rdump")).sort() : [];
+    const [la, lb] = [list(A), list(B)];
+    if (la.join() !== lb.join()) fails.push(`render calls differ: ${la.join(" ")} vs ${lb.join(" ")}`);
+    else for (const f of la) {
+      const [fa, fb] = [join(A.root, "rdump", f), join(B.root, "rdump", f)];
+      if (f.endsWith(".esn1")) {
+        // A clip made during the step carries its wall-clock creation stamp (f64 ms); mask those.
+        const mask = (b) => { b = Buffer.from(b); for (let i = 0; i + 8 <= b.length; i++) { const v = b.readDoubleLE(i); if (v > 1.5e12 && v < 2.5e12) b.fill(0, i, i + 8); } return b; };
+        if (Buffer.compare(mask(readFileSync(fa)), mask(readFileSync(fb)))) fails.push(`snapshot ${f} differs`);
+      }
+      else { const cl = (t) => t.replace(/run-\w+/g, "run").replace(/togeda-(consolidate|commit|reverse)-\w+/g, "togeda-$1"); const [ta, tb] = [norm(readFileSync(fa, "utf8"), dirsOf(A)), norm(readFileSync(fb, "utf8"), dirsOf(B))]; if (cl(ta) !== cl(tb)) fails.push(`${f} differs:\n${firstDiff(ta, tb)}`); }
+    }
+    if (!la.length && ra.code === 0) fails.push("the render tool wasn't called");
   }
   if (step.tree) {
     const walk = (base, d = base) => readdirSync(d, { withFileTypes: true }).flatMap((e) => { const p = join(d, e.name); return e.isDirectory() ? [`${p.slice(base.length)}/`, ...(e.name === "Backups" || e.name === ".render" ? [] : walk(base, p))] : [`${p.slice(base.length)}${e.name.endsWith(".togeda") ? "" : e.name === ".togeda-alt.json" ? ` ${readFileSync(p, "utf8")}` : ` ${readFileSync(p).length}`}`]; });

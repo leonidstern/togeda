@@ -1,6 +1,9 @@
 #!/bin/sh
 # A stand-in togeda-render for the parity run: `music` answers a recorded groove and bassline (the file is only
 # looked at for its name); anything else fails like a missing tool.
+case "$1" in
+  *.esn1) exec node "$(dirname "$0")/fake-render-bounce.mjs" "$@" ;;
+esac
 [ "$1" = music ] || { echo '{"error":"not here"}'; exit 2; }
 cat <<'JSON'
 {"bpm":120,"swingPercent":14,"groove":[

@@ -100,7 +100,7 @@ pub fn wav_samples(b: &[u8]) -> Option<(f64, Vec<Vec<f32>>)> {
 }
 
 /// A file's audio as 48 kHz float channels: a 48 kHz WAV read here, anything else decoded by togeda-render.
-fn pcm_of(path: &Path) -> Result<Vec<Vec<f32>>> {
+pub fn pcm_of(path: &Path) -> Result<Vec<Vec<f32>>> {
     let b = std::fs::read(path)?;
     if let Some((rate, ch)) = wav_samples(&b) { if rate == RATE { return Ok(ch); } }
     let tmp = std::env::temp_dir().join(format!("togeda-pcm-{}-{}.f32", std::process::id(), crate::util::uuid()));

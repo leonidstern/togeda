@@ -48,7 +48,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 pub use clips::{ClipFields, Move, NewClip, TakePass};
-pub use time::TempoPut;
+pub use time::{map_hash, TempoPut};
 pub use tracks::TrackFields;
 pub use scene2::notes_in_range;
 pub use session::{launch_q_label, notes_in, NewSlotClip, SlotFields, LAUNCH_Q};
