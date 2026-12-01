@@ -20,6 +20,18 @@ use crate::chains::Chains;
 #[derive(Clone, Debug, Default)]
 pub struct PluginList { pub list: Vec<applink::msg::PluginDesc>, pub scanning: bool, pub count: u64 }
 
+/// A take the app recorded and kept (`Live::record_stop`).
+pub struct Recorded {
+    /// The song's frame (engine rate) where it starts, and its length in the same frames.
+    pub start: f64,
+    pub frames: f64,
+    pub hash: String,
+    /// The file's name in the app.
+    pub name: String,
+    pub peaks: Option<Peaks>,
+    pub lost: bool,
+}
+
 pub struct Opened {
     pub song: Song,
     pub tl: Project,
@@ -381,6 +393,43 @@ impl Live {
             }
             Ok((h, got.meta.frames as f64 * song_rate / r, peaks))
         }).await.map_err(|e| anyhow!("import stopped: {e}"))?
+    }
+    /// Starts a take from `from` (`track_index`: a track's place in the snapshot, for a take from its output).
+    pub async fn record_start(self: Arc<Self>, from: crate::record::Source, track_index: Option<i32>) -> Result<()> {
+        use crate::record::Source;
+        let f = match from {
+            Source::Mic => applink::RecFrom::Mic,
+            Source::Pair(p) => applink::RecFrom::Pair(p),
+            Source::Track(_) => applink::RecFrom::Track(track_index.ok_or_else(|| anyhow!("that track isn't playing yet: try again in a moment"))?),
+        };
+        let me = self.clone();
+        self.handle.clone().spawn(async move { me.client.record_start(f).await.map_err(Into::into) }).await.map_err(|e| anyhow!("record stopped: {e}"))?
+    }
+    /// Stops the take, reads it back and keeps it as a FLAC in the app (`name`): where it starts (engine frames),
+    /// its hash, frames, peaks, and whether the Mac lost some of it. `mic`: kept mono. The file goes into the
+    /// project's Audio Files too (`folder`), where the project reads its sounds when it opens.
+    pub async fn record_stop(self: Arc<Self>, name: String, mic: bool, folder: PathBuf) -> Result<Recorded> {
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            let take = me.client.record_stop().await?;
+            if take.pcm.is_empty() || take.start < 0 { return Err(anyhow!("nothing was recorded")); }
+            let frames = (take.pcm.len() / 2) as f64;
+            let (pcm, ch) = crate::record::channels(take.pcm, mic);
+            let got = me.media.take(&name, me.rate, ch, &pcm).await.with_context(|| format!("keep {name}"))?;
+            let h = got.meta.hash.clone();
+            let ext = if got.meta.format.is_empty() { "flac".to_string() } else { got.meta.format.to_lowercase() };
+            let bytes = me.media.original(&h).await.context("read the take back")?;
+            crate::import::keep(&folder, Path::new(&format!("{name}.{ext}")), &bytes)?;
+            me.frames.lock().unwrap().insert(h.clone(), frames);
+            let mut peaks = None;
+            if let Ok(pk) = me.media.peaks(&h).await {
+                let cache = std::env::temp_dir().join(format!("togeda-gpui-take-{}", std::process::id()));
+                let _ = std::fs::create_dir_all(cache.join("cache"));
+                if std::fs::write(cache.join("cache").join(format!("{h}.peaks-v1")), pk).is_ok() { peaks = project::peaks(&cache, &h); }
+                let _ = std::fs::remove_file(cache.join("cache").join(format!("{h}.peaks-v1")));
+            }
+            Ok(Recorded { start: take.start as f64, frames, hash: h, name: got.meta.name.clone(), peaks, lost: take.lost })
+        }).await.map_err(|e| anyhow!("record stopped: {e}"))?
     }
     /// Sends the snapshot of the project as it is now (after an edit); the app swaps it in, playing or not.
     pub fn resend(&self, song: &Song, tl: &Project) -> Result<usize> {

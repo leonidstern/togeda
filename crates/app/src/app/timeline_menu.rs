@@ -221,6 +221,14 @@ impl Timeline {
                     MenuItem::sub("Track Color", colors),
                     MenuItem::new("Select Clips on Track", act(&me, move |tl, cx| tl.select_track_clips(&id, cx))),
                 ];
+                // Record Enable (main.tsx track menu): this person's, one track at a time; not while a take records.
+                if project::edit::holds_clips(Some(&t)) && !t.midi {
+                    let (id, on) = (t.id.clone(), self.mix.read(cx).armed.as_deref() == Some(t.id.as_str()));
+                    items.push(MenuItem::new("Record Enable", act(&me, move |tl, cx| {
+                        let to = (!on).then(|| id.clone());
+                        tl.mix.update(cx, |m, cx| m.set_armed(to, cx));
+                    })).checked(on).disabled(self.rec.is_some()));
+                }
                 if !t.lanes.is_empty() {
                     let id = t.id.clone();
                     let word = if self.takes_shown.contains(&t.id) { "Hide Takes" } else { "Show Takes" };

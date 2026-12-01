@@ -219,6 +219,15 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let (x0, x1) = (x_of(s0).max(ax - 1.0), x_of(e0).min(ax + aw + 1.0));
             window.paint_quad(fill(rect(x0, ly, (x1 - x0).max(1.0), rows.lane_h() - 1.0), Hsla { a: 0.3, ..hex(theme::SEL_TIME) }));
         }
+        // A take recording: red from where it started to the playhead (the web's recordingDraw).
+        if let Some((i, s0)) = ov.recording.filter(|(i, _)| (first..last).contains(i)) {
+            let (x0, x1) = (x_of(s0).max(ax - 1.0), x_of(v.playhead).min(ax + aw + 1.0));
+            if x1 > x0 {
+                let y = top(i);
+                window.paint_quad(fill(rect(x0, y, x1 - x0, TRACK_H - 1.0), Hsla { a: 0.3, ..hex(theme::DANGER) }));
+                window.paint_quad(fill(rect(x0, y, x1 - x0, 2.0), hex(theme::DANGER)));
+            }
+        }
         if let Some((b, i)) = ov.insert.filter(|(_, i)| (first..last).contains(i)) {
             let y = top(i);
             window.paint_quad(fill(rect(x_of(b), y, 1.0, TRACK_H - 1.0), hex(theme::INSERT)));

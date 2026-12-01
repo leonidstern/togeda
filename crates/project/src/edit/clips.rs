@@ -9,6 +9,10 @@ impl NewClip {
         NewClip { track: track.into(), tick, blob: Some(blob.into()), frames, name: name.into(), offset: 0.0, lane: None, ch: None }
     }
 }
+/// One pass of a recorded take: where it goes (tick), where it starts in the take and how long it is (frames), and
+/// whether it went all the way round the loop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TakePass { pub tick: f64, pub offset: f64, pub frames: f64, pub whole: bool }
 #[derive(Clone)]
 pub struct Move { pub id: String, pub span: Span, /// `Some(None)` takes it off its lane.
     pub lane: Option<Option<String>> }
@@ -243,6 +247,30 @@ impl Editor {
         self.data(node).insert(&format!("lane:{id}"), lobj(vec![("name", LoroValue::from(name)), ("by", LoroValue::from(by)), ("src", LoroValue::from(src)), ("n", lnum(n))])).unwrap();
         if commit { self.commit(); }
         id
+    }
+    /// A recorded take (main.tsx stopRecording): a new lane per pass with its piece of `blob` (one pass, or each pass
+    /// round a loop), and the newest whole pass copied to Main, so it plays (Pro Tools' loop record). Offsets and
+    /// lengths are in `blob`'s frames at the song's rate. The lanes made, in order.
+    pub fn add_takes(&mut self, track: &str, blob: &str, name: &str, by: &str, src: &str, passes: &[TakePass], commit: bool) -> Vec<String> {
+        let song = self.song();
+        let Some(t) = find_track(&song, track) else { return vec![] };
+        if passes.is_empty() || t.midi || self.shut(track) { return vec![]; }
+        let (n, tname) = (t.lanes.len() + 1, t.name.clone());
+        let main = passes.iter().rposition(|p| p.whole).unwrap_or(passes.len() - 1);
+        let mut lanes = vec![];
+        for (i, p) in passes.iter().enumerate() {
+            let many = passes.len() > 1;
+            let lane = self.add_lane(track, &format!("Take {}", n + i), by, &if many { format!("{src}, loop pass {}", i + 1) } else { src.to_string() }, false);
+            let clip = self.add_clip(NewClip { lane: Some(lane.clone()), offset: p.offset, ..NewClip::audio(track, p.tick, blob, p.frames, &if many { format!("{tname} take {}", n + i) } else { name.to_string() }) }, false);
+            if i == main {
+                self.touch(); // the read below sees the lane and clip just written
+                let end = self.song().clips.iter().find(|c| c.id == clip).map(|c| c.end_tick);
+                if let Some(end) = end { self.copy_to_main(track, p.tick, end, &lane, false); }
+            }
+            lanes.push(lane);
+        }
+        if commit { self.commit(); }
+        lanes
     }
     /// Pro Tools' Copy Selection to Target Playlist.
     pub fn copy_to_main(&mut self, track: &str, s: f64, e: f64, lane: &str, commit: bool) {

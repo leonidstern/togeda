@@ -325,4 +325,60 @@ impl Client {
     pub fn live(&self, i: i32, what: u32, v: f64) -> Result<()> {
         self.send(&ClientMsg::NativeLive { i, what, v })
     }
+    // ---- recording (NativeEngine::recordStart; web main.tsx beginRecording, nativeTake) ----
+
+    /// Starts a take from `from`; the app records on the output's clock from the next block.
+    pub async fn record_start(&self, from: RecFrom) -> Result<()> {
+        let (track, pair, mic) = match from { RecFrom::Track(i) => (Some(i), None, false), RecFrom::Pair(p) => (None, Some(p), false), RecFrom::Mic => (None, None, true) };
+        match self.request(|req| ClientMsg::NativeRec { req, track, pair, mic }).await? {
+            ServerMsg::NativeRec { on: true, .. } => Ok(()),
+            other => Err(Error::Other(format!("expected nativeRec, got {other:?}"))),
+        }
+    }
+
+    /// Stops the take and reads it back: where it starts (the song's frame, latency already taken off), float32
+    /// stereo interleaved, and whether the Mac lost some of it. The app lets it go afterwards.
+    pub async fn record_stop(&self) -> Result<RecTake> {
+        let (start, lost) = match self.request(|req| ClientMsg::NativeRecStop { req }).await? {
+            ServerMsg::NativeTake { start, lost, .. } => (start, lost),
+            other => return Err(Error::Other(format!("expected nativeTake, got {other:?}"))),
+        };
+        let mut bytes: Vec<u8> = vec![];
+        loop {
+            let offset = bytes.len() as f64;
+            let (size, data) = match self.request(|req| ClientMsg::NativeTakeRead { req, offset }).await? {
+                ServerMsg::NativeTakeData { size, data, .. } => (size, data),
+                other => return Err(Error::Other(format!("expected nativeTakeData, got {other:?}"))),
+            };
+            let piece = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|e| Error::Other(format!("take: {e}")))?;
+            if piece.is_empty() && (bytes.len() as f64) < size { return Err(Error::Other("the take stopped short".into())); }
+            bytes.extend_from_slice(&piece);
+            if bytes.len() as f64 >= size { break; }
+        }
+        let _ = self.send(&ClientMsg::NativeTakeDone);
+        let pcm = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        Ok(RecTake { start: start as i64, pcm, lost })
+    }
+}
+
+/// Where a take records from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecFrom {
+    /// A track's output after its fader (its index in the snapshot).
+    Track(i32),
+    /// An interface input pair (0 is In 1-2).
+    Pair(u32),
+    /// The Mac's microphone (its first channel is the take).
+    Mic,
+}
+
+/// A recorded take as the app hands it back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecTake {
+    /// The song's frame (48 kHz) the first frame belongs at.
+    pub start: i64,
+    /// Float32 stereo, interleaved.
+    pub pcm: Vec<f32>,
+    /// The Mac was too busy for some of it.
+    pub lost: bool,
 }
