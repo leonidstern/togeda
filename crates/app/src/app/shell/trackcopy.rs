@@ -128,7 +128,7 @@ impl Shell {
                         let line = tc::saved_line(&name, &tc::Saved { missing, ..saved });
                         // The browser's Projects list shows it.
                         if let Some((browser, _, _)) = &this.panels {
-                            browser.read(cx).library().update(cx, |l, cx| { l.projects = Library::scan_projects(&Library::projects_root()); cx.notify(); });
+                            browser.read(cx).library().update(cx, |l, cx| { l.reload_projects(); cx.notify(); });
                         }
                         this.say(cx, line);
                         this.close_sheet(window, cx);

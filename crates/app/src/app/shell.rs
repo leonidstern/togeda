@@ -3,6 +3,7 @@ use super::*;
 
 mod alternatives;
 mod lock;
+mod projects;
 mod trackcopy;
 
 /// The Mac's window buttons in the toolbar: their left edge, and the toolbar's left padding that keeps them clear
@@ -57,17 +58,31 @@ pub(super) struct Shell {
 impl Shell {
     pub(super) fn new(timeline: Entity<Timeline>, doc: Option<Entity<Doc>>, side: Option<Entity<SidePanel>>, mix: Entity<Mix>, cx: &mut Context<Self>) -> Self {
         let panels = doc.clone().zip(side).map(|(doc, side)| {
-            let lib = cx.new(|_| Library { projects: Library::scan_projects(&Library::projects_root()), ..Default::default() });
+            let lib = cx.new(|_| Library::with_projects());
             let browser = cx.new(|cx| BrowserPanel::new(doc.clone(), lib.clone(), cx));
             let tl = timeline.clone();
             let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
             let devices = cx.new(|cx| DevicePanel::new(doc, cx).with_library(lib.clone(), cx).with_live(live, cx));
             // Plug-ins in the browser: a double-click puts one on the selected track, as Add Plug-in does.
             let dv = devices.clone();
+            let this = cx.entity();
             cx.subscribe(&browser, move |_, _, ev: &crate::panels::browser::BrowserEvent, cx| {
-                if let crate::panels::browser::BrowserEvent::AddPlugin(id) = ev {
-                    let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
-                    if let Some(p) = p { dv.update(cx, |d, cx| { let _ = d.add(&p, cx); }); }
+                use crate::panels::browser::BrowserEvent as E;
+                match ev {
+                    E::AddPlugin(id) => {
+                        let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
+                        if let Some(p) = p { dv.update(cx, |d, cx| { let _ = d.add(&p, cx); }); }
+                    }
+                    // Projects: the sheets and the window need `window`, which the active window has.
+                    E::OpenProject(_) | E::NewProject | E::RenameProject(_) | E::RevealProject(_) | E::TrashProjects(_) | E::DeleteProjects(_) => {
+                        let (ev, this) = (ev.clone(), this.clone());
+                        cx.defer(move |cx| {
+                            if let Some(w) = cx.windows().into_iter().next() {
+                                let _ = w.update(cx, move |_, window, cx| this.update(cx, |s, cx| s.projects_event(ev, window, cx)));
+                            }
+                        });
+                    }
+                    _ => {}
                 }
             }).detach();
             (browser, devices, side)
@@ -400,6 +415,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Alternatives, window, cx| this.open_alternatives(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowInFinder, _, cx| this.show_in_finder(cx)))
+            .on_action(cx.listener(|this, _: &commands::CloseWindow, window, cx| this.close_window(window, cx)))
             .on_action(cx.listener(|this, _: &commands::LockToThisMac, _, cx| this.lock_to_this_mac(true, cx)))
             .on_action(cx.listener(|this, _: &commands::UnlockFromThisMac, _, cx| this.lock_to_this_mac(false, cx)))
             .on_action(cx.listener(|this, _: &commands::CopyLinkForAgent, _, cx| this.copy_link_for_agent(cx)))
