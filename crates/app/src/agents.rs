@@ -58,6 +58,8 @@ pub fn attach(doc: &Entity<Doc>, cx: &mut App, on_brought_in: impl Fn(String) + 
             let now = stamp(&file);
             if now == seen || now.is_none() { continue; }
             seen = now;
+            // The window's own save: nothing to bring in (and no file read on the window's thread after every edit).
+            if doc.read_with(cx, |d, _| d.edit.wrote_it()).unwrap_or(false) { continue; }
             let r = doc.update(cx, |d, cx| d.bring_in(cx));
             match r {
                 Ok(Ok(true)) => on_brought_in("Brought in an agent's edits".into()),

@@ -19,6 +19,8 @@ pub enum DocEvent {
     Changed,
     /// The selected track changed.
     Selected(Option<String>),
+    /// The selected clips changed (`Doc::selected_clips`).
+    ClipsSelected,
     /// A panel asks the timeline to show a place (a section, a comment's bars), in ticks.
     Show { tick: f64 },
 }
@@ -31,6 +33,8 @@ pub struct Doc {
     /// The account or local name writes go out as.
     pub user: String,
     pub selected_track: Option<String>,
+    /// The clips this person selected on the timeline: one selection for the timeline and every panel.
+    pub selected_clips: crate::edit::Selection,
     /// More than one selected track (Cmd- or Shift-click on headers or column heads; the page's `st.trackSel`): empty
     /// when one or none is. Edits that go to every selected track read `selected_tracks()`.
     pub track_sel: Vec<String>,
@@ -50,7 +54,7 @@ impl EventEmitter<DocEvent> for Doc {}
 impl Doc {
     pub fn new(edit: EditDoc, user: String) -> Doc {
         let song = edit.song();
-        Doc { edit, song, user, selected_track: None, track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, last_step: None }
+        Doc { edit, song, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, last_step: None }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -141,7 +145,7 @@ impl Doc {
         self.changed(cx);
         Some(line)
     }
-    pub fn dirty(&self) -> bool { self.edit.dirty }
+    pub fn dirty(&self) -> bool { self.edit.dirty || self.edit.behind }
     /// An agent saved the file: merge what it holds into the open song and tell everyone.
     pub fn bring_in(&mut self, cx: &mut Context<Self>) -> anyhow::Result<bool> {
         let r = self.edit.bring_in()?;
@@ -156,6 +160,13 @@ impl Doc {
     /// Re-reads the song after writes made straight on the editor, without telling anyone (set-up and tests).
     pub fn changed_quiet(&mut self) {
         self.song = self.edit.song();
+    }
+    pub fn select_clips(&mut self, sel: crate::edit::Selection, cx: &mut Context<Self>) {
+        if self.selected_clips.ids() != sel.ids() {
+            self.selected_clips = sel;
+            cx.emit(DocEvent::ClipsSelected);
+            cx.notify();
+        }
     }
     pub fn select_track(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if !self.track_sel.is_empty() { self.track_sel.clear(); cx.notify(); }

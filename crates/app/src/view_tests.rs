@@ -1,0 +1,116 @@
+//! Views driven like a person would, with no screen: GPUI's test window lays a view out, takes clicks and keys and
+//! redraws, on any machine. New view tests go here: build the view in a window, `simulate_click` or
+//! `simulate_keystrokes`, then read the model. (In the library, not tests/: an integration test links the window
+//! binary, which a machine without the window libraries can't.) The math under the views stays in the other tests.
+use gpui::{div, point, prelude::*, px, Context, Entity, Modifiers, Render, TestAppContext, Window};
+use crate::kit::check::Checkbox;
+use crate::kit::seg::Seg;
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// A checkbox and a segmented control at the window's top-left corner, writing into the view.
+struct Controls { ticked: bool, mode: String }
+impl Render for Controls {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let me = cx.entity();
+        let me2 = me.clone();
+        div().size_full().flex().flex_col().items_start()
+            .child(Checkbox::new("tick", "Include history", self.ticked).on_toggle(move |on, _, cx| me.update(cx, |v, cx| { v.ticked = on; cx.notify(); })))
+            .child(Seg::new("mode", self.mode.clone()).item("stems", "Stems").item("mix", "Mix")
+                .on_change(move |v, _, cx| { let v = v.to_string(); me2.update(cx, |c, cx| { c.mode = v; cx.notify(); }) }))
+    }
+}
+
+#[gpui::test]
+fn a_click_ticks_a_checkbox_and_picks_a_segment(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, _| Controls { ticked: false, mode: "stems".into() });
+    cx.run_until_parked();
+    cx.simulate_click(point(px(7.), px(11.)), Modifiers::default()); // the checkbox's box (14 px, in a 22 px row) // ds-ok: a test's own layout
+    assert!(view.read_with(cx, |v, _| v.ticked), "the first click ticks it");
+    cx.simulate_click(point(px(7.), px(11.)), Modifiers::default()); // ds-ok: a test's own layout
+    assert!(!view.read_with(cx, |v, _| v.ticked), "the second unticks it");
+    // The Seg sits under the 22 px row: its second item starts after "Stems" (at least 60 px in).
+    cx.simulate_click(point(px(90.), px(22. + 14.)), Modifiers::default()); // ds-ok: a test's own layout
+    assert_eq!(view.read_with(cx, |v, _| v.mode.clone()), "mix");
+}
+
+/// What a panel reads (the shell's Doc stands behind this in the app).
+struct Model { n: usize }
+/// A panel: counts how often it is drawn.
+struct Panel { model: Entity<Model>, draws: Rc<Cell<usize>> }
+impl Render for Panel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.draws.set(self.draws.get() + 1);
+        div().size_full().child(format!("{}", self.model.read(cx).n))
+    }
+}
+/// The shell: redrawn every frame of playback, with one panel kept (`Entity::cached`) and one not.
+struct Shell { kept: Entity<Panel>, plain: Entity<Panel> }
+impl Render for Shell {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().flex()
+            .child(div().w(px(200.)).h_full().child(self.kept.clone().cached(gpui::StyleRefinement::default().size_full()))) // ds-ok: a test's own layout
+            .child(div().w(px(200.)).h_full().child(self.plain.clone())) // ds-ok: a test's own layout
+    }
+}
+
+/// The shell's panels are kept views (main.rs `kept()`): a frame that only moves the playhead doesn't draw them
+/// again, and a change to what they read still does.
+#[gpui::test]
+fn a_kept_panel_is_drawn_again_only_when_what_it_reads_changes(cx: &mut TestAppContext) {
+    let (kept, plain) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let model = cx.new(|_| Model { n: 1 });
+    let (k, p, m) = (kept.clone(), plain.clone(), model.clone());
+    let (shell, cx) = cx.add_window_view(move |_, cx| {
+        let panel = |draws: Rc<Cell<usize>>, cx: &mut Context<Shell>| {
+            let m = m.clone();
+            cx.new(|cx| { cx.observe(&m, |_, _, cx| cx.notify()).detach(); Panel { model: m, draws } })
+        };
+        Shell { kept: panel(k, cx), plain: panel(p, cx) }
+    });
+    cx.run_until_parked();
+    let (k0, p0) = (kept.get(), plain.get());
+    for _ in 0..5 {
+        shell.update(cx, |_, cx| cx.notify()); // a playing frame: only the shell asks to be drawn
+        cx.run_until_parked();
+    }
+    assert_eq!(kept.get(), k0, "the kept panel reuses its drawing");
+    assert_eq!(plain.get(), p0 + 5, "a plain child is drawn with every frame of its parent");
+    model.update(cx, |m, cx| { m.n = 2; cx.notify(); });
+    cx.run_until_parked();
+    assert_eq!(kept.get(), k0 + 1, "a change to what it reads draws it again");
+}
+
+/// A stand-in for the timeline: it takes the table's commands in its key context and holds a text field.
+struct Keys { focus: gpui::FocusHandle, field: Entity<crate::kit::field::TextField>, ran: Vec<&'static str>, loose: Vec<String> }
+impl Render for Keys {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::commands as c;
+        div().size_full().track_focus(&self.focus).key_context("Editor Timeline")
+            .on_action(cx.listener(|v, _: &c::PlayStop, _, _| v.ran.push("play")))
+            .on_action(cx.listener(|v, _: &c::Split, _, _| v.ran.push("split")))
+            .on_action(cx.listener(|v, _: &c::Delete, _, _| v.ran.push("delete")))
+            .on_action(cx.listener(|v, _: &c::Redo, _, _| v.ran.push("redo")))
+            .on_key_down(cx.listener(|v, ev: &gpui::KeyDownEvent, _, _| v.loose.push(ev.keystroke.key.clone())))
+            .child(self.field.clone())
+    }
+}
+
+/// Keys run the table's commands in their place; a key no command has still reaches the view; a text field keeps
+/// every key it is typed.
+#[gpui::test]
+fn a_key_runs_its_command_but_never_while_a_text_field_is_typed_in(cx: &mut TestAppContext) {
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let (view, cx) = cx.add_window_view(|_, cx| Keys { focus: cx.focus_handle(), field: cx.new(|cx| crate::kit::field::TextField::new("Name", cx)), ran: vec![], loose: vec![] });
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("space cmd-e b backspace cmd-shift-z a");
+    assert_eq!(view.read_with(cx, |v, _| v.ran.clone()), ["play", "split", "split", "delete", "redo"]);
+    assert_eq!(view.read_with(cx, |v, _| v.loose.clone()), ["a"], "a key with no command reaches the view");
+
+    view.update_in(cx, |v, window, cx| { let f = gpui::Focusable::focus_handle(v.field.read(cx), cx); window.focus(&f, cx) });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("b space");
+    cx.simulate_input("ass");
+    assert_eq!(view.read_with(cx, |v, _| v.ran.len()), 5, "no command ran from the field");
+}

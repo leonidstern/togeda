@@ -5,6 +5,7 @@ use gpui::{AnyElement, Div, FontWeight, SharedString, div, prelude::*, px};
 
 /// The dimmed layer and the sheet on it, `w` px wide (narrower windows keep 16 px each side).
 pub fn sheet(title: impl Into<SharedString>, w: f32, body: impl IntoElement) -> Div {
+    let title: SharedString = title.into();
     div()
         .absolute()
         .inset_0()
@@ -15,6 +16,9 @@ pub fn sheet(title: impl Into<SharedString>, w: f32, body: impl IntoElement) -> 
         .bg(theme::ca(theme::EDGE, 0.45))
         .child(
             div()
+                .id("sheet")
+                .role(gpui::Role::Dialog) // VoiceOver: a dialog by its title
+                .aria_label(title.clone())
                 .flex()
                 .flex_col()
                 .gap(px(10.))
@@ -31,7 +35,7 @@ pub fn sheet(title: impl Into<SharedString>, w: f32, body: impl IntoElement) -> 
                 .shadow(theme::shadow_sheet())
                 .text_color(theme::c(theme::FG))
                 .text_size(px(theme::T_BASE))
-                .child(div().text_size(px(theme::T_TITLE)).font_weight(FontWeight::MEDIUM).child(title.into()))
+                .child(div().text_size(px(theme::T_TITLE)).font_weight(FontWeight::MEDIUM).child(title))
                 .child(body),
         )
 }

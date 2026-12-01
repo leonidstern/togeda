@@ -64,7 +64,7 @@ pub fn find_track<'a>(s: &'a Song, r: &str) -> anyhow::Result<&'a Track> {
     t.ok_or_else(|| anyhow::anyhow!("no track \"{r}\"; tracks: {}", all.iter().enumerate().map(|(i, x)| format!("{} {}", i + 1, x.name)).collect::<Vec<_>>().join(", ")))
 }
 pub fn find_clip<'a>(s: &'a Song, r: &str) -> anyhow::Result<&'a Clip> {
-    s.clips.iter().find(|c| c.id == r).or_else(|| s.clips.iter().find(|c| c.name == r)).ok_or_else(|| anyhow::anyhow!("no clip \"{r}\""))
+    s.clips.iter().map(|c| &**c).find(|c| c.id == r).or_else(|| s.clips.iter().map(|c| &**c).find(|c| c.name == r)).ok_or_else(|| anyhow::anyhow!("no clip \"{r}\""))
 }
 pub fn track_by_id<'a>(s: &'a Song, id: &str) -> Option<&'a Track> { all_tracks(s).into_iter().find(|t| t.id == id).or_else(|| s.main.as_ref().filter(|m| m.id == id)) }
 

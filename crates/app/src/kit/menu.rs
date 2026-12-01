@@ -52,6 +52,7 @@ impl RenderOnce for Menu {
         let close = self.on_close.clone();
         div()
             .id(self.id)
+            .role(gpui::Role::Menu)
             .flex()
             .flex_col()
             .min_w(px(self.min_w))
@@ -74,6 +75,10 @@ impl RenderOnce for Menu {
                     let close = close.clone();
                     div()
                         .id(i)
+                        .role(if checked { gpui::Role::MenuItemCheckBox } else { gpui::Role::MenuItem })
+                        .aria_label(label.clone())
+                        .when(checked, |d| d.aria_toggled(gpui::Toggled::True))
+                        .when_some(key.clone(), |d, k| d.aria_keyshortcuts(k))
                         .flex()
                         .items_center()
                         .gap(px(8.))
