@@ -126,36 +126,6 @@ impl Editor {
         }
     }
 
-    /// model.ts setClipCC (points in source ticks, values 0..1; None removes the lane), every alias too.
-    pub fn set_clip_cc(&mut self, clip: &str, lane: &str, pts: Option<&[(f64, f64)]>, commit: bool) {
-        let ok = lane == "pb" || lane == "at" || (!lane.is_empty() && lane.len() <= 3 && lane.bytes().all(|b| b.is_ascii_digit()) && lane.parse::<u32>().is_ok_and(|n| n <= 119) && lane.parse::<u32>().map(|n| n.to_string()) == Ok(lane.to_string()));
-        if !ok { return; }
-        let has_alias = self.song().clips.iter().any(|c| c.id == clip && c.alias.is_some());
-        let lead = if has_alias { self.alias_lead(clip) } else { clip.to_string() };
-        let song = self.song();
-        let Some(c) = song.clips.iter().find(|c| c.id == lead).cloned() else { return };
-        drop(song);
-        if c.notes.is_none() || self.clip(&lead).is_none() || self.free(&[lead.clone()]).is_empty() || !find_track(&self.song(), &c.span.t).is_some_and(|t| t.midi) { return; }
-        // model.ts readCcPts: points at a tick of 0 or more, values 0..1, at most 4,000, sorted by tick; none is no lane.
-        let clean: Option<Vec<(f64, f64)>> = pts.and_then(|p| {
-            let mut v: Vec<(f64, f64)> = p.iter().filter(|(t, x)| t.is_finite() && x.is_finite() && *t >= 0.0).take(4000).map(|(t, x)| (*t, x.clamp(0.0, 1.0))).collect();
-            v.sort_by(|a, b| crate::util::sorted_cmp(a.0, b.0));
-            (!v.is_empty()).then_some(v)
-        });
-        let mut list = vec![lead.clone()];
-        list.extend(self.aliases_of(&lead));
-        for id in list {
-            let Some(x) = self.clip(&id) else { continue };
-            let k = format!("cc:{lane}");
-            match &clean {
-                Some(p) => { x.insert(&k, llist(p.iter().map(|(t, v)| llist(vec![lnum(*t), lnum(*v)])).collect())).unwrap(); }
-                None => if x.get(&k).is_some() { x.delete(&k).unwrap(); },
-            }
-        }
-        self.touch();
-        if commit { self.commit(); }
-    }
-
     /// model.ts setScale.
     pub fn set_scale(&mut self, s: Option<(i64, &str)>) {
         let meta = self.doc.get_map("meta");

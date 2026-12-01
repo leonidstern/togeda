@@ -189,7 +189,7 @@ fn brief(o: &mut Open, a: &Args) -> Result<Out> {
     let now = song(o).notes.clone();
     if let Some(f) = a.str("file") {
         let p = resolve(&f);
-        let text = std::fs::read_to_string(&p).map_err(|_| anyhow!("ENOENT: no such file or directory, open '{}'", p.display()))?;
+        let text = std::fs::read_to_string(&p).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow!("ENOENT: no such file or directory, open '{}'", p.display()) } else { anyhow!("{}: {e}", p.display()) })?;
         o.ed.set_song_notes(&text);
     } else if let Some(add) = a.str("add") {
         o.ed.set_song_notes(&format!("{now}{}{add}", if !now.is_empty() && !now.ends_with('\n') { "\n" } else { "" }));
