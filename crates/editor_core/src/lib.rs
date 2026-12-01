@@ -24,6 +24,8 @@ pub mod fixture;
 pub mod import;
 pub mod inserts;
 pub mod lock;
+pub mod mac_lock;
+pub mod agentlink;
 pub mod prefs;
 pub mod ranges;
 pub mod ruler;
