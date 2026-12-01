@@ -171,6 +171,18 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 window.paint_quad(fill(rect(ax, y, aw, TRACK_H - 1.0), Hsla { a: 0.6, ..hex(theme::PAGE) }));
             }
         }
+        // Selected time: Live's light blue over its tracks, the clips and grid showing through; the insert line.
+        if let Some((s0, e0, rows)) = &ov.range {
+            let (x0, x1) = (x_of(*s0).max(ax - 1.0), x_of(*e0).min(ax + aw + 1.0));
+            for &i in rows.iter().filter(|i| (first..last).contains(*i)) {
+                let y = ay + i as f32 * TRACK_H - v.y_px;
+                window.paint_quad(fill(rect(x0, y, (x1 - x0).max(1.0), TRACK_H - 1.0), Hsla { a: 0.3, ..hex(theme::SEL_TIME) }));
+            }
+        }
+        if let Some((b, i)) = ov.insert.filter(|(_, i)| (first..last).contains(i)) {
+            let y = ay + i as f32 * TRACK_H - v.y_px;
+            window.paint_quad(fill(rect(x_of(b), y, 1.0, TRACK_H - 1.0), hex(theme::INSERT)));
+        }
         // Selection outlines and the drag's ghosts
         let accent = hex(theme::ACCENT);
         for i in first..last {
@@ -200,6 +212,11 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     window.paint_quad(fill(rect(ox, oy, w, RULER_H), hex(theme::FILL_1_SOLID)));
     window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, w, 1.0), hex(theme::EDGE)));
     window.with_content_mask(Some(ContentMask { bounds: rect(ax, oy, aw, RULER_H) }), |window| {
+        if let Some((s0, e0, _)) = &ov.range {
+            // The selected time on the bar numbers, as the web's ruler shows it.
+            let (x0, x1) = (x_of(*s0).max(ax - 1.0), x_of(*e0).min(ax + aw + 1.0));
+            window.paint_quad(fill(rect(x0, oy + RULER_H - 9.0, (x1 - x0).max(1.0), 8.0), Hsla { a: 0.5, ..hex(theme::SEL_TIME) }));
+        }
         let bar_px = ppb * BEATS_PER_BAR as f32;
         let bar_step = (56.0 / bar_px).ceil().max(1.0) as f64;
         let step = BEATS_PER_BAR * bar_step;

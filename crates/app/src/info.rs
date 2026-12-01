@@ -145,6 +145,14 @@ pub fn selection(song: &Song, ids: &[String]) -> Option<(String, String, String,
     Some((what, timefmt::pos(map, s), timefmt::pos(map, e), timefmt::length(map, s, e - s), timefmt::time(dur)))
 }
 
+/// Selected time's part of the bar, as `selection`'s.
+pub fn time_selection(song: &Song, s: f64, e: f64) -> Option<(String, String, String, String, String)> {
+    let map = song.tempo.as_ref()?;
+    if e <= s { return None; }
+    let dur = timefmt::secs(map, song.rate, e) - timefmt::secs(map, song.rate, s);
+    Some(("Time Selection".into(), timefmt::pos(map, s), timefmt::pos(map, e), timefmt::length(map, s, e - s), timefmt::time(dur)))
+}
+
 // ---------- the bar ----------
 
 pub struct InfoBar {
@@ -173,7 +181,8 @@ impl Render for InfoBar {
         let (sel, saved) = match &self.doc {
             Some(d) => {
                 let d = d.read(cx);
-                (selection(&d.song, d.selected_clips.ids()), Some(if d.dirty() { "Saving…" } else { "Saved" }))
+                let sel = match &d.range { Some(r) => time_selection(&d.song, r.s, r.e), None => selection(&d.song, d.selected_clips.ids()) };
+                (sel, Some(if d.dirty() { "Saving…" } else { "Saved" }))
             }
             None => (None, None),
         };
