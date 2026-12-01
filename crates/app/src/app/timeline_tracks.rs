@@ -24,7 +24,7 @@ impl Timeline {
         let Some((i, h0)) = tl::edge_at(&rects, y) else { return false };
         let id = self.data.project.tracks[i].id.clone();
         let sel = self.doc.as_ref().map(|d| d.read(cx).selected_tracks()).unwrap_or_default();
-        let ids: Vec<String> = if alt && shift && sel.contains(&id) { sel } else if alt { self.data.project.tracks.iter().map(|t| t.id.clone()).collect() } else { vec![id] };
+        let ids: Vec<String> = if alt && shift { if sel.is_empty() { vec![id] } else { sel } } else if alt { self.data.project.tracks.iter().map(|t| t.id.clone()).collect() } else { vec![id] };
         if dbl {
             tl::set_heights(&ids, None, true);
             self.relayout(cx);
@@ -36,6 +36,7 @@ impl Timeline {
     pub(super) fn height_move(&mut self, y: f32, cx: &mut Context<Self>) {
         let Some(d) = self.height_drag.as_mut() else { return };
         d.moved |= (y - d.y0).abs() > 1.0;
+        if !d.moved { return; }
         d.last = tl::clamp_h(d.h0 + y - d.y0);
         let (ids, h) = (d.ids.clone(), d.last);
         tl::set_heights(&ids, Some(h), false);

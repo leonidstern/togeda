@@ -80,6 +80,16 @@ pub fn gain_line_db(gain_db: f64, gp: &[(f64, f64)], f: f64) -> f64 {
     gain_db + gp[gp.len() - 1].1
 }
 
+/// A clip's gain line as the timeline draws it: points from the clip's start (beats), dB with the clip's gain. A left
+/// trim that cut the line between points starts it with the line's value at the trim, not the earlier point's own.
+pub fn clip_gain_points(song: &Song, c: &types::Clip) -> Vec<(f64, f64)> {
+    let o = c.span.o;
+    let mut v: Vec<(f64, f64)> = vec![];
+    if c.gp.iter().any(|p| p.0 < o) { v.push((0.0, gain_line_db(c.gain_db, &c.gp, o))); }
+    v.extend(c.gp.iter().filter(|p| p.0 >= o).map(|&(f, _)| (edit::src_to_ticks(song, c, f - o, o) / PPQ, gain_line_db(c.gain_db, &c.gp, f))));
+    v
+}
+
 /// A fade's shape (model.ts FadeShape): straight, equal power, or bent (a number, its diamond dragged).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape { Lin, Eqp, Bend(f64) }
@@ -136,7 +146,7 @@ impl Song {
                 let fout = if n(1) > 0.0 { edit::src_to_ticks(self, c, n(1), c.span.o + c.span.n - n(1)) / PPQ } else { 0.0 };
                 ([fin, fout], [Shape::of(a.get(2)), Shape::of(a.get(3))])
             });
-            let gain = c.gp.iter().map(|&(f, _)| (edit::src_to_ticks(self, c, (f - c.span.o).max(0.0), c.span.o) / PPQ, gain_line_db(c.gain_db, &c.gp, f))).collect();
+            let gain = clip_gain_points(self, c);
             let clip = Clip {
                 id: c.id.clone(), name: c.name.clone(), start_beats: c.span.s / PPQ, len_beats: (c.end_tick - c.span.s) / PPQ,
                 hash: c.blob.clone(), notes,
