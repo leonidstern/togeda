@@ -201,7 +201,7 @@ impl Timeline {
             .child(div().id("process-list").h(px(LIST_H)).overflow_y_scroll().flex().flex_col().gap(px(theme::LINE_W))
                 .when(rows.is_empty(), |d| d.child(small(empty, theme::FG_3)))
                 .children(rows))
-            .child(small("A plug-in from the clip's track renders with the settings it has there; the others start from their own defaults. The clip keeps its original and every version: the Clip View's versions are the web's for now.", theme::FG_2))
+            .child(small("A plug-in from the clip's track renders with the settings it has there; the others start from their own defaults. The clip keeps its original and every version.", theme::FG_2))
             .when_some(error, |d, e| d.child(div().text_color(theme::c(theme::DANGER)).child(e)))
             .child(div().flex().justify_end().gap(theme::sp(2.))
                 .child(Push::new("process-cancel", if busy { "Cancel Render" } else { "Cancel" }).on_click(move |_, _, cx| { m1.update(cx, |t, cx| t.process_close(cx)).ok(); }))
