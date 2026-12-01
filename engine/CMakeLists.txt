@@ -109,3 +109,6 @@ target_link_libraries(daw-media PRIVATE daw_media)
 # Speed benches (not tests): a big song through the player and a bounce, block times and a hash of the samples.
 add_executable(player_bench tests/player_bench.cpp)
 target_link_libraries(player_bench PRIVATE daw_core)
+# Round 2 benches: snapshot parse and swap, stem passes, warp renders and live streams, decode, peaks, proxies, plug-in lanes.
+add_executable(round2_bench tests/round2_bench.cpp)
+target_link_libraries(round2_bench PRIVATE daw_core daw_media)
