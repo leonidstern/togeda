@@ -189,7 +189,7 @@ fn run(mut argv: Vec<String>) -> Result<String> {
             if dry { o.push(("dryRun", J::Bool(true))); }
             return obj(o).compact();
         }
-        if dry { return match chg { Some(c) if !c.is_empty() => format!("would change:\n{}", c.iter().map(change_line).collect::<Vec<_>>().join("\n")), _ => "would change nothing".into() }; }
+        if dry { if let Some(c) = chg.filter(|c| !c.is_empty()) { return format!("would change:\n{}", c.iter().map(change_line).collect::<Vec<_>>().join("\n")); } if chg.is_some() { return "would change nothing".into(); } }
         Out::Json(v.clone()).plain_of(&v)
     };
     if cmd == "help" { return Ok(help(&rest)); }
