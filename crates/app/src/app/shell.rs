@@ -75,6 +75,7 @@ impl Shell {
         let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
         let clip_view = doc.clone().map(|doc| { let mix = mix.clone(); cx.new(|cx| crate::panels::clip::ClipPanel::new(doc, mix, cx)) });
         if let Some(v) = &clip_view { let peaks = timeline.read(cx).data.peaks.clone(); v.update(cx, |v, cx| v.set_peaks(peaks, cx)); }
+        if let Some(v) = &clip_view { let tl = timeline.clone(); let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live()); v.update(cx, |v, cx| v.set_live(live, cx)); }
         // Expand changes the shell's split: redraw it only when that flips, not on every roll redraw.
         if let Some(r) = &roll {
             let mut was = r.read(cx).expanded();

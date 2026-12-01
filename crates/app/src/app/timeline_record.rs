@@ -45,10 +45,12 @@ impl Timeline {
         self.say("Starting the input…");
         cx.spawn(async move |this, cx| {
             let started = live.clone().record_start(source.clone(), index).await;
+            // Here, not in the update: a closed window must not leave Calibrate blocked.
+            if started.is_err() { live.audio.lock().unwrap().recording = false; }
             let _ = this.update(cx, |t, cx| {
                 t.rec_busy = false;
                 match started {
-                    Err(e) => { live.audio.lock().unwrap().recording = false; t.say(format!("Can't record: {e}")) }
+                    Err(e) => t.say(format!("Can't record: {e}")),
                     Ok(()) => {
                         if !t.want_playing { t.toggle_play(); }
                         // Over Loop Playback each time round is a pass (Live's and the web's loop recording).
@@ -70,18 +72,20 @@ impl Timeline {
         let (Some(doc), Some(live)) = (self.doc.clone(), self.live()) else { return };
         let (song, folder, user) = { let d = doc.read(cx); (d.song.clone(), d.folder(), d.user.clone()) };
         // Calibrate stays off until the take is saved (cleared when saving ends).
-        let Some(t) = song.tracks.iter().find(|t| t.id == r.track) else { live.audio.lock().unwrap().recording = false; return };
-        let name = format!("{} take {}", t.name, t.lanes.len() + 1);
+        // A track deleted while recording: the app still stops and keeps the take (in Audio Files).
+        let gone = !song.tracks.iter().any(|t| t.id == r.track);
+        let name = song.tracks.iter().find(|t| t.id == r.track).map_or_else(|| "Recording".to_string(), |t| format!("{} take {}", t.name, t.lanes.len() + 1));
         let (src, mic) = (r.source.words(&song), r.source == Source::Mic);
         self.rec_busy = true;
         self.say("Saving the take…");
         let peaks = self.data.peaks.clone();
         cx.spawn(async move |this, cx| {
             let got = live.clone().record_stop(name.clone(), mic, folder).await;
+            live.audio.lock().unwrap().recording = false; // saving ended, window or not
             let _ = this.update(cx, |tl, cx| {
                 tl.rec_busy = false;
-                live.audio.lock().unwrap().recording = false;
                 let got = match got { Ok(g) => g, Err(e) => { tl.say(format!("Recording not saved: {e}")); return cx.notify(); } };
+                if gone { tl.say(format!("The track was deleted while recording: “{name}” is kept in Audio Files")); return cx.notify(); }
                 if let Some(pk) = got.peaks.clone() { peaks.lock().unwrap().insert(got.hash.clone(), pk); }
                 let passes = record::passes(got.start, got.frames, r.lp, live.rate as f64);
                 let scale = if song.rate > 0.0 { song.rate / live.rate as f64 } else { 1.0 };
