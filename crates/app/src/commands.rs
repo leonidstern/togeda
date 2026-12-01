@@ -138,11 +138,11 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Redo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-shift-z"]), action: || Box::new(Redo), line: false },
     // Split is Cmd+E in every set; Pro Tools also has B (Separate Clip).
     Command { name: "Split", menu: "Edit", place: Place::Timeline, keys: [&["cmd-e", "b"], &["cmd-e"], &["cmd-e"]], action: || Box::new(Split), line: true },
-    Command { name: "Separate Clip at Transients", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(SeparateAtTransients), line: false },
-    Command { name: "Separate Clip on Grid", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(SeparateOnGrid), line: false },
+    Command { name: "Separate Clip at Transients", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(SeparateAtTransients), line: false },
+    Command { name: "Separate Clip on Grid", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(SeparateOnGrid), line: false },
     // Pro Tools' Cmd+U; Logic's Control+X; Live has none.
-    Command { name: "Strip Silence…", menu: "Edit", place: Place::Timeline, keys: [&["cmd-u"], &[], &["ctrl-x"]], action: || Box::new(StripSilence), line: false },
-    Command { name: "Quantize Audio…", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(QuantizeAudio), line: false },
+    Command { name: "Strip Silence…", menu: "Clip", place: Place::Timeline, keys: [&["cmd-u"], &[], &["ctrl-x"]], action: || Box::new(StripSilence), line: false },
+    Command { name: "Quantize Audio…", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(QuantizeAudio), line: false },
     Command { name: "Delete", menu: "Edit", place: Place::Timeline, keys: same(&["backspace", "delete"]), action: || Box::new(Delete), line: false },
     Command { name: "Cut", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-x"]), action: || Box::new(Cut), line: true },
     Command { name: "Copy", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-c"]), action: || Box::new(Copy), line: false },
@@ -156,16 +156,18 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Fade In to Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["d"]), action: || Box::new(FadeIn), line: true },
     Command { name: "Fade Out from Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["g"]), action: || Box::new(FadeOut), line: false },
     Command { name: "Delete Fades", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-alt-backspace"]), action: || Box::new(DeleteFades), line: false },
-    Command { name: "Clip Gain Up 1 dB", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-shift-up"]), action: || Box::new(ClipGainUp), line: false },
-    Command { name: "Clip Gain Down 1 dB", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-shift-down"]), action: || Box::new(ClipGainDown), line: false },
-    Command { name: "Consolidate", menu: "Edit", place: Place::Timeline, keys: [&["alt-shift-3"], &["cmd-j"], &["alt-shift-3"]], action: || Box::new(Consolidate), line: true },
-    Command { name: "Copy Selection to Main", menu: "Edit", place: Place::Timeline, keys: same(&["alt-shift-up"]), action: || Box::new(CopyToMain), line: true },
+    Command { name: "Clip Gain Up 1 dB", menu: "Clip", place: Place::Timeline, keys: same(&["ctrl-shift-up"]), action: || Box::new(ClipGainUp), line: true },
+    Command { name: "Clip Gain Down 1 dB", menu: "Clip", place: Place::Timeline, keys: same(&["ctrl-shift-down"]), action: || Box::new(ClipGainDown), line: false },
+    Command { name: "Consolidate", menu: "Clip", place: Place::Timeline, keys: [&["alt-shift-3"], &["cmd-j"], &["alt-shift-3"]], action: || Box::new(Consolidate), line: false },
+    Command { name: "Copy Selection to Main", menu: "Track", place: Place::Timeline, keys: same(&["alt-shift-up"]), action: || Box::new(CopyToMain), line: false },
     Command { name: "Select All", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-a"]), action: || Box::new(SelectAll), line: true },
     Command { name: "Deselect", menu: "Edit", place: Place::Timeline, keys: same(&["escape"]), action: || Box::new(Deselect), line: false },
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
     Command { name: "Show or Hide Overview", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-o"]), action: || Box::new(ShowOverview), line: false },
-    Command { name: "Show or Hide Takes", menu: "View", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
+    Command { name: "Show or Hide Takes", menu: "Track", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
     Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
+    // The info bar's Audio button as a menu item: Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI.
+    Command { name: "Audio Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowAudio), line: false },
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: same(&["space"]), action: || Box::new(PlayStop), line: false },
     Command { name: "Record", menu: "Transport", place: Place::Timeline, keys: same(&["r", "f9"]), action: || Box::new(Record), line: false },
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
@@ -179,7 +181,7 @@ pub static COMMANDS: &[Command] = &[
 ];
 
 /// The menus in the bar's order (the shell's own Togeda, Window and Help go around them).
-pub const MENUS: [&str; 4] = ["File", "Edit", "View", "Transport"];
+pub const MENUS: [&str; 7] = ["File", "Edit", "Clip", "Track", "View", "Transport", "Audio"];
 
 impl Command {
     pub fn keys_in(&self, set: KeySet) -> &'static [&'static str] { self.keys[set as usize] }
