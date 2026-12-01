@@ -213,7 +213,9 @@ pub struct Done {
     /// Loudness range (LU) and the highest sample (dBFS), as Measure Loudness shows them.
     pub lra: Option<f64>,
     pub sample_peak: Option<f64>,
+    /// The AAC copy's token and name (the app answers `m4a: {name, token, size}`).
     pub m4a: Option<String>,
+    pub m4a_name: Option<String>,
     pub m4a_error: Option<String>,
 }
 
@@ -246,7 +248,8 @@ pub fn read_done(v: &Value) -> Result<Done, String> {
         true_peak: l.and_then(|l| l.get("truePeak")).and_then(Value::as_f64),
         lra: l.and_then(|l| l.get("lra")).and_then(Value::as_f64),
         sample_peak: l.and_then(|l| l.get("samplePeak")).and_then(Value::as_f64),
-        m4a: v.get("m4a").and_then(Value::as_str).map(Into::into),
+        m4a: v.get("m4a").and_then(|m| m.get("token").and_then(Value::as_str).or_else(|| m.as_str())).map(Into::into),
+        m4a_name: v.get("m4a").and_then(|m| m.get("name")).and_then(Value::as_str).map(Into::into),
         m4a_error: v.get("m4aError").and_then(Value::as_str).map(Into::into),
     })
 }
