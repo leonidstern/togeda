@@ -6,6 +6,7 @@ use anyhow::Result;
 use project::edit::{src_to_ticks, ticks_to_src, Editor, Env, Move};
 use project::types::{Song, Span};
 use project::{Project, PPQ};
+use crate::rows::{Rows, Slot};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,18 +30,19 @@ pub enum Zone { Name, Body, EdgeL, EdgeR }
 pub struct Hit { pub track: usize, pub clip: usize, pub id: String, pub zone: Zone }
 
 /// What the pointer is over. `x` and `y` are relative to the arrangement's top-left corner (right of the headers, under
-/// the ruler); the view is its scroll (`x_beats`, `y_px`), zoom and the track height. Later clips are on top.
-pub fn hit(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64, track_h: f32) -> Option<Hit> {
-    hit_with(tl, x, y, x_beats, y_px, ppb, track_h, &|_| NAME_H)
+/// the ruler); the view is its scroll (`x_beats`, `y_px`), zoom and the rows' layout. Later clips are on top.
+pub fn hit(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64, rows: &Rows) -> Option<Hit> {
+    hit_with(tl, x, y, x_beats, y_px, ppb, rows, &|_| NAME_H)
 }
 
 /// `hit` with each clip's name bar as last painted (`head(id)`: taller where a MIDI clip's name wraps).
 #[allow(clippy::too_many_arguments)]
-pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64, track_h: f32, head: &dyn Fn(&str) -> f32) -> Option<Hit> {
+pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64, rows: &Rows, head: &dyn Fn(&str) -> f32) -> Option<Hit> {
     if x < 0.0 || y < 0.0 { return None; }
-    let ti = ((y + y_px) / track_h).floor() as usize;
+    let Some(Slot::Track(ti)) = rows.at(y + y_px) else { return None };
     let t = tl.tracks.get(ti)?;
-    let ty = y + y_px - ti as f32 * track_h; // in the lane
+    let track_h = rows.track_h();
+    let ty = y + y_px - rows.top(ti); // in the row
     if ty < 1.0 || ty > track_h - 1.0 { return None; }
     for (ci, c) in t.clips.iter().enumerate().rev() {
         let x0 = ((c.start_beats - x_beats) * ppb) as f32 + 1.0;
@@ -429,26 +431,27 @@ mod tests {
     #[test]
     fn hits_zones_and_tracks() {
         let t = tl();
+        let r = crate::rows::Rows::uniform(t.tracks.len(), 64.0);
         // ppb 10, no scroll, track height 64. a1 spans x 1..79.
-        let h = hit(&t, 40.0, 5.0, 0.0, 0.0, 10.0, 64.0).unwrap();
+        let h = hit(&t, 40.0, 5.0, 0.0, 0.0, 10.0, &r).unwrap();
         assert_eq!((h.id.as_str(), h.zone), ("a1", Zone::Name));
-        assert_eq!(hit(&t, 40.0, 40.0, 0.0, 0.0, 10.0, 64.0).unwrap().zone, Zone::Body);
-        assert_eq!(hit(&t, 3.0, 40.0, 0.0, 0.0, 10.0, 64.0).unwrap().zone, Zone::EdgeL);
-        assert_eq!(hit(&t, 78.0, 40.0, 0.0, 0.0, 10.0, 64.0).unwrap().zone, Zone::EdgeR);
-        assert_eq!(hit(&t, 90.0, 40.0, 0.0, 0.0, 10.0, 64.0).unwrap().id, "a2");
-        assert_eq!(hit(&t, 30.0, 70.0, 0.0, 0.0, 10.0, 64.0).unwrap().id, "b1");
-        assert!(hit(&t, 150.0, 40.0, 0.0, 0.0, 10.0, 64.0).is_none(), "empty lane");
-        assert!(hit(&t, 30.0, 400.0, 0.0, 0.0, 10.0, 64.0).is_none(), "below the last track");
+        assert_eq!(hit(&t, 40.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::Body);
+        assert_eq!(hit(&t, 3.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::EdgeL);
+        assert_eq!(hit(&t, 78.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::EdgeR);
+        assert_eq!(hit(&t, 90.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().id, "a2");
+        assert_eq!(hit(&t, 30.0, 70.0, 0.0, 0.0, 10.0, &r).unwrap().id, "b1");
+        assert!(hit(&t, 150.0, 40.0, 0.0, 0.0, 10.0, &r).is_none(), "empty lane");
+        assert!(hit(&t, 30.0, 400.0, 0.0, 0.0, 10.0, &r).is_none(), "below the last track");
         // scrolled: 2 beats right, 64 px down: a1 starts left of the view, b1 is the first row.
-        assert_eq!(hit(&t, 5.0, 40.0, 2.0, 64.0, 10.0, 64.0).unwrap().id, "b1");
+        assert_eq!(hit(&t, 5.0, 40.0, 2.0, 64.0, 10.0, &r).unwrap().id, "b1");
         // a tiny clip keeps a body: the edges take at most a third each.
         let mut t2 = tl();
         t2.tracks[0].clips = vec![clip("s", 0.0, 0.6)];
-        assert_eq!(hit(&t2, 3.0, 40.0, 0.0, 0.0, 10.0, 64.0).unwrap().zone, Zone::Body);
+        assert_eq!(hit(&t2, 3.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::Body);
         // a wrapped name (two lines): its name bar is taller, so a press under the first line still moves the clip.
         let head = |id: &str| if id == "a1" { name_head(2) } else { NAME_H };
-        assert_eq!(hit_with(&t, 40.0, 22.0, 0.0, 0.0, 10.0, 64.0, &head).unwrap().zone, Zone::Name);
-        assert_eq!(hit(&t, 40.0, 22.0, 0.0, 0.0, 10.0, 64.0).unwrap().zone, Zone::Body);
+        assert_eq!(hit_with(&t, 40.0, 22.0, 0.0, 0.0, 10.0, &r, &head).unwrap().zone, Zone::Name);
+        assert_eq!(hit(&t, 40.0, 22.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::Body);
     }
 
     #[test]

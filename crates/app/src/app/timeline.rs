@@ -1,5 +1,6 @@
 //! The timeline view: the tracks, clips, ruler, launcher column and the keys and mouse that edit them.
 use super::*;
+use crate::rows::Slot;
 
 // Time selection, clipboard and the insert line: a child module, so it reaches the timeline's own parts.
 #[path = "timeline_edit.rs"]
@@ -61,6 +62,8 @@ pub(super) struct Timeline {
     pub(super) play_from: Option<f64>,
     /// The open right-click menu (timeline_menu.rs).
     pub(super) ctx_menu: Option<timeline_menu::CtxMenu>,
+    /// Tracks whose take lanes show, for this person (main.tsx `takesShown`): hidden until asked for.
+    pub(super) takes_shown: HashSet<String>,
 }
 
 impl Timeline {
@@ -258,8 +261,7 @@ impl Timeline {
         let col = self.launch_first + i;
         let (sc, _) = self.scenes(cx).get(col)?.clone();
         if y < RULER_H { return Some((sc, None)); }
-        let row = ((y - RULER_H + self.view.y_px) / TRACK_H).floor();
-        (row >= 0.0 && (row as usize) < self.data.project.tracks.len()).then(|| (sc, Some(row as usize)))
+        self.track_row(y).map(|r| (sc, Some(r)))
     }
     fn launch_down(&mut self, x: f32, y: f32, cx: &mut Context<Self>) -> bool {
         let Some((scene, row)) = self.launch_at(x, y, cx) else { return false };
@@ -282,8 +284,7 @@ impl Timeline {
         if x < self.view.lanes_x() || y < RULER_H { return None; }
         let beat = self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb;
         let bar = (beat / BEATS_PER_BAR).round().max(0.0) * BEATS_PER_BAR;
-        let row = ((y - RULER_H + self.view.y_px) / TRACK_H).floor();
-        Some((bar, (row >= 0.0 && (row as usize) < self.data.project.tracks.len()).then_some(row as usize)))
+        Some((bar, self.track_row(y)))
     }
     fn launch_move(&mut self, x: f32, y: f32) {
         if let Some(d) = self.launch_drag.as_mut() {
@@ -340,16 +341,22 @@ impl Timeline {
         let doc = self.doc.clone()?;
         let song = doc.read(cx).song.clone();
         let (ox, oy, _, _) = self.area.get();
-        let env = lanes::Env { tl: &self.data.project, song: &song, geo: lanes::Geo::new(self.view.x_beats, self.view.y_px, self.view.ppb, TRACK_H), header_w: self.view.lanes_x(), ruler_h: RULER_H, origin: (ox, oy) };
+        let env = lanes::Env { tl: &self.data.project, song: &song, geo: self.geo(), header_w: self.view.lanes_x(), ruler_h: RULER_H, origin: (ox, oy) };
         Some(self.lanes.update(cx, |l, lcx| f(l, &env, &doc, lcx)))
     }
     fn lane_mods(m: &gpui::Modifiers) -> lanes::Mods { lanes::Mods { shift: m.shift, alt: m.alt, cmd: m.platform } }
     /// A press on a track header: the volume or pan knob starts a drag (double-click resets it, one Undo step).
     fn header_down(&mut self, x: f32, y: f32, dbl: bool, cx: &mut Context<Self>) -> bool {
         let Some(doc) = self.doc.clone() else { return false };
-        let row = ((y - RULER_H + self.view.y_px) / TRACK_H).floor();
-        let Some(t) = (row >= 0.0).then(|| self.data.project.tracks.get(row as usize)).flatten() else { return false };
-        let top = RULER_H + row * TRACK_H - self.view.y_px;
+        let Some(row) = self.track_row(y) else { return false };
+        let t = &self.data.project.tracks[row];
+        let top = self.row_top(row);
+        // The fold arrow before the name of a track with takes.
+        if !t.lanes.is_empty() && x < 20.0 && y >= top + 6.0 && y < top + 26.0 {
+            let id = t.id.clone();
+            self.toggle_takes(&id, cx);
+            return true;
+        }
         let (vol, pan) = draw::header_knobs(0.0, top);
         let inside = |r: (f32, f32, f32, f32)| x >= r.0 && x < r.0 + r.2 + 40.0 && y >= r.1 && y < r.1 + r.3;
         let is_pan = if inside(pan) { true } else if inside(vol) { false } else { return false };
@@ -434,7 +441,7 @@ impl Timeline {
             grab_start: d.grab_start,
             grab_len: d.grab_len,
             raw_beats: (d.cur.0 - d.start.0) as f64 / ppb,
-            raw_tracks: ((d.cur.1 - d.start.1) / TRACK_H).round() as isize,
+            raw_tracks: self.data.rows.moved(d.hit.track, d.start.1 - RULER_H + self.view.y_px, d.cur.1 - d.start.1),
             step: d.snap.then(|| edit::grid_step(ppb)),
             marks,
             mark_tol: edit::MARK_PX as f64 / ppb,
@@ -463,7 +470,8 @@ impl Timeline {
         }
         if save.is_some() { self.behind.save = save; }
         self.behind.what = what.clone();
-        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone());
+        self.takes_shown.retain(|id| tl.tracks.iter().any(|t| &t.id == id && !t.lanes.is_empty()));
+        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown);
         data.samples = self.data.samples.clone(); // the files' samples stay: an edit doesn't change them
         self.data = Arc::new(data);
         *self.shared.status.lock().unwrap() = match saved_here {
@@ -625,7 +633,7 @@ impl Timeline {
         let ppb = self.view.ppb;
         let (ax, ay) = (x - self.view.lanes_x(), y - RULER_H);
         let heads = self.data.heads.lock().unwrap().clone();
-        let hit = edit::hit_with(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, ppb, TRACK_H, &|id| heads.get(id).copied().unwrap_or(edit::NAME_H));
+        let hit = edit::hit_with(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, ppb, &self.data.rows, &|id| heads.get(id).copied().unwrap_or(edit::NAME_H));
         let Some(h) = hit else {
             if !shift {
                 self.sel.clear();
@@ -714,17 +722,23 @@ impl Timeline {
             if x < self.view.lanes_x() { return Over::Nothing; }
             return Over::Ruler { tick: (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0) * project::PPQ };
         }
-        let row = ((y - RULER_H + self.view.y_px) / TRACK_H).floor();
-        let Some(t) = (row >= 0.0).then(|| self.data.project.tracks.get(row as usize)).flatten() else { return Over::Nothing };
+        let Some(slot) = self.slot_at(y) else { return Over::Nothing };
+        let row = slot.track();
+        let t = &self.data.project.tracks[row];
+        if let Slot::Lane(_, k) = slot {
+            let l = &t.lanes[k];
+            let by = if l.by.is_empty() { String::new() } else { format!(" by {}", l.by) };
+            return Over::Said(format!("Take “{}”{by} on {}: the lit parts play on the track · U hides the takes", l.name, t.name));
+        }
         if x < HEADER_W {
-            let top = RULER_H + row * TRACK_H - self.view.y_px;
+            let top = self.row_top(row);
             let (vol, pan) = draw::header_knobs(0.0, top);
             let inside = |r: (f32, f32, f32, f32)| x >= r.0 && x < r.0 + r.2 + 40.0 && y >= r.1 && y < r.1 + r.3;
             let knob = if inside(pan) { Some(true) } else if inside(vol) { Some(false) } else { None };
             return Over::Header { name: t.name.clone(), knob };
         }
         let (ax, ay) = (x - self.view.lanes_x(), y - RULER_H);
-        let clip = edit::hit(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, self.view.ppb, TRACK_H);
+        let clip = edit::hit(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, self.view.ppb, &self.data.rows);
         let clip_over = |h: &Hit| {
             let c = &self.data.project.tracks[h.track].clips[h.clip];
             let sc = song.clips.iter().find(|x| x.id == h.id);
@@ -733,7 +747,7 @@ impl Timeline {
         };
         if let Some(h) = clip.as_ref().filter(|h| h.zone != Zone::Body) { return clip_over(h); }
         let (ox, oy, _, _) = self.area.get();
-        let env = lanes::Env { tl: &self.data.project, song, geo: lanes::Geo::new(self.view.x_beats, self.view.y_px, self.view.ppb, TRACK_H), header_w: self.view.lanes_x(), ruler_h: RULER_H, origin: (ox, oy) };
+        let env = lanes::Env { tl: &self.data.project, song, geo: self.geo(), header_w: self.view.lanes_x(), ruler_h: RULER_H, origin: (ox, oy) };
         if let Some(w) = self.lanes.read(cx).words(&env, x, y) { return Over::Said(w); }
         match clip { Some(h) => clip_over(&h), None => Over::Lane }
     }
@@ -783,9 +797,8 @@ impl Timeline {
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
             let (ox, oy, _, ah) = self.area.get();
-            let env = lanes::Env { tl: &self.data.project, song: &song, geo: lanes::Geo::new(self.view.x_beats, self.view.y_px, self.view.ppb, TRACK_H), header_w: self.view.lanes_x(), ruler_h: RULER_H, origin: (ox, oy) };
-            let first = (self.view.y_px / TRACK_H).floor().max(0.0) as usize;
-            ov.lanes = self.lanes.read(cx).frame(&env, first..first + ((ah / TRACK_H).ceil() as usize + 2));
+            let env = lanes::Env { tl: &self.data.project, song: &song, geo: self.geo(), header_w: self.view.lanes_x(), ruler_h: RULER_H, origin: (ox, oy) };
+            ov.lanes = self.lanes.read(cx).frame(&env, self.data.rows.visible(self.view.y_px, self.view.y_px + ah));
         }
         if let Some(d) = self.drag.as_ref().filter(|d| d.moved && !matches!(d.hit.zone, Zone::Body)) {
             let spec = self.spec(d, cx);
@@ -794,9 +807,33 @@ impl Timeline {
         }
         ov
     }
-    fn total_h(&self) -> f32 {
-        self.data.project.tracks.len() as f32 * TRACK_H
+    fn total_h(&self) -> f32 { self.data.rows.total() }
+    /// Shows or hides a track's take lanes (its header's arrow, U, the header's menu): the rows are laid out again.
+    pub(super) fn toggle_takes(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.data.project.tracks.iter().any(|t| t.id == id && !t.lanes.is_empty()) { return; }
+        if !self.takes_shown.remove(id) { self.takes_shown.insert(id.to_string()); }
+        let d = &self.data;
+        let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown);
+        data.samples = d.samples.clone();
+        self.data = Arc::new(data);
+        cx.notify();
     }
+    /// U: the selected track's takes, else those of the first selected clip's track.
+    fn show_takes(&mut self, cx: &mut Context<Self>) {
+        let picked = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone());
+        let id = picked.or_else(|| self.data.project.tracks.iter().find(|t| t.clips.iter().any(|c| self.sel.contains(&c.id))).map(|t| t.id.clone()));
+        match id {
+            Some(id) if self.data.project.tracks.iter().any(|t| t.id == id && !t.lanes.is_empty()) => self.toggle_takes(&id, cx),
+            _ => *self.shared.status.lock().unwrap() = "Show Takes: select a track with takes".into(),
+        }
+    }
+    /// What a canvas y is over: a track's row or one of its take lanes.
+    pub(super) fn slot_at(&self, y: f32) -> Option<Slot> { if y < RULER_H { None } else { self.data.rows.at(y - RULER_H + self.view.y_px) } }
+    /// The track whose own row is under a canvas y (a take lane is not).
+    pub(super) fn track_row(&self, y: f32) -> Option<usize> { match self.slot_at(y)? { Slot::Track(t) => Some(t), Slot::Lane(..) => None } }
+    /// A track row's top in the canvas.
+    pub(super) fn row_top(&self, ti: usize) -> f32 { RULER_H + self.data.rows.top(ti) - self.view.y_px }
+    pub(super) fn geo(&self) -> lanes::Geo { lanes::Geo::new(self.view.x_beats, self.view.y_px, self.view.ppb, self.data.rows.clone()) }
     /// `h` is the canvas's height (ruler included).
     fn clamp(&mut self, h: f32) {
         let max_y = (self.total_h() - (h - RULER_H)).max(0.0);
@@ -912,6 +949,7 @@ impl Render for Timeline {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &commands::NextCut, _, cx| { this.go_to_cut(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::ShowTakes, _, cx| this.show_takes(cx)))
             .on_action(cx.listener(|this, _: &commands::PreviousCut, _, cx| { this.go_to_cut(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Split, _, cx| { if !this.split(cx) { this.split_at_playhead(cx); } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Cut, _, cx| { this.cut(cx); cx.notify() }))

@@ -1,5 +1,5 @@
 //! Scripted 10 s of continuous scroll + zoom, then a one-line-per-metric report.
-use super::{BEATS_PER_BAR, Data, HEADER_W, RULER_H, TOOLBAR_H, TRACK_H, View, ZOOM_NOTCH, draw, rss};
+use super::{BEATS_PER_BAR, Data, HEADER_W, RULER_H, TOOLBAR_H, View, ZOOM_NOTCH, draw, rss};
 use std::time::{Duration, Instant};
 
 const RUN: f64 = 10.0;
@@ -34,7 +34,7 @@ impl Bench {
         let ppb = 12.0 * ZOOM_NOTCH.powf(e);
         let aw = (vw - HEADER_W) as f64;
         let centre = tri(t / 5.0) * data.end_beats;
-        let max_y = (data.project.tracks.len() as f32 * TRACK_H - (vh - TOOLBAR_H - RULER_H)).max(0.0);
+        let max_y = (data.rows.total() - (vh - TOOLBAR_H - RULER_H)).max(0.0);
         Some(View {
             x_beats: centre - aw / 2.0 / ppb,
             y_px: tri(t / 10.0) as f32 * max_y,
