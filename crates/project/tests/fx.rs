@@ -6,7 +6,8 @@ use togeda_project::edit::{Editor, Env, NewFx, RackFields};
 use togeda_project::types::Track;
 
 const KICK: &str = "9@16607850090080060497";
-const VOX: &str = "51@16607850090080060497";
+/// The Vox track's id, read from the fixture: gpui-mac.yml makes the fixtures again, with new peer ids.
+static VOX: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| open(1).song().tracks.iter().find(|t| t.name == "Vox").unwrap().id.clone());
 
 fn open(peer: u64) -> Editor {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/mix.togeda");
@@ -21,29 +22,29 @@ fn plug(key: &str, inst: bool) -> NewFx { NewFx { key: key.into(), plugin: forma
 #[test]
 fn add_goes_last_and_an_instrument_first() {
     let mut ed = open(1);
-    ed.tx("Add Plug-in", |e| e.add_fx(VOX, &plug("rev", false), true));
-    assert_eq!(keys(&ed, VOX), ["51eq", "51comp", "51lim", "rev"]);
-    let s = track(&ed, VOX).fx.into_iter().find(|s| s.key == "rev").unwrap();
+    ed.tx("Add Plug-in", |e| e.add_fx(&VOX, &plug("rev", false), true));
+    assert_eq!(keys(&ed, &VOX), ["51eq", "51comp", "51lim", "rev"]);
+    let s = track(&ed, &VOX).fx.into_iter().find(|s| s.key == "rev").unwrap();
     assert_eq!((s.plugin.as_str(), s.name.as_str(), s.vendor.as_str(), s.format.as_str(), s.bypass, s.by.as_str()), ("AU:rev", "REV", "Apple", "AU", false, "u1"));
-    ed.add_fx(VOX, &plug("synth", true), true);
-    assert_eq!(keys(&ed, VOX)[0], "synth");
-    assert!(track(&ed, VOX).fx[0].inst);
+    ed.add_fx(&VOX, &plug("synth", true), true);
+    assert_eq!(keys(&ed, &VOX)[0], "synth");
+    assert!(track(&ed, &VOX).fx[0].inst);
     ed.undo();
     ed.undo();
-    assert_eq!(keys(&ed, VOX), ["51eq", "51comp", "51lim"]);
+    assert_eq!(keys(&ed, &VOX), ["51eq", "51comp", "51lim"]);
 }
 
 #[test]
 fn bypass_fold_and_param() {
     let mut ed = open(1);
-    ed.set_fx_bypass(VOX, "51comp", true);
-    ed.set_fx_folded(VOX, "51eq", true);
-    ed.set_fx_param(VOX, "51lim", "gain", 0.75, true);
-    let t = track(&ed, VOX);
+    ed.set_fx_bypass(&VOX, "51comp", true);
+    ed.set_fx_folded(&VOX, "51eq", true);
+    ed.set_fx_param(&VOX, "51lim", "gain", 0.75, true);
+    let t = track(&ed, &VOX);
     assert!(t.fx[1].bypass && t.fx[0].folded && !t.fx[2].bypass);
     assert_eq!(t.fx[2].params.get("gain"), Some(&0.75));
-    ed.set_fx_folded(VOX, "51eq", false);
-    assert!(!track(&ed, VOX).fx[0].folded);
+    ed.set_fx_folded(&VOX, "51eq", false);
+    assert!(!track(&ed, &VOX).fx[0].folded);
 }
 
 #[test]
@@ -63,25 +64,25 @@ fn place_moves_a_slot_into_and_out_of_a_rack() {
     assert_eq!(keys(&ed, KICK), ["9@lim", "9@eq", "9@comp"]);
     ed.move_rack(KICK, "68ITZswU-DBlgqaw", -1);
     assert_eq!(keys(&ed, KICK), ["9@eq", "9@comp", "9@lim"]);
-    ed.place_fx(VOX, "51lim", 0, true);
-    assert_eq!(keys(&ed, VOX), ["51lim", "51eq", "51comp"]);
+    ed.place_fx(&VOX, "51lim", 0, true);
+    assert_eq!(keys(&ed, &VOX), ["51lim", "51eq", "51comp"]);
 }
 
 #[test]
 fn group_ungroup_and_rack_fields() {
     let mut ed = open(1);
-    let id = ed.group_fx(VOX, &["51lim".into(), "51eq".into()]).unwrap();
-    let t = track(&ed, VOX);
-    assert_eq!(keys(&ed, VOX), ["51eq", "51lim", "51comp"]);
+    let id = ed.group_fx(&VOX, &["51lim".into(), "51eq".into()]).unwrap();
+    let t = track(&ed, &VOX);
+    assert_eq!(keys(&ed, &VOX), ["51eq", "51lim", "51comp"]);
     assert_eq!(t.racks.len(), 1);
     assert_eq!((t.racks[0].id.as_str(), t.racks[0].name.as_str()), (id.as_str(), "Rack"));
-    ed.set_rack(VOX, &id, RackFields { name: Some(" Vocal Chain ".into()), bypass: Some(true), folded: Some(true), show_macros: Some(true), macro_count: Some(12), ..Default::default() });
-    let r = track(&ed, VOX).racks[0].clone();
+    ed.set_rack(&VOX, &id, RackFields { name: Some(" Vocal Chain ".into()), bypass: Some(true), folded: Some(true), show_macros: Some(true), macro_count: Some(12), ..Default::default() });
+    let r = track(&ed, &VOX).racks[0].clone();
     assert_eq!((r.name.as_str(), r.bypass, r.folded, r.show_macros, r.macro_count), ("Vocal Chain", true, true, true, 8));
-    ed.ungroup_fx(VOX, &id);
-    let t = track(&ed, VOX);
+    ed.ungroup_fx(&VOX, &id);
+    let t = track(&ed, &VOX);
     assert!(t.racks.is_empty() && t.fx.iter().all(|s| s.rack.is_none()));
-    assert_eq!(keys(&ed, VOX), ["51eq", "51lim", "51comp"]);
+    assert_eq!(keys(&ed, &VOX), ["51eq", "51lim", "51comp"]);
 }
 
 #[test]
@@ -103,8 +104,8 @@ fn delete_units_and_a_rack_with_its_plugins() {
     assert!(t.racks.is_empty());
     ed.undo();
     assert_eq!(keys(&ed, KICK), ["9@eq", "9@comp", "9@lim"]);
-    ed.remove_units(VOX, &["51comp".into()]);
-    assert_eq!(keys(&ed, VOX), ["51eq", "51lim"]);
+    ed.remove_units(&VOX, &["51comp".into()]);
+    assert_eq!(keys(&ed, &VOX), ["51eq", "51lim"]);
 }
 
 #[test]
@@ -133,13 +134,13 @@ fn macros_map_once_and_take_the_value() {
 fn two_people_reorder_and_bypass_merge() {
     let mut a = open(1);
     let mut b = open(2);
-    a.place_unit(VOX, "51lim", 0);
-    b.set_fx_bypass(VOX, "51lim", true);
+    a.place_unit(&VOX, "51lim", 0);
+    b.set_fx_bypass(&VOX, "51lim", true);
     a.import(&b.export_snapshot()).unwrap();
     b.import(&a.export_snapshot()).unwrap();
     for e in [&a, &b] {
-        assert_eq!(keys(e, VOX), ["51lim", "51eq", "51comp"]);
-        assert!(track(e, VOX).fx[0].bypass);
+        assert_eq!(keys(e, &VOX), ["51lim", "51eq", "51comp"]);
+        assert!(track(e, &VOX).fx[0].bypass);
     }
 }
 
@@ -147,9 +148,9 @@ fn two_people_reorder_and_bypass_merge() {
 fn a_protected_track_refuses() {
     let mut ed = open(1);
     ed.set_protected(&[VOX.to_string()], true, "Anna");
-    assert!(!ed.add_fx(VOX, &plug("x", false), true));
-    ed.set_fx_bypass(VOX, "51eq", true);
-    assert!(!track(&ed, VOX).fx[0].bypass);
+    assert!(!ed.add_fx(&VOX, &plug("x", false), true));
+    ed.set_fx_bypass(&VOX, "51eq", true);
+    assert!(!track(&ed, &VOX).fx[0].bypass);
     assert!(ed.refused.is_some());
 }
 
@@ -157,11 +158,11 @@ fn a_protected_track_refuses() {
 fn a_knob_drag_is_one_undo_step() {
     let mut ed = open(1);
     // The live part of a drag changes nothing in the project; the end writes the value once.
-    ed.set_fx_param(VOX, "51lim", "gain", 0.75, true);
-    ed.set_fx_param(VOX, "51lim", "gain", 0.75, true); // the same value again writes nothing
-    assert_eq!(track(&ed, VOX).fx[2].params.get("gain"), Some(&0.75));
+    ed.set_fx_param(&VOX, "51lim", "gain", 0.75, true);
+    ed.set_fx_param(&VOX, "51lim", "gain", 0.75, true); // the same value again writes nothing
+    assert_eq!(track(&ed, &VOX).fx[2].params.get("gain"), Some(&0.75));
     ed.undo();
-    assert_eq!(track(&ed, VOX).fx[2].params.get("gain"), None, "one undo takes the whole drag back");
+    assert_eq!(track(&ed, &VOX).fx[2].params.get("gain"), None, "one undo takes the whole drag back");
 }
 
 // ---------- presets and macro values (edit/presets.rs) ----------
@@ -181,10 +182,10 @@ fn a_rack_preset_loads_as_a_new_rack_with_its_macros_in_one_step() {
     // The JSON is the web's body (peer.rs reads it back from a project's `preset`).
     let j = serde_json::to_value(&body).unwrap();
     assert!(j["rack"]["showMacros"].is_boolean() && j["slots"][0]["look"].is_object());
-    let before = keys(&ed, VOX);
+    let before = keys(&ed, &VOX);
     let pref = serde_json::json!({"id": "p1", "name": "Punch", "by": "u1", "base": body});
-    let unit = ed.tx("Load Preset Punch", |e| e.place_preset(VOX, &body, 1, None, Some(&pref))).unwrap();
-    let t = track(&ed, VOX);
+    let unit = ed.tx("Load Preset Punch", |e| e.place_preset(&VOX, &body, 1, None, Some(&pref))).unwrap();
+    let t = track(&ed, &VOX);
     assert_eq!(t.fx.len(), before.len() + 2);
     assert!(unit.starts_with("rack:"));
     let rack = t.racks.iter().find(|x| format!("rack:{}", x.id) == unit).unwrap();
@@ -198,29 +199,29 @@ fn a_rack_preset_loads_as_a_new_rack_with_its_macros_in_one_step() {
     assert_eq!(t.fx[0].key, "51eq");
     assert!(t.fx[1].rack.is_some() && t.fx[2].rack.is_some() && t.fx[3].key == "51comp");
     ed.undo();
-    assert_eq!(keys(&ed, VOX), before);
-    assert!(track(&ed, VOX).racks.is_empty());
+    assert_eq!(keys(&ed, &VOX), before);
+    assert!(track(&ed, &VOX).racks.is_empty());
 }
 
 #[test]
 fn a_plugin_preset_replaces_a_slot_and_the_same_plugin_keeps_its_key() {
     let mut ed = open(1);
-    let mut body = preset_of(&track(&ed, VOX), "51comp").unwrap();
+    let mut body = preset_of(&track(&ed, &VOX), "51comp").unwrap();
     body.slots[0].sh = Some(SH.into());
     body.slots[0].params.insert("attack".into(), 0.25);
     // A different plug-in's preset swaps the slot (new key) and keeps its place.
     let mut other = body.clone();
     other.slots[0].plugin = "AU:other".into();
-    let k = ed.tx("Load", |e| e.place_preset(VOX, &other, 1, Some("51comp"), None)).unwrap();
-    assert_eq!(keys(&ed, VOX).len(), 3);
-    assert_eq!(keys(&ed, VOX)[1], k);
+    let k = ed.tx("Load", |e| e.place_preset(&VOX, &other, 1, Some("51comp"), None)).unwrap();
+    assert_eq!(keys(&ed, &VOX).len(), 3);
+    assert_eq!(keys(&ed, &VOX)[1], k);
     // The comp's own plug-in replaces it with a new key (nothing to take over in place)...
-    let again = ed.tx("Load", |e| e.place_preset(VOX, &body, 1, Some(&k), None)).unwrap();
+    let again = ed.tx("Load", |e| e.place_preset(&VOX, &body, 1, Some(&k), None)).unwrap();
     assert_ne!(again, k);
     // ...and the same plug-in with settings goes in place.
-    let k2 = ed.tx("Load", |e| e.place_preset(VOX, &body, 1, Some(&again), None)).unwrap();
+    let k2 = ed.tx("Load", |e| e.place_preset(&VOX, &body, 1, Some(&again), None)).unwrap();
     assert_eq!(k2, again, "same plug-in: same key");
-    let s = track(&ed, VOX).fx.into_iter().find(|s| s.key == k2).unwrap();
+    let s = track(&ed, &VOX).fx.into_iter().find(|s| s.key == k2).unwrap();
     assert_eq!((s.state_hash.as_deref(), s.params.get("attack")), (Some(SH), Some(&0.25)));
 }
 
@@ -281,15 +282,15 @@ fn turning_a_macro_moves_what_it_maps_in_one_undo_step() {
 fn a_window_read_writes_the_hash_and_moved_values_once() {
     use std::collections::BTreeMap;
     let mut ed = open(1);
-    ed.set_fx_param(VOX, "51lim", "gain", 0.25, true);
-    let plugin = track(&ed, VOX).fx.iter().find(|s| s.key == "51lim").unwrap().plugin.clone();
+    ed.set_fx_param(&VOX, "51lim", "gain", 0.25, true);
+    let plugin = track(&ed, &VOX).fx.iter().find(|s| s.key == "51lim").unwrap().plugin.clone();
     let hash = "a".repeat(64);
     let info = serde_json::json!([{"id": "gain", "name": "Gain", "unit": "dB", "text": "3 dB"}]);
     let moved = BTreeMap::from([("gain".to_string(), 0.75), ("never_kept".to_string(), 0.5)]);
-    assert!(ed.tx("Omni: settings", |e| e.set_fx_state(VOX, "51lim", &plugin, Some(&hash), &info, &moved)));
-    let s = track(&ed, VOX).fx.into_iter().find(|s| s.key == "51lim").unwrap();
+    assert!(ed.tx("Omni: settings", |e| e.set_fx_state(&VOX, "51lim", &plugin, Some(&hash), &info, &moved)));
+    let s = track(&ed, &VOX).fx.into_iter().find(|s| s.key == "51lim").unwrap();
     assert_eq!((s.state_hash.as_deref(), s.params.get("gain"), s.params.contains_key("never_kept"), s.info.as_ref()), (Some(hash.as_str()), Some(&0.75), false, Some(&info)));
     // The same read again changes nothing; another plug-in's slot is left alone.
-    assert!(!ed.tx("again", |e| e.set_fx_state(VOX, "51lim", &plugin, Some(&hash), &info, &BTreeMap::new())));
-    assert!(!ed.set_fx_state(VOX, "51lim", "AU:other", Some(&"b".repeat(64)), &info, &moved));
+    assert!(!ed.tx("again", |e| e.set_fx_state(&VOX, "51lim", &plugin, Some(&hash), &info, &BTreeMap::new())));
+    assert!(!ed.set_fx_state(&VOX, "51lim", "AU:other", Some(&"b".repeat(64)), &info, &moved));
 }
