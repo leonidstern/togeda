@@ -25,6 +25,7 @@ tempfile = "3"
 
 [dependencies]
 anyhow = "1"
+unicode-segmentation = "1"
 project = { path = "../project", package = "togeda-project" }
 applink = { path = "../applink", package = "togeda-applink" }
 snapshot = { path = "../snapshot", package = "togeda-snapshot" }
