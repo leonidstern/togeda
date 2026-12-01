@@ -151,6 +151,23 @@ void Snapshot::prepare() {
     std::stable_sort(ctrls.begin(), ctrls.end(), [](const CtrlPlay& a, const CtrlPlay& b) {
         return a.track != b.track ? a.track < b.track : a.frame < b.frame;
     });
+    // The clips by time (renderClips).
+    clipFirst.resize(tracks.size() + 1);
+    for (std::size_t t = 0; t <= tracks.size(); ++t)
+        clipFirst[t] = uint32_t(std::lower_bound(clips.begin(), clips.end(), int(t), [](const ClipPlay& c, int track) { return c.track < track; }) - clips.begin());
+    clipByStart.resize(clips.size());
+    for (std::size_t k = 0; k < clips.size(); ++k) clipByStart[k] = uint32_t(k);
+    std::stable_sort(clipByStart.begin(), clipByStart.end(), [&](uint32_t a, uint32_t b) {
+        return clips[a].track != clips[b].track ? clips[a].track < clips[b].track : clips[a].start < clips[b].start;
+    });
+    clipStart.resize(clips.size());
+    clipEndMax.resize(clips.size());
+    for (std::size_t k = 0; k < clips.size(); ++k) {
+        const ClipPlay& c = clips[clipByStart[k]];
+        const int64_t end = c.start + c.length;
+        clipStart[k] = c.start;
+        clipEndMax[k] = k > 0 && clips[clipByStart[k - 1]].track == c.track ? std::max(clipEndMax[k - 1], end) : end;
+    }
     noteEndMax.resize(notes.size());
     for (std::size_t k = 0; k < notes.size(); ++k) {
         const int64_t end = notes[k].start + notes[k].length;
@@ -271,7 +288,7 @@ void renderNotes(const Snapshot& s, int t, int64_t pos, int frames, float* tl, f
     }
 }
 
-// Clips of track t from clip index ci (the track's first) into tl/tr.
+// Clips of track t into tl/tr.
 //
 // Each clip works in passes over its frames in the block, each a straight
 // loop the compiler can vectorize (Wasm SIMD, -msimd128): its gain per frame
@@ -279,7 +296,7 @@ void renderNotes(const Snapshot& s, int t, int64_t pos, int frames, float* tl, f
 // (clips above hide it), its samples, then one multiply-add. The per-sample
 // version branched on all of these for every frame (Ardour comparison
 // 2026-10-29: 5.5x a plain mix loop).
-void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int frames, float* tl, float* tr) DAW_NONBLOCKING {
+void renderClips(const Snapshot& s, int t, int64_t pos, int frames, float* tl, float* tr) DAW_NONBLOCKING {
     constexpr int N = Player::kMaxBlock;
     uint8_t covered[N];  // 1: a clip above hides this frame
     uint8_t crossed[N];  // crossfade edges heard at this frame so far
@@ -289,8 +306,34 @@ void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int fram
     std::fill(crossed, crossed + frames, uint8_t(0));
     int open = frames;  // frames no clip hides yet
     const int64_t blockEnd = pos + frames;
-    for (; ci < s.clips.size() && s.clips[ci].track == t && open > 0; ++ci) {
-        const ClipPlay& c = s.clips[ci];
+    // The clips that play in this block, top first (their order in s.clips): from the index by time (Snapshot
+    // clipFirst and on), else, when prepare() hasn't made it or more than kHits play here, every clip of the track.
+    constexpr int kHits = 64;
+    uint32_t hits[kHits];
+    int nHits = -1;
+    std::size_t c0 = 0, c1 = 0;
+    if (t >= 0 && std::size_t(t) + 1 < s.clipFirst.size() && s.clipByStart.size() == s.clips.size()) {
+        c0 = s.clipFirst[std::size_t(t)], c1 = s.clipFirst[std::size_t(t) + 1];
+        const int64_t* st = s.clipStart.data();
+        const int64_t* em = s.clipEndMax.data();
+        const std::size_t b = std::size_t(std::lower_bound(st + c0, st + c1, blockEnd) - st);  // starts before the block ends
+        std::size_t a = std::size_t(std::upper_bound(em + c0, em + b, pos) - em);  // a clip up to here ends after the block starts
+        nHits = 0;
+        for (; a < b; ++a) {
+            const uint32_t k = s.clipByStart[a];
+            if (s.clips[k].start + s.clips[k].length <= pos) continue;
+            if (nHits == kHits) { nHits = -1; break; }
+            int j = nHits++;
+            for (; j > 0 && hits[j - 1] > k; --j) hits[j] = hits[j - 1];
+            hits[j] = k;
+        }
+    } else {
+        c0 = std::size_t(std::lower_bound(s.clips.begin(), s.clips.end(), t, [](const ClipPlay& c, int track) { return c.track < track; }) - s.clips.begin());
+        for (c1 = c0; c1 < s.clips.size() && s.clips[c1].track == t; ++c1) {}
+    }
+    for (std::size_t k = 0; open > 0; ++k) {
+        if (k >= (nHits >= 0 ? std::size_t(nHits) : c1 - c0)) break;
+        const ClipPlay& c = s.clips[nHits >= 0 ? hits[k] : c0 + k];
         const int64_t lo = std::max(pos, c.start);
         const int64_t hi = std::min(blockEnd, c.start + c.length);
         if (lo >= hi) continue;
@@ -411,9 +454,7 @@ uint32_t Player::takeDiskMisses() { return gDiskMisses.exchange(0, std::memory_o
 
 void Player::renderDry(const Snapshot& s, int track, int64_t pos, float* outL, float* outR, int frames) DAW_NONBLOCKING {
     frames = std::clamp(frames, 0, kMaxBlock);
-    const auto first = std::lower_bound(s.clips.begin(), s.clips.end(), track,
-                                        [](const ClipPlay& c, int t) { return c.track < t; });
-    renderClips(s, track, std::size_t(first - s.clips.begin()), pos, frames, outL, outR);
+    renderClips(s, track, pos, frames, outL, outR);
 }
 
 namespace {
@@ -521,12 +562,6 @@ void smoothGains(Gains& g, TrackSmooth& sm, bool automated, float alpha, int fra
     g.dr = (er - sm.r) / float(frames);
     sm.l = el;
     sm.r = er;
-}
-
-std::size_t firstClip(const Snapshot& s, int track) {
-    const auto first = std::lower_bound(s.clips.begin(), s.clips.end(), track,
-                                        [](const ClipPlay& c, int t) { return c.track < t; });
-    return std::size_t(first - s.clips.begin());
 }
 
 void set(TrackSet& set, int t) { set[std::size_t(t) / 64] |= uint64_t(1) << (t % 64); }
@@ -777,7 +812,7 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
             std::copy(e + extOffset, e + extOffset + frames, tl);
             std::copy(e + kMaxBlock + extOffset, e + kMaxBlock + extOffset + frames, tr);
         } else {
-            renderClips(s, t, firstClip(s, t), pos, frames, tl, tr);
+            renderClips(s, t, pos, frames, tl, tr);
             if (s.receives[std::size_t(t)])
                 for (int i = 0; i < frames; ++i) {
                     tl[i] += rb.left(t)[i];
@@ -821,7 +856,7 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
         std::fill(outL, outL + frames, 0.0f);
         std::fill(outR, outR + frames, 0.0f);
     } else {
-        renderClips(s, target, firstClip(s, target), pos, frames, outL, outR);
+        renderClips(s, target, pos, frames, outL, outR);
     }
     if (buffered(target))  // a return a send dragged up from zero reaches it too (live)
         for (int i = 0; i < frames; ++i) {
