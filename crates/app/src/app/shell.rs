@@ -89,6 +89,12 @@ impl Shell {
                 super::timeline::ToolbarEvent::Side(tab) => side.update(cx, |s, cx| s.show(tab, cx)),
             }).detach();
         }
+        // The sign-in page's togeda-bridge://auth link, when the system hands it to this program, goes on to the
+        // app's sign-in over the window's connection.
+        let shared = timeline.read(cx).shared.clone();
+        cx.set_global(crate::panels::share::SignInLink(Arc::new(move |url| {
+            if let Some(l) = shared.live.lock().unwrap().clone() { let _ = l.client.send(&applink::ClientMsg::SignInBack { url }); }
+        })));
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
         Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, info, audio: None, sheet: None, export_cancel: None, opened: std::time::Instant::now(), loader_done: false }
@@ -152,6 +158,19 @@ impl Shell {
         let Some(doc) = self.doc.clone() else { return };
         let v = cx.new(|cx| crate::panels::settings::SettingsSheet::new(doc, true, cx));
         cx.subscribe_in(&v, window, |this, _, _: &crate::panels::settings::SettingsEvent, window, cx| this.close_sheet(window, cx)).detach();
+        self.sheet = Some(v.into());
+        cx.notify();
+    }
+    /// File › Share…: sign in, Put Online and Share, or the online project's people and link (panels/share.rs).
+    fn open_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::panels::share::{ShareEvent, ShareSheet};
+        let Some(doc) = self.doc.clone() else { return };
+        if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
+        let tl = self.timeline.clone();
+        let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
+        let v = cx.new(|cx| ShareSheet::new(doc, live, cx));
+        cx.subscribe_in(&v, window, |this, _, _: &ShareEvent, window, cx| this.close_sheet(window, cx)).detach();
+        window.focus(&v.read(cx).focus_handle().clone(), cx);
         self.sheet = Some(v.into());
         cx.notify();
     }
@@ -376,6 +395,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| this.timeline.update(cx, |t, cx| t.undo(true, cx))))
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Export, window, cx| this.open_export(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::Share, window, cx| this.open_share(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ProjectSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))

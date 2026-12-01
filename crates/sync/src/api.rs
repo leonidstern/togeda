@@ -385,6 +385,23 @@ impl Api {
         self.json(Method::POST, "/v1/projects", Some(serde_json::to_value(new).unwrap()), None).await
     }
 
+    /// Invites `email` as "editor" or "commenter": "added" (they have an
+    /// account and can open it now) or "invited" (they join when they sign in
+    /// with that address).
+    pub async fn invite(&self, id: &str, email: &str, role: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        struct R {
+            status: String,
+        }
+        let r: R = self.json(Method::POST, &format!("/v1/projects/{id}/members"), Some(serde_json::json!({ "email": email, "role": role })), Some(id)).await?;
+        Ok(r.status)
+    }
+
+    /// The project link's mode: "off", "view", "comment" or "edit" (owner only).
+    pub async fn set_link_mode(&self, id: &str, mode: &str) -> Result<()> {
+        self.nothing(Method::PUT, &format!("/v1/projects/{id}/link"), Some(serde_json::json!({ "mode": mode })), Some(id)).await
+    }
+
     pub async fn rename_project(&self, id: &str, name: &str) -> Result<()> {
         self.nothing(Method::PATCH, &format!("/v1/projects/{id}"), Some(serde_json::json!({ "name": name })), Some(id)).await
     }

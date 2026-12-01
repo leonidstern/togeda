@@ -6,6 +6,7 @@
 //!   reconnection; the socket is a [`Transport`] so tests swap it.
 //! * [`Api`]: the REST calls the editor needs first, typed.
 //! * [`Outbox`]: api calls made offline, sent later in order.
+//! * [`Edge`]: one original sent to the media edge with an upload claim.
 //!
 //! Wire constants and frames come from `togeda-wire` (`crates/wire`), the one
 //! definition the services use too.
@@ -23,6 +24,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod edge;
 pub mod error;
 pub mod outbox;
 pub mod relay;
@@ -33,6 +35,7 @@ pub mod ws;
 
 pub use api::{Api, ProjectFilter};
 pub use auth::{Credentials, StaticToken, TokenSource};
+pub use edge::Edge;
 pub use error::{Error, Result};
 pub use outbox::Outbox;
 pub use relay::{Event, NetState, RelayClient, RelayOptions, Status};
