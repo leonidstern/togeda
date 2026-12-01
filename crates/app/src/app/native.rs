@@ -47,7 +47,7 @@ enum Then {
 struct Sender(Tx);
 impl Global for Sender {}
 
-/// File › Close Window (Cmd+W while the window has no tabs): the save question, then the window goes; the app keeps
+/// File › Close Window (Cmd+Shift+W, or Cmd+W on the last tab): the save question, then the window goes; the app keeps
 /// running, and Window › Togeda (Cmd+0) or a click on the Dock icon opens the last project again.
 pub fn close_window(cx: &mut App) {
     if let Some(s) = cx.try_global::<Sender>() { let _ = s.0.send(Req::CloseWindow); }
@@ -66,12 +66,21 @@ pub fn reopen_closed(cx: &mut App) {
 struct OpenProject {
     path: Option<PathBuf>,
     doc: Option<Entity<Doc>>,
+    all: Vec<Entity<Doc>>,
 }
 impl Global for OpenProject {}
 
-/// The window's project (its file or folder) and its document.
+/// The window's project (its file or folder) and its document: the tab in front.
 pub fn set_open(path: Option<PathBuf>, doc: Option<Entity<Doc>>, cx: &mut App) {
-    cx.set_global(OpenProject { path, doc });
+    let all = cx.try_global::<OpenProject>().map(|o| o.all.clone()).unwrap_or_default();
+    let all = if all.is_empty() { doc.iter().cloned().collect() } else { all };
+    cx.set_global(OpenProject { path, doc, all });
+}
+
+/// Every project loaded in the window's tabs: the save question covers them all.
+pub fn set_all_docs(docs: Vec<Entity<Doc>>, cx: &mut App) {
+    let (path, doc) = cx.try_global::<OpenProject>().map(|o| (o.path.clone(), o.doc.clone())).unwrap_or_default();
+    cx.set_global(OpenProject { path, doc, all: docs });
 }
 
 /// Set once the person answered the save question for a project that's closing, so Quit doesn't ask again.
@@ -230,6 +239,10 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
             }
         }
         Req::Open(path) => {
+            // A project opens in a tab of the window (or comes to its tab); nothing closes, so no save question.
+            if super::tabs::open_path(cx, path.clone()) {
+                return;
+            }
             // With the window closed there is nothing to ask about: Togeda starts again on it.
             if cx.windows().is_empty() {
                 return finish(Then::Open(path), engine, cx);
@@ -258,8 +271,8 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
         }
         Req::Saved(answer, then) => match answer {
             mac::SaveAnswer::Save => {
-                let doc = cx.try_global::<OpenProject>().and_then(|o| o.doc.clone());
-                let saved = doc.map_or(Ok(()), |d| d.update(cx, |d, _| d.edit.save()));
+                let docs = cx.try_global::<OpenProject>().map(|o| o.all.clone()).unwrap_or_default();
+                let saved = docs.into_iter().try_for_each(|d| d.update(cx, |d, _| if d.edit.dirty { d.edit.save() } else { Ok(()) }));
                 match saved {
                     Ok(()) => finish(then, engine, cx),
                     Err(e) => {
@@ -283,7 +296,7 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
 
 fn project_name(cx: &App) -> String {
     cx.try_global::<OpenProject>()
-        .and_then(|o| o.doc.as_ref())
+        .and_then(|o| o.all.iter().find(|d| d.read(cx).edit.dirty).or(o.doc.as_ref()))
         .map(|d| d.read(cx).edit.name.clone())
         .unwrap_or_else(|| "Untitled".into())
 }
@@ -300,10 +313,10 @@ fn is_open(path: &Path, cx: &App) -> bool {
 fn close_then(then: Then, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &mut App) {
     // An edit's save may still be on its way to the disk (it is written off the window's thread): write it now.
     // If that fails the project stays unsaved and the question below comes.
-    if let Some(d) = cx.try_global::<OpenProject>().and_then(|o| o.doc.clone()) {
+    for d in cx.try_global::<OpenProject>().map(|o| o.all.clone()).unwrap_or_default() {
         d.update(cx, |d, _| { if d.edit.behind && d.edit.flush().is_err() { d.edit.dirty = true; } });
     }
-    let dirty = cx.try_global::<OpenProject>().and_then(|o| o.doc.as_ref()).is_some_and(|d| d.read(cx).edit.dirty);
+    let dirty = cx.try_global::<OpenProject>().is_some_and(|o| o.all.iter().any(|d| d.read(cx).edit.dirty));
     if !dirty {
         return finish(then, engine, cx);
     }
@@ -328,7 +341,7 @@ fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &m
         // The window goes; the project stays the one Window › Togeda opens again.
         Then::CloseWindow => {
             let path = cx.try_global::<OpenProject>().and_then(|o| o.path.clone());
-            set_open(path, None, cx);
+            cx.set_global(OpenProject { path, doc: None, all: Vec::new() });
             for w in cx.windows() { let _ = w.update(cx, |_, window, _| window.remove_window()); }
             super::native_menus::refresh(cx);
         }

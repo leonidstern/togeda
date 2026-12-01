@@ -122,12 +122,6 @@ impl Shell {
                 super::timeline::ToolbarEvent::Side(tab) => side.update(cx, |s, cx| s.show(tab, cx)),
             }).detach();
         }
-        // The sign-in page's togeda-bridge://auth link, when the system hands it to this program, goes on to the
-        // app's sign-in over the window's connection.
-        let shared = timeline.read(cx).shared.clone();
-        cx.set_global(crate::panels::share::SignInLink(Arc::new(move |url| {
-            if let Some(l) = shared.live.lock().unwrap().clone() { let _ = l.client.send(&applink::ClientMsg::SignInBack { url }); }
-        })));
         // An online project's window joins its rooms once the app is connected (and again after Put Online).
         if let Some(d) = &doc {
             let (tl, sh) = (timeline.clone(), timeline.read(cx).shared.clone());
@@ -135,7 +129,22 @@ impl Shell {
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, opened: std::time::Instant::now(), loader_done: false }
+        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, opened: std::time::Instant::now(), loader_done: false };
+        shell.claim_sign_in(cx);
+        shell
+    }
+    /// The project's document, its timeline and whether an export is running (the tabs ask).
+    pub(in crate::app) fn doc(&self) -> Option<Entity<Doc>> { self.doc.clone() }
+    pub(in crate::app) fn timeline(&self) -> Entity<Timeline> { self.timeline.clone() }
+    pub(in crate::app) fn exporting(&self) -> bool { self.export_cancel.is_some() }
+    pub(in crate::app) fn note(&self, cx: &App, line: impl Into<String>) { self.say(cx, line) }
+    /// The sign-in page's togeda-bridge://auth link, when the system hands it to this program, goes on to the
+    /// app's sign-in over the connection of the project in front.
+    pub(in crate::app) fn claim_sign_in(&self, cx: &mut App) {
+        let shared = self.timeline.read(cx).shared.clone();
+        cx.set_global(crate::panels::share::SignInLink(Arc::new(move |url| {
+            if let Some(l) = shared.live.lock().unwrap().clone() { let _ = l.client.send(&applink::ClientMsg::SignInBack { url }); }
+        })));
     }
     /// Hide or show the Detail View (Option+D, the bar's Hide).
     fn toggle_detail(&mut self, cx: &mut Context<Self>) {
@@ -506,7 +515,6 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Alternatives, window, cx| this.open_alternatives(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ShowInFinder, _, cx| this.show_in_finder(cx)))
-            .on_action(cx.listener(|this, _: &commands::CloseWindow, window, cx| this.close_window(window, cx)))
             .on_action(cx.listener(|this, _: &commands::LockToThisMac, _, cx| this.lock_to_this_mac(true, cx)))
             .on_action(cx.listener(|this, _: &commands::UnlockFromThisMac, _, cx| this.lock_to_this_mac(false, cx)))
             .on_action(cx.listener(|this, _: &commands::CopyLinkForAgent, _, cx| this.copy_link_for_agent(cx)))
