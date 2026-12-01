@@ -37,6 +37,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                     DocEvent::Selected(_) | DocEvent::ClipsSelected => this.sync_menus(cx),
                     DocEvent::Compose | DocEvent::BringBack(_) => {}
                     DocEvent::NewComment(w) => this.new_comment(*w, cx),
+                    DocEvent::Listen { s, e } => this.listen_bars(*s, *e, cx),
                 })
             })
             .collect();
