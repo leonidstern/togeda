@@ -666,8 +666,9 @@ impl Timeline {
     fn show(&mut self, beat: f64) {
         let (_, _, w, _) = self.area.get();
         let right = self.view.x_beats + (w - self.view.lanes_x()).max(0.0) as f64 / self.view.ppb;
-        if beat < self.view.x_beats || beat > right - 1.0 {
-            self.view.x_beats = (beat - 2.0).max(-BEATS_PER_BAR);
+        let span = right - self.view.x_beats; // deep in, less than a beat: the margins follow it
+        if beat < self.view.x_beats || beat > right - (span * 0.1).min(1.0) {
+            self.view.x_beats = (beat - (span * 0.1).min(2.0)).max(-BEATS_PER_BAR);
         }
     }
     /// `x` and `y` are in the canvas (its top-left corner is 0, 0; the ruler is its top strip).

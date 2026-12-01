@@ -415,13 +415,15 @@ fn paint_clip(
             let top = mid - rh * rows * 0.5;
             let bright = mix(color, theme::WHITE.rgb, if is_dark(color) { 0.45 } else { 0.15 }); // midiNote
             for &(p, s, l) in &c.notes {
-                let nx = ax + ((c.start_beats + s - left) * ppb64) as f32;
-                let nw = ((l * ppb64) as f32).max(1.0);
-                if nx + nw < vx0 || nx > vx1 {
+                // Both ends in f64, kept near the screen before they become f32 (deep in, a note can be huge).
+                let n0 = ax as f64 + (c.start_beats + s - left) * ppb64;
+                let n1 = n0 + (l * ppb64).max(1.0);
+                if n1 < vx0 as f64 || n0 > vx1 as f64 {
                     continue;
                 }
+                let (nx, nr) = (n0.max(vx0 as f64 - 8.0) as f32, n1.min(vx1 as f64 + 8.0) as f32);
                 let ny = top + (hi - p) as f32 * rh;
-                window.paint_quad(fill(rect(nx, ny, nw, rh.max(1.0) - 0.5), bright));
+                window.paint_quad(fill(rect(nx, ny, (nr - nx).max(1.0), rh.max(1.0) - 0.5), bright));
             }
             return;
         }
