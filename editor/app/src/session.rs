@@ -79,6 +79,7 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
         }
     }
     mix_of(song, &mut input);
+    snapshot::autos::apply(song, &mut input); // volume and pan lanes in Read (lanes/)
     let scale = rate as f64 / song.rate.max(1.0);
     let fpt = (60.0 / 120.0 / project::PPQ) * rate as f64;
     let by_clip: HashMap<&str, &project::types::Clip> = song.clips.iter().map(|c| (c.id.as_str(), c)).collect();

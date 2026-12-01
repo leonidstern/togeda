@@ -23,6 +23,7 @@ use gpui::{
 use gpui_platform::application;
 use gpui_timeline::edit::{self, DragSpec, EditDoc, Hit, Plan, Zone};
 use gpui_timeline::kit::{self, theme};
+use gpui_timeline::lanes::{self, Lanes};
 use gpui_timeline::panels::side::Kind as SideKind;
 use gpui_timeline::panels::{BrowserPanel, DevicePanel, Doc, DocEvent, Library, SidePanel};
 use gpui_timeline::mixer::{self, Mix, MixEvent, playback};
@@ -71,6 +72,8 @@ pub struct Overlay {
     pub ghosts: Vec<(usize, f64, f64)>,
     /// Each track's volume (dB) and pan as this person hears them now (a held knob included), for the header knobs.
     pub mix: HashMap<String, (f64, f64)>,
+    /// The automation lanes in view (lanes/).
+    pub lanes: lanes::Frame,
 }
 
 /// A volume or pan knob held on a track header: the track, which knob, its value (0..1) and the pointer's y at the start.
@@ -128,9 +131,20 @@ struct Timeline {
     mix: Entity<Mix>,
     patch: playback::Patch,
     knob: Option<KnobDrag>,
+    /// Automation lanes drawn over the clips: pointer, keys and the header picker (lanes/).
+    lanes: Entity<Lanes>,
 }
 
 impl Timeline {
+    /// Runs `f` on the lanes with the timeline's view of now (lanes/).
+    fn lane_call<R>(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Lanes, &lanes::Env, &Entity<Doc>, &mut Context<Lanes>) -> R) -> Option<R> {
+        let doc = self.doc.clone()?;
+        let song = doc.read(cx).song.clone();
+        let (ox, oy, _, _) = self.area.get();
+        let env = lanes::Env { tl: &self.data.project, song: &song, geo: lanes::Geo::new(self.view.x_beats, self.view.y_px, self.view.ppb, TRACK_H), header_w: HEADER_W, ruler_h: RULER_H, origin: (ox, oy) };
+        Some(self.lanes.update(cx, |l, lcx| f(l, &env, &doc, lcx)))
+    }
+    fn lane_mods(m: &gpui::Modifiers) -> lanes::Mods { lanes::Mods { shift: m.shift, alt: m.alt, cmd: m.platform } }
     /// A press on a track header: the volume or pan knob starts a drag (double-click resets it, one Undo step).
     fn header_down(&mut self, x: f32, y: f32, dbl: bool, cx: &mut Context<Self>) -> bool {
         let Some(doc) = self.doc.clone() else { return false };
@@ -400,6 +414,13 @@ impl Timeline {
             let m = self.mix.read(cx);
             ov.mix = self.data.project.tracks.iter().map(|t| (t.id.clone(), (m.volume(&song, &t.id), m.pan(&song, &t.id)))).collect();
         }
+        if let Some(doc) = &self.doc {
+            let song = doc.read(cx).song.clone();
+            let (ox, oy, _, ah) = self.area.get();
+            let env = lanes::Env { tl: &self.data.project, song: &song, geo: lanes::Geo::new(self.view.x_beats, self.view.y_px, self.view.ppb, TRACK_H), header_w: HEADER_W, ruler_h: RULER_H, origin: (ox, oy) };
+            let first = (self.view.y_px / TRACK_H).floor().max(0.0) as usize;
+            ov.lanes = self.lanes.read(cx).frame(&env, first..first + ((ah / TRACK_H).ceil() as usize + 2));
+        }
         if let Some(d) = self.drag.as_ref().filter(|d| d.moved && !matches!(d.hit.zone, Zone::Body)) {
             let spec = self.spec(d);
             let p = edit::plan(&self.data.project, &spec);
@@ -484,6 +505,7 @@ impl Render for Timeline {
         let level = live.as_ref().map(|l| l.main_peak()).unwrap_or(0.0);
         let meter = format!("{:.0} dB", if level > 0.0 { 20.0 * level.log10() } else { -99.0 });
         let area = self.area.clone();
+        let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); self.lanes.read(cx).menu_element(&self.lanes, doc, &song) });
 
         div()
             .size_full()
@@ -493,6 +515,11 @@ impl Render for Timeline {
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 let k = &ev.keystroke;
                 let cmd = k.modifiers.platform || k.modifiers.control;
+                let m = lanes::Mods { shift: k.modifiers.shift, alt: k.modifiers.alt, cmd };
+                if this.lane_call(cx, |l, _, d, lc| l.key(k.key.as_str(), m, d, lc)) == Some(true) {
+                    cx.notify();
+                    return;
+                }
                 match k.key.as_str() {
                     "space" => this.toggle_play(),
                     "home" => this.relocate(0.0),
@@ -544,6 +571,17 @@ impl Render for Timeline {
                                 let beat = this.view.x_beats + ((x - HEADER_W) as f64) / this.view.ppb;
                                 this.relocate(beat.max(0.0));
                             }
+                            let lm = Self::lane_mods(&ev.modifiers);
+                            if y >= RULER_H && x < HEADER_W && this.lane_call(cx, |l, e, _, lc| l.header_down(e, x, y, lc)) == Some(true) {
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                                return;
+                            }
+                            if y >= RULER_H && x >= HEADER_W && this.lane_call(cx, |l, e, d, lc| l.down(e, d, x, y, lm, ev.click_count, lc)) == Some(true) {
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                                return;
+                            }
                             if y >= RULER_H && x < HEADER_W && this.header_down(x, y, ev.click_count >= 2, cx) {
                                 window.focus(&this.focus, cx);
                                 cx.notify();
@@ -557,6 +595,11 @@ impl Render for Timeline {
                         }),
                     )
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                        let (ox, oy, _, _) = this.area.get();
+                        let (lx, ly, lm) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, Self::lane_mods(&ev.modifiers));
+                        if this.lane_call(cx, |l, e, _, _| l.moved(e, lx, ly, lm)) == Some(true) {
+                            cx.notify();
+                        }
                         if this.knob.is_some() && ev.pressed_button == Some(MouseButton::Left) {
                             let (_, oy, _, _) = this.area.get();
                             this.knob_move(f32::from(ev.position.y) - oy, ev.modifiers.shift, cx);
@@ -569,11 +612,13 @@ impl Render for Timeline {
                         }
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        this.lane_call(cx, |l, e, d, lc| l.up(e, d, lc));
                         this.knob_up(cx);
                         this.mouse_up(cx);
                         cx.notify();
                     }))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        this.lane_call(cx, |l, e, d, lc| l.up(e, d, lc));
                         this.knob_up(cx);
                         this.mouse_up(cx);
                         cx.notify();
@@ -612,6 +657,7 @@ impl Render for Timeline {
                         .size_full(),
                     ),
             )
+            .children(lane_menu)
     }
 }
 
@@ -885,7 +931,8 @@ fn main() -> anyhow::Result<()> {
                 let mix = cx.new(|_| Mix::new());
                 let side = doc.clone().map(|d| cx.new(|cx| SidePanel::new(d, SideKind::Comments, cx)));
                 let timeline = cx.new(|cx| {
-                    let subs = doc
+                    let lanes = cx.new(|_| Lanes::default());
+                    let mut subs: Vec<Subscription> = doc
                         .iter()
                         .map(|d| {
                             cx.subscribe(d, |this: &mut Timeline, _, ev: &DocEvent, cx| match ev {
@@ -898,6 +945,7 @@ fn main() -> anyhow::Result<()> {
                             })
                         })
                         .collect();
+                    subs.push(cx.observe(&lanes, |_, _, cx| cx.notify()));
                     Timeline {
                         view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 0.0 },
                         bench: bench.then(|| bench::Bench::new(spec.clone())),
@@ -919,6 +967,7 @@ fn main() -> anyhow::Result<()> {
                         },
                         patch: Default::default(),
                         knob: None,
+                        lanes,
                     }
                 });
                 let focus = timeline.read(cx).focus.clone();

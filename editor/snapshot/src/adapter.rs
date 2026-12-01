@@ -12,7 +12,7 @@ pub const ADAPTER_GAPS: &[&str] = &[
     "track volume, pan, mute, solo, sends, returns, groups, VCAs, Output routing (defaults: 0 dB, center, none)",
     "clip gain, gain line, fades, crossfades, source offset, channel, creation order (ct = reading order)",
     "warp (a warped clip's length is read as if unwarped), tempo map, signature changes, Time-track anchors",
-    "automation, MIDI note chance/velocity range/deactivated, controller lanes, instruments",
+    "plug-in lanes (the plug-in host plays them; `autos::apply` carries volume and pan lanes), MIDI note chance/velocity range/deactivated, controller lanes, instruments",
 ];
 
 /// `frames_of`: the frames of an audio file by hash (None: not known, the clip plays nothing).
