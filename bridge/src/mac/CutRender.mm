@@ -752,7 +752,8 @@ CIContext* gpu() {
     static CIContext* c = [] {
         id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
         NSDictionary* o = @{kCIContextWorkingColorSpace : CFBridgingRelease(CGColorSpaceCreateWithName(kCGColorSpaceSRGB)),
-                            kCIContextWorkingFormat : @(kCIFormatRGBAh), kCIContextCacheIntermediates : @NO};
+                            kCIContextWorkingFormat : @(kCIFormatRGBAh), kCIContextCacheIntermediates : @NO,
+                            kCIContextName : @"TogedaPicture"};  // its name in Core Image's debug output (CI_PRINT_TREE)
         return dev ? [CIContext contextWithMTLDevice:dev options:o] : [CIContext contextWithOptions:o];
     }();
     return c;
@@ -1026,7 +1027,8 @@ void shotsFrames(const Built& b, const CutPlan& p, const std::vector<double>& ts
         AVAssetReaderVideoCompositionOutput* ro = [AVAssetReaderVideoCompositionOutput
             assetReaderVideoCompositionOutputWithVideoTracks:[b.comp tracksWithMediaType:AVMediaTypeVideo]
                                                videoSettings:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
-                                                               (id)kCVPixelBufferIOSurfacePropertiesKey : @{}}];
+                                                               (id)kCVPixelBufferIOSurfacePropertiesKey : @{},
+                                                               (id)kCVPixelBufferMetalCompatibilityKey : @YES}];
         ro.videoComposition = b.vc;
         ro.alwaysCopiesSampleData = NO;
         const double from = std::max(0.0, lo - 2 * fd);
@@ -1363,7 +1365,11 @@ std::string cutRender(const CutPlan& p, const std::vector<CutSegment>& segs, con
             if (b.any) {
                 r = [AVAssetReader assetReaderWithAsset:b.comp error:&e];
                 ro = [AVAssetReaderVideoCompositionOutput assetReaderVideoCompositionOutputWithVideoTracks:[b.comp tracksWithMediaType:AVMediaTypeVideo]
-                                                                                             videoSettings:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)}];
+                                                                                             videoSettings:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+                                                                                                             // On an IOSurface the GPU can use as a texture: Core Image reads the frame where it
+                                                                                                             // is instead of uploading a copy of it each frame.
+                                                                                                             (id)kCVPixelBufferIOSurfacePropertiesKey : @{},
+                                                                                                             (id)kCVPixelBufferMetalCompatibilityKey : @YES}];
                 ro.videoComposition = b.vc;
                 ro.alwaysCopiesSampleData = NO;
                 r.timeRange = CMTimeRangeMake(T(double(first) * fd), T(double(count) * fd));
@@ -1717,7 +1723,8 @@ struct CutLive::Impl {
         item = [AVPlayerItem playerItemWithAsset:built.comp];
         item.videoComposition = built.vc;
         out = [[AVPlayerItemVideoOutput alloc] initWithPixelBufferAttributes:@{
-            (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA), (id)kCVPixelBufferIOSurfacePropertiesKey : @{}}];
+            (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA), (id)kCVPixelBufferIOSurfacePropertiesKey : @{},
+            (id)kCVPixelBufferMetalCompatibilityKey : @YES}];
         [item addOutput:out];
         player = [AVPlayer playerWithPlayerItem:item];
         player.muted = YES;  // the engine plays the sound
