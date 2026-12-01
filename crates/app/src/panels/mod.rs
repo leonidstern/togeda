@@ -19,6 +19,7 @@ pub mod export;
 pub mod feedback;
 pub mod kit;
 pub mod presets;
+pub mod review;
 pub mod surf;
 pub mod settings;
 pub mod share;
