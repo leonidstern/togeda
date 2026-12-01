@@ -388,7 +388,9 @@ impl EditDoc {
             moves.push(Move { id: c.id.clone(), span: Span { t: tl.tracks[to as usize].id.clone(), s: (c.span.s + dt).max(0.0), ..c.span.clone() }, lane: None });
         }
         if moves.is_empty() || (dt == 0.0 && dtracks == 0 && !copy) { return sel.to_vec(); }
-        let r = self.ed.tx(if copy { "Copy Clips" } else { "Move Clips" }, |e| e.place_clips(moves, copy));
+        // Automation Follows Edit: the clips' volume and pan lines move with them.
+        let parts = if crate::follow::on() { crate::follow::parts(&song, &moves) } else { vec![] };
+        let r = self.ed.tx(if copy { "Copy Clips" } else { "Move Clips" }, |e| { let r = e.place_clips(moves, copy); crate::follow::apply(e, &parts, copy); r });
         self.dirty = true;
         r
     }

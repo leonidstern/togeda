@@ -194,6 +194,13 @@ impl Timeline {
                 MenuItem::new("Set All Tracks to Time", act(me, |tl, cx| tl.set_timebase("", "time", true, cx))),
             ]));
         }
+        // Input (not on a MIDI track) and Output (Pro Tools' words): None by default, interface pairs as "In 1-2".
+        if let Some(doc) = self.doc.as_ref().filter(|_| t.kind != "return" && !t.group) {
+            let song = doc.read(cx).song.clone();
+            let pairs = self.mix.read(cx).interface_pairs;
+            if !t.midi && !t.vca { after.push(MenuItem::sub("Input", crate::mixer::io_menu(&song, &t.id, true, pairs, doc))); }
+            if !t.vca { after.push(MenuItem::sub("Output", crate::mixer::io_menu(&song, &t.id, false, pairs, doc))); }
+        }
         if !t.vca {
             after.push(MenuItem::new(if t.off { "Make Active" } else { "Make Inactive" }, act(me, move |tl, cx| tl.make_inactive(&i4, cx))));
         }

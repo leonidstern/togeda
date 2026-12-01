@@ -144,6 +144,14 @@ impl Timeline {
         self.status(if self.tb.follow { "Follow Playback on" } else { "Follow Playback off" });
         cx.notify();
     }
+    /// Edit › Automation Follows Edit: moving clips takes their volume and pan automation along (per person).
+    pub(super) fn follows_toggle(&mut self, cx: &mut Context<Self>) {
+        let on = !editor_core::follow::on();
+        editor_core::follow::set(on);
+        self.status(if on { "Automation Follows Edit is on: moving clips takes their volume and pan automation along." } else { "Automation Follows Edit is off: automation stays on the timeline when clips move." });
+        self.sync_menus(cx);
+        cx.notify();
+    }
     /// While playing, the page turns when the playhead leaves the window (unless Follow Playback is off).
     pub(super) fn follow_playhead(&mut self) {
         if !self.tb.follow { return; }

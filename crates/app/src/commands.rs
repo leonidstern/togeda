@@ -27,6 +27,10 @@ actions!(
         SeparateOnGrid,
         /// Strip Silence's panel: the quiet parts of the selected clips (or time) cut out, with a preview.
         StripSilence,
+        /// Edit › Automation Follows Edit (per person, off by default): moved clips take their volume and pan lines along.
+        AutomationFollowsEdit,
+        /// Cmd+F: the Fades dialog (fade in and out lengths and shapes for the picked clips).
+        FadesDialog,
         /// Quantize Audio's panel: the hits in the selection moved onto the grid (Beat Detective).
         QuantizeAudio,
         /// Audio › MIDI Map (Option+M): Map mode on or off.
@@ -334,6 +338,8 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Insert Silence", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-e", "cmd-i"], &["cmd-i"], &["ctrl-cmd-i", "cmd-i"]], action: || Box::new(InsertSilence), line: false },
     Command { name: "Fade In to Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["d"]), action: || Box::new(FadeIn), line: true },
     Command { name: "Fade Out from Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["g"]), action: || Box::new(FadeOut), line: false },
+    Command { name: "Fades…", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-f"]), action: || Box::new(FadesDialog), line: false },
+    Command { name: "Automation Follows Edit", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(AutomationFollowsEdit), line: false },
     Command { name: "Delete Fades", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-alt-backspace"]), action: || Box::new(DeleteFades), line: false },
     // F in Pro Tools; Live's Cmd+Option+F and F; Logic's Control+Option+X and Cmd+Option+F.
     Command { name: "Crossfade", menu: "Edit", place: Place::Timeline, keys: [&["f"], &["cmd-alt-f", "f"], &["ctrl-alt-x", "cmd-alt-f"]], action: || Box::new(Crossfade), line: false },

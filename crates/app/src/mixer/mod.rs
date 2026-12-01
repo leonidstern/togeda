@@ -490,3 +490,43 @@ mod tests {
         assert!(!can_route(&song, &a, &a));
     }
 }
+
+/// A track's Input or Output as menu rows (web Routing.tsx; the track header's right-click Input and Output, in Pro Tools'
+/// words): Input is None, Microphone, the interface's pairs ("hw:0" is In 1-2), then every other track; Output is Main,
+/// then every other track a loop doesn't forbid (greyed out). Each pick is one named Undo step.
+pub fn io_menu(song: &Song, id: &str, input: bool, pairs: u32, doc: &Entity<Doc>) -> Vec<crate::kit::menu::MenuItem> {
+    use crate::kit::menu::MenuItem;
+    let others: Vec<(String, String)> = song.tracks.iter().chain(song.returns.iter()).filter(|t| t.id != id).map(|t| (t.id.clone(), t.name.clone())).collect();
+    let mut items = vec![];
+    if input {
+        let now = track(song, id).and_then(|t| t.input.clone());
+        let pick = |to: Option<String>| { let (doc, id) = (doc.clone(), id.to_string()); move |_: &mut gpui::Window, cx: &mut gpui::App| write_input(&doc, &id, to.as_deref(), cx) };
+        items.push(MenuItem::new("None", pick(None)).checked(now.is_none()));
+        items.push(MenuItem::new("Microphone", pick(Some("mic".into()))).checked(now.as_deref() == Some("mic")));
+        let mut list: Vec<u32> = (0..pairs).collect();
+        if let Some(p) = now.as_deref().and_then(|i| i.strip_prefix("hw:")).and_then(|n| n.parse::<u32>().ok()).filter(|p| *p < 16 && !list.contains(p)) {
+            list.push(p);
+        }
+        for p in list {
+            let v = format!("hw:{p}");
+            let on = now.as_deref() == Some(v.as_str());
+            items.push(MenuItem::new(format!("In {}-{}", p * 2 + 1, p * 2 + 2), pick(Some(v))).checked(on));
+        }
+        items.push(MenuItem::Divider);
+        for (t, name) in others {
+            let on = now.as_deref() == Some(t.as_str());
+            items.push(MenuItem::new(name, pick(Some(t))).checked(on));
+        }
+    } else {
+        let now = route_to(song, id);
+        let pick = |to: Option<String>| { let (doc, id) = (doc.clone(), id.to_string()); move |_: &mut gpui::Window, cx: &mut gpui::App| write_output(&doc, &id, to.as_deref(), cx) };
+        items.push(MenuItem::new("Main", pick(None)).checked(now.is_none()));
+        items.push(MenuItem::Divider);
+        for (t, name) in others {
+            let ok = can_route(song, id, &t);
+            let on = now.as_deref() == Some(t.as_str());
+            items.push(MenuItem::new(name, pick(Some(t))).checked(on).disabled(!ok));
+        }
+    }
+    items
+}
