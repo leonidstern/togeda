@@ -125,6 +125,10 @@ actions!(
         ShowAudio,
         /// Option+Shift+E: the Clip View takes the tracks' room, and back (Bitwig's Edit view, pick 72).
         ExpandClipView,
+        /// Option+D: the Detail View under the tracks, hidden or shown.
+        ShowDetailView,
+        /// Z: the timeline shows the selected clips (the Detail View's Zoom to Clip).
+        ZoomToSelection,
         /// Cmd+Shift+C (Live's): the last phrase played on a controller, kept as a MIDI clip without Record.
         CaptureMidi,
     ]
@@ -231,6 +235,8 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Show or Hide Tempo Track", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowTempoTrack), line: false },
     Command { name: "Show or Hide Plan", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowPlanRow), line: false },
     Command { name: "Show or Hide Takes", menu: "Track", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
+    Command { name: "Show or Hide Detail View", menu: "View", place: Place::Editor, keys: [&["alt-d"], &["alt-d"], &["e", "alt-d"]], action: || Box::new(ShowDetailView), line: false },
+    Command { name: "Zoom to Selection", menu: "View", place: Place::Editor, keys: same(&["z"]), action: || Box::new(ZoomToSelection), line: false },
     Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
     // The info bar's Audio button as a menu item: Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI.
     Command { name: "Audio Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowAudio), line: false },

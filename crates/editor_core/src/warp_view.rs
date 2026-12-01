@@ -109,12 +109,40 @@ pub fn added(wm: &[WarpMarker], map: &WarpMap, span: &Span, f: f64, src_frames: 
     Some(next)
 }
 
+/// The clip pane's ruler: where each bar line inside a clip from tick `s` to `e` falls in a pane `w` px wide (the
+/// clip fills it edge to edge), with the bar's number. Every `k`-th bar when they would sit under `min_px` apart.
+pub fn bar_marks(map: &project::tempo::TempoMap, s: f64, e: f64, w: f32, min_px: f32) -> Vec<(f32, i64)> {
+    if e <= s || w <= 0.0 { return vec![]; }
+    let first = map.bar_at(s).ceil().max(0.0);
+    let (b_end, mut out) = (map.bar_at(e), vec![]);
+    let per_bar = w as f64 * map.ticks_per_bar_at(s) / (e - s);
+    let step = ((min_px as f64 / per_bar.max(1e-6)).ceil().max(1.0)) as i64;
+    let mut b = first;
+    while b < b_end - 1e-9 && out.len() < 400 {
+        let x = ((map.tick_of_bar(b) - s) / (e - s) * w as f64) as f32;
+        out.push((x, b as i64 + 1));
+        b += step as f64;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     const RATE: f64 = 48000.0;
     fn span() -> Span { Span { t: "t".into(), s: 0.0, o: 0.0, n: 4.0 * 24000.0 } } // 4 beats at 120 BPM
     fn m(f: f64, b: f64) -> WarpMarker { WarpMarker { f, b } }
+
+    #[test]
+    fn the_ruler_numbers_the_bars_inside_the_clip() {
+        let map = project::tempo::TempoMap::new(120.0, &[], RATE, (4, 4), &[]);
+        let bar = project::PPQ * 4.0;
+        let marks = bar_marks(&map, bar, bar * 5.0, 400.0, 20.0);
+        assert_eq!(marks.iter().map(|m| m.1).collect::<Vec<_>>(), vec![2, 3, 4, 5]);
+        assert_eq!(marks[1].0, 100.0);
+        // close bars thin out
+        assert!(bar_marks(&map, 0.0, bar * 40.0, 200.0, 20.0).len() < 20);
+    }
 
     #[test]
     fn geo_maps_the_clip_across_the_pane() {

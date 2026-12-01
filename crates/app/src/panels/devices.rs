@@ -769,12 +769,10 @@ impl Render for DevicePanel {
             .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.macro_drag_end(cx) }))
             .flex()
             .gap(theme::sp(1.))
-            .h(px(HEIGHT))
+            .h_full()
             .w_full()
             .p(theme::sp(1.5))
             .bg(theme::c(theme::PAGE))
-            .border_t_1()
-            .border_color(theme::c(theme::EDGE))
             .text_color(theme::c(theme::FG))
             .overflow_x_scroll()
             .track_scroll(&self.scroll);

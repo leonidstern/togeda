@@ -3,7 +3,8 @@
 //! the list. Sections here: Projects (this Mac's, alternatives folded under their Main), Project Audio (the project's
 //! files by folder, Unused filter), Tracks (show or hide each for me), Sections, Plug-ins (the app's scan) and Places
 //! (the app's pinned folders). Typing in search shows every section's matches with counts.
-//! Not yet here: Recordings, My Library, Collections, the preview bar and drags onto the timeline.
+//! Recordings (jams from the Session app and takes recorded here) and the five plug-in Collections sit with them.
+//! Not yet here: My Library (the account's files), the preview bar and drags onto the timeline.
 use super::state::{Doc, Library};
 use crate::kit::{theme, FieldEvent, GroupRow, ListRow, Push, Seg, TextField};
 use gpui::{
@@ -13,10 +14,10 @@ use project::Song;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Section { Projects, Project, Tracks, Sections, Plugins, Places }
+pub enum Section { Projects, Project, Tracks, Sections, Recordings, Plugins, Places }
 
-pub const SECTIONS: [Section; 6] =
-    [Section::Projects, Section::Project, Section::Tracks, Section::Sections, Section::Plugins, Section::Places];
+pub const SECTIONS: [Section; 7] =
+    [Section::Projects, Section::Project, Section::Tracks, Section::Sections, Section::Recordings, Section::Plugins, Section::Places];
 
 impl Section {
     pub fn name(self) -> &'static str {
@@ -25,6 +26,7 @@ impl Section {
             Section::Project => "Project Audio",
             Section::Tracks => "Tracks",
             Section::Sections => "Sections",
+            Section::Recordings => "Recordings",
             Section::Plugins => "Plug-ins",
             Section::Places => "Places",
         }
@@ -35,6 +37,7 @@ impl Section {
             Section::Project => "∿",
             Section::Tracks => "≡",
             Section::Sections => "▭",
+            Section::Recordings => "●",
             Section::Plugins => "⏚",
             Section::Places => "▱",
         }
@@ -62,6 +65,8 @@ pub enum What {
     File(String),
     Track(String),
     Section(f64),
+    /// A jam or take: its clips, picked on a click.
+    Clips(Vec<String>),
     Plugin(String),
     Place(String),
 }
@@ -89,7 +94,16 @@ pub fn matches(text: &str, q: &str) -> bool {
     q.split_whitespace().all(|w| t.contains(&w.to_lowercase()))
 }
 
+/// Which recordings the list shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Rec { #[default] All, Jams, Takes }
+
 pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, hidden: &BTreeSet<String>, unused_only: bool, now: f64) -> Vec<Item> {
+    items_of(section, song, open_name, lib, hidden, unused_only, Rec::All, now)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, hidden: &BTreeSet<String>, unused_only: bool, rec: Rec, now: f64) -> Vec<Item> {
     match section {
         Section::Projects => {
             let mut v = vec![];
@@ -160,6 +174,34 @@ pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, hidd
                 })
                 .collect()
         }
+        Section::Recordings => {
+            let (jams, takes) = editor_core::recordings::recordings(song);
+            let mut v = vec![];
+            if rec != Rec::Takes && !jams.is_empty() {
+                v.push(header("g:jams", "Jams", jams.len()));
+                for j in &jams {
+                    let mut it = item(format!("j:{}", j.key), format!("Jam {}", super::ago(j.started, now)), What::Clips(j.players.iter().map(|p| p.clip.clone()).collect()));
+                    it.sub = Some(format!("{} player{} · {}", j.players.len(), if j.players.len() == 1 { "" } else { "s" }, fmt_length(j.frames, song.rate)));
+                    v.push(it);
+                    for p in &j.players {
+                        let mut it = item(format!("jp:{}", p.clip), &p.name, What::Clips(vec![p.clip.clone()]));
+                        it.right = Some(fmt_length(p.frames, song.rate));
+                        it.indent = 1;
+                        v.push(it);
+                    }
+                }
+            }
+            if rec != Rec::Jams && !takes.is_empty() {
+                v.push(header("g:takes", "Takes", takes.len()));
+                for t in &takes {
+                    let mut it = item(format!("tk:{}", t.key), &t.name, What::Clips(t.clips.clone()));
+                    it.sub = Some([t.by.clone(), super::ago(t.at, now)].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "));
+                    it.right = Some(fmt_length(t.frames, song.rate));
+                    v.push(it);
+                }
+            }
+            v
+        }
         Section::Plugins => {
             let mut v = vec![];
             let mut by_vendor: std::collections::BTreeMap<String, Vec<&applink::msg::PluginDesc>> = Default::default();
@@ -181,12 +223,16 @@ pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, hidd
     }
 }
 
+/// The collections' colors, as the Save sheet shows them.
+const COLLECTION_COLORS: [u32; 5] = [theme::DANGER.rgb, theme::TRACK[0], theme::WARNING.rgb, theme::LEVEL.rgb, theme::ACCENT.rgb];
+
 fn count(section: Section, song: &Song, lib: &Library) -> usize {
     match section {
         Section::Projects => lib.projects.len(),
         Section::Project => song.files.iter().filter(|f| !f.deleted).count(),
         Section::Tracks => song.tracks.len(),
         Section::Sections => song.sections.len(),
+        Section::Recordings => { let (j, t) = editor_core::recordings::recordings(song); j.iter().map(|j| j.players.len()).sum::<usize>() + t.len() }
         Section::Plugins => lib.plugins.len(),
         Section::Places => lib.places.len(),
     }
@@ -211,6 +257,10 @@ pub struct BrowserPanel {
     section: Section,
     selected: Option<String>,
     unused_only: bool,
+    rec: Rec,
+    /// A collection on show instead of the section (Live's Collections under the sections).
+    coll: Option<usize>,
+    colls: editor_core::collections::Collections,
     _subs: Vec<Subscription>,
 }
 
@@ -232,12 +282,13 @@ impl BrowserPanel {
                 cx.notify();
             }),
         ];
-        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Project, selected: None, unused_only: false, _subs: subs }
+        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Project, selected: None, unused_only: false, rec: Rec::All, coll: None, colls: editor_core::collections::Collections::load(), _subs: subs }
     }
     pub fn library(&self) -> Entity<Library> { self.lib.clone() }
     pub fn section(&self) -> Section { self.section }
     pub fn set_section(&mut self, s: Section, cx: &mut Context<Self>) {
         self.section = s;
+        self.coll = None;
         self.selected = None;
         cx.notify();
     }
@@ -247,7 +298,8 @@ impl BrowserPanel {
         let lib = self.lib.read(cx);
         let now = super::now_ms();
         if self.query.trim().is_empty() {
-            return items(self.section, &doc.song, doc.name(), lib, &doc.hidden, self.unused_only, now);
+            if let Some(i) = self.coll { return self.collection_rows(i, lib); }
+            return items_of(self.section, &doc.song, doc.name(), lib, &doc.hidden, self.unused_only, self.rec, now);
         }
         let mut v = vec![];
         for s in SECTIONS {
@@ -264,6 +316,44 @@ impl BrowserPanel {
         v
     }
 
+    /// What collection `i` holds: its plug-ins (those the app has found) and the presets saved into it.
+    fn collection_rows(&self, i: usize, lib: &Library) -> Vec<Item> {
+        let mut v = vec![];
+        for p in lib.plugins.iter().filter(|p| self.colls.has(&p.vendor, &p.name, i)) {
+            let mut it = item(format!("pl:{}", p.id), &p.name, What::Plugin(p.id.clone()));
+            it.sub = Some(if p.vendor.is_empty() { "Other".into() } else { p.vendor.clone() });
+            it.right = Some(p.format.to_uppercase());
+            v.push(it);
+        }
+        for e in editor_core::presets::Store::load().entries.iter().filter(|e| e.colors & (1 << i) != 0) {
+            let mut it = item(format!("pr:{}", e.id), &e.name, What::Clips(vec![]));
+            it.sub = Some(if e.is_rack() { "Rack preset".to_string() } else { "Preset".to_string() });
+            v.push(it);
+        }
+        v
+    }
+    /// Right-click on a plug-in: which collections it is in, each a click to toggle, and Remove from Collections.
+    fn collections_menu(&mut self, id: &str, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::kit::menu::{self, MenuItem};
+        if !menu::native(cx) { return; }
+        let Some(p) = self.lib.read(cx).plugins.iter().find(|p| p.id == id).cloned() else { return };
+        let me = cx.entity().downgrade();
+        let mut items: Vec<MenuItem> = (0..editor_core::presets::COLLECTIONS.len()).map(|i| {
+            let (me, q) = (me.clone(), p.clone());
+            MenuItem::new(format!("{}  {}", i + 1, self.colls.name(i)), move |_, cx| { me.update(cx, |b, cx| b.toggle_collection(&q.vendor, &q.name, Some(i), cx)).ok(); })
+                .checked(self.colls.has(&p.vendor, &p.name, i))
+        }).collect();
+        items.push(MenuItem::Divider);
+        let any = (0..editor_core::presets::COLLECTIONS.len()).any(|i| self.colls.has(&p.vendor, &p.name, i));
+        items.push(MenuItem::new("Remove from Collections", move |_, cx| { me.update(cx, |b, cx| b.toggle_collection(&p.vendor, &p.name, None, cx)).ok(); }).disabled(!any));
+        menu::pop(items, at, window, cx, |_, _| {});
+    }
+    fn toggle_collection(&mut self, vendor: &str, name: &str, i: Option<usize>, cx: &mut Context<Self>) {
+        if !self.colls.toggle(vendor, name, i) { return; }
+        self.colls.save();
+        cx.notify();
+    }
+
     fn activate(&mut self, it: &Item, cx: &mut Context<Self>) {
         match &it.what {
             What::Project(p) => cx.emit(BrowserEvent::OpenProject(p.clone())),
@@ -274,6 +364,10 @@ impl BrowserPanel {
             What::Track(id) => {
                 let id = id.clone();
                 self.doc.update(cx, |d, cx| d.select_track(Some(id), cx));
+            }
+            What::Clips(ids) => {
+                let ids = ids.clone();
+                self.doc.update(cx, |d, cx| { let mut sel = d.selected_clips.clone(); sel.replace(ids); d.select_clips(sel, cx); });
             }
             What::Header => {}
         }
@@ -310,6 +404,14 @@ impl BrowserPanel {
                 )
                 .into_any_element()
             }
+            Section::Recordings => row.child(
+                Seg::new("rec-filter", match self.rec { Rec::All => "all", Rec::Jams => "jams", Rec::Takes => "takes" }).small()
+                    .item("all", "All").item("jams", "Jams").item("takes", "Takes")
+                    .on_change(cx.listener_fn(|this: &mut Self, v: &SharedString, cx| {
+                        this.rec = match v.as_ref() { "jams" => Rec::Jams, "takes" => Rec::Takes, _ => Rec::All };
+                        cx.notify();
+                    })),
+            ).into_any_element(),
             _ => row.into_any_element(),
         }
     }
@@ -337,8 +439,14 @@ impl Render for BrowserPanel {
             let lib = self.lib.read(cx);
             (
                 SECTIONS.iter().map(|&s| (s, count(s, &doc.song, lib))).collect(),
-                if searching { format!("Results for “{}”", self.query.trim()) } else { self.section.name().to_string() },
+                if searching { format!("Results for “{}”", self.query.trim()) } else if let Some(i) = self.coll { self.colls.name(i) } else { self.section.name().to_string() },
             )
+        };
+        let coll_counts: Vec<(usize, usize, String)> = {
+            let store = editor_core::presets::Store::load();
+            (0..editor_core::presets::COLLECTIONS.len())
+                .map(|i| (i, self.colls.count(i) + store.entries.iter().filter(|e| e.colors & (1 << i) != 0).count(), self.colls.name(i)))
+                .collect()
         };
         let app = self.lib.read(cx).app;
         let scanning = self.lib.read(cx).scanning;
@@ -365,7 +473,7 @@ impl Render for BrowserPanel {
             .child(
                 // Two columns, as the web's: Projects and Project Audio, Tracks and Sections, Plug-ins and Places.
                 div().flex().flex_wrap().gap_y(theme::sp(0.25)).px(theme::sp(2.)).pb(theme::sp(1.5)).flex_none().children(song_counts.into_iter().map(|(s, n)| {
-                    let on = !searching && s == self.section;
+                    let on = !searching && self.coll.is_none() && s == self.section;
                     div()
                         .id(s.name())
                         .w(gpui::relative(0.5))
@@ -384,6 +492,21 @@ impl Render for BrowserPanel {
                         .on_click(cx.listener(move |this, _, _, cx| this.set_section(s, cx)))
                 })),
             )
+                        // Collections, as Live's: five colors, a click shows what is in one.
+            .child(div().flex().flex_col().gap_y(theme::sp(0.25)).px(theme::sp(2.)).pb(theme::sp(1.5)).flex_none()
+                .child(div().h(theme::sp(6.)).px(theme::sp(2.)).flex().items_center().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_3)).child("Collections"))
+                .children(coll_counts.into_iter().map(|(i, n, name)| {
+                    let on = !searching && self.coll == Some(i);
+                    div()
+                        .id(("collection", i))
+                        .flex().items_center().gap(theme::sp(2.)).h(px(theme::H_CTL)).px(theme::sp(2.)).rounded(px(theme::R2))
+                        .when(on, |d| d.bg(theme::c(theme::FILL_3)).text_color(theme::c(theme::WHITE)))
+                        .when(!on, |d| d.hover(|st| st.bg(theme::ca(theme::WHITE, 0.06))))
+                        .child(div().w(theme::sp(3.5)).flex().justify_center().child(div().size(theme::sp(2.)).rounded(px(theme::R1)).bg(theme::c(COLLECTION_COLORS[i]))))
+                        .child(div().flex_1().child(name))
+                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::FG_2 } else { theme::FG_3 })).child(if n > 0 { n.to_string() } else { String::new() }))
+                        .on_click(cx.listener(move |this, _, _, cx| { this.coll = Some(i); this.selected = None; cx.notify(); }))
+                })))
             .child(div().h(px(theme::LINE_W)).flex_none().bg(theme::c(theme::EDGE)))
             // What the list shows, and its buttons.
             .child(
@@ -395,9 +518,9 @@ impl Render for BrowserPanel {
                     .px(theme::sp(3.))
                     .flex_none()
                     .child(div().flex_1().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(head))
-                    .when(!searching, |d| d.child(self.head_buttons(cx))),
+                    .when(!searching && self.coll.is_none(), |d| d.child(self.head_buttons(cx))),
             )
-            .when(!searching && self.section == Section::Plugins, |d| {
+            .when(!searching && self.coll.is_none() && self.section == Section::Plugins, |d| {
                 d.child(
                     div().flex().items_center().gap(theme::sp(2.)).px(theme::sp(3.)).pb(theme::sp(1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                         .child(div().size(theme::sp(2.)).rounded_full().bg(theme::c(if app { theme::LEVEL } else { theme::FILL_4 })))
@@ -415,7 +538,7 @@ impl Render for BrowserPanel {
                     .py(theme::sp(2.))
                     .text_size(px(theme::T_XS))
                     .text_color(theme::c(theme::FG_3))
-                    .child(if searching { "Nothing found." } else { empty_text(self.section) })
+                    .child(if searching { "Nothing found." } else if self.coll.is_some() { "Nothing in this collection yet. Right-click a plug-in to add it." } else { empty_text(self.section) })
                     .into_any_element()
             } else {
                 uniform_list("browser-list", rows.len(), move |range, _, _| {
@@ -432,9 +555,15 @@ impl Render for BrowserPanel {
                             let (v1, v2, a, b) = (view.clone(), view.clone(), it.clone(), it.clone());
                             // A plug-in drags onto the device chain (Add Plug-in at the drop).
                             let drag = match &it.what { What::Plugin(id) => Some(super::devices::PluginDrag { id: id.clone(), name: it.title.to_string() }), _ => None };
+                            let plugin_id = if let What::Plugin(id) = &it.what { Some(id.clone()) } else { None };
+                            let v3 = view.clone();
                             div()
                                 .id(i)
                                 .px(theme::sp(2.))
+                                .when_some(plugin_id, |d, id| d.on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| {
+                                    let (id, at) = (id.clone(), ev.position);
+                                    v3.update(cx, |this, cx| this.collections_menu(&id, at, window, cx)).ok();
+                                }))
                                 .when_some(drag, |d, p| d.on_drag(p, |p: &super::devices::PluginDrag, _, _, cx| cx.new(|_| super::devices::DragGhost(p.name.clone()))))
                                 .child(
                                     r.on_click(move |_, _, cx| {
@@ -460,6 +589,7 @@ fn empty_text(s: Section) -> &'static str {
         Section::Project => "No audio in this project yet. Drop files on the timeline to add them.",
         Section::Tracks => "No tracks.",
         Section::Sections => "No sections. Add one from the ruler's menu.",
+        Section::Recordings => "No recordings yet. Jams from the Session app and takes you record land here.",
         Section::Plugins => "No plug-ins found yet.",
         Section::Places => "No Places. Add a folder from the Togeda app.",
     }

@@ -686,9 +686,6 @@ impl RollView {
         let sel_n = self.sel.len();
         let me2 = me.clone();
         let me3 = me.clone();
-        let me4 = me.clone();
-        let expanded = self.prefs.expanded;
-        let expand_key = crate::commands::key_label("Expand Clip View").unwrap_or_default();
         div()
             .flex()
             .flex_none()
@@ -703,7 +700,6 @@ impl RollView {
             .border_b_1()
             .border_color(theme::c(theme::EDGE))
             .text_size(px(theme::T_SM))
-            .child(div().flex_none().text_size(px(theme::T_BASE)).child(if d.track.is_empty() { d.name.clone() } else { format!("{} · {}", d.track, d.name) }))
             .child(Seg::new("roll-tool", if self.draw { "draw" } else { "select" }).item("select", "Select").item("draw", "Draw").on_change(set(|t, v| t.draw = v == "draw")))
             .child(grid.on_change(set(|t, v| { t.prefs.grid = v.to_string(); t.keep(); })))
             .child(fold.on_change(set(|t, v| { t.prefs.fold = match v { "notes" => Fold::Notes, "scale" => Fold::Scale, _ => Fold::All }; t.keep(); })))
@@ -715,15 +711,6 @@ impl RollView {
             .child(Push::new("roll-quantize", "Quantize").on_click(move |_, _, cx| { let _ = me3.update(cx, |t, cx| { t.quantize(cx); cx.notify(); }); }))
             .child(div().flex_1())
             .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(if sel_n > 0 { format!("{info} · {sel_n} selected") } else { info }))
-            .child(
-                Push::new("roll-expand", format!("{} {expand_key}", if expanded { "Collapse" } else { "Expand" }))
-                    .tone(if expanded { Tone::Main } else { Tone::Plain })
-                    .on_click(move |_, window, cx| {
-                        // The window's command, so the shell also scrolls the strip to the clip's track; alone, just the setting.
-                        if window.is_action_available(&crate::commands::ExpandClipView, cx) { window.dispatch_action(Box::new(crate::commands::ExpandClipView), cx); }
-                        else { let _ = me4.update(cx, |t, cx| t.toggle_expanded(cx)); }
-                    }),
-            )
     }
 }
 
