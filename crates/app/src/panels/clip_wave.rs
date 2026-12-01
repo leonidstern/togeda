@@ -163,7 +163,7 @@ impl WavePane {
             move |_: &mut Window, cx: &mut gpui::App| {
                 me.update(cx, |p, cx| {
                     // Markers changed while the menu was open (an edit brought in): do nothing rather than undo it.
-                    if p.ctx(cx).is_none_or(|c| c.clip.wm != base) { return; }
+                    if p.doc.read(cx).song.clips.iter().find(|c| c.id == id).is_none_or(|c| c.wm != base) { return; }
                     p.picked = None;
                     p.write(name, &id, next.clone(), src, cx);
                     cx.notify();
