@@ -1,0 +1,15 @@
+[package]
+name = "togeda-video"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "UNLICENSED"
+build = "build.rs"
+
+[lib]
+name = "togeda_video"
+path = "src/lib.rs"
+
+[build-dependencies]
+cc = "1"
+
