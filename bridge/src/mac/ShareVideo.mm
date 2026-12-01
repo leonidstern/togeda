@@ -81,11 +81,13 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
         // On the GPU (not with TOGEDA_CUT_CPU=1): the newest decoded frame, scaled into each slot, the burn-in drawn
         // small and laid on it.
         const bool gpu = !gpuOff();
-        // Nothing burned in and a file the picture's own size: the frames go to the encoder as they are decoded
-        // (slot), so they are asked for in 4:2:0, what the decoder makes and the encoder takes. As BGRA each frame
-        // was converted twice, to RGB after the decoder and back before the encoder.
+        // Nothing burned in: the frames go to the encoder as they are decoded (slot), so they are asked for in 4:2:0,
+        // what the decoder makes and the encoder takes. As BGRA each frame was converted twice, to RGB after the
+        // decoder and back before the encoder. A picture bigger or smaller than the file is scaled by the writer
+        // (the scaling mode below), not in Core Image into BGRA and back.
         const CGSize natural = vtrack.naturalSize;
-        const bool direct = gpu && !j.burn && int(std::lround(natural.width)) == j.w && int(std::lround(natural.height)) == j.h;
+        const bool direct = gpu && !j.burn;
+        const bool sameSize = int(std::lround(natural.width)) == j.w && int(std::lround(natural.height)) == j.h;
         AVAssetReaderTrackOutput* vout = [AVAssetReaderTrackOutput
             assetReaderTrackOutputWithTrack:vtrack
                              outputSettings:@{(id)kCVPixelBufferPixelFormatTypeKey :
@@ -108,7 +110,7 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
 
         AVAssetWriter* writer = [AVAssetWriter assetWriterWithURL:outUrl fileType:AVFileTypeMPEG4 error:&e];
         if (!writer) return fail("can't write the video");
-        AVAssetWriterInput* vin = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:@{
+        NSMutableDictionary* vsettings = [@{
             AVVideoCodecKey : AVVideoCodecTypeH264,
             AVVideoWidthKey : @(j.w),
             AVVideoHeightKey : @(j.h),
@@ -118,7 +120,11 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
                 AVVideoProfileLevelKey : AVVideoProfileLevelH264HighAutoLevel,
                 AVVideoExpectedSourceFrameRateKey : @(j.fps),
             },
-        }];
+        } mutableCopy];
+        // Decoded frames of another size go in as they are and the writer scales them to the file's size. Plain
+        // Resize, not ResizeAspect: the GPU path stretched the picture to the file's exact sides, and so does this.
+        if (direct && !sameSize) vsettings[AVVideoScalingModeKey] = AVVideoScalingModeResize;
+        AVAssetWriterInput* vin = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:vsettings];
         vin.expectsMediaDataInRealTime = NO;
         AVAssetWriterInputPixelBufferAdaptor* adaptor = [AVAssetWriterInputPixelBufferAdaptor
             assetWriterInputPixelBufferAdaptorWithAssetWriterInput:vin
@@ -228,9 +234,9 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
                 [NSThread sleepForTimeInterval:kEncoderWait];
             }
             CVPixelBufferRef px = nullptr;
-            // The decoded frame is already the file's size and nothing is burned in: it goes to the encoder as it
-            // is, no pass through the GPU and no copy.
-            const bool asIs = gpu && !j.burn && now && CVPixelBufferGetWidth(now) == w && CVPixelBufferGetHeight(now) == h;
+            // Nothing is burned in: the decoded frame goes to the encoder as it is, no pass through the GPU and no
+            // copy (of another size than the file, the writer scales it).
+            const bool asIs = direct && now;
             if (asIs) {
                 px = CVPixelBufferRetain(now);
             } else if (CVPixelBufferPoolCreatePixelBuffer(nullptr, adaptor.pixelBufferPool, &px) != kCVReturnSuccess || !px) {
