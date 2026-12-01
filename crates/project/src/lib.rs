@@ -167,7 +167,11 @@ impl Peaks {
 /// Reads `<media_root>/cache/<hash>.peaks-v1`; None if missing or malformed.
 pub fn peaks(media_root: &Path, hash: &str) -> Option<Peaks> {
     if !hash.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
-    let b = std::fs::read(media_root.join("cache").join(format!("{hash}.peaks-v1"))).ok()?;
+    peaks_from(&std::fs::read(media_root.join("cache").join(format!("{hash}.peaks-v1"))).ok()?)
+}
+
+/// Reads peaks-v1 bytes (a cache file, or what the app sends with a file it made); None if malformed.
+pub fn peaks_from(b: &[u8]) -> Option<Peaks> {
     let u32at = |o: usize| b.get(o..o + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
     if b.get(0..4)? != b"PKS1" { return None; }
     let (rate, channels) = (u32at(4)?, u32at(8)?);

@@ -84,7 +84,7 @@ pub fn out_name(song: &Song, job: &Job) -> String {
 }
 
 /// Frames at 48 kHz (the app's rate) of a tick.
-fn frames_at(song: &Song, tick: f64) -> f64 {
+pub fn frames_at(song: &Song, tick: f64) -> f64 {
     match &song.tempo {
         Some(m) => m.frame_at(tick) * 48000.0 / if song.rate > 0.0 { song.rate } else { 48000.0 },
         None => tick / PPQ * 60.0 / song.bpm.max(1.0) * 48000.0,
@@ -260,6 +260,64 @@ pub fn done_line(d: &Done, stems: bool) -> String {
     }
 }
 
+/// What Consolidate makes (web main.tsx consolidateSel + clipTools.ts consolidate): ticks `s`..`e` and, per track,
+/// its id, the new file's name, the clip name and the one color its clips share.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Consolidate { pub s: f64, pub e: f64, pub tracks: Vec<ConsolidateTrack>, pub left_out: usize }
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConsolidateTrack { pub id: String, pub file: String, pub name: String, pub color: Option<i64> }
+
+/// The selected time, else the span of the selected clips, on each of its tracks that has audio there; tracks with
+/// takes are left out (Commit them). Err is the sentence to show.
+pub fn consolidate_plan(song: &Song, range: Option<(f64, f64, &[String])>, selected: &[String]) -> Result<Consolidate, String> {
+    let (s, e, tracks): (f64, f64, Vec<String>) = match range {
+        Some((s, e, t)) => (s, e, t.to_vec()),
+        None => {
+            let sel: Vec<_> = song.clips.iter().filter(|c| c.lane.is_none() && selected.contains(&c.id)).collect();
+            if sel.is_empty() { return Err("Select clips, or a range of time, to consolidate.".into()); }
+            let mut t: Vec<String> = vec![];
+            for c in &sel { if !t.contains(&c.span.t) { t.push(c.span.t.clone()); } }
+            (sel.iter().map(|c| c.span.s).fold(f64::MAX, f64::min), sel.iter().map(|c| c.end_tick).fold(0.0, f64::max), t)
+        }
+    };
+    let takes = |t: &str| song.tracks.iter().any(|x| x.id == t && !x.lanes.is_empty());
+    let left_out = tracks.iter().filter(|t| takes(t)).count();
+    if left_out == tracks.len() && !tracks.is_empty() {
+        return Err("Consolidate works on tracks without takes: use the takes you want, then Commit the track.".into());
+    }
+    let mut out = vec![];
+    for t in tracks.iter().filter(|t| !takes(t)) {
+        let mut inside: Vec<_> = song.clips.iter().filter(|c| &c.span.t == t && c.lane.is_none() && !c.mute && !c.midi && c.span.s < e && c.end_tick > s).collect();
+        if inside.is_empty() { continue; }
+        inside.sort_by(|a, b| a.span.s.total_cmp(&b.span.s));
+        let track_name = song.tracks.iter().find(|x| &x.id == t).map(|x| x.name.as_str()).unwrap_or("");
+        let name: String = [inside[0].name.as_str(), track_name, "Audio"].into_iter().find(|n| !n.is_empty()).unwrap().chars().take(64).collect();
+        let color = inside[0].color.filter(|c| inside.iter().all(|x| x.color == Some(*c)));
+        out.push(ConsolidateTrack { id: t.clone(), file: format!("{} Consolidated.wav", name.chars().take(50).collect::<String>()), name, color });
+    }
+    if out.is_empty() || e <= s { return Err("There's no audio in the selection to consolidate.".into()); }
+    Ok(Consolidate { s, e, tracks: out, left_out })
+}
+
+/// Puts the made files in (one Undo step around it, "Consolidate"): what played between `s` and `e` comes out and
+/// each track gets its one new clip, its file listed with its time stamp. `made` is (track, hash, frames at the
+/// song's rate). Returns the new clips.
+pub fn place_consolidated(ed: &mut project::edit::Editor, plan: &Consolidate, made: &[(String, String, f64)], stamp: f64) -> Vec<String> {
+    let tracks: Vec<String> = made.iter().map(|m| m.0.clone()).collect();
+    ed.clear_range(&tracks, plan.s, plan.e);
+    let mut ids = vec![];
+    for (t, hash, frames) in made {
+        let Some(p) = plan.tracks.iter().find(|p| &p.id == t) else { continue };
+        ed.add_file(hash, &p.file, *frames, None, true); // committed, so the stamp finds it
+        ed.set_file_stamp(hash, stamp, false);
+        let id = ed.add_clip(project::edit::NewClip::audio(t, plan.s, hash, *frames, &p.name), false);
+        if let Some(c) = p.color { ed.set_clip_look(&[id.clone()], None, Some(Some(c)), None); }
+        ids.push(id);
+    }
+    ed.commit();
+    ids
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,6 +333,25 @@ mod tests {
         assert!(audio_body(&s, "p1", b"", &[], &|_| None, &[(ids[0].clone(), "x.wav".into())], 0.0, PPQ).is_err());
         let d = read_done(&json!({"frames": 96000, "files": [{"key": "t1", "name": "a.wav", "hash": "ab", "peaks": "AAE="}]})).unwrap();
         assert_eq!((d.frames, d.files[0].key.as_str(), d.files[0].hash.as_deref(), d.files[0].peaks.as_deref()), (96000.0, "t1", Some("ab"), Some(&[0u8, 1][..])));
+    }
+
+    #[test]
+    fn consolidate_places_one_clip() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Viewer: Demo").unwrap().togeda;
+        let mut doc = crate::edit::EditDoc::open(&file, "t").unwrap();
+        let song = doc.song();
+        let t0 = song.clips.iter().find(|c| c.lane.is_none() && !c.midi).unwrap().clone();
+        assert!(consolidate_plan(&song, None, &[]).is_err());
+        let plan = consolidate_plan(&song, None, &[t0.id.clone()]).unwrap();
+        assert_eq!((plan.s, plan.e, plan.tracks.len()), (t0.span.s, t0.end_tick, 1));
+        assert_eq!(plan.tracks[0].file, format!("{} Consolidated.wav", t0.name));
+        let ids = doc.ed.tx("Consolidate", |ed| place_consolidated(ed, &plan, &[(t0.span.t.clone(), "ab".repeat(32), 96000.0)], 12.5));
+        let after = doc.ed.song();
+        let on: Vec<_> = after.clips.iter().filter(|c| c.span.t == t0.span.t && c.lane.is_none() && c.span.s < plan.e && c.end_tick > plan.s).collect();
+        assert_eq!((ids.len(), on.len(), on[0].id.as_str()), (1, 1, ids[0].as_str()));
+        let f = after.files.iter().find(|f| f.hash == "ab".repeat(32)).unwrap();
+        assert_eq!((f.name.as_str(), f.stamp), (plan.tracks[0].file.as_str(), Some(12.5)));
     }
 
     #[test]

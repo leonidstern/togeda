@@ -50,6 +50,8 @@ actions!(
         Export,
         /// File › Project Settings…: the Start Timecode and frame rate.
         ProjectSettings,
+        /// Option+Shift+3 (Pro Tools, Logic), Cmd+J (Live): the selection on each track becomes one new clip.
+        Consolidate,
         /// Measure Loudness… (right-click menus, no key): the mix of the selected time, else the whole project.
         MeasureLoudness,
         /// Togeda › Settings… (Cmd+,): the app's Settings (General, Plug-ins, MIDI, Places).
@@ -120,6 +122,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Nudge Right", menu: "Edit", place: Place::Timeline, keys: [&["right"], &["right"], &["alt-right"]], action: || Box::new(NudgeRight), line: false },
     Command { name: "Delete Time", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-backspace"], &["cmd-shift-backspace"], &["ctrl-cmd-x", "cmd-shift-backspace"]], action: || Box::new(DeleteTime), line: true },
     Command { name: "Insert Silence", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-e", "cmd-i"], &["cmd-i"], &["ctrl-cmd-i", "cmd-i"]], action: || Box::new(InsertSilence), line: false },
+    Command { name: "Consolidate", menu: "Edit", place: Place::Timeline, keys: [&["alt-shift-3"], &["cmd-j"], &["alt-shift-3"]], action: || Box::new(Consolidate), line: true },
     Command { name: "Copy Selection to Main", menu: "Edit", place: Place::Timeline, keys: same(&["alt-shift-up"]), action: || Box::new(CopyToMain), line: true },
     Command { name: "Select All", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-a"]), action: || Box::new(SelectAll), line: true },
     Command { name: "Deselect", menu: "Edit", place: Place::Timeline, keys: same(&["escape"]), action: || Box::new(Deselect), line: false },

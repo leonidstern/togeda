@@ -135,6 +135,8 @@ impl Timeline {
                     keyed(MenuItem::new("Duplicate", act(&me, |t, cx| t.duplicate(cx))), "Duplicate"),
                     keyed(MenuItem::new("Delete", act(&me, |t, cx| t.delete_selected(cx))), "Delete"),
                     MenuItem::Divider,
+                    keyed(MenuItem::new("Consolidate", act(&me, |t, cx| t.consolidate(cx))), "Consolidate"),
+                    MenuItem::Divider,
                 ];
                 let g = ids.clone();
                 items.push(MenuItem::new("Reset Clip Gain", act(&me, move |t, cx| {
@@ -178,6 +180,7 @@ impl Timeline {
                     keyed(MenuItem::new("Insert Silence", act(&me, |t, cx| t.insert_silence(cx))), "Insert Silence"),
                     keyed(MenuItem::new("Delete Time", act(&me, |t, cx| t.delete_time(cx))), "Delete Time"),
                     MenuItem::Divider,
+                    keyed(MenuItem::new("Consolidate", act(&me, |t, cx| t.consolidate(cx))), "Consolidate"),
                     measure(&me),
                 ]);
                 items

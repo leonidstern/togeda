@@ -11,6 +11,9 @@ mod timeline_menu;
 // Comping on take lanes: a take's selection, Copy to Main, Delete on a take.
 #[path = "timeline_takes.rs"]
 mod timeline_takes;
+// Consolidate: the selection on each track rendered by the app into one new clip.
+#[path = "timeline_consolidate.rs"]
+mod timeline_consolidate;
 
 pub(super) struct Timeline {
     pub(super) behind: Behind,
@@ -402,7 +405,7 @@ impl Timeline {
         self.shared.live.lock().unwrap().clone()
     }
     /// The selection changed here: the shared doc gets it, so every panel reads the same one.
-    fn share_sel(&self, cx: &mut Context<Self>) {
+    pub(super) fn share_sel(&self, cx: &mut Context<Self>) {
         if let Some(doc) = self.doc.clone() {
             let sel = self.sel.clone();
             doc.update(cx, |d, cx| d.select_clips(sel, cx));
@@ -979,6 +982,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ShowTakes, _, cx| this.show_takes(cx)))
             .on_action(cx.listener(|this, _: &commands::CopyToMain, _, cx| { this.copy_to_main(None, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::PreviousCut, _, cx| { this.go_to_cut(false, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Consolidate, _, cx| this.consolidate(cx)))
             .on_action(cx.listener(|this, _: &commands::Split, _, cx| { if !this.split(cx) { this.split_at_playhead(cx); } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Cut, _, cx| { this.cut(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Copy, _, cx| { this.copy(cx); cx.notify() }))

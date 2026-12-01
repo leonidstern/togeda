@@ -377,13 +377,7 @@ impl Live {
             let h = got.meta.hash.clone();
             let r = got.meta.rate.max(1) as f64;
             me.frames.lock().unwrap().insert(h.clone(), got.meta.frames as f64 * me.rate as f64 / r);
-            let mut peaks = None;
-            if let Ok(pk) = me.media.peaks(&h).await {
-                let cache = std::env::temp_dir().join(format!("togeda-gpui-drop-{}", std::process::id()));
-                let _ = std::fs::create_dir_all(cache.join("cache"));
-                if std::fs::write(cache.join("cache").join(format!("{h}.peaks-v1")), pk).is_ok() { peaks = project::peaks(&cache, &h); }
-                let _ = std::fs::remove_file(cache.join("cache").join(format!("{h}.peaks-v1")));
-            }
+            let peaks = me.media.peaks(&h).await.ok().and_then(|pk| project::peaks_from(&pk));
             Ok((h, got.meta.frames as f64 * song_rate / r, peaks))
         }).await.map_err(|e| anyhow!("import stopped: {e}"))?
     }
