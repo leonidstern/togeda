@@ -366,7 +366,6 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
     B="BRIDGE_BIN=$BRIDGE_BIN"
     # Instruments on MIDI tracks (Leo 2026-11-28): picker, playing, printed export (Test Synth).
     # Preset surfing on a plug-in card (Leo 2026-11-30): steps play only for you, Esc, Keep, Before surfing.
-    run_e2e preset-surf-e2e "$R" "$B" RELAY_PORT=8096
     # An agent's attached picture plays in the window without Link Video (needs togeda-picture, Mac).
     if [ "$(uname)" = Darwin ] && cmake --build build-bridge --target togeda-picture >>"$LOG" 2>&1; then run_e2e agent-picture-e2e "$B"; fi
     # The window's Export made in the app, into Bounced Files (Leo 2026-11-30, "do 1 and 3 do more native").
@@ -379,6 +378,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
     # for the same swap, "To port a test" in window-harness.mjs; collab-e2e is browser-only and needs a rewrite).
     run_e2e piano-roll-e2e "$B"
     run_e2e clip-gain-e2e "$B"
+    run_e2e preset-surf-e2e "$B"
     run_e2e process-e2e "$B"
     run_e2e instruments-e2e "$B"
     run_e2e prints-e2e "$B"
