@@ -261,6 +261,16 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             outline(window, gx, y + 1.0, gw, TRACK_H - 2.0, accent);
         }
         lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, data.rows.clone()), (ax, ay, aw, ah)); // automation lanes over the clips
+        // Each section starts with a faint line down the tracks, in its color (canvas.ts drawOverlay).
+        {
+            let bottom = (ay + data.rows.total() - v.y_px).min(ay + ah);
+            for m in &ov.sections {
+                let x = x_of(m.beat).round();
+                if x < ax || x > ax + aw { continue; }
+                let c = match m.color { Some(c) => theme::ca(c, 0.45), None => theme::ca(theme::FG_3, 0.3) };
+                window.paint_quad(fill(rect(x + 1.0, ay, 1.0, (bottom - ay).max(0.0)), c));
+            }
+        }
         // The loop while on: a dark line down the tracks at each end, no tint (canvas.ts, as in Live).
         if ov.looped.heard() {
             let bottom = (ay + data.rows.total() - v.y_px).min(ay + ah);
@@ -300,6 +310,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             }
             b += step;
         }
+        paint_sections(window, cx, &ov.sections, &ov.pills, |b| x_of(b), ax, aw, oy);
         // The picture's cut marks (canvas.ts "Cut marks"): yellow lines down the ruler.
         for &c in ov.cuts.iter().filter(|c| **c >= left && **c <= right) {
             window.paint_quad(fill(rect(x_of(c).round() - 1.0, oy, 2.0, RULER_H - 1.0), hex(theme::WARNING)));
@@ -475,6 +486,33 @@ fn chevron(window: &mut Window, x: f32, y: f32, open: bool, color: Hsla) {
         pb.line_to(point(px(x - 1.5), px(y + 3.5)));
     }
     if let Ok(p) = pb.build() { window.paint_path(p, color); }
+}
+/// The sections as pills in the ruler's top strip (canvas.ts "Markers as pills"): the first nine carry their number
+/// (that key jumps there), a made-up name isn't drawn, a colored one has dark words on its color, a locked one a
+/// padlock. Leaves each pill's place in `pills` for the pointer.
+#[allow(clippy::too_many_arguments)]
+fn paint_sections(window: &mut Window, cx: &mut App, secs: &[super::SectionOv], pills: &std::cell::RefCell<Vec<(String, crate::sections::Pill)>>,
+    x_of: impl Fn(f64) -> f32, ax: f32, aw: f32, oy: f32) {
+    let sz = theme::T_MICRO;
+    let mut out = Vec::with_capacity(secs.len());
+    for (i, m) in secs.iter().enumerate() {
+        let p = crate::sections::pill(i, &m.name, m.lock, x_of(m.beat).round(), |t| text_width(window, t, sz));
+        if p.x <= ax + aw && p.x + p.w >= ax {
+            let (bg, ink) = match m.color { Some(c) => (hex(c), theme::PAGE), None => (hex(theme::FILL_2_TWICE_SOLID), theme::FG) };
+            window.paint_quad(quad(rect(p.x + 1.0, oy + 2.0, p.w, 14.0), Corners::all(px(theme::R2)), bg, Edges::default(), transparent_black(), BorderStyle::default()));
+            let soft = if m.color.is_some() { theme::ca(theme::PAGE, 0.7) } else { hex(theme::FG_2) };
+            if p.lock { padlock(window, p.x + 7.0, oy + 5.0, if m.color.is_some() { hex(theme::PAGE) } else { hex(theme::FG_2) }); }
+            text(window, cx, &p.num, p.x + 7.0 + p.lock_w, oy + 2.0, sz, soft);
+            text(window, cx, &p.name, p.x + 7.0 + p.lock_w + p.num_w, oy + 2.0, sz, hex(ink));
+        }
+        out.push((m.id.clone(), p));
+    }
+    *pills.borrow_mut() = out;
+}
+/// A 7×5 padlock body under a 4 px shackle, its top-left corner at (x, y) (canvas.ts drawLock).
+fn padlock(window: &mut Window, x: f32, y: f32, c: Hsla) {
+    window.paint_quad(fill(rect(x, y + 4.0, 7.0, 5.0), c));
+    outline(window, x + 1.5, y + 0.5, 4.0, 4.0, c);
 }
 /// The loop brace in the play strip (canvas.ts, Live's): light blue while the loop plays, grey while off, a dark
 /// outline, a hollow triangle at each end and its length in words when it fits.

@@ -1,0 +1,209 @@
+//! Sections (M5 of the native parity audit; web main.tsx's section strip, `addSection`, `renameSection`, the ruler's
+//! section menu): a section is its marker up to the next one, a pill in the ruler's top strip. A click goes there, a
+//! drag moves the marker, Option-click deletes it, a double-click renames it (or adds one on an empty spot), and the
+//! ruler's right-click menu has the section's edits: play, loop, rename, color, Lock to Time, duplicate, move, delete.
+use super::Timeline;
+use crate::kit::field::{FieldEvent, TextField};
+use crate::kit::menu::MenuItem;
+use crate::sections::{self, Pill};
+use gpui::{prelude::*, px, Context, Entity, Window};
+use project::PPQ;
+
+/// A press on a section's pill: which marker, where it began, where it was, and where it is being dragged to.
+pub struct SectionDrag { pub id: String, pub x0: f32, pub beat0: f64, pub at: f64, pub moved: bool }
+
+/// A section's name being typed in place, over its pill.
+pub struct Naming { pub id: String, pub x: f32, pub field: Entity<TextField> }
+
+/// A section as the overlay draws it (beats; `color` a palette index).
+#[derive(Clone, Debug, Default)]
+pub struct SectionOv { pub id: String, pub beat: f64, pub name: String, pub lock: bool, pub color: Option<u32> }
+
+impl Timeline {
+    /// The project's sections for the overlay, the one being dragged where it is now.
+    pub(super) fn sections_ov(&self, cx: &gpui::App) -> Vec<SectionOv> {
+        let Some(doc) = &self.doc else { return vec![] };
+        let song = &doc.read(cx).song;
+        song.markers.iter().map(|m| SectionOv {
+            id: m.id.clone(),
+            beat: self.sec_drag.as_ref().filter(|d| d.id == m.id && d.moved).map_or(m.tick / PPQ, |d| d.at),
+            name: m.name.clone(),
+            lock: m.time,
+            color: m.color.map(|c| project::PALETTE[(c as i64).rem_euclid(12) as usize]),
+        }).collect()
+    }
+    /// The project's end in beats (the last clip's end).
+    fn song_end(&self) -> f64 {
+        self.data.project.tracks.iter().flat_map(|t| t.clips.iter()).map(|c| c.start_beats + c.len_beats).fold(0.0, f64::max)
+    }
+    /// The section starts in beats, in order, and section `id`'s place among them.
+    fn starts(&self, id: &str, cx: &gpui::App) -> Option<(Vec<f64>, usize)> {
+        let song = &self.doc.as_ref()?.read(cx).song;
+        let i = song.markers.iter().position(|m| m.id == id)?;
+        Some((song.markers.iter().map(|m| m.tick / PPQ).collect(), i))
+    }
+    /// The pill under x (canvas), as drawn last frame (in window points).
+    pub(super) fn pill_at(&self, x: f32) -> Option<(String, Pill)> {
+        let x = x + self.area.get().0;
+        let pills = self.pills.borrow();
+        let ps: Vec<Pill> = pills.iter().map(|(_, p)| p.clone()).collect();
+        sections::at(&ps, x).map(|i| pills[i].clone())
+    }
+    /// The section strip: from the ruler's top to the bar numbers.
+    pub(super) fn in_section_strip(&self, x: f32, y: f32) -> bool { (0.0..crate::looping::MARKERS_H).contains(&y) && x >= self.view.lanes_x() }
+
+    /// 1 to 9: the playhead to that section's start (Pro Tools' memory locations).
+    pub(super) fn go_to_section(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(t) = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.get(i).map(|m| m.tick)) else { return };
+        self.relocate(t / PPQ);
+        cx.notify();
+    }
+    /// A press at x in the section strip.
+    pub(super) fn section_down(&mut self, x: f32, alt: bool, clicks: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let beat = (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0);
+        let hit = self.pill_at(x);
+        if clicks >= 2 {
+            match hit {
+                Some((id, _)) => self.rename_section(&id, window, cx),
+                None => self.add_section(crate::edit::snap(beat, crate::edit::grid_step(self.view.ppb)), window, cx),
+            }
+            return;
+        }
+        let Some((id, _)) = hit else { return };
+        if alt {
+            let name = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).map(|m| m.name.clone())).unwrap_or_default();
+            self.write("Delete Section", cx, |e| e.delete_marker(&id));
+            self.status(format!("Deleted the section “{name}”. Undo brings it back."));
+            return;
+        }
+        let beat0 = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).map(|m| m.tick / PPQ)).unwrap_or(beat);
+        self.sec_drag = Some(SectionDrag { id, x0: x, beat0, at: beat0, moved: false });
+    }
+    pub(super) fn section_move(&mut self, x: f32, cx: &mut Context<Self>) {
+        let step = crate::edit::grid_step(self.view.ppb);
+        let Some(d) = self.sec_drag.as_mut() else { return };
+        if !d.moved && (x - d.x0).abs() < 3.0 { return; }
+        d.moved = true;
+        d.at = crate::edit::snap((d.beat0 + (x - d.x0) as f64 / self.view.ppb).max(0.0), step);
+        cx.notify();
+    }
+    /// The press ends: a drag moves the marker, a click goes there.
+    pub(super) fn section_up(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.sec_drag.take() else { return };
+        if !d.moved { self.relocate(d.beat0); cx.notify(); return; }
+        if (d.at - d.beat0).abs() > 1e-9 { self.write("Move Section", cx, |e| e.set_marker(&d.id, Some(d.at * PPQ), None, None)); }
+        cx.notify();
+    }
+
+    /// Adds a section at `beat` named in turn, and opens its name for typing (as Logic does with a new marker); while
+    /// playing it only adds it, as Pro Tools' auto-named markers, so no field catches the next key.
+    pub(super) fn add_section(&mut self, beat: f64, window: &mut Window, cx: &mut Context<Self>) {
+        let n = self.doc.as_ref().map_or(0, |d| d.read(cx).song.markers.len());
+        let Some(id) = self.write("Add Section", cx, |e| e.add_marker(beat * PPQ, super::timeline_menu::SECTION_NAMES[n % super::timeline_menu::SECTION_NAMES.len()])) else { return };
+        if !self.want_playing { self.rename_section(&id, window, cx); }
+    }
+    /// The section's name in a field over its pill: Return keeps it, Esc leaves it.
+    pub(super) fn rename_section(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(m) = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).cloned()) else { return };
+        let f = cx.new(|cx| { let mut f = TextField::new("Section name", cx); f.set_text(m.name.clone(), cx); f.select_whole(cx); f });
+        let key = id.to_string();
+        self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
+            match ev {
+                FieldEvent::Submit(s) => {
+                    let s = s.trim().to_string();
+                    if !s.is_empty() { let k = key.clone(); this.write("Rename Section", cx, |e| e.set_marker(&k, None, Some(&s), None)); }
+                    this.naming = None;
+                }
+                FieldEvent::Cancel => this.naming = None,
+                FieldEvent::Changed(_) => return,
+            }
+            cx.notify();
+        }));
+        let x = (self.view.lanes_x() + ((m.tick / PPQ - self.view.x_beats) * self.view.ppb) as f32).max(self.view.lanes_x());
+        let h = gpui::Focusable::focus_handle(f.read(cx), cx);
+        window.focus(&h, cx);
+        self.naming = Some(Naming { id: id.to_string(), x, field: f });
+        cx.notify();
+    }
+    /// The name field, placed over the section strip (window coordinates from the timeline's area).
+    pub(super) fn naming_element(&self) -> Option<gpui::AnyElement> {
+        let n = self.naming.as_ref()?;
+        let (ox, oy, _, _) = self.area.get();
+        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + n.x), px(oy))).child(
+            gpui::div().occlude().w(px(crate::kit::theme::W_HEADER * 0.6)).child(n.field.clone()),
+        )).with_priority(1).into_any_element())
+    }
+
+    /// Duplicate Section, Move Section Earlier/Later, Delete Section and Its Time: every track's clips and automation.
+    fn section_time(&self, id: &str, cx: &gpui::App) -> Option<(f64, f64)> {
+        let (starts, i) = self.starts(id, cx)?;
+        sections::time(&starts, i, self.song_end(), super::BEATS_PER_BAR)
+    }
+    fn duplicate_section(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some((s, e)) = self.section_time(id, cx) else { return };
+        let m = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).cloned());
+        self.write("Duplicate Section", cx, |ed| ed.copy_song_range(s * PPQ, e * PPQ, e * PPQ, m.as_ref()));
+    }
+    fn move_section(&mut self, id: &str, later: bool, cx: &mut Context<Self>) {
+        let Some((s, e)) = self.section_time(id, cx) else { return };
+        let Some((starts, i)) = self.starts(id, cx) else { return };
+        let Some(to) = sections::move_to(&starts, i, later, self.song_end(), super::BEATS_PER_BAR) else { return };
+        let m = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).cloned());
+        let len = e - s;
+        let key = id.to_string();
+        self.write("Move Section", cx, |ed| {
+            ed.copy_song_range(s * PPQ, e * PPQ, to * PPQ, m.as_ref());
+            let s1 = if s >= to { s + len } else { s };
+            ed.delete_song_range(Some(&key), s1 * PPQ, (s1 + len) * PPQ);
+        });
+    }
+    fn delete_section_time(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some((s, e)) = self.section_time(id, cx) else { return };
+        let key = id.to_string();
+        self.write("Delete Section and Its Time", cx, |ed| ed.delete_song_range(Some(&key), s * PPQ, e * PPQ));
+    }
+
+    /// The ruler menu's part for the section at `tick` (main.tsx rulerMenu).
+    pub(super) fn section_items(&self, tick: f64, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let Some(doc) = self.doc.clone() else { return vec![] };
+        let song = doc.read(cx).song.clone();
+        let Some(sec) = song.sections.iter().find(|s| tick >= s.start && s.end.is_none_or(|e| tick < e) && s.key != "all" && s.key != "start") else { return vec![] };
+        let Some(m) = song.markers.iter().find(|m| m.id == sec.key).cloned() else { return vec![] };
+        let me = cx.entity().downgrade();
+        let act = |f: Box<dyn Fn(&mut Timeline, &mut Window, &mut Context<Timeline>)>| {
+            let me = me.clone();
+            move |w: &mut Window, cx: &mut gpui::App| { me.update(cx, |t, cx| { f(t, w, cx); cx.notify(); }).ok(); }
+        };
+        let id = m.id.clone();
+        let (s, e) = self.section_time(&id, cx).unwrap_or((m.tick / PPQ, m.tick / PPQ + 4.0 * super::BEATS_PER_BAR));
+        let first = song.markers.first().is_some_and(|x| x.id == id);
+        let last = song.markers.last().is_some_and(|x| x.id == id);
+        let mut colors = vec![{
+            let id = id.clone();
+            MenuItem::new("Gray", act(Box::new(move |t, _, cx| { t.write("Section Color", cx, |e| e.set_marker(&id, None, None, Some(None))); }))).checked(m.color.is_none())
+        }, MenuItem::Divider];
+        for (i, name) in super::timeline_menu::COLOR_NAMES.iter().enumerate() {
+            let id = id.clone();
+            colors.push(MenuItem::new(*name, act(Box::new(move |t, _, cx| { t.write("Section Color", cx, |e| e.set_marker(&id, None, None, Some(Some(i as f64)))); })))
+                .checked(m.color.is_some_and(|c| c as usize == i)).swatch(project::PALETTE[i]));
+        }
+        let (i1, i2, i3, i4, i5, i6, i7) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
+        let lock = m.time;
+        vec![
+            MenuItem::Divider,
+            MenuItem::new(format!("Play from “{}”", m.name), act(Box::new(move |t, _, _| { t.relocate(s); if !t.want_playing { t.toggle_play(); } }))),
+            MenuItem::new(format!("Loop “{}”", m.name), act(Box::new(move |t, _, cx| t.set_loop(crate::looping::Loop { on: true, s, e }, true, cx)))),
+            MenuItem::Divider,
+            MenuItem::new("Rename Section…", act(Box::new(move |t, w, cx| t.rename_section(&i1, w, cx)))),
+            MenuItem::sub("Section Color", colors),
+            // Logic's Lock SMPTE Position: the section keeps its time when the tempo changes.
+            MenuItem::new("Lock to Time", act(Box::new(move |t, _, cx| { t.write(if lock { "Unlock Section" } else { "Lock Section to Time" }, cx, |e| e.set_marker_lock(&[i2.clone()], !lock)); }))).checked(lock),
+            MenuItem::new("Duplicate Section", act(Box::new(move |t, _, cx| t.duplicate_section(&i3, cx)))),
+            MenuItem::new("Move Section Earlier", act(Box::new(move |t, _, cx| t.move_section(&i4, false, cx)))).disabled(first),
+            MenuItem::new("Move Section Later", act(Box::new(move |t, _, cx| t.move_section(&i5, true, cx)))).disabled(last),
+            MenuItem::Divider,
+            MenuItem::new("Delete Section Marker", act(Box::new(move |t, _, cx| { t.write("Delete Section", cx, |e| e.delete_marker(&i6)); }))),
+            MenuItem::new("Delete Section and Its Time", act(Box::new(move |t, _, cx| t.delete_section_time(&i7, cx)))),
+        ]
+    }
+}

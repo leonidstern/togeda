@@ -661,6 +661,12 @@ impl TextField {
         self.selected_range = n..n;
         cx.notify();
     }
+    /// The whole text selected, so the first key typed replaces it (a name opened for renaming).
+    pub fn select_whole(&mut self, cx: &mut Context<Self>) {
+        self.selected_range = 0..self.content.len();
+        self.selection_reversed = false;
+        cx.notify();
+    }
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(FieldEvent::Submit(self.content.to_string()));
     }

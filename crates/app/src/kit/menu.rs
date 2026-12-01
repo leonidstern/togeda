@@ -11,7 +11,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 pub enum MenuItem {
-    Item { label: SharedString, key: Option<SharedString>, checked: bool, disabled: bool, act: Rc<dyn Fn(&mut Window, &mut App)> },
+    Item { label: SharedString, key: Option<SharedString>, checked: bool, disabled: bool, swatch: Option<u32>, act: Rc<dyn Fn(&mut Window, &mut App)> },
     Divider,
     Heading(SharedString),
     Sub { label: SharedString, items: Vec<MenuItem> },
@@ -19,7 +19,7 @@ pub enum MenuItem {
 
 impl MenuItem {
     pub fn new(label: impl Into<SharedString>, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        MenuItem::Item { label: label.into(), key: None, checked: false, disabled: false, act: Rc::new(act) }
+        MenuItem::Item { label: label.into(), key: None, checked: false, disabled: false, swatch: None, act: Rc::new(act) }
     }
     /// A row that opens `items` beside it.
     pub fn sub(label: impl Into<SharedString>, items: Vec<MenuItem>) -> Self { MenuItem::Sub { label: label.into(), items } }
@@ -29,6 +29,11 @@ impl MenuItem {
     }
     pub fn checked(mut self, on: bool) -> Self {
         if let MenuItem::Item { checked, .. } = &mut self { *checked = on }
+        self
+    }
+    /// A color square before the label (Clip Color, Track Color), as 0xRRGGBB.
+    pub fn swatch(mut self, rgb: u32) -> Self {
+        if let MenuItem::Item { swatch, .. } = &mut self { *swatch = Some(rgb) }
         self
     }
     pub fn disabled(mut self, d: bool) -> Self {
@@ -122,7 +127,7 @@ impl RenderOnce for Menu {
                         ))
                         .into_any_element()
                 }
-                MenuItem::Item { label, key, checked, disabled, act } => {
+                MenuItem::Item { label, key, checked, disabled, swatch, act } => {
                     let close = close.clone();
                     let o = open.clone();
                     div()
@@ -147,6 +152,7 @@ impl RenderOnce for Menu {
                                 })
                         })
                         .child(div().w(px(12.)).child(if checked { "✓" } else { "" }))
+                        .when_some(swatch, |d, rgb| d.child(div().size(px(12.)).rounded(px(theme::R1)).bg(theme::c(rgb))))
                         .child(div().flex_1().child(label))
                         .when_some(key, |d, k| d.child(div().text_color(theme::c(theme::FG_3)).child(k)))
                         .into_any_element()
@@ -197,9 +203,10 @@ fn flatten(items: Vec<MenuItem>, spec: &mut String, acts: &mut Vec<Rc<dyn Fn(&mu
                 flatten(items, spec, acts);
                 spec.push_str("E\n");
             }
-            MenuItem::Item { label, key, checked, disabled, act } => {
+            MenuItem::Item { label, key, checked, disabled, swatch, act } => {
                 let (mods, k) = key.as_deref().map(key_equivalent).unwrap_or((0, String::new()));
-                spec.push_str(&format!("I\t{}\t{}\t{mods}\t{k}\t{}\n", checked as u8, disabled as u8, clean(&label)));
+                let sw = swatch.map(|c| format!("{c:06x}")).unwrap_or_default();
+                spec.push_str(&format!("I\t{}\t{}\t{mods}\t{k}\t{}\t{sw}\n", checked as u8, disabled as u8, clean(&label)));
                 acts.push(act);
             }
         }
@@ -241,11 +248,12 @@ mod tests {
             MenuItem::Divider,
             MenuItem::sub("Fades", vec![MenuItem::new("Fade In", |_, _| {}).key("D").checked(true)]),
             MenuItem::new("Paste", |_, _| {}).key("Cmd+V").disabled(true),
+            MenuItem::new("Orange", |_, _| {}).swatch(project::PALETTE[0]),
         ];
         let (mut spec, mut acts) = (String::new(), vec![]);
         flatten(items, &mut spec, &mut acts);
-        assert_eq!(spec, "I\t0\t0\t0\t\tSplit Here\n-\nS\tFades\nI\t1\t0\t0\td\tFade In\nE\nI\t0\t1\t1048576\tv\tPaste\n");
-        assert_eq!(acts.len(), 3);
+        assert_eq!(spec, "I\t0\t0\t0\t\tSplit Here\t\n-\nS\tFades\nI\t1\t0\t0\td\tFade In\t\nE\nI\t0\t1\t1048576\tv\tPaste\t\nI\t0\t0\t0\t\tOrange\tf18701\n");
+        assert_eq!(acts.len(), 4);
         assert_eq!(key_equivalent("Option+Shift+←"), ((1 << 19) | (1 << 17), "\u{f702}".into()));
     }
 }

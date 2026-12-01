@@ -27,9 +27,9 @@ pub enum Ctx {
 pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx }
 
 /// The 12 track colors' names (main.tsx COLOR_NAMES), in `project::PALETTE`'s order.
-const COLOR_NAMES: [&str; 12] = ["Orange", "Periwinkle", "Amber", "Indigo", "Vermilion", "Teal", "Pink", "Sky", "Sand", "Purple", "Lilac", "Gray"];
+pub(super) const COLOR_NAMES: [&str; 12] = ["Orange", "Periwinkle", "Amber", "Indigo", "Vermilion", "Teal", "Pink", "Sky", "Sand", "Purple", "Lilac", "Gray"];
 /// What Add Section Here names a new section, in turn (main.tsx SECTION_NAMES).
-const SECTION_NAMES: [&str; 5] = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
+pub(super) const SECTION_NAMES: [&str; 5] = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
 
 /// A menu item's action on the timeline; the menu closes after it.
 fn act(me: &WeakEntity<Timeline>, f: impl Fn(&mut Timeline, &mut Context<Timeline>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
@@ -171,7 +171,7 @@ impl Timeline {
                 }, MenuItem::Divider];
                 for (i, name) in COLOR_NAMES.iter().enumerate() {
                     let g = ids.clone();
-                    colors.push(MenuItem::new(*name, act(&me, move |t, cx| { t.write("Clip Color", cx, |e| e.set_clip_look(&g, None, Some(Some(i as i64)), None)); })).checked(c.color == Some(i as i64)));
+                    colors.push(MenuItem::new(*name, act(&me, move |t, cx| { t.write("Clip Color", cx, |e| e.set_clip_look(&g, None, Some(Some(i as i64)), None)); })).checked(c.color == Some(i as i64)).swatch(project::PALETTE[i]));
                 }
                 items.push(MenuItem::sub("Clip Color", colors));
                 let (g, on) = (ids.clone(), !c.mute);
@@ -230,6 +230,7 @@ impl Timeline {
             Ctx::Ruler { tick } => {
                 let mut items = here(*tick);
                 items.extend(comment("Add Comment Here…", json!({ "k": "time", "s": tick.round(), "e": null, "track": null }), format!("At {}", bars(*tick, None))));
+                items.extend(self.section_items(*tick, cx));
                 items
             }
             Ctx::Take { track, lane, tick } => {
@@ -251,7 +252,7 @@ impl Timeline {
                     let id = t.id.clone();
                     colors.push(MenuItem::new(*name, act(&me, move |tl, cx| {
                         tl.write("Track Color", cx, |e| e.set_track(&id, project::edit::TrackFields { color: Some(i as i64), ..Default::default() }));
-                    })).checked(t.color == i as i64));
+                    })).checked(t.color == i as i64).swatch(project::PALETTE[i]));
                 }
                 let id = t.id.clone();
                 let mut items = vec![

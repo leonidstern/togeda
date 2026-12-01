@@ -9,6 +9,22 @@ private final class PopupTarget: NSObject {
     @objc func pick(_ sender: NSMenuItem) { picked = sender.tag }
 }
 
+/// A color item's square (Clip Color, Track Color): 12 pt, 2 pt corners as the design system's, a faint rim so a dark
+/// color shows on a dark menu.
+private func swatch(_ rgb: UInt32) -> NSImage {
+    let c = NSColor(srgbRed: CGFloat((rgb >> 16) & 0xff) / 255, green: CGFloat((rgb >> 8) & 0xff) / 255,
+                    blue: CGFloat(rgb & 0xff) / 255, alpha: 1)
+    return NSImage(size: NSSize(width: 12, height: 12), flipped: false) { r in
+        let p = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 2, yRadius: 2)
+        c.setFill()
+        p.fill()
+        NSColor.labelColor.withAlphaComponent(0.2).setStroke()
+        p.lineWidth = 1
+        p.stroke()
+        return true
+    }
+}
+
 @_cdecl("togeda_shell_popup")
 public func togeda_shell_popup(_ spec: UnsafePointer<CChar>?, _ x: Double, _ y: Double, _ ctx: TGCtx, _ done: TGBool?) {
     let text = spec.map { String(cString: $0) } ?? ""
@@ -46,6 +62,7 @@ public func togeda_shell_popup(_ spec: UnsafePointer<CChar>?, _ x: Double, _ y: 
                 n += 1
                 it.state = f[1] == "1" ? .on : .off
                 it.isEnabled = f[2] != "1"
+                if f.count > 6, let rgb = UInt32(f[6], radix: 16) { it.image = swatch(rgb) }
                 menu.addItem(it)
             default:
                 break

@@ -20,6 +20,10 @@ mod timeline_render;
 // Loop Playback: L, I and O, and the loop brace in the play strip.
 #[path = "timeline_loop.rs"]
 mod timeline_loop;
+// Sections: the pills in the ruler's top strip and their menu.
+#[path = "timeline_sections.rs"]
+mod timeline_sections;
+pub(super) use timeline_sections::SectionOv;
 
 pub(super) struct Timeline {
     pub(super) behind: Behind,
@@ -79,6 +83,11 @@ pub(super) struct Timeline {
     /// This person's loop (beats) and a press in the play strip (timeline_loop.rs).
     pub(super) looped: crate::looping::Loop,
     pub(super) loop_drag: Option<timeline_loop::LoopDrag>,
+    /// A press on a section's pill, and a section's name being typed.
+    pub(super) sec_drag: Option<timeline_sections::SectionDrag>,
+    pub(super) naming: Option<timeline_sections::Naming>,
+    /// The section pills as drawn last frame (marker id, pill), for the pointer.
+    pub(super) pills: Rc<RefCell<Vec<(String, crate::sections::Pill)>>>,
     /// Tracks whose take lanes show, for this person (main.tsx `takesShown`): hidden until asked for.
     pub(super) takes_shown: HashSet<String>,
     /// Selected time on one take lane, and the press that makes it (timeline_takes.rs).
@@ -754,6 +763,13 @@ impl Timeline {
         if y < RULER_H {
             if x < self.view.lanes_x() { return Over::Nothing; }
             let beat = (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0);
+            if self.in_section_strip(x, y) {
+                if let Some(d) = self.sec_drag.as_ref().filter(|d| d.moved) { return Over::Said(format!("Moving the section to {}", song.tempo.as_ref().map(|m| crate::timefmt::pos(m, d.at * project::PPQ)).unwrap_or_default())); }
+                return match self.pill_at(x).and_then(|(id, _)| song.markers.iter().position(|m| m.id == id)) {
+                    Some(i) => Over::Section { i, name: song.markers[i].name.clone(), tick: song.markers[i].tick, lock: song.markers[i].time },
+                    None => Over::Section { i: usize::MAX, name: String::new(), tick: beat * project::PPQ, lock: false },
+                };
+            }
             if self.in_play_strip(x, y) {
                 let (lx, xb, ppb) = (self.view.lanes_x(), self.view.x_beats, self.view.ppb);
                 let on_loop = match crate::looping::grab(self.looped, x, beat, beat, |b| lx + ((b - xb) * ppb) as f32) {
@@ -837,7 +853,7 @@ impl Timeline {
         self.write(if fade_in { "Fade In" } else { "Fade Out" }, cx, |e| e.set_clip(&c.id, project::edit::ClipFields { fades: Some(v), ..Default::default() }));
     }
     fn overlay(&self, cx: &App) -> Overlay {
-        let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, ..Default::default() };
+        let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, sections: self.sections_ov(cx), pills: self.pills.clone(), ..Default::default() };
         (ov.range, ov.insert) = self.marks_ov(cx);
         ov.take_sel = self.lane_sel.as_ref().and_then(|r| {
             let ti = self.data.project.tracks.iter().position(|t| t.id == r.track)?;
@@ -1068,6 +1084,8 @@ impl Render for Timeline {
                 let m = lanes::Mods { shift: k.modifiers.shift, alt: k.modifiers.alt, cmd };
                 if this.lane_call(cx, |l, _, d, lc| l.key(k.key.as_str(), m, d, lc)) == Some(true) {
                     cx.notify();
+                } else if let Some(n) = k.key.parse::<usize>().ok().filter(|n| (1..=9).contains(n) && !cmd && !k.modifiers.alt) {
+                    this.go_to_section(n - 1, cx); // 1 to 9: Pro Tools' memory locations
                 }
             }))
             .bg(theme::c(theme::PAGE))
@@ -1157,6 +1175,14 @@ impl Render for Timeline {
                                 cx.notify();
                                 return;
                             }
+                            if this.in_section_strip(x, y) {
+                                // A section's pill: go there, drag it, Option-click deletes, double-click renames or adds.
+                                this.section_down(x, ev.modifiers.alt, ev.click_count, window, cx);
+                                // A name field just opened keeps the keys: the timeline's own focus-on-press stays out.
+                                if this.naming.is_some() { window.prevent_default(); } else { window.focus(&this.focus, cx); }
+                                cx.notify();
+                                return;
+                            }
                             if this.in_play_strip(x, y) {
                                 // The play strip: the loop brace's ends, the loop itself, a new loop, or play from here.
                                 this.loop_down(x);
@@ -1231,6 +1257,7 @@ impl Render for Timeline {
                             cx.notify();
                         }
                         if this.loop_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.loop_move(lx, cx); }
+                        if this.sec_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.section_move(lx, cx); }
                         if this.drag.is_some() {
                             let (ox, oy, _, _) = this.area.get();
                             this.mouse_move(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, ev.modifiers.alt, !ev.modifiers.platform);
@@ -1240,6 +1267,7 @@ impl Render for Timeline {
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
                         this.loop_up(cx);
+                        this.section_up(cx);
                         this.launch_up(cx);
                         this.take_up();
                         this.lane_call(cx, |l, e, d, lc| l.up(e, d, lc));
@@ -1249,6 +1277,7 @@ impl Render for Timeline {
                     }))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
                         this.loop_up(cx);
+                        this.section_up(cx);
                         this.launch_up(cx);
                         this.lane_call(cx, |l, e, d, lc| l.up(e, d, lc));
                         this.knob_up(cx);
@@ -1302,6 +1331,7 @@ impl Render for Timeline {
             )
             .children(lane_menu)
             .children(ctx_menu)
+            .children(self.naming_element())
     }
 }
 
