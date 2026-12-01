@@ -51,6 +51,16 @@ pub const TOOLBAR_H: f32 = theme::H_TOOLBAR; // --spacing-toolbar
 /// (three 14 px buttons 20 px apart, then the toolbar's own gap), as the web window's `html.in-app`.
 const CHROME_X: f32 = 18.0; // ds-ok: AppKit window buttons
 const CHROME_W: f32 = 86.0; // ds-ok: AppKit window buttons
+
+/// A Mac title bar's behavior on a bar of ours: its empty space moves the window, and a double-click does what System
+/// Settings says (zoom or minimize). A press moves it only once the pointer moves, so buttons on it still click.
+fn title_bar(d: gpui::Stateful<gpui::Div>, pressed: &Rc<Cell<bool>>) -> gpui::Stateful<gpui::Div> {
+    let (down, up, moved) = (pressed.clone(), pressed.clone(), pressed.clone());
+    d.on_mouse_down(MouseButton::Left, move |_, _, _| down.set(true))
+        .on_mouse_up(MouseButton::Left, move |_, _, _| up.set(false))
+        .on_mouse_move(move |_, window, _| if moved.replace(false) { window.start_window_move() })
+        .on_click(|ev, window, _| if ev.click_count() == 2 { window.titlebar_double_click() })
+}
 pub const RULER_H: f32 = theme::H_RULER; // --spacing-ruler: as tall as the bars level with it
 pub const TRACK_H: f32 = theme::H_TRACK; // --spacing-track
 pub const HEADER_W: f32 = theme::W_HEADER; // the web's track headers
@@ -153,6 +163,8 @@ struct Shared {
 struct Timeline {
     /// A press on the toolbar's empty space, until the pointer moves (then the window moves) or lets go.
     chrome_move: Rc<Cell<bool>>,
+    /// Inside the window's columns (the sidebar's top holds the window buttons), not alone in the window.
+    in_shell: bool,
     data: Arc<Data>,
     shared: Arc<Shared>,
     focus: FocusHandle,
@@ -794,17 +806,12 @@ impl Render for Timeline {
                     .items_center()
                     .gap(theme::sp(4.))
                     .px(theme::sp(3.))
-                    .when(!window.is_fullscreen(), |d| d.pl(px(CHROME_W))) // the window buttons' room; full screen hides them
+                    .when(!self.in_shell && !window.is_fullscreen(), |d| d.pl(px(CHROME_W))) // alone: the window buttons' room
                     .bg(theme::c(theme::FILL_2))
                     .border_b_1()
                     .border_color(theme::c(theme::EDGE))
-                    // Its empty space moves the window, and a double-click does what System Settings says (zoom or
-                    // minimize), as a Mac title bar. A press moves it only once the pointer moves, so buttons still click.
                     .id("toolbar")
-                    .on_mouse_down(MouseButton::Left, { let m = self.chrome_move.clone(); move |_, _, _| m.set(true) })
-                    .on_mouse_up(MouseButton::Left, { let m = self.chrome_move.clone(); move |_, _, _| m.set(false) })
-                    .on_mouse_move({ let m = self.chrome_move.clone(); move |_, window, _| if m.replace(false) { window.start_window_move() } })
-                    .on_click(|ev, window, _| if ev.click_count() == 2 { window.titlebar_double_click() })
+                    .map(|d| title_bar(d, &self.chrome_move))
                     // The toolbar never grows past its column (its controls stayed over the side panel's tabs):
                     // the name and info give way first, the position and the launcher controls keep their place.
                     .min_w_0()
@@ -972,6 +979,8 @@ impl Render for Timeline {
 
 /// The window: the timeline alone for a made-up project, else the panels around it.
 struct Shell {
+    /// A press on the sidebar's top strip (title_bar).
+    chrome_move: Rc<Cell<bool>>,
     timeline: Entity<Timeline>,
     panels: Option<(Entity<BrowserPanel>, Entity<DevicePanel>, Entity<SidePanel>)>,
     /// The Session View (made the first time Tab shows it) and whether it shows in the timeline's place.
@@ -992,7 +1001,8 @@ impl Shell {
             (browser, devices, side)
         });
         let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
-        Shell { timeline, panels, doc, mix, session: None, in_session: false, roll }
+        timeline.update(cx, |t, _| t.in_shell = true);
+        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll }
     }
     /// Tab: the Session View in the timeline's place, and back.
     fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1059,7 +1069,28 @@ impl Render for Shell {
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
             .flex()
             .bg(theme::c(theme::PAGE))
-            .child(div().w(px(theme::W_BROWSER)).flex_none().h_full().child(browser))
+            .child(
+                // The sidebar runs the window's height, as Finder's and Mail's: its top strip, level with the toolbar,
+                // holds the window buttons and moves the window.
+                div()
+                    .w(px(theme::W_BROWSER))
+                    .flex_none()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("sidebar-top")
+                            .h(px(TOOLBAR_H))
+                            .flex_none()
+                            .bg(theme::c(theme::FILL_2))
+                            .border_b_1()
+                            .border_r_1()
+                            .border_color(theme::c(theme::EDGE))
+                            .map(|d| title_bar(d, &self.chrome_move)),
+                    )
+                    .child(div().flex_1().min_h_0().child(browser)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -1332,6 +1363,7 @@ fn main() -> anyhow::Result<()> {
                         data,
                         area: Rc::new(Cell::new((0.0, TOOLBAR_H, 0.0, 0.0))),
                         chrome_move: Rc::default(),
+                        in_shell: false,
                         _subs: subs,
                         mix: {
                             cx.subscribe(&mix, Timeline::on_mix).detach();
