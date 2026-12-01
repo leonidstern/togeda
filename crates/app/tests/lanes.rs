@@ -116,9 +116,13 @@ fn the_pointer_adds_moves_and_deletes_points_like_the_page() {
     assert!((v[0].1 - gpui_timeline::mixer::values::pos_to_db(0.5)).abs() < 0.2, "half the fader's travel: {}", v[0].1);
     assert_eq!(d.ed.undo.label(false), "Undo Add Automation Point");
 
-    // A drag in free space places the point where it is let go.
-    let (from, to) = (at(1.0, 1, 0.9), at(5.2, 1, 0.2));
-    assert_eq!(gesture(&mut d, &mut l, from, to, NONE), (true, true));
+    // A drag in free space selects a time range and writes nothing (autoEdit.ts: "a drag selects a time range").
+    let (from, to) = (at(0.2, 1, 0.9), at(1.4, 1, 0.2));
+    assert_eq!(gesture(&mut d, &mut l, from, to, NONE), (true, false));
+    assert!(l.has_range(&pad, "vol"));
+    // A click in free space outside it adds the next point, on the grid.
+    let p = at(5.2, 1, 0.2);
+    assert_eq!(gesture(&mut d, &mut l, p, p, NONE), (true, true));
     assert_eq!(shape(&d, &pad, "vol").len(), 2);
     assert_eq!(shape(&d, &pad, "vol")[1].0, 5760.0, "beat 5.2 is nearer beat 6 than beat 4 on the 2-beat grid");
 
