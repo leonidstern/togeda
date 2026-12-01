@@ -190,9 +190,13 @@ impl Shell {
         }
         let tl = self.timeline.clone();
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
-        let menu = cx.new(|cx| crate::panels::audio::AudioMenu::new(live, cx));
+        let tl2 = self.timeline.clone();
+        let heavy: crate::panels::audio::HeavyOf = Rc::new(move |cx: &App| tl2.read(cx).heaviest(cx));
+        let menu = cx.new(|cx| crate::panels::audio::AudioMenu::new(live, cx).with_heavy(heavy));
         cx.subscribe_in(&menu, window, |this, _, ev: &crate::panels::audio::AudioEvent, window, cx| match ev {
             crate::panels::audio::AudioEvent::Close => this.toggle_audio(window, cx),
+            crate::panels::audio::AudioEvent::Track(id) => this.timeline.update(cx, |t, cx| { t.show_track(id); cx.notify(); }),
+            crate::panels::audio::AudioEvent::Monitor => this.timeline.update(cx, |t, cx| t.sync_monitor(cx)),
             crate::panels::audio::AudioEvent::Jump(frame) => this.timeline.update(cx, |t, cx| t.jump_to_frame(*frame, cx)),
         }).detach();
         window.focus(&menu.read(cx).focus_handle().clone(), cx);

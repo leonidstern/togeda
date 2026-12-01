@@ -708,6 +708,7 @@ impl Timeline {
             if let Some(l) = self.live() {
                 if let Err(e) = l.set_mono(mono).and_then(|_| l.set_bypass(bypass)) { *self.shared.status.lock().unwrap() = format!("Check not sent: {e}"); }
             }
+            self.sync_monitor(cx);
             return;
         }
         let Some(doc) = self.doc.clone() else { return };
@@ -1170,7 +1171,7 @@ impl Timeline {
     pub(super) fn track_row(&self, y: f32) -> Option<usize> { match self.slot_at(y)? { Slot::Track(t) => Some(t), Slot::Lane(..) | Slot::Auto(..) => None } }
     /// A track row's top in the canvas.
     /// Scrolls the track's top (its name) to the strip's top: Expand leaves a short strip, often without the open clip's track.
-    pub(super) fn show_track(&mut self, id: &str) {
+    pub(in crate::app) fn show_track(&mut self, id: &str) {
         let Some(ti) = self.data.project.tracks.iter().position(|t| t.id == id) else { return };
         self.view.y_px = self.data.rows.top(ti).min((self.total_h() - self.data.rows.track_h_of(ti)).max(0.0)).max(0.0);
     }

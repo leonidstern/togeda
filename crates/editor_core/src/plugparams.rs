@@ -57,6 +57,27 @@ impl PlugParams {
     pub fn list(&self, track: &str, key: &str) -> Option<&Vec<Param>> { self.lists.get(&(track.to_string(), key.to_string())) }
 }
 
+/// One line of the Audio menu's "Heaviest" list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heavy { pub track: String, pub key: String, pub name: String, pub track_name: String, pub load: f64, pub asleep: bool }
+
+impl PlugParams {
+    /// The plug-ins taking the most of one core (Audio menu; main.tsx `heaviestList`): at least 0.1 % or asleep, heaviest first.
+    pub fn heaviest(&self, song: &project::Song, n: usize) -> Vec<Heavy> {
+        let mut v: Vec<Heavy> = vec![];
+        for t in &song.tracks {
+            for s in &t.fx {
+                let k = (t.id.clone(), s.key.clone());
+                let (load, asleep) = (self.load.get(&k).copied().unwrap_or(0.0), self.asleep.contains(&k));
+                if load >= 0.001 || asleep { v.push(Heavy { track: t.id.clone(), key: s.key.clone(), name: s.name.clone(), track_name: t.name.clone(), load, asleep }); }
+            }
+        }
+        v.sort_by(|a, b| b.load.total_cmp(&a.load));
+        v.truncate(n);
+        v
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,5 +100,23 @@ mod tests {
         // Stopped: the last figure stays.
         c.take(&msg(json!({"t": "stats", "tracks": [{"track": "t1", "load": 0, "slots": [{"key": "k", "load": 0}]}]})));
         assert!((c.load[&("t1".into(), "k".into())] - 0.14).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_heaviest_list_ranks_by_load_and_keeps_sleepers() {
+        let mut song = project::open_song(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/mix.togeda")).unwrap();
+        for t in song.tracks.iter_mut() { t.fx.clear(); }
+        let slot = |k: &str, n: &str| project::types::FxSlot { key: k.into(), name: n.into(), ..Default::default() };
+        let tid = song.tracks[0].id.clone();
+        song.tracks[0].fx = vec![slot("a", "EQ"), slot("b", "Reverb"), slot("c", "Comp"), slot("d", "Idle")];
+        let mut c = PlugParams::default();
+        c.load.insert((tid.clone(), "a".into()), 0.05);
+        c.load.insert((tid.clone(), "b".into()), 0.30);
+        c.load.insert((tid.clone(), "d".into()), 0.0001);
+        c.asleep.insert((tid.clone(), "c".into()));
+        let v = c.heaviest(&song, 5);
+        assert_eq!(v.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), ["Reverb", "EQ", "Comp"], "Idle is under 0.1 %");
+        assert!(v[2].asleep);
+        assert_eq!(c.heaviest(&song, 1).len(), 1);
     }
 }

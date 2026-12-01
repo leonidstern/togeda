@@ -255,3 +255,25 @@ impl Timeline {
         off
     }
 }
+
+impl Timeline {
+    /// The five heaviest plug-ins (Audio menu).
+    pub(in crate::app) fn heaviest(&self, cx: &gpui::App) -> Vec<editor_core::plugparams::Heavy> {
+        let (Some(l), Some(doc)) = (self.live(), self.doc.as_ref()) else { return vec![] };
+        let v = l.plug_params.lock().unwrap().heaviest(&doc.read(cx).song, 5);
+        v
+    }
+
+    /// Input Monitoring (main.tsx `syncMonitor`): the armed audio track's interface pair plays into Main at its fader.
+    pub(in crate::app) fn sync_monitor(&self, cx: &mut Context<Self>) {
+        let Some(l) = self.live() else { return };
+        let (mut track, mut pair) = (-1i64, -1i64);
+        if let (true, Some(doc), Some(armed)) = (editor_core::record::monitoring(), self.doc.as_ref(), self.mix.read(cx).armed.clone()) {
+            let d = doc.read(cx);
+            if let Some(p) = d.song.tracks.iter().find(|t| t.id == armed).and_then(|t| editor_core::record::input_pair(t.input.as_deref())) {
+                if let Some(i) = editor_core::session::snapshot_track_ids(&d.song, &self.data.project).iter().position(|t| *t == armed) { track = i as i64; pair = p as i64; }
+            }
+        }
+        let _ = l.set_monitor(track, pair);
+    }
+}

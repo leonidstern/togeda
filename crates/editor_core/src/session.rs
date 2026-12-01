@@ -615,6 +615,8 @@ impl Live {
         Ok(n)
     }
     /// Mono (bridge `nativeMono`): the engine folds Main to mono; only this person hears it.
+    /// Input Monitoring (main.tsx `syncMonitor`): the armed track's interface pair into Main at its fader (track -1: off).
+    pub fn set_monitor(&self, track: i64, pair: i64) -> Result<()> { self.client.send(&applink::msg::ClientMsg::NativeMonitor { track, pair })?; Ok(()) }
     pub fn set_mono(&self, on: bool) -> Result<()> { self.client.send(&applink::msg::ClientMsg::NativeMono { on })?; Ok(()) }
     /// Bypass All Plug-ins (main.tsx `linkFor`): the snapshot goes out again with no plug-in links, or with them.
     pub fn set_bypass(&self, on: bool) -> Result<()> {

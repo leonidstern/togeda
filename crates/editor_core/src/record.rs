@@ -130,3 +130,7 @@ mod tests {
         assert_eq!(channels(vec![1.0, 2.0, 3.0, 4.0], true), (vec![1.0, 3.0], 1));
     }
 }
+
+/// Input Monitoring on this Mac (on unless turned off in the Audio menu).
+pub fn monitoring() -> bool { crate::prefs::get_bool("inputMonitor").unwrap_or(true) }
+pub fn set_monitoring(on: bool) { crate::prefs::set("inputMonitor", serde_json::Value::Bool(on)); }
