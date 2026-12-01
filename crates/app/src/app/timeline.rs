@@ -11,6 +11,9 @@ mod timeline_menu;
 // Comping on take lanes: a take's selection, Copy to Main, Delete on a take.
 #[path = "timeline_takes.rs"]
 mod timeline_takes;
+// Main's row at the bottom of the arrangement.
+#[path = "timeline_main.rs"]
+mod timeline_main;
 // Separate Clip at Transients and on Grid.
 #[path = "timeline_cut.rs"]
 mod timeline_cut;
@@ -806,7 +809,7 @@ impl Timeline {
             return;
         }
         let (ax, ay) = (x - self.view.lanes_x(), y - self.view.top());
-        let under = (ax >= 0.0).then(|| edit::hit(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, self.view.ppb, &self.data.rows)).flatten().map(|h| h.id);
+        let under = (ax >= 0.0 && !self.in_main(y)).then(|| edit::hit(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, self.view.ppb, &self.data.rows)).flatten().map(|h| h.id);
         if under != self.hover_clip { self.hover_clip = under; cx.notify(); }
         let over = self.over_at(x, y, &song, cx);
         info::canvas(cx, &info::words(&over, &song, true));
@@ -858,6 +861,7 @@ impl Timeline {
             }
             return Over::Ruler { tick: beat * project::PPQ };
         }
+        if self.in_main(y) { return Over::Said(self.main_words(x, y)); }
         let Some(slot) = self.slot_at(y) else { return Over::Nothing };
         let row = slot.track();
         let t = &self.data.project.tracks[row];
@@ -945,6 +949,7 @@ impl Timeline {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
             ov.mix = self.data.project.tracks.iter().map(|t| (t.id.clone(), (m.volume(&song, &t.id), m.pan(&song, &t.id)))).collect();
+            ov.mix.insert(mixer::MAIN_ID.into(), (m.volume(&song, mixer::MAIN_ID), 0.0));
             ov.audition = m.audition.as_ref().and_then(|(t, l)| {
                 let ti = self.data.project.tracks.iter().position(|x| &x.id == t)?;
                 Some((ti, self.data.project.tracks[ti].lanes.iter().position(|x| &x.id == l)?))
@@ -1013,7 +1018,7 @@ impl Timeline {
         }
     }
     /// What a canvas y is over: a track's row or one of its take lanes.
-    pub(super) fn slot_at(&self, y: f32) -> Option<Slot> { if y < self.view.top() { None } else { self.data.rows.at(y - self.view.top() + self.view.y_px) } }
+    pub(super) fn slot_at(&self, y: f32) -> Option<Slot> { if y < self.view.top() || self.in_main(y) { None } else { self.data.rows.at(y - self.view.top() + self.view.y_px) } }
     /// The track whose own row is under a canvas y (a take lane is not).
     pub(super) fn track_row(&self, y: f32) -> Option<usize> { match self.slot_at(y)? { Slot::Track(t) => Some(t), Slot::Lane(..) | Slot::Auto(..) => None } }
     /// A track row's top in the canvas.
@@ -1026,7 +1031,7 @@ impl Timeline {
     pub(super) fn geo(&self) -> lanes::Geo { lanes::Geo::new(self.view.x_beats, self.view.y_px, self.view.ppb, self.data.rows.clone()) }
     /// `h` is the canvas's height (ruler included).
     fn clamp(&mut self, h: f32) {
-        let max_y = (self.total_h() - (h - self.view.top())).max(0.0);
+        let max_y = crate::rows::main_scroll_max(self.total_h(), (h - self.view.top()).max(0.0), TRACK_H);
         self.view.y_px = self.view.y_px.clamp(0.0, max_y);
         self.view.x_beats = self.view.x_beats.max(-BEATS_PER_BAR);
         self.view.ppb = self.view.ppb.clamp(MIN_PPB, crate::samples::max_ppb(self.data.project.bpm));
@@ -1366,6 +1371,13 @@ impl Render for Timeline {
                                 this.relocate(beat.max(0.0));
                             }
                             let lm = Self::lane_mods(&ev.modifiers);
+                            if this.in_main(y) {
+                                // Main's row: the volume knob only; nothing under it is a track.
+                                this.main_down(x, y, ev.click_count >= 2, cx);
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                                return;
+                            }
                             if this.take_down(x, y, ev.click_count, ev.modifiers.platform, cx) {
                                 window.focus(&this.focus, cx);
                                 cx.notify();

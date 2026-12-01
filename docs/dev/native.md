@@ -197,6 +197,18 @@ Claude (shaded down every track, a padlock in the ruler). It shows when the proj
 (View › Show or Hide Plan, prefs `planRow`). Tension only, no Line or Phrase picker (the web's simpler row B). Left
 out: the "Claude working" glow and landing line for an ask, and the heard line (`togeda check`'s dashed line).
 
+## Main's row
+
+Main (web main.tsx `pinOf`, Headers.tsx MasterRow) is a track-height row that is not one of `Rows`' tracks. Its place is
+editor_core/rows.rs `main_top`: right under the last track while the tracks fit, at the bottom of the arrangement when
+they don't, the tracks scrolling behind it (`main_scroll_max` is the vertical scroll range, so the last track ends at
+Main's top). `draw.rs` paints the tracks inside a shorter area when Main is pinned, then Main's lane (no clips, the
+playhead through it) and header (white strip, "Main", the volume knob and its dB). The knob works like a track's (drag,
+Shift fine, double-click 0 dB; one Undo step through `mixer::write_volume` on `MAIN_ID`); Main has no pan, as on the
+web. `timeline_main.rs` holds the pointer side: `in_main(y)` is asked before any hit test that takes a canvas y
+(`slot_at`, clip hits, ranges, the right-click menu), so Main is never a track. Not built: Main's inserts, Mono and
+Bypass, the loudness line, its meter, its height grip and its automation lanes; no right-click menu.
+
 ## Design tokens
 
 `design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into

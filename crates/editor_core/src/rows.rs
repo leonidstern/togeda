@@ -118,9 +118,40 @@ impl Rows {
     }
 }
 
+/// Main's row (web main.tsx `pinOf`): not one of `Rows`' tracks. It sits under the last track while the tracks fit and
+/// stays at the bottom of the view when they don't, the tracks scrolling behind it. `total` is the tracks' height,
+/// `y_px` the scroll, `avail` the arrangement's height (under the ruler), `main_h` Main's row. Returns its top in the
+/// arrangement area.
+pub fn main_top(total: f32, y_px: f32, avail: f32, main_h: f32) -> f32 { (total - y_px).min(avail - main_h).max(0.0) }
+/// Whether Main is pinned to the bottom (the tracks reach under it).
+pub fn main_pinned(total: f32, y_px: f32, avail: f32, main_h: f32) -> bool { total - y_px > avail - main_h }
+/// The furthest the tracks scroll: the last one ends at Main's top.
+pub fn main_scroll_max(total: f32, avail: f32, main_h: f32) -> f32 { (total - (avail - main_h)).max(0.0) }
+/// Whether `y` (in the arrangement area, under the ruler) is on Main's row.
+pub fn over_main(y: f32, total: f32, y_px: f32, avail: f32, main_h: f32) -> bool {
+    let t = main_top(total, y_px, avail, main_h);
+    avail > 0.0 && y >= t && y < t + main_h
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn main_sits_under_few_tracks_and_pins_under_many() {
+        // 2 tracks of 64 in a 400 px view: Main right under them.
+        assert_eq!(main_top(128.0, 0.0, 400.0, 64.0), 128.0);
+        assert!(!main_pinned(128.0, 0.0, 400.0, 64.0));
+        assert!(over_main(130.0, 128.0, 0.0, 400.0, 64.0));
+        assert!(!over_main(127.0, 128.0, 0.0, 400.0, 64.0));
+        // 10 tracks: pinned at the bottom, the tracks scroll above it to their last row.
+        assert_eq!(main_top(640.0, 0.0, 400.0, 64.0), 336.0);
+        assert!(main_pinned(640.0, 0.0, 400.0, 64.0));
+        assert_eq!(main_scroll_max(640.0, 400.0, 64.0), 304.0);
+        assert_eq!(main_top(640.0, 304.0, 400.0, 64.0), 336.0);
+        assert!(!main_pinned(640.0, 304.0, 400.0, 64.0), "at the end the last track ends where Main starts");
+        assert_eq!(main_scroll_max(128.0, 400.0, 64.0), 0.0);
+        assert!(!over_main(10.0, 128.0, 0.0, 0.0, 64.0), "nothing before the first paint");
+    }
     #[test]
     fn uniform_rows_are_the_old_fixed_layout() {
         let r = Rows::uniform(3, 64.0);

@@ -115,12 +115,15 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     let shown = rows.visible(v.y_px, v.y_px + ah);
     let (first, last) = (shown.start, shown.end);
     let top = |i: usize| ay + rows.top(i) - v.y_px;
+    // Main's row: under the last track, or at the bottom with the tracks scrolling behind it (the tracks' area ends there).
+    let main_y = ay + crate::rows::main_top(rows.total(), v.y_px, ah, TRACK_H);
+    let ah_tr = if crate::rows::main_pinned(rows.total(), v.y_px, ah, TRACK_H) { (ah - TRACK_H).max(0.0) } else { ah };
 
     let peaks = data.peaks.lock().unwrap();
     window.paint_quad(fill(bounds, hex(theme::PAGE)));
 
     // Arrangement area: lanes, grid, clips.
-    let arr = rect(ax, ay, aw, ah);
+    let arr = rect(ax, ay, aw, ah_tr);
     window.with_content_mask(Some(ContentMask { bounds: arr }), |window| {
         // Lanes
         for i in first..last {
@@ -312,6 +315,14 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         window.paint_quad(fill(rect(px_, ay, 1.0, ah), hex(theme::FG)));
     });
 
+    // Main's lane: no clips, the playhead through it.
+    window.with_content_mask(Some(ContentMask { bounds: rect(ax, main_y - 1.0, aw, TRACK_H + 1.0) }), |window| {
+        window.paint_quad(fill(rect(ax, main_y, aw, TRACK_H), hex(theme::PAGE)));
+        window.paint_quad(fill(rect(ax, main_y + TRACK_H - 1.0, aw, 1.0), hex(theme::EDGE)));
+        if ah_tr < ah { window.paint_quad(fill(rect(ax, main_y - 1.0, aw, 1.0), hex(theme::EDGE))); }
+        window.paint_quad(fill(rect(x_of(v.playhead), main_y, 1.0, TRACK_H), hex(theme::FG)));
+    });
+
     // Ruler
     window.paint_quad(fill(rect(ox, oy, w, RULER_H), hex(theme::FILL_1_SOLID)));
     window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, w, 1.0), hex(theme::EDGE)));
@@ -351,7 +362,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     });
 
     // Headers
-    window.with_content_mask(Some(ContentMask { bounds: rect(ox, ay, HEADER_W, ah) }), |window| {
+    window.with_content_mask(Some(ContentMask { bounds: rect(ox, ay, HEADER_W, ah_tr) }), |window| {
         for i in first..last {
             let t = &tracks[i];
             let y = top(i);
@@ -429,6 +440,22 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             }
         }
     });
+    // Main's header (Headers.tsx MasterRow): a white strip, its name, the volume knob.
+    window.with_content_mask(Some(ContentMask { bounds: rect(ox, main_y - 1.0, HEADER_W, TRACK_H + 1.0) }), |window| {
+        let y = main_y;
+        window.paint_quad(fill(rect(ox, y, HEADER_W, TRACK_H), hex(theme::FILL_1_SOLID)));
+        window.paint_quad(fill(rect(ox, y, 3.0, TRACK_H), hex(theme::FG)));
+        window.paint_quad(fill(rect(ox, y + TRACK_H - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
+        window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, TRACK_H), hex(theme::EDGE)));
+        if ah_tr < ah { window.paint_quad(fill(rect(ox, y - 1.0, HEADER_W, 1.0), hex(theme::EDGE))); }
+        text(window, cx, "Main", ox + 12.0, y + 8.0, T_BASE, hex(theme::FG));
+        if let Some(&(db, _)) = ov.mix.get(crate::mixer::MAIN_ID) {
+            let (kv, _) = header_knobs(ox, y);
+            let b = Bounds { origin: point(px(kv.0), px(kv.1)), size: size(px(kv.2), px(kv.3)) };
+            crate::kit::knob::paint(window, b, crate::mixer::values::db_to_pos(db) as f32, 0.0, false);
+            text(window, cx, &crate::mixer::values::fmt_vol(db), kv.0 + kv.2 + 4.0, kv.1 + 4.0, T_XS, hex(theme::FG_2));
+        }
+    });
     // Corner above the headers
     window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(theme::FILL_1_SOLID)));
     window.paint_quad(fill(rect(ox + HEADER_W - 1.0, oy, 1.0, RULER_H), hex(theme::EDGE)));
@@ -441,7 +468,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             window.paint_quad(quad(rect(ox + 13.0, oy + RULER_H / 2.0 - 3.0, 6.0, 6.0), Corners::all(theme::round(6.0)), hex(theme::WARNING), Edges::default(), transparent_black(), BorderStyle::default()));
             text(window, cx, "Back to Arrangement", ox + 25.0, oy + 7.0, T_SM, hex(theme::FG));
         }
-        paint_launcher(l, tracks, rows, v, ox, oy, ah, first, last, window, cx);
+        paint_launcher(l, tracks, rows, v, ox, oy, ah_tr, first, last, window, cx);
     }
     if let Some(p) = &ov.plan { draw_plan::paint_plan_locks(window, p, v, ox, oy, oy + v.top(), w, h); }
     if let Some(t) = &ov.tempo { paint_tempo(window, cx, t, v, ox, oy + RULER_H, w); }
