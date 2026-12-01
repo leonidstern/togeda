@@ -92,9 +92,13 @@ pub fn picker(window: &mut Window, cx: &mut App, r: &RowFrame, x: f32, y: f32) {
 pub fn own_header(window: &mut Window, cx: &mut App, r: &RowFrame, x: f32, y: f32, w: f32, h: f32, color: gpui::Hsla) {
     boxed(window, bounds(x, y, w, h), theme::c(theme::FILL_1_SOLID), None);
     boxed(window, bounds(x, y, 3.0, h), color, None);
-    let mut label = r.label.clone();
-    while label.chars().count() > 1 && text_w(window, &label, theme::T_XS, false) > 100.0 { label.pop(); }
-    text(window, cx, &label, x + 22.0, y + 15.0, theme::T_XS, theme::c(if r.read { theme::FG } else { theme::FG_3 }), TextAlign::Left, false);
+    // The full name, wrapped to two lines between words (no hover-only text).
+    let lines = crate::session_view::paint::wrap(window, &r.label, theme::T_XS, false, 86.0, 2);
+    let lh = theme::T_XS + 3.0;
+    let ty = y + (h - lh * lines.len() as f32) / 2.0;
+    for (i, l) in lines.iter().enumerate() {
+        text(window, cx, l, x + 22.0, ty + i as f32 * lh, theme::T_XS, theme::c(if r.read { theme::FG } else { theme::FG_3 }), TextAlign::Left, false);
+    }
     for (b, (bx, by, bw, bh)) in own_buttons(x, y) {
         let lit = match b { OwnBtn::Read => r.read, OwnBtn::Off => !r.read, OwnBtn::Hide => false };
         boxed(window, bounds(bx, by, bw, bh), theme::c(if lit { theme::FILL_4_SOLID } else { theme::FILL_3_SOLID }), None);

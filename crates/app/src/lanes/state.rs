@@ -396,8 +396,12 @@ impl Lanes {
         let (cur, mine) = (self.shown(song, track), self.own_of(track));
         let items = ops::options(song, track).into_iter().take(MENU_MAX).filter(|(t, _)| *t != cur).map(|(target, label)| {
             let on = mine.contains(&target);
-            let (this, node, t) = (this.clone(), track.to_string(), target);
-            MenuItem::new(label, move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.set_own(&node, &t, !on); cx.notify(); }); }).checked(on)
+            let (this, node, t, cur) = (this.clone(), track.to_string(), target, cur.clone());
+            // Opening a row pins the lane over the clips, so a first point on the row's lane can't make both show it.
+            MenuItem::new(label, move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| {
+                if !on { l.picks.entry(node.clone()).or_insert_with(|| cur.clone()); }
+                l.set_own(&node, &t, !on); cx.notify();
+            }); }).checked(on)
         }).collect();
         MenuItem::sub("Show in Own Lane", items)
     }

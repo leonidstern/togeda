@@ -958,7 +958,12 @@ impl Timeline {
     }
     /// Lays the rows out again when the automation lanes in their own rows changed (the picker's Show in Own Lane, A).
     fn sync_autos(&mut self, cx: &mut Context<Self>) {
-        if self.lanes.read(cx).own_counts(&self.data.project) != self.data.autos { self.relayout(cx); }
+        if self.lanes.read(cx).own_counts(&self.data.project) != self.data.autos {
+            self.relayout(cx);
+            // Rows taken away can leave the scroll past the end.
+            let (_, _, _, ah) = self.area.get();
+            if ah > 0.0 { self.clamp(ah); }
+        }
     }
     /// The same project with its rows laid out again (take lanes, own automation lanes).
     fn relayout(&mut self, cx: &mut Context<Self>) {
