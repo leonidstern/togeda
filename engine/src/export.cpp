@@ -1,6 +1,8 @@
 #include "daw/export.h"
 #if defined(__aarch64__)
 #include <arm_neon.h>
+#elif defined(__SSE__)
+#include <xmmintrin.h>
 #endif
 
 #include <algorithm>
@@ -667,6 +669,35 @@ int Resampler::process(const float* l, const float* r, int frames, float* ol, fl
 
 int Resampler::flush(float* ol, float* or_, int room) { return produce(ol, or_, room, true); }
 
+namespace {
+
+// sum of h[k] * v[k] over taps taps as four running sums, lane j taking k = j mod 4, joined (a0 + a1) + (a2 + a3).
+// Separate multiply and add (no fused), so every path gives the same bits.
+inline float dot4(const float* h, const float* v, int taps) {
+#if defined(__aarch64__)
+    float32x4_t a = vdupq_n_f32(0.0f);
+    for (int k = 0; k < taps; k += 4) a = vaddq_f32(a, vmulq_f32(vld1q_f32(h + k), vld1q_f32(v + k)));
+    return (vgetq_lane_f32(a, 0) + vgetq_lane_f32(a, 1)) + (vgetq_lane_f32(a, 2) + vgetq_lane_f32(a, 3));
+#elif defined(__SSE__)
+    __m128 a = _mm_setzero_ps();
+    for (int k = 0; k < taps; k += 4) a = _mm_add_ps(a, _mm_mul_ps(_mm_loadu_ps(h + k), _mm_loadu_ps(v + k)));
+    alignas(16) float l[4];
+    _mm_store_ps(l, a);
+    return (l[0] + l[1]) + (l[2] + l[3]);
+#else
+    float a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+    for (int k = 0; k < taps; k += 4) {
+        a0 += h[k] * v[k];
+        a1 += h[k + 1] * v[k + 1];
+        a2 += h[k + 2] * v[k + 2];
+        a3 += h[k + 3] * v[k + 3];
+    }
+    return (a0 + a1) + (a2 + a3);
+#endif
+}
+
+}  // namespace
+
 int Resampler::produce(float* ol, float* or_, int room, bool end) {
     // y[n] = sum_k taps[p][k] x[b - K/2 + 1 + k], b = floor(n * down / up),
     // p = n * down mod up; inputs past the end are silence.
@@ -680,16 +711,8 @@ int Resampler::produce(float* ol, float* or_, int room, bool end) {
             const std::vector<float>& x = buf_[ch];
             float acc;
             if (first >= base_ && last < inCount_) {
-                // Four running sums, so the compiler can overlap (and vectorize) them.
-                const float* v = x.data() + (first - base_);
-                float a0 = 0, a1 = 0, a2 = 0, a3 = 0;
-                for (int k = 0; k < kTaps; k += 4) {
-                    a0 += h[k] * v[k];
-                    a1 += h[k + 1] * v[k + 1];
-                    a2 += h[k + 2] * v[k + 2];
-                    a3 += h[k + 3] * v[k + 3];
-                }
-                acc = (a0 + a1) + (a2 + a3);
+                // Four running sums (lane j adds taps k = j mod 4), then (a0 + a1) + (a2 + a3).
+                acc = dot4(h, x.data() + (first - base_), kTaps);
             } else {
                 acc = 0;
                 for (int k = 0; k < kTaps; ++k) {
