@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Writes the token blocks of web/src/theme.css and editor/app/src/kit/theme.rs from design/tokens.json, the one place
+// Writes the token blocks of web/src/theme.css and crates/app/src/kit/theme.rs from design/tokens.json, the one place
 // a token's value is written. `--check` writes nothing and fails when a block differs from what tokens.json makes
 // (someone edited theme.css or theme.rs by hand). docs/dev/design-system.md.
 import { readFileSync, writeFileSync } from "node:fs";
@@ -70,7 +70,7 @@ const rsBlock = rs.join("\n");
 const BEGIN = "tokens.json: begin (made by design/tokens.mjs, don't edit by hand)", END = "tokens.json: end";
 const files = [
   ["web/src/theme.css", `  /* ${BEGIN} */`, `  /* ${END} */`, cssBlock],
-  ["editor/app/src/kit/theme.rs", `// ${BEGIN}`, `// ${END}`, rsBlock],
+  ["crates/app/src/kit/theme.rs", `// ${BEGIN}`, `// ${END}`, rsBlock],
 ];
 const check = process.argv.includes("--check");
 const wrong = [];
