@@ -57,6 +57,8 @@ jobs:
             services:
               - *all
               - services/**
+              # The root toolchain file also pins services/ (rustfmt and clippy come from it).
+              - rust-toolchain.toml
               - crates/wire/**
               - .github/optimize/**
               - db/**
@@ -122,6 +124,8 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+      # This runner copy's own RUSTUP_HOME on the Mac Studio (.github/runner/slot.sh).
+      - run: bash .github/runner/slot.sh ${{ runner.environment }}
       # No Node: the TypeScript model's answers are checked in (crates/fixtures/README.md).
       - run: command -v rustup >/dev/null || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
       # rust-toolchain.toml pins the version; rustup installs it on first use.
@@ -166,6 +170,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # rust-toolchain.toml's pinned version (not the stable above) is the one cargo runs: a fresh slot's
+      # RUSTUP_HOME has it without rustfmt and clippy until they are added to it.
+      - run: rustup toolchain install && rustup component add rustfmt clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: services
