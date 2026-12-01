@@ -95,6 +95,34 @@ pub fn trim_to_neighbor(song: &Song, clips: &[&Clip], next: bool) -> (Vec<(Strin
     (out, short)
 }
 
+/// Close Gaps (Pro Tools' Close Clip Gaps, web `closeGaps`): on each track's lane, every picked clip reaches the start
+/// of the next one (or the next one reaches back to it when the first one's file ends too soon). Overlaps close too.
+/// (clip, new span) for `set_span`; the caller crossfades the new edits.
+pub fn close_gaps(song: &Song, clips: &[&Clip]) -> Vec<(String, Span)> {
+    use std::collections::BTreeMap;
+    let mut lanes: BTreeMap<(String, String), Vec<&Clip>> = BTreeMap::new();
+    for c in clips.iter().filter(|c| c.notes.is_none()) { lanes.entry((c.span.t.clone(), c.lane.clone().unwrap_or_default())).or_default().push(c); }
+    let mut out: Vec<(String, Span)> = vec![];
+    for cs in lanes.values_mut() {
+        cs.sort_by(|a, b| a.span.s.total_cmp(&b.span.s));
+        for w in cs.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let end = a.span.s + length_ticks(song, a);
+            if (b.span.s - end).abs() < 1.0 { continue; }
+            let mut span = span_to(song, a, a.span.s, b.span.s);
+            // The first clip's file ends too soon: the next one reaches back instead.
+            let fits = span.as_ref().is_some_and(|sp| (sp.s + length_ticks(song, &Clip { span: sp.clone(), ..(*a).clone() }) - b.span.s).abs() <= 1.0);
+            if !fits {
+                if let Some(back) = span_to(song, b, end, b.span.s + length_ticks(song, b)) {
+                    if (back.s - end).abs() <= 1.0 { out.push((b.id.clone(), back)); span = None; }
+                }
+            }
+            if let Some(sp) = span { out.push((a.id.clone(), sp)); }
+        }
+    }
+    out
+}
+
 /// Two clips end to end on a track's main lane: `a` before the edit, `b` after it, at tick `t`.
 #[derive(Clone, Debug)]
 pub struct Edit { pub a: Clip, pub b: Clip, pub t: f64 }
@@ -279,6 +307,23 @@ mod tests {
         assert!(trim_to_range(&song, &[&ca], 0.0, 1e9).is_empty());
         // The first clip's end reaches the second's start: already there, nothing changes.
         assert!(trim_to_neighbor(&song, &[&ca], true).0.is_empty());
+    }
+
+    #[test]
+    fn close_gaps_makes_each_clip_meet_the_next() {
+        let (_d, mut d, a, b) = split();
+        let cb = clip(&d, &b);
+        let mut moved = cb.span.clone();
+        moved.s += PPQ * 2.0;
+        d.ed.tx("Move", |e| e.set_span(&b, moved.clone(), true));
+        let song = d.song();
+        let (ca, cb) = (clip(&d, &a), clip(&d, &b));
+        let list = close_gaps(&song, &[&ca, &cb]);
+        assert_eq!(list.len(), 1, "one gap, one clip changes: {list:?}");
+        let (id, span) = &list[0];
+        let after = if id == &a { Clip { span: span.clone(), ..ca.clone() } } else { Clip { span: span.clone(), ..cb.clone() } };
+        let (left, right) = if id == &a { (&after, &cb) } else { (&ca, &after) };
+        assert!((left.span.s + length_ticks(&song, left) - right.span.s).abs() <= 1.0, "they meet now");
     }
 
     #[test]

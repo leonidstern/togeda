@@ -6272,6 +6272,7 @@ dependencies = [
  "base64 0.22.1",
  "libc",
  "loro",
+ "roxmltree 0.21.2",
  "serde_json",
  "tempfile",
  "togeda-applink",
@@ -6279,6 +6280,7 @@ dependencies = [
  "togeda-snapshot",
  "togeda-sync",
  "tokio",
+ "zip",
 ]
 
 [[package]]

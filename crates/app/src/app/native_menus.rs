@@ -107,6 +107,7 @@ pub fn install(cx: &mut App, open: Open) {
     cx.on_action(|_: &ToggleFullScreen, cx| with_window(cx, |w| w.toggle_fullscreen()));
     cx.on_action(|_: &BringAllToFront, _| mac::bring_all_to_front());
     cx.on_action(|_: &TogedaHelp, cx| cx.open_url(DOCS));
+    cx.on_action(|_: &crate::commands::InfoBarHelp, cx| { crate::info::toggle_help(cx); refresh(cx); });
     mac::updates_start();
     // No `refresh` here: the editor's menus come right after (`set_editor_menus`) and build the bar once.
     cx.set_global(Menus { open, recent: Vec::new(), editor: None });
@@ -169,7 +170,10 @@ pub fn refresh(cx: &mut App) {
     bar.push(file);
     bar.extend(rest);
     bar.push(window_menu());
-    bar.push(Menu { name: "Help".into(), items: vec![MenuItem::action("Togeda Help", TogedaHelp), MenuItem::separator(), MenuItem::action("Send Feedback…", crate::commands::SendFeedback)], disabled: false });
+    let help_on = cx.try_global::<crate::info::Info>().is_some_and(|i| i.help());
+    bar.push(Menu { name: "Help".into(), items: vec![MenuItem::action("Togeda Help", TogedaHelp), MenuItem::separator(),
+        MenuItem::Action { name: "Info Bar Help".into(), action: Box::new(crate::commands::InfoBarHelp), os_action: None, checked: help_on, disabled: false },
+        MenuItem::separator(), MenuItem::action("Send Feedback…", crate::commands::SendFeedback)], disabled: false });
     cx.set_menus(bar);
     mac::menus_set();
     let mut dock = recent_items(&recent);

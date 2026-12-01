@@ -39,6 +39,22 @@ impl Shell {
             Ok(s) => Rc::new(s),
             Err(e) => return self.say(cx, format!("Couldn't open {}: {e}", path.display())),
         };
+        self.show_pick_of(src, window, cx);
+    }
+
+    /// Bring Back Tracks… (a version's menu, the Preview banner): the tracks of the version, the ones deleted since ticked.
+    pub(super) fn bring_back(&mut self, version: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        if self.export_cancel.is_some() { return; }
+        // Back from a preview first: the tracks come into the project, not into the version being looked at.
+        doc.update(cx, |d, cx| if d.preview.is_some() { d.preview = None; d.changed(cx); });
+        match tc::Source::from_version(&doc.read(cx).edit, version) {
+            Ok(s) => self.show_pick_of(Rc::new(s), window, cx),
+            Err(e) => self.say(cx, e.to_string()),
+        }
+    }
+
+    fn show_pick_of(&mut self, src: Rc<tc::Source>, window: &mut Window, cx: &mut Context<Self>) {
         let v = cx.new(|cx| TrackPickSheet::new(src.clone(), cx));
         cx.subscribe_in(&v, window, move |this, v, ev: &PickEvent, window, cx| match ev {
             PickEvent::Cancel => this.close_sheet(window, cx),
@@ -63,7 +79,9 @@ impl Shell {
         };
         pick.update(cx, |s, cx| s.set_state(true, "", cx));
         let (live, peaks) = { let t = self.timeline.read(cx); (t.live(), t.data.peaks.clone()) };
-        let (dirs, blobs) = (src.dirs(), plan.need.blobs.clone());
+        // A version's sounds are in this project's folder already.
+        let back = src.back.is_some();
+        let (dirs, blobs) = (src.dirs(), if back { vec![] } else { plan.need.blobs.clone() });
         cx.spawn_in(window, async move |this, cx| {
             // The audio copies off the window's thread; the engine then learns each file, as for a dropped one.
             let copied = cx.background_executor().spawn(async move { tc::copy_files(&dirs, &blobs, &folder) }).await;
@@ -81,10 +99,10 @@ impl Shell {
                 let got = doc.update(cx, |d, cx| d.with_edit(cx, |ed| tc::place(ed, &src, &plan, after.as_deref(), kept, missing)));
                 if let Some(first) = got.tracks.first().cloned() {
                     let all = got.tracks.clone();
-                    doc.update(cx, |d, cx| { d.last_step = Some("Import Tracks".into()); d.select_tracks(all, cx) });
+                    doc.update(cx, |d, cx| { d.last_step = Some(if back { "Bring Back Tracks" } else { "Import Tracks" }.into()); d.select_tracks(all, cx) });
                     this.timeline.update(cx, |t, cx| { t.show_track(&first); cx.notify() });
                 }
-                this.say(cx, tc::done_line(&src.name, &got));
+                this.say(cx, if back { tc::back_line(&src.name, &got) } else { tc::done_line(&src.name, &got) });
                 this.close_sheet(window, cx);
             });
         }).detach();

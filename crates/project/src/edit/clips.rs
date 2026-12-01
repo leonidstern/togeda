@@ -337,14 +337,20 @@ impl Editor {
     fn fits_at(song: &Song, clip: &str, track: &str, copy: bool) -> bool {
         match song.clips.iter().find(|c| c.id == clip) { None => true, Some(c) => (!copy && c.span.t == track) || fits_track(c, find_track(song, track)) }
     }
-    /// Moves clips (or copies them with `copy`), clearing what lies under them in their lanes. Returns the ids placed.
-    pub fn place_clips(&mut self, moves: Vec<Move>, copy: bool) -> Vec<String> {
+    /// The moves `place_clips` would take: not from or onto a protected track, onto a track the clip fits. In order, so
+    /// the ids `place_clips` returns line up with them (a copy's new ids included).
+    pub fn accepted_moves(&mut self, moves: Vec<Move>, copy: bool) -> Vec<Move> {
         let song = self.song();
         let mut ok = vec![];
         for m in moves {
             let a = copy || !self.free(&[m.id.clone()]).is_empty();
             if a && !self.shut(&m.span.t) && Self::fits_at(&song, &m.id, &m.span.t, copy) { ok.push(m); }
         }
+        ok
+    }
+    /// Moves clips (or copies them with `copy`), clearing what lies under them in their lanes. Returns the ids placed.
+    pub fn place_clips(&mut self, moves: Vec<Move>, copy: bool) -> Vec<String> {
+        let ok = self.accepted_moves(moves, copy);
         if !copy { let ids: Vec<String> = ok.iter().map(|m| m.id.clone()).collect(); self.keep_takes(&ids); }
         let song = self.song(); // keep_takes may have added clips
         let mut work = Work::new(&song.clips);

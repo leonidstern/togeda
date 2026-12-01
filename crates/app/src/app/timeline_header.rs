@@ -67,7 +67,7 @@ impl Timeline {
 
     /// The track's number (Live's activator): mutes or unmutes it for everyone, with the selected tracks and the mix
     /// group it is linked to; Option-click does every track.
-    fn mute_track(&mut self, id: &str, alt: bool, cx: &mut Context<Self>) {
+    pub(super) fn mute_track(&mut self, id: &str, alt: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return };
@@ -77,7 +77,7 @@ impl Timeline {
         self.status(format!("{name} is {}.", if mute { "off (muted)" } else { "on" }));
     }
     /// S: solo for me only (Option-click: every track), Cmd-click Solo Safe for everyone.
-    fn solo_track(&mut self, id: &str, alt: bool, cmd: bool, cx: &mut Context<Self>) {
+    pub(super) fn solo_track(&mut self, id: &str, alt: bool, cmd: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return };

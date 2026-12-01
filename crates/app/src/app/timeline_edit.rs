@@ -26,6 +26,7 @@ impl Timeline {
     pub(crate) fn insert(&self, cx: &gpui::App) -> Option<Insert> { self.doc.as_ref()?.read(cx).insert.clone() }
     pub(crate) fn set_marks(&mut self, r: Option<TimeRange>, i: Option<Insert>, cx: &mut Context<Self>) {
         if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| { d.set_range(r, cx); d.set_insert(i, cx); }); }
+        self.sync_menus(cx); // Paste and Fill, Time ▸ grey or light with the selected time
     }
 
     /// A press on an empty lane or a clip's body (canvas x, y): selected time starts here. Shift grows the selected
@@ -123,6 +124,7 @@ impl Timeline {
         let n = self.clipboard.items.len();
         if n > 0 { cx.write_to_clipboard(gpui::ClipboardItem::new_string("togeda-clips".into())); } // the last copy wins over Finder files
         self.status(if n == 0 { "Copy: select clips or time first".to_string() } else { format!("Copied {n} clip{}", if n == 1 { "" } else { "s" }) });
+        self.sync_menus(cx);
     }
     pub(crate) fn cut(&mut self, cx: &mut Context<Self>) {
         let range = self.range(cx);

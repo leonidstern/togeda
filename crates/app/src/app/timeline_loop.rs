@@ -31,6 +31,21 @@ impl Timeline {
         if keep { if let Some(k) = self.loop_key(cx) { crate::prefs::set(&k, l.to_json()); } }
         cx.notify();
     }
+    /// Listen on an agent's card: the bars it changed (ticks) loop and play from their start.
+    pub(in crate::app) fn listen_bars(&mut self, s: f64, e: f64, cx: &mut Context<Self>) {
+        let (s, e) = (s / PPQ, e / PPQ);
+        self.set_loop(Loop { on: true, s, e }, false, cx);
+        self.show(s);
+        self.play_from = None;
+        self.stopped_at = s;
+        self.view.playhead = s;
+        if self.want_playing {
+            if let Some(l) = self.live() { let sig = *self.shared.sig.lock().unwrap(); let _ = l.play_from(s, sig); }
+        } else {
+            self.toggle_play();
+        }
+        cx.notify();
+    }
     /// A window opened from another alternative of the project: the same playhead, view and loop, playing if it played.
     pub(in crate::app) fn apply_spot(&mut self, s: &editor_core::alternatives::Spot, cx: &mut Context<Self>) {
         self.view.x_beats = s.x_beats;

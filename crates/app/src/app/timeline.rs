@@ -37,6 +37,9 @@ mod timeline_kit;
 // Crossfade, Trim Clip, Heal, Repeat, Normalize, Reverse, Mute and Lock Clip, Rename Clip.
 #[path = "timeline_verbs.rs"]
 mod timeline_verbs;
+// The menu bar's own verbs: Paste and Fill, Time ▸, Move to Playhead, aliases, Find Track…, Buffer Size ▸...
+#[path = "timeline_menubar.rs"]
+mod timeline_menubar;
 use timeline_verbs::TrackCmd;
 // Recording a take on the armed track.
 #[path = "timeline_record.rs"]
@@ -715,6 +718,7 @@ impl Timeline {
             if let Some(l) = self.live() {
                 if let Err(e) = l.set_mono(mono).and_then(|_| l.set_bypass(bypass)) { *self.shared.status.lock().unwrap() = format!("Check not sent: {e}"); }
             }
+            self.sync_monitor(cx);
             return;
         }
         let Some(doc) = self.doc.clone() else { return };
@@ -1010,6 +1014,7 @@ impl Timeline {
     fn mouse_up(&mut self, cx: &mut Context<Self>) {
         crate::info::drag(cx, "");
         self.range_up(cx);
+        self.finish_pick(cx);
         let Some(d) = self.drag.take() else { return };
         if !d.moved || (d.mode == editor_core::edit::Mode::Move && matches!(d.hit.zone, Zone::Body)) || self.doc.is_none() {
             return;
@@ -1091,6 +1096,7 @@ impl Timeline {
         ov.recording = self.recording_ov();
         ov.inserts = self.inserts_ov(cx);
         ov.checks = { let m = self.mix.read(cx); (m.mono, m.bypass) };
+        ov.loud = self.live().map(|l| l.loudness());
         ov.main_meter = self.mix.read(cx).meters.get(mixer::MAIN_ID).map_or((0.0, 0.0), |(l, r)| (crate::kit::meter::level(*l), crate::kit::meter::level(*r)));
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
@@ -1178,7 +1184,7 @@ impl Timeline {
     pub(super) fn track_row(&self, y: f32) -> Option<usize> { match self.slot_at(y)? { Slot::Track(t) => Some(t), Slot::Lane(..) | Slot::Auto(..) => None } }
     /// A track row's top in the canvas.
     /// Scrolls the track's top (its name) to the strip's top: Expand leaves a short strip, often without the open clip's track.
-    pub(super) fn show_track(&mut self, id: &str) {
+    pub(in crate::app) fn show_track(&mut self, id: &str) {
         let Some(ti) = self.data.project.tracks.iter().position(|t| t.id == id) else { return };
         self.view.y_px = self.data.rows.top(ti).min((self.total_h() - self.data.rows.track_h_of(ti)).max(0.0)).max(0.0);
     }
@@ -1298,6 +1304,36 @@ impl Render for Timeline {
             // Commands come from the table (commands.rs); a key no command took still reaches the lanes here.
             .key_context("Editor Timeline")
             .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| { this.play_stop(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::PasteAndFill, _, cx| { this.paste_and_fill(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::ShuffleDelete, _, cx| { this.shuffle_delete(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::InsertSilenceHere, _, cx| { this.insert_silence_here(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::CloseGaps, _, cx| { this.close_gaps(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::SelectAfterInsertLine, _, cx| { this.select_after_insert(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::MoveClipStartToPlayhead, _, cx| { this.move_clips_to_playhead(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::MoveClipEndToPlayhead, _, cx| { this.move_clips_to_playhead(false, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::SaveAsMidiFile, _, cx| { this.save_as_midi(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::DuplicateAsAlias, _, cx| { this.duplicate_as_alias(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::LinkAsAliases, _, cx| { this.link_as_aliases(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::UnlinkAlias, _, cx| { this.unlink_alias(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::MuteTrack, _, cx| { this.mute_menu_track(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::SoloTrack, _, cx| { this.solo_menu_track(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::SoloSafe, _, cx| { this.solo_safe_menu_track(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::FindTrack, window, cx| this.find_track_open(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::MoveTracksUp, _, cx| { this.move_tracks_by(-1, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::MoveTracksDown, _, cx| { this.move_tracks_by(1, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::AllTracksBars, _, cx| { this.all_tracks_timebase("bars", cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::AllTracksTime, _, cx| { this.all_tracks_timebase("time", cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::TrackHeightStandard, _, cx| { this.standard_height(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::AddSection, window, cx| { this.add_section_at_playhead(window, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::PreviousSection, _, cx| { this.section_step(false, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::NextSection, _, cx| { this.section_step(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Buffer64, _, cx| this.set_buffer_menu(64, cx)))
+            .on_action(cx.listener(|this, _: &commands::Buffer128, _, cx| this.set_buffer_menu(128, cx)))
+            .on_action(cx.listener(|this, _: &commands::Buffer256, _, cx| this.set_buffer_menu(256, cx)))
+            .on_action(cx.listener(|this, _: &commands::Buffer512, _, cx| this.set_buffer_menu(512, cx)))
+            .on_action(cx.listener(|this, _: &commands::Buffer1024, _, cx| this.set_buffer_menu(1024, cx)))
+            .on_action(cx.listener(|this, _: &commands::Buffer2048, _, cx| this.set_buffer_menu(2048, cx)))
+            .on_action(cx.listener(|this, _: &commands::RescanPlugins, _, cx| this.rescan_menu(cx)))
             .on_action(cx.listener(|this, _: &commands::Record, _, cx| { this.record(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SeparateAtTransients, _, cx| { this.separate(timeline_cut::At::Transients, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SeparateOnGrid, _, cx| { this.separate(timeline_cut::At::Grid, cx); cx.notify() }))
@@ -1428,7 +1464,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ShorterTracks, _, cx| { this.tracks_taller(0.8, false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::TallerSelectedTracks, _, cx| { this.tracks_taller(1.25, true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ShorterSelectedTracks, _, cx| { this.tracks_taller(0.8, true, cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.midi_map_escape(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process.is_some() { this.process_close(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process.is_some() { this.process_close(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Selected automation points go first, then the selected clips.
                 if !this.tempo_delete_selected(cx) && !this.plan_clear_sel(cx) && !this.clear_take(cx)

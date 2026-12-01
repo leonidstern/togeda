@@ -30,11 +30,22 @@ pub struct Hardware {
     pub round_trip: Option<f64>,
     /// Calibrate measured it (else the app estimates it).
     pub measured: bool,
+    /// The MIDI output ports a Hardware Instrument can pick.
+    pub midi: Vec<String>,
 }
 
 /// Calibrate (the Audio menu's Recording section) while it runs and how the last one ended.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Calibration { #[default] Idle, Running, Failed(String) }
+
+/// One line of the dropout list: where (the playhead's frame at the app's rate), why (0 the Mac was busy, 1 plug-ins
+/// late, 2 the disk), how many it stands for and when the last was heard (ms).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DropLine { pub frame: f64, pub cause: usize, pub n: u64, pub at_ms: u64 }
+
+/// Dropouts of one cause this close together are one line.
+pub const DROP_MERGE_MS: u64 = 3000;
+const DROP_LOG_MAX: usize = 200;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioStatus {
@@ -44,6 +55,8 @@ pub struct AudioStatus {
     pub out: Option<NativeOutInfo>,
     /// Dropouts heard while playing since the project opened (or Clear): the Mac's overloads, plug-ins late, disk.
     pub drops: [u64; 3],
+    /// Each dropout heard while playing, oldest first: where on the timeline, and why (Ardour's xrun markers).
+    pub drop_log: Vec<DropLine>,
     pub plugins: usize,
     pub scanning: bool,
     pub midi_ins: Vec<MidiPort>,
@@ -76,10 +89,12 @@ impl AudioStatus {
                 self.out = Some(out.clone());
                 c
             }
-            ServerMsg::NativeState { drops: Some(d), .. } => {
+            ServerMsg::NativeState { pos, drops: Some(d), .. } => {
                 let add = [d.over, d.plugins, d.disk].map(|v| v.max(0.0).round() as u64);
                 if add.iter().all(|&n| n == 0) { return false; }
                 for (a, b) in self.drops.iter_mut().zip(add) { *a += b; }
+                let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+                for (cause, n) in add.into_iter().enumerate() { self.log_drop(*pos, cause, n, at); }
                 true
             }
             ServerMsg::Plugins { list, scanning, .. } => {
@@ -95,9 +110,9 @@ impl AudioStatus {
                 self.midi_outs = outs.clone();
                 c
             }
-            ServerMsg::HwStatus { devices, picked, open, device, error, round_trip, measured } => {
+            ServerMsg::HwStatus { devices, picked, open, device, error, round_trip, measured, midi, .. } => {
                 let hw = Hardware { devices: devices.clone(), picked: picked.clone(), open: *open, device: device.clone(), error: error.clone(),
-                    round_trip: *round_trip, measured: *measured };
+                    round_trip: *round_trip, measured: *measured, midi: midi.clone() };
                 let c = self.hardware.as_ref() != Some(&hw);
                 self.hardware = Some(hw);
                 c
@@ -138,7 +153,17 @@ impl AudioStatus {
         self.hardware.as_ref().and_then(|h| h.device.as_ref()).is_some_and(|d| d.ins > 0 && d.outs > 0)
     }
     pub fn drop_total(&self) -> u64 { self.drops.iter().sum() }
+    /// Notes `n` dropouts of `cause` at the playhead `frame`: one line with the last of the same cause heard a moment ago.
+    pub fn log_drop(&mut self, frame: f64, cause: usize, n: u64, at_ms: u64) {
+        if n == 0 { return; }
+        if let Some(l) = self.drop_log.iter_mut().rev().find(|l| l.cause == cause) {
+            if at_ms.saturating_sub(l.at_ms) < DROP_MERGE_MS { l.n += n; l.at_ms = at_ms; return; }
+        }
+        self.drop_log.push(DropLine { frame, cause, n, at_ms });
+        if self.drop_log.len() > DROP_LOG_MAX { self.drop_log.remove(0); }
+    }
     pub fn clear_drops(&mut self) {
+        self.drop_log.clear();
         self.drops = [0; 3];
         self.stamp += 1;
     }
@@ -173,6 +198,15 @@ pub fn drop_kinds(s: &AudioStatus) -> Vec<String> {
     if plugins > 0 { out.push(format!("Plug-ins came back late {plugins} time{}.", if plugins == 1 { "" } else { "s" })); }
     if disk > 0 { out.push(format!("Audio wasn't read from disk in time {disk} time{}.", if disk == 1 { "" } else { "s" })); }
     out
+}
+/// Main's loudness in one line (web MainChecks.tsx): "−14.2 short · −15.1 int LUFS · −1.0 TP"; −∞ before there is any.
+pub fn loud_line(l: [f64; 4]) -> String {
+    let f = |v: f64| if v.is_finite() && v > -120.0 { format!("{v:.1}").replace('-', "\u{2212}") } else { "\u{2212}\u{221e}".to_string() };
+    format!("{} short \u{b7} {} int LUFS \u{b7} {} TP", f(l[1]), f(l[2]), f(l[3]))
+}
+/// What a dropout line says.
+pub fn drop_words(cause: usize) -> &'static str {
+    match cause { 0 => "The computer was too busy to keep up", 1 => "Plug-ins came back late", _ => "Audio wasn't read from disk in time" }
 }
 /// The Hardware Interface choices: Automatic, each interface, and the picked one when it isn't connected.
 pub fn hardware_options(hw: &Hardware) -> Vec<(String, String)> {
@@ -209,6 +243,28 @@ mod tests {
 
     fn out(buffer: i64) -> NativeOutInfo {
         NativeOutInfo { buffer, min: 64, max: 2048, rate: 48000.0, device_ms: 4.5, device: "MacBook Pro Speakers".into(), can_exclusive: None, exclusive: None, note: None }
+    }
+
+    #[test]
+    fn the_loudness_line_reads_short_term_integrated_and_true_peak() {
+        assert_eq!(loud_line([f64::NEG_INFINITY; 4]), "\u{2212}\u{221e} short \u{b7} \u{2212}\u{221e} int LUFS \u{b7} \u{2212}\u{221e} TP");
+        assert_eq!(loud_line([-10.0, -14.24, -15.06, -1.0]), "\u{2212}14.2 short \u{b7} \u{2212}15.1 int LUFS \u{b7} \u{2212}1.0 TP");
+    }
+
+    #[test]
+    fn dropouts_are_listed_with_where_and_why_and_neighbors_merge() {
+        let mut s = AudioStatus::default();
+        let heard = |frame: f64, over: u64| ServerMsg::parse(&format!(r#"{{"t":"nativeState","playing":true,"pos":{frame},"peaks":[],"drops":{{"over":{over},"plugins":0,"disk":0}}}}"#)).unwrap();
+        s.take(&heard(48000.0, 1));
+        s.take(&heard(96000.0, 2));
+        assert_eq!(s.drop_log.len(), 1, "two a moment apart are one line");
+        assert_eq!((s.drop_log[0].frame, s.drop_log[0].n, s.drop_log[0].cause), (48000.0, 3, 0));
+        s.log_drop(480000.0, 2, 1, s.drop_log[0].at_ms + DROP_MERGE_MS + 1);
+        s.log_drop(500000.0, 0, 1, s.drop_log[0].at_ms + DROP_MERGE_MS + 5);
+        assert_eq!(s.drop_log.iter().map(|l| l.cause).collect::<Vec<_>>(), vec![0, 2, 0], "another cause, or later, is its own line");
+        assert_eq!(drop_words(1), "Plug-ins came back late");
+        s.clear_drops();
+        assert!(s.drop_log.is_empty() && s.drop_total() == 0);
     }
 
     #[test]

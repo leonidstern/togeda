@@ -8,7 +8,7 @@ use super::timeline_float::small;
 use super::Timeline;
 use crate::kit::{theme, Push, Select, Tone};
 use crate::mixer;
-use editor_core::midimap::{self as mm, Handled, Host, KnobMode, MidiMap, Store, TKind, Takeover};
+use editor_core::midimap::{self as mm, Handled, Host, KnobMode, Mapping, MidiMap, Store, TKind, Takeover};
 use editor_core::midimap_targets::View;
 use editor_core::mixer::values::{fmt_pan, fmt_vol, knob_to_send, pos_to_db};
 use gpui::{AnyElement, Context, Window, div, prelude::*, px};
@@ -29,6 +29,8 @@ pub struct MapUi {
     filter_dirty: bool,
     /// A `sel:` target keeps the track it began on until its move is committed.
     moving: HashMap<String, String>,
+    /// Global mappings a control of this project's own shadows (kept in the file as they are).
+    shadowed: Vec<Mapping>,
     /// The track the panel's Volume, Pan, Mute and Solo buttons are for.
     pick: Option<String>,
 }
@@ -104,13 +106,16 @@ impl Timeline {
         if self.midimap.project != path {
             let on = self.midimap.map.on;
             self.midimap.project = path;
-            self.midimap.map = MidiMap::new(self.midimap.store.for_project(&self.midimap.project));
+            let (shown, shadowed) = self.midimap.store.split_for_project(&self.midimap.project);
+            self.midimap.map = MidiMap::new(shown);
+            self.midimap.shadowed = shadowed;
             self.midimap.map.on = on;
             self.midimap.moving.clear();
             self.midimap.filter_dirty = true;
         }
-        if let Some(key) = crate::midimap_link::take() {
-            if self.midimap.map.on {
+        crate::midimap_link::set_on(self.midimap.map.on); // only the tab in front draws: its mode is the one the controls see
+        if let Some(key) = self.midimap.map.on.then(crate::midimap_link::take).flatten() {
+            {
                 let (song, live, solo) = (doc.read(cx).song.clone(), HashMap::new(), BTreeSet::new());
                 let none = |_: &str, _: &str, _: &str| None;
                 let ok = self.midi_view(&song, &live, &solo, None, &none).kind(&key).is_some();
@@ -125,15 +130,18 @@ impl Timeline {
         }
         let msgs = l.midi.lock().unwrap().take_pending();
         let now = editor_core::midi::now_ms();
-        let mut fx = vec![];
+        let mut changed = false;
         let mut learned = false;
         for (port, d) in msgs {
             let mut got = Handled::Played;
-            fx.extend(self.midi_run(cx, |map, h| { got = map.message(&port, &d, now, h); }));
+            // Each message's moves are applied before the next is read, so three Rel2c steps in a frame add up.
+            let eff = self.midi_run(cx, |map, h| { got = map.message(&port, &d, now, h); });
+            for (k, v, c) in &eff { self.midi_effect(k, *v, *c, cx); }
+            changed |= !eff.is_empty();
             learned |= got == Handled::Learned;
         }
-        fx.extend(self.midi_run(cx, |map, h| map.tick(now, h)));
-        let changed = !fx.is_empty();
+        let fx = self.midi_run(cx, |map, h| map.tick(now, h));
+        changed |= !fx.is_empty();
         for (k, v, c) in fx { self.midi_effect(&k, v, c, cx); }
         if learned { self.midi_map_changed(cx); }
         if changed { mixer::flush_auto(&self.mix, &doc, cx); }
@@ -143,9 +151,11 @@ impl Timeline {
     /// The mappings changed (learned, deleted, edited): kept for the person, and the app told which controls they use.
     fn midi_map_changed(&mut self, cx: &mut Context<Self>) {
         self.midimap.filter_dirty = true;
+        // The app's filter follows at once, not a frame later, so a press right after a change is not played by mistake.
+        if let Some(l) = self.live() { l.midi.lock().unwrap().set_mapped(self.midimap.map.sources(), self.midimap.map.on); self.midimap.filter_dirty = false; }
         let key = self.midimap.project.clone();
         let all = self.midimap.map.mappings.clone();
-        self.midimap.store.put(&key, &all);
+        self.midimap.store.put(&key, &all, &self.midimap.shadowed);
         self.midimap.store.save();
         cx.notify();
     }
@@ -201,7 +211,7 @@ impl Timeline {
                 if rec.is_none() { doc.update(cx, |d, cx| d.write("MIDI controller", cx, |e| e.set_fx_param(&track, &slot, &id, v, true))); }
             }
             "play" => if !self.want_playing { self.toggle_play(); },
-            "stop" => if self.want_playing { self.toggle_play(); },
+            "stop" => if self.midi_rec.is_some() || self.rec.is_some() { self.play_stop(cx); } else if self.want_playing { self.toggle_play(); },
             "loop" => { let l = self.looped.toggle(self.position(), super::BEATS_PER_BAR); self.set_loop(l, true, cx); }
             "stopall" => { self.mix.update(cx, |m, cx| m.stop_all(&song, cx)); }
             "scene" => { self.mix.update(cx, |m, cx| m.launch_scene(&song, a, cx)); }

@@ -22,16 +22,33 @@ pub struct Source {
     pub file: PathBuf,
     pub name: String,
     pub plugins: BTreeMap<String, Vec<u8>>,
+    /// Bring Back Tracks: this is a version of the project itself (its sounds are already in the folder), and the
+    /// ids of the tracks the project holds now (the ones missing there come back ticked).
+    pub back: Option<std::collections::HashSet<String>>,
 }
 
 impl Source {
+    /// A version of `dest` itself, for Bring Back Tracks…: the project as it was at the version, read like Preview.
+    pub fn from_version(dest: &EditDoc, id: &str) -> Result<Source> {
+        let v = dest.versions.iter().find(|v| v.id == id && !v.deleted).ok_or_else(|| anyhow!("That version is gone."))?;
+        let fork = dest.ed.song_at(&v.vv).map_err(|e| anyhow!("{e}"))?;
+        let ed = Editor::new(fork, None, "version", Env::real());
+        let name = v.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| "this version".into());
+        let here = dest.song().tracks.iter().map(|t| t.id.clone()).collect();
+        Ok(Source { ed, file: dest.path.clone(), name, plugins: dest.plugin_states().clone(), back: Some(here) })
+    }
+    /// The track ids a Bring Back picker starts with ticked: the ones deleted since the version.
+    pub fn gone_since(&self) -> Vec<String> {
+        let Some(here) = &self.back else { return vec![] };
+        self.rows().into_iter().filter(|r| !here.contains(&r.id)).map(|r| r.id).collect()
+    }
     /// A project's `.togeda`, or its folder.
     pub fn open(path: &Path) -> Result<Source> {
         let file = crate::session::find_togeda(path)?;
         let parts = project::read_parts(&file)?;
         let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         let ed = Editor::open(&file, "import", Env::real())?;
-        Ok(Source { ed, file, name: parts.name.unwrap_or(stem), plugins: parts.plugins })
+        Ok(Source { ed, file, name: parts.name.unwrap_or(stem), plugins: parts.plugins, back: None })
     }
     pub fn song(&self) -> std::rc::Rc<Song> { self.ed.song() }
     pub fn rows(&self) -> Vec<Row> { rows(&self.song()) }
@@ -140,7 +157,7 @@ pub fn plan(src: &Source, dest: &Path, ids: &[String], place: Place, insert_tick
     let ids: Vec<String> = song.tracks.iter().filter(|t| ids.contains(&t.id) && holds_clips(Some(t))).map(|t| t.id.clone()).collect();
     if ids.is_empty() { return Err(anyhow!("Pick the tracks to import.")); }
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    if canon(&src.file) == canon(dest) { return Err(anyhow!("That's this project. Duplicate Track copies a track here.")); }
+    if src.back.is_none() && canon(&src.file) == canon(dest) { return Err(anyhow!("That's this project. Duplicate Track copies a track here.")); }
     let mut shift = 0.0;
     if place == Place::Insert {
         let first = song.clips.iter().filter(|c| ids.contains(&c.span.t) && c.lane.as_deref().is_none_or(str::is_empty)).map(|c| c.span.s).fold(f64::INFINITY, f64::min);
@@ -154,8 +171,11 @@ pub fn plan(src: &Source, dest: &Path, ids: &[String], place: Place, insert_tick
 /// `kept` and `missing` are what `copy_files` said). The new tracks go right after `after`, else at the end.
 pub fn place(dest: &mut EditDoc, src: &Source, plan: &Plan, after: Option<&str>, kept: Vec<PathBuf>, missing: usize) -> Imported {
     dest.add_plugin_states(plan.need.states.iter().filter_map(|h| src.plugins.get(h).map(|b| (h.clone(), b.clone()))));
-    let opts = CopyOpts { ids: plan.ids.clone(), shift: plan.shift, after: after.map(str::to_string), ..Default::default() };
-    let Copied { tracks, lost_sends, .. } = dest.ed.tx("Import Tracks", |e| e.copy_tracks_from(&src.ed, &opts));
+    // A track still here comes back beside it as "Name (Version)"; one deleted since comes back under its own name.
+    let suffix = if src.back.is_some() { format!(" ({})", src.name) } else { String::new() };
+    let step = if src.back.is_some() { "Bring Back Tracks" } else { "Import Tracks" };
+    let opts = CopyOpts { ids: plan.ids.clone(), shift: plan.shift, after: after.map(str::to_string), suffix, ..Default::default() };
+    let Copied { tracks, lost_sends, .. } = dest.ed.tx(step, |e| e.copy_tracks_from(&src.ed, &opts));
     dest.dirty = true;
     Imported { tracks, lost_sends, missing, kept }
 }
@@ -175,6 +195,13 @@ pub fn done_line(from: &str, i: &Imported) -> String {
     if i.lost_sends > 0 { s += &format!(" {} no return to go to (4 at most).", if i.lost_sends == 1 { "A send had".to_string() } else { format!("{} sends had", i.lost_sends) }); }
     if i.missing > 0 { s += &format!(" {} ready in that project yet.", if i.missing == 1 { "1 audio file isn't".to_string() } else { format!("{} audio files aren't", i.missing) }); }
     s + &format!(" Cmd+Z takes {} away.", if i.tracks.len() == 1 { "it" } else { "them" })
+}
+
+/// The line after Bring Back Tracks.
+pub fn back_line(from: &str, i: &Imported) -> String {
+    let mut s = done_line(from, i).replacen("Imported", "Brought back", 1);
+    s = s.replacen(&format!(" from “{from}”"), "", 1);
+    s.replacen(&format!("Brought back {}.", plural(i.tracks.len(), "track")), &format!("Brought back {} from “{from}”.", plural(i.tracks.len(), "track")), 1)
 }
 
 /// Save as New Project's sheet: the tracks it makes a project from and the line that says what comes with them.
@@ -447,5 +474,37 @@ mod tests {
         assert_eq!(save_plan(&s, &[chords]).unwrap().summary, "Chords.");
         assert_eq!(save_plan(&s, &[]).unwrap_err(), "Pick audio tracks to make a project from.");
         assert_eq!(folder_name(" a/b: c "), "a-b- c");
+    }
+
+    #[test]
+    fn bring_back_tracks_from_a_version_in_one_undo_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = open(dir.path(), "A");
+        crate::versions::save_named(&mut a, "Mix 3").unwrap();
+        let vid = a.versions.last().unwrap().id.clone();
+        let (bass, lead) = (id_of(&a.song(), "Bass"), id_of(&a.song(), "Lead"));
+        let n0 = a.song().tracks.len();
+        let bass_clips = a.song().clips.iter().filter(|c| c.span.t == bass).count();
+        a.ed.tx("Delete Track", |e| e.delete_track(&bass));
+        let src = Source::from_version(&a, &vid).unwrap();
+        assert_eq!(src.name, "Mix 3");
+        // The track deleted since comes ticked; one that is still here is offered too.
+        assert_eq!(src.gone_since(), vec![bass.clone()]);
+        assert_eq!(src.rows().len(), n0);
+        let folder = a.path.parent().unwrap().to_path_buf();
+        let p = plan(&src, &a.path, &[bass.clone(), lead.clone()], Place::Time, 0.0).unwrap();
+        let (kept, missing) = copy_files(&src.dirs(), &p.need.blobs, &folder).unwrap();
+        assert_eq!(missing, 0, "the sounds are in this folder already");
+        let got = place(&mut a, &src, &p, None, kept, missing);
+        assert_eq!(got.tracks.len(), 2);
+        let s = a.song();
+        let names: Vec<&str> = s.tracks.iter().map(|t| t.name.as_str()).collect();
+        assert!(names.contains(&"Bass"), "a deleted track comes back under its own name: {names:?}");
+        assert!(names.contains(&"Lead (Mix 3)"), "a track still here comes back beside it: {names:?}");
+        let b = id_of(&s, "Bass");
+        assert_eq!(s.clips.iter().filter(|c| c.span.t == b).count(), bass_clips);
+        assert_eq!(back_line("Mix 3", &got), "Brought back 2 tracks from “Mix 3”. Cmd+Z takes them away.");
+        assert_eq!(a.undo().as_deref(), Some("Bring Back Tracks"));
+        assert_eq!(a.song().tracks.len(), n0 - 1);
     }
 }

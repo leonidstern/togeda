@@ -30,7 +30,8 @@ pub fn parse_field(target: &str, s: &str) -> Option<f64> {
         "pan" => {
             let (side, num) = match low.chars().next() { Some('l') => (-1.0, &low[1..]), Some('r') => (1.0, &low[1..]), Some('c') => return Some(0.0), _ => (0.0, low.as_str()) };
             if side == 0.0 { return num.parse::<f64>().ok().map(|v| clamp(target, v)); }
-            Some(clamp(target, side * num.trim().parse::<f64>().unwrap_or(0.0) / 50.0))
+            // "Rfoo" is no pan: it must not become Center for every picked point.
+            num.trim().parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| clamp(target, side * n / 50.0))
         }
         _ => low.trim_end_matches('%').trim().parse::<f64>().ok().map(|v| clamp(target, v / 100.0)),
     }
@@ -73,6 +74,9 @@ mod tests {
         assert_eq!(parse_field("pan", "L25"), Some(-0.5));
         assert_eq!(parse_field("pan", "r50"), Some(1.0));
         assert_eq!(parse_field("pan", "C"), Some(0.0));
+        assert_eq!(parse_field("pan", "Rfoo"), None, "not Center");
+        assert_eq!(parse_field("pan", "L"), None);
+        assert_eq!(parse_field("pan", "Lx5"), None);
         assert_eq!(parse_field("fx:a:b", "50%"), Some(0.5));
         assert_eq!(parse_field("vol", "x"), None);
         assert_eq!(field_text("pan", -0.5), "L25");
