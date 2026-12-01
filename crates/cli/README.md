@@ -120,6 +120,9 @@ plug-in host only through `RENDER`, `PICTURE` and `HOST` in run.mjs. The manual 
   measuring go to `togeda-picture` (`TOGEDA_PICTURE`, else build-bridge/, build/): a Mac tool, so parity runs against
   `parity/fake-picture.sh`, whose "videos" are small JSON files. Known gap: V8's wording of a `JSON.parse` error
   (an invalid .cut file says serde's words here).
+- `conform` (src/ops_conform.rs: conform.ts compareCuts and applyConform, togeda.ts conformTo): the two cuts' fingerprints
+  come from `togeda-picture --prints` (the stand-in writes them from each fake video's `bright` list); the moves go through
+  `Editor::copy_song_range`, `delete_time`, `insert_time`, `place_comments` and `set_marker`.
 
 ## Not yet ported
 

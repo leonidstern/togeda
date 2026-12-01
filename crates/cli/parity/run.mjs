@@ -970,6 +970,31 @@ const script = [
       v(["shots"]), v(["shots", "a.mov", "--min", "0.5"]), v(["shots", "a.mov"]), v(["proxies"]), v(["export", "{R}/o.mov"]), v(["export", "{R}/o.mov", "--codec", "prores"]),
     ];
   })(),
+  // conform (crates/cli/src/ops_conform.rs): cut A's shots (b 0.05 / 0.45 / 0.9) come back in another order, one gone, one new
+  ...(() => {
+    const pic = { TOGEDA_PICTURE: PICTURE };
+    const cuts = () => {
+      const mk = (name, cuts, bright, dur = 6) => writeFileSync(join(audio, name), JSON.stringify({ w: 1280, h: 720, fps: 24, dur, tc: 0, cuts, bright }));
+      mk("cutA.mov", [2, 4], [0.05, 0.45, 0.9]);
+      mk("cutB.mov", [1.5, 3.5, 5], [0.45, 0.05, 1.0, 0.9], 6.5);
+      mk("cutC.mov", [2, 4], [0.05, 0.45, 0.9]);
+      mk("cutD.mov", [2], [0.05, 0.45], 4);
+      mk("cutE.mov", [2, 4], [0.05, 0.45, 0.9], 6);
+      writeFileSync(join(audio, "cutF.mov"), JSON.stringify({ w: 1280, h: 720, fps: 30, dur: 6, cuts: [2], bright: [0.05, 0.45] }));
+      writeFileSync(join(audio, "cutBad.mov"), JSON.stringify({ broken: true }));
+    };
+    const su = (...args) => S("setup", args, { setup: true });
+    const tail = { after: [["json", "{R}/Conf"], ["history", "{R}/Conf"]], dump: [["{R}/Conf"]] };
+    const c = (args, o = {}) => S("conform", ["conform", "{R}/Conf", ...args], { env: pic, ...tail, ...o });
+    return [
+      su("new", "{R}/Conf"), su("import", "{R}/Conf", "{A}/kick.wav", "--at", "1"), su("import", "{R}/Conf", "{A}/snare.wav", "--at", "2", "--track", "new"), su("import", "{R}/Conf", "{A}/kick.wav", "--at", "3", "--track", "1"),
+      su("section", "{R}/Conf", "2", "Verse"), su("section", "{R}/Conf", "3", "Chorus"), su("comment", "{R}/Conf", "late idea", "--at", "3"), su("comment", "{R}/Conf", "early idea", "--at", "1"),
+      c(["{A}/cutB.mov"], { prep: cuts }), c([]), c(["{A}/nosuch.mov"]),
+      S("conform", ["picture", "{A}/cutA.mov", "--to", "{R}/Conf", "--attach"], { env: pic, ...tail }),
+      c(["{A}/cutA.mov"]), c(["{A}/cutBad.mov"]), c(["{A}/cutF.mov"]), c(["{A}/cutB.mov", "--dry-run"]),
+      c(["{A}/cutB.mov", "--json"]), c(["{A}/cutB.mov"]), c(["{A}/cutC.mov", "--from", "{A}/cutA.mov"]), c(["{A}/cutD.mov"]), c(["{A}/cutE.mov", "--from", "{A}/nosuch.mov"]),
+    ];
+  })(),
   // a write while the window has the project open is handed to it (.togeda-inbox/<id>.togeda), which writes the file
   S("handoff", ["mix", "{P}", "snare", "--volume", "-1.5"], { write: true, window: "ok" }),
   S("handoff", ["mix", "{P}", "snare", "--volume", "-2.5", "--json"], { write: true, window: "ok" }),

@@ -47,6 +47,20 @@ impl Editor {
         }
         out
     }
+    /// The time comments' ids with where each plays now (stored start and its counter): model.timeComments + commentShift.
+    pub fn time_comment_ticks(&self) -> Vec<(String, f64)> {
+        self.time_comments().into_iter().map(|(id, s, _)| { let t = s + self.shift_of(&id); (id, t) }).collect()
+    }
+    /// model.placeComments: puts time comments at these ticks (Conform). Doesn't commit.
+    pub fn place_comments(&mut self, moves: &[(String, f64)]) {
+        let all = self.time_comments();
+        for (id, tick) in moves {
+            if let Some((_, s, _)) = all.iter().find(|c| &c.0 == id) {
+                let now = s + self.shift_of(id);
+                self.shift_by(id, js_round(*tick).max(0.0) - now);
+            }
+        }
+    }
     fn shift_comments(&mut self, at: &dyn Fn(f64) -> f64, tracks: Option<&[String]>) {
         for (id, s, track) in self.time_comments() {
             if let Some(ts) = tracks { if !track.as_ref().is_some_and(|t| ts.contains(t)) { continue; } }
