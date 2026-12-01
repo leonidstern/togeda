@@ -3,12 +3,14 @@
 //! copy unless Include history is ticked, with what it sends and the Not sent list); an online project, Invite by
 //! email, the people in it and the project link with Copy Link. The sentences and the work are
 //! `editor_core::share`; this file is the sheet. Review (Send for Review), role changes, Remove, Make New Link, the
-//! agent link and Stop Sharing are the web's still.
+//! agent link are the web's still. An online project's owner also gets Stop Sharing… (`editor_core::stop_sharing`):
+//! a confirm with the online copy to Trash or deleted now, what this Mac lacks coming down, then the project is local.
 use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Select, TextField, Tone};
 use crate::panels::audio::LiveOf;
 use crate::panels::Doc;
 use editor_core::share::{self, Online, PutError, PutOpts, SharePlan, Site, Standing};
 use editor_core::share_copy::{self, Placed};
+use editor_core::stop_sharing::{self, StopError, StopOpts};
 use gpui::{App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, FontWeight, Global, SharedString, Subscription, Window, div, prelude::*, px};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -20,6 +22,8 @@ pub enum ShareEvent {
     Close,
     /// A clean copy went online and is a project on this Mac now: the window moves to it.
     Moved(Placed, String),
+    /// Stop Sharing worked: the project is local again in this window; the line says so.
+    Stopped(String),
 }
 
 /// Where a togeda-bridge://auth link goes when the system hands it to this program: on to the app's sign-in
@@ -40,6 +44,20 @@ struct Local {
     error: Option<String>,
     /// Locked to this Mac, or an alternative: why it can't go online.
     blocked: Option<&'static str>,
+}
+
+/// Stop Sharing, from the button or File › Stop Sharing….
+#[derive(Default)]
+struct Stop {
+    /// The confirm is showing.
+    confirming: bool,
+    /// The online copy is deleted at the next cleanup instead of waiting in Trash.
+    delete_now: bool,
+    /// It is running: its step in words.
+    going: Option<Arc<Mutex<String>>>,
+    error: Option<String>,
+    /// Files couldn't come down: the next try goes on without them.
+    anyway: bool,
 }
 
 enum Stage {
@@ -67,6 +85,9 @@ pub struct ShareSheet {
     copied: Option<String>,
     /// A link change on its way: picks wait for it (and the list's refresh).
     linking: bool,
+    stop: Stop,
+    /// File › Stop Sharing… asked before the stage was read: the confirm shows once it is.
+    stop_when_ready: bool,
     focus: FocusHandle,
     _sub: Subscription,
 }
@@ -89,7 +110,7 @@ impl ShareSheet {
             }
             cx.notify();
         });
-        let mut s = ShareSheet { doc, live, site: Site::from_env(), stage: Stage::Loading, email, typed: String::new(), role: "editor".into(), msg: None, invited: false, copied: None, linking: false, focus: cx.focus_handle(), _sub: sub };
+        let mut s = ShareSheet { doc, live, site: Site::from_env(), stage: Stage::Loading, email, typed: String::new(), role: "editor".into(), msg: None, invited: false, copied: None, linking: false, stop: Stop::default(), stop_when_ready: false, focus: cx.focus_handle(), _sub: sub };
         s.load(None, cx);
         s
     }
@@ -108,6 +129,15 @@ impl ShareSheet {
     pub(crate) fn seen(&self) -> (bool, Vec<String>, Option<String>) {
         let (history, keep) = match &self.stage { Stage::Local(l) => (l.history, l.keep.clone()), _ => (false, vec![]) };
         (history, keep, self.msg.as_ref().map(|m| m.1.clone()))
+    }
+
+    /// The project this window has (tests make it the online one).
+    #[cfg(test)]
+    pub(crate) fn here(&self, cx: &App) -> String { self.project(cx) }
+    /// Whether Stop Sharing's confirm shows, and its line under the buttons, for tests.
+    #[cfg(test)]
+    pub(crate) fn stop_seen(&self) -> (bool, Option<String>) {
+        (self.stop.confirming, self.msg.as_ref().filter(|m| m.0 == "stop").map(|m| m.1.clone()))
     }
 
     /// Runs `work` on the app connection's runtime and hands its answer back to the sheet.
@@ -134,7 +164,10 @@ impl ShareSheet {
         self.run(cx, move |client, site| async move { share::standing(&client, &site, &project).await }, move |this, got, cx| match got {
             Err(e) => this.stage = Stage::Problem(note.map_or(e.clone(), |n| format!("{n} {e}"))),
             Ok(Standing::SignedOut) => this.stage = Stage::SignedOut { waiting: false, error: note },
-            Ok(Standing::Online { id, info }) => this.stage = Stage::Online { id, info, note },
+            Ok(Standing::Online { id, info }) => {
+                this.stage = Stage::Online { id, info, note };
+                if std::mem::take(&mut this.stop_when_ready) { this.ask_stop(cx); }
+            }
             Ok(Standing::Local { locked }) => {
                 let alt = editor_core::alternatives::is_alternative(this.doc.read(cx).path());
                 let blocked = if alt { Some(share::ALT_TEXT) } else if locked { Some(share::LOCKED_TEXT) } else { None };
@@ -232,8 +265,75 @@ impl ShareSheet {
         }).detach();
     }
 
+    /// Stop Sharing… (the button, File › Stop Sharing…): the confirm, when this window's project is the online one and
+    /// the person owns it; else the line says why not. Before the stage is read, it waits for it.
+    pub fn ask_stop(&mut self, cx: &mut Context<Self>) {
+        if self.stopping() { return; } // a run is going: its state stays
+        let here = self.project(cx);
+        let why = match &self.stage {
+            Stage::Loading => { self.stop_when_ready = true; return; }
+            Stage::Online { id, info, .. } if info.role == "owner" && *id == here => None,
+            Stage::Online { id, .. } if *id != here => Some("This window has the project from before sharing, which is only on this Mac. Its online copy can't be stopped from here."),
+            Stage::Online { .. } => Some("Only the owner can stop sharing."),
+            _ => Some("This project isn't online."),
+        };
+        match why {
+            Some(w) => self.msg = Some(("stop", w.into(), true)),
+            None => { self.msg = None; self.stop = Stop { confirming: true, ..Stop::default() }; }
+        }
+        cx.notify();
+    }
+    /// Stopping is running (the sheet closes only when it ends).
+    fn stopping(&self) -> bool { self.stop.going.is_some() }
+
+    /// Brings down what this Mac lacks, closes the online project and makes the open project local again under a new
+    /// id (`editor_core::stop_sharing`); a failure at any step leaves the online project as it was and says so.
+    fn stop_sharing(&mut self, cx: &mut Context<Self>) {
+        let Stage::Online { id, .. } = &self.stage else { return };
+        if self.stopping() { return; }
+        let said = Arc::new(Mutex::new("Stopping…".to_string()));
+        let (delete_now, allow_missing) = (self.stop.delete_now, self.stop.anyway);
+        self.stop.going = Some(said.clone());
+        self.stop.error = None;
+        let (project, name, user, dirs) = {
+            let d = self.doc.read(cx);
+            (id.clone(), d.name().to_string(), d.edit.ed.user.clone(), editor_core::trackcopy::audio_dirs(d.path()))
+        };
+        // The project's docs belong to this thread: the run asks for what it needs and gets it from here.
+        let (link, mut asks) = stop_sharing::link();
+        let doc = self.doc.downgrade();
+        cx.spawn(async move |_, cx| {
+            while let Some(ask) = asks.recv().await {
+                if doc.update(cx, |d, cx| { stop_sharing::answer(ask, &mut d.edit); d.changed(cx); }).is_err() { break; }
+            }
+        }).detach();
+        // The step in words, a few times a second while it runs.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            if !this.update(cx, |s, cx| { cx.notify(); s.stopping() }).unwrap_or(false) { break; }
+        }).detach();
+        let o = StopOpts { project: project.clone(), user, dirs, delete_now, allow_missing };
+        self.run(cx, move |client, site| async move {
+            let net = share::Net::of(&site, share::credentials(&client, &site));
+            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64);
+            let done = stop_sharing::stop_sharing(&net, &o, &link, move |s| *said.lock().unwrap() = s).await;
+            if let Ok(d) = &done { stop_sharing::note_in_app(&client, &o.project, &d.id, &name, at).await; }
+            done
+        }, move |this, got: Result<stop_sharing::Stopped, StopError>, cx| {
+            this.stop.going = None;
+            match got {
+                Ok(done) => { this.stop = Stop::default(); cx.emit(ShareEvent::Stopped(done.line(delete_now))); }
+                Err(e) => {
+                    this.stop.anyway = matches!(e, StopError::Missing(_));
+                    this.stop.error = Some(e.text());
+                }
+            }
+        });
+        cx.notify();
+    }
+
     /// Put Online is still running (the sheet may close meanwhile: the shell keeps it until it ends).
-    pub fn going(&self) -> bool { matches!(&self.stage, Stage::Local(l) if l.going.is_some()) }
+    pub fn going(&self) -> bool { self.stopping() || matches!(&self.stage, Stage::Local(l) if l.going.is_some()) }
 
     pub(crate) fn invite(&mut self, cx: &mut Context<Self>) {
         let Stage::Online { id, .. } = &self.stage else { return };
@@ -427,7 +527,35 @@ impl ShareSheet {
                         .child(self.copy_button("link", url, true, cx))))
                 .children(self.line_at("link")));
         }
-        body.child(div().flex().items_center().child(div().flex_1()).child(Push::new("done", "Done").on_click(cx.listener(|_, _, _, cx| cx.emit(ShareEvent::Close)))))
+        if self.stop.confirming { body = body.child(self.confirm_stop(cx)); }
+        let can_stop = owner && !here && !self.stop.confirming;
+        body.children(self.line_at("stop")).child(div().flex().items_center().gap(theme::sp(2.))
+            .when(can_stop, |d| d.child(Push::new("stop-sharing", "Stop Sharing…").tone(Tone::Danger).on_click(cx.listener(|this, _, _, cx| this.ask_stop(cx)))))
+            .child(div().flex_1())
+            .child(Push::new("done", if self.stopping() { "Close" } else { "Done" }).on_click(cx.listener(|_, _, _, cx| cx.emit(ShareEvent::Close)))))
+    }
+
+    /// Stop Sharing's confirm: what happens, and what becomes of the online copy.
+    fn confirm_stop(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let going = self.stop.going.as_ref().map(|g| g.lock().unwrap().clone());
+        let view = cx.entity().downgrade();
+        let pick = Select::new("stop-copy", SharedString::from(if self.stop.delete_now { "delete" } else { "trash" })).width(280.0).disabled(going.is_some())
+            .option("trash", "Move the online copy to Trash").option("delete", "Delete the online copy now")
+            .on_change(move |v: &SharedString, _, cx: &mut App| {
+                let now = v.as_ref() == "delete";
+                view.update(cx, |s, cx| { s.stop.delete_now = now; cx.notify(); }).ok();
+            });
+        div().flex().flex_col().gap(theme::sp(2.)).p(theme::sp(2.5)).rounded(px(theme::R2)).border_1().border_color(theme::c(theme::EDGE))
+            .child(head("Stop sharing this project?"))
+            .child(grey("Everyone else loses access and review links stop. Togeda first copies everything the project plays that isn't on this Mac, then the project is only here, with its history, comments and versions. Copies people already have stay theirs."))
+            .child(pick)
+            .when_some(self.stop.error.clone(), |d, e| d.child(danger(e)))
+            .when_some(going.clone(), |d, g| d.child(grey(format!("{g} It goes on if you close this."))))
+            .child(div().flex().items_center().gap(theme::sp(2.))
+                .child(div().flex_1())
+                .child(Push::new("stop-cancel", "Cancel").disabled(going.is_some()).on_click(cx.listener(|this, _, _, cx| { this.stop = Stop::default(); cx.notify(); })))
+                .child(Push::new("stop-go", if going.is_some() { "Stopping…" } else if self.stop.anyway { "Stop Sharing Anyway" } else { "Stop Sharing" }).tone(Tone::Danger).disabled(going.is_some())
+                    .on_click(cx.listener(|this, _, _, cx| this.stop_sharing(cx)))))
     }
 }
 

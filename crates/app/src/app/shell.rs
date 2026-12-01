@@ -59,6 +59,8 @@ pub(super) struct Shell {
     /// A Share sheet closed while Put Online runs: kept so its end still lands (the window moves to a clean copy),
     /// and shown again, as it is then, by File › Share….
     share_behind: Option<Entity<crate::panels::share::ShareSheet>>,
+    /// A Send for Review sheet still sending when another sheet came (shown again by File › Send for Review…).
+    review_behind: Option<Entity<crate::panels::review::ReviewSheet>>,
     /// When the project began opening, and whether the loader over the window is done.
     pub(super) opened: std::time::Instant,
     loader_done: bool,
@@ -157,7 +159,7 @@ impl Shell {
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, opened: std::time::Instant::now(), loader_done: false };
+        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false };
         shell.claim_sign_in(cx);
         shell
     }
@@ -243,8 +245,10 @@ impl Shell {
     /// still lands whatever replaced it.
     fn put_away_sheet(&mut self, cx: &App) {
         if let Some(old) = self.sheet.take() {
-            if let Ok(s) = old.downcast::<crate::panels::share::ShareSheet>() {
+            if let Ok(s) = old.clone().downcast::<crate::panels::share::ShareSheet>() {
                 if s.read(cx).going() { self.share_behind = Some(s); }
+            } else if let Ok(r) = old.downcast::<crate::panels::review::ReviewSheet>() {
+                if r.read(cx).sending() { self.review_behind = Some(r); }
             }
         }
     }
@@ -288,23 +292,35 @@ impl Shell {
         cx.notify();
     }
     /// File › Share…: sign in, Put Online and Share, or the online project's people and link (panels/share.rs).
-    fn open_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_share(&mut self, window: &mut Window, cx: &mut Context<Self>) { self.open_share_with(false, window, cx) }
+    /// File › Stop Sharing…: the same sheet, with its Stop Sharing confirm up.
+    fn open_stop_sharing(&mut self, window: &mut Window, cx: &mut Context<Self>) { self.open_share_with(true, window, cx) }
+    fn open_share_with(&mut self, stop: bool, window: &mut Window, cx: &mut Context<Self>) {
         use crate::panels::share::{ShareEvent, ShareSheet};
         let Some(doc) = self.doc.clone() else { return };
         if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
-        if self.sheet.clone().is_some_and(|s| s.downcast::<ShareSheet>().is_ok()) { return; } // already shown
+        if let Some(s) = self.sheet.clone().and_then(|s| s.downcast::<ShareSheet>().ok()) { // already shown
+            if stop { s.update(cx, |s, cx| s.ask_stop(cx)); }
+            return;
+        }
         // A sheet closed while Put Online ran comes back as it is now: still going, or how it ended (an error too).
         if let Some(v) = self.share_behind.take() {
             window.focus(&v.read(cx).focus_handle().clone(), cx);
+            if stop { v.update(cx, |s, cx| s.ask_stop(cx)); }
             self.set_sheet(v.into(), cx);
             return cx.notify();
         }
         let tl = self.timeline.clone();
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
         let v = cx.new(|cx| ShareSheet::new(doc, live, cx));
+        if stop { v.update(cx, |s, cx| s.ask_stop(cx)); }
         cx.subscribe_in(&v, window, |this, v, ev: &ShareEvent, window, cx| {
             // Closing keeps a sheet whose Put Online runs (close_sheet); once it moved the window, it is done.
             if this.sheet.as_ref().is_some_and(|s| s.entity_id() == v.entity_id()) { this.close_sheet(window, cx); }
+            if let ShareEvent::Stopped(line) = ev {
+                if this.share_behind.as_ref().is_some_and(|b| b.entity_id() == v.entity_id()) { this.share_behind = None; }
+                this.say(cx, line.clone());
+            }
             if let ShareEvent::Moved(placed, online) = ev {
                 if this.share_behind.as_ref().is_some_and(|b| b.entity_id() == v.entity_id()) { this.share_behind = None; }
                 this.moved_to_copy(placed, online, cx);
@@ -364,6 +380,31 @@ impl Shell {
         w.state.insert("playing".into(), tl.want_playing.into());
         w
     }
+    /// File › Send for Review…: the review's name and people, then the app makes the mix and it goes up (panels/review.rs).
+    fn open_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::panels::review::{ReviewEvent, ReviewSheet};
+        let Some(doc) = self.doc.clone() else { return };
+        if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
+        if self.sheet.clone().is_some_and(|s| s.downcast::<ReviewSheet>().is_ok()) { return; } // already shown
+        // A send that went on behind another sheet comes back as it is now: still going, or its links or error.
+        if let Some(v) = self.review_behind.take() {
+            window.focus(&v.read(cx).focus_handle().clone(), cx);
+            self.set_sheet(v.into(), cx);
+            return cx.notify();
+        }
+        let tl = self.timeline.clone();
+        let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
+        let v = cx.new(|cx| ReviewSheet::new(doc, live, cx));
+        cx.subscribe_in(&v, window, |this, v, ev: &ReviewEvent, window, cx| match ev {
+            ReviewEvent::Close => this.close_sheet(window, cx),
+            ReviewEvent::Ended => if this.review_behind.as_ref().is_some_and(|b| b.entity_id() == v.entity_id()) {
+                this.say(cx, "Send for Review finished. Open File › Send for Review… to see the result.".to_string());
+            },
+        }).detach();
+        window.focus(&v.read(cx).focus_handle().clone(), cx);
+        self.set_sheet(v.into(), cx);
+        cx.notify();
+    }
     /// File › Export…: the sheet, then the app renders into Bounced Files with its progress and how it ended.
     fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
@@ -410,69 +451,14 @@ impl Shell {
         let d = doc.read(cx);
         let song = d.song.clone();
         let range = match o.range { Range::Selection => d.range.as_ref().map(|r| (r.s, r.e)), _ => None };
-        let mut job = o.job(d.name(), range);
-        let tl = song.timeline();
-        let built = crate::session::build_snapshot(&song, &tl, live.rate, &live.frames.lock().unwrap());
-        let ids = crate::session::snapshot_track_ids(&song, &tl);
-        let stems: Vec<(String, String)> = crate::panels::export::stem_tracks(&song);
-        let end = song.clips.iter().map(|c| c.end_tick).fold(0.0, f64::max);
-        let main = song.main.as_ref().map(|m| m.id.clone());
-        let to_print: Vec<(i64, String)> = if o.printed {
-            editor_core::chains::print_tracks(&song).into_iter().filter_map(|t| {
-                if main.as_ref() == Some(&t) { return Some((-1, t)); }
-                ids.iter().position(|x| x == &t).map(|i| (i as i64, t))
-            }).collect()
-        } else { vec![] };
+        let job = o.job(d.name(), range);
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.export_cancel = Some(cancel.clone());
-        let stems_kind = job.stems;
+        let (stems_kind, printed) = (job.stems, o.printed);
         cx.spawn(async move |this, cx| {
-            let canceled = |c: &std::sync::atomic::AtomicBool| c.load(std::sync::atomic::Ordering::Relaxed);
-            let base = if to_print.is_empty() { 0.0 } else { 0.1 };
-            // The print copies, one after another: two copies of a plug-in starting at once can clash.
-            let mut loaded: Vec<String> = vec![];
-            let mut failed: Option<String> = None;
-            for (n, (index, track)) in to_print.iter().enumerate() {
-                let id = match live.load_print(&song, track) { Ok(id) => id, Err(e) => { failed = Some(e); break } };
-                loaded.push(id.clone());
-                let waited = std::time::Instant::now();
-                let ready = loop {
-                    if canceled(&cancel) { break Err("cancel".to_string()); }
-                    if let Some(r) = live.print_ready(&id) { break r; }
-                    if waited.elapsed() > Duration::from_secs(120) { break Err("The Togeda app took too long to load the plug-ins.".into()); }
-                    cx.background_executor().timer(Duration::from_millis(50)).await;
-                };
-                if let Err(e) = ready { failed = Some(e); break; }
-                job.prints.push((*index, id));
-                let p = base * (n + 1) as f64 / to_print.len() as f64;
-                status.update(cx, |s, cx| s.set(Status::Running(p), cx));
-            }
-            let body = match failed {
-                Some(e) => Err(e),
-                None => crate::export_job::run_body(&song, &job, &live.project, &built.bytes, &built.sources,
-                    &|id| ids.iter().position(|t| t == id), &stems, end),
-            };
-            let done = match body {
-                Err(e) => Err(e),
-                Ok(mut body) => {
-                    if measure { body["to"] = "measure".into(); }
-                    let progress = Arc::new(Mutex::new(0.0f64));
-                    let result: Arc<Mutex<Option<Result<crate::export_job::Done, String>>>> = Arc::default();
-                    let (p2, r2, l2, c2) = (progress.clone(), result.clone(), live.clone(), cancel.clone());
-                    live.handle.spawn(async move {
-                        let r = l2.export(body, move |p| *p2.lock().unwrap() = p, c2).await;
-                        *r2.lock().unwrap() = Some(r);
-                    });
-                    // Progress a few times a second until the app says it's done.
-                    loop {
-                        cx.background_executor().timer(Duration::from_millis(150)).await;
-                        if let Some(r) = result.lock().unwrap().take() { break r; }
-                        let p = base + (1.0 - base) * *progress.lock().unwrap();
-                        status.update(cx, |s, cx| s.set(Status::Running(p), cx));
-                    }
-                }
-            };
-            for id in &loaded { live.unload_print(id); }
+            let tell = RefCell::new(cx.clone());
+            let st = status.clone();
+            let done = crate::mix_render::render_in_app(live, song, job, printed, measure, cancel, Rc::new(move |p| { let _ = st.update(&mut *tell.borrow_mut(), |s, cx| s.set(Status::Running(p), cx)); }), cx).await;
             let _ = this.update(cx, |this, _| this.export_cancel = None);
             status.update(cx, |s, cx| s.set(match done {
                 Ok(d) if measure => Status::Measured(crate::export_job::loudness_rows(&d)),
@@ -606,6 +592,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Export, window, cx| this.open_export(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Share, window, cx| this.open_share(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::StopSharing, window, cx| this.open_stop_sharing(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::SendForReview, window, cx| this.open_review(window, cx)))
             // The Comments panel's buttons and C (Pick a Spot): the timeline owns the pins and the place.
             .on_action(cx.listener(|this, _: &commands::AddComment, _, cx| this.timeline.update(cx, |t, cx| t.new_comment(editor_core::chat::Where::PickSpot, cx))))
             .on_action(cx.listener(|this, _: &commands::NextComment, _, cx| this.timeline.update(cx, |t, cx| t.step_comment(true, cx))))
@@ -710,4 +698,3 @@ impl Render for Shell {
             .children(loading)
     }
 }
-

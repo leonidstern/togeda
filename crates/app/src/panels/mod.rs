@@ -20,6 +20,7 @@ pub mod feedback;
 pub mod kit;
 pub mod picture_ask;
 pub mod presets;
+pub mod review;
 pub mod surf;
 pub mod settings;
 pub mod share;

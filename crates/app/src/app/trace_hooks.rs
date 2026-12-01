@@ -53,7 +53,7 @@ macro_rules! every_action {
     TimebaseBars, TimebaseTime, ProtectTrack, MakeInactive, DuplicateTrack, DeleteTrack, NewAudioTrack,
     CommitTrack, SendFeedback, CloseTab, ReopenClosedTab, NextTab, PreviousTab,
     GroupTracks, RestoreNextSelection, RestoreSelection, SelectNextClip, SelectPreviousClip, ShorterSelectedTracks,
-    ShorterTracks, TallerSelectedTracks, TallerTracks, UngroupTracks,
+    ShorterTracks, TallerSelectedTracks, TallerTracks, UngroupTracks, SendForReview, StopSharing,
     PasteAndFill, ShuffleDelete, InsertSilenceHere, CloseGaps, SelectAfterInsertLine, MoveClipStartToPlayhead,
     MoveClipEndToPlayhead, SaveAsMidiFile, DuplicateAsAlias, LinkAsAliases, UnlinkAlias, MuteTrack, SoloTrack, SoloSafe,
     FindTrack, MoveTracksUp, MoveTracksDown, AllTracksBars, AllTracksTime, TrackHeightStandard, ShowComments, ShowNotes,
@@ -93,6 +93,7 @@ pub fn sheet_name(v: &gpui::AnyView) -> &'static str {
     else if v.clone().downcast::<SettingsSheet>().is_ok() { "Project Settings" }
     else if v.clone().downcast::<FeedbackSheet>().is_ok() { "Send Feedback" }
     else if v.clone().downcast::<crate::panels::picture_ask::AskSheet>().is_ok() { "Picture" }
+    else if v.clone().downcast::<crate::panels::review::ReviewSheet>().is_ok() { "Send for Review" }
     else if v.clone().downcast::<crate::panels::app_settings::AppSettings>().is_ok() { "Settings" }
     else { "sheet" }
 }
