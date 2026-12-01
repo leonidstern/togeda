@@ -112,6 +112,22 @@ impl Editor {
         self.commit();
         Some(id)
     }
+    /// Turns a mix group on or off, or renames it (model.ts setMixGroup).
+    pub fn set_mix_group(&mut self, id: &str, name: Option<&str>, on: Option<bool>) {
+        let song = self.song();
+        let Some(g) = song.mix_groups.iter().find(|g| g.id == id) else { return };
+        self.doc.get_map("mixGroups").insert(id, lobj(vec![("name", LoroValue::from(name.unwrap_or(g.name.as_str()))), ("color", LoroValue::I64(g.color)), ("on", LoroValue::Bool(on.unwrap_or(g.on)))])).unwrap();
+        self.commit();
+    }
+    /// Track `id` into mix group `group` (None: out of its group; model.ts setMix).
+    pub fn set_mix(&mut self, id: &str, group: Option<&str>) {
+        let Some(n) = self.node(id) else { return };
+        if group.is_some_and(|g| !self.song().mix_groups.iter().any(|x| x.id == g)) { return; }
+        match group { Some(g) => self.data(n).insert("mix", g).unwrap(), None => self.data(n).insert("mix", LoroValue::Null).unwrap() }
+        self.commit();
+    }
+    /// The tracks in mix group `id`, in track order.
+    pub fn mix_members(song: &Song, id: &str) -> Vec<String> { song.tracks.iter().filter(|t| t.mix.as_deref() == Some(id)).map(|t| t.id.clone()).collect() }
     pub fn delete_mix_group(&mut self, id: &str) {
         let song = self.song();
         let Some(g) = song.mix_groups.iter().find(|g| g.id == id) else { return };
