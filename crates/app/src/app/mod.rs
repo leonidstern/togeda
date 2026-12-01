@@ -62,6 +62,8 @@ pub static LAUNCH: OnceLock<Instant> = OnceLock::new();
 pub const TOOLBAR_H: f32 = theme::H_TOOLBAR; // --spacing-toolbar
 pub const RULER_H: f32 = theme::H_RULER; // --spacing-ruler: as tall as the bars level with it
 pub const TRACK_H: f32 = theme::H_TRACK; // --spacing-track
+/// A take lane header's Copy to Main button, from the header's left and the lane's top: x, y, w, h.
+pub const TAKE_COPY_BTN: (f32, f32, f32, f32) = (HEADER_W - 96.0, 4.0, 88.0, theme::H_CTL - 8.0);
 pub const HEADER_W: f32 = theme::W_HEADER; // the web's track headers
 pub const BEATS_PER_BAR: f64 = 4.0;
 pub const ZOOM_NOTCH: f64 = 1.28; // Leo: 1.28x per wheel notch
@@ -104,6 +106,8 @@ pub struct Overlay {
     pub range: Option<(f64, f64, Vec<usize>)>,
     /// The insert line: beat and row.
     pub insert: Option<(f64, usize)>,
+    /// Selected time on a take lane: track row, lane, start and end in beats.
+    pub take_sel: Option<(usize, usize, f64, f64)>,
 }
 
 /// A volume or pan knob held on a track header: the track, which knob, its value (0..1) and the pointer's y at the start.

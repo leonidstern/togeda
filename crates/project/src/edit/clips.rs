@@ -262,6 +262,21 @@ impl Editor {
         }
         if commit { self.commit(); }
     }
+    /// Delete on a take lane's selection (model.ts clearTake): that take's audio between s and e goes; where the comp
+    /// played it there, the track keeps its own copy, so it sounds the same. Returns the kept ranges.
+    pub fn clear_take(&mut self, track: &str, lane: &str, s: f64, e: f64, commit: bool) -> Vec<(f64, f64)> {
+        if self.shut(track) { return vec![]; }
+        let song = self.song();
+        let Some(t) = find_track(&song, track) else { return vec![] };
+        let used: Vec<(f64, f64)> = Self::comp_plan(&song, t).into_iter().filter(|p| p.2 == lane && p.1 > s && p.0 < e).map(|p| (p.0.max(s), p.1.min(e))).collect();
+        let kept = self.copy_used(&song, track, lane, &used);
+        let song = self.song();
+        let mut work = Work::new(&song.clips);
+        work.index(&HashSet::new());
+        self.clear_span(&song, track, &Some(lane.to_string()), s, e, &HashSet::new(), &mut work);
+        if commit { self.commit(); }
+        kept
+    }
     /// A new copy's time: after every copy the track has, so two in the same millisecond keep their order (model.ts compAt).
     fn comp_at(&mut self, d: &LoroMap) -> f64 {
         let mut at = self.now();

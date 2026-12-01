@@ -8,6 +8,9 @@ mod timeline_edit;
 // Right-click menus on clips, selected time, lanes, the ruler and headers.
 #[path = "timeline_menu.rs"]
 mod timeline_menu;
+// Comping on take lanes: a take's selection, Copy to Main, Delete on a take.
+#[path = "timeline_takes.rs"]
+mod timeline_takes;
 
 pub(super) struct Timeline {
     pub(super) behind: Behind,
@@ -64,6 +67,9 @@ pub(super) struct Timeline {
     pub(super) ctx_menu: Option<timeline_menu::CtxMenu>,
     /// Tracks whose take lanes show, for this person (main.tsx `takesShown`): hidden until asked for.
     pub(super) takes_shown: HashSet<String>,
+    /// Selected time on one take lane, and the press that makes it (timeline_takes.rs).
+    pub(super) lane_sel: Option<timeline_takes::LaneSel>,
+    pub(super) lane_drag: Option<timeline_takes::LaneDrag>,
 }
 
 impl Timeline {
@@ -471,6 +477,7 @@ impl Timeline {
         if save.is_some() { self.behind.save = save; }
         self.behind.what = what.clone();
         self.takes_shown.retain(|id| tl.tracks.iter().any(|t| &t.id == id && !t.lanes.is_empty()));
+        if self.lane_sel.as_ref().is_some_and(|r| !tl.tracks.iter().any(|t| t.id == r.track && t.lanes.iter().any(|l| l.id == r.lane))) { self.lane_sel = None; }
         let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown);
         data.samples = self.data.samples.clone(); // the files' samples stay: an edit doesn't change them
         self.data = Arc::new(data);
@@ -728,7 +735,11 @@ impl Timeline {
         if let Slot::Lane(_, k) = slot {
             let l = &t.lanes[k];
             let by = if l.by.is_empty() { String::new() } else { format!(" by {}", l.by) };
-            return Over::Said(format!("Take “{}”{by} on {}: the lit parts play on the track · U hides the takes", l.name, t.name));
+            return Over::Said(if x < HEADER_W {
+                format!("Take “{}”{by} on {}: Copy to Main plays the selection on it, or all of it, on the track", l.name, t.name)
+            } else {
+                format!("Take “{}”{by}: drag to select time, then Copy to Main (Shift+Option+↑) · double-click: the whole take · lit parts play on {}", l.name, t.name)
+            });
         }
         if x < HEADER_W {
             let top = self.row_top(row);
@@ -777,6 +788,11 @@ impl Timeline {
     fn overlay(&self, cx: &App) -> Overlay {
         let mut ov = Overlay { sel: self.sel.set(), ..Default::default() };
         (ov.range, ov.insert) = self.marks_ov(cx);
+        ov.take_sel = self.lane_sel.as_ref().and_then(|r| {
+            let ti = self.data.project.tracks.iter().position(|t| t.id == r.track)?;
+            let k = self.data.project.tracks[ti].lanes.iter().position(|l| l.id == r.lane)?;
+            Some((ti, k, r.s / project::PPQ, r.e / project::PPQ))
+        });
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
@@ -950,6 +966,7 @@ impl Render for Timeline {
             }))
             .on_action(cx.listener(|this, _: &commands::NextCut, _, cx| { this.go_to_cut(true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ShowTakes, _, cx| this.show_takes(cx)))
+            .on_action(cx.listener(|this, _: &commands::CopyToMain, _, cx| { this.copy_to_main(None, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::PreviousCut, _, cx| { this.go_to_cut(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Split, _, cx| { if !this.split(cx) { this.split_at_playhead(cx); } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Cut, _, cx| { this.cut(cx); cx.notify() }))
@@ -964,7 +981,8 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { this.deselect(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Selected automation points go first, then the selected clips.
-                if this.lane_call(cx, |l, _, d, lc| l.key("delete", lanes::Mods { shift: false, alt: false, cmd: false }, d, lc)) != Some(true)
+                if !this.clear_take(cx)
+                    && this.lane_call(cx, |l, _, d, lc| l.key("delete", lanes::Mods { shift: false, alt: false, cmd: false }, d, lc)) != Some(true)
                     && !this.clear_range(cx)
                 {
                     this.delete_selected(cx);
@@ -1063,6 +1081,12 @@ impl Render for Timeline {
                                 this.relocate(beat.max(0.0));
                             }
                             let lm = Self::lane_mods(&ev.modifiers);
+                            if this.take_down(x, y, ev.click_count, ev.modifiers.platform, cx) {
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                                return;
+                            }
+                            if this.lane_sel.take().is_some() { cx.notify(); } // a press anywhere else lets a take's selection go
                             if y >= RULER_H && x < HEADER_W && this.lane_call(cx, |l, e, _, lc| l.header_down(e, x, y, lc)) == Some(true) {
                                 window.focus(&this.focus, cx);
                                 cx.notify();
@@ -1111,6 +1135,9 @@ impl Render for Timeline {
                             this.knob_move(f32::from(ev.position.y) - oy, ev.modifiers.shift, cx);
                             cx.notify();
                         }
+                        if this.lane_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) && this.take_move(lx) {
+                            cx.notify();
+                        }
                         if this.range_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) {
                             this.range_move(lx, ly, cx);
                             cx.notify();
@@ -1124,6 +1151,7 @@ impl Render for Timeline {
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
                         this.launch_up(cx);
+                        this.take_up();
                         this.lane_call(cx, |l, e, d, lc| l.up(e, d, lc));
                         this.knob_up(cx);
                         this.mouse_up(cx);
