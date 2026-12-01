@@ -209,7 +209,10 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
 fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: Option<&str>, color: u32) {
     toggle::boxed(window, rb(b, ox, oy), theme::c(theme::LANE), Some(theme::c(theme::SEG)));
     if let Some(p) = prefix { toggle::text(window, cx, p, b.x + ox + 5.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::TEXT2), TextAlign::Left, false); }
-    label(window, cx, text, b, ox, oy, theme::T_XS, color, TextAlign::Center, false);
+    // The value centers in what the prefix leaves, so a short box never draws it over the letter.
+    let lead = prefix.map_or(0.0, |p| toggle::text_w(window, p, theme::T_MICRO, false) + 7.0);
+    let vb = R { x: b.x + lead, w: (b.w - lead).max(1.0), ..b };
+    label(window, cx, text, vb, ox, oy, theme::T_XS, color, TextAlign::Center, false);
 }
 
 const MARKS: [f64; 9] = [6.0, 0.0, -6.0, -12.0, -18.0, -24.0, -36.0, -48.0, -60.0];
