@@ -53,7 +53,7 @@ pub const OPS: &[Op] = &[
     Op { name: "color", usage: "color <project> <track> <0-11>", write: true, help: "a track's color by index (Rust CLI only: the Node CLI has no color command)", run: color },
 ];
 
-pub fn find_op(name: &str) -> Option<&'static Op> { OPS.iter().chain(crate::ops_mix::OPS2.iter()).chain(crate::ops_edit::OPS3.iter()).chain(crate::ops_project::OPS_PROJECT.iter()).find(|o| o.name == name) }
+pub fn find_op(name: &str) -> Option<&'static Op> { OPS.iter().chain(crate::ops_mix::OPS2.iter()).chain(crate::ops_edit::OPS3.iter()).chain(crate::ops_project::OPS_PROJECT.iter()).chain(crate::ops_midi::OPS4.iter()).chain(crate::ops_music::OPS5.iter()).find(|o| o.name == name) }
 
 fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 fn tick_of(o: &Open, s: &str) -> Result<f64> { tick(&song(o), s) }
@@ -205,7 +205,7 @@ fn color(o: &mut Open, a: &Args) -> Result<Out> {
     o.ed.set_track(&id, TrackFields { color: Some(c), ..Default::default() });
     t(format!("{r}  color {c}"))
 }
-fn is_held(o: &Open, ids: &[String]) -> Vec<String> {
+pub(crate) fn is_held(o: &Open, ids: &[String]) -> Vec<String> {
     let sg = song(o);
     ids.iter().filter_map(|id| sg.clips.iter().find(|c| c.id == *id)).filter(|c| c.nl || c.notes.iter().flatten().any(|n| n.lk)).map(|c| c.name.clone()).collect()
 }

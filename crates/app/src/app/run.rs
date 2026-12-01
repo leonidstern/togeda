@@ -182,13 +182,28 @@ pub fn run() -> anyhow::Result<()> {
                         takes_shown: HashSet::new(),
                         lane_sel: None,
                         lane_drag: None,
+                        rec: None,
+                        rec_busy: false,
+                        strip: None,
+                        quant: None,
+                        float: Default::default(),
                         clipboard: Default::default(),
                         play_from: None,
                         ctx_menu: None,
                         hover_clip: None,
+                        looped: Default::default(),
+                        loop_drag: None,
+                        sec_drag: None,
+                        naming: None,
+                        pills: Default::default(),
+                        overview_on: crate::prefs::get_bool("overview").unwrap_or(true),
+                        ov_drag: None,
+                        ov_held: None,
+                        ov_strip: Default::default(),
                         lanes,
                     }
                 });
+                timeline.update(cx, |t, cx| t.load_loop(cx));
                 let focus = timeline.read(cx).focus.clone();
                 window.focus(&focus, cx);
                 #[cfg(feature = "native")]

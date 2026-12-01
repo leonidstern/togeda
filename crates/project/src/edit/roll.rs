@@ -78,6 +78,7 @@ impl Editor {
                 None => if m.get(&key).is_some() { m.delete(&key).unwrap(); },
             }
         }
+        self.touch();
         if commit { self.commit(); }
         true
     }

@@ -123,8 +123,12 @@ web's `data-info`. Positions read as bar.beat.sixteenth through the tempo map (`
 
 `crates/app/src/app/timeline_edit.rs` is the page's selected time and insert line (`Doc::range`, `Doc::insert`; the edits
 in `ranges.rs` and `project::edit::clipboard`). `timeline_menu.rs` is the page's `canvasMenu`, `rulerMenu` and
-`trackMenu`: a clip, selected time, an empty lane, the ruler and a header each get our own `kit::menu::Menu` (with
-submenus), listing only what the native editor does today. Add Comment… and Ask Agent… start a comment on that place
+`trackMenu`: a clip, selected time, an empty lane, the ruler and a header each get their items as `kit::menu::MenuItem`s
+(with submenus), listing only what the native editor does today. In the Mac app they show as the Mac's own menus (Leo
+2026-12-01): `native.rs` installs `kit::menu::NativePopup`, and `kit::menu::pop` hands the items to the Swift shell
+(`macshell::mac::popup`, swift/Popup.swift: an NSMenu with check marks, greyed items, submenus and each command's
+key); the pick runs in a GPUI task after the menu closes. Session View's right-click menus do the same. Elsewhere
+(Linux, tests, `--no-app` without the shell) the owner draws `kit::menu::Menu`. Pull-down menus from buttons stay ours. Add Comment… and Ask Agent… start a comment on that place
 in the Chat's box (`Doc::compose`, `panels::state::Draft`); an ask starts with @Claude, as in a browser.
 
 ## Clip View and fades
@@ -138,6 +142,36 @@ puts the handles on the waveform's top corners for the selected clips and the on
 hit zone (`Zone::FadeIn`/`FadeOut`) and its drag is `Plan::Fade`. D and G, Delete Fades and Clip Gain ±1 dB are
 commands (`commands.rs`), also in the clip menu's Fades and Clip Gain submenus. Not yet: the curve's diamond (bending
 a fade), crossfades between clips (F), the Fades… sheet.
+
+## Loop Playback
+
+The loop is this person's own, in beats (`crates/editor_core/src/looping.rs`: L, I and O, the play strip's grabs and
+drags, the brace's label). The ruler is three strips as on the web: sections, bar numbers, and the play strip at its
+foot with the loop brace (`draw.rs` `paint_brace`; blue while on, grey while off, lines down the tracks while heard).
+`app/timeline_loop.rs` keeps it per project in prefs (`loop:<path>`) and hands it to the engine (`Live::set_loop`,
+bridge `nativeLoop`, sent again after each snapshot since the tempo map places it in frames). In the play strip a
+press on a brace end drags that end, inside the loop moves it, outside draws a new loop once held 300 ms or moved;
+a click plays from there.
+
+## Sections
+
+A section is its marker up to the next one (`crates/editor_core/src/sections.rs`: pills, made-up names, a section's
+time). `draw.rs` `paint_sections` draws them as pills in the ruler's top strip (number for the first nine, the name
+unless another DAW made it up, its color with dark words, a padlock when locked to its time) and a faint line down the
+tracks. `app/timeline_sections.rs`: a click goes there, a drag moves the marker, Option-click deletes it, a
+double-click renames it in place (or adds one on an empty spot, named in turn, unless playing), 1 to 9 go to sections
+1 to 9, and the ruler's right-click menu adds Play from, Loop, Rename, Section Color, Lock to Time, Duplicate, Move
+Earlier/Later, Delete Section Marker and Delete Section and Its Time (`project::edit` `copy_song_range`,
+`delete_song_range`). Clip, Track and Section Color are a row of color squares in the menu itself, no names (`MenuItem::colors`; on a Mac a view in the NSMenu, `Popup.swift` ColorRow).
+
+## Overview
+
+The strip above the ruler (`crates/editor_core/src/overview.rs`: the strip's length, what a press holds, a drag, track
+rows; `app/timeline_overview.rs` draws it): the whole project, a thin line per track with its clips (squeezed, then
+sharing device pixel rows when there are many), every other section lighter, the loop along the top, the playhead and a
+blue box for what the timeline shows. Drag the box to scroll (it keeps its size; the strip keeps its length while held),
+an end of it to zoom, click elsewhere to go there, double-click to fit the project. Cmd+Option+O (View › Show or Hide
+Overview) shows or hides it, per person (prefs `overview`).
 
 ## Design tokens
 

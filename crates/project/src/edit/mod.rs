@@ -22,10 +22,14 @@ mod tracks;
 mod session;
 mod view;
 mod cut;
+pub mod cutting;
+pub mod strip;
+pub mod quantize;
 mod scene2;
 mod range;
 mod template;
 mod auto2;
+pub mod notes2;
 mod clipboard;
 pub mod fx;
 
@@ -38,7 +42,7 @@ use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-pub use clips::{ClipFields, Move, NewClip};
+pub use clips::{ClipFields, Move, NewClip, TakePass};
 pub use time::TempoPut;
 pub use tracks::TrackFields;
 pub use scene2::notes_in_range;

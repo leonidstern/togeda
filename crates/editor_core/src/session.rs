@@ -20,6 +20,18 @@ use crate::chains::Chains;
 #[derive(Clone, Debug, Default)]
 pub struct PluginList { pub list: Vec<applink::msg::PluginDesc>, pub scanning: bool, pub count: u64 }
 
+/// A take the app recorded and kept (`Live::record_stop`).
+pub struct Recorded {
+    /// The song's frame (engine rate) where it starts, and its length in the same frames.
+    pub start: f64,
+    pub frames: f64,
+    pub hash: String,
+    /// The file's name in the app.
+    pub name: String,
+    pub peaks: Option<Peaks>,
+    pub lost: bool,
+}
+
 pub struct Opened {
     pub song: Song,
     pub tl: Project,
@@ -218,6 +230,12 @@ pub struct Live {
     chain_project: (String, String),
     /// The last snapshot's input without links: a chain the app starts (or loses) sends it again with new links.
     last: Arc<Mutex<Option<snapshot::SnapshotInput>>>,
+    /// Files' onsets, levels and length (frames) found in the app (`analysis`), by hash.
+    found: Mutex<HashMap<String, Arc<(Vec<f64>, Vec<f32>, f64)>>>,
+    /// This person's loop (beats): sent again in frames whenever the tempo map changes.
+    looped: Mutex<crate::looping::Loop>,
+    /// Files' levels of one channel (or all: None) found in the app (`levels`), for Strip Silence.
+    levels: Mutex<HashMap<(String, Option<i32>), Arc<Vec<f32>>>>,
 }
 
 /// The song's tempo map at `rate` frames a second (steady at its tempo when it has none).
@@ -346,6 +364,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         rate,
         bpm: op.song.bpm,
         map: Mutex::new(map_at(&op.song, rate)),
+        looped: Mutex::new(Default::default()),
         peaks,
         imported,
         unknown_files,
@@ -364,6 +383,8 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         states: Mutex::new(states),
         chain_project: (op.id.clone(), op.song.name.clone()),
         last,
+        found: Mutex::new(HashMap::new()),
+        levels: Mutex::new(HashMap::new()),
     })
 }
 
@@ -380,6 +401,87 @@ impl Live {
             let peaks = me.media.peaks(&h).await.ok().and_then(|pk| project::peaks_from(&pk));
             Ok((h, got.meta.frames as f64 * song_rate / r, peaks))
         }).await.map_err(|e| anyhow!("import stopped: {e}"))?
+    }
+    /// The onsets and levels of each file in `hashes`, found in the app once each (Analyze.cpp), by hash.
+    pub async fn analysis(self: Arc<Self>, hashes: Vec<String>) -> Result<HashMap<String, Arc<(Vec<f64>, Vec<f32>, f64)>>> {
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            let mut out = HashMap::new();
+            for h in hashes {
+                let kept = me.found.lock().unwrap().get(&h).cloned();
+                let a = match kept {
+                    Some(a) => a,
+                    None => {
+                        let hits = me.client.analyze(&me.project, &h, "hits", None).await.with_context(|| format!("hits of {h}"))?;
+                        let levels = me.client.analyze(&me.project, &h, "levels", None).await.with_context(|| format!("levels of {h}"))?;
+                        let a = Arc::new((hits.at, levels.levels, levels.frames));
+                        me.found.lock().unwrap().insert(h.clone(), a.clone());
+                        a
+                    }
+                };
+                out.insert(h, a);
+            }
+            Ok(out)
+        }).await.map_err(|e| anyhow!("analysis stopped: {e}"))?
+    }
+    /// The level of every `cutting::LEVEL_BLOCK` frames of these files (one channel, or all), found in the app once.
+    pub async fn levels(self: Arc<Self>, files: Vec<(String, Option<i32>)>) -> Result<HashMap<(String, Option<i32>), Arc<Vec<f32>>>> {
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            let mut out = HashMap::new();
+            for k in files {
+                let kept = me.levels.lock().unwrap().get(&k).cloned()
+                    .or_else(|| if k.1.is_none() { me.found.lock().unwrap().get(&k.0).map(|a| Arc::new(a.1.clone())) } else { None });
+                let lv = match kept {
+                    Some(lv) => lv,
+                    None => {
+                        let a = me.client.analyze(&me.project, &k.0, "levels", k.1).await.with_context(|| format!("levels of {}", k.0))?;
+                        let lv = Arc::new(a.levels);
+                        me.levels.lock().unwrap().insert(k.clone(), lv.clone());
+                        lv
+                    }
+                };
+                out.insert(k, lv);
+            }
+            Ok(out)
+        }).await.map_err(|e| anyhow!("levels stopped: {e}"))?
+    }
+    /// Starts a take from `from` (`track_index`: a track's place in the snapshot, for a take from its output).
+    pub async fn record_start(self: Arc<Self>, from: crate::record::Source, track_index: Option<i32>) -> Result<()> {
+        use crate::record::Source;
+        let f = match from {
+            Source::Mic => applink::RecFrom::Mic,
+            Source::Pair(p) => applink::RecFrom::Pair(p),
+            Source::Track(_) => applink::RecFrom::Track(track_index.ok_or_else(|| anyhow!("that track isn't playing yet: try again in a moment"))?),
+        };
+        let me = self.clone();
+        self.handle.clone().spawn(async move { me.client.record_start(f).await.map_err(Into::into) }).await.map_err(|e| anyhow!("record stopped: {e}"))?
+    }
+    /// Stops the take, reads it back and keeps it as a FLAC in the app (`name`): where it starts (engine frames),
+    /// its hash, frames, peaks, and whether the Mac lost some of it. `mic`: kept mono. The file goes into the
+    /// project's Audio Files too (`folder`), where the project reads its sounds when it opens.
+    pub async fn record_stop(self: Arc<Self>, name: String, mic: bool, folder: PathBuf) -> Result<Recorded> {
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            let take = me.client.record_stop().await?;
+            if take.pcm.is_empty() || take.start < 0 { return Err(anyhow!("nothing was recorded")); }
+            let frames = (take.pcm.len() / 2) as f64;
+            let (pcm, ch) = crate::record::channels(take.pcm, mic);
+            let got = me.media.take(&name, me.rate, ch, &pcm).await.with_context(|| format!("keep {name}"))?;
+            let h = got.meta.hash.clone();
+            let ext = if got.meta.format.is_empty() { "flac".to_string() } else { got.meta.format.to_lowercase() };
+            let bytes = me.media.original(&h).await.context("read the take back")?;
+            crate::import::keep(&folder, Path::new(&format!("{name}.{ext}")), &bytes)?;
+            me.frames.lock().unwrap().insert(h.clone(), frames);
+            let mut peaks = None;
+            if let Ok(pk) = me.media.peaks(&h).await {
+                let cache = std::env::temp_dir().join(format!("togeda-gpui-take-{}", std::process::id()));
+                let _ = std::fs::create_dir_all(cache.join("cache"));
+                if std::fs::write(cache.join("cache").join(format!("{h}.peaks-v1")), pk).is_ok() { peaks = project::peaks(&cache, &h); }
+                let _ = std::fs::remove_file(cache.join("cache").join(format!("{h}.peaks-v1")));
+            }
+            Ok(Recorded { start: take.start as f64, frames, hash: h, name: got.meta.name.clone(), peaks, lost: take.lost })
+        }).await.map_err(|e| anyhow!("record stopped: {e}"))?
     }
     /// Loads a print copy of `track`'s plug-ins for an export the app makes (client.ts loadPrint); its id. Wait for it
     /// with `print_ready`, let it go with `unload_print`.
@@ -406,7 +508,18 @@ impl Live {
         for m in chains.plan(song, &states, &self.chain_project.0, &self.chain_project.1, self.rate as f64) { self.client.send(&m)?; }
         *self.map.lock().unwrap() = map_at(song, self.rate);
         *self.last.lock().unwrap() = Some(input.clone());
-        send_linked(&self.client, &chains, input)
+        let n = send_linked(&self.client, &chains, input)?;
+        let l = *self.looped.lock().unwrap();
+        if l.has() { self.send_loop(l)?; } // its frames follow a tempo change
+        Ok(n)
+    }
+    /// Loop Playback (bridge `nativeLoop`): the engine loops `l` while it is on; kept for later snapshots.
+    pub fn set_loop(&self, l: crate::looping::Loop) -> Result<()> {
+        *self.looped.lock().unwrap() = l;
+        self.send_loop(l)
+    }
+    fn send_loop(&self, l: crate::looping::Loop) -> Result<()> {
+        Ok(self.client.set_loop(l.heard(), self.frame_of_beat(l.s), self.frame_of_beat(l.e))?)
     }
     /// A fader (what 0), pan (1) or send (2 + return) of snapshot track `i` (-1 Main) while it's dragged, linear.
     pub fn live(&self, i: i32, what: u32, v: f64) -> Result<()> { self.client.live(i, what, v).map_err(Into::into) }

@@ -433,11 +433,11 @@ impl DevicePanel {
             let (this, u) = (this.clone(), units.clone());
             v.push(MenuItem::new(if several { "Group Selected Plug-ins" } else { "Group Plug-ins" }, move |_, cx| {
                 let _ = this.update(cx, |p, cx| { p.menu = None; p.group(u.clone(), cx) });
-            }).key("⌘G"));
+            }).key("Cmd+G"));
         }
         if in_rack {
             let (this, u) = (this.clone(), vec![unit.to_string()]);
-            v.push(MenuItem::new("Ungroup Plug-ins", move |_, cx| { let _ = this.update(cx, |p, cx| { p.menu = None; p.ungroup(u.clone(), cx) }); }).key("⇧⌘G"));
+            v.push(MenuItem::new("Ungroup Plug-ins", move |_, cx| { let _ = this.update(cx, |p, cx| { p.menu = None; p.ungroup(u.clone(), cx) }); }).key("Cmd+Shift+G"));
         }
         v.push(MenuItem::Divider);
         let label = match &card { Card::Rack { name, .. } => format!("Delete {name} and Its Plug-ins"), _ if several => format!("Delete {} Plug-ins", units.len()), c => format!("Delete {}", c.name()) };

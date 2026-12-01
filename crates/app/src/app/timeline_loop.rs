@@ -1,0 +1,82 @@
+//! Loop Playback (M5 of the native parity audit; web main.tsx `toggleLoop`, `loopSelection`, `setLoopEdge`, the play
+//! strip's loop drag): this person's loop, kept per project in the editor's prefs and played by the engine
+//! (`Live::set_loop`, bridge `nativeLoop`). L (Cmd+Shift+L) loops the selected time or turns the loop on and off, I
+//! and O set its start and end at the insert line (the playhead while playing), and the play strip at the ruler's
+//! foot drags its ends, moves it, or draws a new one; a click there plays from that place.
+use super::{Timeline, RULER_H};
+use crate::looping::{self, Grab, Loop};
+use gpui::Context;
+use project::PPQ;
+use std::time::Instant;
+
+/// A press in the play strip: what it took hold of, the loop then, when and where it began, and whether it moved.
+pub struct LoopDrag { pub grab: Grab, pub loop0: Loop, pub at: Instant, pub x0: f32, pub moved: bool }
+
+impl Timeline {
+    fn loop_key(&self, cx: &gpui::App) -> Option<String> {
+        self.doc.as_ref().map(|d| format!("loop:{}", d.read(cx).edit.path.display()))
+    }
+    /// The loop this person left in this project last time.
+    pub(crate) fn load_loop(&mut self, cx: &mut Context<Self>) {
+        let l = self.loop_key(cx).and_then(|k| crate::prefs::get(&k)).and_then(|v| Loop::from_json(&v)).unwrap_or_default();
+        self.set_loop(l, false, cx);
+    }
+    /// The loop changed: drawn, heard, and (when `keep`) remembered.
+    pub(super) fn set_loop(&mut self, l: Loop, keep: bool, cx: &mut Context<Self>) {
+        self.looped = l;
+        *self.shared.looped.lock().unwrap() = l;
+        if let Some(live) = self.live() {
+            if let Err(e) = live.set_loop(l) { self.status(format!("Loop not sent: {e}")); }
+        }
+        if keep { if let Some(k) = self.loop_key(cx) { crate::prefs::set(&k, l.to_json()); } }
+        cx.notify();
+    }
+    fn bar(&self) -> f64 { super::BEATS_PER_BAR }
+    /// L: the selected time becomes the loop (again: off), else the loop goes on or off.
+    pub(super) fn loop_selection(&mut self, cx: &mut Context<Self>) {
+        let l = match self.range(cx) {
+            Some(r) => self.looped.selection(r.s / PPQ, r.e / PPQ),
+            None => self.looped.toggle(self.position(), self.bar()),
+        };
+        self.set_loop(l, true, cx);
+    }
+    /// I and O: at the insert line while stopped, the playhead while playing.
+    pub(super) fn loop_edge(&mut self, start: bool, cx: &mut Context<Self>) {
+        let at = if self.want_playing { self.view.playhead } else { self.insert(cx).map(|i| i.tick / PPQ).unwrap_or_else(|| self.position()) };
+        let at = edit::snap(at, edit::grid_step(self.view.ppb) / 4.0); // whole sixteenths at least, as the web's rounding
+        if let Some(l) = self.looped.edge(start, at, self.bar()) { self.set_loop(l, true, cx); }
+    }
+    /// A press at `x` (canvas) in the play strip.
+    pub(super) fn loop_down(&mut self, x: f32) {
+        let lx = self.view.lanes_x();
+        let beat = (self.view.x_beats + (x - lx) as f64 / self.view.ppb).max(0.0);
+        let snapped = edit::snap(beat, edit::grid_step(self.view.ppb));
+        let (xb, ppb) = (self.view.x_beats, self.view.ppb);
+        let grab = looping::grab(self.looped, x, beat, snapped, |b| lx + ((b - xb) * ppb) as f32);
+        self.loop_drag = Some(LoopDrag { grab, loop0: self.looped, at: Instant::now(), x0: x, moved: false });
+    }
+    pub(super) fn loop_move(&mut self, x: f32, cx: &mut Context<Self>) {
+        let Some(d) = self.loop_drag.as_mut() else { return };
+        // A new loop waits for a hold or a real move, so a quick click still plays from there.
+        if matches!(d.grab, Grab::New { .. }) && !d.moved && (x - d.x0).abs() < 3.0 && d.at.elapsed().as_millis() < looping::HOLD_MS { return; }
+        let beat = self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb;
+        let step = edit::grid_step(self.view.ppb);
+        let (grab, loop0) = (d.grab, d.loop0);
+        if let Some(l) = looping::drag(loop0, grab, beat, |b| edit::snap(b, step)) {
+            d.moved = true;
+            self.set_loop(l, false, cx);
+        }
+    }
+    /// The press ends: a drag keeps its loop, a click plays from there (or moves the playhead while stopped).
+    pub(super) fn loop_up(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.loop_drag.take() else { return };
+        if d.moved { let l = self.looped; self.set_loop(l, true, cx); return; }
+        let beat = (self.view.x_beats + (d.x0 - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0);
+        self.relocate(edit::snap(beat, edit::grid_step(self.view.ppb)));
+        if !self.want_playing { self.toggle_play(); }
+    }
+    /// The play strip: from the bar numbers' foot to the ruler's.
+    pub(super) fn in_play_strip(&self, x: f32, y: f32) -> bool { (looping::BARS_END..RULER_H).contains(&y) && x >= self.view.lanes_x() }
+}
+
+use crate::edit;

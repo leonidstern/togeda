@@ -55,6 +55,8 @@ pub struct Mix {
     pub folds: HashMap<String, bool>,
     /// The take this person hears throughout its track instead of the comp (main.tsx `st.audition`): track, lane.
     pub audition: Option<(String, String)>,
+    /// The track Record records on, for this person (main.tsx `st.armed`, Record Enable): one at a time.
+    pub armed: Option<String>,
 }
 
 impl EventEmitter<MixEvent> for Mix {}
@@ -114,6 +116,11 @@ impl Mix {
         cx.emit(MixEvent::Solo);
         if on && !self.transport.playing { cx.emit(MixEvent::Start); }
         cx.notify();
+    }
+
+    /// Record Enable: `id` armed (the one before lets go), or none.
+    pub fn set_armed(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if self.armed != id { self.armed = id; cx.notify(); }
     }
 
     // ---------- groups ----------

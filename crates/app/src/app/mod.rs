@@ -49,7 +49,7 @@ use crate::roll::{self, RollView};
 use crate::session_view::SessionView;
 use project::{Peaks, Project};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     rc::Rc,
@@ -95,6 +95,11 @@ pub struct Data {
 #[derive(Default, Clone)]
 pub struct Overlay {
     pub sel: Arc<HashSet<String>>,
+    /// This person's loop (beats): the brace, and lines down the tracks while it plays.
+    pub looped: crate::looping::Loop,
+    /// The sections' pills in the ruler's top strip, and where the painter leaves them for the pointer.
+    pub sections: Vec<SectionOv>,
+    pub pills: Rc<RefCell<Vec<(String, crate::sections::Pill)>>>,
     /// (track row, start, length) in beats.
     pub ghosts: Vec<(usize, f64, f64)>,
     /// Each track's volume (dB) and pan as this person hears them now (a held knob included), for the header knobs.
@@ -116,6 +121,12 @@ pub struct Overlay {
     pub take_sel: Option<(usize, usize, f64, f64)>,
     /// The take this person hears throughout its track: track row, lane.
     pub audition: Option<(usize, usize)>,
+    /// The take being recorded: its track row and where it started (beats); it reaches the playhead.
+    pub recording: Option<(usize, f64)>,
+    /// Strip Silence's preview: track row, start and end in beats, whether that stretch stays.
+    pub strip: Vec<(usize, f64, f64, bool)>,
+    /// Quantize Audio's preview: its tracks' rows, and each hit with where it goes (beats).
+    pub quant: Option<(Vec<usize>, Vec<(f64, f64)>)>,
 }
 
 /// A volume or pan knob held on a track header: the track, which knob, its value (0..1) and the pointer's y at the start.
@@ -181,6 +192,8 @@ struct Shared {
     sends: Arc<Sends>,
     status: Mutex<String>,
     sig: Mutex<(u32, u32)>,
+    /// This person's loop: sent once the app connects (timeline_loop.rs).
+    looped: Mutex<crate::looping::Loop>,
 }
 
 /// The engine's snapshots go out in the order they were made, from whichever thread: each takes a turn when it is

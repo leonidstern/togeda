@@ -32,7 +32,8 @@ const env = { ...process.env, TOGEDA_NO_WINDOW: "1", TOGEDA_AUTOSERVE: "0", TOGE
 delete env.TOGEDA_AGENT; delete env.TOGEDA_THREAD; delete env.TOGEDA_GUARD;
 const run = (who, args, extra = {}) => {
   const [bin, pre] = who === "node" ? [process.execPath, [NODE_CLI]] : [RS, []];
-  const r = spawnSync(bin, [...pre, ...args], { encoding: "utf8", env: { ...env, ...extra }, maxBuffer: 64 << 20 });
+  // Saved parts (groove save) go to a folder per side, compared after the step.
+  const r = spawnSync(bin, [...pre, ...args], { encoding: "utf8", env: { ...env, TOGEDA_PATTERNS: join(work, `${who}-patterns`), ...extra }, maxBuffer: 64 << 20 });
   return { code: r.status ?? -1, out: r.stdout ?? "", err: r.stderr ?? "" };
 };
 
@@ -48,6 +49,7 @@ function norm(text, dirs) {
     if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`);
     return m.replace(id, ids.get(id));
   });
+  t = t.replace(/^(linked \d+: )(.*)$/gm, (m, w, l) => w + l.split(", ").map((id) => { if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`); return ids.get(id); }).join(", "));
   t = t.replace(/\b(comment|replied to|progress on) ([a-z0-9]{16})\b/g, (m, w, id) => { if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`); return `${w} ${ids.get(id)}`; });
   return t.replace(/"at":\s*\d{13}/g, '"at":<TIME>').replace(/\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?(\.\d+Z?)?/g, "<TIME>").replace(/\(no time\) +/g, "<TIME>").replace(/^ *<TIME> +\(edit\)\n/gm, ""); // Node leaves one unnamed commit inside `midi --loop` (an implicit commit between its two writes); this CLI makes one named commit
 }
@@ -294,6 +296,98 @@ const script = [
   S("notes", ["notes", "{P}", "#{kick1}", "--add", "[]"], { write: true }),
   S("notes", ["notes", "{P}", "#{drumClip}", "--clear"], { write: true }),
   S("comment", ["comment", "{P}", "on riff", "--notes", "#{riff}"], { write: true }),
+  // MIDI tools
+  S("help", ["help", "cc"]), S("help", ["help", "transform"]), S("help", ["help", "harmony"]),
+  S("scale", ["scale", "{P}", "A minor"], { write: true }), S("scale", ["scale", "{P}", "Q lydian"], { write: true }), S("scale", ["scale", "{P}"]),
+  S("role", ["role", "{P}", "Keys", "chords"], { write: true }), S("role", ["role", "{P}", "Keys", "nope"], { write: true }), S("role", ["role", "{P}", "kick", "drums"], { write: true }),
+  S("cc", ["cc", "{P}", "#{keys}", "1", "--points", '[[0,0.2],[1,0.8],[2.5,1.4],[-1,0.5]]'], { write: true }),
+  S("cc", ["cc", "{P}", "#{keys}", "pb", "--points", '[{"at":0,"value":0.5},{"at":3,"value":0}]'], { write: true }),
+  S("cc", ["cc", "{P}", "#{keys}"]), S("cc", ["cc", "{P}", "#{keys}", "--json"]),
+  S("cc", ["cc", "{P}", "#{keys}", "130", "--points", "[[0,1]]"], { write: true }), S("cc", ["cc", "{P}", "#{keys}", "1", "--clear"], { write: true }),
+  S("cc", ["cc", "{P}", "#{kick1}", "1", "--points", "[[0,1]]"], { write: true }),
+  // humanize rolls by note id: only the fixture's notes have the same ids on both sides
+  S("transform", ["transform", "{P}", "#{keys}", "humanize", "--amount", "0.05"], { write: true }),
+  S("bars", ["bars", "{P}", "Keys", "2-3"]),
+  S("bars", ["bars", "{P}", "Keys", "2", "--add", '[{"pitch":"G3","at":2,"length":0.5,"velocity":90}]'], { write: true }),
+  S("bars", ["bars", "{P}", "Keys", "3", "--replace", '[{"pitch":"A3","at":0,"length":2}]'], { write: true }),
+  S("bars", ["bars", "{P}", "Keys", "2-3"]),
+  S("grid", ["grid", "{P}", "2-3"]), S("grid", ["grid", "{P}", "2-3", "--step", "1/8", "--tracks", "Keys"]),
+  S("harmony", ["harmony", "{P}"]), S("harmony", ["harmony", "{P}", "2-3"]),
+  S("transform", ["transform", "{P}", "#{keys}", "quantize", "--grid", "1/8", "--strength", "0.5"], { write: true }),
+  S("transform", ["transform", "{P}", "Keys", "transpose", "--semitones", "3"], { write: true }),
+  S("transform", ["transform", "{P}", "#{keys}", "velocity", "--from", "40", "--to", "110"], { write: true }),
+  S("transform", ["transform", "{P}", "#{keys}", "reverse"], { write: true }),
+  S("transform", ["transform", "{P}", "#{keys}", "stretch", "--factor", "0.5"], { write: true }),
+  S("transform", ["transform", "{P}", "#{keys}", "hold"], { write: true }),
+  S("transform", ["transform", "{P}", "#{keys}", "spread", "--of", "chance", "--width", "30"], { write: true }),
+  S("transform", ["transform", "{P}", "#{keys}", "nope"], { write: true }),
+  S("notes", ["notes", "{P}", "#{keys}"]),
+  S("copy-bars", ["copy-bars", "{P}", "Keys", "2-3", "--to", "6"], { write: true }),
+  S("copy-bars", ["copy-bars", "{P}", "Keys", "2", "--to", "8", "--tool", "reverse"], { write: true }),
+  S("bars", ["bars", "{P}", "Keys", "6-9"]),
+  S("alias", ["alias", "{P}", "#{riff}", "#{keys}"], { write: true }),
+  S("notes", ["notes", "{P}", "#{riff}", "--add", '[{"pitch":"D3","at":0.5,"length":0.5}]'], { write: true }),
+  S("notes", ["notes", "{P}", "#{keys}"]),
+  S("alias", ["alias", "{P}", "#{keys}", "--unlink"], { write: true }),
+  S("midi-export", ["midi-export", "{P}", "{P}/out.mid"]),
+  S("midi-import", ["midi-import", "{P}", "{P}/out.mid", "--at", "12"], { write: true }),
+  S("midi-import", ["midi-import", "{P}", "{P}/out.mid", "--track", "Keys", "--at", "20"], { write: true }),
+  S("midi-import", ["midi-import", "{P}", "{P}/nosuch.mid"], { write: true }),
+  S("vary", ["vary", "{P}", "#{keys}", "--busier", "0.6", "--seed", "3"], { write: true }),
+  S("vary", ["vary", "{P}", "#{keys}", "--sparser", "0.5", "--rotate", "2", "--seed", "7"], { write: true }),
+  S("vary", ["vary", "{P}", "#{keys}", "--ghosts", "1", "--accents", "shift"], { write: true }),
+  S("vary", ["vary", "{P}", "#{keys}", "--swing", "0.6", "--accents", "offbeats", "--bar", "2"], { write: true }),
+  S("vary", ["vary", "{P}", "#{kick1}", "--ghosts", "0.7", "--busier", "1", "--accents", "beats"], { write: true }),
+  S("midi", ["midi", "{P}", "Drum Kit", "--at", "40", "--bars", "2", "--notes", '[{"pitch":"kick","at":0.0,"length":0.25,"velocity":110},{"pitch":"hat","at":0.0,"length":0.2,"velocity":70},{"pitch":"hat","at":0.5,"length":0.2,"velocity":80},{"pitch":"hat","at":0.77,"length":0.1,"velocity":55},{"pitch":"kick","at":1.0,"length":0.25,"velocity":110},{"pitch":"snare","at":1.0,"length":0.25,"velocity":96},{"pitch":"hat","at":1.0,"length":0.2,"velocity":70},{"pitch":"hat","at":1.5,"length":0.2,"velocity":80},{"pitch":"kick","at":2.0,"length":0.25,"velocity":110},{"pitch":"hat","at":2.0,"length":0.2,"velocity":70},{"pitch":"hat","at":2.5,"length":0.2,"velocity":80},{"pitch":"hat","at":2.77,"length":0.1,"velocity":55},{"pitch":"kick","at":3.0,"length":0.25,"velocity":110},{"pitch":"snare","at":3.0,"length":0.25,"velocity":96},{"pitch":"hat","at":3.0,"length":0.2,"velocity":70},{"pitch":"hat","at":3.5,"length":0.2,"velocity":80},{"pitch":"kick","at":4.0,"length":0.25,"velocity":110},{"pitch":"hat","at":4.0,"length":0.2,"velocity":70},{"pitch":"hat","at":4.5,"length":0.2,"velocity":80},{"pitch":"hat","at":4.77,"length":0.1,"velocity":55},{"pitch":"kick","at":5.0,"length":0.25,"velocity":110},{"pitch":"snare","at":5.0,"length":0.25,"velocity":96},{"pitch":"hat","at":5.0,"length":0.2,"velocity":70},{"pitch":"hat","at":5.5,"length":0.2,"velocity":80},{"pitch":"kick","at":6.0,"length":0.25,"velocity":110},{"pitch":"hat","at":6.0,"length":0.2,"velocity":70},{"pitch":"hat","at":6.5,"length":0.2,"velocity":80},{"pitch":"hat","at":6.77,"length":0.1,"velocity":55},{"pitch":"kick","at":7.0,"length":0.25,"velocity":110},{"pitch":"snare","at":7.0,"length":0.25,"velocity":96},{"pitch":"hat","at":7.0,"length":0.2,"velocity":70},{"pitch":"hat","at":7.5,"length":0.2,"velocity":80}]'], { write: true, cap: { beat: /#([A-Za-z0-9_-]{16})/ } }),
+  S("vary", ["vary", "{P}", "#{beat}", "--ghosts", "0.7", "--busier", "0.4", "--accents", "shift", "--seed", "11"], { write: true }),
+  S("vary", ["vary", "{P}", "#{beat}", "--sparser", "0.6", "--rotate", "-3", "--swing", "0.62", "--bar", "1"], { write: true }),
+  S("vary", ["vary", "{P}", "#{beat}", "--accents", "beats", "--busier", "1", "--seed", "2.5"], { write: true }),
+  S("notes", ["notes", "{P}", "#{beat}"]),
+  S("vary", ["vary", "{P}", "#nope"], { write: true }), S("vary", ["vary", "{P}"], { write: true }),
+  S("notes", ["notes", "{P}", "#{keys}"]), S("notes", ["notes", "{P}", "#{kick1}"]),
+  S("groove", ["groove", "{P}", "list"]),
+  S("groove", ["groove", "{P}", "save", "Beat", "One", "--tracks", "Drum Kit", "--bars", "41-42"], { write: true }),
+  S("groove", ["groove", "{P}", "save", "Keys/part", "--tracks", "Keys,MIDI"], { write: true }),
+  S("groove", ["groove", "{P}", "save", "Empty", "--tracks", "Keys", "--bars", "90-91"], { write: true }),
+  S("groove", ["groove", "{P}", "save", "x", "--tracks", "Nope"], { write: true }), S("groove", ["groove", "{P}", "save", "x"], { write: true }),
+  S("groove", ["groove", "{P}", "save"], { write: true }), S("groove", ["groove", "{P}", "list"]),
+  S("groove", ["groove", "{P}", "remove", "Beat", "One"], { write: true }), S("groove", ["groove", "{P}", "remove", "Beat", "One"], { write: true }),
+  // plans: plan, score, brief, time
+  S("plan", ["plan", "{P}"]), S("plan", ["plan", "{P}", "--json"]),
+  S("plan", ["plan", "{P}", "--vibe", "Verse=dark, dry"], { write: true }),
+  S("plan", ["plan", "{P}", "--vibe", "Nope=x"], { write: true }),
+  S("plan", ["plan", "{P}", "--mark", "9=hats in"], { write: true }), S("plan", ["plan", "{P}", "--mark", "3=kick drops"], { write: true }),
+  S("plan", ["plan", "{P}", "--tension", "1=2 5=4 7-8=build 9=peak"], { write: true }),
+  S("plan", ["plan", "{P}", "--tension", "1=12"], { write: true }),
+  S("plan", ["plan", "{P}", "--phrase", "8"], { write: true }), S("plan", ["plan", "{P}", "--phrase", "5"], { write: true }),
+  S("plan", ["plan", "{P}", "--lock", "200-201"], { write: true }), S("plan", ["plan", "{P}", "--lock", "202"], { write: true }), S("plan", ["plan", "{P}", "--lock", "9-2"], { write: true }),
+  S("plan", ["plan", "{P}", "--means", "Dark  Night=5-8"], { write: true }), S("plan", ["plan", "{P}", "--means", "dark"], { write: true }),
+  S("plan", ["plan", "{P}", "--mark", "3="], { write: true }),
+  S("plan", ["plan", "{P}"]), S("plan", ["plan", "{P}", "--json"]),
+  S("brief", ["brief", "{P}"]), S("brief", ["brief", "{P}", "Dark", "techno", "120"], { write: true }),
+  S("brief", ["brief", "{P}", "--add", "Words"], { write: true }), S("brief", ["brief", "{P}", "--add", "dark: less high end, more room"], { write: true }),
+  S("plan", ["plan", "{P}"]),
+  S("score", ["score", "{P}"]), S("score", ["score", "{P}", "--json"], { anyKeyOrder: true }),
+  S("score", ["score", "{P}", "--chords", "F Bb - Am7 C/E", "--energy", "1=3 4-5=build 6=high"], { write: true }),
+  S("score", ["score", "{P}", "--chords", "1=Fmaj9 3=Hm"], { write: true }),
+  S("score", ["score", "{P}", "--cues", "1.75s,0:04.25=land,9s"], { write: true }),
+  S("score", ["score", "{P}", "--add-cues", "4.25 6.5s=hit"], { write: true }),
+  S("score", ["score", "{P}", "--cues", "abc"], { write: true }),
+  S("score", ["score", "{P}", "--cue-track"], { write: true }),
+  S("score", ["score", "{P}", "--json"], { anyKeyOrder: true }), S("plan", ["plan", "{P}"]),
+  S("check", ["check", "{P}"]), S("check", ["check", "{P}", "--json"]),
+  S("check", ["check", "{P}", "--rules", "in scale\n- bass below C2\nno hats in bars 1-2\nmax 2 notes a beat\nno low voicings\nKeep the lead above c3\nno kick on bar 3\nmaximum 1 note per beat on keys\njust words"]),
+  S("check", ["check", "{P}", "--repeats", "2"]), S("check", ["check", "{P}", "--against", "{P}"]),
+  S("score", ["score", "{P}", "--clear"], { write: true }),
+  S("check", ["check", "{P}"]), S("check", ["check", "{P}", "--json"]),
+  S("time", ["time", "{P}", "insert", "--at", "3", "--bars", "2"], { write: true }),
+  S("time", ["time", "{P}", "insert", "--at", "18.2", "--seconds", "1.5"], { write: true }),
+  S("time", ["time", "{P}", "delete", "--from", "4", "--to", "5.3"], { write: true }),
+  S("time", ["time", "{P}", "delete", "--from", "5", "--to", "4"], { write: true }),
+  S("time", ["time", "{P}", "insert", "--at", "3"], { write: true }),
+  S("time", ["time", "{P}"], { write: true }),
+  S("section", ["section", "{P}", "list"]), S("comments", ["comments", "{P}", "--all"]),
+  S("info", ["info", "{P}"]),
   // automation and warp
   S("auto", ["auto", "{P}", "kick"]),
   S("auto", ["auto", "{P}", "kick", "vol", "1=0", "5=-6", "9.3=-12"], { write: true }),
@@ -540,6 +634,9 @@ function compare(step, a, b, dirs, label) {
   let [na, nb] = [norm(a.out, dirs[0]), norm(b.out, dirs[1])];
   // `history` shows 50 lines, and Node's own 50 hold the unnamed commit `midi --loop` leaves (dropped by norm): compare what both show.
   if (step.cmd === "history" && step.args.includes("--all")) { const [la, lb] = [na.trimEnd().split("\n"), nb.trimEnd().split("\n")], k = Math.min(la.length, lb.length); na = la.slice(0, k).join("\n"); nb = lb.slice(0, k).join("\n"); }
+  // anyKeyOrder: a map read back from Loro lists its keys in the order the Loro binding gives them, which differs
+  // between the JS and Rust bindings; agents read the JSON, so only the keys and values must match.
+  if (step.anyKeyOrder && na !== nb) { const canon = (t) => { try { const sort = (v) => Array.isArray(v) ? v.map(sort) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])])) : v; return JSON.stringify(sort(JSON.parse(t))); } catch { return t; } }; [na, nb] = [canon(na), canon(nb)]; }
   if (na !== nb) fails.push(`stdout differs:\n--- node\n${na}\n--- rust\n${nb}`);
   if (a.code !== 0 && !step.args.includes("--json")) {
     // (the Node model warns once a run about a clip a collaborator wrote a value the page can't use; its locked-bars check reads every clip)
@@ -625,6 +722,12 @@ for (const [i, step] of script.entries()) {
     if (da !== db && !step.dry) fails.push(`diff --runs 1 differs:\n--- node\n${da}\n--- rust\n${db}`);
     if (lockFiles(A.dir).length || lockFiles(B.dir).length) fails.push(`lock or part files left: ${lockFiles(A.dir)} / ${lockFiles(B.dir)}`);
     if (backups(A.dir) !== backups(B.dir)) fails.push(`Backups/Agents: ${backups(A.dir)} vs ${backups(B.dir)}`);
+  }
+  if (step.cmd === "groove") {
+    // Saved parts: the same files with the same bytes on both sides.
+    const read = (who) => { const d = join(work, `${who}-patterns`, "saved"); return existsSync(d) ? readdirSync(d).sort().map((f) => `${f}\n${readFileSync(join(d, f), "utf8")}`).join("\n") : ""; };
+    const [pn, pr] = [read("node"), read("rust")];
+    if (pn !== pr) fails.push(`saved parts differ:\n${firstDiff(pn, pr)}`);
   }
   // Extra reads after a step (each CLI on each side's files, so one reads the other's), the Loro documents of
   // an alternative (`dump`) and the folder tree (`tree`).

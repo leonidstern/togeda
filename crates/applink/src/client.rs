@@ -189,6 +189,10 @@ impl Client {
     /// Sends the message `build` makes from a fresh `req` and waits for the answer with that `req`; the app's
     /// `error` for it is an `Err`.
     pub async fn request(&self, build: impl FnOnce(i64) -> ClientMsg) -> Result<ServerMsg> {
+        self.request_within(REQUEST_TIMEOUT, build).await
+    }
+    /// [`Client::request`] for an answer that takes longer (an analysis of a long file).
+    pub async fn request_within(&self, within: Duration, build: impl FnOnce(i64) -> ClientMsg) -> Result<ServerMsg> {
         let req = self.req_id();
         let (tx, rx) = oneshot::channel();
         self.inner.pending.lock().unwrap().insert(req, tx);
@@ -196,7 +200,7 @@ impl Client {
             self.inner.pending.lock().unwrap().remove(&req);
             return Err(e);
         }
-        let answer = match tokio::time::timeout(REQUEST_TIMEOUT, rx).await {
+        let answer = match tokio::time::timeout(within, rx).await {
             Ok(Ok(m)) => m,
             Ok(Err(_)) => return Err(Error::Closed),
             Err(_) => {
@@ -325,4 +329,87 @@ impl Client {
     pub fn live(&self, i: i32, what: u32, v: f64) -> Result<()> {
         self.send(&ClientMsg::NativeLive { i, what, v })
     }
+    /// Hits ("hits": onsets, in the file's frames at 48 kHz) or levels ("levels": the peak of every 128 frames) of a
+    /// project's file, found in the app from its Audio Files (Analyze.cpp; client.ts `analyze`).
+    pub async fn analyze(&self, project: &str, hash: &str, what: &str, ch: Option<i32>) -> Result<Analysis> {
+        let (project, hash, what) = (project.to_string(), hash.to_string(), what.to_string());
+        match self.request_within(Duration::from_secs(300), |req| ClientMsg::Analyze { req, project, hash, what, ch }).await? {
+            ServerMsg::Analyzed { frames, at, levels, .. } => {
+                let levels = match levels {
+                    Some(b) => base64::engine::general_purpose::STANDARD.decode(b.as_bytes()).map_err(|e| Error::Other(format!("levels: {e}")))?
+                        .chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(),
+                    None => vec![],
+                };
+                Ok(Analysis { frames, at: at.unwrap_or_default(), levels })
+            }
+            other => Err(Error::Other(format!("expected analyzed, got {other:?}"))),
+        }
+    }
+
+    // ---- recording (NativeEngine::recordStart; web main.tsx beginRecording, nativeTake) ----
+
+    /// Starts a take from `from`; the app records on the output's clock from the next block.
+    pub async fn record_start(&self, from: RecFrom) -> Result<()> {
+        let (track, pair, mic) = match from { RecFrom::Track(i) => (Some(i), None, false), RecFrom::Pair(p) => (None, Some(p), false), RecFrom::Mic => (None, None, true) };
+        match self.request(|req| ClientMsg::NativeRec { req, track, pair, mic }).await? {
+            ServerMsg::NativeRec { on: true, .. } => Ok(()),
+            other => Err(Error::Other(format!("expected nativeRec, got {other:?}"))),
+        }
+    }
+
+    /// Stops the take and reads it back: where it starts (the song's frame, latency already taken off), float32
+    /// stereo interleaved, and whether the Mac lost some of it. The app lets it go afterwards.
+    pub async fn record_stop(&self) -> Result<RecTake> {
+        let (start, lost) = match self.request(|req| ClientMsg::NativeRecStop { req }).await? {
+            ServerMsg::NativeTake { start, lost, .. } => (start, lost),
+            other => return Err(Error::Other(format!("expected nativeTake, got {other:?}"))),
+        };
+        let mut bytes: Vec<u8> = vec![];
+        loop {
+            let offset = bytes.len() as f64;
+            let (size, data) = match self.request(|req| ClientMsg::NativeTakeRead { req, offset }).await? {
+                ServerMsg::NativeTakeData { size, data, .. } => (size, data),
+                other => return Err(Error::Other(format!("expected nativeTakeData, got {other:?}"))),
+            };
+            let piece = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|e| Error::Other(format!("take: {e}")))?;
+            if piece.is_empty() && (bytes.len() as f64) < size { return Err(Error::Other("the take stopped short".into())); }
+            bytes.extend_from_slice(&piece);
+            if bytes.len() as f64 >= size { break; }
+        }
+        let _ = self.send(&ClientMsg::NativeTakeDone);
+        let pcm = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        Ok(RecTake { start: start as i64, pcm, lost })
+    }
+}
+
+/// A file's analysis in the app.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Analysis {
+    pub frames: f64,
+    /// Hits' (or beats') frames.
+    pub at: Vec<f64>,
+    /// The peak of every 128 frames, for "levels".
+    pub levels: Vec<f32>,
+}
+
+/// Where a take records from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecFrom {
+    /// A track's output after its fader (its index in the snapshot).
+    Track(i32),
+    /// An interface input pair (0 is In 1-2).
+    Pair(u32),
+    /// The Mac's microphone (its first channel is the take).
+    Mic,
+}
+
+/// A recorded take as the app hands it back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecTake {
+    /// The song's frame (48 kHz) the first frame belongs at.
+    pub start: i64,
+    /// Float32 stereo, interleaved.
+    pub pcm: Vec<f32>,
+    /// The Mac was too busy for some of it.
+    pub lost: bool,
 }

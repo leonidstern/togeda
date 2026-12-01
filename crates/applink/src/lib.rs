@@ -12,7 +12,7 @@ pub mod link;
 pub mod media;
 pub mod msg;
 
-pub use client::{Client, Events};
+pub use client::{Analysis, Client, Events, RecFrom, RecTake};
 pub use error::{Error, Result};
 pub use link::AppLink;
 pub use media::{Media, Meta, PcmResult};

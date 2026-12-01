@@ -12,6 +12,8 @@ actions!(
     [
         /// Space: play from the playhead, or stop.
         PlayStop,
+        /// R, F9: record a take on the track with Record Enable (else the selected empty track), or stop and keep it.
+        Record,
         GoToStart,
         Undo,
         Redo,
@@ -19,6 +21,14 @@ actions!(
         Save,
         /// Splits the selected clips (or every clip under the playhead) at the playhead.
         Split,
+        /// The selected clips (or time) cut at every hit in their own audio (Pro Tools' Separate Clip › At Transients).
+        SeparateAtTransients,
+        /// ... or at every grid line the timeline shows (Separate Clip › On Grid).
+        SeparateOnGrid,
+        /// Strip Silence's panel: the quiet parts of the selected clips (or time) cut out, with a preview.
+        StripSilence,
+        /// Quantize Audio's panel: the hits in the selection moved onto the grid (Beat Detective).
+        QuantizeAudio,
         Delete,
         /// The selected time's audio, or the selected clips, to the clipboard and out of the project.
         Cut,
@@ -50,8 +60,15 @@ actions!(
         ClipGainDown,
         /// U: the selected track's take lanes show or hide (Pro Tools' Playlists view).
         ShowTakes,
+        /// Cmd+Option+O: the overview above the ruler on or off (per person).
+        ShowOverview,
         /// Shift+Option+↑: the selection on a take lane plays on its track (Pro Tools' Copy Selection to Target Playlist).
         CopyToMain,
+        /// L (Cmd+Shift+L): the selected time becomes the loop, else the loop goes on or off (timeline_loop.rs).
+        LoopPlayback,
+        /// I and O: the loop's start and end at the insert line (the playhead while playing).
+        SetLoopStart,
+        SetLoopEnd,
         /// Option+Shift+. and ,: the picture's next and previous cut mark.
         NextCut,
         PreviousCut,
@@ -121,6 +138,11 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Redo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-shift-z"]), action: || Box::new(Redo), line: false },
     // Split is Cmd+E in every set; Pro Tools also has B (Separate Clip).
     Command { name: "Split", menu: "Edit", place: Place::Timeline, keys: [&["cmd-e", "b"], &["cmd-e"], &["cmd-e"]], action: || Box::new(Split), line: true },
+    Command { name: "Separate Clip at Transients", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(SeparateAtTransients), line: false },
+    Command { name: "Separate Clip on Grid", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(SeparateOnGrid), line: false },
+    // Pro Tools' Cmd+U; Logic's Control+X; Live has none.
+    Command { name: "Strip Silence…", menu: "Edit", place: Place::Timeline, keys: [&["cmd-u"], &[], &["ctrl-x"]], action: || Box::new(StripSilence), line: false },
+    Command { name: "Quantize Audio…", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(QuantizeAudio), line: false },
     Command { name: "Delete", menu: "Edit", place: Place::Timeline, keys: same(&["backspace", "delete"]), action: || Box::new(Delete), line: false },
     Command { name: "Cut", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-x"]), action: || Box::new(Cut), line: true },
     Command { name: "Copy", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-c"]), action: || Box::new(Copy), line: false },
@@ -141,10 +163,15 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Select All", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-a"]), action: || Box::new(SelectAll), line: true },
     Command { name: "Deselect", menu: "Edit", place: Place::Timeline, keys: same(&["escape"]), action: || Box::new(Deselect), line: false },
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
+    Command { name: "Show or Hide Overview", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-o"]), action: || Box::new(ShowOverview), line: false },
     Command { name: "Show or Hide Takes", menu: "View", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
     Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: same(&["space"]), action: || Box::new(PlayStop), line: false },
+    Command { name: "Record", menu: "Transport", place: Place::Timeline, keys: same(&["r", "f9"]), action: || Box::new(Record), line: false },
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
+    Command { name: "Loop Playback", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-l", "l"]), action: || Box::new(LoopPlayback), line: true },
+    Command { name: "Set Loop Start", menu: "Transport", place: Place::Timeline, keys: same(&["i"]), action: || Box::new(SetLoopStart), line: false },
+    Command { name: "Set Loop End", menu: "Transport", place: Place::Timeline, keys: same(&["o"]), action: || Box::new(SetLoopEnd), line: false },
     Command { name: "Next Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-."]), action: || Box::new(NextCut), line: true },
     Command { name: "Previous Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-,"]), action: || Box::new(PreviousCut), line: false },
     // No key (web: Edit, keys []): the mix of the selected time, else the whole project, measured by the app.

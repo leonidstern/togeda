@@ -44,3 +44,35 @@ fn copy_to_main_then_delete_on_the_take_keeps_what_plays() {
     ed.undo().unwrap();
     assert!(ed.song().clips.iter().any(|c| c.lane.as_deref() == Some(l2.as_str()) && c.span.s == 0.0));
 }
+
+#[test]
+fn a_loop_recording_makes_a_lane_per_pass_and_the_last_whole_one_plays() {
+    use togeda_project::edit::TakePass;
+    let mut ed = fresh();
+    let t = ed.add_track("Vox", None, None);
+    let f = 2.0 * 48000.0; // a bar's frames
+    // Started half a bar into a 2-bar loop: a short first pass, two whole ones, a short last one.
+    let passes = [
+        TakePass { tick: BAR / 2.0, offset: 0.0, frames: 1.5 * f, whole: false },
+        TakePass { tick: 0.0, offset: 1.5 * f, frames: 2.0 * f, whole: true },
+        TakePass { tick: 0.0, offset: 3.5 * f, frames: 2.0 * f, whole: true },
+        TakePass { tick: 0.0, offset: 5.5 * f, frames: 0.5 * f, whole: false },
+    ];
+    let lanes = ed.add_takes(&t, "h", "Vox take 1", "u1", "Recorded from In 1-2", &passes, true);
+    assert_eq!(lanes.len(), 4);
+    let song = ed.song();
+    let tr = song.tracks.iter().find(|x| x.id == t).unwrap().clone();
+    assert_eq!(tr.lanes.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Take 1", "Take 2", "Take 3", "Take 4"]);
+    let third = song.clips.iter().find(|c| c.lane.as_deref() == Some(lanes[2].as_str())).unwrap();
+    assert_eq!((third.span.o, third.name.as_str()), (3.5 * f, "Vox take 3"));
+    let plays: Vec<_> = Editor::comp_pieces(&song, &tr, None).into_iter().map(|(c, s, e)| (c.lane.clone().unwrap(), s, e)).collect();
+    assert_eq!(plays, vec![(lanes[2].clone(), 0.0, 2.0 * BAR)]);
+    // One take, no loop: named as the file, and it plays.
+    let mut ed = fresh();
+    let t = ed.add_track("Gtr", None, None);
+    let one = ed.add_takes(&t, "h", "Gtr take 1", "u1", "Scratch take", &[TakePass { tick: BAR, offset: 0.0, frames: f, whole: true }], true);
+    let song = ed.song();
+    let tr = song.tracks.iter().find(|x| x.id == t).unwrap().clone();
+    assert_eq!(Editor::comp_pieces(&song, &tr, None).len(), 1);
+    assert_eq!(song.clips.iter().find(|c| c.lane.as_deref() == Some(one[0].as_str())).unwrap().name, "Gtr take 1");
+}

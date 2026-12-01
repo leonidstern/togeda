@@ -1,0 +1,100 @@
+//! Recording (parity M8; web main.tsx startRecording, stopRecording; Leo 2026-11-10 "add it back"): Record (R, F9,
+//! the toolbar's Record) records a take on the track with Record Enable, else on the selected track while it holds
+//! no clips, from the track's Input (the microphone, an interface pair, another track's output). The app records on
+//! the output's clock; Stop (Space, or Record again) brings the take back as a new take lane that plays on the track.
+//! Over Loop Playback each pass round becomes its own lane and the last whole pass plays.
+use super::Timeline;
+use crate::record::{self, Source};
+use crate::session;
+use gpui::Context;
+
+/// A take being recorded.
+pub struct Rec {
+    pub track: String,
+    pub source: Source,
+    /// Where the take started, in beats (for drawing it while it grows).
+    pub from: f64,
+    /// The loop it goes round, in the engine's frames.
+    pub lp: Option<(f64, f64)>,
+}
+
+impl Timeline {
+    fn say(&self, m: impl Into<String>) { *self.shared.status.lock().unwrap() = m.into(); }
+
+    /// Record: starts a take, or stops the one recording and keeps it.
+    pub(super) fn record(&mut self, cx: &mut Context<Self>) {
+        if self.rec.is_some() { return self.stop_record(cx); }
+        if self.rec_busy { return; }
+        let Some(doc) = self.doc.clone() else { return };
+        let Some(live) = self.live() else { return self.say("Recording needs the Togeda app") };
+        let (song, selected) = { let d = doc.read(cx); (d.song.clone(), d.selected_track.clone()) };
+        let armed = self.mix.read(cx).armed.clone();
+        let Some(track) = record::target(&song, armed.as_deref(), selected.as_deref()) else {
+            return self.say("Pick a track's Input, then turn on its Record Enable to record on it");
+        };
+        let source = match record::source(&song, &track) { Ok(s) => s, Err(e) => return self.say(e) };
+        let index = match &source {
+            Source::Track(id) => session::snapshot_track_ids(&song, &self.data.project).iter().position(|t| t == id).map(|i| i as i32),
+            _ => None,
+        };
+        self.mix.update(cx, |m, cx| m.set_armed(Some(track.clone()), cx));
+        self.rec_busy = true;
+        self.say("Starting the input…");
+        cx.spawn(async move |this, cx| {
+            let started = live.clone().record_start(source.clone(), index).await;
+            let _ = this.update(cx, |t, cx| {
+                t.rec_busy = false;
+                match started {
+                    Err(e) => t.say(format!("Can't record: {e}")),
+                    Ok(()) => {
+                        if !t.want_playing { t.toggle_play(); }
+                        // Over Loop Playback each time round is a pass (Live's and the web's loop recording).
+                        let lp = t.looped.heard().then(|| (live.frame_of_beat(t.looped.s) as f64, live.frame_of_beat(t.looped.e) as f64));
+                        t.rec = Some(Rec { track, source, from: t.view.playhead, lp });
+                        t.say("Recording");
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    /// Stop while recording: the take comes back from the app, into Audio Files, and onto its track as new take
+    /// lanes, the newest whole pass playing (one Undo step, "Record").
+    pub(super) fn stop_record(&mut self, cx: &mut Context<Self>) {
+        let Some(r) = self.rec.take() else { return };
+        if self.want_playing { self.toggle_play(); }
+        let (Some(doc), Some(live)) = (self.doc.clone(), self.live()) else { return };
+        let (song, folder, user) = { let d = doc.read(cx); (d.song.clone(), d.folder(), d.user.clone()) };
+        let Some(t) = song.tracks.iter().find(|t| t.id == r.track) else { return };
+        let name = format!("{} take {}", t.name, t.lanes.len() + 1);
+        let (src, mic) = (r.source.words(&song), r.source == Source::Mic);
+        self.rec_busy = true;
+        self.say("Saving the take…");
+        let peaks = self.data.peaks.clone();
+        cx.spawn(async move |this, cx| {
+            let got = live.clone().record_stop(name.clone(), mic, folder).await;
+            let _ = this.update(cx, |tl, cx| {
+                tl.rec_busy = false;
+                let got = match got { Ok(g) => g, Err(e) => { tl.say(format!("Recording not saved: {e}")); return cx.notify(); } };
+                if let Some(pk) = got.peaks.clone() { peaks.lock().unwrap().insert(got.hash.clone(), pk); }
+                let passes = record::passes(got.start, got.frames, r.lp, live.rate as f64);
+                let scale = if song.rate > 0.0 { song.rate / live.rate as f64 } else { 1.0 };
+                let tp = record::take_passes(&passes, scale, |f| live.beat_of_frame(f) * project::PPQ);
+                // The info bar shows the step's name once it's saved: a take the Mac lost audio from says so there.
+                let step = if got.lost { "Record (the Mac was too busy and lost some audio: try a larger Buffer Size)" } else { "Record" };
+                let lanes = tl.write(step, cx, |e| e.add_takes(&r.track, &got.hash, &name, &user, &src, &tp, false)).unwrap_or_default();
+                if lanes.is_empty() { tl.say("Recording not saved: the track is protected"); }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    /// The take growing while it records: its track row and where it started (beats); once a loop has gone round,
+    /// the loop's start (the pass recording now).
+    pub(super) fn recording_ov(&self) -> Option<(usize, f64)> {
+        let r = self.rec.as_ref()?;
+        let from = if r.lp.is_some() && self.looped.heard() && self.view.playhead < r.from { self.looped.s } else { r.from };
+        Some((self.data.project.tracks.iter().position(|t| t.id == r.track)?, from))
+    }
+}

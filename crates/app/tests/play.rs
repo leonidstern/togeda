@@ -131,3 +131,105 @@ async fn an_edit_reaches_the_playing_app() {
     assert!(live.errors.lock().unwrap().is_empty(), "{:?}", live.errors.lock().unwrap());
     live.stop().unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn records_a_take_from_a_track_into_a_take_lane() {
+    let Some(bin) = std::env::var("DAW_BRIDGE_HEADLESS").ok().map(PathBuf::from) else {
+        eprintln!("SKIPPED: set DAW_BRIDGE_HEADLESS to a daw-bridge-headless built from this branch");
+        return;
+    };
+    let app = start(&bin);
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Recorded").unwrap();
+    let op = session::open(&f.folder).unwrap();
+    let live = std::sync::Arc::new(session::connect(&op, &app.data, 256).await.unwrap());
+    let mut doc = gpui_timeline::edit::EditDoc::open(&f.togeda, "u1").unwrap();
+
+    // A new track whose Input is the Chords track: Record takes the Chords' output.
+    let chords = doc.song().tracks[0].id.clone();
+    let vox = doc.ed.add_track("Vox", None, None);
+    doc.ed.set_audio_from(&vox, Some(&chords));
+    let song = doc.song();
+    assert_eq!(gpui_timeline::record::target(&song, Some(&vox), None).as_deref(), Some(vox.as_str()));
+    let src = gpui_timeline::record::source(&song, &vox).unwrap();
+    let index = session::snapshot_track_ids(&song, &doc.timeline()).iter().position(|t| *t == chords).map(|i| i as i32);
+    live.clone().record_start(src.clone(), index).await.expect("the app starts the take");
+    live.play_from(0.0, op.song.sig).unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    live.stop().unwrap();
+    let got = live.clone().record_stop("Vox take 1".into(), false, f.folder.clone()).await.expect("the take comes back");
+    assert!((0.8 * 48000.0..2.0 * 48000.0).contains(&got.frames), "about 1.5 s recorded: {}", got.frames);
+    assert!(got.peaks.as_ref().is_some_and(|p| p.levels.iter().any(|l| l.data.iter().any(|&(lo, hi)| lo < -5 && hi > 5))), "the take holds the Chords' sine");
+    let kept = std::fs::read_dir(f.folder.join("Audio Files")).unwrap().filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().starts_with("Vox take 1"));
+    assert!(kept, "the take is in Audio Files, where the project reads it when it opens");
+
+    let passes = gpui_timeline::record::passes(got.start, got.frames, None, live.rate as f64);
+    let tp = gpui_timeline::record::take_passes(&passes, 1.0, |fr| live.beat_of_frame(fr) * project::PPQ);
+    let lanes = doc.ed.add_takes(&vox, &got.hash, "Vox take 1", "u1", &src.words(&song), &tp, true);
+    let song = doc.song();
+    let t = song.tracks.iter().find(|t| t.id == vox).unwrap();
+    assert_eq!((lanes.len(), t.lanes[0].src.as_str()), (1, "Recorded from Chords"));
+    assert_eq!(project::edit::Editor::comp_pieces(&song, t, None).len(), 1, "the take plays on the track");
+    // (A Linux build answers the MIDI and hardware asks with "unsupported".)
+    let errors: Vec<String> = live.errors.lock().unwrap().iter().filter(|e| !e.contains("unsupported")).cloned().collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_app_finds_a_files_hits_and_levels_once() {
+    let Some(bin) = std::env::var("DAW_BRIDGE_HEADLESS").ok().map(PathBuf::from) else {
+        eprintln!("SKIPPED: set DAW_BRIDGE_HEADLESS to a daw-bridge-headless built from this branch");
+        return;
+    };
+    let app = start(&bin);
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Hits").unwrap();
+    let op = session::open(&f.folder).unwrap();
+    let live = std::sync::Arc::new(session::connect(&op, &app.data, 256).await.unwrap());
+    let hash = f.sounds[0].1.clone();
+    let found = live.clone().analysis(vec![hash.clone()]).await.expect("the app analyzes the file");
+    let a = found.get(&hash).expect("that file's analysis");
+    assert!(!a.1.is_empty() && a.1.iter().any(|&l| l > 0.01), "levels of a sounding file");
+    // Asked again, it comes from what was found (the same Arc).
+    let again = live.clone().analysis(vec![hash.clone()]).await.unwrap();
+    assert!(std::sync::Arc::ptr_eq(a, again.get(&hash).unwrap()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_take_over_loop_playback_makes_a_lane_per_pass() {
+    let Some(bin) = std::env::var("DAW_BRIDGE_HEADLESS").ok().map(PathBuf::from) else {
+        eprintln!("SKIPPED: set DAW_BRIDGE_HEADLESS to a daw-bridge-headless built from this branch");
+        return;
+    };
+    let app = start(&bin);
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Looped").unwrap();
+    let op = session::open(&f.folder).unwrap();
+    let live = std::sync::Arc::new(session::connect(&op, &app.data, 256).await.unwrap());
+    let mut doc = gpui_timeline::edit::EditDoc::open(&f.togeda, "u1").unwrap();
+    let chords = doc.song().tracks[0].id.clone();
+    let vox = doc.ed.add_track("Vox", None, None);
+    doc.ed.set_audio_from(&vox, Some(&chords));
+    let song = doc.song();
+    let src = gpui_timeline::record::source(&song, &vox).unwrap();
+    let index = session::snapshot_track_ids(&song, &doc.timeline()).iter().position(|t| *t == chords).map(|i| i as i32);
+
+    // A one-second loop (2 beats at 120 BPM), recorded about 2.6 times round.
+    let lp = gpui_timeline::looping::Loop { on: true, s: 0.0, e: 2.0 };
+    live.set_loop(lp).unwrap();
+    live.clone().record_start(src.clone(), index).await.expect("the app starts the take");
+    live.play_from(0.0, op.song.sig).unwrap();
+    tokio::time::sleep(Duration::from_millis(2600)).await;
+    live.stop().unwrap();
+    let got = live.clone().record_stop("Vox take 1".into(), false, f.folder.clone()).await.expect("the take comes back");
+    let frames = (live.frame_of_beat(lp.s) as f64, live.frame_of_beat(lp.e) as f64);
+    let passes = gpui_timeline::record::passes(got.start, got.frames, Some(frames), live.rate as f64);
+    assert!(passes.len() >= 2, "a pass each time round: {passes:?}");
+    let tp = gpui_timeline::record::take_passes(&passes, 1.0, |fr| live.beat_of_frame(fr) * project::PPQ);
+    assert!(tp.iter().all(|p| p.tick < 2.0 * project::PPQ), "every pass starts inside the loop: {tp:?}");
+    let lanes = doc.ed.add_takes(&vox, &got.hash, "Vox take 1", "u1", &src.words(&song), &tp, true);
+    assert_eq!(lanes.len(), passes.len());
+    let song = doc.song();
+    let t = song.tracks.iter().find(|t| t.id == vox).unwrap();
+    assert_eq!(project::edit::Editor::comp_pieces(&song, t, None).len(), 1, "the last whole pass plays");
+}
