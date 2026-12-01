@@ -1,0 +1,288 @@
+//! The Export sheet (web arrange/ui/ExportDialog.tsx, design B after the mix engineer review): what to export, the
+//! range, the tail, stems for mixing or as heard, plug-ins printed or left out, format, rate and an M4A copy on the
+//! left, each with one grey line saying what it does; the file name and the files on the right (stems: a tick per
+//! track, All, None, Selected Tracks); the summary and Export at the foot. Export hands the options to the root
+//! view, which asks the Togeda app to render (the app writes into the project's Bounced Files).
+//! Not yet here: Video and To Share, the clipped-file step, quick copies, progress (the root's).
+use super::state::Doc;
+use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Seg, TextField, Tone};
+use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px};
+use project::Song;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind { Stems, Mix, DawProject, Aaf }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Range { Song, Loop, Selection }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tail { None, Two, Silent }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Format { Int24, Int16, Float32 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportOpts {
+    pub kind: Kind,
+    pub range: Range,
+    pub tail: Tail,
+    /// Stems pre-fader at unity (For Mixing) or post-fader and pan (As Heard).
+    pub for_mixing: bool,
+    pub printed: bool,
+    pub format: Format,
+    pub rate: u32,
+    pub m4a: bool,
+    /// Empty: the automatic name.
+    pub name: String,
+    pub tracks: Vec<String>,
+    pub add_mix: bool,
+}
+
+impl ExportOpts {
+    pub fn new(song: &Song) -> Self {
+        ExportOpts {
+            kind: Kind::Stems, range: Range::Song, tail: Tail::Silent, for_mixing: true, printed: true, format: Format::Int24,
+            rate: 48000, m4a: false, name: String::new(), tracks: stem_tracks(song).into_iter().map(|(id, _)| id).collect(), add_mix: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExportEvent { Run(ExportOpts), Cancel }
+
+/// Tracks that can have a stem: audio and MIDI tracks and returns, not groups, VCAs or inactive ones.
+pub fn stem_tracks(song: &Song) -> Vec<(String, String)> {
+    song.tracks.iter().chain(song.returns.iter()).filter(|t| !t.vca && !t.off).map(|t| (t.id.clone(), t.name.clone())).collect()
+}
+
+/// The line under each choice: what it does (the web dialog's words).
+pub fn kind_line(k: Kind, format: Format) -> &'static str {
+    match k {
+        Kind::Stems => "One ZIP: a WAV per track, all the same length, plus the reference mix and Session info.txt.",
+        Kind::Mix => if format == Format::Int16 { "One stereo WAV. No limiter, no normalizing; 16-bit is dithered." } else { "One stereo WAV. No limiter, no normalizing, no dither." },
+        Kind::DawProject => "One .dawproject file for Bitwig Studio, Cubase, Studio One and others: tracks, clips with their audio, sends, plug-ins with their settings, automation and sections.",
+        Kind::Aaf => "One .aaf file for Pro Tools, Media Composer, Premiere Pro and Resolve: each track's clips with their audio inside, clip gain, fades and crossfades, volume and pan, and markers. Tracks go dry: plug-ins and sends stay here.",
+    }
+}
+pub fn tail_line(t: Tail, printed: bool) -> &'static str {
+    if !printed { return "Only printed plug-ins ring on, so with Left Out every file stops at the end."; }
+    match t {
+        Tail::Silent => "Reverb and delay ring out after the end until they fall silent, up to 10 s. Every file gets the same tail.",
+        Tail::Two => "Two seconds after the end in every file.",
+        Tail::None => "Every file stops at the end; reverb and delay are cut off.",
+    }
+}
+pub fn format_line(f: Format) -> &'static str {
+    match f {
+        Format::Int16 => "WAV files with triangular dither, for CD and players that need 16-bit.",
+        Format::Int24 => "WAV files, no dither: for mixing and mastering.",
+        Format::Float32 => "WAV files that keep anything above 0 dB.",
+    }
+}
+
+/// "Calm My Thoughts - Stems" style file names: the project's name and what it is.
+pub fn auto_name(project: &str, k: Kind) -> String {
+    match k {
+        Kind::Stems => format!("{project} - Stems"),
+        Kind::Mix => format!("{project} - Mix"),
+        Kind::DawProject | Kind::Aaf => project.to_string(),
+    }
+}
+
+pub struct ExportSheet {
+    doc: Entity<Doc>,
+    pub opts: ExportOpts,
+    name: Entity<TextField>,
+    has_loop: bool,
+    has_selection: bool,
+    _subs: Vec<Subscription>,
+}
+
+impl EventEmitter<ExportEvent> for ExportSheet {}
+
+impl ExportSheet {
+    pub fn new(doc: Entity<Doc>, has_loop: bool, has_selection: bool, cx: &mut Context<Self>) -> Self {
+        let opts = ExportOpts::new(&doc.read(cx).song);
+        let auto = auto_name(doc.read(cx).name(), opts.kind);
+        let name = cx.new(|cx| TextField::new(auto, cx));
+        let subs = vec![cx.subscribe(&name, |this: &mut Self, _, ev: &FieldEvent, cx| {
+            match ev {
+                FieldEvent::Changed(s) => this.opts.name = s.clone(),
+                FieldEvent::Submit(_) => this.run(cx),
+                FieldEvent::Cancel => cx.emit(ExportEvent::Cancel),
+            }
+            cx.notify();
+        })];
+        ExportSheet { doc, opts, name, has_loop, has_selection, _subs: subs }
+    }
+    fn run(&mut self, cx: &mut Context<Self>) {
+        if self.opts.kind == Kind::Stems && self.opts.tracks.is_empty() { return; }
+        cx.emit(ExportEvent::Run(self.opts.clone()));
+    }
+    fn set(&mut self, f: impl FnOnce(&mut ExportOpts), cx: &mut Context<Self>) {
+        f(&mut self.opts);
+        let auto = auto_name(self.doc.read(cx).name(), self.opts.kind);
+        self.name.update(cx, |n, cx| { n.placeholder = auto.into(); cx.notify(); });
+        cx.notify();
+    }
+    /// A Seg whose change runs `f` on the options.
+    fn seg(&self, id: &'static str, value: &str, items: &[(&'static str, &'static str)], cx: &mut Context<Self>, f: fn(&mut ExportOpts, &str)) -> Seg {
+        let view = cx.entity().downgrade();
+        let mut s = Seg::new(id, value.to_string());
+        for (v, l) in items { s = s.item(*v, *l); }
+        s.on_change(move |v: &SharedString, _, cx: &mut App| {
+            let v = v.to_string();
+            view.update(cx, |this, cx| this.set(|o| f(o, &v), cx)).ok();
+        })
+    }
+}
+
+impl Render for ExportSheet {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let o = self.opts.clone();
+        let song = self.doc.read(cx).song.clone();
+        let project_name = self.doc.read(cx).name().to_string();
+        let selected_track = self.doc.read(cx).selected_track.clone();
+        let fx = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).any(|t| !t.fx.is_empty());
+        let as_file = matches!(o.kind, Kind::DawProject | Kind::Aaf);
+        let stems = o.kind == Kind::Stems;
+        let lw = 64.0;
+        let kind_v = match o.kind { Kind::Stems => "stems", Kind::Mix => "mix", Kind::DawProject => "project", Kind::Aaf => "aaf" };
+        let mut left = div().flex().flex_col().gap(px(8.)).flex_1().min_w_0();
+        left = left.child(sheet::field_row("Export", lw,
+            self.seg("kind", kind_v, &[("stems", "Stems"), ("mix", "Mix"), ("project", "DAWproject"), ("aaf", "AAF")], cx, |o, v| {
+                o.kind = match v { "mix" => Kind::Mix, "project" => Kind::DawProject, "aaf" => Kind::Aaf, _ => Kind::Stems };
+            }),
+            Some(kind_line(o.kind, o.format).into())));
+        if !as_file {
+            let range_v = match o.range { Range::Song => "song", Range::Loop => "loop", Range::Selection => "selection" };
+            let mut items: Vec<(&'static str, &'static str)> = vec![("song", "Whole Project")];
+            if self.has_loop { items.push(("loop", "Loop")); }
+            if self.has_selection { items.push(("selection", "Selection")); }
+            left = left.child(sheet::field_row("Range", lw, self.seg("range", range_v, &items, cx, |o, v| {
+                o.range = match v { "loop" => Range::Loop, "selection" => Range::Selection, _ => Range::Song };
+            }), None));
+            if fx {
+                let tail_v = match o.tail { Tail::None => "none", Tail::Two => "2s", Tail::Silent => "silent" };
+                left = left.child(sheet::field_row("Tail", lw, self.seg("tail", tail_v, &[("none", "None"), ("2s", "2 s"), ("silent", "Until Silent")], cx, |o, v| {
+                    o.tail = match v { "none" => Tail::None, "2s" => Tail::Two, _ => Tail::Silent };
+                }), Some(tail_line(o.tail, o.printed).into())));
+            }
+        }
+        if stems {
+            left = left.child(sheet::field_row("Stems", lw, self.seg("mode", if o.for_mixing { "mixing" } else { "heard" }, &[("mixing", "For Mixing"), ("heard", "As Heard")], cx, |o, v| {
+                o.for_mixing = v == "mixing";
+            }), Some(if o.for_mixing { "Pre-fader and pre-pan at unity gain, for the engineer. Mono tracks stay mono." } else { "Post-fader and post-pan, always stereo: the stems add up to the mix." }.into())));
+        }
+        if !as_file && fx {
+            left = left.child(sheet::field_row("Plug-ins", lw, self.seg("plugins", if o.printed { "printed" } else { "off" }, &[("printed", "Printed"), ("off", "Left Out")], cx, |o, v| {
+                o.printed = v == "printed";
+            }), Some(if o.printed { "Through the Togeda app first, as fast as the plug-ins go." } else { "Every file is dry, as if the plug-ins were off." }.into())));
+        }
+        let fmt_v = match o.format { Format::Int24 => "int24", Format::Int16 => "int16", Format::Float32 => "float32" };
+        let fmt_items: &[(&'static str, &'static str)] = match o.kind {
+            Kind::Aaf => &[("int24", "24-bit WAV")],
+            Kind::DawProject => &[("int24", "24-bit WAV"), ("float32", "32-bit Float WAV")],
+            _ => &[("int24", "24-bit"), ("int16", "16-bit"), ("float32", "32-bit Float")],
+        };
+        left = left.child(sheet::field_row("Format", lw, self.seg("format", fmt_v, fmt_items, cx, |o, v| {
+            o.format = match v { "int16" => Format::Int16, "float32" => Format::Float32, _ => Format::Int24 };
+        }), Some(match o.kind {
+            Kind::Aaf => "48 kHz, the project rate, a mono file per channel inside the .aaf, as Pro Tools keeps them.".to_string(),
+            Kind::DawProject => "48 kHz, the project rate. For the audio files in the project.".to_string(),
+            _ => format_line(o.format).to_string(),
+        })));
+        if !as_file {
+            left = left.child(sheet::field_row("Rate", lw, self.seg("rate", if o.rate == 44100 { "44100" } else { "48000" }, &[("48000", "48 kHz"), ("44100", "44.1 kHz")], cx, |o, v| {
+                o.rate = if v == "44100" { 44100 } else { 48000 };
+            }), Some(if o.rate == 48000 { "The project rate, no resampling." } else { "Resampled from 48 kHz, flat to 20 kHz. For CD and music services that ask for 44.1 kHz." }.into())));
+            let view = cx.entity().downgrade();
+            left = left.child(sheet::field_row("Copy", lw, Checkbox::new("m4a", "M4A of the mix (AAC 256 kbps)", o.m4a).on_toggle(move |on, _, cx| {
+                view.update(cx, |this, cx| this.set(|o| o.m4a = on, cx)).ok();
+            }), Some(if stems { "A small file for listening on a phone, in the ZIP as 00 Reference Mix.m4a." } else { "A small file for listening on a phone, saved next to the WAV." }.into())));
+        }
+
+        // Right: the file name and the files.
+        let all = stem_tracks(&song);
+        let picked = o.tracks.len();
+        let ext = match o.kind { Kind::Stems => ".zip", Kind::Mix => ".wav", Kind::DawProject => ".dawproject", Kind::Aaf => ".aaf" };
+        let out_name = format!("{}{ext}", if o.name.trim().is_empty() { auto_name(&project_name, o.kind) } else { o.name.trim().to_string() });
+        let file_row = |name: String, meta: String| {
+            div().flex().items_center().gap(px(8.)).px(px(8.)).py(px(4.)).border_t_1().border_color(theme::c(theme::SIDE))
+                .child(div().flex_1().min_w_0().text_size(px(theme::T_SM)).child(name))
+                .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(meta))
+        };
+        let mut files = div().id("export-files").flex().flex_col().rounded(px(theme::R2)).bg(theme::c(theme::LANE)).max_h(px(268.)).overflow_y_scroll();
+        if stems {
+            let (v1, v2, v3) = (cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade());
+            let ids: Vec<String> = all.iter().map(|(id, _)| id.clone()).collect();
+            let sel = selected_track.clone();
+            files = files
+                .child(
+                    div().flex().items_center().justify_between().h(px(26.)).px(px(8.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2))
+                        .child(format!("{picked} of {} tracks", all.len()))
+                        .child(div().flex().gap(px(4.))
+                            .child(Push::new("all", "All").small().on_click({ let ids = ids.clone(); move |_, _, cx| { let ids = ids.clone(); v1.update(cx, |t, cx| t.set(|o| o.tracks = ids, cx)).ok(); } }))
+                            .child(Push::new("none", "None").small().on_click(move |_, _, cx| { v2.update(cx, |t, cx| t.set(|o| o.tracks.clear(), cx)).ok(); }))
+                            .child(Push::new("sel", "Selected Tracks").small().disabled(sel.is_none()).on_click(move |_, _, cx| {
+                                let s = sel.clone();
+                                v3.update(cx, |t, cx| t.set(|o| o.tracks = s.into_iter().collect(), cx)).ok();
+                            }))),
+                )
+                .child(file_row("00 Reference Mix.wav".into(), "Stereo".into()));
+            for (i, (id, name)) in all.iter().enumerate() {
+                let on = o.tracks.contains(id);
+                let view = cx.entity().downgrade();
+                let id2 = id.clone();
+                let t = song.tracks.iter().chain(song.returns.iter()).find(|t| &t.id == id);
+                let meta = [t.is_some_and(|t| t.kind == "return").then_some("Return"), t.is_some_and(|t| t.mute).then_some("Muted")]
+                    .into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                files = files.child(
+                    div().flex().items_center().gap(px(8.)).px(px(8.)).py(px(3.)).border_t_1().border_color(theme::c(theme::SIDE))
+                        .child(div().flex_1().child(Checkbox::new(("stem", i), format!("{:02} {name}.wav", i + 1), on).on_toggle(move |v, _, cx| {
+                            let id = id2.clone();
+                            view.update(cx, |t, cx| t.set(|o| { if v { if !o.tracks.contains(&id) { o.tracks.push(id) } } else { o.tracks.retain(|x| x != &id) } }, cx)).ok();
+                        })))
+                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(meta)),
+                );
+            }
+        } else {
+            files = files.child(file_row(out_name.clone(), match o.kind { Kind::Mix => "Stereo", Kind::DawProject => "DAWproject", Kind::Aaf => "AAF", Kind::Stems => "" }.into()));
+        }
+        let right = div().flex().flex_col().gap(px(6.)).flex_1().min_w_0()
+            .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::TEXT2)).child("File name"))
+            .child(self.name.clone())
+            .child(files)
+            .when(stems, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2)).child(
+                if song.notes.trim().is_empty() { "Notes for the engineer go in the Notes tab in Comments; Session info.txt includes them." }
+                else { "Session info.txt includes the project's Notes (the Notes tab in Comments)." })));
+
+        let n_files = if stems { picked + 1 } else { 1 } + usize::from(o.m4a && !as_file);
+        let summary = if as_file { String::new() } else { format!("{n_files} file{}", if n_files == 1 { "" } else { "s" }) };
+        let view = cx.entity().downgrade();
+        let can_go = !(stems && o.tracks.is_empty());
+        sheet::sheet("Export", 780.0,
+            div().flex().flex_col().gap(px(12.))
+                .child(div().flex().gap(px(14.)).child(left).child(right))
+                .child(
+                    div().flex().items_center().gap(px(8.))
+                        .when(!as_file, |d| d.child(Checkbox::new("add-mix", "Add the mix to Project Audio", o.add_mix).on_toggle({
+                            let view = view.clone();
+                            move |on, _, cx| { view.update(cx, |t, cx| t.set(|o| o.add_mix = on, cx)).ok(); }
+                        })))
+                        .child(div().flex_1())
+                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2)).child(summary))
+                        .child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(ExportEvent::Cancel))))
+                        .child(Push::new("go", "Export").tone(Tone::Main).disabled(!can_go).on_click(cx.listener(|this, _, _, cx| this.run(cx)))),
+                ),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn names_and_lines() {
+        assert_eq!(auto_name("Song", Kind::Stems), "Song - Stems");
+        assert!(kind_line(Kind::Mix, Format::Int16).contains("dithered"));
+        assert!(tail_line(Tail::Silent, false).contains("Left Out"));
+    }
+}

@@ -140,7 +140,8 @@ pub struct EditDoc {
     pub name: String,
     project: Option<String>,
     plugins: BTreeMap<String, Vec<u8>>,
-    versions: Vec<project::types::LocalVersion>,
+    /// Named and auto versions kept in the .togeda (versions.json), newest last; deleted ones are kept with `deleted`.
+    pub versions: Vec<project::types::LocalVersion>,
     pub dirty: bool,
 }
 

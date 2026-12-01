@@ -1977,6 +1977,7 @@ dependencies = [
  "togeda-project",
  "togeda-snapshot",
  "tokio",
+ "unicode-segmentation",
  "zip",
 ]
 
