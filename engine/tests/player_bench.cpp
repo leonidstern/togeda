@@ -5,7 +5,9 @@
 //   player_bench [tracks] [clips per track] [seconds]
 //
 // Lines: "play" (declick on, as the app plays) and "bounce" (Exporter), each with the median and 99th percentile
-// block time in microseconds, the total, and the samples' hash.
+// block time in microseconds, the total, and the samples' hash; then Main's live loudness ("live", per block on
+// the audio thread), the export's meter ("meter"), the 48 to 44.1 kHz converter ("resamp") and the WAV encoders
+// ("enc24", "enc16", "enc32"), each over 60 s of noise with a hash of what they give.
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -94,6 +96,12 @@ daw::Snapshot song(int tracks, int per, double seconds, const std::vector<float>
     return s;
 }
 
+uint64_t hashOf(uint64_t h, double v) {
+    uint64_t u;
+    std::memcpy(&u, &v, 8);
+    return (h ^ u) * 1099511628211ull;
+}
+
 void report(const char* name, std::vector<double>& us, double total, uint64_t hash) {
     std::sort(us.begin(), us.end());
     std::printf("%-7s median %8.1f us  p99 %8.1f us  max %8.1f us  total %8.1f ms  hash %016llx\n", name,
@@ -153,6 +161,70 @@ int main(int argc, char** argv) {
             h = hashOf(hashOf(h, l.data(), n), r.data(), n);
         }
         report("bounce", us, sum, h);
+    }
+    const float* nl = mono.data();
+    const float* nr = stereo.data() + 480000;
+    const int noise = 480000;  // 10 s, six times over
+    {
+        daw::LiveLoudness live(48000);
+        std::vector<double> us;
+        uint64_t h = 1469598103934665603ull;
+        double sum = 0;
+        for (int round = 0; round < 6; ++round)
+            for (int i = 0; i + 128 <= noise; i += 128) {
+                const auto t0 = clock::now();
+                live.add(nl + i, nr + i, 128);
+                const double d = usSince(t0);
+                us.push_back(d), sum += d;
+                h = hashOf(hashOf(hashOf(hashOf(h, live.momentary()), live.shortTerm()), live.integrated()), live.truePeakDb());
+            }
+        report("live", us, sum, h);
+    }
+    {
+        daw::LoudnessMeter m(48000);
+        std::vector<double> us;
+        double sum = 0;
+        for (int round = 0; round < 6; ++round)
+            for (int i = 0; i + 4096 <= noise; i += 4096) {
+                const auto t0 = clock::now();
+                m.add(nl + i, nr + i, 4096);
+                const double d = usSince(t0);
+                us.push_back(d / 32.0), sum += d;
+            }
+        report("meter", us, sum, hashOf(hashOf(hashOf(hashOf(1469598103934665603ull, m.integrated()), m.range()), m.truePeakDb()), m.samplePeakDb()));
+    }
+    {
+        daw::Resampler rs(48000, 44100, 2);
+        std::vector<float> ol(std::size_t(rs.maxOut(4096))), orr(ol.size());
+        std::vector<double> us;
+        uint64_t h = 1469598103934665603ull;
+        double sum = 0;
+        for (int round = 0; round < 6; ++round)
+            for (int i = 0; i + 4096 <= noise; i += 4096) {
+                const auto t0 = clock::now();
+                const int n = rs.process(nl + i, nr + i, 4096, ol.data(), orr.data(), int(ol.size()));
+                const double d = usSince(t0);
+                us.push_back(d / 32.0), sum += d;
+                h = hashOf(hashOf(h, ol.data(), n), orr.data(), n);
+            }
+        report("resamp", us, sum, h);
+    }
+    for (const daw::SampleFormat fmt : {daw::SampleFormat::Int24, daw::SampleFormat::Int16, daw::SampleFormat::Float32}) {
+        std::vector<uint8_t> out(4096 * 2 * 4);
+        std::vector<double> us;
+        daw::EncodeStats stats;
+        uint64_t h = 1469598103934665603ull;
+        double sum = 0;
+        for (int round = 0; round < 6; ++round)
+            for (int i = 0; i + 4096 <= noise; i += 4096) {
+                const auto t0 = clock::now();
+                const std::size_t n = daw::encode(nl + i, nr + i, 2, 4096, fmt, round == 5 ? 2.5f : 0.9f, out.data(), stats);
+                const double d = usSince(t0);
+                us.push_back(d / 32.0), sum += d;
+                for (std::size_t k = 0; k < n; ++k) h = (h ^ out[k]) * 1099511628211ull;
+            }
+        h = hashOf(h, double(stats.peak)) ^ uint64_t(stats.overs);
+        report(fmt == daw::SampleFormat::Int24 ? "enc24" : fmt == daw::SampleFormat::Int16 ? "enc16" : "enc32", us, sum, h);
     }
     return 0;
 }
