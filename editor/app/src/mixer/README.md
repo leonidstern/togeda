@@ -1,0 +1,20 @@
+# Mixer and Session View: wiring (for the window's root view)
+
+The Session View and the strips read the shared `Entity<Doc>` (panels::state) and this person's `Entity<Mix>`.
+The root view owns both and does three things:
+
+1. **Mount** from the view switch (Tab in the Live key set, Cmd+= otherwise):
+   `let mix = cx.new(|_| Mix::new());` once, then `cx.new(|cx| SessionView::new(doc.clone(), mix.clone(), cx))`.
+   Focus it with `view.read(cx).focus_handle()` when it shows.
+2. **Every frame while connected** (where the timeline reads `Live::transport`):
+   - `mix.update(cx, |m, cx| m.set_transport(playback::transport(t.playing, t.pos, live.rate as f64, &song), cx))`
+   - `mix.update(cx, |m, _| m.set_meters(playback::meters(&snapshot_track_ids, &live.meters.lock().unwrap())))`,
+     where `snapshot_track_ids` are `input.tracks` ids in order (the app's meters come in that order, Main last).
+3. **Rebuild the snapshot** on `MixEvent::Solo`, `MixEvent::Launch` and `DocEvent::Changed`
+   (`cx.subscribe(&mix, ...)`): build the `SnapshotInput` as today, then
+   `mix.update(cx, |m, _| playback::apply(m, &song, &mut input))`, then `snapshot::build(&input)` and send it.
+   `MixEvent::Live { id }` comes while a fader, pan or send drag is held: send the live value (`mix.live[id]`) if
+   the app link gets a live-mix message; the doc write comes on release.
+
+Launch pieces are made 90 s ahead; `set_transport` emits `MixEvent::Launch` again when they run low, so step 3 keeps
+them coming. Warped and MIDI launched clips are listed in `Built::gaps` for now.

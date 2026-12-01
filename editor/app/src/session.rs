@@ -49,9 +49,50 @@ pub fn open(p: &Path) -> Result<Opened> {
     let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "project".into());
     let id = song.project_id.clone().unwrap_or(stem);
-    let beat_frames = song.rate * 60.0 / song.bpm;
-    let offsets = song.clips.iter().filter(|c| c.span.o != 0.0).map(|c| (c.id.clone(), c.span.o / beat_frames)).collect();
+    let offsets = offsets_of(&song);
     Ok(Opened { song, tl, path, folder, id, offsets })
+}
+
+/// Where each arrangement clip's audio starts inside its file, in beats of the project tempo.
+pub fn offsets_of(song: &Song) -> HashMap<String, f64> {
+    let beat_frames = song.rate * 60.0 / song.bpm;
+    song.clips.iter().filter(|c| c.span.o != 0.0).map(|c| (c.id.clone(), c.span.o / beat_frames)).collect()
+}
+
+/// The ESN1 snapshot of a project as it stands: the timeline view through the adapter, then what the full reader
+/// knows and the adapter's small `Project` doesn't (fader, pan, switches; each clip's source offset and exact length,
+/// gain and mute, so a split or a trimmed left edge plays the right part of its sound).
+pub fn build_snapshot(song: &Song, tl: &Project, rate: u32, frames: &HashMap<String, f64>) -> snapshot::Built {
+    build_snapshot_with(song, tl, rate, frames, |_| {})
+}
+/// The same, with `patch` writing into the input last (the mixer's solo and launches: `mixer::playback::Patch`).
+pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMap<String, f64>, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> snapshot::Built {
+    let mut input = snapshot::adapter::from_project(tl, rate as f64, &|h| frames.get(h).copied());
+    let by_id: HashMap<&str, &project::types::Track> = song.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
+    for t in &mut input.tracks {
+        if let Some(s) = by_id.get(t.id.as_str()) {
+            t.volume_db = s.volume_db;
+            t.pan = s.pan;
+            t.mute = s.mute;
+            t.off = s.off;
+            t.safe = s.safe;
+        }
+    }
+    let scale = rate as f64 / song.rate.max(1.0);
+    let fpt = (60.0 / 120.0 / project::PPQ) * rate as f64;
+    let by_clip: HashMap<&str, &project::types::Clip> = song.clips.iter().map(|c| (c.id.as_str(), c)).collect();
+    for c in &mut input.clips {
+        let Some(sc) = by_clip.get(c.id.as_str()) else { continue };
+        c.span.o = (sc.span.o * scale).round();
+        c.span.n = (sc.span.n * scale).round();
+        c.gain_db = sc.gain_db;
+        c.mute = sc.mute;
+        if c.midi {
+            c.length_ticks = Some(c.span.n / fpt);
+        }
+    }
+    patch(&mut input);
+    snapshot::build(&input)
 }
 
 /// The Mac app's data folder unless `DAW_BRIDGE_DATA` says otherwise.
@@ -74,6 +115,8 @@ pub struct Live {
     /// What the snapshot writer says it can't carry yet (kept for display).
     pub gaps: Vec<String>,
     pub snapshot_bytes: usize,
+    /// Frames of each sound by hash (at the device's rate), kept to rebuild the snapshot after an edit.
+    pub frames: HashMap<String, f64>,
     /// Newest peaks of the tracks, then Main (linear 0..1), and what the app said went wrong.
     pub meters: Arc<Mutex<Vec<f64>>>,
     pub errors: Arc<Mutex<Vec<String>>>,
@@ -99,7 +142,8 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     let mut frames: HashMap<String, f64> = HashMap::new();
     let mut peaks = HashMap::new();
     let mut imported = 0;
-    let cache = std::env::temp_dir().join(format!("togeda-gpui-peaks-{}", std::process::id()));
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let cache = std::env::temp_dir().join(format!("togeda-gpui-peaks-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::create_dir_all(cache.join("cache"))?;
     let wanted: std::collections::HashSet<&str> = op.tl.tracks.iter().flat_map(|t| t.clips.iter().filter_map(|c| c.hash.as_deref())).collect();
     if let Ok(dir) = std::fs::read_dir(op.folder.join("Audio Files")) {
@@ -131,19 +175,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     let (rate, _) = client.native_on(&op.id, Some(buffer), false).await?;
     let rate = rate as u32;
 
-    let mut input = snapshot::adapter::from_project(&op.tl, rate as f64, &|h| frames.get(h).copied());
-    // What the full reader knows and the adapter's small `Project` doesn't: each track's fader, pan and switches.
-    let by_id: HashMap<&str, &project::types::Track> = op.song.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
-    for t in &mut input.tracks {
-        if let Some(s) = by_id.get(t.id.as_str()) {
-            t.volume_db = s.volume_db;
-            t.pan = s.pan;
-            t.mute = s.mute;
-            t.off = s.off;
-            t.safe = s.safe;
-        }
-    }
-    let built = snapshot::build(&input);
+    let built = build_snapshot(&op.song, &op.tl, rate, &frames);
 
     let meters = Arc::new(Mutex::new(vec![]));
     let errors = Arc::new(Mutex::new(vec![]));
@@ -168,6 +200,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         unknown_files,
         gaps: built.gaps.clone(),
         snapshot_bytes: built.bytes.len(),
+        frames,
         meters,
         errors,
         _media: media,
@@ -175,6 +208,15 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
 }
 
 impl Live {
+    /// Sends the snapshot of the project as it is now (after an edit); the app swaps it in, playing or not.
+    pub fn resend(&self, song: &Song, tl: &Project) -> Result<usize> {
+        self.resend_with(song, tl, |_| {})
+    }
+    pub fn resend_with(&self, song: &Song, tl: &Project, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
+        let built = build_snapshot_with(song, tl, self.rate, &self.frames, patch);
+        self.client.song(&built.bytes, &built.sources, &BTreeMap::new(), &[])?;
+        Ok(built.bytes.len())
+    }
     pub fn frame_of_beat(&self, beat: f64) -> i64 {
         (beat.max(0.0) * 60.0 / self.bpm * self.rate as f64).round() as i64
     }

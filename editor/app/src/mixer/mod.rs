@@ -1,0 +1,221 @@
+//! The mix as this person hears it (M4): solo (personal, as in the page: `st.solo`), live fader and knob values while
+//! a drag is held, peak holds, meters, and the clip launcher. Shared by the Session View strips and, later, the
+//! arrangement's track headers. What is shared (volume, pan, mute, sends, Solo Safe) is written to the `Doc`; what
+//! is personal stays here and goes to playback through `MixEvent`s (the root view feeds the engine).
+pub mod playback;
+pub mod values;
+
+use crate::panels::state::Doc;
+use crate::session_view::launcher::{LaunchClip, Launcher};
+use gpui::{Context, Entity, EventEmitter};
+use project::Song;
+use project::types::SessionClip;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+use values::*;
+
+pub const MAIN_ID: &str = "master";
+const PPQ: f64 = 960.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MixEvent {
+    /// Solo changed: playback needs the new set.
+    Solo,
+    /// Launches changed: playback needs the new pieces and cuts (`Mix::launcher`).
+    Launch,
+    /// A fader, pan or send moves under a held drag (not written yet): playback can follow it live.
+    Live { id: String },
+}
+
+/// The transport as the root view last saw it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Transport {
+    pub playing: bool,
+    /// Song frames (the project's rate).
+    pub pos: f64,
+}
+
+#[derive(Default)]
+pub struct Mix {
+    pub solo: BTreeSet<String>,
+    /// Values shown while a drag is held: "id" (volume), "pan:id", "send:id:ret".
+    pub live: HashMap<String, f64>,
+    /// The loudest level per strip since its last reset, in dB.
+    pub peak_hold: HashMap<String, f64>,
+    /// Newest level per strip (left, right), linear 0..1, by track id (Main is MAIN_ID).
+    pub meters: HashMap<String, (f64, f64)>,
+    pub launcher: Launcher,
+    pub transport: Transport,
+}
+
+impl EventEmitter<MixEvent> for Mix {}
+
+impl Mix {
+    pub fn new() -> Mix { Mix::default() }
+
+    // ---------- levels ----------
+
+    /// The root view hands meters in here every frame or so; peaks are held for the peak boxes.
+    pub fn set_meters(&mut self, m: HashMap<String, (f64, f64)>) {
+        for (id, (l, r)) in &m {
+            let p = l.max(*r);
+            if p > 0.00001 {
+                let db = 20.0 * p.log10();
+                let h = self.peak_hold.entry(id.clone()).or_insert(f64::NEG_INFINITY);
+                if db > *h { *h = db; }
+            }
+        }
+        self.meters = m;
+    }
+    pub fn reset_peak(&mut self, id: &str) { self.peak_hold.remove(id); }
+    pub fn peak_text(&self, id: &str) -> String {
+        match self.peak_hold.get(id) {
+            None => "−∞".into(),
+            Some(v) => { let s = if *v > 0.0 { "+" } else if *v < 0.0 { "−" } else { "" }; format!("{s}{:.1}", v.abs()) }
+        }
+    }
+
+    // ---------- solo ----------
+
+    /// Solo `id` for me, or take it off. `all`: every track the same way (Option-click, Pro Tools).
+    pub fn toggle_solo(&mut self, id: &str, all: Option<&[String]>, cx: &mut Context<Self>) {
+        let on = !self.solo.contains(id);
+        match all {
+            Some(ids) => { if on { self.solo.extend(ids.iter().cloned()); } else { self.solo.clear(); } }
+            None => { if on { self.solo.insert(id.to_string()); } else { self.solo.remove(id); } }
+        }
+        cx.emit(MixEvent::Solo);
+        cx.notify();
+    }
+
+    // ---------- live values ----------
+
+    pub fn set_live(&mut self, key: &str, v: Option<f64>, cx: &mut Context<Self>) {
+        match v { Some(v) => { self.live.insert(key.to_string(), v); } None => { self.live.remove(key); } }
+        cx.emit(MixEvent::Live { id: key.to_string() });
+        cx.notify();
+    }
+    /// What a strip shows for volume: a held drag, else the doc.
+    pub fn volume(&self, song: &Song, id: &str) -> f64 {
+        if let Some(v) = self.live.get(id) { return *v; }
+        if id == MAIN_ID { return song.main.as_ref().map_or(0.0, |m| m.volume_db); }
+        track(song, id).map_or(0.0, |t| t.volume_db)
+    }
+    pub fn pan(&self, song: &Song, id: &str) -> f64 {
+        self.live.get(&format!("pan:{id}")).copied().unwrap_or_else(|| track(song, id).map_or(0.0, |t| t.pan))
+    }
+    pub fn send(&self, song: &Song, id: &str, ret: &str) -> (f64, bool) {
+        let (db, pre) = track(song, id).and_then(|t| t.sends.get(ret).copied()).unwrap_or((SEND_OFF_DB, false));
+        (self.live.get(&format!("send:{id}:{ret}")).copied().unwrap_or(db), pre)
+    }
+
+    // ---------- launching (this person's, never in the doc) ----------
+
+    fn rate(song: &Song) -> f64 { if song.rate > 0.0 { song.rate } else { 48000.0 } }
+    fn frames_per_tick(song: &Song) -> f64 { 60.0 / song.bpm.max(1.0) / PPQ * Self::rate(song) }
+    /// A Session clip as the launcher plays it, at the song's first tempo.
+    pub fn launch_clip(song: &Song, c: &SessionClip) -> LaunchClip {
+        let fpt = Self::frames_per_tick(song);
+        // A warped or MIDI clip's source runs at its own tempo (wb); the transport at the song's.
+        let warped = c.midi || c.warp.as_ref().is_some_and(|w| w.on);
+        let ratio = if warped { c.wb.unwrap_or(120.0) / song.bpm.max(1.0) } else { 1.0 };
+        let o = c.o;
+        LaunchClip {
+            id: c.id.clone(), blob: c.blob.clone(), o, n: c.n, ch: c.ch, gain_db: c.gain_db,
+            len: (c.len * fpt).max(1.0), r#loop: c.r#loop, out: c.n / ratio,
+            src_at: Arc::new(move |into| o + into * ratio),
+        }
+    }
+    /// The frame a launch with quantize `q` ticks starts at: the next grid line, or now when stopped or q is 0.
+    fn start_frame(&self, song: &Song, q: f64) -> f64 {
+        if !self.transport.playing || q <= 0.0 { return self.transport.pos; }
+        let fpt = Self::frames_per_tick(song);
+        crate::session_view::launcher::boundary(self.transport.pos, q, |f| f / fpt, |t| t * fpt)
+    }
+    fn quant(song: &Song, lq: &str) -> f64 {
+        let v = if lq == "global" { song.session.launch_q.as_str() } else { lq };
+        if v == "none" { return 0.0; }
+        let bar = PPQ * 4.0 * song.sig.0 as f64 / song.sig.1.max(1) as f64;
+        if let Some(d) = v.strip_prefix("1/") { return PPQ * 4.0 / d.parse::<f64>().unwrap_or(4.0); }
+        v.parse::<f64>().unwrap_or(1.0) * bar
+    }
+    /// Launches the clip in a slot (an empty slot stops its track).
+    pub fn launch(&mut self, song: &Song, track: &str, scene: &str, cx: &mut Context<Self>) {
+        let clip = song.session.slots.get(&format!("{track}/{scene}")).and_then(|id| song.session.clips.iter().find(|c| &c.id == id));
+        match clip {
+            Some(c) => { let at = self.start_frame(song, Self::quant(song, &c.lq)); self.launcher.launch(track, Self::launch_clip(song, c), at); }
+            None => { let at = self.start_frame(song, Self::quant(song, "global")); self.launcher.stop_track(track, at); }
+        }
+        cx.emit(MixEvent::Launch);
+        cx.notify();
+    }
+    /// Launches a scene: every track's clip in that row; tracks with an empty slot there stop (Live).
+    pub fn launch_scene(&mut self, song: &Song, scene: &str, cx: &mut Context<Self>) {
+        let at = self.start_frame(song, Self::quant(song, "global"));
+        for t in song.tracks.iter().filter(|t| !t.group && !t.vca) {
+            match song.session.slots.get(&format!("{}/{scene}", t.id)).and_then(|id| song.session.clips.iter().find(|c| &c.id == id)) {
+                Some(c) => self.launcher.launch(&t.id, Self::launch_clip(song, c), at),
+                None => self.launcher.stop_track(&t.id, at),
+            }
+        }
+        cx.emit(MixEvent::Launch);
+        cx.notify();
+    }
+    pub fn stop_track(&mut self, song: &Song, track: &str, cx: &mut Context<Self>) {
+        let at = self.start_frame(song, Self::quant(song, "global"));
+        self.launcher.stop_track(track, at);
+        cx.emit(MixEvent::Launch);
+        cx.notify();
+    }
+    pub fn stop_all(&mut self, song: &Song, cx: &mut Context<Self>) {
+        let at = self.start_frame(song, Self::quant(song, "global"));
+        self.launcher.stop_all(at);
+        cx.emit(MixEvent::Launch);
+        cx.notify();
+    }
+    pub fn back_to_arrangement(&mut self, cx: &mut Context<Self>) {
+        self.launcher.back_to_arrangement(self.transport.pos);
+        cx.emit(MixEvent::Launch);
+        cx.notify();
+    }
+    /// The root view calls this as the transport moves.
+    pub fn set_transport(&mut self, t: Transport, cx: &mut Context<Self>) {
+        let was = self.transport;
+        self.transport = t;
+        if was.playing && !t.playing {
+            self.launcher.stopped();
+            cx.emit(MixEvent::Launch);
+        } else if t.playing {
+            let before = self.launcher.version;
+            self.launcher.prune(t.pos);
+            if self.launcher.version != before || self.launcher.needs_more(t.pos) { cx.emit(MixEvent::Launch); }
+        }
+        cx.notify();
+    }
+}
+
+pub fn track<'a>(song: &'a Song, id: &str) -> Option<&'a project::types::Track> {
+    song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id)
+}
+
+/// Writes that go to the doc (shared): each one named undo step.
+pub fn write_volume(doc: &Entity<Doc>, id: &str, db: f64, cx: &mut gpui::App) {
+    let db = db.clamp(VOL_MIN, VOL_MAX);
+    doc.update(cx, |d, cx| d.write("Volume", cx, |e| {
+        if id == MAIN_ID { e.set_master_volume(db) } else { e.set_track(id, project::edit::TrackFields { volume_db: Some(db), ..Default::default() }) }
+    }));
+}
+pub fn write_pan(doc: &Entity<Doc>, id: &str, pan: f64, cx: &mut gpui::App) {
+    let pan = (pan.clamp(-1.0, 1.0) * 100.0).round() / 100.0;
+    doc.update(cx, |d, cx| d.write("Pan", cx, |e| e.set_track(id, project::edit::TrackFields { pan: Some(pan), ..Default::default() })));
+}
+pub fn write_mute(doc: &Entity<Doc>, ids: &[String], mute: bool, cx: &mut gpui::App) {
+    let name = if mute { "Mute" } else { "Unmute" };
+    doc.update(cx, |d, cx| d.write(name, cx, |e| for id in ids { e.set_track(id, project::edit::TrackFields { mute: Some(mute), ..Default::default() }) }));
+}
+pub fn write_send(doc: &Entity<Doc>, id: &str, ret: &str, db: f64, pre: bool, cx: &mut gpui::App) {
+    doc.update(cx, |d, cx| d.write("Send", cx, |e| e.set_send(id, ret, db, pre)));
+}
+pub fn write_solo_safe(doc: &Entity<Doc>, id: &str, on: bool, cx: &mut gpui::App) {
+    doc.update(cx, |d, cx| d.write(if on { "Solo Safe" } else { "Solo Safe Off" }, cx, |e| e.set_solo_safe(&[id.to_string()], on)));
+}

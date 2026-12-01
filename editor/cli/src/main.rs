@@ -1,0 +1,248 @@
+//! `togeda`, the Rust command line (editor/cli): the Node CLI's core commands on the project crate's `Editor`.
+//! Same words, flags and `--json` shapes as web/scripts/headless/togeda.ts; see README.md for what is not ported.
+mod args;
+mod comments;
+mod hist;
+mod json;
+mod ops;
+mod project;
+mod util;
+mod view;
+
+use anyhow::{bail, Result};
+use args::Args;
+use json::*;
+use ops::{find_op, Out, OPS};
+use project::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+use util::*;
+use view::*;
+
+static JSON_OUT: AtomicBool = AtomicBool::new(false);
+pub fn json_out() -> bool { JSON_OUT.load(Ordering::Relaxed) }
+
+/// The project's audio files by SHA-256: their frames at 48 kHz (WAV only).
+pub fn audio_frames(o: &Open) -> std::collections::HashMap<String, f64> {
+    let mut out = std::collections::HashMap::new();
+    let Ok(rd) = std::fs::read_dir(o.dir.join("Audio Files")) else { return out };
+    for e in rd.filter_map(|e| e.ok()) {
+        if e.file_name().to_string_lossy().starts_with('.') { continue; }
+        if let Ok(b) = std::fs::read(e.path()) { if let Some(f) = ops::wav_frames(&b) { out.insert(sha256_hex(&b), f); } }
+    }
+    out
+}
+
+// ---------- errors ----------
+
+/// The error code for a message, as errors.ts reads it from the words.
+fn error_code(m: &str) -> (&'static str, i32) {
+    let lower = m.to_lowercase();
+    let word = |w: &str| lower.match_indices(w).any(|(i, _)| { let b = lower.as_bytes(); (i == 0 || !b[i - 1].is_ascii_alphanumeric() && b[i - 1] != b'_') && b.get(i + w.len()).is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_') });
+    let flag_colon = m.strip_prefix("--").is_some_and(|r| { let k: String = r.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect(); !k.is_empty() && r[k.len()..].starts_with(':') });
+    if lower.starts_with("usage:") || flag_colon || lower.contains("unknown command") || m.contains("no command \"") || lower.contains("is <bar>=") { return ("usage", 2); }
+    if lower.contains("locked from claude") { return ("locked", 4); }
+    if word("busy") || word("in use") || word("is taken") || word("try again") { return ("busy", 5); }
+    if (lower.starts_with("no ") && m.chars().nth(3).is_some_and(|c| !c.is_whitespace())) || lower.contains("not found") || lower.contains("no such file") || lower.contains("doesn't exist") || lower.contains("isn't there") || m.contains("ENOENT") { return ("not_found", 3); }
+    ("failed", 1)
+}
+const CODES: &str = "2 usage, 3 not_found, 4 locked, 5 busy, 1 failed";
+
+// ---------- help ----------
+
+const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [--sections]] [--force]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio; refuses a name like an existing project's (a variant is an alternative: togeda alt)";
+
+fn help_lines() -> Vec<String> {
+    let mut l = vec![NEW_LINE.to_string()];
+    l.extend(OPS.iter().filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
+    l.push("togeda color <project> <track> <0-11>   a track's color by index (Rust CLI only)".into());
+    l.extend([
+        String::new(),
+        "<project> is a project folder or its .togeda, or its link (togeda://project/<id>/<name>, from Copy Link for Agent); --alt \"<name>\" works in its alternative; edits save at once. --agent <name> names the edits; --dry-run says what a".into(),
+        "write would change and saves nothing; --json answers {ok, command, result, changes} (errors: {ok: false, error, code}, exiting".into(),
+        format!("{CODES}); togeda schema <command> gives its --json result's JSON Schema;"),
+        "--icon <svg|png> (or TOGEDA_AGENT_ICON) shows your own picture for --agent in the person's toolbar.".into(),
+    ]);
+    l
+}
+fn help(rest: &[String]) -> String {
+    let Some(w) = rest.first() else { return help_lines().join("\n") };
+    let want = w.to_lowercase();
+    if let Some(op) = find_op(&want) { return format!("togeda {}\n  {}", op.usage, op.help); }
+    let hits: Vec<String> = help_lines().into_iter().filter(|l| l.to_lowercase().starts_with(&format!("togeda {want} ")) || l.to_lowercase() == format!("togeda {want}")).map(|l| {
+        // `l.replace(/ {2,}/, "\n  ")`: the first run of two or more spaces
+        match l.find("  ") { Some(i) => { let rest = l[i..].trim_start_matches(' '); format!("{}\n  {rest}", &l[..i]) } None => l }
+    }).collect();
+    if hits.is_empty() { format!("no command \"{w}\": togeda help lists them all") } else { hits.join("\n") }
+}
+
+// ---------- new ----------
+
+fn what_of(cmd: &str, args: &[String]) -> String {
+    std::iter::once(cmd.to_string()).chain(args.iter().map(|x| if x.chars().any(char::is_whitespace) && !x.contains(['"', '\'']) { format!("\"{x}\"") } else { x.clone() })).collect::<Vec<_>>().join(" ")
+}
+
+/// The empty project, as the relay and the window make one (localProjects.ts startSong).
+fn genesis(doc: &loro::LoroDoc, name: &str) -> Result<()> {
+    use loro::{LoroValue, TreeParentId};
+    let meta = doc.get_map("meta");
+    meta.insert("schema", LoroValue::I64(1))?;
+    meta.insert("ppq", LoroValue::I64(960))?;
+    meta.insert("rate", LoroValue::I64(48000))?;
+    meta.insert("bpm", LoroValue::I64(120))?;
+    meta.insert("sig", LoroValue::from(vec![LoroValue::I64(4), LoroValue::I64(4)]))?;
+    let tree = doc.get_tree("structure");
+    let master = tree.create(TreeParentId::Root)?;
+    let m = tree.get_meta(master)?;
+    m.insert("kind", "master")?;
+    m.insert("name", "Master")?;
+    meta.insert("masterId", master.to_string())?;
+    let track = tree.create(TreeParentId::Root)?;
+    let d = tree.get_meta(track)?;
+    d.insert("kind", "audio")?;
+    d.insert("name", "Audio 1")?;
+    d.insert("color", LoroValue::I64(0))?;
+    d.insert("volumeDb", LoroValue::I64(0))?;
+    d.insert("pan", LoroValue::I64(0))?;
+    d.insert("mute", false)?;
+    doc.set_next_commit_origin("sys:genesis");
+    doc.commit();
+    meta.insert("name", name)?;
+    doc.commit();
+    Ok(())
+}
+
+fn new_project(a: &Args, agent: &str) -> Result<String> {
+    use togeda_project::edit::{Editor, Env};
+    if a.has("from") { bail!("new --from <project> (a template) isn't ported to the Rust CLI yet"); }
+    let dir = resolve(a.pos.first().map_or("", |s| s));
+    let name = a.str("name").unwrap_or_else(|| basename(&dir));
+    if dir.is_dir() && std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().ends_with(".togeda")) { bail!("{} already has a project", dir.display()); }
+    // TODO: the look-alike check ("looks like a variant of ...", --force) and the Togeda app's song-folders.json check.
+    for sub in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(dir.join(sub))?; }
+    let doc = loro::LoroDoc::new();
+    genesis(&doc, &name)?;
+    let file = dir.join(format!("{}.togeda", basename(&dir)));
+    let ed = Editor::new(doc, None, "agent", Env::real());
+    let mut o = Open { file, dir: dir.clone(), own: dir, ed, project: uuid(), name: name.clone(), plugins: Default::default(), versions: vec![], read: None, agent: agent.into(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false };
+    // Made by an agent: until a person edits it, the agents' runs on it are one edit in Comments.
+    o.ed.doc.get_map("meta").insert("madeBy", agent)?;
+    // (togeda.ts records no commit times for `new`, so neither does this.)
+    let msg = format!("{agent}: new {name}");
+    let sub = o.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&msg); true }));
+    o.ed.commit();
+    save(&mut o)?;
+    drop(sub);
+    let s = o.ed.song();
+    Ok(info(&o, &s))
+}
+
+// ---------- run ----------
+
+fn run(mut argv: Vec<String>) -> Result<String> {
+    if argv.iter().any(|x| x == "--alt") { bail!("--alt <name> (alternatives) isn't ported to the Rust CLI yet"); }
+    if argv.iter().any(|x| x == "--icon") || std::env::var("TOGEDA_AGENT_ICON").is_ok_and(|v| !v.is_empty()) { bail!("--icon isn't ported to the Rust CLI yet"); }
+    let agent = {
+        let given = argv.iter().position(|x| x == "--agent").map(|i| { let v = argv.get(i + 1).cloned(); argv.drain(i..(i + 2).min(argv.len())); v });
+        let raw = given.flatten().or_else(|| std::env::var("TOGEDA_AGENT").ok()).unwrap_or_else(|| "agent".into());
+        let a = raw.replace([':', '\n'], " ");
+        if a.trim().is_empty() { "agent".to_string() } else { a.trim().to_string() }
+    };
+    let mut flag = |f: &str| -> bool { match argv.iter().position(|x| x == f) { Some(i) => { argv.remove(i); true } None => false } };
+    let as_json = flag("--json");
+    let dry = flag("--dry-run");
+    JSON_OUT.store(as_json, Ordering::Relaxed);
+    let Some(cmd) = argv.first().cloned() else { return Ok(help(&[])) };
+    let rest: Vec<String> = argv[1..].to_vec();
+    let wrap = |v: J, chg: Option<&Vec<Change>>| -> String {
+        if as_json {
+            let mut o = vec![("ok", J::Bool(true)), ("command", s(cmd.clone())), ("result", v)];
+            if let Some(c) = chg { o.push(("changes", arr(c.iter().map(|x| s(change_line(x))).collect()))); }
+            if dry { o.push(("dryRun", J::Bool(true))); }
+            return obj(o).compact();
+        }
+        if dry { return match chg { Some(c) if !c.is_empty() => format!("would change:\n{}", c.iter().map(change_line).collect::<Vec<_>>().join("\n")), _ => "would change nothing".into() }; }
+        Out::Json(v.clone()).plain_of(&v)
+    };
+    if cmd == "help" { return Ok(help(&rest)); }
+    if cmd == "new" { return new_project(&Args::parse(&rest), &agent); }
+    let Some(op) = find_op(&cmd) else {
+        if ["alt", "fold", "batch", "guide", "schema", "agent-brief", "similar", "sounds", "listen", "taste", "music", "picture", "plugins", "patterns", "library", "watch", "tui", "serve", "bounce", "fx", "process", "warm", "auto", "warp", "send", "scene", "score", "plan", "words", "check", "kit", "loop", "comment", "reply", "gain", "fade", "notes", "midi"].contains(&cmd.as_str()) {
+            bail!("togeda {cmd} isn't ported to the Rust CLI yet (see editor/cli/README.md)");
+        }
+        bail!("no command \"{cmd}\": togeda help");
+    };
+    let mut a = Args::parse(&rest);
+    if a.pos.is_empty() { bail!("usage: togeda {}", op.usage); }
+    let path = a.pos.remove(0);
+    let file = song_file_of(&path)?;
+    let _run = if op.write { Some(run_lock(&file)?) } else { None };
+    let mut o = open(&path)?;
+    o.agent = agent.clone();
+    o.what = what_of(&cmd, &rest.iter().filter(|x| **x != path).cloned().collect::<Vec<_>>());
+    o.ed.doc.set_record_timestamp(true);
+    let _names = if op.write {
+        let t = std::env::var("TOGEDA_THREAD").ok().filter(|t| !t.is_empty() && t.len() <= 64 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+        let re = t.map_or(String::new(), |t| format!(" (re: comment {t})"));
+        let full = format!("{agent}: {}", o.what);
+        let keep = (NAME_MAX + 50).saturating_sub(re.len());
+        let msg = format!("{}{re}", full.chars().take(keep).collect::<String>());
+        Some(o.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&msg); true })))
+    } else { None };
+    o.ed.doc.commit();
+    let before = o.ed.doc.oplog_vv();
+    let look = if op.write && (dry || as_json) { let sg = o.ed.song(); Some(data(&o, &sg)) } else { None };
+    let r = (op.run)(&mut o, &a)?;
+    o.ed.doc.commit();
+    let chg = match &look { Some(l) if !o.read_only => { let sg = o.ed.song(); Some(changes(l, &data(&o, &sg))) } _ => None };
+    if op.write && !o.read_only {
+        if dry { return Ok(wrap(r.to_j(), chg.as_ref())); }
+        if o.ed.doc.oplog_vv() == before && !o.comments_changed && !o.parts_changed { bail!("nothing changed (a protected track, or the same value)"); }
+        save(&mut o)?;
+    }
+    if as_json && cmd == "info" { let sg = o.ed.song(); return Ok(wrap(data(&o, &sg), chg.as_ref())); }
+    Ok(if !as_json && !dry { r.plain() } else { wrap(r.to_j(), chg.as_ref()) })
+}
+
+impl Out {
+    fn plain_of(&self, v: &J) -> String { match v { J::Str(t) => t.clone(), j => j.pretty() } }
+}
+
+fn main() {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let command = argv.first().cloned();
+    let as_json = argv.iter().any(|x| x == "--json");
+    match run(argv) {
+        Ok(out) => { use std::io::Write; let _ = writeln!(std::io::stdout(), "{out}"); }
+        Err(e) => {
+            let msg = format!("{e:#}");
+            let (code, exit) = error_code(&msg);
+            if as_json {
+                { use std::io::Write; let _ = writeln!(std::io::stdout(), "{}", obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", J::Str(msg)), ("code", J::Str(code.into()))]).compact()); }
+            } else { eprintln!("{msg}"); }
+            std::process::exit(exit);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn js_numbers() {
+        assert_eq!(num(2.0), "2"); assert_eq!(num(-0.5), "-0.5"); assert_eq!(num(0.1 + 0.2), "0.30000000000000004"); assert_eq!(num(1e21), "1e+21");
+        assert_eq!(to_fixed(0.0625, 3), "0.063"); assert_eq!(to_fixed(-0.0, 1), "0.0"); assert_eq!(to_fixed(-6.0, 1), "-6.0"); assert_eq!(to_fixed(2.5, 0), "3"); assert_eq!(to_fixed(0.04, 1), "0.0");
+    }
+    #[test]
+    fn error_codes() {
+        assert_eq!(error_code("usage: togeda info <project>").0, "usage");
+        assert_eq!(error_code("no track \"x\"; tracks: 1 a").0, "not_found");
+        assert_eq!(error_code("nothing changed (a protected track, or the same value)").0, "failed");
+        assert_eq!(error_code("--alt: the alternative's name").0, "usage"); assert_eq!(error_code("--sig 3=7/9: <bar>=<n>/<d>, like 25=7/8").0, "failed");
+    }
+    #[test]
+    fn json_writer() {
+        let j = obj(vec![("a", arr(vec![n(1.0), J::Null])), ("b", obj(vec![]))]);
+        assert_eq!(j.compact(), r#"{"a":[1,null],"b":{}}"#);
+        assert_eq!(j.pretty(), "{\n  \"a\": [\n    1,\n    null\n  ],\n  \"b\": {}\n}");
+    }
+}
