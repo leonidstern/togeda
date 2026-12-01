@@ -27,6 +27,8 @@ pub enum DocEvent {
     OpenPin(String),
     /// A menu's Add Comment… or Ask Agent…: the Chat's box takes the keyboard for `Doc::draft`.
     Compose,
+    /// Listen on an agent's card: loop these bars (ticks) and play.
+    Listen { s: f64, e: f64 },
 }
 
 /// A comment being written on one place (a menu's Add Comment… or Ask Agent…; the page's `collab.commentOn`): its
@@ -71,6 +73,8 @@ pub struct Doc {
     pub draft: Option<Draft>,
     /// Asks sent from the Plan row that Claude may still be working on (the row glows over their bars).
     pub plan_asks: Vec<editor_core::plan_row::PlanAsk>,
+    /// Ask Agent runs, edits' places and what plays held back (agent_state.rs).
+    pub agent: super::agent_state::AgentState,
 }
 
 impl EventEmitter<DocEvent> for Doc {}
@@ -78,7 +82,7 @@ impl EventEmitter<DocEvent> for Doc {}
 impl Doc {
     pub fn new(edit: EditDoc, user: String) -> Doc {
         let song = edit.song();
-        Doc { edit, song, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![] }
+        Doc { edit, song, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default() }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -139,9 +143,12 @@ impl Doc {
     /// None when nothing is being compared (or the run is gone).
     pub fn heard_without(&self) -> Option<(Rc<Song>, project::Project)> {
         let id = self.hear_before.as_ref()?;
-        let e = agent_edits(&self.edit.ed.doc).into_iter().find(|e| &e.id == id)?;
+        // A card of several runs (one ask) lists their ids with commas: the project without all of them.
+        let mut es: Vec<AgentEdit> = agent_edits(&self.edit.ed.doc).into_iter().filter(|e| id.split(',').any(|i| i == e.id)).collect();
+        if es.is_empty() { return None; }
+        es.sort_by(|a, b| b.order.cmp(&a.order));
         let mut ed = Editor::new(self.edit.ed.doc.fork(), None, "before", project::edit::Env::real());
-        ed.revert_agent_edit(&e).ok()?;
+        for e in &es { ed.revert_agent_edit(e).ok()?; }
         ed.doc.commit();
         let song = ed.song();
         let mut tl = song.timeline();
@@ -151,7 +158,14 @@ impl Doc {
     /// What the engine plays: the project, or the project without the run being compared.
     pub fn heard(&self) -> (Rc<Song>, project::Project) {
         if let Some(p) = &self.preview { return (p.song.clone(), p.tl.clone()); }
-        self.heard_without().unwrap_or_else(|| (self.song.clone(), self.edit.timeline()))
+        if let Some(h) = self.heard_without() { return h; }
+        // New tracks and plug-ins play held back while their agent is still at work (for this person only).
+        if let Some(song) = self.apply_held(&self.song) {
+            let mut tl = song.timeline();
+            tl.name = self.edit.name.clone();
+            return (song, tl);
+        }
+        (self.song.clone(), self.edit.timeline())
     }
     /// What the timeline draws: the version being previewed, else the project.
     pub fn shown(&self) -> (Rc<Song>, project::Project) {
@@ -186,7 +200,7 @@ impl Doc {
     /// An agent saved the file: merge what it holds into the open song and tell everyone.
     pub fn bring_in(&mut self, cx: &mut Context<Self>) -> anyhow::Result<bool> {
         let r = self.edit.bring_in()?;
-        if r { self.last_step = Some("Brought in an agent's edits".into()); self.changed(cx); }
+        if r { self.last_step = Some("Brought in an agent's edits".into()); self.changed(cx); self.note_agent_edits(cx); }
         Ok(r)
     }
     pub fn changed(&mut self, cx: &mut Context<Self>) {
