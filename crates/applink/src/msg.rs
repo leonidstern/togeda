@@ -67,6 +67,24 @@ pub struct SlotStatus {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct StatTrack {
+    pub track: String,
+    #[serde(default, deserialize_with = "num0")]
+    pub load: f64,
+    #[serde(default)]
+    pub slots: Vec<StatSlot>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct StatSlot {
+    pub key: String,
+    #[serde(default, deserialize_with = "num0")]
+    pub load: f64,
+    #[serde(default)]
+    pub asleep: Option<bool>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Param {
     pub i: i64,
     pub id: String,
@@ -194,6 +212,13 @@ pub enum ServerMsg {
         lead: Option<i64>,
     },
     RenderLate { track: String, count: i64 },
+    /// Load now (every second or so): each track's and each plug-in's share of one core while playing.
+    Stats {
+        #[serde(default, deserialize_with = "num0_opt")]
+        cpu: Option<f64>,
+        #[serde(default)]
+        tracks: Vec<StatTrack>,
+    },
     Params { track: String, key: String, list: Vec<Param> },
     Param {
         track: String,

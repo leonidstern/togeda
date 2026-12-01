@@ -116,6 +116,14 @@ fn demo_doc(folder: PathBuf) -> anyhow::Result<Doc> {
     }
     // Versions (no app here).
     let mut song = (*d.song).clone();
+    // Saved parameter names and values on two plug-ins (what a card shows without the app).
+    if let Some(t) = song.tracks.first_mut() {
+        for s in t.fx.iter_mut().filter(|s| s.key == "a" || s.key == "b") {
+            let names = [("freq", "Frequency", "Hz", "1.2k"), ("gain", "Gain", "dB", "-3.0"), ("q", "Q", "", "0.7"), ("thr", "Threshold", "dB", "-18"), ("ratio", "Ratio", "", "4:1"), ("att", "Attack", "ms", "10"), ("rel", "Release", "ms", "120"), ("mix", "Mix", "%", "100"), ("out", "Output", "dB", "0.0")];
+            s.info = Some(serde_json::json!(names.iter().map(|(id, n, u, t)| serde_json::json!({"id": id, "name": n, "unit": u, "text": t})).collect::<Vec<_>>()));
+            for (n, (id, ..)) in names.iter().enumerate() { s.params.insert(id.to_string(), 0.15 + 0.09 * n as f64); }
+        }
+    }
     song.notes = "Anna's call, Monday\n- Chords 10 ms later in the verse\n- Bass a touch louder in the chorus\n- Print stems at 48 kHz".into();
     d.song = std::rc::Rc::new(song);
     let now = gpui_timeline::panels::now_ms();

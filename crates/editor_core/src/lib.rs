@@ -11,6 +11,7 @@ pub mod looping;
 pub mod overview;
 pub mod pins;
 pub mod process;
+pub mod plugparams;
 pub mod sections;
 pub mod edit;
 pub mod export;

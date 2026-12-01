@@ -10,8 +10,8 @@
 //! rack and Cmd+Shift+G ungroups. The ··· menu has the same and Swap…, Move Left/Right, Rename Rack…. Each is one named
 //! Undo step. Knobs, macros, presets and plug-in windows come with the next pieces (M10b).
 use super::state::{Doc, Library};
-use crate::kit::{theme, FieldEvent, Menu, MenuItem, TextField};
-use applink::msg::PluginDesc;
+use crate::kit::{knob, theme, FieldEvent, Menu, MenuItem, Push, TextField};
+use applink::msg::{ClientMsg, PluginDesc};
 use gpui::{
     anchored, deferred, div, point, prelude::*, px, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
     MouseDownEvent, SharedString, Subscription, Window,
@@ -27,6 +27,40 @@ const ADD_W: f32 = 180.0; // ds-ok: the web's Add Plug-in card
 const FOLDED_W: f32 = 22.0; // ds-ok: a folded device, Live's strip
 /// The picker lists at most this many plug-ins that match.
 const LIST_MAX: usize = 60;
+/// A card shows this many knobs when Configure picked none (two rows of four, TrackView.tsx KNOBS).
+const KNOBS: usize = 8;
+const KNOB_CELL: f32 = 44.0; // ds-ok: one knob and its words, four across a card
+const KNOB_CELL_WIDE: f32 = 58.0; // ds-ok: three across when a name is long, so no word breaks in the middle
+const KNOB_SIZE: f32 = 26.0; // ds-ok: the knob face, as the mixer's
+
+/// One knob on a card: a plug-in parameter (or, without the app, the value saved in the project).
+#[derive(Clone, Debug, PartialEq)]
+pub struct KnobView { pub i: i64, pub id: String, pub name: String, pub v: f32, pub text: String, pub steps: i64, pub def: Option<f32> }
+
+/// Which parameters a card shows (client of TrackView.tsx `knobs`): the ones Configure picked, in its order, else the
+/// first eight.
+pub fn pick_knobs(all: Vec<KnobView>, picked: Option<&[String]>) -> Vec<KnobView> {
+    let mine: Vec<KnobView> = picked.unwrap_or(&[]).iter().filter_map(|id| all.iter().find(|p| &p.id == id).cloned()).collect();
+    if mine.is_empty() { all.into_iter().take(KNOBS).collect() } else { mine }
+}
+
+/// A plug-in's latency as the card says it: `samples` at the engine's 48 kHz (latency.ts fmtLatency).
+pub fn fmt_latency(samples: f64) -> String { format!("{:.1} ms", samples / 48000.0 * 1000.0) }
+
+/// A card's foot: latency and CPU while it plays, else its parameter count (TrackView.tsx).
+pub fn foot_text(asleep: bool, latency: f64, cpu: Option<f64>, count: usize) -> String {
+    if asleep { return "Asleep: silent".into(); }
+    match cpu {
+        Some(c) => format!("{}CPU {:.*}%", if latency > 0.0 { format!("{} · ", fmt_latency(latency)) } else { String::new() }, if c < 0.1 { 1 } else { 0 }, c * 100.0),
+        None if latency > 0.0 => format!("Latency {}", fmt_latency(latency)),
+        None if count > 0 => format!("{count} param{}", if count == 1 { "" } else { "s" }),
+        None => String::new(),
+    }
+}
+
+/// A knob being turned: where it started, and the value it has now.
+#[derive(Clone, Debug)]
+struct KnobDrag { track: String, key: String, plugin: String, name: String, id: String, i: i64, steps: i64, v0: f32, y0: f32, v: f32 }
 
 /// A card in the chain: one plug-in, or a rack with its plug-ins.
 #[derive(Clone, Debug, PartialEq)]
@@ -164,6 +198,9 @@ pub struct DevicePanel {
     reveal: bool,
     /// The app's connection: what it says of each plug-in (Loading, Not installed, Stopped working) and Reload.
     live: Option<crate::panels::audio::LiveOf>,
+    /// Plug-ins whose parameters were asked of the app (track, key), and the knob being turned.
+    asked: std::collections::BTreeSet<(String, String)>,
+    knob: Option<KnobDrag>,
     _subs: Vec<Subscription>,
 }
 
@@ -190,7 +227,7 @@ impl DevicePanel {
             }),
         ];
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, _subs: subs }
+        DevicePanel { doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), knob: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -206,7 +243,7 @@ impl DevicePanel {
             loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
                 let alive = this.update(cx, |p, cx| {
-                    let now = p.live.as_ref().and_then(|f| f(cx)).map_or((false, 0), |l| (true, l.chains.lock().unwrap().ticks));
+                    let now = p.live.as_ref().and_then(|f| f(cx)).map_or((false, 0), |l| (true, l.chains.lock().unwrap().ticks + l.plug_params.lock().unwrap().ticks));
                     if now != seen { seen = now; cx.notify(); }
                 });
                 if alive.is_err() { break; }
@@ -229,6 +266,93 @@ impl DevicePanel {
         if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) {
             let _ = live.client.send(&applink::msg::ClientMsg::Reload { track: track.into(), key: key.into() });
         }
+    }
+
+    /// Asks the app for the parameters of every running plug-in on the card row that it hasn't listed yet.
+    fn ask_params(&mut self, t: &Track, cx: &gpui::App) {
+        let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return };
+        for s in &t.fx {
+            let k = (t.id.clone(), s.key.clone());
+            if self.asked.contains(&k) { continue; }
+            let ok = live.chains.lock().unwrap().slot(&t.id, &s.key).is_some_and(|x| x.status == "ok");
+            if !ok || live.plug_params.lock().unwrap().list(&t.id, &s.key).is_some() { continue; }
+            self.asked.insert(k);
+            let _ = live.client.send(&ClientMsg::Params { track: t.id.clone(), key: s.key.clone() });
+        }
+    }
+    /// A slot's knobs: from the running plug-in, else (without the app) the names and values saved in the project.
+    /// The bool: the plug-in runs, so the knobs turn.
+    fn knobs_of(&self, track: &str, s: &FxSlot, cx: &gpui::App) -> (Vec<KnobView>, bool, usize) {
+        let live = self.live.as_ref().and_then(|f| f(cx));
+        let running = live.as_ref().is_some_and(|l| l.chains.lock().unwrap().slot(track, &s.key).is_some_and(|x| x.status == "ok"));
+        let listed = live.as_ref().filter(|_| running).and_then(|l| l.plug_params.lock().unwrap().list(track, &s.key).cloned());
+        let all: Vec<KnobView> = match listed {
+            Some(list) => list.into_iter().map(|p| KnobView {
+                i: p.i, id: p.id, name: p.name, v: p.v as f32, steps: p.steps, def: p.def.map(|d| d as f32),
+                text: if p.unit.is_empty() || p.text.contains(&p.unit) { p.text } else { format!("{} {}", p.text, p.unit) },
+            }).collect(),
+            None if running => vec![],
+            None => s.info.as_ref().and_then(|v| v.as_array()).map(|a| a.iter().enumerate().map(|(n, p)| {
+                let st = |k: &str| p.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let (id, unit, text) = (st("id"), st("unit"), st("text"));
+                KnobView { i: n as i64, v: s.params.get(&id).copied().unwrap_or(0.0) as f32, name: st("name"), id, steps: 0, def: None,
+                    text: if unit.is_empty() || text.contains(&unit) { text } else { format!("{text} {unit}") } }
+            }).collect()).unwrap_or_default(),
+        };
+        let total = all.len();
+        (pick_knobs(all, s.look.knobs.as_deref()), running, total)
+    }
+    fn knob_down(&mut self, track: &str, s: &FxSlot, k: &KnobView, y: f32, alt: bool, cx: &mut Context<Self>) {
+        if alt {
+            if let Some(d) = k.def { self.knob = Some(self.drag_of(track, s, k, y)); self.knob_to(d, cx); self.knob_end(cx); }
+            return;
+        }
+        self.knob = Some(self.drag_of(track, s, k, y));
+        cx.notify();
+    }
+    fn drag_of(&self, track: &str, s: &FxSlot, k: &KnobView, y: f32) -> KnobDrag {
+        KnobDrag { track: track.into(), key: s.key.clone(), plugin: shown_name(s), name: k.name.clone(), id: k.id.clone(), i: k.i, steps: k.steps, v0: k.v, y0: y, v: k.v }
+    }
+    /// The knob goes to `v` (stepped when the parameter has steps): the plug-in plays it now; the project keeps it at the end.
+    fn knob_to(&mut self, v: f32, cx: &mut Context<Self>) {
+        let Some(d) = self.knob.as_mut() else { return };
+        let v = if d.steps > 2 { ((v * (d.steps - 1) as f32).round() / (d.steps - 1) as f32).clamp(0.0, 1.0) } else { v.clamp(0.0, 1.0) };
+        if v == d.v { return; }
+        d.v = v;
+        let (t, k, i) = (d.track.clone(), d.key.clone(), d.i);
+        if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) {
+            live.plug_params.lock().unwrap().set(&t, &k, i, v as f64);
+            let _ = live.client.send(&ClientMsg::Set { track: t, key: k, i: Some(i), id: None, v: v as f64 });
+        }
+        cx.notify();
+    }
+    fn knob_move(&mut self, ev: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(d) = &self.knob else { return };
+        let v = knob::drag(d.v0, d.y0 - f32::from(ev.position.y), ev.modifiers.shift);
+        self.knob_to(v, cx);
+    }
+    /// A drag ends: what it ended on is one Undo step ("Gain 6.0 dB" in the plug-in's name).
+    fn knob_end(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.knob.take() else { return };
+        cx.notify();
+        if d.id.is_empty() || d.v == d.v0 { return; }
+        let (key, id, v) = (d.key.clone(), d.id.clone(), d.v as f64);
+        let Some(t) = self.track(cx).filter(|t| t.id == d.track) else { return };
+        self.doc.update(cx, |doc, cx| doc.write(&format!("{}: {}", d.plugin, d.name), cx, |e| e.set_fx_param(&t.id, &key, &id, v, true)));
+    }
+    fn open_window(&self, track: &str, key: &str, cx: &gpui::App) {
+        if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) {
+            let _ = live.client.send(&ClientMsg::Editor { track: track.into(), key: key.into() });
+        }
+    }
+    /// A card's foot text (latency, CPU, or the parameter count).
+    fn foot(&self, track: &str, key: &str, count: usize, on: bool, cx: &gpui::App) -> String {
+        let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return String::new() };
+        let (ok, latency) = { let c = live.chains.lock().unwrap(); let st = c.slot(track, key); (st.is_some_and(|x| x.status == "ok"), st.and_then(|x| x.latency).unwrap_or(0.0)) };
+        if !ok { return String::new(); }
+        let pp = live.plug_params.lock().unwrap();
+        let k = (track.to_string(), key.to_string());
+        foot_text(on && pp.asleep.contains(&k), if on { latency } else { 0.0 }, pp.load.get(&k).copied().filter(|_| on), count)
     }
 
     fn track(&self, cx: &gpui::App) -> Option<Track> {
@@ -483,6 +607,57 @@ impl DevicePanel {
             })))
     }
 
+    /// The knobs of a plug-in's card in a grid, four across; None when it shows none (the word under it says why).
+    fn knob_grid(&self, t: &Track, card: &Card, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let Card::Slot { key, .. } = card else { return None };
+        let slot = t.fx.iter().find(|x| &x.key == key)?;
+        let (knobs, running, _) = self.knobs_of(&t.id, slot, cx);
+        if knobs.is_empty() {
+            let word = if running { "Loading parameters…" } else { "" };
+            return (!word.is_empty()).then(|| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(word).into_any_element());
+        }
+        let cell = if knobs.iter().any(|k| k.name.chars().count() > 8) { KNOB_CELL_WIDE } else { KNOB_CELL };
+        let cells = knobs.into_iter().map(|k| {
+            let turning = self.knob.as_ref().filter(|d| d.track == t.id && d.key == *key && d.i == k.i).map(|d| d.v);
+            let v = turning.unwrap_or(k.v);
+            let (tid, slot2, k2) = (t.id.clone(), slot.clone(), k.clone());
+            let face = div().id(SharedString::from(format!("fx-knob-{}-{}", key, k.i))).role(gpui::Role::Slider)
+                .aria_label(SharedString::from(format!("{} {}", k.name, k.text)))
+                .size(px(KNOB_SIZE)).flex_none()
+                .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, 0.0, !running)).size_full())
+                .when(running, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    p.knob_down(&tid, &slot2, &k2, f32::from(ev.position.y), ev.modifiers.alt, cx)
+                })));
+            let text = match (turning, k.steps) { (Some(_), _) => self.knob_text(t, key, k.i, cx).unwrap_or(k.text.clone()), _ => k.text.clone() };
+            div().flex().flex_col().items_center().gap(px(theme::LINE_W)).w(px(cell)).text_size(px(theme::T_MICRO)).text_center()
+                .child(face)
+                .child(div().w_full().text_color(theme::c(theme::FG_2)).child(k.name.clone()))
+                .child(div().w_full().text_color(theme::c(theme::FG_3)).child(text))
+        }).collect::<Vec<_>>();
+        Some(div().flex().flex_wrap().gap_y(theme::sp(1.5)).children(cells).into_any_element())
+    }
+    /// The plug-in's own words for the value being turned (its echo), when it has sent them.
+    fn knob_text(&self, t: &Track, key: &str, i: i64, cx: &gpui::App) -> Option<String> {
+        let live = self.live.as_ref().and_then(|f| f(cx))?;
+        let pp = live.plug_params.lock().unwrap();
+        let p = pp.list(&t.id, key)?.iter().find(|p| p.i == i)?;
+        Some(if p.unit.is_empty() || p.text.contains(&p.unit) { p.text.clone() } else { format!("{} {}", p.text, p.unit) })
+    }
+    /// A card's foot: Plug-in Window, and its latency and CPU (or parameter count) at the right.
+    fn foot_bar(&self, t: &Track, card: &Card, cx: &mut Context<Self>) -> impl IntoElement {
+        let Card::Slot { key, on, .. } = card else { return div().into_any_element() };
+        let (_, running, total) = t.fx.iter().find(|x| &x.key == key).map_or((vec![], false, 0), |s| self.knobs_of(&t.id, s, cx));
+        let text = self.foot(&t.id, key, total, *on, cx);
+        let (tid, k2) = (t.id.clone(), key.clone());
+        div().flex().items_center().gap(theme::sp(1.)).flex_none().h(px(theme::H_CTL_SM)).px(theme::sp(1.5)).border_t_1().border_color(theme::c(theme::EDGE))
+            .child(Push::new(SharedString::from(format!("fx-window-{key}")), "Plug-in Window").small().disabled(!running)
+                .on_click(cx.listener(move |p, _, _, cx| p.open_window(&tid, &k2, cx))))
+            .child(div().flex_1())
+            .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(text))
+            .into_any_element()
+    }
+
     fn picker(&self, midi: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let list = self.offered(cx);
         let total = self.lib.as_ref().map_or(0, |l| l.read(cx).plugins.len());
@@ -577,6 +752,9 @@ impl Render for DevicePanel {
             .key_context("Devices")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .on_mouse_move(cx.listener(|p, ev: &gpui::MouseMoveEvent, _, cx| p.knob_move(ev, cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|p, _, _, cx| p.knob_end(cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _, _, cx| p.knob_end(cx)))
             .flex()
             .gap(theme::sp(1.))
             .h(px(HEIGHT))
@@ -591,6 +769,7 @@ impl Render for DevicePanel {
         let Some(t) = track else {
             return base.child(note("Select a track to see its plug-ins.")).into_any_element();
         };
+        self.ask_params(&t, cx);
         let cards = cards(&t);
         let tid = t.id.clone();
         let mark = |d: gpui::Stateful<gpui::Div>| d.drag_over::<FxDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)))
@@ -633,10 +812,12 @@ impl Render for DevicePanel {
                             .children(stopped.then(|| tool(format!("fx-reload-{key}"), "Reload", "Reload").px(theme::sp(1.5)).bg(theme::c(theme::FILL_3))
                                 .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.reload(&t2, &k2, cx) })))))
                     })
-                    .child(div().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).when(!on, |d| d.opacity(0.55))
+                    .child(div().id(SharedString::from(format!("fx-body-{unit}"))).flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).when(!on, |d| d.opacity(0.55))
+                        .children(self.knob_grid(&t, c, cx))
                         .child(line("Maker", maker.clone()))
                         .child(line("Kind", kind.clone()))
                         .child(line("Sound", preset.clone().unwrap_or_else(|| "Its own settings".into()))))
+                    .child(self.foot_bar(&t, c, cx))
                     .into_any_element(),
                 Card::Rack { id, inner, on, .. } => {
                     let naming = self.naming.as_ref().filter(|(r, _)| r == id).map(|(_, f)| f.clone());
@@ -725,5 +906,27 @@ mod tests {
         assert_eq!(drop_index(&t, "a", None), 3);
         assert_eq!(drop_index(&t, "rack:r", Some("a")), 0);
         assert_eq!(drop_index(&t, "rack:r", None), 2);
+    }
+
+    fn kv(i: i64, id: &str) -> KnobView { KnobView { i, id: id.into(), name: id.into(), v: 0.5, text: String::new(), steps: 0, def: None } }
+
+    #[test]
+    fn a_card_shows_what_configure_picked_else_the_first_eight() {
+        let all: Vec<KnobView> = (0..12).map(|i| kv(i, &format!("p{i}"))).collect();
+        assert_eq!(pick_knobs(all.clone(), None).len(), 8);
+        let picked = ["p9".to_string(), "gone".to_string(), "p2".to_string()];
+        let ids: Vec<String> = pick_knobs(all.clone(), Some(&picked)).into_iter().map(|k| k.id).collect();
+        assert_eq!(ids, ["p9", "p2"]);
+        assert_eq!(pick_knobs(all, Some(&["gone".to_string()])).len(), 8, "nothing found: the first eight");
+    }
+
+    #[test]
+    fn the_foot_says_latency_and_cpu() {
+        assert_eq!(fmt_latency(96.0), "2.0 ms");
+        assert_eq!(foot_text(false, 96.0, Some(0.032), 5), "2.0 ms · CPU 3.2%");
+        assert_eq!(foot_text(false, 0.0, Some(0.25), 5), "CPU 25%");
+        assert_eq!(foot_text(false, 480.0, None, 5), "Latency 10.0 ms");
+        assert_eq!(foot_text(false, 0.0, None, 1), "1 param");
+        assert_eq!(foot_text(true, 96.0, Some(0.1), 5), "Asleep: silent");
     }
 }

@@ -152,3 +152,14 @@ fn a_protected_track_refuses() {
     assert!(!track(&ed, VOX).fx[0].bypass);
     assert!(ed.refused.is_some());
 }
+
+#[test]
+fn a_knob_drag_is_one_undo_step() {
+    let mut ed = open(1);
+    // The live part of a drag changes nothing in the project; the end writes the value once.
+    ed.set_fx_param(VOX, "51lim", "gain", 0.75, true);
+    ed.set_fx_param(VOX, "51lim", "gain", 0.75, true); // the same value again writes nothing
+    assert_eq!(track(&ed, VOX).fx[2].params.get("gain"), Some(&0.75));
+    ed.undo();
+    assert_eq!(track(&ed, VOX).fx[2].params.get("gain"), None, "one undo takes the whole drag back");
+}
