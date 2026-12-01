@@ -146,6 +146,52 @@ impl Store {
     }
 }
 
+/// What Compare does on a press (web presets.ts `backToPreset` with `keepEdits`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum CompareStep {
+    /// Put the preset as loaded (or last saved) in the rack; hold the edits until the next press.
+    Show(PresetBody),
+    /// Put the held edits back.
+    Restore(PresetBody),
+}
+
+/// Compare, as Pro Tools': the edits wait here while the rack plays the preset as saved. One rack at a time; held per
+/// track and rack unit (`rack:<id>`, the key the preset came back as).
+#[derive(Clone, Debug, Default)]
+pub struct Compare { held: Option<(String, String, PresetBody)> }
+
+impl Compare {
+    /// Whether Compare is lit for this unit: its edits are held and the rack still plays the preset as saved.
+    /// `changed` is "differs from the preset as loaded now".
+    pub fn showing(&self, track: &str, unit: &str, changed: bool) -> bool {
+        !changed && self.held.as_ref().is_some_and(|h| h.0 == track && h.1 == unit)
+    }
+    /// Greyed out: no edits since loading and nothing held.
+    pub fn disabled(&self, track: &str, unit: &str, changed: bool) -> bool { !changed && !self.showing(track, unit, changed) }
+    /// A press. `now` is the unit's settings now, `base` the preset as saved. None when there is nothing to compare.
+    pub fn press(&mut self, track: &str, unit: &str, changed: bool, now: Option<PresetBody>, base: Option<&PresetBody>) -> Option<CompareStep> {
+        if self.showing(track, unit, changed) {
+            return self.held.take().map(|h| CompareStep::Restore(h.2));
+        }
+        // Editing while comparing ends it: the new edits win over the held ones.
+        self.held = None;
+        let (now, base) = (now?, base?);
+        if !changed { return None; }
+        self.held = Some((track.to_string(), unit.to_string(), now));
+        Some(CompareStep::Show(base.clone()))
+    }
+    /// The preset load gave the unit a new key: the held edits follow it.
+    pub fn rekey(&mut self, unit: &str) { if let Some(h) = &mut self.held { h.1 = unit.to_string(); } }
+    /// The unit was replaced or saved: its compare ends (another unit's stays).
+    pub fn forget(&mut self, track: &str, unit: &str) {
+        if self.held.as_ref().is_some_and(|h| h.0 == track && h.1 == unit) { self.held = None; }
+    }
+    /// Edits made while comparing (or a Save) end the compare.
+    pub fn settle(&mut self, track: &str, unit: &str, changed: bool) {
+        if changed && self.held.as_ref().is_some_and(|h| h.0 == track && h.1 == unit) { self.held = None; }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,5 +240,30 @@ mod tests {
         assert_eq!(s.get("p1").unwrap().name, "Dirty");
         s.delete("p1");
         assert!(s.entries.is_empty());
+    }
+
+    #[test]
+    fn compare_toggles_between_edits_and_the_saved_preset() {
+        let t = track();
+        let base = preset_of(&t, "rack:r").unwrap();
+        let mut edited = base.clone();
+        edited.rack.as_mut().unwrap().name = "Edited".into();
+        let mut c = Compare::default();
+        // No edits: greyed out, a press does nothing.
+        assert!(c.disabled("t", "rack:r", false));
+        assert_eq!(c.press("t", "rack:r", false, Some(base.clone()), Some(&base)), None);
+        // Edited: enabled, shows the saved preset and holds the edits.
+        assert!(!c.disabled("t", "rack:r", true));
+        assert_eq!(c.press("t", "rack:r", true, Some(edited.clone()), Some(&base)), Some(CompareStep::Show(base.clone())));
+        c.rekey("rack:r2");
+        // The rack now plays the preset: lit, enabled, and a press restores the edits.
+        assert!(c.showing("t", "rack:r2", false) && !c.disabled("t", "rack:r2", false));
+        assert!(!c.showing("t", "rack:other", false));
+        assert_eq!(c.press("t", "rack:r2", false, Some(base.clone()), Some(&base)), Some(CompareStep::Restore(edited.clone())));
+        assert!(!c.showing("t", "rack:r2", false));
+        // Editing while comparing ends it.
+        c.press("t", "rack:r", true, Some(edited.clone()), Some(&base));
+        c.settle("t", "rack:r", true);
+        assert!(c.disabled("t", "rack:r", false));
     }
 }

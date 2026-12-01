@@ -61,7 +61,7 @@ pub fn foot_text(asleep: bool, latency: f64, cpu: Option<f64>, count: usize) -> 
 
 /// A knob being turned: where it started, and the value it has now.
 #[derive(Clone, Debug)]
-struct KnobDrag { track: String, key: String, plugin: String, name: String, id: String, i: i64, steps: i64, v0: f32, y0: f32, v: f32 }
+struct KnobDrag { track: String, key: String, plugin: String, name: String, id: String, i: i64, steps: i64, v0: f32, y0: f32, v: f32, rec: bool }
 
 /// A card in the chain: one plug-in, or a rack with its plug-ins.
 #[derive(Clone, Debug, PartialEq)]
@@ -204,6 +204,8 @@ pub struct DevicePanel {
     /// The connection `asked` belongs to (a Weak holds its allocation, so a new connection never shares its address).
     asked_on: Option<std::sync::Weak<std::sync::Mutex<editor_core::plugparams::PlugParams>>>,
     knob: Option<KnobDrag>,
+    /// Touch and Latch: a knob move while playing records into the parameter's lane (the Mix owns the recorder).
+    mix: Option<Entity<crate::mixer::Mix>>,
     /// Presets and rack macros (panels/presets.rs).
     pub(super) presets: PresetUi,
     _subs: Vec<Subscription>,
@@ -234,7 +236,7 @@ impl DevicePanel {
         ];
         subs.push(presets.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, presets, _subs: subs }
+        DevicePanel { doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -242,6 +244,8 @@ impl DevicePanel {
         self.lib = Some(lib);
         self
     }
+
+    pub fn with_mix(mut self, mix: Entity<crate::mixer::Mix>) -> Self { self.mix = Some(mix); self }
 
     /// The app's connection, looked at a few times a second for the cards' status lines.
     pub fn with_live(mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) -> Self {
@@ -322,7 +326,7 @@ impl DevicePanel {
         cx.notify();
     }
     fn drag_of(&self, track: &str, s: &FxSlot, k: &KnobView, y: f32) -> KnobDrag {
-        KnobDrag { track: track.into(), key: s.key.clone(), plugin: shown_name(s), name: k.name.clone(), id: k.id.clone(), i: k.i, steps: k.steps, v0: k.v, y0: y, v: k.v }
+        KnobDrag { track: track.into(), key: s.key.clone(), plugin: shown_name(s), name: k.name.clone(), id: k.id.clone(), i: k.i, steps: k.steps, v0: k.v, y0: y, v: k.v, rec: false }
     }
     /// The knob goes to `v` (stepped when the parameter has steps): the plug-in plays it now; the project keeps it at the end.
     fn knob_to(&mut self, v: f32, cx: &mut Context<Self>) {
@@ -335,7 +339,31 @@ impl DevicePanel {
             live.plug_params.lock().unwrap().set(&t, &k, i, v as f64);
             let _ = live.client.send(&ClientMsg::Set { track: t, key: k, i: Some(i), id: None, v: v as f64 });
         }
+        self.record_move(v, cx);
         cx.notify();
+    }
+    /// While playing in Touch or Latch the held knob's value goes to the recorder (when the parameter has a lane).
+    fn record_move(&mut self, v: f32, cx: &mut Context<Self>) {
+        let (Some(d), Some(mix)) = (&self.knob, self.mix.clone()) else { return };
+        if d.id.is_empty() { return; }
+        let (t, k, id) = (d.track.clone(), d.key.clone(), d.id.clone());
+        let song = self.doc.read(cx).song.clone();
+        let rec = mix.update(cx, |m, _| m.auto_fx_drag(&song, &t, &k, &id, v as f64));
+        // Whether the knob's latest value went to the recorder (a move after Stop doesn't, so its value is written).
+        if let Some(d) = self.knob.as_mut() { d.rec = rec; }
+        // The pass is recording this knob: the lane lets go of it until the knob is released.
+        if rec {
+            self.hold_lane(&t, &k, &id, true, cx);
+        }
+    }
+    /// The lane lets go of a held knob (or takes it back): the chain goes to the app again without (or with) it.
+    fn hold_lane(&self, track: &str, key: &str, id: &str, hold: bool, cx: &gpui::App) {
+        let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return };
+        let changed = {
+            let mut c = live.chains.lock().unwrap();
+            if hold { c.hold(track, key, id) } else { c.release(track, key, id) }
+        };
+        if changed { let _ = live.resend_chains(&self.doc.read(cx).song); }
     }
     fn knob_move(&mut self, ev: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
         let Some(d) = &self.knob else { return };
@@ -346,9 +374,20 @@ impl DevicePanel {
     fn knob_end(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.knob.take() else { return };
         cx.notify();
-        if d.id.is_empty() || d.v == d.v0 { return; }
+        if !d.id.is_empty() { self.hold_lane(&d.track, &d.key, &d.id, false, cx); }
+        if d.id.is_empty() { return; }
         // On the track the drag started on, even if the selection moved meanwhile.
         let (track, key, id, v) = (d.track.clone(), d.key.clone(), d.id.clone(), d.v as f64);
+        // A pass opened by this drag is closed even when the knob came back to its start value.
+        // While Touch or Latch records, the move is the lane's and the parameter's kept value stays.
+        let mut recorded = d.rec;
+        if let Some(mix) = self.mix.clone() {
+            let song = self.doc.read(cx).song.clone();
+            let rec = mix.update(cx, |m, _| m.auto_fx_drop(&song, &track, &key, &id));
+            crate::mixer::flush_auto(&mix, &self.doc, cx);
+            recorded |= rec.is_some();
+        }
+        if recorded || d.v == d.v0 { return; }
         self.doc.update(cx, |doc, cx| doc.write(&format!("{}: {}", d.plugin, d.name), cx, |e| e.set_fx_param(&track, &key, &id, v, true)));
     }
     fn open_window(&self, track: &str, key: &str, cx: &gpui::App) {
