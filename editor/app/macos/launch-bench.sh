@@ -281,7 +281,7 @@ launch_once() {
   E=$(awk -v s="$start" '/engine in this process/ { printf "%.0f\n", ($1 - s) * 1000; exit }' "$RUN_LOG")
   O=$(awk -v s="$start" '$2 == "opened" { printf "%.0f\n", ($1 - s) * 1000; exit }' "$RUN_LOG")
   local marks
-  marks=$(log show --last 2m--style compact --predicate "subsystem == \"app.togeda.shell\" AND category == \"launch\" AND processID == $APP_PID" 2>/dev/null || true)
+  marks=$(log show --last 2m --style compact --predicate "subsystem == \"app.togeda.shell\" AND category == \"launch\" AND processID == $APP_PID" 2>/dev/null || true)
   MARK_W=$(printf '%s\n' "$marks" | sed -n 's/.*first window \([0-9][0-9]*\) ms.*/\1/p' | head -1)
   MARK_L=$(printf '%s\n' "$marks" | sed -n 's/.*shell launch \([0-9][0-9]*\) ms.*/\1/p' | head -1)
 }
