@@ -9,6 +9,39 @@ fn q(s: &str) -> String {
 }
 fn f(v: &Value, k: &str) -> Option<f64> { v.get(k).and_then(Value::as_f64) }
 
+/// The listed picture rates (timecode.ts RATES): (fps, drop frame).
+const RATES: [(f64, bool); 10] = [(24000.0 / 1001.0, false), (24.0, false), (25.0, false), (30000.0 / 1001.0, false), (30000.0 / 1001.0, true),
+    (30.0, false), (50.0, false), (60000.0 / 1001.0, false), (60000.0 / 1001.0, true), (60.0, false)];
+/// The listed rate nearest to `fps`, keeping drop frame where the rate has it (timecode.ts nearestRate).
+fn nearest_rate(fps: f64, df: bool) -> togeda_video::timecode::Rate {
+    let mut best = RATES[1].0;
+    for (r, _) in RATES { if (r - fps).abs() < (best - fps).abs() - 1e-9 { best = r; } }
+    let n = best.round();
+    togeda_video::timecode::Rate { fps: best, df: df && n % 30.0 == 0.0 && (best - n).abs() > 0.01 }
+}
+
+/// A pin on the picture (comments.ts spotOf): its frame (from the picture's first, and in seconds of the video
+/// file), the picture's timecode there, and the spot as parts of the frame from the top left.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spot { pub frame: i64, pub video_seconds: f64, pub timecode: String, pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub boxed: bool }
+
+pub fn spot_of(s: &Song, a: &Value) -> Option<Spot> {
+    if a["k"] != "time" || a["piece"]["k"] != "spot" { return None; }
+    let v = s.picture.video.as_ref().filter(|v| v.is_object())?;
+    let r = match s.picture.rate.as_ref().and_then(Value::as_array) {
+        Some(x) => nearest_rate(x.first().and_then(Value::as_f64).unwrap_or(24.0), x.get(1).and_then(Value::as_bool).unwrap_or(false)),
+        None => togeda_video::timecode::Rate { fps: RATES[0].0, df: false },
+    };
+    let map = s.tempo.as_ref()?;
+    let sec = map.frame_at(f(a, "s").unwrap_or(0.0)) / s.rate - s.picture.at.max(0.0);
+    let frame = ((sec * r.fps + 1e-6).floor() as i64).max(0);
+    let p = &a["piece"];
+    let (x, y, w, h) = (f(p, "x").unwrap_or(0.0), f(p, "y").unwrap_or(0.0), f(p, "w").unwrap_or(0.0), f(p, "h").unwrap_or(0.0));
+    let tc = togeda_project::edit::js_round(f(v, "tc").unwrap_or(0.0)) as i64;
+    Some(Spot { frame, video_seconds: togeda_project::edit::js_round((frame as f64 + 0.5) / r.fps * 1e4) / 1e4,
+        timecode: togeda_video::timecode::frames_to_tc(tc + frame, r), x, y, w, h, boxed: w > 0.0 || h > 0.0 })
+}
+
 struct Where { track: Option<String>, from: Option<String>, to: Option<String>, text: String }
 
 fn where_(s: &Song, a: &Value) -> Where {
@@ -58,8 +91,13 @@ fn piece_of(s: &Song, a: &Value) -> Option<(String, String)> {
             format!("togeda notes . #{cid} --ids {}", have.join(","))));
     }
     if k == "spot" {
-        // TODO: the picture's frame and timecode (spotOf needs the video's rate).
-        return Some(("a spot on the picture (no picture now)".into(), "togeda comments . --frames <dir> (that frame with the pin drawn on it)".into()));
+        let pct = |v: f64| format!("{}%", togeda_project::edit::js_round(v * 100.0));
+        let what = match spot_of(s, a) {
+            None => "a spot on the picture (no picture now)".to_string(),
+            Some(sp) if sp.boxed => format!("a box on the picture at {}: {} to {} across, {} to {} down", sp.timecode, pct(sp.x), pct(sp.x + sp.w), pct(sp.y), pct(sp.y + sp.h)),
+            Some(sp) => format!("a spot on the picture at {}: {} across, {} down", sp.timecode, pct(sp.x), pct(sp.y)),
+        };
+        return Some((what, "togeda comments . --frames <dir> (that frame with the pin drawn on it)".into()));
     }
     let track = if a["k"] == "time" { a["track"].as_str() } else if k == "slot" { p["track"].as_str() } else { None };
     let t = track.and_then(|id| track_by_id(s, id).or(if id == "master" { s.main.as_ref() } else { None }));
@@ -89,6 +127,28 @@ fn piece_of(s: &Song, a: &Value) -> Option<(String, String)> {
 }
 fn nonempty(x: Option<&str>) -> Option<String> { x.filter(|s| !s.is_empty()).map(str::to_string) }
 
+/// A comment's anchor where it is now: a comment on a time moves with Delete Time, Insert Silence, tempo changes
+/// and Conform.
+fn shifted(s: &Song, id: &str, a: &Value) -> Value {
+    let d = if a["k"] == "time" { s.shifts.get(id).copied().unwrap_or(0.0) } else { 0.0 };
+    let mut anchor = a.clone();
+    if d != 0.0 && anchor["k"] == "time" {
+        anchor["s"] = Value::from(f(a, "s").unwrap_or(0.0) + d);
+        if let Some(e) = f(a, "e") { anchor["e"] = Value::from(e + d); }
+    }
+    anchor
+}
+
+/// The comments with a pin on the picture, oldest first (open ones unless `all`): id, words, pin.
+pub fn pins(s: &Song, doc: Option<&loro::LoroDoc>, all: bool) -> Vec<(String, String, Spot)> {
+    let mut out: Vec<(f64, (String, String, Spot))> = doc.map(read_comments).unwrap_or_default().into_iter()
+        .filter(|r| all || !r.resolved.as_ref().is_some_and(|x| !x.is_null()))
+        .filter_map(|r| spot_of(s, &shifted(s, &r.id, &r.anchor)).map(|sp| (r.at, (r.id.clone(), r.body.clone(), sp))))
+        .collect();
+    out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    out.into_iter().map(|x| x.1).collect()
+}
+
 /// The comments, oldest first; open ones only unless `all`; `for_name`: only those that @mention it.
 pub fn list_comments(s: &Song, doc: Option<&loro::LoroDoc>, all: bool, for_name: Option<&str>) -> J {
     let threads = doc.map(read_comments).unwrap_or_default();
@@ -108,17 +168,16 @@ pub fn list_comments(s: &Song, doc: Option<&loro::LoroDoc>, all: bool, for_name:
             let has = |b: &str| { let b = b.to_lowercase(); b.match_indices(&needle).any(|(i, _)| !b[i + needle.len()..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_')) };
             if !std::iter::once(r.body.as_str()).chain(r.replies.iter().map(|x| x.body.as_str())).any(has) { continue; }
         }
-        // A comment on a time moves with Delete Time, Insert Silence, tempo changes and Conform.
-        let d = if r.anchor["k"] == "time" { s.shifts.get(&r.id).copied().unwrap_or(0.0) } else { 0.0 };
-        let mut anchor = r.anchor.clone();
-        if d != 0.0 && anchor["k"] == "time" {
-            anchor["s"] = Value::from(f(&r.anchor, "s").unwrap_or(0.0) + d);
-            if let Some(e) = f(&r.anchor, "e") { anchor["e"] = Value::from(e + d); }
-        }
+        let anchor = shifted(s, &r.id, &r.anchor);
         let w = where_(s, &anchor);
         let mut o = vec![("id", J::Str(r.id.clone())), ("author", J::Str(r.author.clone())), ("at", n(r.at)), ("body", J::Str(r.body.clone())),
             ("where", obj(vec![("track", w.track.map_or(J::Null, J::Str)), ("from", w.from.map_or(J::Null, J::Str)), ("to", w.to.map_or(J::Null, J::Str)), ("text", J::Str(w.text))]))];
         if let Some((piece, read)) = piece_of(s, &anchor) { o.push(("piece", J::Str(piece))); o.push(("read", J::Str(read))); }
+        // (a cut list's layers under the pin, `under`, aren't read here: cut lists aren't in the Rust CLI yet)
+        if let Some(sp) = spot_of(s, &anchor) {
+            o.push(("spot", obj(vec![("frame", n(sp.frame as f64)), ("videoSeconds", n(sp.video_seconds)), ("timecode", J::Str(sp.timecode)),
+                ("x", n(sp.x)), ("y", n(sp.y)), ("w", n(sp.w)), ("h", n(sp.h)), ("box", J::Bool(sp.boxed))])));
+        }
         if r.heard.as_ref().and_then(|h| h.as_array()).is_some_and(|h| !h.is_empty()) { o.push(("heard", J::Str(format!("togeda diff . --comment {}", r.id)))); }
         o.push(("resolved", J::Bool(resolved)));
         if r.suggest { o.push(("suggestion", J::Bool(true))); }

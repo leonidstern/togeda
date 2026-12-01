@@ -25,6 +25,8 @@ file ──FrameSource──▶ decoder thread ──▶ ring of N decoded frame
   `fake::read_number` reads it back from pixels. An optional delay stands in for a slow decoder, and a `Probe` records
   which thread decoded what.
 - `AvSource` (src/av.rs + src/shim/av_shim.m, macOS): see below.
+- `pin` (src/pin.rs): a comment's pin drawn on a frame (ring or box in the accent) and `fit` (scale down to a
+  side), for `togeda comments --frames`; `write_jpeg` (macOS, ImageIO in the shim) writes the still.
 - App side (`crates/app/src/picture.rs`): `mount(cx, source, offset_secs) -> Entity<PictureView>`; the app calls
   `set_position(pos_secs, playing, cx)` with the engine position (`nativeState` pos / rate, about 20 Hz). The view asks for
   a new frame next paint while the decoder is behind. `offset_secs` is where the picture's first frame sits on the
