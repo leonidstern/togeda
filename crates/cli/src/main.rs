@@ -186,6 +186,7 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     let dry = flag("--dry-run");
     JSON_OUT.store(as_json, Ordering::Relaxed);
     let icon = ops_alt::take_icon(&mut argv)?;
+    frames::DRY.store(dry, Ordering::Relaxed);
     let Some(cmd) = argv.first().cloned() else { return Ok(help(&[])) };
     let rest: Vec<String> = argv[1..].to_vec();
     let wrap = |v: J, chg: Option<&Vec<Change>>| -> String {
@@ -195,7 +196,7 @@ fn run(mut argv: Vec<String>) -> Result<String> {
             if dry { o.push(("dryRun", J::Bool(true))); }
             return obj(o).compact();
         }
-        if dry { return match chg { Some(c) if !c.is_empty() => format!("would change:\n{}", c.iter().map(change_line).collect::<Vec<_>>().join("\n")), _ => "would change nothing".into() }; }
+        if dry { if let Some(c) = chg.filter(|c| !c.is_empty()) { return format!("would change:\n{}", c.iter().map(change_line).collect::<Vec<_>>().join("\n")); } if chg.is_some() { return "would change nothing".into(); } }
         Out::Json(v.clone()).plain_of(&v)
     };
     if cmd == "help" { return Ok(help(&rest)); }
@@ -221,7 +222,8 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     let path = a.pos.remove(0);
     let file = song_file_of(&path)?;
     let _run = if op.write { Some(run_lock(&file)?) } else { None };
-    let mut o = open(&path)?;
+    // The process ends after this command: leave the opened project to the OS instead of freeing it piece by piece.
+    let mut o = std::mem::ManuallyDrop::new(open(&path)?);
     o.agent = agent.clone();
     o.what = what_of(&cmd, &rest.iter().filter(|x| **x != path).cloned().collect::<Vec<_>>());
     o.ed.doc.set_record_timestamp(true);
@@ -289,7 +291,8 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
     let lines: Vec<String> = body.split('\n').map(|l| l.trim().to_string()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
     let file = song_file_of(&path)?;
     let _run = run_lock(&file)?;
-    let mut o = open(&path)?;
+    // The process ends after this command: leave the opened project to the OS instead of freeing it piece by piece.
+    let mut o = std::mem::ManuallyDrop::new(open(&path)?);
     o.agent = agent.to_string();
     o.what = if lines.len() == 1 { lines[0].clone() } else { format!("batch of {}", lines.len()) };
     let said: Vec<String> = lines.iter().map(|l| { let w = words(l); what_of(w.first().map_or("", |x| x), w.get(1..).unwrap_or(&[])) }).collect();

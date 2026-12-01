@@ -27,7 +27,7 @@ pub fn from_project(p: &Project, rate: f64, frames_of: &dyn Fn(&str) -> Option<f
             let midi = t.midi;
             let n = js_round(c.len_beats * if midi { mfpb } else { fpb });
             if let Some(h) = &c.hash {
-                if let Some(f) = frames_of(h) { files.insert(h.clone(), f); }
+                if !files.contains_key(h) { if let Some(f) = frames_of(h) { files.insert(h.clone(), f); } }
             }
             clips.push(ClipIn {
                 id: c.id.clone(),

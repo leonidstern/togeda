@@ -1,6 +1,8 @@
 #include "daw/export.h"
 #if defined(__aarch64__)
 #include <arm_neon.h>
+#elif defined(__SSE__)
+#include <xmmintrin.h>
 #endif
 
 #include <algorithm>
@@ -171,70 +173,84 @@ LoudnessMeter::LoudnessMeter(int rate) : step_(std::max(1, rate / 10)) {
     histPos_ = 0;
 }
 
+namespace {
+
+// One channel's piece of n frames, shared by both meters: the sample peak sp and true peak tp (taps by tap then
+// phase, history twice over, newest first from pos), and the K-weighted squares into out. State lives in locals.
+// Forced inline: clang left it a call and the meter slowed from 2.4 to 3.7 us.
+#if defined(_MSC_VER)
+__forceinline
+#else
+__attribute__((always_inline)) inline
+#endif
+void channelPiece(const float* x, int n, float* hc, int& posRef, const float* taps, float& spRef, float& tpRef,
+                  KBiquad& shelf, KBiquad& highpass, int ch, double* out) DAW_NONBLOCKING {
+    constexpr int kTaps = kTruePeakTaps;
+    int pos = posRef;
+    float sp = spRef;
+#if defined(__aarch64__)
+    float32x4_t tp = vdupq_n_f32(tpRef);
+#else
+    float tp = tpRef;
+#endif
+    for (int i = 0; i < n; ++i) {
+        pos = pos == 0 ? kTaps - 1 : pos - 1;  // the newest sample sits first
+        sp = std::max(sp, std::fabs(x[i]));
+        float* h = hc + pos;
+        h[0] = x[i];
+        h[kTaps] = x[i];
+#if defined(__aarch64__)
+        float32x4_t acc = vdupq_n_f32(0.0f);
+        for (int k = 0; k < kTaps; ++k) acc = vaddq_f32(acc, vmulq_f32(vld1q_f32(taps + k * 4), vdupq_n_f32(h[k])));
+        tp = vmaxnmq_f32(tp, vabsq_f32(acc));  // a NaN never becomes the peak, as std::max(peak, y) keeps the peak
+#else
+        float y[4] = {0, 0, 0, 0};
+        for (int k = 0; k < kTaps; ++k) {
+            const float v = h[k];
+            for (int p = 0; p < 4; ++p) y[p] += taps[k * 4 + p] * v;
+        }
+        for (int p = 0; p < 4; ++p) tp = std::max(tp, std::fabs(y[p]));
+#endif
+    }
+    spRef = sp;
+#if defined(__aarch64__)
+    tpRef = vmaxnmvq_f32(tp);
+#else
+    tpRef = tp;
+#endif
+    posRef = pos;
+    // K-weighting: the two biquads, their state in locals.
+    double s1 = shelf.z1[ch], s2 = shelf.z2[ch], h1 = highpass.z1[ch], h2 = highpass.z2[ch];
+    const double sb0 = shelf.b0, sb1 = shelf.b1, sb2 = shelf.b2, sa1 = shelf.a1, sa2 = shelf.a2;
+    const double hb0 = highpass.b0, hb1 = highpass.b1, hb2 = highpass.b2, ha1 = highpass.a1, ha2 = highpass.a2;
+    for (int i = 0; i < n; ++i) {
+        const double xi = x[i];
+        const double y1 = sb0 * xi + s1;
+        s1 = sb1 * xi - sa1 * y1 + s2;
+        s2 = sb2 * xi - sa2 * y1;
+        const double y2 = hb0 * y1 + h1;
+        h1 = hb1 * y1 - ha1 * y2 + h2;
+        h2 = hb2 * y1 - ha2 * y2;
+        out[i] = y2 * y2;
+    }
+    shelf.z1[ch] = s1, shelf.z2[ch] = s2, highpass.z1[ch] = h1, highpass.z2[ch] = h2;
+}
+
+}  // namespace
+
 void LoudnessMeter::add(const float* l, const float* r, int frames) {
     // In pieces of up to kPiece frames: each channel's true peak and K-weighted squares in their own
     // straight loops (state in locals), then the squares summed in the same order as before.
     constexpr int kPiece = 512;
     double sq[2][kPiece];
     float* const hist[2] = {hist_.data(), hist_.data() + 2 * kTaps};
-    const float* const taps = taps_.data();
     const float* const in[2] = {l, r};
     for (int done = 0; done < frames; done += kPiece) {
         const int n = std::min(kPiece, frames - done);
-        const int pos0 = histPos_;
-        for (int ch = 0; ch < 2; ++ch) {
-            const float* x = in[ch] + done;
-            float* hc = hist[ch];
-            int pos = pos0;
-            float sp = samplePeak_;
-#if defined(__aarch64__)
-            float32x4_t tp = vdupq_n_f32(truePeak_);
-#else
-            float tp = truePeak_;
-#endif
-            for (int i = 0; i < n; ++i) {
-                pos = pos == 0 ? kTaps - 1 : pos - 1;  // the newest sample sits first
-                sp = std::max(sp, std::fabs(x[i]));
-                float* h = hc + pos;
-                h[0] = x[i];
-                h[kTaps] = x[i];
-#if defined(__aarch64__)
-                float32x4_t acc = vdupq_n_f32(0.0f);
-                for (int k = 0; k < kTaps; ++k) acc = vaddq_f32(acc, vmulq_f32(vld1q_f32(taps + k * 4), vdupq_n_f32(h[k])));
-                tp = vmaxnmq_f32(tp, vabsq_f32(acc));  // a NaN never becomes the peak, as std::max(peak, y) keeps the peak
-#else
-                float y[4] = {0, 0, 0, 0};
-                for (int k = 0; k < kTaps; ++k) {
-                    const float v = h[k];
-                    for (int p = 0; p < 4; ++p) y[p] += taps[k * 4 + p] * v;
-                }
-                for (int p = 0; p < 4; ++p) tp = std::max(tp, std::fabs(y[p]));
-#endif
-            }
-            samplePeak_ = sp;
-#if defined(__aarch64__)
-            truePeak_ = vmaxnmvq_f32(tp);
-#else
-            truePeak_ = tp;
-#endif
-            if (ch == 1) histPos_ = pos;
-            // K-weighting: the two biquads, their state in locals.
-            double s1 = shelf_.z1[ch], s2 = shelf_.z2[ch], h1 = highpass_.z1[ch], h2 = highpass_.z2[ch];
-            const double sb0 = shelf_.b0, sb1 = shelf_.b1, sb2 = shelf_.b2, sa1 = shelf_.a1, sa2 = shelf_.a2;
-            const double hb0 = highpass_.b0, hb1 = highpass_.b1, hb2 = highpass_.b2, ha1 = highpass_.a1, ha2 = highpass_.a2;
-            double* out = sq[ch];
-            for (int i = 0; i < n; ++i) {
-                const double xi = x[i];
-                const double y1 = sb0 * xi + s1;
-                s1 = sb1 * xi - sa1 * y1 + s2;
-                s2 = sb2 * xi - sa2 * y1;
-                const double y2 = hb0 * y1 + h1;
-                h1 = hb1 * y1 - ha1 * y2 + h2;
-                h2 = hb2 * y1 - ha2 * y2;
-                out[i] = y2 * y2;
-            }
-            shelf_.z1[ch] = s1, shelf_.z2[ch] = s2, highpass_.z1[ch] = h1, highpass_.z2[ch] = h2;
-        }
+        int pos[2] = {histPos_, histPos_};
+        for (int ch = 0; ch < 2; ++ch)
+            channelPiece(in[ch] + done, n, hist[ch], pos[ch], taps_.data(), samplePeak_, truePeak_, shelf_, highpass_, ch, sq[ch]);
+        histPos_ = pos[1];
         double acc = acc_;
         int filled = filled_;
         for (int i = 0; i < n; ++i) {
@@ -342,8 +358,11 @@ double LoudnessMeter::samplePeakDb() const {
 
 LiveLoudness::LiveLoudness(int rate) : step_(std::max(1, rate / 10)) {
     kWeighting(rate, shelf_, highpass_);
-    taps_ = truePeakTaps();
-    hist_.assign(2 * kTruePeakTaps, 0.0f);
+    const std::vector<float> t = truePeakTaps();
+    taps_.assign(std::size_t(4 * kTruePeakTaps), 0.0f);  // by tap then phase, as LoudnessMeter
+    for (int p = 0; p < 4; ++p)
+        for (int k = 0; k < kTruePeakTaps; ++k) taps_[std::size_t(k * 4 + p)] = t[std::size_t(p * kTruePeakTaps + k)];
+    hist_.assign(2 * 2 * kTruePeakTaps, 0.0f);  // each channel twice over
     clear();
 }
 
@@ -368,24 +387,26 @@ double LiveLoudness::truePeakDb() const DAW_NONBLOCKING {
 }
 
 void LiveLoudness::add(const float* l, const float* r, int frames) DAW_NONBLOCKING {
-    constexpr int kTaps = kTruePeakTaps;
-    for (int i = 0; i < frames; ++i) {
-        const float x[2] = {l[i], r[i]};
-        histPos_ = (histPos_ + 1) % kTaps;
-        for (int ch = 0; ch < 2; ++ch) {
-            truePeak_ = std::max(truePeak_, std::fabs(x[ch]));
-            float* h = &hist_[std::size_t(ch * kTaps)];
-            h[histPos_] = x[ch];
-            for (int p = 0; p < 4; ++p) {
-                const float* t = &taps_[std::size_t(p * kTaps)];
-                float y = 0;
-                for (int k = 0; k < kTaps; ++k) y += t[k] * h[(histPos_ - k + kTaps) % kTaps];
-                truePeak_ = std::max(truePeak_, std::fabs(y));
-            }
-            const double k = highpass_.run(ch, shelf_.run(ch, x[ch]));
-            acc_ += k * k;
+    // Same layout as LoudnessMeter::add; cut at each 100 ms step so step() runs at the same frame as ever.
+    constexpr int kPiece = 512;
+    double sq[2][kPiece];
+    float* const hist[2] = {hist_.data(), hist_.data() + 2 * kTruePeakTaps};
+    const float* const in[2] = {l, r};
+    for (int done = 0; done < frames;) {
+        const int n = std::min({kPiece, frames - done, step_ - filled_});
+        int pos[2] = {histPos_, histPos_};
+        float sp = 0;  // the sample peak joins the one true peak below
+        for (int ch = 0; ch < 2; ++ch)
+            channelPiece(in[ch] + done, n, hist[ch], pos[ch], taps_.data(), sp, truePeak_, shelf_, highpass_, ch, sq[ch]);
+        truePeak_ = std::max(truePeak_, sp);
+        histPos_ = pos[1];
+        for (int i = 0; i < n; ++i) {
+            acc_ += sq[0][i];
+            acc_ += sq[1][i];
         }
-        if (++filled_ == step_) step();
+        filled_ += n;
+        done += n;
+        if (filled_ == step_) step();
     }
 }
 
@@ -435,8 +456,8 @@ namespace {
 // Player's ext layout for one block of at most kMaxBlock frames at `pos`:
 // left at ext[t], right at ext[t] + kMaxBlock. Fills buf (tracks + 1 blocks,
 // the last for the master) and ptrs; returns the master's block or null.
-const float* printBlock(const Prints& p, std::size_t tracks, int64_t pos, int frames, std::vector<float>& buf,
-                        std::vector<const float*>& ptrs) {
+const float* printBlock(const Prints& p, const Snapshot& view, std::size_t tracks, int64_t pos, int frames,
+                        std::vector<float>& buf, std::vector<const float*>& ptrs) {
     constexpr int B = Player::kMaxBlock;
     buf.resize((tracks + 1) * 2 * B);
     ptrs.assign(tracks, nullptr);
@@ -447,7 +468,7 @@ const float* printBlock(const Prints& p, std::size_t tracks, int64_t pos, int fr
         std::copy(src + p.frames + k, src + p.frames + k + frames, dst + B);
     };
     for (std::size_t t = 0; t < tracks && t < p.tracks.size(); ++t) {
-        if (!p.tracks[t]) continue;
+        if (!p.tracks[t] || (t < view.tracks.size() && view.tracks[t].mute)) continue;  // a muted track is silent
         float* dst = buf.data() + t * 2 * B;
         copy(p.tracks[t], dst);
         ptrs[t] = dst;
@@ -469,7 +490,7 @@ int Exporter::render(float* l, float* r, int frames, const Prints* prints) {
     for (int done = 0; done < n; done += Player::kMaxBlock) {
         const int m = std::min(Player::kMaxBlock, n - done);
         const float* mext = nullptr;
-        if (prints) mext = printBlock(*prints, view_.tracks.size(), transport_.position, m, ext_, ext);
+        if (prints) mext = printBlock(*prints, view_, view_.tracks.size(), transport_.position, m, ext_, ext);
         player_.process(view_, transport_, l + done, channels_ == 2 ? r + done : scratch, m,
                         peaks_.data(), master, prints ? ext.data() : nullptr, -1, nullptr,
                         master_ ? mext : nullptr);
@@ -489,11 +510,11 @@ std::vector<int> printLevels(const Snapshot& view) {
 
 void printInput(const Snapshot& view, int track, int64_t pos, float* l, float* r, int frames, const Prints* prints,
                 RouteBuffers& rb) {
-    std::vector<float> buf;
-    std::vector<const float*> ext;
+    thread_local std::vector<float> buf;  // reused between calls
+    thread_local std::vector<const float*> ext;
     for (int done = 0; done < frames; done += Player::kMaxBlock) {
         const int m = std::min(Player::kMaxBlock, frames - done);
-        if (prints) printBlock(*prints, view.tracks.size(), pos + done, m, buf, ext);
+        if (prints) printBlock(*prints, view, view.tracks.size(), pos + done, m, buf, ext);
         const float* const* e = prints ? ext.data() : nullptr;
         if (track < 0) Player::renderMix(view, pos + done, l + done, r + done, m, rb, e);
         else Player::renderInput(view, track, pos + done, l + done, r + done, m, rb, e);
@@ -648,6 +669,35 @@ int Resampler::process(const float* l, const float* r, int frames, float* ol, fl
 
 int Resampler::flush(float* ol, float* or_, int room) { return produce(ol, or_, room, true); }
 
+namespace {
+
+// sum of h[k] * v[k] over taps taps as four running sums, lane j taking k = j mod 4, joined (a0 + a1) + (a2 + a3).
+// Separate multiply and add (no fused), so every path gives the same bits.
+inline float dot4(const float* h, const float* v, int taps) {
+#if defined(__aarch64__)
+    float32x4_t a = vdupq_n_f32(0.0f);
+    for (int k = 0; k < taps; k += 4) a = vaddq_f32(a, vmulq_f32(vld1q_f32(h + k), vld1q_f32(v + k)));
+    return (vgetq_lane_f32(a, 0) + vgetq_lane_f32(a, 1)) + (vgetq_lane_f32(a, 2) + vgetq_lane_f32(a, 3));
+#elif defined(__SSE__)
+    __m128 a = _mm_setzero_ps();
+    for (int k = 0; k < taps; k += 4) a = _mm_add_ps(a, _mm_mul_ps(_mm_loadu_ps(h + k), _mm_loadu_ps(v + k)));
+    alignas(16) float l[4];
+    _mm_store_ps(l, a);
+    return (l[0] + l[1]) + (l[2] + l[3]);
+#else
+    float a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+    for (int k = 0; k < taps; k += 4) {
+        a0 += h[k] * v[k];
+        a1 += h[k + 1] * v[k + 1];
+        a2 += h[k + 2] * v[k + 2];
+        a3 += h[k + 3] * v[k + 3];
+    }
+    return (a0 + a1) + (a2 + a3);
+#endif
+}
+
+}  // namespace
+
 int Resampler::produce(float* ol, float* or_, int room, bool end) {
     // y[n] = sum_k taps[p][k] x[b - K/2 + 1 + k], b = floor(n * down / up),
     // p = n * down mod up; inputs past the end are silence.
@@ -661,16 +711,8 @@ int Resampler::produce(float* ol, float* or_, int room, bool end) {
             const std::vector<float>& x = buf_[ch];
             float acc;
             if (first >= base_ && last < inCount_) {
-                // Four running sums, so the compiler can overlap (and vectorize) them.
-                const float* v = x.data() + (first - base_);
-                float a0 = 0, a1 = 0, a2 = 0, a3 = 0;
-                for (int k = 0; k < kTaps; k += 4) {
-                    a0 += h[k] * v[k];
-                    a1 += h[k + 1] * v[k + 1];
-                    a2 += h[k + 2] * v[k + 2];
-                    a3 += h[k + 3] * v[k + 3];
-                }
-                acc = (a0 + a1) + (a2 + a3);
+                // Four running sums (lane j adds taps k = j mod 4), then (a0 + a1) + (a2 + a3).
+                acc = dot4(h, x.data() + (first - base_), kTaps);
             } else {
                 acc = 0;
                 for (int k = 0; k < kTaps; ++k) {

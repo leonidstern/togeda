@@ -33,14 +33,15 @@ struct Part {
     env_key: String, env_pts: Vec<(f64, f64)>,
 }
 
-struct Sources<'a> { files: &'a HashMap<String, f64>, ids: Vec<String> }
+struct Sources<'a> { files: &'a HashMap<String, f64>, ids: Vec<String>, at: HashMap<&'a str, i32> }
 impl Sources<'_> {
     /// The engine source of a file: ids in the order files are first met; -1 for a file not known.
     fn source(&mut self, key: Option<&str>) -> i32 {
         let Some(k) = key else { return -1 };
-        if !self.files.get(k).is_some_and(|f| *f != 0.0) { return -1; }
-        if let Some(i) = self.ids.iter().position(|x| x == k) { return i as i32; }
-        self.ids.push(k.to_string());
+        let Some((k, _)) = self.files.get_key_value(k).filter(|(_, f)| **f != 0.0) else { return -1 };
+        if let Some(i) = self.at.get(k.as_str()) { return *i; }
+        self.ids.push(k.clone());
+        self.at.insert(k.as_str(), self.ids.len() as i32 - 1);
         self.ids.len() as i32 - 1
     }
 }
@@ -97,7 +98,7 @@ pub fn build(inp: &SnapshotInput) -> Built {
     }
 
     // Clips.
-    let mut src = Sources { files: &inp.files, ids: vec![] };
+    let mut src = Sources { files: &inp.files, ids: vec![], at: HashMap::new() };
     let off: std::collections::HashSet<&str> = inp.tracks.iter().filter(|t| t.off).map(|t| t.id.as_str()).collect();
     let mut pieces: Vec<Part> = vec![];
     let note_seed = inp.note_seed;
@@ -159,7 +160,8 @@ pub fn build(inp: &SnapshotInput) -> Built {
             Some(f) => (js_round((o + f.0) - o), js_round((o + c.span.n) - (o + c.span.n - f.1))),
             None => (0.0, 0.0),
         };
-        let env_key = format!("{}|{}|{:?}", key.unwrap_or("null"), js_round(start - so), c.gp);
+        // Only a clip with a gain line has one to share.
+        let env_key = if c.gp.is_empty() { String::new() } else { format!("{}|{}|{:?}", key.unwrap_or("null"), js_round(start - so), c.gp) };
         let env_pts: Vec<(f64, f64)> = c.gp.iter().map(|g| (start + g.0 - so, g.1)).collect();
         let key_frames = key.and_then(|k| inp.files.get(k)).copied().filter(|f| *f != 0.0).unwrap_or(f64::INFINITY);
         // Frames a launched Session clip takes over are left out, with declicks on the new edges.

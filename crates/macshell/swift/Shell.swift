@@ -54,6 +54,7 @@ private func addMethod(_ cls: AnyClass, _ sel: Selector, _ imp: IMP, _ types: St
 /// still current). As App.mm's applicationWillFinishLaunching: and applicationDidFinishLaunching: did.
 @_cdecl("togeda_shell_launch")
 public func togeda_shell_launch() {
+    shellLaunchMarks()  // Marks.swift: "shell launch", then "first window"
     // Opened at login: the app waits with no window (App.mm launchedAtLogin).
     if let e = NSAppleEventManager.shared().currentAppleEvent {
         Shell.launchedAtLogin = e.eventID == kAEOpenApplication
@@ -240,11 +241,13 @@ public func togeda_shell_start_watchdog(_ dataDir: UnsafePointer<CChar>?, _ seco
     if !watchTimers.isEmpty { return }
     let log = (str(dataDir) as NSString).appendingPathComponent("hangs.log")
     let beat = DispatchSource.makeTimerSource(queue: .main)
-    beat.schedule(deadline: .now(), repeating: .milliseconds(250), leeway: .milliseconds(50))
+    // Once a second with room to wait is enough to tell a hang of several seconds, and wakes the main thread a
+    // quarter as often as the 250 ms beat did (Apple's energy guide: few timers, with leeway).
+    beat.schedule(deadline: .now(), repeating: .seconds(1), leeway: .milliseconds(250))
     beat.setEventHandler { mainBeat = DispatchTime.now().uptimeNanoseconds }
     beat.resume()
     let watch = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-    watch.schedule(deadline: .now() + 1, repeating: .seconds(1), leeway: .milliseconds(100))
+    watch.schedule(deadline: .now() + 2, repeating: .seconds(1), leeway: .milliseconds(250))
     var hung = false
     watch.setEventHandler {
         let last = mainBeat

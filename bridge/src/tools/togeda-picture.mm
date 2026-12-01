@@ -80,13 +80,19 @@ double startTimecode(AVAsset* asset, double fps) {
     return secs;
 }
 
-// A still at `t` seconds, 640 px wide, as a JPEG.
-bool still(AVAsset* asset, double t, NSString* path) {
+// One image generator for a run of stills at most `maxPx` a side (a new one per still set the decoder up again each
+// time); `after`: how far past the time asked the frame may be.
+AVAssetImageGenerator* stillsOf(AVAsset* asset, double maxPx, CMTime after) {
     AVAssetImageGenerator* g = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
     g.appliesPreferredTrackTransform = YES;
-    g.maximumSize = CGSizeMake(640, 640);
+    g.maximumSize = CGSizeMake(maxPx, maxPx);
     g.requestedTimeToleranceBefore = kCMTimeZero;
-    g.requestedTimeToleranceAfter = CMTimeMakeWithSeconds(0.1, 600);
+    g.requestedTimeToleranceAfter = after;
+    return g;
+}
+
+// A still at `t` seconds, 640 px wide (stillsOf(asset, 640, a tenth of a second)), as a JPEG.
+bool still(AVAssetImageGenerator* g, double t, NSString* path) {
     NSError* err = nil;
     CGImageRef img = [g copyCGImageAtTime:CMTimeMakeWithSeconds(t, 600) actualTime:nil error:&err];
     if (!img) return false;
@@ -103,12 +109,7 @@ bool still(AVAsset* asset, double t, NSString* path) {
 
 // A still at `t` with a comment's pin drawn on it (Leo 2026-11-29, pins on the picture): a box, or a ring for a
 // point, at x, y, w, h (parts of the picture, from the top left), so an agent sees the spot a comment means.
-bool pinned(AVAsset* asset, double t, double x, double y, double w, double h, NSString* path) {
-    AVAssetImageGenerator* g = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
-    g.appliesPreferredTrackTransform = YES;
-    g.maximumSize = CGSizeMake(1280, 1280);
-    g.requestedTimeToleranceBefore = kCMTimeZero;
-    g.requestedTimeToleranceAfter = kCMTimeZero;
+bool pinned(AVAssetImageGenerator* g, double t, double x, double y, double w, double h, NSString* path) {
     NSError* err = nil;
     CGImageRef img = [g copyCGImageAtTime:CMTimeMakeWithSeconds(t, 600) actualTime:nil error:&err];
     if (!img) return false;
@@ -425,9 +426,10 @@ int main(int argc, char** argv) {
         }
         if (!pins.empty()) {
             std::string made;
+            AVAssetImageGenerator* gen = stillsOf(asset, 1280, kCMTimeZero);
             for (const Pin& p : pins) {
                 [NSFileManager.defaultManager createDirectoryAtPath:p.path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-                if (pinned(asset, p.t, p.x, p.y, p.w, p.h, p.path)) made += (made.empty() ? "\"" : ",\"") + esc(p.path.UTF8String) + "\"";
+                if (pinned(gen, p.t, p.x, p.y, p.w, p.h, p.path)) made += (made.empty() ? "\"" : ",\"") + esc(p.path.UTF8String) + "\"";
             }
             std::printf("{\"pins\":[%s]}\n", made.c_str());
             return 0;
@@ -458,9 +460,12 @@ int main(int argc, char** argv) {
             // The opening frame, and one just after each cut: what each shot shows.
             std::vector<double> when = {0.04};
             for (double t : at) when.push_back(t + 0.1);
+            AVAssetImageGenerator* gen = stillsOf(asset, 640, CMTimeMakeWithSeconds(0.1, 600));
             for (size_t i = 0; i < when.size(); ++i) {
+              @autoreleasepool {
                 NSString* p = [frames stringByAppendingPathComponent:[NSString stringWithFormat:@"shot-%02zu-%07.2fs.jpg", i, when[i]]];
-                if (still(asset, std::min(when[i], std::max(0.0, dur - 0.05)), p)) shots += (shots.empty() ? "\"" : ",\"") + esc(p.UTF8String) + "\"";
+                if (still(gen, std::min(when[i], std::max(0.0, dur - 0.05)), p)) shots += (shots.empty() ? "\"" : ",\"") + esc(p.UTF8String) + "\"";
+              }
             }
         }
         std::printf("{\"name\":\"%s\",\"size\":%llu,\"w\":%d,\"h\":%d,\"fps\":%.3f,\"dur\":%.3f,\"tc\":%.3f,\"cuts\":[%s],\"frames\":[%s]}\n",
