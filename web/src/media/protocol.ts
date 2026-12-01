@@ -1,6 +1,6 @@
-// Messages between the main thread (index.ts) and the media worker.
+// What the page asks the app's media store (./app.ts, bridge core/MediaStore.h).
 
-/** What the media worker knows about one source, by hash. */
+/** What the app knows about one source, by hash. */
 export interface Meta {
   hash: string;
   name: string;
@@ -47,21 +47,3 @@ export type Request =
 /** A Request without its id (the pipeline adds it). */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type RequestBody = DistributiveOmit<Request, "id">;
-
-export type Reply =
-  | { id: number; progress: { phase: "hash" | "decode"; done: number } }
-  | { id: number; error: string }
-  | {
-      id: number;
-      result:
-        | { meta: Meta; persistent: boolean }
-        | PcmResult
-        | Uint8Array
-        | Float32Array
-        | Calibration
-        | Meta
-        | Blob
-        | boolean
-        | string
-        | null;
-    };

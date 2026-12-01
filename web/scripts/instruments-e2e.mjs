@@ -1,44 +1,23 @@
-// Instruments on MIDI tracks end to end (Leo 2026-11-28, "it should be just instrument on track"): arrange.html
-// in headless Chromium, the relay, and daw-bridge-headless with its test plug-ins (Test Synth: a square wave
+// Instruments on MIDI tracks end to end (Leo 2026-11-28, "it should be just instrument on track"): the Togeda window
+// harness (window-harness.mjs: daw-bridge-headless as the app, with its test plug-ins: Test Synth, a square wave
 // per held note). The picker offers the instrument on a MIDI track (first, ahead of effects) and not on an
 // audio track; the notes reach it as note on/off with the audio blocks: playing, the track sounds through
 // the instrument (not the test tone), and a printed export has the square wave where the notes are and
-// silence where none.
-// Usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=build-bridge/daw-bridge-headless \
-//        node web/scripts/instruments-e2e.mjs http://localhost:4173/
+// silence where none (the app renders it into Bounced Files; read here in Node).
+// Usage: BRIDGE_BIN=build-bridge/daw-bridge-headless node web/scripts/instruments-e2e.mjs
 
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { chromium } from "./app/playwright.mjs";
+import { startWindow, sleep } from "./window-harness.mjs";
 
-const APP = process.argv[2];
-const { RELAY_BIN, BRIDGE_BIN } = process.env;
-if (!APP || !RELAY_BIN || !BRIDGE_BIN) throw new Error("usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=... instruments-e2e.mjs <app url>");
-const PORT = process.env.RELAY_PORT ?? "8094";
-const CODE = "135791";
 let failed = 0;
 const ok = (name, cond, detail = "") => {
   if (!cond) failed++;
   console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const procs = [];
-const run = (cmd, env) => procs.push(spawn(cmd, [], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] }));
-process.on("exit", () => procs.forEach((p) => p.kill()));
-run(RELAY_BIN, { PORT, SUPABASE_URL: "" });
-run(BRIDGE_BIN, { DAW_BRIDGE_DATA: mkdtempSync(join(tmpdir(), "bridge-")), DAW_BRIDGE_CODE: CODE,
-  DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_MIDI: "test", DAW_BRIDGE_ORIGINS: new URL(APP).origin });
-await sleep(1000);
-
-const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required", "--ignore-certificate-errors"] });
-const page = await (await browser.newContext({ viewport: { width: 1440, height: 860 } })).newPage();
+const w = await startWindow({ bridgeEnv: { DAW_BRIDGE_MIDI: "test" } });
+const { page } = await w.open({ user: "anna", viewport: { width: 1440, height: 860 } });
 page.on("pageerror", (e) => { failed++; console.log("error", e.message); });
-page.on("console", (m) => { if (m.type() === "error") console.log("console", m.text()); });
-await page.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=ws://localhost:${PORT}/v1`);
-await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
 const until = async (fn, arg, ms = 8000) => {
   try { await page.waitForFunction(fn, arg, { timeout: ms }); return true; } catch { return false; }
 };
@@ -53,14 +32,9 @@ const ids = await page.evaluate(() => {
   return { audio, keys };
 });
 
-// Pair with the bridge from the MIDI track's Track View.
+// The window is paired with the app already.
 await page.click(`.th[data-track="${ids.keys}"] .name`);
-await page.waitForSelector("[data-fx=connect]");
-await page.click("[data-fx=connect]");
-await until(() => __arrange.bridge.state === "pairing");
-await page.fill("#fx-code", CODE);
-await page.click("[data-fx=pair]");
-ok("pairs, and the bridge lists Test Synth as an instrument", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.plugins.some((p) => p.id === "Test:Bridge:Synth:1" && p.category === "Instrument")));
+ok("the app lists Test Synth as an instrument", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.plugins.some((p) => p.id === "Test:Bridge:Synth:1" && p.category === "Instrument")));
 
 // The picker: on the audio track no instruments; on the MIDI track Test Synth, first in the list.
 const offered = async (track) => {
@@ -99,18 +73,21 @@ await page.evaluate(() => { __arrange.act.locate(0); __arrange.act.play(); });
 const playing = await peak(900);
 await page.evaluate(() => __arrange.act.stop());
 ok("playing, the MIDI track sounds through its instrument", playing > 0.05, `peak ${playing.toFixed(3)}`);
-const stats = await page.evaluate(() => __arrange.bridge.linkStats?.[0] ?? null);
-ok("…without dropouts", !stats || stats.dropouts === 0, JSON.stringify(stats));
+const drops = await page.evaluate(() => __arrange.drops.list.filter((d) => d.cause === "plugins"));
+ok("…without plug-in dropouts", drops.length === 0, JSON.stringify(drops));
 
 // A printed export of the track's stem: the square wave at C4 on beat 1 and A4 on beat 3, silence on beats 2 and 4.
-const printStem = (id) => page.evaluate(async (id) => {
-  const { files } = await __arrange.exportRender({ kind: "stems", mode: "heard", format: "float32", range: "song", plugins: "printed",
-    tracks: [id], notes: "", gainDb: new Map() });
-  const f = files.find((x) => x.key === id);
-  const b = await f.data.arrayBuffer(), v = new DataView(b);
+const printStem = async (id) => {
+  const r = await page.evaluate(async (id) => {
+    const r = await __arrange.exportRender({ kind: "stems", mode: "heard", format: "float32", range: "song", plugins: "printed",
+      tracks: [id], notes: "", gainDb: new Map() });
+    return { dir: r.inApp?.dir ?? "", name: r.files.find((x) => x.key === id)?.name ?? "" };
+  }, id);
+  const buf = readFileSync(join(r.dir, r.name));
   let o = 12;
-  while (String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3)) !== "data") o += 8 + v.getUint32(o + 4, true);
-  const x = new Float32Array(b.slice(o + 8, o + 8 + v.getUint32(o + 4, true)));
+  while (buf.toString("latin1", o, o + 4) !== "data") o += 8 + buf.readUInt32LE(o + 4);
+  const x = new Float32Array(buf.readUInt32LE(o + 4) / 4);
+  for (let i = 0; i < x.length; i++) x[i] = buf.readFloatLE(o + 8 + i * 4);
   const rate = 48000, beat = rate / 2;
   // Left channel; zero crossings a second give the pitch of a square wave (twice its frequency).
   const look = (a0, b0) => {
@@ -120,7 +97,7 @@ const printStem = (id) => page.evaluate(async (id) => {
     return { peak: +peak.toFixed(3), hz: Math.round(zc / 2 / ((b - a) / rate)) };
   };
   return { b1: look(0.1 * beat, 0.9 * beat), b2: look(1.1 * beat, 1.9 * beat), b3: look(2.1 * beat, 2.9 * beat), b4: look(3.1 * beat, 3.9 * beat) };
-}, id);
+};
 const stem = await printStem(ids.keys);
 ok("the export has C4 on beat 1 (262 Hz)", stem.b1.peak > 0.1 && Math.abs(stem.b1.hz - 262) < 6, JSON.stringify(stem.b1));
 ok("…A4 on beat 3 (440 Hz)", stem.b3.peak > 0.1 && Math.abs(stem.b3.hz - 440) < 8, JSON.stringify(stem.b3));
@@ -176,6 +153,6 @@ await sleep(300);
 const cap = (await clipsOn()).find((c) => c.s === 12 * bar);
 ok("Capture MIDI keeps what was played while stopped, from the playhead's bar, a beat apart", !!cap && cap.notes.map((n) => n.p).join() === "60,64,67" && Math.abs(cap.notes[1].t - cap.notes[0].t - Q) < Q * 0.25, JSON.stringify(cap));
 
-await browser.close();
+await w.cleanup();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

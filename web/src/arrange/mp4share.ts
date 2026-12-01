@@ -2,10 +2,10 @@
 // .mp4 that plays anywhere, for a director or client. The picture is decoded
 // and encoded again as H.264 at 1080 or 720 lines, with the timecode burnt in
 // if asked, and the mix goes in as AAC at 256 kbps; all of it in the picture
-// worker (./video-worker.ts), written straight to the export folder on disk.
+// worker (./video-worker.ts).
 // It works from the linked original or from the shared 720p copy.
 
-import { exportFile, exportFilePath, outName, type ExportContext, type ExportOptions, type RenderResult } from "./export";
+import { outName, type ExportContext, type ExportOptions, type RenderResult } from "./export";
 import type { FromWorker, Probe, ShareJob } from "./video-worker";
 
 export const SHARE_AUDIO = 256_000;
@@ -58,12 +58,11 @@ export async function packShare(ctx: ExportContext, opts: ExportOptions, r: Rend
   const p = ctx.picture!, file = p.shareFile!;
   const name = outName(ctx, opts);
   const { w, h } = shareSize(probe, opts.lines ?? 1080);
-  const out = await exportFile("share.mp4");
   if (signal.aborted) throw new Error("cancelled"); // cancelled while the file was being opened: the listener below comes too late
   const job: ShareJob = {
     file, wav: r.files[0].data, ...frames, fps: p.r.fps, w, h, bitrate: shareBitrate(w, h, { size: file.size, ...probe }),
     tc: opts.burnIn === false ? null : { start: p.tcFrames + frames.first, rate: p.r, ...p.burn },
-    out: out && exportFilePath("share.mp4"), // a path, not the handle: WebKit can't clone a file handle into a worker
+    out: null,
     opus: !!(window as unknown as { __shareOpus?: boolean }).__shareOpus,
   };
   const blob = await new Promise<Blob>((ok, err) => {
@@ -77,7 +76,7 @@ export async function packShare(ctx: ExportContext, opts: ExportOptions, r: Rend
       end();
       if (m.kind !== "share") { err(new Error(m.kind === "error" ? m.error : "unexpected answer")); return; }
       if (m.blob) ok(m.blob);
-      else void out!.getFile().then((f) => ok(f.slice(0, f.size, "video/mp4")), err);
+      else err(new Error("the video wasn't made"));
     };
     wk.onerror = (e) => { end(); err(new Error(e.message || "the video stopped")); };
     wk.postMessage({ kind: "share", job });

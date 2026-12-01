@@ -9,11 +9,11 @@ import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { Checkbox, cx, popPanel, Push, Seg, segItem, segOn, Tip } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
-import { BACKOFF_EVENTS, BACKOFF_WINDOW_MS, ENGINE_RATE, HIGH_LATENCY_MS } from "../latency";
+import { ENGINE_RATE, HIGH_LATENCY_MS } from "../latency";
 import { useApp } from "./ctx";
 import { missingPlugins, songPluginCount } from "../missingPlugins";
 import { RECORDING } from "../features";
-import { isMac, keyLabel } from "../keys";
+import { keyLabel } from "../keys";
 import { dropText } from "../dropouts";
 import { BRIDGE, PLUGINS_HERE } from "../bridge/name";
 import { inApp } from "../../app";
@@ -30,9 +30,8 @@ const outMs = (o: NativeOutInfo) => bufMs(o) + o.deviceMs;
 /** The info bar's Audio button: the gauge and the latency it reads, opening the menu upward. */
 export function AudioMenu() {
   const app = useApp();
-  const a = app.audio(), nout = app.act.nativeOut();
-  const ms = a.baseMs !== null && a.outputMs !== null ? ` · ${(a.baseMs + a.outputMs).toFixed(1)} ms` : "";
-  const what = nout ? `Buffer Size ${nout.buffer} · ${outMs(nout).toFixed(1)} ms` : a.started ? `${a.mode === "low" ? "Low" : "Safe"}${ms}` : "";
+  const nout = app.act.nativeOut();
+  const what = nout ? `Buffer Size ${nout.buffer} · ${outMs(nout).toFixed(1)} ms` : "";
   return (
     <DialogTrigger>
       {/* Just the icon, as its neighbours in the info bar (Leo 2026-10-28); pointing at it names it with the latency. */}
@@ -49,32 +48,14 @@ export function AudioMenu() {
 }
 
 /**
- * The Togeda window always plays through Native (B1, Leo 2026-11-30): only when
- * it couldn't start does the browser engine play, and this says why.
- */
-function NativeProblem() {
-  const app = useApp();
-  const why = app.act.nativeWhy();
-  if (why === null) return null;
-  return (
-    <section id="native-problem" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
-      <div className="flex items-center gap-2">
-        <span className="flex-1 text-yellow">Native couldn't start: {why}</span>
-        <Push small data-try-native onPress={() => app.act.startNative()}>Try Native</Push>
-      </div>
-    </section>
-  );
-}
-
-/**
  * Recording's latency (rec 4 of the recording page): a take from the input
  * moves back by the round trip; Calibrate measures it through a loop-back
- * cable instead of trusting the browser's estimate.
+ * cable instead of trusting a guess.
  */
 function RecordLatency() {
   const app = useApp();
   const c = app.act.calibration();
-  const source = c.source === "calibrated" ? "calibrated" : c.source === "estimate" ? "the browser's estimate" : "a guess";
+  const source = c.source === "calibrated" ? "calibrated" : c.source === "estimate" ? "a guess" : "a guess";
   return (
     <section id="record-latency" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
       <div className="flex items-center gap-2">
@@ -101,57 +82,11 @@ function AudioBody() {
   // Live numbers while the menu is open.
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
-  const a = app.audio();
   const nout = app.act.nativeOut();
-  const total = a.baseMs !== null && a.outputMs !== null ? a.baseMs + a.outputMs : null;
   if (nout) return <NativeBody out={nout} />;
   return (
     <>
-      <div className="flex items-center gap-2">
-        <span className="flex-1 font-medium">Latency</span>
-        <Seg role="group" aria-label="Latency">
-          {(["low", "safe"] as const).map((m) => (
-            <Button key={m} data-mode={m} isDisabled={a.recording} aria-pressed={a.mode === m}
-              className={cx(segItem, a.mode === m && segOn, "disabled:opacity-40")} onPress={() => app.act.setLatency(m)}>
-              <span className="lbl">{m === "low" ? "Low" : "Safe"}</span>
-            </Button>
-          ))}
-        </Seg>
-      </div>
-      <NativeProblem />
-      {a.backedOff !== null && a.mode === "safe" && (
-        <p id="audio-backed-off" className="m-0 text-sm text-yellow">
-          Switched to Safe at {new Date(a.backedOff).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} after
-          {BACKOFF_EVENTS} dropouts in {BACKOFF_WINDOW_MS / 1000} s.
-        </p>
-      )}
-      <dl id="audio-status" className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-        <dt className="text-text2">Output latency</dt>
-        <dd className="m-0" data-field="latency">
-          {total === null ? "Shown once audio plays" : `${total.toFixed(1)} ms`}
-          {total !== null && <span className="text-text3"> ({a.baseMs!.toFixed(1)} buffer + {a.outputMs!.toFixed(1)} device)</span>}
-        </dd>
-        <dt className="text-text2">Dropouts</dt>
-        <dd className="m-0" data-field="dropouts">{app.drops.list.length ? `${app.drops.total()} while playing`
-          : a.dropouts === null ? (a.started ? "None from plug-ins (not reported by this browser)" : "–") : "None while playing"}</dd>
-        {a.disk && <><dt className="text-text2">From disk</dt><dd className="m-0" data-field="disk">
-          {a.disk.files} long {a.disk.files === 1 ? "file" : "files"}{a.disk.mbs >= 0.05 ? ` · reading ${a.disk.mbs.toFixed(1)} MB/s` : ""}
-          {a.disk.broken > 0 && <span className="text-yellow"> · {a.disk.broken} unreadable: reload the page</span>}
-        </dd></>}
-        {a.deviceRate !== null && <><dt className="text-text2">Output device</dt><dd className="m-0" data-field="rate">{khz(a.deviceRate)}</dd></>}
-      </dl>
       <DropList />
-      {total !== null && total > HIGH_LATENCY_MS && (
-        <p id="audio-slow-warning" className="m-0 text-sm text-yellow">
-          Slow output, likely Bluetooth: use wired headphones or your interface.
-        </p>
-      )}
-      {a.deviceRate !== null && a.deviceRate !== ENGINE_RATE && (
-        <p id="audio-rate-warning" className="m-0 text-sm text-yellow">
-          Output at {khz(a.deviceRate)} adds latency: set it to 48 kHz{isMac ? " in Audio MIDI Setup" : ""}, then reload.
-        </p>
-      )}
-      {RECORDING && <RecordLatency />}
       <Plugins />
       <HardwareInterface />
       <MidiPorts />
@@ -323,7 +258,6 @@ function Plugins() {
   }
   const missing = missingPlugins(model, bridge) ?? [];
   const top = bridge.heaviestList(5).filter((x) => x.load >= 0.001 || bridge.asleep.has(`${x.track}|${x.key}`));
-  const st = inApp ? bridge.stats() : null;
   const stopped = inApp ? [...bridge.chains.values()].reduce((n, c) => n + c.slots.filter((x) => x.status === "stopped").length, 0) : 0;
   return (
     <section id="audio-plugins" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
@@ -331,7 +265,6 @@ function Plugins() {
       {inApp && (
         <p className="m-0 text-text2 tabular-nums">
           {bridge.plugins.length} found{bridge.scanning ? ", looking for more" : ""}
-          {st?.cpu != null ? ` · CPU ${st.cpu.toFixed(0)}% of one core` : ""}
           {stopped ? <span className="text-yellow"> · {stopped} stopped working</span> : ""}
         </p>
       )}

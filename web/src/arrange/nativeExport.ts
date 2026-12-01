@@ -25,7 +25,7 @@ const FORMAT_CODE = { int24: 0, float32: 1, int16: 2 } as const;
 /** This export can be made in the app: the window, an app that makes them, a mix, stems or To Share, no outboard gear. */
 export function inAppExport(ctx: ExportContext, opts: ExportOptions, printing: boolean): boolean {
   const b = ctx.bridge;
-  if (!inApp || (globalThis as { __pageExport?: boolean }).__pageExport) return false;
+  if (!inApp) return false;
   if (!b || b.state !== "ready" || !b.can.has("exportRun") || !ctx.projectId || !ctx.engine.exportSnap) return false;
   if (opts.kind === "video" ? opts.videoFor !== "share" || !opts.appVideo || !b.can.has("exportVideo") : opts.kind !== "mix" && opts.kind !== "stems") return false;
   if (opts.m4a && !b.can.has("exportM4a")) return false; // the page's own AAC encoder needs the WAV in the page
@@ -114,7 +114,7 @@ export async function renderInApp(ctx: ExportContext, opts: ExportOptions, o: {
 
 /** The app makes sounds for this project: the Togeda window and an app that does. */
 export function appMakesAudio(bridge: BridgeClient | null | undefined): bridge is BridgeClient {
-  if (!inApp || (globalThis as { __pageExport?: boolean }).__pageExport) return false;
+  if (!inApp) return false;
   return !!bridge && bridge.state === "ready" && bridge.can.has("exportAudio") && !!bridge.projectId;
 }
 

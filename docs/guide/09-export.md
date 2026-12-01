@@ -31,7 +31,7 @@ download, nothing to save. Stems get a folder of their own with
 `Session info.txt` beside them, and a new export never replaces an old one
 (it adds " 2"). **Show in Finder** (**Show in File Explorer** on Windows)
 opens the folder. The files are the same,
-sample for sample, as the ones a browser makes.
+sample for sample, whichever way they're made.
 
 What the window still makes itself, such as an AAF, a DAWproject, an M4A
 copy or a print through outboard gear, goes into **Bounced Files** too, with
@@ -90,11 +90,8 @@ up. Loudness and peaks are measured on the files as saved, and
 `Session info.txt` says the rate, the bit depth and whether there is dither.
 
 **Copy**: tick **M4A of the mix** for a small AAC file (256 kbps) for
-listening on a phone. A Mix export saves it next to the WAV (your browser may ask to
-allow two downloads); stems put it in the ZIP as `00 Reference Mix.m4a`. The
-M4A needs a browser that makes AAC files: Safari 26 or later, and Chrome and
-Edge on Mac and Windows, can; Firefox can't. Where the browser can't, the box
-is grayed out and says so.
+listening on a phone. A Mix export saves it next to the WAV; stems put it in the ZIP as `00 Reference Mix.m4a`. Where
+the computer can't make AAC files, the box is grayed out and says so.
 
 DAWproject keeps its audio at 48 kHz, in 24-bit or 32-bit float.
 
@@ -134,7 +131,7 @@ and only editors can use it. When an export is done, **Add Mix to Project
 Audio** does the same for that export, for as long as the Export window
 stays open.
 
-The window remembers your choices for each project in this browser, except
+The window remembers your choices for each project on this computer, except
 the bars, the name and the tracks.
 
 Anyone who can view a project can export it.

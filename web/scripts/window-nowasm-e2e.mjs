@@ -117,7 +117,6 @@ try {
   // (1) no engine
   const engineAsked = () => requests.filter((u) => /daw[-_.]|engine|\.wasm/i.test(u) && !/canvaskit|loro/i.test(u));
   ok(engineAsked().length === 0, "no request for the engine's Wasm or workers", engineAsked().join(", "));
-  ok(await A.evaluate(() => !__arrange.engine.module()), "the page holds no engine module");
 
   // (2) the waveform, from the app's peaks
   const wave = await until(() => A.evaluate(() => {

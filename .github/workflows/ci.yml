@@ -223,17 +223,11 @@ jobs:
       - name: Ruler numbers (at every zoom, bars.beats.sixteenths zoomed in)
         run: node scripts/ruler-test.mjs
         working-directory: web
-      - name: Dropout log (lines, counts per Play)
-        run: node scripts/dropouts-test.mjs
-        working-directory: web
       - name: Gliding playhead (steady moves from a stepping engine)
         run: node scripts/playhead-smooth-test.mjs
         working-directory: web
       - name: Feedback trace (lines, flags, compaction, fingerprint)
         run: node scripts/trace-test.mjs
-        working-directory: web
-      - name: Streaming from disk (which pages are read first)
-        run: node scripts/streamer-test.mjs
         working-directory: web
       - name: Engine snapshot bytes (same as the engine's fixture)
         run: node scripts/snapshot-test.mjs
@@ -425,10 +419,7 @@ jobs:
           # Two browsers co-editing; starts and kills its own relay on :8090.
           RELAY_BIN=../services/target/debug/relay \
           node scripts/sync-e2e.mjs "http://localhost:$PREVIEW_PORT/"
-          # Audio pipeline; starts and kills media-jobs and the edge (wrangler dev).
-          MEDIA_JOBS_BIN=../services/target/debug/media-jobs DAW_MEDIA=../build/daw-media \
-          MEDIA_TOKEN_SECRET=ci-media-secret API_URL="http://localhost:$API_PORT" \
-          node scripts/media-e2e.mjs "http://localhost:$PREVIEW_PORT/"
+          # media-e2e (the old media worker) is gone with the Wasm; bridge/tests/media-e2e.mjs covers the app.
           # The other 17 browser tests and the 36 workflow scenarios run on our own computers,
           # not here (Leo 2026-10-29): web/scripts/local-tests.sh, docs/dev/setup.md.
       - if: failure()

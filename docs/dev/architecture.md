@@ -109,30 +109,7 @@ lane runs short) comes out of one shared budget of track-frames
 the whole mix in one 2.67 ms quantum. A loop change starts a lane's stream
 again only when the audio already sent can't follow it.
 
-Files of 30 s or more stream from disk instead of sitting in the engine's
-heap (`web/src/arrange/streamer.ts`, `streamer-worker.ts`): the engine keeps
-a fixed page cache (1536 pages of 16384 stereo frames, 192 MB) and a page
-table per file; a worker reads the decoded OPFS copy with async
-`File.slice` reads, 16 in flight across files and up to 4 pages of a file
-in one read (a read costs more than its bytes: 128 KB reads managed about
-100 MB/s from a cold SSD, 512 KB several times that), with no sync handle,
-so the media worker keeps its own. It writes the samples into a free slot
-and only then publishes the slot in the table, which the audio thread reads with an
-acquire load. A page that isn't in plays silent and counts as a disk
-dropout; in playback the clip fades out over the 64 frames before it (the
-audio thread looks one block ahead) and in where the audio comes back
-(`kPageFade`, fade marks kept with each page table). The page asks for the
-next 4 s while playing, shortened so the window stays within 60% of the
-cache (about 2.4 s at 128 files, 1.2 s at 256), and the first second from
-the playhead (and the loop start) while stopped; Play waits up to 400 ms for
-those pages, a locate while playing for its first 0.35 s (the old place
-plays on meanwhile), and exports wait for each chunk's pages. A slot leaves
-its table and rests 100 ms before it is filled again; pages just played give
-their slots back early to keep 96 in hand. Warped clips and Session View clips are
-kept in memory (`Media.keep`); tools that need a whole file (Strip Silence,
-Quantize, warp analysis, DAWproject and AAF export) read it with
-`Media.pcm` or hold it for the job with `Media.inMemory`. `?stream=0`
-keeps everything in memory.
+(The page's disk streamer was removed with the Wasm engine, 2026-11-30: the Togeda app plays long files from disk, see bridge.md.)
 
 ## Audio pipeline
 
