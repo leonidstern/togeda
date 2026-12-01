@@ -210,9 +210,9 @@ impl PictureView {
             cx.notify();
         }
     }
-    /// What Check 2-Pop Sync found (the bar's line until the next check).
-    pub fn set_pop(&mut self, pop: PopCheck, cx: &mut Context<Self>) {
-        self.pop = Some(pop);
+    /// What Check 2-Pop Sync found (the bar's line until the next check); `None` while a check runs.
+    pub fn set_pop(&mut self, pop: Option<PopCheck>, cx: &mut Context<Self>) {
+        self.pop = pop;
         cx.notify();
     }
     pub fn model(&self) -> &PictureModel {

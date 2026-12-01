@@ -320,7 +320,7 @@ impl Timeline {
             (secs, pins)
         };
         let pop_moved = pins.as_ref().is_some_and(|(_, pop)| pop.is_some() && *pop != self.pop_at);
-        if pins.as_ref().is_some_and(|(_, pop)| pop.is_none()) { self.pop_at = None; } // no pop, no line; a pop put back checks again
+        if pins.as_ref().is_some_and(|(_, pop)| pop.is_none()) { self.pop_at = None; self.pop_check += 1; } // no pop, no line (a check in flight is dropped); a pop put back checks again
         pv.update(cx, |p, cx| {
             p.set_position(secs, playing, cx);
             if let Some((pins, pop)) = pins { p.set_pins(pins, cx); p.set_has_pops(pop.is_some(), cx); }
@@ -364,6 +364,7 @@ impl Timeline {
         let into = pop - pv.read(cx).model().offset;
         self.pop_check += 1;
         let check = self.pop_check;
+        pv.update(cx, |p, cx| p.set_pop(None, cx)); // no old line while the new pop is read
         let job = cx.background_spawn(async move {
             match togeda_video::open_native(&path) {
                 Ok(mut src) => pm::check_pop(src.as_mut(), into),
@@ -372,7 +373,7 @@ impl Timeline {
         });
         cx.spawn(async move |this, cx| {
             let r = job.await;
-            let _ = this.update(cx, |t, cx| if t.pop_check == check { pv.update(cx, |p, cx| p.set_pop(r, cx)) });
+            let _ = this.update(cx, |t, cx| if t.pop_check == check { pv.update(cx, |p, cx| p.set_pop(Some(r), cx)) });
         }).detach();
     }
     /// Option+Shift+. and , (pictureEdit.ts goToCut): the playhead to the next or previous cut mark, or to the
