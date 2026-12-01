@@ -185,7 +185,7 @@ export function Toolbar() {
             className={cx(segBtn, "hover:bg-white/6 data-selected:bg-sel data-selected:shadow-seg")}><Icon name="history" /></ToggleButton></Tip>}
         {collab && !collab.preview && <Tip text="Share: invite people, set who can edit, or send the mix for review.">
           <Button id="share" aria-label="Share" className={cx(segBtn, "hover:bg-white/6 max-[699px]:hidden")} onPress={() => collab.openShare()}><Icon name="share" /></Button></Tip>}
-        {!folded.has("export") && <Tip text={`Export (${keyOf(app.commands, "export")}): the mix, stems or a DAWproject.`}>
+        {!folded.has("export") && <Tip text={`Export (${keyOf(app.commands, "export")}): the mix, stems, an AAF or video.`}>
           <Button id="export" aria-label="Export" className={cx(segBtn, "hover:bg-white/6")} onPress={act.exportDialog}><Icon name="export" /></Button></Tip>}
         {/* Only a dev user's browser (tests) has the editor; Listen goes back to the listen view (../listen.ts). */}
         {!inApp && <Tip text="Listen: this project as a player, with its mix and comments.">

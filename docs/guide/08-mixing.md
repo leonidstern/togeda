@@ -165,9 +165,9 @@ Touch and Latch are yours alone. Others see the points you write. While a
 lane plays, the track's volume and pan boxes follow it in blue.
 
 The mix and **As Heard** stems include automation. **For Mixing** stems leave
-it out, so the engineer gets the raw tracks. DAWproject export and import
-keep volume, pan, Main and plug-in parameter lanes, and imported plug-in
-lanes now play.
+it out, so the engineer gets the raw tracks. A DAWproject import
+keeps volume, pan, Main and plug-in parameter lanes, and imported plug-in
+lanes play.
 
 ![Automation on the tracks, with Pan in its own lane under Bass](images/automation.png)
 
@@ -211,7 +211,7 @@ group track in Live: one fader, pan, plug-ins and sends for all of them.
 
 In **Track View**, Cmd+G still groups the selected plug-ins into a rack.
 
-DAWproject files keep groups both ways. A group from Bitwig, Cubase or Studio
+DAWproject imports keep groups. A group from Bitwig, Cubase or Studio
 One comes in as a group with its tracks inside.
 
 ![A group track, open](images/group-tracks.png)

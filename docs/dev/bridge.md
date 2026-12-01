@@ -791,7 +791,7 @@ the page waits out the request's time (`web/scripts/bridge-replies-test.mjs`).
   (`NativeExport.h runProcess`, process.ts): a stretch of one file through a
   chain loaded for it, the page's length and tail rules, mono in mono out.
 - `exportSave {project, folder?, fresh?, name, offset, size, data}`
-  (`exportSave`): what the page still makes (AAF, DAWproject, M4A, gear
+  (`exportSave`): what the page still makes (AAF, M4A, gear
   prints, video) into Bounced Files a piece at a time (`.<name>.<conn>.part`,
   then a free name); `exportSaved {offset, folder?, done, name, token}`.
   nativeExport.ts saveToBounced, ExportDialog `deliver`.
