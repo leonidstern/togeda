@@ -67,10 +67,12 @@ impl WavePane {
         if !is_warped(&c.clip) || self.asked.contains(&blob) { return; }
         let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else { return };
         self.asked.insert(blob.clone());
+        // The app finds hits at 48 kHz; spans and markers count the song's frames.
+        let k = c.rate / project::edit::cutting::RATE;
         cx.spawn(async move |this, cx| {
             let found = live.analysis(vec![blob.clone()]).await;
             let _ = this.update(cx, |t, cx| match found {
-                Ok(f) => { if let Some(a) = f.get(&blob) { t.hits.insert(blob, Arc::new(a.0.clone())); cx.notify(); } }
+                Ok(f) => { if let Some(a) = f.get(&blob) { t.hits.insert(blob, Arc::new(a.0.iter().map(|f| f * k).collect())); cx.notify(); } }
                 Err(_) => { t.asked.remove(&blob); }
             });
         }).detach();
