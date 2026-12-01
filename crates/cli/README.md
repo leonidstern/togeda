@@ -76,19 +76,24 @@ Needs the plug-in host or a render (out of scope here): `bounce`, `fx`, `process
 `kit`, `consolidate`, `commit`, `export`, `heal`, `cut`, `normalize`, `reverse`, `hits`, `picture`, `similar`,
 `sounds`, `taste`, `library`, `patterns`, `plugins`, `conform`.
 
-MIDI tools ported: `cc`, `scale`, `transform` (all tools but `feel`, which reads drummers' takes), `bars`, `grid`,
+MIDI tools ported: `cc`, `scale`, `transform` (all tools, `feel` too: drummers' takes, lean or saved parts), `bars`, `grid`,
 `harmony`, `copy-bars`, `midi-import`, `midi-export`, `role`, `alias` (notes are written through
 `Editor::edit_notes_full`, model.ts editNotes: note ids, locks, chance, range and operators kept, every alias written).
 
-Plans ported: `plan` (all of it), `score` (the plan, cues and `--cue-track`; not `--file`, nor `--cues picture`),
+Plans ported: `plan` (all of it), `score` (the plan, cues, `--cue-track` and `--file`: score files rendered into clips,
+groups by a part's `group` or by name family at 8+ loose tracks; not `--cues picture`),
 `brief`, `time`. `score --json` lists a stored map's keys in the Rust Loro binding's order, which differs from the JS
 binding's (same keys and values; the harness compares them sorted). `check` without `--mix` (the brief's rules, the
 score plan's chords, cues and energy, the parts, the notes together); `--mix` hears a bounce and isn't ported.
 `vary` (generative/vary.ts with its seeded random numbers, the same notes for the same seed), `groove save|list|remove`
-(saved parts in `$TOGEDA_PATTERNS` or ~/.togeda/patterns/saved, the same bytes; the harness compares the folders).
+(saved parts in `$TOGEDA_PATTERNS` or ~/.togeda/patterns/saved, the same bytes; the harness compares the folders),
+`pattern` (a drummer's take from groove-midi, e-gmd or lean, or a saved part, into a clip, onto the project's own drum
+tracks; credits in the Notes and Credits.txt), `tidy` (`--dry`, and the groups; making the kit prints each one-shot
+through togeda-render, so without `--no-kit` it is refused when there is a kit to make). A score file's keys are read
+in JSON.parse's order (`json::JsKeys`), not serde_json's sorted one: parts, cues and bar overrides keep the file's order.
 
-Model work only, next in line: `match-groove`, `transform … feel`, `score --file`, `pattern`, `tidy`, `offer`,
-`words`, `watch`, `tui`, `serve`.
+Next in line: `offer` (its places, clip audio and pad files need the editor's offer writes, and new sounds a
+loudness measure), `match-groove` and `words` (both hear a bounce), `watch`, `tui`, `serve`.
 
 Inside the ported commands:
 
