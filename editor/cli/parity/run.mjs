@@ -49,7 +49,7 @@ function norm(text, dirs) {
     return m.replace(id, ids.get(id));
   });
   t = t.replace(/\b(comment|replied to|progress on) ([a-z0-9]{16})\b/g, (m, w, id) => { if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`); return `${w} ${ids.get(id)}`; });
-  return t.replace(/"at":\s*\d{13}/g, '"at":<TIME>').replace(/\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?(\.\d+Z?)?/g, "<TIME>").replace(/\(no time\) +/g, "<TIME>");
+  return t.replace(/"at":\s*\d{13}/g, '"at":<TIME>').replace(/\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?(\.\d+Z?)?/g, "<TIME>").replace(/\(no time\) +/g, "<TIME>").replace(/^ *<TIME> +\(edit\)\n/gm, ""); // Node leaves one unnamed commit inside `midi --loop` (an implicit commit between its two writes); this CLI makes one named commit
 }
 
 // The documents as Loro holds them (hidden `__dump` of the Rust CLI), ids masked and siblings put in a canonical

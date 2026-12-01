@@ -39,7 +39,7 @@ sections, a MIDI clip, comments with replies and choices, a version), copies it 
 through the Node CLI on one copy and this CLI on the other, and checks per step: exit code, stdout, stderr (or the
 `--json` envelope) with ids, paths and times normalized; after each write the project as `json` gives it, read by
 both readers from both files (so the Node reader reads this CLI's files and the other way round); `diff --runs 1`
-(same changes, same named commit); the backup count; no lock files left. It prints a table per command and exits 1
+(same changes, same named commit); the Loro documents themselves through the hidden `__dump` command (ids masked, siblings sorted, empty containers dropped), so the two CLIs must write the same document, not just the same `json`; the backup count; no lock files left. It prints a table per command and exits 1
 on any failure. Steps marked as known gaps (below) are listed, not counted.
 
 ## Not yet ported
@@ -49,10 +49,9 @@ Needs the plug-in host or a render (out of scope here): `bounce`, `fx`, `process
 `kit`, `consolidate`, `commit`, `export`, `heal`, `cut`, `normalize`, `reverse`, `hits`, `picture`, `similar`,
 `sounds`, `taste`, `library`, `patterns`, `plugins`, `conform`.
 
-Model work only, next in line: `comment`, `reply`, `notes`, `midi`, `midi-track`, `cc`, `scale`, `transform`, `bars`,
-`grid`, `harmony`, `copy-bars`, `midi-import`, `midi-export`, `groove`, `match-groove`, `role`, `alias`, `scene`,
-`score`, `plan`, `words`, `check`, `vary`, `pattern`, `gain`, `fade`, `warp`, `auto`, `send`, `route`, `group`, `vca`,
-`mix-group`, `tidy`, `time`, `return`, `offer`, `selection`, `show`, `watch`, `tui`, `serve`, `batch`, `guide`,
+Model work only, next in line: `fade`, `cc`, `scale`, `transform`, `bars`,
+`grid`, `harmony`, `copy-bars`, `midi-import`, `midi-export`, `groove`, `match-groove`, `role`, `alias`, `scene` (make, fill, commit),
+`score`, `plan`, `words`, `check`, `vary`, `pattern`, `tidy`, `time`, `offer`, `selection`, `show`, `watch`, `tui`, `serve`, `batch` (needs `run()` to hold several ops on one open project), `guide`,
 `agent-brief`, `schema`, `alt`, `fold`.
 
 Inside the ported commands:
@@ -62,9 +61,11 @@ Inside the ported commands:
   `TOGEDA_NO_WINDOW=1` writes anyway);
 - `new --from <project>` (template), the look-alike name check and `--force`, the song-folders check;
 - `split` with several bars, `--from/--to`, `--hits`, `--every`; `section ... duplicate|delete|move|copy`;
-  `comments --csv|--mid|--frames`; `import` of anything but WAV (needs `togeda-render`);
+  `comments --csv|--mid|--frames`; `auto ... <t>=<v>!` holds; `import` of anything but WAV (needs `togeda-render`);
 - `--alt`, `--icon`, project links (`togeda://project/...`), the Plan row's locked bars check, the guard for runs asked
   from a comment, `--agent` icons;
 - `info --json` plug-ins: the patch name (`preset`) read from a plug-in's saved state and `settings` of inline state;
   a comment's picture spot (frame, timecode); `trim` reads audio lengths from WAV headers only;
-- `diff --since` takes UTC times.
+- `diff --since` takes UTC times;
+- `midi --loop`: Node leaves one unnamed commit inside the run, this CLI makes one named commit (the harness drops unnamed `(edit)` lines from `history --all`);
+- not ported yet: `fade`, `scene`, `batch`, `split` with several bars or `--every`, `section` duplicate|delete|move|copy, `comments --csv`.
