@@ -11,8 +11,6 @@ use project::PPQ;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum At { Transients, Grid }
 
-/// How sensitive At Transients is (Quantize Audio's default: hits within 27 dB of the loudest).
-const SENSITIVITY: f64 = 0.5;
 
 impl Timeline {
     pub(super) fn separate(&mut self, at: At, cx: &mut Context<Self>) {
@@ -46,8 +44,9 @@ impl Timeline {
                 let found = match found { Ok(f) => f, Err(e) => { say(t, &format!("Can't find the hits: {e}")); return cx.notify(); } };
                 let hits = cutting::hits_in(&song, &tracks, s, e, |h| found.get(h).map(|a| (a.0.as_slice(), a.1.as_slice()))).unwrap_or_default();
                 let (merge, pre) = (cutting::ticks_for(&song, s, cutting::RATE * 0.03), cutting::ticks_for(&song, s, cutting::PRE_HIT));
+                let sens = super::timeline_quantize::last().sensitivity; // the sensitivity Quantize Audio last used
                 let per: std::collections::HashMap<String, Vec<f64>> = tracks.iter()
-                    .map(|tr| (tr.clone(), cutting::cuts(&hits, Some(tr), SENSITIVITY, merge, s, e).into_iter().map(|x| x - pre).collect())).collect();
+                    .map(|tr| (tr.clone(), cutting::cuts(&hits, Some(tr), sens, merge, s, e).into_iter().map(|x| x - pre).collect())).collect();
                 let pieces = cutting::pieces_at(&song, clips.iter().map(|c| &**c), |c| per.get(&c.span.t).cloned().unwrap_or_default(), range);
                 t.cut_pieces(name, pieces, "No hits found in those clips", cx);
                 cx.notify();

@@ -2,6 +2,7 @@
 //! a small panel over the timeline's right side, so the preview on the selected clips shows while the settings
 //! change. The levels come from the app (`analyze` levels, once per file and channel). Strip cuts the quiet parts
 //! out, Separate only cuts there; each is one Undo step and the pieces stay selected.
+use super::timeline_float::small;
 use super::Timeline;
 use crate::kit::{theme, FieldEvent, Push, TextField, Tone};
 use gpui::{AnyElement, Context, Entity, Subscription, div, prelude::*, px};
@@ -41,11 +42,6 @@ pub struct Strip {
     levels: HashMap<Key, Arc<Vec<f32>>>,
     /// Files asked of the app and not back yet.
     asked: HashSet<Key>,
-    /// Where it was dragged to, from its place at the right; the press that moves it (pointer and offset then).
-    at: Option<(f32, f32)>,
-    drag: Option<(f32, f32, (f32, f32))>,
-    /// The window's size, so a drag keeps it whole on screen.
-    room: (f32, f32),
     _subs: Vec<Subscription>,
 }
 
@@ -53,6 +49,7 @@ impl Timeline {
     /// Cmd+U: opens the panel (again: closes it).
     pub(super) fn strip_silence(&mut self, cx: &mut Context<Self>) {
         if self.strip.is_some() { return self.strip_close(cx); }
+        if self.quant.is_some() { self.quant_close(cx); } // one floating panel at a time
         let v: Settings = crate::prefs::get(PREF).and_then(|j| serde_json::from_value(j).ok()).unwrap_or_default();
         let fields: Vec<Entity<TextField>> = (0..FIELDS.len()).map(|i| cx.new(|cx| { let mut f = TextField::new("", cx); f.set_text(text(get(&v, i)), cx); f })).collect();
         let subs = fields.iter().enumerate().map(|(i, f)| cx.subscribe(f, move |t: &mut Self, f, ev: &FieldEvent, cx| {
@@ -73,7 +70,7 @@ impl Timeline {
             }
             cx.notify();
         })).collect();
-        self.strip = Some(Strip { v, fields, levels: HashMap::new(), asked: HashSet::new(), at: None, drag: None, room: (0.0, 0.0), _subs: subs });
+        self.strip = Some(Strip { v, fields, levels: HashMap::new(), asked: HashSet::new(), _subs: subs });
         cx.notify();
     }
     pub(super) fn strip_close(&mut self, cx: &mut Context<Self>) {
@@ -149,17 +146,8 @@ impl Timeline {
             else { format!("Stripped {:.1} s of silence: {} left", cut / rate, n(ids.len(), "clip")) });
     }
 
-    /// The panel, over the timeline's right side.
-    /// Where the panel is, in the window: where it was dragged, else over the lanes' top right.
-    fn strip_at(&self) -> Option<(f32, f32)> {
-        let s = self.strip.as_ref()?;
-        let (ox, oy, w, _) = self.area.get();
-        let (x, y) = s.at.unwrap_or((ox + w - PANEL_W - f32::from(theme::sp(6.)), oy + theme::H_RULER + f32::from(theme::sp(2.))));
-        Some((x.clamp(0.0, (s.room.0 - PANEL_W).max(0.0)), y.clamp(0.0, (s.room.1 - PANEL_H).max(0.0))))
-    }
-    /// The panel, floating over the window (it may cover the Clip View, never the menus).
+    /// The panel (timeline_float.rs).
     pub(super) fn strip_panel(&mut self, room: (f32, f32), cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.strip.as_mut()?.room = room;
         self.strip.as_ref()?;
         let (parts, waiting) = self.strip_plan(cx);
         let song = self.doc.as_ref()?.read(cx).song.clone();
@@ -183,64 +171,21 @@ impl Timeline {
         else if cut / rate > 0.0005 { format!("Strip takes out {:.1} s and leaves {}.", cut / rate, n(kept, "clip")) }
         else { format!("Nothing is quieter than {} dB for {} ms here.", text(s.v.db), text(s.v.silence)) };
         let me = cx.entity().downgrade();
-        let (m1, m2, m3, m4, m5) = (me.clone(), me.clone(), me.clone(), me.clone(), me);
-        let (at, dragging) = (self.strip_at()?, s.drag.is_some());
-        // While its title is held, the pointer anywhere moves the panel (it covers the clips it previews otherwise).
-        let follow = gpui::canvas(|_, _, _| (), move |_, _, window, _| {
-            if !dragging { return; }
-            let m = m5.clone();
-            window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, _, _, cx| {
-                m.update(cx, |t, cx| if let Some(s) = t.strip.as_mut() { if let Some((x0, y0, o)) = s.drag {
-                    s.at = Some((o.0 + f32::from(ev.position.x) - x0, o.1 + f32::from(ev.position.y) - y0));
-                    let kept = t.strip_at();
-                    if let Some(s) = t.strip.as_mut() { s.at = kept; }
-                    cx.notify();
-                } }).ok();
-            });
-            let m = m5.clone();
-            window.on_mouse_event(move |_: &gpui::MouseUpEvent, _, _, cx| {
-                m.update(cx, |t, cx| if let Some(s) = t.strip.as_mut() { if s.drag.take().is_some() { cx.notify(); } }).ok();
-            });
-        }).absolute().size_0();
-        let small = |t: String, c: theme::Col| div().text_size(px(theme::T_XS)).text_color(theme::c(c)).child(t);
+        let (m2, m3) = (me.clone(), me);
         let rows = FIELDS.iter().zip(&s.fields).map(|((label, unit, _), f)| {
             div().flex().items_center().gap(theme::sp(2.)).min_h(px(theme::H_CTL_SM))
                 .child(div().flex_1().child(label.to_string()))
                 .child(div().w(px(NUM_W)).flex_none().child(f.clone()))
                 .child(div().w(px(UNIT_W)).flex_none().text_color(theme::c(theme::FG_2)).child(unit.to_string()))
         });
-        let panel = div()
-            .id("strip-panel")
-            .role(gpui::Role::Dialog)
-            .aria_label("Strip Silence")
-            .occlude()
-            .w(px(PANEL_W))
-            .flex()
-            .flex_col()
-            .gap(theme::sp(1.5))
-            .px(theme::sp(2.5))
-            .pb(theme::sp(2.5))
-            .rounded(px(theme::R2))
-            .bg(theme::c(theme::FLOAT))
-            .border_1()
-            .border_color(theme::ca(theme::WHITE, 0.08))
-            .shadow(theme::shadow_pop())
-            .text_color(theme::c(theme::FG))
-            .text_size(px(theme::T_BASE))
-            .child(follow)
-            .child(div().id("strip-title").flex().items_center().h(px(theme::H_CTL)).gap(theme::sp(2.)).cursor_grab()
-                .on_mouse_down(gpui::MouseButton::Left, move |ev, _, cx| {
-                    m4.update(cx, |t, cx| if let Some(s) = t.strip.as_mut() { s.drag = Some((f32::from(ev.position.x), f32::from(ev.position.y), at)); cx.notify(); }).ok();
-                })
-                .child(div().flex_1().font_weight(gpui::FontWeight::MEDIUM).child("Strip Silence"))
-                .child(Push::new("strip-close", "Close").small().on_click(move |_, _, cx| { m1.update(cx, |t, cx| t.strip_close(cx)).ok(); })))
+        let body = div().flex().flex_col().gap(theme::sp(1.5))
             .child(small(format!("{what}. The dark parts go, the outlined parts stay."), theme::FG_2))
             .children(rows)
             .child(small(result, theme::FG_2))
             .child(div().flex().justify_end().gap(theme::sp(2.))
                 .child(Push::new("strip-separate", "Separate").disabled(!ready).on_click(move |_, _, cx| { m2.update(cx, |t, cx| t.strip_apply(true, cx)).ok(); }))
                 .child(Push::new("strip-go", "Strip").tone(Tone::Main).disabled(!ready).on_click(move |_, _, cx| { m3.update(cx, |t, cx| t.strip_apply(false, cx)).ok(); })))
-            .child(small("Separate cuts at the same places and keeps everything.".into(), theme::FG_3));
-        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(at.0), px(at.1))).child(panel)).into_any_element())
+            .child(small("Separate cuts at the same places and keeps everything.", theme::FG_3));
+        Some(self.float_panel("strip-panel", "Strip Silence", (PANEL_W, PANEL_H), room, |t, cx| t.strip_close(cx), body, cx))
     }
 }

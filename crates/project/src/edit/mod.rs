@@ -24,6 +24,7 @@ mod view;
 mod cut;
 pub mod cutting;
 pub mod strip;
+pub mod quantize;
 mod scene2;
 mod range;
 mod template;

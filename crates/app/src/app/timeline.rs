@@ -14,6 +14,12 @@ mod timeline_takes;
 // Separate Clip at Transients and on Grid.
 #[path = "timeline_cut.rs"]
 mod timeline_cut;
+// The floating panel Strip Silence and Quantize Audio show in.
+#[path = "timeline_float.rs"]
+mod timeline_float;
+// Quantize Audio's panel and preview.
+#[path = "timeline_quantize.rs"]
+pub(crate) mod timeline_quantize;
 // Strip Silence's panel and preview.
 #[path = "timeline_strip.rs"]
 mod timeline_strip;
@@ -112,6 +118,10 @@ pub(super) struct Timeline {
     pub(super) rec_busy: bool,
     /// Strip Silence's open panel (timeline_strip.rs).
     pub(super) strip: Option<timeline_strip::Strip>,
+    /// Quantize Audio's open panel (timeline_quantize.rs).
+    pub(super) quant: Option<timeline_quantize::Quant>,
+    /// Where that panel floats (timeline_float.rs).
+    pub(super) float: timeline_float::Float,
 }
 
 impl Timeline {
@@ -685,6 +695,7 @@ impl Timeline {
     }
     /// `x` and `y` are in the canvas (its top-left corner is 0, 0; the ruler is its top strip).
     fn mouse_down(&mut self, x: f32, y: f32, shift: bool, alt: bool, snap: bool, cx: &mut Context<Self>) {
+        if self.quant_click(x, y, alt, cx) { return; } // Quantize Audio's hits, fixed by hand
         let ppb = self.view.ppb;
         let (ax, ay) = (x - self.view.lanes_x(), y - RULER_H);
         let heads = self.data.heads.lock().unwrap().clone();
@@ -1013,7 +1024,8 @@ impl Render for Timeline {
         let data = self.data.clone();
         let mut ov = self.overlay(cx);
         ov.strip = self.strip_ov(cx);
-        let strip_panel = self.strip_panel((vw, vh), cx);
+        ov.quant = self.quant_ov(cx);
+        let strip_panel = self.strip_panel((vw, vh), cx).or_else(|| self.quant_panel((vw, vh), cx));
         let view = self.view;
         let name = data.project.name.clone();
         let info = format!(
@@ -1055,6 +1067,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::SeparateAtTransients, _, cx| { this.separate(timeline_cut::At::Transients, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SeparateOnGrid, _, cx| { this.separate(timeline_cut::At::Grid, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::StripSilence, _, cx| this.strip_silence(cx)))
+            .on_action(cx.listener(|this, _: &commands::QuantizeAudio, _, cx| this.quantize_audio(cx)))
             .on_action(cx.listener(|this, _: &commands::GoToStart, _, cx| { this.relocate(0.0); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| { this.undo(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| { this.undo(true, cx); cx.notify() }))
@@ -1089,7 +1102,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ClipGainUp, _, cx| { this.gain_step(1.0, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ClipGainDown, _, cx| { this.gain_step(-1.0, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SelectAll, _, cx| { this.select_all(cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.strip.is_some() { this.strip_close(cx) } else { this.deselect(cx) } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Selected automation points go first, then the selected clips.
                 if !this.clear_take(cx)
