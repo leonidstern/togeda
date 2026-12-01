@@ -89,11 +89,12 @@ pub fn cut(ed: &mut Editor, rows: &[String], range: Option<&TimeRange>, ids: &[S
 }
 
 /// Duplicate a range: its copy goes right after it on the same tracks, and the range moves onto the copy.
-pub fn duplicate_range(ed: &mut Editor, rows: &[String], r: &TimeRange) -> Option<TimeRange> {
+/// Returns the copy's time and the clips the paste made (not ones already there).
+pub fn duplicate_range(ed: &mut Editor, rows: &[String], r: &TimeRange) -> Option<(TimeRange, Vec<String>)> {
     let cb = Clipboard::of_range(ed, rows, r);
     let row = r.tracks.iter().filter_map(|t| rows.iter().position(|x| x == t)).min()?;
-    cb.paste(ed, rows, r.e, row);
-    Some(TimeRange { s: r.e, e: r.e + (r.e - r.s), tracks: r.tracks.clone() })
+    let made = cb.paste(ed, rows, r.e, row);
+    Some((TimeRange { s: r.e, e: r.e + (r.e - r.s), tracks: r.tracks.clone() }, made))
 }
 
 #[cfg(test)]
@@ -141,7 +142,7 @@ mod tests {
         let c = ed.song().clips.iter().find(|c| c.blob.is_some()).unwrap().clone();
         let r = TimeRange { s: c.span.s, e: c.span.s + 960.0, tracks: vec![c.span.t.clone()] };
         let n = ed.song().clips.len();
-        let next = duplicate_range(&mut ed, &rows, &r).unwrap();
+        let (next, _) = duplicate_range(&mut ed, &rows, &r).unwrap();
         assert_eq!((next.s, next.e), (r.e, r.e + 960.0));
         assert!(ed.song().clips.len() > n);
         assert!(!ed.range_pieces(&r.tracks, next.s, next.e).is_empty());

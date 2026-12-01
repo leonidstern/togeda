@@ -416,6 +416,7 @@ fn paint_clip(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let color = c.color.unwrap_or(color); // Clip Color, else the track's
     let clip = rect(x0, y0, cw, ch);
     // Visible slice of the clip, in px.
     let vx0 = x0.max(ax);
@@ -520,6 +521,8 @@ fn paint_clip(
             window.paint_quad(fill(rect(x, top, step - 0.5, (bot - top).max(1.0)), dark));
         }
     });
+    // Clip Mute: faded as the web's (alpha 0.4 over the track).
+    if c.mute { window.paint_quad(quad(clip, Corners::all(px(theme::R2)), Hsla { a: 0.6, ..hex(theme::PAGE) }, Edges::default(), transparent_black(), BorderStyle::default())); }
 }
 
 /// A deep-zoomed waveform, a column every `step` px from `x`, every shape one antialiased path (quads aren't):

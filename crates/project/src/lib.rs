@@ -41,6 +41,10 @@ pub struct Clip {
     pub hash: Option<String>,
     /// (pitch, start, len) in beats from the clip's source start (MIDI clips only).
     pub notes: Vec<(u8, f64, f64)>,
+    /// Its own color (Clip Color), else the track's draws it.
+    pub color: Option<u32>,
+    /// Clip Mute: drawn faded, not heard.
+    pub mute: bool,
 }
 impl Project {
     pub fn clip_count(&self) -> usize { self.tracks.iter().map(|t| t.clips.len()).sum() }
@@ -62,6 +66,7 @@ impl Song {
             tracks[ti].clips.push(Clip {
                 id: c.id.clone(), name: c.name.clone(), start_beats: c.span.s / PPQ, len_beats: (c.end_tick - c.span.s) / PPQ,
                 hash: c.blob.clone(), notes,
+                color: c.color.map(|i| PALETTE[i.rem_euclid(12) as usize]), mute: c.mute,
             });
         }
         for t in &mut tracks { t.clips.sort_by(|a, b| a.start_beats.partial_cmp(&b.start_beats).unwrap()); }
@@ -91,6 +96,7 @@ pub fn synthetic(tracks: usize, clips_per_track: usize) -> Project {
             start_beats: j as f64 * 16.0 + (rnd() * 4.0).floor(), len_beats: if midi { 4.0 } else { 2.0 + (rnd() * 14.0).floor() },
             hash: (!midi).then(|| format!("{:064x}", (i * 31 + j) % 300)),
             notes: if midi { (0..16).map(|k| (48 + (rnd() * 24.0) as u8, k as f64 * 0.5, 0.5)).collect() } else { vec![] },
+            color: None, mute: false,
         }).collect();
         Track { id: format!("t{i}"), name: format!("Track {}", i + 1), color: PALETTE[i % 12], midi, clips }
     }).collect();
