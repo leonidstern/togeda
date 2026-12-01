@@ -9,6 +9,15 @@
 #   bash .github/runner/install-mac.sh <token>    install, or move to a new token
 #   bash .github/runner/install-mac.sh --uninstall
 #
+# Five copies of the runner (Leo 2026-12-01, "run 5", "do recs"), mac-studio-1
+# to mac-studio-5, so five jobs run side by side: one runner had pull requests
+# waiting up to 43 minutes behind each other and behind the long manual runs.
+# Each copy has its own folder (runner-N), service (app.togeda.ci-runner-N) and
+# TOGEDA_CI_SLOT (0-4), from which slot.sh gives its jobs their own ports and
+# database. Only mac-studio-1 also carries the label togeda-mac-heavy, which
+# the long manual jobs (GPUI bench, GPUI editor on a Mac) ask for, so they take
+# one copy at most. TOGEDA_CI_RUNNERS=<n> installs another number of copies.
+#
 # <token>: GitHub › togeda › Settings › Actions › Runners › New self-hosted
 # runner › macOS, the value after --token in its ./config.sh line (valid one
 # hour). Run it as yourself (an admin) in Terminal: it asks for your password
@@ -20,19 +29,24 @@ set -euo pipefail
 
 CI_USER=togeda-ci
 CI_HOME=/Users/$CI_USER
-RUNNER_DIR=$CI_HOME/actions-runner
 LABEL=togeda-mac
 REPO_URL=https://github.com/leonidstern/togeda
-PLIST=/Library/LaunchDaemons/app.togeda.ci-runner.plist
+COPIES="${TOGEDA_CI_RUNNERS:-5}"
+# The single runner from before (actions-runner, app.togeda.ci-runner): stopped on install.
+OLD_PLIST=/Library/LaunchDaemons/app.togeda.ci-runner.plist
+plist() { echo "/Library/LaunchDaemons/app.togeda.ci-runner-$1.plist"; }
 
 say() { printf '\n== %s\n' "$*"; }
 as_ci() { sudo -u "$CI_USER" -H env HOME="$CI_HOME" "$@"; }
 
 if [ "${1:-}" = --uninstall ]; then
-  say "Stopping the runner service"
-  sudo launchctl bootout system "$PLIST" 2>/dev/null || true
-  sudo rm -f "$PLIST"
-  echo "Stopped. Remove the runner in GitHub › Settings › Actions › Runners and clear CI_RUNNER,"
+  say "Stopping the runner services"
+  for f in "$OLD_PLIST" /Library/LaunchDaemons/app.togeda.ci-runner-*.plist; do
+    [ -e "$f" ] || continue
+    sudo launchctl bootout system "$f" 2>/dev/null || true
+    sudo rm -f "$f"
+  done
+  echo "Stopped. Remove the runners in GitHub › Settings › Actions › Runners and clear CI_RUNNER,"
   echo "then, to delete the user and its files: sudo sysadminctl -deleteUser $CI_USER"
   exit 0
 fi
@@ -77,52 +91,67 @@ sha=$(printf %s "$rel" | tr -d '\r' | sed -n 's/.*BEGIN SHA osx-arm64 -->\([0-9a
 tgz=/tmp/actions-runner-osx-arm64-$ver.tar.gz
 curl -fsSL -o "$tgz" "https://github.com/actions/runner/releases/download/v$ver/actions-runner-osx-arm64-$ver.tar.gz"
 [ "$(shasum -a 256 "$tgz" | cut -d' ' -f1)" = "$sha" ] || { echo "SHA-256 doesn't match the release's."; rm -f "$tgz"; exit 1; }
-sudo launchctl bootout system "$PLIST" 2>/dev/null || true
-as_ci mkdir -p "$RUNNER_DIR"
 sudo chmod 644 "$tgz"
-as_ci tar -xzf "$tgz" -C "$RUNNER_DIR"
-rm -f "$tgz"
 echo "Runner $ver"
 
-say "Registering it with $REPO_URL as $LABEL"
-(cd "$RUNNER_DIR" && as_ci ./config.sh --unattended --replace --url "$REPO_URL" --token "$TOKEN" \
-  --name mac-studio --labels "$LABEL" --work _work)
+# The single runner from before goes: its jobs now run on the copies. (Remove "mac-studio" in
+# GitHub › Settings › Actions › Runners; GitHub also drops an offline runner by itself after 14 days.)
+if [ -e "$OLD_PLIST" ]; then
+  say "Stopping the old single runner"
+  sudo launchctl bootout system "$OLD_PLIST" 2>/dev/null || true
+  sudo rm -f "$OLD_PLIST"
+fi
 
-# What jobs see: the tools above, no sound (the native engine's null output),
-# no Homebrew updates mid-job.
-as_ci sh -c "cat > '$RUNNER_DIR/.path'" <<EOF
-$CI_HOME/.cargo/bin:/opt/homebrew/opt/openssl@3/bin:/opt/homebrew/opt/node@22/bin:/opt/homebrew/opt/postgresql@16/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-EOF
-as_ci sh -c "cat > '$RUNNER_DIR/.env'" <<EOF
+PATHS="$CI_HOME/.cargo/bin:/opt/homebrew/opt/openssl@3/bin:/opt/homebrew/opt/node@22/bin:/opt/homebrew/opt/postgresql@16/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+for n in $(seq "$COPIES"); do
+  name=mac-studio-$n
+  dir=$CI_HOME/runner-$n
+  labels=$LABEL
+  [ "$n" = 1 ] && labels="$LABEL,$LABEL-heavy"
+  say "$name ($labels)"
+  sudo launchctl bootout system "$(plist "$n")" 2>/dev/null || true
+  as_ci mkdir -p "$dir"
+  as_ci tar -xzf "$tgz" -C "$dir"
+  (cd "$dir" && as_ci ./config.sh --unattended --replace --url "$REPO_URL" --token "$TOKEN" \
+    --name "$name" --labels "$labels" --work _work)
+
+  # What jobs see: the tools above, no sound (the native engine's null output),
+  # no Homebrew updates mid-job, and this copy's slot (slot.sh: ports, database).
+  printf '%s\n' "$PATHS" | as_ci sh -c "cat > '$dir/.path'"
+  as_ci sh -c "cat > '$dir/.env'" <<EOF
 LANG=en_US.UTF-8
 DAW_BRIDGE_NATIVE_OUT=null
 HOMEBREW_NO_AUTO_UPDATE=1
+TOGEDA_CI_SLOT=$((n - 1))
 EOF
 
-say "The service (starts at boot, without anyone logged in; lower priority than your apps)"
-# ProcessType Interactive: unset (or Standard), launchd throttles a daemon's CPU, and the
-# Bridge's real-time tests (hardware-e2e) then miss their timing. Nice 10 keeps it below your apps.
-sudo tee "$PLIST" >/dev/null <<EOF
+  # Starts at boot, without anyone logged in; lower priority than your apps.
+  # ProcessType Interactive: unset (or Standard), launchd throttles a daemon's CPU, and the
+  # Bridge's real-time tests (hardware-e2e) then miss their timing. Nice 10 keeps it below your apps.
+  sudo tee "$(plist "$n")" >/dev/null <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>app.togeda.ci-runner</string>
+  <key>Label</key><string>app.togeda.ci-runner-$n</string>
   <key>UserName</key><string>$CI_USER</string>
-  <key>WorkingDirectory</key><string>$RUNNER_DIR</string>
-  <key>ProgramArguments</key><array><string>$RUNNER_DIR/run.sh</string></array>
-  <key>EnvironmentVariables</key><dict><key>HOME</key><string>$CI_HOME</string><key>PATH</key><string>$(as_ci cat "$RUNNER_DIR/.path")</string></dict>
+  <key>WorkingDirectory</key><string>$dir</string>
+  <key>ProgramArguments</key><array><string>$dir/run.sh</string></array>
+  <key>EnvironmentVariables</key><dict><key>HOME</key><string>$CI_HOME</string><key>PATH</key><string>$PATHS</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>Nice</key><integer>10</integer>
   <key>ProcessType</key><string>Interactive</string>
-  <key>StandardOutPath</key><string>$CI_HOME/runner.log</string>
-  <key>StandardErrorPath</key><string>$CI_HOME/runner.log</string>
+  <key>StandardOutPath</key><string>$CI_HOME/runner-$n.log</string>
+  <key>StandardErrorPath</key><string>$CI_HOME/runner-$n.log</string>
 </dict>
 </plist>
 EOF
-sudo launchctl bootstrap system "$PLIST"
+  sudo launchctl bootstrap system "$(plist "$n")"
+done
+rm -f "$tgz"
 
 say "Done"
-echo "The runner 'mac-studio' (label $LABEL) should show Idle in GitHub › Settings › Actions › Runners."
-echo "Log: sudo tail -f $CI_HOME/runner.log"
+echo "mac-studio-1 to mac-studio-$COPIES (label $LABEL) should show Idle in GitHub › Settings › Actions › Runners."
+echo "Remove the old 'mac-studio' there if it still shows (Offline)."
+echo "Logs: sudo tail -f $CI_HOME/runner-1.log (one per copy)"
