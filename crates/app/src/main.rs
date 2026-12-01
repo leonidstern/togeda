@@ -379,7 +379,11 @@ impl Timeline {
         let stops = pm::stops(&song, info.map(|i| i.duration), fps);
         let now = pm::secs_of_beat(&song, self.view.playhead);
         match pm::next_stop(&stops, now, forward) {
-            Some(t) => self.relocate(pm::beat_of_secs(&song, t)),
+            Some(t) => {
+                let beat = pm::beat_of_secs(&song, t);
+                self.relocate(beat);
+                self.show(beat); // stopped, the view doesn't follow the playhead
+            }
             None => *self.shared.status.lock().unwrap() = format!("No cut mark {}", if forward { "after the playhead" } else { "before the playhead" }),
         }
         cx.notify();
