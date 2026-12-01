@@ -42,6 +42,10 @@ impl Shell {
             BrowserEvent::RenameProject(f) => self.rename_project(f, window, cx),
             BrowserEvent::TrashProjects(list) => self.trash_projects(list, cx),
             BrowserEvent::DeleteProjects(list) => self.delete_projects(list, window, cx),
+            BrowserEvent::CopyAgentLink(f) => self.copy_link_of(&f, cx),
+            BrowserEvent::LockProject(f, want) => self.lock_project(&f, want, cx),
+            BrowserEvent::ImportTracksFrom(f) => self.show_pick(f, window, cx),
+            BrowserEvent::Combine(list) => self.combine_projects(list, window, cx),
             BrowserEvent::AddFile(_) | BrowserEvent::AddPlugin(_) | BrowserEvent::OpenPlace(_) => {}
         }
     }
@@ -61,6 +65,49 @@ impl Shell {
             let t = super::super::tabs::open_path;
             match next { Some(f) => { t(cx, f); } None => super::super::tabs::new_project(cx) }
             for f in list { super::super::tabs::close_path(cx, f); }
+        });
+    }
+
+    /// Copy Link for Agent on a project of the list (its .togeda on this Mac).
+    fn copy_link_of(&mut self, f: &Path, cx: &mut Context<Self>) {
+        let Some(id) = project::read_parts(f).ok().and_then(|p| p.project) else { return self.say(cx, "This project has no link for agents yet.") };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(editor_core::agentlink::text(&id, &name_of(f), true)));
+        self.say(cx, "Copied the link for agents.");
+    }
+
+    /// Lock to This Mac / Unlock from This Mac on a project of the list: the app keeps the flag.
+    fn lock_project(&mut self, f: &Path, want: bool, cx: &mut Context<Self>) {
+        let project = match editor_core::mac_lock::plan(project::read_parts(f).ok().and_then(|p| p.project).as_deref()) {
+            Ok(x) => x,
+            Err(e) => return self.say(cx, e),
+        };
+        let Some(live) = self.timeline.read(cx).live() else { return self.say(cx, "Lock to This Mac is kept by the Togeda app, which isn't connected.") };
+        let shared = self.timeline.read(cx).shared.clone();
+        cx.spawn(async move |_, _| {
+            let l = live.clone();
+            let done = live.handle.spawn(async move { l.client.song_lock(&project, want).await }).await;
+            *shared.status.lock().unwrap() = match done {
+                Ok(Ok(locked)) => editor_core::mac_lock::said(locked).to_string(),
+                Ok(Err(e)) => format!("Couldn't change the lock: {e}"),
+                Err(e) => format!("Couldn't change the lock: {e}"),
+            };
+        }).detach();
+    }
+
+    /// Combine into One Project…: asked once, then the others become alternatives of the Main.
+    fn combine_projects(&mut self, list: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let plan = match pr::combine_plan(&list) { Ok(p) => p, Err(e) => return self.say(cx, e.to_string()) };
+        let names: Vec<String> = plan.others.iter().map(|(_, n)| format!("“{n}”")).collect();
+        let message = format!("{} become{} alternative{} of “{}”, with their history, comments and audio. Their old folders go to the Trash.",
+            names.join(", "), if names.len() == 1 { "s an" } else { "" }, if names.len() == 1 { "" } else { "s" }, plan.name);
+        self.show_alt(Shape::Ask { title: "Combine into One Project".into(), message, ok: "Combine".into(), danger: false }, window, cx, move |this, sheet, ev, window, cx| {
+            if !matches!(ev, AltEvent::Yes) { return; }
+            // The window writes the open project's folder: it can't be one of the projects being moved.
+            let open = |d: &Path| this.is_open(&d.join("x"), cx);
+            match pr::combine(&plan, &open) {
+                Ok(line) => { this.reload_projects(cx); this.say(cx, line); this.close_sheet(window, cx); }
+                Err(e) => sheet.update(cx, |s, cx| s.set_error(&format!("Couldn't combine: {e}"), cx)),
+            }
         });
     }
 

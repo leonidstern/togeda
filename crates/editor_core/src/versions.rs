@@ -47,6 +47,8 @@ pub fn merge(a: Vec<LocalVersion>, b: Vec<LocalVersion>) -> Vec<LocalVersion> {
     prune(out)
 }
 
+/// Adds a version to the project's list (versions.json is written with the file).
+pub fn put_version(doc: &mut EditDoc, v: LocalVersion) { put(doc, v) }
 fn put(doc: &mut EditDoc, v: LocalVersion) {
     let list = std::mem::take(&mut doc.versions);
     doc.versions = merge(list, vec![v]);

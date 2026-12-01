@@ -27,6 +27,8 @@ pub enum DocEvent {
     OpenPin(String),
     /// A menu's Add Comment… or Ask Agent…: the Chat's box takes the keyboard for `Doc::draft`.
     Compose,
+    /// Bring Back Tracks… on this version (its menu, the Preview banner): the shell shows the tracks to pick.
+    BringBack(String),
 }
 
 /// A comment being written on one place (a menu's Add Comment… or Ask Agent…; the page's `collab.commentOn`): its

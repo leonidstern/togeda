@@ -25,7 +25,9 @@ impl EventEmitter<PickEvent> for TrackPickSheet {}
 impl TrackPickSheet {
     pub fn new(src: Rc<Source>, cx: &mut Context<Self>) -> Self {
         let rows = src.rows();
-        TrackPickSheet { src, rows, on: vec![], place: Place::Time, busy: false, error: String::new(), focus: cx.focus_handle() }
+        // Bring Back Tracks: the tracks deleted since the version start ticked.
+        let on = src.gone_since();
+        TrackPickSheet { src, rows, on, place: Place::Time, busy: false, error: String::new(), focus: cx.focus_handle() }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
     /// The import is running (the button says so) or failed (the sheet says why and stays).
@@ -45,7 +47,8 @@ impl TrackPickSheet {
 impl Render for TrackPickSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let n = self.on.len();
-        let title = format!("Import Tracks from “{}”", self.src.name);
+        let back = self.src.back.is_some();
+        let title = if back { format!("Bring Back Tracks from “{}”", self.src.name) } else { format!("Import Tracks from “{}”", self.src.name) };
         let mut list = div().id("pick-rows").flex().flex_col().gap(theme::sp(1.)).max_h(theme::sp(75.)).overflow_y_scroll();
         for (i, r) in self.rows.iter().enumerate() {
             let (id, view) = (r.id.clone(), cx.entity().downgrade());
@@ -65,14 +68,17 @@ impl Render for TrackPickSheet {
                 view.update(cx, |t, cx| { t.place = at; cx.notify(); }).ok();
             });
         let word = if n == 1 { "Track" } else { "Tracks" };
-        let label = if self.busy { "Working…".to_string() } else if n == 0 { "Import Tracks".to_string() } else { format!("Import {n} {word}") };
+        let verb = if back { "Bring Back" } else { "Import" };
+        let label = if self.busy { "Working…".to_string() } else if n == 0 { format!("{verb} Tracks") } else { format!("{verb} {n} {word}") };
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(PickEvent::Cancel) }))
             .child(sheet::sheet(title, 420.0,
                 div().flex().flex_col().gap(theme::sp(2.5))
                     .child(list)
-                    .child(sheet::field_row("Place", 40.0, place, None))
-                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Sends go to returns with the same name here (up to 4). The audio is copied into this project's folder."))
+                    .when(!back, |d| d.child(sheet::field_row("Place", 40.0, place, None)))
+                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(if back {
+                        "They come back at their own time as new tracks. A track that is still here comes back beside it with the version's name."
+                    } else { "Sends go to returns with the same name here (up to 4). The audio is copied into this project's folder." }))
                     .when(!self.error.is_empty(), |d| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::DANGER)).child(self.error.clone())))
                     .child(div().flex().items_center().gap(theme::sp(2.))
                         .child(div().flex_1())
