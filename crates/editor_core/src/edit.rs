@@ -300,6 +300,15 @@ impl EditDoc {
         Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default() })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
+    /// The project's id, when the file has one.
+    pub fn project_id(&self) -> Option<&str> { self.project.as_deref() }
+    /// The plug-in settings the file keeps, by SHA-256.
+    pub fn plugin_states(&self) -> &BTreeMap<String, Vec<u8>> { &self.plugins }
+    /// Keeps more plug-in settings (Import Tracks brings the ones its plug-ins point at); those already here stay.
+    pub fn add_plugin_states(&mut self, more: impl IntoIterator<Item = (String, Vec<u8>)>) {
+        let m = Arc::make_mut(&mut self.plugins);
+        for (h, b) in more { m.entry(h).or_insert(b); }
+    }
     /// The timeline view, redrawn from the model.
     pub fn timeline(&self) -> Project {
         let mut tl = self.song().timeline();

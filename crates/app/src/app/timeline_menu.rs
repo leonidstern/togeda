@@ -289,6 +289,14 @@ impl Timeline {
                 items.push(MenuItem::Divider);
                 // Enabled even when it can't run: the click says why (no hover-only reasons).
                 items.push(MenuItem::new(label, act(&me, move |tl, cx| tl.commit_tracks(ids.clone(), cx))));
+                // The selected tracks (this one is) become a project of their own: the shell asks for a name.
+                if project::edit::holds_clips(Some(&t)) {
+                    let me2 = me.clone();
+                    items.push(MenuItem::new("Save as New Project…", move |window: &mut Window, cx: &mut App| {
+                        me2.update(cx, |t, cx| { t.ctx_menu = None; cx.notify(); }).ok();
+                        window.dispatch_action(Box::new(crate::commands::SaveAsNewProject), cx);
+                    }));
+                }
                 items.push(MenuItem::Divider);
                 items.extend(comment("Add Comment to Track…", json!({ "k": "time", "s": 0, "e": null, "track": t.id }), format!("On {}", t.name)));
                 items

@@ -15,6 +15,7 @@ pub mod side;
 pub mod state;
 pub mod tabs;
 pub mod versions;
+pub mod trackcopy;
 pub use editor_core::panels::timecode;
 
 pub use browser::BrowserPanel;
