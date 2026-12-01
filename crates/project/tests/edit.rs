@@ -128,6 +128,7 @@ fn a_move_right_after_a_collaborators_delete_time_lands_where_asked() {
     a.set_span(&c.id, span.clone(), true);
     a.remote_changed();
     assert_eq!(a.song().clips.iter().find(|x| x.id == c.id).unwrap().span.s, span.s);
+}
 
 #[test]
 fn a_range_comes_out_and_goes_back_in_elsewhere() {
