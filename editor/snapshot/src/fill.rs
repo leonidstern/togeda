@@ -234,7 +234,20 @@ pub fn build(inp: &SnapshotInput) -> Built {
     for p in &inp.launch {
         let Some(&ti) = index.get(p.track.as_str()) else { continue };
         if off.contains(p.track.as_str()) { continue; }
-        if p.warped { gaps.push(format!("launched clip on {}: warped or MIDI (not ported)", p.track)); continue; }
+        if p.midi {
+            // A launched MIDI clip: this pass's notes, as if a MIDI clip sat on the timeline from the piece's start.
+            let (s, e) = (map.tick_at(p.start), map.tick_at(p.start + p.length));
+            if e > s {
+                let at = ClipIn {
+                    id: String::new(), span: Span { t: p.track.clone(), s, o: p.src_tick * fpt, n: (e - s) * fpt },
+                    lane: None, mute: false, midi: true, warped: false, frame: None, blob: None, ch: None, gain_db: 0.0,
+                    fades: None, ct: 0.0, gp: vec![], xf: None, xs: None, length_ticks: None, notes: p.notes.clone(), cc: vec![],
+                };
+                midi_notes(&mut sw, ti as i32, &at, s, e);
+            }
+            continue;
+        }
+        if p.warped { gaps.push(format!("launched clip on {}: warped audio (not ported)", p.track)); continue; }
         let key = p.blob.as_deref();
         let ro = js_round(p.offset);
         let frames = key.and_then(|k| inp.files.get(k)).copied().unwrap_or(f64::INFINITY);

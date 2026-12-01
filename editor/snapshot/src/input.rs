@@ -44,7 +44,7 @@ pub struct TrackIn {
     #[serde(default)] pub quiet_pitches: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct NoteIn {
     pub id: String, pub p: f64, pub t: f64, pub d: f64, pub v: f64,
     #[serde(default)] pub c: Option<f64>,

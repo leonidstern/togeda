@@ -2,7 +2,7 @@
 //! and meters in, solo and launches out to the snapshot. Small standalone functions, so the window wires them
 //! without knowing the Session View.
 use super::{MAIN_ID, Mix, Transport};
-use project::Song;
+use project::{Song, PPQ};
 use snapshot::SnapshotInput;
 use snapshot::launch::LaunchPiece;
 use std::collections::HashMap;
@@ -36,13 +36,27 @@ pub struct Patch {
 impl Patch {
     pub fn of(mix: &mut Mix, song: &Song) -> Patch {
         let warped: std::collections::HashSet<String> = song.session.clips.iter()
-            .filter(|c| c.midi || c.warp.as_ref().is_some_and(|w| w.on)).map(|c| c.id.clone()).collect();
+            .filter(|c| !c.midi && c.warp.as_ref().is_some_and(|w| w.on)).map(|c| c.id.clone()).collect();
+        let midi: HashMap<&str, &project::types::SessionClip> = song.session.clips.iter().filter(|c| c.midi).map(|c| (c.id.as_str(), c)).collect();
+        let rate = if song.rate > 0.0 { song.rate } else { 48000.0 };
+        let tick_at = |f: f64| song.tempo.as_ref().map_or(f * song.bpm.max(1.0) * PPQ / (60.0 * rate), |m| m.tick_at(f));
+        let mfpt = 60.0 / 120.0 / PPQ * rate; // a MIDI clip's source frames per tick
         let pos = mix.transport.pos;
         Patch {
             solo: mix.solo.iter().cloned().collect(),
-            launch: mix.launcher.pieces(pos).into_iter().map(|p| LaunchPiece {
-                warped: warped.contains(&p.id), track: p.track, start: p.start, length: p.length,
-                blob: p.blob, offset: p.offset, ch: p.ch.map(|c| c as i32), gain_db: p.gain_db, order: 0.0,
+            launch: mix.launcher.pieces(pos).into_iter().map(|p| {
+                let mc = midi.get(p.id.as_str());
+                let src_tick = if mc.is_some() { p.offset / mfpt } else { 0.0 };
+                let notes = mc.map(|c| {
+                    let (a, b) = (src_tick, src_tick + tick_at(p.start + p.length) - tick_at(p.start));
+                    project::edit::notes_in(c.notes.as_deref().unwrap_or(&[]), c.ml, a, b).into_iter().map(|n| snapshot::input::NoteIn {
+                        id: n.id, p: n.p as f64, t: n.t, d: n.d, v: n.v as f64, c: n.c, r: n.r, off: n.off,
+                    }).collect()
+                }).unwrap_or_default();
+                LaunchPiece {
+                    warped: warped.contains(&p.id), midi: mc.is_some(), src_tick, notes, track: p.track, start: p.start, length: p.length,
+                    blob: p.blob, offset: p.offset, ch: p.ch.map(|c| c as i32), gain_db: p.gain_db, order: 0.0,
+                }
             }).collect(),
             cuts: mix.launcher.cuts().iter().map(|(t, o)| (t.clone(), (o.from, o.to))).collect(),
             song_rate: if song.rate > 0.0 { song.rate } else { 48000.0 },

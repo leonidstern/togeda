@@ -1,11 +1,11 @@
 //! The arrangement painter: headers, ruler, clips, waveforms, MIDI notes, playhead.
 //! Everything is painted from one canvas; only what is in view is touched.
-use crate::{BEATS_PER_BAR, Data, HEADER_W, LAUNCH, Overlay, RULER_H, TRACK_H, View};
+use crate::{BEATS_PER_BAR, CELL, CELL_H, Data, HEADER_W, LAUNCH, LauncherOv, Overlay, RULER_H, TRACK_H, View};
 use gpui::{
     App, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, TextAlign, TextRun, Window, fill,
     point, px, quad, size, transparent_black, BorderStyle,
 };
-use gpui_timeline::kit::theme::{self, T_BASE, T_XS};
+use gpui_timeline::kit::theme::{self, T_BASE, T_SM, T_XS};
 use gpui_timeline::lanes;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -52,6 +52,12 @@ fn text_font() -> Font {
     theme::ui_font()
 }
 
+fn text_width(window: &mut Window, s: &str, sz: f32) -> f32 {
+    if s.is_empty() { return 0.0; }
+    let run = TextRun { len: s.len(), font: text_font(), color: hex(0), background_color: None, underline: None, strikethrough: None };
+    f32::from(window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None).width)
+}
+
 fn text(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32, color: Hsla) {
     if s.is_empty() {
         return;
@@ -94,8 +100,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     let t_start = Instant::now();
     let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    let (ax, ay) = (ox + HEADER_W, oy + RULER_H); // arrangement origin
-    let (aw, ah) = ((w - HEADER_W).max(0.0), (h - RULER_H).max(0.0));
+    let (ax, ay) = (ox + v.lanes_x(), oy + RULER_H); // arrangement origin (after the headers and the clip launcher)
+    let (aw, ah) = ((w - v.lanes_x()).max(0.0), (h - RULER_H).max(0.0));
     let ppb = v.ppb as f32;
     let left = v.x_beats;
     let right = left + aw as f64 / v.ppb;
@@ -153,6 +159,13 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     continue;
                 }
                 paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, cw, TRACK_H - 2.0, ax, aw, ppb, v.ppb, left, window, cx);
+            }
+        }
+        // Tracks a launched clip plays over: their arrangement clips grey out until Back to Arrangement.
+        if let Some(l) = &ov.launcher {
+            for &i in l.over.iter().filter(|i| (first..last).contains(*i)) {
+                let y = ay + i as f32 * TRACK_H - v.y_px;
+                window.paint_quad(fill(rect(ax, y, aw, TRACK_H - 1.0), Hsla { a: 0.6, ..hex(theme::PAGE) }));
             }
         }
         // Selection outlines and the drag's ghosts
@@ -241,6 +254,16 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(theme::FILL_1_SOLID)));
     window.paint_quad(fill(rect(ox + HEADER_W - 1.0, oy, 1.0, RULER_H), hex(theme::EDGE)));
     window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
+    if let Some(l) = &ov.launcher {
+        if l.back {
+            // Back to Arrangement over the headers (Launcher.tsx), in amber like Live's.
+            let b = rect(ox + 6.0, oy + 4.0, HEADER_W - 12.0, RULER_H - 8.0);
+            window.paint_quad(quad(b, Corners::all(px(theme::R2)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
+            window.paint_quad(quad(rect(ox + 13.0, oy + RULER_H / 2.0 - 3.0, 6.0, 6.0), Corners::all(theme::round(6.0)), hex(theme::WARNING), Edges::default(), transparent_black(), BorderStyle::default()));
+            text(window, cx, "Back to Arrangement", ox + 25.0, oy + 7.0, T_SM, hex(theme::FG));
+        }
+        paint_launcher(l, tracks, v, ox, oy, ah, first, last, window, cx);
+    }
 
     let dt = t_start.elapsed().as_secs_f64() * 1e3;
     FRAMES.lock().unwrap().push((t_start, dt));
@@ -248,6 +271,82 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     if ff.is_none() {
         *ff = Some(LAUNCH.get().map_or(0.0, |l| l.elapsed().as_secs_f64() * 1e3));
     }
+}
+
+/// The clip launcher between the headers and the lanes: scene heads in the ruler row, a strip per track and scene.
+#[allow(clippy::too_many_arguments)]
+fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], v: View, ox: f32, oy: f32, ah: f32, first: usize, last: usize, window: &mut Window, cx: &mut App) {
+    let (lx, lw) = (ox + HEADER_W, v.launch_w);
+    let ay = oy + RULER_H;
+    window.paint_quad(fill(rect(lx, oy, lw, RULER_H + ah), hex(theme::PAGE)));
+    // Heads: a launch triangle and the name, two lines when it needs them.
+    window.paint_quad(fill(rect(lx, oy, lw, RULER_H), hex(theme::FLOAT)));
+    if l.scenes.is_empty() {
+        text(window, cx, "No scenes", lx + 6.0, oy + 7.0, T_XS, hex(theme::FG_2));
+    }
+    for (c, name) in l.scenes.iter().enumerate() {
+        let x = lx + c as f32 * CELL;
+        tri(window, x + 5.0, oy + 10.0, 7.0, hex(theme::FG_2));
+        let lines = wrap2(window, name, T_XS, CELL - 20.0);
+        let top = if lines.len() > 1 { oy + 1.0 } else { oy + 7.0 };
+        for (k, line) in lines.iter().enumerate() { text(window, cx, line, x + 15.0, top + k as f32 * 12.0, T_XS, hex(theme::FG)); }
+        window.paint_quad(fill(rect(x + CELL - 1.0, oy, 1.0, RULER_H), hex(theme::EDGE)));
+    }
+    window.paint_quad(fill(rect(lx, oy + RULER_H - 1.0, lw, 1.0), hex(theme::EDGE)));
+    window.with_content_mask(Some(ContentMask { bounds: rect(lx, ay, lw, ah) }), |window| {
+        for i in first..last {
+            let y = ay + i as f32 * TRACK_H - v.y_px;
+            window.paint_quad(fill(rect(lx, y + TRACK_H - 1.0, lw, 1.0), hex(theme::EDGE)));
+            for c in 0..l.scenes.len() {
+                let x = lx + c as f32 * CELL;
+                let lines = l.cells.get(&(i, c)).map_or(vec![], |(name, _, _)| wrap2(window, name, T_XS, CELL - 23.0));
+                let ch = CELL_H + (lines.len().max(1) - 1) as f32 * 12.0; // a long name wraps: the strip grows
+                let cell = rect(x + 2.0, y + 2.0, CELL - 4.0, ch);
+                match l.cells.get(&(i, c)) {
+                    Some((_, state, phase)) => {
+                        let color = hex(tracks[i].color);
+                        window.paint_quad(quad(cell, Corners::all(px(theme::R2)), color, Edges::default(), transparent_black(), BorderStyle::default()));
+                        let ink = if (tracks[i].color >> 16 & 255) * 3 + (tracks[i].color >> 8 & 255) * 6 + (tracks[i].color & 255) > 1400 { hex(theme::PAGE) } else { hex(theme::WHITE) };
+                        let blink = LAUNCH.get().is_some_and(|t| t.elapsed().as_millis() / 250 % 2 == 0);
+                        let lit = *state == 1 || ((*state == 2 || *state == 3) && blink);
+                        tri(window, x + 6.0, y + 2.0 + CELL_H / 2.0 - 4.0, 8.0, if lit { hex(theme::LEVEL) } else { ink });
+                        for (k, line) in lines.iter().enumerate() { text(window, cx, line, x + 17.0, y + 5.0 + k as f32 * 12.0, T_XS, ink); }
+                        if *state == 1 || *state == 3 {
+                            window.paint_quad(fill(rect(x + 2.0, y + ch, (CELL - 4.0) * phase, 2.0), hex(theme::WHITE)));
+                        }
+                    }
+                    None => {
+                        // An empty slot's stop square (Live): stops what the track plays.
+                        window.paint_quad(quad(cell, Corners::all(px(theme::R2)), transparent_black(), Edges::all(px(theme::LINE_W)), hex(theme::FLOAT), BorderStyle::default()));
+                        let q = rect(x + CELL / 2.0 - 3.0, y + 2.0 + CELL_H / 2.0 - 3.0, 6.0, 6.0);
+                        window.paint_quad(quad(q, Corners::all(px(theme::R1)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
+                    }
+                }
+                window.paint_quad(fill(rect(x + CELL - 1.0, y, 1.0, TRACK_H), hex(theme::EDGE)));
+            }
+        }
+    });
+    window.paint_quad(fill(rect(lx + lw - 1.0, oy, 1.0, RULER_H + ah), hex(theme::EDGE)));
+}
+/// A launch triangle pointing right, `s` px tall, its top-left at (x, y).
+fn tri(window: &mut Window, x: f32, y: f32, s: f32, color: Hsla) {
+    let mut pb = gpui::PathBuilder::fill();
+    pb.move_to(point(px(x), px(y)));
+    pb.line_to(point(px(x + s * 0.85), px(y + s / 2.0)));
+    pb.line_to(point(px(x), px(y + s)));
+    pb.close();
+    if let Ok(p) = pb.build() { window.paint_path(p, color); }
+}
+/// A name in at most two lines of `w` px, broken between words (no "…": Leo).
+fn wrap2(window: &mut Window, s: &str, size: f32, w: f32) -> Vec<String> {
+    let mut width = |t: &str| text_width(window, t, size);
+    if width(s) <= w { return vec![s.to_string()]; }
+    let words: Vec<&str> = s.split(' ').collect();
+    for k in (1..words.len()).rev() {
+        let a = words[..k].join(" ");
+        if width(&a) <= w { return vec![a, words[k..].join(" ")]; }
+    }
+    vec![s.to_string()]
 }
 
 /// Where a track header's volume and pan knobs sit, for a header whose top-left is (x, y): (x, y, w, h) each.

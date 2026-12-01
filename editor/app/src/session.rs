@@ -149,14 +149,17 @@ pub struct Live {
     /// What the snapshot writer says it can't carry yet (kept for display).
     pub gaps: Vec<String>,
     pub snapshot_bytes: usize,
-    /// Frames of each sound by hash (at the device's rate), kept to rebuild the snapshot after an edit.
-    pub frames: HashMap<String, f64>,
+    /// Frames of each sound by hash (at the device's rate), kept to rebuild the snapshot after an edit; files
+    /// dropped in later are added (`import`).
+    pub frames: Mutex<HashMap<String, f64>>,
     /// Newest peaks of the tracks, then Main (linear 0..1), and what the app said went wrong.
     pub meters: Arc<Mutex<Vec<f64>>>,
     pub errors: Arc<Mutex<Vec<String>>>,
     /// Input pairs of the app's audio interface (`hwStatus`), for the Input menu.
     pub interface_pairs: Arc<std::sync::atomic::AtomicU32>,
-    _media: Media,
+    /// The app's media store and the runtime its connection lives on (files dropped in are imported through it).
+    pub media: Arc<Media>,
+    pub handle: tokio::runtime::Handle,
 }
 
 fn is_sound(p: &Path) -> bool {
@@ -241,21 +244,41 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         unknown_files,
         gaps: built.gaps.clone(),
         snapshot_bytes: built.bytes.len(),
-        frames,
+        frames: Mutex::new(frames),
         meters,
         errors,
         interface_pairs,
-        _media: media,
+        media: Arc::new(media),
+        handle: tokio::runtime::Handle::current(),
     })
 }
 
 impl Live {
+    /// A dropped file through the app (hashed, kept, decoded, peaks made), on the connection's runtime: its hash,
+    /// frames at `song_rate` and peaks. The snapshot learns its length from here on.
+    pub async fn import(self: Arc<Self>, name: String, bytes: Vec<u8>, song_rate: f64) -> Result<(String, f64, Option<project::Peaks>)> {
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            let got = me.media.import(&name, 48000, &bytes, None, false).await.with_context(|| format!("keep {name}"))?;
+            let h = got.meta.hash.clone();
+            let r = got.meta.rate.max(1) as f64;
+            me.frames.lock().unwrap().insert(h.clone(), got.meta.frames as f64 * me.rate as f64 / r);
+            let mut peaks = None;
+            if let Ok(pk) = me.media.peaks(&h).await {
+                let cache = std::env::temp_dir().join(format!("togeda-gpui-drop-{}", std::process::id()));
+                let _ = std::fs::create_dir_all(cache.join("cache"));
+                if std::fs::write(cache.join("cache").join(format!("{h}.peaks-v1")), pk).is_ok() { peaks = project::peaks(&cache, &h); }
+                let _ = std::fs::remove_file(cache.join("cache").join(format!("{h}.peaks-v1")));
+            }
+            Ok((h, got.meta.frames as f64 * song_rate / r, peaks))
+        }).await.map_err(|e| anyhow!("import stopped: {e}"))?
+    }
     /// Sends the snapshot of the project as it is now (after an edit); the app swaps it in, playing or not.
     pub fn resend(&self, song: &Song, tl: &Project) -> Result<usize> {
         self.resend_with(song, tl, |_| {})
     }
     pub fn resend_with(&self, song: &Song, tl: &Project, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
-        let built = build_snapshot_with(song, tl, self.rate, &self.frames, patch);
+        let built = build_snapshot_with(song, tl, self.rate, &self.frames.lock().unwrap(), patch);
         self.client.song(&built.bytes, &built.sources, &BTreeMap::new(), &[])?;
         Ok(built.bytes.len())
     }
