@@ -215,7 +215,7 @@ pub struct Live {
     pub chains: Arc<Mutex<Chains>>,
     /// The project file's plug-in settings kept by hash (`plugins/<sha256>`).
     pub states: Mutex<Arc<BTreeMap<String, Vec<u8>>>>,
-    project: (String, String),
+    chain_project: (String, String),
     /// The last snapshot's input without links: a chain the app starts (or loses) sends it again with new links.
     last: Arc<Mutex<Option<snapshot::SnapshotInput>>>,
 }
@@ -362,7 +362,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         handle: tokio::runtime::Handle::current(),
         chains,
         states: Mutex::new(states),
-        project: (op.id.clone(), op.song.name.clone()),
+        chain_project: (op.id.clone(), op.song.name.clone()),
         last,
     })
 }
@@ -395,7 +395,7 @@ impl Live {
         let input = snapshot_input(song, tl, self.rate, &self.frames.lock().unwrap(), patch);
         let states = self.states.lock().unwrap().clone();
         let mut chains = self.chains.lock().unwrap();
-        for m in chains.plan(song, &states, &self.project.0, &self.project.1, self.rate as f64) { self.client.send(&m)?; }
+        for m in chains.plan(song, &states, &self.chain_project.0, &self.chain_project.1, self.rate as f64) { self.client.send(&m)?; }
         *self.map.lock().unwrap() = map_at(song, self.rate);
         *self.last.lock().unwrap() = Some(input.clone());
         send_linked(&self.client, &chains, input)
