@@ -102,8 +102,8 @@ pub fn install(cx: &mut App, open: Open) {
     cx.on_action(|_: &BringAllToFront, _| mac::bring_all_to_front());
     cx.on_action(|_: &TogedaHelp, cx| cx.open_url(DOCS));
     mac::updates_start();
+    // No `refresh` here: the editor's menus come right after (`set_editor_menus`) and build the bar once.
     cx.set_global(Menus { open, recent: Vec::new(), editor: None });
-    refresh(cx);
 }
 
 /// The editor's menus (Edit, Clip, Track, View, Transport...), placed between File and Window.

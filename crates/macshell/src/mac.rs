@@ -14,6 +14,7 @@ mod sys {
     extern "C" {
         pub fn togeda_shell_launch();
         pub fn togeda_shell_mark(name: *const c_char);
+        pub fn togeda_shell_set_busy(busy: i32);
         pub fn togeda_shell_launched_at_login() -> i32;
         pub fn togeda_shell_on_should_quit(ctx: *mut c_void, f: Void);
         pub fn togeda_shell_reply_quit(go: i32);
@@ -70,6 +71,17 @@ pub fn mark(name: &str) {
     }
     #[cfg(not(target_os = "macos"))]
     let _ = name;
+}
+
+/// Playing, recording or exporting: the Mac doesn't go to idle sleep meanwhile; false when idle lets it sleep.
+/// Call on changes only; repeating the same state is harmless.
+pub fn set_busy(busy: bool) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        sys::togeda_shell_set_busy(busy as i32)
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = busy;
 }
 
 /// Opened at login: the app should wait with no window.

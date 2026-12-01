@@ -5,6 +5,8 @@ pub fn run() -> anyhow::Result<()> {
     #[cfg(feature = "native")]
     native::run_helper_if_asked();
     LAUNCH.set(Instant::now()).ok();
+    #[cfg(feature = "native")]
+    macshell::mac::mark("run start");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut spec = "synthetic:100x50".to_string();
     let mut bench = false;
@@ -42,7 +44,8 @@ pub fn run() -> anyhow::Result<()> {
         }
     }
     #[cfg(feature = "native")]
-    let native = (!no_app && !bench).then(|| native::start_engine(&app_data, check_only));
+    // The engine starts after the window's first frame (see below); `--check` has no window, so it starts at once.
+    let native = (!no_app && !bench).then(|| if check_only { native::start_engine(&app_data, true) } else { native::prepare() });
     #[cfg(feature = "native")]
     if native.is_some() && !check_only && spec == "synthetic:100x50" {
         if let Some(p) = native::last_project() {
@@ -54,6 +57,8 @@ pub fn run() -> anyhow::Result<()> {
     }
 
     let (data, opened, t_open, t_peaks) = load(&spec, media)?;
+    #[cfg(feature = "native")]
+    macshell::mac::mark("project open");
     // A real project edits: the editor opens the same file (per-user undo, saves back to it).
     let doc = match (&opened, bench) {
         (Some(o), false) => Some(Doc::new(EditDoc::open(&o.path, "gpui")?, "gpui".into())),
@@ -71,10 +76,20 @@ pub fn run() -> anyhow::Result<()> {
     let shared = Arc::new(Shared::default());
     #[cfg(feature = "native")]
     let opened_path = opened.as_ref().filter(|_| !bench).map(|o| o.path.clone());
-    if let (Some(o), false, false) = (opened, bench, no_app) {
-        start_app(o, data.clone(), shared.clone(), app_data.clone());
+    // The editor's link to the engine: with the engine in this process it connects once that has started (after the
+    // first frame), else now.
+    let to_connect = if let (Some(o), false, false) = (opened, bench, no_app) {
+        Some(o)
     } else {
         *shared.status.lock().unwrap() = if bench { String::new() } else { "No app: not connected".into() };
+        None
+    };
+    let connect_with = (data.clone(), shared.clone(), app_data.clone());
+    #[cfg(feature = "native")]
+    let mut to_connect = to_connect;
+    #[cfg(not(feature = "native"))]
+    if let Some(o) = to_connect {
+        start_app(o, connect_with.0, connect_with.1, connect_with.2);
     }
 
     let app = application();
@@ -213,6 +228,21 @@ pub fn run() -> anyhow::Result<()> {
                 // Opened from another alternative of the project: the same spot (editor_core::alternatives::Spot).
                 let spot = doc.as_ref().and_then(|d| editor_core::alternatives::Spot::take(&d.read(cx).edit.path));
                 if let Some(s) = &spot { timeline.update(cx, |t, cx| t.apply_spot(s, cx)); }
+                // Playing or recording keeps the Mac awake; idle Togeda lets it sleep (exports join when the editor has them).
+                #[cfg(feature = "native")]
+                {
+                    let was = std::cell::Cell::new(false);
+                    cx.observe(&timeline, move |t, cx| {
+                        let t = t.read(cx);
+                        let busy = t.want_playing || t.rec.is_some();
+                        if was.replace(busy) != busy {
+                            macshell::mac::set_busy(busy);
+                        }
+                    })
+                    .detach();
+                    // Closing the editor mid-play must not keep the Mac awake.
+                    cx.observe_release(&timeline, |_, _| macshell::mac::set_busy(false)).detach();
+                }
                 let focus = timeline.read(cx).focus.clone();
                 window.focus(&focus, cx);
                 #[cfg(feature = "native")]
@@ -228,6 +258,43 @@ pub fn run() -> anyhow::Result<()> {
                         })
                         .detach()
                     });
+                }
+                // After the first frame is drawn: the engine, then the editor's link to it (they used to come
+                // before the window and held it back).
+                #[cfg(feature = "native")]
+                {
+                    let booter = native.as_ref().map(native::booter);
+                    let boot_dir = app_data.clone();
+                    let to_connect = to_connect.take();
+                    let (data, shared, dir) = connect_with;
+                    // Runs once: after the second frame, or after 1 s when no frame comes (screen asleep or locked,
+                    // a script), so the engine never waits on a window nobody sees.
+                    let go: std::rc::Rc<std::cell::RefCell<Option<Box<dyn FnOnce()>>>> = std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(move || {
+                        if let Some(b) = &booter {
+                            native::boot(b, &boot_dir, false);
+                        }
+                        if let Some(o) = to_connect {
+                            start_app(o, data, shared, dir);
+                        }
+                    }))));
+                    let by_frame = go.clone();
+                    window.on_next_frame(move |window, _| {
+                        window.on_next_frame(move |_, _cx| {
+                            macshell::mac::mark("first frame");
+                            if let Some(f) = by_frame.borrow_mut().take() {
+                                f();
+                            }
+                        });
+                    });
+                    cx.spawn(async move |cx| {
+                        cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                        let _ = cx.update(|_| {
+                            if let Some(f) = go.borrow_mut().take() {
+                                f();
+                            }
+                        });
+                    })
+                    .detach();
                 }
                 let shell = cx.new(|cx| Shell::new(timeline, doc, side, mix, cx));
                 if let Some(from) = spot.and_then(|s| s.bring_from) { shell.update(cx, |s, cx| s.resume_alt(Some(from), window, cx)); }
