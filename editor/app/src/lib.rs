@@ -9,3 +9,4 @@ pub mod mixer;
 pub mod session_view;
 pub mod lanes;
 pub mod picture;
+pub mod roll;

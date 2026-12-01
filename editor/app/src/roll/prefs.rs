@@ -1,0 +1,83 @@
+//! The roll's view settings per person (web arrange/rollPrefs.ts, localStorage `togeda.roll`): row height, lane height,
+//! Fold, the grid, the lane and Snap to Key, kept in a small JSON file in the person's config folder, never in the
+//! project. A missing or broken file gives the defaults.
+use super::layout::{clamp_row, Fold, LANE_DEFAULT, LANE_MIN, ROW_DEFAULT};
+use super::ops::Lane;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+/// The grids the roll's control offers (note values; a `t` is a triplet).
+pub const GRIDS: [&str; 4] = ["4", "8", "16", "32"];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prefs {
+    pub row: f32,
+    pub lane_h: f32,
+    pub fold: Fold,
+    pub grid: String,
+    pub lane: Lane,
+    pub snap_key: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self { Prefs { row: ROW_DEFAULT, lane_h: LANE_DEFAULT, fold: Fold::All, grid: "16".into(), lane: Lane::Velocity, snap_key: false } }
+}
+
+fn fold_name(f: Fold) -> &'static str { match f { Fold::All => "all", Fold::Notes => "notes", Fold::Scale => "scale" } }
+
+impl Prefs {
+    pub fn parse(text: &str) -> Prefs {
+        let d = Prefs::default();
+        let Ok(v) = serde_json::from_str::<Value>(text) else { return d };
+        let num = |k: &str, lo: f64, hi: f64, dv: f64| v.get(k).and_then(Value::as_f64).filter(|x| *x >= lo && *x <= hi).unwrap_or(dv);
+        Prefs {
+            row: clamp_row(num("row", 6.0, 24.0, d.row as f64) as f32),
+            lane_h: num("laneH", LANE_MIN as f64, 2000.0, d.lane_h as f64).round() as f32,
+            fold: match v.get("fold").and_then(Value::as_str) { Some("notes") => Fold::Notes, Some("scale") => Fold::Scale, _ => Fold::All },
+            grid: v.get("grid").and_then(Value::as_str).filter(|g| GRIDS.contains(g)).map_or(d.grid, str::to_string),
+            lane: if v.get("lane").and_then(Value::as_str) == Some("chance") { Lane::Chance } else { Lane::Velocity },
+            snap_key: v.get("snapKey").and_then(Value::as_bool).unwrap_or(false),
+        }
+    }
+    pub fn to_json(&self) -> String {
+        json!({ "row": self.row, "laneH": self.lane_h, "fold": fold_name(self.fold), "grid": self.grid,
+                "lane": if self.lane == Lane::Chance { "chance" } else { "vel" }, "snapKey": self.snap_key })
+        .to_string()
+    }
+    /// `…/Togeda/roll.json` in the person's config folder.
+    pub fn path() -> Option<PathBuf> {
+        let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| {
+            let home = PathBuf::from(std::env::var_os("HOME")?);
+            Some(if cfg!(target_os = "macos") { home.join("Library/Application Support") } else { home.join(".config") })
+        })?;
+        Some(base.join("Togeda").join("roll.json"))
+    }
+    pub fn load() -> Prefs { Self::path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| Prefs::parse(&t)).unwrap_or_default() }
+    pub fn save(&self) {
+        let Some(p) = Self::path() else { return };
+        if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
+        let _ = std::fs::write(p, self.to_json());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_match_the_web() {
+        let d = Prefs::default();
+        assert_eq!((d.row, d.lane_h, d.fold, d.grid.as_str(), d.lane), (10.0, 52.0, Fold::All, "16", Lane::Velocity));
+    }
+
+    #[test]
+    fn round_trips_and_clamps() {
+        let p = Prefs { row: 18.0, lane_h: 80.0, fold: Fold::Notes, grid: "8".into(), lane: Lane::Chance, snap_key: true };
+        assert_eq!(Prefs::parse(&p.to_json()), p);
+        // out of range values fall back to the defaults, a row height to the range
+        let bad = Prefs::parse(r#"{"row": 99, "laneH": 3, "fold": "x", "grid": "7", "lane": 4}"#);
+        assert_eq!(bad, Prefs::default());
+        assert_eq!(Prefs::parse("not json"), Prefs::default());
+        assert_eq!(Prefs::parse(r#"{"row": 7.4}"#).row, 7.0);
+    }
+}

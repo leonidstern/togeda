@@ -13,6 +13,7 @@ pub mod clips;
 mod collab;
 pub mod agent;
 pub mod notes;
+pub mod roll;
 pub mod auto;
 mod time;
 pub mod script;

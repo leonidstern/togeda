@@ -28,6 +28,7 @@ use gpui_timeline::panels::side::Kind as SideKind;
 use gpui_timeline::panels::{BrowserPanel, DevicePanel, Doc, DocEvent, Library, SidePanel};
 use gpui_timeline::mixer::{self, Mix, MixEvent, playback};
 use gpui_timeline::session::{self, Live, Opened};
+use gpui_timeline::roll::{self, RollView};
 use gpui_timeline::session_view::SessionView;
 use project::{Peaks, Project};
 use std::{
@@ -670,6 +671,8 @@ struct Shell {
     mix: Entity<Mix>,
     session: Option<Entity<SessionView>>,
     in_session: bool,
+    /// The piano roll: it takes the device chain's place while a MIDI clip is selected.
+    roll: Option<Entity<RollView>>,
 }
 
 impl Shell {
@@ -680,7 +683,8 @@ impl Shell {
             let devices = cx.new(|cx| DevicePanel::new(doc, cx));
             (browser, devices, side)
         });
-        Shell { timeline, panels, doc, mix, session: None, in_session: false }
+        let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
+        Shell { timeline, panels, doc, mix, session: None, in_session: false, roll }
     }
     /// Tab: the Session View in the timeline's place, and back.
     fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -702,7 +706,7 @@ impl Shell {
         let cmd = k.modifiers.platform || k.modifiers.control;
         match k.key.as_str() {
             "tab" if !cmd && !k.modifiers.alt => self.toggle_session(window, cx),
-            _ if !self.in_session => return,
+            _ if !self.in_session && !self.roll.as_ref().is_some_and(|r| r.read(cx).focus_handle().is_focused(window)) => return,
             "space" => self.timeline.update(cx, |t, cx| { t.toggle_play(); cx.notify() }),
             "z" if cmd => {
                 let redo = k.modifiers.shift;
@@ -730,6 +734,9 @@ impl Render for Shell {
             }
             _ => self.timeline.clone().into(),
         };
+        // The detail area: the piano roll for a selected MIDI clip, else the selected track's device chain.
+        let clip = self.doc.as_ref().and_then(|d| roll::first_midi_clip(&d.read(cx).song, &self.timeline.read(cx).sel));
+        let roll = self.roll.clone().filter(|r| { r.update(cx, |r, cx| r.set_clip(clip.clone(), cx)); clip.is_some() });
         div()
             .size_full()
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
@@ -744,7 +751,10 @@ impl Render for Shell {
                     .flex()
                     .flex_col()
                     .child(div().flex_1().min_h_0().child(main))
-                    .child(div().flex_none().child(devices)),
+                    .child(match roll {
+                        Some(r) => div().flex_none().h(px(gpui_timeline::panels::devices::HEIGHT)).child(r),
+                        None => div().flex_none().child(devices),
+                    }),
             )
             .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side))
     }
