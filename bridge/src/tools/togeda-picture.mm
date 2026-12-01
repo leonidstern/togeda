@@ -276,8 +276,19 @@ int cutMain(int argc, char** argv) {
     std::ifstream in(argv[2]);
     std::stringstream ss;
     ss << in.rdbuf();
+    // A cut list's own .cut (the copy in a project's Picture folder) is made into the plan here, its files found next
+    // to it (proxies first); --fonts <dir> with Inter-Medium.ttf for the titles' font.
+    std::string planText = ss.str();
+    const std::string arg2 = argv[2];
+    if (arg2.size() > 4 && arg2.compare(arg2.size() - 4, 4, ".cut") == 0) {
+        std::string fonts;
+        for (int i = 3; i + 1 < argc; ++i)
+            if (std::string(argv[i]) == "--fonts") fonts = argv[i + 1];
+        NSString* dir = @(arg2.c_str()).stringByStandardizingPath.stringByDeletingLastPathComponent;
+        if (const std::string err = bridge::cutListPlan(planText, dir.UTF8String, fonts, true, planText); !err.empty()) return fail(err);
+    }
     bridge::CutPlan plan;
-    if (const std::string err = bridge::readCutPlan(ss.str(), plan); !err.empty()) return fail(err);
+    if (const std::string err = bridge::readCutPlan(planText, plan); !err.empty()) return fail(err);
     std::vector<std::pair<double, std::string>> stills;
     std::vector<double> at;
     std::vector<std::string> labels;
@@ -311,7 +322,7 @@ int cutMain(int argc, char** argv) {
         else if (a == "--window") window = true;
         else if (a == "--still" && i + 2 < argc) stillAt = std::atof(argv[++i]), still = argv[++i];
     }
-    if (playSecs >= 0) return playMain(ss.str(), playSecs, playFrom, playW, playH, window, still, stillAt);
+    if (playSecs >= 0) return playMain(planText, playSecs, playFrom, playW, playH, window, still, stillAt);
     if (!stills.empty()) {
         for (const auto& s : stills)
             [NSFileManager.defaultManager createDirectoryAtPath:@(s.second.c_str()).stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];

@@ -138,8 +138,8 @@ window's size, out as an IOSurface-backed CVPixelBuffer (BGRA, or 4:2:0 full ran
 caller's clock leads: `frame(t, playing, w, h)` every display frame with the engine's position; playing, the player
 runs alongside and is moved when it drifts over two frames (not again within 0.25 s); stopped, it seeks to t exactly
 and the last frame stays until the new one is decoded. A new plan keeps the place and rebuilds only when the shots
-change. The GPUI app reaches it through libtogeda_engine's C interface (`togeda_engine_cut_open/plan/frame/close`).
-Timed with `togeda-picture --cut <plan> --play <secs> [--from s] [--size WxH] [--window] [--still t out.jpg]`
+change. The GPUI app reaches it through libtogeda_engine's C interface (`togeda_engine_cut_open/list/frame/close`: `list` takes the .cut text and the Picture folder, `cutListPlan` places the shots and draws the shapes as cutList.ts cutPlan does, proxies first).
+Timed with `togeda-picture --cut <plan or Picture/<name>.cut> --play <secs> [--from s] [--size WxH] [--window] [--still t out.jpg]`
 (frame times, late frames, stopped seeks).
 
 **Picture** (Leo 2026-11-28): `togeda picture <video>` runs `togeda-picture`

@@ -17,6 +17,9 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <fstream>
 #include <mutex>
@@ -1095,6 +1098,173 @@ std::string cutRender(const CutPlan& p, const std::vector<CutSegment>& segs, con
     }
 }
 
+// ---- A cut list's own text into a plan (cutList.ts placeShots, cutLength, shapeLines, pathPoints, cutPlan).
+
+namespace {
+double r6(double v) { return std::round(v * 1e6) / 1e6; }
+bool fileThere(const std::string& f) {
+    BOOL dir = NO;
+    return [NSFileManager.defaultManager fileExistsAtPath:ns(f) isDirectory:&dir] && !dir;
+}
+// An SVG path's M L H V C Q Z (absolute or relative) as polylines, curves in 16 steps; empty when it can't be read.
+std::vector<CutLine> pathLines(const std::string& d) {
+    std::vector<std::string> toks;
+    for (size_t i = 0; i < d.size();) {
+        const char c = d[i];
+        if (std::strchr("MLHVCQZmlhvcqz", c)) { toks.push_back(std::string(1, c)), ++i; continue; }
+        if (c == '-' || c == '.' || std::isdigit((unsigned char)c)) {
+            size_t j = i + (c == '-' ? 1 : 0);
+            bool dot = false;
+            while (j < d.size() && (std::isdigit((unsigned char)d[j]) || (d[j] == '.' && !dot))) dot |= d[j] == '.', ++j;
+            if (j < d.size() && (d[j] == 'e' || d[j] == 'E')) {
+                size_t k = j + 1;
+                if (k < d.size() && (d[k] == '-' || d[k] == '+')) ++k;
+                if (k < d.size() && std::isdigit((unsigned char)d[k])) { j = k; while (j < d.size() && std::isdigit((unsigned char)d[j])) ++j; }
+            }
+            toks.push_back(d.substr(i, j - i)), i = j;
+            continue;
+        }
+        ++i;
+    }
+    std::vector<CutLine> lines;
+    size_t i = 0;
+    std::string cmd;
+    double x = 0, y = 0, sx = 0, sy = 0;
+    int cur = -1;
+    const auto isCmd = [](const std::string& t) { return t.size() == 1 && std::isalpha((unsigned char)t[0]); };
+    const auto numAt = [&](double& v) {
+        if (i >= toks.size() || isCmd(toks[i])) return false;
+        v = std::atof(toks[i++].c_str());
+        return std::isfinite(v);
+    };
+    while (i < toks.size()) {
+        if (isCmd(toks[i])) cmd = toks[i++];
+        else if (cmd.empty()) return {};
+        const bool rel = std::islower((unsigned char)cmd[0]);
+        const char C = char(std::toupper((unsigned char)cmd[0]));
+        const double ox = rel ? x : 0, oy = rel ? y : 0;
+        double a = 0, b = 0;
+        if (C == 'Z') {
+            if (cur >= 0) lines[size_t(cur)].closed = true, x = sx, y = sy, cur = -1;
+            cmd.clear();
+            continue;
+        }
+        if (C == 'M') {
+            if (!numAt(a) || !numAt(b)) return {};
+            x = ox + a, y = oy + b, sx = x, sy = y;
+            lines.push_back({{x, y}, false}), cur = int(lines.size()) - 1;
+            cmd = rel ? "l" : "L";
+            continue;
+        }
+        if (cur < 0) lines.push_back({{x, y}, false}), cur = int(lines.size()) - 1;
+        std::vector<double>& pts = lines[size_t(cur)].pts;
+        if (C == 'L') { if (!numAt(a) || !numAt(b)) return {}; x = ox + a, y = oy + b, pts.insert(pts.end(), {x, y}); }
+        else if (C == 'H') { if (!numAt(a)) return {}; x = ox + a, pts.insert(pts.end(), {x, y}); }
+        else if (C == 'V') { if (!numAt(b)) return {}; y = oy + b, pts.insert(pts.end(), {x, y}); }
+        else if (C == 'C' || C == 'Q') {
+            double ps[4] = {0, 0, 0, 0}, ex = 0, ey = 0;
+            const int n = C == 'C' ? 4 : 2;
+            for (int k = 0; k < n; ++k) { if (!numAt(ps[k])) return {}; ps[k] += k % 2 ? oy : ox; }
+            if (!numAt(ex) || !numAt(ey)) return {};
+            ex += ox, ey += oy;
+            for (int st = 1; st <= 16; ++st) {
+                const double u = st / 16.0, v = 1 - u;
+                if (C == 'C') pts.insert(pts.end(), {v * v * v * x + 3 * v * v * u * ps[0] + 3 * v * u * u * ps[2] + u * u * u * ex,
+                                                     v * v * v * y + 3 * v * v * u * ps[1] + 3 * v * u * u * ps[3] + u * u * u * ey});
+                else pts.insert(pts.end(), {v * v * x + 2 * v * u * ps[0] + u * u * ex, v * v * y + 2 * v * u * ps[1] + u * u * ey});
+            }
+            x = ex, y = ey;
+        } else return {};
+        if (lines.size() > 500) return {};
+    }
+    return lines;
+}
+}  // namespace
+
+std::string cutListPlan(const std::string& list, const std::string& picture, const std::string& fonts, bool proxies, std::string& out) {
+    const json c = json::parse(list, nullptr, false);
+    if (c.is_discarded() || !c.is_object()) return "the cut list isn't JSON";
+    const double W = num(c, "w", 1920), H = num(c, "h", 1080);
+    const auto plain = [](const std::string& n) { return !n.empty() && n.find('/') == std::string::npos && n.find('\\') == std::string::npos && n != "." && n != ".."; };
+    const auto shotFile = [&](const std::string& n) {
+        if (!plain(n)) return std::string();
+        if (proxies) {
+            const size_t dot = n.rfind('.');
+            const std::string px = picture + "/Proxies/" + (dot == std::string::npos ? n : n.substr(0, dot)) + ".mp4";
+            if (fileThere(px)) return px;
+        }
+        return picture + "/" + n;
+    };
+    // placeShots
+    struct Placed { int i; const json* s; double start, end, srcIn, speed, xf; };
+    std::vector<Placed> placed;
+    double end = 0;
+    const json shots = c.contains("shots") && c["shots"].is_array() ? c["shots"] : json::array();
+    for (size_t i = 0; i < shots.size(); ++i) {
+        const json& s = shots[i];
+        if (!s.is_object()) return "shot " + std::to_string(i + 1) + " isn't an object";
+        const double speed = num(s, "speed", 1), in = num(s, "in", 0), outT = num(s, "out", 0), len = (outT - in) / speed;
+        const Placed* prev = placed.empty() ? nullptr : &placed.back();
+        const double xf = i == 0 || !prev ? 0 : std::min({num(s, "xf", 0), len / 2, (prev->end - prev->start) / 2});
+        const bool at = s.contains("at") && s["at"].is_number();
+        const double start = r6(at ? s["at"].get<double>() : std::max(0.0, end - xf));
+        placed.push_back({int(i), &s, start, r6(start + len), in, speed, at && start >= end ? 0 : xf});
+        end = std::max(end, placed.back().end);
+    }
+    std::stable_sort(placed.begin(), placed.end(), [](const Placed& a, const Placed& b) { return a.start < b.start || (a.start == b.start && a.i < b.i); });
+    double dur = 0;
+    for (const Placed& p : placed) dur = std::max(dur, p.end);
+    const json layers = c.contains("layers") && c["layers"].is_array() ? c["layers"] : json::array();
+    for (const json& l : layers) dur = std::max(dur, num(l, "to", 0));
+    json plan = {{"w", W}, {"h", H}, {"fps", num(c, "fps", 25)}, {"dur", r6(dur)}};
+    if (!fonts.empty() && fileThere(fonts + "/Inter-Medium.ttf")) {
+        plan["font"] = fonts + "/Inter-Medium.ttf";
+        if (fileThere(fonts + "/Inter-Regular.ttf")) plan["fontRegular"] = fonts + "/Inter-Regular.ttf";
+    }
+    json ps = json::array();
+    for (const Placed& p : placed) {
+        const json& s = *p.s;
+        json o = {{"path", shotFile(str(s, "src"))}, {"start", p.start}, {"end", p.end}, {"srcIn", p.srcIn}, {"speed", p.speed}, {"xf", p.xf},
+                  {"fit", str(s, "fit", "fill")}};
+        o["zoom"] = s.contains("zoom") && s["zoom"].is_array() && s["zoom"].size() == 2 ? s["zoom"] : json::array({1, 1});
+        if (o["path"].get<std::string>().empty()) return "shot " + std::to_string(p.i + 1) + "'s src isn't a file name in Picture";
+        ps.push_back(o);
+    }
+    plan["shots"] = ps;
+    json ls = json::array();
+    for (const json& l0 : layers) {
+        json l = l0;
+        const std::string kind = str(l, "kind", "text");
+        if (kind == "image") l["path"] = picture + "/" + str(l, "src");
+        if (kind == "shape") {
+            const std::string shape = str(l, "shape");
+            const double w = num(l, "w", 0), h = num(l, "h", 0);
+            std::vector<CutLine> lines;
+            if (shape == "line") lines.push_back({{0, 0, w, h}, false});
+            else if (shape == "ellipse") {
+                CutLine e{{}, true};
+                for (int st = 0; st < 96; ++st) {
+                    const double a = st / 96.0 * 2 * M_PI - M_PI / 2;
+                    e.pts.insert(e.pts.end(), {std::cos(a) * w / 2, std::sin(a) * h / 2});
+                }
+                lines.push_back(e);
+            } else if (shape == "rect") lines.push_back({{-w / 2, -h / 2, w / 2, -h / 2, w / 2, h / 2, -w / 2, h / 2}, true});
+            else lines = pathLines(str(l, "d"));
+            json lj = json::array();
+            for (const CutLine& q : lines) lj.push_back({{"pts", q.pts}, {"closed", q.closed}});
+            l["lines"] = lj;  // in parts of the frame (shapeLines(l, 1, 1))
+        }
+        if (l.contains("fx") && l["fx"].is_array())
+            for (json& f : l["fx"])
+                if (f.is_object() && f.contains("file") && f["file"].is_string()) f["path"] = picture + "/" + f["file"].get<std::string>();
+        ls.push_back(l);
+    }
+    plan["layers"] = ls;
+    plan["env"] = c.contains("env") && c["env"].is_object() ? c["env"] : json::object();
+    out = plan.dump();
+    return "";
+}
+
 // ---- Live: a cut list played in a native window (CutRender.h CutLive).
 
 struct CutLive::Impl {
@@ -1261,6 +1431,12 @@ std::string CutLive::setPlan(const std::string& json) {
     return "";
 }
 
+std::string CutLive::setList(const std::string& list, const std::string& picture, const std::string& fonts) {
+    std::string plan;
+    if (const std::string err = cutListPlan(list, picture, fonts, true, plan); !err.empty()) return err;
+    return setPlan(plan);
+}
+
 void* CutLive::frame(double t, bool playing, int w, int h, bool ycc) {
     std::lock_guard<std::mutex> lock(d_->m);
     Impl& d = *d_;
@@ -1313,6 +1489,13 @@ void* togeda_engine_cut_open(void) { return new bridge::CutLive(); }
 int togeda_engine_cut_plan(void* cut, const char* json, char* err, unsigned long len) {
     if (!cut || !json) return 1;
     const std::string e = static_cast<bridge::CutLive*>(cut)->setPlan(json);
+    if (e.empty()) return 0;
+    if (err && len) std::snprintf(err, len, "%s", e.c_str());
+    return 1;
+}
+int togeda_engine_cut_list(void* cut, const char* list, const char* picture, const char* fonts, char* err, unsigned long len) {
+    if (!cut || !list || !picture) return 1;
+    const std::string e = static_cast<bridge::CutLive*>(cut)->setList(list, picture, fonts ? fonts : "");
     if (e.empty()) return 0;
     if (err && len) std::snprintf(err, len, "%s", e.c_str());
     return 1;
