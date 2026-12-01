@@ -23,7 +23,7 @@ use layout::*;
 use paint::{ClipView, ColView, Frame};
 use project::Song;
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -34,7 +34,7 @@ enum Drag {
     /// A clip picked up from a slot: moves (Option: copies) to the slot it's let go on.
     Clip { id: String, x0: f32, y0: f32, moved: bool },
     /// A fader, knob or send: `key` as in `Mix::live`, value at the press, the press's y.
-    Value { key: String, kind: Kind, v0: f64, y0: f32, travel: f32 },
+    Value { key: String, kind: Kind, v0: f64, y0: f32, travel: f32, with: Vec<(String, f64)> },
     /// The mixer's top edge.
     Grip { y0: f32, h0: f32 },
 }
@@ -60,6 +60,8 @@ enum Pop {
     Slot(String, String),
     /// The Launch Quantize menu in Main's head.
     LaunchQ,
+    /// Right-click on a column head: the track's menu (groups, mix groups, VCAs, returns).
+    Track(String),
 }
 
 /// What the window does for the Session View: files dropped on a slot are imported there (the app reads them).
@@ -98,28 +100,16 @@ pub struct SessionView {
 /// Columns a Session clip's waveform is drawn from (stretched to the slot's width).
 pub const WAVE_COLS: usize = 96;
 
-/// What the view reads from a song, in column order.
-pub fn columns(song: &Song, selected: Option<&str>, mix: &Mix) -> Vec<ColView> {
-    let closed: BTreeSet<&str> = song.tracks.iter().filter(|t| t.group && t.closed).map(|t| t.id.as_str()).collect();
-    let inside_closed = |t: &project::types::Track| {
-        let mut p = t.parent.as_deref();
-        let mut n = 0;
-        while let Some(id) = p {
-            if closed.contains(id) { return true; }
-            p = song.tracks.iter().find(|x| x.id == id).and_then(|x| x.parent.as_deref());
-            n += 1;
-            if n > 16 { break; }
-        }
-        false
-    };
+/// What the view reads from a song, in column order: tracks (a group's members hidden while it's closed for me),
+/// then returns. `selected`: every selected track.
+pub fn columns(song: &Song, selected: &[String], mix: &Mix) -> Vec<ColView> {
     let name_of = |id: &str| song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id).map(|t| t.name.clone());
     let mut out = vec![];
-    let audio: Vec<_> = song.tracks.iter().filter(|t| !inside_closed(t)).collect();
-    let all = song.tracks.iter().count();
-    let _ = all;
     for (i, t) in song.tracks.iter().enumerate() {
-        if !audio.iter().any(|a| a.id == t.id) { continue; }
-        out.push(col_of(song, t, (i + 1).to_string(), t.name.clone(), false, selected, mix, &name_of));
+        if mix.hidden_in_group(song, t) { continue; }
+        let mut c = col_of(song, t, (i + 1).to_string(), t.name.clone(), false, selected, mix, &name_of);
+        if t.group { c.fold = Some(mix.closed(song, &t.id)); }
+        out.push(c);
     }
     for (i, r) in song.returns.iter().enumerate() {
         let letter = return_letter(i);
@@ -128,7 +118,7 @@ pub fn columns(song: &Song, selected: Option<&str>, mix: &Mix) -> Vec<ColView> {
     out
 }
 #[allow(clippy::too_many_arguments)]
-fn col_of(song: &Song, t: &project::types::Track, label: String, name: String, ret: bool, selected: Option<&str>, mix: &Mix, name_of: &dyn Fn(&str) -> Option<String>) -> ColView {
+fn col_of(song: &Song, t: &project::types::Track, label: String, name: String, ret: bool, selected: &[String], mix: &Mix, name_of: &dyn Fn(&str) -> Option<String>) -> ColView {
     let output = match mixer::route_to(song, &t.id) { None => "Main".to_string(), Some(o) => name_of(&o).unwrap_or_else(|| "Main".into()) };
     let input = match t.input.as_deref() { None => "None".to_string(), Some("mic") => "Microphone".into(), Some(i) if i.starts_with("hw:") => format!("In {}", i[3..].parse::<usize>().map_or("1-2".into(), |n| format!("{}-{}", n * 2 + 1, n * 2 + 2))), Some(i) => name_of(i).unwrap_or_else(|| "None".into()) };
     ColView {
@@ -137,7 +127,8 @@ fn col_of(song: &Song, t: &project::types::Track, label: String, name: String, r
         volume: mix.volume(song, &t.id), pan: mix.pan(song, &t.id),
         sends: song.returns.iter().map(|r| mix.send(song, &t.id, &r.id)).collect(),
         input: if t.midi { "MIDI".into() } else { input }, output,
-        selected: selected == Some(t.id.as_str()),
+        selected: selected.iter().any(|x| x == &t.id),
+        fold: None,
     }
 }
 
@@ -214,7 +205,7 @@ impl SessionView {
     fn song(&self, cx: &gpui::App) -> Rc<Song> { self.doc.read(cx).song.clone() }
     fn cols(&self, cx: &gpui::App) -> Vec<ColView> {
         let d = self.doc.read(cx);
-        columns(&d.song, d.selected_track.as_deref(), self.mix.read(cx))
+        columns(&d.song, &d.selected_tracks(), self.mix.read(cx))
     }
     fn editable(&self, _cx: &gpui::App) -> bool { true }
 
@@ -327,11 +318,12 @@ impl SessionView {
                 self.start_naming(Naming::Track(cols[c].id.clone()), it.r, &name, window, cx);
                 return;
             }
-            Hit::Head(c) => {
+            Hit::Head(c) if cols[c].fold.is_some() && x < it.r.x + 3.0 + paint::FOLD_W => {
                 let id = cols[c].id.clone();
-                self.info = format!("{}: selected.", cols[c].name);
-                self.doc.update(cx, |d, cx| d.select_track(Some(id), cx));
+                self.mix.update(cx, |mx, cx| mx.toggle_fold(&song, &id, cx));
+                self.info = format!("{} is {} for you.", cols[c].name, if cols[c].fold == Some(true) { "open" } else { "closed" });
             }
+            Hit::Head(c) => self.head_down(&song, &cols, c, m, cx),
             Hit::AddReturn => {
                 self.doc.update(cx, |d, cx| { d.write("New Return Track", cx, |e| e.add_return("Return")); });
             }
@@ -426,7 +418,7 @@ impl SessionView {
         match part {
             Part::Activator => {
                 let col = col.unwrap();
-                let ids: Vec<String> = if m.alt { cols.iter().map(|c| c.id.clone()).collect() } else { vec![id.clone()] };
+                let ids: Vec<String> = if m.alt { cols.iter().map(|c| c.id.clone()).collect() } else { mixer::targets(song, &id, &self.doc.read(cx).selected_tracks(), true) };
                 mixer::write_mute(&self.doc, &ids, !col.mute, cx);
                 self.info = format!("{} is {}.", col.name, if col.mute { "on" } else { "off (muted)" });
             }
@@ -437,27 +429,35 @@ impl SessionView {
                     self.info = format!("Solo safe {} for {}.", if col.safe { "off" } else { "on" }, col.name);
                 } else {
                     let all: Vec<String> = cols.iter().map(|c| c.id.clone()).collect();
-                    self.mix.update(cx, |mx, cx| mx.toggle_solo(&id, m.alt.then_some(all.as_slice()), cx));
+                    let linked = mixer::targets(song, &id, &self.doc.read(cx).selected_tracks(), true);
+                    let set = if m.alt { Some(all) } else if linked.len() > 1 { Some(linked) } else { None };
+                    self.mix.update(cx, |mx, cx| mx.solo_tracks(&id, set.as_deref(), m.alt, cx));
                     self.info = format!("Solo {}: for you only.", col.name);
                 }
             }
             Part::Peak => { self.mix.update(cx, |mx, _| mx.reset_peak(&id)); }
             Part::Volume | Part::Fader => {
-                if reset { mixer::write_volume(&self.doc, &id, 0.0, cx); return; }
+                if reset {
+                    let ids = if col.is_some() { mixer::targets(song, &id, &self.doc.read(cx).selected_tracks(), true) } else { vec![id.clone()] };
+                    mixer::write_volumes(&self.doc, &ids.into_iter().map(|x| (x, 0.0)).collect::<Vec<_>>(), cx);
+                    return;
+                }
                 let v0 = mix.volume(song, &id);
                 let travel = if part == Part::Fader && !compact { fader_track(b).h } else { 150.0 };
-                self.drag = Some(Drag::Value { key: id.clone(), kind: Kind::Volume, v0: db_to_pos(v0), y0: y, travel });
+                // The selection's and the mix group's other faders move by the same dB (Pro Tools: relative).
+                let with: Vec<(String, f64)> = if col.is_some() { mixer::targets(song, &id, &self.doc.read(cx).selected_tracks(), true).into_iter().skip(1).map(|x| { let v = mix.volume(song, &x); (x, v) }).collect() } else { vec![] };
+                self.drag = Some(Drag::Value { key: id.clone(), kind: Kind::Volume, v0: db_to_pos(v0), y0: y, travel, with });
             }
             Part::Pan => {
                 if reset { mixer::write_pan(&self.doc, &id, 0.0, cx); return; }
                 let p = mix.pan(song, &id);
-                self.drag = Some(Drag::Value { key: format!("pan:{id}"), kind: Kind::Pan, v0: (p + 1.0) / 2.0, y0: y, travel: 150.0 });
+                self.drag = Some(Drag::Value { key: format!("pan:{id}"), kind: Kind::Pan, v0: (p + 1.0) / 2.0, y0: y, travel: 150.0, with: vec![] });
             }
             Part::Send(i) => {
                 let ret = song.returns[i].id.clone();
                 let (db, pre) = mix.send(song, &id, &ret);
                 if reset { mixer::write_send(&self.doc, &id, &ret, SEND_OFF_DB, pre, cx); return; }
-                self.drag = Some(Drag::Value { key: format!("send:{id}:{ret}"), kind: Kind::Send, v0: send_to_knob(db), y0: y, travel: 150.0 });
+                self.drag = Some(Drag::Value { key: format!("send:{id}:{ret}"), kind: Kind::Send, v0: send_to_knob(db), y0: y, travel: 150.0, with: vec![] });
             }
             Part::SendPre(i) => {
                 let ret = song.returns[i].id.clone();
@@ -486,6 +486,7 @@ impl SessionView {
             Pop::Clip(c) => return self.clip_items(c.clone(), cx),
             Pop::Slot(_, sc) => return self.slot_items(sc.clone(), cx),
             Pop::LaunchQ => return self.launch_q_items(cx),
+            Pop::Track(t) => return self.track_items(t.clone(), cx),
         };
         let song = self.song(cx);
         let others: Vec<(String, String)> = song.tracks.iter().chain(song.returns.iter()).filter(|t| t.id != id).map(|t| (t.id.clone(), t.name.clone())).collect();
@@ -549,6 +550,12 @@ impl SessionView {
                         Pop::Slot(cols[c].id.clone(), song.session.scenes[si].id.clone())
                     }
                 }
+            }
+            Some(Hit::Head(c)) => {
+                let id = cols[c].id.clone();
+                // The menu acts on every selected track when the clicked one is among them, else it selects it.
+                if !self.doc.read(cx).selected_tracks().contains(&id) { self.head_down(&song, &cols, c, Modifiers::default(), cx); }
+                Pop::Track(id)
             }
             Some(Hit::Strip(..)) | Some(Hit::Grip) => return,
             _ => Pop::Scene(None),
@@ -662,6 +669,189 @@ impl SessionView {
         items
     }
 
+    /// A click on a column head (main.tsx selectTrack): alone, Cmd to add or take out one, Shift for every column
+    /// from the selected one; a track in a mix group that's on brings its group along (Pro Tools).
+    fn head_down(&mut self, song: &Song, cols: &[ColView], c: usize, m: Modifiers, cx: &mut Context<Self>) {
+        let id = cols[c].id.clone();
+        let link = mixer::linked(song, &id);
+        let cur = self.doc.read(cx).selected_tracks();
+        let next: Vec<String> = if m.platform || m.control {
+            if cur.contains(&id) { cur.into_iter().filter(|x| !link.contains(x)).collect() }
+            else { cur.into_iter().chain(link.iter().cloned()).collect() }
+        } else if m.shift && !cur.is_empty() {
+            let at = |x: &str| cols.iter().position(|c| c.id == x);
+            let (a, b) = (at(&cur[0]).unwrap_or(c), c);
+            let (lo, hi) = (a.min(b), a.max(b));
+            let mut v: Vec<String> = vec![cur[0].clone()];
+            for col in &cols[lo..=hi] { if !v.contains(&col.id) { v.push(col.id.clone()); } }
+            v
+        } else {
+            let order: Vec<&str> = cols.iter().map(|c| c.id.as_str()).collect();
+            let mut v = link.clone();
+            v.sort_by_key(|x| order.iter().position(|o| o == x).unwrap_or(usize::MAX));
+            if let Some(p) = v.iter().position(|x| x == &id) { let x = v.remove(p); v.insert(0, x); }
+            v
+        };
+        let n = next.len();
+        self.info = if n > 1 { format!("{n} tracks selected.") } else { format!("{}: selected.", cols[c].name) };
+        self.doc.update(cx, |d, cx| d.select_tracks(next, cx));
+    }
+
+    /// The selected tracks a group, mix group or VCA can take: tracks and groups, not returns or VCAs.
+    fn picked(&self, id: &str, cx: &gpui::App) -> Vec<String> {
+        let d = self.doc.read(cx);
+        let sel = d.selected_tracks();
+        let ids = if sel.iter().any(|x| x == id) { sel } else { vec![id.to_string()] };
+        ids.into_iter().filter(|x| d.song.tracks.iter().any(|t| &t.id == x && !t.vca)).collect()
+    }
+
+    /// Cmd+G (main.tsx groupSelectedTracks): a group track for the selected tracks, open for me.
+    fn group_selected(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = { let d = self.doc.read(cx); d.selected_tracks().into_iter().filter(|x| d.song.tracks.iter().any(|t| &t.id == x && !t.vca)).collect() };
+        if ids.is_empty() { self.info = "Select tracks to group first.".into(); return; }
+        let n = self.doc.read(cx).song.tracks.iter().filter(|t| t.group).count() + 1;
+        let id = self.doc.update(cx, |d, cx| d.write("Group", cx, |e| e.group_tracks(&ids, &format!("Group {n}"), false)));
+        let Some(id) = id else { self.info = "These tracks can't be grouped (groups nest at most a few levels deep).".into(); return };
+        self.mix.update(cx, |m, _| { m.folds.remove(&id); });
+        self.doc.update(cx, |d, cx| d.select_track(Some(id), cx));
+        self.info = format!("Grouped {} track{}. Cmd+Shift+G ungroups them.", ids.len(), if ids.len() == 1 { "" } else { "s" });
+    }
+    /// Cmd+Shift+G: the selected group's tracks go back where it was.
+    fn ungroup_selected(&mut self, cx: &mut Context<Self>) {
+        let (g, first) = {
+            let d = self.doc.read(cx);
+            let g = d.selected_track.clone().filter(|id| d.song.tracks.iter().any(|t| &t.id == id && t.group));
+            let first = g.as_ref().and_then(|g| d.song.tracks.iter().find(|t| t.parent.as_deref() == Some(g.as_str())).map(|t| t.id.clone()));
+            (g, first)
+        };
+        let Some(g) = g else { self.info = "Select a group track to ungroup.".into(); return };
+        self.doc.update(cx, |d, cx| { d.write("Ungroup", cx, |e| e.ungroup(&g)); d.select_track(first, cx); });
+    }
+
+    /// A column head's menu (main.tsx trackMenu, the mixer's part): rename, grouping, mix groups and VCAs, delete.
+    /// Mix Group and VCA are headed sections (no submenus in the kit).
+    fn track_items(&self, id: String, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let song = self.song(cx);
+        let Some(t) = mixer::track(&song, &id).cloned() else { return vec![] };
+        let doc = self.doc.clone();
+        let editable = self.editable(cx);
+        let me = cx.entity().downgrade();
+        let ret = song.returns.iter().any(|r| r.id == id);
+        let what = if ret { "Return Track" } else if t.vca { "VCA" } else if t.group { "Group" } else { "Track" };
+        let mut items = vec![];
+        let (w, i) = (me.clone(), id.clone());
+        items.push(MenuItem::new(format!("Rename {what}…"), move |window: &mut Window, cx: &mut gpui::App| {
+            let _ = w.update(cx, |v, cx| v.rename_track(&i, window, cx));
+        }).disabled(!editable));
+        let delete = |label: String, ids: Vec<String>, step: &'static str| {
+            let d = doc.clone();
+            MenuItem::new(label, move |_: &mut Window, cx: &mut gpui::App| {
+                d.update(cx, |d, cx| { d.write(step, cx, |e| for x in &ids { e.delete_track(x) }); d.select_track(None, cx); });
+            }).disabled(!editable)
+        };
+        if ret {
+            items.push(MenuItem::Divider);
+            items.push(delete("Delete Return Track".into(), vec![id.clone()], "Delete Return Track"));
+            return items;
+        }
+        if t.vca {
+            items.push(MenuItem::Divider);
+            let (d, v) = (doc.clone(), id.clone());
+            items.push(MenuItem::new("Select Its Tracks", move |_: &mut Window, cx: &mut gpui::App| {
+                let ids: Vec<String> = d.read(cx).song.tracks.iter().filter(|t| t.vca_of.as_deref() == Some(v.as_str())).map(|t| t.id.clone()).collect();
+                d.update(cx, |d, cx| d.select_tracks(ids, cx));
+            }));
+            items.push(MenuItem::Divider);
+            items.push(delete("Delete VCA".into(), vec![id.clone()], "Delete VCA"));
+            return items;
+        }
+        let picked = self.picked(&id, cx);
+        let n = picked.len();
+        items.push(MenuItem::Divider);
+        if t.group {
+            let closed = self.mix.read(cx).closed(&song, &id);
+            let (m, i) = (self.mix.clone(), id.clone());
+            let d = doc.clone();
+            items.push(MenuItem::new(if closed { "Open Group" } else { "Close Group" }, move |_: &mut Window, cx: &mut gpui::App| {
+                let song = d.read(cx).song.clone();
+                m.update(cx, |m, cx| m.toggle_fold(&song, &i, cx));
+            }));
+            let (w, i) = (me.clone(), id.clone());
+            items.push(MenuItem::new("Ungroup Tracks", move |_: &mut Window, cx: &mut gpui::App| {
+                let _ = w.update(cx, |v, cx| { v.doc.update(cx, |d, cx| d.select_track(Some(i.clone()), cx)); v.ungroup_selected(cx); });
+            }).key("⇧⌘G").disabled(!editable));
+        } else {
+            let w = me.clone();
+            items.push(MenuItem::new(if n > 1 { format!("Group {n} Tracks") } else { "Group Tracks".into() }, move |_: &mut Window, cx: &mut gpui::App| {
+                let _ = w.update(cx, |v, cx| v.group_selected(cx));
+            }).key("⌘G").disabled(!editable));
+        }
+        if t.parent.is_some() {
+            let (d, i) = (doc.clone(), id.clone());
+            items.push(MenuItem::new("Move Out of Group", move |_: &mut Window, cx: &mut gpui::App| {
+                d.update(cx, |d, cx| { d.write("Move Out of Group", cx, |e| e.move_into_group(&i, None)); });
+            }).disabled(!editable));
+        }
+        // Mix groups (Pro Tools): volume (relative), mute, solo and selection move together.
+        items.push(MenuItem::Divider);
+        items.push(MenuItem::Heading("Mix Group".into()));
+        let (d, p) = (doc.clone(), picked.clone());
+        let next = song.mix_groups.len() + 1;
+        items.push(MenuItem::new(if n > 1 { format!("New Mix Group from {n} Tracks") } else { "New Mix Group".into() }, move |_: &mut Window, cx: &mut gpui::App| {
+            d.update(cx, |d, cx| { d.write("New Mix Group", cx, |e| e.add_mix_group(&p, &format!("Mix {next}"))); });
+        }).disabled(!editable || picked.is_empty()));
+        for g in &song.mix_groups {
+            let on = t.mix.as_deref() == Some(g.id.as_str());
+            let (d, p, gid) = (doc.clone(), picked.clone(), g.id.clone());
+            items.push(MenuItem::new(g.name.clone(), move |_: &mut Window, cx: &mut gpui::App| {
+                d.update(cx, |d, cx| { d.write("Mix Group", cx, |e| for x in &p { e.set_mix(x, if on { None } else { Some(&gid) }) }); });
+            }).checked(on).disabled(!editable));
+        }
+        if let Some(g) = t.mix.as_ref().and_then(|m| song.mix_groups.iter().find(|g| &g.id == m)) {
+            let (d, gid, was) = (doc.clone(), g.id.clone(), g.on);
+            items.push(MenuItem::new(format!("{} {}", if g.on { "Turn Off" } else { "Turn On" }, g.name), move |_: &mut Window, cx: &mut gpui::App| {
+                d.update(cx, |d, cx| { d.write("Mix Group", cx, |e| e.set_mix_group(&gid, None, Some(!was))); });
+            }).disabled(!editable));
+            let (d, gid) = (doc.clone(), g.id.clone());
+            items.push(MenuItem::new(format!("Delete {}", g.name), move |_: &mut Window, cx: &mut gpui::App| {
+                d.update(cx, |d, cx| { d.write("Delete Mix Group", cx, |e| e.delete_mix_group(&gid)); });
+            }).disabled(!editable));
+        }
+        // VCAs (Pro Tools' VCA Master): a fader that moves its tracks' volume, mute and solo.
+        items.push(MenuItem::Divider);
+        items.push(MenuItem::Heading("VCA".into()));
+        let (w, p) = (me.clone(), picked.clone());
+        let next = song.tracks.iter().filter(|t| t.vca).count() + 1;
+        items.push(MenuItem::new(if n > 1 { format!("New VCA for {n} Tracks") } else { "New VCA for This Track".into() }, move |_: &mut Window, cx: &mut gpui::App| {
+            let _ = w.update(cx, |v, cx| {
+                let id = v.doc.update(cx, |d, cx| d.write("New VCA", cx, |e| e.add_vca(&p, &format!("VCA {next}"))));
+                if let Some(id) = id { v.doc.update(cx, |d, cx| d.select_track(Some(id), cx)); }
+            });
+        }).disabled(!editable || picked.is_empty()));
+        for vca in song.tracks.iter().filter(|x| x.vca) {
+            let on = t.vca_of.as_deref() == Some(vca.id.as_str());
+            let (d, p, vid) = (doc.clone(), picked.clone(), vca.id.clone());
+            items.push(MenuItem::new(vca.name.clone(), move |_: &mut Window, cx: &mut gpui::App| {
+                d.update(cx, |d, cx| { d.write("VCA", cx, |e| for x in &p { e.set_vca(x, if on { None } else { Some(&vid) }) }); });
+            }).checked(on).disabled(!editable));
+        }
+        items.push(MenuItem::Divider);
+        let sel = if n > 1 { picked.clone() } else { vec![id.clone()] };
+        let label = if sel.len() > 1 { format!("Delete {} Tracks", sel.len()) } else if t.group { "Delete Group and Its Tracks".into() } else { "Delete Track".into() };
+        items.push(delete(label, sel, "Delete Track"));
+        items
+    }
+
+    /// Rename a track from its menu: the name field over its column head.
+    fn rename_track(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let cols = self.cols(cx);
+        let Some(c) = cols.iter().position(|c| c.id == id) else { return };
+        let r = self.placed.borrow().0.items.iter().find(|it| it.hit == Hit::Head(c)).map(|it| it.r);
+        let Some(r) = r else { return };
+        let name = mixer::track(&self.song(cx), id).map(|t| t.name.clone()).unwrap_or_default();
+        self.start_naming(Naming::Track(id.to_string()), r, &name, window, cx);
+    }
+
     /// Selects one Session clip and its slot (after a duplicate).
     fn select_clip(&mut self, id: &str, cx: &mut Context<Self>) {
         let song = self.song(cx);
@@ -682,14 +872,20 @@ impl SessionView {
                 self.drag = Some(Drag::Clip { id, x0, y0, moved });
                 self.drop = if moved { match self.hit_at(x, y).map(|i| i.hit) { Some(Hit::Slot(c, s)) => Some((c, s)), Some(Hit::Fill(c)) => Some((c, None)), _ => None } } else { None };
             }
-            Drag::Value { key, kind, v0, y0, travel } => {
+            Drag::Value { key, kind, v0, y0, travel, with } => {
                 let fine = ev.modifiers.shift;
                 let v = match kind {
                     Kind::Volume if travel != 150.0 => (v0 + ((y0 - y) / travel / if fine { 4.0 } else { 1.0 }) as f64).clamp(0.0, 1.0),
                     _ => knob::drag(v0 as f32, y0 - y, fine) as f64,
                 };
                 let shown = match kind { Kind::Volume => pos_to_db(v), Kind::Pan => ((v * 2.0 - 1.0) * 100.0).round() / 100.0, Kind::Send => knob_to_send(v) };
-                self.mix.update(cx, |m, cx| m.set_live(&key, Some(shown), cx));
+                self.mix.update(cx, |m, cx| {
+                    m.set_live(&key, Some(shown), cx);
+                    if !with.is_empty() {
+                        let d = shown - pos_to_db(v0);
+                        for (x, db) in &with { m.set_live(x, Some((db + d).clamp(VOL_MIN, VOL_MAX)), cx); }
+                    }
+                });
                 self.info = match kind {
                     Kind::Volume => format!("Volume: {} dB", fmt_vol(shown)),
                     Kind::Pan => format!("Pan: {}", fmt_pan(shown)),
@@ -716,12 +912,13 @@ impl SessionView {
                     }));
                 }
             }
-            Drag::Value { key, kind, .. } => {
+            Drag::Value { key, kind, with, .. } => {
                 let v = self.mix.read(cx).live.get(&key).copied();
-                self.mix.update(cx, |m, cx| m.set_live(&key, None, cx));
+                let others: Vec<(String, f64)> = with.iter().filter_map(|(x, _)| self.mix.read(cx).live.get(x).map(|v| (x.clone(), *v))).collect();
+                self.mix.update(cx, |m, cx| { m.set_live(&key, None, cx); for (x, _) in &with { m.set_live(x, None, cx); } });
                 if let Some(v) = v {
                     match kind {
-                        Kind::Volume => mixer::write_volume(&self.doc, &key, v, cx),
+                        Kind::Volume => mixer::write_volumes(&self.doc, &std::iter::once((key.clone(), v)).chain(others).collect::<Vec<_>>(), cx),
                         Kind::Pan => mixer::write_pan(&self.doc, key.trim_start_matches("pan:"), v, cx),
                         Kind::Send => {
                             let rest = key.trim_start_matches("send:");
@@ -757,6 +954,12 @@ impl SessionView {
         if (m.platform || m.control) && !m.shift && !m.alt && ev.keystroke.key == "r" {
             self.rename_focused(window, cx);
             cx.stop_propagation();
+            return;
+        }
+        if (m.platform || m.control) && !m.alt && ev.keystroke.key == "g" {
+            if m.shift { self.ungroup_selected(cx) } else { self.group_selected(cx) }
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
         if m.platform || m.control || m.alt { return; }
@@ -835,7 +1038,7 @@ impl Render for SessionView {
             let this = cx.entity().downgrade();
             let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = this.update(cx, |v, cx| { v.menu = None; cx.notify(); }); };
             deferred(anchored().position(point(px(m.at.0), px(m.at.1))).child(
-                div().occlude().child(Menu::new(match m.what { Pop::Input(_) => "session-input", Pop::Output(_) => "session-output", Pop::Scene(_) => "session-scene", Pop::Clip(_) => "session-clip", Pop::Slot(..) => "session-slot", Pop::LaunchQ => "session-launch-q" }, items).min_w(m.w).on_close(close)),
+                div().occlude().child(Menu::new(match m.what { Pop::Input(_) => "session-input", Pop::Output(_) => "session-output", Pop::Scene(_) => "session-scene", Pop::Clip(_) => "session-clip", Pop::Slot(..) => "session-slot", Pop::LaunchQ => "session-launch-q", Pop::Track(_) => "session-track" }, items).min_w(m.w).on_close(close)),
             ))
         });
         div()

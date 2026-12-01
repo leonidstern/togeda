@@ -50,6 +50,9 @@ pub struct Mix {
     pub transport: Transport,
     /// Input pairs of the app's audio interface (In 1-2 is pair 0), for the Input menu; 0 without one.
     pub interface_pairs: u32,
+    /// Groups this person opened or closed (the page's `st.closedGroups`): a group without an entry shows as the
+    /// project has it (`closed`, how it was made), so folding never changes it for anyone else.
+    pub folds: HashMap<String, bool>,
 }
 
 impl EventEmitter<MixEvent> for Mix {}
@@ -90,6 +93,41 @@ impl Mix {
         }
         cx.emit(MixEvent::Solo);
         cx.notify();
+    }
+
+    /// Solo `id` with the tracks linked to it (a mix group or the selection: they go on or off together);
+    /// `set` None: `id` alone. `all`: Option-click, the whole set on, or every solo off.
+    pub fn solo_tracks(&mut self, id: &str, set: Option<&[String]>, all: bool, cx: &mut Context<Self>) {
+        if all { return self.toggle_solo(id, set, cx); }
+        let on = !self.solo.contains(id);
+        for x in set.map_or(vec![id.to_string()], |s| s.to_vec()) { if on { self.solo.insert(x); } else { self.solo.remove(&x); } }
+        cx.emit(MixEvent::Solo);
+        cx.notify();
+    }
+
+    // ---------- groups ----------
+
+    /// Whether group `id` shows closed for me.
+    pub fn closed(&self, song: &Song, id: &str) -> bool {
+        self.folds.get(id).copied().unwrap_or_else(|| track(song, id).is_some_and(|t| t.closed))
+    }
+    /// Open Group / Close Group: for me only.
+    pub fn toggle_fold(&mut self, song: &Song, id: &str, cx: &mut Context<Self>) {
+        let c = self.closed(song, id);
+        self.folds.insert(id.to_string(), !c);
+        cx.notify();
+    }
+    /// Whether track `t` is inside a group that's closed for me (at any depth).
+    pub fn hidden_in_group(&self, song: &Song, t: &project::types::Track) -> bool {
+        let mut p = t.parent.clone();
+        let mut n = 0;
+        while let Some(id) = p {
+            if self.closed(song, &id) { return true; }
+            p = track(song, &id).and_then(|x| x.parent.clone());
+            n += 1;
+            if n > 16 { break; }
+        }
+        false
     }
 
     // ---------- live values ----------
@@ -225,11 +263,36 @@ pub fn can_route(song: &Song, from: &str, to: &str) -> bool {
     true
 }
 
+/// A track's mix group's tracks while the group is on, in track order (else just the track): what moves with it
+/// (Pro Tools: volume relative, mute, solo, selection; not pan or Output).
+pub fn linked(song: &Song, id: &str) -> Vec<String> {
+    let g = track(song, id).and_then(|t| t.mix.clone()).and_then(|m| song.mix_groups.iter().find(|g| g.id == m && g.on));
+    match g { Some(g) => project::edit::Editor::mix_members(song, &g.id), None => vec![id.to_string()] }
+}
+/// The tracks an edit on `id` goes to (main.tsx editTargets): every selected track when `id` is one of several
+/// selected, else `id`; with `link`, each one's mix group too. `id` first.
+pub fn targets(song: &Song, id: &str, selected: &[String], link: bool) -> Vec<String> {
+    let base: Vec<String> = if selected.len() > 1 && selected.iter().any(|x| x == id) { selected.to_vec() } else { vec![id.to_string()] };
+    let mut out = vec![id.to_string()];
+    for x in &base {
+        let more = if link { linked(song, x) } else { vec![x.clone()] };
+        for m in more { if !out.contains(&m) { out.push(m); } }
+    }
+    out
+}
+
 /// Writes that go to the doc (shared): each one named undo step.
 pub fn write_volume(doc: &Entity<Doc>, id: &str, db: f64, cx: &mut gpui::App) {
     let db = db.clamp(VOL_MIN, VOL_MAX);
     doc.update(cx, |d, cx| d.write("Volume", cx, |e| {
         if id == MAIN_ID { e.set_master_volume(db) } else { e.set_track(id, project::edit::TrackFields { volume_db: Some(db), ..Default::default() }) }
+    }));
+}
+/// Several volumes in one step (a mix group's or the selection's faders, moved together).
+pub fn write_volumes(doc: &Entity<Doc>, v: &[(String, f64)], cx: &mut gpui::App) {
+    if v.len() == 1 { return write_volume(doc, &v[0].0, v[0].1, cx); }
+    doc.update(cx, |d, cx| d.write("Volume", cx, |e| for (id, db) in v {
+        e.set_track(id, project::edit::TrackFields { volume_db: Some(db.clamp(VOL_MIN, VOL_MAX)), ..Default::default() })
     }));
 }
 pub fn write_pan(doc: &Entity<Doc>, id: &str, pan: f64, cx: &mut gpui::App) {
@@ -258,6 +321,29 @@ pub fn write_solo_safe(doc: &Entity<Doc>, id: &str, on: bool, cx: &mut gpui::App
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mix_groups_link_and_folds_are_mine() {
+        let doc = loro::LoroDoc::new();
+        doc.get_map("meta").insert("bpm", 120).unwrap();
+        doc.commit();
+        let mut e = project::edit::Editor::new(doc, None, "t", project::edit::Env::real());
+        let (a, b, c) = (e.add_track("A", None, None), e.add_track("B", None, None), e.add_track("C", None, None));
+        let g = e.add_mix_group(&[a.clone(), b.clone()], "Mix 1").unwrap();
+        let song = e.song();
+        assert_eq!(linked(&song, &a), vec![a.clone(), b.clone()]);
+        assert_eq!(targets(&song, &c, &[], true), vec![c.clone()]);
+        assert_eq!(targets(&song, &b, &[b.clone(), c.clone()], true), vec![b.clone(), a.clone(), c.clone()]);
+        assert_eq!(targets(&song, &b, &[b.clone(), c.clone()], false), vec![b.clone(), c.clone()]);
+        e.set_mix_group(&g, None, Some(false));
+        assert_eq!(linked(&e.song(), &a), vec![a.clone()]); // off: each on its own
+        let grp = e.group_tracks(&[c.clone()], "G", true).unwrap();
+        let song = e.song();
+        let mut m = Mix::new();
+        let ct = song.tracks.iter().find(|t| t.id == c).unwrap().clone();
+        assert!(m.closed(&song, &grp) && m.hidden_in_group(&song, &ct)); // made closed
+        m.folds.insert(grp.clone(), false);
+        assert!(!m.hidden_in_group(&song, &ct));
+    }
     #[test]
     fn routes_no_loops() {
         let doc = loro::LoroDoc::new();
