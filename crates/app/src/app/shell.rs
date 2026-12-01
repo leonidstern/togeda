@@ -50,7 +50,7 @@ pub(super) struct Shell {
     /// The export the app is rendering: set to stop it.
     export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// A Share sheet closed while Put Online runs: kept so its end still lands (the window moves to a clean copy),
-    /// and shown again by File › Share….
+    /// and shown again, as it is then, by File › Share….
     share_behind: Option<Entity<crate::panels::share::ShareSheet>>,
     /// When the project began opening, and whether the loader over the window is done.
     pub(super) opened: std::time::Instant,
@@ -174,12 +174,11 @@ impl Shell {
         use crate::panels::share::{ShareEvent, ShareSheet};
         let Some(doc) = self.doc.clone() else { return };
         if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
+        // A sheet closed while Put Online ran comes back as it is now: still going, or how it ended (an error too).
         if let Some(v) = self.share_behind.take() {
-            if v.read(cx).going() {
-                window.focus(&v.read(cx).focus_handle().clone(), cx);
-                self.sheet = Some(v.into());
-                return cx.notify();
-            }
+            window.focus(&v.read(cx).focus_handle().clone(), cx);
+            self.sheet = Some(v.into());
+            return cx.notify();
         }
         let tl = self.timeline.clone();
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
