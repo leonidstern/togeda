@@ -13,6 +13,8 @@
 //!        gpui-timeline --check <project> [--app-data DIR] [--seconds N]   (no window: connect, play, print)
 //!        gpui-timeline --bench <file.togeda | synthetic:100x50> [--media DIR]
 mod bench;
+#[cfg(feature = "native")]
+mod native;
 mod draw;
 mod rss;
 
@@ -701,6 +703,8 @@ fn check(path: &str, app_data: &Path, seconds: f64) -> anyhow::Result<()> {
 }
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(feature = "native")]
+    native::run_helper_if_asked();
     LAUNCH.set(Instant::now()).ok();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut spec = "synthetic:100x50".to_string();
@@ -738,6 +742,8 @@ fn main() -> anyhow::Result<()> {
             s => spec = s.to_string(),
         }
     }
+    #[cfg(feature = "native")]
+    let native = (!no_app && !bench).then(|| native::start_engine(&app_data));
     if check_only {
         return check(&spec, &app_data, seconds.unwrap_or(1.0));
     }
@@ -764,7 +770,16 @@ fn main() -> anyhow::Result<()> {
         *shared.status.lock().unwrap() = if bench { String::new() } else { "No app: not connected".into() };
     }
 
-    application().run(move |cx: &mut App| {
+    let app = application();
+    #[cfg(feature = "native")]
+    if let Some(n) = &native {
+        app.on_open_urls(native::open_urls(n));
+    }
+    app.run(move |cx: &mut App| {
+        #[cfg(feature = "native")]
+        if let Some(n) = &native {
+            native::in_app(n, cx);
+        }
         if bench {
             gpui::set_trace_enabled(true);
         }

@@ -82,15 +82,19 @@ public func togeda_shell_reply_quit(_ go: Int32) {
 
 // MARK: - Asking before something stops
 
-/// An alert with Cancel and `ok`: a sheet on the key window when there is one. `done(ctx, 1)` for `ok`.
+/// An alert asking before something is lost: Cancel (the default) and `ok` (destructive), a sheet on the key
+/// window when there is one. `done(ctx, 1)` for `ok`.
 @_cdecl("togeda_shell_confirm")
 public func togeda_shell_confirm(_ title: UnsafePointer<CChar>?, _ text: UnsafePointer<CChar>?, _ ok: UnsafePointer<CChar>?,
                                  _ cancel: UnsafePointer<CChar>?, _ ctx: TGCtx, _ done: TGBool?) {
     let a = NSAlert()
     a.messageText = str(title)
     a.informativeText = str(text)
+    // Apple's layout for a question whose action loses something: Cancel is the default (rightmost, Return and
+    // Esc), the action beside it, marked destructive.
     a.addButton(withTitle: str(cancel))
-    a.addButton(withTitle: str(ok))
+    let action = a.addButton(withTitle: str(ok))
+    if #available(macOS 11.0, *) { action.hasDestructiveAction = true }
     let answer = { (r: NSApplication.ModalResponse) in done?(ctx, r == .alertSecondButtonReturn ? 1 : 0) }
     if let w = NSApp.keyWindow ?? NSApp.mainWindow, w.isVisible {
         a.beginSheetModal(for: w, completionHandler: answer)
