@@ -855,11 +855,16 @@ fn main() -> anyhow::Result<()> {
                 window.focus(&focus, cx);
                 #[cfg(feature = "native")]
                 if let Some(dir) = places {
-                    native::save_window_bounds(&dir, window.window_bounds());
+                    // GPUI on a Mac opens a window at a content size but reports its frame (title bar included):
+                    // keep the place minus that difference, or it grows by a title bar each launch.
+                    let pad = native::frame_pad(window_bounds, window.window_bounds());
+                    native::save_window_bounds(&dir, window.window_bounds(), pad);
                     // Keeps the window's place as it moves, resizes or goes full screen.
                     timeline.update(cx, |_, cx| {
-                        cx.observe_window_bounds(window, move |_, w, _| native::save_window_bounds(&dir, w.window_bounds()))
-                            .detach()
+                        cx.observe_window_bounds(window, move |_, w, _| {
+                            native::save_window_bounds(&dir, w.window_bounds(), pad)
+                        })
+                        .detach()
                     });
                 }
                 cx.new(|cx| Shell::new(timeline, doc, side, mix, cx))

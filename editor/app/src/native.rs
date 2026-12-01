@@ -140,14 +140,28 @@ pub fn window_bounds(app_data: &Path) -> Option<gpui::WindowBounds> {
     })
 }
 
+/// How much bigger the window reports itself than the size it was opened at (the title bar on a Mac), measured
+/// once when it opens windowed.
+pub fn frame_pad(asked: gpui::WindowBounds, got: gpui::WindowBounds) -> (f32, f32) {
+    match (asked, got) {
+        (gpui::WindowBounds::Windowed(a), gpui::WindowBounds::Windowed(g)) => (
+            (f32::from(g.size.width) - f32::from(a.size.width)).clamp(0.0, 64.0),
+            (f32::from(g.size.height) - f32::from(a.size.height)).clamp(0.0, 64.0),
+        ),
+        _ => (0.0, 0.0),
+    }
+}
+
 /// Keeps the window's place as it moves or resizes (called from the window's bounds observer).
-pub fn save_window_bounds(app_data: &Path, bounds: gpui::WindowBounds) {
+pub fn save_window_bounds(app_data: &Path, bounds: gpui::WindowBounds, pad: (f32, f32)) {
     use gpui::WindowBounds;
-    let (state, b) = match bounds {
+    let (state, mut b) = match bounds {
         WindowBounds::Windowed(b) => ("windowed", b),
         WindowBounds::Maximized(b) => ("maximized", b),
         WindowBounds::Fullscreen(b) => ("fullscreen", b),
     };
+    b.size.width -= gpui::px(pad.0);
+    b.size.height -= gpui::px(pad.1);
     let file = places_file(app_data);
     let mut all: serde_json::Value = std::fs::read(&file)
         .ok()
