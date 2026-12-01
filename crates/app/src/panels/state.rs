@@ -281,7 +281,9 @@ impl Library {
 
 fn dirs(p: &Path) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(p) else { return vec![] };
-    let mut v: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_dir()).collect();
+    let mut v: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_dir())
+        // Hidden folders (Alternatives/.Trash, where Delete Alternative… moves one) are never projects.
+        .filter(|p| !p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.'))).collect();
     v.sort();
     v
 }
