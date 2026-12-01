@@ -264,7 +264,7 @@ pub fn changes_of(c: &Comparison, rate: crate::panels::timecode::Rate, tc_old: f
     }
     for (o0, len) in &c.removed {
         // Listed where it was cut out: after the run that showed the frames before it.
-        let before = c.runs.iter().filter(|r| !r.moved && r.o0 + r.len <= *o0).next_back();
+        let before = c.runs.iter().rfind(|r| !r.moved && r.o0 + r.len <= *o0);
         out.push(Change { kind: Kind::Removed, at: before.map_or(0, |b| b.n0 + b.len), text: format!("Taken out: {} of {from_label} at {}", fmt_len(*len, fps), old_tc(*o0)) });
     }
     out.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| (a.kind != Kind::Removed).cmp(&(b.kind != Kind::Removed))));
