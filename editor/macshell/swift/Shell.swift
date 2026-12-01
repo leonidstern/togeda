@@ -1,0 +1,233 @@
+// The Togeda app's Mac shell (Leo 2026-12-01: GPUI for the editor, Swift/AppKit only for the thin Mac shell; "rewrite"
+// the app's Obj-C shell code in Swift). GPUI owns NSApplication and its delegate; this adds what GPUI doesn't do,
+// behind @_cdecl functions that src/mac.rs calls. Ports of bridge/src/mac/App.mm's app delegate parts and
+// AppBasics.mm. Every function here runs on the main thread.
+import AppKit
+import Foundation
+import UniformTypeIdentifiers
+
+public typealias TGCtx = UnsafeMutableRawPointer?
+public typealias TGVoid = @convention(c) (TGCtx) -> Void
+public typealias TGBool = @convention(c) (TGCtx, Int32) -> Void
+public typealias TGString = @convention(c) (TGCtx, UnsafePointer<CChar>?) -> Void
+
+private func str(_ p: UnsafePointer<CChar>?) -> String { p.map { String(cString: $0) } ?? "" }
+
+// MARK: - Launch
+
+private final class Shell {
+    static var launchedAtLogin = false
+    static var activity: NSObjectProtocol?
+    static var shouldQuit: (TGVoid, TGCtx)?
+    static var quitAsking = false
+}
+
+// GPUI's delegate (GPUIApplicationDelegate) has no applicationShouldTerminate: or
+// applicationShouldTerminateAfterLastWindowClosed:, so they're added to its class here.
+private let shouldTerminate: @convention(c) (AnyObject, Selector, NSApplication) -> UInt = { _, _, _ in
+    guard let (fn, ctx) = Shell.shouldQuit else { return NSApplication.TerminateReply.terminateNow.rawValue }
+    if Shell.quitAsking { return NSApplication.TerminateReply.terminateCancel.rawValue }  // already asking
+    Shell.quitAsking = true
+    fn(ctx)  // the editor answers with togeda_shell_reply_quit
+    return NSApplication.TerminateReply.terminateLater.rawValue
+}
+private let afterLastWindow: @convention(c) (AnyObject, Selector, NSApplication) -> Bool = { _, _, _ in false }
+
+private func addMethod(_ cls: AnyClass, _ sel: Selector, _ imp: IMP, _ types: String) {
+    if class_getInstanceMethod(cls, sel) != nil { return }  // GPUI grew its own: leave it
+    class_addMethod(cls, sel, imp, types)
+}
+
+/// Call from GPUI's finish-launching callback (inside applicationDidFinishLaunching:, so the launch Apple event is
+/// still current). As App.mm's applicationWillFinishLaunching: and applicationDidFinishLaunching: did.
+@_cdecl("togeda_shell_launch")
+public func togeda_shell_launch() {
+    // Opened at login: the app waits with no window (App.mm launchedAtLogin).
+    if let e = NSAppleEventManager.shared().currentAppleEvent {
+        Shell.launchedAtLogin = e.eventID == kAEOpenApplication
+            && e.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+    // The menus draw their own shortcut column: no items the Mac adds with its own column.
+    UserDefaults.standard.register(defaults: [
+        "NSDisabledDictationMenuItem": true, "NSDisabledCharacterPaletteMenuItem": true, "NSFullScreenMenuItemEverywhere": false,
+    ])
+    // Always dark, like Togeda. DAW_BRIDGE_APPEARANCE=light for a look at the other.
+    let light = ProcessInfo.processInfo.environment["DAW_BRIDGE_APPEARANCE"] == "light"
+    NSApp.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+    // Keep processing on time while another app is in front (no App Nap).
+    Shell.activity = ProcessInfo.processInfo.beginActivity(
+        options: [.userInitiated, .latencyCritical], reason: "Processing audio for Togeda tracks")
+    if let delegate = NSApp.delegate, let cls = object_getClass(delegate) {
+        addMethod(cls, #selector(NSApplicationDelegate.applicationShouldTerminate(_:)),
+                  unsafeBitCast(shouldTerminate, to: IMP.self), "Q@:@")
+        addMethod(cls, #selector(NSApplicationDelegate.applicationShouldTerminateAfterLastWindowClosed(_:)),
+                  unsafeBitCast(afterLastWindow, to: IMP.self), "B@:@")
+    }
+}
+
+@_cdecl("togeda_shell_launched_at_login")
+public func togeda_shell_launched_at_login() -> Int32 { Shell.launchedAtLogin ? 1 : 0 }
+
+/// Quit (Cmd+Q, the Dock, logging out) asks `fn` first; it answers with togeda_shell_reply_quit.
+@_cdecl("togeda_shell_on_should_quit")
+public func togeda_shell_on_should_quit(_ ctx: TGCtx, _ fn: TGVoid?) {
+    Shell.shouldQuit = fn.map { ($0, ctx) }
+}
+
+@_cdecl("togeda_shell_reply_quit")
+public func togeda_shell_reply_quit(_ go: Int32) {
+    Shell.quitAsking = false
+    NSApp.reply(toApplicationShouldTerminate: go != 0)
+}
+
+// MARK: - Asking before something stops
+
+/// An alert with Cancel and `ok`: a sheet on the key window when there is one. `done(ctx, 1)` for `ok`.
+@_cdecl("togeda_shell_confirm")
+public func togeda_shell_confirm(_ title: UnsafePointer<CChar>?, _ text: UnsafePointer<CChar>?, _ ok: UnsafePointer<CChar>?,
+                                 _ cancel: UnsafePointer<CChar>?, _ ctx: TGCtx, _ done: TGBool?) {
+    let a = NSAlert()
+    a.messageText = str(title)
+    a.informativeText = str(text)
+    a.addButton(withTitle: str(cancel))
+    a.addButton(withTitle: str(ok))
+    let answer = { (r: NSApplication.ModalResponse) in done?(ctx, r == .alertSecondButtonReturn ? 1 : 0) }
+    if let w = NSApp.keyWindow ?? NSApp.mainWindow, w.isVisible {
+        a.beginSheetModal(for: w, completionHandler: answer)
+    } else {
+        answer(a.runModal())
+    }
+}
+
+// MARK: - Recent projects (NSDocumentController's list, so the Finder and the Dock see it too)
+
+@_cdecl("togeda_shell_note_recent")
+public func togeda_shell_note_recent(_ path: UnsafePointer<CChar>?) {
+    let p = str(path)
+    if p.isEmpty || ProcessInfo.processInfo.environment["DAW_TEST_CONTROL"] != nil { return }  // tests stay out
+    NSDocumentController.shared.noteNewRecentDocumentURL(URL(fileURLWithPath: p))
+}
+
+/// A project's folder in ~/Music/Togeda: its .togeda, once written (a few seconds after it opens).
+@_cdecl("togeda_shell_note_song_folder")
+public func togeda_shell_note_song_folder(_ folder: UnsafePointer<CChar>?) {
+    let dir = str(folder)
+    if dir.isEmpty { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
+        if let name = names.first(where: { ($0 as NSString).pathExtension == "togeda" }) {
+            togeda_shell_note_recent((dir as NSString).appendingPathComponent(name))
+        }
+    }
+}
+
+/// The recent projects still on disk, newest first: `each(ctx, path)` per project.
+@_cdecl("togeda_shell_recent")
+public func togeda_shell_recent(_ ctx: TGCtx, _ each: TGString?) {
+    for u in NSDocumentController.shared.recentDocumentURLs where u.isFileURL && FileManager.default.fileExists(atPath: u.path) {
+        u.path.withCString { each?(ctx, $0) }
+    }
+}
+
+@_cdecl("togeda_shell_clear_recent")
+public func togeda_shell_clear_recent() { NSDocumentController.shared.clearRecentDocuments(nil) }
+
+// MARK: - Files
+
+/// File › Open…: a .togeda or .dawproject. `done(ctx, path)`, or NULL when canceled.
+@_cdecl("togeda_shell_open_panel")
+public func togeda_shell_open_panel(_ ctx: TGCtx, _ done: TGString?) {
+    let panel = NSOpenPanel()
+    panel.allowsMultipleSelection = false
+    panel.message = "Open a Togeda project (.togeda) or a DAWproject (.dawproject)."
+    if #available(macOS 11.0, *) {
+        let types = ["togeda", "dawproject"].compactMap { UTType(filenameExtension: $0) }
+        if !types.isEmpty { panel.allowedContentTypes = types }
+    }
+    panel.begin { r in
+        if r == .OK, let url = panel.url { url.path.withCString { done?(ctx, $0) } } else { done?(ctx, nil) }
+    }
+}
+
+@_cdecl("togeda_shell_reveal")
+public func togeda_shell_reveal(_ path: UnsafePointer<CChar>?) {
+    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: str(path))])
+}
+
+// MARK: - Window place
+
+/// The window's frame is kept per screen setup (a laptop alone, the laptop with a monitor...).
+@_cdecl("togeda_shell_window_place_name")
+public func togeda_shell_window_place_name(_ ctx: TGCtx, _ out: TGString?) {
+    let parts = NSScreen.screens.map { String(format: "%.0fx%.0f", $0.frame.width, $0.frame.height) }
+    ("TogedaWindow " + parts.joined(separator: "+")).withCString { out?(ctx, $0) }
+}
+
+// MARK: - About
+
+@_cdecl("togeda_shell_about")
+public func togeda_shell_about() {
+    let p = NSMutableParagraphStyle()
+    p.alignment = .center
+    let credits = NSAttributedString(
+        string: "Make music together. Togeda runs your Audio Unit, VST3 and CLAP plug-ins.\n\n"
+            + "Built with: GPUI (Apache 2.0), Loro (MIT), Sparkle (MIT), Mbed TLS (Apache 2.0), JSON for Modern C++ (MIT), "
+            + "Monocypher (BSD 2-Clause), the VST3 SDK (MIT), CLAP (MIT), Opus (BSD 3-Clause), FLAC (BSD 3-Clause) and dr_libs (MIT-0).",
+        attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: p])
+    NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+    NSApp.activate(ignoringOtherApps: true)
+}
+
+// MARK: - Hang watchdog
+
+private var mainBeat = UInt64(0)  // written on the main thread, read by the watch (a torn read only delays a line)
+private var watchTimers: [DispatchSourceTimer] = []
+
+/// The main thread's heartbeat; silent for more than `seconds` writes a line to <dataDir>/hangs.log (kept under
+/// 64 KB) for Send Feedback. The engine's audio output keeps its own watch (AppBasics.mm in the engine).
+@_cdecl("togeda_shell_start_watchdog")
+public func togeda_shell_start_watchdog(_ dataDir: UnsafePointer<CChar>?, _ seconds: Double) {
+    if !watchTimers.isEmpty { return }
+    let log = (str(dataDir) as NSString).appendingPathComponent("hangs.log")
+    let beat = DispatchSource.makeTimerSource(queue: .main)
+    beat.schedule(deadline: .now(), repeating: .milliseconds(250), leeway: .milliseconds(50))
+    beat.setEventHandler { mainBeat = DispatchTime.now().uptimeNanoseconds }
+    beat.resume()
+    let watch = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+    watch.schedule(deadline: .now() + 1, repeating: .seconds(1), leeway: .milliseconds(100))
+    var hung = false
+    watch.setEventHandler {
+        let last = mainBeat
+        if last == 0 { return }
+        let since = Double(DispatchTime.now().uptimeNanoseconds &- last) / 1e9
+        let now = since > seconds
+        defer { hung = now }
+        let line: String
+        if now && !hung { line = String(format: "main thread silent %.1f s", since) }
+        else if !now && hung { line = "main thread back" }
+        else { return }
+        let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: .withInternetDateTime)
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        appendLog(log, "\(stamp) Togeda \(version): \(line)\n")
+    }
+    watch.resume()
+    watchTimers = [beat, watch]
+}
+
+private func appendLog(_ path: String, _ add: String) {
+    guard let f = FileHandle(forWritingAtPath: path) else {
+        try? add.write(toFile: path, atomically: true, encoding: .utf8)
+        return
+    }
+    defer { try? f.close() }
+    // The error-returning calls: a full disk must not end the app.
+    guard let end = try? f.seekToEnd() else { return }
+    if end > 64 * 1024 {  // keep the newest half
+        try? f.close()
+        let all = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+        let half = String(all.suffix(all.count / 2))
+        try? (half + add).write(toFile: path, atomically: true, encoding: .utf8)
+        return
+    }
+    try? f.write(contentsOf: Data(add.utf8))
+}
