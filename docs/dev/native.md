@@ -194,8 +194,17 @@ onto another phrase line (Shift: any bar); double-click adds a point, or removes
 it; double-click a section for its vibe words, the marks strip for a mark. A drag across the row selects bars on phrase
 lines; the right-click menu asks Claude about them (a comment on those bars sent to the agent) or locks them from
 Claude (shaded down every track, a padlock in the ruler). It shows when the project has a plan until the person chooses
-(View › Show or Hide Plan, prefs `planRow`). Tension only, no Line or Phrase picker (the web's simpler row B). Left
-out: the "Claude working" glow and landing line for an ask, and the heard line (`togeda check`'s dashed line).
+(View › Show or Hide Plan, prefs `planRow`). Tension only, no Line or Phrase picker (the web's simpler row B).
+The heard line: meta `scorePlan.heard` (`plan_row::Heard`: tension per bar, marks heard or not, `at`) draws as a dashed
+faint line under the plan and a mark the mix missed in the warning color with "· not heard"; it shows only until the
+next edit of the project (`heard_fresh`: the doc's frontiers when the reading first showed, kept in `PlanState`), and
+there is no miss shading. Claude working: Ask Claude about Bars… composes an ask with `Draft.plan`; sending it records a
+`PlanAsk` (thread, bars as ticks, time) in `Doc::plan_asks`. The row glows in Claude's color over those bars, with the
+landing line (the next phrase line after the 25 s estimate, only while playing) and "Claude working · lands at bar N ·
+about S s" (else seconds so far) while `plan_asks_working` says so: no reply from an `agent:` author in the thread, no
+agent edit named for it (`AgentEdit.thread`), and under 10 minutes. The native editor starts no agent itself (an ask is a
+comment starting @Claude, as in a browser): a terminal agent's or a run from `togeda serve` is what answers it, and its
+reply or edit ends the glow. The timeline repaints once a second while one is working (`plan_keep_ticking`).
 
 ## Main's row
 

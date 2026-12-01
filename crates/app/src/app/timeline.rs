@@ -1086,6 +1086,7 @@ impl Render for Timeline {
 
         self.plan.on = self.plan_shown(cx);
         self.plan.tempo_h = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
+        self.plan_keep_ticking(cx);
         let band = self.plan.tempo_h + if self.plan.on { crate::plan_row::H } else { 0.0 };
         if band != self.view.band_h { self.view.band_h = band; self.clamp(ch); } // the tracks' room changed: keep the scroll in range
         let live = self.live();

@@ -39,6 +39,26 @@ pub(super) fn paint_plan(window: &mut Window, cx: &mut App, p: &crate::app::Plan
         if let Some((s, e)) = p.sel { let (x0, x1) = (x_of(s), x_of(e)); window.paint_quad(fill(rect(x0, y, x1 - x0, pr::H - 1.0), theme::ca(theme::SEL_TIME, 0.3))); }
         // The tension line: filled under, points as squares.
         if !p.line.is_empty() {
+            // What the mix did when Claude last checked: dashed and faint under the plan, until the next edit.
+            if p.heard.len() > 1 {
+                let mut dash = |a: (f32, f32), b: (f32, f32)| {
+                    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                    let len = dx.hypot(dy);
+                    let mut s = 0.0;
+                    while s < len {
+                        let mut seg = gpui::PathBuilder::stroke(px(theme::LINE_W));
+                        let e = (s + 3.0).min(len);
+                        seg.move_to(point(px(a.0 + dx * s / len), px(a.1 + dy * s / len)));
+                        seg.line_to(point(px(a.0 + dx * e / len), px(a.1 + dy * e / len)));
+                        if let Ok(path) = seg.build() { window.paint_path(path, theme::ca(theme::FG, 0.55)); }
+                        s += 5.0;
+                    }
+                };
+                for w in p.heard.windows(2) {
+                    let (a, b) = ((x_of(w[0].0), yl(w[0].1)), (x_of(w[1].0), yl(w[1].1)));
+                    if a.0 != b.0 || a.1 != b.1 { dash(a, b); }
+                }
+            }
             let bottom = y + pr::H - pr::BOTTOM + 4.0;
             let mut shade = gpui::PathBuilder::fill();
             let mut stroke = gpui::PathBuilder::stroke(px(theme::RING_W));
@@ -82,13 +102,29 @@ pub(super) fn paint_plan(window: &mut Window, cx: &mut App, p: &crate::app::Plan
             }
         }
         // Marks are pins: a square on the bar line, its words beside it only when they fit whole before the next pin.
-        for (i, (t, words)) in p.marks.iter().enumerate() {
+        for (i, (t, words, miss)) in p.marks.iter().enumerate() {
             let x = x_of(*t).round();
             let next = p.marks.get(i + 1).map_or(lx + lw, |m| x_of(m.0));
             if next < lx || x > lx + lw { continue; }
-            window.paint_quad(fill(rect(x, y + pr::SECS + 2.0, 1.0, 12.0), hex(theme::FG_2)));
-            window.paint_quad(quad(rect(x, y + pr::MARKS - pr::PIN, pr::PIN, pr::PIN), Corners::all(px(theme::R1)), hex(theme::FG_2), Edges::default(), transparent_black(), BorderStyle::default()));
-            if text_width(window, words, T_XS) <= next - x - pr::PIN - 10.0 { text(window, cx, words, x + pr::PIN + 4.0, y + pr::MARKS - 11.0, T_XS, hex(theme::FG_2)); }
+            // A mark the mix missed when Claude last checked is in the warning color.
+            let col = hex(if *miss { theme::WARNING } else { theme::FG_2 });
+            let words = if *miss { format!("{words} · not heard") } else { words.clone() };
+            window.paint_quad(fill(rect(x, y + pr::SECS + 2.0, 1.0, 12.0), col));
+            window.paint_quad(quad(rect(x, y + pr::MARKS - pr::PIN, pr::PIN, pr::PIN), Corners::all(px(theme::R1)), col, Edges::default(), transparent_black(), BorderStyle::default()));
+            if text_width(window, &words, T_XS) <= next - x - pr::PIN - 10.0 { text(window, cx, &words, x + pr::PIN + 4.0, y + pr::MARKS - 11.0, T_XS, col); }
+        }
+        // Claude at work: its color glowing over the asked bars, a dashed line where its edit lands, the timer.
+        for k in &p.work {
+            let (x0, x1) = (x_of(k.s), x_of(k.e));
+            if x1 < lx || x0 > lx + lw { continue; }
+            window.paint_quad(fill(rect(x0, y, x1 - x0, pr::H - 1.0), theme::ca(claude, 0.16)));
+            window.paint_quad(fill(rect(x0, y, 1.0, pr::H - 1.0), hex(claude)));
+            window.paint_quad(fill(rect(x1 - 1.0, y, 1.0, pr::H - 1.0), hex(claude)));
+            let lxp = k.land.map_or(x1, |t| x_of(t));
+            if k.land.is_some() { let mut yy = y; while yy < y + pr::H - 1.0 { window.paint_quad(fill(rect(lxp.round(), yy, 1.0, 3.0), hex(claude))); yy += 5.0; } }
+            let tw = text_width(window, &k.label, T_XS) + 8.0;
+            window.paint_quad(fill(rect(lxp + 2.0, y + pr::H - 17.0, tw, 13.0), hex(theme::SUNK_SOLID)));
+            text(window, cx, &k.label, lxp + 6.0, y + pr::H - 16.0, T_XS, hex(claude));
         }
     });
 }
