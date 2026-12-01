@@ -9,8 +9,11 @@
 //! Delete Time / Insert Silence, mix groups, picture. `keep_times` leaves automation points and
 //! comments alone (only matters with Time tracks or a picture).
 pub mod undo;
-mod clips;
+pub mod clips;
 mod collab;
+pub mod agent;
+pub mod notes;
+pub mod auto;
 mod time;
 pub mod script;
 mod tracks;

@@ -1,0 +1,122 @@
+//! What the agents' commands write that the page's own actions don't: comments and replies under an agent's name
+//! (togeda headless comments.ts) and mix groups (model.ts addMixGroup, deleteMixGroup).
+use super::*;
+use crate::util::utf16_prefix;
+use anyhow::bail;
+
+/// A comment or reply id as comments.ts `newId` makes it: 8 base-36 random characters then the time in base 36.
+pub fn comment_id(now: f64) -> String {
+    fn b36(mut n: u64) -> String {
+        if n == 0 { return "0".into(); }
+        let mut s = vec![];
+        while n > 0 { s.push(b"0123456789abcdefghijklmnopqrstuvwxyz"[(n % 36) as usize]); n /= 36; }
+        s.reverse();
+        String::from_utf8(s).unwrap()
+    }
+    let mut b = [0u8; 8];
+    getrandom::getrandom(&mut b).expect("random");
+    let r = u64::from_le_bytes(b) % 36u64.pow(8);
+    let mut head = b36(r);
+    while head.len() < 8 { head.insert(0, '0'); }
+    format!("{head}{}", b36(now as u64))
+}
+
+impl Editor {
+    fn thread_map(&self, id: &str) -> Result<LoroMap> {
+        let found = self.comments.as_ref().and_then(|c| match c.get_map("comments").get(id) { Some(ValueOrContainer::Container(Container::Map(m))) => Some(m), _ => None });
+        found.ok_or_else(|| anyhow!("no comment \"{id}\" (togeda comments lists them)"))
+    }
+    /// A new comment from an agent (comments.ts addComment). Returns its id.
+    pub fn agent_comment(&mut self, by: &str, body: &str, anchor: &Value, suggest: bool) -> Result<String> {
+        let text = utf16_prefix(body.trim(), 4000);
+        if text.is_empty() { bail!("comment: some words to say"); }
+        let id = comment_id(self.now());
+        let at = self.now();
+        let heard = llist(self.doc.state_frontiers().iter().map(|f| lobj(vec![("peer", LoroValue::from(f.peer.to_string())), ("counter", LoroValue::I64(f.counter as i64))])).collect());
+        let doc = self.comments_doc();
+        let m = doc.get_map("comments").insert_container(&id, LoroMap::new())?;
+        m.insert("author", format!("agent:{by}"))?;
+        m.insert("at", lnum(at))?;
+        m.insert("body", text.as_str())?;
+        m.insert("mentions", llist(vec![]))?;
+        m.insert("anchor", lv(anchor))?;
+        m.insert("resolved", LoroValue::Null)?;
+        m.insert("editedAt", LoroValue::Null)?;
+        m.insert("deleted", LoroValue::Null)?;
+        m.insert("heard", heard)?;
+        if suggest { m.insert("suggest", true)?; }
+        m.insert_container("replies", LoroMap::new())?;
+        doc.commit();
+        Ok(id)
+    }
+    /// An answer in a thread under the agent's name (comments.ts replyTo).
+    pub fn agent_reply(&mut self, by: &str, id: &str, body: &str, resolve: bool, choices: &[(String, Option<String>)], recommend: Option<usize>) -> Result<String> {
+        let text = utf16_prefix(body.trim(), 4000);
+        if text.is_empty() { bail!("reply: some words to say"); }
+        if choices.len() == 1 || choices.len() > 6 { bail!("reply: 2 to 6 --choice"); }
+        if !choices.is_empty() && resolve { bail!("reply: a question with choices stays open (no --done)"); }
+        let t = self.thread_map(id)?;
+        let at = self.now();
+        let rid = comment_id(at);
+        let replies = match t.get("replies") { Some(ValueOrContainer::Container(Container::Map(r))) => r, _ => t.insert_container("replies", LoroMap::new())? };
+        let mut v = vec![("author", LoroValue::from(format!("agent:{by}"))), ("at", lnum(at)), ("body", LoroValue::from(text)), ("mentions", llist(vec![])), ("deleted", LoroValue::Null)];
+        if !choices.is_empty() {
+            let clean = |l: &str| -> String {
+                // /^\s*(?:[A-Fa-f]|[1-6])\s*[:.)]\s+/
+                let t = l.trim_start();
+                let mut cs = t.chars();
+                if let Some(c) = cs.next() {
+                    if matches!(c, 'A'..='F' | 'a'..='f' | '1'..='6') {
+                        let rest = cs.as_str().trim_start();
+                        if let Some(r) = rest.strip_prefix([':', '.', ')']) {
+                            if r.starts_with(char::is_whitespace) { return utf16_prefix(r.trim_start(), 200); }
+                        }
+                    }
+                }
+                utf16_prefix(l, 200)
+            };
+            v.push(("choices", llist(choices.iter().map(|(l, h)| {
+                let mut p = vec![("label", LoroValue::from(clean(l)))];
+                if let Some(h) = h.as_ref().filter(|h| !h.is_empty()) { p.push(("hint", LoroValue::from(utf16_prefix(h, 120)))); }
+                lobj(p)
+            }).collect())));
+            if let Some(r) = recommend { v.push(("recommend", LoroValue::I64(r as i64))); }
+        }
+        replies.insert(&rid, lobj(v))?;
+        t.insert("progress", LoroValue::Null)?;
+        if resolve { t.insert("resolved", lobj(vec![("by", LoroValue::from(format!("agent:{by}"))), ("at", lnum(self.now()))]))?; }
+        self.comments.as_ref().unwrap().commit();
+        Ok(format!("replied to {id}{}", if resolve { " and resolved it".to_string() } else if !choices.is_empty() { format!(", asking {} choices", choices.len()) } else { String::new() }))
+    }
+    /// What the agent is on in a thread (`reply --progress`).
+    pub fn agent_progress(&mut self, by: &str, id: &str, text: &str) -> Result<String> {
+        let line = utf16_prefix(text.trim(), 300);
+        if line.is_empty() { bail!("reply --progress: what you're on now"); }
+        let t = self.thread_map(id)?;
+        let at = self.now();
+        t.insert("progress", lobj(vec![("by", LoroValue::from(format!("agent:{by}"))), ("text", LoroValue::from(line.as_str())), ("at", lnum(at))]))?;
+        self.comments.as_ref().unwrap().commit();
+        Ok(format!("progress on {id}: {line}"))
+    }
+
+    // ---------- mix groups ----------
+
+    /// A new mix group with these tracks in it. Returns its id.
+    pub fn add_mix_group(&mut self, ids: &[String], name: &str) -> Option<String> {
+        let song = self.song();
+        let picked: Vec<&Track> = song.tracks.iter().filter(|t| ids.contains(&t.id)).collect();
+        if picked.is_empty() { return None; }
+        let id = self.new_id();
+        self.doc.get_map("mixGroups").insert(&id, lobj(vec![("name", LoroValue::from(name)), ("color", LoroValue::I64(picked[0].color)), ("on", LoroValue::Bool(true))])).unwrap();
+        for t in &picked { if let Some(n) = self.node(&t.id) { self.data(n).insert("mix", id.as_str()).unwrap(); } }
+        self.commit();
+        Some(id)
+    }
+    pub fn delete_mix_group(&mut self, id: &str) {
+        let song = self.song();
+        let Some(g) = song.mix_groups.iter().find(|g| g.id == id) else { return };
+        self.doc.get_map("mixGroups").insert(id, lobj(vec![("name", LoroValue::from(g.name.as_str())), ("color", LoroValue::I64(g.color)), ("on", LoroValue::Bool(g.on)), ("deleted", LoroValue::Bool(true))])).unwrap();
+        for t in song.tracks.iter().filter(|t| t.mix.as_deref() == Some(id)) { if let Some(n) = self.node(&t.id) { self.data(n).insert("mix", LoroValue::Null).unwrap(); } }
+        self.commit();
+    }
+}

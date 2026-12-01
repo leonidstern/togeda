@@ -6,6 +6,8 @@ pub struct Args {
     pub pos: Vec<String>,
     /// None is JavaScript's `true` (a flag with no value).
     pub flags: HashMap<String, Option<String>>,
+    /// Every flag in the order given (a repeated one, like `--choice`, keeps each value).
+    pub order: Vec<(String, Option<String>)>,
 }
 
 impl Args {
@@ -16,6 +18,7 @@ impl Args {
             let s = &argv[i];
             if let Some(k) = s.strip_prefix("--") {
                 let v = match argv.get(i + 1) { Some(n) if !n.starts_with("--") => { i += 1; Some(n.clone()) } _ => None };
+                a.order.push((k.to_string(), v.clone()));
                 a.flags.insert(k.to_string(), v);
             } else { a.pos.push(s.clone()); }
             i += 1;
