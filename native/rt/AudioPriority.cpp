@@ -27,7 +27,6 @@ std::mutex deviceMutex;
 void* deviceWorkgroup = nullptr;  // retained while published
 std::atomic<uint64_t> deviceGen{0};
 std::atomic<double> devicePeriodSeconds{0.0};
-std::atomic<int64_t> lastBeatNs{0};  // steady clock; 0 while the output isn't running
 
 #if defined(__APPLE__)
 uint64_t toMach(double seconds) {
@@ -51,25 +50,10 @@ void setDevice(void* workgroup, double periodSeconds) {
 #endif
     deviceWorkgroup = workgroup;
     devicePeriodSeconds.store(periodSeconds > 0 ? periodSeconds : 0.0, std::memory_order_relaxed);
-    if (periodSeconds <= 0) lastBeatNs.store(0, std::memory_order_relaxed);  // the output stopped: no heartbeat expected
     deviceGen.fetch_add(1, std::memory_order_release);
 }
 
 void clearDevice() { setDevice(nullptr, 0); }
-
-void beat() DAW_NONBLOCKING {
-    DAW_RT_TRUSTED_BEGIN  // reads the clock: no lock, no allocation
-    lastBeatNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(),
-                     std::memory_order_relaxed);
-    DAW_RT_TRUSTED_END
-}
-
-double secondsSinceBeat() {
-    const int64_t last = lastBeatNs.load(std::memory_order_relaxed);
-    if (!last) return -1;
-    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    return double(now - last) / 1e9;
-}
 
 double devicePeriod() { return devicePeriodSeconds.load(std::memory_order_relaxed); }
 

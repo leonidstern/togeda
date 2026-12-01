@@ -1013,7 +1013,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     }
 
     if (t == "plugins" || t == "scan") {
-        if (t == "scan") startScan();  // its lists follow as each format is done
+        if (t == "scan") rescan();  // Rescan: skipped plug-ins get another try; lists follow as each format is done
         sendPlugins(s);
         if (platform_.changed) platform_.changed();
         return;

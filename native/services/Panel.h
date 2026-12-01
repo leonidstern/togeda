@@ -82,7 +82,6 @@ PanelView makePanel(const PanelInput& in);
 // A page connected without pairing yet and is waiting for the code (after a
 // moment, so a paired page signing in doesn't count).
 bool tabWaiting(const BridgeStatus& st);
-int pairedCount(const BridgeStatus& st);
 
 // The plug-ins that didn't load, one per line with the reason:
 // "Overstayer Saturator (VST3): crashed while Togeda Bridge read it".
