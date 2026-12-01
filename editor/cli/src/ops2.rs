@@ -7,7 +7,7 @@ use crate::util::*;
 use crate::view::*;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
-use togeda_project::edit::{notes::NotePut, ClipFields, SEND_OFF_DB};
+use togeda_project::edit::{auto::{auto_clamp, AutoPut}, notes::NotePut, ClipFields, SEND_OFF_DB};
 use togeda_project::tempo::PPQ;
 
 fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
@@ -41,6 +41,10 @@ pub const OPS2: &[Op] = &[
         help: "a MIDI clip with notes (pitch C3 = middle C, at and length in beats from its start); --loop repeats its first beats to its end", run: midi },
     Op { name: "notes", usage: "notes <project> <#clip> [--ids id,id] [--add json | --file notes.json] [--remove id,id] [--clear]", write: true,
         help: "a MIDI clip's notes: read (no flags; --ids: only those, as a comment on notes names them), add, remove or replace (--clear --add)", run: notes },
+    Op { name: "auto", usage: "auto <project> <track|main> [vol|pan|<plug-in>/<parameter>] [<bar>=<value>[!]…] [--clear] [--from <bar> --to <bar>] [--shape duck|ramp|sine|triangle|saw|square --from <bar> --to <bar> [--every 1/4] [--low v --high v | --depth v] [--start v --end v]]", write: true,
+        help: "automation: volume (dB), pan (-1..1) or any plug-in parameter (0..1, as \"Pro-Q 3/Gain\" or \"1/gain\"): list, put points (5=-6 9.3=0; 5=-6! holds it until the next point, which jumps), clear all or a range; no lane lists the track's lanes; --shape draws a duck (sidechain pump), a ramp (a riser, a filter opening) or an LFO over a range", run: auto },
+    Op { name: "warp", usage: "warp <project> <#clip…> on|off [--bpm <its tempo>] [--mode complex|repitch|beats] [--transpose st] [--formants]", write: true,
+        help: "Warp on a clip (it follows the project's tempo from its own --bpm), its mode and transpose", run: warp },
 ];
 
 fn return_op(o: &mut Open, _: &Args) -> Result<Out> { o.ed.add_return("Return"); t("return added") }
@@ -397,4 +401,77 @@ fn notes(o: &mut Open, a: &Args) -> Result<Out> {
     o.ed.commit();
     let sg = song(o);
     t(format!("{}: {} notes ({} added)", c.name, sg.clips.iter().find(|x| x.id == c.id).and_then(|x| x.notes.as_ref()).map_or(0, |n| n.len()), ids.len()))
+}
+
+// ---------- automation and warp ----------
+
+fn round3_(v: f64) -> f64 { js_round(v * 1000.0) / 1000.0 }
+fn auto(o: &mut Open, a: &Args) -> Result<Out> {
+    if a.has("shape") || a.has("like") { bail!("auto --shape and --like aren't ported to the Rust CLI yet (points and lists are)"); }
+    let tname = a.pos.first().map_or("", |x| x);
+    let sg = song(o);
+    let is_main = tname.to_lowercase() == "main";
+    let (node, tr) = if is_main { let m = sg.main.clone().ok_or_else(|| anyhow!("no track"))?; (m.id.clone(), m) } else { let t = find_track(&sg, tname)?.clone(); (t.id.clone(), t) };
+    let line_of = |o: &Open, target: &str| -> String {
+        let sg = song(o);
+        sg.auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(String::new(), |l| l.pts.iter().map(|p| format!("{}={}", bar(&sg, p.tick), num(round3_(p.v)))).collect::<Vec<_>>().join(" "))
+    };
+    let Some(spec) = a.pos.get(1) else {
+        o.read_only = true;
+        let l: Vec<String> = sg.auto_lanes.iter().filter(|l| l.node == node && !l.pts.is_empty()).map(|l| {
+            let name = match l.target.strip_prefix("fx:").and_then(|r| r.split_once(':')) {
+                Some((slot, param)) => { let f = tr.fx.iter().find(|f| f.key == slot); format!("{}/{}", f.map_or("(removed plug-in)", |f| f.name.as_str()), f.and_then(|f| f.info.as_ref()).and_then(|i| i.as_array()).and_then(|a| a.iter().find(|p| p["id"].as_str() == Some(param))).and_then(|p| p["name"].as_str()).unwrap_or(param)) }
+                None => l.target.clone(),
+            };
+            format!("{name}{}: {}", if l.read { "" } else { " (off)" }, line_of(o, &l.target))
+        }).collect();
+        return t(if l.is_empty() { format!("{} has no automation", tr.name) } else { l.join("\n") });
+    };
+    let pts = &a.pos[2..];
+    let target = if spec == "vol" || spec == "pan" || spec.starts_with("fx:") { spec.clone() }
+        else if !spec.contains('/') { bail!("auto: vol, pan or <plug-in>/<parameter> (like \"1/gain\"); {}'s plug-ins: {}", tr.name, if tr.fx.is_empty() { "none".to_string() } else { tr.fx.iter().enumerate().map(|(i, f)| format!("{} {}", i + 1, f.name)).collect::<Vec<_>>().join(", ") }); }
+        else { bail!("auto: plug-in parameter lanes by name aren't ported to the Rust CLI yet (use vol or pan, or fx:<slot key>:<param>)") };
+    let show = |o: &Open| { let l = line_of(o, &target); if l.is_empty() { "no points".to_string() } else { l } };
+    if pts.is_empty() && !a.has("clear") { o.read_only = true; return t(show(o)); }
+    let from = match a.str("from") { Some(x) => tick(&sg, &x)?, None => f64::NEG_INFINITY };
+    let to = match a.str("to") { Some(x) => tick(&sg, &x)?, None => f64::INFINITY };
+    let remove: Vec<String> = if a.has("clear") { sg.auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(vec![], |l| l.pts.iter().filter(|p| p.tick >= from && p.tick <= to).map(|p| p.id.clone()).collect()) } else { vec![] };
+    let mut put = vec![];
+    for x in pts {
+        let mut it = x.split('=');
+        let (at, v0) = (it.next().unwrap_or(""), it.next());
+        let Some(v0) = v0 else { bail!("\"{x}\": a point is <bar>=<value>, like 5=-6 (5=-6! holds it until the next point)") };
+        let hold = v0.ends_with('!');
+        let v = if hold { &v0[..v0.len() - 1] } else { v0 };
+        let n = num_of(v, "value")?;
+        if target.starts_with("fx:") && !(0.0..=1.0).contains(&n) { bail!("\"{x}\": a plug-in parameter goes from 0 to 1"); }
+        if hold { bail!("auto: holds (5=-6!) aren't ported to the Rust CLI yet"); }
+        put.push(AutoPut { id: None, tick: tick(&sg, at)?, v: n, sub: None });
+    }
+    drop(sg);
+    let _ = auto_clamp;
+    if !o.ed.edit_auto(&node, &target, &remove, &put) { bail!("the track is protected, or too many points"); }
+    t(show(o))
+}
+
+fn warp(o: &mut Open, a: &Args) -> Result<Out> {
+    let mut pos = a.pos.clone();
+    let on_off = pos.pop();
+    if !matches!(on_off.as_deref(), Some("on" | "off")) { bail!("warp: end with on or off"); }
+    let on = on_off.as_deref() == Some("on");
+    let mode = a.str("mode").unwrap_or_else(|| "complex".into());
+    if !["complex", "repitch", "beats"].contains(&mode.as_str()) { bail!("--mode complex, repitch or beats"); }
+    let mut out = vec![];
+    for r in &pos {
+        let c = find_clip(&song(o), r.strip_prefix('#').unwrap_or(r))?.clone();
+        let bpm = match a.str("bpm") { Some(b) => Some(num_of(&b, "bpm")?), None => c.wb };
+        let has = bpm.is_some_and(|b| b != 0.0);
+        if on && !has { bail!("{}: say its tempo with --bpm (Warp needs the clip's own tempo)", c.name); }
+        let tr = match a.str("transpose") { Some(x) => Some(num_of(&x, "transpose")?), None => None };
+        let w = togeda_project::types::Warp { on, mode: mode.clone(), transpose: tr.unwrap_or_else(|| c.warp.as_ref().map_or(0.0, |w| w.transpose)), formants: a.has("formants") };
+        o.ed.set_warp(&c.id, &w, bpm.filter(|b| *b != 0.0));
+        let st = tr.unwrap_or(0.0);
+        out.push(format!("{}: Warp {}{}", c.name, on_off.as_deref().unwrap(), if on { format!(" ({mode}, its tempo {}{})", bpm.map_or("null".into(), num), if st != 0.0 { format!(", {}{} semitones", if st > 0.0 { "+" } else { "" }, num(st)) } else { String::new() }) } else { String::new() }));
+    }
+    t(out.join("\n"))
 }

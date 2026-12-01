@@ -121,7 +121,7 @@ const FIX = { kick1: clipOf("kick", 0), kick2: clipOf("kick", 1), kick3: clipOf(
 const S = (cmd, args, o = {}) => ({ cmd, args, ...o });
 const script = [
   S("help", ["help"], { subset: true }),
-  ...["info", "version", "versions", "json", "import", "track", "comments", "rename", "delete", "mix", "move", "copy", "split", "trim", "diff", "history", "tempo", "section", "new", "return", "comment", "reply", "gain", "send", "route", "group", "vca", "mix-group", "midi-track", "midi", "notes"].map((c) => S("help", ["help", c])),
+  ...["info", "version", "versions", "json", "import", "track", "comments", "rename", "delete", "mix", "move", "copy", "split", "trim", "diff", "history", "tempo", "section", "new", "return", "comment", "reply", "gain", "send", "route", "group", "vca", "mix-group", "midi-track", "midi", "notes", "auto", "warp"].map((c) => S("help", ["help", c])),
   S("help", ["help", "nosuchcommand"]),
   S("info", ["info", "{P}"]), S("info", ["info", "--json", "{P}"]), S("info", ["info", "{P}/Fixture.togeda"]),
   S("json", ["json", "{P}"]), S("json", ["json", "--json", "{P}"]),
@@ -269,6 +269,26 @@ const script = [
   S("notes", ["notes", "{P}", "#{kick1}", "--add", "[]"], { write: true }),
   S("notes", ["notes", "{P}", "#{drumClip}", "--clear"], { write: true }),
   S("comment", ["comment", "{P}", "on riff", "--notes", "#{riff}"], { write: true }),
+  // automation and warp
+  S("auto", ["auto", "{P}", "kick"]),
+  S("auto", ["auto", "{P}", "kick", "vol", "1=0", "5=-6", "9.3=-12"], { write: true }),
+  S("auto", ["auto", "{P}", "kick", "pan", "2=-1", "6=0.5", "8=3"], { write: true }),
+  S("auto", ["auto", "{P}", "kick"]), S("auto", ["auto", "{P}", "kick", "vol"]),
+  S("auto", ["auto", "{P}", "kick", "vol", "--clear", "--from", "4", "--to", "6"], { write: true }),
+  S("auto", ["auto", "{P}", "main", "vol", "3=-2", "7=-9.55"], { write: true }),
+  S("auto", ["auto", "{P}", "main"]),
+  S("auto", ["auto", "{P}", "snare", "vol", "oops"], { write: true }),
+  S("auto", ["auto", "{P}", "snare", "vol", "3=abc"], { write: true }),
+  S("auto", ["auto", "{P}", "snare", "other", "3=1"], { write: true }),
+  S("auto", ["auto", "{P}", "kick", "pan", "--clear", "--json"], { write: true }),
+  S("auto", ["auto", "{P}", "nosuch"]),
+  S("warp", ["warp", "{P}", "#{kick2}", "on", "--bpm", "100"], { write: true }),
+  S("warp", ["warp", "{P}", "#{kick2}", "#{snare}", "on", "--mode", "beats", "--transpose", "3", "--bpm", "90", "--formants"], { write: true }),
+  S("warp", ["warp", "{P}", "#{pad}", "on"], { write: true }),
+  S("warp", ["warp", "{P}", "#{kick2}", "off"], { write: true }),
+  S("warp", ["warp", "{P}", "#{kick2}", "maybe"], { write: true }),
+  S("warp", ["warp", "{P}", "#{kick2}", "on", "--mode", "wobble"], { write: true }),
+  S("warp", ["warp", "{P}", "#{kick2}", "on", "--bpm", "x"], { write: true }),
   // versions
   S("version", ["version", "{P}", "after edits"], { write: true }),
   S("version", ["version", "{P}"], { write: true }),
@@ -302,6 +322,7 @@ const script = [
   S("gaps", ["section", "{P}", "Verse", "delete"], { write: true, gap: true }),
   S("gaps", ["section", "{P}", "Intro", "duplicate"], { write: true, gap: true }),
   S("gaps", ["comments", "{P}", "--csv", "{R}/c.csv"], { gap: true }),
+  S("gaps", ["auto", "{P}", "snare", "vol", "5=-6!"], { write: true, gap: true }),
   S("gaps", ["info", "{P}", "--alt", "Nope"], { gap: true }),
   // errors
   S("errors", ["info", "{P}/nosuch"]), S("errors", ["info", "{P}/nosuch", "--json"]), S("errors", ["frobnicate", "{P}"]), S("errors", ["info"]), S("errors", ["move", "{P}"]),
