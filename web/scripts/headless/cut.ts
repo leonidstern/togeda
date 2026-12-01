@@ -319,7 +319,7 @@ function check(o: CutOpen, e: CutEnv, c: Cur, out: string[]) {
     else if (black !== null) { out.push(`black from ${sec(black)} to ${sec(t)}`); black = null; }
     if (k > 0 && t - when[k - 1] <= 2 * fd + 1e-6 && Math.abs(v.frame[k] - v.frame[k - 1]) > 0.45) out.push(`a flash at ${sec(t)} (brightness ${r3(v.frame[k - 1])} → ${r3(v.frame[k])})`);
   });
-  if (black !== null) out.push(`black from ${sec(black)} to the end`);
+  if (black !== null) out.push(`black from ${sec(black)} to the end${black >= placed[placed.length - 1].end - 2 * fd ? ` (layers run on past the last shot, which ends at ${sec(placed[placed.length - 1].end)})` : ""}`);
   for (const [l, i] of texts) {
     const k = when.indexOf(r3(l.from + (l.to - l.from) / 2)), back = v.shots[k] ?? 0.5;
     const r = ratio(lum((l as TextLayer).color, 1), back * back);
