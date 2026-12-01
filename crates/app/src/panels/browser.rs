@@ -677,13 +677,13 @@ impl Render for BrowserPanel {
                             // A plug-in drags onto the device chain (Add Plug-in at the drop).
                             let drag = match &it.what { What::Plugin(id) => Some(super::devices::PluginDrag { id: id.clone(), name: it.title.to_string() }), _ => None };
                             let plugin_id = if let What::Plugin(id) = &it.what { Some(id.clone()) } else { None };
-                            let v3 = view.clone();
+                            let v4 = view.clone();
                             div()
                                 .id(i)
                                 .px(theme::sp(2.))
                                 .when_some(plugin_id, |d, id| d.on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| {
                                     let (id, at) = (id.clone(), ev.position);
-                                    v3.update(cx, |this, cx| this.collections_menu(&id, at, window, cx)).ok();
+                                    v4.update(cx, |this, cx| this.collections_menu(&id, at, window, cx)).ok();
                                 }))
                                 .when_some(drag, |d, p| d.on_drag(p, |p: &super::devices::PluginDrag, _, _, cx| cx.new(|_| super::devices::DragGhost(p.name.clone()))))
                                 // A project's own menu (right-click), Mac menu in the Mac app.
