@@ -4,6 +4,7 @@
 //! shared switches. Where the web acts on the selected tracks when the clicked one is among them, so do these.
 use super::{Timeline, HEADER_W};
 use crate::header::{self, Head, Hit};
+use crate::mixer;
 use crate::kit::field::{FieldEvent, TextField};
 use crate::kit::menu::MenuItem;
 use gpui::{prelude::*, px, App, Context, Entity, WeakEntity, Window};
@@ -20,11 +21,11 @@ fn act(me: &WeakEntity<Timeline>, f: impl Fn(&mut Timeline, &mut Context<Timelin
 
 impl Timeline {
     /// The clicked track, or the selected tracks when it is one of them.
-    fn picked(&self, id: &str, cx: &App) -> Vec<String> {
+    pub(super) fn picked(&self, id: &str, cx: &App) -> Vec<String> {
         let sel = self.doc.as_ref().map(|d| d.read(cx).selected_tracks()).unwrap_or_default();
         if sel.len() > 1 && sel.iter().any(|s| s == id) { sel } else { vec![id.to_string()] }
     }
-    fn track_name(&self, id: &str, cx: &App) -> String {
+    pub(super) fn track_name(&self, id: &str, cx: &App) -> String {
         self.doc.as_ref().and_then(|d| d.read(cx).song.tracks.iter().find(|t| t.id == id).map(|t| t.name.clone())).unwrap_or_else(|| "The track".into())
     }
     /// What the header of track `id` shows besides its name.
@@ -37,26 +38,58 @@ impl Timeline {
             protect: t.protect.as_ref().and_then(|p| p["name"].as_str()).map(str::to_string),
             armed: self.mix.read(cx).armed.as_deref() == Some(id),
             can_arm: project::edit::holds_clips(Some(t)) && !t.midi,
+            label: (doc.read(cx).song.tracks.iter().position(|x| x.id == id).unwrap_or(0) + 1).to_string(),
+            mute: t.mute,
+            solo: self.mix.read(cx).solo.contains(id),
         }
     }
     /// Where a header's chips start, as last painted (none before the first paint).
     pub(super) fn chips_x(&self, id: &str) -> f32 { self.data.chips_x.lock().unwrap().get(id).copied().unwrap_or(HEADER_W) }
     /// A write whose protected-track refusal is said in the info bar, as the web's toast.
-    fn write_say(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Editor)) {
+    pub(super) fn write_say(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Editor)) {
         if let Some(Some(r)) = self.write(name, cx, |e| { f(e); e.refused.take() }) { self.status(header::refused_said(&r.track, &r.by)); }
     }
 
     /// A press on a header's name (double-click renames) or Record Enable button. True when it was one of them.
-    pub(super) fn head_press(&mut self, x: f32, y: f32, dbl: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn head_press(&mut self, x: f32, y: f32, dbl: bool, alt: bool, cmd: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(row) = self.track_row(y) else { return false };
         let t = &self.data.project.tracks[row];
         let (id, folded) = (t.id.clone(), !t.lanes.is_empty());
         let top = self.row_top(row);
         match header::hit(&self.head_of(&id, cx), x, y - top, if folded { 22.0 } else { 12.0 }, self.chips_x(&id)) {
             Some(Hit::Arm) => { self.arm_track(&id, cx); true }
+            Some(Hit::Mute) => { self.mute_track(&id, alt, cx); true }
+            Some(Hit::Solo) => { self.solo_track(&id, alt, cmd, cx); true }
             Some(Hit::Name) if dbl => { self.rename_track(&id, window, cx); true }
             _ => false,
         }
+    }
+
+    /// The track's number (Live's activator): mutes or unmutes it for everyone, with the selected tracks and the mix
+    /// group it is linked to; Option-click does every track.
+    fn mute_track(&mut self, id: &str, alt: bool, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return };
+        let (mute, name) = (!t.mute, t.name.clone());
+        let ids: Vec<String> = if alt { song.tracks.iter().map(|t| t.id.clone()).collect() } else { mixer::targets(&song, id, &doc.read(cx).selected_tracks(), true) };
+        mixer::write_mute(&doc, &ids, mute, cx);
+        self.status(format!("{name} is {}.", if mute { "off (muted)" } else { "on" }));
+    }
+    /// S: solo for me only (Option-click: every track), Cmd-click Solo Safe for everyone.
+    fn solo_track(&mut self, id: &str, alt: bool, cmd: bool, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return };
+        if cmd {
+            mixer::write_solo_safe(&doc, id, !t.safe, cx);
+            return self.status(format!("Solo safe {} for {}.", if t.safe { "off" } else { "on" }, t.name));
+        }
+        let all: Vec<String> = song.tracks.iter().map(|t| t.id.clone()).collect();
+        let linked = mixer::targets(&song, id, &doc.read(cx).selected_tracks(), true);
+        let set = if alt { Some(all) } else if linked.len() > 1 { Some(linked) } else { None };
+        self.mix.update(cx, |m, cx| m.solo_tracks(id, set.as_deref(), alt, cx));
+        self.status(format!("Solo {}: for you only.", t.name));
     }
 
     /// Record Enable: this person's, one track at a time; not while a take records.
@@ -106,7 +139,7 @@ impl Timeline {
     }
 
     /// Protect Track / Unprotect Track on the track or the selected tracks with it: shared, one Undo step.
-    fn protect_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn protect_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         let ids: Vec<String> = self.picked(id, cx).into_iter().filter(|x| song.tracks.iter().any(|t| &t.id == x && !t.group && !t.vca)).collect();
@@ -120,7 +153,7 @@ impl Timeline {
         self.status(header::protect_said(&names, on, by.as_deref(), &who));
     }
     /// Make Inactive / Make Active: no playback and no plug-ins, for everyone.
-    fn make_inactive(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn make_inactive(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         let ids: Vec<String> = self.picked(id, cx).into_iter().filter(|x| song.tracks.iter().chain(song.returns.iter()).any(|t| &t.id == x && (t.kind == "audio" || t.kind == "return"))).collect();
@@ -131,7 +164,7 @@ impl Timeline {
         self.status(header::inactive_said(&names, off));
     }
     /// Timebase: Bars follow the tempo, Time stays at its time. `all` sets every track.
-    fn set_timebase(&mut self, id: &str, tb: &'static str, all: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_timebase(&mut self, id: &str, tb: &'static str, all: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         let ids: Vec<String> = if all { song.tracks.iter().map(|t| t.id.clone()).collect() } else { self.picked(id, cx) };

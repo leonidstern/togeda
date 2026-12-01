@@ -150,6 +150,7 @@ fn demo_library(root: &std::path::Path) -> Library {
     };
     Library {
         projects: Library::scan_projects(root),
+        marks: Default::default(),
         plugins: vec![
             pl("1", "AUNBandEQ", "Apple", "au"), PluginDesc { category: "Instrument".into(), ..pl("7", "DLSMusicDevice", "Apple", "au") }, pl("2", "AUDelay", "Apple", "au"), pl("3", "Limiter", "Apple", "au"),
             pl("4", "Pro-Q 3", "FabFilter", "vst3"), pl("5", "Pro-C 2", "FabFilter", "vst3"), pl("6", "Omnisphere", "Spectrasonics", "au"),

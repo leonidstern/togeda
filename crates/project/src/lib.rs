@@ -61,6 +61,8 @@ pub struct Clip {
     pub color: Option<u32>,
     /// Clip Mute: drawn faded, not heard.
     pub mute: bool,
+    /// Lock Clip (Pro Tools' Time Lock): it is drawn with a "Locked" label and stays where it is.
+    pub lock: bool,
     /// Its own fades (clip key `fades`): in and out in beats, and their shapes; None for a MIDI clip.
     pub fades: Option<([f64; 2], [Shape; 2])>,
 }
@@ -124,7 +126,7 @@ impl Song {
             let clip = Clip {
                 id: c.id.clone(), name: c.name.clone(), start_beats: c.span.s / PPQ, len_beats: (c.end_tick - c.span.s) / PPQ,
                 hash: c.blob.clone(), notes,
-                color: c.color.map(|i| PALETTE[i.rem_euclid(12) as usize]), mute: c.mute, fades,
+                color: c.color.map(|i| PALETTE[i.rem_euclid(12) as usize]), mute: c.mute, lock: c.lock, fades,
             };
             match &c.lane {
                 None => tracks[ti].clips.push(clip),
@@ -163,7 +165,7 @@ pub fn synthetic(tracks: usize, clips_per_track: usize) -> Project {
             start_beats: j as f64 * 16.0 + (rnd() * 4.0).floor(), len_beats: if midi { 4.0 } else { 2.0 + (rnd() * 14.0).floor() },
             hash: (!midi).then(|| format!("{:064x}", (i * 31 + j) % 300)),
             notes: if midi { (0..16).map(|k| (48 + (rnd() * 24.0) as u8, k as f64 * 0.5, 0.5)).collect() } else { vec![] },
-            color: None, mute: false, fades: None,
+            color: None, mute: false, lock: false, fades: None,
         }).collect();
         Track { id: format!("t{i}"), name: format!("Track {}", i + 1), color: PALETTE[i % 12], midi, clips, lanes: vec![], comp: vec![] }
     }).collect();

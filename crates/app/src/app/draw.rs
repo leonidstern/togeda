@@ -216,7 +216,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let (e0, e1) = (ex(k.start_beats) + 1.0, ex(k.start_beats + k.len_beats));
                 if e1 - e0 < 0.5 { continue; }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
-                let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], color: take.color, mute: take.mute, fades: None };
+                let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], color: take.color, mute: take.mute, lock: false, fades: None };
                 paint_clip(data, &peaks, t.color, t.midi, &c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, window, cx);
             }
         }
@@ -404,17 +404,17 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             if let Some(r) = ov.lanes.row(i) { lanes::paint::picker(window, cx, r, ox, y); } // which automation lane the track shows
             if let Some(h) = head { paint_head(window, cx, h, ox, y, th(i), chips_x - ox); }
             if let Some(l) = ov.inserts.get(&t.id) { super::timeline::timeline_inserts::paint_inserts(window, cx, l, false, ox, y); }
-            for (k, label) in ["M", "S"].iter().enumerate() {
-                let bx = ox + HEADER_W - 52.0 + 24.0 * k as f32;
-                window.paint_quad(quad(
-                    rect(bx, y + 8.0, 20.0, 18.0),
-                    Corners::all(px(theme::R2)),
-                    hex(theme::FILL_3_SOLID),
-                    Edges::default(),
-                    transparent_black(),
-                    BorderStyle::default(),
-                ));
-                text(window, cx, label, bx + 6.0, y + 10.0, T_XS, hex(theme::FG));
+            // Live's activator (the track's number, yellow while it plays) and S (blue while soloed for me).
+            {
+                let (label, on, solo) = head.map_or((String::new(), true, false), |h| (h.label.clone(), !h.mute, h.solo));
+                let (m, s) = (crate::header::MUTE, crate::header::SOLO);
+                let (mbg, mfg) = if on { (theme::WARNING, theme::PAGE) } else { (theme::FILL_3_SOLID, theme::FG_3) };
+                let (sbg, sfg) = if solo { (theme::ACCENT, theme::WHITE) } else { (theme::FILL_3_SOLID, theme::FG) };
+                for (r, bg, fg, txt) in [(m, mbg, mfg, label.as_str()), (s, sbg, sfg, "S")] {
+                    window.paint_quad(quad(rect(ox + r.0, y + r.1, r.2, r.3), Corners::all(px(theme::R2)), hex(bg), Edges::default(), transparent_black(), BorderStyle::default()));
+                    let w = text_width(window, txt, T_XS);
+                    text(window, cx, txt, ox + r.0 + (r.2 - w) / 2.0, y + r.1 + 2.0, T_XS, hex(fg));
+                }
             }
             for (k, lane) in t.lanes.iter().enumerate().take(rows.lanes_of(i)) {
                 // A take lane's header: who recorded it in their color's dot, its name and theirs.
@@ -467,6 +467,12 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // Its inserts, one per line as a track's, and its output level (the engine's, as the Session View's strip shows it).
         if let Some(l) = ov.inserts.get(crate::mixer::MAIN_ID) { super::timeline::timeline_inserts::paint_inserts(window, cx, l, false, ox, y); }
         crate::kit::meter::paint(window, rect(ox + HEADER_W - 22.0, y + 8.0, 10.0, 48.0), ov.main_meter);
+        // Mono and Bypass (MainChecks.tsx): blue while on, heard only by me.
+        for (r, on, txt) in [(crate::header::MONO, ov.checks.0, "Mono"), (crate::header::BYPASS, ov.checks.1, "Bypass")] {
+            window.paint_quad(quad(rect(ox + r.0, y + r.1, r.2, r.3), Corners::all(px(theme::R2)), hex(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), Edges::default(), transparent_black(), BorderStyle::default()));
+            let w = text_width(window, txt, T_XS);
+            text(window, cx, txt, ox + r.0 + (r.2 - w) / 2.0, y + r.1 + 2.0, T_XS, hex(if on { theme::WHITE } else { theme::FG }));
+        }
         // Its automation: the lane's picker, and the lanes in their own rows under it (name, Read, Off, Hide).
         if let Some(r) = ov.lanes.row(lanes::geo::MAIN) { lanes::paint::picker(window, cx, r, ox, y); }
         for r in ov.lanes.rows.iter().filter(|r| r.ti == lanes::geo::MAIN && r.own.is_some()) {
@@ -812,7 +818,7 @@ fn paint_clip(
     // timeline"; no "…"), at most as many as leave half the clip for the notes. The hit test reads the same height.
     let names = if cw > 28.0 && vx1 > vx0 {
         let most = if midi { (((ch * 0.5 - NAME_H) / NAME_LINE).floor() as usize + 1).max(1) } else { 1 };
-        wrap_lines(window, &c.name, T_XS, (vx1 - vx0 - 8.0).max(1.0), most)
+        wrap_lines(window, &clip_label(c), T_XS, (vx1 - vx0 - 8.0).max(1.0), most)
     } else { vec![] };
     let head = name_head(names.len());
     {
@@ -1000,4 +1006,9 @@ fn paint_samples(window: &mut Window, cols: &[Option<(f32, f32)>], x: f32, step:
             if let Ok(p) = band.build() { window.paint_path(p, dark); }
         }
     }
+}
+
+/// A clip's name as its name bar shows it: "Locked · Muted · Name" (main.tsx's clip label).
+fn clip_label(c: &project::Clip) -> String {
+    format!("{}{}{}", if c.lock { "Locked · " } else { "" }, if c.mute { "Muted · " } else { "" }, c.name)
 }

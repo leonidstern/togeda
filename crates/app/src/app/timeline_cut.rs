@@ -2,7 +2,6 @@
 //! sample cutting pick 1): the selected clips, or the selected time's, cut at every hit in each track's own audio
 //! (found in the app) or at every grid line the timeline shows. Nothing moves; one Undo step; the pieces stay selected.
 use super::Timeline;
-use crate::edit;
 use gpui::Context;
 use project::edit::cutting::{self, MIN_PIECE};
 use project::PPQ;
@@ -37,7 +36,7 @@ impl Timeline {
         let s = range.map_or_else(|| clips.iter().map(|c| c.span.s).fold(f64::INFINITY, f64::min), |r| r.0);
         let e = range.map_or_else(|| clips.iter().map(|c| c.end_tick).fold(0.0, f64::max), |r| r.1);
         if at == At::Grid {
-            let lines = cutting::grid_lines(&song, s, e, edit::grid_step(self.view.ppb) * PPQ);
+            let lines = cutting::grid_lines(&song, s, e, self.grid_or_auto() * PPQ);
             let pieces = cutting::pieces_at(&song, clips.iter().map(|c| &**c), |_| lines.clone(), range);
             return then(self, CutPlan { song: song.clone(), clips, range, pieces }, cx);
         }

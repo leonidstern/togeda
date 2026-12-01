@@ -19,7 +19,7 @@ pub struct LaneDrag { track: String, lane: String, tick0: f64, x0: f32, moved: b
 impl Timeline {
     fn tick_at(&self, x: f32) -> f64 { (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0) * PPQ }
     fn snap_tick(&self, t: f64, free: bool) -> f64 {
-        if free { t.round().max(0.0) } else { (crate::edit::snap(t / PPQ, crate::edit::grid_step(self.view.ppb)) * PPQ).round().max(0.0) }
+        if free { t.round().max(0.0) } else { (crate::edit::snap(t / PPQ, self.grid_step()) * PPQ).round().max(0.0) }
     }
     /// The track and take lane under a canvas y.
     pub(super) fn lane_at(&self, y: f32) -> Option<(String, String)> {

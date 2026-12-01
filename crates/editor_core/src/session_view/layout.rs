@@ -187,6 +187,8 @@ pub enum Part {
     /// Send knob and its pre-fader letter, by return index.
     Send(usize), SendPre(usize),
     Peak, Volume, Pan, Activator, Solo, Fader,
+    /// Record Enable's dot under S (audio tracks only), and Main's Mono and Bypass in the place of the Input and Output.
+    Arm, Mono, Bypass,
     /// The Main strip's name in place of the activator and S.
     Name,
 }
@@ -195,7 +197,7 @@ pub const IO_H: f32 = 47.0; // Input and Output, one above the other
 pub const SENDS_H: f32 = 34.0;
 
 /// The parts of a strip `r` with `sends` returns; `track`: false for Main, `pan`: false for a VCA.
-pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan: bool) -> Vec<(R, Part)> {
+pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan: bool, arm: bool) -> Vec<(R, Part)> {
     let mut out = vec![];
     if compact {
         // Two columns of 22 px boxes, 4 apart; the meter takes 7 px on the right.
@@ -209,6 +211,8 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
         if pan { out.push((cell(i + 1), Part::Pan)); }
         i += 2;
         if io { let c = cell(i); out.push((R::new(c.x, c.y, inner.w, 22.0), Part::Output)); i += 2; }
+        if !track { out.push((cell(i), Part::Mono)); out.push((cell(i + 1), Part::Bypass)); i += 2; }
+        if arm { out.push((cell(i), Part::Arm)); i += 1; }
         for s in 0..sends { out.push((cell(i + s), Part::Send(s))); }
         out.push((R::new(r.x + r.w - 4.0 - 7.0, r.y + 4.0, 7.0, r.h - 8.0), Part::Fader));
         return out.into_iter().filter(|(b, _)| b.y + b.h <= r.y + r.h).collect();
@@ -218,6 +222,10 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
     if io {
         out.push((R::new(inner.x, y, inner.w, 22.0), Part::Input));
         out.push((R::new(inner.x, y + 25.0, inner.w, 22.0), Part::Output));
+    } else if !track {
+        let w = (inner.w - 4.0) / 2.0;
+        out.push((R::new(inner.x, y, w, 22.0), Part::Mono));
+        out.push((R::new(inner.x + w + 4.0, y, w, 22.0), Part::Bypass));
     }
     y += IO_H + 6.0;
     // Send knobs centered in their row, 24 px each, 4 apart.
@@ -235,6 +243,7 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
     // From the bottom up: S, the activator (or Main's name), pan.
     let mut b = bottom;
     if track {
+        if arm { b -= 22.0; out.push((R::new(inner.x, b, colw, 22.0), Part::Arm)); b -= 4.0; }
         b -= 22.0; out.push((R::new(inner.x, b, colw, 22.0), Part::Solo));
         b -= 26.0; out.push((R::new(inner.x, b, colw, 22.0), Part::Activator));
     } else {
@@ -284,11 +293,11 @@ mod tests {
     #[test]
     fn strip_parts_fit() {
         let r = R::new(0.0, 0.0, COL, 289.0);
-        let p = strip_parts(r, false, true, true, 2, true);
-        for want in [Part::Input, Part::Output, Part::Send(1), Part::Peak, Part::Volume, Part::Pan, Part::Activator, Part::Solo, Part::Fader] {
+        let p = strip_parts(r, false, true, true, 2, true, true);
+        for want in [Part::Input, Part::Output, Part::Send(1), Part::Peak, Part::Volume, Part::Pan, Part::Activator, Part::Solo, Part::Arm, Part::Fader] {
             assert!(p.iter().any(|(_, x)| *x == want), "{want:?} missing");
         }
-        let p = strip_parts(R::new(0.0, 0.0, COL, 120.0), true, true, true, 4, true);
+        let p = strip_parts(R::new(0.0, 0.0, COL, 120.0), true, true, true, 4, true, true);
         assert!(p.iter().any(|(_, x)| *x == Part::Activator));
     }
 }

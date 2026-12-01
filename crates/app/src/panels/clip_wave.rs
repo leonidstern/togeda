@@ -13,6 +13,7 @@ use gpui::{
     Bounds, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     TextAlign, WeakEntity, Window, canvas, div, fill, point, prelude::*, px, size,
 };
+use crate::clipprops as cp;
 use project::edit::is_warped;
 use project::tempo::{WarpMap, WarpMarker};
 use project::types::Clip;
@@ -238,7 +239,14 @@ struct Frame {
     warped: bool,
     peaks: Arc<Mutex<HashMap<String, project::Peaks>>>,
     hits: Arc<Vec<f64>>,
+    /// The clip's color (its own, else its track's), its gain, and the tempo map the ruler's bar lines come from.
+    color: u32,
+    gain_db: f64,
+    tempo: Option<project::tempo::TempoMap>,
 }
+
+const RULER: f32 = 22.0; // the bar numbers' strip on top (the web's RULER)
+const FLAG_ROW_H: f32 = 16.0;
 
 fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) {
     let (ox, oy) = (f32::from(b.origin.x), f32::from(b.origin.y));
@@ -252,41 +260,65 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
     let committed = WarpMap::new(if f.warped { &f.clip.wm } else { none }, wb, f.rate);
     let g = Geo::of(&committed, &f.clip.span, w);
     let map = WarpMap::new(if f.warped { &f.wm } else { none }, wb, f.rate);
+    let col = theme::c(f.color);
+    let ink = theme::c(theme::PAGE);
+    // The ruler: bar numbers, then the clip in its color below (the web's look D), as the old Clip View drew it.
+    quad(window, 0.0, 0.0, w, RULER, theme::c(theme::FILL_2));
+    quad(window, 0.0, RULER - 1.0, w, 1.0, theme::c(theme::EDGE));
+    let marks = f.tempo.as_ref().map(|m| wv::bar_marks(m, f.clip.span.s, f.clip.end_tick, w, 40.0)).unwrap_or_default();
+    for (x, bar) in marks {
+        quad(window, x.round(), 0.0, 1.0, RULER, theme::c(theme::FILL_3));
+        toggle::text(window, cx, &bar.to_string(), ox + x.round() + 4.0, oy + 5.0, theme::T_XS, theme::c(theme::FG_2), TextAlign::Left, false);
+    }
+    let (top, bottom) = (RULER + 4.0, h - 4.0);
+    quad(window, 0.0, RULER, w, h - RULER, gpui::Hsla { a: 0.85, ..col });
     // Beat lines, once they are at least a few px apart.
     if g.ppb() >= 12.0 {
         let mut beat = g.b0.ceil();
         while g.x_of_beat(beat) < w {
-            quad(window, g.x_of_beat(beat), 0.0, 1.0, h, theme::c(theme::FILL_1));
+            quad(window, g.x_of_beat(beat), RULER, 1.0, h - RULER, gpui::Hsla { a: 0.12, ..ink });
             beat += 1.0;
         }
     }
-    let mid = h * 0.5;
-    let amp = h * 0.5 - 4.0;
+    let mid = (top + bottom) * 0.5;
+    let amp = (bottom - top) * 0.5;
     let peaks = f.peaks.lock().unwrap();
     let pk = f.clip.blob.as_ref().and_then(|k| peaks.get(k));
     match pk {
         Some(pk) => {
             let k = pk.rate as f64 / f.rate;
             let n = (w / COL_STEP).ceil() as usize;
+            let gain = 10f64.powf(f.gain_db / 20.0) as f32;
             for i in 0..n {
                 let x = i as f32 * COL_STEP;
                 let (a, z) = (g.frame_at(&map, x), g.frame_at(&map, x + COL_STEP));
                 let (lo, hi) = (a.min(z).max(0.0), a.max(z).max(0.0));
                 let (mn, mx) = pk.columns((lo * k) as u64, ((hi - lo) * k).max(1.0), 1)[0];
-                quad(window, x, mid - mx * amp, COL_STEP - 0.5, ((mx - mn) * amp).max(1.0), theme::c(theme::FG_2));
+                let (mn, mx) = ((mn * gain).max(-1.0), (mx * gain).min(1.0));
+                quad(window, x, mid - mx * amp, COL_STEP - 0.5, ((mx - mn) * amp).max(1.0), gpui::Hsla { a: 0.85, ..ink });
             }
         }
-        None => quad(window, 0.0, mid, w, 1.0, theme::c(theme::FG_3)),
+        // Peaks still loading (or no audio): the clip's color as it is, with the words, as the web drew it.
+        None => toggle::text(window, cx, if f.clip.blob.is_some() { "Loading audio…" } else { "No audio" }, ox + w * 0.5, oy + mid - 6.0, theme::T_SM, ink, TextAlign::Center, false),
     }
     drop(peaks);
-    if !f.warped {
-        toggle::text(window, cx, "Warp the clip to add markers.", ox + 8.0, oy + h - 22.0, theme::T_XS, theme::c(theme::FG_3), TextAlign::Left, false);
-        return;
+    // Clip gain: a dashed line and its value.
+    let gy = (bottom - ((f.gain_db.clamp(cp::GAIN_MIN, cp::GAIN_MAX) - cp::GAIN_MIN) / (cp::GAIN_MAX - cp::GAIN_MIN)) as f32 * (bottom - top)).round();
+    let mut x = 0.0;
+    while x < w { quad(window, x, gy, 4.0f32.min(w - x), 1.0, gpui::Hsla { a: 0.7, ..theme::c(theme::FG) }); x += 7.0; }
+    let label = format!("Gain {}{:.1} dB", if f.gain_db > 0.0 { "+" } else if f.gain_db < 0.0 { "−" } else { "" }, f.gain_db.abs());
+    let ly = (gy - 18.0).clamp(top + 2.0, bottom - 16.0);
+    quad(window, 8.0, ly, 6.0 * label.chars().count() as f32 + 10.0, 15.0, gpui::Hsla { a: 0.85, ..theme::c(theme::PAGE) });
+    toggle::text(window, cx, &label, ox + 13.0, oy + ly + 2.0, theme::T_XS, theme::c(theme::FG), TextAlign::Left, false);
+    // S and E flags on the ruler: where the clip starts and ends.
+    for (fx, t) in [(0.0, "S"), (w - 16.0, "E")] {
+        quad(window, fx, 4.0, 16.0, FLAG_ROW_H, col);
+        toggle::text(window, cx, t, ox + fx + 8.0, oy + 7.0, theme::T_XS, ink, TextAlign::Center, true);
     }
     // Detected hits, faint ticks along the top (the web's grey ticks): where a double-click snaps a new marker.
     for &hf in f.hits.iter().filter(|h| **h >= f.clip.span.o && **h < f.clip.span.o + f.clip.span.n) {
         let x = g.x_of_frame(&map, hf).round();
-        if (0.0..w).contains(&x) { quad(window, x, 0.0, 1.0, h, theme::c(theme::FILL_2)); }
+        if (0.0..w).contains(&x) { quad(window, x, RULER, 1.0, 6.0, theme::c(theme::FG_3)); }
     }
     // Markers: a line down and a small handle on top, the yellow of problems and warnings, bright when picked.
     for m in &f.wm {
@@ -294,8 +326,8 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
         if !(-FLAG_W..=w + FLAG_W).contains(&x) { continue; }
         let a = if f.picked == Some(m.f) { 1.0 } else { 0.75 };
         let c = gpui::Hsla { a, ..theme::c(theme::WARNING) };
-        quad(window, x, 0.0, 1.0, h, c);
-        quad(window, x, 0.0, FLAG_W, FLAG_H, c);
+        quad(window, x, RULER + 12.0, 1.0, h - RULER - 12.0, c);
+        quad(window, x, RULER, FLAG_W, FLAG_H, c);
     }
 }
 
@@ -313,7 +345,14 @@ impl Render for WavePane {
         let Some(c) = self.ctx(cx) else { return base.into_any_element() };
         let warped = is_warped(&c.clip);
         let hits = self.hits_of(&c.clip);
+        let (color, tempo) = {
+            let d = self.doc.read(cx);
+            let track = d.song.tracks.iter().find(|t| t.id == c.clip.span.t);
+            (project::PALETTE[c.clip.color.or(track.map(|t| t.color)).unwrap_or(0).rem_euclid(12) as usize], d.song.tempo.clone())
+        };
+        let gain_db = c.clip.gain_db;
         let frame = Frame {
+            color, gain_db, tempo,
             wm: self.draft.clone().unwrap_or_else(|| c.clip.wm.clone()),
             clip: c.clip, picked: self.picked, rate: c.rate, bpm: c.bpm, warped, peaks: self.peaks.clone(), hits,
         };

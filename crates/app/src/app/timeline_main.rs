@@ -27,12 +27,22 @@ impl Timeline {
     pub(super) fn main_down(&mut self, x: f32, y: f32, dbl: bool, cx: &mut Context<Self>) -> bool {
         let Some(doc) = self.doc.clone() else { return false };
         if x < HEADER_W && self.main_inserts_down(x, y, cx) { return true; }
+        if let Some(on) = self.main_check_at(x, y) {
+            self.mix.update(cx, |m, cx| if on { m.toggle_bypass(cx) } else { m.toggle_mono(cx) });
+            return true;
+        }
         if x >= HEADER_W || !Self::on_main_knob(self.main_top() + self.view.top(), x, y) { return false; }
         if dbl { mixer::write_volume(&doc, mixer::MAIN_ID, 0.0, cx); return true; }
         let song = doc.read(cx).song.clone();
         let v0 = mixer::values::db_to_pos(self.mix.read(cx).volume(&song, mixer::MAIN_ID)) as f32;
         self.knob = Some(KnobDrag { id: mixer::MAIN_ID.into(), pan: false, v0, y0: y, moved: false });
         true
+    }
+    /// Main's Mono (Some(false)) or Bypass (Some(true)) button under a canvas point.
+    fn main_check_at(&self, x: f32, y: f32) -> Option<bool> {
+        let dy = y - (self.main_top() + self.view.top());
+        let inside = |r: (f32, f32, f32, f32)| x >= r.0 && x < r.0 + r.2 && dy >= r.1 && dy < r.1 + r.3;
+        if inside(crate::header::MONO) { Some(false) } else if inside(crate::header::BYPASS) { Some(true) } else { None }
     }
     fn on_main_knob(top: f32, x: f32, y: f32) -> bool {
         let (vol, _) = draw::header_knobs(0.0, top);
@@ -47,6 +57,9 @@ impl Timeline {
         }
         if let Some(w) = self.main_insert_words(x, y, cx).filter(|_| x < HEADER_W) {
             w
+        } else if let Some(bypass) = self.main_check_at(x, y).filter(|_| x < HEADER_W) {
+            let m = self.mix.read(cx);
+            (if bypass { crate::header::bypass_words(m.bypass) } else { crate::header::mono_words(m.mono) }).into()
         } else if x < HEADER_W && Self::on_main_knob(self.main_top() + self.view.top(), x, y) {
             "Main's volume: drag up or down · Shift: fine · double-click: 0 dB".into()
         } else if x < HEADER_W {

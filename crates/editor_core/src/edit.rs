@@ -324,7 +324,9 @@ impl EditDoc {
         let tl = self.timeline();
         let dt = Self::tick_of(dbeats);
         let mut moves = vec![];
-        let picked: HashSet<&str> = sel.iter().map(String::as_str).collect();
+        // Lock Clip: a locked clip stays; an Option-copy of it still works (clipverbs::movable).
+        let free = if copy { sel.to_vec() } else { crate::clipverbs::movable(&song, sel).0 };
+        let picked: HashSet<&str> = free.iter().map(String::as_str).collect();
         let rows: std::collections::HashMap<&str, usize> = tl.tracks.iter().enumerate().map(|(i, t)| (t.id.as_str(), i)).collect();
         for c in &song.clips {
             if !picked.contains(c.id.as_str()) { continue; }
@@ -343,6 +345,7 @@ impl EditDoc {
     pub fn trim(&mut self, id: &str, left: bool, edge_beats: f64) -> bool {
         let song = self.song();
         let Some(c) = song.clips.iter().find(|c| c.id == id) else { return false };
+        if c.lock { return false; } // Lock Clip: no trimming
         let edge = Self::tick_of(edge_beats);
         let new = if left {
             let dt = edge - c.span.s;
@@ -449,7 +452,7 @@ mod tests {
     use super::*;
     use project::{Clip, Track};
 
-    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![], color: None, mute: false, fades: None } }
+    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![], color: None, mute: false, lock: false, fades: None } }
     fn tl() -> Project {
         Project { name: "t".into(), bpm: 120.0, tracks: vec![
             Track { id: "a".into(), name: "A".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)] },

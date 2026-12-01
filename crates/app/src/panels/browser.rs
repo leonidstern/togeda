@@ -3,8 +3,9 @@
 //! the list. Sections here: Projects (this Mac's, alternatives folded under their Main), Project Audio (the project's
 //! files by folder, Unused filter), Tracks (show or hide each for me), Sections, Plug-ins (the app's scan) and Places
 //! (the app's pinned folders). Typing in search shows every section's matches with counts.
-//! Not yet here: Recordings, My Library, Collections, the preview bar and drags onto the timeline.
-use super::state::{Doc, Library};
+//! Recordings (jams from the Session app and takes recorded here) and the five plug-in Collections sit with them.
+//! Not yet here: My Library (the account's files), the preview bar and drags onto the timeline.
+use super::state::{Doc, Library, ProjectEntry};
 use crate::kit::{theme, FieldEvent, GroupRow, ListRow, Push, Seg, TextField};
 use gpui::{
     App, Context, Entity, FontWeight, SharedString, Subscription, Window, div, prelude::*, px, uniform_list,
@@ -13,10 +14,10 @@ use project::Song;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Section { Projects, Project, Tracks, Sections, Plugins, Places }
+pub enum Section { Projects, Project, Tracks, Sections, Recordings, Plugins, Places }
 
-pub const SECTIONS: [Section; 6] =
-    [Section::Projects, Section::Project, Section::Tracks, Section::Sections, Section::Plugins, Section::Places];
+pub const SECTIONS: [Section; 7] =
+    [Section::Projects, Section::Project, Section::Tracks, Section::Sections, Section::Recordings, Section::Plugins, Section::Places];
 
 impl Section {
     pub fn name(self) -> &'static str {
@@ -25,6 +26,7 @@ impl Section {
             Section::Project => "Project Audio",
             Section::Tracks => "Tracks",
             Section::Sections => "Sections",
+            Section::Recordings => "Recordings",
             Section::Plugins => "Plug-ins",
             Section::Places => "Places",
         }
@@ -35,6 +37,7 @@ impl Section {
             Section::Project => "∿",
             Section::Tracks => "≡",
             Section::Sections => "▭",
+            Section::Recordings => "●",
             Section::Plugins => "⏚",
             Section::Places => "▱",
         }
@@ -62,8 +65,12 @@ pub enum What {
     File(String),
     Track(String),
     Section(f64),
+    /// A jam or take: its clips, picked on a click.
+    Clips(Vec<String>),
     Plugin(String),
     Place(String),
+    /// Projects' "Empty Trash…" line.
+    EmptyTrash,
 }
 
 fn item(key: impl Into<String>, title: impl Into<String>, what: What) -> Item {
@@ -89,14 +96,28 @@ pub fn matches(text: &str, q: &str) -> bool {
     q.split_whitespace().all(|w| t.contains(&w.to_lowercase()))
 }
 
+/// Which recordings the list shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Rec { #[default] All, Jams, Takes }
+
 pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, hidden: &BTreeSet<String>, unused_only: bool, now: f64) -> Vec<Item> {
+    items_of(section, song, open_name, lib, hidden, unused_only, Rec::All, now)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, hidden: &BTreeSet<String>, unused_only: bool, rec: Rec, now: f64) -> Vec<Item> {
     match section {
         Section::Projects => {
             let mut v = vec![];
-            for p in &lib.projects {
+            let (trash, live): (Vec<&ProjectEntry>, Vec<&ProjectEntry>) = lib.projects.iter().partition(|p| lib.marks.in_trash(&p.file));
+            // Pinned projects first, in the order they were pinned (Pin to Top).
+            let mut shown: Vec<&ProjectEntry> = lib.marks.pins.iter().filter_map(|f| live.iter().copied().find(|p| &p.file == f)).collect();
+            shown.extend(live.iter().copied().filter(|p| !lib.marks.pinned(&p.file)));
+            for p in shown {
                 let mut it = item(format!("p:{}", p.file.display()), &p.name, What::Project(p.file.clone()));
                 // The web's second line: "Open now", else when it was last edited.
-                it.sub = Some(if p.name == open_name { "Open now".into() } else { format!("Edited {}", super::ago(p.at, now)) });
+                let edited = if p.name == open_name { "Open now".to_string() } else { format!("Edited {}", super::ago(p.at, now)) };
+                it.sub = Some(if lib.marks.pinned(&p.file) { format!("Pinned · {edited}") } else { edited });
                 v.push(it);
                 for a in &p.alternatives {
                     let mut it = item(format!("p:{}", a.file.display()), &a.name, What::Project(a.file.clone()));
@@ -104,6 +125,18 @@ pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, hidd
                     it.sub = Some(format!("Alternative · edited {}", super::ago(a.at, now)));
                     v.push(it);
                 }
+            }
+            if !trash.is_empty() {
+                v.push(header("g:trash", "Trash", trash.len()));
+                for p in trash {
+                    let mut it = item(format!("t:{}", p.file.display()), &p.name, What::Project(p.file.clone()));
+                    it.sub = Some(format!("Trashed {}", super::ago(lib.marks.trashed.get(&p.file).copied().unwrap_or(p.at), now)));
+                    it.dim = true;
+                    v.push(it);
+                }
+                let mut it = item("t:empty", "Empty Trash…", What::EmptyTrash);
+                it.dim = true;
+                v.push(it);
             }
             v
         }
@@ -160,6 +193,34 @@ pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, hidd
                 })
                 .collect()
         }
+        Section::Recordings => {
+            let (jams, takes) = editor_core::recordings::recordings(song);
+            let mut v = vec![];
+            if rec != Rec::Takes && !jams.is_empty() {
+                v.push(header("g:jams", "Jams", jams.len()));
+                for j in &jams {
+                    let mut it = item(format!("j:{}", j.key), format!("Jam {}", super::ago(j.started, now)), What::Clips(j.players.iter().map(|p| p.clip.clone()).collect()));
+                    it.sub = Some(format!("{} player{} · {}", j.players.len(), if j.players.len() == 1 { "" } else { "s" }, fmt_length(j.frames, song.rate)));
+                    v.push(it);
+                    for p in &j.players {
+                        let mut it = item(format!("jp:{}", p.clip), &p.name, What::Clips(vec![p.clip.clone()]));
+                        it.right = Some(fmt_length(p.frames, song.rate));
+                        it.indent = 1;
+                        v.push(it);
+                    }
+                }
+            }
+            if rec != Rec::Jams && !takes.is_empty() {
+                v.push(header("g:takes", "Takes", takes.len()));
+                for t in &takes {
+                    let mut it = item(format!("tk:{}", t.key), &t.name, What::Clips(t.clips.clone()));
+                    it.sub = Some([t.by.clone(), super::ago(t.at, now)].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "));
+                    it.right = Some(fmt_length(t.frames, song.rate));
+                    v.push(it);
+                }
+            }
+            v
+        }
         Section::Plugins => {
             let mut v = vec![];
             let mut by_vendor: std::collections::BTreeMap<String, Vec<&applink::msg::PluginDesc>> = Default::default();
@@ -181,16 +242,23 @@ pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, hidd
     }
 }
 
+/// The collections' colors, as the Save sheet shows them.
+const COLLECTION_COLORS: [u32; 5] = [theme::DANGER.rgb, theme::TRACK[0], theme::WARNING.rgb, theme::LEVEL.rgb, theme::ACCENT.rgb];
+
 fn count(section: Section, song: &Song, lib: &Library) -> usize {
     match section {
-        Section::Projects => lib.projects.len(),
+        Section::Projects => lib.projects.iter().filter(|p| !lib.marks.in_trash(&p.file)).count(),
         Section::Project => song.files.iter().filter(|f| !f.deleted).count(),
         Section::Tracks => song.tracks.len(),
         Section::Sections => song.sections.len(),
+        Section::Recordings => { let (j, t) = editor_core::recordings::recordings(song); j.iter().map(|j| j.players.len()).sum::<usize>() + t.len() }
         Section::Plugins => lib.plugins.len(),
         Section::Places => lib.places.len(),
     }
 }
+
+/// What a menu row does to the panel.
+type Act = Box<dyn Fn(&mut BrowserPanel, &mut Context<BrowserPanel>)>;
 
 /// What a double-click (or Return) on a row asks the root view to do.
 #[derive(Clone, Debug, PartialEq)]
@@ -199,6 +267,14 @@ pub enum BrowserEvent {
     AddFile(String),
     AddPlugin(String),
     OpenPlace(String),
+    /// Projects' New Project button.
+    NewProject,
+    /// Rename Project…, Show in Finder (one project's .togeda).
+    RenameProject(std::path::PathBuf),
+    RevealProject(std::path::PathBuf),
+    /// Move to Trash for one or several (the open one too), and Delete Immediately / Empty Trash…, asked first.
+    TrashProjects(Vec<std::path::PathBuf>),
+    DeleteProjects(Vec<std::path::PathBuf>),
 }
 
 impl gpui::EventEmitter<BrowserEvent> for BrowserPanel {}
@@ -211,6 +287,14 @@ pub struct BrowserPanel {
     section: Section,
     selected: Option<String>,
     unused_only: bool,
+    rec: Rec,
+    /// A collection on show instead of the section (Live's Collections under the sections).
+    coll: Option<usize>,
+    colls: editor_core::collections::Collections,
+    /// Projects Cmd or Shift-clicked, for Move to Trash on several; a plain click clears them.
+    picked: Vec<std::path::PathBuf>,
+    /// The open right-click menu where the kit draws it (not the Mac's own): where, and on which project.
+    menu: Option<(gpui::Point<gpui::Pixels>, std::path::PathBuf)>,
     _subs: Vec<Subscription>,
 }
 
@@ -232,12 +316,13 @@ impl BrowserPanel {
                 cx.notify();
             }),
         ];
-        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Project, selected: None, unused_only: false, _subs: subs }
+        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Project, selected: None, unused_only: false, rec: Rec::All, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], menu: None, _subs: subs }
     }
     pub fn library(&self) -> Entity<Library> { self.lib.clone() }
     pub fn section(&self) -> Section { self.section }
     pub fn set_section(&mut self, s: Section, cx: &mut Context<Self>) {
         self.section = s;
+        self.coll = None;
         self.selected = None;
         cx.notify();
     }
@@ -247,7 +332,8 @@ impl BrowserPanel {
         let lib = self.lib.read(cx);
         let now = super::now_ms();
         if self.query.trim().is_empty() {
-            return items(self.section, &doc.song, doc.name(), lib, &doc.hidden, self.unused_only, now);
+            if let Some(i) = self.coll { return self.collection_rows(i, lib); }
+            return items_of(self.section, &doc.song, doc.name(), lib, &doc.hidden, self.unused_only, self.rec, now);
         }
         let mut v = vec![];
         for s in SECTIONS {
@@ -264,6 +350,44 @@ impl BrowserPanel {
         v
     }
 
+    /// What collection `i` holds: its plug-ins (those the app has found) and the presets saved into it.
+    fn collection_rows(&self, i: usize, lib: &Library) -> Vec<Item> {
+        let mut v = vec![];
+        for p in lib.plugins.iter().filter(|p| self.colls.has(&p.vendor, &p.name, i)) {
+            let mut it = item(format!("pl:{}", p.id), &p.name, What::Plugin(p.id.clone()));
+            it.sub = Some(if p.vendor.is_empty() { "Other".into() } else { p.vendor.clone() });
+            it.right = Some(p.format.to_uppercase());
+            v.push(it);
+        }
+        for e in editor_core::presets::Store::load().entries.iter().filter(|e| e.colors & (1 << i) != 0) {
+            let mut it = item(format!("pr:{}", e.id), &e.name, What::Clips(vec![]));
+            it.sub = Some(if e.is_rack() { "Rack preset".to_string() } else { "Preset".to_string() });
+            v.push(it);
+        }
+        v
+    }
+    /// Right-click on a plug-in: which collections it is in, each a click to toggle, and Remove from Collections.
+    fn collections_menu(&mut self, id: &str, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::kit::menu::{self, MenuItem};
+        if !menu::native(cx) { return; }
+        let Some(p) = self.lib.read(cx).plugins.iter().find(|p| p.id == id).cloned() else { return };
+        let me = cx.entity().downgrade();
+        let mut items: Vec<MenuItem> = (0..editor_core::presets::COLLECTIONS.len()).map(|i| {
+            let (me, q) = (me.clone(), p.clone());
+            MenuItem::new(format!("{}  {}", i + 1, self.colls.name(i)), move |_, cx| { me.update(cx, |b, cx| b.toggle_collection(&q.vendor, &q.name, Some(i), cx)).ok(); })
+                .checked(self.colls.has(&p.vendor, &p.name, i))
+        }).collect();
+        items.push(MenuItem::Divider);
+        let any = (0..editor_core::presets::COLLECTIONS.len()).any(|i| self.colls.has(&p.vendor, &p.name, i));
+        items.push(MenuItem::new("Remove from Collections", move |_, cx| { me.update(cx, |b, cx| b.toggle_collection(&p.vendor, &p.name, None, cx)).ok(); }).disabled(!any));
+        menu::pop(items, at, window, cx, |_, _| {});
+    }
+    fn toggle_collection(&mut self, vendor: &str, name: &str, i: Option<usize>, cx: &mut Context<Self>) {
+        if !self.colls.toggle(vendor, name, i) { return; }
+        self.colls.save();
+        cx.notify();
+    }
+
     fn activate(&mut self, it: &Item, cx: &mut Context<Self>) {
         match &it.what {
             What::Project(p) => cx.emit(BrowserEvent::OpenProject(p.clone())),
@@ -275,8 +399,93 @@ impl BrowserPanel {
                 let id = id.clone();
                 self.doc.update(cx, |d, cx| d.select_track(Some(id), cx));
             }
+            What::Clips(ids) => {
+                let ids = ids.clone();
+                self.doc.update(cx, |d, cx| { let mut sel = d.selected_clips.clone(); sel.replace(ids); d.select_clips(sel, cx); });
+            }
+            What::EmptyTrash => self.empty_trash(cx),
             What::Header => {}
         }
+    }
+
+    /// Changes this person's marks (pins, Trash) and shows the list again.
+    fn mark(&mut self, f: impl FnOnce(&mut editor_core::projects::Marks), cx: &mut Context<Self>) {
+        self.lib.update(cx, |l, cx| { f(&mut l.marks); l.marks.save(); cx.notify(); });
+    }
+
+    fn empty_trash(&mut self, cx: &mut Context<Self>) {
+        let gone: Vec<std::path::PathBuf> = { let l = self.lib.read(cx); l.projects.iter().filter(|p| l.marks.in_trash(&p.file)).map(|p| p.file.clone()).collect() };
+        if !gone.is_empty() { cx.emit(BrowserEvent::DeleteProjects(gone)); }
+    }
+
+    /// A click on a project row: Cmd or Shift picks it (for Move to Trash on several), a plain click opens it.
+    fn click_project(&mut self, it: &Item, ev: &gpui::ClickEvent, cx: &mut Context<Self>) {
+        if it.what == What::EmptyTrash { return self.empty_trash(cx); }
+        let What::Project(f) = &it.what else { return };
+        let m = ev.modifiers();
+        if m.platform || m.shift {
+            if let Some(i) = self.picked.iter().position(|p| p == f) { self.picked.remove(i); } else { self.picked.push(f.clone()); }
+            return cx.notify();
+        }
+        self.picked.clear();
+        if !it.key.starts_with("t:") { self.activate(it, cx); }
+    }
+
+    /// The right-click menu of a project row (web Browser.tsx `manage` and `trashed`).
+    fn project_menu(&mut self, it: &Item, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let What::Project(f) = &it.what else { return };
+        if crate::kit::menu::native(cx) {
+            let items = self.project_menu_items(f, cx);
+            crate::kit::menu::pop(items, at, window, cx, |_, _| {});
+        } else {
+            // Linux and the tests draw the kit's own menu (`menu_layer`).
+            self.menu = Some((at, f.clone()));
+        }
+    }
+
+    fn project_menu_items(&mut self, f: &std::path::Path, cx: &mut Context<Self>) -> Vec<crate::kit::menu::MenuItem> {
+        use crate::kit::menu::MenuItem;
+        let f = f.to_path_buf();
+        let view = cx.entity().downgrade();
+        let act = |view: gpui::WeakEntity<Self>, f: Act| move |_: &mut Window, cx: &mut App| { view.update(cx, |this, cx| f(this, cx)).ok(); };
+        let (pinned, trashed) = { let l = self.lib.read(cx); (l.marks.pinned(&f), l.marks.in_trash(&f)) };
+        let mut items = vec![];
+        if trashed {
+            let g = f.clone();
+            items.push(MenuItem::new("Restore", act(view.clone(), Box::new(move |t, cx| t.mark(|m| m.trash(&g, false, 0.0), cx)))));
+            let g = f.clone();
+            items.push(MenuItem::new("Delete Immediately…", act(view.clone(), Box::new(move |_, cx| cx.emit(BrowserEvent::DeleteProjects(vec![g.clone()]))))));
+        } else {
+            let g = f.clone();
+            items.push(MenuItem::new("Open", act(view.clone(), Box::new(move |_, cx| cx.emit(BrowserEvent::OpenProject(g.clone()))))));
+            items.push(MenuItem::Divider);
+            let g = f.clone();
+            items.push(if pinned {
+                MenuItem::new("Unpin", act(view.clone(), Box::new(move |t, cx| t.mark(|m| m.pin(&g, false), cx))))
+            } else {
+                MenuItem::new("Pin to Top", act(view.clone(), Box::new(move |t, cx| t.mark(|m| m.pin(&g, true), cx))))
+            });
+            let g = f.clone();
+            items.push(MenuItem::new("Show in Finder", act(view.clone(), Box::new(move |_, cx| cx.emit(BrowserEvent::RevealProject(g.clone()))))));
+            let g = f.clone();
+            items.push(MenuItem::new("Rename Project…", act(view.clone(), Box::new(move |_, cx| cx.emit(BrowserEvent::RenameProject(g.clone()))))));
+            items.push(MenuItem::Divider);
+            // Several picked (Cmd or Shift-click): all of them.
+            let many = self.picked.len() > 1 && self.picked.contains(&f);
+            let (label, list) = if many { (format!("Move {} Projects to Trash", self.picked.len()), self.picked.clone()) } else { ("Move to Trash".to_string(), vec![f.clone()]) };
+            items.push(MenuItem::new(label, act(view.clone(), Box::new(move |t, cx| { t.picked.clear(); cx.emit(BrowserEvent::TrashProjects(list.clone())) }))));
+        }
+        items
+    }
+
+    /// The open right-click menu as an element (None when closed).
+    fn menu_layer(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use gpui::{anchored, deferred};
+        let (at, f) = self.menu.clone()?;
+        let items = self.project_menu_items(&f, cx);
+        let me = cx.entity().downgrade();
+        let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.menu = None; cx.notify(); }).ok(); };
+        Some(deferred(anchored().position(at).child(div().occlude().child(crate::kit::menu::Menu::new("projects-menu", items).min_w(200.).on_close(close)))).with_priority(1).into_any_element())
     }
 
     fn head_buttons(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -300,6 +509,7 @@ impl BrowserPanel {
                 )
                 .into_any_element()
             }
+            Section::Projects => row.child(Push::new("project-new", "New Project").small().on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserEvent::NewProject)))).into_any_element(),
             Section::Tracks => {
                 let any_hidden = !self.doc.read(cx).hidden.is_empty();
                 let doc = self.doc.clone();
@@ -310,6 +520,14 @@ impl BrowserPanel {
                 )
                 .into_any_element()
             }
+            Section::Recordings => row.child(
+                Seg::new("rec-filter", match self.rec { Rec::All => "all", Rec::Jams => "jams", Rec::Takes => "takes" }).small()
+                    .item("all", "All").item("jams", "Jams").item("takes", "Takes")
+                    .on_change(cx.listener_fn(|this: &mut Self, v: &SharedString, cx| {
+                        this.rec = match v.as_ref() { "jams" => Rec::Jams, "takes" => Rec::Takes, _ => Rec::All };
+                        cx.notify();
+                    })),
+            ).into_any_element(),
             _ => row.into_any_element(),
         }
     }
@@ -337,15 +555,23 @@ impl Render for BrowserPanel {
             let lib = self.lib.read(cx);
             (
                 SECTIONS.iter().map(|&s| (s, count(s, &doc.song, lib))).collect(),
-                if searching { format!("Results for “{}”", self.query.trim()) } else { self.section.name().to_string() },
+                if searching { format!("Results for “{}”", self.query.trim()) } else if let Some(i) = self.coll { self.colls.name(i) } else { self.section.name().to_string() },
             )
+        };
+        let coll_counts: Vec<(usize, usize, String)> = {
+            let store = editor_core::presets::Store::load();
+            (0..editor_core::presets::COLLECTIONS.len())
+                .map(|i| (i, self.colls.count(i) + store.entries.iter().filter(|e| e.colors & (1 << i) != 0).count(), self.colls.name(i)))
+                .collect()
         };
         let app = self.lib.read(cx).app;
         let scanning = self.lib.read(cx).scanning;
         let n_plugins = self.lib.read(cx).plugins.len();
         let selected = self.selected.clone();
+        let picked = self.picked.clone();
         let view = cx.entity().downgrade();
         let empty = rows.is_empty();
+        let menu = self.menu_layer(cx);
         // uniform_list draws every row at one height: with second lines, headers take that height too.
         let tall = rows.iter().any(|r| r.sub.is_some());
 
@@ -359,13 +585,14 @@ impl Render for BrowserPanel {
             .border_color(theme::c(theme::EDGE))
             .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_BASE))
+            .children(menu)
             // Search, level with the ruler.
             .child(div().flex().items_center().h(px(theme::H_RULER)).px(theme::sp(2.)).flex_none().child(self.search.clone()))
             // Sections.
             .child(
                 // Two columns, as the web's: Projects and Project Audio, Tracks and Sections, Plug-ins and Places.
                 div().flex().flex_wrap().gap_y(theme::sp(0.25)).px(theme::sp(2.)).pb(theme::sp(1.5)).flex_none().children(song_counts.into_iter().map(|(s, n)| {
-                    let on = !searching && s == self.section;
+                    let on = !searching && self.coll.is_none() && s == self.section;
                     div()
                         .id(s.name())
                         .w(gpui::relative(0.5))
@@ -384,6 +611,21 @@ impl Render for BrowserPanel {
                         .on_click(cx.listener(move |this, _, _, cx| this.set_section(s, cx)))
                 })),
             )
+                        // Collections, as Live's: five colors, a click shows what is in one.
+            .child(div().flex().flex_col().gap_y(theme::sp(0.25)).px(theme::sp(2.)).pb(theme::sp(1.5)).flex_none()
+                .child(div().h(theme::sp(6.)).px(theme::sp(2.)).flex().items_center().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_3)).child("Collections"))
+                .children(coll_counts.into_iter().map(|(i, n, name)| {
+                    let on = !searching && self.coll == Some(i);
+                    div()
+                        .id(("collection", i))
+                        .flex().items_center().gap(theme::sp(2.)).h(px(theme::H_CTL)).px(theme::sp(2.)).rounded(px(theme::R2))
+                        .when(on, |d| d.bg(theme::c(theme::FILL_3)).text_color(theme::c(theme::WHITE)))
+                        .when(!on, |d| d.hover(|st| st.bg(theme::ca(theme::WHITE, 0.06))))
+                        .child(div().w(theme::sp(3.5)).flex().justify_center().child(div().size(theme::sp(2.)).rounded(px(theme::R1)).bg(theme::c(COLLECTION_COLORS[i]))))
+                        .child(div().flex_1().child(name))
+                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::FG_2 } else { theme::FG_3 })).child(if n > 0 { n.to_string() } else { String::new() }))
+                        .on_click(cx.listener(move |this, _, _, cx| { this.coll = Some(i); this.selected = None; cx.notify(); }))
+                })))
             .child(div().h(px(theme::LINE_W)).flex_none().bg(theme::c(theme::EDGE)))
             // What the list shows, and its buttons.
             .child(
@@ -395,9 +637,9 @@ impl Render for BrowserPanel {
                     .px(theme::sp(3.))
                     .flex_none()
                     .child(div().flex_1().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(head))
-                    .when(!searching, |d| d.child(self.head_buttons(cx))),
+                    .when(!searching && self.coll.is_none(), |d| d.child(self.head_buttons(cx))),
             )
-            .when(!searching && self.section == Section::Plugins, |d| {
+            .when(!searching && self.coll.is_none() && self.section == Section::Plugins, |d| {
                 d.child(
                     div().flex().items_center().gap(theme::sp(2.)).px(theme::sp(3.)).pb(theme::sp(1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                         .child(div().size(theme::sp(2.)).rounded_full().bg(theme::c(if app { theme::LEVEL } else { theme::FILL_4 })))
@@ -415,7 +657,7 @@ impl Render for BrowserPanel {
                     .py(theme::sp(2.))
                     .text_size(px(theme::T_XS))
                     .text_color(theme::c(theme::FG_3))
-                    .child(if searching { "Nothing found." } else { empty_text(self.section) })
+                    .child(if searching { "Nothing found." } else if self.coll.is_some() { "Nothing in this collection yet. Right-click a plug-in to add it." } else { empty_text(self.section) })
                     .into_any_element()
             } else {
                 uniform_list("browser-list", rows.len(), move |range, _, _| {
@@ -425,23 +667,41 @@ impl Render for BrowserPanel {
                             if let Some(g) = &it.group {
                                 return div().px(theme::sp(2.)).when(tall, |d| d.h(px(theme::H_BAR)).flex().flex_col().justify_end()).child(GroupRow::new(i, g.clone(), true).count(it.right.clone().unwrap_or_default())).into_any_element();
                             }
-                            let mut r = ListRow::new(i, it.title.clone()).indent(it.indent).dim(it.dim).selected(selected.as_deref() == Some(it.key.as_str()));
+                            let is_project = matches!(it.what, What::Project(_));
+                            let is_picked = matches!(&it.what, What::Project(f) if picked.contains(f));
+                            let mut r = ListRow::new(i, it.title.clone()).indent(it.indent).dim(it.dim).selected(is_picked || selected.as_deref() == Some(it.key.as_str()));
                             if let Some(s) = &it.sub { r = r.sub(s.clone()); }
                             if let Some(s) = &it.right { if !s.is_empty() { r = r.right(s.clone()); } }
                             if let Some(c) = it.color { r = r.color(c); }
-                            let (v1, v2, a, b) = (view.clone(), view.clone(), it.clone(), it.clone());
+                            let (v1, v2, v3, a, b, c) = (view.clone(), view.clone(), view.clone(), it.clone(), it.clone(), it.clone());
                             // A plug-in drags onto the device chain (Add Plug-in at the drop).
                             let drag = match &it.what { What::Plugin(id) => Some(super::devices::PluginDrag { id: id.clone(), name: it.title.to_string() }), _ => None };
+                            let plugin_id = if let What::Plugin(id) = &it.what { Some(id.clone()) } else { None };
+                            let v4 = view.clone();
                             div()
                                 .id(i)
                                 .px(theme::sp(2.))
+                                .when_some(plugin_id, |d, id| d.on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| {
+                                    let (id, at) = (id.clone(), ev.position);
+                                    v4.update(cx, |this, cx| this.collections_menu(&id, at, window, cx)).ok();
+                                }))
                                 .when_some(drag, |d, p| d.on_drag(p, |p: &super::devices::PluginDrag, _, _, cx| cx.new(|_| super::devices::DragGhost(p.name.clone()))))
+                                // A project's own menu (right-click), Mac menu in the Mac app.
+                                .when(is_project, |d| d.on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| {
+                                    v3.update(cx, |this, cx| { this.selected = Some(c.key.clone()); this.project_menu(&c, ev.position, window, cx); cx.notify(); }).ok();
+                                }))
                                 .child(
-                                    r.on_click(move |_, _, cx| {
-                                        v1.update(cx, |this, cx| { this.selected = Some(a.key.clone()); cx.notify(); }).ok();
+                                    r.on_click(move |ev, _, cx| {
+                                        v1.update(cx, |this, cx| {
+                                            this.selected = Some(a.key.clone());
+                                            // A click opens a project (Cmd or Shift picks it); the Trash's rows only select.
+                                            this.click_project(&a, ev, cx);
+                                            cx.notify();
+                                        }).ok();
                                     })
                                     .on_double(move |_, _, cx| {
-                                        v2.update(cx, |this, cx| this.activate(&b, cx)).ok();
+                                        // A project and the Trash's last line already acted on the click.
+                                        if !matches!(b.what, What::Project(_) | What::EmptyTrash) { v2.update(cx, |this, cx| this.activate(&b, cx)).ok(); }
                                     }),
                                 )
                                 .into_any_element()
@@ -460,6 +720,7 @@ fn empty_text(s: Section) -> &'static str {
         Section::Project => "No audio in this project yet. Drop files on the timeline to add them.",
         Section::Tracks => "No tracks.",
         Section::Sections => "No sections. Add one from the ruler's menu.",
+        Section::Recordings => "No recordings yet. Jams from the Session app and takes you record land here.",
         Section::Plugins => "No plug-ins found yet.",
         Section::Places => "No Places. Add a folder from the Togeda app.",
     }
@@ -475,5 +736,20 @@ mod tests {
         assert_eq!(fmt_length(48000.0 * 4.2, 48000.0), "0:04.2");
         assert!(matches("Kick Drum 01", "drum kick"));
         assert!(!matches("Kick Drum 01", "snare"));
+    }
+
+    #[test]
+    fn projects_list_pins_first_and_trash_last() {
+        let entry = |n: &str, at: f64| ProjectEntry { name: n.into(), file: format!("/m/{n}/{n}.togeda").into(), at, alternatives: vec![] };
+        let mut lib = Library { projects: vec![entry("New", 3.0), entry("Old", 2.0), entry("Gone", 1.0)], ..Default::default() };
+        lib.marks.pin(&lib.projects[1].file.clone(), true);
+        lib.marks.trash(&lib.projects[2].file.clone(), true, 5.0);
+        let song = project::edit::Editor::new(loro::LoroDoc::new(), None, "t", project::edit::Env::real()).song();
+        let v = items(Section::Projects, &song, "New", &lib, &BTreeSet::new(), false, 10.0);
+        let titles: Vec<&str> = v.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(titles, vec!["Old", "New", "", "Gone", "Empty Trash…"]);
+        assert_eq!(v[0].sub.as_deref().map(|s| s.starts_with("Pinned")), Some(true));
+        assert_eq!(v[1].sub.as_deref(), Some("Open now"));
+        assert_eq!(count(Section::Projects, &song, &lib), 2);
     }
 }
