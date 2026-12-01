@@ -85,6 +85,8 @@ actions!(
         PreviousComment,
         /// File › Export…: the Export sheet (a mix or stems rendered by the app into Bounced Files).
         Export,
+        /// File › Share…: sign in, Put Online and Share, or the online project's people and link.
+        Share,
         /// File › Project Settings…: the Start Timecode and frame rate.
         ProjectSettings,
         /// File › Save Version…: the project as it is now, under a name (Versions tab).
@@ -171,6 +173,8 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Save", menu: "File", place: Place::Timeline, keys: same(&["cmd-s"]), action: || Box::new(Save), line: false },
     // Pro Tools' Bounce Mix, Live's Export Audio/Video, Logic's Bounce (docs/guide/11-shortcuts.md).
     Command { name: "Export…", menu: "File", place: Place::Editor, keys: [&["cmd-alt-b"], &["cmd-shift-e"], &["cmd-b"]], action: || Box::new(Export), line: true },
+    // No key in any set, as the web's Share.
+    Command { name: "Share…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(Share), line: false },
     // No key in any set: the menu only.
     Command { name: "Project Settings…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ProjectSettings), line: false },
     Command { name: "Save Version…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveVersion), line: false },

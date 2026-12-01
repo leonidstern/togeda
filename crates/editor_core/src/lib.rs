@@ -33,6 +33,7 @@ pub mod record;
 pub mod rows;
 pub mod samples;
 pub mod session;
+pub mod share;
 pub mod timefmt;
 pub mod warp_view;
 pub mod versions;

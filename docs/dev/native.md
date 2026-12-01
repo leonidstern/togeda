@@ -235,6 +235,31 @@ while on, an outline while off), the plug-in's name without maker or format, a r
 follows it), the square turns a plug-in on or off (`set_fx_bypass`, one Undo step). Not yet: each insert's latency in ms, drag to
 reorder, the insert menu.
 
+## Share
+
+**File › Share…** (`crates/app/src/panels/share.rs`; the sentences and the work are `crates/editor_core/src/share.rs`):
+
+- **Signed out**: **Sign In with Google**. Sign-in is the engine's (`native/services/SignIn.h`): the editor sends
+  `signIn` over the app link, the engine opens the person's browser, studio.togeda.app/signed-in hands the code back
+  as `togeda-bridge://auth`, the editor passes that link on (`signInBack`) and the engine keeps the session in the
+  app's state (the Keychain on a Mac). The editor reads the session from there for each call and never stores a
+  token.
+- **Only on this computer** (the api doesn't know the project's id): **Put Online and Share**. By default a clean
+  copy goes up under a new id (`clean_song`: the project as it is now, only the audio it plays, a Not sent list
+  with **Choose Files…**); **Include history** puts the project itself online with its named versions. The api
+  makes the project, the docs go up through the relay (`crates/sync` `RelayClient`), each audio file is claimed
+  (`blobs/check`), sent to the media edge (`sync::Edge`) and completed. A clean copy is noted in the app's state
+  (`togeda.sharedCopies`), so Share opens its people and link from then on.
+- **Online**: Invite by email (Can edit, Can comment) with the project's address and **Copy Link**, the people in
+  it, and the project link's mode and address.
+
+The services are the one environment's; `TOGEDA_API_URL`, `TOGEDA_RELAY_URL`, `TOGEDA_MEDIA_URL`,
+`TOGEDA_WEB_ORIGIN`, `TOGEDA_SUPABASE_URL` and `TOGEDA_SUPABASE_KEY` name a local stack, and `TOGEDA_DEV_USER` is
+its sign-in (no browser). Tests use a local fake api and edge and `sync::fake::FakeRelay`, never a real service.
+Not here yet: the editor doesn't keep an online project in step with the relay after it went up, the clean copy
+isn't a second project on this computer, voice notes and plug-in settings don't go up, and uploads run in the editor
+(not the app's upload queue). Review, role changes, Remove, Make New Link and Stop Sharing are the web's still.
+
 ## Design tokens
 
 `design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into
