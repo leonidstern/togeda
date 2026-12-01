@@ -233,6 +233,19 @@ impl Editor {
         old.insert("deleted", g).unwrap();
         self.commit();
     }
+    /// Configure (Live's term): the picture a card gets (`kind`) and which of its controls are its knobs (`knobs`, at
+    /// most 16 ids). Some(None) takes a choice back to automatic; None leaves it.
+    pub fn set_fx_look(&mut self, track: &str, key: &str, kind: Option<Option<&str>>, knobs: Option<Option<&[String]>>) {
+        if self.shut(track) { return; }
+        let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };
+        match kind { Some(Some(k)) => { m.insert("kind", k).unwrap(); } Some(None) => { let _ = m.delete("kind"); } None => {} }
+        match knobs {
+            Some(Some(k)) => { m.insert("knobs", llist(k.iter().take(16).map(|x| LoroValue::from(x.as_str())).collect())).unwrap(); }
+            Some(None) => { let _ = m.delete("knobs"); }
+            None => {}
+        }
+        self.commit();
+    }
     /// A plug-in parameter's value (0..1), as a knob or the plug-in's window sets it. `commit` false while a drag goes on.
     pub fn set_fx_param(&mut self, track: &str, key: &str, param: &str, v: f64, commit: bool) {
         if self.shut(track) { return; }

@@ -29,6 +29,8 @@ pub struct ClipPanel {
     fields: Vec<(F, Entity<TextField>)>,
     /// What the fields last showed, so a change elsewhere (a drag, Undo) refreshes them.
     shown: Option<(String, cp::Texts, String)>,
+    /// Why a version couldn't play (shown under the Version pop-up).
+    note: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -45,7 +47,7 @@ impl ClipPanel {
             }));
         }
         let wave = cx.new(|cx| super::clip_wave::WavePane::new(doc.clone(), cx));
-        ClipPanel { doc, mix, clip: None, wave, fields, shown: None, _subs: subs }
+        ClipPanel { doc, mix, clip: None, wave, fields, shown: None, note: None, _subs: subs }
     }
     /// The clip Clip View shows (the shell's pick: the first selected audio clip).
     pub fn set_clip(&mut self, id: Option<String>, cx: &mut Context<Self>) {
@@ -98,6 +100,17 @@ impl ClipPanel {
     }
     fn write(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut project::edit::Editor)) {
         self.doc.update(cx, |d, cx| d.write(name, cx, f));
+    }
+    /// Plays version `n` of the clip's renders (0: the original); a clip that would reach past it says so in the status.
+    fn play_version(&mut self, n: usize, cx: &mut Context<Self>) {
+        let Some(c) = self.current(cx) else { return };
+        let song = self.doc.read(cx).song.clone();
+        let frames = |_: &str| None; // the original always covers the clip
+        let res = std::cell::RefCell::new(Ok(()));
+        let id = c.id.clone();
+        self.write(if n == 0 { "Play Original" } else { "Play Version" }, cx, |e| *res.borrow_mut() = editor_core::process::play_version(e, &song, &id, n, &frames));
+        self.note = res.into_inner().err();
+        cx.notify();
     }
     fn trim_start(&mut self, c: &Clip, to: f64, cx: &mut Context<Self>) {
         let song = self.doc.read(cx).song.clone();
@@ -241,6 +254,18 @@ impl Render for ClipPanel {
                 .child(Push::new("bpm-half", "÷2").small().disabled(!has_audio || bpm / 2.0 < 20.0).on_click(on(&me, Box::new(move |p, c, cx| p.seg_bpm(c, bpm / 2.0, cx)))))
                 .child(Push::new("bpm-double", "×2").small().disabled(!has_audio || bpm * 2.0 > 999.0).on_click(on(&me, Box::new(move |p, c, cx| p.seg_bpm(c, bpm * 2.0, cx))))))
             .when(!warp_on, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Plays at its own speed.")));
+        // Render with Plug-in's versions: Original and each render; picking one plays it (one Undo step).
+        let right = right.children(editor_core::process::versions(&c).map(|(names, on)| {
+            let me5 = me.clone();
+            let mut sel = Select::new("clip-version", SharedString::from(on.to_string())).width(NUM_W * 4.0);
+            for (i, n) in names.iter().enumerate() { sel = sel.option(i.to_string(), n.clone()); }
+            div().flex().flex_col().gap(theme::sp(1.))
+                .child(row().child(label("Version")).child(sel.on_change(move |v, _, cx| {
+                    let Ok(n) = v.parse::<usize>() else { return };
+                    me5.update(cx, |p, cx| p.play_version(n, cx)).ok();
+                })))
+                .children(self.note.clone().map(|n| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(n)))
+        }));
         base.child(left).child(self.wave.clone()).child(right).into_any_element()
     }
 }

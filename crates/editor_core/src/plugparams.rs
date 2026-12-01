@@ -11,6 +11,10 @@ pub struct PlugParams {
     pub load: BTreeMap<(String, String), f64>,
     /// (track, slot key) the app says sleeps (silent: nothing playing through it).
     pub asleep: BTreeSet<(String, String)>,
+    /// A hardware plug-in's own state: where its gear is and its MIDI port (`hw`).
+    pub hw: BTreeMap<(String, String), crate::hardware::GearHere>,
+    /// Ping on a hardware plug-in: running, or how it went.
+    pub pings: BTreeMap<(String, String), crate::hardware::Ping>,
     /// Counts what a card shows: the panel draws again when it moves.
     pub ticks: u64,
 }
@@ -27,6 +31,13 @@ impl PlugParams {
                 if p.v == *v && &p.text == text { return false; }
                 p.v = *v;
                 p.text = text.clone();
+            }
+            ServerMsg::Hw { track, key, here, mac, instrument, port } => {
+                let g = crate::hardware::GearHere { here: *here, mac: mac.clone(), instrument: *instrument, port: port.clone() };
+                if self.hw.insert((track.clone(), key.clone()), g.clone()) == Some(g) { return false; }
+            }
+            ServerMsg::HwPing { track, key, ok, frames, error } => {
+                self.pings.insert((track.clone(), key.clone()), crate::hardware::Ping::Done { ok: *ok, frames: *frames as i64, error: error.clone() });
             }
             ServerMsg::Stats { tracks, .. } => {
                 self.asleep.clear();
@@ -52,6 +63,16 @@ impl PlugParams {
     /// This side moved a knob: what the card shows follows at once, the app's echo brings the text.
     pub fn set(&mut self, track: &str, key: &str, i: i64, v: f64) {
         if let Some(p) = self.lists.get_mut(&(track.to_string(), key.to_string())).and_then(|l| l.iter_mut().find(|p| p.i == i)) { p.v = v; }
+        self.ticks += 1;
+    }
+    /// A Ping was sent: the card says "Pinging…" until the app answers.
+    pub fn pinging(&mut self, track: &str, key: &str) {
+        self.pings.insert((track.to_string(), key.to_string()), crate::hardware::Ping::Busy);
+        self.ticks += 1;
+    }
+    /// This side picked a MIDI port: the card shows it before the app echoes.
+    pub fn set_port(&mut self, track: &str, key: &str, port: &str) {
+        if let Some(g) = self.hw.get_mut(&(track.to_string(), key.to_string())) { g.port = port.to_string(); }
         self.ticks += 1;
     }
     pub fn list(&self, track: &str, key: &str) -> Option<&Vec<Param>> { self.lists.get(&(track.to_string(), key.to_string())) }

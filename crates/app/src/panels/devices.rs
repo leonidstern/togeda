@@ -20,6 +20,12 @@ use project::edit::{NewFx, RackFields};
 use project::types::{FxSlot, Track};
 use editor_core::chains;
 use super::presets::PresetUi;
+#[path = "devices_hw.rs"]
+mod hw;
+#[path = "devices_look.rs"]
+mod look;
+#[path = "devices_pic.rs"]
+mod pic;
 
 pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
 const CARD_W: f32 = 196.0; // ds-ok: a device card, as the web's 3 knob columns
@@ -181,6 +187,8 @@ impl Render for DragGhost {
 }
 
 pub struct DevicePanel {
+    /// The slot whose Configure list is open (which controls are its knobs, up to 8).
+    configuring: Option<String>,
     pub(super) doc: Entity<Doc>,
     pub(super) lib: Option<Entity<Library>>,
     focus: FocusHandle,
@@ -236,7 +244,7 @@ impl DevicePanel {
         ];
         subs.push(presets.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, _subs: subs }
+        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -314,6 +322,8 @@ impl DevicePanel {
                     text: if unit.is_empty() || text.contains(&unit) { text } else { format!("{text} {unit}") } }
             }).collect()).unwrap_or_default(),
         };
+        // Outboard gear shows its three knobs; its pop-ups and switches are the card's own controls.
+        let all = if editor_core::hardware::is_hardware(&s.plugin) { all.into_iter().filter(|k| ["send", "return", "mix"].contains(&k.id.as_str())).collect() } else { all };
         let total = all.len();
         (pick_knobs(all, s.look.knobs.as_deref()), running, total)
     }
@@ -622,7 +632,11 @@ impl DevicePanel {
             let (this, u) = (this.clone(), vec![unit.to_string()]);
             v.push(MenuItem::new("Ungroup Plug-ins", move |_, cx| { let _ = this.update(cx, |p, cx| { p.menu = None; p.ungroup(u.clone(), cx) }); }).key("Cmd+Shift+G"));
         }
-        if let Card::Slot { key, .. } = &card { v.extend(self.slot_preset_items(&t, key, cx)); }
+        if let Card::Slot { key, .. } = &card {
+            let (this, k) = (this.clone(), key.clone());
+            v.push(MenuItem::new("Configure…", move |_, cx| { let _ = this.update(cx, |p, cx| { p.menu = None; p.configuring = Some(k.clone()); cx.notify(); }); }));
+            v.extend(self.slot_preset_items(&t, key, cx));
+        }
         v.push(MenuItem::Divider);
         let label = match &card { Card::Rack { name, .. } => format!("Delete {name} and Its Plug-ins"), _ if several => format!("Delete {} Plug-ins", units.len()), c => format!("Delete {}", c.name()) };
         let (this2, u) = (this.clone(), units);
@@ -828,6 +842,7 @@ impl Render for DevicePanel {
             return base.child(note("Select a track to see its plug-ins.")).into_any_element();
         };
         self.ask_params(&t, cx);
+        self.ask_hw(&t, cx);
         let cards = cards(&t);
         let tid = t.id.clone();
         let mark = |d: gpui::Stateful<gpui::Div>| d.drag_over::<FxDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)))
@@ -856,7 +871,10 @@ impl Render for DevicePanel {
                         .children(c.name().chars().map(|ch| div().child(ch.to_string())))
                         .into_any_element()
                 }
-                Card::Slot { maker, kind, preset, on, .. } => shell(div().id(SharedString::from(format!("fx-{unit}"))))
+                Card::Slot { maker, kind, preset, on, key: slot_key, .. } => {
+                    let gear = t.fx.iter().find(|x| &x.key == slot_key && editor_core::hardware::is_hardware(&x.plugin)).cloned();
+                    let gear_none = gear.is_none();
+                    shell(div().id(SharedString::from(format!("fx-{unit}"))))
                     .flex().flex_col().flex_none().w(px(CARD_W)).h_full().rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
                     .border_1().border_color(if picked { theme::c(theme::ACCENT) } else { theme::c(theme::EDGE) })
                     .child(self.title(&tid, c, picked, cx))
@@ -871,12 +889,16 @@ impl Render for DevicePanel {
                                 .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.reload(&t2, &k2, cx) })))))
                     })
                     .child(div().id(SharedString::from(format!("fx-body-{unit}"))).flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).when(!on, |d| d.opacity(0.55))
-                        .children(self.knob_grid(&t, c, cx))
-                        .child(line("Maker", maker.clone()))
-                        .child(line("Kind", kind.clone()))
-                        .child(line("Sound", preset.clone().unwrap_or_else(|| "Its own settings".into()))))
+                        .children(gear.clone().map(|s| self.hardware_body(&t, &s, cx)))
+                        .children(if self.configuring.as_deref() == Some(slot_key.as_str()) { None } else { t.fx.iter().find(|x| &x.key == slot_key).and_then(|s| self.card_picture(&t, s, cx)) })
+                        .children(if self.configuring.as_deref() == Some(slot_key.as_str()) { None } else { self.knob_grid(&t, c, cx) })
+                        .children(self.configuring.as_deref().filter(|k| *k == slot_key.as_str()).and_then(|_| t.fx.iter().find(|x| &x.key == slot_key)).map(|s| self.configure_body(&t, s, cx)))
+                        .children(gear_none.then(|| line("Maker", maker.clone()).into_any_element()))
+                        .children(gear_none.then(|| line("Kind", kind.clone()).into_any_element()))
+                        .children(gear_none.then(|| line("Sound", preset.clone().unwrap_or_else(|| "Its own settings".into())).into_any_element())))
                     .child(self.foot_bar(&t, c, cx))
-                    .into_any_element(),
+                    .into_any_element()
+                }
                 Card::Rack { id, inner, on, .. } => {
                     let naming = self.naming.as_ref().filter(|(r, _)| r == id).map(|(_, f)| f.clone());
                     shell(div().id(SharedString::from(format!("fx-{unit}"))))
