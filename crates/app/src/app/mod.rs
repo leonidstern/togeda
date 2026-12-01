@@ -106,6 +106,8 @@ pub struct Overlay {
     pub ghosts: Vec<(usize, f64, f64)>,
     /// Each track's volume (dB) and pan as this person hears them now (a held knob included), for the header knobs.
     pub mix: HashMap<String, (f64, f64)>,
+    /// Each track header's chips and Record Enable (timeline_header.rs).
+    pub heads: HashMap<String, crate::header::Head>,
     pub launcher: Option<LauncherOv>,
     /// The automation lanes in view (lanes/).
     pub lanes: lanes::Frame,

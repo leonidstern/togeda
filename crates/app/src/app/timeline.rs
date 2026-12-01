@@ -55,6 +55,9 @@ mod timeline_overview;
 mod timeline_tempo;
 #[path = "timeline_pins.rs"]
 mod timeline_pins;
+// Track actions on the headers: rename, protect, inactive, timebase, Record Enable.
+#[path = "timeline_header.rs"]
+mod timeline_header;
 
 pub(super) struct Timeline {
     pub(super) behind: Behind,
@@ -117,6 +120,8 @@ pub(super) struct Timeline {
     /// A press on a section's pill, and a section's name being typed.
     pub(super) sec_drag: Option<timeline_sections::SectionDrag>,
     pub(super) naming: Option<timeline_sections::Naming>,
+    /// A track's name being typed in place over its header.
+    pub(super) head_naming: Option<timeline_header::HeadNaming>,
     /// The section pills as drawn last frame (marker id, pill), for the pointer.
     pub(super) pills: Rc<RefCell<Vec<(String, crate::sections::Pill)>>>,
     /// The overview: shown (per person), a press on it, its length held while dragging, its x and width as drawn.
@@ -882,6 +887,9 @@ impl Timeline {
             let (vol, pan) = draw::header_knobs(0.0, top);
             let inside = |r: (f32, f32, f32, f32)| x >= r.0 && x < r.0 + r.2 + 40.0 && y >= r.1 && y < r.1 + r.3;
             let knob = if inside(pan) { Some(true) } else if inside(vol) { Some(false) } else { None };
+            if let Some(h) = crate::header::hit(&self.head_of(&t.id, cx), x, y - top, if t.lanes.is_empty() { 12.0 } else { 22.0 }) {
+                return Over::Said(crate::header::words(h, &self.head_of(&t.id, cx), &t.name));
+            }
             return Over::Header { name: t.name.clone(), knob };
         }
         let (ax, ay) = (x - self.view.lanes_x(), y - self.view.top());
@@ -948,6 +956,7 @@ impl Timeline {
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
+            ov.heads = self.data.project.tracks.iter().map(|t| (t.id.clone(), self.head_of(&t.id, cx))).collect();
             ov.mix = self.data.project.tracks.iter().map(|t| (t.id.clone(), (m.volume(&song, &t.id), m.pan(&song, &t.id)))).collect();
             ov.mix.insert(mixer::MAIN_ID.into(), (m.volume(&song, mixer::MAIN_ID), 0.0));
             ov.audition = m.audition.as_ref().and_then(|(t, l)| {
@@ -1341,7 +1350,7 @@ impl Render for Timeline {
                                 // A section's pill: go there, drag it, Option-click deletes, double-click renames or adds.
                                 this.section_down(x, ev.modifiers.alt, ev.click_count, window, cx);
                                 // A name field just opened keeps the keys: the timeline's own focus-on-press stays out.
-                                if this.naming.is_some() { window.prevent_default(); } else { window.focus(&this.focus, cx); }
+                                if this.naming.is_some() || this.head_naming.is_some() { window.prevent_default(); } else { window.focus(&this.focus, cx); }
                                 cx.notify();
                                 return;
                             }
@@ -1394,7 +1403,7 @@ impl Render for Timeline {
                                 cx.notify();
                                 return;
                             }
-                            if y >= this.view.top() && x < HEADER_W && this.header_down(x, y, ev.click_count >= 2, cx) {
+                            if y >= this.view.top() && x < HEADER_W && (this.head_press(x, y, ev.click_count >= 2, window, cx) || this.header_down(x, y, ev.click_count >= 2, cx)) {
                                 window.focus(&this.focus, cx);
                                 cx.notify();
                                 return;
@@ -1528,6 +1537,7 @@ impl Render for Timeline {
             .children(lane_menu)
             .children(ctx_menu)
             .children(self.naming_element())
+            .children(self.head_naming_element())
     }
 }
 

@@ -15,6 +15,7 @@ pub mod process;
 pub mod sections;
 pub mod tempo_track;
 pub mod edit;
+pub mod header;
 pub mod export;
 pub mod fixture;
 pub mod import;

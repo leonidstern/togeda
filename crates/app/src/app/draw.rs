@@ -372,7 +372,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, TRACK_H), hex(theme::EDGE)));
             // A track with takes: the fold arrow before its name (Show Takes), how many after it (Headers.tsx).
             let name_x = if t.lanes.is_empty() { ox + 12.0 } else { ox + 22.0 };
-            text(window, cx, &t.name, name_x, y + 8.0, T_BASE, hex(theme::FG));
+            let head = ov.heads.get(&t.id);
+            text(window, cx, &t.name, name_x, y + 8.0, T_BASE, hex(if head.is_some_and(|h| h.off) { theme::FG_3 } else { theme::FG }));
             if !t.lanes.is_empty() {
                 chevron(window, ox + 12.0, y + 16.0, rows.lanes_of(i) > 0, hex(theme::FG_2));
                 let n = t.lanes.len();
@@ -395,6 +396,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 text(window, cx, &crate::mixer::values::fmt_pan(pan), kp.0 + kp.2 + 4.0, kp.1 + 4.0, T_XS, hex(theme::FG_2));
             }
             if let Some(r) = ov.lanes.row(i) { lanes::paint::picker(window, cx, r, ox, y); } // which automation lane the track shows
+            if let Some(h) = head { paint_head(window, cx, h, ox, y); }
             for (k, label) in ["M", "S"].iter().enumerate() {
                 let bx = ox + HEADER_W - 52.0 + 24.0 * k as f32;
                 window.paint_quad(quad(
@@ -569,6 +571,26 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
             if x - last_x > 36.0 { label(window, cx, bpm, x + 5.0); last_x = x; }
         }
     });
+}
+
+/// A header's chips (Protected by, Inactive, Time), Record Enable's button and an inactive track's faded controls.
+fn paint_head(window: &mut Window, cx: &mut App, h: &crate::header::Head, ox: f32, y: f32) {
+    let tags = h.tags();
+    for ((_, label), (_, cx0, w)) in tags.iter().zip(crate::header::chips(&tags)) {
+        window.paint_quad(quad(rect(ox + cx0, y + crate::header::CHIP_DY.0, w, crate::header::CHIP_DY.1), Corners::all(px(theme::R1)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
+        text(window, cx, label, ox + cx0 + 4.0, y + crate::header::CHIP_DY.0, T_XS, hex(theme::FG_2));
+    }
+    if h.can_arm {
+        let a = crate::header::ARM;
+        window.paint_quad(quad(rect(ox + a.0, y + a.1, a.2, a.3), Corners::all(px(theme::R2)), hex(if h.armed { theme::DANGER } else { theme::FILL_3_SOLID }), Edges::default(), transparent_black(), BorderStyle::default()));
+        window.paint_quad(quad(rect(ox + a.0 + a.2 / 2.0 - 4.0, y + a.1 + a.3 / 2.0 - 4.0, 8.0, 8.0), Corners::all(theme::round(8.0)), hex(if h.armed { theme::FG } else { theme::DANGER }), Edges::default(), transparent_black(), BorderStyle::default()));
+    }
+    if h.off {
+        // Pro Tools' Make Inactive: the knobs and M and S fade (the web's 40%).
+        let veil = hex(theme::FILL_2_SOLID).opacity(0.6);
+        window.paint_quad(fill(rect(ox + 4.0, y + 32.0, HEADER_W - 8.0, TRACK_H - 34.0), veil));
+        window.paint_quad(fill(rect(ox + HEADER_W - 56.0, y + 6.0, 52.0, 22.0), veil));
+    }
 }
 
 /// The clip launcher between the headers and the lanes: scene heads in the ruler row, a strip per track and scene.

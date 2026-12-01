@@ -209,6 +209,17 @@ web. `timeline_main.rs` holds the pointer side: `in_main(y)` is asked before any
 (`slot_at`, clip hits, ranges, the right-click menu), so Main is never a track. Not built: Main's inserts, Mono and
 Bypass, the loudness line, its meter, its height grip and its automation lanes; no right-click menu.
 
+## Track headers
+
+Track actions on the headers (`crates/editor_core/src/header.rs`: chips, hit zones, the toast words; `app/timeline_header.rs`).
+A double-click on a name types a new one in place (Return keeps, Esc leaves; also Rename Track… in the menu). Chips under
+the name say Protected by <who>, Inactive and Time (Headers.tsx's words, with their info-bar text); an inactive header's
+name, knobs and M/S fade. A round Record Enable button sits left of M and S on audio tracks (red dot, red when armed, this
+person's, one track at a time). The header's right-click menu adds Timebase ▸ (Bars: Follows the Tempo, Time: Stays at Its
+Time, Set All Tracks to Bars/Time), Make Inactive / Make Active and Protect Track (checked). Protect and Make Inactive act
+on all selected tracks when the clicked one is among them; each is one Undo step, said in the info bar. An edit a
+protected track refuses is said as "X is protected by Y: no edits on it until it's unprotected." where these writes run.
+
 ## Design tokens
 
 `design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into

@@ -301,11 +301,14 @@ impl Timeline {
                     }))
                 }).collect();
                 let id = t.id.clone();
-                let mut items = vec![
-                    MenuItem::colors("Track Color", colors),
+                let (rename, switches) = self.head_menu(&t.id, &me, cx);
+                let mut items = rename;
+                items.push(MenuItem::colors("Track Color", colors));
+                items.extend(switches);
+                items.extend([
                     MenuItem::Divider,
                     MenuItem::new("Select Clips on Track", act(&me, move |tl, cx| tl.select_track_clips(&id, cx))),
-                ];
+                ]);
                 // Record Enable (main.tsx track menu): this person's, one track at a time; not while a take records.
                 if project::edit::holds_clips(Some(&t)) && !t.midi {
                     let (id, on) = (t.id.clone(), self.mix.read(cx).armed.as_deref() == Some(t.id.as_str()));

@@ -199,6 +199,7 @@ pub fn run() -> anyhow::Result<()> {
                         loop_drag: None,
                         sec_drag: None,
                         naming: None,
+                        head_naming: None,
                         pills: Default::default(),
                         overview_on: crate::prefs::get_bool("overview").unwrap_or(true),
                         ov_drag: None,
