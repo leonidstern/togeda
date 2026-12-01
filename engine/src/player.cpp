@@ -523,6 +523,46 @@ void set(TrackSet& set, int t) { set[std::size_t(t) / 64] |= uint64_t(1) << (t %
 
 const float kSilence[Player::kMaxBlock] = {};
 
+// The largest of `peak` and a[0..n), as `peak = std::max(peak, a[i])` frame by frame gives it (a NaN is passed
+// over the same way), kept in eight running maxima so the compiler makes vector code of it: a single running
+// maximum can't be reordered without -ffast-math, and held the mix loops at one frame a step.
+float maxOf(float peak, const float* a, int n) {
+    float m[8];
+    std::fill(m, m + 8, peak);
+    int i = 0;
+    for (; i + 8 <= n; i += 8)
+        for (int j = 0; j < 8; ++j) m[j] = m[j] < a[i + j] ? a[i + j] : m[j];
+    for (; i < n; ++i) m[0] = m[0] < a[i] ? a[i] : m[0];
+    for (int j = 1; j < 8; ++j) m[0] = m[0] < m[j] ? m[j] : m[0];
+    return m[0];
+}
+
+// The larger of |l[i]| and |r[i]| over the block, with `peak`.
+float peakOf(float peak, const float* l, const float* r, int n) {
+    float mx[Player::kMaxBlock];
+    for (int i = 0; i < n; ++i) {
+        const float a = std::fabs(l[i]), b = std::fabs(r[i]);
+        mx[i] = a < b ? b : a;
+    }
+    return maxOf(peak, mx, n);
+}
+
+// A track's output after fader and pan (l, r) into outL/outR through its gate (g0 rising by dg a frame). Returns
+// the peak of what it added, with `peak`. Straight passes the compiler vectorizes; the same sums as frame by frame.
+float addGated(const float* l, const float* r, float g0, float dg, int frames, float* outL, float* outR, float peak) {
+    float a[Player::kMaxBlock], b[Player::kMaxBlock];
+    for (int i = 0; i < frames; ++i) {
+        const float k = g0 + dg * float(i);
+        a[i] = l[i] * k;
+        b[i] = r[i] * k;
+    }
+    for (int i = 0; i < frames; ++i) {
+        outL[i] += a[i];
+        outR[i] += b[i];
+    }
+    return peakOf(peak, a, b, frames);
+}
+
 }  // namespace
 
 // Routing (Audio To, sends): drops routes that are out of range, start at a
@@ -685,22 +725,16 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
             if (!on && !isTap) continue;
             const float* inL = e ? e + extOffset : buffered(t) ? rb.left(t) : kSilence;
             const float* inR = e ? e + kMaxBlock + extOffset : buffered(t) ? rb.right(t) : kSilence;
-            float peak = trackPeaks[t];
+            float fl[kMaxBlock], fr[kMaxBlock];  // after fader and pan
             for (int i = 0; i < frames; ++i) {
-                const float l = inL[i] * g.left(i);
-                const float r = inR[i] * g.right(i);
-                if (on) {
-                    const float k = g0 + dg * float(i);
-                    outL[i] += l * k;
-                    outR[i] += r * k;
-                    peak = std::max(peak, std::max(std::fabs(l * k), std::fabs(r * k)));
-                }
-                if (isTap) {
-                    tapL[i] = tp.mute ? 0.0f : l;
-                    tapR[i] = tp.mute ? 0.0f : r;
-                }
+                fl[i] = inL[i] * g.left(i);
+                fr[i] = inR[i] * g.right(i);
             }
-            if (on) trackPeaks[t] = peak;
+            if (on) trackPeaks[t] = addGated(fl, fr, g0, dg, frames, outL, outR, trackPeaks[t]);
+            if (isTap) {
+                std::copy(tp.mute ? kSilence : fl, (tp.mute ? kSilence : fl) + frames, tapL);
+                std::copy(tp.mute ? kSilence : fr, (tp.mute ? kSilence : fr) + frames, tapR);
+            }
             continue;
         }
 
@@ -750,22 +784,19 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
             }
         float* dl = tp.out >= 0 ? rb.left(tp.out) : outL;
         float* dr = tp.out >= 0 ? rb.right(tp.out) : outR;
-        float peak = mix ? trackPeaks[t] : 0.0f;
+        float fl[kMaxBlock], fr[kMaxBlock];  // after fader and pan
         for (int i = 0; i < frames; ++i) {
-            const float l = tl[i] * g.left(i);
-            const float r = tr[i] * g.right(i);
-            if (direct) {
-                const float k = dg0 + ddg * float(i);
-                dl[i] += l * k;
-                dr[i] += r * k;
-                peak = std::max(peak, std::max(std::fabs(l * k), std::fabs(r * k)));
-            }
-            if (isTap) {
-                tapL[i] = tp.mute ? 0.0f : l;
-                tapR[i] = tp.mute ? 0.0f : r;
-            }
+            fl[i] = tl[i] * g.left(i);
+            fr[i] = tr[i] * g.right(i);
         }
-        if (mix && direct) trackPeaks[t] = peak;
+        if (direct) {
+            const float peak = addGated(fl, fr, dg0, ddg, frames, dl, dr, mix ? trackPeaks[t] : 0.0f);
+            if (mix) trackPeaks[t] = peak;
+        }
+        if (isTap) {
+            std::copy(tp.mute ? kSilence : fl, (tp.mute ? kSilence : fl) + frames, tapL);
+            std::copy(tp.mute ? kSilence : fr, (tp.mute ? kSilence : fr) + frames, tapR);
+        }
     }
 
     if (mix) return;
@@ -940,8 +971,7 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
         // Stop: fade out where playback was instead of cutting to silence.
         if (declick) {
             hold(s, outL, outR, frames);
-            for (int i = 0; i < frames; ++i)
-                masterPeak = std::max(masterPeak, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
+            masterPeak = peakOf(masterPeak, outL, outR, frames);
         }
         return;
     }
@@ -1022,8 +1052,7 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
     if (declick && fadeLeft_ <= 0) fadeOld_ = false;
     was_ = true;
     next_ = t.position;
-    for (int i = 0; i < frames; ++i)
-        masterPeak = std::max(masterPeak, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
+    masterPeak = peakOf(masterPeak, outL, outR, frames);
 }
 
 }  // namespace daw

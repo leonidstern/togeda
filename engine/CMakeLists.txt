@@ -105,3 +105,7 @@ add_test(NAME snapshot_test COMMAND snapshot_test ${CMAKE_CURRENT_SOURCE_DIR}/te
 # Server tool for media-jobs (CD-79): probe, peaks and proxy in one pass.
 add_executable(daw-media tools/daw_media.cpp)
 target_link_libraries(daw-media PRIVATE daw_media)
+
+# Speed benches (not tests): a big song through the player and a bounce, block times and a hash of the samples.
+add_executable(player_bench tests/player_bench.cpp)
+target_link_libraries(player_bench PRIVATE daw_core)
