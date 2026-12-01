@@ -183,6 +183,16 @@ if(WIN32)
   target_sources(daw_bridge_core PRIVATE src/core/NativeOutWasapi.cpp)
 endif()
 target_compile_options(daw_bridge_core PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W3,-Wall;-Wextra>")
+if(DAW_HAS_FUNCTION_EFFECTS)  # engine/CMakeLists.txt checked it: the real-time checks of daw/rt.h
+  target_compile_options(daw_bridge_core PRIVATE -Wfunction-effects -Wno-perf-constraint-implies-noexcept)
+endif()
+# The headers nearly every file reads, parsed once (Leo 2026-12-01, C++ upgrades pick 4): 25% less compile CPU
+# for the core. Left out of universal builds (two -arch flags), where a precompiled header can't be shared.
+list(LENGTH CMAKE_OSX_ARCHITECTURES daw_archs)
+if(daw_archs LESS_EQUAL 1)
+  target_precompile_headers(daw_bridge_core PRIVATE <algorithm> <atomic> <chrono> <filesystem> <functional> <map>
+    <memory> <mutex> <sstream> <string> <thread> <vector> <nlohmann/json.hpp>)
+endif()
 # Updates (Sparkle on macOS, win/Updater.cpp on Windows) are checked only by
 # builds with the public key; CI derives it from the SPARKLE_PRIVATE_KEY secret.
 set(DAW_BRIDGE_ED_KEY "" CACHE STRING "Update signing public key, base64 (Sparkle's SUPublicEDKey)")
@@ -258,12 +268,17 @@ if(NOT WIN32)
   # Native playback under load, old priorities vs real time and workgroups (not in CI: it takes the whole machine).
   add_executable(native-load-bench tests/native-load-bench.cpp)
   target_link_libraries(native-load-bench PRIVATE daw_bridge_core)
+  # A block into a plug-in chain and back: time and heap allocations (C++ upgrades pick 2; not in CI).
+  add_executable(chain-handoff-bench tests/chain-handoff-bench.cpp)
+  target_link_libraries(chain-handoff-bench PRIVATE daw_bridge_core)
 endif()
 if(UNIX AND NOT APPLE)
   target_link_libraries(daw_bridge_core PUBLIC rt)  # shm_open (plug-ins in their own process, core/RemoteHost.cpp)
 endif()
 if(WIN32)
-  target_link_libraries(daw_bridge_core PUBLIC ws2_32 ole32 avrt)  # avrt: MMCSS for chain threads and the output (core/Realtime.cpp, NativeOutWasapi.cpp)
+  # avrt: MMCSS for chain threads and the output (core/Realtime.cpp, NativeOutWasapi.cpp); synchronization:
+  # WaitOnAddress, a chain's thread waiting for blocks (core/ShmWait.cpp)
+  target_link_libraries(daw_bridge_core PUBLIC ws2_32 ole32 avrt synchronization)
 elseif(APPLE)
   target_link_libraries(daw_bridge_core PUBLIC "-framework AudioToolbox" "-framework CoreAudio")  # audio work intervals (core/Realtime.cpp), output device (core/NativeOut.cpp)
   target_sources(daw_bridge_core PRIVATE src/mac/HardwareMac.cpp)  # the audio interface for hardware plug-ins (core/Hardware.h)

@@ -22,4 +22,9 @@ void wake(std::atomic<uint32_t>* addr);
 // False where shared waiting isn't available (plug-ins stay in process).
 bool available();
 
+// The same within this process, on every system (Windows: WaitOnAddress): a plug-in chain's thread sleeping until
+// a block comes (Chain.cpp).
+void waitHere(std::atomic<uint32_t>* addr, uint32_t seen, uint32_t timeoutUs);
+void wakeHere(std::atomic<uint32_t>* addr);
+
 }  // namespace bridge::shm

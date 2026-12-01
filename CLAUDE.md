@@ -1390,6 +1390,14 @@ auto-numbered split names, and pencil waveform repair.
 - Every Bridge-to-page message needs a Zod schema in
   `web/src/arrange/bridge/messages.ts` or the page drops it.
 - Never stretch or scan plug-ins on a real-time or main thread.
+- Real-time code is marked `DAW_NONBLOCKING` (engine/include/daw/rt.h, Leo 2026-12-01, "do recs" 1-4 on the
+  C++ features page): Clang 20+ builds with `-Wfunction-effects` flag a lock, allocation or wait inside it; a new
+  function the audio thread calls gets the mark too, and a call that is safe on purpose sits between
+  `DAW_RT_TRUSTED_BEGIN/END` with a comment why. Blocks reach plug-in chains through a ring the chain's
+  thread reads without a lock (producers share a mutex; a full ring drops a live block, a print waits; the native
+  engine's `Chain::pushBlock` allocates nothing per block, the page's `push` still does); the FFT (ours and Signalsmith's) is Accelerate's vDSP on a Mac; the
+  Bridge core builds with precompiled headers (single-arch builds). Native's link thread, disk pager and warp
+  workers wait on a bell (`shm::waitHere`) that render, Play or a new stream rings, never a bare sleep poll.
 - Performance recs 10, 11 and 14 (Leo 2026-10-29, "do recs"): Bridge lanes
   share one catch-up budget per quantum (`BridgeStreams::kCatchUp`) and a
   loop change restarts a stream only when the audio sent can't follow; a

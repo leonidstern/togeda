@@ -29,6 +29,8 @@
 
 #include <cstdint>
 
+#include "daw/rt.h"
+
 namespace bridge {
 
 namespace audio_priority {
@@ -47,7 +49,7 @@ void* takeDeviceWorkgroup();
 // The output's heartbeat, once per I/O cycle (real-time safe), for the hang
 // watchdog; and seconds since the last one while the output runs (-1 when it
 // doesn't).
-void beat();
+void beat() DAW_NONBLOCKING;
 double secondsSinceBeat();
 
 // The calling thread's QoS for work that must never take time from sound.
