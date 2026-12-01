@@ -21,6 +21,24 @@ namespace bridge {
 
 namespace {
 
+// A progress watcher's pause: wakes at once when its work ends, so joining it never waits out a sleep.
+struct Ticker {
+    std::mutex m;
+    std::condition_variable cv;
+    std::atomic<bool> stopping{false};
+    void pause() {  // up to 100 ms, less when stop() is called
+        std::unique_lock<std::mutex> l(m);
+        cv.wait_for(l, std::chrono::milliseconds(100), [&] { return stopping.load(); });
+    }
+    void stop() {
+        {
+            std::lock_guard<std::mutex> l(m);  // under the lock, so a watcher between its check and its wait can't miss it
+            stopping.store(true);
+        }
+        cv.notify_one();
+    }
+};
+
 constexpr int kRate = 48000;
 constexpr int kBlock = 4096;       // frames per block into a chain (the page's RENDER_BLOCK, kMaxFrames)
 constexpr int kAhead = 16;         // blocks in flight per chain (RENDER_AHEAD)
@@ -431,7 +449,7 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
             std::vector<std::atomic<int64_t>> done(jobs.size());
             for (auto& d : done) d.store(0);
             std::atomic<bool> stopAll{false};
-            std::atomic<bool> stopping{false};
+            Ticker ticker;
             const auto tell = [&] {
                 double d = 0;
                 for (auto& x : done) d += double(x.load(std::memory_order_relaxed));
@@ -446,10 +464,10 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
                 std::atomic<size_t> next{a};
                 // A flag the chains watch: the person's cancel, or another chain of the level failing.
                 std::thread watcher([&] {
-                    while (!stopping.load()) {
+                    while (!ticker.stopping.load()) {
                         if (cancel.load()) stopAll.store(true);
                         tell();
-                        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                        ticker.pause();
                     }
                 });
                 std::vector<std::thread> pool;
@@ -468,9 +486,9 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
                         }
                     });
                 for (auto& t : pool) t.join();
-                stopping.store(true);
+                ticker.stop();
                 watcher.join();
-                stopping.store(false);
+                ticker.stopping.store(false);
                 if (cancel.load()) throw std::runtime_error("cancelled");
                 if (!failed.empty()) throw std::runtime_error(failed);
                 // A level's prints go in together, once all of them are made: the next level hears them all.
@@ -581,13 +599,13 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
             (void)written;
         };
         {
-            std::atomic<bool> passing{true};
+            Ticker ticker;
             std::thread watcher([&] {
-                while (passing.load()) {
+                while (!ticker.stopping.load()) {
                     double d = 0;
                     for (auto& x : pdone) d += double(x.load(std::memory_order_relaxed));
                     progress(base + (0.99 - base) * d / double(std::max<int64_t>(1, length)) / double(std::max<size_t>(1, job.passes.size())));
-                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    ticker.pause();
                 }
             });
             const unsigned n = std::max(1u, std::min<unsigned>({std::thread::hardware_concurrency(), 8u, unsigned(job.passes.size())}));
@@ -605,7 +623,7 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
                     }
                 });
             for (auto& t : pool) t.join();
-            passing.store(false);
+            ticker.stop();
             watcher.join();
         }
         if (cancel.load()) throw std::runtime_error("cancelled");
@@ -649,11 +667,11 @@ ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& 
             return 0;
         };
         std::atomic<int64_t> done{0};
-        std::atomic<bool> printing{true};
+        Ticker ticker;
         std::thread watcher([&] {
-            while (printing.load()) {
+            while (!ticker.stopping.load()) {
                 progress(0.95 * double(done.load()) / double(frames));
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                ticker.pause();
             }
         });
         std::vector<float> out;
@@ -662,11 +680,11 @@ ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& 
                               [&](const ChainInput& in) { return printWith(*job.chain, in, 0, frames, job.bpm, job.sigNum, job.sigDen, cancel, done); },
                               0, frames, job.bpm, job.sigNum, job.sigDen, cancel, done);
         } catch (...) {
-            printing.store(false);
+            ticker.stop();
             watcher.join();
             throw;
         }
-        printing.store(false);
+        ticker.stop();
         watcher.join();
         float* l = out.data();
         float* r = out.data() + size_t(frames);
