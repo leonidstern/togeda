@@ -433,8 +433,7 @@ mod tests {
     #[test]
     fn a_save_job_writes_the_file_on_another_thread() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("big.togeda");
-        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/big.togeda"), &file).unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Save Job").unwrap().togeda;
         let mut doc = EditDoc::open(&file, "u1").unwrap();
         let ids: Vec<String> = doc.timeline().tracks[0].clips.iter().take(2).map(|c| c.id.clone()).collect();
         let before = doc.timeline().tracks[0].clips.len();
