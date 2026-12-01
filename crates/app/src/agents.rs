@@ -8,9 +8,9 @@
 //!
 //! Saving takes the same `<file>.lock` as `togeda` and brings in the file's newest edits first.
 
-use std::{fs, io::ErrorKind, path::{Path, PathBuf}, time::{Duration, SystemTime}};
+use std::{fs, path::{Path, PathBuf}, time::{Duration, SystemTime}};
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use gpui::{App, Entity};
 
 use crate::panels::Doc;
@@ -18,25 +18,9 @@ use crate::panels::Doc;
 /// The folder the heartbeat lives in: the project's own folder (a backup or alternative has its own).
 fn folder(file: &Path) -> PathBuf { file.parent().map(Path::to_path_buf).unwrap_or_default() }
 
-pub struct Lock(PathBuf);
-impl Drop for Lock { fn drop(&mut self) { let _ = fs::remove_file(&self.0); } }
-
-/// `<file>.lock`, made with O_EXCL like `togeda`'s; one older than 60 s is a crashed run's and is taken over.
-pub fn lock(file: &Path) -> Result<Lock> {
-    let l = PathBuf::from(format!("{}.lock", file.display()));
-    let until = std::time::Instant::now() + Duration::from_secs(30);
-    loop {
-        match fs::OpenOptions::new().write(true).create_new(true).open(&l) {
-            Ok(_) => return Ok(Lock(l)),
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                let old = fs::metadata(&l).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() > 60);
-                if old { let _ = fs::remove_file(&l); continue; }
-                if std::time::Instant::now() > until { bail!("{} is being written by an agent; try again", l.display()); }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(e) => return Err(e.into()),
-        }
-    }
+/// `<file>.lock`, shared with `togeda` (`togeda_project::file::lock`).
+pub fn lock(file: &Path) -> Result<project::file::FileLock> {
+    project::file::lock(file, |_, l| format!("{} is being written by an agent; try again", l.display()))
 }
 
 /// Writes the heartbeat (`dirty`: edits not in the file yet; `togeda` then reads the file as it is).
