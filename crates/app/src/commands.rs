@@ -133,6 +133,34 @@ actions!(
         ShowAudio,
         /// Option+Shift+E: the Clip View takes the tracks' room, and back (Bitwig's Edit view, pick 72).
         ExpandClipView,
+        /// Option+4: Snap on and off. Option+1 and 2: a narrower or wider grid. Option+3: triplets on and off.
+        SnapToggle,
+        NarrowGrid,
+        WidenGrid,
+        TripletGrid,
+        /// = and - (Cmd+] and Cmd+[ in Pro Tools): zoom in or out round the playhead.
+        ZoomIn,
+        ZoomOut,
+        /// Z, Control+Cmd+]: the selected time (else clips) fills the window. X: back to the zoom before.
+        ZoomToSelection,
+        ZoomBack,
+        /// Control+E (Pro Tools), Z (Logic): to the selection and back.
+        ZoomToggle,
+        /// W: the whole project in the window.
+        FitProject,
+        /// Cmd+Shift+F: the view follows the playhead (turns the page), or stays where it is.
+        FollowPlayback,
+        /// Option+Return, End.
+        GoToEnd,
+        /// , and .: the bar before or after the playhead.
+        BackOneBar,
+        ForwardOneBar,
+        /// Option+[: plays the selected time once, then stops where it began.
+        PlaySelection,
+        /// Option+G, /: type a position (bars.beats.sixteenths) in the toolbar.
+        GoToPosition,
+        /// View › Show Clip Launcher (the web's menu item; not a toolbar button).
+        ShowClipLauncher,
         /// Cmd+Shift+C (Live's): the last phrase played on a controller, kept as a MIDI clip without Record.
         CaptureMidi,
     ]
@@ -241,6 +269,20 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Show or Hide Tempo Track", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowTempoTrack), line: false },
     Command { name: "Show or Hide Plan", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowPlanRow), line: false },
     Command { name: "Show or Hide Takes", menu: "Track", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
+    // Snap and grid (docs/guide/11-shortcuts.md "Narrow Grid / Widen Grid", "Triplet Grid", "Snap On or Off"): Option+1 to 4 in every set.
+    Command { name: "Snap On or Off", menu: "View", place: Place::Timeline, keys: same(&["alt-4"]), action: || Box::new(SnapToggle), line: true },
+    Command { name: "Narrow Grid", menu: "View", place: Place::Timeline, keys: same(&["alt-1"]), action: || Box::new(NarrowGrid), line: false },
+    Command { name: "Widen Grid", menu: "View", place: Place::Timeline, keys: same(&["alt-2"]), action: || Box::new(WidenGrid), line: false },
+    Command { name: "Triplet Grid On or Off", menu: "View", place: Place::Timeline, keys: same(&["alt-3"]), action: || Box::new(TripletGrid), line: false },
+    // Zoom (guide 11): Pro Tools Cmd+] / Cmd+[, Live Cmd+= / Cmd+-, Logic Cmd+→ / Cmd+←, and = / - in all.
+    Command { name: "Zoom In", menu: "View", place: Place::Timeline, keys: [&["cmd-]", "="], &["cmd-=", "="], &["cmd-right", "="]], action: || Box::new(ZoomIn), line: true },
+    Command { name: "Zoom Out", menu: "View", place: Place::Timeline, keys: [&["cmd-[", "-"], &["cmd--", "-"], &["cmd-left", "-"]], action: || Box::new(ZoomOut), line: false },
+    Command { name: "Zoom to Selection", menu: "View", place: Place::Timeline, keys: [&["ctrl-cmd-]", "z"], &["z"], &[]], action: || Box::new(ZoomToSelection), line: false },
+    Command { name: "Zoom Back", menu: "View", place: Place::Timeline, keys: [&["x"], &["x"], &[]], action: || Box::new(ZoomBack), line: false },
+    Command { name: "Zoom Toggle", menu: "View", place: Place::Timeline, keys: [&["ctrl-e"], &[], &["z"]], action: || Box::new(ZoomToggle), line: false },
+    Command { name: "Fit Project in Window", menu: "View", place: Place::Timeline, keys: [&["ctrl-cmd-[", "w"], &["w"], &["w"]], action: || Box::new(FitProject), line: false },
+    Command { name: "Follow Playback", menu: "View", place: Place::Timeline, keys: same(&["cmd-shift-f"]), action: || Box::new(FollowPlayback), line: false },
+    Command { name: "Show Clip Launcher", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowClipLauncher), line: false },
     Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
     // The info bar's Audio button as a menu item: Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI.
     Command { name: "Audio Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowAudio), line: false },
@@ -250,6 +292,11 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Bypass All Plug-ins (only you hear it)", menu: "Transport", place: Place::Editor, keys: same(&[]), action: || Box::new(BypassAll), line: false },
     Command { name: "Capture MIDI", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-c"]), action: || Box::new(CaptureMidi), line: false },
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
+    Command { name: "Go to End", menu: "Transport", place: Place::Timeline, keys: same(&["alt-enter", "end"]), action: || Box::new(GoToEnd), line: false },
+    Command { name: "Back One Bar", menu: "Transport", place: Place::Timeline, keys: same(&[","]), action: || Box::new(BackOneBar), line: false },
+    Command { name: "Forward One Bar", menu: "Transport", place: Place::Timeline, keys: same(&["."]), action: || Box::new(ForwardOneBar), line: false },
+    Command { name: "Go to Position…", menu: "Transport", place: Place::Timeline, keys: same(&["alt-g", "/"]), action: || Box::new(GoToPosition), line: false },
+    Command { name: "Play Selection", menu: "Transport", place: Place::Timeline, keys: same(&["alt-["]), action: || Box::new(PlaySelection), line: false },
     Command { name: "Loop Playback", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-l", "l"]), action: || Box::new(LoopPlayback), line: true },
     Command { name: "Set Loop Start", menu: "Transport", place: Place::Timeline, keys: same(&["i"]), action: || Box::new(SetLoopStart), line: false },
     Command { name: "Set Loop End", menu: "Transport", place: Place::Timeline, keys: same(&["o"]), action: || Box::new(SetLoopEnd), line: false },

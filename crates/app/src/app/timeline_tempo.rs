@@ -64,7 +64,7 @@ impl Timeline {
     }
     fn x_of_tick(&self, t: f64) -> f32 { self.view.lanes_x() + ((t / PPQ - self.view.x_beats) * self.view.ppb) as f32 }
     fn tick_at_x(&self, x: f32) -> f64 { (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0) * PPQ }
-    fn tempo_snap(&self, t: f64, free: bool) -> f64 { if free { t.round() } else { edit::snap(t / PPQ, edit::grid_step(self.view.ppb)) * PPQ } }
+    fn tempo_snap(&self, t: f64, free: bool) -> f64 { if free { t.round() } else { edit::snap(t / PPQ, self.grid_step()) * PPQ } }
     pub(super) fn tempo_point_at(&self, m: &TempoMap, x: f32, y: f32) -> Option<TempoPoint> {
         let r = self.tempo_range(m);
         tt::nearest(m.points.iter().map(|p| (self.x_of_tick(p.tick), tt::y_of(p.bpm, r, RULER_H))), x, y).map(|i| m.points[i].clone())

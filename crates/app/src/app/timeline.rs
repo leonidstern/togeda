@@ -51,6 +51,9 @@ pub(super) use timeline_tempo::TempoOv;
 #[path = "timeline_plan.rs"]
 mod timeline_plan;
 pub(super) use timeline_plan::PlanOv;
+// The toolbar's Snap, grid, Nudge, typed displays and the navigation keys.
+#[path = "timeline_toolbar.rs"]
+mod timeline_toolbar;
 // The overview above the ruler.
 #[path = "timeline_overview.rs"]
 mod timeline_overview;
@@ -96,6 +99,8 @@ pub(super) struct Timeline {
     pub(super) knob: Option<KnobDrag>,
     /// The clip launcher shows (View › Show Clip Launcher on the web), its sideways scroll, and a press in it.
     pub(super) launcher_on: bool,
+    /// The toolbar's Snap, grid, Nudge, typed displays, Follow Playback and zoom history (timeline_toolbar.rs).
+    pub(super) tb: timeline_toolbar::Tb,
     pub(super) launch_first: usize,
     pub(super) launch_drag: Option<LaunchDrag>,
     /// Automation lanes drawn over the clips: pointer, keys and the header picker (lanes/).
@@ -550,7 +555,7 @@ impl Timeline {
             grab_len: d.grab_len,
             raw_beats: (d.cur.0 - d.start.0) as f64 / ppb,
             raw_tracks: self.data.rows.moved(d.hit.track, d.start.1 - self.view.top() + self.view.y_px, d.cur.1 - d.start.1),
-            step: d.snap.then(|| edit::grid_step(ppb)),
+            step: d.snap.then(|| self.grid_step()),
             marks,
             mark_tol: edit::MARK_PX as f64 / ppb,
         }
@@ -823,7 +828,7 @@ impl Timeline {
         info::canvas(cx, &info::words(&over, &song, true));
         let pointer = (x >= self.view.lanes_x() && y >= 0.0).then(|| {
             let beat = self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb;
-            let beat = edit::snap(beat.max(0.0), edit::grid_step(self.view.ppb));
+            let beat = edit::snap(beat.max(0.0), self.grid_step());
             song.tempo.as_ref().map(|m| format!("Pointer {}", crate::timefmt::pos(m, beat * project::PPQ))).unwrap_or_default()
         });
         info::pointer(cx, &pointer.unwrap_or_default());
@@ -1062,7 +1067,7 @@ impl Render for Timeline {
         let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
         // The canvas's size: the window's until it is painted inside the shell.
         let (_, _, aw, ah) = self.area.get();
-        let (cw, ch) = if aw > 0.0 { (aw, ah) } else { (vw, vh - TOOLBAR_H) };
+        let ch = if aw > 0.0 { ah } else { vh - TOOLBAR_H };
 
         if let Some(b) = self.bench.as_mut() {
             if let Some(v) = b.step(&self.data, vw, vh) {
@@ -1099,13 +1104,8 @@ impl Render for Timeline {
             }
             if self.want_playing {
                 self.view.playhead = l.beat_of_frame(l.transport().pos);
-                // Follow it: when it leaves the window, page to it.
-                let right = self.view.x_beats + (cw - self.view.lanes_x()) as f64 / self.view.ppb;
-                // Margins from what's in view: deep in, the window holds less than a beat.
-                let span = right - self.view.x_beats;
-                if self.view.playhead > right - (span * 0.1).min(1.0) || self.view.playhead < self.view.x_beats {
-                    self.view.x_beats = self.view.playhead - (span * 0.1).min(2.0);
-                }
+                self.follow_playhead(); // Follow Playback: when it leaves the window, the page turns
+                self.check_play_selection();
                 window.request_animation_frame();
             } else {
                 self.view.playhead = self.stopped_at;
@@ -1133,23 +1133,21 @@ impl Render for Timeline {
             data.project.tracks.len(),
             data.project.clip_count()
         );
-        let bar = (view.playhead / BEATS_PER_BAR).floor() as i64 + 1;
-        let beat = (view.playhead % BEATS_PER_BAR).floor() as i64 + 1;
-        let pos = format!("{} {bar}.{beat}", if self.want_playing { "Playing" } else { "Stopped" });
-        let tempo = self.doc.as_ref().map(|d| { let song = &d.read(cx).song; (format!("{}", song.bpm.round()), format!("{}/{}", song.sig.0, song.sig.1)) });
         let level = live.as_ref().map(|l| l.main_peak()).unwrap_or(0.0);
         let meter = format!("{:.0} dB", if level > 0.0 { 20.0 * level.log10() } else { -99.0 });
         // Nothing in the toolbar is cut or squeezed to a letter a line (Leo: full text): the name wraps between words
         // inside a header's width, and the status, then the meter, then the info show only while the column has room for them whole.
         // Widths are estimated from the characters (about 6.3 px each at the body size); the launcher's controls ~260 px.
         let est = |s: &str| s.chars().count() as f32 * 6.3 + 16.0; // + the toolbar's gap
-        let room = self.area.get().2;
-        let fixed = est(&name).min(theme::W_HEADER) + est(&pos) + if self.in_shell { 0.0 } else { CHROME_W }
-            + if self.launcher_on { 260.0 } else { 120.0 } + if self.doc.is_some() { 560.0 /* transport, Nudge, icon strip */ } else { 0.0 } + if live.is_some() { est("Stop Recording") } else { 0.0 } + if self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()) { 80.0 } else { 0.0 };
-        let show_status = room >= fixed + est(&status);
-        let fixed = fixed + if show_status { est(&status) } else { 0.0 };
-        let show_meter = room >= fixed + est(&meter);
-        let show_info = show_meter && room >= fixed + est(&meter) + est(&info);
+        let has_picture = self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some());
+        // Whole items drop off the end as the window narrows (editor_core::toolbar): nothing is cut or squeezed.
+        let room = self.area.get().2 - if self.in_shell { 0.0 } else { CHROME_W } - 24.0;
+        let on = self.tb_items(room, [est(&name).min(theme::W_HEADER), est(&status), est(&meter), est(&info)], has_picture, live.is_some());
+        let (show_status, show_meter, show_info) = (on.contains(&"status"), on.contains(&"meter"), on.contains(&"info"));
+        let (tb_left, tb_center) = (self.tb_left(&on, cx), self.tb_center(&on, live.is_some(), cx));
+        let tb_strip = on.contains(&"strip").then(|| self.tb_strip(cx));
+        let show_picture = on.contains(&"picture");
+        let show_launchq = on.contains(&"launchq");
         let area = self.area.clone();
         let (deep_live, me) = (live.clone(), cx.entity().downgrade());
         let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t)); self.lanes.read(cx).menu_element(&self.lanes, doc, &self.mix, mode, &song) });
@@ -1172,6 +1170,23 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::SliceOnGrid, _, cx| this.make_kit(timeline_kit::KitFrom::Grid, cx)))
             .on_action(cx.listener(|this, _: &commands::DrumKitFromClips, _, cx| this.make_kit(timeline_kit::KitFrom::Clips, cx)))
             .on_action(cx.listener(|this, _: &commands::GoToStart, _, cx| { this.relocate(0.0); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::SnapToggle, _, cx| this.snap_toggle(cx)))
+            .on_action(cx.listener(|this, _: &commands::NarrowGrid, _, cx| this.grid_narrower(cx)))
+            .on_action(cx.listener(|this, _: &commands::WidenGrid, _, cx| this.grid_wider(cx)))
+            .on_action(cx.listener(|this, _: &commands::TripletGrid, _, cx| this.grid_triplet(cx)))
+            .on_action(cx.listener(|this, _: &commands::ZoomIn, _, cx| this.zoom_key(crate::nav::ZOOM_KEY, cx)))
+            .on_action(cx.listener(|this, _: &commands::ZoomOut, _, cx| this.zoom_key(1.0 / crate::nav::ZOOM_KEY, cx)))
+            .on_action(cx.listener(|this, _: &commands::ZoomToSelection, _, cx| { this.zoom_to_selection(cx); }))
+            .on_action(cx.listener(|this, _: &commands::ZoomBack, _, cx| this.zoom_back(cx)))
+            .on_action(cx.listener(|this, _: &commands::ZoomToggle, _, cx| this.zoom_toggle(cx)))
+            .on_action(cx.listener(|this, _: &commands::FitProject, _, cx| this.fit_project_in_window(cx)))
+            .on_action(cx.listener(|this, _: &commands::FollowPlayback, _, cx| this.follow_toggle(cx)))
+            .on_action(cx.listener(|this, _: &commands::GoToEnd, _, cx| this.go_to_end(cx)))
+            .on_action(cx.listener(|this, _: &commands::BackOneBar, _, cx| this.bar_step(false, cx)))
+            .on_action(cx.listener(|this, _: &commands::ForwardOneBar, _, cx| this.bar_step(true, cx)))
+            .on_action(cx.listener(|this, _: &commands::PlaySelection, _, cx| this.play_selection(cx)))
+            .on_action(cx.listener(|this, _: &commands::GoToPosition, window, cx| this.tb_open(timeline_toolbar::Field::Position, window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowClipLauncher, _, cx| this.toggle_launcher(cx)))
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| { this.undo(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| { this.undo(true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Save, _, cx| {
@@ -1256,59 +1271,32 @@ impl Render for Timeline {
                     // the name, info and status wrap to a second line between words (no cut text), the position and the launcher controls keep their place.
                     .min_w_0()
                     .overflow_hidden()
-                    // Left: the name, Nudge, then the info while there is room.
+                    // Left: the name, Snap and the grid, Nudge, then the info while there is room.
                     .child(
                         div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap(theme::sp(4.))
                             .child(div().flex_none().max_w(px(theme::W_HEADER)).font_weight(FontWeight::MEDIUM).child(name))
-                            .when(self.doc.is_some(), |d| d.child(
-                                div().flex_none().flex().items_center().gap(theme::sp(1.))
-                                    .child(div().flex_none().text_color(theme::c(theme::FG_2)).child("Nudge"))
-                                    .child(kit::Push::new("nudge-left", "\u{25C0}").small().on_click(cx.listener(|this, _, _, cx| { this.nudge(-1.0, cx); cx.notify() })))
-                                    .child(kit::Push::new("nudge-right", "\u{25B6}").small().on_click(cx.listener(|this, _, _, cx| { this.nudge(1.0, cx); cx.notify() }))),
-                            ))
+                            .children(tb_left)
                             .when(show_info, |d| d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(info))),
                     )
-                    // Center: the transport, the position, the tempo and the signature.
+                    // Center: Play, Stop, Record, the loop, then the position, tempo and signature.
                     .child(
-                        div().flex_none().flex().items_center().gap(theme::sp(2.))
-                            .when(self.doc.is_some(), |d| d.child(
-                                kit::Push::new("play", if self.want_playing { "Stop" } else { "Play" }).small()
-                                    .tone(if self.want_playing { kit::Tone::Lit } else { kit::Tone::Plain })
-                                    .on_click(cx.listener(|this, _, _, cx| { this.play_stop(cx); cx.notify() })),
-                            ))
-                            .when(self.doc.is_some() && live.is_some(), |d| d.child(
-                                // Record (R): red while a take records; the app records, so it shows only with the app.
-                                div().id("record").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
-                                    .bg(theme::c(if self.rec.is_some() { theme::DANGER } else { theme::FILL_3 }))
-                                    .text_color(theme::c(if self.rec.is_some() { theme::WHITE } else if self.rec_busy { theme::FG_3 } else { theme::FG }))
-                                    .child(if self.rec.is_some() { "Stop Recording" } else { "Record" })
-                                    .on_click(cx.listener(|this, _, _, cx| { this.record(cx); cx.notify() })),
-                            ))
-                            .child(div().flex_none().whitespace_nowrap().font_weight(FontWeight::MEDIUM).child(pos))
-                            .when_some(tempo, |d, (bpm, sig)| d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(format!("{bpm} BPM   {sig}"))))
+                        div().flex_none().flex().items_center().gap(theme::sp(4.))
+                            .children(tb_center)
                             .when(show_meter, |d| d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(meter))),
                     )
-                    // Right: the status, Picture, Clip Launcher, then Comments, History and Export.
+                    // Right: the status, Picture, Launch Quantize, then the icon strip (Comments, History, Share, Export).
                     .child(
                         div().flex_none().flex().items_center().justify_end().gap(theme::sp(4.))
                             .child(div().flex_1().when(show_status, |d| d.whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(status)))
-                    .when(self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()), |d| d.child(
+                    .when(show_picture, |d| d.child(
                         div().id("picture").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
                             .bg(theme::c(if self.picture_on { theme::FILL_4 } else { theme::FILL_3 })) // a lit toggle is gray: blue is for the main action
                             .text_color(theme::c(if self.picture_on { theme::WHITE } else { theme::FG }))
                             .child("Picture")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_picture(cx))),
                     ))
-                    .when(self.doc.is_some(), |d| d.child(
-                        // View › Show Clip Launcher on the web: lit while it shows.
-                        div().id("clip-launcher").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
-                            .bg(theme::c(if self.launcher_on { theme::ACCENT } else { theme::FILL_3 }))
-                            .text_color(theme::c(if self.launcher_on { theme::WHITE } else { theme::FG }))
-                            .child("Clip Launcher")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_launcher(cx))),
-                    ))
-                    .when_some(self.doc.clone().filter(|_| self.launcher_on), |d, doc| {
-                        // Launch Quantize beside the launcher, as the web's toolbar select (shared, like the tempo).
+                    .when_some(self.doc.clone().filter(|_| self.launcher_on && show_launchq), |d, doc| {
+                        // Launch Quantize, as the web's toolbar select (shared, like the tempo). The launcher itself is View › Show Clip Launcher.
                         let lq = doc.read(cx).song.session.launch_q.clone();
                         let mut sel = kit::select::Select::new("launch-q", lq).width(84.0);
                         for q in project::edit::LAUNCH_Q { sel = sel.option(q, project::edit::launch_q_label(q)); }
@@ -1318,12 +1306,7 @@ impl Render for Timeline {
                                 doc.update(cx, |d, cx| { d.write("Launch Quantize", cx, |e| e.set_launch_q(&v)); });
                             }))
                     })
-                    .when(self.doc.is_some(), |d| d.child(
-                        div().flex_none().flex().items_center().gap(theme::sp(1.))
-                            .child(kit::Push::new("tb-comments", "Comments").small().on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("chat")))))
-                            .child(kit::Push::new("tb-history", "History").small().on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions")))))
-                            .child(kit::Push::new("tb-export", "Export").small().on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx))),
-                    ))
+                    .children(tb_strip)
                     )
             )
             .when_some(self.picture.clone().filter(|_| self.picture_on), |d, pv| {
@@ -1345,6 +1328,7 @@ impl Render for Timeline {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            this.tb.edit = None; // a toolbar display being typed closes when the timeline is clicked
                             // A click on the ruler moves the playhead (the app plays on from there while playing).
                             let (ox, oy, _, _) = this.area.get();
                             let (x, y) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);

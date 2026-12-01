@@ -348,6 +348,20 @@ Three benches print one line per measure, so a change is timed before and after 
 `deny.toml` allows permissive licenses only and bans Zed's GPL crates (`ui`, `theme`, `settings`, `editor`, `rope`,
 `text`, ...) coming from the zed repository. Our own crates are `LicenseRef-Proprietary` with `publish = false`.
 
+## Toolbar, grid and navigation
+
+The toolbar is the web's (Leo 2026-10-28): name, **Snap** (lit grey) with the grid pop-up (Auto, Bar, 1/2 to 1/32 and their
+triplets) and **Nudge** (Grid, 1/16, 1/32, 1/64, 1, 10, 100 ms) on the left; Play, Stop, Record (1 px line icons,
+`kit/icon.rs`), Loop with its Start and Length, the typed Position, BPM and Signature in the middle; Comments, History,
+Share, Export as icons on the right (Import joins when File › Import has a command). Each display types in place on a
+click (Option+G for the position). Whole items drop off as the window narrows (`editor_core::toolbar`).
+Snap and the grid drive every edit that snaps (`Timeline::grid_step`: moves, trims, range, loop, sections); Shift still
+drags free; Snap off snaps to a tick. `Auto` is the zoom's grid (what the editor had before). The automation lanes' and
+the clip view's own snapping still follow the zoom. Keys: Option+1/2 narrower/wider grid, Option+3 triplets, Option+4
+Snap; `=` `-` zoom (round the playhead), Z / X / W (Zoom to Selection, Back, Fit Project), Cmd+Shift+F Follow Playback,
+`,` `.` one bar back or forward, Option+Return Go to End, Option+[ Play Selection. `editor_core::grid` and `nav` hold
+the logic. The View menu has Show Clip Launcher (no toolbar button).
+
 ## What is still web or Node
 
 - The parity generators in `crates/*/parity` (Node): they run the page's own code and write the frozen answers in

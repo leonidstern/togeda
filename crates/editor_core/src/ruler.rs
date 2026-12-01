@@ -4,8 +4,10 @@
 //!
 //! Positions are in beats (quarter notes) from the project's start; `ppb` is pixels per beat.
 
-/// A bar number needs about this many pixels between neighbors (the ruler's old rule).
-pub const BAR_GAP_PX: f32 = 56.0;
+/// A bar number needs its own width (about 7 px a digit) and this much air before the next one: every bar is numbered
+/// while that fits (it was every second bar at normal zoom, with a fixed 56 px).
+pub const BAR_AIR_PX: f64 = 14.0;
+pub const DIGIT_PX: f64 = 7.0;
 /// From this `ppb` on every beat gets a tick.
 pub const BEAT_TICK_PPB: f64 = 24.0;
 /// From this `ppb` on beats carry their number ("1.2").
@@ -52,7 +54,8 @@ pub fn marks(left: f64, right: f64, ppb: f64, bpm: f64, beats_per_bar: f64) -> V
     };
     if ppb < BEAT_TICK_PPB {
         // Bars only, every few bars so the numbers stay apart.
-        let bar_step = (BAR_GAP_PX as f64 / bar_px).ceil().max(1.0) as i64;
+        let digits = (((right / beats_per_bar).max(0.0) + 1.0).log10().floor() + 1.0).max(2.0);
+        let bar_step = ((digits * DIGIT_PX + BAR_AIR_PX) / bar_px).ceil().max(1.0) as i64;
         let mut bar = (left / beats_per_bar).floor() as i64;
         bar -= bar.rem_euclid(bar_step);
         while (bar as f64) * beats_per_bar <= right {
@@ -110,9 +113,21 @@ mod tests {
 
     #[test]
     fn far_out_shows_bars_only_spaced_apart() {
-        let m = marks(0.0, 400.0, 2.0, 120.0, 4.0); // bar = 8 px, so every 7th bar
+        let m = marks(0.0, 400.0, 2.0, 120.0, 4.0); // bar = 8 px, three digits and their air need 35 px: every 5th bar
         assert!(m.iter().all(|m| m.tick == Tick::Bar));
-        assert_eq!(labels(&m)[..3], ["1", "8", "15"]);
+        assert_eq!(labels(&m)[..3], ["1", "6", "11"]);
+    }
+
+    #[test]
+    fn at_normal_zoom_every_bar_is_numbered_while_it_fits() {
+        let m = marks(0.0, 80.0, 12.0, 120.0, 4.0); // a bar is 48 px
+        assert_eq!(labels(&m)[..4], ["1", "2", "3", "4"]);
+        let m = marks(0.0, 80.0, 8.0, 120.0, 4.0); // 32 px: still room for two digits
+        assert_eq!(labels(&m)[..3], ["1", "2", "3"]);
+        let m = marks(0.0, 80.0, 5.0, 120.0, 4.0); // 20 px: every second bar
+        assert_eq!(labels(&m)[..3], ["1", "3", "5"]);
+        let m = marks(0.0, 4000.0, 8.0, 120.0, 4.0); // four-digit bar numbers need 42 px: every second
+        assert_eq!(labels(&m)[..3], ["1", "3", "5"]);
     }
 
     #[test]

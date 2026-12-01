@@ -21,7 +21,7 @@ impl Timeline {
         let r = self.data.rows.track_at((y - self.view.top() + self.view.y_px).max(0.0)).unwrap_or(0);
         r.min(self.data.project.tracks.len().saturating_sub(1))
     }
-    pub(crate) fn snap_beat(&self, b: f64, free: bool) -> f64 { if free { b.max(0.0) } else { edit::snap(b.max(0.0), edit::grid_step(self.view.ppb)) } }
+    pub(crate) fn snap_beat(&self, b: f64, free: bool) -> f64 { if free { b.max(0.0) } else { edit::snap(b.max(0.0), self.grid_step()) } }
     pub(crate) fn range(&self, cx: &gpui::App) -> Option<TimeRange> { self.doc.as_ref()?.read(cx).range.clone() }
     pub(crate) fn insert(&self, cx: &gpui::App) -> Option<Insert> { self.doc.as_ref()?.read(cx).insert.clone() }
     pub(crate) fn set_marks(&mut self, r: Option<TimeRange>, i: Option<Insert>, cx: &mut Context<Self>) {
@@ -182,12 +182,13 @@ impl Timeline {
             self.share_sel(cx);
         }
     }
-    /// The arrows: the selected clips one grid step, or the playhead when none are selected.
+    /// The arrows: the selected clips one Nudge (the toolbar's amount: the grid, a note value or a time), or the
+    /// playhead when none are selected (by the grid, it lands on grid lines).
     pub(crate) fn nudge(&mut self, dir: f64, cx: &mut Context<Self>) {
-        let step = edit::grid_step(self.view.ppb);
+        let step = self.nudge_beats();
         let ids = self.sel.ids().to_vec();
         if ids.is_empty() {
-            let at = edit::snap(self.position(), step) + dir * step;
+            let at = if self.tb.nudge.on_grid() { edit::snap(self.position(), step) + dir * step } else { self.position() + dir * step };
             self.relocate(at.max(0.0));
             return;
         }
