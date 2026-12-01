@@ -265,6 +265,24 @@ impl Mix {
     /// reading, the move goes to the recorder. True when it did, so the static value stays as it is.
     pub fn auto_drag(&mut self, song: &Song, key: &str, v: f64) -> bool {
         let Some((id, target)) = Self::auto_lane_of(song, key) else { return false };
+        self.auto_move(song, id, target, v)
+    }
+    /// A held plug-in knob moved to `v` (0..1): records into the parameter's lane as `auto_drag` does, but only when the
+    /// parameter has a lane (the web's rule: shown or with points; here, one in the project). Playing, Touch or Latch.
+    pub fn auto_fx_drag(&mut self, song: &Song, track: &str, slot: &str, param: &str, v: f64) -> bool {
+        let target = crate::lanes::values::fx_target(slot, param);
+        let has_lane = crate::lanes::ops::lane(song, track, &target).is_some() || self.rec.recording(track, &target);
+        has_lane && self.auto_move(song, track, &target, v)
+    }
+    /// The plug-in knob was let go: as `auto_drop` (Touch writes now, Latch goes on until Stop).
+    pub fn auto_fx_drop(&mut self, song: &Song, track: &str, slot: &str, param: &str) -> Option<AutoMode> {
+        let target = crate::lanes::values::fx_target(slot, param);
+        if !self.rec.recording(track, &target) { return None; }
+        let tick = self.auto_ticks(song);
+        self.rec.release(track, &target, tick);
+        Some(self.auto_mode(track))
+    }
+    fn auto_move(&mut self, song: &Song, id: &str, target: &str, v: f64) -> bool {
         let mode = self.auto_mode(id);
         if !mode.records() || !self.transport.playing || !crate::lanes::ops::reads(song, id, target) { return false; }
         let ppq_ms = song.bpm.max(1.0) / 60.0 * PPQ / 1000.0;
@@ -298,6 +316,7 @@ impl Mix {
             let latched = self.rec.latched();
             self.rec.stop();
             for (id, target) in latched {
+                if target.starts_with("fx:") { continue; } // a plug-in knob keeps its last value; no live value of ours
                 let id = if self.main_node.as_deref() == Some(id.as_str()) { MAIN_ID.to_string() } else { id };
                 let key = if target == "pan" { format!("pan:{id}") } else { id };
                 self.set_live(&key, None, cx);
