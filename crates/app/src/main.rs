@@ -67,13 +67,14 @@ pub const HEADER_W: f32 = theme::W_HEADER; // the web's track headers
 pub const BEATS_PER_BAR: f64 = 4.0;
 pub const ZOOM_NOTCH: f64 = 1.28; // Leo: 1.28x per wheel notch
 pub const MIN_PPB: f64 = 0.05;
-pub const MAX_PPB: f64 = 400.0;
 
 /// Everything the painter needs, shared cheaply with the canvas closure.
 pub struct Data {
     pub project: Project,
     /// Waveform summaries by file hash; the app's answers arrive after the window is up.
     pub peaks: Arc<Mutex<HashMap<String, Peaks>>>,
+    /// Samples read for a deep zoom (past the finest peak), by file hash and chunk.
+    pub samples: Arc<Mutex<gpui_timeline::samples::Samples>>,
     /// Where a clip's audio starts inside its file, in beats (the full reader's `span.o`).
     pub offsets: HashMap<String, f64>,
     /// A made-up project: files without peaks draw a made-up waveform (a real project draws a flat line).
@@ -489,7 +490,9 @@ impl Timeline {
                 Err(e) => note = format!(", snapshot not sent: {e}"),
             }
         }
-        self.data = Arc::new(data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone()));
+        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone());
+        data.samples = self.data.samples.clone(); // the files' samples stay: an edit doesn't change them
+        self.data = Arc::new(data);
         *self.shared.status.lock().unwrap() = format!("{what}: {saved}{note}");
         cx.notify();
     }
@@ -689,7 +692,7 @@ impl Timeline {
         let max_y = (self.total_h() - (h - RULER_H)).max(0.0);
         self.view.y_px = self.view.y_px.clamp(0.0, max_y);
         self.view.x_beats = self.view.x_beats.max(-BEATS_PER_BAR);
-        self.view.ppb = self.view.ppb.clamp(MIN_PPB, MAX_PPB);
+        self.view.ppb = self.view.ppb.clamp(MIN_PPB, gpui_timeline::samples::max_ppb(self.data.project.bpm));
     }
 }
 
@@ -762,6 +765,7 @@ impl Render for Timeline {
         let level = live.as_ref().map(|l| l.main_peak()).unwrap_or(0.0);
         let meter = format!("{:.0} dB", if level > 0.0 { 20.0 * level.log10() } else { -99.0 });
         let area = self.area.clone();
+        let (deep_live, me) = (live.clone(), cx.entity().downgrade());
         let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); self.lanes.read(cx).menu_element(&self.lanes, doc, &song) });
 
         div()
@@ -946,7 +950,7 @@ impl Render for Timeline {
                             let notches = dy as f64 / 40.0;
                             let at = this.view.x_beats + mx / this.view.ppb;
                             this.view.ppb *= ZOOM_NOTCH.powf(notches);
-                            this.view.ppb = this.view.ppb.clamp(MIN_PPB, MAX_PPB);
+                            this.view.ppb = this.view.ppb.clamp(MIN_PPB, gpui_timeline::samples::max_ppb(this.data.project.bpm));
                             this.view.x_beats = at - mx / this.view.ppb;
                         } else if this.launcher_on && (HEADER_W..this.view.lanes_x()).contains(&(f32::from(ev.position.x) - ox)) && (dx.abs() > dy.abs() || ev.modifiers.shift) {
                             // Sideways over the launcher: its scene columns scroll, a column at a time.
@@ -968,6 +972,9 @@ impl Render for Timeline {
                             move |bounds, _, window, cx| {
                                 area.set((f32::from(bounds.origin.x), f32::from(bounds.origin.y), f32::from(bounds.size.width), f32::from(bounds.size.height)));
                                 draw::paint_all(&data, view, &ov, bounds, window, cx);
+                                // Samples the deep zoom asked for: fetched now, drawn the frame they arrive.
+                                let want = std::mem::take(&mut data.samples.lock().unwrap().want);
+                                if let (false, Some(l)) = (want.is_empty(), &deep_live) { fetch_samples(l, &data, want, &me, cx); }
                             },
                         )
                         .size_full(),
@@ -1108,6 +1115,25 @@ impl Render for Shell {
     }
 }
 
+/// Reads chunks of the files' samples from the app's media store (at each file's own rate, its first channel) and
+/// redraws the timeline as each arrives. A chunk that fails stays asked, so it isn't asked again.
+fn fetch_samples(l: &Arc<Live>, data: &Data, want: Vec<(String, u64)>, me: &gpui::WeakEntity<Timeline>, cx: &mut App) {
+    use gpui_timeline::samples::CHUNK;
+    for (hash, chunk) in want {
+        let Some(rate) = data.peaks.lock().unwrap().get(&hash).map(|p| p.rate) else { continue };
+        let (media, samples, me) = (l.media.clone(), data.samples.clone(), me.clone());
+        let h = hash.clone();
+        let job = l.handle.spawn(async move { media.pcm(&h, rate, chunk * CHUNK, CHUNK).await });
+        cx.spawn(async move |cx| {
+            if let Ok(Ok(got)) = job.await {
+                samples.lock().unwrap().put(&hash, chunk, got.channels.into_iter().next().unwrap_or_default());
+                let _ = me.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .detach();
+    }
+}
+
 fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bool, peaks: Arc<Mutex<HashMap<String, Peaks>>>) -> Data {
     let max_len = project
         .tracks
@@ -1119,7 +1145,7 @@ fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bool, peaks: 
         .iter()
         .flat_map(|t| t.clips.iter().map(|c| c.start_beats + c.len_beats))
         .fold(16.0, f64::max);
-    Data { project, peaks, offsets, synth, max_len, end_beats }
+    Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats }
 }
 
 /// The project the window shows: a made-up one, or a real one through the full reader. `opened` is kept for the app.
