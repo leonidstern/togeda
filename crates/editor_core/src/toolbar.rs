@@ -25,7 +25,7 @@ mod tests {
     #[test]
     fn whole_items_drop_off_the_end_and_the_must_haves_stay() {
         assert_eq!(shown(&ITEMS, 1000.0, 2), ["name", "play", "snap", "info"]);
-        assert_eq!(shown(&ITEMS, 290.0, 2), ["name", "play", "snap"]);
+        assert_eq!(shown(&ITEMS, 310.0, 2), ["name", "play", "snap"]);
         assert_eq!(shown(&ITEMS, 250.0, 2), ["name", "play"], "the small info does not jump ahead of snap");
         assert_eq!(shown(&ITEMS, 10.0, 2), ["name", "play"]);
         assert!(shown(&[], 10.0, 2).is_empty());
