@@ -143,7 +143,14 @@ projects kept open between requests (a Rust open is a few ms, so each request op
 chains (needs `warm`, which isn't ported). `serve` and `tui` refuse a run with TOGEDA_GUARD set. Tests: tests/serve_watch.rs
 starts the Node CLI beside the Rust one (TOGEDA_NODE names its togeda.mjs) and compares watch's lines and serve's answers.
 
-Next in line: `words` hearing the project (needs `bounce` and the ear analysis), `offer`'s level matching, `tui`.
+`tui` (src/tui.rs): the Arrangement, Mix and Comments views, help, mute/fader/pan keys, comment/reply/ask Claude, redraw when the
+file changes; plain ANSI over libc termios (no UI library, so deny.toml and `cargo xtask licenses` are untouched). tests/tui_pty.rs
+runs it and the Node one in a pseudo-terminal and compares the last frame byte for byte. Not ported of tui: the Notes and
+Plug-ins views, play and bounce (they need `grid`, `plugins`, `fx`, `bounce`), Keep/Revert (`taste decide`) and the purple tint of
+the bars an open agent edit changed (`editPlaces`); those keys say so on the message line, and Tab goes round the three views
+that exist.
+
+Next in line: `words` hearing the project (needs `bounce` and the ear analysis), `offer`'s level matching, the rest of `tui`.
 
 Inside the ported commands:
 
