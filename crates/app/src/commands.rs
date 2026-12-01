@@ -27,6 +27,8 @@ actions!(
         SeparateOnGrid,
         /// Strip Silence's panel: the quiet parts of the selected clips (or time) cut out, with a preview.
         StripSilence,
+        /// Quantize Audio's panel: the hits in the selection moved onto the grid (Beat Detective).
+        QuantizeAudio,
         Delete,
         /// The selected time's audio, or the selected clips, to the clipboard and out of the project.
         Cut,
@@ -138,6 +140,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Separate Clip on Grid", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(SeparateOnGrid), line: false },
     // Pro Tools' Cmd+U; Logic's Control+X; Live has none.
     Command { name: "Strip Silence…", menu: "Edit", place: Place::Timeline, keys: [&["cmd-u"], &[], &["ctrl-x"]], action: || Box::new(StripSilence), line: false },
+    Command { name: "Quantize Audio…", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(QuantizeAudio), line: false },
     Command { name: "Delete", menu: "Edit", place: Place::Timeline, keys: same(&["backspace", "delete"]), action: || Box::new(Delete), line: false },
     Command { name: "Cut", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-x"]), action: || Box::new(Cut), line: true },
     Command { name: "Copy", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-c"]), action: || Box::new(Copy), line: false },

@@ -230,8 +230,8 @@ pub struct Live {
     chain_project: (String, String),
     /// The last snapshot's input without links: a chain the app starts (or loses) sends it again with new links.
     last: Arc<Mutex<Option<snapshot::SnapshotInput>>>,
-    /// Files' onsets and levels found in the app (`analysis`), by hash.
-    found: Mutex<HashMap<String, Arc<(Vec<f64>, Vec<f32>)>>>,
+    /// Files' onsets, levels and length (frames) found in the app (`analysis`), by hash.
+    found: Mutex<HashMap<String, Arc<(Vec<f64>, Vec<f32>, f64)>>>,
     /// This person's loop (beats): sent again in frames whenever the tempo map changes.
     looped: Mutex<crate::looping::Loop>,
     /// Files' levels of one channel (or all: None) found in the app (`levels`), for Strip Silence.
@@ -403,7 +403,7 @@ impl Live {
         }).await.map_err(|e| anyhow!("import stopped: {e}"))?
     }
     /// The onsets and levels of each file in `hashes`, found in the app once each (Analyze.cpp), by hash.
-    pub async fn analysis(self: Arc<Self>, hashes: Vec<String>) -> Result<HashMap<String, Arc<(Vec<f64>, Vec<f32>)>>> {
+    pub async fn analysis(self: Arc<Self>, hashes: Vec<String>) -> Result<HashMap<String, Arc<(Vec<f64>, Vec<f32>, f64)>>> {
         let me = self.clone();
         self.handle.clone().spawn(async move {
             let mut out = HashMap::new();
@@ -414,7 +414,7 @@ impl Live {
                     None => {
                         let hits = me.client.analyze(&me.project, &h, "hits", None).await.with_context(|| format!("hits of {h}"))?;
                         let levels = me.client.analyze(&me.project, &h, "levels", None).await.with_context(|| format!("levels of {h}"))?;
-                        let a = Arc::new((hits.at, levels.levels));
+                        let a = Arc::new((hits.at, levels.levels, levels.frames));
                         me.found.lock().unwrap().insert(h.clone(), a.clone());
                         a
                     }

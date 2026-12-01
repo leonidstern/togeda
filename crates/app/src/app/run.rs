@@ -185,6 +185,8 @@ pub fn run() -> anyhow::Result<()> {
                         rec: None,
                         rec_busy: false,
                         strip: None,
+                        quant: None,
+                        float: Default::default(),
                         clipboard: Default::default(),
                         play_from: None,
                         ctx_menu: None,

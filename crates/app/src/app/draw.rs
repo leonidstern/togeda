@@ -245,6 +245,20 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             if keep { outline(window, x0, y, x1 - x0, TRACK_H - 7.0, Hsla { a: 0.9, ..hex(theme::WHITE) }); }
             else { window.paint_quad(fill(rect(x0, y, x1 - x0, TRACK_H - 7.0), Hsla { a: 0.6, ..hex(theme::EDGE) })); }
         }
+        // Quantize Audio's preview: a yellow line at each hit, and a dark line from it to where it goes (web canvas.ts).
+        if let Some((qrows, mv)) = &ov.quant {
+            for &i in qrows.iter().filter(|i| (first..last).contains(*i)) {
+                let y = top(i);
+                for &(from, to) in mv {
+                    let (xf, xt) = (x_of(from).round(), x_of(to).round());
+                    if xf.max(xt) < ax || xf.min(xt) > ax + aw { continue; }
+                    window.paint_quad(fill(rect(xf, y + 2.0, 1.0, TRACK_H - 5.0), hex(theme::WARNING)));
+                    if xt == xf { continue; }
+                    window.paint_quad(fill(rect(xt, y + 2.0, 1.0, TRACK_H - 5.0), hex(theme::EDGE)));
+                    window.paint_quad(fill(rect(xf.min(xt), y + (TRACK_H - 1.0) / 2.0, (xf - xt).abs() + 1.0, 1.0), hex(theme::EDGE)));
+                }
+            }
+        }
         if let Some((b, i)) = ov.insert.filter(|(_, i)| (first..last).contains(i)) {
             let y = top(i);
             window.paint_quad(fill(rect(x_of(b), y, 1.0, TRACK_H - 1.0), hex(theme::INSERT)));

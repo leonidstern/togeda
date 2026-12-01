@@ -50,6 +50,8 @@ fn separate_menu(me: &WeakEntity<Timeline>) -> MenuItem {
         MenuItem::new("On Grid", act(me, |t, cx| t.separate(At::Grid, cx))),
     ])
 }
+/// Quantize Audio… (the clip and range menus, as the web's).
+fn quantize_item(me: &WeakEntity<Timeline>) -> MenuItem { MenuItem::new("Quantize Audio…", act(me, |t, cx| t.quantize_audio(cx))) }
 fn keyed(item: MenuItem, command: &str) -> MenuItem { match key_label(command) { Some(k) => item.key(k), None => item } }
 
 impl Timeline {
@@ -152,7 +154,7 @@ impl Timeline {
                 ];
                 // Pro Tools' Fades and Clip Gain (the page's clip menu): fades at the press, the gain nudges and reset.
                 let midi = c.notes.is_some();
-                if !midi { items.insert(1, separate_menu(&me)); }
+                if !midi { items.splice(1..1, [separate_menu(&me), quantize_item(&me)]); }
                 if !midi {
                     let (f1, f2) = (id.clone(), id.clone());
                     items.push(MenuItem::sub("Fades", vec![
@@ -199,6 +201,7 @@ impl Timeline {
                     MenuItem::Divider,
                     keyed(MenuItem::new("Split", act(&me, |t, cx| { t.split(cx); })), "Split"),
                     separate_menu(&me),
+                    quantize_item(&me),
                     MenuItem::Divider,
                     keyed(MenuItem::new("Cut", act(&me, |t, cx| t.cut(cx))), "Cut"),
                     keyed(MenuItem::new("Copy", act(&me, |t, cx| t.copy(cx))), "Copy"),
