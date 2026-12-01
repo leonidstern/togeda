@@ -456,8 +456,8 @@ namespace {
 // Player's ext layout for one block of at most kMaxBlock frames at `pos`:
 // left at ext[t], right at ext[t] + kMaxBlock. Fills buf (tracks + 1 blocks,
 // the last for the master) and ptrs; returns the master's block or null.
-const float* printBlock(const Prints& p, std::size_t tracks, int64_t pos, int frames, std::vector<float>& buf,
-                        std::vector<const float*>& ptrs) {
+const float* printBlock(const Prints& p, const Snapshot& view, std::size_t tracks, int64_t pos, int frames,
+                        std::vector<float>& buf, std::vector<const float*>& ptrs) {
     constexpr int B = Player::kMaxBlock;
     buf.resize((tracks + 1) * 2 * B);
     ptrs.assign(tracks, nullptr);
@@ -468,7 +468,7 @@ const float* printBlock(const Prints& p, std::size_t tracks, int64_t pos, int fr
         std::copy(src + p.frames + k, src + p.frames + k + frames, dst + B);
     };
     for (std::size_t t = 0; t < tracks && t < p.tracks.size(); ++t) {
-        if (!p.tracks[t]) continue;
+        if (!p.tracks[t] || (t < view.tracks.size() && view.tracks[t].mute)) continue;  // a muted track is silent
         float* dst = buf.data() + t * 2 * B;
         copy(p.tracks[t], dst);
         ptrs[t] = dst;
@@ -490,7 +490,7 @@ int Exporter::render(float* l, float* r, int frames, const Prints* prints) {
     for (int done = 0; done < n; done += Player::kMaxBlock) {
         const int m = std::min(Player::kMaxBlock, n - done);
         const float* mext = nullptr;
-        if (prints) mext = printBlock(*prints, view_.tracks.size(), transport_.position, m, ext_, ext);
+        if (prints) mext = printBlock(*prints, view_, view_.tracks.size(), transport_.position, m, ext_, ext);
         player_.process(view_, transport_, l + done, channels_ == 2 ? r + done : scratch, m,
                         peaks_.data(), master, prints ? ext.data() : nullptr, -1, nullptr,
                         master_ ? mext : nullptr);
@@ -510,11 +510,11 @@ std::vector<int> printLevels(const Snapshot& view) {
 
 void printInput(const Snapshot& view, int track, int64_t pos, float* l, float* r, int frames, const Prints* prints,
                 RouteBuffers& rb) {
-    std::vector<float> buf;
-    std::vector<const float*> ext;
+    thread_local std::vector<float> buf;  // reused between calls
+    thread_local std::vector<const float*> ext;
     for (int done = 0; done < frames; done += Player::kMaxBlock) {
         const int m = std::min(Player::kMaxBlock, frames - done);
-        if (prints) printBlock(*prints, view.tracks.size(), pos + done, m, buf, ext);
+        if (prints) printBlock(*prints, view, view.tracks.size(), pos + done, m, buf, ext);
         const float* const* e = prints ? ext.data() : nullptr;
         if (track < 0) Player::renderMix(view, pos + done, l + done, r + done, m, rb, e);
         else Player::renderInput(view, track, pos + done, l + done, r + done, m, rb, e);

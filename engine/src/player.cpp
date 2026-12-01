@@ -761,6 +761,8 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
         const TrackPlay& tp = s.tracks[std::size_t(t)];
         const float* e = ext ? ext[t] : nullptr;
         const bool isTap = mix && t == tap && tapL;
+        // Unsmoothed and silent (muted or off the solo path): nothing below writes state, skip the gains.
+        if (!sm && !isTap && (isReturn(tp) ? !(mix && returnOn(s, t)) : !(directOn(s, t) || sendsOn(s, t)))) continue;
         Gains g = trackGains(s, tp, pos, frames, t, sm ? lv : nullptr);
         TrackSmooth* ts = sm ? &sm[t] : nullptr;
         if (ts) smoothGains(g, *ts, laneOf(s, tp.volLane) || laneOf(s, tp.panLane) || laneOf(s, tp.vcaLane), alpha, frames);
