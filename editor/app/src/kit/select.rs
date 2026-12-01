@@ -1,7 +1,7 @@
 //! A pop-up button (the web kit's Select, no native <select>): the picked option's full name and a chevron; a click
 //! opens our Menu under it, at least as wide as the button, with a check on the picked one.
 use super::{menu::{Menu, MenuItem}, theme};
-use gpui::{App, Anchor, ElementId, SharedString, Window, anchored, deferred, div, prelude::*, px};
+use gpui::{App, Anchor, ElementId, FocusHandle, KeyDownEvent, SharedString, Window, anchored, deferred, div, prelude::*, px};
 use std::rc::Rc;
 
 #[derive(IntoElement)]
@@ -32,8 +32,19 @@ impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
         let is_open = *open.read(cx);
+        // While open the menu holds the keys (Esc closes it); the focus goes back where it was after.
+        let focus = window.use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle());
+        let was = window.use_keyed_state((self.id.clone(), "was"), cx, |_, _| None::<FocusHandle>);
+        let fh = focus.read(cx).clone();
+        if is_open && !fh.is_focused(window) { window.focus(&fh, cx); }
         let label = self.options.iter().find(|(v, _)| *v == self.value).map(|(_, l)| l.clone()).unwrap_or_else(|| self.value.clone());
         let (o1, o2) = (open.clone(), open.clone());
+        let (w1, w2) = (was.clone(), was.clone());
+        let close = Rc::new(move |w: &mut Window, cx: &mut App| {
+            o2.update(cx, |o, cx| { *o = false; cx.notify(); });
+            if let Some(f) = w2.update(cx, |p, _| p.take()) { w.focus(&f, cx); }
+        });
+        let (c1, c2) = (close.clone(), close.clone());
         let items: Vec<MenuItem> = self
             .options
             .iter()
@@ -59,15 +70,22 @@ impl RenderOnce for Select {
             .when(self.disabled, |d| d.opacity(0.4))
             .child(div().flex_1().child(label))
             .child(div().text_color(theme::c(theme::FG_2)).child("⌄"))
-            .when(!self.disabled, |d| d.on_click(move |_, _, cx| o1.update(cx, |o, cx| { *o = !*o; cx.notify(); })))
+            .when(!self.disabled, |d| d.on_click(move |_, w, cx| {
+                let opening = !*o1.read(cx);
+                if opening { let f = w.focused(cx); w1.update(cx, |p, _| *p = f); }
+                o1.update(cx, |o, cx| { *o = opening; cx.notify(); });
+            }))
             .when(is_open, |d| {
                 d.child(deferred(
                     anchored().anchor(Anchor::TopLeft).snap_to_window_with_margin(px(8.)).child(
-                        div().mt(px(theme::H_CTL + 2.)).child(
-                            Menu::new("select-menu", items)
-                                .min_w(self.width)
-                                .on_close(move |_, cx| o2.update(cx, |o, cx| { *o = false; cx.notify(); })),
-                        ),
+                        // occlude: a click on the menu never reaches what lies under it (the side panel's tabs).
+                        div().mt(px(theme::H_CTL + 2.)).occlude().track_focus(&fh)
+                            .on_key_down(move |ev: &KeyDownEvent, w, cx| if ev.keystroke.key == "escape" { c1(w, cx); cx.stop_propagation(); })
+                            .child(
+                                Menu::new("select-menu", items)
+                                    .min_w(self.width)
+                                    .on_close(move |w, cx| c2(w, cx)),
+                            ),
                     ),
                 ).priority(1))
             })
