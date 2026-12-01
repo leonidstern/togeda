@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // One-time rename to the semantic tokens (Leo 2026-12-01, tokens options 2 and 5): the nine greys, text colors and
-// status colors get the names of what they're for, in the web app (web/src) and the GPUI editor (editor/app/src).
+// status colors get the names of what they're for, in the web app (web/src) and the GPUI editor (crates/app/src).
 // Run it on a branch made before the rename, after merging main: `node design/rename-tokens.mjs`. It edits files in
 // place and is safe to run twice. Rules per line:
 //   - a floating surface (a line with shadow-pop/shadow-sheet, a Dialog, popPanel, deferred(), a menu or sheet in the
@@ -64,7 +64,7 @@ const UP = (k) => k.toUpperCase().replace(/-/g, "_");
 const RS = new RegExp(`\\btheme::(${Object.keys(SOFT).map(UP).sort((a, b) => b.length - a.length).join("|")})\\b`, "g");
 const painted = /\/(draw\.rs|session_view\/paint\.rs|kit\/(meter|knob|toggle)\.rs)$/;
 const floating = /\/kit\/(menu|sheet)\.rs$/;
-for (const f of walk(join(ROOT, "editor/app/src"), (p) => p.endsWith(".rs") && !p.endsWith("kit/theme.rs"))) {
+for (const f of walk(join(ROOT, "crates/app/src"), (p) => p.endsWith(".rs") && !p.endsWith("kit/theme.rs"))) {
   edit(f, (l) => {
     const m = floating.test(f) || /shadow_pop|shadow_sheet|deferred\(/.test(l) ? FLOAT : painted.test(f) ? SOLID : SOFT;
     // mix() and other u32 helpers take a token's `.rgb` (tokens are theme::Col since the rename).
