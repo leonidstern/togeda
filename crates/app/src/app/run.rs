@@ -1,0 +1,206 @@
+//! The program: arguments, the window, and what is wired together at start.
+use super::*;
+
+pub fn run() -> anyhow::Result<()> {
+    #[cfg(feature = "native")]
+    native::run_helper_if_asked();
+    LAUNCH.set(Instant::now()).ok();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut spec = "synthetic:100x50".to_string();
+    let mut bench = false;
+    let mut media = None;
+    let mut seconds = None;
+    let mut app_data = session::default_data_dir();
+    let mut no_app = false;
+    let mut autoplay = false;
+    let mut check_only = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--bench" => {
+                bench = true;
+                if let Some(s) = it.next() {
+                    spec = s.clone();
+                }
+            }
+            "--check" => {
+                check_only = true;
+                if let Some(s) = it.next() {
+                    spec = s.clone();
+                }
+            }
+            "--media" => media = it.next().map(PathBuf::from),
+            "--app-data" => app_data = it.next().map(PathBuf::from).unwrap_or(app_data),
+            "--no-app" => no_app = true,
+            "--play" => autoplay = true,
+            "--seconds" => seconds = it.next().and_then(|s| s.parse::<f64>().ok()),
+            "-h" | "--help" => {
+                println!("gpui-timeline [project folder|file.togeda|synthetic:TxC] [--app-data DIR] [--no-app] [--play] [--seconds N] [--media DIR]\ngpui-timeline --check <project> [--app-data DIR] [--seconds N]\ngpui-timeline --bench <file.togeda|synthetic:TxC> [--media DIR]");
+                return Ok(());
+            }
+            s => spec = s.to_string(),
+        }
+    }
+    #[cfg(feature = "native")]
+    let native = (!no_app && !bench).then(|| native::start_engine(&app_data, check_only));
+    #[cfg(feature = "native")]
+    if native.is_some() && !check_only && spec == "synthetic:100x50" {
+        if let Some(p) = native::last_project() {
+            spec = p; // state restoration: the project that was open last
+        }
+    }
+    if check_only {
+        return check(&spec, &app_data, seconds.unwrap_or(1.0));
+    }
+
+    let (data, opened, t_open, t_peaks) = load(&spec, media)?;
+    // A real project edits: the editor opens the same file (per-user undo, saves back to it).
+    let doc = match (&opened, bench) {
+        (Some(o), false) => Some(Doc::new(EditDoc::open(&o.path, "gpui")?, "gpui".into())),
+        _ => None,
+    };
+    println!(
+        "opened {spec}: {} tracks, {} clips, {} peak files; open {:.0} ms, peaks {:.0} ms",
+        data.project.tracks.len(),
+        data.project.clip_count(),
+        data.peaks.lock().unwrap().len(),
+        t_open.as_secs_f64() * 1e3,
+        t_peaks.as_secs_f64() * 1e3
+    );
+    let data = Arc::new(data);
+    let shared = Arc::new(Shared::default());
+    #[cfg(feature = "native")]
+    let opened_path = opened.as_ref().filter(|_| !bench).map(|o| o.path.clone());
+    if let (Some(o), false, false) = (opened, bench, no_app) {
+        start_app(o, data.clone(), shared.clone(), app_data.clone());
+    } else {
+        *shared.status.lock().unwrap() = if bench { String::new() } else { "No app: not connected".into() };
+    }
+
+    let app = application();
+    #[cfg(feature = "native")]
+    if let Some(n) = &native {
+        app.on_open_urls(native::open_urls(n));
+    }
+    app.run(move |cx: &mut App| {
+        #[cfg(feature = "native")]
+        if let Some(n) = &native {
+            native::in_app(n, cx);
+            if let Some(p) = &opened_path {
+                native::opened(p, cx); // Open Recent and the next launch's project
+            }
+        }
+        if bench {
+            gpui::set_trace_enabled(true);
+        }
+        let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx); // ds-ok: window size
+        #[allow(unused_mut)]
+        let mut window_bounds = WindowBounds::Windowed(bounds);
+        #[cfg(feature = "native")]
+        let places = native.is_some().then(|| app_data.clone());
+        #[cfg(feature = "native")]
+        if let Some(b) = places.as_deref().and_then(native::window_bounds) {
+            window_bounds = b; // where it was on this screen setup
+        }
+        let title = data.project.name.clone(); // the Window menu's and Mission Control's name
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(window_bounds),
+                // The toolbar is the title bar (Mac HIG, unified toolbar): the window buttons sit inside it.
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some(title.into()),
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(CHROME_X), px((TOOLBAR_H - 16.0) / 2.0))), // ds-ok: AppKit's 16 px window buttons
+                }),
+                ..Default::default()
+            },
+            move |window, cx| {
+                kit::init(cx);
+                commands::init(cx);
+                #[cfg(feature = "native")]
+                native_menus::set_editor_menus(cx, std::sync::Arc::new(commands::menus));
+                let doc = doc.map(|d| cx.new(|_| d));
+                #[cfg(feature = "native")]
+                native::set_open(opened_path.clone(), doc.clone(), cx); // the save question and Open know it
+                if let Some(d) = &doc {
+                    crate::agents::attach(d, cx, |m| eprintln!("agents: {m}"));
+                }
+                let mix = cx.new(|_| Mix::new());
+                let side = doc.clone().map(|d| cx.new(|cx| SidePanel::new(d, SideKind::Comments, cx)));
+                let timeline = cx.new(|cx| {
+                    let lanes = cx.new(|_| Lanes::default());
+                    let mut subs: Vec<Subscription> = doc
+                        .iter()
+                        .map(|d| {
+                            cx.subscribe(d, |this: &mut Timeline, _, ev: &DocEvent, cx| match ev {
+                                DocEvent::Changed => this.refresh(cx),
+                                DocEvent::Show { tick } => {
+                                    this.show(tick / project::PPQ);
+                                    cx.notify();
+                                }
+                                DocEvent::Selected(_) | DocEvent::ClipsSelected => {}
+                            })
+                        })
+                        .collect();
+                    subs.push(cx.observe(&lanes, |_, _, cx| cx.notify()));
+                    Timeline {
+                        view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 0.0, launch_w: 0.0 },
+                        bench: bench.then(|| bench::Bench::new(spec.clone())),
+                        quit_at: seconds.map(|s| Instant::now() + Duration::from_secs_f64(s)),
+                        shared,
+                        focus: cx.focus_handle(),
+                        stopped_at: 0.0,
+                        want_playing: false,
+                        autoplay,
+                        doc: doc.clone(),
+                        sel: Default::default(),
+                        behind: Default::default(),
+                        drag: None,
+                        data,
+                        area: Rc::new(Cell::new((0.0, TOOLBAR_H, 0.0, 0.0))),
+                        chrome_move: Rc::default(),
+                        in_shell: false,
+                        _subs: subs,
+                        mix: {
+                            cx.subscribe(&mix, Timeline::on_mix).detach();
+                            mix.clone()
+                        },
+                        patch: Default::default(),
+                        knob: None,
+                        launcher_on: crate::prefs::get_bool("launcher").unwrap_or(false),
+                        picture: None,
+                        picture_on: false,
+                        picture_path: None,
+                        picture_sub: None,
+                        picture_song: (0, 0),
+                        pop_check: 0,
+                        pop_at: None,
+                        launch_first: 0,
+                        launch_drag: None,
+                        lanes,
+                    }
+                });
+                let focus = timeline.read(cx).focus.clone();
+                window.focus(&focus, cx);
+                #[cfg(feature = "native")]
+                if let Some(dir) = places {
+                    // GPUI on a Mac opens a window at a content size but reports its frame (title bar included):
+                    // keep the place minus that difference, or it grows by a title bar each launch.
+                    let pad = native::frame_pad(window_bounds, window.window_bounds());
+                    native::save_window_bounds(&dir, window.window_bounds(), pad);
+                    // Keeps the window's place as it moves, resizes or goes full screen.
+                    timeline.update(cx, |_, cx| {
+                        cx.observe_window_bounds(window, move |_, w, _| {
+                            native::save_window_bounds(&dir, w.window_bounds(), pad)
+                        })
+                        .detach()
+                    });
+                }
+                cx.new(|cx| Shell::new(timeline, doc, side, mix, cx))
+            },
+        )
+        .unwrap();
+        cx.activate(true);
+    });
+    Ok(())
+}

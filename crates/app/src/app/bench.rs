@@ -1,5 +1,5 @@
 //! Scripted 10 s of continuous scroll + zoom, then a one-line-per-metric report.
-use crate::{BEATS_PER_BAR, Data, HEADER_W, RULER_H, TOOLBAR_H, TRACK_H, View, ZOOM_NOTCH, draw, rss};
+use super::{BEATS_PER_BAR, Data, HEADER_W, RULER_H, TOOLBAR_H, TRACK_H, View, ZOOM_NOTCH, draw, rss};
 use std::time::{Duration, Instant};
 
 const RUN: f64 = 10.0;

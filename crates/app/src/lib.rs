@@ -17,5 +17,6 @@ pub mod picture_mount;
 pub mod roll;
 pub mod collab;
 pub mod agents;
+pub mod app;
 #[cfg(test)]
 mod view_tests;
