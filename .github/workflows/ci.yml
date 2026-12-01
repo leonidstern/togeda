@@ -57,6 +57,8 @@ jobs:
             services:
               - *all
               - services/**
+              # The root toolchain file also pins services/ (rustfmt and clippy come from it).
+              - rust-toolchain.toml
               - crates/wire/**
               - .github/optimize/**
               - db/**
