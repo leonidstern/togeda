@@ -81,7 +81,7 @@ const HEADER_W: f32 = 260.0;
 const RULER_H: f32 = 56.0;
 fn with_env<R>(d: &EditDoc, f: impl FnOnce(&LaneEnv) -> R) -> R {
     let (tl, song) = (d.timeline(), d.song());
-    f(&LaneEnv { tl: &tl, song: &song, geo: Geo::new(0.0, 0.0, 10.0, std::sync::Arc::new(gpui_timeline::rows::Rows::uniform(8, 64.0))), header_w: HEADER_W, ruler_h: RULER_H, origin: (0.0, 0.0) })
+    f(&LaneEnv { tl: &tl, song: &song, geo: Geo::new(0.0, 0.0, 10.0, std::sync::Arc::new(gpui_timeline::rows::Rows::uniform(8, 64.0))), header_w: HEADER_W, ruler_h: RULER_H, origin: (0.0, 0.0), main: Some((8.0 * 64.0, 64.0)) })
 }
 /// Canvas coordinates of beat `b` at `frac` (0..1) of the lane in track row `ti`.
 fn at(b: f64, ti: usize, frac: f64) -> (f32, f32) {
@@ -185,6 +185,73 @@ fn the_pointer_adds_moves_and_deletes_points_like_the_page() {
     assert!(used && edit.is_none());
     assert!(!with_env(&d, |e| l.press(e, on_line.0, on_line.1, NONE, 1)).0);
     assert!(with_env(&d, |e| l.frame(e, 0..4)).rows.is_empty());
+}
+
+/// Main's row sits under the 8 tracks (top 512 under the ruler, 64 tall); its own rows follow it, 44 each.
+fn main_at(b: f64, down: f32, h: f32, frac: f64) -> (f32, f32) {
+    let g = Geo::new(0.0, 0.0, 10.0, std::sync::Arc::new(gpui_timeline::rows::Rows::uniform(8, 64.0))).main_row(down, h);
+    (HEADER_W + g.x_of(b * 960.0), RULER_H + g.y_of(gpui_timeline::lanes::geo::MAIN, frac))
+}
+
+/// The made-up project has no Main node (the page and the app's own genesis make one): add it as they do.
+fn give_main(d: &mut EditDoc) {
+    let tree = d.ed.doc.get_tree("structure");
+    let m = tree.create(loro::TreeParentId::Root).unwrap();
+    let meta = tree.get_meta(m).unwrap();
+    meta.insert("kind", "master").unwrap();
+    meta.insert("name", "Master").unwrap();
+    d.ed.doc.get_map("meta").insert("masterId", m.to_string()).unwrap();
+    d.ed.doc.commit();
+}
+
+#[test]
+fn main_has_lanes_like_a_track_and_plays_its_volume() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut d, f) = open(tmp.path(), "MainLane");
+    give_main(&mut d);
+    let main = ops::main_node(&d.song()).expect("a project has a Main").to_string();
+    assert_eq!(ops::options(&d.song(), &main)[0].0, "vol");
+    assert!(!ops::options(&d.song(), &main).iter().any(|o| o.0 == "pan"), "Main has no pan");
+    let mut l = Lanes::default();
+
+    // A click on Main's lane adds a volume point (the line over its row, as on a track).
+    let p = main_at(2.9, 8.0 * 64.0, 64.0, 0.5);
+    assert_eq!(gesture(&mut d, &mut l, p, p, NONE), (true, true));
+    let v = shape(&d, &main, "vol");
+    assert_eq!(v.len(), 1);
+    assert_eq!(v[0].0, 1920.0);
+    assert!((v[0].1 - gpui_timeline::mixer::values::pos_to_db(0.5)).abs() < 0.2);
+    assert_eq!(d.ed.undo.label(false), "Undo Add Automation Point");
+    // The point is found and dragged there, and the frame names Main's row.
+    let first = pts(&d, &main, "vol")[0].clone();
+    let grab = main_at(2.0, 8.0 * 64.0, 64.0, gpui_timeline::lanes::values::to_frac("vol", first.v));
+    let (took, wrote) = gesture(&mut d, &mut l, grab, (grab.0 + 25.0, grab.1 - 10.0), NONE);
+    assert!(took && wrote);
+    assert_eq!(d.ed.undo.label(false), "Undo Move Automation Point");
+    let fr = with_env(&d, |e| l.frame(e, 0..8));
+    assert_eq!(fr.row(gpui_timeline::lanes::geo::MAIN).unwrap().label, "Volume");
+    assert!(fr.main.is_some());
+    // Over a track's row nothing of Main's is touched: a press above Main's top lands on the Pad (row 1).
+    let on_track = at(2.9, 1, 0.5);
+    assert_eq!(gesture(&mut d, &mut l, on_track, on_track, NONE), (true, true));
+    assert_eq!(shape(&d, &main, "vol").len(), 1);
+
+    // A lane in its own row under Main: its header-less row takes the press at its own height.
+    l.set_own(&main, "fx:s1:Cutoff", true);
+    let own = main_at(4.0, 8.0 * 64.0 + 64.0, 44.0, 0.25);
+    assert_eq!(gesture(&mut d, &mut l, own, own, NONE), (true, true));
+    assert_eq!(pts(&d, &main, "fx:s1:Cutoff").len(), 1);
+    assert_eq!(shape(&d, &main, "vol").len(), 1, "the row's lane is its own");
+
+    // Delete takes picked points out as on a track; Off keeps them but the engine no longer plays the lane.
+    let frames: HashMap<String, f64> = f.sounds.iter().map(|(_, h)| (h.clone(), 16.0 * 48000.0)).collect();
+    let plays = |d: &EditDoc| autos_in(&session::build_snapshot(&d.song(), &d.timeline(), 48000, &frames).bytes);
+    let a = plays(&d);
+    assert_eq!(a.len(), 2, "the Pad's and Main's volume lanes: {a:?}");
+    let m = a.iter().find(|x| x.0 == -1).expect("Main's volume lane plays (track index -1)");
+    assert_eq!(m.1, 0, "volume");
+    assert!(ops::apply_read(&mut d, &main, "vol", false));
+    assert!(plays(&d).iter().all(|x| x.0 != -1), "Off: Main's lane no longer plays");
 }
 
 #[test]
