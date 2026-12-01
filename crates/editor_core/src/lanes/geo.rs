@@ -3,8 +3,10 @@
 //! under the ruler), as `edit::hit` takes them. Pure: no window.
 use super::values::{to_frac, value_at};
 use crate::edit::{grid_step, snap};
+use crate::rows::{Rows, Slot};
 use project::types::AutoPt;
 use project::PPQ;
+use std::sync::Arc;
 
 /// Space above and below the lane's range inside a track row.
 pub const BOX_PAD: f32 = 6.0;
@@ -15,22 +17,23 @@ pub const ONLINE: f32 = 5.0;
 /// The picker chip in a track header (from the header's left and the row's top): x, y, w, h.
 pub const PICKER: (f32, f32, f32, f32) = (168.0, 34.0, 84.0, 18.0);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Geo { pub x_beats: f64, pub y_px: f32, pub ppb: f64, pub track_h: f32 }
+#[derive(Clone, Debug, PartialEq)]
+pub struct Geo { pub x_beats: f64, pub y_px: f32, pub ppb: f64, pub rows: Arc<Rows> }
 
 impl Geo {
-    pub fn new(x_beats: f64, y_px: f32, ppb: f64, track_h: f32) -> Geo { Geo { x_beats, y_px, ppb, track_h } }
+    pub fn new(x_beats: f64, y_px: f32, ppb: f64, rows: Arc<Rows>) -> Geo { Geo { x_beats, y_px, ppb, rows } }
     pub fn x_of(&self, tick: f64) -> f32 { ((tick / PPQ - self.x_beats) * self.ppb) as f32 }
     pub fn tick_at(&self, x: f32) -> f64 { ((x as f64 / self.ppb + self.x_beats) * PPQ).max(0.0) }
-    pub fn row_top(&self, ti: usize) -> f32 { ti as f32 * self.track_h - self.y_px }
+    pub fn row_top(&self, ti: usize) -> f32 { self.rows.top(ti) - self.y_px }
+    /// The track whose own row is under `y` (a take lane under it is not its row).
     pub fn row_at(&self, y: f32) -> Option<usize> {
-        let r = ((y + self.y_px) / self.track_h).floor();
-        (y >= 0.0 && r >= 0.0).then_some(r as usize)
+        if y < 0.0 { return None; }
+        match self.rows.at(y + self.y_px) { Some(Slot::Track(t)) => Some(t), Some(Slot::Lane(..)) => None, None => self.rows.track_at(y + self.y_px) }
     }
     /// The lane's range inside row `ti`: (top, bottom) in px.
     pub fn range(&self, ti: usize) -> (f32, f32) {
         let t = self.row_top(ti);
-        (t + BOX_PAD, t + self.track_h - BOX_PAD)
+        (t + BOX_PAD, t + self.rows.track_h() - BOX_PAD)
     }
     pub fn y_of(&self, ti: usize, frac: f64) -> f32 {
         let (top, bottom) = self.range(ti);
@@ -103,7 +106,7 @@ mod tests {
     use super::*;
     fn p(id: &str, tick: f64, v: f64) -> AutoPt { AutoPt { id: id.into(), tick, v, sub: 0 } }
     // ppb 10, no scroll, track height 64: a beat is 10 px, a tick 10/960 px; the lane's range is rows' 6..58.
-    fn g() -> Geo { Geo::new(0.0, 0.0, 10.0, 64.0) }
+    fn g() -> Geo { Geo::new(0.0, 0.0, 10.0, Arc::new(Rows::uniform(4, 64.0))) }
 
     #[test]
     fn mapping() {
@@ -118,7 +121,7 @@ mod tests {
         assert_eq!(g.frac_at(0, -100.0), 1.0);
         assert_eq!(g.row_at(70.0), Some(1));
         assert_eq!(g.row_at(-1.0), None);
-        let s = Geo::new(2.0, 64.0, 10.0, 64.0);
+        let s = Geo::new(2.0, 64.0, 10.0, Arc::new(Rows::uniform(4, 64.0)));
         assert_eq!(s.x_of(960.0 * 2.0), 0.0);
         assert_eq!(s.row_at(0.0), Some(1));
     }
