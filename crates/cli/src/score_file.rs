@@ -25,6 +25,7 @@ fn bar_list(s: &str) -> Result<Vec<i64>> {
         if !ok(a) || b.is_some_and(|b| !ok(b)) { bail!("bars \"{x}\": like 3-21 or 12,18"); }
         let a: i64 = a.parse()?;
         let b: i64 = match b { Some(b) => b.parse()?, None => a };
+        if b < a { bail!("bars \"{x}\": like 3-21 or 12,18"); }
         out.extend(a..=b);
     }
     Ok(out)
@@ -108,7 +109,7 @@ pub fn render_score(o: &mut Open, f: &Value, opts: Opts) -> Result<Vec<String>> 
         if let Some(b) = opt_s(p, "bars") { for x in bar_list(b)? { end_beat = end_beat.max(x as f64 * bar_beats); } }
         if let Some(Value::Object(a)) = p.get("at") { for (k, _) in in_order(a, &opts.keys.keys_at(&["parts", pn, "at"])) { for x in bar_list(k)? { end_beat = end_beat.max(x as f64 * bar_beats); } } }
         for n in as_list(p.get("notes")) { for x in at(n.get("at").unwrap_or(&Value::Null))? { end_beat = end_beat.max(x + opt_f(&n, "length").unwrap_or(1.0)); } }
-        for g in as_list(p.get("generate")) { if let Some(x) = at(g.get("at").unwrap_or(&Value::Null))?.first() { end_beat = end_beat.max(x + opt_f(&g, "bars").unwrap_or(1.0) * bar_beats); } }
+        for g in as_list(p.get("generate")) { if let Some(x) = at(g.get("at").unwrap_or(&Value::Null))?.first() { let bars = opt_f(&g, "bars").or_else(|| { let w = opt_s(&g, "pattern").unwrap_or("").to_lowercase(); all_patterns().into_iter().find(|x| x.name().to_lowercase() == w).map(|x| x.bars()) }).unwrap_or(1.0); end_beat = end_beat.max(x + bars * bar_beats); } }
     }
     for c in &plan.chords { end_beat = end_beat.max(c.0 * bar_beats); }
     let song_bars = (end_beat / bar_beats - 1e-6).ceil();
@@ -229,6 +230,9 @@ pub fn render_score(o: &mut Open, f: &Value, opts: Opts) -> Result<Vec<String>> 
         };
         if opts.replace {
             let old: Vec<String> = o.ed.song().clips.iter().filter(|c| c.span.t == t && c.lane.is_none()).map(|c| c.id.clone()).collect();
+            // Notes locked for agents (piano roll pick 15) stay, as with delete: the score doesn't write over them.
+            let held = crate::ops_core::is_held(o, &old);
+            if !held.is_empty() { bail!("{track}: {} has notes locked for agents, so the score leaves it (--keep writes beside it)", held.join(", ")); }
             if !old.is_empty() { o.ed.soft_delete(&old); }
         }
         let ticks = song_bars * o.ed.song().tempo.as_ref().unwrap().ticks_per_bar_at(0.0);

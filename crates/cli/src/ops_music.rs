@@ -449,7 +449,7 @@ fn pattern(o: &mut Open, a: &Args) -> Result<Out> {
         if !have.contains(c.as_str()) { o.ed.set_song_notes(&format!("{have}{}{c}", if !have.is_empty() && !have.ends_with('\n') { "\n" } else { "" })); }
         let cf = o.dir.join("Credits.txt");
         let text = std::fs::read_to_string(&cf).unwrap_or_default();
-        if !cf.exists() || !text.contains(c.as_str()) { use std::io::Write; std::fs::OpenOptions::new().create(true).append(true).open(&cf)?.write_all(format!("{c}\n").as_bytes())?; }
+        if !crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) && (!cf.exists() || !text.contains(c.as_str())) { use std::io::Write; std::fs::OpenOptions::new().create(true).append(true).open(&cf)?.write_all(format!("{c}\n").as_bytes())?; }
     }
     if !credits.is_empty() { o.ed.commit(); }
     if !with.chords.is_empty() && p.source() == "saved" { out.push("follows the plan's chords".into()); }
