@@ -350,7 +350,7 @@ fn midi(o: &mut Open, a: &Args) -> Result<Out> {
 }
 
 /// midiOps.ts setNotes.
-fn put_notes(o: &mut Open, id: &str, add: &[Value], remove: &[String], clear: bool) -> Result<Vec<String>> {
+pub(crate) fn put_notes(o: &mut Open, id: &str, add: &[Value], remove: &[String], clear: bool) -> Result<Vec<String>> {
     let sg = song(o);
     let Some(c) = sg.clips.iter().find(|c| c.id == id) else { bail!("clip {id} isn't a MIDI clip") };
     let Some(have) = &c.notes else { bail!("clip {id} isn't a MIDI clip") };

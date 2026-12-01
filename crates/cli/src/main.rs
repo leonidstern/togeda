@@ -9,6 +9,8 @@ mod ops_core;
 mod ops_mix;
 mod ops_edit;
 mod ops_midi;
+mod ops_music;
+mod plan;
 mod midi;
 mod project;
 mod util;
@@ -58,7 +60,7 @@ const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [-
 
 fn help_lines() -> Vec<String> {
     let mut l = vec![NEW_LINE.to_string()];
-    l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_midi::OPS4.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
+    l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_midi::OPS4.iter()).chain(ops_music::OPS5.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
     l.push("togeda color <project> <track> <0-11>   a track's color by index (Rust CLI only)".into());
     l.extend([
@@ -201,7 +203,7 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     }
     if cmd == "batch" { return batch(&rest, &agent, as_json, dry, &wrap); }
     let Some(op) = find_op(&cmd) else {
-        if ["alt", "fold", "guide", "schema", "agent-brief", "similar", "sounds", "listen", "taste", "music", "picture", "plugins", "patterns", "library", "watch", "tui", "serve", "bounce", "fx", "process", "warm", "auto", "warp", "send", "score", "plan", "words", "check", "kit", "loop"].contains(&cmd.as_str()) {
+        if ["alt", "fold", "guide", "schema", "agent-brief", "similar", "sounds", "listen", "taste", "music", "picture", "plugins", "patterns", "library", "watch", "tui", "serve", "bounce", "fx", "process", "warm", "auto", "warp", "send", "words", "check", "kit", "loop"].contains(&cmd.as_str()) {
             bail!("togeda {cmd} isn't ported to the Rust CLI yet (see crates/cli/README.md)");
         }
         bail!("no command \"{cmd}\": togeda help");

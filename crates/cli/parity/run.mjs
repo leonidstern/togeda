@@ -331,6 +331,37 @@ const script = [
   S("midi-import", ["midi-import", "{P}", "{P}/out.mid", "--at", "12"], { write: true }),
   S("midi-import", ["midi-import", "{P}", "{P}/out.mid", "--track", "Keys", "--at", "20"], { write: true }),
   S("midi-import", ["midi-import", "{P}", "{P}/nosuch.mid"], { write: true }),
+  // plans: plan, score, brief, time
+  S("plan", ["plan", "{P}"]), S("plan", ["plan", "{P}", "--json"]),
+  S("plan", ["plan", "{P}", "--vibe", "Verse=dark, dry"], { write: true }),
+  S("plan", ["plan", "{P}", "--vibe", "Nope=x"], { write: true }),
+  S("plan", ["plan", "{P}", "--mark", "9=hats in"], { write: true }), S("plan", ["plan", "{P}", "--mark", "3=kick drops"], { write: true }),
+  S("plan", ["plan", "{P}", "--tension", "1=2 5=4 7-8=build 9=peak"], { write: true }),
+  S("plan", ["plan", "{P}", "--tension", "1=12"], { write: true }),
+  S("plan", ["plan", "{P}", "--phrase", "8"], { write: true }), S("plan", ["plan", "{P}", "--phrase", "5"], { write: true }),
+  S("plan", ["plan", "{P}", "--lock", "200-201"], { write: true }), S("plan", ["plan", "{P}", "--lock", "202"], { write: true }), S("plan", ["plan", "{P}", "--lock", "9-2"], { write: true }),
+  S("plan", ["plan", "{P}", "--means", "Dark  Night=5-8"], { write: true }), S("plan", ["plan", "{P}", "--means", "dark"], { write: true }),
+  S("plan", ["plan", "{P}", "--mark", "3="], { write: true }),
+  S("plan", ["plan", "{P}"]), S("plan", ["plan", "{P}", "--json"]),
+  S("brief", ["brief", "{P}"]), S("brief", ["brief", "{P}", "Dark", "techno", "120"], { write: true }),
+  S("brief", ["brief", "{P}", "--add", "Words"], { write: true }), S("brief", ["brief", "{P}", "--add", "dark: less high end, more room"], { write: true }),
+  S("plan", ["plan", "{P}"]),
+  S("score", ["score", "{P}"]), S("score", ["score", "{P}", "--json"], { anyKeyOrder: true }),
+  S("score", ["score", "{P}", "--chords", "F Bb - Am7 C/E", "--energy", "1=3 4-5=build 6=high"], { write: true }),
+  S("score", ["score", "{P}", "--chords", "1=Fmaj9 3=Hm"], { write: true }),
+  S("score", ["score", "{P}", "--cues", "1.75s,0:04.25=land,9s"], { write: true }),
+  S("score", ["score", "{P}", "--add-cues", "4.25 6.5s=hit"], { write: true }),
+  S("score", ["score", "{P}", "--cues", "abc"], { write: true }),
+  S("score", ["score", "{P}", "--cue-track"], { write: true }),
+  S("score", ["score", "{P}", "--json"], { anyKeyOrder: true }), S("plan", ["plan", "{P}"]),
+  S("score", ["score", "{P}", "--clear"], { write: true }),
+  S("time", ["time", "{P}", "insert", "--at", "3", "--bars", "2"], { write: true }),
+  S("time", ["time", "{P}", "insert", "--at", "18.2", "--seconds", "1.5"], { write: true }),
+  S("time", ["time", "{P}", "delete", "--from", "4", "--to", "5.3"], { write: true }),
+  S("time", ["time", "{P}", "delete", "--from", "5", "--to", "4"], { write: true }),
+  S("time", ["time", "{P}", "insert", "--at", "3"], { write: true }),
+  S("time", ["time", "{P}"], { write: true }),
+  S("section", ["section", "{P}", "list"]), S("comments", ["comments", "{P}", "--all"]),
   S("info", ["info", "{P}"]),
   // automation and warp
   S("auto", ["auto", "{P}", "kick"]),
@@ -451,6 +482,9 @@ function compare(step, a, b, dirs, label) {
   let [na, nb] = [norm(a.out, dirs[0]), norm(b.out, dirs[1])];
   // `history` shows 50 lines, and Node's own 50 hold the unnamed commit `midi --loop` leaves (dropped by norm): compare what both show.
   if (step.cmd === "history" && step.args.includes("--all")) { const [la, lb] = [na.trimEnd().split("\n"), nb.trimEnd().split("\n")], k = Math.min(la.length, lb.length); na = la.slice(0, k).join("\n"); nb = lb.slice(0, k).join("\n"); }
+  // anyKeyOrder: a map read back from Loro lists its keys in the order the Loro binding gives them, which differs
+  // between the JS and Rust bindings; agents read the JSON, so only the keys and values must match.
+  if (step.anyKeyOrder && na !== nb) { const canon = (t) => { try { const sort = (v) => Array.isArray(v) ? v.map(sort) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])])) : v; return JSON.stringify(sort(JSON.parse(t))); } catch { return t; } }; [na, nb] = [canon(na), canon(nb)]; }
   if (na !== nb) fails.push(`stdout differs:\n--- node\n${na}\n--- rust\n${nb}`);
   if (a.code !== 0 && !step.args.includes("--json")) {
     const [ea, eb] = [norm(a.err.trim(), dirs[0]), norm(b.err.trim(), dirs[1])];

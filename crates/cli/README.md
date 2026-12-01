@@ -53,8 +53,11 @@ MIDI tools ported: `cc`, `scale`, `transform` (all tools but `feel`, which reads
 `harmony`, `copy-bars`, `midi-import`, `midi-export`, `role`, `alias` (notes are written through
 `Editor::edit_notes_full`, model.ts editNotes: note ids, locks, chance, range and operators kept, every alias written).
 
-Model work only, next in line: `groove`, `match-groove`, `transform … feel`,
-`score`, `plan`, `words`, `check`, `vary`, `pattern`, `tidy`, `time`, `offer`, `selection`, `show`, `watch`, `tui`, `serve`, `guide`,
+Plans ported: `plan` (all of it), `score` (the plan, cues and `--cue-track`; not `--file`, nor `--cues picture`),
+`brief`, `time`. `score --json` lists a stored map's keys in the Rust Loro binding's order, which differs from the JS
+binding's (same keys and values; the harness compares them sorted).
+
+Model work only, next in line: `groove`, `match-groove`, `transform … feel`, `score --file`, `check`, `vary`, `pattern`, `tidy`, `time`, `offer`, `selection`, `show`, `watch`, `tui`, `serve`, `guide`,
 `agent-brief`, `schema`, `alt`, `fold`.
 
 Inside the ported commands:

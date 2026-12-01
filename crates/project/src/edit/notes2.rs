@@ -165,4 +165,32 @@ impl Editor {
         }
         self.commit();
     }
+
+    /// A plain value in the project's meta (`scorePlan`, …): set, or None to remove it. No commit.
+    pub fn set_meta(&mut self, key: &str, v: Option<&serde_json::Value>) {
+        let meta = self.doc.get_map("meta");
+        match v {
+            Some(v) => { meta.insert(key, lv(v)).unwrap(); }
+            None => if meta.get(key).is_some() { meta.delete(key).unwrap(); },
+        }
+        self.touch();
+    }
+    /// A Loro value in the project's meta as given (its map keys in the order given), or None to remove it. No commit.
+    pub fn set_meta_loro(&mut self, key: &str, v: Option<LoroValue>) {
+        let meta = self.doc.get_map("meta");
+        match v {
+            Some(v) => { meta.insert(key, v).unwrap(); }
+            None => if meta.get(key).is_some() { meta.delete(key).unwrap(); },
+        }
+        self.touch();
+    }
+    /// model.ts setNotes: the project's Notes text (at most 20,000 characters). No commit.
+    pub fn set_song_notes(&mut self, next: &str) {
+        let t = self.doc.get_text("notes");
+        if t.to_string() != next {
+            let cut: String = { let u: Vec<u16> = next.encode_utf16().take(20_000).collect(); String::from_utf16_lossy(&u) };
+            let _ = t.update(&cut, Default::default());
+        }
+        self.touch();
+    }
 }
