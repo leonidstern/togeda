@@ -46,8 +46,18 @@ pub fn stamp(file: &Path) -> (f64, i64) {
     }
 }
 
-/// The .togeda of a project: the file itself, or the one in a project folder.
+static ALT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// `--alt <name>`: every command works in that alternative of the project (ops_alt.rs).
+pub fn set_alt(a: Option<String>) { *ALT.lock().unwrap() = a; }
+
+/// The .togeda of a project: the file itself, or the one in a project folder; with --alt, that alternative's.
 pub fn song_file_of(path: &str) -> Result<PathBuf> {
+    let file = main_file_of(path)?;
+    let alt = ALT.lock().unwrap().clone();
+    match alt { Some(a) => togeda_project::alt::alt_file(&file, &a), None => Ok(file) }
+}
+/// The .togeda of a project: the file itself, or the one in a project folder.
+pub fn main_file_of(path: &str) -> Result<PathBuf> {
     let p = resolve(path);
     if p.to_string_lossy().ends_with(".togeda") { return Ok(p); }
     if p.is_dir() {

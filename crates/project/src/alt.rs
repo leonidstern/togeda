@@ -1,0 +1,387 @@
+//! Alternatives and look-alikes (web/scripts/headless/alternatives.ts, web/src/arrange/lookAlikes.ts): a variant of a
+//! project lives inside its folder, `<Project>/Alternatives/<Name>/<Name>.togeda` with a `.togeda-alt.json` note and its
+//! own Backups, sharing the project's Audio Files, Bounced Files and Picture (the app's layout, SongFolders.h).
+use crate::file::{read_parts, write_parts, Parts};
+use anyhow::{anyhow, bail, Result};
+use std::{collections::HashSet, fs, path::{Path, PathBuf}};
+
+fn base(p: &Path) -> String { p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() }
+fn is_dir(p: &Path) -> bool { fs::metadata(p).is_ok_and(|m| m.is_dir()) }
+/// `readdirSync`: libuv sorts the names (byte order).
+pub fn ls(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(dir).map(|r| r.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
+    v.sort();
+    v
+}
+fn js_space(c: char) -> bool { c.is_whitespace() || c == '\u{feff}' }
+
+#[derive(Clone, Debug)]
+pub struct AltNote { pub project: String, pub alt_of: String, pub name: String }
+
+/// A file or folder name, as the app makes them (SongFolders safeName): no / \ : or control characters, trimmed, 100 bytes at most.
+pub fn safe_name(name: &str, fallback: &str) -> String {
+    let s: String = name.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '\0'..='\u{1f}' | '\u{7f}') { ' ' } else { c }).collect();
+    let mut s: String = s.trim_matches(|c: char| js_space(c) || c == '.').to_string();
+    while s.len() > 100 { s.pop(); }
+    let s = s.trim_end_matches(|c: char| js_space(c) || c == '.');
+    if s.is_empty() { fallback.to_string() } else { s.to_string() }
+}
+
+pub fn note_of(dir: &Path) -> Option<AltNote> {
+    let f = dir.join(".togeda-alt.json");
+    let m = fs::symlink_metadata(&f).ok()?;
+    if m.file_type().is_symlink() || fs::metadata(&f).ok()?.len() > 4096 { return None; }
+    let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(&f).ok()?).ok()?;
+    let g = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
+    Some(AltNote { project: g("project")?, alt_of: g("altOf")?, name: g("name")? })
+}
+pub fn write_note(dir: &Path, n: &AltNote) -> Result<()> {
+    let q = |s: &str| serde_json::to_string(s).unwrap_or_default();
+    fs::write(dir.join(".togeda-alt.json"), format!("{{\n  \"project\": {},\n  \"altOf\": {},\n  \"name\": {}\n}}", q(&n.project), q(&n.alt_of), q(&n.name)))?;
+    Ok(())
+}
+
+/// The project folder an alternative's folder is in, else the folder itself.
+pub fn main_dir_of(dir: &Path) -> PathBuf {
+    match dir.parent() { Some(p) if base(p) == "Alternatives" => p.parent().map(Path::to_path_buf).unwrap_or_else(|| dir.to_path_buf()), _ => dir.to_path_buf() }
+}
+
+pub struct Alt { pub name: String, pub dir: PathBuf, pub file: PathBuf, pub note: Option<AltNote>, pub at: f64 }
+
+/// A project's alternatives: name, folder, file and ids, oldest first.
+pub fn alternatives_in(main: &Path) -> Vec<Alt> {
+    let root = main.join("Alternatives");
+    if !root.exists() { return vec![]; }
+    let mut out: Vec<Alt> = vec![];
+    for n in ls(&root) {
+        let dir = root.join(&n);
+        if n.starts_with('.') || !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) { continue; }
+        let note = note_of(&dir);
+        let files: Vec<String> = ls(&dir).into_iter().filter(|f| f.ends_with(".togeda") && !f.starts_with('.')).collect();
+        let own = format!("{n}.togeda");
+        let file = dir.join(files.iter().find(|f| **f == own).or(files.first()).cloned().unwrap_or(own));
+        if !file.exists() { continue; }
+        let at = fs::metadata(&file).ok().and_then(|m| m.created().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_nanos() as f64 / 1e6);
+        out.push(Alt { name: note.as_ref().map_or(n.clone(), |x| x.name.clone()), dir, file, note, at });
+    }
+    out.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal));
+    out
+}
+
+pub fn main_file_in(dir: &Path) -> Result<PathBuf> {
+    let f: Vec<String> = ls(dir).into_iter().filter(|n| n.ends_with(".togeda") && !n.starts_with('.')).collect();
+    let own = format!("{}.togeda", base(dir));
+    match f.iter().find(|n| **n == own).or(f.first()) { Some(n) => Ok(dir.join(n)), None => bail!("no project in {}", dir.display()) }
+}
+
+/// --alt <name>: that alternative's .togeda, by its name or folder name (any case).
+pub fn alt_file(main_file: &Path, name: &str) -> Result<PathBuf> {
+    let main = main_dir_of(main_file.parent().unwrap_or(Path::new("")));
+    let want = name.trim().to_lowercase();
+    if want == "main" { return main_file_in(&main); }
+    let all = alternatives_in(&main);
+    let hit = all.iter().find(|a| a.name.to_lowercase() == want).or_else(|| all.iter().find(|a| base(&a.dir).to_lowercase() == want));
+    match hit {
+        Some(h) => Ok(h.file.clone()),
+        None => bail!("no alternative \"{name}\" in {}{}", base(&main), if all.is_empty() { " (it has none: togeda alt <project> new \"<name>\" makes one)".to_string() } else { format!(" (it has: {})", all.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ")) }),
+    }
+}
+
+/// A name no alternative of the project has ("Claude cut 2"), "Main" never.
+pub fn free_name(main: &Path, want: &str) -> String {
+    let mut taken: HashSet<String> = alternatives_in(main).iter().flat_map(|a| [a.name.to_lowercase(), base(&a.dir).to_lowercase()]).collect();
+    taken.insert("main".into());
+    let b = safe_name(want, "Alternative");
+    let mut name = b.clone();
+    let mut n = 2;
+    while taken.contains(&name.to_lowercase()) || main.join("Alternatives").join(&name).exists() { name = format!("{b} {n}"); n += 1; }
+    name
+}
+
+fn project_id_of(file: &Path) -> Option<String> { read_parts(file).ok().and_then(|p| p.project) }
+fn uuid() -> String {
+    let mut b = [0u8; 16];
+    getrandom::getrandom(&mut b).expect("random");
+    b[6] = b[6] & 0x0f | 0x40;
+    b[8] = b[8] & 0x3f | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+fn no_id(main: &Path) -> anyhow::Error { anyhow!("{} has no project id (an old .togeda): open it in Togeda once, then try again", base(main)) }
+fn now_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64) }
+
+/// togeda alt <project> new "<name>": the project as it is now (the Main, or the alternative `from_file`) as a new
+/// alternative with its history and comments; its versions start empty. Returns its name and file.
+pub fn new_alternative(from_file: &Path, want: &str) -> Result<(String, PathBuf)> {
+    let from_dir = from_file.parent().unwrap_or(Path::new("")).to_path_buf();
+    let main = main_dir_of(&from_dir);
+    let main_id = match note_of(&from_dir) { Some(n) => Some(n.alt_of), None => project_id_of(&main_file_in(&main)?) };
+    let Some(main_id) = main_id.filter(|s| !s.is_empty()) else { return Err(no_id(&main)) };
+    let parts = read_parts(from_file)?;
+    let name = free_name(&main, want);
+    let dir = main.join("Alternatives").join(&name);
+    fs::create_dir_all(dir.join("Backups"))?;
+    let id = uuid();
+    let doc = loro::LoroDoc::new();
+    doc.import(&parts.song).map_err(|e| anyhow!("song.loro: {e}"))?;
+    let file = dir.join(format!("{name}.togeda"));
+    let song = doc.export(loro::ExportMode::Snapshot).map_err(|e| anyhow!("export: {e}"))?;
+    let part = PathBuf::from(format!("{}.part", file.display()));
+    write_parts(&part, &Parts { project: Some(id.clone()), name: Some(name.clone()), song, comments: parts.comments, plugins: parts.plugins, versions: vec![] }, now_ms())?;
+    fs::rename(&part, &file)?;
+    write_note(&dir, &AltNote { project: id, alt_of: main_id, name: name.clone() })?;
+    Ok((name, file))
+}
+
+/// togeda alt <project> rename "<old>" "<new>": its folder and file take the new name. `open`: the Togeda window has the folder open.
+pub fn rename_alternative(main_file: &Path, from: &str, to: &str, open: &dyn Fn(&Path) -> bool) -> Result<String> {
+    let file = alt_file(main_file, from)?;
+    let dir = file.parent().unwrap_or(Path::new("")).to_path_buf();
+    let main = main_dir_of(&dir);
+    if open(&dir) { bail!("Togeda has that alternative open: rename it there (its name in the toolbar › Rename Alternative…)"); }
+    let note = note_of(&dir);
+    let name = free_name(&main, to);
+    let nd = main.join("Alternatives").join(&name);
+    fs::rename(&file, dir.join(format!("{name}.togeda")))?;
+    fs::rename(&dir, &nd)?;
+    if let Some(n) = note { write_note(&nd, &AltNote { name: name.clone(), ..n })?; }
+    Ok(name)
+}
+
+pub fn hash_file(p: &Path) -> Result<String> { Ok(crate::audio::sha256_hex(&fs::read(p)?)) }
+
+/// A path no file has: "<name> 2.wav" when "<name>.wav" is there.
+fn free_path(dir: &Path, name: &str) -> PathBuf {
+    let (stem, ext) = match name.rfind('.') { Some(d) if d > 0 => (&name[..d], &name[d..]), _ => (name, "") };
+    let mut p = dir.join(name);
+    let mut n = 2;
+    while p.exists() { p = dir.join(format!("{stem} {n}{ext}")); n += 1; }
+    p
+}
+/// Into the Trash (the Mac's, else a .Trash beside the projects), never deleted.
+fn to_trash(path: &Path) -> Result<PathBuf> {
+    let bin = if cfg!(target_os = "macos") { PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".Trash") } else { path.parent().unwrap_or(Path::new("")).join(".Trash") };
+    fs::create_dir_all(&bin)?;
+    let to = free_path(&bin, &base(path));
+    fs::rename(path, &to)?;
+    Ok(to)
+}
+
+pub struct FoldStep { pub from: PathBuf, pub name: String, pub project: Option<String>, pub moved: usize, pub same: usize, pub bounced: usize, pub picture: usize, pub alts: usize, pub trash: String }
+
+fn files_in(dir: &Path) -> Vec<String> { if !dir.exists() { return vec![]; } ls(dir).into_iter().filter(|n| !n.starts_with('.') && dir.join(n).is_file()).collect() }
+fn visible(dir: &Path) -> Vec<String> { if !dir.exists() { return vec![]; } ls(dir).into_iter().filter(|n| !n.starts_with('.')).collect() }
+
+/// togeda fold <main> <other>… [--dry]: each other project becomes an alternative of the main, as the app's Combine
+/// into One Project does (SongFolders::fold): its song file and Backups into Alternatives/<name>/, its sounds into the
+/// main's Audio Files (the same sound once), Bounced Files into Bounced Files/<name>/, Picture into Picture, its own
+/// alternatives along; what's left of its folder goes to the Trash. `dry` reads and says, moves nothing.
+pub fn fold(main_path: &Path, others: &[PathBuf], dry: bool, open: &dyn Fn(&Path) -> bool) -> Result<Vec<FoldStep>> {
+    let from = if is_dir(main_path) { main_path.to_path_buf() } else { main_path.parent().unwrap_or(Path::new("")).to_path_buf() };
+    let main_file = main_file_in(&main_dir_of(&from))?;
+    let main = main_file.parent().unwrap_or(Path::new("")).to_path_buf();
+    let main_parts = read_parts(&main_file)?;
+    let Some(main_id) = main_parts.project.clone() else { return Err(no_id(&main)) };
+    if open(&main) { bail!("Togeda has {} open: close it there (or open another project), then fold", base(&main)); }
+    let dirs: Vec<PathBuf> = others.iter().map(|p| { let d = if is_dir(p) { p.clone() } else { p.parent().unwrap_or(Path::new("")).to_path_buf() }; if main_dir_of(&d) == d { d } else { PathBuf::new() } }).collect();
+    for (i, d) in dirs.iter().enumerate() {
+        if d.as_os_str().is_empty() { bail!("{} is an alternative already: fold takes projects with folders of their own", others[i].display()); }
+        if *d == main { bail!("{} is the main project itself", others[i].display()); }
+        if open(d) { bail!("Togeda has {} open: open another project there, then fold", base(d)); }
+    }
+    // Names: what follows the main's name ("labit kinetic v4 plain" → "v4 plain"), else the whole name.
+    let main_name = main_parts.name.clone().unwrap_or_else(|| base(&main));
+    let mut items = vec![Item { id: main.display().to_string(), name: main_name.clone(), at: 0.0 }];
+    items.extend(dirs.iter().enumerate().map(|(i, d)| Item { id: d.display().to_string(), name: base(d), at: (i + 1) as f64 }));
+    let fam = look_alikes(&items).into_iter().find(|f| f.main == 0 || f.others.contains(&0)).map(|f| f.family).unwrap_or_default();
+    let mut main_hashes: std::collections::HashMap<String, String> = Default::default();
+    let audio_dir = main.join("Audio Files");
+    for n in files_in(&audio_dir) { main_hashes.insert(hash_file(&audio_dir.join(&n))?, n); }
+    let mut steps = vec![];
+    let mut planned: HashSet<String> = HashSet::new();
+    for d in &dirs {
+        let file = main_file_in(d)?;
+        let parts = read_parts(&file)?;
+        let pname = parts.name.clone();
+        let suffix = suffix_name(pname.as_deref().unwrap_or(&base(d)), &main_name, &fam);
+        let mut name = free_name(&main, &if !suffix.is_empty() { suffix } else { pname.clone().filter(|x| !x.is_empty()).unwrap_or_else(|| base(d)) });
+        let mut n = 2;
+        while planned.contains(&name.to_lowercase()) { name = format!("{} {n}", strip_num(&name)); n += 1; }
+        planned.insert(name.to_lowercase());
+        let mut step = FoldStep { from: d.clone(), name: name.clone(), project: parts.project.clone(), moved: 0, same: 0, bounced: 0, picture: 0, alts: alternatives_in(d).len(), trash: String::new() };
+        let audio = d.join("Audio Files");
+        let sounds = files_in(&audio);
+        let (bounced, picture) = (d.join("Bounced Files"), d.join("Picture"));
+        step.bounced = visible(&bounced).len();
+        step.picture = visible(&picture).len();
+        if dry {
+            for n in &sounds { let h = hash_file(&audio.join(n))?; if let std::collections::hash_map::Entry::Vacant(e) = main_hashes.entry(h) { step.moved += 1; e.insert(n.clone()); } else { step.same += 1 } }
+            steps.push(step);
+            continue;
+        }
+        let Some(pid) = parts.project.clone() else { bail!("{} has no project id (an old .togeda): open it in Togeda once, then fold", base(d)) };
+        let alt = main.join("Alternatives").join(&name);
+        fs::create_dir_all(&alt)?;
+        fs::rename(&file, alt.join(format!("{name}.togeda")))?;
+        if d.join("Backups").exists() { fs::rename(d.join("Backups"), alt.join("Backups"))?; } else { fs::create_dir(alt.join("Backups"))?; }
+        write_note(&alt, &AltNote { project: pid, alt_of: main_id.clone(), name: name.clone() })?;
+        fs::create_dir_all(&audio_dir)?;
+        for n in &sounds {
+            let p = audio.join(n);
+            let h = hash_file(&p)?;
+            if main_hashes.contains_key(&h) { step.same += 1; continue; }
+            let to = free_path(&audio_dir, n);
+            fs::rename(&p, &to)?;
+            main_hashes.insert(h, base(&to));
+            step.moved += 1;
+        }
+        if step.bounced > 0 {
+            let to = main.join("Bounced Files").join(&name);
+            fs::create_dir_all(&to)?;
+            for n in visible(&bounced) { fs::rename(bounced.join(&n), free_path(&to, &n))?; }
+        }
+        if step.picture > 0 {
+            fs::create_dir_all(main.join("Picture"))?;
+            for n in visible(&picture) { fs::rename(picture.join(&n), free_path(&main.join("Picture"), &n))?; }
+        }
+        // Its own alternatives: the main's now.
+        for a in alternatives_in(d) {
+            let an = free_name(&main, &a.name);
+            let to = main.join("Alternatives").join(&an);
+            fs::rename(&a.dir, &to)?;
+            if base(&a.file) != format!("{an}.togeda") { fs::rename(to.join(base(&a.file)), to.join(format!("{an}.togeda")))?; }
+            let project = a.note.as_ref().map(|x| x.project.clone()).or_else(|| project_id_of(&to.join(format!("{an}.togeda")))).unwrap_or_else(uuid);
+            write_note(&to, &AltNote { project, alt_of: main_id.clone(), name: an })?;
+        }
+        step.trash = to_trash(d)?.display().to_string();
+        steps.push(step);
+    }
+    Ok(steps)
+}
+/// `name.replace(/ \d+$/, "")`.
+fn strip_num(name: &str) -> String {
+    let t = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    if t.len() < name.len() && t.ends_with(' ') { t[..t.len() - 1].to_string() } else { name.to_string() }
+}
+
+/// One line a project folded, for the CLI.
+pub fn fold_line(s: &FoldStep, dry: bool) -> String {
+    let pl = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
+    let mut bits = vec![format!("{} {}", pl(s.moved, "sound"), if dry { "to move" } else { "moved" })];
+    if s.same > 0 { bits.push(format!("{} already there", s.same)); }
+    if s.bounced > 0 { bits.push(pl(s.bounced, "bounce")); }
+    if s.picture > 0 { bits.push(pl(s.picture, "picture file")); }
+    if s.alts > 0 { bits.push(format!("{} along", pl(s.alts, "alternative"))); }
+    format!("{} → alternative \"{}\" ({}){}", base(&s.from), s.name, bits.join(", "), if dry { "" } else { "; the rest of its folder is in the Trash" })
+}
+
+/// togeda new: a name that starts like an existing project's ("labit kinetic v4") is a variant, not a new project.
+pub fn look_alike_of(dir: &Path, name: &str) -> Option<String> {
+    let parent = dir.parent()?;
+    if !parent.exists() { return None; }
+    let mut list: Vec<Item> = vec![];
+    for n in ls(parent) {
+        let p = parent.join(&n);
+        if n.starts_with('.') || !fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) || p == dir { continue; }
+        if !ls(&p).iter().any(|f| f.ends_with(".togeda")) { continue; }
+        list.push(Item { id: n.clone(), name: n, at: list.len() as f64 });
+    }
+    let k = list.len();
+    list.push(Item { id: "\0new".into(), name: name.to_string(), at: k as f64 });
+    let fam = look_alikes(&list).into_iter().find(|f| f.main == k || f.others.contains(&k))?;
+    if fam.main == k { fam.others.first().map(|i| list[*i].name.clone()) } else { Some(list[fam.main].name.clone()) }
+}
+
+// ---------- look-alikes (lookAlikes.ts) ----------
+
+pub struct Item { pub id: String, pub name: String, pub at: f64 }
+pub struct Family { pub main: usize, pub others: Vec<usize>, pub family: String }
+
+fn u16len(s: &str) -> usize { s.encode_utf16().count() }
+fn u16slice(s: &str, a: usize, b: Option<usize>) -> String { let u: Vec<u16> = s.encode_utf16().collect(); let b = b.unwrap_or(u.len()).min(u.len()); String::from_utf16_lossy(&u[a.min(b)..b]) }
+
+/// An alternative's name from a copy's: what follows the Main's name ("07 Heart Coherence (Claude cut)" → "Claude cut"),
+/// else what follows the family's shared start, else the whole name.
+pub fn suffix_name(name: &str, main: &str, family: &str) -> String {
+    let n = name.trim_matches(js_space);
+    let after = |start: &str| -> String {
+        let m = start.trim_matches(js_space);
+        let ml = u16len(m);
+        if m.is_empty() || u16len(n) <= ml || u16slice(&n.to_lowercase(), 0, Some(ml)) != m.to_lowercase() { return String::new(); }
+        if !u16slice(n, ml, Some(ml + 1)).chars().next().is_some_and(|c| js_space(c) || c == '(') { return String::new(); }
+        let mut t = u16slice(n, ml, None).trim_matches(js_space).to_string();
+        if let Some(c) = t.chars().next() { if matches!(c, '-' | '–' | '·' | ':') { t = t[c.len_utf8()..].trim_start_matches(js_space).to_string(); } }
+        if t.len() >= 2 && t.starts_with('(') && t.ends_with(')') { t = t[1..t.len() - 1].to_string(); }
+        t.trim_matches(js_space).to_string()
+    };
+    let a = after(main);
+    if !a.is_empty() { return a; }
+    let b = after(family);
+    if !b.is_empty() { b } else { n.to_string() }
+}
+
+fn key(n: &str) -> String { n.to_lowercase().split(js_space).filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ") }
+/// `/\s+(v?\d+[a-z]?|[a-z]?\d+|copy|plain|test)$/i`: where the whitespace run before a trailing token starts.
+fn tail_token(k: &str) -> Option<usize> {
+    let ts = k.char_indices().rev().find(|(_, c)| js_space(*c)).map(|(i, c)| i + c.len_utf8())?;
+    let tok = &k[ts..];
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let dl = |s: &str| digits(s) || (s.len() > 1 && s.as_bytes()[s.len() - 1].is_ascii_alphabetic() && digits(&s[..s.len() - 1]));
+    let ok = dl(tok) || tok.strip_prefix(['v', 'V']).is_some_and(dl) || (tok.len() > 1 && tok.as_bytes()[0].is_ascii_alphabetic() && digits(&tok[1..]))
+        || ["copy", "plain", "test"].iter().any(|w| tok.eq_ignore_ascii_case(w));
+    if !ok { return None; }
+    Some(k[..ts].trim_end_matches(js_space).len())
+}
+fn stem(n: &str) -> String {
+    let (mut k, mut was) = (key(n), String::new());
+    while k != was {
+        was = k.clone();
+        // `\s*\([^)]*\)$` off
+        if k.ends_with(')') {
+            let inner = &k[..k.len() - 1];
+            let from = inner.rfind(')').map_or(0, |i| i + 1);
+            if let Some(p) = inner[from..].find('(') { k = k[..from + p].trim_end_matches(js_space).to_string(); }
+        }
+        if let Some(p) = tail_token(&k) { k = k[..p].to_string(); }
+        k = k.trim_matches(js_space).to_string();
+    }
+    if k.is_empty() { key(n) } else { k }
+}
+
+/// Projects whose names say they are copies of one another ("Windhover v4c", "Windhover v5b", "Windhover test 2"): a
+/// project whose name starts with another's whole name is in that one's family; the rest group by the name without its
+/// trailing numbers, versions, "(…)", "copy", "plain" or "test". The Main is the one named as the family, else the
+/// shortest name, else the newest.
+pub fn look_alikes(list: &[Item]) -> Vec<Family> {
+    let owner_of = |p: usize| -> Option<usize> {
+        let kp = key(&list[p].name);
+        let mut c: Vec<usize> = (0..list.len()).filter(|&q| { let kq = key(&list[q].name); q != p && kq != kp && (kp.starts_with(&format!("{kq} ")) || kp.starts_with(&format!("{kq} ("))) }).collect();
+        c.sort_by_key(|&q| u16len(&list[q].name));
+        c.first().copied()
+    };
+    fn fam_key(p: usize, list: &[Item], owner_of: &dyn Fn(usize) -> Option<usize>, memo: &mut Vec<Option<String>>) -> String {
+        if let Some(k) = &memo[p] { return k.clone(); }
+        let k = match owner_of(p) { Some(o) => fam_key(o, list, owner_of, memo), None => stem(&list[p].name) };
+        memo[p] = Some(k.clone());
+        k
+    }
+    let mut memo = vec![None; list.len()];
+    let mut groups: Vec<(String, Vec<usize>)> = vec![];
+    for p in 0..list.len() {
+        let k = fam_key(p, list, &owner_of, &mut memo);
+        match groups.iter_mut().find(|g| g.0 == k) { Some(g) => g.1.push(p), None => groups.push((k, vec![p])) }
+    }
+    let mut out: Vec<Family> = vec![];
+    for (k, ps) in groups {
+        if ps.len() < 2 { continue; }
+        let main = ps.iter().copied().find(|&p| key(&list[p].name) == k).unwrap_or_else(|| {
+            let mut s = ps.clone();
+            s.sort_by(|&a, &b| u16len(&list[a].name).cmp(&u16len(&list[b].name)).then(list[b].at.partial_cmp(&list[a].at).unwrap_or(std::cmp::Ordering::Equal)));
+            s[0]
+        });
+        let family = u16slice(list[ps[0]].name.trim_matches(js_space), 0, Some(u16len(&k)));
+        out.push(Family { main, others: ps.iter().copied().filter(|&p| p != main).collect(), family });
+    }
+    out.sort_by_key(|f| std::cmp::Reverse(f.others.len()));
+    out
+}

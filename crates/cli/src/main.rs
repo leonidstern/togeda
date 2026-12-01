@@ -7,6 +7,7 @@ mod frames;
 mod hist;
 mod hits;
 mod json;
+mod ops_alt;
 mod ops_core;
 mod ops_mix;
 mod ops_edit;
@@ -59,6 +60,8 @@ const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [-
 
 fn help_lines() -> Vec<String> {
     let mut l = vec![NEW_LINE.to_string()];
+    l.push(ops_alt::ALT_LINE.into());
+    l.push(ops_alt::FOLD_LINE.into());
     l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_project::OPS_PROJECT.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
     l.push("togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading".into());
@@ -125,7 +128,7 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
     let dir = resolve(a.pos.first().map_or("", |s| s));
     let name = a.str("name").unwrap_or_else(|| basename(&dir));
     if dir.is_dir() && std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().ends_with(".togeda")) { bail!("{} already has a project", dir.display()); }
-    // TODO: the look-alike check ("looks like a variant of ...", --force) and the Togeda app's song-folders.json check.
+    ops_alt::new_checks(&dir, a)?;
     for sub in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(dir.join(sub))?; }
     let doc = loro::LoroDoc::new();
     genesis(&doc, &name)?;
@@ -170,8 +173,8 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
 // ---------- run ----------
 
 fn run(mut argv: Vec<String>) -> Result<String> {
-    if argv.iter().any(|x| x == "--alt") { bail!("--alt <name> (alternatives) isn't ported to the Rust CLI yet"); }
-    if argv.iter().any(|x| x == "--icon") || std::env::var("TOGEDA_AGENT_ICON").is_ok_and(|v| !v.is_empty()) { bail!("--icon isn't ported to the Rust CLI yet"); }
+    ops_alt::take_alt(&mut argv)?;
+    ops_alt::take_links(&mut argv)?;
     let agent = {
         let given = argv.iter().position(|x| x == "--agent").map(|i| { let v = argv.get(i + 1).cloned(); argv.drain(i..(i + 2).min(argv.len())); v });
         let raw = given.flatten().or_else(|| std::env::var("TOGEDA_AGENT").ok()).unwrap_or_else(|| "agent".into());
@@ -182,6 +185,7 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     let as_json = flag("--json");
     let dry = flag("--dry-run");
     JSON_OUT.store(as_json, Ordering::Relaxed);
+    let icon = ops_alt::take_icon(&mut argv)?;
     let Some(cmd) = argv.first().cloned() else { return Ok(help(&[])) };
     let rest: Vec<String> = argv[1..].to_vec();
     let wrap = |v: J, chg: Option<&Vec<Change>>| -> String {
@@ -196,16 +200,18 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     };
     if cmd == "help" { return Ok(help(&rest)); }
     if cmd == "new" { return new_project(&Args::parse(&rest), &agent); }
+    if cmd == "alt" { return ops_alt::alt(&rest, as_json, &wrap); }
+    if cmd == "fold" { return ops_alt::fold_cmd(&rest, as_json, &wrap); }
     if cmd == "__dump" {
         // Hidden, for parity/run.mjs: the project's documents as Loro holds them (song and comments), as JSON.
         let o = open(rest.first().map_or("", |x| x))?;
         let v = serde_json::json!({ "song": serde_json::to_value(o.ed.doc.get_deep_value())?, "comments": o.ed.comments.as_ref().map(|c| serde_json::to_value(c.get_deep_value())).transpose()? });
         return Ok(v.to_string());
     }
-    if cmd == "batch" { return batch(&rest, &agent, as_json, dry, &wrap); }
+    if cmd == "batch" { return batch(&rest, &agent, as_json, dry, &icon, &wrap); }
     if let Some(r) = ops_project::global(&cmd, &rest) { return r; } // (their text is printed as it is, --json and --dry-run or not, as in togeda.ts)
     let Some(op) = find_op(&cmd) else {
-        if ["alt", "fold", "similar", "sounds", "listen", "taste", "music", "picture", "plugins", "patterns", "library", "watch", "tui", "serve", "bounce", "fx", "process", "warm", "auto", "warp", "send", "score", "plan", "words", "check", "kit", "loop"].contains(&cmd.as_str()) {
+        if ["similar", "sounds", "listen", "taste", "music", "picture", "plugins", "patterns", "library", "watch", "tui", "serve", "bounce", "fx", "process", "warm", "auto", "warp", "send", "score", "plan", "words", "check", "kit", "loop"].contains(&cmd.as_str()) {
             bail!("togeda {cmd} isn't ported to the Rust CLI yet (see crates/cli/README.md)");
         }
         bail!("no command \"{cmd}\": togeda help");
@@ -232,6 +238,7 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     let look = if op.write && (dry || as_json) { let sg = o.ed.song(); Some(data(&o, &sg)) } else { None };
     // Bars locked from Claude in the Plan row: a write run that changes them is refused, nothing saved.
     let guard = if op.write { ops_project::lock_guard(&o) } else { None };
+    if op.write { ops_alt::set_icon(&mut o, &agent, &icon); }
     let r = (op.run)(&mut o, &a)?;
     if let Some(g) = guard { g.check(&o)?; }
     o.ed.doc.commit();
@@ -266,7 +273,7 @@ fn words(line: &str) -> Vec<String> {
 }
 
 /// togeda batch <project> [<file> | - | --lines '<line>\n<line>']: many commands, one open and one save.
-fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, wrap: &dyn Fn(J, Option<&Vec<Change>>) -> String) -> Result<String> {
+fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<String>, wrap: &dyn Fn(J, Option<&Vec<Change>>) -> String) -> Result<String> {
     use std::io::Read;
     let mut a = Args::parse(rest);
     if a.pos.is_empty() { bail!("usage: togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']"); }
@@ -303,6 +310,7 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, wrap: &dyn Fn(J
     let _names = o.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&msg); true }));
     o.ed.doc.commit();
     let before = o.ed.doc.oplog_vv();
+    ops_alt::set_icon(&mut o, agent, icon);
     let look = if dry || as_json { let sg = o.ed.song(); Some(data(&o, &sg)) } else { None };
     let mut results: Vec<String> = Vec::new();
     for (i, line) in lines.iter().enumerate() {
