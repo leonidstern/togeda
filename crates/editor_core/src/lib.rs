@@ -7,6 +7,7 @@ pub mod audio;
 pub mod chains;
 pub mod clipprops;
 pub mod commit;
+pub mod loader;
 pub mod looping;
 pub mod overview;
 pub mod pins;
