@@ -184,6 +184,7 @@ pub fn run() -> anyhow::Result<()> {
                         lane_drag: None,
                         rec: None,
                         rec_busy: false,
+                        strip: None,
                         clipboard: Default::default(),
                         play_from: None,
                         ctx_menu: None,

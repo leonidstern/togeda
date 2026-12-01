@@ -331,9 +331,9 @@ impl Client {
     }
     /// Hits ("hits": onsets, in the file's frames at 48 kHz) or levels ("levels": the peak of every 128 frames) of a
     /// project's file, found in the app from its Audio Files (Analyze.cpp; client.ts `analyze`).
-    pub async fn analyze(&self, project: &str, hash: &str, what: &str) -> Result<Analysis> {
+    pub async fn analyze(&self, project: &str, hash: &str, what: &str, ch: Option<i32>) -> Result<Analysis> {
         let (project, hash, what) = (project.to_string(), hash.to_string(), what.to_string());
-        match self.request_within(Duration::from_secs(300), |req| ClientMsg::Analyze { req, project, hash, what, ch: None }).await? {
+        match self.request_within(Duration::from_secs(300), |req| ClientMsg::Analyze { req, project, hash, what, ch }).await? {
             ServerMsg::Analyzed { frames, at, levels, .. } => {
                 let levels = match levels {
                     Some(b) => base64::engine::general_purpose::STANDARD.decode(b.as_bytes()).map_err(|e| Error::Other(format!("levels: {e}")))?

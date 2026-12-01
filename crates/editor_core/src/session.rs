@@ -234,6 +234,8 @@ pub struct Live {
     found: Mutex<HashMap<String, Arc<(Vec<f64>, Vec<f32>)>>>,
     /// This person's loop (beats): sent again in frames whenever the tempo map changes.
     looped: Mutex<crate::looping::Loop>,
+    /// Files' levels of one channel (or all: None) found in the app (`levels`), for Strip Silence.
+    levels: Mutex<HashMap<(String, Option<i32>), Arc<Vec<f32>>>>,
 }
 
 /// The song's tempo map at `rate` frames a second (steady at its tempo when it has none).
@@ -382,6 +384,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         chain_project: (op.id.clone(), op.song.name.clone()),
         last,
         found: Mutex::new(HashMap::new()),
+        levels: Mutex::new(HashMap::new()),
     })
 }
 
@@ -409,8 +412,8 @@ impl Live {
                 let a = match kept {
                     Some(a) => a,
                     None => {
-                        let hits = me.client.analyze(&me.project, &h, "hits").await.with_context(|| format!("hits of {h}"))?;
-                        let levels = me.client.analyze(&me.project, &h, "levels").await.with_context(|| format!("levels of {h}"))?;
+                        let hits = me.client.analyze(&me.project, &h, "hits", None).await.with_context(|| format!("hits of {h}"))?;
+                        let levels = me.client.analyze(&me.project, &h, "levels", None).await.with_context(|| format!("levels of {h}"))?;
                         let a = Arc::new((hits.at, levels.levels));
                         me.found.lock().unwrap().insert(h.clone(), a.clone());
                         a
@@ -420,6 +423,28 @@ impl Live {
             }
             Ok(out)
         }).await.map_err(|e| anyhow!("analysis stopped: {e}"))?
+    }
+    /// The level of every `cutting::LEVEL_BLOCK` frames of these files (one channel, or all), found in the app once.
+    pub async fn levels(self: Arc<Self>, files: Vec<(String, Option<i32>)>) -> Result<HashMap<(String, Option<i32>), Arc<Vec<f32>>>> {
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            let mut out = HashMap::new();
+            for k in files {
+                let kept = me.levels.lock().unwrap().get(&k).cloned()
+                    .or_else(|| if k.1.is_none() { me.found.lock().unwrap().get(&k.0).map(|a| Arc::new(a.1.clone())) } else { None });
+                let lv = match kept {
+                    Some(lv) => lv,
+                    None => {
+                        let a = me.client.analyze(&me.project, &k.0, "levels", k.1).await.with_context(|| format!("levels of {}", k.0))?;
+                        let lv = Arc::new(a.levels);
+                        me.levels.lock().unwrap().insert(k.clone(), lv.clone());
+                        lv
+                    }
+                };
+                out.insert(k, lv);
+            }
+            Ok(out)
+        }).await.map_err(|e| anyhow!("levels stopped: {e}"))?
     }
     /// Starts a take from `from` (`track_index`: a track's place in the snapshot, for a take from its output).
     pub async fn record_start(self: Arc<Self>, from: crate::record::Source, track_index: Option<i32>) -> Result<()> {
