@@ -18,10 +18,12 @@ pub struct Prefs {
     /// The lanes under the roll, top to bottom (at most two).
     pub lanes: Vec<Shown>,
     pub snap_key: bool,
+    /// Expand (Option+Shift+E, pick 72): the Clip View takes the tracks' room.
+    pub expanded: bool,
 }
 
 impl Default for Prefs {
-    fn default() -> Self { Prefs { row: ROW_DEFAULT, lane_h: LANE_DEFAULT, fold: Fold::All, grid: "16".into(), lanes: vec![Shown::Note(Lane::Velocity)], snap_key: false } }
+    fn default() -> Self { Prefs { row: ROW_DEFAULT, lane_h: LANE_DEFAULT, fold: Fold::All, grid: "16".into(), lanes: vec![Shown::Note(Lane::Velocity)], snap_key: false, expanded: false } }
 }
 
 fn fold_name(f: Fold) -> &'static str { match f { Fold::All => "all", Fold::Notes => "notes", Fold::Scale => "scale" } }
@@ -43,11 +45,12 @@ impl Prefs {
                 None => d.lanes,
             },
             snap_key: v.get("snapKey").and_then(Value::as_bool).unwrap_or(false),
+            expanded: v.get("expanded").and_then(Value::as_bool).unwrap_or(false),
         }
     }
     pub fn to_json(&self) -> String {
         json!({ "row": self.row, "laneH": self.lane_h, "fold": fold_name(self.fold), "grid": self.grid,
-                "lanes": self.lanes.iter().map(Shown::id).collect::<Vec<_>>(), "snapKey": self.snap_key })
+                "lanes": self.lanes.iter().map(Shown::id).collect::<Vec<_>>(), "snapKey": self.snap_key, "expanded": self.expanded })
         .to_string()
     }
     /// `…/Togeda/roll.json` in the person's config folder.
@@ -78,7 +81,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_clamps() {
-        let p = Prefs { row: 18.0, lane_h: 80.0, fold: Fold::Notes, grid: "8".into(), lanes: vec![Shown::Note(Lane::Chance), Shown::Cc("pb".into())], snap_key: true };
+        let p = Prefs { row: 18.0, lane_h: 80.0, fold: Fold::Notes, grid: "8".into(), lanes: vec![Shown::Note(Lane::Chance), Shown::Cc("pb".into())], snap_key: true, expanded: true };
         assert_eq!(Prefs::parse(&p.to_json()), p);
         // out of range values fall back to the defaults, a row height to the range
         let bad = Prefs::parse(r#"{"row": 99, "laneH": 3, "fold": "x", "grid": "7", "lane": 4}"#);

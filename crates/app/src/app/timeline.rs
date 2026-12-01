@@ -832,6 +832,11 @@ impl Timeline {
     /// The track whose own row is under a canvas y (a take lane is not).
     pub(super) fn track_row(&self, y: f32) -> Option<usize> { match self.slot_at(y)? { Slot::Track(t) => Some(t), Slot::Lane(..) => None } }
     /// A track row's top in the canvas.
+    /// Scrolls the track's top (its name) to the strip's top: Expand leaves a short strip, often without the open clip's track.
+    pub(super) fn show_track(&mut self, id: &str) {
+        let Some(ti) = self.data.project.tracks.iter().position(|t| t.id == id) else { return };
+        self.view.y_px = self.data.rows.top(ti).min((self.total_h() - self.data.rows.track_h()).max(0.0)).max(0.0);
+    }
     pub(super) fn row_top(&self, ti: usize) -> f32 { RULER_H + self.data.rows.top(ti) - self.view.y_px }
     pub(super) fn geo(&self) -> lanes::Geo { lanes::Geo::new(self.view.x_beats, self.view.y_px, self.view.ppb, self.data.rows.clone()) }
     /// `h` is the canvas's height (ruler included).

@@ -170,6 +170,9 @@ impl RollView {
     fn data(&self, cx: &gpui::App) -> Option<ClipData> { clip_data(&self.doc.read(cx).song, self.clip.as_deref()?) }
     fn step(&self) -> f64 { grid_ticks(&self.prefs.grid) }
     fn keep(&self) { self.prefs.save(); }
+    /// Expand: the shell gives the Clip View the tracks' room while this is on.
+    pub fn expanded(&self) -> bool { self.prefs.expanded }
+    pub fn toggle_expanded(&mut self, cx: &mut Context<Self>) { self.prefs.expanded = !self.prefs.expanded; self.keep(); cx.notify(); }
 
     /// The geometry of a frame `w` x `h` px for this clip, fitting the view the first time.
     fn geom(&self, d: &ClipData, w: f32, h: f32) -> Geom {
@@ -683,6 +686,9 @@ impl RollView {
         let sel_n = self.sel.len();
         let me2 = me.clone();
         let me3 = me.clone();
+        let me4 = me.clone();
+        let expanded = self.prefs.expanded;
+        let expand_key = crate::commands::key_label("Expand Clip View").unwrap_or_default();
         div()
             .flex()
             .flex_none()
@@ -709,6 +715,15 @@ impl RollView {
             .child(Push::new("roll-quantize", "Quantize").on_click(move |_, _, cx| { let _ = me3.update(cx, |t, cx| { t.quantize(cx); cx.notify(); }); }))
             .child(div().flex_1())
             .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(if sel_n > 0 { format!("{info} · {sel_n} selected") } else { info }))
+            .child(
+                Push::new("roll-expand", format!("{} {expand_key}", if expanded { "Collapse" } else { "Expand" }))
+                    .tone(if expanded { Tone::Main } else { Tone::Plain })
+                    .on_click(move |_, window, cx| {
+                        // The window's command, so the shell also scrolls the strip to the clip's track; alone, just the setting.
+                        if window.is_action_available(&crate::commands::ExpandClipView, cx) { window.dispatch_action(Box::new(crate::commands::ExpandClipView), cx); }
+                        else { let _ = me4.update(cx, |t, cx| t.toggle_expanded(cx)); }
+                    }),
+            )
     }
 }
 
