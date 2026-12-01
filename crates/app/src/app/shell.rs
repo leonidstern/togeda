@@ -49,6 +49,9 @@ pub(super) struct Shell {
     sheet: Option<gpui::AnyView>,
     /// The export the app is rendering: set to stop it.
     export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// A Share sheet closed while Put Online runs: kept so its end still lands (the window moves to a clean copy),
+    /// and shown again, as it is then, by File › Share….
+    share_behind: Option<Entity<crate::panels::share::ShareSheet>>,
     /// When the project began opening, and whether the loader over the window is done.
     pub(super) opened: std::time::Instant,
     loader_done: bool,
@@ -95,9 +98,14 @@ impl Shell {
         cx.set_global(crate::panels::share::SignInLink(Arc::new(move |url| {
             if let Some(l) = shared.live.lock().unwrap().clone() { let _ = l.client.send(&applink::ClientMsg::SignInBack { url }); }
         })));
+        // An online project's window joins its rooms once the app is connected (and again after Put Online).
+        if let Some(d) = &doc {
+            let (tl, sh) = (timeline.clone(), timeline.read(cx).shared.clone());
+            crate::collab::follow(d, move |cx| tl.read(cx).live(), cx, move |_, line| *sh.status.lock().unwrap() = line);
+        }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, info, audio: None, sheet: None, export_cancel: None, opened: std::time::Instant::now(), loader_done: false }
+        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, info, audio: None, sheet: None, export_cancel: None, share_behind: None, opened: std::time::Instant::now(), loader_done: false }
     }
     /// Audio in the info bar: the Audio menu over the bar's right end, or closes it.
     fn toggle_audio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -128,8 +136,21 @@ impl Shell {
         let on = self.doc.as_ref().is_some_and(|d| d.read(cx).preview.is_some());
         area.when(on, |a| a.child(div().id("preview-guard").absolute().inset_0().block_mouse_except_scroll()))
     }
+    /// Puts away the sheet shown now; a Share sheet whose Put Online still runs is kept (`share_behind`), so its end
+    /// still lands whatever replaced it.
+    fn put_away_sheet(&mut self, cx: &App) {
+        if let Some(old) = self.sheet.take() {
+            if let Ok(s) = old.downcast::<crate::panels::share::ShareSheet>() {
+                if s.read(cx).going() { self.share_behind = Some(s); }
+            }
+        }
+    }
+    fn set_sheet(&mut self, v: gpui::AnyView, cx: &App) {
+        self.put_away_sheet(cx);
+        self.sheet = Some(v);
+    }
     fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sheet = None;
+        self.put_away_sheet(cx);
         window.focus(&self.timeline.read(cx).focus.clone(), cx);
         cx.notify();
     }
@@ -150,7 +171,7 @@ impl Shell {
         let v = cx.new(|cx| AppSettings::new(live, system, cx));
         cx.subscribe_in(&v, window, |this, _, _: &AppSettingsEvent, window, cx| this.close_sheet(window, cx)).detach();
         window.focus(&v.read(cx).focus_handle().clone(), cx);
-        self.sheet = Some(v.into());
+        self.set_sheet(v.into(), cx);
         cx.notify();
     }
     /// File › Project Settings…
@@ -158,7 +179,7 @@ impl Shell {
         let Some(doc) = self.doc.clone() else { return };
         let v = cx.new(|cx| crate::panels::settings::SettingsSheet::new(doc, true, cx));
         cx.subscribe_in(&v, window, |this, _, _: &crate::panels::settings::SettingsEvent, window, cx| this.close_sheet(window, cx)).detach();
-        self.sheet = Some(v.into());
+        self.set_sheet(v.into(), cx);
         cx.notify();
     }
     /// File › Share…: sign in, Put Online and Share, or the online project's people and link (panels/share.rs).
@@ -166,12 +187,26 @@ impl Shell {
         use crate::panels::share::{ShareEvent, ShareSheet};
         let Some(doc) = self.doc.clone() else { return };
         if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
+        if self.sheet.clone().is_some_and(|s| s.downcast::<ShareSheet>().is_ok()) { return; } // already shown
+        // A sheet closed while Put Online ran comes back as it is now: still going, or how it ended (an error too).
+        if let Some(v) = self.share_behind.take() {
+            window.focus(&v.read(cx).focus_handle().clone(), cx);
+            self.set_sheet(v.into(), cx);
+            return cx.notify();
+        }
         let tl = self.timeline.clone();
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
         let v = cx.new(|cx| ShareSheet::new(doc, live, cx));
-        cx.subscribe_in(&v, window, |this, _, _: &ShareEvent, window, cx| this.close_sheet(window, cx)).detach();
+        cx.subscribe_in(&v, window, |this, v, ev: &ShareEvent, window, cx| {
+            // Closing keeps a sheet whose Put Online runs (close_sheet); once it moved the window, it is done.
+            if this.sheet.as_ref().is_some_and(|s| s.entity_id() == v.entity_id()) { this.close_sheet(window, cx); }
+            if let ShareEvent::Moved(placed, online) = ev {
+                if this.share_behind.as_ref().is_some_and(|b| b.entity_id() == v.entity_id()) { this.share_behind = None; }
+                this.moved_to_copy(placed, online, cx);
+            }
+        }).detach();
         window.focus(&v.read(cx).focus_handle().clone(), cx);
-        self.sheet = Some(v.into());
+        self.set_sheet(v.into(), cx);
         cx.notify();
     }
     /// File › Export…: the sheet, then the app renders into Bounced Files with its progress and how it ended.
@@ -184,7 +219,7 @@ impl Shell {
             crate::panels::export::ExportEvent::Cancel => this.close_sheet(window, cx),
             crate::panels::export::ExportEvent::Run(o) => this.run_export(o.clone(), false, window, cx),
         }).detach();
-        self.sheet = Some(v.into());
+        self.set_sheet(v.into(), cx);
         cx.notify();
     }
     /// Measure Loudness… (right-click on selected time or a lane): the mix of the selection, else the whole
@@ -212,7 +247,7 @@ impl Shell {
             StatusEvent::Reveal(t) => if let Some(l) = this.timeline.read(cx).live() { l.reveal(t, false) },
         }).detach();
         window.focus(&status.read(cx).focus_handle().clone(), cx);
-        self.sheet = Some(status.clone().into());
+        self.set_sheet(status.clone().into(), cx);
         cx.notify();
         let Some(live) = live else {
             return status.update(cx, |s, cx| s.set(Status::Failed("Exports are made in the Togeda app, which isn't connected.".into()), cx));

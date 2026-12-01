@@ -286,15 +286,29 @@ tracks have no meter in the timeline header). Main's automation lanes are built 
   with **Choose Files…**); **Include history** puts the project itself online with its named versions. The api
   makes the project, the docs go up through the relay (`crates/sync` `RelayClient`), each audio file is claimed
   (`blobs/check`), sent to the media edge (`sync::Edge`) and completed. A clean copy is noted in the app's state
-  (`togeda.sharedCopies`), so Share opens its people and link from then on.
+  (`togeda.sharedCopies`), so Share opens its people and link from then on. Then the window moves to the copy, as
+  the web does (`crates/editor_core/src/share_copy.rs`, web `shareCopy.ts`): `put_online` hands back the copy's docs
+  (`Online::copy`); `place` writes them as a project beside the original (a folder with the project's folder name,
+  its `.togeda` with the online id, the comments and the audio it plays, made aside and moved in last) and renames
+  the original's folder and file to "<Name> (before sharing)" (the open document follows; a failed step puts back
+  what it moved). The app's projects list (`togeda.localProjects`) then names the original that way with
+  `sharedAs` set and doesn't list the copy. The shell opens the copy like an alternative (`moved_to_copy`) and says
+  "The project is online. This window now has the online copy; “<Name> (before sharing)” stays on this Mac." Without
+  the app shell it says where the copy is.
 - **Online**: Invite by email (Can edit, Can comment) with the project's address and **Copy Link**, the people in
   it, and the project link's mode and address.
 
 The services are the one environment's; `TOGEDA_API_URL`, `TOGEDA_RELAY_URL`, `TOGEDA_MEDIA_URL`,
 `TOGEDA_WEB_ORIGIN`, `TOGEDA_SUPABASE_URL` and `TOGEDA_SUPABASE_KEY` name a local stack, and `TOGEDA_DEV_USER` is
 its sign-in (no browser). Tests use a local fake api and edge and `sync::fake::FakeRelay`, never a real service.
-Not here yet: the editor doesn't keep an online project in step with the relay after it went up, the clean copy
-isn't a second project on this computer, voice notes and plug-in settings don't go up, and uploads run in the editor
+Working together (`crates/app/src/collab.rs`): once the app is connected, a window whose project is online under its
+own id (it went up with its history, or opened as an online project) and that the signed-in person can open joins its
+two rooms, the project's and the comments' (`share::rooms`), on the app connection's runtime. Edits flow both ways
+(a remote one re-reads the song, tells every panel and saves the file), edits from earlier sessions of the window on
+this Mac go up as the person's (`share::own_peers`, web adoptPeers), the status line says "Saved", "Saving 2
+changes…" or "Offline" with who else is here, and Put Online and Share asks the window to check again
+(`collab::recheck`). Not yet: others' playheads and selections, Follow.
+Not here yet: voice notes and plug-in settings don't go up, and uploads run in the editor
 (not the app's upload queue). Review, role changes, Remove, Make New Link and Stop Sharing are the web's still.
 
 ## Design tokens
