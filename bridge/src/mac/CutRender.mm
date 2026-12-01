@@ -615,7 +615,7 @@ std::string build(const CutPlan& p, double W, double H, Built& b) {
     std::map<std::string, AVURLAsset*> assets;
     for (size_t i = 0; i < p.shots.size(); ++i) {
         const CutShot& s = p.shots[i];
-        AVURLAsset*& a = assets[s.path];
+        AVURLAsset* __strong& a = assets[s.path];
         if (!a) a = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:ns(s.path)] options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
         AVAssetTrack* vt = [a tracksWithMediaType:AVMediaTypeVideo].firstObject;
         if (!vt) return "shot " + std::to_string(i + 1) + ": the Mac can't read a picture in " + std::string(ns(s.path).lastPathComponent.UTF8String);
