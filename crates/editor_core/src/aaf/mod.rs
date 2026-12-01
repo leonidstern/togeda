@@ -5,10 +5,20 @@
 //! its start timecode (Project Settings' Start Timecode). Audio embedded in the AAF or linked by path (WAV or AIFF, at
 //! the path the AAF names, beside the AAF, or in the new project's Audio Files) comes in as WAV. What doesn't (the
 //! status line says so): effects, clip pan, track automation, MXF media, linked files that can't be found. No window here.
+//!
+//! The other way, Export > AAF (web aaf/sequence.ts + write.ts): `sequence` decides what plays where (clips with their
+//! source offsets, fades and crossfades, clip gain and gain lines, volume and pan with their automation, markers, the
+//! start or picture timecode; warped clips as their renders), `write` lays it out as an AAF with the audio inside, a
+//! mono 24-bit WAV per channel, and `export_line` is the status line. The audio itself comes from the Togeda app.
 mod cfb;
+mod cfbw;
+mod metamodel;
 mod objects;
+mod objw;
 mod pcm;
 pub mod read;
+pub mod sequence;
+pub mod write;
 
 use crate::{edit::EditDoc, import as imp, projects};
 use anyhow::{anyhow, bail, Result};
@@ -33,6 +43,40 @@ impl Report {
         if !self.skipped.is_empty() { s += &format!(" Left out: {}.", self.skipped.join("; ")); }
         s
     }
+}
+
+/// Writes the sequence as `path` (through a temporary file, so a half-written .aaf is never left); its size in bytes.
+pub fn write_file(seq: &sequence::Sequence, path: &Path) -> Result<u64> {
+    let tmp = path.with_extension("aaf.part");
+    let result = (|| -> Result<u64> {
+        let mut w = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
+        write::write_aaf(&seq.out, &mut w)?;
+        std::io::Write::flush(&mut w)?;
+        Ok(std::fs::metadata(&tmp)?.len())
+    })();
+    match result {
+        Ok(n) => { std::fs::rename(&tmp, path)?; Ok(n) }
+        Err(e) => { let _ = std::fs::remove_file(&tmp); Err(e) }
+    }
+}
+
+/// The status line after an export (ExportDialog.tsx goAaf): where it is, what it holds and what stayed behind.
+pub fn export_line(seq: &sequence::Sequence, file: &str, size: u64) -> String {
+    let n = |k: usize, w: &str| format!("{k} {w}{}", if k == 1 { "" } else { "s" });
+    let clips: usize = seq.out.tracks.iter().map(|t| t.clips.len()).sum();
+    let mb = if size >= 1_000_000_000 { format!("{:.1} GB", size as f64 / 1e9) } else { format!("{:.1} MB", size as f64 / 1e6) };
+    let mut s = format!("{file} in Bounced Files: {}, {}, {mb}", n(seq.out.tracks.len(), "track"), n(clips, "clip"));
+    if seq.out.tc.start != 0 {
+        s += &format!(", starting at {}", crate::panels::timecode::frames_to_tc(seq.out.tc.start as f64, crate::panels::timecode::Rate { fps: seq.out.tc.fps, df: seq.out.tc.df }));
+    }
+    s.push('.');
+    for r in &seq.report { s += &format!(" {r}"); }
+    if !seq.missing.is_empty() {
+        let list = seq.missing.iter().take(4).cloned().collect::<Vec<_>>().join(", ");
+        s += &format!(" Left out, no audio: {list}{}.", if seq.missing.len() > 4 { format!(" and {} more", seq.missing.len() - 4) } else { String::new() });
+    }
+    if size > 2_000_000_000 { s += " It's over 2 GB, which some apps can't open. Export fewer tracks if it won't open."; }
+    s
 }
 
 /// A linked file's URL as a path on this computer: file:///Volumes/x.wav, file://localhost/..., or a plain absolute path.
@@ -286,6 +330,9 @@ fn import_into(made: &Path, folder: &Path, plan: Plan, wants: BTreeMap<String, V
     rep.markers = markers.len();
     Ok(())
 }
+
+#[cfg(test)]
+mod export_tests;
 
 #[cfg(test)]
 mod tests {
