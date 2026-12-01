@@ -1,0 +1,100 @@
+//! The feedback trace's eyes in the window (editor_core::trace): the commands run (from the table, whichever way
+//! they were started: a key, a menu, a button), keys no command took, presses on named controls (the kit logs
+//! those), sheets, edits, play and stop, and the status line. Only ids and the app's own words: never a typed
+//! character, a name or a picture of the screen.
+use editor_core::trace;
+use gpui::{App, prelude::*};
+#[cfg(test)]
+use std::any::TypeId;
+
+/// Once at start: the trace opens on the data folder, and keys that run no command are logged.
+pub fn init(data_dir: &std::path::Path, cx: &mut App) {
+    trace::start(data_dir);
+    cx.observe_keystrokes(|ev, _, _| {
+        // Typing is never logged. A key with a modifier, or a named key (Esc, Return, arrows), is; the commands
+        // it ran are logged by `capture` as commands.
+        let k = &ev.keystroke;
+        let named = k.key.chars().count() > 1;
+        let modified = k.modifiers.platform || k.modifiers.control || k.modifiers.alt;
+        let typed = matches!(k.key.as_str(), "space" | "backspace" | "delete" | "enter") && !modified;
+        if ev.action.is_none() && !typed && (named || modified) { {
+            let m = &k.modifiers;
+            let mut s = String::new();
+            for (on, w) in [(m.control, "ctrl-"), (m.alt, "alt-"), (m.shift, "shift-"), (m.platform, "cmd-")] { if on { s.push_str(w); } }
+            trace::log("key", format!("{s}{}", k.key));
+        }; }
+    }).detach();
+}
+
+/// Every action of the editor, so each can be seen on its way to whoever handles it.
+macro_rules! every_action {
+    ($apply:ident) => {
+        $apply!(
+    PlayStop, Record, GoToStart, Undo, Redo, Save, Split, SeparateAtTransients, SeparateOnGrid, StripSilence,
+    QuantizeAudio, SliceAtTransients, SliceOnGrid, DrumKitFromClips, Delete, Cut, Copy, Paste, Duplicate,
+    NudgeLeft, NudgeRight, DeleteTime, InsertSilence, SelectAll, Deselect, ToggleSessionView, FadeIn, FadeOut,
+    DeleteFades, ClipGainUp, ClipGainDown, ShowTakes, ShowOverview, ShowTempoTrack, ShowPlanRow, CopyToMain,
+    LoopPlayback, SetLoopStart, SetLoopEnd, NextCut, PreviousCut, NextComment, PreviousComment, Export, Share,
+    ProjectSettings, SaveVersion, ImportTracks, ImportAudio, SaveAsNewProject, ShowInFinder, CloseWindow,
+    Alternatives, NewAlternative, UseAsMain, BringTracksToMain, LockToThisMac, UnlockFromThisMac,
+    CopyLinkForAgent, RenameAlternative, DeleteAlternative, Consolidate, RenderWithPlugin, NewMidiTrack,
+    NewReturnTrack, MonoCheck, BypassAll, MeasureLoudness, AppSettings, ShowAudio, ExpandClipView, SnapToggle,
+    NarrowGrid, WidenGrid, TripletGrid, ZoomIn, ZoomOut, ZoomToSelection, ZoomBack, ZoomToggle, FitProject,
+    FollowPlayback, GoToEnd, BackOneBar, ForwardOneBar, PlaySelection, GoToPosition, ShowClipLauncher,
+    ShowDetailView, CaptureMidi, Repeat, Heal, Crossfade, RemoveCrossfade, TrimToSelection,
+    TrimStartToInsertLine, TrimEndToInsertLine, TrimToNextClip, TrimToPreviousClip, RevertLastAgentEdit,
+    RenameClip, MuteClip, LockClip, ResetClipGain, NormalizeClips, ReverseClips, ClipColorTrack, ClipColor0,
+    ClipColor1, ClipColor2, ClipColor3, ClipColor4, ClipColor5, ClipColor6, ClipColor7, ClipColor8,
+    ClipColor9, ClipColor10, ClipColor11, RenameTrack, TrackColor0, TrackColor1, TrackColor2, TrackColor3,
+    TrackColor4, TrackColor5, TrackColor6, TrackColor7, TrackColor8, TrackColor9, TrackColor10, TrackColor11,
+    TimebaseBars, TimebaseTime, ProtectTrack, MakeInactive, DuplicateTrack, DeleteTrack, NewAudioTrack,
+    CommitTrack, SendFeedback
+        )
+    };
+}
+
+/// The root takes a capture listener for each action: it logs the command by its action's name ("Split", "ExportAudio")
+/// and never stops it, so it is seen whether a key, a menu or a button started it.
+pub fn capture<E: InteractiveElement>(root: E) -> E {
+    macro_rules! hook {
+        ($($a:ident),* $(,)?) => {{
+            let mut root = root;
+            $( root = root.capture_action(|_: &crate::commands::$a, _, _| trace::log("cmd", stringify!($a))); )*
+            root
+        }};
+    }
+    every_action!(hook)
+}
+
+/// The type of each action `capture` watches (a test checks the table's are all there).
+#[cfg(test)]
+fn watched() -> Vec<TypeId> {
+    macro_rules! ids {
+        ($($a:ident),* $(,)?) => { vec![$(TypeId::of::<crate::commands::$a>()),*] };
+    }
+    every_action!(ids)
+}
+
+/// What a sheet is called in the trace.
+pub fn sheet_name(v: &gpui::AnyView) -> &'static str {
+    use crate::panels::{export::ExportSheet, settings::SettingsSheet, share::ShareSheet, feedback::FeedbackSheet};
+    if v.clone().downcast::<ShareSheet>().is_ok() { "Share" }
+    else if v.clone().downcast::<ExportSheet>().is_ok() { "Export" }
+    else if v.clone().downcast::<SettingsSheet>().is_ok() { "Project Settings" }
+    else if v.clone().downcast::<FeedbackSheet>().is_ok() { "Send Feedback" }
+    else if v.clone().downcast::<crate::panels::app_settings::AppSettings>().is_ok() { "Settings" }
+    else { "sheet" }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_command_of_the_table_is_watched() {
+        let seen = watched();
+        for c in crate::commands::COMMANDS {
+            assert!(seen.contains(&(c.action)().as_any().type_id()), "{} is not in every_action!", c.name);
+        }
+    }
+}

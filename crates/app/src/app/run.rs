@@ -134,6 +134,7 @@ pub fn run() -> anyhow::Result<()> {
                 kit::init(cx);
                 crate::info::Info::init(cx);
                 commands::init(cx);
+                super::trace_hooks::init(&app_data, cx);
                 #[cfg(feature = "native")]
                 native_menus::set_editor_menus(cx, std::sync::Arc::new(commands::menus));
                 let doc = doc.map(|d| cx.new(|_| d));

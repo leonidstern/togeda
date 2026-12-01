@@ -17,7 +17,8 @@ impl Checkbox {
         Checkbox { id: id.into(), label: label.into(), on, on_toggle: None }
     }
     pub fn on_toggle(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_toggle = Some(Rc::new(f)); self
+        let id = self.id.to_string();
+        self.on_toggle = Some(Rc::new(move |on, w, cx| { editor_core::trace::log("press", format!("{id} {}", if on { "on" } else { "off" })); f(on, w, cx) })); self
     }
 }
 
