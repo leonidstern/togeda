@@ -9,10 +9,13 @@ impl Editor {
     pub fn cut_into(&mut self, pieces: &[(String, Vec<(f64, f64)>)]) -> Vec<String> {
         let pieces: Vec<&(String, Vec<(f64, f64)>)> = pieces.iter().filter(|(id, _)| !self.free(&[id.clone()]).is_empty()).collect();
         let song = self.song();
+        // A clip named twice takes its first list.
+        let mut by_id: std::collections::HashMap<&str, &Vec<(f64, f64)>> = std::collections::HashMap::new();
+        for (id, ps) in pieces.iter().copied() { by_id.entry(id.as_str()).or_insert(ps); }
         let mut out = vec![];
         let mut changed = false;
         for c in &song.clips {
-            let Some((_, ps)) = pieces.iter().find(|(id, _)| *id == c.id) else { continue };
+            let Some(ps) = by_id.get(c.id.as_str()) else { continue };
             let (o, end) = (c.span.o, c.span.o + c.span.n);
             let keep: Vec<(f64, f64)> = ps.iter().map(|(a, e)| (o.max(js_round(*a)), end.min(js_round(*e)))).filter(|(a, e)| e > a).collect();
             if keep.len() == 1 && keep[0].0 == o && keep[0].1 == end { out.push(c.id.clone()); continue; }

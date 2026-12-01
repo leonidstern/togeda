@@ -1550,7 +1550,9 @@ auto-numbered split names, and pencil waveform repair.
   (`read::ReadCache`, `Dirty`), clips are `Arc<Clip>` shared between reads, and a save exports only the changes since
   the last one into a kept copy of the file (`FileSnapshot`; a snapshot export of the live doc keeps a file's worth of
   memory each time). A new thing a clip's read depends on goes into `CtxKey`; run tests and parity with
-  `TOGEDA_VERIFY_READ=1`. One edit of 5,000 clips: 85 → 18 ms (`bench --edit`).
+  `TOGEDA_VERIFY_READ=1`. One edit of 5,000 clips: 85 → 18 ms (`bench --edit`). A tempo change re-times the kept clips' ends
+  instead of reading them again (75 → 7 ms, `bench --tempo`); an edit that knows which roots its pending writes touched
+  reads through `song_after`; `Work` (an edit's clips by id) borrows the song's ids and lists a lane only when asked.
 - The web view goes from the Mac app (Leo 2026-12-01, "removing webview"): what the page keeps between launches
   (projects on this Mac, the sign-in session, per-person settings) goes through `appState` (web/src/appState.ts),
   never `localStorage` directly; in the Mac window the app keeps it in app-state.json (bridge core/AppState.h) for

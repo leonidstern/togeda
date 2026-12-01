@@ -157,8 +157,9 @@ What the live player doesn't draw: a frame with no layer on at `t` at the size a
 (a plain picture always, a cut list between its titles); asked again for the same time, shots' frame, plan and size
 (stopped, or more often than the clock moves) it gives the frame before again; and while a window is being resized
 the composition and player keep their size (the shots' frames are scaled as drawn) until the new size has held a
-quarter second. To Share appends the decoded frame itself, in the decoder's own 4:2:0, when nothing is burned in
-and the file is the picture's size.
+quarter second; with no layer on at either time and the same shots' frame it gives the frame before too. To Share
+appends the decoded frame itself, in the decoder's own 4:2:0, when nothing is burned in: at the picture's size as it
+is, at another size the writer scales it (`AVVideoScalingModeResize`).
 
 **Picture** (Leo 2026-11-28): `togeda picture <video>` runs `togeda-picture`
 (bridge/src/tools, Mac: AVFoundation, no other library): size, rate, start
