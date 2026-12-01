@@ -27,6 +27,8 @@ pub struct TempoOv {
     pub range: (f64, f64),
     /// The header's line: the tempo and signature at the playhead.
     pub here: String,
+    /// The tempo at the lanes' left edge (on a ramp, where the line is there).
+    pub left: f64,
 }
 
 /// What a typed field in the row sets.
@@ -34,7 +36,7 @@ pub struct TempoOv {
 enum Ask { Add(f64), Edit(String), Sig(f64) }
 
 impl Timeline {
-    fn tempo_map(&self, cx: &gpui::App) -> Option<TempoMap> { self.doc.as_ref()?.read(cx).song.tempo.clone() }
+    pub(super) fn tempo_map(&self, cx: &gpui::App) -> Option<TempoMap> { self.doc.as_ref()?.read(cx).song.tempo.clone() }
     /// Whether the row shows: the person's choice, else when the project has tempo or signature changes.
     pub(super) fn tempo_shown(&self, cx: &gpui::App) -> bool {
         self.tempo_map(cx).is_some_and(|m| tt::shown(self.tempo_choice, !m.steady() || !m.sigs.is_empty()))
@@ -63,14 +65,23 @@ impl Timeline {
     fn x_of_tick(&self, t: f64) -> f32 { self.view.lanes_x() + ((t / PPQ - self.view.x_beats) * self.view.ppb) as f32 }
     fn tick_at_x(&self, x: f32) -> f64 { (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0) * PPQ }
     fn tempo_snap(&self, t: f64, free: bool) -> f64 { if free { t.round() } else { edit::snap(t / PPQ, edit::grid_step(self.view.ppb)) * PPQ } }
-    fn tempo_point_at(&self, m: &TempoMap, x: f32, y: f32) -> Option<TempoPoint> {
+    pub(super) fn tempo_point_at(&self, m: &TempoMap, x: f32, y: f32) -> Option<TempoPoint> {
         let r = self.tempo_range(m);
         tt::nearest(m.points.iter().map(|p| (self.x_of_tick(p.tick), tt::y_of(p.bpm, r, RULER_H))), x, y).map(|i| m.points[i].clone())
     }
-    /// The signature change whose tag is under x: where tags overlap, the one starting nearest.
+    /// The signature whose tag is under x, where the row draws it (a tag that started off to the left sits at the
+    /// lanes' edge until the next one pushes it out). The project's own signature has bar 0 and no id.
     fn sig_at(&self, m: &TempoMap, x: f32) -> Option<SigChange> {
-        m.sigs.iter().filter_map(|s| { let sx = self.x_of_tick(m.tick_of_bar(s.bar)); (x >= sx - 2.0 && x <= sx + 30.0).then(|| ((x - sx).abs(), s)) })
-            .min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, s)| s.clone())
+        const TAG: f32 = 32.0;
+        let lx = self.view.lanes_x();
+        let starts = m.sig_starts();
+        let tags = starts.iter().enumerate().map(|(i, &(bar, tick, n, d))| {
+            let next = starts.get(i + 1).map_or(f32::INFINITY, |s| self.x_of_tick(s.1));
+            let at = self.x_of_tick(tick).max(lx.min(next - TAG));
+            let id = m.sigs.iter().find(|s| s.bar == bar).map_or_else(String::new, |s| s.id.clone());
+            (at, SigChange { id, bar, n, d })
+        });
+        tags.filter(|(at, _)| x >= at - 2.0 && x <= at + TAG).min_by(|a, b| (x - a.0).abs().total_cmp(&(x - b.0).abs())).map(|(_, s)| s)
     }
     /// The bar a signature change at `tick` goes on: the nearest whole one past the first.
     fn bar_for(m: &TempoMap, tick: f64) -> f64 { (m.bar_at(tick) + 0.5).floor().max(1.0) }
@@ -223,11 +234,11 @@ impl Timeline {
             ]);
         } else if let Some(s) = s {
             let (bar, id) = (s.bar, s.id.clone());
-            items.extend([
-                MenuItem::new("Edit Time Signature…", run(Box::new(move |t, w, cx| t.tempo_ask(Ask::Sig(bar), w, cx)))),
-                MenuItem::new("Delete Time Signature Change", run(Box::new(move |t, _, cx| { let id = id.clone(); t.write("Delete Time Signature Change", cx, |e| e.edit_sigs(&[], &[id])); }))),
-                MenuItem::Divider,
-            ]);
+            items.push(MenuItem::new("Edit Time Signature…", run(Box::new(move |t, w, cx| t.tempo_ask(Ask::Sig(bar), w, cx)))));
+            if !id.is_empty() {
+                items.push(MenuItem::new("Delete Time Signature Change", run(Box::new(move |t, _, cx| { let id = id.clone(); t.write("Delete Time Signature Change", cx, |e| e.edit_sigs(&[], &[id])); }))));
+            }
+            items.push(MenuItem::Divider);
         }
         let bar = Self::bar_for(&m, tick);
         let all: Vec<String> = m.points.iter().map(|p| p.id.clone()).collect();
@@ -255,6 +266,7 @@ impl Timeline {
             sigs: m.sig_starts().into_iter().map(|(_, t, n, d)| (t, format!("{n}/{d}"))).collect(),
             range,
             here: format!("{} BPM · {n}/{d}", tt::fmt_bpm(m.bpm_at(at))),
+            left: m.bpm_at(self.view.x_beats.max(0.0) * PPQ),
         })
     }
     /// The change under the pointer grows a little.
@@ -271,6 +283,7 @@ impl Timeline {
         if tt::in_sig_strip(y, RULER_H) {
             let (n, d) = m.sig_at(tick);
             return match self.sig_at(&m, x) {
+                Some(s) if s.id.is_empty() => format!("Time signature {}/{}, the project's own: double-click to change it", s.n, s.d),
                 Some(s) => format!("Time signature {}/{} from bar {}: double-click to change it · right-click to delete it", s.n, s.d, s.bar + 1.0),
                 None => format!("Time signature {n}/{d}: double-click to add a change at bar {}", Self::bar_for(&m, tick) + 1.0),
             };

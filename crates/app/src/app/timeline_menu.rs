@@ -65,10 +65,13 @@ impl Timeline {
         // A take lane's menu is its track's (Show Takes, Copy to Main).
         let track = (y >= self.view.top()).then(|| self.data.rows.track_at(y - self.view.top() + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone());
         let take = (x >= lanes_x).then(|| self.lane_at(y)).flatten();
+        if !self.in_tempo(y) { self.tempo_sel = None; }
         let what = if let Some((track, lane)) = take {
             if let Some(doc) = self.doc.clone() { let t = track.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
             Ctx::Take { track, lane, tick: (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ }
         } else if self.in_tempo(y) {
+            // A right press on a change picks it, so Delete then removes it.
+            self.tempo_sel = (x >= lanes_x).then(|| self.tempo_map(cx).and_then(|m| self.tempo_point_at(&m, x, y))).flatten().map(|p| p.id);
             Ctx::Tempo { tick: (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ, x, y }
         } else if y < RULER_H && x >= lanes_x {
             Ctx::Ruler { tick: beat(self) * PPQ }

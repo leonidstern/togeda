@@ -1223,6 +1223,7 @@ impl Render for Timeline {
                                 cx.notify();
                                 return;
                             }
+                            this.tempo_sel = None; // the tempo row's press picks one again; elsewhere Delete acts on what's there
                             if this.in_section_strip(x, y) {
                                 // A section's pill: go there, drag it, Option-click deletes, double-click renames or adds.
                                 this.section_down(x, ev.modifiers.alt, ev.click_count, window, cx);

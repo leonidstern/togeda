@@ -494,8 +494,7 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
             let ty = (yb(b) - 15.0).clamp(y + SIG_H - 2.0, bottom - 13.0);
             text(window, cx, &crate::tempo_track::fmt_bpm(b), x, ty, T_XS, hex(theme::FG));
         };
-        let before = t.pts.iter().filter(|p| x_of(p.0) <= lx).last().map_or(t.bpm0, |p| p.1);
-        if t.pts.iter().find(|p| x_of(p.0) > lx).is_none_or(|p| x_of(p.0) > lx + 40.0) { label(window, cx, before, lx + 4.0); }
+        if t.pts.iter().find(|p| x_of(p.0) > lx).is_none_or(|p| x_of(p.0) > lx + 40.0) { label(window, cx, t.left, lx + 4.0); }
         let mut last_x = f32::NEG_INFINITY;
         for &(tick, bpm, _, sel, hov) in &t.pts {
             let x = x_of(tick);
