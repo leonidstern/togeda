@@ -196,6 +196,8 @@ public:
     // to its page, so the page needs no code (pairing stays the only trust step,
     // and the window is ours). {id, token}; empty without an appOrigin.
     std::pair<std::string, std::string> appPairing();
+    // Writes {port, origin, id, token} of that pairing to <dataDir>/app-link.json (private) for a native editor.
+    void publishAppLink();
     // Plug-in windows float above other apps' windows (the browser's); saved, on by default.
     bool pluginWindowsInFront() const { return pluginWindowsInFront_; }
     void setPluginWindowsInFront(bool on);

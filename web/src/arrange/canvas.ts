@@ -10,7 +10,7 @@
 import CanvasKitInit, { type Canvas, type CanvasKit, type GrDirectContext, type Image, type Paint, type Path, type Surface, type Vertices } from "canvaskit-wasm";
 import ckWasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import { traceCanvasKit } from "../traced";
-import { C } from "../palette";
+import { C, solid } from "../palette";
 import { SIZE } from "../ui/sizes";
 import { fadeGain, PPQ, Sorted, type FadeShape } from "./model";
 import { fromPcm, fromPeaks, fromReads, peakIn, rmsIn, type Levels } from "./peaks";
@@ -288,7 +288,7 @@ type Font = { size: number };
 
 /** A fill dark enough that its title needs light text (indigo velvet). */
 export const dark = (c: string) => {
-  const n = parseInt(c.slice(1, 7), 16), lin = (v: number) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const n = parseInt(solid(c).slice(1, 7), 16), lin = (v: number) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   return 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255) < 0.18;
 };
 /** `c` mixed with `t` of `over` (both #rrggbb), made once per color. */
@@ -297,7 +297,7 @@ const mix = (c: string, over: string, t: number) => {
   const k = `${c}${over}${t}`;
   let v = mixed.get(k);
   if (!v) {
-    const a = parseInt(c.slice(1, 7), 16), b = parseInt(over.slice(1, 7), 16);
+    const a = parseInt(solid(c).slice(1, 7), 16), b = parseInt(solid(over).slice(1, 7), 16);
     const ch = (s: number) => Math.round(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t);
     mixed.set(k, (v = `#${((ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).padStart(6, "0")}`));
   }
@@ -314,8 +314,11 @@ const hex = (ck: CanvasKit, c: string, a = 1) => {
   let v = colors.get(k);
   if (!v) {
     if (colors.size > 4000) colors.clear();
-    const n = parseInt(c.slice(1), 16);
-    colors.set(k, (v = ck.Color((n >> 16) & 255, (n >> 8) & 255, n & 255, a)));
+    // A soft token (design/tokens.json) reads "rgb(255 255 255 / 60%)": its opacity multiplies `a`.
+    const soft = c.startsWith("rgb") ? c.match(/[\d.]+/g)!.map(Number) : null;
+    const n = soft ? (soft[0] << 16) | (soft[1] << 8) | soft[2] : parseInt(c.slice(1), 16);
+    const sa = soft && soft.length > 3 ? soft[3] / (/%/.test(c) ? 100 : 1) : 1;
+    colors.set(k, (v = ck.Color((n >> 16) & 255, (n >> 8) & 255, n & 255, a * sa)));
   }
   return v;
 };

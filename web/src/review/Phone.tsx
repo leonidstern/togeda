@@ -28,7 +28,7 @@ import { coverSrc, fmtTime, loadReview, mediaSrc, newerUrl, peaksOf, postComment
 
 const MEDIA = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 const POLL_MS = 20_000;
-const small = "text-text2 text-sm";
+const small = "text-fg-2 text-sm";
 // 16 px: smaller text makes iOS zoom in on focus.
 const textarea = cx(fieldClass.replace("h-ctl ", ""), "w-full min-h-[44px] resize-none px-2.5 py-2 leading-[1.35] text-[16px]");
 
@@ -193,7 +193,7 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
       onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => { setPlaying(false); onEnded?.(); }} />
   );
   const draftBox = draft && (
-    <div className={cx("p-3 rounded-2 bg-panel flex flex-col gap-2", !wide && "mx-3 mt-2")}>
+    <div className={cx("p-3 rounded-2 bg-fill-2 flex flex-col gap-2", !wide && "mx-3 mt-2")}>
       <div className={small}>At {whereIn(r, draft.at)}{draft.spot ? (draft.spot.w || draft.spot.h ? " · box on the picture" : " · spot on the picture") : ""}</div>
       <TakeBar rec={rec} />
       <textarea id="review-draft" className={textarea} rows={rec.state === "idle" ? 3 : 1} autoFocus maxLength={4000}
@@ -218,7 +218,7 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
   );
   const list = (
     <>
-      <h2 className="m-0 px-1 text-base font-medium text-text2">Comments{threads.length ? ` (${threads.length})` : ""}</h2>
+      <h2 className="m-0 px-1 text-base font-medium text-fg-2">Comments{threads.length ? ` (${threads.length})` : ""}</h2>
       {threads.map((t) => <ThreadCard key={t.id} t={t} r={r} token={token} voices={voices} touch={!wide} open={open === t.id} onToggle={() => (open === t.id ? close() : go(t))} onDone={refresh} />)}
       {!threads.length && <p className={cx(small, "px-1")}>No comments yet. Play the mix and {wide ? "click" : "tap"} + Comment where something should change.</p>}
     </>
@@ -227,15 +227,15 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
 
   if (ended) return <Ended text={ended} />;
   if (wide) return (
-    <div id="review-song" className="h-full flex flex-col bg-lane text-text text-base select-text">
-      <header id="toolbar" className="h-toolbar flex-none flex items-center gap-2 px-3 bg-panel border-b border-line">
+    <div id="review-song" className="h-full flex flex-col bg-page text-fg text-base select-text">
+      <header id="toolbar" className="h-toolbar flex-none flex items-center gap-2 px-3 bg-fill-2 border-b border-edge">
         <Button id="review-play" aria-label={playing ? "Pause" : "Play"} onPress={toggle}
-          className="h-ctl w-10 flex-none border-0 rounded-2 bg-seg text-text grid place-items-center hover:brightness-110"><Icon name={playing ? "pause" : "play"} /></Button>
-        <span id="review-time" className="h-ctl px-2 rounded-2 bg-well inline-flex items-center text-title tabular-nums">{fmtTime(r, time)}</span>
-        <span id="review-section" className="min-w-[120px] text-sm text-text2">{here}</span>
+          className="h-ctl w-10 flex-none border-0 rounded-2 bg-fill-2 text-fg grid place-items-center hover:brightness-110"><Icon name={playing ? "pause" : "play"} /></Button>
+        <span id="review-time" className="h-ctl px-2 rounded-2 bg-sunk inline-flex items-center text-title tabular-nums">{fmtTime(r, time)}</span>
+        <span id="review-section" className="min-w-[120px] text-sm text-fg-2">{here}</span>
         {hasPic && (
           <Button id="review-pin" aria-pressed={pinning} onPress={() => setPinning((p) => !p)}
-            className={cx("h-ctl px-2.5 rounded-2 border-0 text-base", pinning ? "bg-accent text-white" : "bg-seg text-text hover:brightness-110")}>Pin</Button>
+            className={cx("h-ctl px-2.5 rounded-2 border-0 text-base", pinning ? "bg-accent text-white" : "bg-fill-2 text-fg hover:brightness-110")}>Pin</Button>
         )}
         {pinning && <span className={small}>Click a spot on the picture, or drag a box over it. Esc cancels.</span>}
         <span className="flex-1" />
@@ -254,7 +254,7 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
             </div>
           )}
           <div className="flex items-center gap-4">
-            {r.cover && <img id="review-cover" src={coverSrc(token)} crossOrigin="anonymous" alt="" className="size-24 flex-none rounded-2 object-cover bg-well" />}
+            {r.cover && <img id="review-cover" src={coverSrc(token)} crossOrigin="anonymous" alt="" className="size-24 flex-none rounded-2 object-cover bg-sunk" />}
             <div className="min-w-0">
               {/* The song's name first, as a music player shows it; the version under it. */}
               <h1 id="review-title" className="m-0 text-display font-medium [overflow-wrap:anywhere]">{r.project}</h1>
@@ -264,15 +264,15 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
           {r.newer && <a id="review-newer" className="text-accent no-underline" href={newerUrl(r) ?? ""}>A newer version is here: v{r.newer.n}. Open it</a>}
           <div>
             <Scrub duration={r.duration} peaks={peaks} time={time} threads={threads} open={open} onSeek={seek} onPin={go} sections={sections} height={hasPic ? 72 : 112} />
-            <div className="flex items-center justify-between pt-1 text-sm text-text3 tabular-nums">
+            <div className="flex items-center justify-between pt-1 text-sm text-fg-3 tabular-nums">
               <span>{fmtTime(r, 0)}</span><span>{fmtTime(r, r.duration)}</span>
             </div>
           </div>
           {draft ? draftBox : commentButtons}
-          {problem && <p role="alert" className="m-0 text-base text-red">{problem}</p>}
-          <p className="m-0 text-xs text-text3">Space plays and stops. C comments at the playhead.{hasPic ? " Pin comments on a spot of the picture." : ""} Click the waveform to move.</p>
+          {problem && <p role="alert" className="m-0 text-base text-danger">{problem}</p>}
+          <p className="m-0 text-xs text-fg-3">Space plays and stops. C comments at the playhead.{hasPic ? " Pin comments on a spot of the picture." : ""} Click the waveform to move.</p>
         </main>
-        <aside id="review-comments" className="w-[340px] flex-none bg-side border-l border-line overflow-y-auto px-3 pt-3 pb-4 flex flex-col gap-2">
+        <aside id="review-comments" className="w-[340px] flex-none bg-fill-1 border-l border-edge overflow-y-auto px-3 pt-3 pb-4 flex flex-col gap-2">
           {list}
         </aside>
       </div>
@@ -280,11 +280,11 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
     </div>
   );
   return (
-    <div id="review-phone" className="h-full flex flex-col bg-lane text-text text-[14px] select-text">
-      <header className="flex-none px-4 pt-[max(10px,env(safe-area-inset-top))] pb-2 bg-panel border-b border-line flex flex-col">
+    <div id="review-phone" className="h-full flex flex-col bg-page text-fg text-[14px] select-text">
+      <header className="flex-none px-4 pt-[max(10px,env(safe-area-inset-top))] pb-2 bg-fill-2 border-b border-edge flex flex-col">
         {back && <Button id="review-back" onPress={back.go} className="self-start -ml-1 mb-1 h-ctl px-1 border-0 rounded-2 bg-transparent text-accent text-base">‹ {back.label}</Button>}
         <div className="flex items-center gap-3">
-          {r.cover && <img id="review-cover" src={coverSrc(token)} crossOrigin="anonymous" alt="" className="size-11 flex-none rounded-2 object-cover bg-well" />}
+          {r.cover && <img id="review-cover" src={coverSrc(token)} crossOrigin="anonymous" alt="" className="size-11 flex-none rounded-2 object-cover bg-sunk" />}
           <div className="flex-1 min-w-0">
             <div className={small}>{r.project}</div>
             <div className="flex items-baseline gap-2">
@@ -305,19 +305,19 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
         )}
         <Scrub duration={r.duration} peaks={peaks} time={time} threads={threads} open={open} onSeek={seek} onPin={go} sections={sections} height={56} />
         <div className="flex items-center justify-between px-4 pt-1 tabular-nums">
-          <span id="review-time" className="font-medium">{fmtTime(r, time)}{here && <span className="font-normal text-text2"> · {here}</span>}</span>
+          <span id="review-time" className="font-medium">{fmtTime(r, time)}{here && <span className="font-normal text-fg-2"> · {here}</span>}</span>
           <span className={small}>{fmtTime(r, r.duration)}</span>
         </div>
         {current && !draft && <ThreadCard key={current.id} top t={current} r={r} token={token} voices={voices} touch open onToggle={close} onDone={refresh} />}
         {draft ? draftBox : commentButtons}
-        {problem && <p role="alert" className="mx-4 my-2 text-base text-red">{problem}</p>}
+        {problem && <p role="alert" className="mx-4 my-2 text-base text-danger">{problem}</p>}
         <div className="px-3 pt-3 pb-4 flex flex-col gap-2">
           {list}
         </div>
       </div>
-      <footer className="flex-none flex items-center gap-2 px-3 pt-2 pb-[max(10px,env(safe-area-inset-bottom))] bg-panel border-t border-line">
+      <footer className="flex-none flex items-center gap-2 px-3 pt-2 pb-[max(10px,env(safe-area-inset-bottom))] bg-fill-2 border-t border-edge">
         <Button id="review-play" aria-label={playing ? "Pause" : "Play"} onPress={toggle}
-          className="size-11 flex-none border-0 rounded-2 bg-ctl text-text grid place-items-center"><Icon name={playing ? "pause" : "play"} size={20} /></Button>
+          className="size-11 flex-none border-0 rounded-2 bg-fill-3 text-fg grid place-items-center"><Icon name={playing ? "pause" : "play"} size={20} /></Button>
         <span className={cx(small, "flex-1 text-right")}>Your comments go to {r.by || "the team"}</span>
       </footer>
       <AskHost />
@@ -348,10 +348,10 @@ function ThreadCard({ t, r, token, voices, open, top, touch, onToggle, onDone }:
     } catch { setFailed("Couldn't send the reply. Check your connection and try again."); } finally { setBusy(false); } // the reply stays typed
   };
   return (
-    <div data-review-thread={t.id} className={cx("touch-manipulation select-none rounded-2 bg-panel px-3 py-2.5 flex flex-col gap-1.5", open ? "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.done && "opacity-70")}
+    <div data-review-thread={t.id} className={cx("touch-manipulation select-none rounded-2 bg-fill-2 px-3 py-2.5 flex flex-col gap-1.5", open ? "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.done && "opacity-70")}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a")) onToggle(); }}>
       <div className={cx("flex items-center gap-1.5", small)}>
-        <span className="min-w-5 h-5 rounded-2 grid place-items-center text-xs font-medium text-ink" style={{ background: personColor(t.name) }}>{t.n}</span>
+        <span className="min-w-5 h-5 rounded-2 grid place-items-center text-xs font-medium text-page" style={{ background: personColor(t.name) }}>{t.n}</span>
         {t.at !== null ? whereIn(r, t.at) : "General"}
         {t.done && <span>· Done</span>}
       </div>
@@ -368,7 +368,7 @@ function ThreadCard({ t, r, token, voices, open, top, touch, onToggle, onDone }:
             <Push touch={touch} primary data-review-reply={t.id} isDisabled={busy || rec.state === "recording" || (!reply.trim() && !hasTake)} onPress={() => void send()}>
               {busy ? "Sending…" : "Reply"}</Push>
           </div>
-          {failed && <p role="alert" className="m-0 text-base text-red">{failed}</p>}
+          {failed && <p role="alert" className="m-0 text-base text-danger">{failed}</p>}
         </div>
       )}
     </div>

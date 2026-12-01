@@ -37,6 +37,10 @@ jobs:
       # Fails when a job's code reads a file in another folder that its
       # filter below doesn't list (so a change there would skip the job).
       - run: node .github/ci-filters-check.mjs
+      # Fails on styling outside the design system (docs/dev/design-system.md):
+      # raw colors, sizes, corners, weights in web/src and the GPUI editor, and
+      # GPUI tokens that left web/src/theme.css. Reads files only, about 1 s.
+      - run: node .github/ds-check.mjs
       - uses: dorny/paths-filter@v3
         id: f
         with:

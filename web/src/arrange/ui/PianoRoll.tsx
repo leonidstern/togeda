@@ -1039,14 +1039,14 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
 
   return (
     <div ref={box} id="piano-roll" data-rows={list.length} data-draw={app.st.rollDraw ? 1 : 0} data-notes={notes.length} data-selected={selIds.size} data-view={`${Math.round(v0)}:${Math.round(v1)}`} data-top={topP} data-row={ROW}
-      className="flex-1 min-w-0 relative overflow-hidden bg-lane">
+      className="flex-1 min-w-0 relative overflow-hidden bg-page">
       {others.length > 0 && (
         // The selected clips by track, over the ruler: the focused one lit; a click focuses another (pick 14).
         <div className="absolute right-1.5 top-[3px] z-[1] flex gap-1" role="group" aria-label="Clips in the piano roll">
           {[clip, ...others].sort((a, b) => a.span.s - b.span.s).map((c) => {
             const t = model.track(c.span.t);
             return <button key={c.id} type="button" data-roll-clip={c.id} aria-pressed={c.id === clip.id} onClick={() => onFocus?.(c.id)}
-              className={`h-[18px] px-1.5 border-0 rounded-1 text-xs inline-flex items-center gap-1 ${c.id === clip.id ? "bg-seg text-text" : "bg-panel text-text2"}`}>
+              className={`h-[18px] px-1.5 border-0 rounded-1 text-xs inline-flex items-center gap-1 ${c.id === clip.id ? "bg-fill-2 text-fg" : "bg-fill-2 text-fg-2"}`}>
               <span className="size-2 rounded-1" style={{ background: t ? app.trackColor(t) : C.sel }} />{t?.name ?? "MIDI"}{[clip, ...others].filter((o) => o.span.t === c.span.t).length > 1 ? ` · ${model.barsText(c.span.s)}` : ""}
             </button>;
           })}
@@ -1093,11 +1093,11 @@ function LaneBar({ shown, bottom, laneH, onToggle, onMore, onSize, onSized }: {
       onDoubleClick={(ev) => { if ((ev.target as HTMLElement).closest("button")) return; onSize(52); onSized(); }}>
       {BAR_LANES.map((l) => (
         <ToggleButton key={l} data-lane={l} isSelected={shown.includes(l)} onChange={() => onToggle(l)}
-          className={`${btn} ${shown.includes(l) ? "bg-accent text-white" : "bg-ctl text-text2 hover:brightness-125"}`}>{laneName(l)}</ToggleButton>
+          className={`${btn} ${shown.includes(l) ? "bg-accent text-white" : "bg-fill-3 text-fg-2 hover:brightness-125"}`}>{laneName(l)}</ToggleButton>
       ))}
       <button type="button" data-lane="more" aria-haspopup="menu" onClick={(ev) => { const b = ev.currentTarget.getBoundingClientRect(); onMore(b.left, b.top); }}
-        className={`${btn} ${extra ? "bg-accent text-white" : "bg-ctl text-text2 hover:brightness-125"}`}>{extra ? `${laneName(extra)} ▾` : "More ▾"}</button>
-      <span className="flex-1 flex justify-center" aria-hidden="true"><i className="block w-7 h-px bg-text3" /></span>
+        className={`${btn} ${extra ? "bg-accent text-white" : "bg-fill-3 text-fg-2 hover:brightness-125"}`}>{extra ? `${laneName(extra)} ▾` : "More ▾"}</button>
+      <span className="flex-1 flex justify-center" aria-hidden="true"><i className="block w-7 h-px bg-fg-3" /></span>
     </div>
   );
 }

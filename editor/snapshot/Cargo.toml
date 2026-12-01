@@ -1,0 +1,19 @@
+[package]
+name = "togeda-snapshot"
+version = "0.1.0"
+edition = "2021"
+description = "ESN1 engine snapshot writer in Rust (port of web/src/arrange/snapshot.ts and Engine.fill)"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[dependencies]
+togeda-project = { path = "../project" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+togeda-applink = { path = "../applink" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+sha2 = "0.10"
+hex = "0.4"
+tempfile = "3"

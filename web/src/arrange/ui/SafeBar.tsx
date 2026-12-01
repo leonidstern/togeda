@@ -17,7 +17,7 @@ export function SafeBar() {
   const track = ask.track ? model.track(ask.track)?.name : undefined;
   const what = ask.plugin ? `${ask.plugin}${track ? ` on ${track}` : ""}` : track ? `the plug-ins on ${track}` : null;
   return (
-    <div id="safe-bar" role="status" className="flex-none flex flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3 py-1.5 bg-seg border-b border-line text-sm">
+    <div id="safe-bar" role="status" className="flex-none flex flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3 py-1.5 bg-fill-2 border-b border-edge text-sm">
       <span className="min-w-0 flex-1">
         {BRIDGE_START} closed twice while loading this song's plug-ins{what ? `, the last time at ${what}` : ""}.
         They're off for now, so the project plays without them.

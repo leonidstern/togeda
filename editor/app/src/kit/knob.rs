@@ -1,0 +1,60 @@
+//! The knob drawing shared by the mixer and plug-in cards (web/src/arrange/ui/Knob.tsx KnobFace; Leo 2026-10-28
+//! "use same knobs"): a 270° arc in the button grey, the part from `zero` to the value in the accent (grey when the
+//! knob can't be changed), and a 1.5 px pointer. Knobs, never faders, for anything but a track's volume (Leo
+//! 2026-11-30). `paint` draws it into a canvas; `drag` turns a vertical drag into a value.
+use super::theme;
+use gpui::{Bounds, PathBuilder, Pixels, Window, point, px};
+
+const A0: f32 = -135.0;
+const SWEEP: f32 = 270.0;
+const R: f32 = 11.0; // at 26 px
+
+/// The knob in `b` (square), value `v` 0..1, lit from `zero` (0.5 for pan).
+pub fn paint(window: &mut Window, b: Bounds<Pixels>, v: f32, zero: f32, disabled: bool) {
+    let size = f32::from(b.size.width).min(f32::from(b.size.height));
+    let (cx, cy) = (f32::from(b.origin.x) + size / 2.0, f32::from(b.origin.y) + size / 2.0);
+    let r = R * size / 26.0;
+    let at = |deg: f32, rr: f32| {
+        let a = (deg - 90.0).to_radians();
+        point(px(cx + rr * a.cos()), px(cy + rr * a.sin()))
+    };
+    let arc = |window: &mut Window, a: f32, z: f32, color: theme::Col| {
+        let (d0, d1) = (A0 + a * SWEEP, A0 + z * SWEEP);
+        let mut pb = PathBuilder::stroke(px(2.0));
+        pb.move_to(at(d0, r));
+        // Short steps instead of an arc command: same look at these sizes, no flag bookkeeping.
+        let n = (((d1 - d0) / 6.0).ceil() as i32).max(1);
+        for i in 1..=n {
+            pb.line_to(at(d0 + (d1 - d0) * i as f32 / n as f32, r));
+        }
+        if let Ok(p) = pb.build() {
+            window.paint_path(p, theme::c(color));
+        }
+    };
+    arc(window, 0.0, 1.0, theme::FILL_3_SOLID);
+    let v = v.clamp(0.0, 1.0);
+    if (v - zero).abs() > 0.004 {
+        arc(window, v.min(zero), v.max(zero), if disabled { theme::FILL_4_SOLID } else { theme::ACCENT });
+    }
+    let d = A0 + v * SWEEP;
+    let mut pb = PathBuilder::stroke(px(1.5));
+    pb.move_to(at(d, 3.0 * size / 26.0));
+    pb.line_to(at(d, 10.0 * size / 26.0));
+    if let Ok(p) = pb.build() {
+        window.paint_path(p, theme::c(theme::FG));
+    }
+}
+
+/// A drag of `dy` px upward from value `v0`: 150 px for the whole travel, 600 with Shift (fine).
+pub fn drag(v0: f32, dy: f32, fine: bool) -> f32 {
+    (v0 + dy / if fine { 600.0 } else { 150.0 }).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn drag_travel() {
+        assert_eq!(super::drag(0.5, 75.0, false), 1.0);
+        assert_eq!(super::drag(0.5, -60.0, true), 0.4);
+    }
+}

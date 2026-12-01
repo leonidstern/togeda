@@ -1,0 +1,63 @@
+[package]
+name = "gpui-timeline"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "UNLICENSED"
+
+# Standalone: not part of any parent workspace.
+[workspace]
+
+[lib]
+name = "gpui_timeline"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gpui-timeline"
+path = "src/main.rs"
+
+[[bin]]
+name = "mkproject"
+path = "src/bin/mkproject.rs"
+
+[dev-dependencies]
+tempfile = "3"
+serde_json = "1"
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+unicode-segmentation = "1"
+project = { path = "../project", package = "togeda-project" }
+sync = { path = "../sync", package = "togeda-sync" }
+applink = { path = "../applink", package = "togeda-applink" }
+snapshot = { path = "../snapshot", package = "togeda-snapshot" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+loro = "=1.19.1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
+hex = "0.4"
+togeda-video = { path = "../video" }
+image = { version = "0.25", default-features = false }
+smallvec = "1"
+gpui = { git = "https://github.com/zed-industries/zed", rev = "6a55b1cc65b3eadd6134174b4ab202b47bba0641", features = ["profiler"] }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "6a55b1cc65b3eadd6134174b4ab202b47bba0641", features = ["x11", "wayland"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+debug = "limited"
+lto = "thin"
+codegen-units = 16
+
+# Same pins Zed's workspace applies (patches don't travel with a git dependency).
+[patch.crates-io]
+async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75e221bd8b187a8ee361aa309c1714c" }
+calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
+khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }
+async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "0b6d6713570af61806e1e5cb40e0f757cb93fd9d" }
+
+[[bin]]
+name = "panels"
+path = "src/bin/panels.rs"

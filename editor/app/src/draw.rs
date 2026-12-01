@@ -1,0 +1,450 @@
+//! The arrangement painter: headers, ruler, clips, waveforms, MIDI notes, playhead.
+//! Everything is painted from one canvas; only what is in view is touched.
+use crate::{BEATS_PER_BAR, CELL, CELL_H, Data, HEADER_W, LAUNCH, LauncherOv, Overlay, RULER_H, TRACK_H, View};
+use gpui::{
+    App, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, TextAlign, TextRun, Window, fill,
+    point, px, quad, size, transparent_black, BorderStyle,
+};
+use gpui_timeline::kit::theme::{self, T_BASE, T_SM, T_XS};
+use gpui_timeline::lanes;
+use std::sync::Mutex;
+use std::time::Instant;
+
+/// (paint start, paint duration in ms) of every frame; read by the bench.
+pub static FRAMES: Mutex<Vec<(Instant, f64)>> = Mutex::new(Vec::new());
+pub static FIRST_FRAME: Mutex<Option<f64>> = Mutex::new(None);
+
+/// A theme color (`kit::theme`) as GPUI wants it.
+pub fn hex(h: impl theme::Tok) -> Hsla {
+    theme::c(h)
+}
+
+/// Mix two 0xRRGGBB colors, t = 0 is a, t = 1 is b.
+fn mix(a: u32, b: u32, t: f32) -> Hsla {
+    let ch = |s: u32| ((a >> s) & 255) as f32 * (1.0 - t) + ((b >> s) & 255) as f32 * t;
+    let (r, g, bl) = (ch(16) as u32, ch(8) as u32, ch(0) as u32);
+    hex((r << 16) | (g << 8) | bl)
+}
+
+/// A dark track color (web/src/arrange/canvas.ts `dark`): relative luminance under 0.18.
+fn is_dark(c: u32) -> bool {
+    let lin = |v: u32| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * lin((c >> 16) & 255) + 0.7152 * lin((c >> 8) & 255) + 0.0722 * lin(c & 255) < 0.18
+}
+
+/// A 1.5 px frame.
+fn outline(window: &mut Window, x: f32, y: f32, w: f32, h: f32, c: Hsla) {
+    let t = 1.5;
+    window.paint_quad(fill(rect(x, y, w, t), c));
+    window.paint_quad(fill(rect(x, y + h - t, w, t), c));
+    window.paint_quad(fill(rect(x, y, t, h), c));
+    window.paint_quad(fill(rect(x + w - t, y, t, h), c));
+}
+
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+    Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+}
+
+fn text_font() -> Font {
+    theme::ui_font()
+}
+
+fn text_width(window: &mut Window, s: &str, sz: f32) -> f32 {
+    if s.is_empty() { return 0.0; }
+    let run = TextRun { len: s.len(), font: text_font(), color: hex(0), background_color: None, underline: None, strikethrough: None };
+    f32::from(window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None).width)
+}
+
+fn text(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32, color: Hsla) {
+    if s.is_empty() {
+        return;
+    }
+    let run = TextRun {
+        len: s.len(),
+        font: text_font(),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None);
+    line.paint(point(px(x), px(y)), px(sz + 4.0), TextAlign::Left, None, window, cx).ok();
+}
+
+/// Cheap min/max shape seeded by the clip id: value noise on a 1/4-beat lattice.
+fn lattice(seed: u32, k: i64) -> f32 {
+    let mut h = seed ^ (k as u32).wrapping_mul(0x9E37_79B1);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x85EB_CA6B);
+    h ^= h >> 13;
+    (h & 0xFFFF) as f32 / 65535.0
+}
+fn synth_col(seed: u32, beat: f64) -> (f32, f32) {
+    let u = beat * 4.0;
+    let k = u.floor();
+    let f = (u - k) as f32;
+    let a = lattice(seed, k as i64);
+    let b = lattice(seed, k as i64 + 1);
+    let v = 0.15 + 0.8 * (a + (b - a) * f);
+    let w = 0.6 + 0.4 * lattice(seed ^ 0x55, k as i64);
+    (-v * w, v)
+}
+fn fnv(s: &str) -> u32 {
+    s.bytes().fold(0x811C_9DC5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
+}
+
+pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    let t_start = Instant::now();
+    let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+    let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let (ax, ay) = (ox + v.lanes_x(), oy + RULER_H); // arrangement origin (after the headers and the clip launcher)
+    let (aw, ah) = ((w - v.lanes_x()).max(0.0), (h - RULER_H).max(0.0));
+    let ppb = v.ppb as f32;
+    let left = v.x_beats;
+    let right = left + aw as f64 / v.ppb;
+    let x_of = |beat: f64| ax + ((beat - left) * v.ppb) as f32;
+    let tracks = &data.project.tracks;
+    let first = (v.y_px / TRACK_H).floor().max(0.0) as usize;
+    let last = (((v.y_px + ah) / TRACK_H).ceil() as usize).min(tracks.len());
+
+    let peaks = data.peaks.lock().unwrap();
+    window.paint_quad(fill(bounds, hex(theme::PAGE)));
+
+    // Arrangement area: lanes, grid, clips.
+    let arr = rect(ax, ay, aw, ah);
+    window.with_content_mask(Some(ContentMask { bounds: arr }), |window| {
+        // Lanes
+        for i in first..last {
+            let y = ay + i as f32 * TRACK_H - v.y_px;
+            window.paint_quad(fill(rect(ax, y, aw, TRACK_H), hex(theme::PAGE)));
+        }
+        // Grid: bar lines (and beat lines when there is room).
+        let bar_px = ppb * BEATS_PER_BAR as f32;
+        let bar_step = if bar_px >= 8.0 { 1.0 } else { (8.0 / bar_px).ceil() as f64 };
+        let step = BEATS_PER_BAR * bar_step;
+        let mut b = (left / step).floor() * step;
+        while b <= right {
+            let x = x_of(b);
+            window.paint_quad(fill(rect(x, ay, 1.0, ah), hex(theme::FILL_2_SOLID)));
+            b += step;
+        }
+        if ppb >= 18.0 {
+            let mut b = left.floor();
+            while b <= right {
+                if (b % BEATS_PER_BAR).abs() > 1e-9 {
+                    window.paint_quad(fill(rect(x_of(b), ay, 1.0, ah), hex(theme::FILL_1_SOLID)));
+                }
+                b += 1.0;
+            }
+        }
+        for i in first..last {
+            let y = ay + i as f32 * TRACK_H - v.y_px;
+            window.paint_quad(fill(rect(ax, y + TRACK_H - 1.0, aw, 1.0), hex(theme::EDGE)));
+        }
+        // Clips
+        for i in first..last {
+            let t = &tracks[i];
+            let y = ay + i as f32 * TRACK_H - v.y_px;
+            let from = t.clips.partition_point(|c| c.start_beats + data.max_len[i] < left);
+            for c in &t.clips[from..] {
+                if c.start_beats > right {
+                    break;
+                }
+                let x0 = x_of(c.start_beats) + 1.0;
+                let cw = (c.len_beats * v.ppb) as f32 - 1.0;
+                if cw < 0.5 || x0 + cw < ax {
+                    continue;
+                }
+                paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, cw, TRACK_H - 2.0, ax, aw, ppb, v.ppb, left, window, cx);
+            }
+        }
+        // Tracks a launched clip plays over: their arrangement clips grey out until Back to Arrangement.
+        if let Some(l) = &ov.launcher {
+            for &i in l.over.iter().filter(|i| (first..last).contains(*i)) {
+                let y = ay + i as f32 * TRACK_H - v.y_px;
+                window.paint_quad(fill(rect(ax, y, aw, TRACK_H - 1.0), Hsla { a: 0.6, ..hex(theme::PAGE) }));
+            }
+        }
+        // Selection outlines and the drag's ghosts
+        let accent = hex(theme::ACCENT);
+        for i in first..last {
+            let y = ay + i as f32 * TRACK_H - v.y_px;
+            for c in &tracks[i].clips {
+                if ov.sel.contains(&c.id) && c.start_beats < right && c.start_beats + c.len_beats > left {
+                    outline(window, x_of(c.start_beats) + 1.0, y + 1.0, (c.len_beats * v.ppb) as f32 - 1.0, TRACK_H - 2.0, accent);
+                }
+            }
+        }
+        for &(ti, start, len) in &ov.ghosts {
+            if ti >= tracks.len() {
+                continue;
+            }
+            let y = ay + ti as f32 * TRACK_H - v.y_px;
+            let (gx, gw) = (x_of(start) + 1.0, (len * v.ppb) as f32 - 1.0);
+            window.paint_quad(fill(rect(gx, y + 1.0, gw, TRACK_H - 2.0), Hsla { a: 0.25, ..accent }));
+            outline(window, gx, y + 1.0, gw, TRACK_H - 2.0, accent);
+        }
+        lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, TRACK_H), (ax, ay, aw, ah)); // automation lanes over the clips
+        // Playhead
+        let px_ = x_of(v.playhead);
+        window.paint_quad(fill(rect(px_, ay, 1.0, ah), hex(theme::FG)));
+    });
+
+    // Ruler
+    window.paint_quad(fill(rect(ox, oy, w, RULER_H), hex(theme::FILL_1_SOLID)));
+    window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, w, 1.0), hex(theme::EDGE)));
+    window.with_content_mask(Some(ContentMask { bounds: rect(ax, oy, aw, RULER_H) }), |window| {
+        let bar_px = ppb * BEATS_PER_BAR as f32;
+        let bar_step = (56.0 / bar_px).ceil().max(1.0) as f64;
+        let step = BEATS_PER_BAR * bar_step;
+        let mut b = (left / step).floor() * step;
+        while b <= right {
+            let x = x_of(b);
+            window.paint_quad(fill(rect(x, oy + RULER_H - 8.0, 1.0, 7.0), hex(theme::FILL_4_SOLID)));
+            if b >= 0.0 {
+                text(window, cx, &format!("{}", (b / BEATS_PER_BAR) as i64 + 1), x + 4.0, oy + RULER_H - 20.0, T_XS, hex(theme::RULER_TEXT));
+            }
+            b += step;
+        }
+        let px_ = x_of(v.playhead);
+        window.paint_quad(fill(rect(px_ - 3.0, oy + RULER_H - 6.0, 7.0, 5.0), hex(theme::FG)));
+    });
+
+    // Headers
+    window.with_content_mask(Some(ContentMask { bounds: rect(ox, ay, HEADER_W, ah) }), |window| {
+        for i in first..last {
+            let t = &tracks[i];
+            let y = ay + i as f32 * TRACK_H - v.y_px;
+            window.paint_quad(fill(rect(ox, y, HEADER_W, TRACK_H), hex(theme::FILL_2_SOLID)));
+            window.paint_quad(fill(rect(ox, y, 3.0, TRACK_H), hex(t.color)));
+            window.paint_quad(fill(rect(ox, y + TRACK_H - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
+            window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, TRACK_H), hex(theme::EDGE)));
+            text(window, cx, &t.name, ox + 12.0, y + 8.0, T_BASE, hex(theme::FG));
+            if t.midi {
+                text(window, cx, "MIDI", ox + HEADER_W - 88.0, y + 10.0, T_XS, hex(theme::FG_2));
+            }
+            // Volume and pan: the mixer's knobs (Leo 2026-11-30: knobs, not sliders), with their values beside them.
+            if let Some(&(db, pan)) = ov.mix.get(&t.id) {
+                let (kv, kp) = header_knobs(ox, y);
+                let b = |r: (f32, f32, f32, f32)| Bounds { origin: point(px(r.0), px(r.1)), size: size(px(r.2), px(r.3)) };
+                gpui_timeline::kit::knob::paint(window, b(kv), gpui_timeline::mixer::values::db_to_pos(db) as f32, 0.0, false);
+                text(window, cx, &gpui_timeline::mixer::values::fmt_vol(db), kv.0 + kv.2 + 4.0, kv.1 + 4.0, T_XS, hex(theme::FG_2));
+                gpui_timeline::kit::knob::paint(window, b(kp), ((pan + 1.0) / 2.0) as f32, 0.5, false);
+                text(window, cx, &gpui_timeline::mixer::values::fmt_pan(pan), kp.0 + kp.2 + 4.0, kp.1 + 4.0, T_XS, hex(theme::FG_2));
+            }
+            if let Some(r) = ov.lanes.row(i) { lanes::paint::picker(window, cx, r, ox, y); } // which automation lane the track shows
+            for (k, label) in ["M", "S"].iter().enumerate() {
+                let bx = ox + HEADER_W - 52.0 + 24.0 * k as f32;
+                window.paint_quad(quad(
+                    rect(bx, y + 8.0, 20.0, 18.0),
+                    Corners::all(px(theme::R2)),
+                    hex(theme::FILL_3_SOLID),
+                    Edges::default(),
+                    transparent_black(),
+                    BorderStyle::default(),
+                ));
+                text(window, cx, label, bx + 6.0, y + 10.0, T_XS, hex(theme::FG));
+            }
+        }
+    });
+    // Corner above the headers
+    window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(theme::FILL_1_SOLID)));
+    window.paint_quad(fill(rect(ox + HEADER_W - 1.0, oy, 1.0, RULER_H), hex(theme::EDGE)));
+    window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
+    if let Some(l) = &ov.launcher {
+        if l.back {
+            // Back to Arrangement over the headers (Launcher.tsx), in amber like Live's.
+            let b = rect(ox + 6.0, oy + 4.0, HEADER_W - 12.0, RULER_H - 8.0);
+            window.paint_quad(quad(b, Corners::all(px(theme::R2)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
+            window.paint_quad(quad(rect(ox + 13.0, oy + RULER_H / 2.0 - 3.0, 6.0, 6.0), Corners::all(theme::round(6.0)), hex(theme::WARNING), Edges::default(), transparent_black(), BorderStyle::default()));
+            text(window, cx, "Back to Arrangement", ox + 25.0, oy + 7.0, T_SM, hex(theme::FG));
+        }
+        paint_launcher(l, tracks, v, ox, oy, ah, first, last, window, cx);
+    }
+
+    let dt = t_start.elapsed().as_secs_f64() * 1e3;
+    FRAMES.lock().unwrap().push((t_start, dt));
+    let mut ff = FIRST_FRAME.lock().unwrap();
+    if ff.is_none() {
+        *ff = Some(LAUNCH.get().map_or(0.0, |l| l.elapsed().as_secs_f64() * 1e3));
+    }
+}
+
+/// The clip launcher between the headers and the lanes: scene heads in the ruler row, a strip per track and scene.
+#[allow(clippy::too_many_arguments)]
+fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], v: View, ox: f32, oy: f32, ah: f32, first: usize, last: usize, window: &mut Window, cx: &mut App) {
+    let (lx, lw) = (ox + HEADER_W, v.launch_w);
+    let ay = oy + RULER_H;
+    window.paint_quad(fill(rect(lx, oy, lw, RULER_H + ah), hex(theme::PAGE)));
+    // Heads: a launch triangle and the name, two lines when it needs them.
+    window.paint_quad(fill(rect(lx, oy, lw, RULER_H), hex(theme::FLOAT)));
+    if l.scenes.is_empty() {
+        text(window, cx, "No scenes", lx + 6.0, oy + 7.0, T_XS, hex(theme::FG_2));
+    }
+    for (c, name) in l.scenes.iter().enumerate() {
+        let x = lx + c as f32 * CELL;
+        tri(window, x + 5.0, oy + 10.0, 7.0, hex(theme::FG_2));
+        let lines = wrap2(window, name, T_XS, CELL - 20.0);
+        let top = if lines.len() > 1 { oy + 1.0 } else { oy + 7.0 };
+        for (k, line) in lines.iter().enumerate() { text(window, cx, line, x + 15.0, top + k as f32 * 12.0, T_XS, hex(theme::FG)); }
+        window.paint_quad(fill(rect(x + CELL - 1.0, oy, 1.0, RULER_H), hex(theme::EDGE)));
+    }
+    window.paint_quad(fill(rect(lx, oy + RULER_H - 1.0, lw, 1.0), hex(theme::EDGE)));
+    window.with_content_mask(Some(ContentMask { bounds: rect(lx, ay, lw, ah) }), |window| {
+        for i in first..last {
+            let y = ay + i as f32 * TRACK_H - v.y_px;
+            window.paint_quad(fill(rect(lx, y + TRACK_H - 1.0, lw, 1.0), hex(theme::EDGE)));
+            for c in 0..l.scenes.len() {
+                let x = lx + c as f32 * CELL;
+                let lines = l.cells.get(&(i, c)).map_or(vec![], |(name, _, _)| wrap2(window, name, T_XS, CELL - 23.0));
+                let ch = CELL_H + (lines.len().max(1) - 1) as f32 * 12.0; // a long name wraps: the strip grows
+                let cell = rect(x + 2.0, y + 2.0, CELL - 4.0, ch);
+                match l.cells.get(&(i, c)) {
+                    Some((_, state, phase)) => {
+                        let color = hex(tracks[i].color);
+                        window.paint_quad(quad(cell, Corners::all(px(theme::R2)), color, Edges::default(), transparent_black(), BorderStyle::default()));
+                        let ink = if (tracks[i].color >> 16 & 255) * 3 + (tracks[i].color >> 8 & 255) * 6 + (tracks[i].color & 255) > 1400 { hex(theme::PAGE) } else { hex(theme::WHITE) };
+                        let blink = LAUNCH.get().is_some_and(|t| t.elapsed().as_millis() / 250 % 2 == 0);
+                        let lit = *state == 1 || ((*state == 2 || *state == 3) && blink);
+                        tri(window, x + 6.0, y + 2.0 + CELL_H / 2.0 - 4.0, 8.0, if lit { hex(theme::LEVEL) } else { ink });
+                        for (k, line) in lines.iter().enumerate() { text(window, cx, line, x + 17.0, y + 5.0 + k as f32 * 12.0, T_XS, ink); }
+                        if *state == 1 || *state == 3 {
+                            window.paint_quad(fill(rect(x + 2.0, y + ch, (CELL - 4.0) * phase, 2.0), hex(theme::WHITE)));
+                        }
+                    }
+                    None => {
+                        // An empty slot's stop square (Live): stops what the track plays.
+                        window.paint_quad(quad(cell, Corners::all(px(theme::R2)), transparent_black(), Edges::all(px(theme::LINE_W)), hex(theme::FLOAT), BorderStyle::default()));
+                        let q = rect(x + CELL / 2.0 - 3.0, y + 2.0 + CELL_H / 2.0 - 3.0, 6.0, 6.0);
+                        window.paint_quad(quad(q, Corners::all(px(theme::R1)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
+                    }
+                }
+                window.paint_quad(fill(rect(x + CELL - 1.0, y, 1.0, TRACK_H), hex(theme::EDGE)));
+            }
+        }
+    });
+    window.paint_quad(fill(rect(lx + lw - 1.0, oy, 1.0, RULER_H + ah), hex(theme::EDGE)));
+}
+/// A launch triangle pointing right, `s` px tall, its top-left at (x, y).
+fn tri(window: &mut Window, x: f32, y: f32, s: f32, color: Hsla) {
+    let mut pb = gpui::PathBuilder::fill();
+    pb.move_to(point(px(x), px(y)));
+    pb.line_to(point(px(x + s * 0.85), px(y + s / 2.0)));
+    pb.line_to(point(px(x), px(y + s)));
+    pb.close();
+    if let Ok(p) = pb.build() { window.paint_path(p, color); }
+}
+/// A name in at most two lines of `w` px, broken between words (no "…": Leo).
+fn wrap2(window: &mut Window, s: &str, size: f32, w: f32) -> Vec<String> {
+    let mut width = |t: &str| text_width(window, t, size);
+    if width(s) <= w { return vec![s.to_string()]; }
+    let words: Vec<&str> = s.split(' ').collect();
+    for k in (1..words.len()).rev() {
+        let a = words[..k].join(" ");
+        if width(&a) <= w { return vec![a, words[k..].join(" ")]; }
+    }
+    vec![s.to_string()]
+}
+
+/// Where a track header's volume and pan knobs sit, for a header whose top-left is (x, y): (x, y, w, h) each.
+/// The time/x mapping's neighbor for the header: main.rs hit-tests with the same boxes.
+pub fn header_knobs(x: f32, y: f32) -> ((f32, f32, f32, f32), (f32, f32, f32, f32)) {
+    ((x + 10.0, y + 34.0, 22.0, 22.0), (x + 96.0, y + 34.0, 22.0, 22.0))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_clip(
+    data: &Data,
+    peaks: &std::collections::HashMap<String, project::Peaks>,
+    color: u32,
+    midi: bool,
+    c: &project::Clip,
+    x0: f32,
+    y0: f32,
+    cw: f32,
+    ch: f32,
+    ax: f32,
+    aw: f32,
+    ppb: f32,
+    ppb64: f64,
+    left: f64,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    const NAME_H: f32 = 16.0;
+    let clip = rect(x0, y0, cw, ch);
+    window.paint_quad(quad(
+        clip,
+        Corners::all(px(theme::R2)),
+        // As the web (canvas.ts): audio solid in the track color (look D), MIDI a dark shade of it (midiBody).
+        if midi { mix(color, theme::PAGE.rgb, if is_dark(color) { 0.45 } else { 0.7 }) } else { hex(color) },
+        Edges::default(),
+        transparent_black(),
+        BorderStyle::default(),
+    ));
+    window.paint_quad(fill(rect(x0, y0, cw, NAME_H), hex(color)));
+    // Visible slice of the clip, in px.
+    let vx0 = x0.max(ax);
+    let vx1 = (x0 + cw).min(ax + aw);
+    if vx1 <= vx0 {
+        return;
+    }
+    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+        if cw > 28.0 {
+            // inkOn (web/src/palette.ts): white on dark track colors, ink on light ones.
+            let lum = ((color >> 16) & 255) as f32 * 0.299 + ((color >> 8) & 255) as f32 * 0.587 + (color & 255) as f32 * 0.114;
+            text(window, cx, &c.name, vx0 + 4.0, y0 + 1.0, T_XS, hex(if lum < 120.0 { theme::WHITE } else { theme::PAGE }));
+        }
+        let by = y0 + NAME_H;
+        let bh = ch - NAME_H;
+        let mid = by + bh * 0.5;
+        let dark = mix(color, theme::EDGE.rgb, 0.55);
+        if midi {
+            if c.notes.is_empty() {
+                return;
+            }
+            let (lo, hi) = c.notes.iter().fold((127u8, 0u8), |(l, h), n| (l.min(n.0), h.max(n.0)));
+            let rows = (hi - lo) as f32 + 1.0;
+            let rh = (bh - 4.0) / rows;
+            let rh = rh.min(8.0);
+            let top = mid - rh * rows * 0.5;
+            let bright = mix(color, theme::WHITE.rgb, if is_dark(color) { 0.45 } else { 0.15 }); // midiNote
+            for &(p, s, l) in &c.notes {
+                let nx = x0 + (s * ppb64) as f32;
+                let nw = ((l * ppb64) as f32).max(1.0);
+                if nx + nw < vx0 || nx > vx1 {
+                    continue;
+                }
+                let ny = top + (hi - p) as f32 * rh;
+                window.paint_quad(fill(rect(nx, ny, nw, rh.max(1.0) - 0.5), bright));
+            }
+            return;
+        }
+        // Audio: columns every 2 px (more for very wide clips), real peaks if we have them.
+        let step = 2.0f32;
+        let ncols = (((vx1 - vx0) / step).ceil() as usize).max(1);
+        let beat0 = (vx0 - x0) as f64 / ppb64; // beats from the clip's start
+        let real = c.hash.as_ref().and_then(|h| peaks.get(h)).map(|pk| {
+            let fpb = pk.rate as f64 * 60.0 / data.project.bpm;
+            let skip = data.offsets.get(&c.id).copied().unwrap_or(0.0);
+            pk.columns(((beat0 + skip) * fpb) as u64, fpb / ppb64 * step as f64, ncols)
+        });
+        let seed = fnv(&c.id);
+        let amp = bh * 0.5 - 2.0;
+        for k in 0..ncols {
+            let (mn, mx) = match &real {
+                Some(cols) => cols[k],
+                None if !data.synth => (-0.02, 0.02), // a sound the app doesn't have (yet): a flat line
+                None => synth_col(seed, beat0 + (k as f64 * step as f64) / ppb64),
+            };
+            let x = vx0 + k as f32 * step;
+            let top = mid - mx * amp;
+            let bot = mid - mn * amp;
+            window.paint_quad(fill(rect(x, top, step - 0.5, (bot - top).max(1.0)), dark));
+        }
+        let _ = (ppb, left);
+    });
+}

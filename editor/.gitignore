@@ -1,0 +1,5 @@
+target/
+fixtures/*.togeda
+fixtures/media/
+node_modules/
+fixtures/parity/

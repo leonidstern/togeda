@@ -1,0 +1,113 @@
+//! Editor tests that need no Node: undo (own steps only, a collaborator's newer change stays), the 200-step cap, protection
+//! and two Rust replicas converging. The TypeScript parity is parity/edit-parity.mjs and parity/edit-merge.mjs.
+use std::path::Path;
+use togeda_project::edit::{Editor, Env, TrackFields};
+
+fn open(peer: u64) -> Editor {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/demo.togeda");
+    let ed = Editor::open(&p, "u1", Env::fixed_from(1_700_000_000_000.0, peer * 1000)).unwrap();
+    ed.doc.set_peer_id(peer).unwrap();
+    ed
+}
+fn rename(ed: &mut Editor, id: &str, name: &str) { ed.set_track(id, TrackFields { name: Some(name.into()), ..Default::default() }); }
+fn name_of(ed: &Editor, id: &str) -> String { ed.song().tracks.iter().find(|t| t.id == id).unwrap().name.clone() }
+
+#[test]
+fn undo_names_and_redo() {
+    let mut ed = open(1);
+    let n = ed.song().tracks.len();
+    let id = ed.tx("Add Track", |e| e.add_track("T", None, None));
+    assert_eq!(ed.song().tracks.len(), n + 1);
+    assert_eq!(ed.undo.next(false).as_deref(), Some("Add Track"));
+    assert_eq!(ed.undo.label(false), "Undo Add Track");
+    let d = ed.undo().unwrap();
+    assert_eq!((d.name.as_deref(), d.kept), (Some("Add Track"), 0));
+    assert_eq!(ed.song().tracks.len(), n);
+    assert_eq!(ed.undo.label(true), "Redo Add Track");
+    ed.redo().unwrap();
+    assert!(ed.song().tracks.iter().any(|t| t.id == id));
+}
+
+#[test]
+fn undo_keeps_a_collaborators_newer_change() {
+    let mut a = open(1);
+    let mut b = open(2);
+    let t = a.song().tracks[0].id.clone();
+    a.tx("Rename Track", |e| rename(e, &t, "A"));
+    rename(&mut b, &t, "B");
+    a.import(&b.export_snapshot()).unwrap();
+    assert_eq!(name_of(&a, &t), "B");
+    let d = a.undo().unwrap();
+    assert_eq!(d.name.as_deref(), Some("Rename Track"));
+    assert!(d.kept >= 1, "kept {}", d.kept);
+    assert_eq!(name_of(&a, &t), "B", "Undo must not put A's value over B's newer one");
+}
+
+#[test]
+fn undo_takes_back_only_own_steps() {
+    let mut a = open(1);
+    let mut b = open(2);
+    let n = a.song().tracks.len();
+    b.tx("B adds", |e| { e.add_track("B track", None, None); });
+    a.tx("A adds", |e| { e.add_track("A track", None, None); });
+    a.import(&b.export_snapshot()).unwrap();
+    assert_eq!(a.song().tracks.len(), n + 2);
+    a.undo().unwrap();
+    let names: Vec<_> = a.song().tracks.iter().map(|t| t.name.clone()).collect();
+    assert!(names.contains(&"B track".to_string()) && !names.contains(&"A track".to_string()), "{names:?}");
+    assert!(a.undo().is_none());
+}
+
+#[test]
+fn history_is_capped_at_200_steps() {
+    let mut ed = open(1);
+    let t = ed.song().tracks[0].id.clone();
+    for i in 0..230 { ed.tx(&format!("Step {i}"), |e| e.set_track(&t, TrackFields { volume_db: Some(-(i as f64 % 40.0)), ..Default::default() })); }
+    assert_eq!(ed.undo.steps().0.len(), 200);
+}
+
+#[test]
+fn a_step_without_writes_is_no_step() {
+    let mut ed = open(1);
+    ed.tx("Nothing", |_| {});
+    assert!(!ed.undo.can_undo());
+}
+
+#[test]
+fn two_rust_replicas_converge() {
+    let mut a = open(1);
+    let mut b = open(2);
+    let (t0, t1) = (a.song().tracks[0].id.clone(), a.song().tracks[1].id.clone());
+    a.tx("A", |e| { rename(e, &t0, "from A"); e.add_marker(5000.0, "A mark"); e.set_tempo(99.0, 0.0); });
+    b.tx("B", |e| { rename(e, &t0, "from B"); e.add_marker(6000.0, "B mark"); e.delete_track(&t1); });
+    let (ua, ub) = (a.export_snapshot(), b.export_snapshot());
+    a.import(&ub).unwrap();
+    b.import(&ua).unwrap();
+    let ja = serde_json::to_string(&togeda_project::canon::canonical(&a.song())).unwrap();
+    let jb = serde_json::to_string(&togeda_project::canon::canonical(&b.song())).unwrap();
+    assert_eq!(ja, jb);
+}
+
+#[test]
+fn a_protected_track_refuses_edits() {
+    let mut ed = open(1);
+    let t = ed.song().tracks[0].id.clone();
+    ed.set_protected(&[t.clone()], true, "Anna");
+    let was = ed.song().tracks[0].volume_db;
+    ed.set_track(&t, TrackFields { volume_db: Some(-30.0), ..Default::default() });
+    assert_eq!(ed.song().tracks[0].volume_db, was);
+    ed.set_track(&t, TrackFields { name: Some("still free".into()), ..Default::default() });
+    assert_eq!(name_of(&ed, &t), "still free");
+}
+
+#[test]
+fn saved_files_load_again() {
+    let mut ed = open(1);
+    ed.tx("Add", |e| { e.add_track("Saved", None, None); });
+    let dir = std::env::temp_dir().join(format!("edit-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("x.togeda");
+    ed.save(&f, Some("00000000-0000-4000-8000-000000000001"), "x", 1.0, Default::default(), vec![]).unwrap();
+    let s = togeda_project::open_song(&f).unwrap();
+    assert!(s.tracks.iter().any(|t| t.name == "Saved"));
+}

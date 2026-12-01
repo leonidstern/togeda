@@ -1,0 +1,16 @@
+{"app":"Togeda","can":["setState","liveTrack","exportRun","exportAudio","exportSave","songAlts","exportMeasure","analyze","linkedRead","exportCopy","songAdopt","media","songAssemble"],"formats":["Test"],"nonce":"7bb81d15acd54ad98f9467314c6360d1","t":"hello","v":1,"version":"0.1.0"}
+{"mac":"fae1cb4ac4dfbf4ec8ce6f7cc82f9c361c0b8824a3b92d73b621b8206612b960","t":"ready"}
+{"canAdd":false,"list":[],"t":"places"}
+{"hidden":[],"list":[{"category":"Effect","format":"Test","id":"Test:Bridge:Delay:1","name":"Test Delay","tags":"","vendor":"DAW Bridge","version":"1.0"},{"category":"Effect","format":"Test","id":"Test:Bridge:Gain:1","name":"Test Gain","tags":"","vendor":"DAW Bridge","version":"1.0"},{"category":"Instrument","format":"Test","id":"Test:Bridge:Synth:1","name":"Test Synth","tags":"","vendor":"DAW Bridge","version":"1.0"}],"scanning":false,"t":"plugins"}
+{"key":"fd2f158697f7c0059cefff1dace324dc4be537e9557da51570cb3506f1820394","req":1,"t":"mediaKey"}
+{"altOf":"","folder":"/tmp/rec-gA62tc/songs/Rec Song","have":[],"locked":false,"project":"rec-song","req":2,"t":"song"}
+{"on":true,"out":{"buffer":256,"canExclusive":false,"device":"No output (null clock)","deviceMs":0,"exclusive":false,"max":4096,"min":32,"note":"","rate":48000},"rate":48000,"t":"native"}
+{"out":{"buffer":128,"canExclusive":false,"device":"No output (null clock)","deviceMs":0,"exclusive":false,"max":4096,"min":32,"note":"","rate":48000},"t":"nativeOut"}
+{"loud":[null,null,null,null],"missing":[],"peaks":[0,0,0,0],"playing":true,"pos":50432,"t":"nativeState"}
+{"loud":[null,null,null,null],"missing":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],"peaks":[0,0,0,0],"playing":false,"pos":0,"t":"nativeState"}
+{"code":"bad-request","for":"nope","message":"missing track","t":"error"}
+{"latency":0,"lead":0,"realign":true,"slots":[{"editor":false,"key":"a","latency":0,"name":"Test Gain","plugin":"Test:Bridge:Gain:1","status":"ok"}],"stream":1,"t":"chain","track":"t1"}
+{"key":"a","list":[{"i":0,"id":"gain","name":"Gain","steps":0,"text":"1.00x","unit":"","v":0.5}],"t":"params","track":"t1"}
+{"echo":true,"i":0,"id":"gain","key":"a","t":"param","text":"0.50x","track":"t1","v":0.25}
+{"data":"AACAPgA=","key":"a","params":[{"id":"gain","name":"Gain","text":"0.50x","unit":"","v":0.25}],"plugin":"Test:Bridge:Gain:1","t":"state","track":"t1"}
+{"key":"a","list":[{"file":false,"folder":"","name":"Unity"},{"file":false,"folder":"","name":"Half"}],"t":"presets","track":"t1"}

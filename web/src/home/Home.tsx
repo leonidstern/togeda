@@ -9,7 +9,7 @@ import { signInWithGoogle, signOut, type Me } from "../account";
 import { personColor } from "../palette";
 import { Avatar, cx, Push } from "../ui/kit";
 
-const GOOGLE = (
+const GOOGLE = ( // ds-ok-next: Google's own logo colors
   <svg width="16" height="16" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" /><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" /><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z" /><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z" /></svg>
 );
 
@@ -19,10 +19,10 @@ export function SignIn() {
   return (
     <section className="signin max-w-[360px] mx-auto mt-[10vh] flex flex-col gap-3 text-center">
       <h1 className="m-0 text-display font-medium">Make music together</h1>
-      <p className="m-0 text-text2">Sign in to open your projects. The first time, you start in a demo project of your own.</p>
-      <Push large id="google" className="!bg-white !text-ink font-medium"
+      <p className="m-0 text-fg-2">Sign in to open your projects. The first time, you start in a demo project of your own.</p>
+      <Push large id="google" className="!bg-white !text-page font-medium"
         onPress={async () => { const e = await signInWithGoogle(); if (e) setMsg({ text: e, err: true }); }}>{GOOGLE}Continue with Google</Push>
-      <p className={cx("msg m-0", msg.err ? "text-red" : "text-text2")} role="status" id="msg">{msg.text}</p>
+      <p className={cx("msg m-0", msg.err ? "text-danger" : "text-fg-2")} role="status" id="msg">{msg.text}</p>
     </section>
   );
 }
@@ -36,10 +36,10 @@ export function Waitlist() {
   return (
     <section className="signin max-w-[320px] mx-auto mt-[10vh] px-2 flex flex-col gap-3 text-center">
       <h1 className="m-0 text-display font-medium">Togeda is in private beta</h1>
-      <p className="m-0 text-text2">Make music together in the browser. Continue with Google to join the waitlist. If you've been let in, your projects open right away.</p>
-      <Push large id="google" className="!bg-white !text-ink font-medium"
+      <p className="m-0 text-fg-2">Make music together in the browser. Continue with Google to join the waitlist. If you've been let in, your projects open right away.</p>
+      <Push large id="google" className="!bg-white !text-page font-medium"
         onPress={async () => { const e = await signInWithGoogle(); if (e) setMsg({ text: e, err: true }); }}>{GOOGLE}Continue with Google</Push>
-      <p className={cx("msg m-0", msg.err ? "text-red" : "text-text2")} role="status" id="msg">{msg.text}</p>
+      <p className={cx("msg m-0", msg.err ? "text-danger" : "text-fg-2")} role="status" id="msg">{msg.text}</p>
     </section>
   );
 }
@@ -51,8 +51,8 @@ export function OnWaitlist({ me }: { me: Me }) {
       <Bar me={me} />
       <main id="app" className="max-w-[340px] mx-auto px-6 mt-[10vh] flex flex-col gap-3 text-center">
         <h1 className="m-0 text-display font-medium">You're on the waitlist</h1>
-        <p id="on-waitlist" className="m-0 text-text2">Togeda is in private beta. We added <span className="whitespace-nowrap">{me.email || "your email"}</span> to the list and we'll email you when it's your turn.</p>
-        <p className="m-0 text-text2">If someone shares a project with you, sign in again and it opens here.</p>
+        <p id="on-waitlist" className="m-0 text-fg-2">Togeda is in private beta. We added <span className="whitespace-nowrap">{me.email || "your email"}</span> to the list and we'll email you when it's your turn.</p>
+        <p className="m-0 text-fg-2">If someone shares a project with you, sign in again and it opens here.</p>
       </main>
     </>
   );
@@ -64,7 +64,7 @@ export function Opening({ me, problem, onRetry }: { me: Me; problem: string; onR
     <>
       <Bar me={me} />
       <main id="app" className="max-w-[420px] mx-auto px-4 mt-[10vh] flex flex-col gap-3 text-center">
-        <p id="opening" className="m-0 text-text2" role="status">{problem || "Opening your project…"}</p>
+        <p id="opening" className="m-0 text-fg-2" role="status">{problem || "Opening your project…"}</p>
         {problem && <Push large primary id="retry" onPress={onRetry}>Try Again</Push>}
       </main>
     </>
@@ -80,13 +80,13 @@ const Logo = () => (
 
 export function Bar({ me }: { me: Me | null }) {
   return (
-    <header id="bar" className="h-toolbar flex items-center gap-3 px-4 bg-panel border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
+    <header id="bar" className="h-toolbar flex items-center gap-3 px-4 bg-fill-2 border-b border-edge shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
       <span className="brand flex items-center gap-2 font-medium tracking-[0.3px]"><Logo />Togeda</span>
       <span className="flex-1" />
       {me && (
         <span id="who" className="flex items-center gap-2">
           <Avatar name={me.name} color={personColor(me.name)} />
-          <span className="name text-text2 max-w-[30vw] [overflow-wrap:anywhere]">{me.name}</span>
+          <span className="name text-fg-2 max-w-[30vw] [overflow-wrap:anywhere]">{me.name}</span>
           <Push small id="signout" onPress={async () => { await signOut(); location.href = "/"; }}>Sign Out</Push>
         </span>
       )}

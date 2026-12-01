@@ -13,10 +13,10 @@ export const SIZE = {
   ruler: px("ruler", 56),
   /** Timeline rows: a track, one of its takes, Main. */
   track: px("track", 64),
-  take: px("take", 32),
-  main: px("main", 64),
+  take: px("ctl", 28),
+  main: px("track", 64),
   /** The picture track: its name, file, rate and size, start and guide audio lines. */
-  picture: px("picture", 104),
+  picture: 104,
   /** The mix lane on a reviewer's page (../review/), the one track there. */
-  reviewMix: px("review-mix", 144),
+  reviewMix: 144,
 };

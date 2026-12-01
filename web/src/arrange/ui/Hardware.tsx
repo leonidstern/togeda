@@ -51,38 +51,38 @@ export function HardwareBody({ t, s, params, ok }: { t: Track; s: FxSlot; params
   if (ok && hw && !hw.here)
     return (
       <div data-hw-away={s.key} className="flex flex-col gap-1.5 text-xs leading-[1.4]">
-        <p className="m-0 text-text2">
-          The gear is on <span className="text-text">{hw.mac}</span>. Here the track plays without it, in time.
+        <p className="m-0 text-fg-2">
+          The gear is on <span className="text-fg">{hw.mac}</span>. Here the track plays without it, in time.
           You hear the gear once its track is committed on that Mac.
         </p>
         <Push small isDisabled={!canEdit()} onPress={() => bridge.hwHere(t.id, s.key)} data-hw-here={s.key}>Use on This Mac</Push>
       </div>
     );
-  if (!ok || !params) return <p className="m-0 text-xs text-text3 leading-[1.4]">{ok ? "Loading…" : `${instrument ? "Hardware Instrument" : "Hardware Insert"} runs in the Togeda app with your audio interface.`}</p>;
+  if (!ok || !params) return <p className="m-0 text-xs text-fg-3 leading-[1.4]">{ok ? "Loading…" : `${instrument ? "Hardware Instrument" : "Hardware Insert"} runs in the Togeda app with your audio interface.`}</p>;
 
   const midi = [{ id: "", label: "None" }, ...(status?.midi ?? []).map((m) => ({ id: m, label: m }))];
   if (hw?.port && !midi.some((m) => m.id === hw.port)) midi.push({ id: hw.port, label: `${hw.port} (not connected)` });
   return (
     <div data-hw={s.key} className="flex flex-col gap-1.5">
       {status && !status.open && (
-        <p data-hw-closed className="m-0 text-xs leading-[1.4] text-orange">
+        <p data-hw-closed className="m-0 text-xs leading-[1.4] text-warning">
           {status.error ?? (status.devices.length ? "The audio interface is opening…" : "Connect an audio interface with inputs and outputs.")}
         </p>
       )}
       <div className={row}>
         {instrument ? <>
-          <span className="text-text2">MIDI</span>
+          <span className="text-fg-2">MIDI</span>
           <Select small label="MIDI port" data-hw-port={s.key} value={hw?.port ?? ""} options={midi} isDisabled={!edit}
             onChange={(v) => bridge.hwPort(t.id, s.key, v)} />
-          <span className="text-text2">Channel</span>
+          <span className="text-fg-2">Channel</span>
           <Select small label="MIDI channel" data-hw-channel={s.key} value={String(stepOf("channel"))} isDisabled={!edit}
             options={Array.from({ length: 16 }, (_, n) => ({ id: String(n), label: `Ch ${n + 1}` }))} onChange={(v) => stepTo("channel", Number(v))} />
         </> : <>
-          <span className="text-text2">Output</span>
+          <span className="text-fg-2">Output</span>
           <Select small label="Output" data-hw-out={s.key} value={String(stepOf("out"))} isDisabled={!edit}
             options={pairs("Out", dev?.outs ?? 32)} onChange={(v) => stepTo("out", Number(v))} />
         </>}
-        <span className="text-text2">Input</span>
+        <span className="text-fg-2">Input</span>
         <Select small label="Input" data-hw-in={s.key} value={String(stepOf("in"))} isDisabled={!edit}
           options={pairs("In", dev?.ins ?? 32)} onChange={(v) => stepTo("in", Number(v))} />
       </div>
@@ -98,20 +98,20 @@ export function HardwareBody({ t, s, params, ok }: { t: Track; s: FxSlot; params
         <Checkbox data-hw-invert={s.key} isDisabled={!edit} isSelected={stepOf("invert") === 1} onChange={(on) => set("invert", on ? 1 : 0)}>Invert</Checkbox>
       </div>}
       <div className="flex items-center gap-1.5 text-xs">
-        <span className="text-text2">Delay</span>
+        <span className="text-fg-2">Delay</span>
         <span className="flex-1 min-w-0 tabular-nums" data-hw-delay={s.key}>{p("delay")?.text}</span>
         <Button data-hw-ping={s.key} isDisabled={!edit || ping?.busy || (instrument && !hw?.port)} onPress={() => bridge.hwPing(t.id, s.key)}
-          className="h-ctl-xs px-1.5 text-xs leading-none flex-none border-0 rounded-1 bg-ctl text-text data-disabled:opacity-40">
+          className="h-ctl-xs px-1.5 text-xs leading-none flex-none border-0 rounded-1 bg-fill-3 text-fg data-disabled:opacity-40">
           {ping?.busy ? "Pinging…" : "Ping"}
         </Button>
       </div>
       {ping && !ping.busy && (
-        <p data-hw-ping-result={s.key} className={cx("m-0 text-xs leading-[1.4] flex gap-1", ping.ok ? "text-text2" : "text-orange")}>
+        <p data-hw-ping-result={s.key} className={cx("m-0 text-xs leading-[1.4] flex gap-1", ping.ok ? "text-fg-2" : "text-warning")}>
           <Icon name="info" />
           <span className="min-w-0">{ping.ok ? `Round trip ${ping.frames} samples: Delay set.` : ping.error}</span>
         </p>
       )}
-      {instrument && !hw?.port && <p className="m-0 text-xs leading-[1.4] text-text2">Pick the synth's MIDI port: it plays its own pattern in the song's tempo while the song plays.</p>}
+      {instrument && !hw?.port && <p className="m-0 text-xs leading-[1.4] text-fg-2">Pick the synth's MIDI port: it plays its own pattern in the song's tempo while the song plays.</p>}
     </div>
   );
 }
@@ -127,8 +127,8 @@ export function HardwareInterface() {
     <section id="hardware-interface" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
       <span className="font-medium text-base">Hardware Interface</span>
       <Select label="Hardware Interface" value={st.picked} options={options} onChange={(v) => bridge.hwPick(v)} />
-      <p className="m-0 text-text2" data-field="hardware">
-        {st.error ? <span className="text-yellow">{st.error}</span>
+      <p className="m-0 text-fg-2" data-field="hardware">
+        {st.error ? <span className="text-warning">{st.error}</span>
           : st.open && st.device ? `${st.device.name} is open at 48 kHz, buffer ${st.device.buffer}.`
           : st.devices.length ? "Opens with a Hardware Insert or Instrument."
           : "No interface connected."}
