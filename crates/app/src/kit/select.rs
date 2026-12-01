@@ -56,6 +56,10 @@ impl RenderOnce for Select {
             .collect();
         div()
             .id(self.id)
+            // VoiceOver: a pop-up button that says the chosen option and whether its list is open.
+            .role(gpui::Role::ComboBox)
+            .aria_value(label.clone())
+            .aria_expanded(is_open)
             .relative()
             .flex()
             .items_center()

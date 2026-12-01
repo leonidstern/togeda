@@ -6,7 +6,8 @@ use anyhow::Result;
 use project::edit::{src_to_ticks, ticks_to_src, Editor, Env, Move};
 use project::types::{Song, Span};
 use project::{Project, PPQ};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -56,9 +57,10 @@ pub fn snap(beat: f64, step: f64) -> f64 { (beat / step).round() * step }
 pub fn plan_move(tl: &Project, sel: &[String], grab: f64, raw_beats: f64, raw_tracks: isize, step: Option<f64>) -> (f64, isize) {
     let mut starts = vec![];
     let mut rows = vec![];
+    let sel: HashSet<&str> = sel.iter().map(String::as_str).collect(); // a lookup per clip, not a walk of the selection
     for (ti, t) in tl.tracks.iter().enumerate() {
         for c in &t.clips {
-            if sel.contains(&c.id) { starts.push(c.start_beats); rows.push((ti, t.midi)); }
+            if sel.contains(c.id.as_str()) { starts.push(c.start_beats); rows.push((ti, t.midi)); }
         }
     }
     if starts.is_empty() { return (0.0, 0); }
@@ -149,10 +151,11 @@ pub fn plan(tl: &Project, d: &DragSpec) -> Plan {
 /// Where the dragged clips would land: (track row, start, length) in beats.
 pub fn ghosts(tl: &Project, d: &DragSpec, p: &Plan) -> Vec<(usize, f64, f64)> {
     let mut out = vec![];
+    let ids: HashSet<&str> = if matches!(p, Plan::Move { .. }) { d.ids.iter().map(String::as_str).collect() } else { HashSet::new() };
     for (ti, t) in tl.tracks.iter().enumerate() {
         for c in &t.clips {
             match p {
-                Plan::Move { dbeats, dtracks } if d.ids.contains(&c.id) => out.push(((ti as isize + dtracks) as usize, c.start_beats + dbeats, c.len_beats)),
+                Plan::Move { dbeats, dtracks } if ids.contains(c.id.as_str()) => out.push(((ti as isize + dtracks) as usize, c.start_beats + dbeats, c.len_beats)),
                 Plan::Trim { left: true, edge } if c.id == d.grab_id => out.push((ti, *edge, c.start_beats + c.len_beats - edge)),
                 Plan::Trim { left: false, edge } if c.id == d.grab_id => out.push((ti, c.start_beats, edge - c.start_beats)),
                 _ => {}
@@ -162,16 +165,90 @@ pub fn ghosts(tl: &Project, d: &DragSpec, p: &Plan) -> Vec<(usize, f64, f64)> {
     out
 }
 
+/// The selected clips: in the order they were picked (the first is the lead), with a set beside the list so asking
+/// "is this clip selected" never walks it (a drag asks for every clip on every pointer move). Views share `set()`.
+#[derive(Debug, Clone, Default)]
+pub struct Selection { ids: Vec<String>, set: Arc<HashSet<String>> }
+
+impl Selection {
+    pub fn ids(&self) -> &[String] { &self.ids }
+    /// The same clips as a set, cheap to hand to a painter (one shared allocation until the selection changes).
+    pub fn set(&self) -> Arc<HashSet<String>> { self.set.clone() }
+    pub fn contains(&self, id: &str) -> bool { self.set.contains(id) }
+    pub fn len(&self) -> usize { self.ids.len() }
+    pub fn is_empty(&self) -> bool { self.ids.is_empty() }
+    fn reset(&mut self) { self.set = Arc::new(self.ids.iter().cloned().collect()); }
+    pub fn replace(&mut self, ids: Vec<String>) { self.ids = ids; self.reset(); }
+    pub fn clear(&mut self) { if !self.ids.is_empty() { self.replace(vec![]); } }
+    /// Takes the clips out (Delete): the selection is empty after.
+    pub fn take(&mut self) -> Vec<String> { let ids = std::mem::take(&mut self.ids); self.reset(); ids }
+    /// Shift-click: adds the clip, or removes it when it was selected. True when it is selected after.
+    pub fn toggle(&mut self, id: &str) -> bool {
+        let on = !self.contains(id);
+        if on { self.ids.push(id.to_string()); } else { self.ids.retain(|i| i != id); }
+        self.reset();
+        on
+    }
+    /// Drops clips that are gone. True when something was dropped.
+    pub fn keep(&mut self, mut have: impl FnMut(&str) -> bool) -> bool {
+        let n = self.ids.len();
+        self.ids.retain(|i| have(i));
+        let changed = self.ids.len() != n;
+        if changed { self.reset(); }
+        changed
+    }
+}
+
 /// The project being edited: the `Editor`, the file it saves to, and the parts of the `.togeda` the editor doesn't hold.
 pub struct EditDoc {
     pub ed: Editor,
     pub path: PathBuf,
     pub name: String,
     project: Option<String>,
-    plugins: BTreeMap<String, Vec<u8>>,
+    plugins: Arc<BTreeMap<String, Vec<u8>>>,
     /// Named and auto versions kept in the .togeda (versions.json), newest last; deleted ones are kept with `deleted`.
     pub versions: Vec<project::types::LocalVersion>,
     pub dirty: bool,
+    /// A save was handed to another thread (`save_job`) and the file may not hold it yet.
+    pub behind: bool,
+    /// The file as this window last wrote or read it (time and size): anything else on disk is another writer's.
+    wrote: Arc<Mutex<Stamp>>,
+}
+
+/// A file's modified time and size.
+pub type Stamp = Option<(std::time::SystemTime, u64)>;
+pub fn stamp(file: &Path) -> Stamp {
+    let m = std::fs::metadata(file).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// A save to finish off the window's thread: `EditDoc::save_job` takes it (the small update since the last save),
+/// `run` builds the file and writes it. A newer job holds everything an older one did.
+pub struct SaveJob {
+    save: project::edit::SaveBehind,
+    path: PathBuf,
+    project: Option<String>,
+    name: String,
+    at: f64,
+    plugins: Arc<BTreeMap<String, Vec<u8>>>,
+    versions: Vec<project::types::LocalVersion>,
+    wrote: Arc<Mutex<Stamp>>,
+}
+impl SaveJob {
+    /// The song's version this save holds.
+    pub fn version(&self) -> &loro::VersionVector { self.save.version() }
+    /// Writes the file. False when another writer (an agent) changed it since this window's last write: the
+    /// window then saves from the doc, which brings those edits in first.
+    pub fn run(&self) -> Result<bool> {
+        let _lock = crate::agents::lock(&self.path)?;
+        let mut wrote = self.wrote.lock().unwrap();
+        if stamp(&self.path) != *wrote { return Ok(false); }
+        let tmp = self.path.with_extension("togeda.tmp");
+        self.save.write(&tmp, self.project.as_deref(), &self.name, self.at, (*self.plugins).clone(), self.versions.clone())?;
+        std::fs::rename(&tmp, &self.path)?;
+        *wrote = stamp(&self.path);
+        Ok(true)
+    }
 }
 
 impl EditDoc {
@@ -180,7 +257,7 @@ impl EditDoc {
         let parts = project::read_parts(path)?;
         let ed = Editor::open(path, user, env)?;
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: parts.plugins, versions: parts.versions, dirty: false })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))) })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// The timeline view, redrawn from the model.
@@ -198,9 +275,11 @@ impl EditDoc {
         let tl = self.timeline();
         let dt = Self::tick_of(dbeats);
         let mut moves = vec![];
+        let picked: HashSet<&str> = sel.iter().map(String::as_str).collect();
+        let rows: std::collections::HashMap<&str, usize> = tl.tracks.iter().enumerate().map(|(i, t)| (t.id.as_str(), i)).collect();
         for c in &song.clips {
-            if !sel.contains(&c.id) { continue; }
-            let Some(ti) = tl.tracks.iter().position(|t| t.id == c.span.t) else { continue };
+            if !picked.contains(c.id.as_str()) { continue; }
+            let Some(&ti) = rows.get(c.span.t.as_str()) else { continue };
             let to = ti as isize + dtracks;
             if to < 0 || to as usize >= tl.tracks.len() { continue; }
             moves.push(Move { id: c.id.clone(), span: Span { t: tl.tracks[to as usize].id.clone(), s: (c.span.s + dt).max(0.0), ..c.span.clone() }, lane: None });
@@ -288,11 +367,31 @@ impl EditDoc {
         self.bring_in()?;
         let tmp = self.path.with_extension("togeda.tmp");
         let at = self.ed.now();
-        self.ed.save(&tmp, self.project.as_deref(), &self.name, at, self.plugins.clone(), self.versions.clone())?;
+        self.ed.save(&tmp, self.project.as_deref(), &self.name, at, (*self.plugins).clone(), self.versions.clone())?;
         std::fs::rename(&tmp, &self.path)?;
+        *self.wrote.lock().unwrap() = stamp(&self.path);
         self.dirty = false;
+        self.behind = false;
         Ok(())
     }
+    /// The same save for another thread to finish (`SaveJob::run`), so an edit never waits for the disk. None when
+    /// it can't be made beside the doc: save here then.
+    pub fn save_job(&mut self) -> Option<SaveJob> {
+        let save = self.ed.save_behind()?;
+        self.dirty = false;
+        self.behind = true;
+        Some(SaveJob { save, path: self.path.clone(), project: self.project.clone(), name: self.name.clone(), at: self.ed.now(), plugins: self.plugins.clone(), versions: self.versions.clone(), wrote: self.wrote.clone() })
+    }
+    /// A job ran: the file holds the doc when nothing was written since the job was taken.
+    pub fn saved_behind(&mut self, job: &SaveJob) {
+        if self.ed.version() == *job.version() { self.behind = false; }
+    }
+    /// Before the window closes or quits: whatever a job hasn't written yet is written now.
+    pub fn flush(&mut self) -> Result<()> {
+        if self.behind || self.dirty { self.save() } else { Ok(()) }
+    }
+    /// The file on disk is the one this window last wrote or read (the agents' watcher skips it).
+    pub fn wrote_it(&self) -> bool { stamp(&self.path) == *self.wrote.lock().unwrap() }
 }
 
 #[cfg(test)]
@@ -328,6 +427,70 @@ mod tests {
         let mut t2 = tl();
         t2.tracks[0].clips = vec![clip("s", 0.0, 0.6)];
         assert_eq!(hit(&t2, 3.0, 40.0, 0.0, 0.0, 10.0, 64.0).unwrap().zone, Zone::Body);
+    }
+
+    #[test]
+    fn selection_keeps_order_and_set_together() {
+        let mut s = Selection::default();
+        assert!(s.toggle("a") && s.toggle("b"));
+        assert_eq!(s.ids(), ["a".to_string(), "b".to_string()]);
+        assert!(!s.toggle("a"), "a second Shift-click takes it out");
+        assert!(s.contains("b") && !s.contains("a") && s.set().len() == 1);
+        s.replace(vec!["x".into(), "y".into()]);
+        assert!(s.keep(|id| id == "y") && s.ids() == ["y".to_string()] && !s.contains("x"));
+        assert!(!s.keep(|_| true), "nothing dropped, nothing changed");
+        assert_eq!(s.take(), vec!["y".to_string()]);
+        assert!(s.is_empty() && s.set().is_empty());
+    }
+
+    /// 100 tracks x 50 clips, all selected: planning a move and its ghosts stays far under a frame (it was a walk of
+    /// the selection per clip: 25 million string compares per pointer move).
+    #[test]
+    fn a_drag_of_everything_is_cheap() {
+        let t = project::synthetic(100, 50);
+        let ids: Vec<String> = t.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
+        let d = DragSpec { zone: Zone::Name, ids, grab_id: "c0-0".into(), grab_start: t.tracks[0].clips[0].start_beats, grab_len: 4.0, raw_beats: 3.2, raw_tracks: 0, step: Some(1.0), marks: vec![], mark_tol: 0.0 };
+        let t0 = std::time::Instant::now();
+        let p = plan(&t, &d);
+        let g = ghosts(&t, &d, &p);
+        assert_eq!(g.len(), 5000);
+        assert!(t0.elapsed().as_millis() < 30, "took {:?}", t0.elapsed());
+    }
+
+    /// A save handed to another thread writes the same project the doc holds; the newest job alone is enough; and
+    /// a file another writer changed is left to the save from the doc.
+    #[test]
+    fn a_save_job_writes_the_file_on_another_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Save Job").unwrap().togeda;
+        let mut doc = EditDoc::open(&file, "u1").unwrap();
+        let ids: Vec<String> = doc.timeline().tracks[0].clips.iter().take(2).map(|c| c.id.clone()).collect();
+        let before = doc.timeline().tracks[0].clips.len();
+
+        doc.delete(&ids[..1]);
+        let old = doc.save_job().expect("a doc opened from a file saves beside it");
+        doc.delete(&ids[1..]);
+        let new = doc.save_job().unwrap();
+        assert!(doc.behind && !doc.dirty);
+        // Only the newest runs (the older one is dropped, as the window does), on another thread.
+        drop(old);
+        let new = std::thread::spawn(move || { assert!(new.run().unwrap()); new }).join().unwrap();
+        doc.saved_behind(&new);
+        assert!(!doc.behind && doc.wrote_it());
+        assert_eq!(EditDoc::open(&file, "u2").unwrap().timeline().tracks[0].clips.len(), before - 2);
+
+        // Another writer touches the file: the job steps back, the save from the doc brings it in and writes.
+        let other = dir.path().join("copy.togeda");
+        std::fs::copy(&file, &other).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::copy(&other, &file).unwrap();
+        std::fs::OpenOptions::new().append(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+        doc.undo();
+        let job = doc.save_job().unwrap();
+        assert!(!job.run().unwrap(), "the file isn't the one this window wrote");
+        doc.flush().unwrap();
+        assert!(!doc.behind);
+        assert_eq!(EditDoc::open(&file, "u3").unwrap().timeline().tracks[0].clips.len(), before - 1);
     }
 
     #[test]

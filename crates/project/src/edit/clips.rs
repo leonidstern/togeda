@@ -17,21 +17,23 @@ pub struct ClipFields { pub gain_db: Option<f64>, pub name: Option<String>, pub 
 
 /// The clips by id, in creation order, for an edit that writes many (model.ts workingClips + indexWork).
 pub(super) struct Work {
-    clips: Vec<Option<Clip>>,
+    clips: Vec<Option<std::sync::Arc<Clip>>>,
     at: HashMap<String, usize>,
     lanes: HashMap<String, Vec<usize>>,
 }
 pub(super) fn lane_key(track: &str, lane: &Option<String>) -> String { match lane { Some(l) if !l.is_empty() => format!("{track}/{l}"), _ => track.to_string() } }
 impl Work {
-    pub(super) fn new(clips: &[Clip]) -> Work {
-        let mut w = Work { clips: vec![], at: HashMap::new(), lanes: HashMap::new() };
-        for c in clips { w.set(c.clone()); }
+    /// Shares the song's clips: only the ones an edit sets are new.
+    pub(super) fn new(clips: &[std::sync::Arc<Clip>]) -> Work {
+        let mut w = Work { clips: Vec::with_capacity(clips.len()), at: HashMap::with_capacity(clips.len()), lanes: HashMap::new() };
+        for c in clips { w.at.insert(c.id.clone(), w.clips.len()); w.clips.push(Some(c.clone())); }
         w
     }
     pub(super) fn set(&mut self, c: Clip) {
+        let c = std::sync::Arc::new(c);
         match self.at.get(&c.id) { Some(&i) => self.clips[i] = Some(c), None => { self.at.insert(c.id.clone(), self.clips.len()); self.clips.push(Some(c)); } }
     }
-    pub(super) fn get(&self, id: &str) -> Option<&Clip> { self.at.get(id).and_then(|&i| self.clips[i].as_ref()) }
+    pub(super) fn get(&self, id: &str) -> Option<&Clip> { self.at.get(id).and_then(|&i| self.clips[i].as_deref()) }
     pub(super) fn delete(&mut self, id: &str) { if let Some(&i) = self.at.get(id) { self.clips[i] = None; } }
     /// Lanes as they are now, leaving out `keep`; pieces split off later are appended.
     pub(super) fn index(&mut self, keep: &HashSet<String>) {
@@ -304,7 +306,7 @@ impl Editor {
             let c1 = c0 + length_ticks(song, &c);
             if c1 <= s0 || c0 >= s1 { continue; }
             let m = self.clip(&c.id).unwrap();
-            let span = |this: &mut Editor, work: &mut Work, to: Span| { m.insert("span", this.stored(&c.id, &to)).unwrap(); work.set(Clip { span: to, ..c.clone() }); };
+            let span = |this: &mut Editor, work: &mut Work, to: Span| { m.insert("span", this.stored(&c.id, &to)).unwrap(); work.set(Clip { span: to, ..Clip::clone(&c) }); };
             if c0 >= s0 && c1 <= s1 {
                 m.insert("deleted", lobj(vec![("by", LoroValue::from(self.user.as_str())), ("at", lnum(at))])).unwrap();
                 work.delete(&c.id);
@@ -314,7 +316,7 @@ impl Editor {
                 span(self, work, Span { n: head, ..c.span.clone() });
                 let tail = self.add_clip(NewClip { track: c.span.t.clone(), tick: s1, blob: c.blob.clone(), frames: c.span.n - tail_off, name: c.name.clone(), offset: c.span.o + tail_off, lane: c.lane.clone(), ch: c.ch }, false);
                 self.copy_sound(&tail, &c, false);
-                let piece = Clip { id: tail.clone(), span: Span { t: c.span.t.clone(), s: s1, o: c.span.o + tail_off, n: c.span.n - tail_off }, fades: None, lg: None, ..c.clone() };
+                let piece = Clip { id: tail.clone(), span: Span { t: c.span.t.clone(), s: s1, o: c.span.o + tail_off, n: c.span.n - tail_off }, fades: None, lg: None, ..Clip::clone(&c) };
                 work.set(piece);
                 let idx = work.at[&tail];
                 work.lanes.entry(key.clone()).or_default().push(idx);
@@ -328,7 +330,7 @@ impl Editor {
     }
 
     /// Clips as they are now, in creation order (model.ts workingClips values), for range edits.
-    pub(super) fn work_values(work: &Work) -> Vec<Clip> { work.clips.iter().flatten().cloned().collect() }
+    pub(super) fn work_values(work: &Work) -> Vec<std::sync::Arc<Clip>> { work.clips.iter().flatten().cloned().collect() }
 
     /// Pieces as new clips at their spans, what lay under them cleared, one commit (model.ts pasteClips).
     pub(crate) fn paste_pieces(&mut self, items: Vec<(Clip, Span)>) -> Vec<String> {
@@ -422,7 +424,7 @@ impl Editor {
         let ids = self.free(ids);
         let pick: HashSet<&String> = ids.iter().collect();
         let song = self.song();
-        let sel: Vec<&Clip> = song.clips.iter().filter(|c| pick.contains(&c.id)).collect();
+        let sel: Vec<&Clip> = song.clips.iter().map(|c| &**c).filter(|c| pick.contains(&c.id)).collect();
         if sel.is_empty() { return vec![]; }
         let start = sel.iter().fold(f64::INFINITY, |a, c| a.min(c.span.s));
         let end = sel.iter().fold(f64::NEG_INFINITY, |a, c| a.max(c.span.s + length_ticks(&song, c)));

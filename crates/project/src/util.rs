@@ -30,7 +30,7 @@ pub fn truthy(v: Option<&V>) -> bool {
         Some(V::Bool(b)) => *b,
         Some(V::Double(d)) => *d != 0.0 && !d.is_nan(),
         Some(V::I64(i)) => *i != 0,
-        Some(V::String(s)) => !s.to_string().is_empty(),
+        Some(V::String(s)) => !s.is_empty(),
         Some(_) => true,
     }
 }
