@@ -1,5 +1,5 @@
 // Starts the Togeda Mac app in test mode and talks to its test driver
-// (bridge/src/mac/TestControl.mm): one app per test process, on its own
+// (native/old_app/mac/TestControl.mm): one app per test process, on its own
 // ports and data, so it runs beside the person's own Togeda.
 //
 // TOGEDA_APP: the app (…/Togeda.app or its Contents/MacOS/Togeda), a local
@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { connect } from "../../../bridge/tests/ws.mjs";
+import { connect } from "../../../native/tests/ws.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 export const ports = {

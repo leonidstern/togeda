@@ -1,7 +1,7 @@
 // Togeda in its own window inside the Togeda app (Leo 2026-11-08: the offline
 // main DAW is a window in the app on Apple's web view, not Electron; Leo
 // 2026-11-10: on Windows, WebView2). The app serves this build from
-// http://127.0.0.1:47801 (bridge/src/core/AppServer.h) and talks to the page
+// http://127.0.0.1:47801 (native/old_app/core/AppServer.h) and talks to the page
 // through a WebKit message handler on a Mac, chrome.webview on Windows; the
 // page answers through window.togedaApp. Everywhere else (studio.togeda.app,
 // dev) inApp is false and nothing here does anything.
@@ -18,11 +18,11 @@ export type AppEvent = { t: "updateReady"; version: string }
   | { t: "userKeys"; keys: Record<string, string> }
   // Another tab or the native editor changed what the app keeps for the page (./store.ts): null removed it.
   | { t: "appState"; key: string; value: string | null };
-/** One project tab of the Togeda window (bridge/src/mac/Studio.mm): asleep tabs have no page, so no plug-ins. */
+/** One project tab of the Togeda window (native/old_app/mac/Studio.mm): asleep tabs have no page, so no plug-ins. */
 export type AppTab = { id: string; name: string; project: string; front: boolean; asleep: boolean; playing: boolean; changed: boolean; color: string };
 
 const g = globalThis as { webkit?: { messageHandlers?: { togeda?: Native } }; chrome?: { webview?: Native }; __togedaWin?: boolean };
-// The Windows window says so before any script runs (bridge/src/win/Studio.cpp), and marks <html> `in-win`.
+// The Windows window says so before any script runs (win/Studio.cpp on the park/windows branch), and marks <html> `in-win`.
 const webview = g.__togedaWin ? g.chrome?.webview : undefined;
 if (webview && typeof document !== "undefined") document.documentElement.classList.add("in-app", "in-win");
 const native: Native | undefined = g.webkit?.messageHandlers?.togeda ?? (webview ? { postMessage: (m) => webview.postMessage(m) } : undefined);
@@ -47,7 +47,7 @@ const waiting = new Map<number, (r: Reply) => void>();
 const listeners: ((e: AppEvent) => void)[] = [];
 const flushes: (() => Promise<void>)[] = [];
 
-// Bridge calls these with evaluateJavaScript (bridge/src/mac/Studio.mm).
+// Bridge calls these with evaluateJavaScript (native/old_app/mac/Studio.mm).
 if (inApp) {
   (globalThis as { togedaApp?: unknown }).togedaApp = {
     reply(r: Reply) { waiting.get(r.id)?.(r); waiting.delete(r.id); },
@@ -139,7 +139,7 @@ if (inApp) {
   addEventListener("pointerdown", later, true);
 }
 
-// Keys in the app (./arrange/appKeys.ts, bridge/src/mac/App.mm): the key map of the key set in use, and what the
+// Keys in the app (./arrange/appKeys.ts, native/old_app/mac/App.mm): the key map of the key set in use, and what the
 // page needs for itself now. Sent when they change, by the tab in front (the app ignores the others').
 export type KeyState = { take: boolean; free: string[]; cue: { from: number; bpm: number; num: number; den: number } | null };
 let keyMapSent = "", keyStateSent = "";
@@ -176,7 +176,7 @@ function tell(msg: Record<string, unknown>): void {
   native?.postMessage(msg);
 }
 
-/** What the page keeps, kept by the app (./store.ts, bridge/src/core/AppState.h): one change (null removes it). */
+/** What the page keeps, kept by the app (./store.ts, native/services/AppState.h): one change (null removes it). */
 export function tellAppState(key: string, value: string | null): void {
   tell({ t: "appStateSet", key, value });
 }
@@ -185,7 +185,7 @@ export function moveToAppState(values: Record<string, string>): void {
   void ask({ t: "appStateMerge", values }).catch(() => {});
 }
 
-/** The page's offline store kept by the app (./kept.ts, bridge/src/core/KeptStore.h): a key's JSON, or null. */
+/** The page's offline store kept by the app (./kept.ts, native/services/KeptStore.h): a key's JSON, or null. */
 export async function keptGet(key: string): Promise<string | null> {
   const r = await ask({ t: "keptGet", key });
   return typeof r.value === "string" ? r.value : null;
@@ -257,7 +257,7 @@ export async function pendingUpdate(): Promise<string | null> {
   return typeof r.update === "string" && r.update ? r.update : null;
 }
 
-// ---------- The Windows window (bridge/src/win/Studio.cpp) ----------
+// ---------- The Windows window (win/Studio.cpp on the park/windows branch) ----------
 
 let recentList: string[] = [];
 let windowNow = { maximized: false, fullScreen: false };
@@ -282,7 +282,7 @@ export const win = {
   openRecent: (path: string) => tell({ t: "openRecent", path }),
 };
 
-// ---------- Project tabs (Mac: bridge/src/mac/Studio.mm, Leo 2026-11-30) ----------
+// ---------- Project tabs (Mac: native/old_app/mac/Studio.mm, Leo 2026-11-30) ----------
 
 let tabList: AppTab[] = [];
 let tabMe = "";

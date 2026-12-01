@@ -1,5 +1,5 @@
 //! The ESN1 byte writer: a port of `SnapshotWriter` (web/src/arrange/snapshot.ts). Layout:
-//! engine/include/daw/snapshot_io.h. Little endian; a record is u8 op, u32 n, then n bytes.
+//! native/include/daw/snapshot_io.h. Little endian; a record is u8 op, u32 n, then n bytes.
 
 #[derive(Clone, Copy)]
 enum Op { Begin = 1, Track, Vca, Return, Send, Out, Auto, Master, MasterLink, Env, Clip, Note, Ctrl }

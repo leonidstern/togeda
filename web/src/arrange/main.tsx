@@ -2709,7 +2709,7 @@ ui.subscribe(() => {
 });
 // Join the room as soon as something listens: the relay's catch-up downloads while the page builds and signs in to comments.
 sync.connect();
-// The engine's reasons (engine/src/media/decode.cpp) in plain words, with the formats it reads (I3).
+// The engine's reasons (native/media/decode.cpp) in plain words, with the formats it reads (I3).
 const FORMATS = "WAV, AIFF, FLAC, MP3, OGG or M4A";
 const importReason = (error: string) =>
   /quota|storage/i.test(error) ? "this browser is out of storage. Delete unused files in Project Audio, or free disk space"
@@ -8512,7 +8512,7 @@ if (appUploads) {
     if (now !== paused && bridge.state === "ready") { paused = now; bridge.songUploadsPause(now); }
   }, 1000);
 }
-// The window's page process ended and Togeda opened the song again (bridge/src/mac/Studio.mm): say so once.
+// The window's page process ended and Togeda opened the song again (native/old_app/mac/Studio.mm): say so once.
 try {
   if (sessionStorage.getItem("togeda.recovered")) {
     sessionStorage.removeItem("togeda.recovered");
@@ -8761,7 +8761,7 @@ if (inApp) {
   send();
 }
 // Project tabs in the Togeda window on a Mac (Leo 2026-11-30, "tabs like in figma for projects"; ../tabBar.ts,
-// bridge/src/mac/Studio.mm). Each tab is this page for one project. Only the tab in front plays: one going behind
+// native/old_app/mac/Studio.mm). Each tab is this page for one project. Only the tab in front plays: one going behind
 // stops, gives up Native output and pauses its sound card clock; the one coming to the front takes them back, with
 // MIDI controllers and its project's folder. What the tab shows (name, playing, a dot when someone else edited the
 // project while it was behind) comes from here.

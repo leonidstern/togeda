@@ -64,6 +64,11 @@ impl Shell {
             (browser, devices, side)
         });
         let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
+        // Expand changes the shell's split: redraw it only when that flips, not on every roll redraw.
+        if let Some(r) = &roll {
+            let mut was = r.read(cx).expanded();
+            cx.observe(r, move |_, r, cx| { let now = r.read(cx).expanded(); if now != was { was = now; cx.notify(); } }).detach();
+        }
         timeline.update(cx, |t, _| t.in_shell = true);
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
@@ -285,6 +290,17 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ProjectSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::MeasureLoudness, window, cx| this.measure_loudness(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ExpandClipView, _, cx| {
+                let Some(r) = this.roll.clone() else { return };
+                r.update(cx, |r, cx| r.toggle_expanded(cx));
+                // The strip left above shows the open clip's track (web main.tsx detail-expand).
+                let track = this.doc.as_ref().and_then(|d| {
+                    let d = d.read(cx);
+                    let id = roll::first_midi_clip(&d.song, d.selected_clips.ids())?;
+                    d.song.clips.iter().find(|c| c.id == id).map(|c| c.span.t.clone())
+                });
+                if let Some(t) = track.filter(|_| r.read(cx).expanded()) { this.timeline.update(cx, |tl, cx| { tl.show_track(&t); cx.notify() }); }
+            }))
             .relative()
             .flex()
             .flex_col()
@@ -320,7 +336,11 @@ impl Render for Shell {
                     .flex_col()
                     .child(div().flex_1().min_h_0().child(main))
                     .child(match roll {
-                        Some(r) => div().flex_none().h(px(crate::panels::devices::HEIGHT)).child(r),
+                        // Expand (pick 72): the Clip View takes the tracks' room, leaving the web's 280 px for them.
+                        Some(r) => {
+                            let h = if r.read(cx).expanded() { (f32::from(window.viewport_size().height) - 280.).max(crate::panels::devices::HEIGHT) } else { crate::panels::devices::HEIGHT };
+                            div().flex_none().h(px(h)).child(r)
+                        }
                         None => div().flex_none().h(px(crate::panels::devices::HEIGHT)).child(devices.cached(kept())),
                     }),
             )

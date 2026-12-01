@@ -41,6 +41,8 @@ actions!(
         ToggleSessionView,
         /// U: the selected track's take lanes show or hide (Pro Tools' Playlists view).
         ShowTakes,
+        /// Shift+Option+↑: the selection on a take lane plays on its track (Pro Tools' Copy Selection to Target Playlist).
+        CopyToMain,
         /// Option+Shift+. and ,: the picture's next and previous cut mark.
         NextCut,
         PreviousCut,
@@ -54,6 +56,8 @@ actions!(
         AppSettings,
         /// The info bar's Audio: the Audio menu (Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI), or closes it.
         ShowAudio,
+        /// Option+Shift+E: the Clip View takes the tracks' room, and back (Bitwig's Edit view, pick 72).
+        ExpandClipView,
     ]
 );
 
@@ -116,10 +120,12 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Nudge Right", menu: "Edit", place: Place::Timeline, keys: [&["right"], &["right"], &["alt-right"]], action: || Box::new(NudgeRight), line: false },
     Command { name: "Delete Time", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-backspace"], &["cmd-shift-backspace"], &["ctrl-cmd-x", "cmd-shift-backspace"]], action: || Box::new(DeleteTime), line: true },
     Command { name: "Insert Silence", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-e", "cmd-i"], &["cmd-i"], &["ctrl-cmd-i", "cmd-i"]], action: || Box::new(InsertSilence), line: false },
+    Command { name: "Copy Selection to Main", menu: "Edit", place: Place::Timeline, keys: same(&["alt-shift-up"]), action: || Box::new(CopyToMain), line: true },
     Command { name: "Select All", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-a"]), action: || Box::new(SelectAll), line: true },
     Command { name: "Deselect", menu: "Edit", place: Place::Timeline, keys: same(&["escape"]), action: || Box::new(Deselect), line: false },
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
     Command { name: "Show or Hide Takes", menu: "View", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
+    Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: same(&["space"]), action: || Box::new(PlayStop), line: false },
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
     Command { name: "Next Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-."]), action: || Box::new(NextCut), line: true },
@@ -151,6 +157,8 @@ fn label(k: &str) -> String {
         "escape" => "Esc".into(),
         "left" => "←".into(),
         "right" => "→".into(),
+        "up" => "↑".into(),
+        "down" => "↓".into(),
         "enter" => "Return".into(),
         "space" => "Space".into(),
         "tab" => "Tab".into(),

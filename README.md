@@ -55,7 +55,7 @@ AGPL code is reading material only.
 - [Run Togeda locally](docs/dev/setup.md)
 - [How the code is laid out](docs/dev/architecture.md)
 - [CI and deploy](docs/dev/deploy.md), [staging setup](deploy/STAGING.md)
-- [Building the Togeda app (bridge/)](docs/dev/bridge.md)
+- [The app's C++ (native/)](docs/dev/bridge.md)
 
 The quickest start, against the staging servers (no Postgres or Rust):
 

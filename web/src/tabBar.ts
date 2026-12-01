@@ -1,7 +1,7 @@
 // The tab row of the Togeda window on a Mac (Leo 2026-11-30, "tabs like in
 // figma for projects", picks: the row above the toolbar, no Home tab, the
 // recommended keys, sound and memory rules). One tab per open project, each
-// its own page (bridge/src/mac/Studio.mm keeps the list and sends it to
+// its own page (native/old_app/mac/Studio.mm keeps the list and sends it to
 // every page); every page draws the same row, so switching shows no seam.
 // The window buttons sit at its left; its empty space drags the window
 // (app.ts). Full names, wrapping to two lines, never "…"; every tab shows its

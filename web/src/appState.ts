@@ -1,7 +1,7 @@
 // What the page keeps between launches: the projects on this computer, the
 // sign-in session and each person's settings (lane heights, key set, panels).
 //
-// In the Togeda window on a Mac the app keeps them (bridge/src/core/AppState.h;
+// In the Togeda window on a Mac the app keeps them (native/services/AppState.h;
 // Leo 2026-12-01, "removing webview"), so the native editor reads and writes
 // the same projects and the same sign-in, and nothing is lost when the web
 // view goes. The app hands the page all of it before any script runs

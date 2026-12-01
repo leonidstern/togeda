@@ -147,7 +147,7 @@ const cssVersion = createHash("sha1").update(readFileSync(join(here, "style.css"
 // One page of the site, laid out like daryl.cv (Leo 2026-10-28): the name and date, a plain page
 // list on the left, one column of text. On phones the list moves under the page and Contents jumps
 // to it. Every page sits under <base href="/docs/">, so the stylesheet and pictures resolve from /docs/.
-// The Togeda mark (bridge/tools/make-icon.py draws the same shape).
+// The Togeda mark (native/tools/make-icon.py draws the same shape).
 const LOGO = '<svg class="logo" viewBox="0 4 20 12" aria-hidden="true"><path d="M0 4.4H20V16H15.23A5.6 5.6 0 1 0 4.77 16H0Z"/></svg>';
 // Videos play only while on screen and not with Reduce Motion on; Pause/Play under each one. The
 // button says what the video really does: iPhone Safari in Low Power Mode refuses to autoplay, and

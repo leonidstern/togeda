@@ -1,4 +1,4 @@
-//! The window's media, kept by the app (bridge/src/core/MediaStore.h): a port of web/src/media/app.ts.
+//! The window's media, kept by the app (native/services/MediaStore.h): a port of web/src/media/app.ts.
 //!
 //! A second WebSocket (so a long read never holds up the main one's messages): `hello`, `mediaAuth {key}`
 //! (the key from [`crate::Client::media_key`]), `mediaReady`. A request's bytes go first as binary frames

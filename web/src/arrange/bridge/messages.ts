@@ -1,4 +1,4 @@
-// Messages from Togeda Bridge (bridge/src/core/Bridge.cpp), checked before the
+// Messages from Togeda Bridge (native/services/Bridge.cpp), checked before the
 // page acts on them: anything on the bridge's port can talk to us, and a
 // plug-in can hand back odd values. A message that doesn't match is dropped
 // (logged once per kind), so it can't put bad values into the project.

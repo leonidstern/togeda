@@ -1,6 +1,6 @@
 //! Typed messages of the Togeda app's WebSocket: `{"t": "<kind>", ...}` JSON text. The shapes follow
 //! web/src/arrange/bridge/messages.ts (app to client) and the senders in web/src/arrange/bridge/client.ts and
-//! native.ts (client to app); the handlers are in bridge/src/core/Bridge.cpp.
+//! native.ts (client to app); the handlers are in native/services/Bridge.cpp.
 //!
 //! JSON has no NaN: the app writes a plug-in's NaN as `null`, so numbers the app reads from plug-ins use
 //! [`num0`] (null is 0, as the page's `num` does).
@@ -17,7 +17,7 @@ fn num0_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
     Ok(Some(Option::<f64>::deserialize(d)?.unwrap_or(0.0)))
 }
 
-/// The output in Native (core/NativeOut.h Info).
+/// The output in Native (io/NativeOut.h Info).
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeOutInfo {
@@ -128,7 +128,7 @@ pub struct HwDevice {
     pub buffer: Option<u32>,
 }
 
-/// A MIDI controller's port (bridge core/Midi.h): whether Togeda uses it (`on`), whether it is open, and why not.
+/// A MIDI controller's port (bridge io/Midi.h): whether Togeda uses it (`on`), whether it is open, and why not.
 #[derive(Clone, Debug, Deserialize, PartialEq, Default)]
 pub struct MidiPort {
     pub name: String,
@@ -509,7 +509,7 @@ pub enum ClientMsg {
     },
     SongClose,
 
-    // ---- the native engine (core/NativeEngine.h; web/src/arrange/native.ts) ----
+    // ---- the native engine (services/NativeEngine.h; web/src/arrange/native.ts) ----
     NativeOn {
         project: String,
         #[serde(skip_serializing_if = "Option::is_none")]

@@ -3,7 +3,7 @@
 // menus (the Mac menu bar's, from main.tsx), the project's name, and
 // minimize, maximize and close. Its empty space drags the window, snaps it and
 // double-clicks to maximize (CSS app-region, WebView2's non-client regions;
-// bridge/src/win/Studio.cpp). Alt or F10 opens File from the keyboard, as in
+// win/Studio.cpp on the park/windows branch). Alt or F10 opens File from the keyboard, as in
 // any Windows app; Ctrl+N, Ctrl+O and F11 are the window's own keys.
 //
 // Plain DOM, outside React like the timeline: it is up before the song loads.

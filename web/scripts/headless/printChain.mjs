@@ -1,7 +1,7 @@
 // One plug-in chain printed through the headless plug-in host (togeda.ts printPlugins): the chain sent,
 // its input (a planar f32 file) streamed through in blocks, every frame back, the print written.
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { block, parseOut } from "../../../bridge/tests/ws.mjs";
+import { block, parseOut } from "../../../native/tests/ws.mjs";
 
 const RATE = 48000, RENDER_BLOCK = 4096;
 

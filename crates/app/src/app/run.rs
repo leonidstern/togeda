@@ -180,6 +180,8 @@ pub fn run() -> anyhow::Result<()> {
                         launch_drag: None,
                         range_drag: None,
                         takes_shown: HashSet::new(),
+                        lane_sel: None,
+                        lane_drag: None,
                         clipboard: Default::default(),
                         play_from: None,
                         ctx_menu: None,

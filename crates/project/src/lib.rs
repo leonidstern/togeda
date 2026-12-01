@@ -135,7 +135,7 @@ pub fn synthetic(tracks: usize, clips_per_track: usize) -> Project {
     Project { name: "Synthetic".into(), bpm: 124.0, tracks }
 }
 
-/// Waveform summary (peaks-v1, "PKS1", little-endian; engine/include/daw/media.h).
+/// Waveform summary (peaks-v1, "PKS1", little-endian; native/include/daw/media.h).
 #[derive(Debug, Clone)]
 pub struct Peaks {
     pub rate: u32, pub channels: u32, pub frames: u64,

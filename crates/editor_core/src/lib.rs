@@ -22,6 +22,7 @@ pub mod lanes {
     pub mod values;
 }
 pub mod roll {
+    pub mod inspect;
     pub mod layout;
     pub mod ops;
     pub mod prefs;

@@ -3,7 +3,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "tooling/xtask"]
-# What plain `cargo build` and `cargo test` take (tooling/xtask is a member, not a default). `engine` builds bridge/ with CMake and `macshell` needs swiftc:
+# What plain `cargo build` and `cargo test` take (tooling/xtask is a member, not a default). `engine` builds native/ with CMake and `macshell` needs swiftc:
 # name them (-p togeda-engine) or build the app with --features native.
 default-members = [
   "crates/app", "crates/applink", "crates/cli", "crates/editor_core", "crates/project",

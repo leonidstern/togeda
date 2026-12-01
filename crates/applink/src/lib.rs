@@ -1,4 +1,4 @@
-//! Rust client of the Togeda app's local WebSocket (bridge/src/core).
+//! Rust client of the Togeda app's local WebSocket (native/services).
 //!
 //! The GPUI editor is not a web page, so it reaches the C++ app the way the window's page does:
 //! [`AppLink`] reads where the app listens and the window's pairing from `<data>/app-link.json`,

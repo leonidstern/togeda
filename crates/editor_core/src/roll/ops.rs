@@ -103,6 +103,61 @@ pub fn set_lane_value(moving: &[Note], grab: &Note, lane: Lane, v: f64) -> Vec<N
     moving.iter().map(|n| if n.id == grab.id { set_lane(n, lane, v) } else { set_lane(n, lane, lane_of(n, lane) + delta) }).collect()
 }
 
+/// What a lane under the roll shows: a note value (Velocity, Chance) or a controller lane (web RollLane: "vel",
+/// "chance", "cc:<lane>").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shown { Note(Lane), Cc(String) }
+
+/// The lanes the bar has a button for; any other controller lane shows on More.
+pub const BAR_LANES: [&str; 4] = ["vel", "chance", "cc:pb", "cc:1"];
+
+impl Shown {
+    pub fn parse(s: &str) -> Option<Shown> {
+        match s {
+            "vel" => Some(Shown::Note(Lane::Velocity)),
+            "chance" => Some(Shown::Note(Lane::Chance)),
+            _ => s.strip_prefix("cc:").filter(|l| project::edit::roll::is_cc_lane(l)).map(|l| Shown::Cc(l.to_string())),
+        }
+    }
+    pub fn id(&self) -> String {
+        match self { Shown::Note(Lane::Velocity) => "vel".into(), Shown::Note(Lane::Chance) => "chance".into(), Shown::Cc(l) => format!("cc:{l}") }
+    }
+    pub fn name(&self) -> String {
+        match self { Shown::Note(Lane::Velocity) => "Velocity".into(), Shown::Note(Lane::Chance) => "Chance".into(), Shown::Cc(l) => snapshot::cc::cc_name(l) }
+    }
+    /// The controller lane, if it is one.
+    pub fn cc(&self) -> Option<&str> { match self { Shown::Cc(l) => Some(l), _ => None } }
+}
+
+/// A lane's button: on shows it (a third replaces the second), off hides it.
+pub fn toggle_lane(cur: &[Shown], l: Shown) -> Vec<Shown> {
+    if cur.contains(&l) { return cur.iter().filter(|x| **x != l).cloned().collect(); }
+    if cur.len() < 2 { let mut v = cur.to_vec(); v.push(l); v } else { vec![cur[0].clone(), l] }
+}
+/// A lane's name menu picks what lane `at` shows (one lane each: the other place gives it up).
+pub fn place_lane(cur: &[Shown], l: Shown, at: usize) -> Vec<Shown> {
+    let mut next = cur.to_vec();
+    if let Some(o) = next.iter().position(|x| *x == l) { if o != at { next.remove(o); } }
+    let at = at.min(next.len());
+    if at < next.len() { next[at] = l; } else { next.push(l); }
+    let mut out: Vec<Shown> = vec![];
+    for x in next { if !out.contains(&x) { out.push(x); } }
+    out.truncate(2);
+    out
+}
+
+/// A stroke drawn over a controller lane: what was there outside the stroke's ticks, and the stroke (thinned when it
+/// is written).
+pub fn merge_stroke(pts: &[(f64, f64)], stroke: &[(f64, f64)], thin: bool) -> Vec<(f64, f64)> {
+    if stroke.is_empty() { return pts.to_vec(); }
+    let lo = stroke.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let hi = stroke.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+    let drawn = if thin { snapshot::cc::thin_cc(stroke, snapshot::cc::THIN_TOL) } else { let mut v = stroke.to_vec(); v.sort_by(|a, b| a.0.total_cmp(&b.0)); v };
+    let mut out: Vec<(f64, f64)> = pts.iter().filter(|(t, _)| *t < lo || *t > hi).copied().chain(drawn).collect();
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
+}
+
 /// The notes a box takes: any that touch it. `ticks` is the box in timeline ticks, `y0`/`y1` in roll px.
 pub fn box_select(notes: &[Note], g: &Geom, ticks: (f64, f64), y0: f32, y1: f32) -> BTreeSet<String> {
     let (a, b) = (ticks.0.min(ticks.1), ticks.0.max(ticks.1));
@@ -172,7 +227,7 @@ mod tests {
 
     const BAR: f64 = 3840.0;
     fn note(id: &str, p: i64, t: f64, d: f64) -> Note { Note { id: id.into(), p, t, d, v: 100, lk: false, c: None, r: None, off: false, op: None } }
-    fn geom() -> Geom { Geom { w: 444.0, h: 300.0, row: 10.0, v0: 0.0, ppt: 0.1, list: (0..=127u8).rev().collect(), top: 127 - 72, lane_h: 52.0, shift: 0.0 } }
+    fn geom() -> Geom { Geom { w: 444.0, h: 300.0, row: 10.0, v0: 0.0, ppt: 0.1, list: (0..=127u8).rev().collect(), top: 127 - 72, lane_h: 52.0, lanes: 1, shift: 0.0 } }
 
     #[test]
     fn grid_values() {
@@ -311,5 +366,24 @@ mod tests {
         assert_eq!(off[0].t, 100.0);
         // ids, pitches and velocities are untouched
         assert_eq!((q[1].id.as_str(), q[1].p, q[1].v), ("b", 60, 100));
+    }
+
+    #[test]
+    fn lanes_toggle_and_place() {
+        let (v, c, pb) = (Shown::parse("vel").unwrap(), Shown::parse("chance").unwrap(), Shown::parse("cc:pb").unwrap());
+        assert_eq!(Shown::parse("cc:120"), None);
+        assert_eq!(pb.name(), "Pitch Bend");
+        assert_eq!(toggle_lane(&[v.clone()], c.clone()), vec![v.clone(), c.clone()]);
+        assert_eq!(toggle_lane(&[v.clone(), c.clone()], pb.clone()), vec![v.clone(), pb.clone()], "a third replaces the second");
+        assert_eq!(toggle_lane(&[v.clone(), c.clone()], v.clone()), vec![c.clone()]);
+        assert_eq!(place_lane(&[v.clone(), c.clone()], c.clone(), 0), vec![c.clone()], "one lane each");
+        assert_eq!(place_lane(&[v.clone()], pb.clone(), 0), vec![pb.clone()]);
+    }
+
+    #[test]
+    fn a_stroke_replaces_what_it_crosses() {
+        let pts = [(0.0, 0.1), (500.0, 0.2), (2000.0, 0.3)];
+        let m = merge_stroke(&pts, &[(400.0, 1.0), (600.0, 1.0)], true);
+        assert_eq!(m, vec![(0.0, 0.1), (400.0, 1.0), (600.0, 1.0), (2000.0, 0.3)]);
     }
 }

@@ -3,7 +3,7 @@
 // api calls waiting to go (./outbox.ts, keys "outbox:<id>"). Reads give null when there's nothing or storage is
 // blocked; writes never throw.
 //
-// In the Togeda window on a Mac the app keeps it (bridge/src/core/KeptStore.h; Leo 2026-12-01, "removing webview"),
+// In the Togeda window on a Mac the app keeps it (native/services/KeptStore.h; Leo 2026-12-01, "removing webview"),
 // so the native editor finds the same presets and waiting calls: values go as JSON with bytes as {"$bytes": base64}
 // and a Blob as {"$blob": base64, "type"}. The first time, what the page had in IndexedDB is copied over once
 // (`MOVED`). Everywhere else it is IndexedDB.
