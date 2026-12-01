@@ -55,6 +55,15 @@ pub struct Staged {
     old_file: PathBuf,
     name: String,
     missing: usize,
+    /// The file is in its own project folder (`<Name>/<Name>.togeda`), which the copy takes over; else the copy gets
+    /// a folder of its own beside the file and nothing of the original moves.
+    own: bool,
+}
+
+/// Whether `file` sits in a project folder named like it (a file opened from anywhere else, such as the Desktop, is
+/// not: that folder must never be renamed).
+fn own_folder(file: &Path) -> bool {
+    file.parent().and_then(|d| d.file_name()).is_some_and(|d| file.file_stem() == Some(d))
 }
 
 /// Makes the online copy a project on this Mac and renames the original (`orig`, the window's document) to
@@ -72,7 +81,12 @@ pub fn stage(file: &Path, name: &str, plugins: &BTreeMap<String, Vec<u8>>, copy:
     let old_folder = file.parent().ok_or_else(|| anyhow!("The project has no folder."))?;
     let root = old_folder.parent().ok_or_else(|| anyhow!("The project's folder has no place to put the copy."))?;
     if old_folder.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "Alternatives") { return Err(anyhow!("An alternative stays on this Mac.")); }
-    let old_name = old_folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let own = own_folder(file);
+    let (root, old_name) = if own {
+        (root, old_folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+    } else {
+        (old_folder, file.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+    };
     let stage = root.join(format!(".sharing-{online}"));
     let _ = std::fs::remove_dir_all(&stage);
     let made = (|| -> Result<usize> {
@@ -88,7 +102,7 @@ pub fn stage(file: &Path, name: &str, plugins: &BTreeMap<String, Vec<u8>>, copy:
         Ok(copy_files(&audio_dirs(file), &blobs, &stage)?.1)
     })();
     match made {
-        Ok(missing) => Ok(Staged { stage, old_file: file.to_path_buf(), name: name.to_string(), missing }),
+        Ok(missing) => Ok(Staged { stage, old_file: file.to_path_buf(), name: name.to_string(), missing, own }),
         Err(e) => { let _ = std::fs::remove_dir_all(&stage); Err(anyhow!("Couldn't make the copy on this Mac: {e} “{name}” is as it was.")) }
     }
 }
@@ -96,10 +110,22 @@ pub fn stage(file: &Path, name: &str, plugins: &BTreeMap<String, Vec<u8>>, copy:
 /// Steps 2 and 3 of `place`, on the window's thread: the original steps aside and the staged copy takes its place.
 /// If the window's project moved meanwhile, nothing moves.
 pub fn swap(orig: &mut EditDoc, st: Staged) -> Result<Placed> {
-    let Staged { stage, old_file, name, missing } = st;
+    let Staged { stage, old_file, name, missing, own } = st;
     if orig.path != old_file {
         let _ = std::fs::remove_dir_all(&stage);
         return Err(anyhow!("The project moved while its copy was made; the copy wasn't opened."));
+    }
+    if !own {
+        // Not in a project folder of its own: the copy goes into a new folder beside the file, the original stays.
+        if let Err(e) = orig.flush() { let _ = std::fs::remove_dir_all(&stage); return Err(anyhow!("Couldn't save the project first: {e}")); }
+        let folder_of = old_file.parent().ok_or_else(|| anyhow!("The project has no folder."))?;
+        let stem = old_file.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let folder = free_dir(folder_of, &stem);
+        if let Err(e) = std::fs::rename(&stage, &folder) {
+            let _ = std::fs::remove_dir_all(&stage);
+            return Err(anyhow!("Couldn't put the copy in place: {e} “{name}” is as it was."));
+        }
+        return Ok(Placed { file: folder.join(format!("{stem}.togeda")), folder, before_file: old_file, before_name: name, missing });
     }
     let old_folder = old_file.parent().ok_or_else(|| anyhow!("The project has no folder."))?.to_path_buf();
     let root = old_folder.parent().ok_or_else(|| anyhow!("The project's folder has no place to put the copy."))?.to_path_buf();
@@ -212,6 +238,24 @@ mod tests {
         assert_ne!(kept.project_id(), Some(ID));
         assert_eq!((orig.path.clone(), orig.name.clone()), (placed.before_file.clone(), "Demo (before sharing)".to_string()));
         assert!(!dir.path().join(".sharing-11111111-2222-4333-8444-555555555555").exists());
+    }
+
+    #[test]
+    fn a_project_outside_its_own_folder_leaves_that_folder_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = open(dir.path());
+        let desk = dir.path().join("Desktop");
+        std::fs::create_dir_all(&desk).unwrap();
+        std::fs::write(desk.join("notes.txt"), "mine").unwrap();
+        std::fs::copy(&first.path, desk.join("Song.togeda")).unwrap();
+        let mut orig = EditDoc::open(&desk.join("Song.togeda"), "t").unwrap();
+        let c = clean(&orig);
+        let placed = place(&mut orig, &c, ID, "t").unwrap();
+        // The Desktop keeps its name and files; the copy gets its own folder there and the original doesn't move.
+        assert!(desk.join("notes.txt").is_file() && desk.join("Song.togeda").is_file());
+        assert_eq!(placed.file, desk.join("Song/Song.togeda"));
+        assert_eq!((placed.before_file.clone(), orig.path.clone()), (desk.join("Song.togeda"), desk.join("Song.togeda")));
+        assert_eq!(EditDoc::open(&placed.file, "t").unwrap().project_id(), Some(ID));
     }
 
     #[test]
