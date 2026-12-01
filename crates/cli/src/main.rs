@@ -179,6 +179,7 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     let as_json = flag("--json");
     let dry = flag("--dry-run");
     JSON_OUT.store(as_json, Ordering::Relaxed);
+    frames::DRY.store(dry, Ordering::Relaxed);
     let Some(cmd) = argv.first().cloned() else { return Ok(help(&[])) };
     let rest: Vec<String> = argv[1..].to_vec();
     let wrap = |v: J, chg: Option<&Vec<Change>>| -> String {
