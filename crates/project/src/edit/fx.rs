@@ -77,6 +77,17 @@ impl Editor {
         if commit { self.commit(); } else { self.touch(); }
         true
     }
+    /// Gives a slot a Togeda kit's state (kit.rs `state`): AUSampler's zones, `kit` set so the app fills in its files.
+    pub fn set_kit(&mut self, track: &str, key: &str, state: &str, commit: bool) -> bool {
+        if self.shut(track) || state.len() > super::kit::MAX_FX_STATE { return false; }
+        let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return false };
+        m.insert("state", state).unwrap();
+        if m.get("sh").is_some() { m.insert("sh", LoroValue::Null).unwrap(); }
+        m.insert("kit", true).unwrap();
+        m.insert("by", self.user.as_str()).unwrap();
+        if commit { self.commit(); } else { self.touch(); }
+        true
+    }
     pub fn set_fx_bypass(&mut self, track: &str, key: &str, bypass: bool) {
         if self.shut(track) { return; }
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };

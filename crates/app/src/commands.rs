@@ -29,6 +29,12 @@ actions!(
         StripSilence,
         /// Quantize Audio's panel: the hits in the selection moved onto the grid (Beat Detective).
         QuantizeAudio,
+        /// Slice to MIDI Track › At Transients: the selection's hits become a sorted drum kit (AUSampler, Mac).
+        SliceAtTransients,
+        /// ... › On Grid: the selection's grid chops become a kit's pads in order from key 36.
+        SliceOnGrid,
+        /// ... › New Drum Kit from Clips: a pad a selected clip.
+        DrumKitFromClips,
         Delete,
         /// The selected time's audio, or the selected clips, to the clipboard and out of the project.
         Cut,
@@ -73,12 +79,23 @@ actions!(
         /// Option+Shift+. and ,: the picture's next and previous cut mark.
         NextCut,
         PreviousCut,
+        /// Control+Option+. and ,: the next and previous comment's place (its bars selected, stopped, its card open).
+        NextComment,
+        PreviousComment,
         /// File › Export…: the Export sheet (a mix or stems rendered by the app into Bounced Files).
         Export,
         /// File › Project Settings…: the Start Timecode and frame rate.
         ProjectSettings,
+        /// File › Save Version…: the project as it is now, under a name (Versions tab).
+        SaveVersion,
+        /// Option+Shift+I: File › Import Tracks…, tracks of another project on this Mac (Pro Tools' Import Session Data).
+        ImportTracks,
+        /// File › Save as New Project… (and a track header's menu): the selected tracks as a project of their own.
+        SaveAsNewProject,
         /// Option+Shift+3 (Pro Tools, Logic), Cmd+J (Live): the selection on each track becomes one new clip.
         Consolidate,
+        /// Option+Shift+P (Pro Tools), Option+R (Live, Logic): a plug-in rendered onto the selected clips (AudioSuite).
+        RenderWithPlugin,
         /// Measure Loudness… (right-click menus, no key): the mix of the selected time, else the whole project.
         MeasureLoudness,
         /// Togeda › Settings… (Cmd+,): the app's Settings (General, Plug-ins, MIDI, Places).
@@ -135,15 +152,22 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Export…", menu: "File", place: Place::Editor, keys: [&["cmd-alt-b"], &["cmd-shift-e"], &["cmd-b"]], action: || Box::new(Export), line: true },
     // No key in any set: the menu only.
     Command { name: "Project Settings…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ProjectSettings), line: false },
+    Command { name: "Save Version…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveVersion), line: false },
+    // Pro Tools' Import Session Data key in every set (docs/guide/11-shortcuts.md); Save as New Project has none.
+    Command { name: "Import Tracks…", menu: "File", place: Place::Editor, keys: same(&["alt-shift-i"]), action: || Box::new(ImportTracks), line: true },
+    Command { name: "Save as New Project…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsNewProject), line: false },
     Command { name: "Undo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-z"]), action: || Box::new(Undo), line: false },
     Command { name: "Redo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-shift-z"]), action: || Box::new(Redo), line: false },
     // Split is Cmd+E in every set; Pro Tools also has B (Separate Clip).
     Command { name: "Split", menu: "Edit", place: Place::Timeline, keys: [&["cmd-e", "b"], &["cmd-e"], &["cmd-e"]], action: || Box::new(Split), line: true },
-    Command { name: "Separate Clip at Transients", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(SeparateAtTransients), line: false },
-    Command { name: "Separate Clip on Grid", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(SeparateOnGrid), line: false },
+    Command { name: "Separate Clip at Transients", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(SeparateAtTransients), line: false },
+    Command { name: "Separate Clip on Grid", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(SeparateOnGrid), line: false },
     // Pro Tools' Cmd+U; Logic's Control+X; Live has none.
-    Command { name: "Strip Silence…", menu: "Edit", place: Place::Timeline, keys: [&["cmd-u"], &[], &["ctrl-x"]], action: || Box::new(StripSilence), line: false },
-    Command { name: "Quantize Audio…", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(QuantizeAudio), line: false },
+    Command { name: "Strip Silence…", menu: "Clip", place: Place::Timeline, keys: [&["cmd-u"], &[], &["ctrl-x"]], action: || Box::new(StripSilence), line: false },
+    Command { name: "Quantize Audio…", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(QuantizeAudio), line: false },
+    Command { name: "Slice to MIDI Track at Transients", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(SliceAtTransients), line: false },
+    Command { name: "Slice to MIDI Track on Grid", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(SliceOnGrid), line: false },
+    Command { name: "New Drum Kit from Clips", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(DrumKitFromClips), line: false },
     Command { name: "Delete", menu: "Edit", place: Place::Timeline, keys: same(&["backspace", "delete"]), action: || Box::new(Delete), line: false },
     Command { name: "Cut", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-x"]), action: || Box::new(Cut), line: true },
     Command { name: "Copy", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-c"]), action: || Box::new(Copy), line: false },
@@ -157,17 +181,21 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Fade In to Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["d"]), action: || Box::new(FadeIn), line: true },
     Command { name: "Fade Out from Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["g"]), action: || Box::new(FadeOut), line: false },
     Command { name: "Delete Fades", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-alt-backspace"]), action: || Box::new(DeleteFades), line: false },
-    Command { name: "Clip Gain Up 1 dB", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-shift-up"]), action: || Box::new(ClipGainUp), line: false },
-    Command { name: "Clip Gain Down 1 dB", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-shift-down"]), action: || Box::new(ClipGainDown), line: false },
-    Command { name: "Consolidate", menu: "Edit", place: Place::Timeline, keys: [&["alt-shift-3"], &["cmd-j"], &["alt-shift-3"]], action: || Box::new(Consolidate), line: true },
-    Command { name: "Copy Selection to Main", menu: "Edit", place: Place::Timeline, keys: same(&["alt-shift-up"]), action: || Box::new(CopyToMain), line: true },
+    Command { name: "Clip Gain Up 1 dB", menu: "Clip", place: Place::Timeline, keys: same(&["ctrl-shift-up"]), action: || Box::new(ClipGainUp), line: true },
+    Command { name: "Clip Gain Down 1 dB", menu: "Clip", place: Place::Timeline, keys: same(&["ctrl-shift-down"]), action: || Box::new(ClipGainDown), line: false },
+    Command { name: "Consolidate", menu: "Clip", place: Place::Timeline, keys: [&["alt-shift-3"], &["cmd-j"], &["alt-shift-3"]], action: || Box::new(Consolidate), line: false },
+    // Pro Tools' Option+R is Repeat, so Render with Plug-in sits on Option+Shift+P there; the other sets keep Option+R.
+    Command { name: "Render with Plug-in…", menu: "Clip", place: Place::Timeline, keys: [&["alt-shift-p"], &["alt-r"], &["alt-r"]], action: || Box::new(RenderWithPlugin), line: false },
+    Command { name: "Copy Selection to Main", menu: "Track", place: Place::Timeline, keys: same(&["alt-shift-up"]), action: || Box::new(CopyToMain), line: false },
     Command { name: "Select All", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-a"]), action: || Box::new(SelectAll), line: true },
     Command { name: "Deselect", menu: "Edit", place: Place::Timeline, keys: same(&["escape"]), action: || Box::new(Deselect), line: false },
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
     Command { name: "Show or Hide Overview", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-o"]), action: || Box::new(ShowOverview), line: false },
     Command { name: "Show or Hide Tempo Track", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowTempoTrack), line: false },
-    Command { name: "Show or Hide Takes", menu: "View", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
+    Command { name: "Show or Hide Takes", menu: "Track", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
     Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
+    // The info bar's Audio button as a menu item: Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI.
+    Command { name: "Audio Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowAudio), line: false },
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: same(&["space"]), action: || Box::new(PlayStop), line: false },
     Command { name: "Record", menu: "Transport", place: Place::Timeline, keys: same(&["r", "f9"]), action: || Box::new(Record), line: false },
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
@@ -176,12 +204,15 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Set Loop End", menu: "Transport", place: Place::Timeline, keys: same(&["o"]), action: || Box::new(SetLoopEnd), line: false },
     Command { name: "Next Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-."]), action: || Box::new(NextCut), line: true },
     Command { name: "Previous Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-,"]), action: || Box::new(PreviousCut), line: false },
+    // Pro Tools' memory-location recall (Leo 2026-10-29): Control+Option on a Mac, the same in every key set.
+    Command { name: "Go to Next Comment", menu: "Transport", place: Place::Editor, keys: same(&["ctrl-alt-."]), action: || Box::new(NextComment), line: true },
+    Command { name: "Go to Previous Comment", menu: "Transport", place: Place::Editor, keys: same(&["ctrl-alt-,"]), action: || Box::new(PreviousComment), line: false },
     // No key (web: Edit, keys []): the mix of the selected time, else the whole project, measured by the app.
     Command { name: "Measure Loudness…", menu: "Edit", place: Place::Editor, keys: same(&[]), action: || Box::new(MeasureLoudness), line: false },
 ];
 
 /// The menus in the bar's order (the shell's own Togeda, Window and Help go around them).
-pub const MENUS: [&str; 4] = ["File", "Edit", "View", "Transport"];
+pub const MENUS: [&str; 7] = ["File", "Edit", "Clip", "Track", "View", "Transport", "Audio"];
 
 impl Command {
     pub fn keys_in(&self, set: KeySet) -> &'static [&'static str] { self.keys[set as usize] }

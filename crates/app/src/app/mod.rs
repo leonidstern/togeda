@@ -129,7 +129,16 @@ pub struct Overlay {
     pub quant: Option<(Vec<usize>, Vec<(f64, f64)>)>,
     /// The tempo track under the ruler while it shows.
     pub tempo: Option<TempoOv>,
+    /// Comment pins (timeline_pins.rs).
+    pub pins: Vec<PinOv>,
 }
+
+/// A comment's dot on the timeline: its thread, track row (None: the ruler), start (beats), a shift sideways when
+/// several start together, the author's color, whether it is resolved, and whether its card is open.
+#[derive(Clone)]
+pub struct PinOv { pub thread: String, pub row: Option<usize>, pub beat: f64, pub dx: f32, pub color: u32, pub resolved: bool, pub open: bool }
+/// A dot's radius, px.
+pub const PIN_R: f32 = 5.0;
 
 /// A volume or pan knob held on a track header: the track, which knob, its value (0..1) and the pointer's y at the start.
 #[derive(Clone)]

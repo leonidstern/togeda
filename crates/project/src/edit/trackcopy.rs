@@ -1,0 +1,302 @@
+//! Tracks from another project (model.ts `copyTracksFrom`): Import Tracks, Bring Back Tracks and Save as New Project
+//! all copy tracks out of a second song into this one, each as a new track with its clips (take lanes too, or only the
+//! pieces inside a range), plug-ins with their settings, racks, sends, automation, volume, pan, mute and color.
+//! Where a track plays: Output to a copied track follows the copy; a send goes to the return with the same id here
+//! (a version of this project), else the one with the same name, else a new return copied from the source while there
+//! is room (MAX_RETURNS); a group comes along with `groups`. Anything else plays to Main.
+//! Not here (the web does them): Session View slots and clips, comments, and drum kits' sample files.
+use super::*;
+use crate::tempo::TempoMap;
+use std::collections::HashMap;
+
+/// Which tracks, and where their time goes.
+#[derive(Clone, Debug, Default)]
+pub struct CopyOpts {
+    /// The source's audio tracks to copy (groups, VCAs and returns are left out), any order: they land in the source's.
+    pub ids: Vec<String>,
+    /// Ticks added to every clip and point after the tempo mapping (At the Insert Line).
+    pub shift: f64,
+    /// Only the source's ticks [s, e): clips cut to fit (take lanes left out), automation points inside.
+    pub range: Option<(f64, f64)>,
+    /// Added to a name this project already has, e.g. " (Mix v3)"; else the name gets " 2".
+    pub suffix: String,
+    /// The new tracks go right after this one, else at the end.
+    pub after: Option<String>,
+    /// The groups they are in come too, holding them (Save as New Project); otherwise they land at the top.
+    pub groups: bool,
+}
+
+/// What came in: the new audio tracks (in order), the sends that had no return to go to, and which new track and
+/// clip each source one became (for comments).
+#[derive(Clone, Debug, Default)]
+pub struct Copied {
+    pub tracks: Vec<String>,
+    pub lost_sends: usize,
+    pub track_map: HashMap<String, String>,
+    pub clip_map: HashMap<String, String>,
+}
+
+fn num_of(v: &LoroValue) -> Option<f64> { match v { LoroValue::I64(i) => Some(*i as f64), LoroValue::Double(d) => Some(*d), _ => None } }
+
+impl Editor {
+    fn copy_node(&mut self) -> TreeID {
+        let n = self.tree().create(TreeParentId::Root).expect("create a node");
+        self.data(n).insert("id", n.to_string()).unwrap();
+        n
+    }
+    fn fresh_id(&mut self, map: &mut HashMap<String, String>, old: &str) -> String {
+        if let Some(n) = map.get(old) { return n.clone(); }
+        let n = self.new_id();
+        map.insert(old.to_string(), n.clone());
+        n
+    }
+
+    /// The node's own keys (not its clips and points) with fresh plug-in, rack and lane ids. `at` maps a tick of the
+    /// source to one here (a take copy's bounds move with the clips).
+    fn copy_node_keys(&mut self, to: &LoroMap, from: &LoroMap, fresh: &mut HashMap<String, String>, ranged: bool, at: &dyn Fn(f64) -> f64) {
+        for k in from.keys() {
+            let k = k.to_string();
+            if matches!(k.as_str(), "id" | "name" | "deleted" | "protect" | "out" | "in" | "mix" | "vcaOf") || k.starts_with("send:") { continue; }
+            let Some(v) = from.get(&k) else { continue };
+            if let Some(slot) = k.strip_prefix("fx:") {
+                let ValueOrContainer::Container(Container::Map(m)) = v else { continue };
+                if truthy(getv(&m, "deleted")) { continue; }
+                let nk = self.fresh_id(fresh, slot);
+                let nm = to.insert_container(&format!("fx:{nk}"), LoroMap::new()).unwrap();
+                for fk in m.keys() {
+                    let fk = fk.to_string();
+                    let Some(ValueOrContainer::Value(val)) = m.get(&fk) else { continue };
+                    let val = match (&fk[..], &val) {
+                        ("rack", LoroValue::String(r)) => LoroValue::from(self.fresh_id(fresh, r).as_str()),
+                        _ => val,
+                    };
+                    nm.insert(&fk, val).unwrap();
+                }
+            } else if let Some(rid) = k.strip_prefix("rack:") {
+                let ValueOrContainer::Container(Container::Map(m)) = v else { continue };
+                let nk = self.fresh_id(fresh, rid);
+                let nm = to.insert_container(&format!("rack:{nk}"), LoroMap::new()).unwrap();
+                for fk in m.keys() {
+                    let fk = fk.to_string();
+                    let Some(ValueOrContainer::Value(val)) = m.get(&fk) else { continue };
+                    // A macro's map: `map:<macro>:<slot>:<param>`, its slot id made fresh.
+                    let key = if fk.starts_with("map:") {
+                        let a = fk[4..].find(':').map(|i| i + 4);
+                        let b = a.and_then(|a| fk[a + 1..].find(':').map(|i| i + a + 1));
+                        match (a, b) {
+                            (Some(a), Some(b)) if a > 4 && b > a => format!("{}{}{}", &fk[..=a], self.fresh_id(fresh, &fk[a + 1..b]), &fk[b..]),
+                            _ => continue,
+                        }
+                    } else { fk };
+                    nm.insert(&key, val).unwrap();
+                }
+            } else if let Some(lane) = k.strip_prefix("lane:") {
+                if let ValueOrContainer::Value(val) = v { let nk = self.fresh_id(fresh, lane); to.insert(&format!("lane:{nk}"), val).unwrap(); }
+            } else if k.starts_with("comp:") {
+                if let ValueOrContainer::Value(val) = v {
+                    // "" plays no take there: it stays "".
+                    let val = match &val { LoroValue::String(s) if !s.is_empty() => LoroValue::from(self.fresh_id(fresh, s).as_str()), _ => val };
+                    to.insert(&k, val).unwrap();
+                }
+            } else if k.starts_with("cmp:") {
+                if let (ValueOrContainer::Value(LoroValue::Map(c)), false) = (v, ranged) {
+                    let (s, e) = (c.get("s").and_then(num_of), c.get("e").and_then(num_of));
+                    let (Some(s), Some(e), Some(LoroValue::String(lane))) = (s, e, c.get("lane")) else { continue };
+                    let lane = if lane.is_empty() { String::new() } else { self.fresh_id(fresh, lane) };
+                    let id = self.new_id();
+                    let a = c.get("at").cloned().unwrap_or(LoroValue::I64(0));
+                    to.insert(&format!("cmp:{id}"), lobj(vec![("s", lnum(at(s))), ("e", lnum(at(e))), ("lane", LoroValue::from(lane.as_str())), ("at", a)])).unwrap();
+                }
+            } else if let ValueOrContainer::Value(val) = v {
+                to.insert(&k, val).unwrap();
+            }
+        }
+    }
+
+    /// Copies tracks of `src` into this project (see the module's words). Writes without committing a step of its own
+    /// beyond one commit: the caller wraps it in `tx` so it is one Undo step.
+    pub fn copy_tracks_from(&mut self, src: &Editor, o: &CopyOpts) -> Copied {
+        let (here, there) = (self.song(), src.song());
+        let (sm, dm): (&TempoMap, &TempoMap) = (map_of(&there), map_of(&here));
+        let same_map = super::time::map_text(sm) == super::time::map_text(dm);
+        let (range, shift) = (o.range, o.shift);
+        // Bars tracks keep their bar, Time tracks their time when the two tempo maps differ.
+        let at = |tick: f64, tb: &str| (if same_map || tb != "time" { tick } else { dm.tick_at(sm.frame_at(tick)) }).round().max(0.0) + shift;
+        let by_id: HashMap<&str, &Track> = there.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
+        let mut fresh: HashMap<String, String> = HashMap::new();
+        let mut names: std::collections::HashSet<String> = here.tracks.iter().map(|t| t.name.clone()).collect();
+        let mut name_of = |name: &str| {
+            let mut n = if names.contains(name) && !o.suffix.is_empty() { format!("{name}{}", o.suffix).chars().take(64).collect() } else { name.to_string() };
+            let mut i = 2;
+            while names.contains(&n) { n = format!("{} {i}", name.chars().take(58).collect::<String>()); i += 1; }
+            names.insert(n.clone());
+            n
+        };
+
+        // Returns: this project's by id (a version of it), by name, else a copy while there is room.
+        let mut return_for: HashMap<String, Option<String>> = HashMap::new();
+        let mut room = MAX_RETURNS.saturating_sub(here.returns.len());
+        let mut last_return: Option<TreeID> = here.returns.last().and_then(|r| self.node(&r.id));
+
+        let wanted: Vec<&Track> = there.tracks.iter().filter(|t| o.ids.contains(&t.id) && holds_clips(Some(t))).collect();
+        let mut group_ids: Vec<String> = vec![];
+        if o.groups {
+            for t in &wanted {
+                let mut chain: Vec<String> = vec![];
+                let mut p = t.parent.clone();
+                while let Some(g) = p { chain.insert(0, g.clone()); p = by_id.get(g.as_str()).and_then(|x| x.parent.clone()); }
+                for g in chain { if !group_ids.contains(&g) { group_ids.push(g); } }
+            }
+        }
+        let mut copied: HashMap<String, String> = HashMap::new();
+        let mut made: Vec<(&Track, TreeID)> = vec![];
+        let mut prev: Option<TreeID> = o.after.as_deref().and_then(|a| self.node(a));
+        let order: Vec<&str> = group_ids.iter().map(String::as_str).chain(wanted.iter().map(|t| t.id.as_str())).collect();
+        for sid in order {
+            let (Some(t), Some(from_node)) = (by_id.get(sid).copied(), src.node(sid)) else { continue };
+            let node = self.copy_node();
+            let (d, from) = (self.data(node), src.data(from_node));
+            let tb = t.timebase.clone();
+            self.copy_node_keys(&d, &from, &mut fresh, range.is_some(), &|x| at(x, &tb));
+            d.insert("name", name_of(&t.name).as_str()).unwrap();
+            let pnode = t.parent.as_ref().and_then(|p| copied.get(p)).and_then(|p| self.node(p));
+            if let Some(p) = pnode {
+                let len = self.tree().children(TreeParentId::Node(p)).map_or(0, |c| c.len());
+                let _ = self.tree().mov_to(node, TreeParentId::Node(p), len);
+            } else {
+                if let Some(pv) = prev { let _ = self.tree().mov_after(node, pv); }
+                prev = Some(node);
+            }
+            copied.insert(sid.to_string(), node.to_string());
+            made.push((t, node));
+        }
+
+        // Where each plays, now that every copy has its id.
+        let mut lost_sends = 0;
+        for (t, node) in &made {
+            let (d, from) = (self.data(*node), src.data(src.node(&t.id).expect("a copied node exists")));
+            for k in from.keys() {
+                let k = k.to_string();
+                let Some(rid) = k.strip_prefix("send:") else { continue };
+                let Some(ValueOrContainer::Value(v)) = from.get(&k) else { continue };
+                match self.return_for(src, &there, &here, rid, &mut return_for, &mut room, &mut last_return, &mut fresh, &at) {
+                    Some(to) => d.insert(&format!("send:{to}"), v).unwrap(),
+                    None => lost_sends += 1,
+                }
+            }
+            let out = match t.out.as_deref() {
+                None | Some("") => None,
+                Some(o) if o == MAIN_OUT => Some(MAIN_OUT.to_string()),
+                Some(o) => match copied.get(o) {
+                    Some(c) => Some(c.clone()),
+                    None if there.returns.iter().any(|r| r.id == o) => self.return_for(src, &there, &here, o, &mut return_for, &mut room, &mut last_return, &mut fresh, &at),
+                    None => None,
+                },
+            };
+            if let Some(out) = out { d.insert("out", out.as_str()).unwrap(); }
+            let input = match t.input.as_deref() {
+                Some(i) if copied.contains_key(i) => Some(copied[i].clone()),
+                Some(i) if i == "mic" || i.starts_with("hw:") => Some(i.to_string()),
+                _ => None,
+            };
+            if let Some(i) = input { d.insert("in", i.as_str()).unwrap(); }
+            // A mix group or VCA this project has (a version of it) is kept.
+            if let Some(m) = t.mix.as_deref().filter(|m| here.mix_groups.iter().any(|g| g.id == *m)) { d.insert("mix", m).unwrap(); }
+            if let Some(v) = t.vca_of.as_deref().filter(|v| here.tracks.iter().any(|x| x.id == *v && x.vca)) { d.insert("vcaOf", v).unwrap(); }
+        }
+
+        // Clips, in their order (a later one plays over an earlier one).
+        let cut: Option<HashMap<String, Clip>> = range.map(|(s, e)| {
+            let ids: Vec<String> = wanted.iter().map(|t| t.id.clone()).collect();
+            src.range_pieces(&ids, s, e).into_iter().map(|c| (c.id.clone(), c)).collect()
+        });
+        let clips = self.doc.get_map("clips");
+        let mut clip_map = HashMap::new();
+        for c in there.clips.iter() {
+            let Some(nt) = copied.get(&c.span.t) else { continue };
+            let piece = match &cut { Some(m) => match m.get(&c.id) { Some(p) => Some(p), None => continue }, None => None };
+            let Some(from) = src.clip(&c.id) else { continue };
+            let tb = by_id.get(c.span.t.as_str()).map_or("bars", |t| t.timebase.as_str());
+            let nid = self.new_id();
+            let m = clips.insert_container(&nid, LoroMap::new()).unwrap();
+            let span = &piece.unwrap_or(c).span;
+            for k in from.keys() {
+                let k = k.to_string();
+                if matches!(k.as_str(), "tf" | "lg" | "alias") { continue; }
+                let Some(ValueOrContainer::Value(v)) = from.get(&k) else { continue };
+                let v = match k.as_str() {
+                    "span" => span_value(&Span { t: nt.clone(), s: at(span.s, tb), ..span.clone() }),
+                    "ct" => lnum(self.next_ct()),
+                    "lane" => match &v { LoroValue::String(l) if !l.is_empty() => LoroValue::from(self.fresh_id(&mut fresh, l).as_str()), _ => v },
+                    _ => v,
+                };
+                m.insert(&k, v).unwrap();
+            }
+            if let Some(p) = piece {
+                match &p.fades { Some(f) => m.insert("fades", lv(f)).unwrap(), None => { let _ = m.delete("fades"); } }
+                match p.xf { Some(x) => m.insert("xf", lnum(x)).unwrap(), None => { let _ = m.delete("xf"); } }
+            }
+            clip_map.insert(c.id.clone(), nid);
+        }
+
+        // Automation.
+        for (t, node) in &made {
+            let to = node.to_string();
+            self.copy_points(&there, &t.id, &to, &t.timebase, range, &at);
+        }
+
+        // The files list: the audio comes with its names.
+        let used: std::collections::HashSet<&str> = there.clips.iter().filter(|c| copied.contains_key(&c.span.t)).filter_map(|c| c.blob.as_deref()).collect();
+        let files = self.doc.get_map("files");
+        for f in there.files.iter().filter(|f| !f.deleted && used.contains(f.hash.as_str())) {
+            if here.files.iter().any(|x| x.hash == f.hash && !x.deleted) { continue; }
+            let at_now = self.now();
+            let mut p = vec![("name", LoroValue::from(f.name.as_str())), ("frames", lnum(f.frames)), ("folder", LoroValue::Null),
+                ("by", LoroValue::from(self.user.as_str())), ("at", lnum(at_now))];
+            if let Some(s) = f.stamp { p.push(("stamp", lnum(s))); }
+            files.insert(&f.hash, lobj(p)).unwrap();
+        }
+        self.commit();
+        let tracks = made.iter().map(|(t, n)| (t, n)).filter(|(t, _)| holds_clips(Some(t))).map(|(_, n)| n.to_string()).collect();
+        Copied { tracks, lost_sends, track_map: copied, clip_map }
+    }
+
+    /// The return here that source return `rid`'s sends go to: the same id, else the same name, else a new copy.
+    #[allow(clippy::too_many_arguments)]
+    fn return_for(&mut self, src: &Editor, there: &Song, here: &Song, rid: &str, memo: &mut HashMap<String, Option<String>>, room: &mut usize,
+        last: &mut Option<TreeID>, fresh: &mut HashMap<String, String>, at: &dyn Fn(f64, &str) -> f64) -> Option<String> {
+        if let Some(m) = memo.get(rid) { return m.clone(); }
+        let r = there.returns.iter().find(|x| x.id == rid)?;
+        let mut to = here.returns.iter().find(|x| x.id == rid).or_else(|| here.returns.iter().find(|x| x.name == r.name)).map(|x| x.id.clone());
+        if let (None, true, Some(from_node)) = (&to, *room > 0, src.node(rid)) {
+            *room -= 1;
+            let node = self.copy_node();
+            let (d, from) = (self.data(node), src.data(from_node));
+            self.copy_node_keys(&d, &from, fresh, false, &|x| at(x, "bars"));
+            d.insert("name", r.name.as_str()).unwrap();
+            if let Some(l) = *last { let _ = self.tree().mov_after(node, l); }
+            *last = Some(node);
+            to = Some(node.to_string());
+            self.copy_points(there, rid, &node.to_string(), "bars", None, at);
+        }
+        memo.insert(rid.to_string(), to.clone());
+        to
+    }
+
+    /// A source node's automation points on `to`: inside `range` with the lane's value at both ends so it plays the same.
+    fn copy_points(&mut self, there: &Song, from: &str, to: &str, tb: &str, range: Option<(f64, f64)>, at: &dyn Fn(f64, &str) -> f64) {
+        let pts_map = self.doc.get_map("autoPts");
+        for l in there.auto_lanes.iter().filter(|l| l.node == from && !l.pts.is_empty()) {
+            let mut pts: Vec<(f64, f64, f64)> = l.pts.iter().map(|p| (p.tick, p.v, p.sub as f64)).collect();
+            if let Some((s, e)) = range {
+                let inside: Vec<_> = pts.iter().copied().filter(|p| p.0 > s && p.0 < e).collect();
+                pts = std::iter::once((s, super::template::auto_value_at(&l.pts, &l.target, s), 0.0)).chain(inside).chain(std::iter::once((e, super::template::auto_value_at(&l.pts, &l.target, e), 0.0))).collect();
+            }
+            let r = format!("{to}/{}", l.target);
+            for (tick, v, sub) in pts {
+                let id = self.new_id();
+                pts_map.insert(&id, llist(vec![LoroValue::from(r.as_str()), lnum(at(tick, tb)), lnum(v), lnum(sub)])).unwrap();
+            }
+        }
+    }
+}

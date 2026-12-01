@@ -52,8 +52,20 @@ fn separate_menu(me: &WeakEntity<Timeline>) -> MenuItem {
         MenuItem::new("On Grid", act(me, |t, cx| t.separate(At::Grid, cx))),
     ])
 }
+/// Slice to MIDI Track ▸ (the clip and range menus; a Mac's, as AUSampler is).
+fn kit_menu(me: &WeakEntity<Timeline>) -> Vec<MenuItem> {
+    use super::timeline_kit::KitFrom;
+    if !super::timeline_kit::kits_here() { return vec![]; }
+    vec![MenuItem::sub("Slice to MIDI Track", vec![
+        MenuItem::new("At Transients", act(me, |t, cx| t.make_kit(KitFrom::Transients, cx))),
+        MenuItem::new("On Grid", act(me, |t, cx| t.make_kit(KitFrom::Grid, cx))),
+        MenuItem::new("New Drum Kit from Clips", act(me, |t, cx| t.make_kit(KitFrom::Clips, cx))),
+    ])]
+}
 /// Quantize Audio… (the clip and range menus, as the web's).
 fn quantize_item(me: &WeakEntity<Timeline>) -> MenuItem { MenuItem::new("Quantize Audio…", act(me, |t, cx| t.quantize_audio(cx))) }
+/// Render with Plug-in… (the clip and range menus; audio clips only).
+fn process_item(me: &WeakEntity<Timeline>) -> MenuItem { keyed(MenuItem::new("Render with Plug-in…", act(me, |t, cx| t.process_clips(cx))), "Render with Plug-in…") }
 fn keyed(item: MenuItem, command: &str) -> MenuItem { match key_label(command) { Some(k) => item.key(k), None => item } }
 
 impl Timeline {
@@ -157,11 +169,12 @@ impl Timeline {
                     keyed(MenuItem::new("Delete", act(&me, |t, cx| t.delete_selected(cx))), "Delete"),
                     MenuItem::Divider,
                     keyed(MenuItem::new("Consolidate", act(&me, |t, cx| t.consolidate(cx))), "Consolidate"),
+                    process_item(&me),
                     MenuItem::Divider,
                 ];
                 // Pro Tools' Fades and Clip Gain (the page's clip menu): fades at the press, the gain nudges and reset.
                 let midi = c.notes.is_some();
-                if !midi { items.splice(1..1, [separate_menu(&me), quantize_item(&me)]); }
+                if !midi { items.splice(1..1, [separate_menu(&me), quantize_item(&me)].into_iter().chain(kit_menu(&me))); }
                 if !midi {
                     let (f1, f2) = (id.clone(), id.clone());
                     items.push(MenuItem::sub("Fades", vec![
@@ -209,6 +222,9 @@ impl Timeline {
                     keyed(MenuItem::new("Split", act(&me, |t, cx| { t.split(cx); })), "Split"),
                     separate_menu(&me),
                     quantize_item(&me),
+                ]);
+                items.extend(kit_menu(&me));
+                items.extend([
                     MenuItem::Divider,
                     keyed(MenuItem::new("Cut", act(&me, |t, cx| t.cut(cx))), "Cut"),
                     keyed(MenuItem::new("Copy", act(&me, |t, cx| t.copy(cx))), "Copy"),
@@ -220,6 +236,7 @@ impl Timeline {
                     keyed(MenuItem::new("Delete Time", act(&me, |t, cx| t.delete_time(cx))), "Delete Time"),
                     MenuItem::Divider,
                     keyed(MenuItem::new("Consolidate", act(&me, |t, cx| t.consolidate(cx))), "Consolidate"),
+                    process_item(&me),
                     measure(&me),
                 ]);
                 items
@@ -299,6 +316,14 @@ impl Timeline {
                 items.push(MenuItem::Divider);
                 // Enabled even when it can't run: the click says why (no hover-only reasons).
                 items.push(MenuItem::new(label, act(&me, move |tl, cx| tl.commit_tracks(ids.clone(), cx))));
+                // The selected tracks (this one is) become a project of their own: the shell asks for a name.
+                if project::edit::holds_clips(Some(&t)) {
+                    let me2 = me.clone();
+                    items.push(MenuItem::new("Save as New Project…", move |window: &mut Window, cx: &mut App| {
+                        me2.update(cx, |t, cx| { t.ctx_menu = None; cx.notify(); }).ok();
+                        window.dispatch_action(Box::new(crate::commands::SaveAsNewProject), cx);
+                    }));
+                }
                 items.push(MenuItem::Divider);
                 items.extend(comment("Add Comment to Track…", json!({ "k": "time", "s": 0, "e": null, "track": t.id }), format!("On {}", t.name)));
                 items

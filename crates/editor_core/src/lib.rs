@@ -9,6 +9,8 @@ pub mod clipprops;
 pub mod commit;
 pub mod looping;
 pub mod overview;
+pub mod pins;
+pub mod process;
 pub mod sections;
 pub mod tempo_track;
 pub mod edit;
@@ -18,14 +20,18 @@ pub mod import;
 pub mod lock;
 pub mod prefs;
 pub mod ranges;
+pub mod ruler;
 pub mod record;
 pub mod rows;
 pub mod samples;
 pub mod session;
 pub mod timefmt;
+pub mod versions;
+pub mod trackcopy;
 pub mod lanes {
     pub mod geo;
     pub mod plan;
+    pub mod record;
     pub mod values;
 }
 pub mod roll {

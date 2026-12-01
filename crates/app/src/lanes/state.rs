@@ -7,6 +7,8 @@
 //! height and a drag places it where it is let go. The name bar and edges of a clip under the line stay the clip's.
 use super::geo::{hit, in_rect, picker_rect, Geo, LaneHit};
 use super::ops::{self, commit, commit_read};
+use super::record::AutoMode;
+use crate::mixer::Mix;
 use super::paint::{Frame, RowFrame};
 use super::plan::{self, LaneEdit};
 use super::values::{from_frac, name, value_at};
@@ -85,6 +87,8 @@ impl Lanes {
     pub fn dragging(&self) -> bool { self.drag.is_some() }
     pub fn cancel(&mut self) { self.drag = None; }
     pub fn menu_open(&self) -> bool { self.menu.is_some() }
+    /// The track whose picker menu is open.
+    pub fn menu_track(&self) -> Option<&str> { self.menu.as_ref().map(|m| m.track.as_str()) }
 
     fn lane_of(&self, env: &Env, ti: usize) -> Option<(String, String)> {
         let node = env.tl.tracks.get(ti)?.id.clone();
@@ -290,7 +294,7 @@ impl Lanes {
 
     // ---------- the picker menu ----------
 
-    fn menu_items(&self, this: &Entity<Lanes>, doc: &Entity<Doc>, song: &Song, track: &str) -> Vec<MenuItem> {
+    fn menu_items(&self, this: &Entity<Lanes>, doc: &Entity<Doc>, mix: &Entity<Mix>, mode: AutoMode, song: &Song, track: &str) -> Vec<MenuItem> {
         let cur = self.shown(song, track);
         let mut items = vec![MenuItem::Heading("Lane".into())];
         for (target, label) in ops::options(song, track).into_iter().take(MENU_MAX) {
@@ -299,9 +303,15 @@ impl Lanes {
         }
         items.push(MenuItem::Divider);
         let read = ops::reads(song, track, &cur);
-        for (label, on) in [("Read", true), ("Off", false)] {
-            let (doc, node, t) = (doc.clone(), track.to_string(), cur.clone());
-            items.push(MenuItem::new(label, move |_: &mut Window, cx: &mut App| commit_read(&doc, &node, &t, on, cx)).checked(read == on));
+        // Off (shared), Read (shared), Touch and Latch (mine: they record my moves while playing, and play as Read).
+        for (label, m) in [("Off", None), ("Read", Some(AutoMode::Read)), ("Touch", Some(AutoMode::Touch)), ("Latch", Some(AutoMode::Latch))] {
+            let (doc, mix, node, t) = (doc.clone(), mix.clone(), track.to_string(), cur.clone());
+            let checked = match m { None => !read, Some(m) => read && m == mode };
+            items.push(MenuItem::new(label, move |_: &mut Window, cx: &mut App| {
+                mix.update(cx, |x, cx| x.set_auto_mode(&node, m.unwrap_or_default(), cx));
+                let on = m.is_some();
+                if on != ops::reads(&doc.read(cx).song, &node, &t) { commit_read(&doc, &node, &t, on, cx); }
+            }).checked(checked));
         }
         if self.sel.node == track && self.sel.target == cur && !self.sel.ids.is_empty() {
             let (doc, ids, node, t) = (doc.clone(), self.sel.ids.iter().cloned().collect::<Vec<_>>(), track.to_string(), cur.clone());
@@ -319,9 +329,9 @@ impl Lanes {
     /// Closes the picker (another menu opened).
     pub fn close_menu(&mut self, cx: &mut Context<Self>) { if self.menu.take().is_some() { cx.notify(); } }
     /// The open picker as an element for the root view to add (None when closed).
-    pub fn menu_element(&self, this: &Entity<Lanes>, doc: &Entity<Doc>, song: &Song) -> Option<AnyElement> {
+    pub fn menu_element(&self, this: &Entity<Lanes>, doc: &Entity<Doc>, mix: &Entity<Mix>, mode: AutoMode, song: &Song) -> Option<AnyElement> {
         let m = self.menu.as_ref()?;
-        let items = self.menu_items(this, doc, song, &m.track);
+        let items = self.menu_items(this, doc, mix, mode, song, &m.track);
         let close = { let this = this.clone(); move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.menu = None; cx.notify(); }); } };
         Some(deferred(anchored().position(point(px(m.at.0), px(m.at.1))).child(div().occlude().child(Menu::new("lane-menu", items).min_w(m.w).on_close(close)))).into_any_element())
     }

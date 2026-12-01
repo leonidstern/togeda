@@ -1,6 +1,6 @@
 //! The arrangement painter: headers, ruler, clips, waveforms, MIDI notes, playhead.
 //! Everything is painted from one canvas; only what is in view is touched.
-use super::{BEATS_PER_BAR, CELL, CELL_H, Data, HEADER_W, LAUNCH, LauncherOv, Overlay, RULER_H, TRACK_H, View};
+use super::{PIN_R, BEATS_PER_BAR, CELL, CELL_H, Data, HEADER_W, LAUNCH, LauncherOv, Overlay, RULER_H, TRACK_H, View};
 use gpui::{
     App, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, TextAlign, TextRun, Window, fill,
     point, px, quad, size, transparent_black, BorderStyle,
@@ -320,17 +320,19 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         if ov.looped.has() {
             paint_brace(window, cx, &ov.looped, x_of(ov.looped.s), x_of(ov.looped.e), oy);
         }
-        let bar_px = ppb * BEATS_PER_BAR as f32;
-        let bar_step = (56.0 / bar_px).ceil().max(1.0) as f64;
-        let step = BEATS_PER_BAR * bar_step;
-        let mut b = (left / step).floor() * step;
-        while b <= right {
-            let x = x_of(b);
-            window.paint_quad(fill(rect(x, oy + BARS_END - 8.0, 1.0, 7.0), hex(theme::FILL_4_SOLID)));
-            if b >= 0.0 {
-                text(window, cx, &format!("{}", (b / BEATS_PER_BAR) as i64 + 1), x + 4.0, oy + BARS_END - 20.0, T_XS, hex(theme::RULER_TEXT));
+        // Bar numbers always; beat ticks, numbers and times as the zoom allows (editor_core::ruler).
+        for m in crate::ruler::marks(left, right, v.ppb, data.project.bpm, BEATS_PER_BAR) {
+            let x = x_of(m.beat);
+            let (top, h) = match m.tick {
+                crate::ruler::Tick::Bar => (BARS_END - 8.0, 7.0),
+                crate::ruler::Tick::Beat => (BARS_END - 5.0, 4.0),
+                crate::ruler::Tick::Sixteenth => (BARS_END - 3.0, 2.0),
+            };
+            window.paint_quad(fill(rect(x, oy + top, 1.0, h), hex(theme::FILL_4_SOLID)));
+            if let Some(label) = &m.label {
+                let (size, col) = if m.tick == crate::ruler::Tick::Bar { (T_XS, theme::RULER_TEXT) } else { (theme::T_MICRO, theme::RULER_TICK) };
+                text(window, cx, label, x + 4.0, oy + BARS_END - 20.0, size, hex(col));
             }
-            b += step;
         }
         paint_sections(window, cx, &ov.sections, &ov.pills, |b| x_of(b), ax, aw, oy);
         // The picture's cut marks (canvas.ts "Cut marks"): yellow lines down the ruler.
@@ -427,6 +429,23 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         paint_launcher(l, tracks, rows, v, ox, oy, ah, first, last, window, cx);
     }
     if let Some(t) = &ov.tempo { paint_tempo(window, cx, t, v, ox, oy + RULER_H, w); }
+
+    // Comment pins: the author's dot at its start on its track, or on the ruler.
+    let mask = rect(ax, oy, aw, h);
+    window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+        for d in &ov.pins {
+            let x = x_of(d.beat) + d.dx;
+            let y = match d.row {
+                Some(r) if (first..last).contains(&r) => top(r) + 3.0,
+                Some(_) => continue,
+                None => oy + RULER_H - PIN_R * 2.0 - 3.0,
+            };
+            if x + PIN_R * 2.0 < ax || x > ax + aw { continue; }
+            let col = Hsla { a: if d.resolved { 0.4 } else { 1.0 }, ..hex(d.color) };
+            let ring = if d.open { Edges::all(theme::sp(0.5)) } else { Edges::default() };
+            window.paint_quad(quad(rect(x, y, PIN_R * 2.0, PIN_R * 2.0), Corners::all(theme::round(PIN_R * 2.0)), col, ring, hex(theme::WHITE), BorderStyle::default()));
+        }
+    });
 
     let dt = t_start.elapsed().as_secs_f64() * 1e3;
     FRAMES.lock().unwrap().push((t_start, dt));
