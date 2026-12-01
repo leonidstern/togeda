@@ -86,7 +86,7 @@ pub fn make_project(root: &Path, name: &str) -> Result<Fixture> {
         d.insert("id", sid.as_str())?;
         d.insert("kind", "audio")?;
         d.insert("name", n)?;
-        d.insert("color", i as i64)?;
+        d.insert("color", project::next_color(i as usize))?;
         d.insert("volumeDb", if n == "Pad" { -6.0 } else { 0.0 })?;
         d.insert("pan", 0.0)?;
         d.insert("mute", false)?;

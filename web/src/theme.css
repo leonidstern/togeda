@@ -92,19 +92,25 @@
 
   /* Track colors by the model's color index (CD-10). Leo's palette
      (2026-10-27): the first five are his, the rest picked to match; new tracks
-     take them in order. People's avatars, cursors and pins take the same colors
-     by their color index (Leo 2026-12-01, "reuse what we have"). GPUI:
-     project::PALETTE (checked). */
+     take the kept ones in order. People's avatars, cursors and pins take the
+     same colors by their color index (Leo 2026-12-01, "reuse what we have").
+     GPUI: project::PALETTE (checked). Every kept color carries dark label text
+     (the page color) at 4.5:1 or better, so all clips share one label color;
+     ds-check holds new colors to it. Retired slots (Leo 2026-12-01, "remove
+     colors that needed diff font color"): indigo velvet and amethyst needed
+     white text; a project that still has a track on one shows it as the kept
+     color named in `as` (the nearest), and no menu offers it. The slots stay so
+     stored color indexes keep their meaning (CD-10). */
   --color-track-0: #f18701; /* tiger orange */
   --color-track-1: #7678ed; /* medium slate blue */
   --color-track-2: #f7b801; /* amber flame */
-  --color-track-3: #3d348b; /* indigo velvet */
+  --color-track-3: #7678ed; /* retired indigo velvet #3d348b: shows as medium slate blue */
   --color-track-4: #f35b04; /* cayenne red */
   --color-track-5: #2ec4b6; /* jade */
   --color-track-6: #e05780; /* rose */
   --color-track-7: #4ea8de; /* sky */
   --color-track-8: #e9c46a; /* sand */
-  --color-track-9: #9d4edd; /* amethyst */
+  --color-track-9: #7678ed; /* retired amethyst #9d4edd: shows as medium slate blue */
   --color-track-10: #b8b8ff; /* lavender */
   --color-track-11: #8d99ae; /* slate grey */
   /* tokens.json: end */

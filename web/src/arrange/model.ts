@@ -22,6 +22,7 @@ import { dbToPos, posToDb } from "./values";
 import { MAX_MARKERS, readMarkers, WarpMap, type WarpMarker } from "./warpmap";
 import { nearestRate, nominal, RATES, type Rate } from "./timecode";
 import { PPQ, TempoMap, MAX_BPM, MIN_BPM, type SigChange, type TempoPoint } from "./tempomap";
+import { nextColor } from "../palette";
 
 export { PPQ };
 export const DEFAULT_FADE_FRAMES = 192; // 4 ms at 48 kHz (PUX-69)
@@ -1795,7 +1796,7 @@ export class Model {
     const d = node.data;
     d.set("kind", "audio");
     d.set("name", name);
-    d.set("color", color ?? this.tracks().length % 12);
+    d.set("color", color ?? nextColor(this.tracks().length));
     d.set("volumeDb", 0);
     d.set("pan", 0);
     d.set("mute", false);

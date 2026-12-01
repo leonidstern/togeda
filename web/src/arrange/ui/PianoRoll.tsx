@@ -26,7 +26,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ToggleButton } from "react-aria-components";
-import { dark } from "../canvas";
 import { C } from "../../palette";
 import { dragEnded, dragStarted } from "../drags";
 import { PPQ, notesIn, type Clip, type Note } from "../model";
@@ -374,7 +373,7 @@ export function PianoRoll({ clip, color, others = [], onFocus }: { clip: Clip; c
       for (const t of sp) { const mx = Math.round(x(t + shift)); g.beginPath(); g.moveTo(mx - 5, RULER - 9); g.lineTo(mx + 5, RULER - 9); g.lineTo(mx, RULER - 2); g.fill(); }
     }
     // Repeats of the loop past its end: faint, not editable.
-    const ink = dark(color) ? C.white : C.ink;
+    const ink = C.ink;
     if (loop) {
       const ghosts = notesIn({ notes, ml: loop }, o, o + len).filter((n) => n.t >= loop[0] + loop[1] || n.t < loop[0]);
       g.globalAlpha = 0.35;

@@ -18,7 +18,6 @@ import { holdsClips } from "../model";
 import { SESSION_DRAG, type SessionClip } from "../session";
 import { sessionDrag } from "../drags";
 import { REVIEW } from "../../review/data";
-import { inkOn } from "../../palette";
 import { useApp } from "./ctx";
 import type { LocalState } from "./ctx";
 import { ClipRename, SceneRename } from "./Session";
@@ -134,7 +133,7 @@ const CellFace = memo(function CellFace({ track, scene, h, clip, color, name, se
       aria-label={clip ? `${clip.name}, ${name}` : `Empty, ${name}`} aria-selected={selected || focused}
       className={cx("group/slot relative flex-none m-0.5 rounded-2 overflow-hidden select-none", clip ? "lclip hover:brightness-110" : "shadow-[inset_0_0_0_1px_var(--color-fill-2)] hover:bg-fill-2/60")}
       // A small strip at the row's top (Leo 2026-11-28, "can be just small strips no need to show midi there").
-      style={{ width: CELL - 4, height: Math.min(STRIP_H, h - 5), ...(clip ? { background: color, color: inkOn(color) } : {}),
+      style={{ width: CELL - 4, height: Math.min(STRIP_H, h - 5), ...(clip ? { background: color, color: "var(--color-page)" } : {}),
         ...(selected || focused ? { outline: "1.5px solid var(--color-accent)", outlineOffset: -1.5 } : {}) }}
       data-info={clip ? `${clip.name}: ▶ plays it over the arrangement on ${name}. Drag it onto the timeline to put it there.` : `Empty: ▪ stops ${name}'s launched clip`}
       onPointerDown={(ev) => {

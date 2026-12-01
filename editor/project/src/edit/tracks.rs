@@ -25,7 +25,7 @@ impl Editor {
         let node = self.new_node();
         let count = self.count_tracks() as i64 + 1; // the model counts after the new node exists, kindless as it is // the model counts after the new node exists, kindless as it is
         if let Some(prev) = after.and_then(|a| self.node(a)) { let _ = self.tree().mov_after(node, prev); }
-        self.base_fields(&self.data(node), "audio", name, color.unwrap_or(count % 12));
+        self.base_fields(&self.data(node), "audio", name, color.unwrap_or_else(|| crate::next_color(count as usize)));
         self.commit();
         node.to_string()
     }

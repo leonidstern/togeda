@@ -22,7 +22,6 @@
 // moves along; double-clicking them shows the whole clip again.
 
 import { useEffect, useRef, useState } from "react";
-import { dark } from "../canvas";
 import { C } from "../../palette";
 import { dragEnded, dragStarted } from "../drags";
 import { DEFAULT_FADE_FRAMES, GAIN_PTS_MAX, PPQ, bendOf, fadeGain, gainLineDb, isWarped, tidyGainPts, type Clip, type FadeShape, type Fades, type GainPt, type Span } from "../model";
@@ -193,7 +192,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       region();
       g.fill();
       g.globalAlpha = 1;
-      const ink = dark(color) ? C.white : C.ink;
+      const ink = C.ink;
       if (wave && audio) {
         const pcm = audio.channels ?? [], cols = Math.round(w * dpr); // none for a file on disk: its peaks
         // A column per device pixel, on whole pixels, from only its own

@@ -289,7 +289,7 @@ To show the Plan row, choose **View › Show Plan**. It shows by itself once a
 project has a plan. Everything in it starts on a section's phrase lines.
 
 - **Vibe words:** double-click a section's name in the row and type a few
-  words, such as "dark, dry, close". They show in purple beside it.
+  words, such as "dark, dry, close". They show in light purple beside it.
 - **What changes where:** double-click on a phrase line and write it, such as
   "hats in". Hold Shift to put it on that very bar, such as a fill on bar 16.
   Each one is a small pin; its words show beside it when they fit
