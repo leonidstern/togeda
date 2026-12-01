@@ -49,6 +49,7 @@ impl Samples {
             self.order.push_back(k.clone());
         }
         self.asked.remove(&k);
+        self.failed.remove(&k); // a read that worked starts the count again
         while self.order.len() > KEEP {
             if let Some(old) = self.order.pop_front() { self.got.remove(&old); }
         }
@@ -176,5 +177,10 @@ mod tests {
         assert!(!s.retry("h", 0), "then left to the peaks");
         assert!(s.range("h", 0, 4).is_none());
         assert!(s.want.is_empty());
+        // A read that works clears the count: failing again later gets its tries again.
+        let mut s = Samples::default();
+        assert!(s.retry("h", 0) && s.retry("h", 0));
+        s.put("h", 0, vec![0.0; 4]);
+        assert!(s.retry("h", 0), "the count started again");
     }
 }
