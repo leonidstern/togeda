@@ -286,11 +286,6 @@ const BUILD_MS = 4;
 const SANS = `-apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif`;
 type Font = { size: number };
 
-/** A fill dark enough that its title needs light text (indigo velvet). */
-export const dark = (c: string) => {
-  const n = parseInt(solid(c).slice(1, 7), 16), lin = (v: number) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-  return 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255) < 0.18;
-};
 /** `c` mixed with `t` of `over` (both #rrggbb), made once per color. */
 const mixed = new Map<string, string>();
 const mix = (c: string, over: string, t: number) => {
@@ -303,10 +298,10 @@ const mix = (c: string, over: string, t: number) => {
   }
   return v;
 };
-/** A MIDI clip's body: its track color darkened toward the lane (the darkest colors keep more of themselves). */
-export const midiBody = (color: string) => mix(color, C.track, dark(color) ? 0.45 : 0.7);
-/** A MIDI clip's notes: its track color, lightened (more for the darkest colors, so they read on their body). */
-export const midiNote = (color: string) => mix(color, C.white, dark(color) ? 0.45 : 0.15);
+/** A MIDI clip's body: its track color darkened toward the lane. */
+export const midiBody = (color: string) => mix(color, C.track, 0.7);
+/** A MIDI clip's notes: its track color, lightened a little, so they read on their body. */
+export const midiNote = (color: string) => mix(color, C.white, 0.15);
 // Colors are made once: a frame sets about a thousand of them.
 const colors = new Map<string, Float32Array>();
 const hex = (ck: CanvasKit, c: string, a = 1) => {
@@ -1447,7 +1442,7 @@ export class ArrangeCanvas {
       };
       if (!clip.dim) marks(C.white);
       // Light in the track color on the dark body; take lanes keep the faint ink.
-      if (clip.dim) bars(dark(clip.color) ? C.white : C.ink, 0.4);
+      if (clip.dim) bars(C.ink, 0.4);
       else bars(midiNote(clip.color), a);
       // Under my selection the body is Live's light blue: the notes and marks there are dark ink, as on audio clips.
       if (sel && !clip.dim) {
@@ -1463,8 +1458,8 @@ export class ArrangeCanvas {
       const { e, sx } = wave, { outer, inner, hot, mids, line, o } = e;
       // A new sample-line path costs most on its first draw (the GPU's triangles are made then): timed, for the build budget.
       const first = line && !e.drawn, t0 = first ? performance.now() : 0;
-      // Dark on the clip, light on the darkest track colors (indigo velvet).
-      const ink = clip.dim ? clip.color : dark(clip.color) && !(sel && sel.s <= clip.s && sel.e >= clip.e) ? C.white : C.ink;
+      // Dark on the clip: every track color takes the same dark ink (Leo 2026-12-01).
+      const ink = clip.dim ? clip.color : C.ink;
       // The sample line's pieces on screen (in the shape's own x, before the stretch).
       const tx = Math.round((x0 + o * sx) * this.dpr) / this.dpr, s0 = -tx / sx, s1 = (view.width - tx) / sx;
       const on = e.parts.filter((q) => q.x1 >= s0 && q.x0 <= s1);
@@ -1517,7 +1512,7 @@ export class ArrangeCanvas {
       c.drawRect(ck.LTRBRect(x0, y0, x1, y0 + head), p);
       // A hairline under the name: the body is now nearly the name bar's color (look D).
       if (!grey && !clip.dim) { p.setColor(hex(ck, C.ink, 0.25)); c.drawRect(ck.LTRBRect(x0, y0 + head - 1 / this.dpr, x1, y0 + head), p); }
-      const ink = grey || clip.muted || dark(clip.color) ? C.text : C.ink;
+      const ink = grey || clip.muted ? C.text : C.ink;
       // How far the audio is, or "Quick copy", at the name bar's right end (before the loop corner).
       p.setColor(hex(ck, ink));
       lines.forEach((l, i) => this.text(c, l, nx + 6, y0 + 11 + i * NAME_LINE, nameRoom, this.smallFont));

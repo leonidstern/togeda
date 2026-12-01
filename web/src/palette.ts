@@ -8,11 +8,18 @@ const v = (name: string, fallback: string) => {
   return /^#[0-9a-f]{3}$/i.test(c) ? `#${c.slice(1).replace(/./g, "$&$&")}` : c;
 };
 
-/** Track colours by the model's colour index (CD-10); arrange/main.tsx COLOR_NAMES names them in this order. */
-export const TRACK = ["#f18701", "#7678ed", "#f7b801", "#3d348b", "#f35b04", "#2ec4b6", "#e05780", "#4ea8de", "#e9c46a", "#9d4edd", "#b8b8ff", "#8d99ae"]
+/** Track colours by the model's colour index (CD-10); arrange/main.tsx COLOR_NAMES names them in this order. Slots 3
+ * and 9 are retired (they needed white label text, Leo 2026-12-01) and show as slot 1 (design/tokens.json). */
+export const TRACK = ["#f18701", "#7678ed", "#f7b801", "#7678ed", "#f35b04", "#2ec4b6", "#e05780", "#4ea8de", "#e9c46a", "#7678ed", "#b8b8ff", "#8d99ae"]
   .map((c, i) => v(`track-${i}`, c));
-/** People's colours by the relay's colour index (CD-48): the track colours (Leo 2026-12-01, "reuse what we have"). */
-export const PEOPLE = TRACK;
+/** The slots new tracks take, in order, and the colour menus offer: all but the retired ones. */
+export const KEPT = [0, 1, 2, 4, 5, 6, 7, 8, 10, 11];
+/** The colour index the n-th new track takes. */
+export const nextColor = (n: number) => KEPT[((n % KEPT.length) + KEPT.length) % KEPT.length];
+/** The slot a stored index shows as: a retired one shows as its stand-in, so a colour menu ticks that. */
+export const shownColor = (i: number) => { const c = TRACK[((i % 12) + 12) % 12]; return KEPT.find((k) => TRACK[k] === c) ?? 0; };
+/** People's colours by the relay's colour index (CD-48): the kept track colours (Leo 2026-12-01, "reuse what we have"). */
+export const PEOPLE = KEPT.map((i) => TRACK[i]);
 
 /** Colours the canvas draws with (design/tokens.json). Surfaces are the soft fills' solid twins (a fill where it usually
  * sits), so a part drawn over the grid or another clip covers it; text is white at the panels' opacities. */
@@ -57,8 +64,8 @@ export const C = {
   red: v("danger", "#ff453a"),
   /** Orange was dropped (Leo 2026-12-01): what drew orange draws amber. */
   orange: v("warning", "#ffd60a"),
-  /** Vibe words on the Plan row: amethyst, a track colour. */
-  vibe: v("track-9", "#9d4edd"),
+  /** Vibe words on the Plan row: a track colour. */
+  vibe: v("track-10", "#b8b8ff"),
   white: v("white", "#ffffff"),
 };
 
@@ -76,11 +83,4 @@ export function personColor(name: string): string {
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return PEOPLE[h % PEOPLE.length];
-}
-
-/** Text on a track colour: dark on light colours, white on dark ones. */
-export function inkOn(hex: string): string {
-  const n = parseInt(hex.slice(1, 7), 16);
-  const l = ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114;
-  return l < 120 ? C.white : "var(--color-page)";
 }

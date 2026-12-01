@@ -4,7 +4,7 @@
 // with Model.importProject, and Session View scenes and clips with Session,
 // as one undo step. Returns the report the import sheet shows.
 
-import { TRACK } from "../../palette";
+import { KEPT, nextColor, TRACK } from "../../palette";
 import type { Media, MediaInfo } from "../media";
 import { PPQ, type Fades, type ImportFx, type ImportLane, type ImportSpec, type ImportTrack, type Model } from "../model";
 import { Session } from "../session";
@@ -26,8 +26,8 @@ export function nearestTrackColor(hex: string | null, fallback: number): number 
   const want = hex ? rgb(hex) : null;
   if (!want) return fallback;
   let best = fallback, bestD = Infinity;
-  TRACK.forEach((c, i) => {
-    const have = rgb(c);
+  KEPT.forEach((i) => {
+    const have = rgb(TRACK[i]);
     if (!have) return;
     const d = have.reduce((s, v, k) => s + (v - want[k]) ** 2, 0);
     if (d < bestD) { bestD = d; best = i; }
@@ -182,7 +182,7 @@ export async function importDawproject(file: File, h: {
     });
     laneCount += auto.length;
     return {
-      kind: t.kind, name: t.name, color: nearestTrackColor(t.color, i % 12), volumeDb: t.volumeDb, pan: t.pan, mute: t.mute,
+      kind: t.kind, name: t.name, color: nearestTrackColor(t.color, nextColor(i)), volumeDb: t.volumeDb, pan: t.pan, mute: t.mute,
       fx, auto, clips: out,
       sends: t.sends.flatMap((s) => (index.has(s.to) ? [{ to: index.get(s.to)!, db: s.db, pre: s.pre }] : [])),
       out: t.out !== undefined && index.has(t.out) ? index.get(t.out)! : null,

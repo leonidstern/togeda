@@ -48,7 +48,9 @@ for (const [k, v] of entries(T.color)) {
   css.push(`  --color-${k}: ${cssColor(v)};${n ? ` /* ${n} */` : ""}`);
 }
 css.push("", cssNote(T.track.$note));
-T.track.list.forEach(([v, n], i) => css.push(`  --color-track-${i}: ${v}; /* ${n} */`));
+// A retired slot ({as, was}) is written as the kept color that stands in for it, so old projects' tracks show that.
+T.track.list.forEach((e, i) => css.push(Array.isArray(e) ? `  --color-track-${i}: ${e[0]}; /* ${e[1]} */`
+  : `  --color-track-${i}: ${T.track.list[e.as][0]}; /* retired ${e.was[1]} ${e.was[0]}: shows as ${T.track.list[e.as][1]} */`));
 const cssBlock = css.join("\n");
 
 // ---------- theme.rs ----------

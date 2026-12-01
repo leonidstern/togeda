@@ -20,7 +20,7 @@ import { api, ApiError, signedIn, signInWithGoogle, devUser as savedDevUser, kno
 import { clock, reviewCard, songCard, type CardTrack } from "../shareCard";
 import { Ended } from "../ui/Ended";
 import { loroReady, openProject, openSnapshot } from "../sync/client";
-import { C, PEOPLE, solid, TRACK } from "../palette";
+import { C, KEPT, PEOPLE, shownColor, solid, TRACK } from "../palette";
 import { panelSignal, signal } from "../ui/store";
 import { applyState, mountCollab, type Anchor, type Collab } from "./collab";
 import { adoptAlternative, alternativesOf, familyOf as altFamily, freeAltName, mainName, mainOf, makeAlternative } from "./alternatives";
@@ -1891,7 +1891,7 @@ function scenePeople(clips = model.clips(), rowOf = new Map(rows.map((r, i) => [
   // collaborator's playhead; gone after 2 quiet minutes (songMerge.ts).
   for (const a of agentsNow()) if (a.place) playheads.push({ tick: a.place.tick, color: personColor(a.name), initial: (a.name[0] ?? "A").toUpperCase() });
   for (const [, p] of others()) {
-    const color = PEOPLE[p.colorIdx % 12];
+    const color = PEOPLE[p.colorIdx % PEOPLE.length];
     if (p.drag) {
       const c = clips.find((x) => x.id === p.drag!.target);
       const row = c?.lane ? rowOf.get(`${p.drag.value.t}/${c.lane}`) : rowOf.get(p.drag.value.t);
@@ -1963,10 +1963,10 @@ function sceneNow(): Scene {
   const out: DrawClip[] = [];
   const preview = drag?.kind === "clips" ? drag.preview : null;
   // Mine show as Live's light blue (DrawClip.sel), not a border; others' selections keep a ring in their color.
-  const ring = (key: string) => (mine.has(key) ? null : theirs.has(key) ? PEOPLE[theirs.get(key)!.colorIdx % 12] : null);
+  const ring = (key: string) => (mine.has(key) ? null : theirs.has(key) ? PEOPLE[theirs.get(key)!.colorIdx % PEOPLE.length] : null);
   const tag = (key: string) => {
     const p = theirs.get(key);
-    return p && !mine.has(key) ? { text: p.user, color: PEOPLE[p.colorIdx % 12] } : null;
+    return p && !mine.has(key) ? { text: p.user, color: PEOPLE[p.colorIdx % PEOPLE.length] } : null;
   };
   /** A MIDI clip's notes as they sit on the timeline (its loop repeated), and where its loop starts over, for drawing. */
   const midiDraw = (c: Clip, span: Span): Pick<DrawClip, "notes" | "repeats"> => {
@@ -2176,10 +2176,10 @@ function fxTrouble(t: Track): boolean {
 
 function personColor(name: string): string {
   if (name === sync.user) return myColor();
-  for (const [, p] of others()) if (p.user === name) return PEOPLE[p.colorIdx % 12];
+  for (const [, p] of others()) if (p.user === name) return PEOPLE[p.colorIdx % PEOPLE.length];
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return PEOPLE[h % 12];
+  return PEOPLE[h % PEOPLE.length];
 }
 
 const missing = (blob: string | null) => !!blob && !media.get(blob) && !media.wave(blob);
@@ -4771,7 +4771,8 @@ function waveZoomBy(f: number) {
 let lastSnap = "16";
 const SNAPS = ["bar", "2", "4", "8", "16", "32"]; // wide to narrow
 const SNAPS_T = ["2t", "4t", "8t", "16t", "32t"];
-// Names for palette.ts TRACK, in its order (keep the two together).
+// Names for palette.ts TRACK, in its order (keep the two together). Indigo and Purple are retired slots (they needed
+// white label text, Leo 2026-12-01): no menu offers them (KEPT), and a track still on one ticks Periwinkle.
 const COLOR_NAMES = ["Orange", "Periwinkle", "Amber", "Indigo", "Vermilion", "Teal", "Pink", "Sky", "Sand", "Purple", "Lilac", "Gray"];
 const SECTION_NAMES = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
 
@@ -6478,9 +6479,9 @@ commands.push(
   // The track menu's settings for the selected tracks, as commands: the Mac's menu bar and the right-click menus share them.
   { id: "rename-track", label: "Rename Track…", group: "Tracks", keys: [], run: () => { if (st.selectedTrack) { st.renaming = st.selectedTrack; ui.bump(); } },
     enabled: () => trackIs(() => true) },
-  ...COLOR_NAMES.map((name, i): Command => ({ id: `track-color-${i}`, label: name, step: "Track Color", group: "Tracks", keys: [],
+  ...KEPT.map((i): Command => ({ id: `track-color-${i}`, label: COLOR_NAMES[i], step: "Track Color", group: "Tracks", keys: [],
     run: () => { for (const x of selTracks()) model.setTrack(x, { color: i }); },
-    checked: () => trackIs((t) => ((t.color % 12) + 12) % 12 === i), enabled: () => trackIs((t) => t.kind !== "return") })),
+    checked: () => trackIs((t) => shownColor(t.color) === i), enabled: () => trackIs((t) => t.kind !== "return") })),
   { id: "timebase-bars", label: "Bars: Follows the Tempo", step: "Timebase", group: "Tracks", keys: [], run: () => model.setTimebase(selTracks(), "bars"),
     checked: () => trackIs((t) => t.timebase === "bars"), enabled: () => trackIs(timebased) },
   { id: "timebase-time", label: "Time: Stays at Its Time", step: "Timebase", group: "Tracks", keys: [], run: () => model.setTimebase(selTracks(), "time"),
@@ -7153,7 +7154,7 @@ function colorItems(at: string, current: number | undefined, apply: (i: number |
   return [
     { id: `${at}-none`, label: none, checked: current === undefined, edit: true, run: () => apply(null) },
     "-",
-    ...TRACK.map((hex, i) => ({ id: `${at}-${i}`, label: COLOR_NAMES[i], swatch: hex, checked: current === i, edit: true, run: () => apply(i) })),
+    ...KEPT.map((i) => ({ id: `${at}-${i}`, label: COLOR_NAMES[i], swatch: TRACK[i], checked: current !== undefined && shownColor(current) === i, edit: true, run: () => apply(i) })),
   ];
 }
 
@@ -7416,7 +7417,7 @@ function trackMenu(id: string): MenuEntry[] {
 /** Track Color ▸ for the selected tracks (the commands the menu bar's Track › Track Color has). */
 function trackColors(n = 1): MenuEntry {
   return { id: "color", label: n > 1 ? `Color of ${n} Tracks` : "Track Color",
-    items: TRACK.map((hex, i) => cmd(`track-color-${i}`, { swatch: hex })) };
+    items: KEPT.map((i) => cmd(`track-color-${i}`, { swatch: TRACK[i] })) };
 }
 // Commit Track (./commit.ts): prints the track through its plug-ins to a new track under it; several selected
 // tracks print together (rec 3), one Undo step.
@@ -8849,7 +8850,7 @@ const menuBar = (() => {
         cmdItem("duplicate-track"), cmdItem("delete-track"), "-",
         cmdItem("group-fx"), cmdItem("ungroup-fx"), "-",
         cmdItem("rename-track"),
-        sub("track:color", "Track Color", COLOR_NAMES.map((_, i) => cmdItem(`track-color-${i}`))),
+        sub("track:color", "Track Color", KEPT.map((i) => cmdItem(`track-color-${i}`))),
         sub("track:timebase", "Timebase", [cmdItem("timebase-bars"), cmdItem("timebase-time"), "-", cmdItem("timebase-all-bars"), cmdItem("timebase-all-time")]),
         sub("track:role", "Role", ["none", ...TRACK_ROLES].map((r) => cmdItem(`role-${r}`))),
         "-",

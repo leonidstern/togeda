@@ -26,15 +26,6 @@ fn mix(a: u32, b: u32, t: f32) -> Hsla {
     hex((r << 16) | (g << 8) | bl)
 }
 
-/// A dark track color (web/src/arrange/canvas.ts `dark`): relative luminance under 0.18.
-fn is_dark(c: u32) -> bool {
-    let lin = |v: u32| {
-        let v = v as f32 / 255.0;
-        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-    };
-    0.2126 * lin((c >> 16) & 255) + 0.7152 * lin((c >> 8) & 255) + 0.0722 * lin(c & 255) < 0.18
-}
-
 /// A 1.5 px frame.
 fn outline(window: &mut Window, x: f32, y: f32, w: f32, h: f32, c: Hsla) {
     let t = 1.5;
@@ -306,7 +297,7 @@ fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], v: View, ox: f32, o
                     Some((_, state, phase)) => {
                         let color = hex(tracks[i].color);
                         window.paint_quad(quad(cell, Corners::all(px(theme::R2)), color, Edges::default(), transparent_black(), BorderStyle::default()));
-                        let ink = if (tracks[i].color >> 16 & 255) * 3 + (tracks[i].color >> 8 & 255) * 6 + (tracks[i].color & 255) > 1400 { hex(theme::PAGE) } else { hex(theme::WHITE) };
+                        let ink = hex(theme::PAGE); // every track color takes the page's dark text (design/tokens.json)
                         let blink = LAUNCH.get().is_some_and(|t| t.elapsed().as_millis() / 250 % 2 == 0);
                         let lit = *state == 1 || ((*state == 2 || *state == 3) && blink);
                         tri(window, x + 6.0, y + 2.0 + CELL_H / 2.0 - 4.0, 8.0, if lit { hex(theme::LEVEL) } else { ink });
@@ -380,7 +371,7 @@ fn paint_clip(
         clip,
         Corners::all(px(theme::R2)),
         // As the web (canvas.ts): audio solid in the track color (look D), MIDI a dark shade of it (midiBody).
-        if midi { mix(color, theme::PAGE.rgb, if is_dark(color) { 0.45 } else { 0.7 }) } else { hex(color) },
+        if midi { mix(color, theme::PAGE.rgb, 0.7) } else { hex(color) },
         Edges::default(),
         transparent_black(),
         BorderStyle::default(),
@@ -394,9 +385,8 @@ fn paint_clip(
     }
     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
         if cw > 28.0 {
-            // inkOn (web/src/palette.ts): white on dark track colors, ink on light ones.
-            let lum = ((color >> 16) & 255) as f32 * 0.299 + ((color >> 8) & 255) as f32 * 0.587 + (color & 255) as f32 * 0.114;
-            text(window, cx, &c.name, vx0 + 4.0, y0 + 1.0, T_XS, hex(if lum < 120.0 { theme::WHITE } else { theme::PAGE }));
+            // One label color on every track color (Leo 2026-12-01: the colors that needed white text are retired).
+            text(window, cx, &c.name, vx0 + 4.0, y0 + 1.0, T_XS, hex(theme::PAGE));
         }
         let by = y0 + NAME_H;
         let bh = ch - NAME_H;
@@ -411,7 +401,7 @@ fn paint_clip(
             let rh = (bh - 4.0) / rows;
             let rh = rh.min(8.0);
             let top = mid - rh * rows * 0.5;
-            let bright = mix(color, theme::WHITE.rgb, if is_dark(color) { 0.45 } else { 0.15 }); // midiNote
+            let bright = mix(color, theme::WHITE.rgb, 0.15); // midiNote
             for &(p, s, l) in &c.notes {
                 let nx = x0 + (s * ppb64) as f32;
                 let nw = ((l * ppb64) as f32).max(1.0);
