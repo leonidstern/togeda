@@ -125,7 +125,7 @@ impl ExportSheet {
     /// A Seg whose change runs `f` on the options.
     fn seg(&self, id: &'static str, value: &str, items: &[(&'static str, &'static str)], cx: &mut Context<Self>, f: fn(&mut ExportOpts, &str)) -> Seg {
         let view = cx.entity().downgrade();
-        let mut s = Seg::new(id, value.to_string());
+        let mut s = Seg::new(id, value.to_string()).fill();
         for (v, l) in items { s = s.item(*v, *l); }
         s.on_change(move |v: &SharedString, _, cx: &mut App| {
             let v = v.to_string();

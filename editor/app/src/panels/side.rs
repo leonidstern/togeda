@@ -325,7 +325,7 @@ impl Render for SidePanel {
                     .border_b_1()
                     .border_color(theme::c(theme::LINE))
                     .child(
-                        Seg::new("side-tabs", cur)
+                        Seg::new("side-tabs", cur).fill()
                             .item("chat", "Chat")
                             .item("notes", "Notes")
                             .item("versions", "Versions")
