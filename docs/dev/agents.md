@@ -1043,6 +1043,10 @@ and resamples only it; m4a, CAF and what else our decoders refuse go
 through Apple's ExtAudioFile on a Mac. Ableton pack AIFCs (compression
 "able") stay unread: they are locked to Live and even afinfo can't open them. The GPU was
 looked at and left out: the math is about 0.2 s a long song on one core.
+Every other togeda-render command that reads a file (`music`, `beats`,
+`onsets`, `analyze-wav`, the ear, `decode`, `probe` and a bounce's sources)
+takes the same formats through the same Apple fallback (Leo 2026-12-01,
+"give"); they still decode the whole file, since they read all of it.
 
 **compare --deep** (Leo 2026-11-28, "other recs": compare 1-4): the mix
 bounced dry and the first reference read by `togeda-render music` and
