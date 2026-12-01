@@ -113,7 +113,8 @@ plug-in host only through `RENDER`, `PICTURE` and `HOST` in run.mjs. The manual 
 
 ## Not yet ported
 
-Needs the plug-in host or a render (out of scope here): `ab`, `analyze`, `brief`, `compare`, `conform`, `kit`, `level`, `library`, `listen`, `masking`, `match`, `music`, `patterns`, `picture`, `process`, `similar`, `sounds`, `taste`, `warm`.
+Still Node only: `listen`, `taste`, `library`, `picture`, `video`, `conform`, `process`, `warm`, `kit`, `brief`, and the parts of
+`level`, `masking`, `analyze`, `compare`, `match`, `ab` and `spectrum` after the project is heard (below).
 
 Render commands ported (they run `togeda-render` as a subprocess, `TOGEDA_RENDER` names it): `bounce`, `heal`, `cut`,
 `normalize`, `reverse`, `consolidate`, `export --m4a`. The snapshot handed to the tool is built by `togeda-snapshot` from the
