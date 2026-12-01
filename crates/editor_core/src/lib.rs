@@ -38,6 +38,7 @@ pub mod samples;
 pub mod session;
 pub mod share;
 pub mod share_copy;
+pub mod stop_sharing;
 pub mod timefmt;
 pub mod warp_view;
 pub mod versions;

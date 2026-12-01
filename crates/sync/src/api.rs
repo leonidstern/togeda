@@ -507,6 +507,18 @@ impl Api {
         self.json(Method::POST, "/v1/blobs/tokens", Some(serde_json::json!({ "project": project, "hashes": hashes })), Some(project)).await
     }
 
+    /// Plug-in settings kept for the project, by hash (the raw bytes the api holds).
+    pub async fn fx_state(&self, project: &str, hash: &str) -> Result<Vec<u8>> {
+        let r = self.call(Method::GET, &format!("/v1/projects/{project}/fx-states/{hash}"), None, None, Some(project), &[]).await?;
+        Ok(r.bytes().await?.to_vec())
+    }
+
+    /// Stop Sharing (owner only): the api drops the members, invites, link users and the link, turns reviewers off and
+    /// trashes the project, or with `delete` has the next cleanup delete it.
+    pub async fn stop_sharing(&self, id: &str, delete: bool) -> Result<()> {
+        self.nothing(Method::POST, &format!("/v1/projects/{id}/stop-sharing"), Some(serde_json::json!({ "delete": delete })), Some(id)).await
+    }
+
     /// Any call by path, for what the typed ones don't cover yet (the outbox sends through this).
     pub async fn raw(&self, method: &str, path: &str, body: Option<Value>, bytes: Option<Vec<u8>>, project: Option<&str>) -> Result<()> {
         let m = Method::from_bytes(method.as_bytes()).map_err(|_| Error::Protocol(format!("method {method}")))?;

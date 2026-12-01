@@ -91,7 +91,7 @@ pub fn follow(doc: &Entity<Doc>, live: impl Fn(&App) -> Option<Arc<Live>> + 'sta
             if cx.update(|cx| entity.read(cx).edit.project_id() != Some(project.as_str())) { due = Some(Instant::now()); continue; }
             let joined = cx.update(|cx| join(&entity, rooms, &live, cx));
             drop(entity);
-            run(doc.clone(), joined, cx, &say).await;
+            run(doc.clone(), project, joined, cx, &say).await;
             return; // one room per window: the window ends with it
         }
     })
@@ -137,13 +137,15 @@ fn join(doc: &Entity<Doc>, rooms: Rooms, live: &Live, cx: &App) -> Joined {
 }
 
 /// Keeps the doc in step with the rooms until the window's doc is gone, then leaves them.
-async fn run(doc: WeakEntity<Doc>, j: Joined, cx: &mut AsyncApp, say: &impl Fn(&App, String)) {
+async fn run(doc: WeakEntity<Doc>, project: String, j: Joined, cx: &mut AsyncApp, say: &impl Fn(&App, String)) {
     cx.update(|cx| say(cx, line(&j.song)));
     // The clients start before their events are subscribed: the first pass reads the doc once anyway, so a
     // remote merge in that gap isn't left out (and the window saves what the join brought in).
     let mut first = true;
     loop {
         cx.background_executor().timer(Duration::from_millis(40)).await;
+        // The window's project got another id (Stop Sharing made it local again): leave the rooms.
+        if doc.read_with(cx, |d, _| d.edit.project_id() != Some(project.as_str())).unwrap_or(true) { break; }
         let (mut remote, mut status, mut old) = (std::mem::take(&mut first), false, false);
         while let Ok((is_song, e)) = j.events.try_recv() {
             match e {

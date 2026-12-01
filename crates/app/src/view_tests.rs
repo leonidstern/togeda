@@ -150,4 +150,21 @@ fn share_without_the_app_says_so_and_escape_closes_it(cx: &mut TestAppContext) {
     view.update_in(cx, |v, _, cx| v.invite(cx));
     assert_eq!(view.read_with(cx, |v, _| v.seen().2).as_deref(), Some("Enter an email address."));
     cx.run_until_parked();
+
+    // Stop Sharing: from the project before sharing it says it can't; for the online project's owner the confirm shows.
+    view.update_in(cx, |v, _, cx| v.ask_stop(cx));
+    let (confirming, line) = view.read_with(cx, |v, _| v.stop_seen());
+    assert!(!confirming && line.is_some_and(|l| l.contains("only on this Mac")));
+    let mut info: sync::api::ProjectInfo = serde_json::from_value(serde_json::json!({
+        "id": "", "name": "Night Drive", "owner": "u1", "role": "owner", "me": "u1", "people": [], "invites": [], "link": null })).unwrap();
+    let here = view.read_with(cx, |v, cx| v.here(cx));
+    info.id = here.clone();
+    view.update_in(cx, |v, _, cx| v.stand(Err((here.clone(), info.clone())), cx));
+    view.update_in(cx, |v, _, cx| v.ask_stop(cx));
+    assert_eq!(view.read_with(cx, |v, _| v.stop_seen()), (true, None));
+    info.role = "editor".into();
+    view.update_in(cx, |v, _, cx| v.stand(Err((here.clone(), info)), cx));
+    view.update_in(cx, |v, _, cx| v.ask_stop(cx));
+    assert_eq!(view.read_with(cx, |v, _| v.stop_seen().1).as_deref(), Some("Only the owner can stop sharing."));
+    cx.run_until_parked();
 }

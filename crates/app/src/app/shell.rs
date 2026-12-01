@@ -183,23 +183,35 @@ impl Shell {
         cx.notify();
     }
     /// File › Share…: sign in, Put Online and Share, or the online project's people and link (panels/share.rs).
-    fn open_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_share(&mut self, window: &mut Window, cx: &mut Context<Self>) { self.open_share_with(false, window, cx) }
+    /// File › Stop Sharing…: the same sheet, with its Stop Sharing confirm up.
+    fn open_stop_sharing(&mut self, window: &mut Window, cx: &mut Context<Self>) { self.open_share_with(true, window, cx) }
+    fn open_share_with(&mut self, stop: bool, window: &mut Window, cx: &mut Context<Self>) {
         use crate::panels::share::{ShareEvent, ShareSheet};
         let Some(doc) = self.doc.clone() else { return };
         if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
-        if self.sheet.clone().is_some_and(|s| s.downcast::<ShareSheet>().is_ok()) { return; } // already shown
+        if let Some(s) = self.sheet.clone().and_then(|s| s.downcast::<ShareSheet>().ok()) { // already shown
+            if stop { s.update(cx, |s, cx| s.ask_stop(cx)); }
+            return;
+        }
         // A sheet closed while Put Online ran comes back as it is now: still going, or how it ended (an error too).
         if let Some(v) = self.share_behind.take() {
             window.focus(&v.read(cx).focus_handle().clone(), cx);
+            if stop { v.update(cx, |s, cx| s.ask_stop(cx)); }
             self.set_sheet(v.into(), cx);
             return cx.notify();
         }
         let tl = self.timeline.clone();
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
         let v = cx.new(|cx| ShareSheet::new(doc, live, cx));
+        if stop { v.update(cx, |s, cx| s.ask_stop(cx)); }
         cx.subscribe_in(&v, window, |this, v, ev: &ShareEvent, window, cx| {
             // Closing keeps a sheet whose Put Online runs (close_sheet); once it moved the window, it is done.
             if this.sheet.as_ref().is_some_and(|s| s.entity_id() == v.entity_id()) { this.close_sheet(window, cx); }
+            if let ShareEvent::Stopped(line) = ev {
+                if this.share_behind.as_ref().is_some_and(|b| b.entity_id() == v.entity_id()) { this.share_behind = None; }
+                this.say(cx, line.clone());
+            }
             if let ShareEvent::Moved(placed, online) = ev {
                 if this.share_behind.as_ref().is_some_and(|b| b.entity_id() == v.entity_id()) { this.share_behind = None; }
                 this.moved_to_copy(placed, online, cx);
@@ -431,6 +443,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Export, window, cx| this.open_export(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Share, window, cx| this.open_share(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::StopSharing, window, cx| this.open_stop_sharing(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ProjectSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))

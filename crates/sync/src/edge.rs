@@ -44,6 +44,24 @@ impl Edge {
         Edge { base: base.into().trim_end_matches('/').to_string(), http }
     }
 
+    /// Downloads the file `hash` into `dest` with a token from `Api::download_tokens` (the edge's `X-Media-Token`),
+    /// written to `dest` itself, piece by piece. Returns the bytes written; the caller checks the hash.
+    pub async fn download(&self, hash: &str, token: &str, dest: &Path) -> Result<u64> {
+        use tokio::io::AsyncWriteExt;
+        let mut r = self.http.get(format!("{}/{hash}", self.base)).header("X-Media-Token", token).send().await?;
+        if !r.status().is_success() {
+            return Err(failed(r).await);
+        }
+        let mut f = tokio::fs::File::create(dest).await?;
+        let mut n = 0u64;
+        while let Some(chunk) = r.chunk().await? {
+            f.write_all(&chunk).await?;
+            n += chunk.len() as u64;
+        }
+        f.flush().await?;
+        Ok(n)
+    }
+
     /// Stages `file` (`size` bytes) for the claim `upload` with its `token`.
     pub async fn upload(&self, upload: &str, token: &str, multipart: bool, part_size: i64, file: &Path, size: u64) -> Result<()> {
         let base = format!("{}/upload/{upload}", self.base);
