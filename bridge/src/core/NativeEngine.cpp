@@ -9,6 +9,7 @@
 
 #include "AudioPriority.h"
 #include "Protocol.h"
+#include "ShmWait.h"
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
 #include "daw/words.h"
@@ -86,6 +87,8 @@ NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move
 
 void NativeEngine::joinWorkers() {
     linkQuit_ = true;
+    linkBell_.fetch_add(1, std::memory_order_seq_cst);
+    shm::wakeHere(&linkBell_);
     if (linkThread_.joinable()) linkThread_.join();
     if (pagerThread_.joinable()) pagerThread_.join();  // ends with linkQuit_ too
     for (auto& t : streamThreads_)
@@ -886,6 +889,10 @@ void NativeEngine::setTempo(double bpm, int num, int den) {
 
 namespace {
 constexpr int kBaseHorizon = 14400;  // 300 ms on top of the chain's latency, as the page asks
+// The link thread's longest sleep between rings: playing (a ring missed: a block still goes within 2 ms) and stopped
+// (latencies and the focus looked at 200 times a second, not 1,000).
+constexpr uint32_t kLinkWaitPlayingUs = 2000;
+constexpr uint32_t kLinkWaitUs = 5000;
 constexpr int kMaxHorizon = daw::kBridgeRet - 4 * daw::kBridgeBlock;
 // A lane the person is touching (setFocus): two blocks and a half on top of its latency, about 53 ms at 48 kHz.
 constexpr int kLiveHorizon = 2 * daw::kBridgeBlock + daw::kBridgeBlock / 2;
@@ -985,7 +992,12 @@ void NativeEngine::linkThread() {
                 pump(k, *w.chain);
             }
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        // Until render rings (it wrote send blocks) or the wait is over: latencies and the focus are looked at then.
+        const uint32_t seen = linkBell_.load(std::memory_order_seq_cst);
+        linkSleeping_.store(true, std::memory_order_seq_cst);
+        if (!linkQuit_.load(std::memory_order_relaxed) && linkBell_.load(std::memory_order_seq_cst) == seen)
+            shm::waitHere(&linkBell_, seen, playing_.load(std::memory_order_relaxed) ? kLinkWaitPlayingUs : kLinkWaitUs);
+        linkSleeping_.store(false, std::memory_order_relaxed);
     }
 }
 
@@ -1324,6 +1336,15 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         position_.store(transport_.position, std::memory_order_relaxed);
         recAck_.store(recWord, std::memory_order_release);  // this block is done with the take it began under
         monAck_.store(mon->gen, std::memory_order_release);
+    }
+    // The link thread takes this cycle's send blocks to the plug-in chains now (pump), not at its next look.
+    if (transport_.playing) {
+        linkBell_.fetch_add(1, std::memory_order_seq_cst);
+        if (linkSleeping_.load(std::memory_order_seq_cst)) {
+            DAW_RT_TRUSTED_BEGIN  // one wake (futex / __ulock / WakeByAddress) a cycle at most, only while it sleeps
+            shm::wakeHere(&linkBell_);
+            DAW_RT_TRUSTED_END
+        }
     }
     // Calibrate's click (rec 18): from this cycle's first frame, heard at `host`.
     if (frames > 0)

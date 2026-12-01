@@ -11,6 +11,11 @@ target_include_directories(daw_core PUBLIC include)
 # optimised even in Debug, and the vendored header's warnings left out.
 target_include_directories(daw_core SYSTEM PRIVATE third_party/signalsmith)
 set_source_files_properties(src/stream.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2>")
+# On a Mac, Signalsmith's FFTs and vector maths run on Accelerate (vDSP) instead of its own code.
+if(APPLE)
+  target_compile_definitions(daw_core PRIVATE SIGNALSMITH_USE_ACCELERATE)
+  target_link_libraries(daw_core PUBLIC "-framework Accelerate")
+endif()
 if(MSVC)
   target_compile_options(daw_core PRIVATE /W4)
 else()
@@ -64,6 +69,7 @@ set_source_files_properties(src/media/stretch.cpp src/media/beats.cpp src/media/
 target_link_libraries(daw_media PRIVATE opus FLAC)
 if(APPLE)
   target_link_libraries(daw_media PUBLIC "-framework Accelerate")  # daw/fft.h on a Mac is vDSP
+  target_compile_definitions(daw_media PRIVATE SIGNALSMITH_USE_ACCELERATE)  # and Signalsmith Stretch's FFTs
 endif()
 
 # Native build: tests now; server renders and the v2 connector later.

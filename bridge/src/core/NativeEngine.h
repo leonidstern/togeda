@@ -227,6 +227,10 @@ private:
     std::map<int, Wire> wires_;  // by link
     std::thread linkThread_;
     std::atomic<bool> linkQuit_{false};
+    // The link thread sleeps on linkBell_ until the output's thread has written send blocks (render rings it while
+    // playing), rather than looking every millisecond: blocks reach the chains at once, and it rests while stopped.
+    std::atomic<uint32_t> linkBell_{0};
+    std::atomic<bool> linkSleeping_{false};
     std::atomic<double> bpm_{120};
     std::atomic<int> sigNum_{4}, sigDen_{4};
     // Native epochs on a chain are offset, so they never equal one the page's
