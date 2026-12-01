@@ -13,6 +13,10 @@ use std::rc::Rc;
 
 /// Height of a clip's name bar and width of its edge zones, in px (draw.rs paints the same name bar).
 pub const NAME_H: f32 = 16.0;
+/// Each further line of a wrapped clip name adds this to its name bar.
+pub const NAME_LINE: f32 = 13.0;
+/// A clip's name bar for a name in `lines` lines.
+pub fn name_head(lines: usize) -> f32 { NAME_H + lines.saturating_sub(1) as f32 * NAME_LINE }
 pub const EDGE_PX: f32 = 6.0;
 /// Shortest clip a trim leaves, in beats.
 pub const MIN_LEN: f64 = 1.0 / 16.0;
@@ -26,6 +30,12 @@ pub struct Hit { pub track: usize, pub clip: usize, pub id: String, pub zone: Zo
 /// What the pointer is over. `x` and `y` are relative to the arrangement's top-left corner (right of the headers, under
 /// the ruler); the view is its scroll (`x_beats`, `y_px`), zoom and the track height. Later clips are on top.
 pub fn hit(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64, track_h: f32) -> Option<Hit> {
+    hit_with(tl, x, y, x_beats, y_px, ppb, track_h, &|_| NAME_H)
+}
+
+/// `hit` with each clip's name bar as last painted (`head(id)`: taller where a MIDI clip's name wraps).
+#[allow(clippy::too_many_arguments)]
+pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64, track_h: f32, head: &dyn Fn(&str) -> f32) -> Option<Hit> {
     if x < 0.0 || y < 0.0 { return None; }
     let ti = ((y + y_px) / track_h).floor() as usize;
     let t = tl.tracks.get(ti)?;
@@ -36,7 +46,7 @@ pub fn hit(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64, trac
         let w = (c.len_beats * ppb) as f32 - 1.0;
         if x < x0 || x > x0 + w { continue; }
         let edge = EDGE_PX.min(w / 3.0);
-        let zone = if x < x0 + edge { Zone::EdgeL } else if x > x0 + w - edge { Zone::EdgeR } else if ty < 1.0 + NAME_H { Zone::Name } else { Zone::Body };
+        let zone = if x < x0 + edge { Zone::EdgeL } else if x > x0 + w - edge { Zone::EdgeR } else if ty < 1.0 + head(&c.id) { Zone::Name } else { Zone::Body };
         return Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone });
     }
     None
@@ -398,6 +408,10 @@ mod tests {
         let mut t2 = tl();
         t2.tracks[0].clips = vec![clip("s", 0.0, 0.6)];
         assert_eq!(hit(&t2, 3.0, 40.0, 0.0, 0.0, 10.0, 64.0).unwrap().zone, Zone::Body);
+        // a wrapped name (two lines): its name bar is taller, so a press under the first line still moves the clip.
+        let head = |id: &str| if id == "a1" { name_head(2) } else { NAME_H };
+        assert_eq!(hit_with(&t, 40.0, 22.0, 0.0, 0.0, 10.0, 64.0, &head).unwrap().zone, Zone::Name);
+        assert_eq!(hit(&t, 40.0, 22.0, 0.0, 0.0, 10.0, 64.0).unwrap().zone, Zone::Body);
     }
 
     #[test]

@@ -10,7 +10,8 @@ use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Windo
 use project::Song;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind { Stems, Mix, DawProject, Aaf }
+/// DAWproject export is the agents' only (`togeda export --dawproject`, Leo 2026-12-01); import stays.
+pub enum Kind { Stems, Mix, Aaf }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Range { Song, Loop, Selection }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -57,7 +58,6 @@ pub fn kind_line(k: Kind, format: Format) -> &'static str {
     match k {
         Kind::Stems => "One ZIP: a WAV per track, all the same length, plus the reference mix and Session info.txt.",
         Kind::Mix => if format == Format::Int16 { "One stereo WAV. No limiter, no normalizing; 16-bit is dithered." } else { "One stereo WAV. No limiter, no normalizing, no dither." },
-        Kind::DawProject => "One .dawproject file for Bitwig Studio, Cubase, Studio One and others: tracks, clips with their audio, sends, plug-ins with their settings, automation and sections.",
         Kind::Aaf => "One .aaf file for Pro Tools, Media Composer, Premiere Pro and Resolve: each track's clips with their audio inside, clip gain, fades and crossfades, volume and pan, and markers. Tracks go dry: plug-ins and sends stay here.",
     }
 }
@@ -82,7 +82,7 @@ pub fn auto_name(project: &str, k: Kind) -> String {
     match k {
         Kind::Stems => format!("{project} - Stems"),
         Kind::Mix => format!("{project} - Mix"),
-        Kind::DawProject | Kind::Aaf => project.to_string(),
+        Kind::Aaf => project.to_string(),
     }
 }
 
@@ -141,14 +141,14 @@ impl Render for ExportSheet {
         let project_name = self.doc.read(cx).name().to_string();
         let selected_track = self.doc.read(cx).selected_track.clone();
         let fx = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).any(|t| !t.fx.is_empty());
-        let as_file = matches!(o.kind, Kind::DawProject | Kind::Aaf);
+        let as_file = matches!(o.kind, Kind::Aaf);
         let stems = o.kind == Kind::Stems;
         let lw = 64.0;
-        let kind_v = match o.kind { Kind::Stems => "stems", Kind::Mix => "mix", Kind::DawProject => "project", Kind::Aaf => "aaf" };
+        let kind_v = match o.kind { Kind::Stems => "stems", Kind::Mix => "mix", Kind::Aaf => "aaf" };
         let mut left = div().flex().flex_col().gap(theme::sp(2.)).flex_1().min_w_0();
         left = left.child(sheet::field_row("Export", lw,
-            self.seg("kind", kind_v, &[("stems", "Stems"), ("mix", "Mix"), ("project", "DAWproject"), ("aaf", "AAF")], cx, |o, v| {
-                o.kind = match v { "mix" => Kind::Mix, "project" => Kind::DawProject, "aaf" => Kind::Aaf, _ => Kind::Stems };
+            self.seg("kind", kind_v, &[("stems", "Stems"), ("mix", "Mix"), ("aaf", "AAF")], cx, |o, v| {
+                o.kind = match v { "mix" => Kind::Mix, "aaf" => Kind::Aaf, _ => Kind::Stems };
             }),
             Some(kind_line(o.kind, o.format).into())));
         if !as_file {
@@ -179,14 +179,12 @@ impl Render for ExportSheet {
         let fmt_v = match o.format { Format::Int24 => "int24", Format::Int16 => "int16", Format::Float32 => "float32" };
         let fmt_items: &[(&'static str, &'static str)] = match o.kind {
             Kind::Aaf => &[("int24", "24-bit WAV")],
-            Kind::DawProject => &[("int24", "24-bit WAV"), ("float32", "32-bit Float WAV")],
             _ => &[("int24", "24-bit"), ("int16", "16-bit"), ("float32", "32-bit Float")],
         };
         left = left.child(sheet::field_row("Format", lw, self.seg("format", fmt_v, fmt_items, cx, |o, v| {
             o.format = match v { "int16" => Format::Int16, "float32" => Format::Float32, _ => Format::Int24 };
         }), Some(match o.kind {
             Kind::Aaf => "48 kHz, the project rate, a mono file per channel inside the .aaf, as Pro Tools keeps them.".to_string(),
-            Kind::DawProject => "48 kHz, the project rate. For the audio files in the project.".to_string(),
             _ => format_line(o.format).to_string(),
         })));
         if !as_file {
@@ -202,7 +200,7 @@ impl Render for ExportSheet {
         // Right: the file name and the files.
         let all = stem_tracks(&song);
         let picked = o.tracks.len();
-        let ext = match o.kind { Kind::Stems => ".zip", Kind::Mix => ".wav", Kind::DawProject => ".dawproject", Kind::Aaf => ".aaf" };
+        let ext = match o.kind { Kind::Stems => ".zip", Kind::Mix => ".wav", Kind::Aaf => ".aaf" };
         let out_name = format!("{}{ext}", if o.name.trim().is_empty() { auto_name(&project_name, o.kind) } else { o.name.trim().to_string() });
         // A track's plug-ins as the web's plugLine: printed, or "Left out: …"; bypassed ones named as off.
         let printing = o.printed;
@@ -274,11 +272,10 @@ impl Render for ExportSheet {
         } else {
             let line = match o.kind {
                 Kind::Mix => Some(if printing { format!("Every track's plug-ins; {main_line}") } else { "Plug-ins left out".into() }),
-                Kind::DawProject => Some("Every track, clip, send, plug-in setting and automation lane".into()),
                 Kind::Aaf => Some("Every track's clips and audio, fades, clip gain, volume and pan".into()),
                 Kind::Stems => None,
             };
-            files = files.child(file_row(out_name.clone(), match o.kind { Kind::Mix => "Stereo", Kind::DawProject => "DAWproject", Kind::Aaf => "AAF", Kind::Stems => "" }.into(), line));
+            files = files.child(file_row(out_name.clone(), match o.kind { Kind::Mix => "Stereo", Kind::Aaf => "AAF", Kind::Stems => "" }.into(), line));
         }
         let right = div().flex().flex_col().gap(theme::sp(1.5)).flex_1().min_w_0()
             .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("File name"))

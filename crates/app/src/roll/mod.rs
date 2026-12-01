@@ -457,7 +457,10 @@ impl RollView {
             .items_center()
             .gap(theme::sp(2.))
             .px(theme::sp(2.))
-            .h(px(theme::H_BAR))
+            // A narrow detail area wraps the bar to a second row instead of cutting its last controls off (Leo: no cut text).
+            .flex_wrap()
+            .min_h(px(theme::H_BAR))
+            .py(theme::sp(1.5))
             .bg(theme::c(theme::FILL_1))
             .border_b_1()
             .border_color(theme::c(theme::EDGE))

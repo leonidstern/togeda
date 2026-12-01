@@ -82,6 +82,8 @@ pub struct Data {
     /// Longest clip per track, so a visible-range search can start from a binary search.
     pub max_len: Vec<f64>,
     pub end_beats: f64,
+    /// Name bars taller than one line (a MIDI clip's wrapped name), by clip id, as last painted; the hit test reads them.
+    pub heads: Mutex<HashMap<String, f32>>,
 }
 
 /// What the painter adds over the project: the selection and where a drag would drop.
@@ -671,7 +673,8 @@ impl Timeline {
     fn mouse_down(&mut self, x: f32, y: f32, shift: bool, alt: bool, snap: bool, cx: &mut Context<Self>) {
         let ppb = self.view.ppb;
         let (ax, ay) = (x - self.view.lanes_x(), y - RULER_H);
-        let hit = edit::hit(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, ppb, TRACK_H);
+        let heads = self.data.heads.lock().unwrap().clone();
+        let hit = edit::hit_with(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, ppb, TRACK_H, &|id| heads.get(id).copied().unwrap_or(edit::NAME_H));
         let Some(h) = hit else {
             if !shift {
                 self.sel.clear();
@@ -836,6 +839,17 @@ impl Render for Timeline {
         let pos = format!("{} {bar}.{beat}", if self.want_playing { "Playing" } else { "Stopped" });
         let level = live.as_ref().map(|l| l.main_peak()).unwrap_or(0.0);
         let meter = format!("{:.0} dB", if level > 0.0 { 20.0 * level.log10() } else { -99.0 });
+        // Nothing in the toolbar is cut or squeezed to a letter a line (Leo: full text): the name wraps between words
+        // inside a header's width, and the status, then the meter, then the info show only while the column has room for them whole.
+        // Widths are estimated from the characters (about 6.3 px each at the body size); the launcher's controls ~260 px.
+        let est = |s: &str| s.chars().count() as f32 * 6.3 + 16.0; // + the toolbar's gap
+        let room = self.area.get().2;
+        let fixed = est(&name).min(theme::W_HEADER) + est(&pos) + if self.in_shell { 0.0 } else { CHROME_W }
+            + if self.launcher_on { 260.0 } else { 120.0 } + if self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()) { 80.0 } else { 0.0 };
+        let show_status = room >= fixed + est(&status);
+        let fixed = fixed + if show_status { est(&status) } else { 0.0 };
+        let show_meter = room >= fixed + est(&meter);
+        let show_info = show_meter && room >= fixed + est(&meter) + est(&info);
         let area = self.area.clone();
         let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); self.lanes.read(cx).menu_element(&self.lanes, doc, &song) });
 
@@ -893,14 +907,14 @@ impl Render for Timeline {
                     .id("toolbar")
                     .map(|d| title_bar(d, &self.chrome_move))
                     // The toolbar never grows past its column (its controls stayed over the side panel's tabs):
-                    // the name and info give way first, the position and the launcher controls keep their place.
+                    // the name, info and status wrap to a second line between words (no cut text), the position and the launcher controls keep their place.
                     .min_w_0()
                     .overflow_hidden()
-                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().font_weight(FontWeight::MEDIUM).child(name))
-                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(info))
+                    .child(div().flex_none().max_w(px(theme::W_HEADER)).font_weight(FontWeight::MEDIUM).child(name))
+                    .when(show_info, |d| d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(info)))
                     .child(div().flex_none().whitespace_nowrap().font_weight(FontWeight::MEDIUM).child(pos))
-                    .child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(meter))
-                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(status))
+                    .when(show_meter, |d| d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(meter)))
+                    .child(div().flex_1().when(show_status, |d| d.whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(status)))
                     .when(self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()), |d| d.child(
                         div().id("picture").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
                             .bg(theme::c(if self.picture_on { theme::ACCENT } else { theme::FILL_3 }))
@@ -1192,7 +1206,7 @@ fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bool, peaks: 
         .iter()
         .flat_map(|t| t.clips.iter().map(|c| c.start_beats + c.len_beats))
         .fold(16.0, f64::max);
-    Data { project, peaks, offsets, synth, max_len, end_beats }
+    Data { project, peaks, offsets, synth, max_len, end_beats, heads: Mutex::new(HashMap::new()) }
 }
 
 /// The project the window shows: a made-up one, or a real one through the full reader. `opened` is kept for the app.
