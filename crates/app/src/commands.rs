@@ -42,6 +42,10 @@ actions!(
         /// Option+Shift+. and ,: the picture's next and previous cut mark.
         NextCut,
         PreviousCut,
+        /// File › Export…: the Export sheet (a mix or stems rendered by the app into Bounced Files).
+        Export,
+        /// File › Project Settings…: the Start Timecode and frame rate.
+        ProjectSettings,
         /// The info bar's Audio: the Audio menu (Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI), or closes it.
         ShowAudio,
     ]
@@ -88,6 +92,10 @@ const fn same(k: &'static [&'static str]) -> [&'static [&'static str]; 3] { [k, 
 
 pub static COMMANDS: &[Command] = &[
     Command { name: "Save", menu: "File", place: Place::Timeline, keys: same(&["cmd-s"]), action: || Box::new(Save), line: false },
+    // Pro Tools' Bounce Mix, Live's Export Audio/Video, Logic's Bounce (docs/guide/11-shortcuts.md).
+    Command { name: "Export…", menu: "File", place: Place::Editor, keys: [&["cmd-alt-b"], &["cmd-shift-e"], &["cmd-b"]], action: || Box::new(Export), line: true },
+    // No key in any set: the menu only.
+    Command { name: "Project Settings…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ProjectSettings), line: false },
     Command { name: "Undo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-z"]), action: || Box::new(Undo), line: false },
     Command { name: "Redo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-shift-z"]), action: || Box::new(Redo), line: false },
     // Split is Cmd+E in every set; Pro Tools also has B (Separate Clip).
@@ -188,7 +196,6 @@ mod tests {
         for set in KeySet::ALL {
             let mut seen: HashMap<(&str, &str), &str> = HashMap::new();
             for c in COMMANDS {
-                assert!(!c.keys_in(set).is_empty(), "{} has no key in {}", c.name, set.name());
                 for k in c.keys_in(set) {
                     assert!(gpui::Keystroke::parse(k).is_ok(), "{k} ({})", c.name);
                     // A key bound for the whole editor also counts inside the timeline.

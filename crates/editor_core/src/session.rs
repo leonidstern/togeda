@@ -159,6 +159,8 @@ pub struct Live {
     pub interface_pairs: Arc<std::sync::atomic::AtomicU32>,
     /// What the Audio menu and Settings show of the app (output, dropouts, plug-ins, MIDI, Hardware Interface).
     pub audio: Arc<Mutex<crate::audio::AudioStatus>>,
+    /// The project's id as the app knows it (its folder).
+    pub project: String,
     /// The app's media store and the runtime its connection lives on (files dropped in are imported through it).
     pub media: Arc<Media>,
     pub handle: tokio::runtime::Handle,
@@ -261,6 +263,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         errors,
         interface_pairs,
         audio,
+        project: op.id.clone(),
         media: Arc::new(media),
         handle: tokio::runtime::Handle::current(),
     })
@@ -333,6 +336,47 @@ impl Live {
     pub fn hw_pick(&self, id: &str) {
         let _ = self.client.send(&applink::msg::ClientMsg::HwPick { id: id.into() });
         let _ = self.client.send(&applink::msg::ClientMsg::HwStatus);
+    }
+    /// An export made by the app into the project's Bounced Files (`body` from `export::run_body`); `progress`
+    /// hears 0..1. `cancel` set to true stops it ("cancelled").
+    pub async fn export(self: Arc<Self>, body: serde_json::Value, progress: impl Fn(f64) + Send + 'static,
+        cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            use applink::msg::ClientMsg;
+            let serde_json::Value::Object(map) = body else { return Err("bad export".to_string()) };
+            // Listen first: a short export can end before the answer to the request is read.
+            let mut rx = me.client.events();
+            let first = me.client.request(move |req| { let mut m = map; m.insert("req".into(), req.into()); ClientMsg::ExportRun(m) }).await
+                .map_err(|e| format!("Togeda couldn't export: {e}."))?;
+            let raw = match first { ServerMsg::Unknown(v) => v, other => return Err(format!("Togeda sent something else: {other:?}")) };
+            if raw.get("t").and_then(|t| t.as_str()) == Some("exportDone") { return crate::export::read_done(&raw); }
+            let job = raw.get("job").and_then(|j| j.as_i64()).ok_or("Togeda didn't start the export.")?;
+            let mut asked = false;
+            loop {
+                if !asked && cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    asked = true;
+                    let _ = me.client.send(&ClientMsg::ExportCancel { job });
+                }
+                let msg = match tokio::time::timeout(Duration::from_millis(200), rx.recv()).await {
+                    Err(_) => continue,
+                    Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
+                    Ok(Err(_)) | Ok(Ok(ServerMsg::Closed)) => return Err("Togeda closed the connection.".into()),
+                    Ok(Ok(m)) => m,
+                };
+                let ServerMsg::Unknown(v) = msg else { continue };
+                if v.get("job").and_then(|j| j.as_i64()) != Some(job) { continue; }
+                match v.get("t").and_then(|t| t.as_str()) {
+                    Some("exportProgress") => progress(v.get("p").and_then(|p| p.as_f64()).unwrap_or(0.0)),
+                    Some("exportDone") => return crate::export::read_done(&v),
+                    _ => {}
+                }
+            }
+        }).await.map_err(|e| format!("The export stopped: {e}"))?
+    }
+    /// Show in Finder: the file an export wrote, or its folder.
+    pub fn reveal(&self, token: &str, folder: bool) {
+        let _ = self.client.send(&applink::msg::ClientMsg::ExportReveal { token: token.into(), folder });
     }
     /// A copy of what the Audio menu shows.
     pub fn audio(&self) -> crate::audio::AudioStatus { self.audio.lock().unwrap().clone() }

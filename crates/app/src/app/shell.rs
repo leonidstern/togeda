@@ -39,6 +39,10 @@ pub(super) struct Shell {
     info: Entity<crate::info::InfoBar>,
     /// The Audio menu while it is open (Audio in the info bar).
     audio: Option<Entity<crate::panels::audio::AudioMenu>>,
+    /// A sheet over the window: Export, an export running or done, Project Settings.
+    sheet: Option<gpui::AnyView>,
+    /// The export the app is rendering: set to stop it.
+    export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Shell {
@@ -52,7 +56,7 @@ impl Shell {
         let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
         timeline.update(cx, |t, _| t.in_shell = true);
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
-        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, info, audio: None }
+        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, info, audio: None, sheet: None, export_cancel: None }
     }
     /// Audio in the info bar: the Audio menu over the bar's right end, or closes it.
     fn toggle_audio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -76,6 +80,88 @@ impl Shell {
             .child(div().id("audio-away").absolute().inset_0()
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.toggle_audio(window, cx))))
             .child(div().absolute().right(theme::sp(2.)).bottom(theme::sp(7.)).occlude().child(menu)))
+    }
+    fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sheet = None;
+        window.focus(&self.timeline.read(cx).focus.clone(), cx);
+        cx.notify();
+    }
+    /// File › Project Settings…
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let v = cx.new(|cx| crate::panels::settings::SettingsSheet::new(doc, true, cx));
+        cx.subscribe_in(&v, window, |this, _, _: &crate::panels::settings::SettingsEvent, window, cx| this.close_sheet(window, cx)).detach();
+        self.sheet = Some(v.into());
+        cx.notify();
+    }
+    /// File › Export…: the sheet, then the app renders into Bounced Files with its progress and how it ended.
+    fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        if self.export_cancel.is_some() { return; } // one at a time; its status shows
+        let has_sel = doc.read(cx).range.is_some();
+        let v = cx.new(|cx| crate::panels::export::ExportSheet::new(doc, false, has_sel, cx));
+        cx.subscribe_in(&v, window, |this, _, ev: &crate::panels::export::ExportEvent, window, cx| match ev {
+            crate::panels::export::ExportEvent::Cancel => this.close_sheet(window, cx),
+            crate::panels::export::ExportEvent::Run(o) => this.run_export(o.clone(), window, cx),
+        }).detach();
+        self.sheet = Some(v.into());
+        cx.notify();
+    }
+    fn run_export(&mut self, o: crate::panels::export::ExportOpts, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::panels::export::{ExportStatus, Status, StatusEvent, Range};
+        let Some(doc) = self.doc.clone() else { return };
+        let status = cx.new(ExportStatus::new);
+        let live = self.timeline.read(cx).live();
+        cx.subscribe_in(&status, window, |this, _, ev: &StatusEvent, window, cx| match ev {
+            StatusEvent::Cancel => if let Some(c) = &this.export_cancel { c.store(true, std::sync::atomic::Ordering::Relaxed) },
+            StatusEvent::Close => this.close_sheet(window, cx),
+            StatusEvent::Reveal(t) => if let Some(l) = this.timeline.read(cx).live() { l.reveal(t, false) },
+        }).detach();
+        window.focus(&status.read(cx).focus_handle().clone(), cx);
+        self.sheet = Some(status.clone().into());
+        cx.notify();
+        let Some(live) = live else {
+            return status.update(cx, |s, cx| s.set(Status::Failed("Exports are made in the Togeda app, which isn't connected.".into()), cx));
+        };
+        let d = doc.read(cx);
+        let song = d.song.clone();
+        let range = match o.range { Range::Selection => d.range.as_ref().map(|r| (r.s, r.e)), _ => None };
+        let job = o.job(d.name(), range);
+        let tl = song.timeline();
+        let built = crate::session::build_snapshot(&song, &tl, live.rate, &live.frames.lock().unwrap());
+        let ids = crate::session::snapshot_track_ids(&song, &tl);
+        let stems: Vec<(String, String)> = crate::panels::export::stem_tracks(&song);
+        let end = song.clips.iter().map(|c| c.end_tick).fold(0.0, f64::max);
+        let body = crate::export_job::run_body(&song, &job, &live.project, &built.bytes, &built.sources,
+            &|id| ids.iter().position(|t| t == id), &stems, end);
+        let body = match body { Ok(b) => b, Err(e) => return status.update(cx, |s, cx| s.set(Status::Failed(e), cx)) };
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.export_cancel = Some(cancel.clone());
+        let progress = Arc::new(Mutex::new(0.0f64));
+        let p2 = progress.clone();
+        let stems_kind = job.stems;
+        let result: Arc<Mutex<Option<Result<crate::export_job::Done, String>>>> = Arc::default();
+        let r2 = result.clone();
+        let l2 = live.clone();
+        live.handle.spawn(async move {
+            let r = l2.export(body, move |p| *p2.lock().unwrap() = p, cancel).await;
+            *r2.lock().unwrap() = Some(r);
+        });
+        cx.spawn(async move |this, cx| {
+            // Progress a few times a second until the app says it's done.
+            let done = loop {
+                cx.background_executor().timer(Duration::from_millis(150)).await;
+                if let Some(r) = result.lock().unwrap().take() { break r; }
+                let p = *progress.lock().unwrap();
+                status.update(cx, |s, cx| s.set(Status::Running(p), cx));
+            };
+            let _ = this.update(cx, |this, _| this.export_cancel = None);
+            status.update(cx, |s, cx| s.set(match done {
+                Ok(d) => Status::Done { line: crate::export_job::done_line(&d, stems_kind), token: d.files.first().map(|f| f.token.clone()) },
+                Err(e) if e.starts_with("cancel") => Status::Failed("Export canceled. Nothing was kept.".into()),
+                Err(e) => Status::Failed(e),
+            }, cx));
+        }).detach();
     }
     /// Tab: the Session View in the timeline's place, and back.
     fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -133,6 +219,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| this.timeline.update(cx, |t, cx| t.undo(false, cx))))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| this.timeline.update(cx, |t, cx| t.undo(true, cx))))
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::Export, window, cx| this.open_export(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ProjectSettings, window, cx| this.open_settings(window, cx)))
             .relative()
             .flex()
             .flex_col()
@@ -175,6 +263,7 @@ impl Render for Shell {
             .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side.cached(kept()))))
             .child(self.info.clone())
             .children(floating)
+            .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)))
     }
 }
 

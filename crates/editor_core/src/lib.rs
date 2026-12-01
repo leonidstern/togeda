@@ -5,6 +5,7 @@
 //! editor) re-exports each module under its old path.
 pub mod audio;
 pub mod edit;
+pub mod export;
 pub mod fixture;
 pub mod import;
 pub mod lock;

@@ -1,0 +1,250 @@
+//! Exports made in the Togeda app (web arrange/export.ts renderFiles and nativeExport.ts renderInApp): the editor
+//! decides what plays, the range, file names and passes; the app renders them from the project's folder into its
+//! Bounced Files (bridge Bridge.cpp handleExport, `exportRun`). A mix is one WAV; stems are a folder of WAVs, one
+//! per track picked plus "00 Reference Mix.wav". Nothing here draws.
+use project::{Song, PPQ};
+use serde_json::{json, Value};
+
+/// A tail rings out only what plug-ins print (10 s at most, as the web's TAIL_MAX).
+pub const TAIL_MAX_SECONDS: f64 = 10.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format { Int24, Int16, Float32 }
+impl Format {
+    /// The app's code (Bridge.cpp: 0 int24, 1 float32, 2 int16).
+    pub fn code(self) -> u8 { match self { Format::Int24 => 0, Format::Float32 => 1, Format::Int16 => 2 } }
+    fn tag(self) -> &'static str { match self { Format::Int24 => "24", Format::Int16 => "16", Format::Float32 => "32f" } }
+}
+
+/// What to export, in the editor's words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Job {
+    pub stems: bool,
+    /// Ticks; None: the whole project.
+    pub range: Option<(f64, f64)>,
+    /// Stems after fader and pan (As Heard), else pre-fader at unity (For Mixing).
+    pub heard: bool,
+    pub format: Format,
+    pub rate: u32,
+    pub m4a: bool,
+    /// The typed name without its extension; empty for the automatic one.
+    pub name: String,
+    /// The tracks with a stem, in the project's order.
+    pub tracks: Vec<String>,
+    /// The project's name, for the automatic file names.
+    pub project: String,
+}
+
+/// A file or folder name with nothing a Mac or Windows refuses, at most 60 characters (export.ts safeName).
+pub fn safe_name(s: &str, fallback: &str) -> String {
+    let cleaned: String = s.chars().map(|c| if "\\/:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
+    let spaced = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = spaced.trim_end_matches(['.', ' ']);
+    let cut: String = trimmed.chars().take(60).collect();
+    let out = cut.trim().to_string();
+    if out.is_empty() { fallback.to_string() } else { out }
+}
+
+/// "NN Track Name.wav" per track in the project's order; a name used twice gets " 2" (export.ts stemNames).
+pub fn stem_names(tracks: &[(String, String)]) -> Vec<(String, String)> {
+    let width = tracks.len().to_string().len().max(2);
+    let mut seen: std::collections::HashMap<String, usize> = Default::default();
+    tracks.iter().enumerate().map(|(i, (id, name))| {
+        let mut base = safe_name(name, "Track");
+        let n = seen.entry(base.to_lowercase()).or_default();
+        *n += 1;
+        if *n > 1 { base = format!("{base} {n}"); }
+        (id.clone(), format!("{:0width$} {base}.wav", i + 1))
+    }).collect()
+}
+
+fn khz(rate: u32) -> String { if rate % 1000 == 0 { (rate / 1000).to_string() } else { format!("{:.1}", rate as f64 / 1000.0) } }
+fn bpm_tag(bpm: f64) -> String {
+    let r = (bpm * 100.0).round() / 100.0;
+    if r.fract() == 0.0 { format!("{r:.0}bpm") } else { format!("{r}bpm") }
+}
+
+/// The automatic name (export.ts exportFileName): "Song - mix.wav", "Song - 120bpm - 48k24 - stems" (a folder).
+pub fn auto_name(song: &Song, job: &Job) -> String {
+    let project = safe_name(if job.project.trim().is_empty() { &song.name } else { &job.project }, "Project");
+    if job.stems {
+        format!("{project} - {} - {}k{} - stems", bpm_tag(song.bpm), khz(job.rate), job.format.tag())
+    } else {
+        format!("{project} - mix.wav")
+    }
+}
+/// The mix's file name, or the stems' folder.
+pub fn out_name(song: &Song, job: &Job) -> String {
+    let typed = safe_name(job.name.trim().trim_end_matches(".wav").trim_end_matches(".zip"), "");
+    match (typed.is_empty(), job.stems) {
+        (true, _) => auto_name(song, job),
+        (false, true) => typed,
+        (false, false) => format!("{typed}.wav"),
+    }
+}
+
+/// Frames at 48 kHz (the app's rate) of a tick.
+fn frames_at(song: &Song, tick: f64) -> f64 {
+    match &song.tempo {
+        Some(m) => m.frame_at(tick) * 48000.0 / if song.rate > 0.0 { song.rate } else { 48000.0 },
+        None => tick / PPQ * 60.0 / song.bpm.max(1.0) * 48000.0,
+    }
+}
+
+/// `exportRun`'s body (without `t` and `req`): the snapshot (ESN1 bytes, base64), its sources, the range, passes.
+/// `index_of` is a track's index in the snapshot; `end_tick` the project's end.
+pub fn run_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32, String)], index_of: &dyn Fn(&str) -> Option<usize>,
+    stem_tracks: &[(String, String)], end_tick: f64) -> Result<Value, String> {
+    let (s, e) = job.range.unwrap_or((0.0, end_tick));
+    let (start, end) = (frames_at(song, s).round(), frames_at(song, e).round());
+    if end <= start { return Err("There is no audio to export.".into()); }
+    let out = out_name(song, job);
+    let mut passes = vec![json!({"key": "mix", "name": if job.stems { "00 Reference Mix.wav".to_string() } else { out.clone() },
+        "track": -1, "channels": 2, "measure": true, "gain": 1.0})];
+    if job.stems {
+        for (id, name) in stem_names(stem_tracks) {
+            if !job.tracks.contains(&id) { continue; }
+            let Some(i) = index_of(&id) else { continue };
+            // 0: the app gives the track its own channels; heard stems are stereo after pan.
+            passes.push(json!({"key": id, "name": name, "track": i, "channels": if job.heard { 2 } else { 0 }, "measure": false, "gain": 1.0}));
+        }
+        if passes.len() == 1 { return Err("Pick at least one track.".into()); }
+    }
+    for p in passes.iter_mut() {
+        let d = p["name"].as_str().unwrap_or("").trim_end_matches(".wav").to_string();
+        p["description"] = d.into();
+    }
+    let map = song.tempo.as_ref();
+    let tick = s;
+    let (num, den) = map.map_or(song.sig, |m| m.sig_at(tick));
+    let master = song.tracks.iter().chain(song.returns.iter()).find(|t| Some(&t.id) == song.master_id.as_ref()).map_or(0.0, |t| t.volume_db);
+    use base64::Engine as _;
+    Ok(json!({
+        "project": project,
+        "snap": base64::engine::general_purpose::STANDARD.encode(snap),
+        "sources": sources.iter().map(|(i, h)| json!([i, h])).collect::<Vec<_>>(),
+        "renders": [],
+        "start": start, "end": end,
+        // Nothing prints in the editor yet (plug-ins play in the app only through the web's chains): no tail.
+        "tail": 0, "untilSilent": false, "prints": [],
+        "bpm": map.map_or(song.bpm, |m| m.bpm_at(tick)), "num": num, "den": den,
+        "passes": passes,
+        "heard": job.heard,
+        "master": 10f64.powf(master / 20.0),
+        "format": job.format.code(),
+        "rate": job.rate,
+        "bext": true,
+        "stampAt": start_seconds(song) + start / 48000.0,
+        "folder": if job.stems { out } else { String::new() },
+        "m4a": job.m4a,
+    }))
+}
+
+/// The project's Start Timecode in seconds (Project Settings), for the files' BWF stamp.
+pub fn start_seconds(song: &Song) -> f64 {
+    let v = song.picture.start_tc.as_ref().or_else(|| song.meta_extra.get("startTc"));
+    match v.and_then(Value::as_array) {
+        Some(a) if a.len() >= 2 => a[0].as_f64().unwrap_or(0.0) / a[1].as_f64().unwrap_or(25.0).max(1.0),
+        _ => 0.0,
+    }
+}
+
+/// A file the app wrote, as `exportDone` names it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Made { pub name: String, pub token: String, pub peak_db: Option<f64>, pub overs: f64 }
+
+/// How an export ended: the folder it wrote into, its files, and Main's loudness when measured.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Done { pub dir: String, pub files: Vec<Made>, pub lufs: Option<f64>, pub true_peak: Option<f64>, pub m4a: Option<String>, pub m4a_error: Option<String> }
+
+/// Reads `exportDone` (an error comes back as Err with the app's sentence; "cancelled" for a Cancel).
+pub fn read_done(v: &Value) -> Result<Done, String> {
+    if let Some(e) = v.get("error").and_then(Value::as_str) {
+        return Err(match e {
+            "missing" => "Some audio isn't in the project's folder yet. Try again in a moment.".into(),
+            "cancelled" => "cancelled".into(),
+            e => format!("Togeda couldn't export: {e}."),
+        });
+    }
+    let files = v.get("files").and_then(Value::as_array).map(|a| a.iter().map(|f| Made {
+        name: f.get("name").and_then(Value::as_str).unwrap_or("").into(),
+        token: f.get("token").and_then(Value::as_str).unwrap_or("").into(),
+        peak_db: f.get("peakDb").and_then(Value::as_f64),
+        overs: f.get("overs").and_then(Value::as_f64).unwrap_or(0.0),
+    }).collect()).unwrap_or_default();
+    let l = v.get("loudness");
+    Ok(Done {
+        dir: v.get("dir").and_then(Value::as_str).unwrap_or("").into(),
+        files,
+        lufs: l.and_then(|l| l.get("lufs")).and_then(Value::as_f64),
+        true_peak: l.and_then(|l| l.get("truePeak")).and_then(Value::as_f64),
+        m4a: v.get("m4a").and_then(Value::as_str).map(Into::into),
+        m4a_error: v.get("m4aError").and_then(Value::as_str).map(Into::into),
+    })
+}
+
+/// The line after an export: where it went, and a warning when a file clips.
+pub fn done_line(d: &Done, stems: bool) -> String {
+    let folder = std::path::Path::new(&d.dir).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    let what = if stems { format!("{} files in Bounced Files › {folder}", d.files.len()) } else {
+        format!("{} in Bounced Files", d.files.first().map_or("The mix", |f| f.name.as_str()))
+    };
+    let clipped = d.files.iter().filter(|f| f.overs > 0.0).count();
+    match clipped {
+        0 => format!("{what}."),
+        1 => format!("{what}. 1 file clips above 0 dB."),
+        n => format!("{what}. {n} files clip above 0 dB."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song() -> std::rc::Rc<Song> {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Viewer: Demo").unwrap().togeda;
+        crate::edit::EditDoc::open(&file, "t").unwrap().song()
+    }
+
+    #[test]
+    fn names_as_the_web() {
+        assert_eq!(safe_name("A/B: c.. ", "x"), "A_B_ c");
+        let n = stem_names(&[("a".into(), "Bass".into()), ("b".into(), "bass".into()), ("c".into(), "".into())]);
+        assert_eq!(n.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(), ["01 Bass.wav", "02 bass 2.wav", "03 Track.wav"]);
+        let s = song();
+        let mut j = Job { stems: false, range: None, heard: false, format: Format::Int24, rate: 48000, m4a: false, name: String::new(), tracks: vec![], project: String::new() };
+        assert_eq!(out_name(&s, &j), format!("{} - mix.wav", safe_name(&s.name, "Project")));
+        j.stems = true;
+        j.rate = 44100;
+        assert!(out_name(&s, &j).ends_with("bpm - 44.1k24 - stems"), "{}", out_name(&s, &j));
+        j.name = "Final".into();
+        assert_eq!(out_name(&s, &j), "Final");
+    }
+
+    #[test]
+    fn the_body_the_app_takes() {
+        let s = song();
+        let tracks: Vec<(String, String)> = s.tracks.iter().map(|t| (t.id.clone(), t.name.clone())).collect();
+        let j = Job { stems: true, range: Some((0.0, PPQ * 4.0)), heard: false, format: Format::Int16, rate: 48000, m4a: false, name: "Take".into(),
+            tracks: vec![tracks[1].0.clone()], project: String::new() };
+        let b = run_body(&s, &j, "p1", b"ESN1", &[(0, "ab".into())], &|id| tracks.iter().position(|(t, _)| t == id), &tracks, PPQ * 32.0).unwrap();
+        assert_eq!(b["end"], json!(96000.0)); // one bar at 120 BPM
+        assert_eq!(b["format"], json!(2));
+        assert_eq!(b["folder"], json!("Take"));
+        let p = b["passes"].as_array().unwrap();
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[0]["name"], json!("00 Reference Mix.wav"));
+        assert_eq!(p[1]["track"], json!(1));
+        assert!(p[1]["name"].as_str().unwrap().starts_with("02 "));
+        let none = Job { tracks: vec![], ..j };
+        assert!(run_body(&s, &none, "p1", b"", &[], &|_| None, &tracks, PPQ).is_err());
+    }
+
+    #[test]
+    fn done_words() {
+        let d = read_done(&json!({"t":"exportDone","job":3,"dir":"/x/Bounced Files/Song - stems","files":[{"name":"a.wav","token":"ab","overs":2,"peakDb":0.4},{"name":"b.wav","token":"cd","overs":0,"peakDb":-3}]})).unwrap();
+        assert_eq!(done_line(&d, true), "2 files in Bounced Files › Song - stems. 1 file clips above 0 dB.");
+        assert_eq!(read_done(&json!({"error":"cancelled"})), Err("cancelled".into()));
+    }
+}

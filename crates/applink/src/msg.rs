@@ -531,6 +531,14 @@ pub enum ClientMsg {
     MidiOn,
     /// A controller used (`dir` "in") or given feedback (`dir` "out"), or not.
     MidiSet { port: String, dir: String, on: bool },
+
+    // ---- exports the app makes (Bridge.cpp handleExport) ----
+    /// The whole body as the editor builds it (editor_core export.rs `run_body`), with `req`: answered by
+    /// `exportStarted {job}` (then `exportProgress` and `exportDone` by job) or at once by `exportDone`.
+    ExportRun(serde_json::Map<String, Value>),
+    ExportCancel { job: i64 },
+    /// Show in Finder: the file the token names, or with `folder` the folder it's in.
+    ExportReveal { token: String, folder: bool },
     NativeFocus { tracks: Vec<String> },
     NativeMono { on: bool },
     NativeLoudReset,
@@ -559,5 +567,8 @@ mod hw_tests {
         assert_eq!(ClientMsg::MidiSet { port: "Push 3".into(), dir: "in".into(), on: false }.to_text(), r#"{"t":"midiSet","port":"Push 3","dir":"in","on":false}"#);
         assert_eq!(ClientMsg::HwPick { id: String::new() }.to_text(), r#"{"t":"hwPick","id":""}"#);
         assert_eq!(ClientMsg::MidiOn.to_text(), r#"{"t":"midiOn"}"#);
+        let mut m = serde_json::Map::new();
+        m.insert("req".into(), 4.into());
+        assert_eq!(ClientMsg::ExportRun(m).to_text(), r#"{"t":"exportRun","req":4}"#);
     }
 }

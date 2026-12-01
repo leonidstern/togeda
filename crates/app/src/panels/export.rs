@@ -37,6 +37,16 @@ pub struct ExportOpts {
 }
 
 impl ExportOpts {
+    /// What the app is asked to render; `range` in ticks (None: the whole project).
+    pub fn job(&self, project: &str, range: Option<(f64, f64)>) -> crate::export_job::Job {
+        use crate::export_job::Format as F;
+        crate::export_job::Job {
+            stems: self.kind == Kind::Stems, range, heard: !self.for_mixing,
+            format: match self.format { Format::Int24 => F::Int24, Format::Int16 => F::Int16, Format::Float32 => F::Float32 },
+            rate: self.rate, m4a: self.m4a, name: self.name.clone(), tracks: self.tracks.clone(),
+            project: project.to_string(),
+        }
+    }
     pub fn new(song: &Song) -> Self {
         ExportOpts {
             kind: Kind::Stems, range: Range::Song, tail: Tail::Silent, for_mixing: true, printed: true, format: Format::Int24,
@@ -56,7 +66,7 @@ pub fn stem_tracks(song: &Song) -> Vec<(String, String)> {
 /// The line under each choice: what it does (the web dialog's words).
 pub fn kind_line(k: Kind, format: Format) -> &'static str {
     match k {
-        Kind::Stems => "One ZIP: a WAV per track, all the same length, plus the reference mix and Session info.txt.",
+        Kind::Stems => "A folder in Bounced Files: a WAV per track, all the same length, plus the reference mix.",
         Kind::Mix => if format == Format::Int16 { "One stereo WAV. No limiter, no normalizing; 16-bit is dithered." } else { "One stereo WAV. No limiter, no normalizing, no dither." },
         Kind::Aaf => "One .aaf file for Pro Tools, Media Composer, Premiere Pro and Resolve: each track's clips with their audio inside, clip gain, fades and crossfades, volume and pan, and markers. Tracks go dry: plug-ins and sends stay here.",
     }
@@ -77,12 +87,11 @@ pub fn format_line(f: Format) -> &'static str {
     }
 }
 
-/// "Calm My Thoughts - Stems" style file names: the project's name and what it is.
-pub fn auto_name(project: &str, k: Kind) -> String {
-    match k {
-        Kind::Stems => format!("{project} - Stems"),
-        Kind::Mix => format!("{project} - Mix"),
+/// The name the export gets when none is typed: the app's own ("Song - mix.wav", "Song - 120bpm - 48k24 - stems").
+pub fn auto_name(project: &str, song: &Song, o: &ExportOpts) -> String {
+    match o.kind {
         Kind::Aaf => project.to_string(),
+        _ => crate::export_job::auto_name(song, &o.job(project, None)),
     }
 }
 
@@ -100,7 +109,7 @@ impl EventEmitter<ExportEvent> for ExportSheet {}
 impl ExportSheet {
     pub fn new(doc: Entity<Doc>, has_loop: bool, has_selection: bool, cx: &mut Context<Self>) -> Self {
         let opts = ExportOpts::new(&doc.read(cx).song);
-        let auto = auto_name(doc.read(cx).name(), opts.kind);
+        let auto = auto_name(doc.read(cx).name(), &doc.read(cx).song, &opts);
         let name = cx.new(|cx| TextField::new(auto, cx));
         let subs = vec![cx.subscribe(&name, |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
@@ -118,7 +127,7 @@ impl ExportSheet {
     }
     fn set(&mut self, f: impl FnOnce(&mut ExportOpts), cx: &mut Context<Self>) {
         f(&mut self.opts);
-        let auto = auto_name(self.doc.read(cx).name(), self.opts.kind);
+        let auto = auto_name(self.doc.read(cx).name(), &self.doc.read(cx).song, &self.opts);
         self.name.update(cx, |n, cx| { n.placeholder = auto.into(); cx.notify(); });
         cx.notify();
     }
@@ -147,7 +156,8 @@ impl Render for ExportSheet {
         let kind_v = match o.kind { Kind::Stems => "stems", Kind::Mix => "mix", Kind::Aaf => "aaf" };
         let mut left = div().flex().flex_col().gap(theme::sp(2.)).flex_1().min_w_0();
         left = left.child(sheet::field_row("Export", lw,
-            self.seg("kind", kind_v, &[("stems", "Stems"), ("mix", "Mix"), ("aaf", "AAF")], cx, |o, v| {
+            // AAF is the web's until the app writes it.
+            self.seg("kind", kind_v, &[("stems", "Stems"), ("mix", "Mix")], cx, |o, v| {
                 o.kind = match v { "mix" => Kind::Mix, "aaf" => Kind::Aaf, _ => Kind::Stems };
             }),
             Some(kind_line(o.kind, o.format).into())));
@@ -194,14 +204,16 @@ impl Render for ExportSheet {
             let view = cx.entity().downgrade();
             left = left.child(sheet::field_row("Copy", lw, Checkbox::new("m4a", "M4A of the mix (AAC 256 kbps)", o.m4a).on_toggle(move |on, _, cx| {
                 view.update(cx, |this, cx| this.set(|o| o.m4a = on, cx)).ok();
-            }), Some(if stems { "A small file for listening on a phone, in the ZIP as 00 Reference Mix.m4a." } else { "A small file for listening on a phone, saved next to the WAV." }.into())));
+            }), Some(if stems { "A small file for listening on a phone, in the folder as 00 Reference Mix.m4a." } else { "A small file for listening on a phone, saved next to the WAV." }.into())));
         }
 
         // Right: the file name and the files.
         let all = stem_tracks(&song);
         let picked = o.tracks.len();
-        let ext = match o.kind { Kind::Stems => ".zip", Kind::Mix => ".wav", Kind::Aaf => ".aaf" };
-        let out_name = format!("{}{ext}", if o.name.trim().is_empty() { auto_name(&project_name, o.kind) } else { o.name.trim().to_string() });
+        let out_name = match o.kind {
+            Kind::Aaf => format!("{}.aaf", if o.name.trim().is_empty() { auto_name(&project_name, &song, &o) } else { o.name.trim().to_string() }),
+            _ => crate::export_job::out_name(&song, &o.job(&project_name, None)),
+        };
         // A track's plug-ins as the web's plugLine: printed, or "Left out: …"; bypassed ones named as off.
         let printing = o.printed;
         let list = |v: &[&str]| match v.len() { 0 => String::new(), 1 => v[0].to_string(), n => format!("{} and {}", v[..n - 1].join(", "), v[n - 1]) };
@@ -281,22 +293,15 @@ impl Render for ExportSheet {
             .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("File name"))
             .child(self.name.clone())
             .child(files)
-            .when(stems, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(
-                if song.notes.trim().is_empty() { "Notes for the engineer go in the Notes tab in Comments; Session info.txt includes them." }
-                else { "Session info.txt includes the project's Notes (the Notes tab in Comments)." })));
+;
 
         let n_files = if stems { picked + 1 } else { 1 } + usize::from(o.m4a && !as_file);
-        let view = cx.entity().downgrade();
         let can_go = !(stems && o.tracks.is_empty());
         sheet::sheet("Export", 780.0,
             div().flex().flex_col().gap(theme::sp(3.))
                 .child(div().flex().gap(theme::sp(3.5)).child(left).child(right))
                 .child(
                     div().flex().items_center().gap(theme::sp(2.))
-                        .when(!as_file, |d| d.child(Checkbox::new("add-mix", "Add the mix to Project Audio", o.add_mix).on_toggle({
-                            let view = view.clone();
-                            move |on, _, cx| { view.update(cx, |t, cx| t.set(|o| o.add_mix = on, cx)).ok(); }
-                        })))
                         .child(div().flex_1())
                         .child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(ExportEvent::Cancel))))
                         .child(Push::new("go", if as_file { "Export".to_string() } else { format!("Export {n_files} File{}", if n_files == 1 { "" } else { "s" }) }).tone(Tone::Main).disabled(!can_go).on_click(cx.listener(|this, _, _, cx| this.run(cx)))),
@@ -305,12 +310,54 @@ impl Render for ExportSheet {
     }
 }
 
+/// The export while the app renders it, then how it ended (the web dialog's progress and done steps).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status { Running(f64), Done { line: String, token: Option<String> }, Failed(String) }
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum StatusEvent { Cancel, Close, Reveal(String) }
+
+pub struct ExportStatus { pub status: Status, focus: gpui::FocusHandle }
+impl EventEmitter<StatusEvent> for ExportStatus {}
+
+impl ExportStatus {
+    pub fn new(cx: &mut Context<Self>) -> Self { ExportStatus { status: Status::Running(0.0), focus: cx.focus_handle() } }
+    pub fn focus_handle(&self) -> &gpui::FocusHandle { &self.focus }
+    pub fn set(&mut self, s: Status, cx: &mut Context<Self>) { if self.status != s { self.status = s; cx.notify(); } }
+}
+
+impl Render for ExportStatus {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let foot = div().flex().justify_end().gap(theme::sp(2.));
+        let body = match self.status.clone() {
+            Status::Running(p) => div().flex().flex_col().gap(theme::sp(2.5))
+                .child(div().text_color(theme::c(theme::FG_2)).child(format!("Rendering in the Togeda app: {:.0}%", p * 100.0)))
+                .child(div().h(px(theme::LINE_W * 2.)).w_full().bg(theme::c(theme::FILL_2))
+                    .child(div().h_full().w(gpui::relative(p.clamp(0.0, 1.0) as f32)).bg(theme::c(theme::ACCENT))))
+                .child(foot.child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Cancel))))),
+            Status::Done { line, token } => div().flex().flex_col().gap(theme::sp(2.5))
+                .child(div().child(line))
+                .child(foot
+                    .when_some(token, |d, t| d.child(Push::new("reveal", "Show in Finder").on_click(cx.listener(move |_, _, _, cx| cx.emit(StatusEvent::Reveal(t.clone()))))))
+                    .child(Push::new("done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Close))))),
+            Status::Failed(why) => div().flex().flex_col().gap(theme::sp(2.5))
+                .child(div().text_color(theme::c(theme::WARNING)).child(why))
+                .child(foot.child(Push::new("done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Close))))),
+        };
+        let title = match self.status { Status::Running(_) => "Exporting", Status::Done { .. } => "Exported", Status::Failed(_) => "Export Stopped" };
+        div().size_full().track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" {
+                cx.emit(if matches!(this.status, Status::Running(_)) { StatusEvent::Cancel } else { StatusEvent::Close })
+            }))
+            .child(sheet::sheet(title, 440.0, body))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn names_and_lines() {
-        assert_eq!(auto_name("Song", Kind::Stems), "Song - Stems");
         assert!(kind_line(Kind::Mix, Format::Int16).contains("dithered"));
         assert!(tail_line(Tail::Silent, false).contains("Left Out"));
     }
