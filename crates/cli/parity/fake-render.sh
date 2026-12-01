@@ -34,6 +34,8 @@ cat <<'JSON'
  "swingPercent":14,
  "groove":[
  {"bar":1,"kick":"x...x...x...x...","snare":"....x.......x...","hats":"x.x.x.x.x.x.x.x.","kickVel":"7...8...7...6...","snareVel":"....9.......9..."},
+{"bpm":120,"barsAreBeats":true,"barStarts":[0,96000,192000],"beatStarts":[0,24000,48000,72000,96000,120000,144000,168000,192000,216000,240000,264000],"downbeat":0,"stretches":[{"at":0,"bpm":120,"sure":0.9,"rival":60}],"sections":[{"fromBar":2,"label":"A"}],"key":[{"fromBar":1,"key":"A minor"}],"swingPercent":14,"groove":[
+ {"bar":1,"kick":"x...x...x...x...","snare":"....x.......x...","hats":"x.x.x.x.x.x.x.x."},
  {"bar":2,"kick":"x.......x.x.....","snare":"....x.......x...","hats":"xxxxxxxxxxxxxxxx"},
  {"bar":3,"kick":"x...x...x...x...","snare":"................","hats":"..x...x...x...x."},
  {"bar":4,"kick":"x...x...x...x...","snare":"....x.......x...","hats":"x.x.x.x.x.x.x.x."},

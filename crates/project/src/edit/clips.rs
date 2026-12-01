@@ -334,7 +334,7 @@ impl Editor {
 
     // ---------- placing ----------
 
-    fn fits_at(song: &Song, clip: &str, track: &str, copy: bool) -> bool {
+    pub fn fits_at(song: &Song, clip: &str, track: &str, copy: bool) -> bool {
         match song.clips.iter().find(|c| c.id == clip) { None => true, Some(c) => (!copy && c.span.t == track) || fits_track(c, find_track(song, track)) }
     }
     /// Moves clips (or copies them with `copy`), clearing what lies under them in their lanes. Returns the ids placed.
@@ -383,12 +383,16 @@ impl Editor {
 
     /// What lies under these clips in their lanes is trimmed, split or removed (model.ts clearUnderClips).
     pub(crate) fn clear_under_clips(&mut self, ids: &[String]) {
+        let keep: HashSet<String> = ids.iter().cloned().collect();
+        self.clear_under_keep(ids, &keep);
+    }
+    /// `clear_under_clips` for `ids`, leaving every clip in `keep` alone (model.ts clearUnder(id, keep)).
+    pub(crate) fn clear_under_keep(&mut self, ids: &[String], keep: &HashSet<String>) {
         let song = self.song();
         let mut work = Work::new(&song.clips);
-        let keep: HashSet<String> = ids.iter().cloned().collect();
-        work.index(&keep);
+        work.index(keep);
         for id in ids {
-            if let Some(top) = work.get(id).cloned() { self.clear_span(&song, &top.span.t, &top.lane, top.span.s, top.span.s + length_ticks(&song, &top), &keep, &mut work); }
+            if let Some(top) = work.get(id).cloned() { self.clear_span(&song, &top.span.t, &top.lane, top.span.s, top.span.s + length_ticks(&song, &top), keep, &mut work); }
         }
     }
 

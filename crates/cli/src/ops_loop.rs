@@ -1,0 +1,310 @@
+#![allow(clippy::needless_range_loop, clippy::manual_range_contains, clippy::neg_cmp_op_on_partial_ord, clippy::too_many_arguments)]
+//! `loop`: a clean loop from a long recording (web/src/arrange/loops.ts through loopPlace.ts, togeda.ts `loopsIn`).
+//! `loop <project> <#clip>` lists a clip's loops and `--pick` makes one; `loop <audio file>` lists a recording's
+//! loops (`--import <project> --pick <n>` brings it in first). `loop --in <folder> --save <folder>` isn't ported.
+use crate::args::Args;
+use crate::hits::{audio_paths, pcm_of, render_json, RATE};
+use crate::json::{arr, n, num, obj, s, J};
+use crate::loops::{alike_in, best_loops, find_loops, Loop, LoopInput};
+use crate::ops_core::{Op, Out};
+use crate::project::Open;
+use crate::util::*;
+use crate::view::*;
+use anyhow::{anyhow, bail, Result};
+use serde_json::{json, Value};
+use std::path::Path;
+use togeda_project::edit::{is_warped, length_ticks, map_of, src_to_ticks, ClipFields};
+use togeda_project::tempo::{WarpMap, WarpMarker, PPQ};
+use togeda_project::types::{Span, Warp};
+
+fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
+fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
+fn r1(x: f64) -> f64 { round_to(x, 1) }
+
+pub const OPS_LOOP: &[Op] = &[
+    Op { name: "loop", usage: "loop <project> <#clip> | loop <audio file> [--import <project>] | loop --in <folder> --save <folder> [--per 2] [--min 85] … [--bars 1,2,3,4,6,8,12,16] [--beats 4] [--max 8] [--pick <n> [--track <name|new>] [--at <bar>] [--times 4 | --to <bar>] [--xf 15 | --wrap [ms]] [--mode complex|repitch|beats] [--no-warp]]", write: true,
+        help: "a clean loop from a long recording: the take's bars (the beat finder's, beat 1 chosen by where chords, sound and kicks change, each line moved onto its hit), its 1-16 bar loops ranked by how clean the seam is (no cut tail, no tail carried in, no level, tone, chord or click jump, steady tempo, kicks on its beats, a phrase that comes round again), the seam's waveforms lined up; --pick makes one: the loop as a clip on a new track (or --track), warped to exactly its bars at the project's tempo with a warp marker on each bar line, repeated --times (or to --to) with a --xf ms crossfade into each repeat from the take's own audio before the loop, or --wrap: the take plays on past each seam and crossfades into the repeat over a beat (or ms), so a tail rings over instead of being cut; --in/--save: the best clean loops of every take in a folder saved as WAVs that loop seamlessly, named with their bars, tempo and key, for sounds to find", run: loop_op },
+];
+
+/// Beats to a bar: --beats, else the project's signature (n * 4 / d), else 4.
+fn beats_of(a: &Args, sig: Option<(f64, f64)>) -> Result<usize> {
+    if let Some(v) = a.flags.get("beats") {
+        let v = v.clone().unwrap_or_else(|| "true".into());
+        let b = if v == "true" { 1.0 } else { num_of(&v, "beats")? };
+        if !(b >= 2.0 && b <= 12.0 && b.fract() == 0.0) { bail!("--beats: whole beats a bar, 2 to 12"); }
+        return Ok(b as usize);
+    }
+    Ok(sig.map_or(4, |(n, d)| js_round(n * 4.0 / d).max(2.0) as usize))
+}
+fn loop_lengths(a: &Args) -> Result<Option<Vec<usize>>> {
+    let Some(v) = a.flags.get("bars") else { return Ok(None) };
+    let v = v.clone().unwrap_or_else(|| "true".into());
+    let mut out = vec![];
+    for x in v.split(',') {
+        let k = num_of(x, "bars")?;
+        if !(k >= 1.0 && k <= 64.0 && k.fract() == 0.0) { bail!("--bars {x}: whole bars, 1 to 64"); }
+        out.push(k as usize);
+    }
+    Ok(Some(out))
+}
+fn flag_num(a: &Args, k: &str, d: f64) -> Result<f64> {
+    match a.flags.get(k) { None => Ok(d), Some(v) => { let v = v.clone().unwrap_or_else(|| "true".into()); if v == "true" { Ok(1.0) } else { num_of(&v, k) } } }
+}
+
+pub struct LoopsRead { pub loops: Vec<Loop>, pub bpm: f64, pub stretches: Value, pub stretches_j: crate::json::J }
+
+/// The loops in a file (or in frames [from, to) of it, a clip's span), best first.
+pub fn loops_in(path: &Path, from: Option<f64>, to: Option<f64>, lengths: Option<Vec<usize>>, xf_ms: f64, bpb: usize) -> Result<LoopsRead> {
+    let (mu, mu_text) = crate::hits::render_json_text(&["music", &path.to_string_lossy()])?;
+    let on = render_json(&["onsets", &path.to_string_lossy()])?;
+    let nums = |v: &Value| -> Option<Vec<f64>> { v.as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).collect()) };
+    let Some(bars) = nums(&mu["barStarts"]) else { bail!("loop: this togeda-render is older than togeda: cmake --build build-bridge --target togeda-render (docs/dev/agents.md)") };
+    if !mu["barsAreBeats"].as_bool().unwrap_or(false) || bars.len() < 2 { bail!("{}: free time (no steady beat found in it), so no bars to loop", basename(path)); }
+    let ch = pcm_of(path)?;
+    let sections: Vec<f64> = mu["sections"].as_array().map(|a| a.iter().filter_map(|x| x["fromBar"].as_f64()).filter_map(|fb| bars.get((fb as i64 - 1).max(0) as usize).copied()).filter(|f| *f > 0.0).collect()).unwrap_or_default();
+    let loops = find_loops(&LoopInput { ch: &ch, rate: RATE, bars: bars.clone(), beats: nums(&mu["beatStarts"]), downbeat: mu["downbeat"].as_f64(), onsets: nums(&on["onsets"]).unwrap_or_default(),
+        beats_per_bar: bpb, from, to, lengths, sections, xf_ms });
+    Ok(LoopsRead { loops, bpm: mu["bpm"].as_f64().unwrap_or(0.0), stretches: mu.get("stretches").cloned().unwrap_or(json!([])), stretches_j: ordered_stretches(&mu_text) })
+}
+
+fn clock(frames: f64) -> String {
+    let t = frames / RATE;
+    let m = (t / 60.0).floor();
+    let sec = to_fixed(t - m * 60.0, 2);
+    format!("{}:{}{}", num(m), "0".repeat(5usize.saturating_sub(sec.len())), sec)
+}
+/// One candidate as a line: its bars in the recording, its time, tempo, score and what's wrong at its seam.
+fn loop_line(x: &Loop, k: usize, whr: Option<&str>) -> String {
+    let sm = &x.seam;
+    format!("{k}  {} ({} bar{})  {}-{}  {} BPM  score {}  repeats {}{}{}\n   seam{}: tail {} dB, carry-in {} dB, level {}{} dB, tone {} dB, drift {} ms  {}",
+        if x.bars == 1 { format!("bar {}", x.bar + 1) } else { format!("bars {}-{}", x.bar + 1, x.bar + x.bars) }, x.bars, if x.bars == 1 { "" } else { "s" },
+        clock(x.s), clock(x.e), num(x.bpm), num(x.score), num(x.repeats), whr.map_or(String::new(), |w| format!("  {w}")),
+        match &x.also { Some(a) if !a.is_empty() => format!("  also at bar{} {}", if a.len() == 1 { "" } else { "s" }, a.iter().map(|b| (b + 1).to_string()).collect::<Vec<_>>().join(", ")), _ => String::new() },
+        if x.shift != 0.0 { format!(" (end moved {} ms to line up, {}% alike)", num(r1(x.shift / RATE * 1000.0)), num(js_round(x.match_ * 100.0))) } else { String::new() },
+        num(sm.cut_tail_db), num(sm.carry_in_db), if sm.level_db > 0.0 { "+" } else { "" }, num(sm.level_db), num(sm.tone_db), num(x.drift_ms),
+        if x.notes.is_empty() { "clean".to_string() } else { x.notes.join("; ") })
+}
+fn off_grid_warning(loops: &[Loop]) -> Vec<String> {
+    let off = loops.iter().filter(|x| x.notes.iter().any(|n| n.starts_with("its kicks drift"))).count();
+    if off as f64 > loops.len() as f64 / 3.0 { vec![format!("WARNING: {off} of {} loops have kicks drifting across their beats: the tempo found may be wrong for this take, or it changes. Look at a steady part (a clip of it, or --bars), or check the tempo.", loops.len())] } else { vec![] }
+}
+/// A loop as JSON, its bars counted from 1 as the text says them.
+fn loop_json(x: &Loop, k: usize, at: Option<String>) -> J {
+    let mut o = vec![("n", n(k as f64)), ("bar", n((x.bar + 1) as f64)), ("bars", n(x.bars as f64)), ("s", n(x.s)), ("e", n(x.e)), ("lines", arr(x.lines.iter().map(|v| n(*v)).collect())),
+        ("bpm", n(x.bpm)), ("score", n(x.score)),
+        ("seam", obj(vec![("cutTailDb", n(x.seam.cut_tail_db)), ("carryInDb", n(x.seam.carry_in_db)), ("levelDb", n(x.seam.level_db)), ("toneDb", n(x.seam.tone_db)), ("clickDb", n(x.seam.click_db))])),
+        ("repeats", n(x.repeats)), ("driftMs", n(x.drift_ms)), ("chordMatch", n(x.chord_match)), ("seamHarmony", n(x.seam_harmony)), ("match", n(x.match_)), ("shift", n(x.shift)), ("onHits", n(x.on_hits as f64)),
+        ("notes", arr(x.notes.iter().map(|v| s(v.clone())).collect()))];
+    if let Some(a) = &x.also { o.push(("also", arr(a.iter().map(|b| n((*b + 1) as f64)).collect()))); }
+    if let Some(a) = at { o.push(("at", s(a))); }
+    obj(o)
+}
+
+const UNSURE: f64 = 0.2;
+fn min_sec(sec: f64) -> String { format!("{}:{:0>2}", num((sec / 60.0).floor()), num((sec % 60.0).floor())) }
+/// A tempo in words: "136 BPM", "136 BPM (unsure: 87 fits almost as well)", the stretches when it changes, or free time.
+fn tempo_words(bpm: f64, stretches: &Value) -> String {
+    if bpm == 0.0 || bpm.is_nan() { return "free time (no steady beat)".into(); }
+    let st: Vec<&Value> = stretches.as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    let f = |v: &Value, k: &str| v[k].as_f64().unwrap_or(f64::NAN);
+    let one = |x: &Value, bpm: f64| format!("{} BPM{}", num(r1(bpm)), if f(x, "sure") < UNSURE { format!(" (unsure: {} fits almost as well)", num(r1(f(x, "rival")))) } else { String::new() });
+    let long: Vec<&Value> = st.iter().enumerate().filter(|(i, x)| st.get(i + 1).map_or(f64::INFINITY, |y| f(y, "at")) - f(x, "at") >= 12.0 || *i == st.len() - 1).map(|(_, x)| *x).collect();
+    if long.len() <= 1 { return match long.first() { Some(x) => one(x, bpm), None => format!("{} BPM", num(bpm)) }; }
+    long.iter().map(|x| format!("{} from {}", one(x, f(x, "bpm")), min_sec(f(x, "at")))).collect::<Vec<_>>().join(", ")
+}
+
+// ---------- loop <project> <#clip> ----------
+
+fn loop_op(o: &mut Open, a: &Args) -> Result<Out> {
+    if a.has("in") { bail!("togeda loop --in … isn't ported to the Rust CLI yet (see crates/cli/README.md)"); }
+    let sg = song(o);
+    let cref = a.pos.first().cloned().unwrap_or_default();
+    let c = find_clip(&sg, cref.strip_prefix('#').unwrap_or(&cref))?.clone();
+    if c.notes.is_some() || c.blob.is_none() { bail!("{}: loop is for audio clips (a MIDI clip's loop: midi --loop)", c.name); }
+    let files = audio_paths(o);
+    let path = files.get(c.blob.as_ref().unwrap()).ok_or_else(|| anyhow!("{}: its audio isn't in Audio Files", c.name))?.clone();
+    let xf_ms = flag_num(a, "xf", 15.0)?;
+    let lengths = loop_lengths(a)?;
+    let bpb = beats_of(a, Some((sg.sig.0 as f64, sg.sig.1 as f64)))?;
+    let loops = loops_in(&path, Some(c.span.o), Some(c.span.o + c.span.n), lengths, xf_ms, bpb)?.loops;
+    if loops.is_empty() { bail!("{}: no loop found (too short for a whole bar, or quiet)", c.name); }
+    let now_at = |x: &Loop| bar(&sg, c.span.s + src_to_ticks(&sg, &c, x.s - c.span.o, c.span.o));
+    let max = flag_num(a, "max", 8.0)?;
+    let top = best_loops(&loops, max);
+    if !a.has("pick") {
+        o.read_only = true;
+        if crate::json_out() { return Ok(Out::Json(arr(top.iter().enumerate().map(|(i, x)| loop_json(x, i + 1, Some(now_at(x)))).collect()))); }
+        let mut lines = vec![format!("{}: {} loops found; best:", c.name, loops.len())];
+        lines.extend(off_grid_warning(&loops));
+        lines.extend(top.iter().enumerate().map(|(i, x)| loop_line(x, i + 1, Some(&format!("now at {}", now_at(x))))));
+        lines.push(format!("make one: togeda loop <project> #{} --pick <n>", c.id));
+        return t(lines.join("\n"));
+    }
+    let pk = flag_num(a, "pick", 1.0)?;
+    let pick = if pk.fract() == 0.0 && pk >= 1.0 && pk <= top.len() as f64 { top[pk as usize - 1].clone() } else { bail!("--pick {}: 1 to {}", a.str("pick").unwrap_or_else(|| "true".into()), top.len()) };
+    let mode = a.str("mode").unwrap_or_else(|| "complex".into());
+    if !["complex", "repitch", "beats"].contains(&mode.as_str()) { bail!("--mode complex, repitch or beats"); }
+    let track = match a.str("track") { Some(x) if x != "new" => Some(find_track(&sg, &x)?.id.clone()), _ => None };
+    if let Some(tr) = &track { if !togeda_project::edit::Editor::fits_at(&sg, &c.id, tr, true) { bail!("{}", kind_clash(&c, track_by_id(&sg, tr))); } }
+    let wrap = a.has("wrap");
+    let wrap_v: Option<f64> = if !wrap { None } else { match a.flags.get("wrap") { Some(Some(v)) => Some(num_of(v, "wrap")? / 1000.0 * RATE), _ => None } };
+    let at = match a.str("at") { Some(v) => Some(tick(&sg, &v)?), None => None };
+    let times = match a.str("times") { Some(v) => Some(num_of(&v, "times")?), None => None };
+    let to = match a.str("to") { Some(v) => Some(tick(&sg, &v)?), None => None };
+    let alike = if wrap { pcm_of(&path).ok() } else { None };
+    // ----- placeLoop -----
+    let (n_, d_) = (sg.sig.0 as f64, sg.sig.1 as f64);
+    let bar_ticks = PPQ * 4.0 * n_ / d_;
+    let at = at.unwrap_or_else(|| js_round((c.span.s + src_to_ticks(&sg, &c, pick.s - c.span.o, c.span.o)) / bar_ticks) * bar_ticks);
+    drop(sg);
+    let tr = match track.clone() { Some(x) => x, None => o.ed.add_track(&format!("{} Loop", c.name), None, None) };
+    let sg = song(o);
+    if !togeda_project::edit::Editor::fits_at(&sg, &c.id, &tr, true) { bail!("{} can't hold {}", track_by_id(&sg, &tr).map_or("That track".to_string(), |x| x.name.clone()), c.name); }
+    let Some(id) = o.ed.copy_clip(&c.id, Span { t: tr.clone(), s: at, o: pick.s, n: pick.e - pick.s }) else { bail!("{} is protected", track_by_id(&sg, &tr).map_or("undefined".to_string(), |x| x.name.clone())) };
+    drop(sg);
+    o.ed.set_fades(&[(id.clone(), json!([0, 0, "eqp", "eqp"]), None, None)]);
+    o.ed.set_clip(&id, ClipFields { name: Some(format!("{} Loop", c.name)), ..Default::default() });
+    let sg = song(o);
+    let beats = pick.bars as f64 * n_ * (4.0 / d_);
+    let proj = map_of(&sg).bpm_at(at);
+    let fits = ((pick.e - pick.s) - (beats * 60.0 * RATE) / proj).abs() < RATE * 0.001;
+    let mut warped = false;
+    if !a.has("no-warp") && !fits {
+        let w = Warp { on: true, mode: mode.clone(), transpose: c.warp.as_ref().map_or(0.0, |w| w.transpose), formants: c.warp.as_ref().is_some_and(|w| w.formants) };
+        drop(sg);
+        o.ed.set_warp(&id, &w, Some((beats * 60.0 * RATE) / (pick.e - pick.s)));
+        let sg2 = song(o);
+        if let Some(w0) = sg2.clips.iter().find(|x| x.id == id) {
+            if is_warped(w0) && pick.drift_ms > 1.0 {
+                let map = WarpMap::new(&w0.wm, w0.wb.unwrap(), if sg2.rate > 0.0 { sg2.rate } else { 48000.0 });
+                let (b0, per) = (map.beat(pick.s), beats / pick.bars as f64);
+                let mk: Vec<WarpMarker> = pick.lines.iter().enumerate().map(|(k, f)| WarpMarker { f: *f, b: b0 + k as f64 * per }).collect();
+                drop(sg2);
+                o.ed.set_warp_markers(&id, &mk, None);
+            }
+        }
+        warped = true;
+    } else { drop(sg); }
+    let sg = song(o);
+    let own = sg.clips.iter().find(|x| x.id == id).cloned().unwrap();
+    let end = to.unwrap_or(at + times.unwrap_or(4.0) * length_ticks(&sg, &own));
+    drop(sg);
+    let reps = o.ed.loop_clip(&id, end);
+    if !reps.is_empty() && wrap {
+        let sg = song(o);
+        let src = sg.clips.iter().find(|x| x.id == id).cloned().unwrap();
+        let speed = if is_warped(&src) { map_of(&sg).bpm_at(src.span.s) / src.wb.unwrap() } else { 1.0 };
+        let beat = js_round((pick.e - pick.s) / (pick.bars * bpb) as f64);
+        let post = (match wrap_v { Some(w) => js_round(w * speed), None => beat }).min(((pick.e - pick.s) / 2.0).floor());
+        let shape = if alike.as_ref().map_or(0.0, |ch| alike_in(ch, pick.s, pick.e, post)) >= 0.9 { "lin" } else { "eqp" };
+        drop(sg);
+        if post > 0.0 { o.ed.set_fades(&reps.iter().map(|r| (r.clone(), json!([post, 0, shape, "eqp"]), Some(0.0), Some(Some(shape.to_string())))).collect::<Vec<_>>()); }
+    } else if !reps.is_empty() && xf_ms > 0.0 {
+        let sg = song(o);
+        let src = sg.clips.iter().find(|x| x.id == id).cloned().unwrap();
+        let speed = if is_warped(&src) { map_of(&sg).bpm_at(src.span.s) / src.wb.unwrap() } else { 1.0 };
+        let pre = js_round(xf_ms / 1000.0 * RATE * speed).min(pick.s).min(((pick.e - pick.s) / 4.0).floor());
+        drop(sg);
+        if pre > 0.0 { o.ed.set_fades(&reps.iter().map(|r| (r.clone(), json!([0, 0, "eqp", "eqp"]), Some(pre), None)).collect::<Vec<_>>()); }
+    }
+    if !reps.is_empty() {
+        let sg = song(o);
+        let fc = sg.clips.iter().find(|x| x.id == id).cloned().unwrap();
+        drop(sg);
+        o.ed.set_fades(&[(id.clone(), json!([js_round(0.002 * RATE).min((fc.span.n / 4.0).floor()), 0, "eqp", "eqp"]), None, None)]);
+    }
+    let last = reps.last().cloned().unwrap_or_else(|| id.clone());
+    let sg = song(o);
+    let lc = sg.clips.iter().find(|x| x.id == last).cloned().unwrap();
+    let fd = |k: usize, d: Value| -> Value { match &lc.fades { Some(Value::Array(f)) => f.get(k).cloned().filter(|v| !v.is_null()).unwrap_or(d), _ => d } };
+    let f0 = if last == id { js_round(0.002 * RATE).min((lc.span.n / 4.0).floor()) } else { fd(0, json!(0)).as_f64().unwrap_or(0.0) };
+    drop(sg);
+    o.ed.set_fades(&[(last.clone(), json!([f0, js_round(0.01 * RATE).min((lc.span.n / 4.0).floor()), fd(2, json!("eqp")), "eqp"]), lc.xf, None)]);
+    // ----- the words -----
+    let sg = song(o);
+    let at_s = sg.clips.iter().find(|x| x.id == id).unwrap().span.s;
+    let proj = map_of(&sg).bpm_at(at_s);
+    let mut lines = vec![format!("{} {} → {} at {}  #{}", c.name, if pick.bars == 1 { format!("bar {}", pick.bar + 1) } else { format!("bars {}-{}", pick.bar + 1, pick.bar + pick.bars) },
+        track_by_id(&sg, &tr).map_or("undefined".to_string(), |x| x.name.clone()), bar(&sg, at_s), id)];
+    if warped { lines.push(format!("  warped ({mode}) from its own {} BPM to {}{}", num(pick.bpm), num(r1(proj)), if pick.drift_ms > 1.0 { format!(", its {} bar lines on the grid", pick.bars + 1) } else { String::new() })); }
+    let lastc = sg.clips.iter().find(|x| x.id == last).unwrap();
+    let end_at = bar(&sg, js_round(lastc.end_tick));
+    lines.push(format!("  {} time{} to {}{}", reps.len() + 1, if reps.is_empty() { "" } else { "s" }, end_at,
+        if reps.is_empty() { String::new() } else if wrap { ", the take playing on over each seam into the repeat".to_string() } else if xf_ms > 0.0 { format!(", {} ms crossfade into each repeat", num(xf_ms)) } else { String::new() }));
+    if !wrap && pick.notes.iter().any(|x| x.starts_with("cuts a tail")) { lines.push("  it cuts a tail: --wrap lets the take ring on over each seam".into()); }
+    if !pick.notes.is_empty() { lines.push(format!("  seam: {}", pick.notes.join("; "))); }
+    t(lines.join("\n"))
+}
+
+// ---------- loop <audio file> ----------
+
+const AUDIO_EXT: [&str; 9] = ["wav", "wave", "aif", "aiff", "flac", "mp3", "m4a", "ogg", "caf"];
+/// `AUDIO_EXT.test(file) && !file.endsWith(".togeda")`.
+pub fn is_audio_file(p: &str) -> bool {
+    let l = p.to_lowercase();
+    !l.ends_with(".togeda") && AUDIO_EXT.iter().any(|e| l.ends_with(&format!(".{e}")))
+}
+
+/// `togeda loop <audio file> [--bars …] [--max 8] [--import <project> --pick n …]` (the file's loops, before it is in a project).
+pub fn loop_file(rest: &[String], as_json: bool, agent: &str, dry: bool) -> Result<Out> {
+    let a = Args::parse(rest);
+    let file = resolve(a.pos.first().map_or("", |x| x));
+    if !file.exists() { bail!("no file {}", a.pos.first().map_or("", |x| x)); }
+    if a.has("import") {
+        if !a.has("pick") { bail!("loop --import: say which loop with --pick <n> (togeda loop <file> lists them)"); }
+        let project = a.str("import").unwrap_or_else(|| "true".into());
+        let mut imp = vec!["import".to_string(), project.clone(), file.to_string_lossy().to_string(), "--track".into(), "new".into(), "--agent".into(), agent.into()];
+        if dry { imp.push("--dry-run".into()); }
+        let done = crate::run(imp)?;
+        let id = done.find('#').and_then(|i| { let r: String = done[i + 1..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect(); if r.is_empty() { None } else { Some(r) } });
+        let Some(id) = id.filter(|_| !dry) else { return t(done) };
+        let mut pass: Vec<String> = vec![];
+        for (i, x) in rest.iter().enumerate().skip(1) { if x == "--import" || rest[i - 1] == "--import" { continue; } pass.push(x.clone()); }
+        let mut args = vec!["loop".to_string(), project, format!("#{id}")];
+        args.extend(pass);
+        args.extend(["--agent".to_string(), agent.to_string()]);
+        let made = crate::run(args)?;
+        return t(format!("{done}\n{made}"));
+    }
+    let max = flag_num(&a, "max", 8.0)?;
+    let lengths = loop_lengths(&a)?;
+    let xf = flag_num(&a, "xf", 15.0)?;
+    let bpb = beats_of(&a, None)?;
+    let r = loops_in(&file, None, None, lengths, xf, bpb)?;
+    let top = best_loops(&r.loops, max);
+    if as_json {
+        return Ok(Out::Json(obj(vec![("bpm", n(r.bpm)), ("stretches", r.stretches_j.clone()), ("loops", arr(top.iter().enumerate().map(|(i, x)| loop_json(x, i + 1, None)).collect()))])));
+    }
+    let mut lines = vec![format!("{}: {}, {} loops found; best:", basename(&file), tempo_words(r.bpm, &r.stretches), r.loops.len())];
+    lines.extend(off_grid_warning(&r.loops));
+    lines.extend(top.iter().enumerate().map(|(i, x)| loop_line(x, i + 1, None)));
+    lines.push(format!("make one: togeda loop {} --import <project> --pick <n>", a.pos[0]));
+    t(lines.join("\n"))
+}
+
+/// An object that keeps its keys in file order.
+struct OrdObj(Vec<(String, Value)>);
+impl<'de> serde::Deserialize<'de> for OrdObj {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = OrdObj;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("an object") }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> std::result::Result<OrdObj, A::Error> {
+                let mut v: Vec<(String, Value)> = vec![];
+                while let Some((k, x)) = m.next_entry::<String, Value>()? { match v.iter_mut().find(|e| e.0 == k) { Some(e) => e.1 = x, None => v.push((k, x)) } }
+                Ok(OrdObj(v))
+            }
+        }
+        d.deserialize_map(V)
+    }
+}
+
+/// The music read's `stretches` with each object's keys as togeda-render wrote them.
+fn ordered_stretches(text: &str) -> crate::json::J {
+    use crate::json::J;
+    #[derive(serde::Deserialize)]
+    struct Top { #[serde(default)] stretches: Vec<OrdObj> }
+    let t: Top = serde_json::from_str(text).unwrap_or(Top { stretches: vec![] });
+    J::Arr(t.stretches.into_iter().map(|o| J::Obj(o.0.into_iter().map(|(k, v)| (k, J::from_value(&v))).collect())).collect())
+}

@@ -29,7 +29,10 @@ pub fn render_bin() -> Result<PathBuf> {
 }
 
 /// One togeda-render command's JSON answer.
-pub fn render_json(args: &[&str]) -> Result<serde_json::Value> {
+pub fn render_json(args: &[&str]) -> Result<serde_json::Value> { render_json_text(args).map(|x| x.0) }
+
+/// `render_json` and the raw text it parsed (for key order, which serde_json's Value forgets).
+pub fn render_json_text(args: &[&str]) -> Result<(serde_json::Value, String)> {
     let bin = render_bin()?;
     let out = Command::new(&bin).args(args).output().with_context(|| format!("can't run {}", bin.display()))?;
     if !out.status.success() {
@@ -40,7 +43,7 @@ pub fn render_json(args: &[&str]) -> Result<serde_json::Value> {
     let text = String::from_utf8_lossy(&out.stdout);
     let v: serde_json::Value = serde_json::from_str(text.trim()).map_err(|_| anyhow!("togeda-render {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()))?;
     if let Some(e) = v.get("error").and_then(|e| e.as_str()) { bail!("togeda-render {}: {e}", args[0]); }
-    Ok(v)
+    Ok((v, text.trim().to_string()))
 }
 
 /// The project's Audio Files by SHA-256: their paths.

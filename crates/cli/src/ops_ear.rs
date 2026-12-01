@@ -42,7 +42,7 @@ fn profile_file(name: &str) -> PathBuf {
     }
     taste_dir().join(format!("{}.json", out.trim()))
 }
-fn load_profile(name: &str) -> Result<Option<Value>> {
+pub(crate) fn load_profile(name: &str) -> Result<Option<Value>> {
     let f = profile_file(name);
     if !f.exists() { return Ok(None); }
     Ok(Some(serde_json::from_str(&std::fs::read_to_string(&f)?).map_err(|e| anyhow!("{e}"))?))
@@ -71,7 +71,7 @@ fn sha1_hex(data: &[u8]) -> String {
 }
 
 /// togeda.ts linkMusicFile(`played:<link without its scheme and query, but a ?v= id kept>`).
-fn link_music_file(file: &str) -> PathBuf {
+pub(crate) fn link_music_file(file: &str) -> PathBuf {
     let rest = file.strip_prefix("https://").or_else(|| file.strip_prefix("http://")).unwrap_or(file);
     let (head, q) = match rest.find(['?', '#']) { Some(i) => (&rest[..i], &rest[i..]), None => (rest, "") };
     // /[?&]v=/.test(q) ? q.match(/[?&]v=[\w-]+/)[0] : ""

@@ -25,6 +25,8 @@ mod ops_music;
 mod ops_ear;
 mod ops_hear;
 mod ops_audio;
+mod ops_loop;
+mod loops;
 mod ops_offer;
 mod ops_render;
 mod render;
@@ -85,7 +87,7 @@ fn help_lines() -> Vec<String> {
     l.push(ops_alt::ALT_LINE.into());
     l.push(ops_alt::FOLD_LINE.into());
     l.push(PLUGINS_LINE.into());
-    l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_project::OPS_PROJECT.iter()).chain(ops_midi::OPS4.iter()).chain(ops_music::OPS5.iter()).chain(ops_ear::OPS_EAR.iter()).chain(ops_fx::OPS_FX.iter()).chain(ops_render::OPS_RENDER.iter()).chain(ops_audio::OPS_AUDIO.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
+    l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_project::OPS_PROJECT.iter()).chain(ops_midi::OPS4.iter()).chain(ops_music::OPS5.iter()).chain(ops_ear::OPS_EAR.iter()).chain(ops_fx::OPS_FX.iter()).chain(ops_render::OPS_RENDER.iter()).chain(ops_audio::OPS_AUDIO.iter()).chain(ops_loop::OPS_LOOP.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
     l.push("togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading".into());
     l.push("togeda agent-brief [--full]   the system prompt of an agent asked from the app or togeda tui: the rules and every command's usage (--full: the whole guide and help)".into());
@@ -246,8 +248,11 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     if let Some(r) = ops_hear::global(&cmd, &rest, &agent, dry, as_json, &wrap) { return r; }
     if cmd == "batch" { return batch(&rest, &agent, as_json, dry, &icon, &wrap); }
     if let Some(r) = ops_project::global(&cmd, &rest) { return r; } // (their text is printed as it is, --json and --dry-run or not, as in togeda.ts)
+    if cmd == "loop" && rest.first().is_some_and(|x| ops_loop::is_audio_file(x)) {
+        return Ok(match ops_loop::loop_file(&rest, as_json, &agent, dry)? { Out::Json(j) => wrap(j, None), Out::Text(t) => t });
+    }
     let Some(op) = find_op(&cmd) else {
-        if ["listen", "taste", "picture", "library", "process", "warm", "auto", "warp", "send", "kit", "loop"].contains(&cmd.as_str()) {
+        if ["listen", "taste", "picture", "library", "process", "warm", "auto", "warp", "send", "kit"].contains(&cmd.as_str()) {
             bail!("togeda {cmd} isn't ported to the Rust CLI yet (see crates/cli/README.md)");
         }
         bail!("no command \"{cmd}\": togeda help");

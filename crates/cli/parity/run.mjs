@@ -196,31 +196,6 @@ const script = [
   S("copy", ["copy", "{P}", "#{kick1}", "--at", "12"], { write: true, cap: { copyNew: /#([A-Za-z0-9_-]{16})/ } }),
   S("copy", ["copy", "{P}", "#{kick1}", "--at", "13", "--track", "snare"], { write: true }),
   S("copy", ["copy", "{P}", "#{kick1}", "--at", "0"], { write: true }),
-  // hits, strip and quantize-audio (crates/cli/src/ops_audio.rs): the hits come from togeda-render `onsets` (RENDER: the
-  // stand-in, or a real one), the levels from the files; both CLIs get the same tool.
-  ...(() => {
-    const R = { TOGEDA_RENDER: RENDER };
-    return [
-      S("hits", ["hits", "{P}", "kick"], { env: R }), S("hits", ["hits", "{P}", "kick", "snare", "--sensitivity", "90"], { env: R }),
-      S("hits", ["hits", "{P}", "#{kick1}", "--from", "1", "--to", "1.3"], { env: R }), S("hits", ["hits", "{P}", "kick", "snare", "--lead", "kick", "--sensitivity", "0"], { env: R }),
-      S("hits", ["hits", "{P}", "kick", "snare", "--lead", "bass"], { env: R }),
-      S("hits", ["hits", "{P}"], { env: R }), S("hits", ["hits", "{P}", "#{keys}"], { env: R }), S("hits", ["hits", "{P}", "nosuch"], { env: R }),
-      S("hits", ["hits", "{P}", "kick", "--sensitivity", "x"], { env: R }), S("hits", ["hits", "{P}", "kick", "--json"], { env: R }),
-      S("strip", ["strip", "{P}", "gap", "--dry-run"], { write: true }),
-      S("strip", ["strip", "{P}", "gap"], { write: true }), S("strip", ["strip", "{P}", "pad", "--db", "-20"], { write: true }),
-      S("strip", ["strip", "{P}", "pad", "--db", "-12", "--separate"], { write: true }),
-      S("strip", ["strip", "{P}", "#{snare}", "--db", "-12", "--pre", "0", "--post", "0", "--min", "10", "--from", "2.2", "--to", "2.3"], { write: true }),
-      S("strip", ["strip", "{P}"], { write: true }), S("strip", ["strip", "{P}", "#{keys}"], { write: true }), S("strip", ["strip", "{P}", "kick", "--db", "x"], { write: true }),
-      S("strip", ["strip", "{P}", "nosuch"], { write: true }),
-      S("quantize-audio", ["quantize-audio", "{P}", "kick"], { env: R, write: true }),
-      S("quantize-audio", ["quantize-audio", "{P}", "bass", "--warp", "--grid", "1/8"], { env: R, write: true }),
-      S("quantize-audio", ["quantize-audio", "{P}", "kick", "snare", "--lead", "kick", "--grid", "1/16t", "--strength", "60", "--swing", "30", "--sensitivity", "80", "--no-fill", "--xfade", "2"], { env: R, write: true }),
-      S("quantize-audio", ["quantize-audio", "{P}", "pad", "--add", "4.3,4.4", "--remove", "4.2", "--from", "4.2", "--to", "6"], { env: R, write: true }),
-      S("quantize-audio", ["quantize-audio", "{P}"], { env: R, write: true }), S("quantize-audio", ["quantize-audio", "{P}", "Keys"], { env: R, write: true }),
-      S("quantize-audio", ["quantize-audio", "{P}", "kick", "--grid", "nope"], { env: R, write: true }), S("quantize-audio", ["quantize-audio", "{P}", "kick", "--from", "5", "--to", "2"], { env: R, write: true }),
-      S("quantize-audio", ["quantize-audio", "{P}", "kick", "--lead", "snare"], { env: R, write: true }), S("quantize-audio", ["quantize-audio", "{P}", "nosuch"], { env: R, write: true }),
-    ];
-  })(),
   S("split", ["split", "{P}", "#{bass}", "--at", "2.3"], { write: true, cap: { bassR: /#([A-Za-z0-9_-]{16})/ } }),
   S("split", ["split", "{P}", "#{bass}", "--at", "20"], { write: true }),
   S("split", ["split", "{P}", "#{kick3}"], { write: true }),
@@ -918,6 +893,53 @@ const script = [
   S("patterns", ["patterns", "clean"]), S("patterns", ["patterns", "clean", "saved"]), S("patterns", ["patterns", "clean", "groove-midi"]),
   S("patterns", ["patterns", "repeats"]),
   S("patterns", ["patterns", "clean", "lean"]), S("patterns", ["patterns", "clean", "lean"]), S("patterns", ["patterns", "sources"]), S("patterns", ["patterns"]),
+
+  // (last: these cut the fixture's kick clips, which the fade and tempo steps above read)
+  // hits, strip and quantize-audio (crates/cli/src/ops_audio.rs): the hits come from togeda-render `onsets` (RENDER: the
+  // stand-in, or a real one), the levels from the files; both CLIs get the same tool.
+  ...(() => {
+    const R = { TOGEDA_RENDER: RENDER };
+    return [
+      S("hits", ["hits", "{P}", "kick"], { env: R }), S("hits", ["hits", "{P}", "kick", "snare", "--sensitivity", "90"], { env: R }),
+      S("hits", ["hits", "{P}", "#{kick1}", "--from", "1", "--to", "1.3"], { env: R }), S("hits", ["hits", "{P}", "kick", "snare", "--lead", "kick", "--sensitivity", "0"], { env: R }),
+      S("hits", ["hits", "{P}", "kick", "snare", "--lead", "bass"], { env: R }),
+      S("hits", ["hits", "{P}"], { env: R }), S("hits", ["hits", "{P}", "#{keys}"], { env: R }), S("hits", ["hits", "{P}", "nosuch"], { env: R }),
+      S("hits", ["hits", "{P}", "kick", "--sensitivity", "x"], { env: R }), S("hits", ["hits", "{P}", "kick", "--json"], { env: R }),
+      S("strip", ["strip", "{P}", "gap", "--dry-run"], { write: true }),
+      S("strip", ["strip", "{P}", "gap"], { write: true }), S("strip", ["strip", "{P}", "pad", "--db", "-20"], { write: true }),
+      S("strip", ["strip", "{P}", "pad", "--db", "-12", "--separate"], { write: true }),
+      S("strip", ["strip", "{P}", "#{snare}", "--db", "-12", "--pre", "0", "--post", "0", "--min", "10", "--from", "2.2", "--to", "2.3"], { write: true }),
+      S("strip", ["strip", "{P}"], { write: true }), S("strip", ["strip", "{P}", "#{keys}"], { write: true }), S("strip", ["strip", "{P}", "kick", "--db", "x"], { write: true }),
+      S("strip", ["strip", "{P}", "nosuch"], { write: true }),
+      S("quantize-audio", ["quantize-audio", "{P}", "kick"], { env: R, write: true }),
+      S("quantize-audio", ["quantize-audio", "{P}", "bass", "--warp", "--grid", "1/8"], { env: R, write: true }),
+      S("quantize-audio", ["quantize-audio", "{P}", "kick", "snare", "--lead", "kick", "--grid", "1/16t", "--strength", "60", "--swing", "30", "--sensitivity", "80", "--no-fill", "--xfade", "2"], { env: R, write: true }),
+      S("quantize-audio", ["quantize-audio", "{P}", "pad", "--add", "4.3,4.4", "--remove", "4.2", "--from", "4.2", "--to", "6"], { env: R, write: true }),
+      S("quantize-audio", ["quantize-audio", "{P}"], { env: R, write: true }), S("quantize-audio", ["quantize-audio", "{P}", "Keys"], { env: R, write: true }),
+      S("quantize-audio", ["quantize-audio", "{P}", "kick", "--grid", "nope"], { env: R, write: true }), S("quantize-audio", ["quantize-audio", "{P}", "kick", "--from", "5", "--to", "2"], { env: R, write: true }),
+      S("quantize-audio", ["quantize-audio", "{P}", "kick", "--lead", "snare"], { env: R, write: true }), S("quantize-audio", ["quantize-audio", "{P}", "nosuch"], { env: R, write: true }),
+    ];
+  })(),
+  // loop (crates/cli/src/ops_loop.rs, loops.rs): music and onsets from RENDER, the loops found and made here
+  ...(() => {
+    const R = { TOGEDA_RENDER: RENDER };
+    return [
+      S("loop", ["loop", "{P}", "#{bass}"], { env: R, write: true }), S("loop", ["loop", "{P}", "#{bass}", "--json"], { env: R, write: true }),
+      S("loop", ["loop", "{P}", "#{bass}", "--bars", "1,2", "--max", "3"], { env: R, write: true }),
+      S("loop", ["loop", "{P}", "#{bass}", "--pick", "1"], { env: R, write: true }),
+      S("loop", ["loop", "{P}", "#{bass}", "--pick", "2", "--times", "2", "--track", "new", "--xf", "5"], { env: R, write: true }),
+      S("loop", ["loop", "{P}", "#{bass}", "--pick", "1", "--wrap", "--mode", "beats", "--at", "10"], { env: R, write: true }),
+      S("loop", ["loop", "{P}", "#{bass}", "--pick", "1", "--no-warp", "--to", "20", "--xf", "0"], { env: R, write: true }),
+      S("loop", ["loop", "{P}", "#{bass}", "--pick", "99"], { env: R, write: true }), S("loop", ["loop", "{P}", "#{bass}", "--pick", "1", "--mode", "nope"], { env: R, write: true }),
+      S("loop", ["loop", "{P}", "#{keys}"], { env: R, write: true }), S("loop", ["loop", "{P}", "#{pad}"], { env: R, write: true }),
+      S("loop", ["loop", "{P}", "#nosuch"], { env: R, write: true }), S("loop", ["loop", "{P}", "#{bass}", "--bars", "0"], { env: R, write: true }),
+      S("loop", ["loop", "{P}", "#{bass}", "--beats", "1"], { env: R, write: true }), S("loop", ["loop", "{P}"], { env: R, write: true }),
+      S("loop", ["loop", "{A}/bass.wav"], { env: R }), S("loop", ["loop", "{A}/bass.wav", "--json"], { env: R }), S("loop", ["loop", "{A}/bass.wav", "--bars", "2", "--max", "1"], { env: R }),
+      S("loop", ["loop", "{A}/kick.wav"], { env: R }), S("loop", ["loop", "{A}/nosuch.wav"], { env: R }),
+      S("loop", ["loop", "{A}/bass.wav", "--import", "{P}"], { env: R, write: true }),
+      S("loop", ["loop", "{A}/bass.wav", "--import", "{P}", "--pick", "1", "--times", "2"], { env: R, write: true }),
+    ];
+  })(),
 ];
 
 // ---------- running ----------
