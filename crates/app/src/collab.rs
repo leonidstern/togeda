@@ -10,26 +10,34 @@
 //! (`DocEvent::Changed`, which also saves the file), and the status line says what saving is doing ("Saved",
 //! "Saving 2 changes…", "Offline").
 
-use std::sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc};
-use std::time::Duration;
+use std::sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 
 use gpui::{App, AsyncApp, Entity, Global, WeakEntity};
 use sync::{Event, RelayClient};
+use tokio::sync::broadcast::error::RecvError;
 
 use editor_core::session::Live;
 use editor_core::share::{self, Rooms, Site};
 
 use crate::panels::Doc;
 
-/// Set when the open project may have just gone online (Put Online and Share): the window checks again.
-#[derive(Clone, Default)]
-pub struct Recheck(pub Arc<AtomicBool>);
-impl Global for Recheck {}
+/// Every window's flag, set when its project may have just gone online (Put Online and Share, a sign-in): each
+/// window still waiting checks again.
+#[derive(Default)]
+struct Rechecks(Arc<Mutex<Vec<Weak<AtomicBool>>>>);
+impl Global for Rechecks {}
 
-/// Asks the window to check again whether its project is online (after Put Online and Share).
+/// Asks every window not yet in its rooms to check again whether its project is online.
 pub fn recheck(cx: &App) {
-    if let Some(r) = cx.try_global::<Recheck>() { r.0.store(true, Ordering::SeqCst); }
+    if let Some(r) = cx.try_global::<Rechecks>() {
+        let mut v = r.0.lock().unwrap();
+        v.retain(|w| w.upgrade().map(|f| f.store(true, Ordering::SeqCst)).is_some());
+    }
 }
+
+/// Waits after a failed look (no network, the api down): 30 s, then 60 s, at most 5 tries until the next recheck.
+const RETRY: [u64; 5] = [30, 60, 60, 60, 60];
 
 /// Names of the others in the project's room, from the presence the relay shares (own entry left out).
 pub fn others(c: &RelayClient) -> Vec<String> {
@@ -55,20 +63,28 @@ pub fn line(c: &RelayClient) -> String {
 /// Watches for the app's connection, then joins the open project's rooms if it is online; checks again after each
 /// `recheck`. `say` gets the status line.
 pub fn follow(doc: &Entity<Doc>, live: impl Fn(&App) -> Option<Arc<Live>> + 'static, cx: &mut App, say: impl Fn(&App, String) + 'static) {
-    let again = Recheck::default();
-    cx.set_global(again.clone());
+    let again = Arc::new(AtomicBool::new(false));
+    cx.default_global::<Rechecks>().0.lock().unwrap().push(Arc::downgrade(&again));
     let doc = doc.downgrade();
     cx.spawn(async move |cx| {
-        let mut asked = false; // the first look, once the app is connected
+        // The first look once the app is connected; then after a recheck, or a while after a failed look.
+        let (mut due, mut failed): (Option<Instant>, usize) = (Some(Instant::now()), 0);
         loop {
             cx.background_executor().timer(Duration::from_millis(500)).await;
             let Some(live) = cx.update(|cx| live(cx)) else { continue };
-            if asked && !again.0.swap(false, Ordering::SeqCst) { continue; }
-            asked = true;
+            if again.swap(false, Ordering::SeqCst) { (due, failed) = (Some(Instant::now()), 0); }
+            if !due.is_some_and(|t| Instant::now() >= t) { continue; }
+            due = None;
             let Ok(project) = doc.read_with(cx, |d, _| d.edit.project_id().map(String::from)) else { return };
             let Some(project) = project.filter(|p| share::is_uuid(p)) else { continue };
             let (client, site) = (live.client.clone(), Site::from_env());
-            let Ok(Some(rooms)) = live.handle.spawn(async move { share::rooms(&client, &site, &project).await }).await else { continue };
+            let rooms = live.handle.spawn(async move { share::rooms(&client, &site, &project).await }).await;
+            let Ok(Some(rooms)) = rooms else {
+                // Not online, or the look failed: look again later (an answer of "local" costs one call a minute).
+                due = RETRY.get(failed).map(|s| Instant::now() + Duration::from_secs(*s));
+                failed += 1;
+                continue;
+            };
             let Some(entity) = doc.upgrade() else { return };
             let joined = cx.update(|cx| join(&entity, rooms, &live, cx));
             drop(entity);
@@ -103,7 +119,13 @@ fn join(doc: &Entity<Doc>, rooms: Rooms, live: &Live, cx: &App) -> Joined {
     for (is_song, c) in std::iter::once((true, &song)).chain(comments.iter().map(|c| (false, c))) {
         let (tx, mut ev) = (tx.clone(), c.subscribe());
         live.handle.spawn(async move {
-            while let Ok(e) = ev.recv().await {
+            loop {
+                let e = match ev.recv().await {
+                    Ok(e) => e,
+                    // Missed events: read the doc again to be sure nothing remote is left out.
+                    Err(RecvError::Lagged(_)) => Event::Doc { remote: true },
+                    Err(RecvError::Closed) => break,
+                };
                 if tx.send((is_song, e)).is_err() { break; }
             }
         });

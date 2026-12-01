@@ -48,62 +48,104 @@ fn free_dir(root: &Path, base: &str) -> PathBuf {
     (1..).map(|k| root.join(if k == 1 { base.to_string() } else { format!("{base} {k}") })).find(|p| !p.exists()).expect("a free name")
 }
 
+/// The copy written aside (`stage`), ready to take the project's place (`swap`).
+#[derive(Debug)]
+pub struct Staged {
+    stage: PathBuf,
+    old_file: PathBuf,
+    name: String,
+    missing: usize,
+}
+
 /// Makes the online copy a project on this Mac and renames the original (`orig`, the window's document) to
 /// "<Name> (before sharing)". The copy is written first, aside; the original is renamed only then, and each step
 /// that fails puts back what it moved, so an error leaves the original as it was. `orig` follows its new place.
 pub fn place(orig: &mut EditDoc, copy: &Clean, online: &str, user: &str) -> Result<Placed> {
-    let Some(song) = &copy.song else { return Err(anyhow!("There is no copy to open.")) };
-    let old_file = orig.path.clone();
-    let old_folder = old_file.parent().ok_or_else(|| anyhow!("The project has no folder."))?.to_path_buf();
-    let root = old_folder.parent().ok_or_else(|| anyhow!("The project's folder has no place to put the copy."))?.to_path_buf();
-    if old_folder.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "Alternatives") { return Err(anyhow!("An alternative stays on this Mac.")); }
-    let (name, old_name) = (orig.name.clone(), old_folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
-    let before_name = before_sharing(&name);
-    orig.flush().map_err(|e| anyhow!("Couldn't save the project first: {e}"))?;
+    let st = stage(&orig.path, &orig.name, orig.plugin_states(), copy, online, user)?;
+    swap(orig, st)
+}
 
-    // 1. The copy, aside, in a hidden folder.
+/// Step 1 of `place`, which reads and copies the audio, so it can run off the window's thread: the copy in a hidden
+/// folder beside the project's (`file`, `name`: the original's file and name; `plugins`: its plug-in settings).
+pub fn stage(file: &Path, name: &str, plugins: &BTreeMap<String, Vec<u8>>, copy: &Clean, online: &str, user: &str) -> Result<Staged> {
+    let Some(song) = &copy.song else { return Err(anyhow!("There is no copy to open.")) };
+    let old_folder = file.parent().ok_or_else(|| anyhow!("The project has no folder."))?;
+    let root = old_folder.parent().ok_or_else(|| anyhow!("The project's folder has no place to put the copy."))?;
+    if old_folder.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "Alternatives") { return Err(anyhow!("An alternative stays on this Mac.")); }
+    let old_name = old_folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let stage = root.join(format!(".sharing-{online}"));
     let _ = std::fs::remove_dir_all(&stage);
-    for sub in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(stage.join(sub))?; }
     let made = (|| -> Result<usize> {
+        for sub in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(stage.join(sub))?; }
         let mut ed = Editor::new(song.fork(), copy.comments.as_ref().map(|c| c.fork()), user, Env::real());
         let s = ed.song();
-        let plugins: BTreeMap<String, Vec<u8>> = s.tracks.iter().chain(s.returns.iter()).flat_map(|t| t.fx.iter())
-            .filter_map(|f| f.state_hash.as_ref()).filter_map(|h| orig.plugin_states().get(h).map(|b| (h.clone(), b.clone()))).collect();
+        let plugins: BTreeMap<String, Vec<u8>> = s.main.iter().chain(s.returns.iter()).chain(s.tracks.iter()).flat_map(|t| t.fx.iter())
+            .filter_map(|f| f.state_hash.as_ref()).filter_map(|h| plugins.get(h).map(|b| (h.clone(), b.clone()))).collect();
         let at = ed.now();
-        ed.save(&stage.join(format!("{old_name}.togeda")), Some(online), &name, at, plugins, vec![])?;
+        ed.save(&stage.join(format!("{old_name}.togeda")), Some(online), name, at, plugins, vec![])?;
         let mut blobs: Vec<String> = played_audio(song).into_iter().collect();
         for k in song.get_map("files").keys() { let k = k.to_string(); if !blobs.contains(&k) { blobs.push(k); } }
-        Ok(copy_files(&audio_dirs(&old_file), &blobs, &stage)?.1)
+        Ok(copy_files(&audio_dirs(file), &blobs, &stage)?.1)
     })();
-    let missing = match made { Ok(m) => m, Err(e) => { let _ = std::fs::remove_dir_all(&stage); return Err(anyhow!("Couldn't make the copy on this Mac: {e} “{name}” is as it was.")); } };
+    match made {
+        Ok(missing) => Ok(Staged { stage, old_file: file.to_path_buf(), name: name.to_string(), missing }),
+        Err(e) => { let _ = std::fs::remove_dir_all(&stage); Err(anyhow!("Couldn't make the copy on this Mac: {e} “{name}” is as it was.")) }
+    }
+}
+
+/// Steps 2 and 3 of `place`, on the window's thread: the original steps aside and the staged copy takes its place.
+/// If the window's project moved meanwhile, nothing moves.
+pub fn swap(orig: &mut EditDoc, st: Staged) -> Result<Placed> {
+    let Staged { stage, old_file, name, missing } = st;
+    if orig.path != old_file {
+        let _ = std::fs::remove_dir_all(&stage);
+        return Err(anyhow!("The project moved while its copy was made; the copy wasn't opened."));
+    }
+    let old_folder = old_file.parent().ok_or_else(|| anyhow!("The project has no folder."))?.to_path_buf();
+    let root = old_folder.parent().ok_or_else(|| anyhow!("The project's folder has no place to put the copy."))?.to_path_buf();
+    let old_name = old_folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let before_name = before_sharing(&name);
+    if let Err(e) = orig.flush() { let _ = std::fs::remove_dir_all(&stage); return Err(anyhow!("Couldn't save the project first: {e}")); }
 
     // 2. The original steps aside.
     let before_folder = free_dir(&root, &before_sharing(&old_name));
     let before_stem = before_folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let before_file = before_folder.join(format!("{before_stem}.togeda"));
-    let undo = |orig: &mut EditDoc, moved_file: bool| {
-        if moved_file { let _ = std::fs::rename(&before_file, before_folder.join(old_file.file_name().unwrap_or_default())); }
-        let _ = std::fs::rename(&before_folder, &old_folder);
+    // Puts the original back; if a rename fails, the window keeps the path that is really on disk and the error says
+    // where the project is.
+    let undo = |orig: &mut EditDoc, moved_file: bool| -> String {
+        let at_before = before_folder.join(old_file.file_name().unwrap_or_default());
+        if moved_file {
+            if let Err(e) = std::fs::rename(&before_file, &at_before) {
+                let _ = std::fs::remove_dir_all(&stage);
+                return format!(" Putting it back failed too ({e}): it is in “{}”.", before_file.display());
+            }
+        }
+        if let Err(e) = std::fs::rename(&before_folder, &old_folder) {
+            orig.path = at_before.clone();
+            let _ = std::fs::remove_dir_all(&stage);
+            return format!(" Putting it back failed too ({e}): it is in “{}”.", before_folder.display());
+        }
         orig.path = old_file.clone();
         orig.name = name.clone();
         let _ = std::fs::remove_dir_all(&stage);
+        " It is as it was.".into()
     };
     if let Err(e) = std::fs::rename(&old_folder, &before_folder) { let _ = std::fs::remove_dir_all(&stage); return Err(anyhow!("Couldn't rename “{name}” on this Mac: {e} It is as it was.")); }
     let moved = before_folder.join(old_file.file_name().unwrap_or_default());
-    if let Err(e) = std::fs::rename(&moved, &before_file) { undo(orig, false); return Err(anyhow!("Couldn't rename “{name}” on this Mac: {e} It is as it was.")); }
+    if let Err(e) = std::fs::rename(&moved, &before_file) { let w = undo(orig, false); return Err(anyhow!("Couldn't rename “{name}” on this Mac: {e}{w}")); }
     orig.path = before_file.clone();
     orig.name = before_name.clone();
     orig.dirty = true;
-    if let Err(e) = orig.save() { undo(orig, true); return Err(anyhow!("Couldn't rename “{name}” on this Mac: {e} It is as it was.")); }
+    if let Err(e) = orig.save() { let w = undo(orig, true); return Err(anyhow!("Couldn't rename “{name}” on this Mac: {e}{w}")); }
 
     // 3. The copy takes the project's place.
     if let Err(e) = std::fs::rename(&stage, &old_folder) {
         // The copy is complete beside it, but without its place the window can't move: put the original back.
-        undo(orig, true);
+        let w = undo(orig, true);
         orig.dirty = true;
         let _ = orig.save();
-        return Err(anyhow!("Couldn't put the copy in place: {e} “{name}” is as it was."));
+        return Err(anyhow!("Couldn't put the copy in place: {e}{w}"));
     }
     Ok(Placed { file: old_folder.join(format!("{old_name}.togeda")), folder: old_folder, before_file, before_name, missing })
 }

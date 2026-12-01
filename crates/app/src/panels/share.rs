@@ -163,7 +163,7 @@ impl ShareSheet {
     fn sign_in(&mut self, cx: &mut Context<Self>) {
         self.stage = Stage::SignedOut { waiting: true, error: None };
         self.run(cx, |client, site| async move { share::sign_in(&client, &site).await }, |this, got, cx| match got {
-            Ok(_) => { this.stage = Stage::Loading; this.load(None, cx); }
+            Ok(_) => { crate::collab::recheck(cx); this.stage = Stage::Loading; this.load(None, cx); }
             Err(e) => this.stage = Stage::SignedOut { waiting: false, error: Some(e) },
         });
         cx.notify();
@@ -202,18 +202,33 @@ impl ShareSheet {
     /// and the window moves to it. If that can't be done the sheet shows the online project and says why.
     fn move_to_copy(&mut self, online: Online, cx: &mut Context<Self>) {
         let project = self.project(cx);
-        let placed = self.doc.update(cx, |d, _| { let user = d.edit.ed.user.clone(); share_copy::place(&mut d.edit, &online.copy, &online.id, &user) });
-        match placed {
-            Ok(p) => {
-                // The online line comes first, then where things are; the shell says the rest.
-                let id = online.id.clone();
-                let noted = p.clone();
-                self.run(cx, move |client, _| async move { share_copy::note_in_app(&client, &project, &noted, &id).await }, |_, _, _| {});
-                cx.emit(ShareEvent::Moved(p, online.line()));
-            }
-            Err(e) => { self.stage = Stage::Loading; self.load(Some(format!("{} {e}", online.line())), cx); }
-        }
+        // The copy and its audio are written off the window's thread; only the renames happen on it.
+        let (file, name, plugins, user) = {
+            let d = self.doc.read(cx);
+            (d.edit.path.clone(), d.edit.name.clone(), d.edit.plugin_states().clone(), d.edit.ed.user.clone())
+        };
+        let (copy, id) = (online.copy.clone(), online.id.clone());
+        cx.spawn(async move |this, cx| {
+            let staged = cx.background_executor().spawn(async move { share_copy::stage(&file, &name, &plugins, &copy, &id, &user) }).await;
+            let _ = this.update(cx, |s, cx| {
+                let placed = staged.and_then(|st| s.doc.update(cx, |d, _| share_copy::swap(&mut d.edit, st)));
+                match placed {
+                    Ok(p) => {
+                        // The online line comes first, then where things are; the shell says the rest.
+                        let id = online.id.clone();
+                        let noted = p.clone();
+                        s.run(cx, move |client, _| async move { share_copy::note_in_app(&client, &project, &noted, &id).await }, |_, _, _| {});
+                        cx.emit(ShareEvent::Moved(p, online.line()));
+                    }
+                    Err(e) => { s.stage = Stage::Loading; s.load(Some(format!("{} {e}", online.line())), cx); }
+                }
+                cx.notify();
+            });
+        }).detach();
     }
+
+    /// Put Online is still running (the sheet may close meanwhile: the shell keeps it until it ends).
+    pub fn going(&self) -> bool { matches!(&self.stage, Stage::Local(l) if l.going.is_some()) }
 
     pub(crate) fn invite(&mut self, cx: &mut Context<Self>) {
         let Stage::Online { id, .. } = &self.stage else { return };

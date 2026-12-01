@@ -49,6 +49,9 @@ pub(super) struct Shell {
     sheet: Option<gpui::AnyView>,
     /// The export the app is rendering: set to stop it.
     export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// A Share sheet closed while Put Online runs: kept so its end still lands (the window moves to a clean copy),
+    /// and shown again by File › Share….
+    share_behind: Option<Entity<crate::panels::share::ShareSheet>>,
     /// When the project began opening, and whether the loader over the window is done.
     pub(super) opened: std::time::Instant,
     loader_done: bool,
@@ -102,7 +105,7 @@ impl Shell {
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, info, audio: None, sheet: None, export_cancel: None, opened: std::time::Instant::now(), loader_done: false }
+        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, info, audio: None, sheet: None, export_cancel: None, share_behind: None, opened: std::time::Instant::now(), loader_done: false }
     }
     /// Audio in the info bar: the Audio menu over the bar's right end, or closes it.
     fn toggle_audio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -171,11 +174,23 @@ impl Shell {
         use crate::panels::share::{ShareEvent, ShareSheet};
         let Some(doc) = self.doc.clone() else { return };
         if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
+        if let Some(v) = self.share_behind.take() {
+            if v.read(cx).going() {
+                window.focus(&v.read(cx).focus_handle().clone(), cx);
+                self.sheet = Some(v.into());
+                return cx.notify();
+            }
+        }
         let tl = self.timeline.clone();
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
         let v = cx.new(|cx| ShareSheet::new(doc, live, cx));
-        cx.subscribe_in(&v, window, |this, _, ev: &ShareEvent, window, cx| {
-            this.close_sheet(window, cx);
+        cx.subscribe_in(&v, window, |this, v, ev: &ShareEvent, window, cx| {
+            let shown = this.sheet.as_ref().is_some_and(|s| s.entity_id() == v.entity_id());
+            match ev {
+                ShareEvent::Close if v.read(cx).going() => this.share_behind = Some(v.clone()),
+                _ => if this.share_behind.as_ref().is_some_and(|b| b.entity_id() == v.entity_id()) { this.share_behind = None; },
+            }
+            if shown { this.close_sheet(window, cx); }
             if let ShareEvent::Moved(placed, online) = ev { this.moved_to_copy(placed, online, cx); }
         }).detach();
         window.focus(&v.read(cx).focus_handle().clone(), cx);
