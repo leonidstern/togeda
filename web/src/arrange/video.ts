@@ -39,7 +39,7 @@ export type PassReport = { dropped: number; behind: number; at: number };
 
 // Video files the page can try (rec 8), and code pictures (recs 14-17): what plays depends on the browser's codecs.
 const ACCEPT = { "video/*": [".mp4", ".mov", ".m4v", ".webm", ".mkv"], "image/svg+xml": [".svg"], "text/html": [".html", ".htm"] };
-const ACCEPT_INPUT = "video/*,.mp4,.mov,.m4v,.webm,.mkv,.svg,image/svg+xml,.html,.htm,text/html";
+const ACCEPT_INPUT = "video/*,.mp4,.mov,.m4v,.webm,.mkv,.svg,image/svg+xml,.html,.htm,text/html,.cut";
 /** The names Link Video… takes. */
 const VIDEO_NAME = /\.(mp4|mov|m4v|webm|mkv)$/i;
 const DB = "togeda-picture";

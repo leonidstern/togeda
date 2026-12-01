@@ -109,6 +109,21 @@ size, rate and cuts with `codePicture.ts readCode`, and a file of the same name
 updates that cut in place (the window reloads it on the same frame). The window
 plays it in a sandboxed iframe (`CodeFrame`, `public/picture-frame.js`, no network).
 
+**Agent video** (Leo 2026-12-01, "do recs" 1-5 on the video page and the After Effects list 1-7, plus diff):
+the picture can be a cut list, code kind `cut` (a `.cut` JSON text kept like .svg/.html; format and reference
+math in `arrange/cutList.ts`, `togeda schema video`). The window plays it live (`arrange/cutPlayer.ts`: one
+<video> per source from Picture/, its proxy in Picture/Proxies first through Bridge `songPicture {proxy}`,
+everything drawn on a canvas). `togeda video` (`scripts/headless/cut.ts`) edits it a shot or layer at a time
+(add, set, remove, move, layer, title, key, follow, env, file), with times in seconds, `bar 9` or `beat 33`;
+looks at it without a render (frames, sheet, strip: JPEGs drawn by the Mac; describe: words); checks it (black
+and flash frames, text off frame, small or hard to read, cuts more than a frame off the beat); diff shows the
+last edit; export renders on the Mac. The Mac side is `togeda-picture --cut <plan>` / `--proxy`
+(`bridge/src/mac/CutRender.mm`): one AVFoundation composition for the shots (crossfades as opacity ramps,
+fill/fit and zoom as transforms) with the layers drawn by Core Graphics, Core Text and Core Image over each
+frame, in Picture/Render Cache/<key>.mov per stretch (`cutList.ts segments`: a stretch per shot start, keyed
+by its shots, files, layers and envelope slice) joined without encoding again. The window and the Mac draw by
+the same rules; the browser's filters only approximate the Core Image grade, and a LUT shows only on the Mac.
+
 **Picture** (Leo 2026-11-28): `togeda picture <video>` runs `togeda-picture`
 (bridge/src/tools, Mac: AVFoundation, no other library): size, rate, start
 timecode (the timecode track), cuts found as the window's video worker finds
