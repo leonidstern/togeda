@@ -194,7 +194,8 @@ impl Timeline {
         let id = format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
         let d = pe::describe(&id, &name, size, info.duration, info.width, info.height, info.fps, info.drop_frame, info.start_frame, &user);
         let (video, rate) = (d.video.clone(), (d.rate.fps, d.rate.df));
-        let was = self.facts(cx).is_some();
+        let before = self.facts(cx).map(|f| f.video["id"].as_str().unwrap_or("").to_string());
+        let was = before.is_some();
         let Some(label) = self.write(if was { "Add New Cut" } else { "Add Video" }, cx, |e| {
             if was { e.add_video_version(&video, Some(rate)); } else { e.set_video(Some(&video), Some(rate)); }
             if was { "New cut" } else { "Video" }
@@ -202,11 +203,12 @@ impl Timeline {
         self.remount_picture(true, cx);
         let tc = frames_to_tc(info.start_frame as f64, d.rate);
         self.status(format!("{name} is the picture, {}, starting {tc}. {}", editor_core::panels::timecode::rate_label(d.rate), if label == "New cut" { "The cut before it stays in the list of cuts." } else { "Your original stays where it is; Togeda keeps a copy in the project's Picture folder." }));
-        self.find_cut_marks(dest, id, cx);
+        self.find_cut_marks(dest, id, before, cx);
     }
 
     /// The cut marks, read frame by frame off the window's thread; kept in the project as found (Undo skips them).
-    fn find_cut_marks(&mut self, path: PathBuf, id: String, cx: &mut Context<Self>) {
+    /// With an earlier cut (`earlier`'s id), the two are compared once the marks are found: Add New Cut… offers Conform.
+    fn find_cut_marks(&mut self, path: PathBuf, id: String, earlier: Option<String>, cx: &mut Context<Self>) {
         let job = cx.background_spawn(async move {
             let mut src = pm::open_source(&path).map_err(|e| e.to_string())?;
             let info = src.info().clone();
@@ -228,6 +230,7 @@ impl Timeline {
                     d.changed(cx);
                 });
                 if n > 0 { t.status(format!("Found {n} cut mark{}: Option+Shift+. goes to the next, Sections from Cut Marks makes a section at each", if n == 1 { "" } else { "s" })); }
+                if let Some(from) = earlier.filter(|_| t.facts(cx).is_some_and(|f| f.video["id"].as_str() == Some(id.as_str()))) { t.compare_cuts(Some(from), cx); }
                 cx.notify();
             });
         }).detach();

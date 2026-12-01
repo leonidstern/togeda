@@ -2,6 +2,7 @@
 //! small sheets that ask (Spot Video, Offset for You, Set Picture Timecode, pops, Delete). What each does to the project
 //! and the picture window is in `timeline_picture.rs`; here are only the questions.
 use super::*;
+use crate::panels::conform::{ConformEvent, ConformSheet};
 use crate::panels::picture_ask::{Ask, AskEvent, AskSheet};
 
 type OnAsk = Box<dyn Fn(&mut Shell, Vec<String>, Entity<AskSheet>, &mut Window, &mut Context<Shell>)>;
@@ -105,5 +106,23 @@ impl Shell {
             this.timeline.update(cx, |t, cx| t.delete_picture(cx));
             this.close_sheet(window, cx);
         }));
+    }
+
+    /// The Conform sheet: what changed between the earlier cut and this one; Conform runs it as one Undo step.
+    pub(super) fn open_conform(&mut self, report: editor_core::picture_conform::Report, window: &mut Window, cx: &mut Context<Self>) {
+        let v = cx.new(|cx| ConformSheet::new(report, cx));
+        cx.subscribe_in(&v, window, |this, v, ev: &ConformEvent, window, cx| match ev {
+            ConformEvent::Close => this.close_sheet(window, cx),
+            ConformEvent::Conform => {
+                let r = v.read(cx).report().clone();
+                match this.timeline.update(cx, |t, cx| t.conform_now(&r, cx)) {
+                    Ok(()) => this.close_sheet(window, cx),
+                    Err(e) => v.update(cx, |s, cx| s.fail(e, cx)),
+                }
+            }
+        }).detach();
+        window.focus(&v.read(cx).focus_handle(cx), cx);
+        self.set_sheet(v.into(), cx);
+        cx.notify();
     }
 }
