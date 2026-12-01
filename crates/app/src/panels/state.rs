@@ -23,6 +23,8 @@ pub enum DocEvent {
     ClipsSelected,
     /// A panel asks the timeline to show a place (a section, a comment's bars), in ticks.
     Show { tick: f64 },
+    /// A pinned message in the Chat (or Next Comment) asks the timeline to open that comment's card on its pin.
+    OpenPin(String),
     /// A menu's Add Comment… or Ask Agent…: the Chat's box takes the keyboard for `Doc::draft`.
     Compose,
 }

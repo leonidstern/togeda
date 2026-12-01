@@ -96,6 +96,44 @@ pub fn chat(song: &Song, threads: &[Thread], me: &str) -> Vec<Msg> {
     v
 }
 
+/// One message as the Chat and a pin's card draw it: who, the words (quoting what it answers), where and when.
+pub fn message(id: impl Into<gpui::ElementId>, m: &Msg) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .gap(theme::sp(0.5))
+        .max_w(theme::sp(65.))
+        .when(m.mine, |d| d.self_end())
+        .when(!m.mine, |d| d.self_start())
+        .when(!m.mine, |d| d.child(div().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(author_name(&m.author))))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme::sp(1.))
+                .px(theme::sp(2.))
+                .py(theme::sp(1.5))
+                .rounded(px(theme::R2))
+                .bg(theme::c(theme::FILL_2))
+                .when(m.resolved, |d| d.opacity(0.6))
+                .when_some(m.quote.clone(), |d, q| {
+                    d.child(div().pl(theme::sp(1.5)).border_l_1().border_color(theme::c(theme::FILL_4)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(q))
+                })
+                .child(div().text_size(px(theme::T_BASE)).child(m.body.clone())),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(theme::sp(1.5))
+                .text_size(px(theme::T_XS))
+                .text_color(theme::c(theme::FG_3))
+                .when_some(m.place.clone(), |d, p| d.child(p))
+                .child(super::ago(m.at, super::now_ms()))
+                .when(m.resolved, |d| d.child("Resolved")),
+        )
+}
+
 pub struct SidePanel {
     doc: Entity<Doc>,
     kind: Kind,
@@ -191,44 +229,10 @@ impl SidePanel {
             .children(edits.into_iter().map(|e| self.edit_card(e, cx)).collect::<Vec<_>>())
             .children(msgs.into_iter().enumerate().map(move |(i, m)| {
                 let doc = doc.clone();
-                let tick = m.tick;
-                div()
-                    .id(i)
-                    .flex()
-                    .flex_col()
-                    .gap(theme::sp(0.5))
-                    .max_w(theme::sp(65.))
-                    .when(m.mine, |d| d.self_end())
-                    .when(!m.mine, |d| d.self_start())
-                    .when(!m.mine, |d| d.child(div().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(author_name(&m.author))))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(theme::sp(1.))
-                            .px(theme::sp(2.))
-                            .py(theme::sp(1.5))
-                            .rounded(px(theme::R2))
-                            .bg(theme::c(if m.mine { theme::FILL_2 } else { theme::FILL_2 }))
-                            .when(m.resolved, |d| d.opacity(0.6))
-                            .when_some(m.quote.clone(), |d, q| {
-                                d.child(div().pl(theme::sp(1.5)).border_l_1().border_color(theme::c(theme::FILL_4)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(q))
-                            })
-                            .child(div().text_size(px(theme::T_BASE)).child(m.body.clone())),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(theme::sp(1.5))
-                            .text_size(px(theme::T_XS))
-                            .text_color(theme::c(theme::FG_3))
-                            .when_some(m.place.clone(), |d, p| d.child(p))
-                            .child(super::ago(m.at, super::now_ms()))
-                            .when(m.resolved, |d| d.child("Resolved")),
-                    )
-                    .when_some(tick, |d, t| {
-                        d.on_click(move |_, _, cx| doc.update(cx, |_, cx| cx.emit(super::DocEvent::Show { tick: t })))
-                    })
+                let thread = m.thread.clone();
+                let pinned = m.tick.is_some();
+                // A pinned message opens its pin's card on the timeline (and the view goes there).
+                message(i, &m).when(pinned, |d| d.on_click(move |_, _, cx| doc.update(cx, |_, cx| cx.emit(super::DocEvent::OpenPin(thread.clone())))))
             }))
             .into_any_element()
     }

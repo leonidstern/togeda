@@ -72,6 +72,9 @@ actions!(
         /// Option+Shift+. and ,: the picture's next and previous cut mark.
         NextCut,
         PreviousCut,
+        /// Control+Option+. and ,: the next and previous comment's place (its bars selected, stopped, its card open).
+        NextComment,
+        PreviousComment,
         /// File › Export…: the Export sheet (a mix or stems rendered by the app into Bounced Files).
         Export,
         /// File › Project Settings…: the Start Timecode and frame rate.
@@ -174,6 +177,9 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Set Loop End", menu: "Transport", place: Place::Timeline, keys: same(&["o"]), action: || Box::new(SetLoopEnd), line: false },
     Command { name: "Next Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-."]), action: || Box::new(NextCut), line: true },
     Command { name: "Previous Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-,"]), action: || Box::new(PreviousCut), line: false },
+    // Pro Tools' memory-location recall (Leo 2026-10-29): Control+Option on a Mac, the same in every key set.
+    Command { name: "Go to Next Comment", menu: "Transport", place: Place::Editor, keys: same(&["ctrl-alt-."]), action: || Box::new(NextComment), line: true },
+    Command { name: "Go to Previous Comment", menu: "Transport", place: Place::Editor, keys: same(&["ctrl-alt-,"]), action: || Box::new(PreviousComment), line: false },
     // No key (web: Edit, keys []): the mix of the selected time, else the whole project, measured by the app.
     Command { name: "Measure Loudness…", menu: "Edit", place: Place::Editor, keys: same(&[]), action: || Box::new(MeasureLoudness), line: false },
 ];
