@@ -6,7 +6,7 @@ use gpui::{
     point, px, quad, size, transparent_black, BorderStyle,
 };
 use gpui_timeline::kit::theme::{self, T_BASE, T_SM, T_XS};
-use gpui_timeline::lanes;
+use gpui_timeline::{lanes, samples};
 use gpui_timeline::edit::{name_head, NAME_H, NAME_LINE};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -154,12 +154,15 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 if c.start_beats > right {
                     break;
                 }
-                let x0 = x_of(c.start_beats) + 1.0;
-                let cw = (c.len_beats * v.ppb) as f32 - 1.0;
-                if cw < 0.5 || x0 + cw < ax {
+                // Deep in, a clip can be millions of px wide: its edges are found and kept near the screen in f64
+                // (an f32 that far out is pixels off), and what's inside it is placed from beats in f64 too.
+                let ex = |beat: f64| ax as f64 + (beat - left) * v.ppb;
+                let (e0, e1) = (ex(c.start_beats) + 1.0, ex(c.start_beats + c.len_beats));
+                if e1 - e0 < 0.5 || e1 < ax as f64 {
                     continue;
                 }
-                paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, cw, TRACK_H - 2.0, ax, aw, ppb, v.ppb, left, window, cx);
+                let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
+                paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, x1 - x0, TRACK_H - 2.0, ax, aw, v.ppb, left, window, cx);
             }
         }
         // Tracks a launched clip plays over: their arrangement clips grey out until Back to Arrangement.
@@ -209,6 +212,10 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 text(window, cx, &format!("{}", (b / BEATS_PER_BAR) as i64 + 1), x + 4.0, oy + RULER_H - 20.0, T_XS, hex(theme::RULER_TEXT));
             }
             b += step;
+        }
+        // The picture's cut marks (canvas.ts "Cut marks"): yellow lines down the ruler.
+        for &c in ov.cuts.iter().filter(|c| **c >= left && **c <= right) {
+            window.paint_quad(fill(rect(x_of(c).round() - 1.0, oy, 2.0, RULER_H - 1.0), hex(theme::WARNING)));
         }
         let px_ = x_of(v.playhead);
         window.paint_quad(fill(rect(px_ - 3.0, oy + RULER_H - 6.0, 7.0, 5.0), hex(theme::FG)));
@@ -387,7 +394,6 @@ fn paint_clip(
     ch: f32,
     ax: f32,
     aw: f32,
-    ppb: f32,
     ppb64: f64,
     left: f64,
     window: &mut Window,
@@ -442,29 +448,51 @@ fn paint_clip(
             let top = mid - rh * rows * 0.5;
             let bright = mix(color, theme::WHITE.rgb, if is_dark(color) { 0.45 } else { 0.15 }); // midiNote
             for &(p, s, l) in &c.notes {
-                let nx = x0 + (s * ppb64) as f32;
-                let nw = ((l * ppb64) as f32).max(1.0);
-                if nx + nw < vx0 || nx > vx1 {
+                // Both ends in f64, kept near the screen before they become f32 (deep in, a note can be huge).
+                let n0 = ax as f64 + (c.start_beats + s - left) * ppb64;
+                let n1 = n0 + (l * ppb64).max(1.0);
+                if n1 < vx0 as f64 || n0 > vx1 as f64 {
                     continue;
                 }
+                let (nx, nr) = (n0.max(vx0 as f64 - 8.0) as f32, n1.min(vx1 as f64 + 8.0) as f32);
                 let ny = top + (hi - p) as f32 * rh;
-                window.paint_quad(fill(rect(nx, ny, nw, rh.max(1.0) - 0.5), bright));
+                window.paint_quad(fill(rect(nx, ny, (nr - nx).max(1.0), rh.max(1.0) - 0.5), bright));
             }
             return;
         }
-        // Audio: columns every 2 px (more for very wide clips), real peaks if we have them.
+        // Audio: columns every 2 px from the peaks; deep in (past the finest peak), every px from the samples.
+        let beat0 = left + (vx0 - ax) as f64 / ppb64 - c.start_beats; // beats from the clip's start, in f64
+        let amp = bh * 0.5 - 2.0;
+        let real = c.hash.as_ref().and_then(|h| peaks.get(h).map(|pk| (h, pk)));
+        if let Some((h, pk)) = real {
+            let fpb = pk.rate as f64 * 60.0 / data.project.bpm;
+            let fpp = fpb / ppb64;
+            let f0 = (beat0 + data.offsets.get(&c.id).copied().unwrap_or(0.0)) * fpb;
+            let finest = pk.levels.last().map_or(64, |l| l.frames_per_peak);
+            if samples::deep(fpp, finest) {
+                // A column a device pixel (two a point on Retina), so the curve's steps are half as wide.
+                let dpr = window.scale_factor().max(1.0);
+                let (n, fpd) = (((vx1 - vx0) * dpr).ceil() as usize + 1, fpp / dpr as f64);
+                let (a, b) = (f0.floor() as i64 - samples::TAPS - 1, (f0 + n as f64 * fpd).ceil() as i64 + samples::TAPS + 1);
+                let got = data.samples.lock().unwrap().range(h, a, b);
+                if let Some((off, d)) = got {
+                    let cols = samples::columns(&d, off, f0, fpd, n);
+                    paint_samples(window, &cols, vx0, 1.0 / dpr, mid, amp, samples::curve(fpd), color, dark);
+                    return;
+                }
+                // Not here yet: the finest peaks, stretched, until they are.
+            }
+        }
         let step = 2.0f32;
         let ncols = (((vx1 - vx0) / step).ceil() as usize).max(1);
-        let beat0 = (vx0 - x0) as f64 / ppb64; // beats from the clip's start
-        let real = c.hash.as_ref().and_then(|h| peaks.get(h)).map(|pk| {
+        let cols = real.map(|(_, pk)| {
             let fpb = pk.rate as f64 * 60.0 / data.project.bpm;
             let skip = data.offsets.get(&c.id).copied().unwrap_or(0.0);
-            pk.columns(((beat0 + skip) * fpb) as u64, fpb / ppb64 * step as f64, ncols)
+            pk.columns(((beat0 + skip) * fpb).max(0.0) as u64, fpb / ppb64 * step as f64, ncols)
         });
         let seed = fnv(&c.id);
-        let amp = bh * 0.5 - 2.0;
         for k in 0..ncols {
-            let (mn, mx) = match &real {
+            let (mn, mx) = match &cols {
                 Some(cols) => cols[k],
                 None if !data.synth => (-0.02, 0.02), // a sound the app doesn't have (yet): a flat line
                 None => synth_col(seed, beat0 + (k as f64 * step as f64) / ppb64),
@@ -474,6 +502,57 @@ fn paint_clip(
             let bot = mid - mn * amp;
             window.paint_quad(fill(rect(x, top, step - 0.5, (bot - top).max(1.0)), dark));
         }
-        let _ = (ppb, left);
     });
+}
+
+/// A deep-zoomed waveform, a column every `step` px from `x`, every shape one antialiased path (quads aren't):
+/// the curve the samples make, filled to the center line under it, while a device pixel holds under a few samples;
+/// past that the band from each column's lowest to highest sample, over the same fill to the center line.
+#[allow(clippy::too_many_arguments)]
+fn paint_samples(window: &mut Window, cols: &[Option<(f32, f32)>], x: f32, step: f32, mid: f32, amp: f32, curve: bool, color: u32, dark: Hsla) {
+    let y = |v: f32| mid - v.clamp(-1.0, 1.0) * amp;
+    let under = mix(color, theme::EDGE.rgb, 0.3);
+    let pt = |k: usize, py: f32| point(px(x + k as f32 * step), px(py));
+    // Runs of columns with samples (none outside the file).
+    let mut runs: Vec<(usize, usize)> = vec![];
+    for (k, c) in cols.iter().enumerate() {
+        match (c, runs.last_mut()) {
+            (Some(_), Some(r)) if r.1 == k => r.1 = k + 1,
+            (Some(_), _) => runs.push((k, k + 1)),
+            _ => {}
+        }
+    }
+    for (a, b) in runs {
+        let run = || (a..b).map(|k| (k, cols[k].unwrap()));
+        // The fill: along the top (the curve, or the highs kept at or above the center), back along the bottom.
+        let mut f = gpui::PathBuilder::fill();
+        let (top, bot): (Vec<_>, Vec<_>) = if curve {
+            (run().map(|(k, (v, _))| pt(k, y(v))).collect(), vec![pt(b - 1, mid), pt(a, mid)])
+        } else {
+            (run().map(|(k, (_, hi))| pt(k, y(hi).min(mid))).collect(), run().rev().map(|(k, (lo, _))| pt(k, y(lo).max(mid))).collect())
+        };
+        for (i, p) in top.iter().chain(bot.iter()).enumerate() {
+            if i == 0 { f.move_to(*p) } else { f.line_to(*p) }
+        }
+        f.close();
+        if let Ok(p) = f.build() { window.paint_path(p, under); }
+        if curve {
+            let mut line = gpui::PathBuilder::stroke(px(theme::LINE_W));
+            for (i, (k, (v, _))) in run().enumerate() {
+                if i == 0 { line.move_to(pt(k, y(v))) } else { line.line_to(pt(k, y(v))) }
+            }
+            if let Ok(p) = line.build() { window.paint_path(p, dark); }
+        } else {
+            // The band: along the highs, back along the lows, at least a line wide.
+            let half = theme::LINE_W * 0.5;
+            let mut band = gpui::PathBuilder::fill();
+            let fwd = run().map(|(k, (lo, hi))| pt(k, y(hi).min((y(hi) + y(lo)) * 0.5 - half)));
+            let back = run().rev().map(|(k, (lo, hi))| pt(k, y(lo).max((y(hi) + y(lo)) * 0.5 + half)));
+            for (i, p) in fwd.chain(back).enumerate() {
+                if i == 0 { band.move_to(p) } else { band.line_to(p) }
+            }
+            band.close();
+            if let Ok(p) = band.build() { window.paint_path(p, dark); }
+        }
+    }
 }

@@ -27,6 +27,7 @@ fn edit_bench(path: PathBuf, edits: usize) {
     let rss_open = rss_mb();
     let ids: Vec<String> = ed.song().clips.iter().map(|c| c.id.clone()).collect();
     let (rss_read, peak_read) = (rss_mb(), peak_rss_mb());
+    if ids.is_empty() || edits == 0 { eprintln!("bench --edit needs a project with a clip and at least one edit"); std::process::exit(2); }
     let out = std::env::temp_dir().join(format!("togeda-bench-{}.togeda", std::process::id()));
     let (mut write, mut read, mut view, mut save, mut all) = (vec![], vec![], vec![], vec![], vec![]);
     for i in 0..edits {

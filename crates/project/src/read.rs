@@ -37,9 +37,8 @@ pub const KNOWN_ROOTS: &[&str] = &["meta", "clips", "structure", "markers", "fil
 fn extra_of(d: &V, keys: &[&str], prefixes: &[&str]) -> Extra {
     let mut out = Map::new();
     if let V::Map(m) = d {
-        let mut ks: Vec<(&String, &V)> = m.iter().collect();
-        ks.sort_by(|a, b| a.0.cmp(b.0));
-        for (k, v) in ks {
+        // `Map` is a BTreeMap (no `preserve_order`), so insertion order never matters.
+        for (k, v) in m.iter() {
             if keys.contains(&k.as_str()) || prefixes.iter().any(|p| k.starts_with(p)) { continue; }
             out.insert(k.clone(), json(v));
         }

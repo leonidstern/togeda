@@ -70,6 +70,43 @@ never need Swift. Sparkle is loaded at run time by `Updates.swift`.
 decodes on its own thread, and a fake source for tests. Cut lists (the picture made of code) play and render in
 `bridge/src/mac/CutRender.mm`, in the engine.
 
+In the editor (`crates/app/src/picture.rs`, `picture_mount.rs`), as the guide's [picture chapter](../guide/04-picture.md):
+
+- **Picture** in the info bar shows it over the timeline: the frame under the playhead, the timecode chip, and a bar
+  over it with **Pin** and the 2-pop line.
+- **Cut marks**: the project's `videoCuts` (found once by the app, shared) are 2 px yellow (`warning`) lines down the
+  ruler. With Snap on, a dragged clip's start or end, or a trimmed edge, lands on a cut within 8 px (`edit::MARK_PX`)
+  before the grid. **Option+Shift+.** and **Option+Shift+,** go to the next or previous cut, and to the picture's first
+  and last frames (`picture_mount::stops`).
+- **2-pop**: with head pops (`videoPops`), opening the picture and a click on its line check the head pop against the
+  leader's flash (`check_pop`: a reader of its own, off the main thread, about 50 frames around the pop; the flash
+  finder is `conform.ts` `findFlash` on 16 x 9 brightness prints). The line says in sync, or how many frames early or
+  late and where the flash is. Adding the pops (a WAV on a Pops track) is still the web's.
+- **Pins**: **Pin**, then a click on a spot or a drag over a box, then the comment (Enter or **Comment**; Esc or
+  **Cancel** drops it). It's a time comment at the playhead with the `spot` piece, as `collab.ts` `commentOnPicture`
+  writes it. Pins show on their frame, numbered as in the Chat, a dot while playing; drag your own to move it
+  (`Editor::move_spot`: only the author, as the relay allows). Pins are read again only when the doc changes. Not here
+  yet: sizing a box from its edges, the faded pin through the rest of its shot, and opening a pin's card from it.
+
+## Waveforms and deep zoom
+
+The timeline zooms in as far as the web's (`clampZoom`): 16 px a sample at 48 kHz, or 4000 px a bar when that is
+deeper (`samples::max_ppb`). Its waveforms come from each file's peaks (`project::Peaks`, finest 64 frames a peak)
+until a pixel covers less than half the finest peak; then they come from the file's own samples, read from the app's
+media store (`Media::pcm`) in chunks of 65,536 frames for the part on screen (`crates/app/src/samples.rs`, the
+newest 64 chunks kept). A frame asks for what it lacks and draws the peaks stretched meanwhile; the window fetches
+after the frame and redraws as each chunk arrives. A pixel with a sample or more draws its lowest to highest sample;
+past that, the curve the samples play (Lanczos-windowed sinc, as canvas.ts `sampleAt`) filled to the center line.
+Deep in, a clip can be millions of pixels wide: the painter draws only its part near the screen and places what's
+inside it from beats in f64.
+
+## The info bar
+
+`crates/app/src/info.rs` is the web's info bar (InfoBar.tsx, info.ts): an `Info` global holds the words, and the bar,
+its own view, redraws only when they change. The timeline writes what the pointer is over (`Over`, `words`) and the
+drag in progress (`drag_words`) on each pointer move; a control gets words with `info::tip(element, words)`, the
+web's `data-info`. Positions read as bar.beat.sixteenth through the tempo map (`crates/app/src/timefmt.rs`).
+
 ## Design tokens
 
 `design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into
