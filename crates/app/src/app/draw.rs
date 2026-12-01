@@ -512,6 +512,10 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let w = text_width(window, txt, T_XS);
             text(window, cx, txt, ox + r.0 + (r.2 - w) / 2.0, y + r.1 + 2.0, T_XS, hex(if on { theme::WHITE } else { theme::FG }));
         }
+        // Main's loudness (MainChecks.tsx Loudness): short-term and integrated LUFS and the true peak, red above -1.
+        if let Some(l) = ov.loud {
+            text(window, cx, &editor_core::audio::loud_line(l), ox + 12.0, y + main_h - 18.0, T_XS, hex(if l[3] > -1.0 { theme::DANGER } else { theme::FG_2 }));
+        }
         // Its automation: the lane's picker, and the lanes in their own rows under it (name, Read, Off, Hide).
         if let Some(r) = ov.lanes.row(lanes::geo::MAIN) { lanes::paint::picker(window, cx, r, ox, y); }
         for r in ov.lanes.rows.iter().filter(|r| r.ti == lanes::geo::MAIN && r.own.is_some()) {

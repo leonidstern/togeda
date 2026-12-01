@@ -17,6 +17,7 @@ pub mod detail;
 pub mod loader;
 pub mod offers;
 pub mod looping;
+pub mod menu_verbs;
 pub mod midi;
 pub mod midimap;
 pub mod midimap_targets;

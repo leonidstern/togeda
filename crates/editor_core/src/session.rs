@@ -234,6 +234,8 @@ pub struct Live {
     pub frames: Mutex<HashMap<String, f64>>,
     /// Newest peaks of the tracks, then Main (linear 0..1), and what the app said went wrong.
     pub meters: Arc<Mutex<Vec<f64>>>,
+    /// Main's loudness while it plays: momentary, short-term and integrated LUFS, true peak dBTP (-inf before any).
+    pub loud: Arc<Mutex<[f64; 4]>>,
     pub errors: Arc<Mutex<Vec<String>>>,
     /// Input pairs of the app's audio interface (`hwStatus`), for the Input menu.
     pub interface_pairs: Arc<std::sync::atomic::AtomicU32>,
@@ -348,6 +350,8 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     let last = Arc::new(Mutex::new(Some(input)));
 
     let meters = Arc::new(Mutex::new(vec![]));
+    let loud = Arc::new(Mutex::new([f64::NEG_INFINITY; 4]));
+    let lo2 = loud.clone();
     let errors = Arc::new(Mutex::new(vec![]));
     let mut rx = client.events();
     let interface_pairs = Arc::new(std::sync::atomic::AtomicU32::new(0));
@@ -373,7 +377,10 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
             let asks = w2.lock().unwrap().take(&msg);
             for m in asks { let _ = cl2.send(&m); }
             match msg {
-                ServerMsg::NativeState { peaks, .. } => *m2.lock().unwrap() = peaks,
+                ServerMsg::NativeState { peaks, loud, .. } => {
+                    *m2.lock().unwrap() = peaks;
+                    if let Some(l) = loud { let mut g = lo2.lock().unwrap(); for (i, v) in l.iter().take(4).enumerate() { g[i] = v.unwrap_or(f64::NEG_INFINITY); } }
+                }
                 // A controller played: kept where it was heard (the playhead less how long ago the app got it).
                 ServerMsg::Midi { ev, age } => {
                     let (now, t) = (crate::midi::now_ms(), cl2.transport());
@@ -439,6 +446,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         snapshot_bytes: built.bytes.len(),
         frames: Mutex::new(frames),
         meters,
+        loud,
         errors,
         interface_pairs,
         plugins,
@@ -619,6 +627,8 @@ impl Live {
         Ok(n)
     }
     /// Mono (bridge `nativeMono`): the engine folds Main to mono; only this person hears it.
+    /// Input Monitoring (main.tsx `syncMonitor`): the armed track's interface pair into Main at its fader (track -1: off).
+    pub fn set_monitor(&self, track: i64, pair: i64) -> Result<()> { self.client.send(&applink::msg::ClientMsg::NativeMonitor { track, pair })?; Ok(()) }
     pub fn set_mono(&self, on: bool) -> Result<()> { self.client.send(&applink::msg::ClientMsg::NativeMono { on })?; Ok(()) }
     /// Bypass All Plug-ins (main.tsx `linkFor`): the snapshot goes out again with no plug-in links, or with them.
     pub fn set_bypass(&self, on: bool) -> Result<()> {
@@ -665,6 +675,10 @@ impl Live {
         });
     }
     /// Plug-ins: look for new ones (the list follows as each format is done).
+    /// Main's loudness now: [momentary, short-term, integrated, true peak].
+    pub fn loudness(&self) -> [f64; 4] { *self.loud.lock().unwrap() }
+    /// Starts integrated loudness and the true peak again (a click on the readout).
+    pub fn loud_reset(&self) { let _ = self.client.send(&applink::msg::ClientMsg::NativeLoudReset); }
     pub fn rescan(&self) { let _ = self.client.send(&applink::msg::ClientMsg::Scan); }
     /// A MIDI controller used (`input`) or given feedback, or not.
     pub fn midi_set(&self, port: &str, input: bool, on: bool) {

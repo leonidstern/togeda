@@ -718,6 +718,8 @@ pub enum ClientMsg {
     ExportReveal { token: String, folder: bool },
     NativeFocus { tracks: Vec<String> },
     NativeMono { on: bool },
+    /// Input monitoring: interface input pair `pair` plays into Main at track `track`'s fader; track -1 is off.
+    NativeMonitor { track: i64, pair: i64 },
     NativeLoudReset,
 }
 

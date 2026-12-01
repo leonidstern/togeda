@@ -144,7 +144,7 @@ impl Mix {
 
     /// Record Enable: `id` armed (the one before lets go), or none.
     pub fn set_armed(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        if self.armed != id { self.armed = id; cx.notify(); }
+        if self.armed != id { self.armed = id; cx.emit(MixEvent::Checks); cx.notify(); }
     }
 
     /// Mono: hear Main as L+R / 2, to check the mix. Only I hear it.

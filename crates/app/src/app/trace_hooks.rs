@@ -50,7 +50,12 @@ macro_rules! every_action {
     TimebaseBars, TimebaseTime, ProtectTrack, MakeInactive, DuplicateTrack, DeleteTrack, NewAudioTrack,
     CommitTrack, SendFeedback, CloseTab, ReopenClosedTab, NextTab, PreviousTab,
     GroupTracks, RestoreNextSelection, RestoreSelection, SelectNextClip, SelectPreviousClip, ShorterSelectedTracks,
-    ShorterTracks, TallerSelectedTracks, TallerTracks, UngroupTracks
+    ShorterTracks, TallerSelectedTracks, TallerTracks, UngroupTracks,
+    PasteAndFill, ShuffleDelete, InsertSilenceHere, CloseGaps, SelectAfterInsertLine, MoveClipStartToPlayhead,
+    MoveClipEndToPlayhead, SaveAsMidiFile, DuplicateAsAlias, LinkAsAliases, UnlinkAlias, MuteTrack, SoloTrack, SoloSafe,
+    FindTrack, MoveTracksUp, MoveTracksDown, AllTracksBars, AllTracksTime, TrackHeightStandard, ShowComments, ShowNotes,
+    ShowVersionHistory, ShowUndoHistory, AddSection, PreviousSection, NextSection, Buffer64, Buffer128, Buffer256,
+    Buffer512, Buffer1024, Buffer2048, RescanPlugins, InfoBarHelp
         )
     };
 }
