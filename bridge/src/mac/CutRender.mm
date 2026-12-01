@@ -921,13 +921,14 @@ CIImage* gpuFinish(CIImage* im, const std::vector<CutFx>& fx, CIImage* src, doub
     const CGRect frame = CGRectMake(0, 0, W, H);
     for (const CutFx& f : fx) {
         if (f.kind == "grade" && f.temperature != 0) {
-            // As Core Graphics does it: the opaque color soft-lit over the picture, then that mixed in at the amount
-            // (a see-through color in CISoftLightBlendMode came out much weaker).
+            // As Core Graphics draws it: soft light of the color S over the picture B, (1−2S)·B² + 2S·B, mixed in at a,
+            // per channel B·(1 − a + 2aS) + a(1 − 2S)·B², one polynomial (CISoftLightBlendMode came out dark).
             const double a = std::min(1.0, std::fabs(f.temperature) * 0.5 * alpha);
-            CIColor* c = f.temperature > 0 ? [CIColor colorWithRed:1 green:0x8a / 255.0 blue:0] : [CIColor colorWithRed:0 green:0x70 / 255.0 blue:1];
-            CIImage* tint = [[CIImage imageWithColor:c] imageByCroppingToRect:frame];
-            CIImage* lit = [[tint imageByApplyingFilter:@"CISoftLightBlendMode" withInputParameters:@{kCIInputBackgroundImageKey : im}] imageByCroppingToRect:frame];
-            im = [fade(lit, a) imageByApplyingFilter:@"CISourceOverCompositing" withInputParameters:@{kCIInputBackgroundImageKey : im}];
+            const double S[3] = {f.temperature > 0 ? 1.0 : 0.0, f.temperature > 0 ? 0x8a / 255.0 : 0x70 / 255.0, f.temperature > 0 ? 0.0 : 1.0};
+            auto co = [&](int c) { return [CIVector vectorWithX:0 Y:1 - a + 2 * a * S[c] Z:a * (1 - 2 * S[c]) W:0]; };
+            im = [im imageByApplyingFilter:@"CIColorPolynomial" withInputParameters:@{
+                @"inputRedCoefficients" : co(0), @"inputGreenCoefficients" : co(1), @"inputBlueCoefficients" : co(2),
+                @"inputAlphaCoefficients" : [CIVector vectorWithX:0 Y:1 Z:0 W:0]}];
         } else if (f.kind == "vignette") {
             const double r = std::hypot(W, H) / 2, a = std::min(1.0, std::isnan(f.amount) ? 0.6 : f.amount) * alpha;
             CIImage* v = [[CIFilter filterWithName:@"CIRadialGradient" withInputParameters:@{
