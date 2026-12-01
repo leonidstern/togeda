@@ -144,7 +144,8 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
         let Some(x) = x.cloned() else {
             bail!("{w}: no sound \"{want}\"; {}", if l.is_empty() { "none offered".to_string() } else { l.iter().enumerate().map(|(i, y)| format!("{} {}", i + 1, y["name"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(", ") });
         };
-        let Place::Clip(id) = &place else { return Err(nope("keeping a plug-in's settings")) };
+        if let Place::Fx { track, key } = &place { return keep_fx(o, &w, track, key, &x, &sg); }
+        let Place::Clip(id) = &place else { return Err(nope("keeping a sound")) };
         let c = clip_of(&sg, id).ok_or_else(|| anyhow!("{w} couldn't go in"))?;
         let Some(b) = x["b"].as_str() else { bail!("{w}: {} couldn't go in", x["name"].as_str().unwrap_or("")) };
         // offers.ts clipAudioFor: trims since carry over, in the option's own frames
@@ -201,7 +202,7 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
     match &place {
         Place::Fx { .. } => {
             if a.pos.len() > 1 { bail!("{w} is a plug-in: offer its settings with --patch, --preset, --state or --now, not files"); }
-            if !flags.is_empty() { return Err(nope("offering a plug-in's settings (--patch, --preset, --state, --now)")); }
+            fx_options(o, &place, &flags, a, &mut made, &mut add)?;
         }
         Place::Clip(id) => {
             if flags.iter().any(|(k, _)| k != "cut") { bail!("{w} takes audio: files, freesound:<id> or --cut <file>@<from>-<to>"); }
@@ -279,6 +280,72 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
     let mut out = vec![shown(&song(o), &place), "  Nothing heard changed: the person steps through them with ‹ › while playing and keeps one.".to_string()];
     if is_fx { out.push("  In the plug-in card's sound line, Claude list.".to_string()); }
     text(out.join("\n"))
+}
+
+/// offers.ts useOffer for a plug-in: its settings from the option (inline or by hash in the file) into the slot.
+fn keep_fx(o: &mut Open, w: &str, track: &str, key: &str, x: &Value, sg: &Song) -> Result<Out> {
+    let name = x["name"].as_str().unwrap_or("");
+    let slot = all_tracks(sg).into_iter().find(|t| t.id == track).or(sg.main.as_ref().filter(|m| m.id == track)).and_then(|t| t.fx.iter().find(|f| f.key == key)).cloned().ok_or_else(|| anyhow!("{w}: {name} couldn't go in"))?;
+    let state = x["st"].as_str().map(String::from).or_else(|| x["sh"].as_str().and_then(|h| o.plugins.get(h)).map(|b| String::from_utf8_lossy(b).to_string()));
+    let Some(state) = state else { bail!("{name}: its settings aren't in this project file") };
+    let params: Vec<togeda_project::edit::FxParam> = slot.info.as_ref().and_then(Value::as_array).map(|l| l.iter().map(|i| {
+        let id = i["id"].as_str().unwrap_or("").to_string();
+        let v = x["p"][&id].as_f64().or_else(|| slot.params.get(&id).copied()).unwrap_or(0.0);
+        togeda_project::edit::FxParam { name: i["name"].as_str().unwrap_or("").into(), unit: i["unit"].as_str().unwrap_or("").into(), text: i["text"].as_str().unwrap_or("").into(), steps: i["steps"].as_i64().unwrap_or(0), v, id }
+    }).collect()).unwrap_or_default();
+    o.ed.set_surfed(track, key, &json!({"id": null, "name": name, "by": o.ed.user.clone(), "factory": true, "base": null, "folder": PLUGIN_FOLDER}));
+    o.ed.set_fx_state(track, key, &slot.plugin, &state, &params);
+    o.ed.commit();
+    text(format!("{w}: {name} plays now"))
+}
+
+/// `--now`, `--state`, `--patch` and `--preset` for a plug-in, in the order given: each is kept as a stored setting.
+fn fx_options(o: &mut Open, place: &Place, flags: &[(String, Option<String>)], a: &Args, made: &mut Vec<Value>, add: &mut dyn FnMut(&mut Vec<Value>, Map<String, Value>, &str)) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let Place::Fx { track, key } = place else { return Ok(()) };
+    let get = |o: &Open| { let sg = song(o); all_tracks(&sg).into_iter().find(|t| t.id == *track).or(sg.main.as_ref().filter(|m| m.id == *track)).and_then(|t| t.fx.iter().find(|f| f.key == *key)).cloned() };
+    let s0 = get(o).ok_or_else(|| anyhow!("no plug-in"))?;
+    let tname = { let sg = song(o); all_tracks(&sg).into_iter().find(|t| t.id == *track).or(sg.main.as_ref().filter(|m| m.id == *track)).map(|t| t.name.clone()).unwrap_or_default() };
+    let mut keep = |o: &mut Open, b64: String, params: Value, name: &str| {
+        let sh = hex(&Sha256::digest(crate::host::b64_decode(&b64).unwrap_or_default()));
+        o.plugins.insert(sh.clone(), b64.into_bytes());
+        o.parts_changed = true;
+        let mut m = Map::new();
+        m.insert("name".into(), json!(name));
+        m.insert("sh".into(), json!(sh));
+        m.insert("p".into(), params);
+        add(made, m, name);
+    };
+    let params_of = |s: &togeda_project::types::FxSlot| Value::Object(s.params.iter().map(|(k, v)| (k.clone(), json!(v))).collect());
+    for (k, v) in flags {
+        let v = v.clone().unwrap_or_else(|| "true".into());
+        match k.as_str() {
+            "now" => {
+                let Some(st) = crate::ops_fx::stored_state(o, &s0) else { bail!("{} has no settings saved yet to offer (load it in the app, or fx … show)", s0.name) };
+                let name = crate::ops_fx::preset_name(Some(&st)).or_else(|| s0.preset.as_ref().and_then(|p| p["name"].as_str().map(String::from))).unwrap_or_else(|| "As it plays now".into());
+                keep(o, st, params_of(&s0), &name);
+            }
+            "state" => {
+                let p = crate::ops_midi::home(&v);
+                let raw = std::fs::read(&p).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow!("ENOENT: no such file or directory, open '{}'", p.display()) } else { anyhow!("{}: {e}", p.display()) })?;
+                let t = String::from_utf8_lossy(&raw).trim().to_string();
+                let b64 = if t.len() > 16 && t.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=') || c.is_ascii_whitespace()) { t.split_whitespace().collect::<String>() } else { crate::host::base64(&raw) };
+                let name = basename(&p); let name = strip_ext(&name);
+                keep(o, b64, params_of(&s0), &name);
+            }
+            "patch" => return Err(nope("a plug-in's --patch (Spectrasonics library files)")),
+            _ => {
+                // A preset: loaded in the plug-in host, its settings read back; the project stays as it was.
+                let r = crate::ops_fx::plugin_presets(o, track, &tname, &s0, Some(&v), "", false)?;
+                if r.data.is_empty() { bail!("{v}: no settings came back from {}", s0.name); }
+                let mut p: std::collections::BTreeMap<String, Value> = s0.params.iter().map(|(k, x)| (k.clone(), json!(x))).collect();
+                for x in &r.params { if x.v.is_finite() { p.insert(x.id.clone(), json!(x.v)); } }
+                keep(o, r.data, Value::Object(p.into_iter().collect()), &v);
+            }
+        }
+    }
+    let _ = a;
+    Ok(())
 }
 
 fn strip_ext(n: &str) -> String {

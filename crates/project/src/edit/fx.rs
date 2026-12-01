@@ -18,6 +18,10 @@ pub struct RackFields {
 
 pub(crate) const MACROS: i64 = 8;
 
+/// One parameter a plug-in reports with its settings.
+#[derive(Clone, Debug, Default)]
+pub struct FxParam { pub id: String, pub name: String, pub unit: String, pub text: String, pub steps: i64, pub v: f64 }
+
 impl Editor {
     /// The track's data map, with an older project's one-value chain moved to slot maps first (model.ts fxNode).
     pub(crate) fn fx_node(&self, track: &str) -> Option<LoroMap> {
@@ -244,6 +248,64 @@ impl Editor {
         if getstr(&m, "by").as_deref() != Some(self.user.as_str()) { m.insert("by", self.user.as_str()).unwrap(); }
         if commit { self.commit(); } else { self.touch(); }
     }
+    /// Parameters on a plug-in's automation lanes (model.ts lanedParams): their values stay as the lane plays them.
+    fn laned_params(&self, track: &str, key: &str) -> std::collections::HashSet<String> {
+        let pre = format!("fx:{key}:");
+        self.song().auto_lanes.iter().filter(|l| l.node == track && l.read && !l.pts.is_empty()).filter_map(|l| l.target.strip_prefix(&pre).map(|p| p.replace("%2F", "/").replace("%25", "%"))).collect()
+    }
+    fn song_fx_info(&self, track: &str, key: &str) -> Option<Value> {
+        let s = self.song();
+        let t = s.tracks.iter().chain(s.returns.iter()).chain(s.main.iter()).find(|t| t.id == track)?;
+        t.fx.iter().find(|x| x.key == key).and_then(|x| x.info.clone())
+    }
+    /// A plug-in's settings and parameter list as the plug-in reports them (model.ts setFxState): kept `p:` values
+    /// follow the plug-in's, `info` is the names and texts (at most 512). Returns false when the settings were too
+    /// big to keep inline.
+    pub fn set_fx_state(&mut self, track: &str, key: &str, plugin: &str, state: &str, params: &[FxParam]) -> bool {
+        if self.shut(track) { return true; }
+        let laned = self.laned_params(track, key);
+        let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return true };
+        if getstr(&m, "plugin").as_deref() != Some(plugin) { return true; }
+        let kit = truthy(getv(&m, "kit"));
+        let fits = kit || state.len() <= super::kit::MAX_FX_STATE;
+        let old_state = getstr(&m, "state");
+        let blob: Option<String> = if kit { old_state.clone() } else if fits { Some(state.to_string()) } else { old_state.clone() };
+        let info: Vec<Value> = params.iter().take(512).map(|p| {
+            let mut o = serde_json::Map::new();
+            o.insert("id".into(), p.id.clone().into()); o.insert("name".into(), p.name.clone().into());
+            o.insert("unit".into(), p.unit.clone().into()); o.insert("text".into(), p.text.clone().into());
+            if p.steps > 1 { o.insert("steps".into(), p.steps.into()); }
+            Value::Object(o)
+        }).collect();
+        let mut synced = false;
+        if !params.is_empty() {
+            let now: std::collections::HashMap<&str, f64> = params.iter().filter(|p| !laned.contains(&p.id)).map(|p| (p.id.as_str(), p.v)).collect();
+            for k in m.keys().map(|k| k.to_string()).collect::<Vec<_>>() {
+                let Some(id) = k.strip_prefix("p:") else { continue };
+                let Some(&v) = now.get(id) else { continue };
+                let cur = match getv(&m, &k) { Some(LoroValue::Double(x)) => x, Some(LoroValue::I64(x)) => x as f64, _ => -1.0 };
+                if !v.is_finite() || (cur - v).abs() < 1e-6 { continue; }
+                m.insert(&k, lnum(v.clamp(0.0, 1.0))).unwrap();
+                synced = true;
+            }
+        }
+        let info_v = Value::Array(info);
+        let same_info = self.song_fx_info(track, key).as_ref() == Some(&info_v);
+        if !synced && old_state == blob && same_info { return fits; }
+        match &blob { Some(b) => { m.insert("state", b.as_str()).unwrap(); } None => { m.insert("state", LoroValue::Null).unwrap(); } }
+        if fits && matches!(getv(&m, "sh"), Some(v) if v != LoroValue::Null) { m.insert("sh", LoroValue::Null).unwrap(); }
+        m.insert("info", lv(&info_v)).unwrap();
+        m.insert("by", self.user.as_str()).unwrap();
+        self.commit();
+        fits
+    }
+    /// The preset or sound a slot was last set from (model.ts setSurfed, `was` left as it is). No commit: the settings
+    /// written next commit with it, as one step.
+    pub fn set_surfed(&mut self, track: &str, key: &str, preset: &Value) {
+        if self.shut(track) { return; }
+        let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };
+        m.insert("preset", lv(preset)).unwrap();
+    }
     /// A macro's value, 0..1 (the caller moves the mapped parameters). `commit` false while a drag goes on.
     pub fn set_macro(&mut self, track: &str, rack: &str, n: i64, v: f64, commit: bool) {
         if self.shut(track) || !(0..MACROS).contains(&n) { return; }
@@ -274,6 +336,15 @@ impl Editor {
             r.insert(&key, llist(vec![LoroValue::I64(0), LoroValue::I64(1)])).unwrap();
             if empty { r.insert(&format!("mv:{n}"), lnum(now.clamp(0.0, 1.0))).unwrap(); }
         }
+        self.commit();
+    }
+    /// The range a mapped parameter turns over (0..1 each end).
+    pub fn set_macro_range(&mut self, track: &str, rack: &str, n: i64, slot: &str, param: &str, min: f64, max: f64) {
+        if self.shut(track) { return; }
+        let Some(r) = self.fx_node(track).and_then(|d| Self::rack_map(&d, rack)) else { return };
+        let key = format!("map:{n}:{slot}:{param}");
+        if r.get(&key).is_none() { return; }
+        r.insert(&key, llist(vec![lnum(min.clamp(0.0, 1.0)), lnum(max.clamp(0.0, 1.0))])).unwrap();
         self.commit();
     }
     pub fn unmap_macro(&mut self, track: &str, rack: &str, n: i64, slot: &str, param: &str) {

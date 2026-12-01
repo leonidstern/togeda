@@ -6,6 +6,8 @@ mod export;
 mod frames;
 mod hist;
 mod hits;
+mod host;
+mod ops_fx;
 mod json;
 mod kit_tracks;
 mod patterns;
@@ -67,13 +69,15 @@ const CODES: &str = "2 usage, 3 not_found, 4 locked, 5 busy, 1 failed";
 
 // ---------- help ----------
 
+const PLUGINS_LINE: &str = "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add";
 const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [--sections]] [--force]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio; refuses a name like an existing project's (a variant is an alternative: togeda alt)";
 
 fn help_lines() -> Vec<String> {
     let mut l = vec![NEW_LINE.to_string()];
     l.push(ops_alt::ALT_LINE.into());
     l.push(ops_alt::FOLD_LINE.into());
-    l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_project::OPS_PROJECT.iter()).chain(ops_midi::OPS4.iter()).chain(ops_music::OPS5.iter()).chain(ops_ear::OPS_EAR.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
+    l.push(PLUGINS_LINE.into());
+    l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_project::OPS_PROJECT.iter()).chain(ops_midi::OPS4.iter()).chain(ops_music::OPS5.iter()).chain(ops_ear::OPS_EAR.iter()).chain(ops_fx::OPS_FX.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
     l.push("togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading".into());
     l.push("togeda agent-brief [--full]   the system prompt of an agent asked from the app or togeda tui: the rules and every command's usage (--full: the whole guide and help)".into());
@@ -213,6 +217,7 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     };
     if cmd == "help" { return Ok(help(&rest)); }
     if cmd == "new" { return new_project(&Args::parse(&rest), &agent); }
+    if cmd == "plugins" { return Ok(ops_fx::plugins(&rest)); }
     if cmd == "alt" { return ops_alt::alt(&rest, as_json, &wrap); }
     if cmd == "fold" { return ops_alt::fold_cmd(&rest, as_json, &wrap); }
     if cmd == "__dump" {
@@ -224,7 +229,7 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     if cmd == "batch" { return batch(&rest, &agent, as_json, dry, &icon, &wrap); }
     if let Some(r) = ops_project::global(&cmd, &rest) { return r; } // (their text is printed as it is, --json and --dry-run or not, as in togeda.ts)
     let Some(op) = find_op(&cmd) else {
-        if ["similar", "sounds", "listen", "taste", "music", "picture", "plugins", "patterns", "library", "watch", "tui", "serve", "bounce", "fx", "process", "warm", "auto", "warp", "send", "kit", "loop"].contains(&cmd.as_str()) {
+        if ["similar", "sounds", "listen", "taste", "music", "picture", "patterns", "library", "watch", "tui", "serve", "bounce", "process", "warm", "auto", "warp", "send", "kit", "loop"].contains(&cmd.as_str()) {
             bail!("togeda {cmd} isn't ported to the Rust CLI yet (see crates/cli/README.md)");
         }
         bail!("no command \"{cmd}\": togeda help");

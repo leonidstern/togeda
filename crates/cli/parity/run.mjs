@@ -38,6 +38,8 @@ const env = { ...process.env, TOGEDA_NO_WINDOW: "1", TOGEDA_AUTOSERVE: "0", TOGE
 delete env.TOGEDA_AGENT; delete env.TOGEDA_THREAD; delete env.TOGEDA_GUARD;
 // With the real tools, every step reaches them (here a step without a renderer of its own finds none, on both sides).
 if (process.env.TOGEDA_PARITY_RENDER) env.TOGEDA_RENDER = process.env.TOGEDA_PARITY_RENDER;
+if (HOST) env.TOGEDA_PLUGIN_HOST = HOST;
+if (PICTURE) env.TOGEDA_PICTURE = PICTURE;
 const run = (who, args, extra = {}) => {
   const [bin, pre] = who === "node" ? [process.execPath, [NODE_CLI]] : [RS, []];
   // Saved parts (groove save) go to a folder per side, compared after the step.
@@ -47,13 +49,13 @@ const run = (who, args, extra = {}) => {
 
 // ---------- normalizing ----------
 // Ids (clips, tree ids, the project's uuid) and times differ run to run: each becomes <idN> by first appearance.
-const ID = /#([A-Za-z0-9_-]{16})(?![A-Za-z0-9_-])|"(?:id|clip)":\s*"([A-Za-z0-9_-]{16})"|\b(\d+@\d+)\b|\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b|--(?:remove|ids) ([A-Za-z0-9_-]{16})(?![A-Za-z0-9_-])/g;
+const ID = /#([A-Za-z0-9_-]{16})(?![A-Za-z0-9_-])|"(?:id|clip|key)":\s*"([A-Za-z0-9_-]{16})"|\b(\d+@\d+)\b|\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b|--(?:remove|ids) ([A-Za-z0-9_-]{16})(?![A-Za-z0-9_-])|\[([0-9a-f]{16})\]/g;
 function norm(text, dirs) {
   const ids = new Map();
   let t = text;
   for (const d of dirs) t = t.split(d).join("<DIR>");
-  t = t.replace(ID, (m, a, b, c, d, e) => {
-    const id = a ?? b ?? c ?? d ?? e;
+  t = t.replace(ID, (m, a, b, c, d, e, f) => {
+    const id = a ?? b ?? c ?? d ?? e ?? f;
     if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`);
     return m.replace(id, ids.get(id));
   });
@@ -738,6 +740,58 @@ const script = [
   S("handoff", ["mix", "{P}", "snare", "--volume", "-6.5"], { write: true, window: "old" }),
   S("handoff", ["info", "{P}"], { window: "ok" }),
   S("handoff", ["mix", "{P}", "snare", "--volume", "-7.5"], { write: true, window: "quiet" }),
+  // plugins and fx (crates/cli/src/ops_fx.rs): the plug-in lists come from a made-up scan cache (TOGEDA_APP_DATA); what
+  // needs the plug-in host (units, show, presets, learned parameter names) runs only with TOGEDA_PARITY_HOST.
+  ...(() => {
+    const scan = (s) => {
+      mkdirSync(join(s.root, "appdata"), { recursive: true });
+      writeFileSync(join(s.root, "appdata", "vst3-cache.json"), JSON.stringify({ bundles: { a: { classes: [{ uid: "AAAA", name: "Pro-Q 3", vendor: "FabFilter", sub: "Fx|EQ" }, { uid: "BBBB", name: "Pro-Q 3", vendor: "Other", sub: "Fx" }, { uid: "CCCC", name: "Dark Synth", vendor: "Acme", sub: "Instrument|Synth" }, { uid: "DDDD", name: "Both", vendor: "Acme", sub: "Instrument|Fx" }] }, b: { classes: [{ uid: "EEEE", name: "Pro-L 2", vendor: "FabFilter" }] } } }));
+      writeFileSync(join(s.root, "appdata", "clap-cache.json"), JSON.stringify({ files: { c: { plugins: [{ id: "acme.clap", name: "Clapper", vendor: "Acme", features: "instrument|synth" }] } } }));
+      writeFileSync(join(s.root, "appdata", "settings.json"), JSON.stringify({ hiddenFormats: [] }));
+    };
+    const app = { TOGEDA_APP_DATA: "{R}/appdata" };
+    const T = "Test:Bridge:Gain:1";
+    const F = (args, o = {}) => S("fx", ["fx", "{P}", ...args], { env: app, prep: scan, ...o });
+    const W = (args, o = {}) => F(args, { write: true, ...o });
+    const noHost = HOST ? [] : [
+      W(["kick", "param", "1", "gain", "-6dB"]), W(["kick", "param", "1", "gain", "0.25"]), F(["kick", "show", "1"]), F(["kick", "presets", "1"]), W(["kick", "preset", "1", "x"]),
+    ];
+    return [
+      S("plugins", ["plugins"], { env: app, prep: scan }), S("plugins", ["plugins", "pro-q"], { env: app, prep: scan }), S("plugins", ["plugins", "acme", "--json"], { env: app, prep: scan }), S("plugins", ["plugins", "zzzz"], { env: app, prep: scan }),
+      F(["kick"]), F(["main"]), F(["nosuch"]), F([]),
+      W(["kick", "add", T]), W(["kick", "add", "Pro-Q 3"]), W(["kick", "add", "Pro-Q 3 VST3", "--at", "1"]), W(["kick", "add", "FabFilter Pro-L 2"]),
+      W(["kick", "add", "Nonesuch"]), W(["kick", "add", "Pro"]), W(["kick", "add", "Dark Synth"]), W(["Keys", "add", "Dark Synth"]), W(["Keys", "add", "Clapper"]),
+      W(["main", "add", T]), W(["snare", "add", T, "--json"]), W(["snare", "add", T, "--dry-run"]),
+      F(["kick"]), F(["kick", "--json"]),
+      W(["kick", "bypass", "2", "on"]), W(["kick", "bypass", "2", "off"]), W(["kick", "bypass", "Pro-L 2"]), W(["kick", "bypass", "9"]),
+      W(["kick", "move", "1", "3"]), W(["kick", "move", "3", "1"]), W(["kick", "move", "1", "x"]),
+      W(["kick", "rack", "1", "2", "--name", "Pair"]), W(["kick", "rack"]), W(["kick", "rack", "9"]),
+      F(["kick", "macro", "1"]), F(["kick", "macro", "Pair"]), F(["kick", "macro", "7"]),
+      W(["kick", "macro", "1", "1", "--name", "Boost"]), W(["kick", "macro", "1", "1", "0.5"]), W(["kick", "macro", "1", "9"]), W(["kick", "macro", "1", "0"]),
+      W(["kick", "macro", "1", "2", "--map", "1/gain"]), W(["kick", "macro", "1", "2", "--map", "gain"]), W(["kick", "macro", "1", "2", "--map", "4/gain"]),
+      W(["kick", "macro", "Pair", "1", "--map", "Test Gain/gain", "--min", "0.2", "--max", "0.8"]), W(["kick", "macro", "Pair", "1", "0.75"]), F(["kick", "macro", "Pair"]),
+      W(["kick", "macro", "Pair", "1", "--unmap", "Test Gain/gain"]), W(["kick", "macro", "Pair", "1", "--name", ""]), F(["kick", "macro", "Pair"]),
+      W(["kick", "param", "1", "gain"]), W(["kick", "param", "nosuch", "gain", "0.5"]),
+      W(["kick", "bogus", "1"]), W(["kick", "remove", "1"]), W(["kick", "remove", "9"]),
+      F(["kick"]), W(["kick", "remove", "Pro-L 2"]), F(["kick"]),
+      ...noHost,
+    ];
+  })(),
+  // offer for a plug-in (crates/cli/src/ops_offer.rs): --now and --state need no host; --preset does
+  ...(() => {
+    const app = { TOGEDA_APP_DATA: "{R}/appdata" };
+    const T = "Test:Bridge:Gain:1";
+    const prep = (s) => { writeFileSync(join(s.root, "st1.txt"), Buffer.from('<Preset PatchName="Warm Pad"/>').toString("base64") + "\n"); writeFileSync(join(s.root, "st2.bin"), Buffer.from("raw settings bytes here, not base64!")); };
+    const O = (args, o = {}) => S("offer", ["offer", "{P}", ...args], { env: app, write: true, prep, ...o });
+    return [
+      S("offer", ["fx", "{P}", "snare", "add", T], { env: app, write: true, setup: true }),
+      O(["snare/1", "--now"]), O(["snare/1", "--state", "{R}/st1.txt", "--name", "Warm", "--why", "soft"]),
+      O(["snare/1", "--state", "{R}/st2.bin", "--state", "{R}/nosuch.txt"]), O(["snare/1", "--state", "{R}/st2.bin", "--bars", "2-3"]),
+      O(["snare/1", "--list"], { write: false }), O(["snare/1", "{A}/kick.wav"]), O(["snare/1", "--keep", "1"]), O(["snare/1", "--keep", "9"]), O(["snare/1", "--list"], { write: false }),
+      O(["snare/1", "--clear"]), O(["snare/1", "--now"]),
+      ...(HOST ? [O(["snare/1", "--preset", "Nonesuch"])] : [O(["snare/1", "--preset", "x"])]),
+    ];
+  })(),
   // errors
   S("errors", ["info", "{P}/nosuch"]), S("errors", ["info", "{P}/nosuch", "--json"]), S("errors", ["frobnicate", "{P}"]), S("errors", ["info"]), S("errors", ["move", "{P}"]),
 ];
@@ -866,7 +920,7 @@ for (const [i, step] of script.entries()) {
 
 function firstDiff(a, b) {
   const [x, y] = [a.split("\n"), b.split("\n")];
-  for (let i = 0; i < Math.max(x.length, y.length); i++) if (x[i] !== y[i]) return `first difference, line ${i + 1}:\n  node: ${(x[i] ?? "").slice(0, 300)}\n  rust: ${(y[i] ?? "").slice(0, 300)}`;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if (x[i] !== y[i]) return `first difference, line ${i + 1}:\n  node: ${x.slice(i, i + 4).join(" | ").slice(0, 400)}\n  rust: ${y.slice(i, i + 4).join(" | ").slice(0, 400)}`;
   return "";
 }
 

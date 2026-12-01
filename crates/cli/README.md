@@ -92,10 +92,10 @@ plug-in host only through `RENDER`, `PICTURE` and `HOST` in run.mjs. The manual 
 
 ## Not yet ported
 
-Needs the plug-in host or a render (out of scope here): `bounce`, `fx`, `process`, `warm`, `listen`, `music`,
+Needs the plug-in host or a render (out of scope here): `bounce`, `process`, `warm`, `listen`, `music`,
 `compare`, `match`, `ab`, `analyze`, `spectrum`, `masking`, `level`, `brief`, `strip`, `quantize-audio`, `loop`,
 `kit`, `consolidate`, `commit`, `export`, `heal`, `cut`, `normalize`, `reverse`, `hits`, `picture`, `similar`,
-`sounds`, `taste`, `library`, `patterns`, `plugins`, `conform`.
+`sounds`, `taste`, `library`, `patterns`, `conform`.
 
 MIDI tools ported: `cc`, `scale`, `transform` (all tools, `feel` too: drummers' takes, lean or saved parts), `bars`, `grid`,
 `harmony`, `copy-bars`, `midi-import`, `midi-export`, `role`, `alias` (notes are written through
@@ -116,7 +116,21 @@ in JSON.parse's order (`json::JsKeys`), not serde_json's sorted one: parts, cues
 `offer` (src/ops_offer.rs): `--list`, `--keep` and `--clear` for a clip and for a plug-in's list, and new audio options for a
 clip from files or `--cut <file>@<from>-<to>` with `--no-match` (the same options, `orig` entry and document). Refused with
 "isn't ported to the Rust CLI yet": level matching (without `--no-match`), a warped clip (its tempo is measured),
-Freesound ids, a plug-in's settings (`--patch`, `--preset`, `--state`, `--now`, and `--keep` there), kit pads and Main's plug-ins.
+Freesound ids, a plug-in's `--patch`, kit pads and Main's plug-ins.
+
+Plug-ins (src/ops_fx.rs, src/host.rs): `plugins [<search>]` (AU from `togeda-render au`, VST3 and CLAP from the app's scan
+caches in `TOGEDA_APP_DATA`) and `fx` with list, `add` (by name or id, `--at`, instruments only on MIDI tracks), `rack`,
+`macro` (list, name, map/unmap with `--min/--max`, value), `remove`, `bypass`, `move`, `param`, `show`, `presets` and
+`preset`. What asks the plug-in host (`daw-bridge-headless`: `TOGEDA_PLUGIN_HOST`, else beside this program or in
+build-bridge/ or build/) speaks Node's loopback WebSocket protocol from `host.rs` (a std-only client, zero mask, pairing,
+chain/params/set/state/presets/loadPreset, the one-Omnisphere-at-a-time turn of hostQueue.ts): learning a new plug-in's
+parameter names, `param` in the plug-in's units (-16dB, 4:1, a word), `show` with the plug-in's own text and its
+`~/.togeda/cache/fx-texts` cache, `presets`/`preset`. The live host can't run in the Linux container: those paths are
+ported and their pure parts unit-tested (frames, base64, unit parsing, preset names), the parity steps that need it run
+only with `TOGEDA_PARITY_HOST`. Not ported (refused with "isn't ported to the Rust CLI yet"): `fx patch|fxrack|effect|omni|map|tweak`
+(Omnisphere's library files and parameter map), a drum kit slot's settings (`togeda-audio:` sounds put in), `warm`, `process`, `kit`
+and `tidy` making a kit (they print through the host's block protocol and togeda-render).
+`offer` for a plug-in: `--now`, `--state <file>`, `--preset <name>` (through the host) and `--keep`; not `--patch`, kit pads, Freesound.
 
 Next in line: `words` hearing the project (needs `bounce` and the ear analysis), `offer`'s level matching, `watch`, `tui`, `serve`.
 

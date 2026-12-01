@@ -6258,6 +6258,7 @@ dependencies = [
  "mimalloc",
  "serde",
  "serde_json",
+ "sha2",
  "togeda-project",
  "togeda-video",
 ]
