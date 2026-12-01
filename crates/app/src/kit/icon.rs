@@ -6,7 +6,7 @@ use super::theme;
 use gpui::{Bounds, Div, PathBuilder, Pixels, Role, Stateful, Toggled, Window, canvas, div, point, prelude::*, px};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Icon { Play, Stop, Record, Loop, Comment, History, Share, Export }
+pub enum Icon { Play, Stop, Record, Loop, Comment, History, Share, Export, Import }
 
 type Line = (&'static [(f32, f32)], bool);
 
@@ -29,6 +29,10 @@ fn lines(i: Icon) -> &'static [Line] {
         Icon::Export => &[
             (&[(0.5, 0.2), (0.2, 0.2), (0.2, 0.8), (0.8, 0.8), (0.8, 0.5)], false),
             (&[(0.45, 0.55), (0.85, 0.15)], false), (&[(0.6, 0.15), (0.85, 0.15), (0.85, 0.4)], false),
+        ],
+        Icon::Import => &[
+            (&[(0.2, 0.55), (0.2, 0.8), (0.8, 0.8), (0.8, 0.55)], false),
+            (&[(0.5, 0.15), (0.5, 0.62)], false), (&[(0.33, 0.45), (0.5, 0.62), (0.67, 0.45)], false),
         ],
     }
 }

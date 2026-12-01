@@ -339,7 +339,7 @@ impl Timeline {
         v
     }
 
-    /// The right-hand strip: Comments, History, Share, Export. (Import has no command yet: it joins when File › Import does.)
+    /// The right-hand strip: Comments, History, Share, Export, Import.
     pub(super) fn tb_strip(&self, cx: &mut Context<Self>) -> AnyElement {
         gpui::div().flex_none().flex().items_center().gap(theme::sp(1.))
             .child(info::tip(icon::button("tb-comments", Icon::Comment, "Comments", false, false), "Comments: the project's chat and pins")
@@ -350,6 +350,8 @@ impl Timeline {
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Share), cx)))
             .child(info::tip(icon::button("tb-export", Icon::Export, "Export", false, false), "Export: a mix or stems")
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx)))
+            .child(info::tip(icon::button("tb-import", Icon::Import, "Import", false, false), "Import: audio files onto new tracks (Cmd+Shift+I)")
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::ImportAudio), cx)))
             .into_any_element()
     }
 }

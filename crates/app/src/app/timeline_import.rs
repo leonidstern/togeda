@@ -75,7 +75,7 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return };
         let Some(f) = doc.read(cx).song.files.iter().find(|f| f.hash == hash && !f.deleted).cloned() else { return self.status("That file is gone from the project.") };
         let sel = doc.read(cx).selected_track.clone().filter(|t| self.rows().contains(t));
-        let tick = edit::snap(self.position(), edit::grid_step(self.view.ppb)) * PPQ;
+        let tick = edit::snap(self.position(), self.grid_step()) * PPQ;
         let items = vec![(f.hash.clone(), f.frames, f.name.clone())];
         let w = Where { onto: sel.clone(), after: sel, tick, paste: false };
         self.place_sounds(items, w, cx);
