@@ -242,7 +242,7 @@ if(APPLE)
   target_compile_options(togeda-picture PRIVATE -fobjc-arc)
   target_link_libraries(togeda-picture PRIVATE mbedcrypto nlohmann_json::nlohmann_json "-framework Foundation" "-framework AVFoundation"
     "-framework CoreMedia" "-framework CoreVideo" "-framework ImageIO" "-framework CoreGraphics" "-framework UniformTypeIdentifiers"
-    "-framework CoreText" "-framework CoreImage" "-framework VideoToolbox" "-framework QuartzCore" "-framework AppKit")
+    "-framework CoreText" "-framework CoreImage" "-framework VideoToolbox" "-framework QuartzCore" "-framework Metal" "-framework AppKit")
 endif()
 # togeda-listen: a song at a link (YouTube, SoundCloud, Bandcamp) heard in a hidden web view, this app's own sound
 # taken with ScreenCaptureKit, for taste profiles (Mac, macOS 13+; togeda.ts taste add <link>). Nothing is downloaded.
@@ -331,7 +331,7 @@ if(APPLE)
   target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework ServiceManagement" "-framework SystemConfiguration"
     "-framework WebKit" "-framework UniformTypeIdentifiers" "-framework Security"
     "-framework CoreText" "-framework CoreVideo" "-framework CoreMedia" "-framework CoreImage" "-framework ImageIO"
-    "-framework VideoToolbox" "-framework QuartzCore")
+    "-framework VideoToolbox" "-framework QuartzCore" "-framework Metal")
   target_compile_options(DawBridge PRIVATE -fobjc-arc)
   set_target_properties(DawBridge PROPERTIES
     OUTPUT_NAME "Togeda"

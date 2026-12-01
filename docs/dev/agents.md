@@ -133,12 +133,16 @@ and the score plan's cues (a key snaps only between its neighbours).
 
 Played natively (Leo 2026-12-01, "do it now web leaves app soon"): `bridge::CutLive` (CutRender.h) plays a cut list
 for a native window without the web view: the shots as one AVPlayer over the same composition as the export (muted,
-hardware decode, proxies' paths for playing), the layers drawn by the same `drawLayers` over each frame at the
-window's size (at most 1080p, a bigger window scales it), out as an IOSurface-backed CVPixelBuffer (BGRA, or 4:2:0 full range for GPUI's `surface`). The
+hardware decode, proxies' paths for playing), the layers composited on the GPU (Leo 2026-12-01, "1": Core Image on
+Metal; each layer's own drawing rasterized once by Core Graphics and kept until it changes, its place, turn, scale,
+opacity, blend, mask, matte, blur, grade, LUT, vignette and glow done by the GPU) at the window's size (at most 4K),
+out as an IOSurface-backed CVPixelBuffer (BGRA, or 4:2:0 full range for GPUI's `surface`). The
 caller's clock leads: `frame(t, playing, w, h)` every display frame with the engine's position; playing, the player
 runs alongside and is moved when it drifts over two frames (not again within 0.25 s); stopped, it seeks to t exactly
 and the last frame stays until the new one is decoded. A new plan keeps the place and rebuilds only when the shots
 change. The GPUI app reaches it through libtogeda_engine's C interface (`togeda_engine_cut_open/list/frame/close`: `list` takes the .cut text and the Picture folder, `cutListPlan` places the shots and draws the shapes as cutList.ts cutPlan does, proxies first).
+The export composites the same way (`gpuFrame` per frame, layers kept per stretch); `TOGEDA_CUT_CPU=1` draws both
+with Core Graphics on the CPU as before (live at most 1080p) to compare.
 Timed with `togeda-picture --cut <plan or Picture/<name>.cut> --play <secs> [--from s] [--size WxH] [--window] [--still t out.jpg]`
 (frame times, late frames, stopped seeks).
 
