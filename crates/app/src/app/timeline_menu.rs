@@ -34,6 +34,14 @@ fn act(me: &WeakEntity<Timeline>, f: impl Fn(&mut Timeline, &mut Context<Timelin
     let me = me.clone();
     move |_, cx| { me.update(cx, |t, cx| { t.ctx_menu = None; f(t, cx); cx.notify(); }).ok(); }
 }
+/// Measure Loudness…: the shell measures (the selection's mix, else the whole project) in a sheet of its own.
+fn measure(me: &WeakEntity<Timeline>) -> MenuItem {
+    let me = me.clone();
+    MenuItem::new("Measure Loudness…", move |window: &mut Window, cx: &mut App| {
+        me.update(cx, |t, cx| { t.ctx_menu = None; cx.notify(); }).ok();
+        window.dispatch_action(Box::new(crate::commands::MeasureLoudness), cx);
+    })
+}
 fn keyed(item: MenuItem, command: &str) -> MenuItem { match key_label(command) { Some(k) => item.key(k), None => item } }
 
 impl Timeline {
@@ -163,6 +171,8 @@ impl Timeline {
                     MenuItem::Divider,
                     keyed(MenuItem::new("Insert Silence", act(&me, |t, cx| t.insert_silence(cx))), "Insert Silence"),
                     keyed(MenuItem::new("Delete Time", act(&me, |t, cx| t.delete_time(cx))), "Delete Time"),
+                    MenuItem::Divider,
+                    measure(&me),
                 ]);
                 items
             }
@@ -181,6 +191,8 @@ impl Timeline {
                     MenuItem::Divider,
                     MenuItem::new("New Audio Track", act(&me, |t, cx| t.new_track(false, cx))),
                     MenuItem::new("New MIDI Track", act(&me, |t, cx| t.new_track(true, cx))),
+                    MenuItem::Divider,
+                    measure(&me),
                 ]);
                 items
             }

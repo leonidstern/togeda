@@ -155,7 +155,17 @@ pub struct Made { pub name: String, pub token: String, pub peak_db: Option<f64>,
 
 /// How an export ended: the folder it wrote into, its files, and Main's loudness when measured.
 #[derive(Clone, Debug, PartialEq, Default)]
-pub struct Done { pub dir: String, pub files: Vec<Made>, pub lufs: Option<f64>, pub true_peak: Option<f64>, pub m4a: Option<String>, pub m4a_error: Option<String> }
+pub struct Done {
+    pub dir: String,
+    pub files: Vec<Made>,
+    pub lufs: Option<f64>,
+    pub true_peak: Option<f64>,
+    /// Loudness range (LU) and the highest sample (dBFS), as Measure Loudness shows them.
+    pub lra: Option<f64>,
+    pub sample_peak: Option<f64>,
+    pub m4a: Option<String>,
+    pub m4a_error: Option<String>,
+}
 
 /// Reads `exportDone` (an error comes back as Err with the app's sentence; "cancelled" for a Cancel).
 pub fn read_done(v: &Value) -> Result<Done, String> {
@@ -178,9 +188,23 @@ pub fn read_done(v: &Value) -> Result<Done, String> {
         files,
         lufs: l.and_then(|l| l.get("lufs")).and_then(Value::as_f64),
         true_peak: l.and_then(|l| l.get("truePeak")).and_then(Value::as_f64),
+        lra: l.and_then(|l| l.get("lra")).and_then(Value::as_f64),
+        sample_peak: l.and_then(|l| l.get("samplePeak")).and_then(Value::as_f64),
         m4a: v.get("m4a").and_then(Value::as_str).map(Into::into),
         m4a_error: v.get("m4aError").and_then(Value::as_str).map(Into::into),
     })
+}
+
+/// Measure Loudness's rows: integrated loudness, true peak, loudness range, sample peak ("–" for silence).
+pub fn loudness_rows(d: &Done) -> Vec<(&'static str, String)> {
+    let v = |x: Option<f64>, unit: &str| x.filter(|x| x.is_finite())
+        .map_or("–".to_string(), |x| format!("{}{:.1} {unit}", if x < 0.0 { "−" } else if x > 0.0 && unit != "LU" { "+" } else { "" }, x.abs()));
+    vec![
+        ("Integrated", v(d.lufs, "LUFS")),
+        ("True peak", v(d.true_peak, "dBTP")),
+        ("Loudness range", v(d.lra, "LU")),
+        ("Sample peak", v(d.sample_peak, "dBFS")),
+    ]
 }
 
 /// The line after an export: where it went, and a warning when a file clips.
@@ -200,6 +224,16 @@ pub fn done_line(d: &Done, stems: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loudness_as_shown() {
+        let d = read_done(&json!({"files": [], "loudness": {"lufs": -14.25, "truePeak": -1.0, "lra": 6.1, "samplePeak": null}})).unwrap();
+        let rows = loudness_rows(&d);
+        assert_eq!(rows[0], ("Integrated", "−14.2 LUFS".into()));
+        assert_eq!(rows[2].1, "6.1 LU");
+        assert_eq!(loudness_rows(&Done { true_peak: Some(1.4), ..d.clone() })[1].1, "+1.4 dBTP");
+        assert_eq!(rows[3].1, "–");
+    }
 
     fn song() -> std::rc::Rc<Song> {
         let dir = tempfile::tempdir().unwrap();

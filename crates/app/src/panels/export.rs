@@ -312,16 +312,17 @@ impl Render for ExportSheet {
 
 /// The export while the app renders it, then how it ended (the web dialog's progress and done steps).
 #[derive(Clone, Debug, PartialEq)]
-pub enum Status { Running(f64), Done { line: String, token: Option<String> }, Failed(String) }
+pub enum Status { Running(f64), Done { line: String, token: Option<String> }, Measured(Vec<(&'static str, String)>), Failed(String) }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum StatusEvent { Cancel, Close, Reveal(String) }
 
-pub struct ExportStatus { pub status: Status, focus: gpui::FocusHandle }
+/// An export (or Measure Loudness, `measure`) the app is making: its progress and how it ended.
+pub struct ExportStatus { pub status: Status, measure: bool, focus: gpui::FocusHandle }
 impl EventEmitter<StatusEvent> for ExportStatus {}
 
 impl ExportStatus {
-    pub fn new(cx: &mut Context<Self>) -> Self { ExportStatus { status: Status::Running(0.0), focus: cx.focus_handle() } }
+    pub fn new(measure: bool, cx: &mut Context<Self>) -> Self { ExportStatus { status: Status::Running(0.0), measure, focus: cx.focus_handle() } }
     pub fn focus_handle(&self) -> &gpui::FocusHandle { &self.focus }
     pub fn set(&mut self, s: Status, cx: &mut Context<Self>) { if self.status != s { self.status = s; cx.notify(); } }
 }
@@ -331,7 +332,7 @@ impl Render for ExportStatus {
         let foot = div().flex().justify_end().gap(theme::sp(2.));
         let body = match self.status.clone() {
             Status::Running(p) => div().flex().flex_col().gap(theme::sp(2.5))
-                .child(div().text_color(theme::c(theme::FG_2)).child(format!("Rendering in the Togeda app: {:.0}%", p * 100.0)))
+                .child(div().text_color(theme::c(theme::FG_2)).child(format!("{} in the Togeda app: {:.0}%", if self.measure { "Measuring" } else { "Rendering" }, p * 100.0)))
                 .child(div().h(px(theme::LINE_W * 2.)).w_full().bg(theme::c(theme::FILL_2))
                     .child(div().h_full().w(gpui::relative(p.clamp(0.0, 1.0) as f32)).bg(theme::c(theme::ACCENT))))
                 .child(foot.child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Cancel))))),
@@ -340,11 +341,22 @@ impl Render for ExportStatus {
                 .child(foot
                     .when_some(token, |d, t| d.child(Push::new("reveal", "Show in Finder").on_click(cx.listener(move |_, _, _, cx| cx.emit(StatusEvent::Reveal(t.clone()))))))
                     .child(Push::new("done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Close))))),
+            Status::Measured(rows) => div().flex().flex_col().gap(theme::sp(2.5))
+                .child(div().flex().flex_col().gap(theme::sp(1.)).children(rows.into_iter().map(|(k, v)| div().flex().gap(theme::sp(3.))
+                    .child(div().w(theme::sp(28.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(v))))
+                .child(foot.child(Push::new("done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Close))))),
             Status::Failed(why) => div().flex().flex_col().gap(theme::sp(2.5))
                 .child(div().text_color(theme::c(theme::WARNING)).child(why))
                 .child(foot.child(Push::new("done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Close))))),
         };
-        let title = match self.status { Status::Running(_) => "Exporting", Status::Done { .. } => "Exported", Status::Failed(_) => "Export Stopped" };
+        let title = match (&self.status, self.measure) {
+            (Status::Running(_), false) => "Exporting",
+            (Status::Running(_), true) => "Measuring Loudness",
+            (Status::Failed(_), false) => "Export Stopped",
+            (Status::Failed(_), true) => "Measure Stopped",
+            (Status::Done { .. }, _) => "Exported",
+            (Status::Measured(_), _) => "Loudness",
+        };
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" {
                 cx.emit(if matches!(this.status, Status::Running(_)) { StatusEvent::Cancel } else { StatusEvent::Close })

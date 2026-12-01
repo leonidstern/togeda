@@ -131,15 +131,28 @@ impl Shell {
         let v = cx.new(|cx| crate::panels::export::ExportSheet::new(doc, false, has_sel, cx));
         cx.subscribe_in(&v, window, |this, _, ev: &crate::panels::export::ExportEvent, window, cx| match ev {
             crate::panels::export::ExportEvent::Cancel => this.close_sheet(window, cx),
-            crate::panels::export::ExportEvent::Run(o) => this.run_export(o.clone(), window, cx),
+            crate::panels::export::ExportEvent::Run(o) => this.run_export(o.clone(), false, window, cx),
         }).detach();
         self.sheet = Some(v.into());
         cx.notify();
     }
-    fn run_export(&mut self, o: crate::panels::export::ExportOpts, window: &mut Window, cx: &mut Context<Self>) {
+    /// Measure Loudness… (right-click on selected time or a lane): the mix of the selection, else the whole
+    /// project, measured in the app without writing a file.
+    fn measure_loudness(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::panels::export::{ExportOpts, Kind, Range};
+        let Some(doc) = self.doc.clone() else { return };
+        if self.export_cancel.is_some() { return; }
+        let d = doc.read(cx);
+        let mut o = ExportOpts::new(&d.song);
+        o.kind = Kind::Mix;
+        o.range = if d.range.is_some() { Range::Selection } else { Range::Song };
+        self.run_export(o, true, window, cx);
+    }
+    /// The app renders `o` (or, `measure`, only measures its mix) with its progress and how it ended.
+    fn run_export(&mut self, o: crate::panels::export::ExportOpts, measure: bool, window: &mut Window, cx: &mut Context<Self>) {
         use crate::panels::export::{ExportStatus, Status, StatusEvent, Range};
         let Some(doc) = self.doc.clone() else { return };
-        let status = cx.new(ExportStatus::new);
+        let status = cx.new(|cx| ExportStatus::new(measure, cx));
         let live = self.timeline.read(cx).live();
         cx.subscribe_in(&status, window, |this, _, ev: &StatusEvent, window, cx| match ev {
             StatusEvent::Cancel => if let Some(c) = &this.export_cancel { c.store(true, std::sync::atomic::Ordering::Relaxed) },
@@ -163,7 +176,8 @@ impl Shell {
         let end = song.clips.iter().map(|c| c.end_tick).fold(0.0, f64::max);
         let body = crate::export_job::run_body(&song, &job, &live.project, &built.bytes, &built.sources,
             &|id| ids.iter().position(|t| t == id), &stems, end);
-        let body = match body { Ok(b) => b, Err(e) => return status.update(cx, |s, cx| s.set(Status::Failed(e), cx)) };
+        let mut body = match body { Ok(b) => b, Err(e) => return status.update(cx, |s, cx| s.set(Status::Failed(e), cx)) };
+        if measure { body["to"] = "measure".into(); }
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.export_cancel = Some(cancel.clone());
         let progress = Arc::new(Mutex::new(0.0f64));
@@ -186,8 +200,9 @@ impl Shell {
             };
             let _ = this.update(cx, |this, _| this.export_cancel = None);
             status.update(cx, |s, cx| s.set(match done {
+                Ok(d) if measure => Status::Measured(crate::export_job::loudness_rows(&d)),
                 Ok(d) => Status::Done { line: crate::export_job::done_line(&d, stems_kind), token: d.files.first().map(|f| f.token.clone()) },
-                Err(e) if e.starts_with("cancel") => Status::Failed("Export canceled. Nothing was kept.".into()),
+                Err(e) if e.starts_with("cancel") => Status::Failed(if measure { "Measure canceled." } else { "Export canceled. Nothing was kept." }.into()),
                 Err(e) => Status::Failed(e),
             }, cx));
         }).detach();
@@ -267,6 +282,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::Export, window, cx| this.open_export(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ProjectSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::MeasureLoudness, window, cx| this.measure_loudness(window, cx)))
             .relative()
             .flex()
             .flex_col()
