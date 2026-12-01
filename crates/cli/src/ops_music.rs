@@ -25,6 +25,8 @@ pub const OPS5: &[Op] = &[
         help: "the plan in the project's Notes (what was asked, the reference, mood, length, sections): show it, write it, or add a line", run: brief },
     Op { name: "check", usage: "check <project> [--rules <text>] [--mix <wav>] [--against <project>] [--repeats 8]", write: true,
         help: "the brief's rules checked against the MIDI (in scale, <part> below/above <note>, no <part> in bars a-b, max n notes a beat, no low voicings) and the score plan: chords by bar, a hit within 30 ms of each cue, each section's energy and its direction at the changes (the MIDI's, and the sound's with --mix, a bounce of the project); with --mix it also writes what it heard to the Plan row (tension per bar on the plan's scale, each mark heard or not)", run: check },
+    Op { name: "vary", usage: "vary <project> <#clip> [--busier 0-1] [--sparser 0-1] [--ghosts 0-1] [--accents beats|offbeats|shift] [--rotate n] [--swing 0.5-0.67] [--bar n] [--seed n]", write: true,
+        help: "a MIDI clip made a little different: busier or sparser, ghost notes, accents moved, rotated by 16ths, swung; --bar n changes only that bar (a fill-ish bar 8)", run: vary },
     Op { name: "time", usage: "time <project> insert --at <bar> (--bars n | --seconds s) | time <project> delete --from <bar> --to <bar>", write: true,
         help: "Insert Silence or Delete Time across the whole project: clips, automation, sections and comments move with it (refused while a track is protected)", run: time },
 ];
@@ -270,4 +272,24 @@ fn check(o: &mut Open, a: &Args) -> Result<Out> {
     }
     out.extend(together);
     t(out.join("\n"))
+}
+
+// ---------- vary ----------
+
+fn vary(o: &mut Open, a: &Args) -> Result<Out> {
+    let sg = song(o);
+    let r = a.pos.first().cloned().unwrap_or_default();
+    let c = crate::view::find_clip(&sg, r.strip_prefix('#').unwrap_or(&r))?.clone();
+    let tpb = togeda_project::tempo::ticks_per_bar(sg.sig.0, sg.sig.1);
+    let bars = 1f64.max(js_round((c.end_tick - c.span.s) / tpb));
+    let Some(ns) = &c.notes else { bail!("clip {} isn't a MIDI clip", c.id) };
+    let off = c.span.o / crate::midi::fpt(&sg);
+    let before: Vec<crate::gen::NoteIn> = ns.iter().map(|n| crate::gen::NoteIn { pitch: n.p, at: crate::midi::round3((n.t - off) / PPQ), length: crate::midi::round3(n.d / PPQ), velocity: n.v as f64 }).collect();
+    drop(sg);
+    let f = |k: &str| crate::ops_midi::fnum(a, k, k);
+    let v = crate::gen::Vary { busier: f("busier")?, sparser: f("sparser")?, ghosts: f("ghosts")?, accents: sp(a, "accents"), rotate: f("rotate")?, swing: f("swing")?, bar: f("bar")?, seed: f("seed")? };
+    let out = crate::gen::vary(&before, &v, bars);
+    let add: Vec<Value> = out.iter().map(|n| json!({"pitch": n.pitch, "at": n.at, "length": n.length, "velocity": n.velocity})).collect();
+    crate::ops_mix::put_notes(o, &c.id, &add, &[], true)?;
+    t(format!("{}: {} notes → {}", c.name, before.len(), out.len()))
 }

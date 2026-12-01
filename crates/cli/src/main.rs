@@ -14,6 +14,7 @@ mod ops_midi;
 mod ops_music;
 mod plan;
 mod check;
+mod gen;
 mod midi;
 mod project;
 mod util;
