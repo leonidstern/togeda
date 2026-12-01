@@ -74,6 +74,7 @@ pub fn run() -> anyhow::Result<()> {
     );
     let data = Arc::new(data);
     let shared = Arc::new(Shared::default());
+    let tab_file = opened.as_ref().filter(|_| !bench).map(|o| o.path.clone());
     #[cfg(feature = "native")]
     let opened_path = opened.as_ref().filter(|_| !bench).map(|o| o.path.clone());
     // The editor's link to the engine: with the engine in this process it connects once that has started (after the
@@ -84,6 +85,7 @@ pub fn run() -> anyhow::Result<()> {
         *shared.status.lock().unwrap() = if bench { String::new() } else { "No app: not connected".into() };
         None
     };
+    let tab_link = to_connect.is_some();
     let connect_with = (data.clone(), shared.clone(), app_data.clone());
     #[cfg(feature = "native")]
     let mut to_connect = to_connect;
@@ -126,7 +128,7 @@ pub fn run() -> anyhow::Result<()> {
                 titlebar: Some(gpui::TitlebarOptions {
                     title: Some(title.into()),
                     appears_transparent: true,
-                    traffic_light_position: Some(point(px(CHROME_X), px((TOOLBAR_H - 16.0) / 2.0))), // ds-ok: AppKit's 16 px window buttons
+                    traffic_light_position: Some(point(px(CHROME_X), px(((if tab_file.is_some() { crate::panels::tabs::HEIGHT } else { TOOLBAR_H }) - 16.0) / 2.0))), // ds-ok: AppKit's 16 px window buttons
                 }),
                 ..Default::default()
             },
@@ -134,124 +136,12 @@ pub fn run() -> anyhow::Result<()> {
                 kit::init(cx);
                 crate::info::Info::init(cx);
                 commands::init(cx);
+                super::trace_hooks::init(&app_data, cx);
                 #[cfg(feature = "native")]
                 native_menus::set_editor_menus(cx, std::sync::Arc::new(commands::menus));
-                let doc = doc.map(|d| cx.new(|_| d));
+                let shell = proj_shell::make_project(proj_shell::ProjectIn { spec: spec.clone(), data: data.clone(), doc, shared: shared.clone(), bench, seconds, autoplay }, window, cx);
                 #[cfg(feature = "native")]
-                native::set_open(opened_path.clone(), doc.clone(), cx); // the save question and Open know it
-                if let Some(d) = &doc {
-                    crate::agents::attach(d, cx, |m| eprintln!("agents: {m}"));
-                }
-                let mix = cx.new(|_| Mix::new());
-                let side = doc.clone().map(|d| cx.new(|cx| SidePanel::new(d, SideKind::Comments, cx)));
-                let timeline = cx.new(|cx| {
-                    let lanes = cx.new(|_| Lanes::default());
-                    let mut subs: Vec<Subscription> = doc
-                        .iter()
-                        .map(|d| {
-                            cx.subscribe(d, |this: &mut Timeline, _, ev: &DocEvent, cx| match ev {
-                                DocEvent::Changed => this.refresh(cx),
-                                DocEvent::Show { tick } => {
-                                    this.show(tick / project::PPQ);
-                                    cx.notify();
-                                }
-                                DocEvent::OpenPin(id) => this.open_pin(id, cx),
-                                DocEvent::Selected(_) | DocEvent::ClipsSelected => this.sync_menus(cx),
-                                DocEvent::Compose => {}
-                            })
-                        })
-                        .collect();
-                    subs.push(cx.observe(&lanes, |_, _, cx| cx.notify()));
-                    Timeline {
-                        view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 0.0, launch_w: 0.0, band_h: 0.0 },
-                        bench: bench.then(|| bench::Bench::new(spec.clone())),
-                        quit_at: seconds.map(|s| Instant::now() + Duration::from_secs_f64(s)),
-                        shared,
-                        focus: cx.focus_handle(),
-                        stopped_at: 0.0,
-                        want_playing: false,
-                        autoplay,
-                        doc: doc.clone(),
-                        sel: Default::default(),
-                        behind: Default::default(),
-                        drag: None,
-                        data,
-                        area: Rc::new(Cell::new((0.0, TOOLBAR_H, 0.0, 0.0))),
-                        chrome_move: Rc::default(),
-                        in_shell: false,
-                        _subs: subs,
-                        mix: {
-                            cx.subscribe(&mix, Timeline::on_mix).detach();
-                            mix.clone()
-                        },
-                        patch: Default::default(),
-                        knob: None,
-                        launcher_on: crate::prefs::get_bool("launcher").unwrap_or(false),
-                        tb: Default::default(),
-                        picture: None,
-                        picture_on: false,
-                        picture_path: None,
-                        picture_sub: None,
-                        picture_song: (0, 0),
-                        pop_check: 0,
-                        pop_at: None,
-                        launch_first: 0,
-                        launch_drag: None,
-                        range_drag: None,
-                        takes_shown: HashSet::new(),
-                        lane_sel: None,
-                        lane_drag: None,
-                        rec: None,
-                        rec_busy: false,
-                        midi_rec: None,
-                        midi_thru: None,
-                        strip: None,
-                        quant: None,
-                        process: None,
-                        ask: None,
-                        float: Default::default(),
-                        pins: vec![],
-                        pin_open: None,
-                        crowd: Default::default(),
-                        pointer: None,
-                        clipboard: Default::default(),
-                        play_from: None,
-                        ctx_menu: None,
-                        hover_clip: None,
-                        looped: Default::default(),
-                        loop_drag: None,
-                        sec_drag: None,
-                        naming: None,
-                        head_naming: None,
-                        pills: Default::default(),
-                        overview_on: crate::prefs::get_bool("overview").unwrap_or(true),
-                        ov_drag: None,
-                        ov_held: None,
-                        ov_strip: Default::default(), tempo_choice: crate::prefs::get_bool("tempoTrack"), tempo_sel: None, tempo_drag: None, tempo_hover: None, plan: Default::default(),
-                        lanes,
-                    }
-                });
-                timeline.update(cx, |t, cx| { t.load_loop(cx); t.refresh_pins(cx); t.watch_plugin_windows(cx); });
-                // Opened from another alternative of the project: the same spot (editor_core::alternatives::Spot).
-                let spot = doc.as_ref().and_then(|d| editor_core::alternatives::Spot::take(&d.read(cx).edit.path));
-                if let Some(s) = &spot { timeline.update(cx, |t, cx| t.apply_spot(s, cx)); }
-                // Playing or recording keeps the Mac awake; idle Togeda lets it sleep (exports join when the editor has them).
-                #[cfg(feature = "native")]
-                {
-                    let was = std::cell::Cell::new(false);
-                    cx.observe(&timeline, move |t, cx| {
-                        let t = t.read(cx);
-                        let busy = t.want_playing || t.rec.is_some();
-                        if was.replace(busy) != busy {
-                            macshell::mac::set_busy(busy);
-                        }
-                    })
-                    .detach();
-                    // Closing the editor mid-play must not keep the Mac awake.
-                    cx.observe_release(&timeline, |_, _| macshell::mac::set_busy(false)).detach();
-                }
-                let focus = timeline.read(cx).focus.clone();
-                window.focus(&focus, cx);
+                native::set_open(opened_path.clone(), shell.read(cx).doc(), cx); // the save question and Open know it
                 #[cfg(feature = "native")]
                 if let Some(dir) = places {
                     // GPUI on a Mac opens a window at a content size but reports its frame (title bar included):
@@ -259,7 +149,7 @@ pub fn run() -> anyhow::Result<()> {
                     let pad = native::frame_pad(window_bounds, window.window_bounds());
                     native::save_window_bounds(&dir, window.window_bounds(), pad);
                     // Keeps the window's place as it moves, resizes or goes full screen.
-                    timeline.update(cx, |_, cx| {
+                    shell.update(cx, |_, cx| {
                         cx.observe_window_bounds(window, move |_, w, _| {
                             native::save_window_bounds(&dir, w.window_bounds(), pad)
                         })
@@ -303,9 +193,8 @@ pub fn run() -> anyhow::Result<()> {
                     })
                     .detach();
                 }
-                let shell = cx.new(|cx| Shell::new(timeline, doc, side, mix, cx));
-                if let Some(from) = spot.and_then(|s| s.bring_from) { shell.update(cx, |s, cx| s.resume_alt(Some(from), window, cx)); }
-                shell
+                let (tab_data, tab_shared) = (data.clone(), shared.clone());
+                cx.new(|cx| tabs::Tabs::new(shell, tab_file, tab_shared, tab_data, tab_link && !no_app, app_data.clone(), window, cx))
             },
         )
         .unwrap();

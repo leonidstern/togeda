@@ -353,6 +353,19 @@ CI runs the `editor` job when `crates/**`, `tooling/**`, `Cargo.toml`, `Cargo.lo
 `design/tokens.json` change. It tests every default member but the app, and the app's library on a Mac only (GPUI
 needs system libraries on Linux).
 
+## Flows against the old app
+
+User-flow tests show the native editor gives the old app's results before the old app is deleted. `node
+crates/project/parity/flows.mjs` (needs `pnpm install`, `cargo build --release -p togeda-project --bins -p togeda-cli -p
+togeda-editor-core --examples`, and for sound `TOGEDA_RENDER=<togeda-render>`, `TOGEDA_HOST=<daw-bridge-headless>`) makes a
+project with the Node CLI and real audio, copies it, runs each flow's steps on both copies (old: the Node CLI or the page's
+model through apply-ts.mjs, bounced with its own snapshot; new: the Rust CLI, `EditDoc` gestures, record, clean copy,
+Share's plan, and the snapshot and export the app hands the engine, all in `crates/editor_core/examples/flow_tool.rs`),
+then compares the project (ids masked) and the rendered mix and every stem WAV (bit-identical or a null of -100 dB).
+Flows: open, mix, edit, fades, warp, automation, tempo, gestures, record, share, plugins. `cargo test -p
+togeda-editor-core --test flows` holds the Node-free part (fades and warp renders reach the snapshot as the old app's do). The manual workflow `.github/workflows/gpui-flows.yml` runs all of it on the Mac Studio (plus Apple's AUDelay and
+AULowpass, the headless engine playing the Rust snapshot, and GPUI's view tests) and uploads a short report.
+
 ## Measuring
 
 Three benches print one line per measure, so a change is timed before and after on the same Mac:

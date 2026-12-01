@@ -235,6 +235,11 @@ impl Render for InfoBar {
             .when(!audio.is_empty(), |d| d.child(part(audio)))
             .when_some(saved, |d, s| d.child(part(s)))
             .child(tip(
+                crate::kit::icon::button("info-feedback", crate::kit::icon::Icon::Bug, "Send Feedback", false, false)
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::SendFeedback), cx)),
+                "Send Feedback: tell the Togeda team which features you'd like and what should work better",
+            ))
+            .child(tip(
                 div().id("info-audio").flex_none().px(theme::sp(1.5)).rounded(px(theme::R1)).cursor_pointer().whitespace_nowrap()
                     .bg(theme::c(theme::FILL_3)).text_color(theme::c(theme::FG)).child("Audio")
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::ShowAudio), cx)),
