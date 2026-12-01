@@ -9,6 +9,7 @@ pub mod canon;
 pub mod comments;
 pub mod edit;
 pub mod file;
+pub mod inbox;
 pub mod link;
 pub mod locks;
 pub mod peer;
