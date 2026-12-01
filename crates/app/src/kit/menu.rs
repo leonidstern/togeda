@@ -193,7 +193,7 @@ pub fn pop(items: Vec<MenuItem>, at: Point<Pixels>, window: &mut Window, cx: &mu
 /// One line per row: `I\t<checked>\t<disabled>\t<modifier mask>\t<key equivalent>\t<label>`, `-` a divider,
 /// `H\t<label>` a heading, `S\t<label>` … `E` a submenu. Items are numbered in order, as `acts`.
 fn flatten(items: Vec<MenuItem>, spec: &mut String, acts: &mut Vec<Rc<dyn Fn(&mut Window, &mut App)>>) {
-    let clean = |s: &str| s.replace(['\t', '\n'], " ");
+    let clean = |s: &str| s.replace(['\t', '\n', '\r'], " "); // one line each: Swift reads \r\n as one character
     for it in items {
         match it {
             MenuItem::Divider => spec.push_str("-\n"),
