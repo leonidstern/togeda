@@ -16,7 +16,7 @@ const isolation = {
 // Pages are linked without ".html", a project is /p/<id> and a reviewer's link /r/<token>: Cloudflare
 // Pages serves them that way (public/_redirects); the dev and preview
 // servers map the same paths to the files.
-const PAGES = ["check", "sync", "arrange", "connect", "waitlist", "review"];
+const PAGES = ["check", "sync", "arrange", "connect", "waitlist", "review", "signed-in"];
 const cleanUrls: Connect.NextHandleFunction = (req, res, next) => {
   const [path, query] = (req.url ?? "").split("?", 2);
   // The picture's code frame is sandboxed (another origin): its script may be read there, as public/_headers says.

@@ -478,6 +478,9 @@ static NSString* projectPathIn(NSString* link) {
 }
 
 - (void)openLink:(NSAppleEventDescriptor*)event withReply:(NSAppleEventDescriptor*)reply {
+    // Sign-in on the web coming back (Studio.mm signInCameBack).
+    NSURL* link = [NSURL URLWithString:[event paramDescriptorForKeyword:keyDirectObject].stringValue ?: @""];
+    if ([link.scheme isEqualToString:@"togeda-bridge"] && [link.host isEqualToString:@"auth"]) return [_studio signInCameBack:link];
     if (NSString* path = projectPathIn([event paramDescriptorForKeyword:keyDirectObject].stringValue)) {
         if (_studio) { [_studio openPath:path]; [self showStudio:nil]; }
         else _linkPath = path;  // a cold start: the window opens there (applicationDidFinishLaunching)

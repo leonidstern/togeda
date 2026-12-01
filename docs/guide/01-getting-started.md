@@ -89,8 +89,8 @@ Notes work as usual. The Togeda app always opens the editor.
 ## Sign in
 
 **No account needed to start.** In the Togeda app, you sign in only to share a project, or to see projects
-others share with you. **Share** shows Apple's sign-in sheet. The app stays
-signed in.
+others share with you. **Share** opens sign-in in your web browser, then brings
+you back to Togeda. The app stays signed in.
 
 In a browser, Togeda is in private beta:
 

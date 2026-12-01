@@ -77,6 +77,8 @@ extern TBStudioTest* gStudioTest;
 - (void)appEvent:(NSDictionary*)event;
 // The app's state changed (core/AppState.h): every awake page but `except` hears it (value nil: removed).
 - (void)appStateChanged:(NSString*)key value:(NSString*)value except:(WKWebView*)except;
+// Sign-in on the web came back: togeda-bridge://auth?code=…&state=… from studio.togeda.app's signed-in page.
+- (void)signInCameBack:(NSURL*)url;
 // Project tabs (Leo 2026-11-30): each its own page; the page draws the tab row.
 @property(readonly) BOOL pageTabs;  // the page draws the tab row (an older web build doesn't)
 @property(readonly) BOOL canReopenTab;

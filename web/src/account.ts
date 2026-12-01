@@ -14,7 +14,7 @@ import { codeIn } from "./links";
 import { checked, linkOpenReply, meReply } from "./replies";
 import { needReload } from "./update";
 import { pathTemplate, trace } from "./traced";
-import { inApp, signInSheet } from "./app";
+import { WEB_ORIGIN, inApp, inWinApp, signInOnWeb, signInSheet } from "./app";
 import { isLocalProject, localProjects } from "./localProjects";
 import { appState } from "./appState";
 
@@ -146,8 +146,19 @@ export async function signInWithGoogle(stay = false): Promise<string | null> {
   return error?.message ?? null;
 }
 
-/** In the Togeda window: Apple's sign-in sheet, then the code for a session, then the same page again. */
+/**
+ * In the Togeda window. On a Mac, sign-in is on the web: the app opens it in the person's browser and keeps the
+ * session it gets back (./app.ts signInOnWeb). On Windows, the browser hands back the code and this page trades it.
+ * Then the same page again.
+ */
 async function signInInApp(sb: SupabaseClient, stay: boolean): Promise<string | null> {
+  if (!inWinApp) {
+    const r = await signInOnWeb(SUPABASE_URL ?? "", SUPABASE_KEY ?? "", `${WEB_ORIGIN}/signed-in`);
+    if (r === "canceled") return null;
+    if (r) return r;
+    if (!stay) location.reload();
+    return null;
+  }
   const { data, error } = await sb.auth.signInWithOAuth({
     provider: "google", options: { redirectTo: "togeda://auth", skipBrowserRedirect: true },
   });

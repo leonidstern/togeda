@@ -317,7 +317,7 @@ if(APPLE)
   add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/Http.mm src/mac/PlayableCopy.mm src/mac/ShareVideo.mm src/mac/ReadPicture.mm src/mac/AppAudio.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
     src/mac/ClapEditor.mm src/mac/MidiMac.mm src/mac/AppIcon.icns)
   target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework ServiceManagement" "-framework SystemConfiguration"
-    "-framework WebKit" "-framework AuthenticationServices" "-framework UniformTypeIdentifiers"
+    "-framework WebKit" "-framework UniformTypeIdentifiers"
     "-framework CoreText" "-framework CoreVideo" "-framework CoreMedia")
   target_compile_options(DawBridge PRIVATE -fobjc-arc)
   set_target_properties(DawBridge PROPERTIES

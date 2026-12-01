@@ -697,7 +697,8 @@ follow, add one line here in the same PR.
   Apple's web view inside Togeda Bridge, not Electron (Electron ships LGPL
   FFmpeg); one app named Togeda (the web build adds about 6 MB zipped), the
   web build inside it served from 127.0.0.1:47801, paired by itself, Google
-  sign-in in Apple's sheet, updates through Sparkle with the bar's Restart,
+  sign-in on the web (Leo 2026-12-01, "move sign in to the web only", pick 1: the person's browser, then
+  studio.togeda.app/signed-in hands the code to the app, which keeps the session), updates through Sparkle with the bar's Restart,
   the browser engine. Songs in a folder (rec 3, first version): the window
   copies the open song to ~/Music/Togeda/<Song name>/ (the song file,
   Audio Files, Bounced Files, Backups: newest 10, one per 5 min); a copy only,

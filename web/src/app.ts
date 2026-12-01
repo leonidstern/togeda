@@ -195,16 +195,26 @@ export function onAppClose(f: () => Promise<void>): void {
 }
 
 /**
- * Google sign-in for the window: Google refuses sign-in inside app web views,
- * so Bridge opens Apple's sign-in sheet (ASWebAuthenticationSession, with
- * Safari's Google sign-in) on `url` and hands back the togeda://auth address
- * it ends on. Null when the person closed the sheet.
+ * Google sign-in for the Windows window: Google refuses sign-in inside app web views,
+ * so the app opens `url` in the person's browser and hands back the togeda://auth
+ * address it ends on. Null when the person gave up.
  */
 export async function signInSheet(url: string): Promise<string | null> {
   const r = await ask({ t: "signIn", url });
   if (r.error === "canceled") return null;
   if (r.error) throw new Error(r.error);
   return typeof r.url === "string" ? r.url : null;
+}
+
+/**
+ * Sign-in on the web for the Mac window (Leo 2026-12-01, "move sign in to the web only"): the app opens Google's
+ * sign-in in the person's own browser, studio.togeda.app's signed-in page (`landing`, ./signedIn.ts) hands the code
+ * back, and the app trades it for the session and keeps it (./appState.ts), so this page's Supabase client and the
+ * native editor are signed in. "" when signed in, "canceled", or why it didn't.
+ */
+export async function signInOnWeb(supabase: string, key: string, landing: string): Promise<string> {
+  const r = await ask({ t: "signIn", supabase, key, landing });
+  return r.error ?? (r.ok ? "" : "Sign-in didn't finish.");
 }
 
 /** Opens a web address in the person's browser (guide, links to other sites). */

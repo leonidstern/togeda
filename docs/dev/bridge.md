@@ -139,8 +139,10 @@ that arrives once a page runs waits for the bar's Restart (`webReady`).
   and paired once by Bridge itself (`Bridge::appPairing`, "Togeda window",
   kept by Forget Paired Browsers); a user script puts the pairing where the page
   keeps a browser's (`daw.bridge`), so the page never shows a code.
-- `web/src/app.ts` is the page's side: Google sign-in through
-  `ASWebAuthenticationSession` (PKCE, ends on `togeda://auth`), links to other
+- `web/src/app.ts` is the page's side: Google sign-in on the web (`signInOnWeb`: the app
+  makes the PKCE verifier, opens Supabase's authorize in the person's browser, studio.togeda.app/signed-in
+  hands the code back as `togeda-bridge://auth`, and the app trades it and keeps the session in
+  app-state.json, core/AppState.h), links to other
   sites in the browser, the update bar's Restart (Sparkle's install), and the
   page's flush before the window closes or the app quits. Shared links use
   `WEB_ORIGIN` (studio.togeda.app), never the local address.
