@@ -214,7 +214,8 @@ impl Editor {
             let Some(rest) = k.strip_prefix(&prefix) else { continue };
             let Some((slot, param)) = rest.split_once(':') else { continue };
             let Some(LoroValue::List(range)) = getv(&r, &k) else { continue };
-            if range.len() < 2 { continue; }
+            let num = |x: &LoroValue| matches!(x, LoroValue::Double(_) | LoroValue::I64(_));
+            if range.len() < 2 || !num(&range[0]) || !num(&range[1]) { continue; }
             let (lo, hi) = (as_f(&range[0]), as_f(&range[1]));
             if let Some(m) = Self::fx_map(&d, slot) { m.insert(&format!("p:{param}"), lnum(lo + (hi - lo) * v)).unwrap(); }
         }

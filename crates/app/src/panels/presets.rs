@@ -138,12 +138,13 @@ impl DevicePanel {
                 if self.presets.store.rename(&id, &name) {
                     // The rack or slot that came from it says the new name.
                     let Some(t) = self.track(cx) else { return };
+                    // Only the name changes: the reference keeps the settings it was loaded with (`base`).
                     let mut unit = None;
-                    for r in &t.racks { if pref_id(&r.preset).as_deref() == Some(id.as_str()) { unit = Some(format!("rack:{}", r.id)); } }
-                    for s in &t.fx { if pref_id(&s.preset).as_deref() == Some(id.as_str()) { unit = Some(s.key.clone()); } }
-                    if let (Some(u), Some(e)) = (unit, self.presets.store.get(&id).cloned()) {
-                        let by = self.user(cx);
-                        self.write(&format!("Rename Preset {}", e.name), cx, |ed, tid| ed.set_preset_ref(tid, &u, Some(&e.pref(&by))));
+                    for r in &t.racks { if pref_id(&r.preset).as_deref() == Some(id.as_str()) { unit = Some((format!("rack:{}", r.id), r.preset.clone())); } }
+                    for s in &t.fx { if pref_id(&s.preset).as_deref() == Some(id.as_str()) { unit = Some((s.key.clone(), s.preset.clone())); } }
+                    if let Some((u, Some(mut pref))) = unit {
+                        pref["name"] = serde_json::Value::String(name.clone());
+                        self.write(&format!("Rename Preset {name}"), cx, |ed, tid| ed.set_preset_ref(tid, &u, Some(&pref)));
                     }
                 }
             }
@@ -329,16 +330,22 @@ impl DevicePanel {
         let mut slots: Vec<&project::types::FxSlot> = t.fx.iter().filter(|s| s.rack.as_deref() == Some(rack_id)).collect();
         slots.sort_by(|a, b| a.pos.partial_cmp(&b.pos).unwrap_or(std::cmp::Ordering::Equal));
         let mut v: Vec<MenuItem> = vec![MenuItem::Heading(format!("Macro {} turns", n + 1).into())];
+        let live = self.live.as_ref().and_then(|f| f(cx));
         for s in slots {
-            let mut params: Vec<String> = s.params.keys().cloned().collect();
-            for m in rack.macros.iter().flat_map(|m| m.maps.iter()).filter(|m| m.slot == s.key) { if !params.contains(&m.param) { params.push(m.param.clone()); } }
-            params.sort();
+            // Every parameter the running plug-in reports (name and value now), then saved values and mappings.
+            let listed = live.as_ref().and_then(|l| l.plug_params.lock().unwrap().list(&t.id, &s.key).cloned()).unwrap_or_default();
+            let mut params: Vec<(String, String, f64)> = listed.into_iter().filter(|p| !p.id.is_empty()).map(|p| (p.id, p.name, p.v)).collect();
+            let mut more: Vec<String> = s.params.keys().cloned().collect();
+            for m in rack.macros.iter().flat_map(|m| m.maps.iter()).filter(|m| m.slot == s.key) { more.push(m.param.clone()); }
+            more.sort();
+            for id in more {
+                if !params.iter().any(|p| p.0 == id) { let v = s.params.get(&id).copied().unwrap_or(0.0); params.push((id.clone(), id, v)); }
+            }
             let items: Vec<MenuItem> = if params.is_empty() { vec![MenuItem::new("No parameters set yet", |_, _| {}).disabled(true)] } else {
-                params.into_iter().map(|param| {
+                params.into_iter().map(|(param, label, now)| {
                     let on = mine.iter().any(|m| m.slot == s.key && m.param == param);
-                    let now = s.params.get(&param).copied().unwrap_or(0.0);
                     let (this, r, k, p) = (this.clone(), rack_id.to_string(), s.key.clone(), param.clone());
-                    MenuItem::new(param, move |_, cx| {
+                    MenuItem::new(label, move |_, cx| {
                         let _ = this.update(cx, |pn, cx| {
                             pn.presets.menu = None;
                             let (r, k, p) = (r.clone(), k.clone(), p.clone());

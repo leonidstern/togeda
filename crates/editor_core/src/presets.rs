@@ -86,7 +86,11 @@ impl Store {
         let Some(p) = &self.path else { return };
         if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
         let v = json!({ "v": 1, "presets": self.entries.iter().map(Entry::to_json).collect::<Vec<_>>() });
-        if let Ok(b) = serde_json::to_vec_pretty(&v) { let _ = std::fs::write(p, b); }
+        // Written beside and renamed over, so a crash mid-write never empties the list.
+        if let Ok(b) = serde_json::to_vec_pretty(&v) {
+            let tmp = p.with_extension("json.tmp");
+            if std::fs::write(&tmp, b).is_ok() { let _ = std::fs::rename(&tmp, p); }
+        }
     }
 
     pub fn get(&self, id: &str) -> Option<&Entry> { self.entries.iter().find(|e| e.id == id) }

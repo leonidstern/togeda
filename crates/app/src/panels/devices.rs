@@ -198,9 +198,9 @@ pub struct DevicePanel {
     scroll: gpui::ScrollHandle,
     reveal: bool,
     /// The app's connection: what it says of each plug-in (Loading, Not installed, Stopped working) and Reload.
-    live: Option<crate::panels::audio::LiveOf>,
+    pub(super) live: Option<crate::panels::audio::LiveOf>,
     /// Plug-ins whose parameters were asked of the app (track, key), and the knob being turned.
-    asked: std::collections::BTreeSet<(String, String)>,
+    asked: std::collections::BTreeSet<(usize, String, String)>,
     knob: Option<KnobDrag>,
     /// Presets and rack macros (panels/presets.rs).
     pub(super) presets: PresetUi,
@@ -276,13 +276,14 @@ impl DevicePanel {
     /// Asks the app for the parameters of every running plug-in on the card row that it hasn't listed yet.
     fn ask_params(&mut self, t: &Track, cx: &gpui::App) {
         let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return };
+        // Asked once per connection: a reconnect has an empty list cache and asks again.
+        let conn = std::sync::Arc::as_ptr(&live.plug_params) as usize;
         for s in &t.fx {
-            let k = (t.id.clone(), s.key.clone());
+            let k = (conn, t.id.clone(), s.key.clone());
             if self.asked.contains(&k) { continue; }
             let ok = live.chains.lock().unwrap().slot(&t.id, &s.key).is_some_and(|x| x.status == "ok");
             if !ok || live.plug_params.lock().unwrap().list(&t.id, &s.key).is_some() { continue; }
-            self.asked.insert(k);
-            let _ = live.client.send(&ClientMsg::Params { track: t.id.clone(), key: s.key.clone() });
+            if live.client.send(&ClientMsg::Params { track: t.id.clone(), key: s.key.clone() }).is_ok() { self.asked.insert(k); }
         }
     }
     /// A slot's knobs: from the running plug-in, else (without the app) the names and values saved in the project.
@@ -341,9 +342,9 @@ impl DevicePanel {
         let Some(d) = self.knob.take() else { return };
         cx.notify();
         if d.id.is_empty() || d.v == d.v0 { return; }
-        let (key, id, v) = (d.key.clone(), d.id.clone(), d.v as f64);
-        let Some(t) = self.track(cx).filter(|t| t.id == d.track) else { return };
-        self.doc.update(cx, |doc, cx| doc.write(&format!("{}: {}", d.plugin, d.name), cx, |e| e.set_fx_param(&t.id, &key, &id, v, true)));
+        // On the track the drag started on, even if the selection moved meanwhile.
+        let (track, key, id, v) = (d.track.clone(), d.key.clone(), d.id.clone(), d.v as f64);
+        self.doc.update(cx, |doc, cx| doc.write(&format!("{}: {}", d.plugin, d.name), cx, |e| e.set_fx_param(&track, &key, &id, v, true)));
     }
     fn open_window(&self, track: &str, key: &str, cx: &gpui::App) {
         if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) {
