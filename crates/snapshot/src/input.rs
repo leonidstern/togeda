@@ -125,6 +125,10 @@ pub struct SnapshotInput {
     #[serde(default)] pub cuts: HashMap<String, (f64, f64)>,
     /// What tracks with take lanes play (`Model.compPieces`), in track order: a lane clip from tick s to e.
     #[serde(default)] pub comps: Vec<CompIn>,
+    /// Tracks that play through their plug-in chain in the app: track id → engine link (bridge `liveLinks`).
+    #[serde(default)] pub links: HashMap<String, i32>,
+    /// Main's link when its chain plays (a `masterLink` record); None writes no record.
+    #[serde(default)] pub main_link: Option<i32>,
 }
 
 /// One piece of a track's comp: the part of take `clip` that plays from tick `s` to `e`.

@@ -46,7 +46,9 @@ impl Shell {
         let panels = doc.clone().zip(side).map(|(doc, side)| {
             let lib = cx.new(|_| Library { projects: Library::scan_projects(&Library::projects_root()), ..Default::default() });
             let browser = cx.new(|cx| BrowserPanel::new(doc.clone(), lib.clone(), cx));
-            let devices = cx.new(|cx| DevicePanel::new(doc, cx).with_library(lib.clone(), cx));
+            let tl = timeline.clone();
+            let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
+            let devices = cx.new(|cx| DevicePanel::new(doc, cx).with_library(lib.clone(), cx).with_live(live, cx));
             // Plug-ins in the browser: a double-click puts one on the selected track, as Add Plug-in does.
             let dv = devices.clone();
             cx.subscribe(&browser, move |_, _, ev: &crate::panels::browser::BrowserEvent, cx| {

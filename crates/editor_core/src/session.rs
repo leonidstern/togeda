@@ -14,6 +14,7 @@ use std::time::Duration;
 use applink::client::Transport;
 use applink::msg::ServerMsg;
 use applink::{AppLink, Client, Media};
+use crate::chains::Chains;
 
 /// The plug-ins the app lists, and whether it is still looking for more. `count` counts the lists that came.
 #[derive(Clone, Debug, Default)]
@@ -78,6 +79,11 @@ pub fn build_snapshot(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
 }
 /// The same, with `patch` writing into the input last (the mixer's solo and launches: `mixer::playback::Patch`).
 pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMap<String, f64>, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> snapshot::Built {
+    snapshot::build(&snapshot_input(song, tl, rate, frames, patch))
+}
+
+/// What the snapshot is built from (`build_snapshot_with` without the last step).
+pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<String, f64>, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> snapshot::SnapshotInput {
     let mut input = snapshot::adapter::from_project(tl, rate as f64, &|h| frames.get(h).copied());
     let by_id: HashMap<&str, &project::types::Track> = song.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
     for t in &mut input.tracks {
@@ -87,6 +93,8 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
             t.mute = s.mute;
             t.off = s.off;
             t.safe = s.safe;
+            // An instrument first on a MIDI track plays the notes (and hears the lanes), not the test tone.
+            t.instrument = s.midi && s.fx.first().is_some_and(|f| f.inst && !crate::chains::fx_off(s, f));
         }
     }
     mix_of(song, &mut input);
@@ -110,6 +118,11 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
         }
         if c.midi {
             c.length_ticks = Some(c.span.n / fpt);
+            // Controller lanes over the clip's whole range, at most one change a lane every 2 ms.
+            if let Some(cc) = &sc.cc {
+                let o = c.span.o / fpt;
+                c.cc = snapshot::cc::cc_events(cc, sc.ml, o, o + c.span.n / fpt, 0.002 * rate as f64 / fpt);
+            }
         }
     }
     // Takes play through the comp, at the model's own ticks (the timeline's beats are rounded).
@@ -117,7 +130,7 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
         project::edit::Editor::comp_pieces(song, t, None).into_iter().map(|(c, s, e)| snapshot::input::CompIn { track: t.id.clone(), clip: c.id.clone(), s, e })
     }).collect();
     patch(&mut input);
-    snapshot::build(&input)
+    input
 }
 
 /// How the app makes each warped clip's render the snapshot names (it streams the clip until the render is made).
@@ -196,11 +209,28 @@ pub struct Live {
     pub handle: tokio::runtime::Handle,
     /// The song's tempo map at the device's rate, as the last snapshot was built with (the playhead's beats).
     pub map: Mutex<project::tempo::TempoMap>,
+    /// The plug-in chains the app runs and the links they play through (chains.rs).
+    pub chains: Arc<Mutex<Chains>>,
+    /// The project file's plug-in settings kept by hash (`plugins/<sha256>`).
+    pub states: Mutex<Arc<BTreeMap<String, Vec<u8>>>>,
+    project: (String, String),
+    /// The last snapshot's input without links: a chain the app starts (or loses) sends it again with new links.
+    last: Arc<Mutex<Option<snapshot::SnapshotInput>>>,
 }
 
 /// The song's tempo map at `rate` frames a second (steady at its tempo when it has none).
 fn map_at(song: &Song, rate: u32) -> project::tempo::TempoMap {
     match &song.tempo { Some(m) => project::tempo::TempoMap::new(m.bpm0, &m.points, rate as f64, m.sig0, &m.sigs), None => project::tempo::TempoMap::new(song.bpm, &[], rate as f64, (4, 4), &[]) }
+}
+
+/// The input with the links that play now (Main's as its own record), built and handed to the app.
+fn send_linked(client: &Client, chains: &Chains, mut input: snapshot::SnapshotInput) -> Result<usize> {
+    let live = chains.live_links();
+    input.links = live.iter().filter(|(t, _)| Some(*t) != chains.main.as_ref()).map(|(t, k)| (t.clone(), *k as i32)).collect();
+    input.main_link = chains.main.as_ref().map(|m| live.get(m).map_or(-1, |k| *k as i32));
+    let built = snapshot::build(&input);
+    client.song(&built.bytes, &built.sources, &live, &renders_of(&built))?;
+    Ok(built.bytes.len())
 }
 
 fn is_sound(p: &Path) -> bool {
@@ -257,7 +287,12 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     let (rate, out) = client.native_on(&op.id, Some(buffer), false).await?;
     let rate = rate as u32;
 
-    let built = build_snapshot(&op.song, &op.tl, rate, &frames);
+    let states = Arc::new(project::read_parts(&op.path).map(|p| p.plugins).unwrap_or_default());
+    let chains = Arc::new(Mutex::new(Chains::default()));
+    for m in chains.lock().unwrap().plan(&op.song, &states, &op.id, &op.song.name, rate as f64) { client.send(&m)?; }
+    let input = snapshot_input(&op.song, &op.tl, rate, &frames, |_| {});
+    let built = snapshot::build(&input);
+    let last = Arc::new(Mutex::new(Some(input)));
 
     let meters = Arc::new(Mutex::new(vec![]));
     let errors = Arc::new(Mutex::new(vec![]));
@@ -271,6 +306,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     }
     let plugins = Arc::new(Mutex::new(PluginList::default()));
     let (m2, e2, p2, a2, pl2) = (meters.clone(), errors.clone(), interface_pairs.clone(), audio.clone(), plugins.clone());
+    let (c2, l2, cl2) = (chains.clone(), last.clone(), client.clone());
     tokio::spawn(async move {
         while let Ok(msg) = rx.recv().await {
             a2.lock().unwrap().take(&msg);
@@ -283,6 +319,14 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
                     p.list = list.into_iter().filter(|x| !hidden.contains(&x.id)).collect();
                     p.scanning = scanning.unwrap_or(false);
                     p.count += 1;
+                }
+                ServerMsg::Chain { track, slots, .. } => {
+                    let mut c = c2.lock().unwrap();
+                    if c.on_status(&track, slots) {
+                        if let Some(input) = l2.lock().unwrap().clone() {
+                            if let Err(e) = send_linked(&cl2, &c, input) { e2.lock().unwrap().push(format!("snapshot: {e}")); }
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -311,6 +355,10 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         audio,
         media: Arc::new(media),
         handle: tokio::runtime::Handle::current(),
+        chains,
+        states: Mutex::new(states),
+        project: (op.id.clone(), op.song.name.clone()),
+        last,
     })
 }
 
@@ -339,10 +387,13 @@ impl Live {
         self.resend_with(song, tl, |_| {})
     }
     pub fn resend_with(&self, song: &Song, tl: &Project, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
-        let built = build_snapshot_with(song, tl, self.rate, &self.frames.lock().unwrap(), patch);
+        let input = snapshot_input(song, tl, self.rate, &self.frames.lock().unwrap(), patch);
+        let states = self.states.lock().unwrap().clone();
+        let mut chains = self.chains.lock().unwrap();
+        for m in chains.plan(song, &states, &self.project.0, &self.project.1, self.rate as f64) { self.client.send(&m)?; }
         *self.map.lock().unwrap() = map_at(song, self.rate);
-        self.client.song(&built.bytes, &built.sources, &BTreeMap::new(), &renders_of(&built))?;
-        Ok(built.bytes.len())
+        *self.last.lock().unwrap() = Some(input.clone());
+        send_linked(&self.client, &chains, input)
     }
     /// A fader (what 0), pan (1) or send (2 + return) of snapshot track `i` (-1 Main) while it's dragged, linear.
     pub fn live(&self, i: i32, what: u32, v: f64) -> Result<()> { self.client.live(i, what, v).map_err(Into::into) }
