@@ -194,8 +194,17 @@ onto another phrase line (Shift: any bar); double-click adds a point, or removes
 it; double-click a section for its vibe words, the marks strip for a mark. A drag across the row selects bars on phrase
 lines; the right-click menu asks Claude about them (a comment on those bars sent to the agent) or locks them from
 Claude (shaded down every track, a padlock in the ruler). It shows when the project has a plan until the person chooses
-(View › Show or Hide Plan, prefs `planRow`). Tension only, no Line or Phrase picker (the web's simpler row B). Left
-out: the "Claude working" glow and landing line for an ask, and the heard line (`togeda check`'s dashed line).
+(View › Show or Hide Plan, prefs `planRow`). Tension only, no Line or Phrase picker (the web's simpler row B).
+The heard line: meta `scorePlan.heard` (`plan_row::Heard`: tension per bar, marks heard or not, `at`) draws as a dashed
+faint line under the plan and a mark the mix missed in the warning color with "· not heard"; it shows only until the
+next edit of the project (`heard_fresh`: the doc's frontiers when the reading first showed, kept in `PlanState`), and
+there is no miss shading. Claude working: Ask Claude about Bars… composes an ask with `Draft.plan`; sending it records a
+`PlanAsk` (thread, bars as ticks, time) in `Doc::plan_asks`. The row glows in Claude's color over those bars, with the
+landing line (the next phrase line after the 25 s estimate, only while playing) and "Claude working · lands at bar N ·
+about S s" (else seconds so far) while `plan_asks_working` says so: no reply from an `agent:` author in the thread, no
+agent edit named for it (`AgentEdit.thread`), and under 10 minutes. The native editor starts no agent itself (an ask is a
+comment starting @Claude, as in a browser): a terminal agent's or a run from `togeda serve` is what answers it, and its
+reply or edit ends the glow. The timeline repaints once a second while one is working (`plan_keep_ticking`).
 
 ## Main's row
 
@@ -206,8 +215,23 @@ Main's top). `draw.rs` paints the tracks inside a shorter area when Main is pinn
 playhead through it) and header (white strip, "Main", the volume knob and its dB). The knob works like a track's (drag,
 Shift fine, double-click 0 dB; one Undo step through `mixer::write_volume` on `MAIN_ID`); Main has no pan, as on the
 web. `timeline_main.rs` holds the pointer side: `in_main(y)` is asked before any hit test that takes a canvas y
-(`slot_at`, clip hits, ranges, the right-click menu), so Main is never a track. Not built: Main's inserts, Mono and
-Bypass, the loudness line, its meter, its height grip and its automation lanes; no right-click menu.
+(`slot_at`, clip hits, ranges, the right-click menu), so Main is never a track. Main's inserts and meter are built (see Header buttons and inserts); its height is `rows.main_h()`, which the `main_*`
+helpers take, so Main grows with its plug-ins. Main's automation is built like a track's (below). Not built: Mono and
+Bypass, the loudness line, its height grip; no right-click menu.
+
+Main's automation: Main is still not one of `Rows`' tracks, so the lane code names it with `lanes::geo::MAIN` (a `usize::MAX`
+track index, `RowFrame::ti`) and a node, the project's Main track (`ops::main_node`, `song.master_id`; not the mixer's
+`MAIN_ID` key). Its block is the row plus its own automation rows (`Rows::with_main_autos`, `main_block_h()`,
+`main_auto_top(k)`); `main_top`, `main_pinned`, `main_scroll_max` and `over_main` take that block height, so the rows stay
+pinned with Main at the bottom. A lane is placed by `Geo::main_row(top, h)` (a focus row at the given top under the
+arrangement, whatever the scroll), the same way an own row is. `lanes::Env::main` carries Main's top and height
+(`Timeline::main_span`); `Lanes::under` checks Main's block first, so presses, hover words, the picker and Read/Off/Hide
+all reach it, and `Frame::main` lets `paint(.., main = true)` draw Main's lanes inside Main's own mask (`draw.rs`).
+`Lanes::own_counts(tl, main)` ends with Main's count (`rows_of` splits it off). The picker lists Volume and the plug-in
+parameters (no Pan: Main has none). Read, Off, Touch and Latch work: a drag of Main's header knob records into its lane
+(`Mix::auto_lane_of` maps the `MAIN_ID` key to the node). The engine already plays Main's volume lane
+(`snapshot::autos` with `main_id`, record kind 0 on index -1); plug-in lanes are the host's, as for tracks.
+Test: `tests/lanes.rs` `main_has_lanes_like_a_track_and_plays_its_volume`, `rows.rs` and `geo.rs` unit tests.
 
 ## Track headers
 
@@ -229,11 +253,49 @@ New MIDI Track also has Cmd+Option+Shift+T (Track menu). While the clip launcher
 shows Back to Arrangement instead. There is no "+ Video": the native app has no Link Video flow yet, so the web's
 track count stands in its place.
 
-Each header shows its track's inserts one per line right of the knobs, as the web's Inserts.tsx does: a square (accent
-while on, an outline while off), the plug-in's name without maker or format, a rack as one line, dimmed when off. A
-64 px header has one line (the automation picker sits under it): the first insert and "+N" for the rest. A click selects the track (the device chain
-follows it), the square turns a plug-in on or off (`set_fx_bypass`, one Undo step). Not yet: each insert's latency in ms, drag to
-reorder, the insert menu.
+Each header shows its track's inserts one per line, as the web's Inserts.tsx does, under the knobs and the automation picker
+and across the header (`inserts.rs`: X 10, width 240, first line at 64 px, 16 px lines 2 px apart): a square (accent
+while on, an outline while off), the plug-in's full name without maker or format, a rack as one line, dimmed when off.
+Every plug-in shows: there is no "+N" and no "N more". The header grows to fit them (`inserts::height`, the web's
+`autoHeight`): at least `TRACK_H` (64 px), else the lines' own height, so a track with one insert is 84 px and each
+further one adds 18. `Rows` holds a height per track (`Rows::with_heights`, `track_h_of(ti)`, `with_main`, `main_h()`);
+`open.rs` `rows_of` builds them from `inserts::counts(song)` (Data keeps the counts as `fx`, so a relayout for take
+lanes or automation rows needs no song). Everything that was uniform asks `track_h_of(ti)`: tops, `at`, `track_at`,
+`span`, `visible`, `moved`, clips and their fades, selection, ghosts, take and automation lanes (under the taller row),
+hit tests (`edit::hit`, `Geo::range`), the launcher's strips, scrolling and pins. Rows past the last still count in the
+default `track_h`. A click selects the track (the device chain follows it), the square turns a plug-in on or off
+(`set_fx_bypass`, one Undo step). Only a name wider than the line (about 35 letters) is cut with "…" (the web wraps it;
+a native measure for the height is not built). Not yet: each insert's latency in ms, drag to reorder, the insert menu,
+the "+" line that adds one.
+
+Main's header takes the same inserts (Main's own chain, `song.main`, the same lines, bypass square and height) and a
+level meter at its right edge: the engine's output level (`Mix::meters` under `MAIN_ID`, the Session View strip's source;
+tracks have no meter in the timeline header). Main's automation lanes are built (see Main's row).
+
+## Share
+
+**File › Share…** (`crates/app/src/panels/share.rs`; the sentences and the work are `crates/editor_core/src/share.rs`):
+
+- **Signed out**: **Sign In with Google**. Sign-in is the engine's (`native/services/SignIn.h`): the editor sends
+  `signIn` over the app link, the engine opens the person's browser, studio.togeda.app/signed-in hands the code back
+  as `togeda-bridge://auth`, the editor passes that link on (`signInBack`) and the engine keeps the session in the
+  app's state (the Keychain on a Mac). The editor reads the session from there for each call and never stores a
+  token.
+- **Only on this computer** (the api doesn't know the project's id): **Put Online and Share**. By default a clean
+  copy goes up under a new id (`clean_song`: the project as it is now, only the audio it plays, a Not sent list
+  with **Choose Files…**); **Include history** puts the project itself online with its named versions. The api
+  makes the project, the docs go up through the relay (`crates/sync` `RelayClient`), each audio file is claimed
+  (`blobs/check`), sent to the media edge (`sync::Edge`) and completed. A clean copy is noted in the app's state
+  (`togeda.sharedCopies`), so Share opens its people and link from then on.
+- **Online**: Invite by email (Can edit, Can comment) with the project's address and **Copy Link**, the people in
+  it, and the project link's mode and address.
+
+The services are the one environment's; `TOGEDA_API_URL`, `TOGEDA_RELAY_URL`, `TOGEDA_MEDIA_URL`,
+`TOGEDA_WEB_ORIGIN`, `TOGEDA_SUPABASE_URL` and `TOGEDA_SUPABASE_KEY` name a local stack, and `TOGEDA_DEV_USER` is
+its sign-in (no browser). Tests use a local fake api and edge and `sync::fake::FakeRelay`, never a real service.
+Not here yet: the editor doesn't keep an online project in step with the relay after it went up, the clean copy
+isn't a second project on this computer, voice notes and plug-in settings don't go up, and uploads run in the editor
+(not the app's upload queue). Review, role changes, Remove, Make New Link and Stop Sharing are the web's still.
 
 ## Design tokens
 

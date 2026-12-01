@@ -56,6 +56,10 @@ impl ClipPanel {
     pub fn set_peaks(&mut self, peaks: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, project::Peaks>>>, cx: &mut Context<Self>) {
         self.wave.update(cx, |w, _| w.set_peaks(peaks));
     }
+    /// The app, which finds the clip's hits for the waveform's ticks and snapping.
+    pub fn set_live(&mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) {
+        self.wave.update(cx, |w, cx| w.set_live(live, cx));
+    }
     fn field(&self, f: F) -> Entity<TextField> { self.fields.iter().find(|x| x.0 == f).unwrap().1.clone() }
     fn current(&self, cx: &gpui::App) -> Option<Arc<Clip>> {
         let id = self.clip.as_ref()?;

@@ -40,7 +40,14 @@ pub struct Plan {
     pub phrase: i64,
     /// Bars left to the person, 1-based inclusive, joined.
     pub locks: Vec<(i64, i64)>,
+    /// What `togeda check` heard when an agent last checked (web plan.ts `heard`).
+    pub heard: Option<Heard>,
 }
+
+/// What an agent's `togeda check` heard: the tension per bar (index 0 is bar 1; None where silent), whether each mark's
+/// bar was heard, and when (`at`, ms).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heard { pub tension: Vec<Option<f64>>, pub marks: BTreeMap<i64, bool>, pub at: f64 }
 
 fn whole(v: &Value) -> Option<i64> { v.as_f64().filter(|x| x.fract() == 0.0 && x.is_finite()).map(|x| x as i64) }
 fn clip60(s: &str) -> String { s.trim().chars().take(60).collect() }
@@ -62,6 +69,12 @@ pub fn read(v: Option<&Value>) -> Plan {
     }
     if let Some(ph) = m.get("phrase").and_then(whole).filter(|x| PHRASES.contains(x)) { p.phrase = ph; }
     p.locks = project::locks::read_locks(v);
+    if let Some(h) = m.get("heard").and_then(Value::as_object) {
+        if let (Some(Value::Array(t)), Some(at)) = (h.get("tension"), h.get("at").and_then(Value::as_f64)) {
+            let marks = match h.get("marks") { Some(Value::Object(o)) => o.iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.as_bool()?))).collect(), _ => BTreeMap::new() };
+            p.heard = Some(Heard { tension: t.iter().map(|x| x.as_f64().filter(|n| n.is_finite())).collect(), marks, at });
+        }
+    }
     if let Some(Value::Array(es)) = m.get("energy") {
         p.energy = es.iter().filter_map(|x| {
             let from = x.get("from")?.as_f64()?;
@@ -167,6 +180,38 @@ pub fn line(levels: &[f64], tick_of_bar: impl Fn(i64) -> f64) -> Vec<(f64, f64)>
     out
 }
 
+/// The heard line's corners (web planEdit.ts): a step per bar that has a reading, as (tick, level).
+pub fn heard_line(h: &Heard, tick_of_bar: impl Fn(i64) -> f64) -> Vec<(f64, f64)> {
+    h.tension.iter().enumerate().filter_map(|(i, v)| v.map(|v| (i as i64 + 1, v))).flat_map(|(b, v)| [(tick_of_bar(b), v), (tick_of_bar(b + 1), v)]).collect()
+}
+/// A mark the mix missed when an agent last checked.
+pub fn missed(h: Option<&Heard>, bar: i64) -> bool { h.and_then(|h| h.marks.get(&bar)) == Some(&false) }
+/// Whether the heard reading still shows: only until the next edit (Leo 2026-11-30, "go b"). `base` is where the
+/// project stood when this reading first showed here (its `at` and a stamp of the doc), `now` the stamp now.
+pub fn heard_fresh(base: &mut Option<(f64, String)>, at: f64, now: &str) -> bool {
+    if base.as_ref().is_none_or(|b| b.0 != at) { *base = Some((at, now.to_string())); }
+    base.as_ref().is_some_and(|b| b.1 == now)
+}
+
+// ---------- Asks ----------
+
+/// How long an ask can stay "working" with no answer (a run that never reported back).
+pub const ASK_GIVE_UP_MS: f64 = 10.0 * 60.0 * 1000.0;
+/// The seconds the web's landing estimate counts down from (planEdit.ts ASK_S).
+pub const ASK_S: i64 = 25;
+/// An Ask Claude about bars sent from the row: its comment thread, the bars as ticks, and when (ms).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanAsk { pub thread: String, pub s: f64, pub e: f64, pub at: f64 }
+/// Whether Claude is still on it: no answer in the thread and no edit made for it, and not given up on.
+pub fn working(a: &PlanAsk, now_ms: f64, answered: bool, edited: bool) -> bool { !answered && !edited && now_ms - a.at < ASK_GIVE_UP_MS }
+/// The glow's label: where the edit lands (the next bar line after the estimate) while playing, else the seconds so far.
+pub fn work_label(secs: i64, land_bar: Option<i64>) -> String {
+    match land_bar {
+        Some(b) => format!("Claude working · lands at bar {b} · about {} s", (ASK_S - secs).max(1)),
+        None => format!("Claude working · {secs} s"),
+    }
+}
+
 // ---------- Phrases and locks ----------
 
 /// Phrase lines counted from each section's start: a section starting at bar 5 with phrases of 8 has lines at 5, 13, ...
@@ -264,6 +309,37 @@ mod tests {
         let out = edit(Some(&v), |m| put_mark(m, 9, "")).unwrap();
         assert!(read(Some(&out)).marks.is_empty());
         assert_eq!(out["chords"], json!([1]), "what agents wrote stays");
+    }
+    #[test]
+    fn heard_reads_and_draws() {
+        let v = json!({ "energy": [{ "from": 1, "level": 3 }], "heard": { "tension": [4, null, 6.5, "x"], "marks": { "9": false, "17": true, "z": true }, "at": 1000 } });
+        let h = read(Some(&v)).heard.unwrap();
+        assert_eq!(h.tension, vec![Some(4.0), None, Some(6.5), None]);
+        assert_eq!(h.marks.len(), 2);
+        assert!(missed(Some(&h), 9) && !missed(Some(&h), 17) && !missed(Some(&h), 3) && !missed(None, 9));
+        assert_eq!(heard_line(&h, |b| b as f64 * 10.0), vec![(10.0, 4.0), (20.0, 4.0), (30.0, 6.5), (40.0, 6.5)]);
+        assert!(read(Some(&json!({ "heard": { "tension": [1] } }))).heard.is_none(), "no time, no reading");
+        let kept = edit(Some(&v), |m| put_mark(m, 2, "x")).unwrap();
+        assert_eq!(kept["heard"]["at"], json!(1000), "an edit leaves the reading as the agent wrote it");
+    }
+    #[test]
+    fn heard_shows_only_until_the_next_edit() {
+        let mut base = None;
+        assert!(heard_fresh(&mut base, 5.0, "a"));
+        assert!(heard_fresh(&mut base, 5.0, "a"));
+        assert!(!heard_fresh(&mut base, 5.0, "b"), "the project changed");
+        assert!(!heard_fresh(&mut base, 5.0, "b"));
+        assert!(heard_fresh(&mut base, 6.0, "b"), "a new reading is fresh again");
+    }
+    #[test]
+    fn an_ask_works_until_answered() {
+        let a = PlanAsk { thread: "t".into(), s: 0.0, e: 1.0, at: 1000.0 };
+        assert!(working(&a, 2000.0, false, false));
+        assert!(!working(&a, 2000.0, true, false) && !working(&a, 2000.0, false, true));
+        assert!(!working(&a, 1000.0 + ASK_GIVE_UP_MS, false, false));
+        assert_eq!(work_label(7, None), "Claude working · 7 s");
+        assert_eq!(work_label(7, Some(13)), "Claude working · lands at bar 13 · about 18 s");
+        assert_eq!(work_label(40, Some(13)), "Claude working · lands at bar 13 · about 1 s");
     }
     #[test]
     fn an_empty_plan_goes() {

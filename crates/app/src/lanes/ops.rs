@@ -45,9 +45,16 @@ pub fn points<'a>(song: &'a Song, node: &str, target: &str) -> &'a [AutoPt] {
 /// Whether the lane plays (Read is the default for a lane that has no switch yet).
 pub fn reads(song: &Song, node: &str, target: &str) -> bool { lane(song, node, target).is_none_or(|l| l.read) }
 
+/// The track a lane's node names: a track, a return or Main (its node is the project's `master_id`).
+fn node_track<'a>(song: &'a Song, node: &str) -> Option<&'a project::types::Track> {
+    song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).find(|t| t.id == node)
+}
+/// Main's lane node (its track id in the project), when the project has a Main.
+pub fn main_node(song: &Song) -> Option<&str> { song.main.as_ref().map(|m| m.id.as_str()) }
+
 /// What a lane shows with no points: the track's fader, its pan or the plug-in parameter's kept value.
 pub fn static_value(song: &Song, node: &str, target: &str) -> f64 {
-    let Some(t) = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).find(|t| t.id == node) else { return 0.0 };
+    let Some(t) = node_track(song, node) else { return 0.0 };
     match target {
         "vol" => t.volume_db,
         "pan" => t.pan,
@@ -55,11 +62,12 @@ pub fn static_value(song: &Song, node: &str, target: &str) -> f64 {
     }
 }
 
-/// The lanes a track's picker lists: Volume, Pan, then each plug-in's parameters the project knows (kept values) and any
+/// The lanes a track's picker lists: Volume, Pan (not on Main), then each plug-in's parameters the project knows (kept values) and any
 /// plug-in lane that already has points: (target, label).
 pub fn options(song: &Song, node: &str) -> Vec<(String, String)> {
-    let mut out = vec![("vol".to_string(), "Volume".to_string()), ("pan".to_string(), "Pan".to_string())];
-    let Some(t) = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == node) else { return out };
+    let mut out = vec![("vol".to_string(), "Volume".to_string())];
+    if main_node(song) != Some(node) { out.push(("pan".to_string(), "Pan".to_string())); }
+    let Some(t) = node_track(song, node) else { return out };
     let label = |slot: &project::types::FxSlot, param: &str| format!("{} {}", slot.name, param);
     for f in &t.fx {
         for param in f.params.keys() { out.push((fx_target(&f.key, param), label(f, param))); }

@@ -6267,6 +6267,8 @@ name = "togeda-editor-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
+ "axum",
  "base64 0.22.1",
  "loro",
  "serde_json",
@@ -6274,6 +6276,7 @@ dependencies = [
  "togeda-applink",
  "togeda-project",
  "togeda-snapshot",
+ "togeda-sync",
  "tokio",
 ]
 

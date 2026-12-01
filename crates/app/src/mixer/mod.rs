@@ -252,9 +252,11 @@ impl Mix {
 
     pub fn auto_mode(&self, id: &str) -> AutoMode { self.auto_modes.get(id).copied().unwrap_or_default() }
     pub fn set_auto_mode(&mut self, id: &str, m: AutoMode, cx: &mut Context<Self>) {
+        let was = self.auto_mode(id);
         if m == AutoMode::Read { self.auto_modes.remove(id); } else { self.auto_modes.insert(id.to_string(), m); }
-        // Off or Read ends the node's open passes (the caller flushes them) and lets go of a latched live value.
-        if !m.records() {
+        // Any change of mode ends the node's open passes (the caller flushes them) and lets go of a latched live value,
+        // so a released Latch pass never goes on as Touch; picking the same mode again keeps them.
+        if was != m {
             let latched = self.rec.end_node(id);
             self.clear_latched(latched, cx);
         }

@@ -452,7 +452,7 @@ impl Timeline {
         let doc = self.doc.clone()?;
         let song = doc.read(cx).song.clone();
         let (ox, oy, _, _) = self.area.get();
-        let env = lanes::Env { tl: &self.data.project, song: &song, geo: self.geo(), header_w: self.view.lanes_x(), ruler_h: self.view.top(), origin: (ox, oy) };
+        let env = lanes::Env { tl: &self.data.project, song: &song, geo: self.geo(), header_w: self.view.lanes_x(), ruler_h: self.view.top(), origin: (ox, oy), main: self.main_span() };
         Some(self.lanes.update(cx, |l, lcx| f(l, &env, &doc, lcx)))
     }
     fn lane_mods(m: &gpui::Modifiers) -> lanes::Mods { lanes::Mods { shift: m.shift, alt: m.alt, cmd: m.platform } }
@@ -599,8 +599,8 @@ impl Timeline {
         self.behind.what = what.clone();
         self.takes_shown.retain(|id| tl.tracks.iter().any(|t| &t.id == id && !t.lanes.is_empty()));
         if self.lane_sel.as_ref().is_some_and(|r| !tl.tracks.iter().any(|t| t.id == r.track && t.lanes.iter().any(|l| l.id == r.lane))) { self.lane_sel = None; }
-        let autos = self.lanes.read(cx).own_counts(&tl);
-        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown, &autos);
+        let autos = self.lanes.read(cx).own_counts(&tl, lanes::ops::main_node(&song));
+        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown, &autos, &crate::inserts::counts(&song));
         data.samples = self.data.samples.clone(); // the files' samples stay: an edit doesn't change them
         self.data = Arc::new(data);
         self.refresh_pins(cx);
@@ -877,7 +877,7 @@ impl Timeline {
             }
             return Over::Ruler { tick: beat * project::PPQ };
         }
-        if self.in_main(y) { return Over::Said(self.main_words(x, y)); }
+        if self.in_main(y) { return Over::Said(self.main_words(x, y, song, cx)); }
         let Some(slot) = self.slot_at(y) else { return Over::Nothing };
         let row = slot.track();
         let t = &self.data.project.tracks[row];
@@ -914,7 +914,7 @@ impl Timeline {
         };
         if let Some(h) = clip.as_ref().filter(|h| h.zone != Zone::Body) { return clip_over(h); }
         let (ox, oy, _, _) = self.area.get();
-        let env = lanes::Env { tl: &self.data.project, song, geo: self.geo(), header_w: self.view.lanes_x(), ruler_h: self.view.top(), origin: (ox, oy) };
+        let env = lanes::Env { tl: &self.data.project, song, geo: self.geo(), header_w: self.view.lanes_x(), ruler_h: self.view.top(), origin: (ox, oy), main: self.main_span() };
         if let Some(w) = self.lanes.read(cx).words(&env, x, y) { return Over::Said(w); }
         match clip { Some(h) => clip_over(&h), None => Over::Lane }
     }
@@ -966,6 +966,7 @@ impl Timeline {
         });
         ov.recording = self.recording_ov();
         ov.inserts = self.inserts_ov(cx);
+        ov.main_meter = self.mix.read(cx).meters.get(mixer::MAIN_ID).map_or((0.0, 0.0), |(l, r)| (crate::kit::meter::level(*l), crate::kit::meter::level(*r)));
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
@@ -992,7 +993,7 @@ impl Timeline {
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
             let (ox, oy, _, ah) = self.area.get();
-            let env = lanes::Env { tl: &self.data.project, song: &song, geo: self.geo(), header_w: self.view.lanes_x(), ruler_h: self.view.top(), origin: (ox, oy) };
+            let env = lanes::Env { tl: &self.data.project, song: &song, geo: self.geo(), header_w: self.view.lanes_x(), ruler_h: self.view.top(), origin: (ox, oy), main: self.main_span() };
             ov.lanes = self.lanes.read(cx).frame(&env, self.data.rows.visible(self.view.y_px, self.view.y_px + ah));
         }
         if let Some(d) = self.drag.as_ref().filter(|d| d.moved && !matches!(d.hit.zone, Zone::Body)) {
@@ -1013,7 +1014,7 @@ impl Timeline {
     }
     /// Lays the rows out again when the automation lanes in their own rows changed (the picker's Show in Own Lane, A).
     fn sync_autos(&mut self, cx: &mut Context<Self>) {
-        if self.lanes.read(cx).own_counts(&self.data.project) != self.data.autos {
+        if self.lanes.read(cx).own_counts(&self.data.project, self.main_node(cx).as_deref()) != self.data.autos {
             self.relayout(cx);
             // Rows taken away can leave the scroll past the end.
             let (_, _, _, ah) = self.area.get();
@@ -1023,8 +1024,8 @@ impl Timeline {
     /// The same project with its rows laid out again (take lanes, own automation lanes).
     fn relayout(&mut self, cx: &mut Context<Self>) {
         let d = &self.data;
-        let autos = self.lanes.read(cx).own_counts(&d.project);
-        let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown, &autos);
+        let autos = self.lanes.read(cx).own_counts(&d.project, self.main_node(cx).as_deref());
+        let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown, &autos, &d.fx);
         data.samples = d.samples.clone();
         data.heads = Mutex::new(d.heads.lock().unwrap().clone());
         data.chips_x = Mutex::new(d.chips_x.lock().unwrap().clone());
@@ -1048,13 +1049,13 @@ impl Timeline {
     /// Scrolls the track's top (its name) to the strip's top: Expand leaves a short strip, often without the open clip's track.
     pub(super) fn show_track(&mut self, id: &str) {
         let Some(ti) = self.data.project.tracks.iter().position(|t| t.id == id) else { return };
-        self.view.y_px = self.data.rows.top(ti).min((self.total_h() - self.data.rows.track_h()).max(0.0)).max(0.0);
+        self.view.y_px = self.data.rows.top(ti).min((self.total_h() - self.data.rows.track_h_of(ti)).max(0.0)).max(0.0);
     }
     pub(super) fn row_top(&self, ti: usize) -> f32 { self.view.top() + self.data.rows.top(ti) - self.view.y_px }
     pub(super) fn geo(&self) -> lanes::Geo { lanes::Geo::new(self.view.x_beats, self.view.y_px, self.view.ppb, self.data.rows.clone()) }
     /// `h` is the canvas's height (ruler included).
     fn clamp(&mut self, h: f32) {
-        let max_y = crate::rows::main_scroll_max(self.total_h(), (h - self.view.top()).max(0.0), TRACK_H);
+        let max_y = crate::rows::main_scroll_max(self.total_h(), (h - self.view.top()).max(0.0), self.data.rows.main_block_h());
         self.view.y_px = self.view.y_px.clamp(0.0, max_y);
         self.view.x_beats = self.view.x_beats.max(-BEATS_PER_BAR);
         self.view.ppb = self.view.ppb.clamp(MIN_PPB, crate::samples::max_ppb(self.data.project.bpm));
@@ -1088,6 +1089,7 @@ impl Render for Timeline {
 
         self.plan.on = self.plan_shown(cx);
         self.plan.tempo_h = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
+        self.plan_keep_ticking(cx);
         let band = self.plan.tempo_h + if self.plan.on { crate::plan_row::H } else { 0.0 };
         if band != self.view.band_h { self.view.band_h = band; self.clamp(ch); } // the tracks' room changed: keep the scroll in range
         let live = self.live();
@@ -1403,8 +1405,10 @@ impl Render for Timeline {
                             }
                             let lm = Self::lane_mods(&ev.modifiers);
                             if this.in_main(y) {
-                                // Main's row: the volume knob only; nothing under it is a track.
-                                this.main_down(x, y, ev.click_count >= 2, cx);
+                                // Main's block: the volume knob and inserts, then its lanes; nothing under it is a track.
+                                let _ = this.on_main_row(y) && this.main_down(x, y, ev.click_count >= 2, cx)
+                                    || x < HEADER_W && this.lane_call(cx, |l, e, d, lc| l.header_down(e, d, x, y, lc)) == Some(true)
+                                    || x >= HEADER_W && this.lane_call(cx, |l, e, d, lc| l.down(e, d, x, y, lm, ev.click_count, lc)) == Some(true);
                                 window.focus(&this.focus, cx);
                                 cx.notify();
                                 return;

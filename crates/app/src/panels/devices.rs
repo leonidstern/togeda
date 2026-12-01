@@ -349,9 +349,10 @@ impl DevicePanel {
         let (t, k, id) = (d.track.clone(), d.key.clone(), d.id.clone());
         let song = self.doc.read(cx).song.clone();
         let rec = mix.update(cx, |m, _| m.auto_fx_drag(&song, &t, &k, &id, v as f64));
+        // Whether the knob's latest value went to the recorder (a move after Stop doesn't, so its value is written).
+        if let Some(d) = self.knob.as_mut() { d.rec = rec; }
         // The pass is recording this knob: the lane lets go of it until the knob is released.
         if rec {
-            if let Some(d) = self.knob.as_mut() { d.rec = true; }
             self.hold_lane(&t, &k, &id, true, cx);
         }
     }

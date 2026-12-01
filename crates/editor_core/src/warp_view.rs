@@ -69,6 +69,20 @@ pub fn snap_beat(want: f64, step: f64, free: bool) -> f64 {
     if free || !(step > 0.0) { want } else { (want / step).round() * step }
 }
 
+/// A new marker's grab of a hit: within this many px (web ClipEditor `d <= 8`).
+pub const HIT_SNAP_PX: f32 = 8.0;
+
+/// The source frame a new marker goes on for a click at pane px `x`: the nearest detected hit (a source frame in
+/// `hits`) within `HIT_SNAP_PX` of it, else the frame playing under the pointer (web ClipEditor).
+pub fn snap_to_hit(hits: &[f64], g: &Geo, map: &WarpMap, span: &Span, x: f32) -> f64 {
+    let mut best: Option<(f32, f64)> = None;
+    for &h in hits.iter().filter(|h| **h >= span.o && **h < span.o + span.n) {
+        let d = (g.x_of_frame(map, h) - x).abs();
+        if d <= HIT_SNAP_PX && best.is_none_or(|b| d < b.0) { best = Some((d, h)); }
+    }
+    best.map_or_else(|| g.frame_at(map, x), |b| b.1)
+}
+
 /// The markers with marker `i` on beat `b`.
 pub fn moved(wm: &[WarpMarker], i: usize, b: f64) -> Vec<WarpMarker> {
     wm.iter().enumerate().map(|(j, m)| if j == i { WarpMarker { f: m.f, b } } else { *m }).collect()
@@ -176,6 +190,20 @@ mod tests {
         assert!(added(&[], &map, &sp, 96000.0, 96000.0).is_none());
         let wm = vec![m(0.0, 0.0), m(24000.0, 0.5)];
         assert!(added(&wm, &map, &sp, 24000.0, 96000.0).is_none());
+    }
+
+    #[test]
+    fn a_new_marker_snaps_to_a_hit_within_eight_px() {
+        let map = WarpMap::new(&[], 120.0, RATE);
+        let sp = span();
+        let g = Geo::of(&map, &sp, 400.0); // 1 px = 240 frames
+        let hits = [24000.0, 24960.0, 96000.0]; // x = 100, 104, and one at the clip's end (outside)
+        assert_eq!(snap_to_hit(&hits, &g, &map, &sp, 108.0), 24960.0); // 4 px off
+        assert_eq!(snap_to_hit(&hits, &g, &map, &sp, 101.5), 24000.0); // nearer than the one at 104
+        assert_eq!(snap_to_hit(&hits, &g, &map, &sp, 112.5), 27000.0); // 8.5 px from the hit at 104: where clicked
+        assert_eq!(snap_to_hit(&hits, &g, &map, &sp, 150.0), 36000.0); // none near: where clicked
+        assert_eq!(snap_to_hit(&hits, &g, &map, &sp, 399.5), 95880.0); // the hit at the clip's end is ignored
+        assert_eq!(snap_to_hit(&[], &g, &map, &sp, 50.0), 12000.0);
     }
 
     #[test]

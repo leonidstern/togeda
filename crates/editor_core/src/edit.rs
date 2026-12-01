@@ -45,7 +45,7 @@ pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64,
     if x < 0.0 || y < 0.0 { return None; }
     let Some(Slot::Track(ti)) = rows.at(y + y_px) else { return None };
     let t = tl.tracks.get(ti)?;
-    let track_h = rows.track_h();
+    let track_h = rows.track_h_of(ti);
     let ty = y + y_px - rows.top(ti); // in the row
     if ty < 1.0 || ty > track_h - 1.0 { return None; }
     for (ci, c) in t.clips.iter().enumerate().rev() {

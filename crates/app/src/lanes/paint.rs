@@ -1,7 +1,7 @@
 //! Painting the lanes: the line over a track's clips (a dark halo under it so it reads on any track color), the points
 //! as small squares (picked ones in the accent, the one under the pointer larger), and the picker chip in the header.
 //! `Frame` is what the timeline hands the painter each frame: only the rows in view.
-use super::geo::{own_buttons, picker_rect, polyline, Geo, OwnBtn};
+use super::geo::{own_buttons, picker_rect, polyline, Geo, OwnBtn, MAIN};
 use super::values::to_frac;
 use crate::kit::theme;
 use crate::kit::toggle::{boxed, text, text_w};
@@ -16,7 +16,7 @@ const MARK_HOT: f32 = 5.5;
 
 #[derive(Clone, Debug, Default)]
 pub struct RowFrame {
-    /// The track's row in the timeline.
+    /// The track's row in the timeline (`geo::MAIN`: Main's).
     pub ti: usize,
     /// The lane's own row under the track (None: the lane over the track's clips).
     pub own: Option<usize>,
@@ -31,7 +31,13 @@ pub struct RowFrame {
     pub hover: Option<String>,
 }
 #[derive(Clone, Debug, Default)]
-pub struct Frame { pub show: bool, pub rows: Vec<RowFrame> }
+pub struct Frame {
+    pub show: bool,
+    pub rows: Vec<RowFrame>,
+    /// Main's row: its top under the arrangement's top, and its height (its own rows follow, `auto_h` each).
+    pub main: Option<(f32, f32)>,
+    pub auto_h: f32,
+}
 impl Frame {
     pub fn row(&self, ti: usize) -> Option<&RowFrame> { self.rows.iter().find(|r| r.ti == ti && r.own.is_none()) }
 }
@@ -47,13 +53,18 @@ fn stroke(window: &mut Window, pts: &[(f32, f32)], w: f32, color: gpui::Hsla) {
     if let Ok(p) = pb.build() { window.paint_path(p, color); }
 }
 
-/// The lanes of the rows in `f`, inside the arrangement (`area`: its x, y, width and height in the window). The caller
-/// has set the content mask to the arrangement.
-pub fn paint(window: &mut Window, f: &Frame, geo: &Geo, area: (f32, f32, f32, f32)) {
+/// The lanes of the tracks' rows (`main` false) or of Main's block (true) in `f`, inside the arrangement (`area`: its x,
+/// y, width and height in the window). The caller has set the content mask to the area they sit in.
+pub fn paint(window: &mut Window, f: &Frame, geo: &Geo, area: (f32, f32, f32, f32), main: bool) {
     let (ax, ay, aw, _) = area;
-    for r in &f.rows {
+    for r in f.rows.iter().filter(|r| (r.ti == MAIN) == main) {
         let og;
-        let geo = match r.own { Some(k) => { og = geo.own(r.ti, k); &og } None => geo };
+        let geo = match (r.ti == MAIN, r.own, f.main) {
+            (true, None, Some((top, h))) => { og = geo.main_row(top, h); &og }
+            (true, Some(k), Some((top, h))) => { og = geo.main_row(top + h + k as f32 * f.auto_h, f.auto_h); &og }
+            (false, Some(k), _) => { og = geo.own(r.ti, k); &og }
+            _ => geo,
+        };
         let (line, halo) = if r.read { (theme::c(theme::FG), theme::ca(theme::EDGE, 0.5)) } else { (theme::c(theme::FG_3), theme::ca(theme::EDGE, 0.3)) };
         let at = |l: Vec<(f32, f32)>| -> Vec<(f32, f32)> { l.into_iter().map(|(x, y)| (ax + x, ay + y)).collect() };
         let l = at(polyline(geo, r.ti, &r.pts, &r.target, r.static_v, 0.0, aw));

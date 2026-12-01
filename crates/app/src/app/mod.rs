@@ -94,6 +94,8 @@ pub struct Data {
     pub rows: Arc<crate::rows::Rows>,
     /// Automation lanes in their own rows under each track, as laid out in `rows`.
     pub autos: Vec<usize>,
+    /// Each track's number of inserts (Main's under `MAIN_ID`), which sets its header's height (`inserts::counts`).
+    pub fx: HashMap<String, usize>,
 }
 
 /// What the painter adds over the project: the selection and where a drag would drop.
@@ -116,6 +118,8 @@ pub struct Overlay {
     pub lanes: lanes::Frame,
     /// Each track's insert lines in its header (timeline_header.rs).
     pub inserts: HashMap<String, Vec<crate::inserts::Line>>,
+    /// Main's output level (left, right) on the fader's scale, for the meter in its header.
+    pub main_meter: (f32, f32),
     /// The picture's cut marks, in beats (yellow lines in the ruler).
     pub cuts: Vec<f64>,
     /// Selected time: start and end in beats, the rows it covers.

@@ -114,3 +114,40 @@ fn a_key_runs_its_command_but_never_while_a_text_field_is_typed_in(cx: &mut Test
     cx.simulate_input("ass");
     assert_eq!(view.read_with(cx, |v, _| v.ran.len()), 5, "no command ran from the field");
 }
+
+/// File › Share… with no Togeda app connected says so and Esc closes it; with the fixture's real project behind it.
+#[gpui::test]
+fn share_without_the_app_says_so_and_escape_closes_it(cx: &mut TestAppContext) {
+    use crate::panels::share::{ShareEvent, ShareSheet};
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let (view, cx) = cx.add_window_view(|_, cx| ShareSheet::new(doc, Rc::new(|_| None), cx));
+    let closed = Rc::new(Cell::new(false));
+    let c = closed.clone();
+    let _sub = cx.update(|_, cx| cx.subscribe(&view, move |_, ev: &ShareEvent, _| c.set(*ev == ShareEvent::Close)));
+    cx.run_until_parked();
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus_handle().clone(), cx));
+    cx.simulate_keystrokes("escape");
+    assert!(closed.get(), "Esc closes the sheet");
+
+    // Only on this computer: the plan's lines draw, and the buttons do what they say.
+    use editor_core::share::{ShareFile, SharePlan};
+    let file = |h: &str, name: &str| ShareFile { hash: h.repeat(64), name: name.into(), size: 2_000_000, path: Some("/x".into()) };
+    let plan = SharePlan { versions: 2, used: vec![file("a", "kick.wav")], unused: vec![file("b", "spare.wav")] };
+    view.update_in(cx, |v, _, cx| v.stand(Ok(plan), cx));
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| v.seen()), (false, vec![], None));
+
+    // Online: the people, the invite row and the link draw; Invite with no address says what's missing.
+    let info: sync::api::ProjectInfo = serde_json::from_value(serde_json::json!({
+        "id": "11111111-1111-4111-8111-111111111111", "name": "Night Drive", "owner": "u1", "role": "owner", "me": "u1",
+        "people": [{ "id": "u1", "name": "Anna", "email": "anna@dev.local", "role": "owner" }],
+        "invites": [{ "email": "ben@dev.local", "role": "editor" }],
+        "link": { "mode": "edit", "token": "t", "code": "AbCdEfGh12345678" } })).unwrap();
+    view.update_in(cx, |v, _, cx| v.stand(Err((info.id.clone(), info)), cx));
+    cx.run_until_parked();
+    view.update_in(cx, |v, _, cx| v.invite(cx));
+    assert_eq!(view.read_with(cx, |v, _| v.seen().2).as_deref(), Some("Enter an email address."));
+    cx.run_until_parked();
+}
