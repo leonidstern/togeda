@@ -1,14 +1,11 @@
 name: GPUI editor on a Mac
 
 # Builds the native GPUI editor (editor/app) on macOS and runs its tests and the TypeScript parity. Runs on Leo's
-# Mac Studio runner while the repo variable CI_RUNNER is `togeda-mac`, else on GitHub's. Manual (plus one run when
-# this file changes on the GPUI mixer branch, so the workflow can be dispatched there). No window or sound: the runner
-# is a background service, so clicks and listening are tested on a Mac by hand.
+# Mac Studio runner while the repo variable CI_RUNNER is `togeda-mac`, else on GitHub's. Manual only. No window or
+# sound: the runner is a background service (a window would wait forever), so clicks and listening are tested on a
+# Mac by hand.
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-trarhr]
-    paths: [.github/workflows/gpui-mac.yml]
 
 permissions:
   contents: read
@@ -53,6 +50,3 @@ jobs:
           (cd editor/project && cargo build --release --bins)
           node editor/project/parity/edit-parity.mjs
           node editor/project/parity/edit-merge.mjs
-      - name: Snapshot of a big project, no window
-        working-directory: editor/app
-        run: ./target/release/gpui-timeline --bench synthetic:64x40 | tail -20
