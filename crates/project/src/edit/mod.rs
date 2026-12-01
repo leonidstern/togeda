@@ -17,6 +17,7 @@ pub mod notes;
 pub mod roll;
 pub mod auto;
 mod time;
+pub use time::map_hash;
 pub mod script;
 mod tracks;
 mod session;
