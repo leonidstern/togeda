@@ -107,6 +107,14 @@ its own view, redraws only when they change. The timeline writes what the pointe
 drag in progress (`drag_words`) on each pointer move; a control gets words with `info::tip(element, words)`, the
 web's `data-info`. Positions read as bar.beat.sixteenth through the tempo map (`crates/app/src/timefmt.rs`).
 
+## Selection and right-click menus
+
+`crates/app/src/timeline_edit.rs` is the page's selected time and insert line (`Doc::range`, `Doc::insert`; the edits
+in `ranges.rs` and `project::edit::clipboard`). `timeline_menu.rs` is the page's `canvasMenu`, `rulerMenu` and
+`trackMenu`: a clip, selected time, an empty lane, the ruler and a header each get our own `kit::menu::Menu` (with
+submenus), listing only what the native editor does today. Add Comment… and Ask Agent… start a comment on that place
+in the Chat's box (`Doc::compose`, `panels::state::Draft`); an ask starts with @Claude, as in a browser.
+
 ## Design tokens
 
 `design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into

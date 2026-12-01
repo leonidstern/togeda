@@ -19,6 +19,7 @@ mod native;
 mod native_menus;
 mod draw;
 mod timeline_edit;
+mod timeline_menu;
 mod rss;
 
 use gpui::{
@@ -240,6 +241,8 @@ struct Timeline {
     clipboard: gpui_timeline::ranges::Clipboard,
     /// Where Play starts while stopped: the selected time or the insert line, until the playhead is moved by hand.
     play_from: Option<f64>,
+    /// The open right-click menu (timeline_menu.rs).
+    ctx_menu: Option<timeline_menu::CtxMenu>,
 }
 
 impl Timeline {
@@ -1049,6 +1052,7 @@ impl Render for Timeline {
         let area = self.area.clone();
         let (deep_live, me) = (live.clone(), cx.entity().downgrade());
         let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); self.lanes.read(cx).menu_element(&self.lanes, doc, &song) });
+        let ctx_menu = self.context_menu(cx);
 
         div()
             .size_full()
@@ -1204,6 +1208,16 @@ impl Render for Timeline {
                             cx.notify();
                         }),
                     )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            // Our own menu for what is under the pointer (timeline_menu.rs); never a system one.
+                            let (ox, oy, _, _) = this.area.get();
+                            let (x, y) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
+                            this.lanes.update(cx, |l, cx| l.close_menu(cx));
+                            if this.context_down(x, y, ev.position, cx) { window.focus(&this.focus, cx); }
+                        }),
+                    )
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                         if this.launch_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) {
                             let (ox, oy, _, _) = this.area.get();
@@ -1291,6 +1305,7 @@ impl Render for Timeline {
                     ),
             )
             .children(lane_menu)
+            .children(ctx_menu)
     }
 }
 
@@ -1691,7 +1706,7 @@ fn main() -> anyhow::Result<()> {
                                     this.show(tick / project::PPQ);
                                     cx.notify();
                                 }
-                                DocEvent::Selected(_) | DocEvent::ClipsSelected => {}
+                                DocEvent::Selected(_) | DocEvent::ClipsSelected | DocEvent::Compose => {}
                             })
                         })
                         .collect();
@@ -1733,6 +1748,7 @@ fn main() -> anyhow::Result<()> {
                         range_drag: None,
                         clipboard: Default::default(),
                         play_from: None,
+                        ctx_menu: None,
                         lanes,
                     }
                 });
