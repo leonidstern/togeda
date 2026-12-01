@@ -200,7 +200,9 @@ pub struct DevicePanel {
     /// The app's connection: what it says of each plug-in (Loading, Not installed, Stopped working) and Reload.
     pub(super) live: Option<crate::panels::audio::LiveOf>,
     /// Plug-ins whose parameters were asked of the app (track, key), and the knob being turned.
-    asked: std::collections::BTreeSet<(usize, String, String)>,
+    asked: std::collections::BTreeSet<(String, String)>,
+    /// The connection `asked` belongs to (a Weak holds its allocation, so a new connection never shares its address).
+    asked_on: Option<std::sync::Weak<std::sync::Mutex<editor_core::plugparams::PlugParams>>>,
     knob: Option<KnobDrag>,
     /// Presets and rack macros (panels/presets.rs).
     pub(super) presets: PresetUi,
@@ -232,7 +234,7 @@ impl DevicePanel {
         ];
         subs.push(presets.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), knob: None, presets, _subs: subs }
+        DevicePanel { doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, presets, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -277,9 +279,12 @@ impl DevicePanel {
     fn ask_params(&mut self, t: &Track, cx: &gpui::App) {
         let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return };
         // Asked once per connection: a reconnect has an empty list cache and asks again.
-        let conn = std::sync::Arc::as_ptr(&live.plug_params) as usize;
+        if !self.asked_on.as_ref().is_some_and(|w| std::ptr::eq(w.as_ptr(), std::sync::Arc::as_ptr(&live.plug_params))) {
+            self.asked.clear();
+            self.asked_on = Some(std::sync::Arc::downgrade(&live.plug_params));
+        }
         for s in &t.fx {
-            let k = (conn, t.id.clone(), s.key.clone());
+            let k = (t.id.clone(), s.key.clone());
             if self.asked.contains(&k) { continue; }
             let ok = live.chains.lock().unwrap().slot(&t.id, &s.key).is_some_and(|x| x.status == "ok");
             if !ok || live.plug_params.lock().unwrap().list(&t.id, &s.key).is_some() { continue; }
