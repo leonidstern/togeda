@@ -24,6 +24,11 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../../..");
 const NODE_CLI = process.env.TOGEDA_NODE ?? join(ROOT, "web/scripts/headless/togeda.mjs");
 const RS = process.env.TOGEDA_RS ?? [join(HERE, "../../../target/release/togeda"), join(process.env.CARGO_TARGET_DIR ?? "", "release/togeda")].find((p) => existsSync(p));
+// The native tools both CLIs call. Stand-ins by default (this container can't build them); the Mac job
+// (.github/workflows/cli-parity-mac.yml) sets these to the real togeda-render, togeda-picture and plug-in host.
+const RENDER = process.env.TOGEDA_PARITY_RENDER ?? join(HERE, "fake-render.sh");
+const PICTURE = process.env.TOGEDA_PARITY_PICTURE ?? null;
+const HOST = process.env.TOGEDA_PARITY_HOST ?? null;
 const argv = process.argv.slice(2);
 const keep = argv.includes("--keep"), verbose = argv.includes("--verbose");
 const only = argv.includes("--only") ? argv[argv.indexOf("--only") + 1] : null;
@@ -403,8 +408,8 @@ const script = [
   S("check", ["check", "{P}"]), S("check", ["check", "{P}", "--json"]),
   // match-groove and words (crates/cli/src/ops_ear.rs): a stand-in togeda-render (fake-render.sh) answers `music`
   ...(() => {
-    const render = join(HERE, "fake-render.sh");
-    const music = readFileSync(render, "utf8").split("<<'JSON'\n")[1].split("\nJSON")[0];
+    const render = RENDER;
+    const music = readFileSync(join(HERE, "fake-render.sh"), "utf8").split("<<'JSON'\n")[1].split("\nJSON")[0];
     const taste = { TOGEDA_RENDER: render, TOGEDA_TASTE_DIR: "{R}/taste" };
     const link = "https://www.youtube.com/watch?v=abc123&t=5", linkKey = "played:www.youtube.com/watch?v=abc123";
     const profile = (name, songs) => (s) => {

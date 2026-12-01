@@ -1,0 +1,67 @@
+# The Rust CLI against the Node CLI with the real native tools (togeda-render, togeda-picture, the headless plug-in
+# host with Apple's AUs), on the Mac Studio. The Linux parity run uses stand-ins for them (crates/cli/parity); this
+# checks the same steps with the real tools before the Node CLI goes. Manual only.
+name: CLI parity on a Mac
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch to check
+        default: main
+      only:
+        description: One command only (empty for all)
+        default: ""
+
+jobs:
+  parity:
+    if: vars.CI_RUNNER != ''
+    runs-on: ${{ vars.CI_RUNNER }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.ref }}" }
+      - run: command -v ninja >/dev/null || brew install ninja
+      - name: Rust
+        run: |
+          if ! command -v rustup >/dev/null && [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      # On the Mac Studio each runner copy installs pnpm and keeps its store in its own folders (ci.yml).
+      - if: runner.environment == 'self-hosted'
+        run: echo "npm_config_store_dir=$HOME/.pnpm-store-${TOGEDA_CI_SLOT:-0}" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v4
+        with:
+          dest: ~/setup-pnpm-${{ runner.environment == 'self-hosted' && runner.name || 'gh' }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: The native tools
+        run: >-
+          cmake -S native -B build-parity -G Ninja -DCMAKE_BUILD_TYPE=Release
+          && cmake --build build-parity --target togeda-render daw-bridge-headless togeda-picture
+      - name: The Rust CLI
+        run: cargo build --release -p togeda-cli
+      - name: Parity with the real tools
+        env:
+          TOGEDA_PARITY_RENDER: ${{ github.workspace }}/build-parity/togeda-render
+          TOGEDA_PARITY_PICTURE: ${{ github.workspace }}/build-parity/togeda-picture
+          TOGEDA_PARITY_HOST: ${{ github.workspace }}/build-parity/daw-bridge-headless
+          TOGEDA_RENDER_REAL: ${{ github.workspace }}/build-parity/togeda-render
+          ONLY: ${{ inputs.only }}
+        run: |
+          set -o pipefail
+          node crates/cli/parity/run.mjs ${ONLY:+--only "$ONLY"} --verbose 2>&1 | tee parity.txt
+      - name: Rust CLI tests with the real tools
+        if: always()
+        env:
+          TOGEDA_PARITY_RENDER: ${{ github.workspace }}/build-parity/togeda-render
+          TOGEDA_PARITY_HOST: ${{ github.workspace }}/build-parity/daw-bridge-headless
+          TOGEDA_RENDER_REAL: ${{ github.workspace }}/build-parity/togeda-render
+        run: cargo test --release -p togeda-cli 2>&1 | tee tests.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: cli-parity-mac, path: "*.txt", retention-days: 1 }
