@@ -21,6 +21,9 @@ private final class Shell {
     static var shouldQuit: (TGVoid, TGCtx)?
     static var quitAsking = false
     static var quitApproved = false  // the editor answered yes: the next terminate goes through
+    // A script's "quit app" (a Quit Apple Event) held while the editor answers, so it gets the real answer
+    // instead of the "cancelled" that terminateCancel writes into its reply.
+    static var quitEvent: NSAppleEventManager.SuspensionID?
 }
 
 // GPUI's delegate (GPUIApplicationDelegate) has no applicationShouldTerminate: or
@@ -30,6 +33,11 @@ private let shouldTerminate: @convention(c) (AnyObject, Selector, NSApplication)
     if Shell.quitApproved { return NSApplication.TerminateReply.terminateNow.rawValue }  // the editor said yes
     if Shell.quitAsking { return NSApplication.TerminateReply.terminateCancel.rawValue }  // already asking
     Shell.quitAsking = true
+    let aem = NSAppleEventManager.shared()
+    if let ev = aem.currentAppleEvent, ev.eventClass == AEEventClass(kCoreEventClass),
+       ev.eventID == AEEventID(kAEQuitApplication) {
+        Shell.quitEvent = aem.suspendCurrentAppleEvent()
+    }
     // Cancel for now, not terminateLater: that holds the run loop in a mode where GPUI's own tasks (the save
     // question, saving) don't run. The editor answers with togeda_shell_reply_quit, which quits again.
     fn(ctx)
@@ -81,6 +89,15 @@ public func togeda_shell_on_should_quit(_ ctx: TGCtx, _ fn: TGVoid?) {
 @_cdecl("togeda_shell_reply_quit")
 public func togeda_shell_reply_quit(_ go: Int32) {
     Shell.quitAsking = false
+    if let id = Shell.quitEvent {  // answer the script: yes clears the cancel AppKit wrote, no keeps it
+        Shell.quitEvent = nil
+        let aem = NSAppleEventManager.shared()
+        if go != 0, let reply = aem.replyAppleEvent(forSuspensionID: id) as NSAppleEventDescriptor? {
+            reply.removeParamDescriptor(withKeyword: AEKeyword(keyErrorNumber))
+            reply.removeParamDescriptor(withKeyword: AEKeyword(keyErrorString))
+        }
+        aem.resume(withSuspensionID: id)
+    }
     if go != 0 {
         Shell.quitApproved = true
         NSApp.terminate(nil)

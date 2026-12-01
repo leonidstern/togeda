@@ -13,6 +13,7 @@ import { dumpTs } from "./dump-ts.mjs";
 import { diff, dumpRust } from "./compare.mjs";
 import { applyFile } from "./apply-ts.mjs";
 import { APPLY, FIX, short } from "./edit-parity.mjs";
+import { collaboratorScript, manyScript, mergeScripts, undoScript } from "./scenarios.mjs";
 
 const plain = (x) => JSON.parse(JSON.stringify(x));
 const lib = await load();
@@ -34,35 +35,10 @@ const same = (what, a, b) => { const d = diff(a, b); say(!d.length, what, d); re
 
 const base = process.argv[2] ?? join(FIX, "demo.togeda");
 const d0 = dumpRust(base);
-const t0 = d0.tracks[0].id, t1 = d0.tracks[1].id, c0 = d0.clips[0], c1 = d0.clips[1], m0 = d0.markers[0]?.id;
+const t0 = d0.tracks[0].id, c0 = d0.clips[0];
 
 // ---------- 1. merge ----------
-const A = [
-  { op: "tx", name: "A: Rename", ops: [{ op: "setTrack", id: t0, name: "A name", volumeDb: -3 }] },
-  { op: "placeClips", moves: [{ id: c0.id, span: { ...c0.span, s: c0.span.s + 1920 } }] },
-  { op: "split", ids: [c1.id], tick: c1.span.s + 7680 },
-  { op: "addTrack", name: "A track", as: "x" },
-  { op: "addClip", track: "$x", tick: 0, blob: "b".repeat(64), frames: 48000 * 6, name: "A clip" },
-  { op: "addMarker", tick: 3840 * 3 + 5, name: "A mark" },
-  { op: "setTempo", bpm: 101, at: 0 },
-  { op: "editSigs", put: [{ bar: 9, n: 3, d: 4 }] },
-  { op: "addComment", anchor: { k: "song" }, body: "A says hi", mentions: [] },
-  ...(m0 ? [{ op: "setMarker", id: m0, name: "A renamed" }] : []),
-  { op: "setTrack", id: t1, volumeDb: -9 },
-];
-const B = [
-  { op: "tx", name: "B: Rename", ops: [{ op: "setTrack", id: t0, name: "B name", pan: -0.5 }] },
-  { op: "placeClips", moves: [{ id: c0.id, span: { ...c0.span, s: c0.span.s + 960 } }] },
-  { op: "duplicate", ids: [c1.id] },
-  { op: "addTrack", name: "B track", as: "y" },
-  { op: "addClip", track: "$y", tick: 960, blob: "c".repeat(64), frames: 48000 * 3, name: "B clip" },
-  { op: "addMarker", tick: 3840 * 5 + 9, name: "B mark" },
-  { op: "editTempo", put: [{ tick: 3840 * 2, bpm: 133 }] },
-  { op: "editSigs", put: [{ bar: 9, n: 5, d: 4 }] },
-  { op: "addComment", anchor: { k: "song" }, body: "B says hi", mentions: [] },
-  ...(m0 ? [{ op: "setMarker", id: m0, tick: 3840 * 7 }] : []),
-  { op: "deleteTrack", id: t1 },
-];
+const { A, B } = mergeScripts(d0);
 for (const [what, ta, ra] of [["TS does A, Rust does B", A, B], ["TS does B, Rust does A", B, A]]) {
   const T = await tsRun(base, ta, 1001), R = rsRun(base, ra, 1002);
   const T2 = await tsRun(T.out, [{ op: "import", file: R.out }], 1001), R2 = rsRun(R.out, [{ op: "import", file: T.out }], 1002);
@@ -76,26 +52,8 @@ for (const [what, ta, ra] of [["TS does A, Rust does B", A, B], ["TS does B, Rus
 
 // ---------- 2. undo ----------
 // Y is a collaborator (TS, peer 1003) who changes the same keys from the same snapshot.
-const Y = await tsRun(base, [
-  { op: "setTrack", id: t0, name: "Y name" },
-  { op: "placeClips", moves: [{ id: c0.id, span: { ...c0.span, s: c0.span.s + 7680 } }] },
-], 1003);
-const X = (y) => [
-  { op: "tx", name: "Rename Track", ops: [{ op: "setTrack", id: t0, name: "X name" }] },
-  { op: "tx", name: "Move Clip", ops: [{ op: "placeClips", moves: [{ id: c0.id, span: { ...c0.span, s: c0.span.s + 3840 } }] }] },
-  { op: "tx", name: "Add Marker", ops: [{ op: "addMarker", tick: 3840 * 11, name: "X mark" }] },
-  { op: "next", as: "n1" },
-  { op: "steps", as: "st1" },
-  { op: "import", file: y },
-  { op: "undo", as: "u1" },   // the marker: nobody else touched it
-  { op: "undo", as: "u2" },   // the move: Y moved the clip since
-  { op: "undo", as: "u3" },   // the rename: Y renamed since
-  { op: "next", as: "n2" },
-  { op: "steps", as: "st2" },
-  { op: "redo", as: "r1" },
-  { op: "next", redo: true, as: "n3" },
-];
-const ux = X(Y.out);
+const Y = await tsRun(base, collaboratorScript(d0), 1003);
+const ux = undoScript(d0, Y.out);
 const Tu = await tsRun(base, ux, 1001), Ru = rsRun(base, ux, 1001);
 same("undo: same results from TS and Rust (names, kept counts)", Tu.vars, Ru.vars);
 const ur = { ts: await reads(Tu.out), rs: await reads(Ru.out) };
@@ -109,8 +67,7 @@ say(after.tracks.find((t) => t.id === t0)?.name === "Y name" || v.r1 !== null, "
 say(!after.markers.some((m) => m.name === "X mark") || v.r1?.name === "Add Marker", "undo: the marker went with its step (and Redo brings it back)");
 
 // 200 steps and Undo's own limits
-const many = Array.from({ length: 230 }, (_, i) => ({ op: "tx", name: `Step ${i}`, ops: [{ op: "setTrack", id: t0, volumeDb: -(i % 40) }] }));
-many.push({ op: "steps", as: "n" });
+const many = manyScript(d0);
 const Tm = await tsRun(base, many, 1001), Rm = rsRun(base, many, 1001);
 same("undo: 230 steps keep 200 (TS and Rust agree)", Tm.vars, Rm.vars);
 say(Rm.vars.n?.[0] === 200, `undo: history is capped at 200 steps (Rust: ${Rm.vars.n?.[0]})`);

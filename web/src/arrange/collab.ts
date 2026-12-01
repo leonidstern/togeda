@@ -26,11 +26,11 @@ import { commentReadsReply, projectInfoReply, reviewsReply, versionsReply } from
 import { loadReview, postComment, sendVoice as uploadReviewVoice, type ReviewView } from "../review/data";
 import type * as z from "zod/mini";
 import { commentsCsv, commentsMidi, songStartTc } from "./comment-export";
-import { download } from "./export";
+import { download } from "../download";
 import * as peer from "./peer";
 import { openProject, type SyncClient } from "../sync/client";
 import { askConfirm, askText } from "../ui/ask";
-import { whenAt } from "./browser";
+import { whenAt } from "./when";
 import { QUIET } from "./undo";
 import { signal } from "../ui/store";
 import { onBeforeReload } from "../update";

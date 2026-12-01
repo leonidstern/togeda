@@ -194,18 +194,6 @@ impl Editor {
         if commit { self.commit(); }
         id
     }
-    /// A new copy's time (model.ts compAt): after every copy the track has, so two in the same millisecond keep their order.
-    fn comp_at(&mut self, d: &LoroMap) -> f64 {
-        let mut at = self.now();
-        for k in d.keys() {
-            if !k.starts_with("cmp:") { continue; }
-            if let Some(LoroValue::Map(m)) = getv(d, &k) {
-                let v = match m.get("at") { Some(LoroValue::I64(i)) => *i as f64, Some(LoroValue::Double(x)) => *x, _ => continue };
-                if v >= at { at = v + 1.0; }
-            }
-        }
-        at
-    }
     /// Pro Tools' Copy Selection to Target Playlist.
     pub fn copy_to_main(&mut self, track: &str, s: f64, e: f64, lane: &str, commit: bool) {
         if self.shut(track) { return; }
@@ -224,15 +212,23 @@ impl Editor {
         }
         if commit { self.commit(); }
     }
+    /// A new copy's time: after every copy the track has, so two in the same millisecond keep their order (model.ts compAt).
+    fn comp_at(&mut self, d: &LoroMap) -> f64 {
+        let mut at = self.now();
+        for k in d.keys().filter(|k| k.starts_with("cmp:")) {
+            if let Some(LoroValue::Map(m)) = getv(d, &k) { let v = match m.get("at") { Some(LoroValue::Double(v)) => *v, Some(LoroValue::I64(v)) => *v as f64, _ => continue }; if v >= at { at = v + 1.0; } }
+        }
+        at
+    }
     /// No take plays between s and e: what the track has of its own plays alone.
     pub fn silence_takes(&mut self, track: &str, s: f64, e: f64) {
         let song = self.song();
         let Some(node) = self.node(track) else { return };
         if find_track(&song, track).is_some_and(|t| !t.lanes.is_empty()) && e > s {
-            let d = self.data(node);
-            let at = self.comp_at(&d);
+            let dd = self.data(node);
+            let at = self.comp_at(&dd);
             let id = self.new_id();
-            d.insert(&format!("cmp:{id}"), lobj(vec![("s", lnum(js_round(s))), ("e", lnum(js_round(e))), ("lane", LoroValue::from("")), ("at", lnum(at))])).unwrap();
+            self.data(node).insert(&format!("cmp:{id}"), lobj(vec![("s", lnum(js_round(s))), ("e", lnum(js_round(e))), ("lane", LoroValue::from("")), ("at", lnum(at))])).unwrap();
         }
     }
 

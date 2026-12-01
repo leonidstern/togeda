@@ -17,6 +17,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "macros", "migrate"] }
 common = { path = "common" }
+# The relay protocol, shared with the Rust client (crates/sync). Dockerfile copies it in.
+togeda-wire = { path = "../crates/wire" }
 hmac = "0.12"
 sha2 = "0.10"
 hex = "0.4"

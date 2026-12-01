@@ -1,0 +1,83 @@
+# cargo-deny: permissive licenses only (CLAUDE.md "Permissive licences only"), and Zed's GPL crates banned by name.
+# Run `cargo xtask licenses` (needs `cargo install cargo-deny --locked`). Used for the app workspace (Cargo.toml) and,
+# with `--config ../deny.toml`, for services/.
+
+[graph]
+all-features = true
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "0BSD",
+  "CC0-1.0",
+  "BSL-1.0",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "CDLA-Permissive-2.0", # webpki-roots (the CA list), permissive
+]
+# Copyleft is never allowed here. MPL-2.0 is file-level copyleft: using an MPL crate unchanged as a dependency does not
+# put Togeda's code under it, but changed MPL files must be published. Each MPL crate below is named on purpose and
+# waits for Leo's decision (listed in the PR). Nothing else (GPL, LGPL, AGPL) is allowed.
+exceptions = [
+  { crate = "imbl", allow = ["MPL-2.0"] },              # loro-internal's persistent maps: in every project reader
+  { crate = "imbl-sized-chunks", allow = ["MPL-2.0"] }, # imbl's chunks
+  { crate = "option-ext", allow = ["MPL-2.0"] },        # dirs-sys <- zed-font-kit <- gpui_wgpu (GPUI on Linux/Windows)
+  { crate = "dwrote", allow = ["MPL-2.0"] },            # zed-font-kit (Windows fonts)
+  { crate = "cbindgen", allow = ["MPL-2.0"] },          # gpui_apple's build script only (a build tool, not linked in)
+]
+
+# Our own crates are proprietary (`license = "LicenseRef-Proprietary"`, `publish = false`): not checked.
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+# Zed's GPL crates (its `ui`, `theme`, `settings`, `editor`, `rope`, `text` ... are GPL-3.0); only its Apache-2.0 crates
+# (gpui and what it needs) may come from the zed repository. cargo-deny bans by package name (it cannot qualify a ban by
+# source); our own `project` is the package `togeda-project`, so these names don't hit it. If a crates.io crate of one of
+# these names is ever needed, give it a `skip`-style review here rather than dropping the ban.
+deny = [
+  { crate = "ui", reason = "Zed's ui is GPL-3.0" },
+  { crate = "theme", reason = "Zed's theme is GPL-3.0" },
+  { crate = "theme_settings", reason = "Zed's theme_settings is GPL-3.0" },
+  { crate = "settings", reason = "Zed's settings is GPL-3.0" },
+  { crate = "editor", reason = "Zed's editor is GPL-3.0" },
+  { crate = "rope", reason = "Zed's rope is GPL-3.0" },
+  { crate = "text", reason = "Zed's text is GPL-3.0" },
+  { crate = "workspace", reason = "Zed's workspace is GPL-3.0" },
+  { crate = "project", reason = "Zed's project is GPL-3.0" },
+  { crate = "menu", reason = "Zed's menu is GPL-3.0" },
+  { crate = "icons", reason = "Zed's icons is GPL-3.0" },
+  { crate = "component", reason = "Zed's component is GPL-3.0" },
+  { crate = "fs", reason = "Zed's fs is GPL-3.0" },
+  { crate = "rpc", reason = "Zed's rpc is GPL-3.0" },
+  { crate = "proto", reason = "Zed's proto is GPL-3.0" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# Every git source in Cargo.lock: GPUI (zed) and the forks Zed's own workspace patches in (see Cargo.toml).
+allow-git = [
+  "https://github.com/zed-industries/zed",
+  "https://github.com/zed-industries/async-process.git",
+  "https://github.com/zed-industries/calloop",
+  "https://github.com/zed-industries/font-kit",
+  "https://github.com/zed-industries/khronos-egl",
+  "https://github.com/zed-industries/oo7",
+  "https://github.com/zed-industries/scap",
+  "https://github.com/zed-industries/wasm_thread",
+  "https://github.com/zed-industries/xim-rs.git",
+  "https://github.com/smol-rs/async-task",
+  "https://github.com/gfx-rs/wgpu",
+]
