@@ -116,7 +116,10 @@ impl Store {
         let plugin = if rack { None } else { t.fx.iter().find(|s| s.key == unit).map(|s| plugin_key(&s.vendor, &s.name)) };
         // Replaces a same-named one of the same plug-in and format only (settings don't load across formats).
         let format = if rack { None } else { t.fx.iter().find(|s| s.key == unit).map(|s| s.format.clone()) };
-        let id = self.named(rack, plugin.as_deref(), &name).filter(|e| format.as_ref().is_none_or(|f| e.plugins.first().is_some_and(|p| &p.2 == f))).map(|e| e.id.clone()).unwrap_or(id);
+        let n = name.to_lowercase();
+        let id = self.entries.iter()
+            .find(|e| e.is_rack() == rack && e.plugin == plugin && e.name.to_lowercase() == n && format.as_ref().is_none_or(|f| e.plugins.first().is_some_and(|p| &p.2 == f)))
+            .map(|e| e.id.clone()).unwrap_or(id);
         let e = Entry {
             id: id.clone(), kind: if rack { "rack" } else { "plugin" }.into(), name, plugin,
             plugins: body.slots.iter().map(|s| (s.name.clone(), s.vendor.clone(), s.format.clone())).collect(),
