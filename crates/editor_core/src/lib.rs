@@ -11,6 +11,7 @@ pub mod import;
 pub mod lock;
 pub mod prefs;
 pub mod ranges;
+pub mod rows;
 pub mod samples;
 pub mod session;
 pub mod timefmt;
