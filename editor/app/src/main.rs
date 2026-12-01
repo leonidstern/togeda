@@ -1236,6 +1236,8 @@ fn main() -> anyhow::Result<()> {
             move |window, cx| {
                 kit::init(cx);
                 let doc = doc.map(|d| cx.new(|_| d));
+                #[cfg(feature = "native")]
+                native::set_open(opened_path.clone(), doc.clone(), cx); // the save question and Open know it
                 if let Some(d) = &doc {
                     gpui_timeline::agents::attach(d, cx, |m| eprintln!("agents: {m}"));
                 }

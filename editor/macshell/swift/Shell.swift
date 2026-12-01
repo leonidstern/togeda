@@ -103,6 +103,28 @@ public func togeda_shell_confirm(_ title: UnsafePointer<CChar>?, _ text: UnsafeP
     }
 }
 
+/// Apple's save question before a project closes (Quit, opening another): Save (default), Don't Save, Cancel.
+/// `done` gets 1 Save, 2 Don't Save, 0 Cancel.
+@_cdecl("togeda_shell_ask_save")
+public func togeda_shell_ask_save(_ name: UnsafePointer<CChar>?, _ ctx: TGCtx, _ done: TGBool?) {
+    let a = NSAlert()
+    a.messageText = "Do you want to save the changes made to the project “\(str(name))”?"
+    a.informativeText = "Your changes will be lost if you don’t save them."
+    a.addButton(withTitle: "Save")
+    let dont = a.addButton(withTitle: "Don’t Save")
+    if #available(macOS 11.0, *) { dont.hasDestructiveAction = true }
+    a.addButton(withTitle: "Cancel")
+    let answer = { (r: NSApplication.ModalResponse) -> Void in
+        let code: Int32 = r == .alertFirstButtonReturn ? 1 : r == .alertSecondButtonReturn ? 2 : 0
+        done?(ctx, code)
+    }
+    if let w = NSApp.keyWindow ?? NSApp.mainWindow, w.isVisible {
+        a.beginSheetModal(for: w, completionHandler: answer)
+    } else {
+        answer(a.runModal())
+    }
+}
+
 // MARK: - Recent projects (NSDocumentController's list, so the Finder and the Dock see it too)
 
 @_cdecl("togeda_shell_note_recent")
