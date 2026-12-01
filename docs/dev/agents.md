@@ -1036,6 +1036,12 @@ flatness weighs into timbre). `similar <file|project>` (a project is
 bounced dry first), `sounds … --like`. Checked on the Loopcloud exports:
 drums find percussion loops, vocals find vocals, Rhodes find chord loops;
 keys against keys is the weakest.
+Only that stretch is decoded (Leo 2026-12-01, "do recs" after timing 200
+files on a MacBook Pro: half of a scan was decoding audio never analyzed):
+the decoder seeks to it (mp3 through a seek table from its frame headers)
+and resamples only it; AIFC with compressed audio, m4a, CAF and what else
+our decoders refuse go through Apple's ExtAudioFile on a Mac. The GPU was
+looked at and left out: the math is about 0.2 s a long song on one core.
 
 **compare --deep** (Leo 2026-11-28, "other recs": compare 1-4): the mix
 bounced dry and the first reference read by `togeda-render music` and

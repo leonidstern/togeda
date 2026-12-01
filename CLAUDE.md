@@ -1037,6 +1037,8 @@ follow, add one line here in the same PR.
   `compare --deep` adds sections, arrangement, groove, low end and harmony,
   `match` an Apple AUNBandEQ from the band gaps, `ab` level-matched clips.
   Genre targets (compare 8) not built: no measured references.
+  Fingerprints decode only the 2 minutes they read (Leo 2026-12-01, "do recs" after the timing: mp3 seek table, Apple's
+  decoder for AIFC/m4a); audio work stays off the GPU (the math is ~0.2 s a song; real-time audio never).
 - Taste ear (Leo 2026-11-28, "do recs as well", recs 1-5): `togeda listen`
   (listening notes, monotony, transitions), taste profiles in
   ~/.togeda/taste (measurements only; links as below under Headless), and a local fit of Keep/Revert (and Keep Take rows from before 2026-11-29) that ranks agents' ideas

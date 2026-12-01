@@ -1552,7 +1552,109 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
            "],\"grooveTemplate\":" + grooveTemplate + ",\"swingPercent\":" + swingOut + ",\"bass\":[" + bassNotes + "],\"top\":[" + topNotes + "],\"energy\":[" + energyOut + "],\"feel\":{" + feelOut + "},\"ear\":" + ear + "}";
 }
 
-std::string featuresOf(const Decoded& d) {
+// The stretch featuresOf reads (up to 2 minutes from the 15% mark) decoded alone, not the whole file (Leo 2026-12-01,
+// "do recs" on the similar timing: half of a library scan was decoding audio never analyzed, and a 2-hour mp3 held up
+// the whole run). Seeks in the file's own rate, then resamples only the stretch. `seconds` is the whole file's length.
+// What our decoders refuse (AIFC with compressed audio, m4a/AAC/ALAC/CAF) is read by Apple's ExtAudioFile on a Mac.
+bool decodeFeatureStretch(const char* path, Decoded& d, double& seconds) {
+    const auto window = [](long long all, long long& from, long long& len) {
+        len = std::min<long long>(all, 120LL * kRate), from = all > len ? std::min<long long>(all - len, (long long)(all * 0.15)) : 0;
+    };
+    const auto planar = [&](const std::vector<float>& inter, int ch) {
+        const size_t n = inter.size() / size_t(ch);
+        d.planar.assign(n * size_t(ch), 0.0f), d.channels = ch, d.frames = (long long)n;
+        for (size_t i = 0; i < n; ++i)
+            for (size_t c = 0; c < size_t(ch); ++c) d.planar[c * n + i] = inter[i * size_t(ch) + c];
+        return n > 0;
+    };
+    if (std::FILE* f = std::fopen(path, "rb")) {
+        const std::unique_ptr<std::FILE, int (*)(std::FILE*)> owner(f, &std::fclose);
+        FileReader reader(f);
+        std::string error;
+        if (auto dec = daw::media::Decoder::open(reader, error)) {
+            const auto info = dec->info();
+            const int ch = int(std::max<uint32_t>(1, info.channels));
+            const double rate = info.rate;
+            if (info.frames == 0 || rate <= 0) return false;
+            // The window in the file's own frames: the same place and length as at 48 kHz.
+            long long from = 0, len = 0;
+            window((long long)(double(info.frames) * kRate / rate), from, len);
+            const long long srcFrom = (long long)(double(from) * rate / kRate), srcLen = (long long)std::ceil(double(len) * rate / kRate);
+            if (srcFrom > 0 && !dec->seekFrame(uint64_t(srcFrom))) {  // a decoder that can't seek: read up to it
+                std::vector<float> skip(4096 * size_t(ch));
+                for (long long at = 0; at < srcFrom;) {
+                    const size_t n = dec->read(skip.data(), size_t(std::min<long long>(4096, srcFrom - at)));
+                    if (!n) return false;
+                    at += (long long)n;
+                }
+            }
+            std::vector<float> in(size_t(srcLen) * size_t(ch));
+            size_t got = 0;
+            while (got < size_t(srcLen)) {
+                const size_t n = dec->read(in.data() + got * size_t(ch), std::min<size_t>(8192, size_t(srcLen) - got));
+                if (!n) break;
+                got += n;
+            }
+            in.resize(got * size_t(ch));
+            seconds = double(info.frames) / rate;
+            if (info.rate == uint32_t(kRate)) return planar(in, ch);
+            std::vector<float> out;
+            daw::media::Resampler rs(info.rate, uint32_t(kRate), uint32_t(ch));
+            rs.process(in.data(), got, out);
+            rs.flush(out);
+            return planar(out, ch);
+        }
+    }
+#ifdef __APPLE__
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8*>(path), CFIndex(std::strlen(path)), false);
+    if (!url) return false;
+    ExtAudioFileRef in = nullptr;
+    const OSStatus opened = ExtAudioFileOpenURL(url, &in);
+    CFRelease(url);
+    if (opened || !in) return false;
+    const std::unique_ptr<OpaqueExtAudioFile, OSStatus (*)(ExtAudioFileRef)> owner(in, &ExtAudioFileDispose);
+    AudioStreamBasicDescription file{};
+    UInt32 size = sizeof file;
+    SInt64 fileFrames = 0;
+    if (ExtAudioFileGetProperty(in, kExtAudioFileProperty_FileDataFormat, &size, &file) || file.mSampleRate <= 0) return false;
+    size = sizeof fileFrames;
+    if (ExtAudioFileGetProperty(in, kExtAudioFileProperty_FileLengthFrames, &size, &fileFrames) || fileFrames <= 0) return false;
+    const int ch = int(std::clamp<UInt32>(file.mChannelsPerFrame, 1, 32));
+    AudioStreamBasicDescription pcm{};  // floats at 48 kHz: the file's converter resamples
+    pcm.mSampleRate = kRate;
+    pcm.mFormatID = kAudioFormatLinearPCM;
+    pcm.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
+    pcm.mChannelsPerFrame = UInt32(ch);
+    pcm.mBitsPerChannel = 32;
+    pcm.mBytesPerFrame = pcm.mBytesPerPacket = 4 * UInt32(ch);
+    pcm.mFramesPerPacket = 1;
+    if (ExtAudioFileSetProperty(in, kExtAudioFileProperty_ClientDataFormat, sizeof pcm, &pcm)) return false;
+    long long from = 0, len = 0;
+    window((long long)(double(fileFrames) * kRate / file.mSampleRate), from, len);
+    // ExtAudioFileSeek counts in the file's own frames; the reads that follow come out at 48 kHz.
+    if (from > 0 && ExtAudioFileSeek(in, SInt64(double(from) * file.mSampleRate / kRate))) return false;
+    std::vector<float> inter(size_t(len) * size_t(ch));
+    size_t got = 0;
+    while (got < size_t(len)) {
+        AudioBufferList list{};
+        list.mNumberBuffers = 1;
+        list.mBuffers[0].mNumberChannels = UInt32(ch);
+        UInt32 n = UInt32(std::min<size_t>(8192, size_t(len) - got));
+        list.mBuffers[0].mDataByteSize = n * 4 * UInt32(ch);
+        list.mBuffers[0].mData = inter.data() + got * size_t(ch);
+        if (ExtAudioFileRead(in, &n, &list) || n == 0) break;
+        got += n;
+    }
+    inter.resize(got * size_t(ch));
+    seconds = double(fileFrames) / file.mSampleRate;
+    return planar(inter, ch);
+#else
+    return false;
+#endif
+}
+
+std::string featuresOf(const Decoded& d, double seconds = -1) {
+    if (seconds < 0) seconds = double(d.frames) / kRate;
     const long long all = d.frames, len = std::min<long long>(all, 120LL * kRate), from = all > len ? std::min<long long>(all - len, (long long)(all * 0.15)) : 0;
     std::vector<float> mono(static_cast<size_t>(len));
     const float* chL = d.planar.data() + from;
@@ -1663,7 +1765,7 @@ std::string featuresOf(const Decoded& d) {
     char tail[480];
     std::snprintf(tail, sizeof tail, "\"tonic\":%d,\"minor\":%s,\"bpm\":%.2f,\"beatStrength\":%.2f,\"onsetsPerSecond\":%.3f,\"onsetLow\":%.3f,\"onsetMid\":%.3f,\"onsetHigh\":%.3f,\"rmsDb\":%.2f,\"crestDb\":%.2f,\"flatness\":%.4f,\"lowSidePercent\":%.2f,\"duckDb\":%.2f,\"seconds\":%.2f}",
                   tonic, minor ? "true" : "false", grid.bpm, grid.confidence, double(onsets) / (double(len) / kRate), onsetBand[0] / ob, onsetBand[1] / ob, onsetBand[2] / ob,
-                  10 * std::log10(ms + 1e-12), 20 * std::log10((peak + 1e-9) / std::sqrt(ms + 1e-12)), flatFrames ? flatness / flatFrames : 1.0, 100 * lowSide / std::max(1e-12, lowMid + lowSide), duckDb, double(all) / kRate);
+                  10 * std::log10(ms + 1e-12), 20 * std::log10((peak + 1e-9) / std::sqrt(ms + 1e-12)), flatFrames ? flatness / flatFrames : 1.0, 100 * lowSide / std::max(1e-12, lowMid + lowSide), duckDb, seconds);
     return o + tail;
 }
 
@@ -1807,8 +1909,9 @@ int main(int argc, char** argv) {
     // spectrum they are), 10 octave bands and dynamics, over up to 2 minutes from its 15% mark.
     if (argc >= 3 && std::string(argv[1]) == "features") {
         Decoded d;
-        if (!decode(argv[2], d)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
-        std::printf("%s\n", featuresOf(d).c_str());
+        double seconds = 0;
+        if (!decodeFeatureStretch(argv[2], d, seconds)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
+        std::printf("%s\n", featuresOf(d, seconds).c_str());
         return 0;
     }
     // togeda-render decode <file> <out.f32>: the file at 48 kHz as planar float32 (for DAWproject export).
