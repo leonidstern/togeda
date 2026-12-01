@@ -6256,6 +6256,7 @@ dependencies = [
  "libc",
  "loro",
  "mimalloc",
+ "serde",
  "serde_json",
  "togeda-project",
  "togeda-video",

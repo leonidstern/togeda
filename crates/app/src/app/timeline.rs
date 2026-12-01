@@ -31,6 +31,9 @@ mod timeline_kit;
 // Recording a take on the armed track.
 #[path = "timeline_record.rs"]
 mod timeline_record;
+
+#[path = "timeline_midi_rec.rs"]
+mod timeline_midi_rec;
 // Consolidate and Commit Track: sounds the app renders into Audio Files, placed as new clips.
 #[path = "timeline_render.rs"]
 mod timeline_render;
@@ -148,6 +151,9 @@ pub(super) struct Timeline {
     /// The take being recorded (timeline_record.rs), and whether the app is starting or saving one.
     pub(super) rec: Option<timeline_record::Rec>,
     pub(super) rec_busy: bool,
+    /// The MIDI take being recorded, and the track the app's instrument plays for the controllers (timeline_midi_rec.rs).
+    pub(super) midi_rec: Option<timeline_midi_rec::MidiRec>,
+    pub(super) midi_thru: Option<String>,
     /// Strip Silence's open panel (timeline_strip.rs).
     pub(super) strip: Option<timeline_strip::Strip>,
     /// Quantize Audio's open panel (timeline_quantize.rs).
@@ -516,7 +522,7 @@ impl Timeline {
     }
     /// Space: play or stop; while recording, stop keeps the take.
     pub(super) fn play_stop(&mut self, cx: &mut Context<Self>) {
-        if self.rec.is_some() { self.stop_record(cx) } else { self.toggle_play() }
+        if self.midi_rec.is_some() { self.stop_midi_record(cx) } else if self.rec.is_some() { self.stop_record(cx) } else { self.toggle_play() }
     }
     /// Play from where the playhead stands, or stop where it is.
     pub(super) fn toggle_play(&mut self) {
@@ -583,7 +589,7 @@ impl Timeline {
         self.sel.keep(|id| have.contains(id));
         self.share_sel(cx);
         // An auditioned take plays what its lane holds now.
-        if self.patch.audition.is_some() { let m = self.mix.clone(); self.patch = m.update(cx, |m, _| playback::Patch::of(m, &hsong)); }
+        if self.mix.read(cx).audition.is_some() { let m = self.mix.clone(); self.patch = m.update(cx, |m, _| playback::Patch::of(m, &hsong)); }
         if let Some(live) = self.live() {
             self.behind.send = Some(SendJob { live, song: (*hsong).clone(), tl: htl, patch: self.patch.clone(), turn: self.shared.sends.next() });
         }
@@ -1088,6 +1094,7 @@ impl Render for Timeline {
         if live.is_some() {
             self.feed_mix(false, cx);
         }
+        self.midi_thru(cx);
         if let Some(l) = &live {
             if self.autoplay {
                 self.autoplay = false;
@@ -1184,6 +1191,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::CopyToMain, _, cx| { this.copy_to_main(None, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::PreviousCut, _, cx| { this.go_to_cut(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::NewMidiTrack, _, cx| { this.new_track(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::CaptureMidi, _, cx| this.capture_midi(cx)))
             .on_action(cx.listener(|this, _: &commands::Consolidate, _, cx| this.consolidate(cx)))
             .on_action(cx.listener(|this, _: &commands::RenderWithPlugin, _, cx| this.process_clips(cx)))
             .on_action(cx.listener(|this, _: &commands::Split, _, cx| { if !this.split(cx) { this.split_at_playhead(cx); } cx.notify() }))
@@ -1499,6 +1507,7 @@ impl Render for Timeline {
                         this.plan_up(cx);
                         this.ov_up(cx);
                         this.launch_up(cx);
+                        this.take_up();
                         this.lane_call(cx, |l, e, d, lc| l.up(e, d, lc));
                         this.knob_up(cx);
                         this.mouse_up(cx);

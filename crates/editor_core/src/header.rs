@@ -99,7 +99,7 @@ mod tests {
         assert_eq!(hit(&h, 64.0, 12.0, 12.0, 60.0), Some(Hit::Tag(Tag::Protected)));
         assert_eq!(hit(&h, W - 70.0, 12.0, 12.0, 60.0), Some(Hit::Arm));
         assert_eq!(hit(&h, 100.0, 50.0, 12.0, 60.0), None);
-        assert_eq!(hit(&Head { can_arm: false, ..h }, W - 70.0, 12.0, 12.0, 60.0), None, "no button on a MIDI track or a group");
+        assert_eq!(hit(&Head { can_arm: false, ..h }, W - 70.0, 12.0, 12.0, W), None, "no button on a MIDI track or a group");
     }
     #[test]
     fn toast_words() {

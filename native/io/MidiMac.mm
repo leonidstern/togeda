@@ -42,6 +42,8 @@ public:
         if (client_) MIDIClientDispose(client_);
     }
 
+    bool notifies() const override { return true; }
+
     void start(Callbacks cb) override {
         shared_->cb = std::move(cb);
         auto shared = shared_;

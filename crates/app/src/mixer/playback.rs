@@ -78,6 +78,7 @@ impl Patch {
         input.cuts = self.cuts.iter().map(|(t, (a, b))| (t.clone(), (a * k, if b.is_finite() { b * k } else { f64::INFINITY }))).collect();
         if let Some((t, pieces)) = &self.audition {
             input.comps.retain(|c| &c.track != t);
+            for c in input.clips.iter_mut().filter(|c| &c.span.t == t && c.lane.is_none()) { c.mute = true; } // the track's own clips give way too
             input.comps.extend(pieces.iter().cloned());
         }
     }

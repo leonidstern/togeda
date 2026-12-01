@@ -85,3 +85,53 @@ impl J {
         }
     }
 }
+
+/// Object keys in the order JSON.parse gives them (integer keys ascending first, then the rest as written), which
+/// serde_json's sorted map loses: `keys_at(&["parts"])` lists the keys of the object at that path.
+pub struct JsKeys(KeyTree);
+enum KeyTree { Leaf, Obj(Vec<(String, KeyTree)>) }
+impl<'de> serde::Deserialize<'de> for KeyTree {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = KeyTree;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("JSON") }
+            fn visit_bool<E>(self, _: bool) -> std::result::Result<KeyTree, E> { Ok(KeyTree::Leaf) }
+            fn visit_i64<E>(self, _: i64) -> std::result::Result<KeyTree, E> { Ok(KeyTree::Leaf) }
+            fn visit_u64<E>(self, _: u64) -> std::result::Result<KeyTree, E> { Ok(KeyTree::Leaf) }
+            fn visit_f64<E>(self, _: f64) -> std::result::Result<KeyTree, E> { Ok(KeyTree::Leaf) }
+            fn visit_str<E>(self, _: &str) -> std::result::Result<KeyTree, E> { Ok(KeyTree::Leaf) }
+            fn visit_unit<E>(self) -> std::result::Result<KeyTree, E> { Ok(KeyTree::Leaf) }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut s: A) -> std::result::Result<KeyTree, A::Error> {
+                while s.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(KeyTree::Leaf)
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> std::result::Result<KeyTree, A::Error> {
+                let mut v: Vec<(String, KeyTree)> = vec![];
+                while let Some((k, x)) = m.next_entry::<String, KeyTree>()? { match v.iter_mut().find(|e| e.0 == k) { Some(e) => e.1 = x, None => v.push((k, x)) } }
+                Ok(KeyTree::Obj(v))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+impl JsKeys {
+    pub fn parse(text: &str) -> JsKeys { JsKeys(serde_json::from_str(text).unwrap_or(KeyTree::Leaf)) }
+    pub fn keys_at(&self, path: &[&str]) -> Vec<String> {
+        let mut t = &self.0;
+        for p in path {
+            t = match t { KeyTree::Obj(v) => match v.iter().find(|e| e.0 == *p) { Some(e) => &e.1, None => return vec![] }, _ => return vec![] };
+        }
+        let KeyTree::Obj(v) = t else { return vec![] };
+        let index = |k: &str| (k == "0" || (!k.starts_with('0') && !k.is_empty() && k.len() <= 10 && k.bytes().all(|c| c.is_ascii_digit()))).then(|| k.parse::<u64>().ok()).flatten().filter(|n| *n < u32::MAX as u64);
+        let mut ints: Vec<(u64, String)> = v.iter().filter_map(|e| index(&e.0).map(|n| (n, e.0.clone()))).collect();
+        ints.sort();
+        ints.into_iter().map(|e| e.1).chain(v.iter().filter(|e| index(&e.0).is_none()).map(|e| e.0.clone())).collect()
+    }
+}
+/// The entries of an object in JSON.parse's order (keys from `order`, any it doesn't name after them).
+pub fn in_order<'a>(m: &'a serde_json::Map<String, Value>, order: &[String]) -> Vec<(&'a String, &'a Value)> {
+    let mut out: Vec<(&String, &Value)> = order.iter().filter_map(|k| m.get_key_value(k)).collect();
+    for e in m { if !order.contains(e.0) { out.push(e); } }
+    out
+}

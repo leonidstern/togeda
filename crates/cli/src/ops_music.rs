@@ -1,5 +1,5 @@
-//! The music commands of togeda.ts's op table that read and write the plans: plan, score (the plan and --cue-track;
-//! a score file is not here yet), time and brief.
+//! The music commands of togeda.ts's op table that read and write the plans: plan, score (the plan, --cue-track and a
+//! score file through score_file.rs), time and brief.
 use crate::args::Args;
 use crate::json::*;
 use crate::ops_core::{Op, Out};
@@ -29,6 +29,10 @@ pub const OPS5: &[Op] = &[
         help: "a MIDI clip made a little different: busier or sparser, ghost notes, accents moved, rotated by 16ths, swung; --bar n changes only that bar (a fill-ish bar 8)", run: vary },
     Op { name: "groove", usage: "groove <project> save <name> --tracks Kick,Snare,Hat [--bars 9-12] | groove <project> list | groove <project> remove <name>", write: true,
         help: "a part written by hand kept as a pattern the generators reuse (rec 3): pattern <project> <name> plays it again (a pitched part follows the plan's chords), --feel <name> lays its timing and accents on any other pattern; drum tracks of one sound each are kept as General MIDI pieces", run: groove },
+    Op { name: "pattern", usage: "pattern <project> <name> [--at <bar>] [--bars n] [--track <name>] [--chords \"F Bb Am7\"] [--feel <take, style or saved part>] [--amount 0-1] [--from <bar of the take> | --loop] [--steps n]", write: true,
+        help: "a drummer's take (gmd-…, egmd-…, lean-…) or a part saved by hand (groove save) into a MIDI clip; a saved pitched part follows the score plan's chords (or --chords); drums go onto the project's own drum tracks (Kick, Snare, Hat…) when it has them; --feel lays a drummer's timing and accents on it. Togeda's own generators are gone: write the parts (score --file)", run: pattern },
+    Op { name: "tidy", usage: "tidy <project> [--dry] [--no-kit]", write: true,
+        help: "groups similar sounds (Leo 2026-11-30, sound groups recs 2 and 4): short one-shot MIDI tracks (an instrument and nothing after it, notes of 2 beats or less, at most 2 a beat; not bass, chords or pads), three or more, become one kit (kit --tracks; a track whose hits ring over 1.5 s stays a track), then tracks that share a name (Whoosh A-D, UI Tap and UI Row) go into closed group tracks; --dry only says what it would do, --no-kit makes groups only. One step for Undo and Revert", run: tidy },
     Op { name: "time", usage: "time <project> insert --at <bar> (--bars n | --seconds s) | time <project> delete --from <bar> --to <bar>", write: true,
         help: "Insert Silence or Delete Time across the whole project: clips, automation, sections and comments move with it (refused while a track is protected)", run: time },
 ];
@@ -128,7 +132,14 @@ pub(crate) fn cue_bar(s: &Song, sec: f64) -> String {
 }
 
 fn score(o: &mut Open, a: &Args) -> Result<Out> {
-    if a.str("file").is_some() { bail!("score --file isn't ported to the Rust CLI yet"); }
+    if let Some(f) = a.str("file") {
+        let p = crate::ops_midi::home(&f);
+        let p = std::path::absolute(&p).unwrap_or(p);
+        let text = std::fs::read_to_string(&p).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow!("{0}: ENOENT: no such file or directory, open '{0}'", p.display()) } else { anyhow!("{}: {e}", p.display()) })?;
+        let f: Value = serde_json::from_str(&text).map_err(|e| anyhow!("{}: {e}", p.display()))?;
+        let lines = crate::score_file::render_score(o, &f, crate::score_file::Opts { replace: !a.has("keep"), tidy: !a.has("no-tidy"), keys: &crate::json::JsKeys::parse(&text) })?;
+        return t(lines.join("\n"));
+    }
     let raw = o.ed.doc.get_map("meta").get("scorePlan").and_then(|v| v.into_value().ok());
     let sg = song(o);
     let mut plan = if a.has("clear") { ScorePlan::default() } else { read_plan(&sg).unwrap_or_default() };
@@ -370,4 +381,112 @@ fn groove(o: &mut Open, a: &Args) -> Result<Out> {
     }
     o.read_only = true;
     t(format!("{name}: {} notes over {} bars from {} kept (togeda pattern <project> \"{name}\", or --feel \"{name}\")", notes.len(), num(bars_n), names.join(", ")))
+}
+
+// ---------- pattern (a drummer's take or a saved part into a clip) ----------
+
+/// togeda.ts pattern.
+fn pattern(o: &mut Open, a: &Args) -> Result<Out> {
+    use crate::patterns::*;
+    let Some(name) = a.pos.first().cloned() else { bail!("pattern <project> <name>: togeda patterns lists them") };
+    let all = all_patterns();
+    let Some(p) = all.iter().find(|x| x.name() == name).or_else(|| all.iter().find(|x| x.name().to_lowercase() == name.to_lowercase())) else {
+        let fill = if name.starts_with("gmd-") || name.starts_with("egmd-") || name.starts_with("lean-") { format!(" (togeda patterns fill {} first)", if name.starts_with("egmd-") { "e-gmd" } else if name.starts_with("lean-") { "lean" } else { "groove-midi" }) } else { String::new() };
+        bail!("no pattern {name}{fill}; togeda patterns lists them (Togeda's own generators were removed: write the part with score --file)");
+    };
+    let sg = song(o);
+    let at = match a.str("at") { Some(x) => tick(&sg, &x)?, None => 0.0 };
+    let bars = match a.str("bars") { Some(b) => num_of(&b, "bars")?, None => p.bars() };
+    // score.ts planFor: the plan's chords (or --chords from this bar), by the pattern's bar.
+    let plan = read_plan(&sg).unwrap_or_default();
+    let first = (sg.tempo.as_ref().unwrap().bar_at(at) + 1e-9).floor() + 1.0;
+    let chords = match sp(a, "chords") { Some(c) => parse_chords(&c, first)?, None => plan.chords.clone() };
+    let with = ScorePlan { chords, ..plan };
+    let chord_at = |b: f64| chord_at_bar(&with, first + b);
+    let steps = crate::ops_midi::fnum(a, "steps", "steps")?;
+    let beats = sg.sig.0 as f64 * 4.0 / sg.sig.1 as f64;
+    let time = (beats, 1f64.max(js_round(steps.unwrap_or(beats * 4.0))));
+    let place = Place { bars, chord_at: (!with.chords.is_empty()).then_some(&chord_at as &dyn Fn(f64) -> Option<Harm>), time: Some(time), from: crate::ops_midi::fnum(a, "from", "from")?,
+        looped: a.has("loop"), feel: sp(a, "feel"), amount: crate::ops_midi::fnum(a, "amount", "amount")? };
+    let (notes, credits) = make_notes(p, &place)?;
+    let kit = if p.kind() == "drums" && !a.has("track") { crate::gen::kit_of(&sg) } else { None };
+    let mut placed: Vec<(String, Vec<crate::gen::NoteIn>)> = vec![];
+    let mut said: Vec<String> = vec![];
+    if let Some(kit) = &kit {
+        let r = route_drums(&notes, kit);
+        placed = r.by_track;
+        if !r.moved.is_empty() { said.push(format!("played on the kit's own tracks: {} (no track of their own)", r.moved.join(", "))); }
+        if !r.dropped.is_empty() { said.push(format!("left out: {} (no track for them in the kit)", r.dropped.join(", "))); }
+    } else {
+        let tn = a.str("track").unwrap_or_else(|| match p.kind() { "bass" => "Bass", "chords" => "Chords", "arp" => "Arp", "drums" => "Drums", _ => "undefined" }.to_string());
+        placed.push((tn, notes));
+    }
+    drop(sg);
+    let mut out: Vec<String> = vec![];
+    for (tn, ns) in &placed {
+        let found = song(o).tracks.iter().find(|x| x.midi && x.name.to_lowercase() == tn.to_lowercase()).map(|x| x.id.clone());
+        let t = match found {
+            Some(t) => t,
+            None => { let id = o.ed.add_midi_track(tn, None, None); if let Some(r) = crate::ops_mix::guess_role(tn) { o.ed.set_track_role(&id, Some(r)); } id }
+        };
+        let sg = song(o);
+        let tr = sg.tracks.iter().find(|x| x.id == t).unwrap().clone();
+        if !tr.midi { bail!("{} is an audio track: MIDI clips go on MIDI tracks (togeda midi-track)", tr.name); }
+        if !(bars > 0.0) { bail!("bars {}: more than 0", num(bars)); }
+        let ticks = bars * sg.tempo.as_ref().unwrap().ticks_per_bar_at(at);
+        drop(sg);
+        let cname = if kit.is_some() { format!("{} ({tn})", p.name()) } else { p.name().to_string() };
+        let Some(id) = o.ed.add_midi_clip(&t, at, ticks, Some(&cname), &[], None, true) else { bail!("{} is protected", tr.name) };
+        if !ns.is_empty() {
+            let add: Vec<Value> = ns.iter().map(|n| json!({"pitch": n.pitch, "at": n.at, "length": n.length, "velocity": n.velocity})).collect();
+            crate::ops_mix::put_notes(o, &id, &add, &[], false)?;
+        }
+        let sg = song(o);
+        out.push(format!("{} on {} at {}, {} bar{}, {} notes  #{id}", p.name(), tr.name, bar(&sg, at), num(bars), if bars == 1.0 { "" } else { "s" }, ns.len()));
+    }
+    for c in &credits {
+        let have = song(o).notes.clone();
+        if !have.contains(c.as_str()) { o.ed.set_song_notes(&format!("{have}{}{c}", if !have.is_empty() && !have.ends_with('\n') { "\n" } else { "" })); }
+        let cf = o.dir.join("Credits.txt");
+        let text = std::fs::read_to_string(&cf).unwrap_or_default();
+        if !crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) && (!cf.exists() || !text.contains(c.as_str())) { use std::io::Write; std::fs::OpenOptions::new().create(true).append(true).open(&cf)?.write_all(format!("{c}\n").as_bytes())?; }
+    }
+    if !credits.is_empty() { o.ed.commit(); }
+    if !with.chords.is_empty() && p.source() == "saved" { out.push("follows the plan's chords".into()); }
+    out.extend(said);
+    if !credits.is_empty() { out.push("credit kept in the Notes and Credits.txt".into()); }
+    t(out.join("\n"))
+}
+
+// ---------- tidy (groups by name family; the kit part needs a print) ----------
+
+/// togeda.ts tidy. Making the kit prints each source through togeda-render, which this CLI doesn't run yet:
+/// that part is refused (--no-kit makes the groups alone).
+fn tidy(o: &mut Open, a: &Args) -> Result<Out> {
+    use crate::kit_tracks::{make_groups, tidy_plan};
+    let rows = |o: &Open| o.ed.song().tracks.iter().filter(|t| t.parent.is_none() && t.kind == "audio").count();
+    let name = |o: &Open, id: &str| o.ed.song().tracks.iter().find(|t| t.id == id).map_or(id.to_string(), |t| t.name.clone());
+    let before = rows(o);
+    let plan = tidy_plan(&o.ed.song(), !a.has("no-kit"));
+    let nothing = "nothing to tidy: no one-shots for a kit and no tracks that share a name";
+    if a.has("dry") {
+        o.read_only = true;
+        if plan.kit.is_none() && plan.groups.is_empty() { return t(nothing); }
+        let mut out: Vec<String> = vec![];
+        if let Some((k, ids)) = &plan.kit { out.push(format!("{k} (kit): {}  (one-shots by their notes; each is printed and a track ringing over 1.5 s stays a track)", ids.iter().map(|i| name(o, i)).collect::<Vec<_>>().join(", "))); }
+        for (g, ids) in &plan.groups { out.push(format!("{g} (group): {}", ids.iter().map(|i| name(o, i)).collect::<Vec<_>>().join(", "))); }
+        if !plan.kept.is_empty() { out.push(format!("kept: {}", plan.kept.iter().map(|i| name(o, i)).collect::<Vec<_>>().join(", "))); }
+        return t(out.join("\n"));
+    }
+    if let Some((k, _)) = &plan.kit { bail!("tidy: making {k} prints each one-shot through togeda-render, which the Rust CLI doesn't run yet; --no-kit makes the groups alone"); }
+    let had: Vec<String> = o.ed.song().tracks.iter().map(|t| t.id.clone()).collect();
+    let after = tidy_plan(&o.ed.song(), false);
+    let out = make_groups(o, &after.groups);
+    if out.is_empty() { o.read_only = true; return t(nothing); }
+    o.ed.commit();
+    let kept: Vec<String> = tidy_plan(&o.ed.song(), false).kept.into_iter().filter(|id| had.contains(id)).collect();
+    let mut lines = vec![format!("tidy: {before} tracks → {}", rows(o))];
+    lines.extend(out);
+    if !kept.is_empty() { lines.push(format!("kept: {}", kept.iter().map(|i| name(o, i)).collect::<Vec<_>>().join(", "))); }
+    t(lines.join("\n"))
 }

@@ -98,6 +98,8 @@ impl Timeline {
     }
     pub(crate) fn select_all(&mut self, cx: &mut Context<Self>) {
         let all: Vec<String> = self.data.project.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
+        self.lane_sel = None; // Delete then removes these clips, not an older take range
+        self.lane_drag = None;
         self.sel.replace(all);
         self.tempo_sel = None;
         self.share_sel(cx);
