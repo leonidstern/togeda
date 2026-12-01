@@ -23,6 +23,8 @@ pub struct ClipView {
     pub id: String, pub name: String,
     /// MIDI notes as (pitch, start 0..1, length 0..1) of the clip's loop.
     pub notes: Option<Vec<(i64, f32, f32)>>,
+    /// An audio clip's waveform as (min, max) in -1..1, `WAVE_COLS` columns over what it plays.
+    pub wave: Option<Vec<(f32, f32)>>,
 }
 
 /// Everything one frame paints: read from the doc and the mix in `render`, handed to the canvas.
@@ -230,7 +232,18 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     for (i, line) in lines.iter().enumerate() {
         toggle::text(window, cx, line, r.x + ox + 18.0, r.y + oy + 0.5 + i as f32 * lh(theme::T_XS), theme::T_XS, theme::c(ink), TextAlign::Left, true);
     }
-    // Notes for a MIDI clip; audio clips show their color only until peaks reach the Session View.
+    // An audio clip's waveform, darker than the clip (the timeline's look: solid track color, darker waveform).
+    if let Some(wave) = &k.wave {
+        let ink = mix(col.color, theme::PAGE.rgb, 0.6);
+        let body = R::new(r.x + 2.0, r.y + bar_h + 2.0, r.w - 4.0, (r.h - bar_h - 4.0).max(2.0));
+        let mid = body.y + body.h / 2.0;
+        let cw = body.w / wave.len().max(1) as f32;
+        for (i, (mn, mx)) in wave.iter().enumerate() {
+            let (top, bot) = (mid - mx.max(0.0) * body.h / 2.0, mid - mn.min(0.0) * body.h / 2.0);
+            window.paint_quad(fill(rb(R::new(body.x + i as f32 * cw, top, cw + 0.25, (bot - top).max(1.0)), ox, oy), ink));
+        }
+    }
+    // Notes for a MIDI clip.
     if let Some(notes) = &k.notes {
         let body = R::new(r.x + 4.0, r.y + bar_h + 3.0, r.w - 8.0, (r.h - bar_h - 6.0).max(2.0));
         let (lo, hi) = notes.iter().fold((i64::MAX, i64::MIN), |(a, b), n| (a.min(n.0), b.max(n.0)));

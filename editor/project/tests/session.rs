@@ -1,6 +1,6 @@
 //! Session View writes (session.ts): scenes, slot clips, move/swap/copy, protection, undo. No Node needed.
 use loro::LoroDoc;
-use togeda_project::edit::{Editor, Env, NewSlotClip, SlotFields};
+use togeda_project::edit::{Editor, Env, NewClip, NewSlotClip, SlotFields};
 
 fn fresh() -> Editor {
     let doc = LoroDoc::new();
@@ -66,4 +66,43 @@ fn clips_place_swap_copy_and_undo() {
     // Deleting a scene takes its clips.
     ed.delete_scenes(&[s2.clone()]);
     assert_eq!(ed.song().session.clips.len(), 2);
+}
+
+#[test]
+fn scenes_from_sections_and_back_to_the_timeline() {
+    let mut ed = fresh();
+    let t = ed.add_track("Drums", None, None);
+    let m = ed.add_midi_track("Keys", None, None);
+    // 120 BPM, 48 kHz: a bar (3840 ticks) is 96,000 frames. A 4-bar drum clip and a 4-bar MIDI clip from bar 1.
+    ed.add_clip(NewClip { track: t.clone(), tick: 0.0, blob: Some("h1".into()), frames: 384_000.0, name: "Beat".into(), offset: 0.0, lane: None, ch: None }, true);
+    ed.add_midi_clip(&m, 0.0, 4.0 * 3840.0, Some("Chords"), &[(60, 0.0, 960.0, 100), (64, 3840.0 * 2.5, 960.0, 90)], None, true).unwrap();
+    // Sections: Intro bars 1-2, Verse bars 3-4.
+    ed.add_marker(0.0, "Intro");
+    ed.add_marker(2.0 * 3840.0, "Verse");
+    let made = ed.tx("Make Scenes from Sections", |e| e.scenes_from_sections());
+    assert_eq!(made, 2);
+    let s = ed.song();
+    assert_eq!(s.session.scenes.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Intro", "Verse"]);
+    let verse = &s.session.scenes[1].id;
+    let drum = s.session.clips.iter().find(|c| &c.scene == verse && c.track == t).unwrap();
+    assert_eq!((drum.o, drum.n, drum.len), (192_000.0, 192_000.0, 7680.0));
+    let keys = s.session.clips.iter().find(|c| &c.scene == verse && c.track == m).unwrap();
+    let notes = keys.notes.as_ref().unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!((notes[0].p, notes[0].t), (64, 3840.0 * 0.5));
+
+    // The Verse scene back onto the timeline at bar 9: one loop long, over nothing.
+    let ids = ed.scene_clips(verse);
+    assert_eq!(ids.len(), 2);
+    let items: Vec<(String, Option<String>)> = ids.iter().map(|i| (i.clone(), None)).collect();
+    let out = ed.tx("Scene to Arrangement", |e| e.to_arrangement(&items, 8.0 * 3840.0));
+    assert_eq!(out.len(), 2);
+    let s = ed.song();
+    let a = s.clips.iter().find(|c| c.id == out[0]).unwrap();
+    assert_eq!((a.span.s, a.span.o, a.span.n), (8.0 * 3840.0, 192_000.0, 192_000.0));
+    let k = s.clips.iter().find(|c| c.id == out[1]).unwrap();
+    assert_eq!(k.notes.as_ref().unwrap().len(), 1);
+    // One undo step takes both off.
+    ed.undo().unwrap();
+    assert_eq!(ed.song().clips.len(), 2);
 }

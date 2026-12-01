@@ -153,6 +153,8 @@ pub struct Live {
     /// Newest peaks of the tracks, then Main (linear 0..1), and what the app said went wrong.
     pub meters: Arc<Mutex<Vec<f64>>>,
     pub errors: Arc<Mutex<Vec<String>>>,
+    /// Input pairs of the app's audio interface (`hwStatus`), for the Input menu.
+    pub interface_pairs: Arc<std::sync::atomic::AtomicU32>,
     _media: Media,
 }
 
@@ -178,7 +180,9 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let cache = std::env::temp_dir().join(format!("togeda-gpui-peaks-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::create_dir_all(cache.join("cache"))?;
-    let wanted: std::collections::HashSet<&str> = op.tl.tracks.iter().flat_map(|t| t.clips.iter().filter_map(|c| c.hash.as_deref())).collect();
+    // The arrangement's sounds and the Session View's (launched clips play from the same frames, and draw peaks).
+    let wanted: std::collections::HashSet<&str> = op.tl.tracks.iter().flat_map(|t| t.clips.iter().filter_map(|c| c.hash.as_deref()))
+        .chain(op.song.session.clips.iter().filter_map(|c| c.blob.as_deref())).collect();
     if let Ok(dir) = std::fs::read_dir(op.folder.join("Audio Files")) {
         let mut files: Vec<PathBuf> = dir.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| is_sound(p)).collect();
         files.sort();
@@ -213,17 +217,20 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     let meters = Arc::new(Mutex::new(vec![]));
     let errors = Arc::new(Mutex::new(vec![]));
     let mut rx = client.events();
-    let (m2, e2) = (meters.clone(), errors.clone());
+    let interface_pairs = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let (m2, e2, p2) = (meters.clone(), errors.clone(), interface_pairs.clone());
     tokio::spawn(async move {
         while let Ok(msg) = rx.recv().await {
             match msg {
                 ServerMsg::NativeState { peaks, .. } => *m2.lock().unwrap() = peaks,
                 ServerMsg::Error { code, message, .. } => e2.lock().unwrap().push(format!("{code:?}: {message:?}")),
+                ref hw @ ServerMsg::HwStatus { .. } => p2.store(hw.input_pairs().unwrap_or(0), std::sync::atomic::Ordering::Relaxed),
                 _ => {}
             }
         }
     });
     client.song(&built.bytes, &built.sources, &BTreeMap::new(), &[])?;
+    let _ = client.send(&applink::msg::ClientMsg::HwStatus); // an older app without hardware just doesn't answer
     Ok(Live {
         client,
         rate,
@@ -236,6 +243,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         frames,
         meters,
         errors,
+        interface_pairs,
         _media: media,
     })
 }
@@ -250,6 +258,8 @@ impl Live {
         self.client.song(&built.bytes, &built.sources, &BTreeMap::new(), &[])?;
         Ok(built.bytes.len())
     }
+    /// A fader (what 0), pan (1) or send (2 + return) of snapshot track `i` (-1 Main) while it's dragged, linear.
+    pub fn live(&self, i: i32, what: u32, v: f64) -> Result<()> { self.client.live(i, what, v).map_err(Into::into) }
     pub fn frame_of_beat(&self, beat: f64) -> i64 {
         (beat.max(0.0) * 60.0 / self.bpm * self.rate as f64).round() as i64
     }

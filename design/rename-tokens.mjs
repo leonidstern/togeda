@@ -67,7 +67,10 @@ const floating = /\/kit\/(menu|sheet)\.rs$/;
 for (const f of walk(join(ROOT, "editor/app/src"), (p) => p.endsWith(".rs") && !p.endsWith("kit/theme.rs"))) {
   edit(f, (l) => {
     const m = floating.test(f) || /shadow_pop|shadow_sheet|deferred\(/.test(l) ? FLOAT : painted.test(f) ? SOLID : SOFT;
-    return l.replace(RS, (_, old) => `theme::${UP(m[old.toLowerCase()])}`);
+    // mix() and other u32 helpers take a token's `.rgb` (tokens are theme::Col since the rename).
+    return l.replace(RS, (_, old) => `theme::${UP(m[old.toLowerCase()])}`)
+      .replace(/\bmix\(([^,()]+), theme::([A-Z_0-9]+),/g, "mix($1, theme::$2.rgb,").replace(/\bmix\(theme::([A-Z_0-9]+),/g, "mix(theme::$1.rgb,")
+      .replace(/\.rgb\.rgb\b/g, ".rgb");
   });
 }
 console.log(`Renamed tokens in ${changed} files.`);

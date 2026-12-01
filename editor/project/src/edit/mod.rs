@@ -94,6 +94,8 @@ pub struct Editor {
     ct_max: Cell<Option<f64>>,
     last_ct: Cell<f64>,
     shifts: RefCell<Option<std::collections::HashMap<String, f64>>>,
+    /// The last Session clip ct written since the song was last read (several slot clips before a commit).
+    slot_ct: Cell<Option<f64>>,
 }
 
 // ---------- values ----------
@@ -152,7 +154,7 @@ pub fn find_track<'a>(s: &'a Song, id: &str) -> Option<&'a Track> { s.tracks.ite
 impl Editor {
     pub fn new(doc: LoroDoc, comments: Option<LoroDoc>, user: &str, env: Env) -> Editor {
         let undo = undo::Undo::new(&doc);
-        Editor { doc, comments, user: user.to_string(), undo, env, refused: None, cache: RefCell::new(None), ct_max: Cell::new(None), last_ct: Cell::new(0.0), shifts: RefCell::new(None) }
+        Editor { doc, comments, user: user.to_string(), undo, env, refused: None, cache: RefCell::new(None), ct_max: Cell::new(None), last_ct: Cell::new(0.0), shifts: RefCell::new(None), slot_ct: Cell::new(None) }
     }
     /// Opens a `.togeda` (zip or bare snapshot).
     pub fn open(path: &std::path::Path, user: &str, env: Env) -> Result<Editor> {
@@ -173,7 +175,7 @@ impl Editor {
         s
     }
     /// A write happened (or an import): what's read is stale.
-    pub(crate) fn touch(&self) { *self.cache.borrow_mut() = None; *self.shifts.borrow_mut() = None; }
+    pub(crate) fn touch(&self) { *self.cache.borrow_mut() = None; *self.shifts.borrow_mut() = None; self.slot_ct.set(None); }
     pub(crate) fn fresh(&self) { self.touch(); self.ct_max.set(None); }
 
     pub fn now(&mut self) -> f64 { (self.env.now)() }
@@ -302,6 +304,16 @@ impl Editor {
         m
     }
     /// CD-28: a creation stamp above every other.
+    /// A new Session clip's ct (session.ts addClipRaw): now, or past every Session clip's.
+    pub(crate) fn next_slot_ct(&mut self) -> f64 {
+        let now = self.now();
+        let ct = match self.slot_ct.get() {
+            Some(last) => now.max(last + 1.0),
+            None => self.song().session.clips.iter().map(|c| c.ct + 1.0).fold(now, f64::max),
+        };
+        self.slot_ct.set(Some(ct));
+        ct
+    }
     pub(crate) fn next_ct(&mut self) -> f64 {
         let now = self.now();
         let ct = now.max(self.max_ct() + 1.0).max(self.last_ct.get() + 1.0);

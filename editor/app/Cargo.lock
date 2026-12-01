@@ -1968,14 +1968,17 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "hex",
+ "image",
  "libc",
  "loro",
  "serde_json",
  "sha2",
+ "smallvec",
  "tempfile",
  "togeda-applink",
  "togeda-project",
  "togeda-snapshot",
+ "togeda-video",
  "tokio",
  "unicode-segmentation",
  "zip",
@@ -5476,6 +5479,13 @@ dependencies = [
  "serde",
  "serde_json",
  "togeda-project",
+]
+
+[[package]]
+name = "togeda-video"
+version = "0.1.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

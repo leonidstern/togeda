@@ -209,7 +209,16 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, TRACK_H), hex(theme::EDGE)));
             text(window, cx, &t.name, ox + 12.0, y + 8.0, T_BASE, hex(theme::FG));
             if t.midi {
-                text(window, cx, "MIDI", ox + 12.0, y + 28.0, T_XS, hex(theme::FG_2));
+                text(window, cx, "MIDI", ox + HEADER_W - 88.0, y + 10.0, T_XS, hex(theme::FG_2));
+            }
+            // Volume and pan: the mixer's knobs (Leo 2026-11-30: knobs, not sliders), with their values beside them.
+            if let Some(&(db, pan)) = ov.mix.get(&t.id) {
+                let (kv, kp) = header_knobs(ox, y);
+                let b = |r: (f32, f32, f32, f32)| Bounds { origin: point(px(r.0), px(r.1)), size: size(px(r.2), px(r.3)) };
+                gpui_timeline::kit::knob::paint(window, b(kv), gpui_timeline::mixer::values::db_to_pos(db) as f32, 0.0, false);
+                text(window, cx, &gpui_timeline::mixer::values::fmt_vol(db), kv.0 + kv.2 + 4.0, kv.1 + 4.0, T_XS, hex(theme::FG_2));
+                gpui_timeline::kit::knob::paint(window, b(kp), ((pan + 1.0) / 2.0) as f32, 0.5, false);
+                text(window, cx, &gpui_timeline::mixer::values::fmt_pan(pan), kp.0 + kp.2 + 4.0, kp.1 + 4.0, T_XS, hex(theme::FG_2));
             }
             for (k, label) in ["M", "S"].iter().enumerate() {
                 let bx = ox + HEADER_W - 52.0 + 24.0 * k as f32;
@@ -236,6 +245,12 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     if ff.is_none() {
         *ff = Some(LAUNCH.get().map_or(0.0, |l| l.elapsed().as_secs_f64() * 1e3));
     }
+}
+
+/// Where a track header's volume and pan knobs sit, for a header whose top-left is (x, y): (x, y, w, h) each.
+/// The time/x mapping's neighbor for the header: main.rs hit-tests with the same boxes.
+pub fn header_knobs(x: f32, y: f32) -> ((f32, f32, f32, f32), (f32, f32, f32, f32)) {
+    ((x + 10.0, y + 34.0, 22.0, 22.0), (x + 96.0, y + 34.0, 22.0, 22.0))
 }
 
 #[allow(clippy::too_many_arguments)]
