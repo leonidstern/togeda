@@ -20,11 +20,11 @@ fn act(me: &WeakEntity<Timeline>, f: impl Fn(&mut Timeline, &mut Context<Timelin
 
 impl Timeline {
     /// The clicked track, or the selected tracks when it is one of them.
-    fn picked(&self, id: &str, cx: &App) -> Vec<String> {
+    pub(super) fn picked(&self, id: &str, cx: &App) -> Vec<String> {
         let sel = self.doc.as_ref().map(|d| d.read(cx).selected_tracks()).unwrap_or_default();
         if sel.len() > 1 && sel.iter().any(|s| s == id) { sel } else { vec![id.to_string()] }
     }
-    fn track_name(&self, id: &str, cx: &App) -> String {
+    pub(super) fn track_name(&self, id: &str, cx: &App) -> String {
         self.doc.as_ref().and_then(|d| d.read(cx).song.tracks.iter().find(|t| t.id == id).map(|t| t.name.clone())).unwrap_or_else(|| "The track".into())
     }
     /// What the header of track `id` shows besides its name.
@@ -42,7 +42,7 @@ impl Timeline {
     /// Where a header's chips start, as last painted (none before the first paint).
     pub(super) fn chips_x(&self, id: &str) -> f32 { self.data.chips_x.lock().unwrap().get(id).copied().unwrap_or(HEADER_W) }
     /// A write whose protected-track refusal is said in the info bar, as the web's toast.
-    fn write_say(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Editor)) {
+    pub(super) fn write_say(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Editor)) {
         if let Some(Some(r)) = self.write(name, cx, |e| { f(e); e.refused.take() }) { self.status(header::refused_said(&r.track, &r.by)); }
     }
 
@@ -106,7 +106,7 @@ impl Timeline {
     }
 
     /// Protect Track / Unprotect Track on the track or the selected tracks with it: shared, one Undo step.
-    fn protect_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn protect_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         let ids: Vec<String> = self.picked(id, cx).into_iter().filter(|x| song.tracks.iter().any(|t| &t.id == x && !t.group && !t.vca)).collect();
@@ -120,7 +120,7 @@ impl Timeline {
         self.status(header::protect_said(&names, on, by.as_deref(), &who));
     }
     /// Make Inactive / Make Active: no playback and no plug-ins, for everyone.
-    fn make_inactive(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn make_inactive(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         let ids: Vec<String> = self.picked(id, cx).into_iter().filter(|x| song.tracks.iter().chain(song.returns.iter()).any(|t| &t.id == x && (t.kind == "audio" || t.kind == "return"))).collect();
@@ -131,7 +131,7 @@ impl Timeline {
         self.status(header::inactive_said(&names, off));
     }
     /// Timebase: Bars follow the tempo, Time stays at its time. `all` sets every track.
-    fn set_timebase(&mut self, id: &str, tb: &'static str, all: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_timebase(&mut self, id: &str, tb: &'static str, all: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         let ids: Vec<String> = if all { song.tracks.iter().map(|t| t.id.clone()).collect() } else { self.picked(id, cx) };

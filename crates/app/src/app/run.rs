@@ -155,7 +155,8 @@ pub fn run() -> anyhow::Result<()> {
                                     cx.notify();
                                 }
                                 DocEvent::OpenPin(id) => this.open_pin(id, cx),
-                                DocEvent::Selected(_) | DocEvent::ClipsSelected | DocEvent::Compose => {}
+                                DocEvent::Selected(_) | DocEvent::ClipsSelected => this.sync_menus(cx),
+                                DocEvent::Compose => {}
                             })
                         })
                         .collect();
@@ -205,6 +206,7 @@ pub fn run() -> anyhow::Result<()> {
                         strip: None,
                         quant: None,
                         process: None,
+                        ask: None,
                         float: Default::default(),
                         pins: vec![],
                         pin_open: None,

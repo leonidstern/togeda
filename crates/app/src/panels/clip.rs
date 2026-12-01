@@ -101,10 +101,12 @@ impl ClipPanel {
     }
     fn trim_start(&mut self, c: &Clip, to: f64, cx: &mut Context<Self>) {
         let song = self.doc.read(cx).song.clone();
+        if c.lock { return; } // Lock Clip: no trimming
         if let Some(span) = cp::trim_start(&song, c, to) { let id = c.id.clone(); self.write("Trim Clip Start", cx, move |e| e.set_span(&id, span, true)); }
     }
     fn trim_end(&mut self, c: &Clip, ticks: f64, cx: &mut Context<Self>) {
         let song = self.doc.read(cx).song.clone();
+        if c.lock { return; } // Lock Clip: no trimming
         if let Some(span) = cp::trim_to(&song, c, ticks, cp::frames_of(&song, c)) { let id = c.id.clone(); self.write("Trim Clip End", cx, move |e| e.set_span(&id, span, true)); }
     }
     fn gain(&mut self, c: &Clip, db: f64, name: &str, cx: &mut Context<Self>) {
