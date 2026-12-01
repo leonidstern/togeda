@@ -6,7 +6,7 @@ use crate::util::utf16_prefix;
 use anyhow::{anyhow, Context, Result};
 use loro::LoroDoc;
 use serde_json::Value;
-use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
+use std::{collections::BTreeMap, fs::File, io::Read, path::{Path, PathBuf}, time::{Duration, Instant}};
 
 pub const FORMAT: u64 = 1;
 
@@ -128,4 +128,62 @@ pub fn write_parts(path: &Path, parts: &Parts, at: f64) -> Result<()> {
     }
     z.finish()?;
     Ok(())
+}
+
+/// A lock file held until dropped (the file is removed then).
+pub struct FileLock(PathBuf);
+impl FileLock {
+    /// Takes over a lock file this process just made.
+    pub fn own(path: PathBuf) -> Self { FileLock(path) }
+}
+impl Drop for FileLock { fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); } }
+
+/// One writer at a time: `<file>.lock`, made with O_EXCL (what `togeda` and the window share); one older than 60 s
+/// is a crashed run's and is taken over. Waits up to 30 s, then fails with `busy(file, lock)`.
+pub fn lock(file: &Path, busy: impl Fn(&Path, &Path) -> String) -> Result<FileLock> {
+    let l = PathBuf::from(format!("{}.lock", file.display()));
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&l) {
+            Ok(_) => return Ok(FileLock(l)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let old = std::fs::metadata(&l).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs_f64() > 60.0);
+                if old { let _ = std::fs::remove_file(&l); continue; }
+                if Instant::now() > until { return Err(anyhow!(busy(file, &l))); }
+                let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+                std::thread::sleep(Duration::from_millis(15 + ms % 30));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lock_is_exclusive_and_released() {
+        let dir = std::env::temp_dir().join(format!("togeda-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.togeda");
+        let l = PathBuf::from(format!("{}.lock", f.display()));
+        let held = lock(&f, |_, _| "busy".into()).unwrap();
+        assert!(l.exists());
+        drop(held);
+        assert!(!l.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn parts_round_trip() {
+        let dir = std::env::temp_dir().join(format!("togeda-parts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("p.togeda");
+        let parts = Parts { project: Some("00000000-0000-4000-8000-0000000000a2".into()), name: Some("P".into()), song: vec![1, 2, 3], ..Default::default() };
+        write_parts(&f, &parts, 0.0).unwrap();
+        let back = read_parts(&f).unwrap();
+        assert_eq!((back.project, back.name, back.song), (parts.project, parts.name, parts.song));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

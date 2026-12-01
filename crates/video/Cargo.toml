@@ -3,7 +3,7 @@ name = "togeda-video"
 version = "0.1.0"
 edition = "2024"
 publish = false
-license = "UNLICENSED"
+license = "LicenseRef-Proprietary"
 build = "build.rs"
 
 [lib]

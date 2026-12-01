@@ -53,7 +53,7 @@ pub const OPS: &[Op] = &[
     Op { name: "color", usage: "color <project> <track> <0-11>", write: true, help: "a track's color by index (Rust CLI only: the Node CLI has no color command)", run: color },
 ];
 
-pub fn find_op(name: &str) -> Option<&'static Op> { OPS.iter().chain(crate::ops2::OPS2.iter()).chain(crate::ops3::OPS3.iter()).chain(crate::ops4::OPS4.iter()).find(|o| o.name == name) }
+pub fn find_op(name: &str) -> Option<&'static Op> { OPS.iter().chain(crate::ops_mix::OPS2.iter()).chain(crate::ops_edit::OPS3.iter()).chain(crate::ops_midi::OPS4.iter()).find(|o| o.name == name) }
 
 fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 fn tick_of(o: &Open, s: &str) -> Result<f64> { tick(&song(o), s) }
@@ -130,28 +130,8 @@ fn history(o: &mut Open, a: &Args) -> Result<Out> {
 struct Added { hash: String, name: String, frames: f64 }
 /// A WAV's frames at 48 kHz; None when it isn't a WAV this reads (other formats need togeda-render).
 pub fn wav_frames(b: &[u8]) -> Option<f64> {
-    if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" { return None; }
-    let u16 = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]) as usize;
-    let u32 = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as usize;
-    let (mut fmt, mut at) = (None, 12usize);
-    while at + 8 <= b.len() {
-        let (id, size) = (&b[at..at + 4], u32(at + 4));
-        if id == b"fmt " {
-            if size < 16 || at + 8 + size > b.len() { return None; }
-            let mut format = u16(at + 8);
-            if format == 0xfffe { if size < 40 { return None; } format = u16(at + 32); }
-            let (ch, rate, align, bits) = (u16(at + 10), u32(at + 12), u16(at + 20), u16(at + 22));
-            if (format != 1 && format != 3) || ch == 0 || rate == 0 || bits == 0 || align != ch * bits.div_ceil(8) { return None; }
-            fmt = Some((ch, rate, bits));
-        }
-        if id == b"data" {
-            let (ch, rate, bits) = fmt?;
-            let frames = (size.min(b.len() - at - 8) / (ch * bits.div_ceil(8))) as f64;
-            return Some(js_round(frames * 48000.0 / rate as f64));
-        }
-        at += 8 + size + (size & 1);
-    }
-    None
+    let (frames, rate) = togeda_project::audio::wav_info(b, true)?;
+    Some(js_round(frames * 48000.0 / rate))
 }
 /// Puts a file in the project's Audio Files (by content: the same sound once) and in its file list.
 fn add_audio(o: &mut Open, path: &str) -> Result<Added> {
@@ -311,7 +291,7 @@ fn split(o: &mut Open, a: &Args) -> Result<Out> {
         let new = o.ed.split(&ids, tk);
         return t(format!("new clips: {}", new.iter().map(|i| format!("#{i}")).collect::<Vec<_>>().join(" ")));
     }
-    crate::ops3::split_cut(o, a)
+    crate::ops_edit::split_cut(o, a)
 }
 
 fn trim(o: &mut Open, a: &Args) -> Result<Out> {

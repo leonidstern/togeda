@@ -3,6 +3,7 @@
 //! plain data: `Song` (see `types`), with an `extra` map where a key is not modeled. `Project` is
 //! the small timeline view the GPUI spike draws, built from a `Song`.
 //! Parity with the TypeScript model: `parity/README` in crates/project/README.md.
+pub mod audio;
 pub mod canon;
 pub mod comments;
 pub mod edit;

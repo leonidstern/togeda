@@ -3,8 +3,8 @@
 use crate::args::Args;
 use crate::json::*;
 use crate::midi::*;
-use crate::ops::{Op, Out};
-use crate::ops2::{js_str, note_extras, notes_arg, pitch_of};
+use crate::ops_core::{Op, Out};
+use crate::ops_mix::{js_str, note_extras, notes_arg, pitch_of};
 use crate::project::Open;
 use crate::util::*;
 use crate::view::{find_clip, find_track};
@@ -24,7 +24,6 @@ pub fn fnum(a: &Args, k: &str, what: &str) -> Result<Option<f64>> {
 /// `a.pos[i].replace(...)` on a missing word: JavaScript's TypeError.
 fn pos_or_type_error<'a>(a: &'a Args, i: usize) -> Result<&'a str> { a.pos.get(i).map(String::as_str).ok_or_else(|| anyhow!("Cannot read properties of undefined (reading 'replace')")) }
 fn clip_ref(s: &Song, r: &str) -> Result<Clip> { Ok(find_clip(s, r.strip_prefix('#').unwrap_or(r))?.clone()) }
-fn is_drums(s: &Song, track: &str) -> bool { find_track(s, track).is_ok_and(|t| t.role.as_deref() == Some("drums")) }
 fn locked_note(n: usize) { if n > 0 { eprintln!("{n} locked note{} left as {} (locked for agents)", plural(n), if n == 1 { "it is" } else { "they are" }); } }
 fn on_midi_track(s: &Song, c: &Clip) -> Result<()> {
     let tr = find_track(s, &c.span.t).ok();

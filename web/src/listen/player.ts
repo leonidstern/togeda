@@ -2,10 +2,12 @@
 // listening mostly or reviewing", "do it" on B2): in a browser a project opens
 // as a player first. One mix plays through the browser's own <audio> (no
 // engine, no tracks loading), with the project's comments, versions and Notes
-// beside it (./ui/Listen.tsx draws it; ./collab.ts is the same as the editor's).
+// beside it (./Listen.tsx draws it; ../arrange/collab.ts is the same as the editor's).
 // A browser only listens and comments; Open in Togeda is the way to edit (Edit
 // in Browser was removed 2026-11-30). The Togeda window always opens the
-// editor: making is the app's job.
+// editor: making is the app's job. The view is its own entry since 2026-12-01
+// (./main.tsx, loaded by arrange/boot.ts when ./decide.ts says so): the editor
+// page's code (main.tsx, the timeline, the engine client) never loads here.
 //
 // The mix is the newest one (GET /v1/projects/<id>/mix): the Togeda app makes
 // one with each named version, Put Online and Send for Review (B4). Versions'
@@ -14,32 +16,12 @@
 
 import type * as z from "zod/mini";
 import { api } from "../account";
-import { inApp } from "../app";
 import type { MediaPipeline } from "../media";
 import { newestMixReply } from "../replies";
 import { peaksOf, sectionsOf } from "../review/data";
 import { signal } from "../ui/store";
 
 export type ListenMix = NonNullable<z.output<typeof newestMixReply>["mix"]>;
-
-/** The local stack: the only place a dev user's editor is allowed (a production address with ?dev_user= still listens). */
-function localStack(): boolean {
-  const h = location.hostname;
-  return h === "localhost" || h === "127.0.0.1" || h === "[::1]" || h.endsWith(".localhost");
-}
-
-/**
- * Whether this page is the listen view. A browser always listens (Leo 2026-11-30, "1,2" on the Wasm picks: Edit in
- * Browser is gone, no address parameter or stored key opens the editor). Never in the Togeda window, a review or a
- * version's preview. TEST ONLY: a dev user (`?dev_user=`, the local stack's sign-in, on localhost only) keeps the
- * editor, because the local e2e tests drive it; there `?listen` shows this view. The arguments after `o` are kept for
- * main.tsx's callers (the early ask before the project is known); the answer is the same.
- */
-export function listenFirst(_project: string | null, o: { review: boolean; version: string | null; dev: boolean }, _peek = false): boolean {
-  if (inApp || o.review || o.version) return false;
-  if (o.dev && localStack()) return new URL(location.href).searchParams.has("listen");
-  return true;
-}
 
 /** The mix and its <audio>: what the listen view plays, and where the comments' Listen and the keys go. */
 export class ListenPlayer {
@@ -124,6 +106,6 @@ export class ListenPlayer {
   sections(): { s: number; name: string }[] { return sectionsOf({ info: this.mix?.info ?? null }); }
 }
 
-/** The page's listen view, or null in the editor (set by main.tsx before the panels render). */
+/** The page's listen view; null in the editor, which has none (set by ./main.tsx; ../arrange/ui/Collab.tsx reads it). */
 export let LISTEN: ListenPlayer | null = null;
 export function setListen(p: ListenPlayer | null): void { LISTEN = p; }

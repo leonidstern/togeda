@@ -214,13 +214,13 @@ async fn rejects_foreign_peers_and_missing_dependencies() {
         .await
         .unwrap();
     let r = next(&mut b).await;
-    assert_eq!((r[0], r[5]), (5, Reason::BadPeer as u8));
+    assert_eq!((r[0], r[5]), (5, Reason::BadPeer.to_u8()));
 
     // An update whose earlier ops the server lacks (CD-56).
     let _skipped = add_clip(&doc_a, "a2");
     a.send(msg(3, 3, &add_clip(&doc_a, "a3"))).await.unwrap();
     let r = next(&mut a).await;
-    assert_eq!((r[0], r[5]), (5, Reason::MissingDeps as u8));
+    assert_eq!((r[0], r[5]), (5, Reason::MissingDeps.to_u8()));
     assert_eq!(rows(&db, &project).await, 2);
 }
 
@@ -244,7 +244,7 @@ async fn viewers_cannot_edit_and_strangers_cannot_join() {
     assert_eq!(role, 3);
     b.send(msg(3, 1, &add_clip(&doc_b, "nope"))).await.unwrap();
     let r = next(&mut b).await;
-    assert_eq!((r[0], r[5]), (5, Reason::Forbidden as u8));
+    assert_eq!((r[0], r[5]), (5, Reason::Forbidden.to_u8()));
 
     // A bad dev user name is refused at join.
     let (mut x, _) = tokio_tungstenite::connect_async(format!(
@@ -255,7 +255,7 @@ async fn viewers_cannot_edit_and_strangers_cannot_join() {
     .unwrap();
     x.send(msg(1, 0, &[0, 0])).await.unwrap();
     let r = next(&mut x).await;
-    assert_eq!((r[0], r[5]), (5, Reason::Unauthorized as u8));
+    assert_eq!((r[0], r[5]), (5, Reason::Unauthorized.to_u8()));
 }
 
 #[tokio::test]
@@ -331,7 +331,7 @@ async fn join_q(url: &str, project: &str, query: &str, peer: u64) -> (Ws, Option
     ws.send(msg(1, 0, &body)).await.unwrap();
     let f = next(&mut ws).await;
     if f[0] != 2 {
-        assert_eq!((f[0], f[5]), (5, Reason::Unauthorized as u8));
+        assert_eq!((f[0], f[5]), (5, Reason::Unauthorized.to_u8()));
         return (ws, None);
     }
     let vv_len = u32::from_be_bytes(f[10..14].try_into().unwrap()) as usize;
@@ -399,7 +399,7 @@ async fn comments_doc_follows_the_comment_rules() {
     };
     assert_eq!(
         answer(&mut bp, add_clip(&doc_bp, "x"), 1).await,
-        Reason::Forbidden as u8
+        Reason::Forbidden.to_u8()
     );
 
     // ... but adds a comment as himself to the comments doc.
@@ -430,7 +430,7 @@ async fn comments_doc_follows_the_comment_rules() {
         let m = c.insert_container("c2", LoroMap::new()).unwrap();
         m.insert("author", anna.as_str()).unwrap();
     });
-    assert_eq!(answer(&mut b, forged, 3).await, Reason::Forbidden as u8);
+    assert_eq!(answer(&mut b, forged, 3).await, Reason::Forbidden.to_u8());
 
     // The owner cannot rewrite Ben's words, but may resolve his thread.
     let (mut a, Some((doc_a, 0))) =
@@ -448,7 +448,7 @@ async fn comments_doc_follows_the_comment_rules() {
             .unwrap();
         m.insert("body", "Fine").unwrap();
     });
-    assert_eq!(answer(&mut a, rewrite, 1).await, Reason::Forbidden as u8);
+    assert_eq!(answer(&mut a, rewrite, 1).await, Reason::Forbidden.to_u8());
     let (mut a2, Some((doc_a2, _))) =
         join_q(&url, &project, "&doc=comments&dev_user=anna", 5006).await
     else {
@@ -501,7 +501,7 @@ async fn comments_doc_follows_the_comment_rules() {
     });
     assert_eq!(
         answer(&mut b2, forged_like, 2).await,
-        Reason::Forbidden as u8
+        Reason::Forbidden.to_u8()
     );
 }
 

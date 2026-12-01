@@ -13,7 +13,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Switch } from "react-aria-components";
-import { whenAt } from "./arrange/browser";
+import { whenAt } from "./arrange/when";
 import type { TeamReview } from "./arrange/collab";
 import { api, ApiError, signedIn, signInWithGoogle, type ProjectInfo } from "./account";
 import { inviteReply, projectInfoReply } from "./replies";

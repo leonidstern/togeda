@@ -158,7 +158,6 @@ add_library(daw_bridge_core STATIC
   src/core/Spectrum.cpp
   src/core/Random.cpp
   src/core/Server.cpp
-  src/core/AppServer.cpp
   src/core/RemoteHost.cpp
   src/core/ShmWait.cpp
   src/core/SongFolders.cpp
@@ -173,8 +172,6 @@ add_library(daw_bridge_core STATIC
   src/core/Scan.cpp
   src/core/Panel.cpp
   src/core/Update.cpp
-  src/core/WebPack.cpp
-  src/core/WebUpdate.cpp
   src/core/Util.cpp)
 target_include_directories(daw_bridge_core PUBLIC src/core)
 target_link_libraries(daw_bridge_core PUBLIC mbedcrypto nlohmann_json::nlohmann_json monocypher)
@@ -209,12 +206,19 @@ target_compile_definitions(daw_bridge_core PUBLIC DAW_BRIDGE_VERSION="${PROJECT_
   DAW_BRIDGE_BUILD_NUMBER=${DAW_BRIDGE_BUILD} DAW_BRIDGE_ED_KEY="${DAW_BRIDGE_ED_KEY}"
   DAW_BRIDGE_WINDOWS_FEED="${DAW_BRIDGE_UPDATES}/windows.json")
 
+# The old app's web view plumbing: the page server (AppServer), the web build packed into Togeda.exe (WebPack) and
+# the web build's updater (WebUpdate). Its own library, so the GPUI app's engine (togeda_engine) and the headless
+# tools don't carry it (Leo 2026-12-01, web removal step 1); it goes with the old app.
+add_library(daw_bridge_web STATIC src/core/AppServer.cpp src/core/WebPack.cpp src/core/WebUpdate.cpp)
+target_link_libraries(daw_bridge_web PUBLIC daw_bridge_core)
+target_compile_options(daw_bridge_web PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W3,-Wall;-Wextra>")
+
 add_executable(update-test tests/update-test.cpp)
 target_link_libraries(update-test PRIVATE daw_bridge_core)
 add_executable(panel-test tests/panel-test.cpp)
 target_link_libraries(panel-test PRIVATE daw_bridge_core)
 add_executable(web-pack-test tests/web-pack-test.cpp)
-target_link_libraries(web-pack-test PRIVATE daw_bridge_core)
+target_link_libraries(web-pack-test PRIVATE daw_bridge_web)
 add_executable(remote-host-test tests/remote-host-test.cpp)
 target_link_libraries(remote-host-test PRIVATE daw_bridge_core)
 add_executable(uploads-test tests/uploads-test.cpp)
@@ -231,7 +235,7 @@ add_executable(library-test tests/library-test.cpp)
 target_link_libraries(library-test PRIVATE daw_bridge_core)
 if(NOT WIN32)
   add_executable(app-server-test tests/app-server-test.cpp)
-  target_link_libraries(app-server-test PRIVATE daw_bridge_core)
+  target_link_libraries(app-server-test PRIVATE daw_bridge_web)
 endif()
 add_executable(native-engine-test tests/native-engine-test.cpp)
 target_link_libraries(native-engine-test PRIVATE daw_bridge_core)
@@ -380,7 +384,7 @@ if(APPLE)
   set_source_files_properties(src/mac/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/Keychain.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/Http.mm src/mac/PlayableCopy.mm src/mac/ShareVideo.mm src/mac/CutRender.mm src/mac/ReadPicture.mm src/mac/AppAudio.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
     src/mac/ClapEditor.mm src/mac/MidiMac.mm src/mac/AppIcon.icns)
-  target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework ServiceManagement" "-framework SystemConfiguration"
+  target_link_libraries(DawBridge PRIVATE daw_bridge_web daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework ServiceManagement" "-framework SystemConfiguration"
     "-framework WebKit" "-framework UniformTypeIdentifiers" "-framework Security"
     "-framework CoreText" "-framework CoreVideo" "-framework CoreMedia" "-framework CoreImage" "-framework ImageIO"
     "-framework VideoToolbox" "-framework QuartzCore" "-framework Metal")
@@ -470,7 +474,7 @@ elseif(WIN32)
   list(REMOVE_ITEM WIN_SOURCES src/win/TogedaBridge.rc)
   add_executable(TogedaBridge WIN32 src/win/App.cpp src/win/Studio.cpp src/win/Updater.cpp src/win/MidiWin.cpp ${WIN_SOURCES} ${WEB_PACK_SOURCES})
   target_include_directories(TogedaBridge PRIVATE src/win "${webview2_SOURCE_DIR}/build/native/include")
-  target_link_libraries(TogedaBridge PRIVATE daw_bridge_core ${WIN_LIBS} winhttp winmm dwmapi shlwapi propsys version
+  target_link_libraries(TogedaBridge PRIVATE daw_bridge_web daw_bridge_core ${WIN_LIBS} winhttp winmm dwmapi shlwapi propsys version
     "${webview2_SOURCE_DIR}/build/native/x64/WebView2LoaderStatic.lib")
   set_target_properties(TogedaBridge PROPERTIES OUTPUT_NAME "Togeda")
   if(MSVC)  # the manifest comes from TogedaBridge.rc

@@ -142,7 +142,6 @@ pub struct Set {
     pub of_chance: Option<bool>, pub width: Option<f64>, pub shift: Option<f64>, pub scatter: Option<f64>,
 }
 pub const TOOLS: &[&str] = &["quantize", "velocity", "spread", "fit", "humanize", "reverse", "invert", "stretch", "length"];
-pub fn tool_label(t: &str) -> String { match t { "quantize" => "Quantize", "velocity" => "Velocity Shaper", "spread" => "Spread", x => x }.to_string() }
 
 fn clamp_v(v: f64) -> f64 { js_round(v).clamp(1.0, 127.0) }
 fn minf(v: impl Iterator<Item = f64>) -> f64 { v.fold(f64::INFINITY, f64::min) }
