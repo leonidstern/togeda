@@ -1,10 +1,12 @@
 //! `Engine.fill` (web/src/arrange/engine.ts) in Rust: the snapshot of the project as the engine hears it, the
-//! unwarped part, takes playing through their comp (`SnapshotInput::comps`). Warped clips and launched warped Session
-//! clips are known gaps (listed in `Built::gaps`). Where a line says "as the TypeScript", the order of operations is kept so the floats match.
+//! clips, warped ones as their renders (warp.rs), takes playing through their comp (`SnapshotInput::comps`). Launched
+//! warped Session clips are a known gap (listed in `Built::gaps`). Where a line says "as the TypeScript", the order of operations is kept so the floats match.
 
 use crate::input::*;
 use crate::tempo::{js_round, PPQ};
 use crate::writer::SnapshotWriter;
+use crate::warp::{is_warped, warp_tempo, Job};
+use togeda_project::tempo::{WarpMap, WarpMarker};
 use std::collections::HashMap;
 
 const DEFAULT_FADE_FRAMES: f64 = 192.0; // 4 ms at 48 kHz (PUX-69)
@@ -35,6 +37,12 @@ struct Part {
 
 struct Sources<'a> { files: &'a HashMap<String, f64>, ids: Vec<String>, at: HashMap<&'a str, i32> }
 impl Sources<'_> {
+    /// A warped clip's render: an id of its own the first time its key is met (engine.ts `source`, "warp:" keys).
+    fn render(&mut self, key: &str) -> i32 {
+        if let Some(i) = self.ids.iter().position(|k| k == key) { return i as i32; }
+        self.ids.push(key.to_string());
+        self.ids.len() as i32 - 1
+    }
     /// The engine source of a file: ids in the order files are first met; -1 for a file not known.
     fn source(&mut self, key: Option<&str>) -> i32 {
         let Some(k) = key else { return -1 };
@@ -53,19 +61,24 @@ pub fn build(inp: &SnapshotInput) -> Built {
     let ticks_to_frames = |t: f64| js_round(map.frame_at(t));
     let rate = inp.rate;
     let fpt = (60.0 / 120.0 / PPQ) * rate; // a MIDI clip's source frames per tick
-    // Unwarped audio (model.ts srcToTicks / ticksToSrc): it runs at its own speed, so source frame `from` is heard
-    // that many frames after the clip's start, whatever the tempo map does.
+    // model.ts srcToTicks / ticksToSrc. Warped audio follows its warp map; unwarped audio runs at its own speed, so
+    // source frame `from` is heard that many frames after the clip's start, whatever the tempo map does.
     let src_per_tick = |c: &ClipIn| 60.0 / map.bpm_at(c.span.s) / PPQ * rate;
+    let wmap = |c: &ClipIn| -> Option<(Vec<WarpMarker>, f64)> { is_warped(c).then(|| (c.wm.iter().map(|&(f, b)| WarpMarker { f, b }).collect(), c.wb.unwrap())) };
     let src_to_ticks = |c: &ClipIn, frames: f64, from: f64| -> f64 {
+        if let Some((m, wb)) = wmap(c) { let w = WarpMap::new(&m, wb, rate); return (w.beat(from + frames) - w.beat(from)) * PPQ; }
         if map.steady() { return frames / src_per_tick(c); }
         let f = map.frame_at(c.span.s) + from - c.span.o;
         map.tick_at(f + frames) - map.tick_at(f)
     };
     let ticks_to_src = |c: &ClipIn, ticks: f64, from: f64| -> f64 {
+        if let Some((m, wb)) = wmap(c) { let w = WarpMap::new(&m, wb, rate); return js_round(w.frame(w.beat(from) + ticks / PPQ) - from); }
         if map.steady() { return js_round(ticks * src_per_tick(c)); }
         let f = map.frame_at(c.span.s) + from - c.span.o;
         js_round(map.frame_at(map.tick_at(f) + ticks) - f)
     };
+    // Warped clips' renders (warp.rs): the jobs this pass plays, by key, in the order first met.
+    let mut jobs_made: Vec<(Job, f64)> = vec![];
     let all: Vec<&TrackIn> = inp.tracks.iter().chain(inp.returns.iter()).collect();
     let index: HashMap<&str, usize> = all.iter().enumerate().map(|(i, t)| (t.id.as_str(), i)).collect();
     let by_id: HashMap<&str, &TrackIn> = inp.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
@@ -172,30 +185,40 @@ pub fn build(inp: &SnapshotInput) -> Built {
             }
             continue;
         }
-        if c.warped { gaps.push(format!("clip {}: warped audio (warp renders and live streams not ported)", c.id)); continue; }
+        // A warped clip plays its render (warp.ts Warps.play): its key, and where in it each source frame is heard.
+        let job = if is_warped(c) {
+            let blob_frames = c.blob.as_deref().and_then(|b| inp.files.get(b)).copied().filter(|f| *f > 0.0);
+            let tempo = warp_tempo(&map, c, rate, blob_frames.unwrap_or(c.span.o + c.span.n));
+            Job::of(c, &map, tempo, rate).filter(|_| blob_frames.is_some()).map(|j| {
+                if !jobs_made.iter().any(|(x, _)| x.key == j.key) { jobs_made.push((j.clone(), blob_frames.unwrap())); }
+                j
+            })
+        } else { None };
+        let at = |f: f64| match &job { Some(j) => j.at(&map, rate, f), None => f };
         // A Time clip's start to the frame (model.ts Clip.tf); a comp piece inside the clip starts on its tick.
         let whole_start = s == c.span.s;
         let start = if whole_start { c.frame.unwrap_or_else(|| ticks_to_frames(s)) } else { ticks_to_frames(s) };
         let o = c.span.o;
         let so = o + ticks_to_src(c, s - c.span.s, o);
-        let key = c.blob.as_deref();
-        let (r0, f0) = (js_round(so), js_round(so));
+        let key = match &job { Some(j) => Some(j.key.as_str()), None => c.blob.as_deref() };
+        let (r0, f0) = (js_round(at(so)), js_round(at(so)));
         // To the clip's end: all of its audio; a piece of it: to the tick it ends on.
         let len_ticks = src_to_ticks(c, c.span.n, o);
         let to_end = e >= c.span.s + len_ticks;
-        let length = (js_round(o + c.span.n) - r0).min(if to_end { f64::INFINITY } else { ticks_to_frames(e) - start });
+        let length = (js_round(at(o + c.span.n)) - r0).min(if to_end { f64::INFINITY } else { ticks_to_frames(e) - start });
         if length <= 0.0 { continue; }
+        // Saved fades, measured where they sit in the render.
         let (fin, fout) = match c.fades {
-            Some(f) => (js_round((o + f.0) - o), js_round((o + c.span.n) - (o + c.span.n - f.1))),
+            Some(f) => (js_round(at(o + f.0) - at(o)), js_round(at(o + c.span.n) - at(o + c.span.n - f.1))),
             None => (0.0, 0.0),
         };
         // Only a clip with a gain line has one to share.
-        let env_key = if c.gp.is_empty() { String::new() } else { format!("{}|{}|{:?}", key.unwrap_or("null"), js_round(start - so), c.gp) };
-        let env_pts: Vec<(f64, f64)> = c.gp.iter().map(|g| (start + g.0 - so, g.1)).collect();
+        let env_key = if c.gp.is_empty() { String::new() } else { format!("{}|{}|{:?}", key.unwrap_or("null"), js_round(start - at(so)), c.gp) };
+        let env_pts: Vec<(f64, f64)> = c.gp.iter().map(|g| (start + at(g.0) - at(so), g.1)).collect();
         let key_frames = key.and_then(|k| inp.files.get(k)).copied().filter(|f| *f != 0.0).unwrap_or(f64::INFINITY);
         // Frames a launched Session clip takes over are left out, with declicks on the new edges.
         let frames = key.and_then(|k| inp.files.get(k)).copied().unwrap_or(f64::INFINITY);
-        let source = src.source(key);
+        let source = if job.is_some() { src.render(key.unwrap()) } else { src.source(key) };
         for (a, b) in crate::launch::uncut(start, length, inp.cuts.get(c.span.t.as_str()).copied()) {
             let fo = f0 + (a - start);
             let d = (if fo > 0.0 { DEFAULT_FADE_FRAMES } else { 0.0 }, if fo + (b - a) < frames { DEFAULT_FADE_FRAMES } else { 0.0 });
@@ -207,7 +230,7 @@ pub fn build(inp: &SnapshotInput) -> Built {
                 if head { c.fades.unwrap().2 } else { Shape::LIN }, if tail { c.fades.unwrap().3 } else { Shape::LIN },
             );
             let whole = a == start && whole_start;
-            let pre = match c.xf { Some(xf) if whole => fo.min(js_round(o - (o - xf).max(0.0))), _ => 0.0 };
+            let pre = match c.xf { Some(xf) if whole => fo.min(js_round(at(o) - at((o - xf).max(0.0)))), _ => 0.0 };
             pieces.push(Part { ti, a, len: b - a, src: source, fo, ci, f, d, x: 0, env: !c.gp.is_empty(), head: whole,
                 tail: b == start + length && e == c.span.s + len_ticks, pre,
                 after: key_frames - (fo + (b - a)), env_key: env_key.clone(), env_pts: env_pts.clone() });
@@ -235,7 +258,7 @@ pub fn build(inp: &SnapshotInput) -> Built {
             continue;
         };
         let ac = &inp.clips[pieces[ai].ci];
-        let same = ac.blob == bc.blob && ac.ch == bc.ch && (pieces[ai].fo + pieces[ai].len - pieces[bi].fo).abs() <= 2.0;
+        let same = ac.blob == bc.blob && ac.ch == bc.ch && !is_warped(ac) && !is_warped(bc) && (pieces[ai].fo + pieces[ai].len - pieces[bi].fo).abs() <= 2.0;
         if same { pieces[bi].fo = pieces[ai].fo + pieces[ai].len; }
         let shape = bc.xs.unwrap_or(if same { Shape::LIN } else { Shape::EQP });
         let b = &mut pieces[bi];
@@ -273,7 +296,7 @@ pub fn build(inp: &SnapshotInput) -> Built {
             if e > s {
                 let at = ClipIn {
                     id: String::new(), span: Span { t: p.track.clone(), s, o: p.src_tick * fpt, n: (e - s) * fpt },
-                    lane: None, mute: false, midi: true, warped: false, frame: None, blob: None, ch: None, gain_db: 0.0,
+                    lane: None, mute: false, midi: true, warp: None, wb: None, wm: vec![], frame: None, blob: None, ch: None, gain_db: 0.0,
                     fades: None, ct: 0.0, gp: vec![], xf: None, xs: None, length_ticks: None, notes: p.notes.clone(), cc: vec![],
                 };
                 midi_notes(&mut sw, ti as i32, &at, s, e);
@@ -290,5 +313,7 @@ pub fn build(inp: &SnapshotInput) -> Built {
     }
     if let Some(db) = inp.master_db { sw.master(db_to_gain(db)); }
     let sources = src.ids.iter().enumerate().map(|(i, h)| (i as u32, h.clone())).collect();
-    Built { bytes: sw.into_bytes(), sources, gaps }
+    // The renders the snapshot names, for the app to make (engine.ts sendSong: renderSpec of each warp key).
+    let renders = src.ids.iter().filter_map(|k| jobs_made.iter().find(|(j, _)| &j.key == k).map(|(j, frames)| j.spec(&map, rate, *frames))).collect();
+    Built { bytes: sw.into_bytes(), sources, renders, gaps }
 }

@@ -86,6 +86,8 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
         }
     }
     mix_of(song, &mut input);
+    // The tempo map: clips, notes and automation land on its frames, and warped clips render through it.
+    if let Some(m) = &song.tempo { input.bpm = m.bpm0; input.tempo = m.points.clone(); }
     snapshot::autos::apply(song, &mut input); // volume and pan lanes in Read (lanes/)
     let scale = rate as f64 / song.rate.max(1.0);
     let fpt = (60.0 / 120.0 / project::PPQ) * rate as f64;
@@ -96,6 +98,12 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
         c.span.n = (sc.span.n * scale).round();
         c.gain_db = sc.gain_db;
         c.mute = sc.mute;
+        if !c.midi && sc.warp.is_some() {
+            // Warped audio plays its render (snapshot warp.rs); markers are in the file's own frames.
+            c.warp = sc.warp.as_ref().map(|w| snapshot::warp::WarpIn { on: w.on, mode: w.mode.clone(), transpose: w.transpose, formants: w.formants });
+            c.wb = sc.wb;
+            c.wm = sc.wm.iter().map(|m| (m.f * scale, m.b)).collect();
+        }
         if c.midi {
             c.length_ticks = Some(c.span.n / fpt);
         }
@@ -106,6 +114,13 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
     }).collect();
     patch(&mut input);
     snapshot::build(&input)
+}
+
+/// How the app makes each warped clip's render the snapshot names (it streams the clip until the render is made).
+pub fn renders_of(built: &snapshot::Built) -> Vec<applink::msg::RenderSpec> {
+    built.renders.iter().map(|r| applink::msg::RenderSpec {
+        key: r.key.clone(), blob: r.blob.clone(), map: r.map.clone(), mode: r.mode, transpose: r.transpose, formants: r.formants,
+    }).collect()
 }
 
 /// The mix around the clips, which the timeline's `Project` doesn't carry: group and VCA tracks (after the audio
@@ -173,6 +188,13 @@ pub struct Live {
     /// The app's media store and the runtime its connection lives on (files dropped in are imported through it).
     pub media: Arc<Media>,
     pub handle: tokio::runtime::Handle,
+    /// The song's tempo map at the device's rate, as the last snapshot was built with (the playhead's beats).
+    pub map: Mutex<project::tempo::TempoMap>,
+}
+
+/// The song's tempo map at `rate` frames a second (steady at its tempo when it has none).
+fn map_at(song: &Song, rate: u32) -> project::tempo::TempoMap {
+    match &song.tempo { Some(m) => project::tempo::TempoMap::new(m.bpm0, &m.points, rate as f64, m.sig0, &m.sigs), None => project::tempo::TempoMap::new(song.bpm, &[], rate as f64, (4, 4), &[]) }
 }
 
 fn is_sound(p: &Path) -> bool {
@@ -253,7 +275,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
             }
         }
     });
-    client.song(&built.bytes, &built.sources, &BTreeMap::new(), &[])?;
+    client.song(&built.bytes, &built.sources, &BTreeMap::new(), &renders_of(&built))?;
     let _ = client.send(&applink::msg::ClientMsg::HwStatus); // an older app without hardware just doesn't answer
     // The plug-ins found and the MIDI controllers, for the Audio menu and Settings.
     let _ = client.send(&applink::msg::ClientMsg::Plugins);
@@ -262,6 +284,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         client,
         rate,
         bpm: op.song.bpm,
+        map: Mutex::new(map_at(&op.song, rate)),
         peaks,
         imported,
         unknown_files,
@@ -303,16 +326,17 @@ impl Live {
     }
     pub fn resend_with(&self, song: &Song, tl: &Project, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
         let built = build_snapshot_with(song, tl, self.rate, &self.frames.lock().unwrap(), patch);
-        self.client.song(&built.bytes, &built.sources, &BTreeMap::new(), &[])?;
+        *self.map.lock().unwrap() = map_at(song, self.rate);
+        self.client.song(&built.bytes, &built.sources, &BTreeMap::new(), &renders_of(&built))?;
         Ok(built.bytes.len())
     }
     /// A fader (what 0), pan (1) or send (2 + return) of snapshot track `i` (-1 Main) while it's dragged, linear.
     pub fn live(&self, i: i32, what: u32, v: f64) -> Result<()> { self.client.live(i, what, v).map_err(Into::into) }
     pub fn frame_of_beat(&self, beat: f64) -> i64 {
-        (beat.max(0.0) * 60.0 / self.bpm * self.rate as f64).round() as i64
+        self.map.lock().unwrap().frame_at(beat.max(0.0) * project::PPQ).round() as i64
     }
     pub fn beat_of_frame(&self, frame: f64) -> f64 {
-        frame / self.rate as f64 * self.bpm / 60.0
+        self.map.lock().unwrap().tick_at(frame) / project::PPQ
     }
     pub fn transport(&self) -> Transport {
         self.client.transport()

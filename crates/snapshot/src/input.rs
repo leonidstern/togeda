@@ -64,8 +64,10 @@ pub struct ClipIn {
     #[serde(default)] pub lane: Option<String>,
     #[serde(default)] pub mute: bool,
     #[serde(default)] pub midi: bool,
-    /// Warped audio (not ported yet): the clip is listed as a known gap and skipped.
-    #[serde(default)] pub warped: bool,
+    /// Warp settings (model.ts `Clip.warp`), Seg. BPM (`wb`) and warp markers (`wm`: source frame, clip beat).
+    #[serde(default)] pub warp: Option<crate::warp::WarpIn>,
+    #[serde(default)] pub wb: Option<f64>,
+    #[serde(default)] pub wm: Vec<(f64, f64)>,
     /// The frame a Time clip starts on when its anchor still holds (`Model.clipFrame`), else its tick's frame.
     #[serde(default)] pub frame: Option<f64>,
     #[serde(default)] pub blob: Option<String>,
@@ -131,4 +133,11 @@ pub struct CompIn { pub track: String, pub clip: String, pub s: f64, pub e: f64 
 
 /// What `build` made: the bytes and which engine source id is which file.
 #[derive(Debug, Clone)]
-pub struct Built { pub bytes: Vec<u8>, pub sources: Vec<(u32, String)>, pub gaps: Vec<String> }
+pub struct Built {
+    pub bytes: Vec<u8>,
+    /// Engine source ids: a file's SHA-256, or a warped clip's render key.
+    pub sources: Vec<(u32, String)>,
+    /// How each warped clip's render is made (the app makes it, and streams the clip meanwhile).
+    pub renders: Vec<crate::warp::RenderSpec>,
+    pub gaps: Vec<String>,
+}
