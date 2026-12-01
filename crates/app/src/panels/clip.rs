@@ -215,7 +215,9 @@ impl Render for ClipPanel {
                 .child(Push::new("end-set", "Set").small().disabled(playhead <= c.span.s)
                     .on_click(on(&me, Box::new(move |p, c, cx| p.trim_end(c, playhead - c.span.s, cx))))))
             .child(row().child(label("Length")).child(boxed(self.field(F::Length), FIELD_W)).child(unit("bars")))
-            .child(row().child(label("Gain")).child(boxed(self.field(F::Gain), NUM_W)).child(unit("dB")).children(steps))
+            .child(row().child(label("Gain")).child(boxed(self.field(F::Gain), NUM_W)).child(unit("dB")))
+            // The steps get their own line: beside the field they ran past the column into the waveform.
+            .child(row().child(label("")).children(steps))
             .child(row().child(label("Fade In")).child(boxed(self.field(F::FadeIn), NUM_W)).child(unit("ms")))
             .child(row().child(label("Fade Out")).child(boxed(self.field(F::FadeOut), NUM_W)).child(unit("ms")).child(shape_sel))
             .child(row().child(label("")).child(mute));
