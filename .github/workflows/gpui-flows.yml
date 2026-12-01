@@ -8,7 +8,6 @@ name: GPUI user flows against the old app
 # a background service: no window opens and no audio device is used, so clicks go through GPUI's test windows
 # (view_tests.rs) and sound through the engine's offline render and export. Manual only; the Mac Studio's heavy runner
 # while the repo variable CI_RUNNER is `togeda-mac`, else GitHub's.
-# Known failures are parity bugs the flows found (fades and warp tails missing from the snapshot): see the report.
 on:
   workflow_dispatch:
     inputs:
@@ -71,7 +70,7 @@ jobs:
           set -o pipefail
           node crates/project/parity/flows.mjs ${ONLY:+--only "$ONLY"} --report flows-report.txt
       # Apple's own plug-ins through the same two paths (the old app's headless host, the new app's engine export).
-      - name: Flows against the old app (Apple AUs: AUDelay, AULowpass)
+      - name: "Flows against the old app (Apple AUs: AUDelay, AULowpass)"
         if: always()
         continue-on-error: true
         env:
