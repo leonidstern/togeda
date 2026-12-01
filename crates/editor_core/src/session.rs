@@ -484,6 +484,17 @@ impl Live {
             Ok(got.channels)
         }).await.map_err(|e| anyhow!("reading samples stopped: {e}"))?
     }
+    /// A warped clip's render for Export > AAF: the app renders the file `source` along `map` (render frame, source frame
+    /// pairs, flat; web warp.ts mapPoints) and the samples of that render come back, a Vec a channel.
+    pub async fn warp_pcm(self: Arc<Self>, source: String, name: String, rate: u32, map: Vec<f64>) -> Result<Vec<Vec<f32>>> {
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            let bytes = me.media.original(&source).await.with_context(|| format!("read {source}"))?;
+            let made = me.media.warp(&name, rate, &map, &bytes).await.with_context(|| format!("warp {name}"))?;
+            let got = me.media.pcm(&made.meta.hash, rate, 0, u32::MAX as u64).await.with_context(|| format!("samples of the warp of {name}"))?;
+            Ok(got.channels)
+        }).await.map_err(|e| anyhow!("warping stopped: {e}"))?
+    }
     /// The onsets and levels of each file in `hashes`, found in the app once each (Analyze.cpp), by hash.
     pub async fn analysis(self: Arc<Self>, hashes: Vec<String>) -> Result<HashMap<String, Arc<(Vec<f64>, Vec<f32>, f64)>>> {
         let me = self.clone();

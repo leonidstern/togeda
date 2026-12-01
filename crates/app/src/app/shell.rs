@@ -3,6 +3,7 @@ use super::*;
 
 mod alternatives;
 mod bringin;
+mod export_aaf;
 mod lock;
 mod projects;
 mod trackcopy;
@@ -399,6 +400,8 @@ impl Shell {
         let Some(live) = live else {
             return status.update(cx, |s, cx| s.set(Status::Failed("Exports are made in the Togeda app, which isn't connected.".into()), cx));
         };
+        // An AAF is written here from the project's own clips (the app only decodes and warps the audio).
+        if o.kind == crate::panels::export::Kind::Aaf && !measure { return self.run_aaf(o, status, live, cx); }
         let d = doc.read(cx);
         let song = d.song.clone();
         let range = match o.range { Range::Selection => d.range.as_ref().map(|r| (r.s, r.e)), _ => None };
