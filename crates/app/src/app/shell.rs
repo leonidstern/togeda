@@ -42,6 +42,8 @@ pub(super) struct Shell {
     roll: Option<Entity<RollView>>,
     /// Clip View: it takes the device chain's place while an audio clip is selected.
     clip_view: Option<Entity<crate::panels::clip::ClipPanel>>,
+    /// The picked automation points' typed Time, Value and Hold (shown in the Clip View's place).
+    point_view: Option<Entity<crate::panels::point_props::PointPanel>>,
     /// The Detail View's bar: Clip | Track, the clip's name, Mute, Zoom to Clip, Expand and Hide.
     detail: Option<Entity<crate::panels::detail::DetailBar>>,
     /// The info bar along the window's bottom edge.
@@ -104,6 +106,11 @@ impl Shell {
             let mut was = r.read(cx).expanded();
             cx.observe(r, move |_, r, cx| { let now = r.read(cx).expanded(); if now != was { was = now; cx.notify(); } }).detach();
         }
+        let point_view = doc.clone().map(|doc| {
+            let lanes = timeline.read(cx).lanes.clone();
+            cx.observe(&lanes, |_, _, cx| cx.notify()).detach();
+            cx.new(|cx| crate::panels::point_props::PointPanel::new(doc, lanes, cx))
+        });
         let detail = doc.clone().map(|doc| cx.new(|cx| crate::panels::detail::DetailBar::new(doc, cx)));
         if let Some(d) = &detail {
             cx.subscribe(d, |this, _, ev: &crate::panels::detail::BarEvent, cx| match ev {
@@ -134,7 +141,7 @@ impl Shell {
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, opened: std::time::Instant::now(), loader_done: false };
+        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, opened: std::time::Instant::now(), loader_done: false };
         shell.claim_sign_in(cx);
         shell
     }
@@ -550,6 +557,8 @@ impl Render for Shell {
         let which = self.detail.as_ref().map_or(editor_core::detail::View::Track, |b| b.read(cx).view());
         let show_clip = which == editor_core::detail::View::Clip;
         let roll = self.roll.clone().filter(|r| { r.update(cx, |r, cx| r.set_clip(clip.clone(), cx)); clip.is_some() && show_clip });
+        let points_open = self.point_view.as_ref().is_some_and(|p| p.read(cx).active(cx));
+        let audio = if points_open { None } else { audio };
         let clip_view = self.clip_view.clone().filter(|v| { v.update(cx, |v, cx| v.set_clip(audio.clone(), cx)); audio.is_some() && show_clip });
         let detail_hidden = self.detail.as_ref().is_some_and(|b| b.read(cx).hidden());
         let detail_h = if expanded && show_clip && open.is_some() { (f32::from(window.viewport_size().height) - 280.).max(crate::panels::devices::HEIGHT) } else { crate::panels::devices::HEIGHT };
@@ -626,6 +635,7 @@ impl Render for Shell {
                         div().flex_none().h(px(detail_h)).flex().flex_col()
                             .children(self.detail.clone())
                             .child(div().flex_1().min_h_0().child(match (roll, clip_view) {
+                                _ if points_open && show_clip => div().size_full().children(self.point_view.clone()).into_any_element(),
                                 (Some(r), _) => r.into_any_element(),
                                 (None, Some(v)) => v.into_any_element(),
                                 (None, None) if show_clip => div().size_full().bg(theme::c(theme::PAGE)).flex().items_center().justify_center()

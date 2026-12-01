@@ -211,6 +211,15 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     let (cy, ch) = (ly + 1.0, rows.lane_h() - 2.0);
                     paint_clip(data, &peaks, t.color, t.midi, c, x0, cy, x1 - x0, ch, ax, aw, v.ppb, left, true, window, cx);
                     let color = c.color.unwrap_or(t.color);
+                    // The take's fades and their corner handles (a take edits like a clip: a corner drag fades it).
+                    {
+                        let mut len = c.fades.as_ref().map_or([0.0, 0.0], |f| f.0);
+                        if let Some((_, fade_in, beats)) = ov.fade.as_ref().filter(|d| d.0 == c.id) { len[if *fade_in { 0 } else { 1 }] = *beats; }
+                        let shapes = c.fades.as_ref().map_or([project::Shape::Lin, project::Shape::Lin], |f| f.1.clone());
+                        let head = NAME_H;
+                        let (cx0, cx1) = (ex(c.start_beats) as f32, ex(c.start_beats + c.len_beats) as f32);
+                        paint_fades(window, (cx0, cx1), (x0, x1), ly + 1.0 + head, ly + rows.lane_h() - 3.0, len.map(|b| (b * v.ppb) as f32), &shapes, true, color, head);
+                    }
                     // The parts the track plays, with one "Used" tag per stretch however many pieces it is made of.
                     let mut used: Vec<(f64, f64)> = vec![];
                     for u in t.comp.iter().filter(|u| u.lane == lane.id && u.clip == c.id) {

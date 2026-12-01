@@ -23,6 +23,8 @@ pub struct Info {
     pub audio: String,
     /// The Session View shows instead of the arrangement.
     pub session: bool,
+    /// MIDI Map mode is on (its button in the bar is lit).
+    pub midi_map: bool,
     /// "?" turned the left side's words off (kept per person).
     hidden: bool,
 }
@@ -55,6 +57,7 @@ pub fn dom(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.dom, t)) }
 pub fn drag(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.drag, t)) }
 pub fn pointer(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.pointer, t)) }
 pub fn audio(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.audio, t)) }
+pub fn midi_map(cx: &mut App, on: bool) { put(cx, |i| { let c = i.midi_map != on; i.midi_map = on; c }) }
 pub fn session(cx: &mut App, on: bool) { put(cx, |i| { let c = i.session != on; i.session = on; c }) }
 /// "?": the left side's words on or off.
 pub fn toggle_help(cx: &mut App) {
@@ -195,7 +198,7 @@ fn part(s: impl Into<gpui::SharedString>) -> gpui::Div { div().flex_none().white
 impl Render for InfoBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let info = cx.global::<Info>();
-        let (pointer, audio, in_session, help) = (info.pointer.clone(), info.audio.clone(), info.session, info.help());
+        let (pointer, audio, in_session, help, midi_map) = (info.pointer.clone(), info.audio.clone(), info.session, info.help(), info.midi_map);
         let text = if help {
             let t = info.text().to_string();
             if !t.is_empty() { t } else { "Point at anything to see what it does. Click ? to hide this help.".into() }
@@ -245,6 +248,12 @@ impl Render for InfoBar {
                 crate::kit::icon::button("info-feedback", crate::kit::icon::Icon::Bug, "Send Feedback", false, false)
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::SendFeedback), cx)),
                 "Send Feedback: tell the Togeda team which features you'd like and what should work better",
+            ))
+            .child(tip(
+                div().id("info-midimap").flex_none().px(theme::sp(1.5)).rounded(px(theme::R1)).cursor_pointer().whitespace_nowrap()
+                    .bg(theme::c(if midi_map { theme::FILL_4 } else { theme::FILL_3 })).text_color(theme::c(theme::FG)).child("MIDI Map")
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::MidiMapMode), cx)),
+                "MIDI Map: click a control, then move a knob, fader or button on your controller to map it (Option+M)",
             ))
             .child(tip(
                 div().id("info-audio").flex_none().px(theme::sp(1.5)).rounded(px(theme::R1)).cursor_pointer().whitespace_nowrap()
