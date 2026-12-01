@@ -1,6 +1,6 @@
 //! `Engine.fill` (web/src/arrange/engine.ts) in Rust: the snapshot of the project as the engine hears it, the
-//! unwarped, comp-free part. Warped clips, take lanes and launched Session clips are known gaps (listed in
-//! `Built::gaps`). Where a line says "as the TypeScript", the order of operations is kept so the floats match.
+//! unwarped part, takes playing through their comp (`SnapshotInput::comps`). Warped clips and launched warped Session
+//! clips are known gaps (listed in `Built::gaps`). Where a line says "as the TypeScript", the order of operations is kept so the floats match.
 
 use crate::input::*;
 use crate::tempo::{js_round, PPQ};
@@ -53,6 +53,19 @@ pub fn build(inp: &SnapshotInput) -> Built {
     let ticks_to_frames = |t: f64| js_round(map.frame_at(t));
     let rate = inp.rate;
     let fpt = (60.0 / 120.0 / PPQ) * rate; // a MIDI clip's source frames per tick
+    // Unwarped audio (model.ts srcToTicks / ticksToSrc): it runs at its own speed, so source frame `from` is heard
+    // that many frames after the clip's start, whatever the tempo map does.
+    let src_per_tick = |c: &ClipIn| 60.0 / map.bpm_at(c.span.s) / PPQ * rate;
+    let src_to_ticks = |c: &ClipIn, frames: f64, from: f64| -> f64 {
+        if map.steady() { return frames / src_per_tick(c); }
+        let f = map.frame_at(c.span.s) + from - c.span.o;
+        map.tick_at(f + frames) - map.tick_at(f)
+    };
+    let ticks_to_src = |c: &ClipIn, ticks: f64, from: f64| -> f64 {
+        if map.steady() { return js_round(ticks * src_per_tick(c)); }
+        let f = map.frame_at(c.span.s) + from - c.span.o;
+        js_round(map.frame_at(map.tick_at(f) + ticks) - f)
+    };
     let all: Vec<&TrackIn> = inp.tracks.iter().chain(inp.returns.iter()).collect();
     let index: HashMap<&str, usize> = all.iter().enumerate().map(|(i, t)| (t.id.as_str(), i)).collect();
     let by_id: HashMap<&str, &TrackIn> = inp.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
@@ -125,36 +138,52 @@ pub fn build(inp: &SnapshotInput) -> Built {
         }
         if inst { for x in &c.cc { sw.ctrl(ti, ticks_to_frames(c.span.s + x.t - o), x.st, x.d1, x.d2); } }
     };
+    // What plays: every clip not on a take lane over its whole length, then each track's comp (engine.ts: the
+    // track's takes play through `Model.compPieces`), each as (track, clip, from tick, to tick).
+    let by_clip: HashMap<&str, usize> = inp.clips.iter().enumerate().map(|(i, c)| (c.id.as_str(), i)).collect();
+    let mut jobs: Vec<(usize, usize, f64, f64)> = vec![];
     for (ci, c) in inp.clips.iter().enumerate() {
         let Some(&ti) = index.get(c.span.t.as_str()) else { continue };
-        if c.lane.is_some() { if !c.midi { gaps.push(format!("clip {}: a take lane's clip plays through the comp (not ported)", c.id)); } continue; }
-        if off.contains(c.span.t.as_str()) { continue; }
+        if c.lane.is_some() || off.contains(c.span.t.as_str()) { continue; } // lane clips play through the comp below
+        let len = if c.midi { c.length_ticks.unwrap_or(c.span.n / fpt) } else { src_to_ticks(c, c.span.n, c.span.o) };
+        jobs.push((ti, ci, c.span.s, c.span.s + len));
+    }
+    for p in &inp.comps {
+        let (Some(&ti), Some(&ci)) = (index.get(p.track.as_str()), by_clip.get(p.clip.as_str())) else { continue };
+        if off.contains(p.track.as_str()) { continue; }
+        jobs.push((ti, ci, p.s, p.e));
+    }
+    for (ti, ci, s, e) in jobs {
+        let c = &inp.clips[ci];
         if c.mute { continue; }
         let ti = ti as i32;
         if c.midi {
-            let len = c.length_ticks.unwrap_or(c.span.n / fpt);
             // Bars a launched Session clip takes over are left out, as on audio.
             match inp.cuts.get(c.span.t.as_str()).copied() {
-                None => midi_notes(&mut sw, ti, c, c.span.s, c.span.s + len),
+                None => midi_notes(&mut sw, ti, c, s, e),
                 Some(cut) => {
-                    let (f0, f1) = (ticks_to_frames(c.span.s), ticks_to_frames(c.span.s + len));
+                    let (f0, f1) = (ticks_to_frames(s), ticks_to_frames(e));
                     for (a, b) in crate::launch::uncut(f0, f1 - f0, Some(cut)) {
-                        let s = if a == f0 { c.span.s } else { map.tick_at(a) };
-                        let e = if b == f1 { c.span.s + len } else { map.tick_at(b) };
-                        midi_notes(&mut sw, ti, c, s, e);
+                        let s1 = if a == f0 { s } else { map.tick_at(a) };
+                        let e1 = if b == f1 { e } else { map.tick_at(b) };
+                        midi_notes(&mut sw, ti, c, s1, e1);
                     }
                 }
             }
             continue;
         }
         if c.warped { gaps.push(format!("clip {}: warped audio (warp renders and live streams not ported)", c.id)); continue; }
-        let s = c.span.s;
-        let start = c.frame.unwrap_or_else(|| ticks_to_frames(s));
+        // A Time clip's start to the frame (model.ts Clip.tf); a comp piece inside the clip starts on its tick.
+        let whole_start = s == c.span.s;
+        let start = if whole_start { c.frame.unwrap_or_else(|| ticks_to_frames(s)) } else { ticks_to_frames(s) };
         let o = c.span.o;
-        let so = o + 0.0;
+        let so = o + ticks_to_src(c, s - c.span.s, o);
         let key = c.blob.as_deref();
         let (r0, f0) = (js_round(so), js_round(so));
-        let length = js_round(o + c.span.n) - r0;
+        // To the clip's end: all of its audio; a piece of it: to the tick it ends on.
+        let len_ticks = src_to_ticks(c, c.span.n, o);
+        let to_end = e >= c.span.s + len_ticks;
+        let length = (js_round(o + c.span.n) - r0).min(if to_end { f64::INFINITY } else { ticks_to_frames(e) - start });
         if length <= 0.0 { continue; }
         let (fin, fout) = match c.fades {
             Some(f) => (js_round((o + f.0) - o), js_round((o + c.span.n) - (o + c.span.n - f.1))),
@@ -170,15 +199,17 @@ pub fn build(inp: &SnapshotInput) -> Built {
         for (a, b) in crate::launch::uncut(start, length, inp.cuts.get(c.span.t.as_str()).copied()) {
             let fo = f0 + (a - start);
             let d = (if fo > 0.0 { DEFAULT_FADE_FRAMES } else { 0.0 }, if fo + (b - a) < frames { DEFAULT_FADE_FRAMES } else { 0.0 });
-            let head = a == start && c.fades.is_some();
-            let tail = b == start + length && c.fades.is_some();
+            // The saved fades belong to the clip's own edges; a comp piece cut inside the clip takes the cut's fade there.
+            let head = a == start && whole_start && c.fades.is_some();
+            let tail = b == start + length && to_end && c.fades.is_some();
             let f = (
                 if head { fin } else { d.0 }, if tail { fout } else { d.1 },
                 if head { c.fades.unwrap().2 } else { Shape::LIN }, if tail { c.fades.unwrap().3 } else { Shape::LIN },
             );
-            let whole = a == start;
+            let whole = a == start && whole_start;
             let pre = match c.xf { Some(xf) if whole => fo.min(js_round(o - (o - xf).max(0.0))), _ => 0.0 };
-            pieces.push(Part { ti, a, len: b - a, src: source, fo, ci, f, d, x: 0, env: !c.gp.is_empty(), head: whole, tail: b == start + length, pre,
+            pieces.push(Part { ti, a, len: b - a, src: source, fo, ci, f, d, x: 0, env: !c.gp.is_empty(), head: whole,
+                tail: b == start + length && e == c.span.s + len_ticks, pre,
                 after: key_frames - (fo + (b - a)), env_key: env_key.clone(), env_pts: env_pts.clone() });
         }
     }

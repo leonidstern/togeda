@@ -80,9 +80,9 @@ async fn native_plays_the_rust_snapshot() {
     let project = Project {
         name: "native".into(), bpm: 120.0,
         tracks: vec![
-            Track { id: "t0".into(), name: "Sine".into(), color: PALETTE[0], midi: false, clips: vec![Clip {
+            Track { id: "t0".into(), name: "Sine".into(), color: PALETTE[0], midi: false, lanes: vec![], comp: vec![], clips: vec![Clip {
                 id: "c0".into(), name: "sine".into(), start_beats: 0.0, len_beats: 16.0, hash: Some(hash.clone()), notes: vec![] }] },
-            Track { id: "t1".into(), name: "Lead".into(), color: PALETTE[1], midi: true, clips: vec![Clip {
+            Track { id: "t1".into(), name: "Lead".into(), color: PALETTE[1], midi: true, lanes: vec![], comp: vec![], clips: vec![Clip {
                 id: "c1".into(), name: "riff".into(), start_beats: 0.0, len_beats: 8.0, hash: None,
                 notes: vec![(60, 0.0, 1.0), (64, 1.0, 1.0), (67, 2.0, 1.0), (72, 3.0, 1.0)] }] },
         ],

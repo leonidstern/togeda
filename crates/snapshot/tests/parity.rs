@@ -40,7 +40,7 @@ macro_rules! same {
     )* };
 }
 same!(audio_fades_gain = "audio-fades-gain", sends_returns = "sends-returns", midi_notes = "midi-notes",
-    tempo_map = "tempo-map", automation = "automation", groups_vca_solo = "groups-vca-solo");
+    tempo_map = "tempo-map", automation = "automation", groups_vca_solo = "groups-vca-solo", takes_comp = "takes-comp");
 
 /// Known gap: a warped clip's render. The Rust says so (Built::gaps) and the bytes differ from the TypeScript's.
 #[test]
@@ -50,4 +50,21 @@ fn warp_is_a_listed_gap() {
     assert_eq!(got.gaps.len(), 1, "{:?}", got.gaps);
     let want = std::fs::read(out().join("warp-gap.bin")).unwrap();
     assert_ne!(got.bytes, want, "the gap closed: make warp a normal scenario");
+}
+
+/// The Rust reader's comp (`Editor::comp_pieces`) is the TypeScript's `Model.compPieces` for the same song: the
+/// takes-comp scenario writes its doc too (`takes-comp.loro`), and its JSON lists what the TS comp plays.
+#[test]
+fn comp_pieces_match_the_model() {
+    let doc = loro::LoroDoc::new();
+    doc.import(&std::fs::read(out().join("takes-comp.loro")).unwrap()).unwrap();
+    let song = togeda_project::read::read_song(togeda_project::read::Inputs {
+        doc: &doc, project_id: None, name_hint: "parity".into(), comments: None, versions: vec![], plugins: Default::default(),
+    });
+    let inp: SnapshotInput = serde_json::from_slice(&std::fs::read(out().join("takes-comp.json")).unwrap()).unwrap();
+    let ours: Vec<_> = song.tracks.iter().filter(|t| !t.lanes.is_empty()).flat_map(|t| {
+        togeda_project::edit::Editor::comp_pieces(&song, t, None).into_iter().map(|(c, s, e)| togeda_snapshot::input::CompIn { track: t.id.clone(), clip: c.id.clone(), s, e })
+    }).collect();
+    assert!(inp.comps.len() > 5, "the scenario has a comp: {:?}", inp.comps);
+    assert_eq!(ours, inp.comps);
 }

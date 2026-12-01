@@ -56,7 +56,14 @@ pub fn open(p: &Path) -> Result<Opened> {
 /// Where each arrangement clip's audio starts inside its file, in beats of the project tempo.
 pub fn offsets_of(song: &Song) -> HashMap<String, f64> {
     let beat_frames = song.rate * 60.0 / song.bpm;
-    song.clips.iter().filter(|c| c.span.o != 0.0).map(|c| (c.id.clone(), c.span.o / beat_frames)).collect()
+    let mut out: HashMap<String, f64> = song.clips.iter().filter(|c| c.span.o != 0.0).map(|c| (c.id.clone(), c.span.o / beat_frames)).collect();
+    // A comp piece plays its take from where the piece starts (drawn under its own key: project::comp_key).
+    for t in song.tracks.iter().filter(|t| !t.lanes.is_empty()) {
+        for (c, s, _) in project::edit::Editor::comp_pieces(song, t, None) {
+            out.insert(project::comp_key(&c.id, s), (c.span.o + project::edit::ticks_to_src(song, c, s - c.span.s, c.span.o)) / beat_frames);
+        }
+    }
+    out
 }
 
 /// The ESN1 snapshot of a project as it stands: the timeline view through the adapter, then what the full reader
@@ -93,6 +100,10 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
             c.length_ticks = Some(c.span.n / fpt);
         }
     }
+    // Takes play through the comp, at the model's own ticks (the timeline's beats are rounded).
+    input.comps = song.tracks.iter().filter(|t| !t.lanes.is_empty()).flat_map(|t| {
+        project::edit::Editor::comp_pieces(song, t, None).into_iter().map(|(c, s, e)| snapshot::input::CompIn { track: t.id.clone(), clip: c.id.clone(), s, e })
+    }).collect();
     patch(&mut input);
     snapshot::build(&input)
 }

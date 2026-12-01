@@ -141,6 +141,25 @@ impl Editor {
         }
         out
     }
+    /// What a track with take lanes plays (model.ts compPieces): the parts of each lane's clips where that lane plays,
+    /// cut at sections, in time order: (clip, from tick, to tick). `audition` plays one lane throughout.
+    pub fn comp_pieces<'a>(song: &'a Song, t: &Track, audition: Option<&str>) -> Vec<(&'a Clip, f64, f64)> {
+        if t.lanes.is_empty() { return vec![]; }
+        let plan = match audition { Some(l) => vec![(0.0, f64::INFINITY, l.to_string())], None => Self::comp_plan(song, t) };
+        let mut out: Vec<(&Clip, f64, f64)> = vec![];
+        for (ps, pe, lane) in &plan {
+            for c in song.clips.iter().filter(|c| c.span.t == t.id && c.lane.as_deref() == Some(lane.as_str())) {
+                let (s0, e0) = (c.span.s.max(*ps), (c.span.s + length_ticks(song, c)).min(*pe));
+                if !(e0 > s0) { continue; }
+                for sec in &song.sections {
+                    let (s, e) = (s0.max(sec.start), e0.min(sec.end.unwrap_or(f64::INFINITY)));
+                    if e > s { out.push((&**c, s, e)); }
+                }
+            }
+        }
+        out.sort_by(|a, b| a.1.total_cmp(&b.1)); // stable, as the TS sort
+        out
+    }
     /// Before a take changes: where the comp plays `lane` between s and e, that audio becomes the track's own clips.
     fn keep_comp(&mut self, track: &str, lane: &str, s: f64, e: f64) -> Vec<(f64, f64)> {
         let song = self.song();
