@@ -547,6 +547,9 @@ impl Shell {
     }
     /// Keys while the Session View has the focus that belong to the window (the timeline isn't on the key path then).
     fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_session && self.session.as_ref().is_some_and(|v| v.read(cx).typing()) {
+            return; // a name is being typed in the Session View
+        }
         let k = &ev.keystroke;
         let cmd = k.modifiers.platform || k.modifiers.control;
         match k.key.as_str() {

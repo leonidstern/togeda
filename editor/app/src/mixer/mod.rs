@@ -198,6 +198,26 @@ pub fn track<'a>(song: &'a Song, id: &str) -> Option<&'a project::types::Track> 
     song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id)
 }
 
+/// Where a track plays now (None: Main), as the song's routes resolve it (a group's member plays into the group).
+pub fn route_to(song: &Song, id: &str) -> Option<String> {
+    song.routes.iter().find(|(t, _)| t == id).and_then(|(_, r)| r.to.clone())
+}
+/// Whether `from` may play into `to` without a loop (model.ts canRoute): never itself, a VCA, or a track that
+/// already plays into `from`.
+pub fn can_route(song: &Song, from: &str, to: &str) -> bool {
+    let vca = |id: &str| track(song, id).is_some_and(|t| t.vca);
+    if from == to || vca(from) || vca(to) { return false; }
+    let mut x = Some(to.to_string());
+    let mut k = 0;
+    while let Some(cur) = x {
+        if cur == from { return false; }
+        if k > song.tracks.len() + song.returns.len() { break; }
+        x = route_to(song, &cur);
+        k += 1;
+    }
+    true
+}
+
 /// Writes that go to the doc (shared): each one named undo step.
 pub fn write_volume(doc: &Entity<Doc>, id: &str, db: f64, cx: &mut gpui::App) {
     let db = db.clamp(VOL_MIN, VOL_MAX);
@@ -216,6 +236,33 @@ pub fn write_mute(doc: &Entity<Doc>, ids: &[String], mute: bool, cx: &mut gpui::
 pub fn write_send(doc: &Entity<Doc>, id: &str, ret: &str, db: f64, pre: bool, cx: &mut gpui::App) {
     doc.update(cx, |d, cx| d.write("Send", cx, |e| e.set_send(id, ret, db, pre)));
 }
+/// Output: None is Main.
+pub fn write_output(doc: &Entity<Doc>, id: &str, to: Option<&str>, cx: &mut gpui::App) {
+    doc.update(cx, |d, cx| d.write("Output", cx, |e| e.set_audio_to(id, to)));
+}
+/// Input: None, "mic" or another track.
+pub fn write_input(doc: &Entity<Doc>, id: &str, from: Option<&str>, cx: &mut gpui::App) {
+    doc.update(cx, |d, cx| d.write("Input", cx, |e| e.set_audio_from(id, from)));
+}
 pub fn write_solo_safe(doc: &Entity<Doc>, id: &str, on: bool, cx: &mut gpui::App) {
     doc.update(cx, |d, cx| d.write(if on { "Solo Safe" } else { "Solo Safe Off" }, cx, |e| e.set_solo_safe(&[id.to_string()], on)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn routes_no_loops() {
+        let doc = loro::LoroDoc::new();
+        doc.get_map("meta").insert("bpm", 120).unwrap();
+        doc.commit();
+        let mut e = project::edit::Editor::new(doc, None, "t", project::edit::Env::real());
+        let (a, b, c) = (e.add_track("A", None, None), e.add_track("B", None, None), e.add_track("C", None, None));
+        e.set_audio_to(&a, Some(&b));
+        let song = e.song();
+        assert_eq!(route_to(&song, &a).as_deref(), Some(b.as_str()));
+        assert!(can_route(&song, &c, &a));
+        assert!(!can_route(&song, &b, &a)); // a already plays into b
+        assert!(!can_route(&song, &a, &a));
+    }
 }
