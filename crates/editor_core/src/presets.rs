@@ -2,11 +2,13 @@
 //! live in the account (api `presets`) and are kept offline; the native editor keeps them in one JSON file in the
 //! app's data folder (`presets.json`, next to `editor-prefs.json`), per person on this computer, never in a project.
 //! Loading one copies it into the project (`Editor::place_preset`), so collaborators hear it without the file.
-//! A preset's plug-in settings are named by hash (`sh`), as in the web's body: they load where the project holds that
-//! hash (the project the preset was saved from, or a copy of it).
+//! A preset's plug-in settings are named by hash (`sh`), as in the web's body. Saving keeps a copy of each beside the
+//! list (`preset-states/<hash>`, as the web keeps them in the account at `preset/<user>/<hash>`), and loading puts
+//! the ones a project lacks into it, so a preset sounds the same in any project.
 use project::edit::presets::{preset_of, PresetBody};
 use project::types::{FxSlot, Track};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// The five collections of the Save sheet, Live-style colored folders (web collections.ts, first is Favorites).
@@ -64,7 +66,12 @@ impl Entry {
 pub struct Store {
     pub entries: Vec<Entry>,
     path: Option<PathBuf>,
+    /// A memory store's kept plug-in settings (a file store keeps them in `preset-states/`).
+    kept: BTreeMap<String, Vec<u8>>,
 }
+
+/// A settings hash safe as a file name (hex or base64url, never a path).
+fn hash_ok(h: &str) -> bool { !h.is_empty() && h.len() <= 128 && h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') }
 
 impl Store {
     pub fn default_path() -> PathBuf { crate::session::default_data_dir().join("presets.json") }
@@ -74,7 +81,7 @@ impl Store {
         let entries = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .and_then(|v| v.get("presets").and_then(Value::as_array).map(|a| a.iter().filter_map(Entry::from_json).collect()))
             .unwrap_or_default();
-        let mut s = Store { entries, path: Some(path) };
+        let mut s = Store { entries, path: Some(path), kept: BTreeMap::new() };
         s.sort();
         s
     }
@@ -93,6 +100,36 @@ impl Store {
         }
     }
 
+    fn states_dir(&self) -> Option<PathBuf> { self.path.as_ref().and_then(|p| p.parent()).map(|d| d.join("preset-states")) }
+    /// Keeps a copy of the settings the body names (from the project's `states`), so it loads in other projects.
+    pub fn keep_states(&mut self, body: &PresetBody, states: &BTreeMap<String, Vec<u8>>) {
+        let dir = self.states_dir();
+        if let Some(d) = &dir { let _ = std::fs::create_dir_all(d); }
+        for h in body.slots.iter().filter_map(|s| s.sh.as_deref()).filter(|h| hash_ok(h)) {
+            let Some(b) = states.get(h) else { continue };
+            match &dir {
+                Some(d) => {
+                    let f = d.join(h);
+                    if f.exists() { continue; }
+                    let tmp = d.join(format!("{h}.tmp"));
+                    if std::fs::write(&tmp, b).is_ok() { let _ = std::fs::rename(&tmp, &f); }
+                }
+                None => { self.kept.entry(h.to_string()).or_insert_with(|| b.clone()); }
+            }
+        }
+    }
+    /// The settings the body names that `have` (the project's) lacks and this store keeps.
+    pub fn states_for(&self, body: &PresetBody, have: &BTreeMap<String, Vec<u8>>) -> Vec<(String, Vec<u8>)> {
+        let dir = self.states_dir();
+        let mut out: Vec<(String, Vec<u8>)> = vec![];
+        for h in body.slots.iter().filter_map(|s| s.sh.as_deref()).filter(|h| hash_ok(h) && !have.contains_key(*h)) {
+            if out.iter().any(|(k, _)| k == h) { continue; }
+            let b = match &dir { Some(d) => std::fs::read(d.join(h)).ok(), None => self.kept.get(h).cloned() };
+            if let Some(b) = b { out.push((h.to_string(), b)); }
+        }
+        out
+    }
+
     pub fn get(&self, id: &str) -> Option<&Entry> { self.entries.iter().find(|e| e.id == id) }
     pub fn racks(&self) -> Vec<&Entry> { self.entries.iter().filter(|e| e.is_rack()).collect() }
     /// Plug-in presets for this plug-in in this format (settings don't load across formats).
@@ -108,7 +145,7 @@ impl Store {
 
     /// Saves the rack (`rack:<id>`) or plug-in of `t` as a preset called `name` (a same-named one is replaced).
     /// Returns it; None when the unit isn't there.
-    pub fn save_unit(&mut self, t: &Track, unit: &str, name: &str, colors: i64, id: String, now: f64) -> Option<Entry> {
+    pub fn save_unit(&mut self, t: &Track, unit: &str, name: &str, colors: i64, id: String, now: f64, states: &BTreeMap<String, Vec<u8>>) -> Option<Entry> {
         let body = preset_of(t, unit)?;
         let rack = unit.starts_with("rack:");
         let name: String = name.trim().chars().take(64).collect();
@@ -125,6 +162,7 @@ impl Store {
             plugins: body.slots.iter().map(|s| (s.name.clone(), s.vendor.clone(), s.format.clone())).collect(),
             colors: colors & 31, updated_at: now, body,
         };
+        self.keep_states(&e.body, states);
         self.entries.retain(|x| x.id != id);
         self.entries.push(e.clone());
         self.sort();
@@ -213,12 +251,12 @@ mod tests {
         let mut s = Store::at(p.clone());
         assert!(s.entries.is_empty());
         let t = track();
-        let r = s.save_unit(&t, "rack:r", "Space Verb", 0b101, "p1".into(), 1.0).unwrap();
+        let r = s.save_unit(&t, "rack:r", "Space Verb", 0b101, "p1".into(), 1.0, &BTreeMap::new()).unwrap();
         assert_eq!((r.kind.as_str(), r.plugins.len(), r.colors), ("rack", 2, 5));
-        let one = s.save_unit(&t, "a", "Clean", 0, "p2".into(), 2.0).unwrap();
+        let one = s.save_unit(&t, "a", "Clean", 0, "p2".into(), 2.0, &BTreeMap::new()).unwrap();
         assert_eq!(one.plugin.as_deref(), Some("apple\ta"));
         // Same name: replaced, the id stays.
-        let again = s.save_unit(&t, "rack:r", " space verb ", 1, "p3".into(), 3.0).unwrap();
+        let again = s.save_unit(&t, "rack:r", " space verb ", 1, "p3".into(), 3.0, &BTreeMap::new()).unwrap();
         assert_eq!((again.id.as_str(), s.entries.len()), ("p1", 2));
         let back = Store::at(p);
         assert_eq!(back.entries.len(), 2);
@@ -229,13 +267,33 @@ mod tests {
     }
 
     #[test]
+    fn settings_travel_with_the_preset_to_another_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut t = track();
+        t.fx[1].state_hash = Some("abc123".into());
+        t.fx[2].state_hash = Some("../evil".into());
+        let here = BTreeMap::from([("abc123".to_string(), b"verb".to_vec()), ("../evil".to_string(), b"x".to_vec())]);
+        let mut s = Store::at(dir.path().join("presets.json"));
+        let e = s.save_unit(&t, "rack:r", "Space", 0, "p1".into(), 1.0, &here).unwrap();
+        // Another project (a fresh store reading the same folder) gets the settings it lacks, never a path.
+        let back = Store::at(dir.path().join("presets.json"));
+        assert_eq!(back.states_for(&back.get("p1").unwrap().body, &BTreeMap::new()), vec![("abc123".to_string(), b"verb".to_vec())]);
+        assert!(back.states_for(&e.body, &here).is_empty(), "a project that has them gets nothing");
+        assert!(!dir.path().join("evil").exists());
+        // A memory store keeps them in memory.
+        let mut m = Store::memory();
+        m.keep_states(&e.body, &here);
+        assert_eq!(m.states_for(&e.body, &BTreeMap::new()).len(), 1);
+    }
+
+    #[test]
     fn rename_delete_and_a_broken_file() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("presets.json");
         std::fs::write(&p, "not json").unwrap();
         let mut s = Store::at(p);
         assert!(s.entries.is_empty());
-        s.save_unit(&track(), "a", "Clean", 0, "p1".into(), 1.0).unwrap();
+        s.save_unit(&track(), "a", "Clean", 0, "p1".into(), 1.0, &BTreeMap::new()).unwrap();
         assert!(s.rename("p1", "Dirty") && !s.rename("p1", "  ") && !s.rename("nope", "x"));
         assert_eq!(s.get("p1").unwrap().name, "Dirty");
         s.delete("p1");
