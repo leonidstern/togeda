@@ -17,7 +17,7 @@ export function ProjectSettingsSheet() {
   const open = app.st.settings;
   return (
     <Sheet isOpen={open} onOpenChange={(o) => { if (!o) app.act.projectSettings(false); }} id="project-settings" label="Project Settings"
-      className="w-[min(440px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+      className="w-[min(440px,calc(100vw-32px))] px-5 pt-4.5 pb-4">
       {open && <SettingsBody />}
     </Sheet>
   );

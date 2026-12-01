@@ -31,7 +31,7 @@ const small = "h-ctl-xs px-1.5 rounded-1 border-0 text-xs font-medium whitespace
 /** "In Sync", "Out of Sync by 2 Frames": written by the frame loop; the dot follows data-state. */
 function SyncChip({ className }: { className?: string }) {
   return (
-    <span className={cx("chip inline-flex items-center gap-1 h-ctl-xs px-[7px] rounded-1 bg-page text-micro whitespace-nowrap",
+    <span className={cx("chip inline-flex items-center gap-1 h-ctl-xs px-1.5 rounded-1 bg-page text-micro whitespace-nowrap",
       "before:content-[''] before:size-2 before:rounded-full before:bg-level data-[state=off]:before:bg-warning data-[state=off]:shadow-[0_0_0_1px_var(--color-warning)] data-[state=none]:before:bg-fg-3",
       className)} data-picture-sync data-state="in">In Sync</span>
   );
@@ -304,7 +304,7 @@ export function PictureWindow() {
   return (
     <div id="picture-window" className={cx("fixed z-30 flex flex-col", popPanel)}
       style={{ left: x, top: y, width: w }}>
-      <div className="min-h-[26px] flex-none flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-[3px] text-xs cursor-grab active:cursor-grabbing" onPointerDown={(e) => drag(e, null)} onDoubleClick={zoom}
+      <div className="min-h-[26px] flex-none flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-0.5 text-xs cursor-grab active:cursor-grabbing" onPointerDown={(e) => drag(e, null)} onDoubleClick={zoom}
         data-info="Picture window: drag here to move it, any edge or corner to size it; double-click to fill the screen and back">
         <span className="font-medium">Picture</span>
         <SyncChip />
@@ -340,7 +340,7 @@ export function PictureDock() {
   const aspect = v.w && v.h ? v.w / v.h : 16 / 9;
   return (
     <div id="picture-dock" className="flex-none flex flex-col border-l border-edge bg-black min-h-0" style={{ aspectRatio: `${aspect} / 1`, maxWidth: "45%" }}>
-      <div className="min-h-bar flex-none flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-[3px] bg-fill-2 border-b border-edge text-xs">
+      <div className="min-h-bar flex-none flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-0.5 bg-fill-2 border-b border-edge text-xs">
         <span className="font-medium">Picture</span>
         <SyncChip />
         <span className="flex-1" />
@@ -392,7 +392,7 @@ export function ShareSheet() {
   useSignal(edit.sheet);
   const info = edit.shareInfo();
   return (
-    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) edit.closeShare(); }} id="share-picture" label="Share the picture with collaborators?" className="w-[min(470px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) edit.closeShare(); }} id="share-picture" label="Share the picture with collaborators?" className="w-[min(470px,calc(100vw-32px))] px-5 pt-4.5 pb-4">
       {info && (
         <div className="flex flex-col gap-3">
           <h2 className="m-0 text-title font-medium">Share the Picture with Collaborators?</h2>
@@ -419,7 +419,7 @@ export function SpotSheet() {
   useSignal(edit.sheet);
   const info = edit.spotInfo();
   return (
-    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) edit.closeSpot(); }} id="spot" label="Spot clip" className="w-[min(480px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) edit.closeSpot(); }} id="spot" label="Spot clip" className="w-[min(480px,calc(100vw-32px))] px-5 pt-4.5 pb-4">
       {info && <SpotBody key={info.id} info={info} />}
     </Sheet>
   );
@@ -460,7 +460,7 @@ export function ConformSheet() {
   useSignal(edit.sheet);
   const info = edit.conformInfo();
   return (
-    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) edit.closeConform(); }} id="conform" label="Conform to the new cut" className="w-[min(520px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) edit.closeConform(); }} id="conform" label="Conform to the new cut" className="w-[min(520px,calc(100vw-32px))] px-5 pt-4.5 pb-4">
       {info && (
         <div className="flex flex-col gap-3">
           <h2 className="m-0 text-title font-medium">Conform to {info.to}?</h2>

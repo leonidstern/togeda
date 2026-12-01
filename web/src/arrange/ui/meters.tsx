@@ -91,7 +91,7 @@ export function IoMeter({ bridge, track, slot }: { bridge: BridgeClient; track: 
     });
   }, [bridge, track, slot]);
   return (
-    <div className="fx-io w-[9px] flex-none flex gap-px py-1.5 pr-[3px]" role="img" aria-label="Levels in and out" data-fx-io={slot}>
+    <div className="fx-io w-[9px] flex-none flex gap-px py-1.5 pr-0.5" role="img" aria-label="Levels in and out" data-fx-io={slot}>
       <canvas ref={inRef} className="block w-[3px] h-full" />
       <canvas ref={outRef} className="block w-[3px] h-full" />
     </div>

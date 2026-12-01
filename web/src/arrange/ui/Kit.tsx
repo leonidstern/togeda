@@ -115,7 +115,7 @@ export function KitBody({ t, s }: { t: Track; s: FxSlot }) {
           })}
           <span className="absolute -inset-x-px border border-accent pointer-events-none" style={{ bottom: (at / ROW) * MAP_ROW, height: (PAGE / ROW) * MAP_ROW + 1 }} />
         </div>
-        <div ref={grid} className="grid grid-cols-4 gap-[3px] flex-none" role="group" aria-label={`${t.name} pads`}>
+        <div ref={grid} className="grid grid-cols-4 gap-0.5 flex-none" role="group" aria-label={`${t.name} pads`}>
           {Array.from({ length: PAGE }, (_, i) => {
             const key = at + (PAGE / ROW - 1 - Math.floor(i / ROW)) * ROW + (i % ROW), p = byKey.get(key);
             if (!p) {
@@ -137,7 +137,7 @@ export function KitBody({ t, s }: { t: Track; s: FxSlot }) {
                   className="flex-1 min-h-0 border-0 bg-transparent px-1 pt-0.5 flex items-start text-left text-xs leading-[12px] font-medium [overflow-wrap:anywhere] hover:brightness-110">
                   <span className={cx("line-clamp-2", quiet ? "text-fg-3" : "text-fg")}>{p.name}</span>
                 </Button>
-                <div className="flex items-center gap-[2px] px-1 pb-0.5">
+                <div className="flex items-center gap-0.5 px-1 pb-0.5">
                   <span className="text-micro leading-[11px] text-fg-3 tabular-nums mr-auto">{noteName(p.key)}</span>
                   <Button data-kit-mute={p.key} aria-pressed={mute.has(p.key)} aria-label={`Mute ${p.name}`} isDisabled={!edit} onPress={() => flip(p, "mute")}
                     data-info={`Mute ${p.name}: its notes don't play, for everyone`} className={sw(mute.has(p.key), "m")}>M</Button>

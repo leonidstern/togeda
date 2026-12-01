@@ -45,22 +45,18 @@
   --shadow-pop: 0 10px 30px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.1);
   --shadow-sheet: 0 20px 60px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 
-  /* On the 4 px grid. Controls h-ctl-xs to h-ctl-lg; a segmented control is
-     h-ctl outside with h-seg items; bars are the panel tops; the ruler and the
+  /* On the 4 px grid. Controls h-ctl-xs to h-ctl; a segmented control is h-ctl
+     outside with items 2 px in (24); bars are the panel tops; the ruler and the
      bars level with it; the timeline's rows. Main's row is a track row, a take
-     lane is ctl-lg, a list row with a second line is bar (Leo 2026-12-01: same
-     values, one name). */
+     lane is ctl, a list row with a second line is bar (Leo 2026-12-01: same
+     values, one name; sizes used in one place live there). */
   --spacing-ctl-xs: 18px;
   --spacing-ctl-sm: 22px;
   --spacing-ctl: 28px;
-  --spacing-ctl-lg: 32px;
-  --spacing-seg: 24px;
   --spacing-bar: 40px;
   --spacing-toolbar: 52px;
   --spacing-ruler: 56px;
   --spacing-track: 64px;
-  --spacing-picture: 104px;
-  --spacing-review-mix: 144px;
 
   /* Hard surfaces are solid: the page, what floats over it (menus, pop-ups,
      sheets) and the black edges. Everything in the flow is soft: white (or

@@ -767,7 +767,7 @@ function Row({ item: i, measure, selected, playing, onSelect, onAdd, onMenu, onD
         : i.toggle && !i.type ? ". Click the arrow to open or close it."
         : i.type ? ". Drag it onto a track, or double-click to add it to the selected track." : "")}
       className={cx("flex-none flex items-center gap-2 rounded-2 pr-2 py-1 cursor-default select-none", tall ? "min-h-10" : "min-h-ctl",
-        i.indent === 2 ? "pl-[46px]" : i.indent ? (i.toggle ? "pl-[6px]" : "pl-[30px]") : i.toggle ? "pl-1" : "pl-2", selected ? "bg-accent text-white" : "hover:bg-white/6",
+        i.indent === 2 ? "pl-11.5" : i.indent ? (i.toggle ? "pl-1.5" : "pl-7.5") : i.toggle ? "pl-1" : "pl-2", selected ? "bg-accent text-white" : "hover:bg-white/6",
         over && i.dropTo !== null && "shadow-[inset_0_0_0_1px_var(--color-accent)]",
         mark === "before" && "shadow-[inset_0_1px_0_0_var(--color-accent)]", mark === "after" && "shadow-[inset_0_-1px_0_0_var(--color-accent)]")}
       onClick={onSelect} onDoubleClick={onAdd}
@@ -824,7 +824,7 @@ function Row({ item: i, measure, selected, playing, onSelect, onAdd, onMenu, onD
       {i.plugin && <CollectionDots p={i.plugin} />}
       {i.preset && <PresetDots colors={i.preset.colors} />}
       {i.count && <span className={cx("text-xs", selected ? "text-white/85" : "text-fg-3")}>{i.count}</span>}
-      {i.tag && <span className={cx("text-micro font-medium px-[5px] py-px rounded-1", selected ? "text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.6)]" : "text-fg-2 shadow-[inset_0_0_0_1px_var(--color-fill-3)]")}>{i.tag}</span>}
+      {i.tag && <span className={cx("text-micro font-medium px-1 py-px rounded-1", selected ? "text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.6)]" : "text-fg-2 shadow-[inset_0_0_0_1px_var(--color-fill-3)]")}>{i.tag}</span>}
       {i.len && <span className={cx("text-xs tabular-nums", selected ? "text-white/85" : "text-fg-3")}>{i.len}</span>}
     </div>
   );

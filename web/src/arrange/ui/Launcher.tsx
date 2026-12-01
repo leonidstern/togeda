@@ -132,7 +132,7 @@ const CellFace = memo(function CellFace({ track, scene, h, clip, color, name, se
   return (
     <div role="gridcell" data-launch-cell={`${track}/${scene}`} data-lclip={clip?.id} data-ltrack={clip ? track : undefined}
       aria-label={clip ? `${clip.name}, ${name}` : `Empty, ${name}`} aria-selected={selected || focused}
-      className={cx("group/slot relative flex-none m-[2px] rounded-2 overflow-hidden select-none", clip ? "lclip hover:brightness-110" : "shadow-[inset_0_0_0_1px_var(--color-fill-2)] hover:bg-fill-2/60")}
+      className={cx("group/slot relative flex-none m-0.5 rounded-2 overflow-hidden select-none", clip ? "lclip hover:brightness-110" : "shadow-[inset_0_0_0_1px_var(--color-fill-2)] hover:bg-fill-2/60")}
       // A small strip at the row's top (Leo 2026-11-28, "can be just small strips no need to show midi there").
       style={{ width: CELL - 4, height: Math.min(STRIP_H, h - 5), ...(clip ? { background: color, color: inkOn(color) } : {}),
         ...(selected || focused ? { outline: "1.5px solid var(--color-accent)", outlineOffset: -1.5 } : {}) }}

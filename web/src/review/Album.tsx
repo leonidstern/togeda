@@ -89,7 +89,7 @@ export function Album({ code, initial, wide }: { code: string; initial: AlbumVie
             </span>
             <span className="text-sm text-fg-2 tabular-nums">{clock(s.duration)}</span>
           </Button>
-          {i < a.songs.length - 1 && <div className="pl-[46px] pr-4 py-0.5 text-micro text-fg-3 border-b border-fill-1">{gapText(s.gap)}</div>}
+          {i < a.songs.length - 1 && <div className="pl-11.5 pr-4 py-0.5 text-micro text-fg-3 border-b border-fill-1">{gapText(s.gap)}</div>}
         </div>
       ))}
     </div>

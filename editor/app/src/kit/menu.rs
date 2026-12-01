@@ -77,7 +77,7 @@ impl RenderOnce for Menu {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .h(px(theme::H_SEG))
+                        .h(px(super::seg::SEG_ITEM))
                         .px(px(8.))
                         .rounded(px(theme::R1))
                         .when(disabled, |d| d.opacity(0.4))

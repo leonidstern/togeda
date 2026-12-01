@@ -40,7 +40,7 @@ const NUDGE = [["grid", "Grid"], ["16", "1/16"], ["32", "1/32"], ["64", "1/64"],
 // bar (Leo 2026-10-28).
 const SNAP_AT = 1, AVATARS_AT = 2, CHIP_AT = 8, LOOP_AT = 9, FOLDS = 10;
 const side = "flex items-center gap-1.5 min-[1360px]:gap-2";
-const segBtn = "w-9 h-seg border-0 rounded-1 text-fg flex items-center justify-center";
+const segBtn = "w-9 h-6 border-0 rounded-1 text-fg flex items-center justify-center";
 
 export function Toolbar() {
   const app = useApp();
@@ -178,7 +178,7 @@ export function Toolbar() {
         {collab && !collab.preview && !folded.has("comments") && <Tip text={`Comments${unread ? `: ${unread} new` : ""} (${keyLabel(commentKey(app.keySet()))} to add one)`}>
           <ToggleButton id="comments-toggle" aria-label={unread ? `Comments, ${unread} new` : "Comments"} isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}
             className={cx(segBtn, "relative hover:bg-white/6 data-selected:bg-fill-4")}><Icon name="comment" />
-            {unread > 0 && <span id="comments-new" className="absolute top-0 right-0.5 min-w-3.5 h-3.5 px-[3px] rounded-full bg-accent text-white text-micro font-medium leading-[14px] text-center tabular-nums">{unread}</span>}
+            {unread > 0 && <span id="comments-new" className="absolute top-0 right-0.5 min-w-3.5 h-3.5 px-0.5 rounded-full bg-accent text-white text-micro font-medium leading-[14px] text-center tabular-nums">{unread}</span>}
           </ToggleButton></Tip>}
         {collab && !folded.has("history") && <Tip text={`History (${keyLabel("Alt+H")}): your undo steps, and every saved version.`}>
           <ToggleButton id="history-toggle" aria-label="History" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}
@@ -245,7 +245,7 @@ function Position({ wide }: { wide: boolean }) {
     if (t === null) { if (v.trim()) toast(`Couldn't read “${v.trim()}”: type ${st.clock === "time" ? "minutes:seconds, such as 1:23.5" : "bar.beat.sixteenth, such as 17.2.3"}.`); return; }
     act.locate(t);
   };
-  const cls = cx("lbl h-seg border-0 bg-transparent text-fg font-medium text-title tracking-[0.4px] tabular-nums", wide ? "min-w-[92px] w-[92px]" : "min-w-[72px] w-[72px]");
+  const cls = cx("lbl h-6 border-0 bg-transparent text-fg font-medium text-title tracking-[0.4px] tabular-nums", wide ? "min-w-[92px] w-[92px]" : "min-w-[72px] w-[72px]");
   return (
     <span className="contents" onContextMenu={(e) => {
       e.preventDefault();
@@ -290,7 +290,7 @@ function LoopField({ which }: { which: "start" | "length" }) {
       <ScrubField id={`loop-${which}`} label={len ? "Loop length, bars.beats.sixteenths" : "Loop start, bars.beats.sixteenths"}
         value={value} digits={0} min={len ? beat / 4 : 0} max={tpb * 9999} step={tpb} fine={beat / 4} perPx={tpb / 8} dragStep={tpb}
         format={(t) => (len ? fmtBars(t, tpb, beat, true) : model.barsText(t))} parse={(s) => (len ? parseBars(s, tpb, beat, true) : model.parseBarsText(s))}
-        className={cx("w-[50px] h-seg border-0 rounded-1 bg-transparent text-fg text-sm font-medium text-center tabular-nums outline-none",
+        className={cx("w-[50px] h-6 border-0 rounded-1 bg-transparent text-fg text-sm font-medium text-center tabular-nums outline-none",
           !L.on && "text-fg-2")}
         onSet={set} onLive={set} />
     </Tip>
@@ -348,7 +348,7 @@ function ReviewBar({ collab }: { collab: Collab | null }) {
         <Button id="stop" aria-label="Stop" className={segBtn} onPress={act.stop}><Icon name="stop" /></Button>
       </Seg>
       <div className="lcd flex items-center h-ctl rounded-2 bg-page shadow-[inset_0_0_0_1px_var(--color-fill-2)] px-1">
-        <Tip text="Position: click to switch bars and time"><Button id="position" className="lbl h-seg min-w-[92px] border-0 bg-transparent text-fg font-medium text-title tracking-[0.4px]" onPress={act.toggleClock} /></Tip>
+        <Tip text="Position: click to switch bars and time"><Button id="position" className="lbl h-6 min-w-[92px] border-0 bg-transparent text-fg font-medium text-title tracking-[0.4px]" onPress={act.toggleClock} /></Tip>
       </div>
       <ToolbarTimecode />
       <span className="flex-1" />

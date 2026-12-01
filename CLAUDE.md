@@ -187,6 +187,8 @@ follow, add one line here in the same PR.
   token drift; run it before pushing UI code. A token is written only in design/tokens.json; `node design/tokens.mjs` writes theme.css's and theme.rs's blocks. Tokens
   (Leo 2026-12-01, options 2, 4, 5 and recs on the tokens page): semantic names, hard surfaces solid (page, float,
   edge), the flow soft (white at 4, 8, 12, 20 %, text 88, 60, 36 %), no orange, people take the track colors.
+  Sizes (Leo 2026-12-01, recs 1-4): heights ctl-xs/ctl-sm/ctl/bar/toolbar/ruler/track only, spacing on the 2 px grid
+  as Tailwind steps (no `p-[Npx]`).
 - **No hover-only information.** Visible full-text labels; no truncation with
   "…" plus a tooltip where space allows (wrap to two lines instead, breaking
   between words). Tooltips may exist as extras, nothing may depend on them.

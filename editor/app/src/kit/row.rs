@@ -55,7 +55,7 @@ impl RenderOnce for ListRow {
             .items_center()
             .gap(px(8.))
             .min_h(px(if self.sub.is_some() { theme::H_BAR } else { theme::H_ROW }))
-            .py(px(3.))
+            .py(px(2.))
             .pl(px(8. + 14. * self.indent as f32))
             .pr(px(8.))
             .rounded(px(theme::R2))

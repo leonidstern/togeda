@@ -30,9 +30,12 @@ impl Seg {
     }
 }
 
+/// An item sits 2 px inside the control: 24 px in a 28 px Seg.
+pub const SEG_ITEM: f32 = theme::H_CTL - 4.0;
+
 impl RenderOnce for Seg {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let item_h = if self.small { theme::H_CTL_XS } else { theme::H_SEG };
+        let item_h = if self.small { theme::H_CTL_XS } else { SEG_ITEM };
         div()
             .id(self.id)
             .flex()

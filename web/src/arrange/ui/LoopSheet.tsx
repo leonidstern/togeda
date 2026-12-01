@@ -14,7 +14,7 @@ export function LoopSheet() {
   useSignal(app.ui);
   const info = app.loops.info();
   return (
-    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) app.loops.close(); }} id="find-loop" label="Find Loop" side className="w-[min(460px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) app.loops.close(); }} id="find-loop" label="Find Loop" side className="w-[min(460px,calc(100vw-32px))] px-5 pt-4.5 pb-4">
       {info && <LoopBody info={info} />}
     </Sheet>
   );

@@ -130,7 +130,7 @@ export function FeedbackButton() {
     }
     setBusy(false);
   };
-  const note = "pl-[22px] -mt-1.5 text-sm text-fg-2";
+  const note = "pl-5.5 -mt-1.5 text-sm text-fg-2";
   return (
     <>
       <Button id="send-feedback" aria-label="Send Feedback" data-info="Send Feedback: tell the Togeda team which features you'd like and what should work better."
@@ -162,7 +162,7 @@ export function FeedbackButton() {
                     {chosen ? `Include an earlier session (${lengthText(chosen.to - chosen.from)})` : "Include an earlier session (none yet in this browser)"}
                   </Checkbox>
                   {withSession && sessions.length > 1 && (
-                    <div className="pl-[22px]">
+                    <div className="pl-5.5">
                       <Select id="feedback-session-pick" label="Session" value={chosen?.id ?? ""} onChange={(v) => { setPick(v); setShown(null); }}
                         options={sessions.map((x) => ({ id: x.id, label: `${whenText(x.from)} · ${lengthText(x.to - x.from)}` }))} />
                     </div>

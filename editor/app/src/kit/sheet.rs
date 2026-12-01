@@ -41,7 +41,7 @@ pub fn field_row(label: &str, label_w: f32, control: impl IntoElement, line: Opt
     div()
         .flex()
         .flex_col()
-        .gap(px(3.))
+        .gap(px(2.))
         .child(
             div()
                 .flex()

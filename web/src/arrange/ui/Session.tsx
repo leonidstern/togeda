@@ -161,7 +161,7 @@ export function SessionView() {
         onBlur={(e) => { if (!scroller.current?.contains(e.relatedTarget as Node | null)) focusCol.current = null; }}
         style={{ scrollPaddingTop: HEAD_H, scrollPaddingBottom: (scenes.length ? 29 : 0) + 5 + mixerH, scrollPaddingRight: MAIN + 11 }}>
         <div className="min-h-full min-w-full flex flex-col" style={{ width }}>
-          <Row className="sticky top-0 z-20 bg-page pt-1.5 pb-[3px]">
+          <Row className="sticky top-0 z-20 bg-page pt-1.5 pb-0.5">
             {each((c) => <ColumnHead key={c.id} c={c} selected={app.selectedTracks().includes(c.id)} />)}
             {addReturn && <Button data-act="add-return" isDisabled={!app.canEdit()} onPress={app.act.addReturn} aria-label="New return track"
               className="h-[26px] flex-none rounded-1 border-0 bg-transparent text-fg-2 text-sm px-2 shadow-[inset_0_0_0_1px_var(--color-fill-2)] hover:bg-white/6 disabled:opacity-40"
@@ -203,7 +203,7 @@ export function SessionView() {
           <div className="sticky bottom-0 z-20 flex-none bg-page">
             {/* The Stop buttons sit on the mixer, as in Live. */}
             {scenes.length > 0 && (
-              <Row className="pt-[3px]">
+              <Row className="pt-0.5">
                 {each((c) => c.kind === "audio" ? <StopButton key={c.id} id={c.id} name={c.name} /> : <div key={c.id} className="flex-none bg-page" style={{ width: COL }} />)}
                 <MainCell className="flex">
                   <Button id="stop-all-clips" data-midi="stopall" onPress={session.stopAll}
@@ -214,7 +214,7 @@ export function SessionView() {
               </Row>
             )}
             <MixerGrip />
-            <Row className="pb-2 pt-[3px]" style={{ height: mixerH }}>
+            <Row className="pb-2 pt-0.5" style={{ height: mixerH }}>
               {each((c) => <Strip key={c.id} c={c} compact={mixerH < COMPACT_BELOW} sig={stripSig(app, c)} />)}
               <MainCell className="flex"><Strip c={null} compact={mixerH < COMPACT_BELOW} sig={stripSig(app, null)} /></MainCell>
             </Row>
@@ -259,7 +259,7 @@ function Row({ children, className, style, role }: { children: React.ReactNode; 
 }
 function MainCell({ children, className, onContextMenu }: { children: React.ReactNode; className?: string; onContextMenu?: (ev: React.MouseEvent) => void }) {
   return (
-    <div className={cx("sticky right-0 z-10 flex-none pl-[3px] -ml-[3px] pr-2 bg-page", className)} style={{ width: MAIN + 11 }} onContextMenu={onContextMenu}>
+    <div className={cx("sticky right-0 z-10 flex-none pl-0.5 -ml-0.5 pr-2 bg-page", className)} style={{ width: MAIN + 11 }} onContextMenu={onContextMenu}>
       {children}
     </div>
   );
@@ -422,11 +422,11 @@ export type WaveData = { peaks: ArrayLike<number>; perPeak: number };
 export function Wave({ clip, color, wave, w = COL - 8, h = SLOT_H - 22 }: { clip: SessionClip; color: string; wave: WaveData | undefined; w?: number; h?: number }) {
   // A dark wave on the clip color, light on the darkest colors, as in the arrangement (look D).
   const url = wave && h > 2 ? waveImage(wave, clip, inkOn(color) === C.white ? C.white : C.ink, w, h) : "";
-  return <div className="mx-1 mt-[3px] bg-no-repeat bg-[length:100%_100%]" style={{ width: w, height: h, backgroundImage: url ? `url(${url})` : undefined }} aria-hidden="true" />;
+  return <div className="mx-1 mt-0.5 bg-no-repeat bg-[length:100%_100%]" style={{ width: w, height: h, backgroundImage: url ? `url(${url})` : undefined }} aria-hidden="true" />;
 }
 
 /** A MIDI clip's notes over its loop, as small bars (lowest to highest note fills the height). */
-export function NotesPicture({ clip, color, w, h, className = "mx-1 mt-[3px]" }: { clip: SessionClip; color: string; w: number; h: number; className?: string }) {
+export function NotesPicture({ clip, color, w, h, className = "mx-1 mt-0.5" }: { clip: SessionClip; color: string; w: number; h: number; className?: string }) {
   const { model } = useApp();
   const notes = clip.notes ?? [], o = clip.o / model.midiFramesPerTick(), L = Math.max(1, clip.len);
   const ns = notes.filter((n) => n.t >= o && n.t < o + L && !n.off);
@@ -800,7 +800,7 @@ function LiveFader({ id, db: held, name }: { id: string; db: number; name: strin
         value={dbToPos(db)} isDisabled={!canEdit()}
         onChange={(p) => act.volume(id, posToDb(p), false)} onChangeEnd={(p) => act.volume(id, posToDb(p), true)}>
         <SliderTrack ref={wheel} data-midi={`vol:${id}`} className="relative h-full w-[26px] touch-none" onPointerDownCapture={drag} onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
-          <Meter id={id} className="absolute right-0 inset-y-0 w-[12px] p-[2px] bg-sunk shadow-[inset_0_0_0_1px_var(--color-edge)]" />
+          <Meter id={id} className="absolute right-0 inset-y-0 w-[12px] p-0.5 bg-sunk shadow-[inset_0_0_0_1px_var(--color-edge)]" />
           {/* React Aria centres the thumb on its left edge, so left-1/2 keeps it inside the track. */}
           <SliderThumb className="left-1/2 w-[24px] h-3 ">
             <svg viewBox="0 0 24 12" className="block w-[24px] h-3" aria-hidden="true"><path d="M0 0.5 L9 6 L0 11.5Z" fill="var(--color-fg)" /><path d="M9 6H24" stroke="var(--color-fg)" strokeWidth="1" /></svg>

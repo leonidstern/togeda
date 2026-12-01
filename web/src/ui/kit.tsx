@@ -47,14 +47,14 @@ export function lbl<T>(children: T): T | ReactElement {
   return typeof children === "string" || typeof children === "number" ? <span className="lbl">{children}</span> : children;
 }
 
-/** Sizes: small 22 px, regular 28, large 32 (sign-in, connect), touch 44 (phones). Flat, as Live's. */
+/** Sizes: small 22 px, regular and large 28 (large: sign-in, connect), touch 44 (phones). Flat, as Live's. */
 type PushStyle = { primary?: boolean; danger?: boolean; small?: boolean; large?: boolean; touch?: boolean; wide?: boolean };
 
 /** Push button classes, also for links that look like buttons. */
 export function pushClass({ primary, danger, small, large, touch, wide }: PushStyle = {}): string {
   return cx(
     "border-0 rounded-2 whitespace-nowrap inline-flex items-center justify-center gap-2 disabled:opacity-40",
-    touch ? "h-11 px-3" : large ? "h-ctl-lg px-3" : small ? "h-ctl-sm px-2 text-sm" : "h-ctl px-3",
+    touch ? "h-11 px-3" : large ? "h-ctl px-3" : small ? "h-ctl-sm px-2 text-sm" : "h-ctl px-3",
     primary ? "bg-accent text-white" : cx("bg-fill-3", danger ? "text-danger" : "text-fg"),
     wide && "w-full",
   );
@@ -82,7 +82,7 @@ export function ToolToggle({ className, children, ...p }: ToggleButtonProps & { 
 export function Seg({ className, children, ...p }: { className?: string; children: ReactNode; role?: string; "aria-label"?: string; "data-group"?: string }) {
   return <div {...p} className={cx("flex gap-0.5 p-0.5 rounded-2 bg-fill-2", className)}>{children}</div>;
 }
-export const segItem = "h-seg px-3 border-0 rounded-1 bg-transparent text-fg-2 inline-flex items-center justify-center whitespace-nowrap disabled:opacity-40";
+export const segItem = "h-6 px-3 border-0 rounded-1 bg-transparent text-fg-2 inline-flex items-center justify-center whitespace-nowrap disabled:opacity-40";
 export const segItemSm = "h-ctl-xs px-2 border-0 rounded-1 bg-transparent text-sm text-fg-2 inline-flex items-center justify-center whitespace-nowrap disabled:opacity-40";
 export const segOn = "!bg-fill-4 !text-fg";
 
@@ -142,7 +142,7 @@ export function Sheet({ isOpen, onOpenChange, children, id, label, className, di
   );
 }
 
-export const sheetBody = "px-5 pt-[18px] pb-4 flex flex-col gap-3.5";
+export const sheetBody = "px-5 pt-4.5 pb-4 flex flex-col gap-3.5";
 export const sheetH2 = "m-0 text-title font-medium";
 export const sheetH3 = "m-0 mb-1.5 text-xs font-medium text-fg-2";
 
@@ -202,12 +202,12 @@ export function nameBreaks(name: string): ReactNode {
 /** A menu's panel and its rows, as in the right-click menus (ContextMenu.tsx). */
 /** Anything that pops up over the page: menus, pop-overs, the Picture window, toasts. */
 export const popPanel = "rounded-2 bg-float text-fg outline-none shadow-pop";
-export const menuPop = cx("min-w-[220px] p-[5px]", popPanel);
+export const menuPop = cx("min-w-[220px] p-1", popPanel);
 const selectPop = cx("min-w-(--trigger-width)", popPanel);
 // Lit under the pointer or by the arrow keys, never just because the menu put focus on a row: a click outside
 // (on the ••• that opened it, say) moves focus into the menu as it closes (Leo 2026-10-28).
 export const menuItemLit = "data-hovered:bg-accent data-hovered:text-white data-focus-visible:bg-accent data-focus-visible:text-white data-open:bg-accent data-open:text-white";
-export const menuItem = "group flex items-center gap-2 text-fg text-base pl-1.5 pr-2.5 py-[3px] rounded-1 outline-none cursor-default "
+export const menuItem = "group flex items-center gap-2 text-fg text-base pl-1.5 pr-2.5 py-0.5 rounded-1 outline-none cursor-default "
   + menuItemLit + " data-disabled:text-fg-3";
 /** A small pop-up's choices, in its 10 px type. */
 const smallItem = "group flex items-center gap-1 text-fg text-micro leading-[14px] pl-0.5 pr-1.5 rounded-1 outline-none cursor-default "
@@ -244,7 +244,7 @@ export function Select({ value, options, onChange, label, prefix, small, invalid
         <Icon name="updown" className={cx("flex-none text-fg-2", small && "scale-75")} />
       </Button>
       {/* As wide as the pop-up button (wider only for a long name) and in its type size (Leo 2026-10-28). */}
-      <Popover offset={4} className={cx(selectPop, small ? "p-0.5" : "p-[5px]")}>
+      <Popover offset={4} className={cx(selectPop, small ? "p-0.5" : "p-1")}>
         <ListBox className="flex flex-col outline-none max-h-[inherit] overflow-auto">
           {options.map((o) => (
             <ListBoxItem key={key(o.id)} id={key(o.id)} textValue={o.label} className={small ? smallItem : menuItem}>

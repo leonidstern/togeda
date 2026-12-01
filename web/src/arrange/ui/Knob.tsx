@@ -103,7 +103,7 @@ export function Knob({ name, label, noLabel, row, value, text, steps, def, disab
       <span className="fx-k flex flex-col items-center gap-0.5 w-[52px] min-w-0">
         <span className="text-xs leading-[13px] text-fg-3 max-w-full text-center line-clamp-2 [overflow-wrap:anywhere]" data-info={name} aria-hidden="true">{nameBreaks(label ?? name)}</span>
         <button type="button" aria-pressed={on} aria-label={name} disabled={disabled}
-          className={cx("min-h-4 max-w-full px-1.5 py-[2px] text-micro leading-[11px] text-center line-clamp-2 [overflow-wrap:anywhere] border", on ? "bg-accent border-accent text-white" : "bg-page border-fill-2 text-fg-2",
+          className={cx("min-h-4 max-w-full px-1.5 py-0.5 text-micro leading-[11px] text-center line-clamp-2 [overflow-wrap:anywhere] border", on ? "bg-accent border-accent text-white" : "bg-page border-fill-2 text-fg-2",
             disabled && "opacity-60")}
           onClick={() => { onStart?.(); onChange?.(on ? 0 : 1); onEnd?.(); }}>{text || (on ? "On" : "Off")}</button>
       </span>

@@ -413,7 +413,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     if (head === CANCELED) return;
     saved.current = null;
     setDetail(<div className={ok}>{head}{r.files} audio file{r.files === 1 ? "" : "s"}{r.lanes ? `, ${r.lanes} automation lane${r.lanes === 1 ? "" : "s"}` : ""}.
-      {r.report.length > 0 && <ul className="mt-1 mb-0 pl-[18px] list-disc">{r.report.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
+      {r.report.length > 0 && <ul className="mt-1 mb-0 pl-4.5 list-disc">{r.report.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
     setStage("done");
     (window as unknown as { __lastExport?: unknown }).__lastExport = { name, size: r.blob.size, report: r.report, files: r.files, plugins: r.plugins, lanes: r.lanes };
   };
@@ -446,7 +446,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     const notes = [...seq.report, ...(seq.missing.length ? [`Left out, still loading: ${list(seq.missing.slice(0, 4))}${seq.missing.length > 4 ? ` and ${seq.missing.length - 4} more` : ""}.`] : []),
       ...(blob.size > 2e9 ? ["It's over 2 GB, which some apps can't open. Export a shorter part of the project or fewer tracks if it won't open."] : [])];
     setDetail(<div className={ok}>{head}{seq.out.tracks.length} track{seq.out.tracks.length === 1 ? "" : "s"}, {clips} clip{clips === 1 ? "" : "s"}, {mb(blob.size)}{pic ? `, starting at ${framesToTc(seq.out.tc.start, pic.rate)}` : ""}.
-      {notes.length > 0 && <ul className="mt-1 mb-0 pl-[18px] list-disc">{notes.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
+      {notes.length > 0 && <ul className="mt-1 mb-0 pl-4.5 list-disc">{notes.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
     setStage("done");
     (window as unknown as { __lastExport?: unknown }).__lastExport = { name, size: blob.size, blob, report: notes, tracks: seq.out.tracks.length, clips, missing: seq.missing };
   };
@@ -503,7 +503,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     if (!clipped.length) { finish(o, r, miss); return; }
     setStage("clipped");
     setDetail(<div className={warn}><b>{clipped.length} file{clipped.length > 1 ? "s" : ""} would clip in {o.format === "int16" ? 16 : 24}-bit</b>
-      <ul className="my-1 pl-[18px] list-disc">{clipped.map((f) => <li key={f.key}>{f.name} peaks at {fmtDb(f.peakDb, "dBFS")} ({f.overs.toLocaleString()} samples over)</li>)}</ul>
+      <ul className="my-1 pl-4.5 list-disc">{clipped.map((f) => <li key={f.key}>{f.name} peaks at {fmtDb(f.peakDb, "dBFS")} ({f.overs.toLocaleString()} samples over)</li>)}</ul>
       32-bit Float keeps the overs. Turn Down lowers only these files and says so in Session info.txt.</div>);
   };
 
@@ -560,7 +560,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 px-2 py-1 border-t border-fill-1 first:border-t-0">
       {check ?? <span className="text-sm whitespace-nowrap overflow-hidden">{name}</span>}
       <span className="text-fg-3 text-xs whitespace-nowrap text-right">{meta}</span>
-      {line && <span className="col-span-2 text-fg-3 text-xs pl-[22px]">{line}</span>}
+      {line && <span className="col-span-2 text-fg-3 text-xs pl-5.5">{line}</span>}
     </div>
   );
 
@@ -721,7 +721,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       <div className="grid grid-cols-1 min-[820px]:grid-cols-2 gap-3.5">{left}{right}</div>
       {missing.length > 0 && (
         <div className={warn}><b>Waiting for audio ({missing.length} clip{missing.length > 1 ? "s" : ""})</b>
-          <ul className="my-1 pl-[18px] list-disc">
+          <ul className="my-1 pl-4.5 list-disc">
             {missing.slice(0, 6).map((g, i) => <li key={i}>{g.clip} on {g.track}, bar {g.bar}</li>)}
             {missing.length > 6 && <li>and {missing.length - 6} more</li>}
           </ul>

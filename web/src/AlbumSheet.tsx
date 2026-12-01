@@ -182,7 +182,7 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, sendMix }: {
                   const isNew = fresh.includes(p.id);
                   const seen = p.opens ? `Opened ${p.opens === 1 ? "once" : `${p.opens} times`}${p.lastOpen ? `, last ${whenAt(p.lastOpen * 1000)}` : ""}` : "Not opened yet";
                   return (
-                    <div key={p.id} data-album-reviewer={p.id} className={cx("flex gap-2 items-center py-[5px] -mx-1.5 px-1.5 rounded-2", isNew && "bg-accent/15")}>
+                    <div key={p.id} data-album-reviewer={p.id} className={cx("flex gap-2 items-center py-1 -mx-1.5 px-1.5 rounded-2", isNew && "bg-accent/15")}>
                       <Avatar name={p.name} color={personColor(p.name)} className={p.off ? "opacity-50" : ""} />
                       <span className={cx("flex-1 min-w-0 flex flex-col", p.off && "text-fg-3")}>
                         <span className="break-words">{p.name}{isNew && <span className="ml-1.5 px-1 rounded-2 bg-accent text-white text-micro font-medium align-[1px]">New</span>}</span>

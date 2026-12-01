@@ -39,7 +39,7 @@ const rsRules = [
   ["corner: theme::R1 (small parts), theme::R2 (controls), theme::round(d) (dots, avatars)",
     /(\.rounded|Corners::all)\((?!\s*(px\(\s*(theme::)?R[12]\s*\)|(theme::)?round\())/],
   ["corner preset: use .rounded(px(theme::R2)) or R1", /\.rounded_(none|xs|sm|md|lg|xl|2xl|3xl)\(\)/],
-  ["shadow preset: use theme::shadow_pop / shadow_sheet / shadow_seg", /\.shadow_(xs|sm|md|lg|xl|2xl)\(\)/],
+  ["shadow preset: use theme::shadow_pop / shadow_sheet", /\.shadow_(xs|sm|md|lg|xl|2xl)\(\)/],
   ["type preset: use .text_size(px(theme::T_*))", /\.text_(xs|sm|base|lg|xl|2xl|3xl)\(\)/],
   ["spacing preset: use theme::sp(steps)", /\.(p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap_x|gap_y)_(\d|neg|px\b)\w*\(\)/],
   ["word: the main output is Main", /"[^"]*\bMaster\b[^"]*"/],
@@ -53,7 +53,8 @@ for (const file of walk(GPUI, (p) => p.endsWith(".rs"))) {
     const c = code(l);
     for (const [rule, re, when] of rsRules) if ((!when || when(file)) && re.test(c)) say(file, i + 1, rule, l);
     for (const m of c.matchAll(/\bsp\(\s*([-\d.]+)\s*\)/g)) {
-      if (!SCALE_OK(Number(m[1]))) say(file, i + 1, "spacing: sp(steps) must land on whole pixels (steps of 0.25)", l);
+      const n = Number(m[1]);
+      if (!SCALE_OK(n) || (n !== 0.25 && Math.abs(n * 2 - Math.round(n * 2)) > 1e-9)) say(file, i + 1, "spacing: sp(steps) on the 2 px grid (steps of 0.5; 0.25 only for a 1 px hairline)", l);
     }
   });
 }
@@ -77,6 +78,7 @@ const webRules = [
   ["font weight: Regular or Medium only", /\bfont-(semibold|bold|extrabold|black)\b|font-weight:\s*([6-9]00|bold)|fontWeight:\s*["']?([6-9]00|bold)/],
   ["corner: rounded-1 or rounded-2 (round only for avatars, dots, radios)", /\brounded(-[trbsexy]{1,2})?-(xs|sm|md|lg|xl|2xl|3xl|4xl)\b|\brounded(-[trbsexy]{1,2})?-\[([3-9]|\d\d+)(\.\d+)?px\]|border-radius:\s*([3-9]|\d\d+)px/],
   ["raw color: use a theme.css token (bg-panel, text-text2, var(--color-…))", /\[#[0-9a-fA-F]{3,8}\]|["'`]#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?([0-9a-fA-F]{2})?["'`]/, (f) => /\.tsx?$/.test(f)],
+  ["spacing: a Tailwind step (p-1.5, gap-px), not p-[6px]", /(^|[^-\w])-?(p|px|py|pt|pb|pl|pr|ps|pe|m|mx|my|mt|mb|ml|mr|ms|me|gap|gap-x|gap-y|space-x|space-y)-\[-?[\d.]+px\]/, (f) => /\.tsx?$/.test(f)],
   ["native control: use the kit (Select, progress bars in kit.tsx)", /<select\b|<progress\b/, (f) => f.endsWith(".tsx")],
 ];
 for (const file of walk(WEB, (p) => /\.(tsx?|css)$/.test(p) && !webSkip(p))) {

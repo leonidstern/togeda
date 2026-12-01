@@ -261,7 +261,7 @@ impl Render for ExportSheet {
                     .into_iter().flatten().collect::<Vec<_>>().join(" · ");
                 let line = if any_fx { t.map(|t| plug_line(t)) } else { None };
                 files = files.child(
-                    div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(0.75)).border_t_1().border_color(theme::c(theme::FILL_1)).child(
+                    div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(0.5)).border_t_1().border_color(theme::c(theme::FILL_1)).child(
                     div().flex().items_center().gap(theme::sp(2.))
                         .child(div().flex_1().child(Checkbox::new(("stem", i), format!("{:02} {name}.wav", i + 1), on).on_toggle(move |v, _, cx| {
                             let id = id2.clone();

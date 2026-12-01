@@ -114,7 +114,7 @@ impl Render for TabRow {
                     .items_center()
                     .justify_center()
                     .size(theme::sp(6.5))
-                    .mb(theme::sp(0.75))
+                    .mb(theme::sp(0.5))
                     .ml(theme::sp(1.))
                     .rounded(px(theme::R2))
                     .text_color(theme::c(theme::FG_2))

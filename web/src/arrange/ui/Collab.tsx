@@ -170,7 +170,7 @@ function PanelHead({ c, title, children }: { c: Collab; title: string; children?
 }
 
 const panelBody = "pb flex-1 overflow-auto px-2.5 pt-1.5 pb-4 flex flex-col gap-2";
-const card = "rounded-2 bg-fill-2 px-[9px] py-2 flex flex-col";
+const card = "rounded-2 bg-fill-2 px-2 py-2 flex flex-col";
 
 function Comments({ c }: { c: Collab }) {
   const list = c.visible();
@@ -253,7 +253,7 @@ function ChatList({ c }: { c: Collab }) {
 }
 
 /** An agent's edits in the Chat: a message of its own on the left, its rows flush with the words (no avatar indent). */
-const chatEdits = "self-start w-[88%] min-w-0 rounded-2 bg-fill-2 px-[9px] py-1.5 flex flex-col gap-1 [&_.indent]:!pl-0";
+const chatEdits = "self-start w-[88%] min-w-0 rounded-2 bg-fill-2 px-2 py-1.5 flex flex-col gap-1 [&_.indent]:!pl-0";
 
 /** The last `chatShow` the Chat went to (so opening the tab again doesn't go there again). */
 let chatShown = 0;
@@ -312,7 +312,7 @@ function ChatMsg({ c, t, m, end, fresh, app }: { c: Collab; t: Thread; m: Thread
   return <>
     {fresh && <div className="chat-new flex items-center gap-1.5 text-micro text-accent before:flex-1 before:h-px before:bg-accent after:flex-1 after:h-px after:bg-accent" data-chat-new>New</div>}
     <div data-chat-msg={m.id} {...(root ? { "data-chat-thread": t.id } : {})} data-mine={mine || undefined} data-pin={pin ? t.id : undefined}
-      className={cx("chat-msg rounded-2 px-[9px] py-1.5 flex flex-col gap-0.5 max-w-[88%] min-w-0", mine ? "self-end bg-fill-3" : "self-start bg-fill-2", t.resolved && "opacity-80",
+      className={cx("chat-msg rounded-2 px-2 py-1.5 flex flex-col gap-0.5 max-w-[88%] min-w-0", mine ? "self-end bg-fill-3" : "self-start bg-fill-2", t.resolved && "opacity-80",
         pin && c.openThread === t.id && c.openIn === "pin" && "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]")}
       onClick={(e) => { if (pin && !isEditing && !(e.target as HTMLElement).closest("button, textarea, a, [role=listbox], [role=group]")) c.openPin(t.id); }}>
       {pin && <Button className="where self-stretch flex items-center gap-1 text-left border-0 bg-transparent p-0 text-xs text-fg-2 min-w-0" data-chat-where={t.id}
@@ -602,18 +602,18 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       {t.anchor.piece?.k === "spot" && <FrameStill tick={c.tickOf(t.anchor)} spot={t.anchor.piece} />}
       {/* Tags on a line of their own under the place (Leo 2026-11-28, "cluttered ui"); an agent at work shows
           only in its line below, with Stop. */}
-      {(fresh.length > 0 || c.mentionsMe(t)) && <div className="tags flex flex-wrap gap-1 pl-[22px] -mt-0.5">
+      {(fresh.length > 0 || c.mentionsMe(t)) && <div className="tags flex flex-wrap gap-1 pl-5.5 -mt-0.5">
         {fresh.length > 0 && <span className={cx(tag, "new-tag bg-accent text-white")}>New</span>}
         {c.mentionsMe(t) && <span className={cx(tag, "mention-tag bg-fill-3 text-fg")}>Mentions You</span>}
       </div>}
       <Message c={c} t={t} m={t} kind="c" open />
       {t.replies.map((r) => <Message key={r.id} c={c} t={t} m={r} kind="r" open />)}
       {/* Part of an ask in the Chat (rec 3): the entry there lists the whole ask. */}
-      {t.askedIn && <Button className={cx(linkBtn, "self-start ml-[26px]")} data-pin-chat={t.askedIn} onPress={() => c.showThread(t.askedIn!)}>Part of an ask in the Chat ›</Button>}
-      {t.agent && !t.askedIn && <Button className={cx(linkBtn, "self-start ml-[26px]")} data-pin-chat="" onPress={() => c.showChat()}>{agentName(t.author)}'s edits in the Chat ›</Button>}
+      {t.askedIn && <Button className={cx(linkBtn, "self-start ml-6.5")} data-pin-chat={t.askedIn} onPress={() => c.showThread(t.askedIn!)}>Part of an ask in the Chat ›</Button>}
+      {t.agent && !t.askedIn && <Button className={cx(linkBtn, "self-start ml-6.5")} data-pin-chat="" onPress={() => c.showChat()}>{agentName(t.author)}'s edits in the Chat ›</Button>}
       {/* Its choices to tap (labit's --choice): the tap is a reply and the next ask. */}
       {pick && (
-        <div className="agent-choices flex flex-col gap-1 pl-[26px]" role="group" aria-label="The agent's choices">
+        <div className="agent-choices flex flex-col gap-1 pl-6.5" role="group" aria-label="The agent's choices">
           {pick.choices!.map((ch, i) => (
             <Push key={i} small primary={i === pick.recommend} data-agent-choice={String.fromCharCode(65 + i)} isDisabled={busy || !agentOk}
               className="w-full !justify-start text-left !h-auto min-h-ctl-sm py-1 !whitespace-normal" onPress={() => void choose(i)}>
@@ -815,7 +815,7 @@ function UndoList() {
     <Button key={id ?? "start"} data-step={id ?? "start"} onPress={() => undoTo(id)}
       data-info={kind === "now" ? `${name}: where the project is now` : kind === "redo" ? `Click to redo up to “${name}”: ${n === 1 ? "1 step" : `${n} steps`}`
         : kind === "start" ? `Click to undo all ${n === 1 ? "1 step" : `${n} steps`} made in this tab` : `Click to go back to just after “${name}”: undoes ${n === 1 ? "1 step" : `${n} steps`}`}
-      className={cx("undo-step w-full flex items-baseline gap-2 px-[9px] py-[5px] border-0 rounded-2 text-left text-base cursor-default",
+      className={cx("undo-step w-full flex items-baseline gap-2 px-2 py-1 border-0 rounded-2 text-left text-base cursor-default",
         kind === "redo" ? "redo bg-transparent text-fg-3" : kind === "start" ? "bg-transparent text-fg-2 text-sm" : "bg-fill-2 text-fg",
         kind === "now" && "now shadow-[inset_2px_0_0_var(--color-accent)]")}>
       <span className="flex-1 [overflow-wrap:anywhere]">{name}</span>
@@ -1003,7 +1003,7 @@ function EditGroup({ c, edits, pins, comment }: { c: Collab; edits: AgentEdit[];
   const MAX = 6;
   return (
     <div className="agent-edits flex flex-col gap-1" data-agent-edits={edits.map((e) => e.id).join(" ")}>
-      <div className="indent flex flex-col gap-1 pl-[26px]">
+      <div className="indent flex flex-col gap-1 pl-6.5">
       <ul className="m-0 p-0 list-none flex flex-col gap-0.5 [overflow-wrap:anywhere]">
         {(all ? rows : rows.slice(0, MAX)).map((r) => <li key={r} className="pl-2 relative before:content-[''] before:absolute before:left-0 before:top-[0.6em] before:size-[3px] before:rounded-full before:bg-fg-2">{r}</li>)}
       </ul>
@@ -1099,12 +1099,12 @@ function AgentActions({ edits, steps, n, comment }: { edits: AgentEdit[]; steps:
   };
   return (
     <>
-    {hasSteps && <div className="agent-steps indent flex flex-col items-start gap-0.5 pl-[26px]">
+    {hasSteps && <div className="agent-steps indent flex flex-col items-start gap-0.5 pl-6.5">
       <Button className={linkBtn} data-agent-steps={key} aria-expanded={showSteps} onPress={() => setShowSteps(!showSteps)}
         data-info="The commands the agent ran">{showSteps ? "Hide Steps" : n > 1 ? `Show ${n} Steps` : "Show Step"}</Button>
       {showSteps && <ol className={cx("m-0 p-0 list-none text-fg-2 [overflow-wrap:anywhere]", small)}>{steps.map((x, i) => <li key={i}>{x}</li>)}</ol>}
     </div>}
-    <div className="acts indent flex flex-wrap items-center gap-1.5 pl-[26px]">
+    <div className="acts indent flex flex-wrap items-center gap-1.5 pl-6.5">
       {offered.length ? <Push small data-agent-open={key} onPress={open}>Open</Push> : <>
       <Push small data-agent-listen={key} onPress={listen}>Listen</Push>
       <Seg role="radiogroup" aria-label="Hear before or after the agent's edit" className="w-fit">

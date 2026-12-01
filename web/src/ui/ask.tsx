@@ -68,7 +68,7 @@ export function AskHost() {
     else q.done(answer === "other" ? "other" : answer === true);
   };
   return (
-    <Sheet isOpen={!!q} onOpenChange={(o) => { if (!o) close(null); }} id="ask" label={q?.title ?? ""} className="w-[min(380px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+    <Sheet isOpen={!!q} onOpenChange={(o) => { if (!o) close(null); }} id="ask" label={q?.title ?? ""} className="w-[min(380px,calc(100vw-32px))] px-5 pt-4.5 pb-4">
       {q && <Body key={changed.get()} q={q} close={close} />}
     </Sheet>
   );

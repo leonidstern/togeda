@@ -187,7 +187,7 @@ export function SavePresetHost() {
     q.done(v);
   };
   return (
-    <Sheet isOpen={!!q} onOpenChange={(o) => { if (!o) close(null); }} id="save-preset" label={q?.title ?? ""} className="w-[min(420px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+    <Sheet isOpen={!!q} onOpenChange={(o) => { if (!o) close(null); }} id="save-preset" label={q?.title ?? ""} className="w-[min(420px,calc(100vw-32px))] px-5 pt-4.5 pb-4">
       {q && <SaveBody key={askChanged.get()} q={q} close={close} />}
     </Sheet>
   );

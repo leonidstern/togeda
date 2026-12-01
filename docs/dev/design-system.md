@@ -23,7 +23,9 @@ when either block was edited by hand, and still compares every color, size, corn
 1. **Tokens only.** No color, size, corner or shadow written as a number in a screen. Web: Tailwind utilities from
    the theme (`bg-fill-2`, `text-fg-2`, `h-ctl`, `rounded-2`) or `var(--color-…)`. GPUI: `theme::c(theme::FILL_2)`,
    `px(theme::H_CTL)`, `px(theme::T_SM)`, and spacing as `theme::sp(steps)` (Tailwind's 4 px step: `sp(2.)` is the
-   web's `p-2`, 8 px). Raw `px(…)` numbers belong only inside `kit/`, where the controls are drawn.
+   web's `p-2`, 8 px). Spacing stays on the 2 px grid: Tailwind steps on the web (`p-1.5`, `gap-px` for a 1 px
+   hairline), never `p-[6px]`; `sp()` in steps of 0.5 (Leo 2026-12-01). A size used in one place (the picture
+   track's 104 px) is a number there, not a token. Raw `px(…)` numbers belong only inside `kit/`, where the controls are drawn.
 2. **Controls from the kit.** A screen builds with the kit's controls; a control the kit lacks is added to the kit
    (both kits when it exists on both), never drawn inline in a screen. No native browser controls (`<select>`,
    visible checkboxes or radios, `<progress>`), no browser right-click menu.

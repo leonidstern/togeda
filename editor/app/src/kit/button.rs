@@ -111,7 +111,7 @@ impl RenderOnce for Tool {
             .gap(px(6.))
             .h(px(theme::H_CTL_SM))
             .min_w(px(theme::H_CTL_SM))
-            .px(px(5.))
+            .px(px(4.))
             .rounded(px(theme::R2))
             .when(self.on, |d| d.bg(theme::c(theme::FILL_4)))
             .text_color(theme::c(if self.on { theme::WHITE } else { theme::FG_2 }))

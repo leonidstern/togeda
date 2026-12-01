@@ -13,7 +13,7 @@ export function FindTrack() {
   useSignal(app.ui);
   const { st, act, model } = app;
   return (
-    <Sheet isOpen={st.findTrack} onOpenChange={act.findTrack} id="find-track" label="Find Track" className="w-[min(360px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+    <Sheet isOpen={st.findTrack} onOpenChange={act.findTrack} id="find-track" label="Find Track" className="w-[min(360px,calc(100vw-32px))] px-5 pt-4.5 pb-4">
       {st.findTrack && <Body close={() => act.findTrack(false)} go={(id) => { act.findTrack(false); act.showTrack(id); }}
         tracks={[...model.tracks(), ...model.returns()].map((t) => ({ id: t.id, name: t.name, color: app.trackColor(t), hidden: st.hidden.has(t.id) }))} />}
     </Sheet>

@@ -64,7 +64,7 @@ export function AlbumInvite({ album, isOpen, onOpenChange }: { album: AlbumRow; 
           <div className="flex flex-col gap-1" data-album-invited>
             <h3 className={cx(sheetH3, "!mb-0")}>Projects</h3>
             {done.list.map((r) => (
-              <div key={r.id} data-album-invited-row={r.id} className="flex gap-2 items-center py-[3px]">
+              <div key={r.id} data-album-invited-row={r.id} className="flex gap-2 items-center py-0.5">
                 <span className={cx("flex-1 min-w-0 flex flex-col", !r.ok && "text-fg-3")}>
                   <span className="break-words">{r.name}</span>
                   {!r.ok && <small className={muted}>Not invited: {r.why}.</small>}

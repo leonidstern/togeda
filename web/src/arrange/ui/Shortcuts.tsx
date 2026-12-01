@@ -95,7 +95,7 @@ export function Shortcuts() {
   const check = () => { const el = list.current; setMore(!!el && el.scrollTop + el.clientHeight < el.scrollHeight - 2); };
   useEffect(() => { if (!st.shortcuts) return; const t = setTimeout(check, 0); addEventListener("resize", check); return () => { clearTimeout(t); removeEventListener("resize", check); }; }, [st.shortcuts]);
   return (
-    <Sheet isOpen={st.shortcuts} onOpenChange={act.setShortcuts} id="shortcuts" label="Keyboard Shortcuts" className="w-[min(1180px,calc(100vw-32px))] !overflow-hidden flex flex-col pt-[18px] pb-4">
+    <Sheet isOpen={st.shortcuts} onOpenChange={act.setShortcuts} id="shortcuts" label="Keyboard Shortcuts" className="w-[min(1180px,calc(100vw-32px))] !overflow-hidden flex flex-col pt-4.5 pb-4">
       <h2 className="m-0 mb-3 px-5 text-title font-medium text-center">Keyboard Shortcuts</h2>
       {/* The key set follows the account to any browser (../keySet.ts). Its
           note sits on its own line so the switch never moves. */}

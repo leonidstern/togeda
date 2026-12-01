@@ -13,7 +13,7 @@ import { createRoot } from "react-dom/client";
 import { api, ApiError, displayName, signedIn, signOut, type Me } from "../account";
 import { Bar, OnWaitlist, SignIn } from "../home/Home";
 import { appCodeReply, createdReply, meReply, projectsReply } from "../replies";
-import { cx, fieldClass, Push, Radio, RadioGroup } from "../ui/kit";
+import { fieldClass, Push, Radio, RadioGroup } from "../ui/kit";
 
 /** Where each app gets its answer. Only these apps, so no one can borrow the page. */
 const RETURN: Record<string, { name: string; url: string }> = {
@@ -55,7 +55,7 @@ function Connect({ me }: { me: Me }) {
       <RadioGroup aria-label="Project" value={pick} onChange={setPick} className="flex flex-col gap-1.5">
         <Radio value="new" className={row}><span className="flex-1">New Project</span></Radio>
         {pick === "new" && (
-          <input className={cx(fieldClass, "!h-ctl-lg")} id="new-name" aria-label="New project's name" value={name} maxLength={120}
+          <input className={fieldClass} id="new-name" aria-label="New project's name" value={name} maxLength={120}
             onChange={(e) => setName(e.target.value)} />
         )}
         {projects.map((p) => (

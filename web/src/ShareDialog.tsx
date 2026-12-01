@@ -100,7 +100,7 @@ function Person({ color, initial, name, sub, subClass, children }: {
   color: string; initial: string; name: string; sub: string; subClass?: string; children?: React.ReactNode;
 }) {
   return (
-    <div className="person flex gap-2.5 items-center py-[5px]">
+    <div className="person flex gap-2.5 items-center py-1">
       {initial === "@"
         ? <span className="avatar size-6 rounded-full inline-grid place-items-center text-xs font-medium flex-none bg-fill-3 text-fg">@</span>
         : <Avatar name={initial} color={color} />}
@@ -117,7 +117,7 @@ function Person({ color, initial, name, sub, subClass, children }: {
 export function OnOff({ on, label, onChange, ...rest }: { on: boolean; label: string; onChange: (on: boolean) => void; [data: `data-${string}`]: string | undefined }) {
   return (
     <Switch {...rest} isSelected={on} onChange={onChange} aria-label={label} className="group flex-none inline-flex items-center gap-1.5 text-xs text-fg-2 outline-none">
-      <span className={cx("w-[26px] h-[14px] rounded-2 p-[2px] flex transition-colors [:root[data-kbd]_.group[data-focus-visible]_&]:outline-2 [:root[data-kbd]_.group[data-focus-visible]_&]:outline-accent/55", on ? "bg-level justify-end" : "bg-fill-3 justify-start")}>
+      <span className={cx("w-[26px] h-[14px] rounded-2 p-0.5 flex transition-colors [:root[data-kbd]_.group[data-focus-visible]_&]:outline-2 [:root[data-kbd]_.group[data-focus-visible]_&]:outline-accent/55", on ? "bg-level justify-end" : "bg-fill-3 justify-start")}>
         <span className="w-[10px] h-[10px] rounded-1 bg-white" />
       </span>
       <span className="w-[18px]">{on ? "On" : "Off"}</span>
@@ -519,7 +519,7 @@ function PeopleTab({ project, info, reload, card }: { project: string; info: Pro
         <h3 className={sheetH3}>People in this project</h3>
         {info.people.map((p) => removing === p.id
           ? (
-            <div key={p.id} className="person py-[5px] flex flex-col gap-1.5" data-removing={p.id}>
+            <div key={p.id} className="person py-1 flex flex-col gap-1.5" data-removing={p.id}>
               <span className="text-sm">Remove {p.name}? They lose access to the project. They may keep a copy of what they already opened.</span>
               <span className="flex gap-2 justify-end">
                 <Push small onPress={() => setRemoving(null)}>Keep</Push>
@@ -755,7 +755,7 @@ function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: 
                 const seen = p.opens ? `Opened ${p.opens === 1 ? "once" : `${p.opens} times`}${p.lastOpen ? `, last ${whenAt(p.lastOpen * 1000)}` : ""}` : "Not opened yet";
                 const sub = [p.email, p.off ? "Link off" : "", seen, said ? `${said} comment${said === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
                 return (
-                  <div key={p.id} data-reviewer={p.id} className={cx("flex gap-2 items-center py-[5px] -mx-1.5 px-1.5 rounded-2", isNew && "bg-accent/15")}>
+                  <div key={p.id} data-reviewer={p.id} className={cx("flex gap-2 items-center py-1 -mx-1.5 px-1.5 rounded-2", isNew && "bg-accent/15")}>
                     <Avatar name={p.name} color={personColor(p.name)} className={p.off ? "opacity-50" : ""} />
                     <span className={cx("flex-1 min-w-0 flex flex-col", p.off && "text-fg-3")}>
                       <span className="break-words">{p.name}{isNew && <span data-new className="ml-1.5 px-1 rounded-2 bg-accent text-white text-micro font-medium align-[1px]">New</span>}</span>

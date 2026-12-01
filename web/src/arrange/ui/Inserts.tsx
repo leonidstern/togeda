@@ -24,7 +24,7 @@ export const INSERT_LINE = 20;
 /** How many lines fit under the name line in a header `h` px tall (4 px above the name, 2 below the last line). */
 export const insertLines = (h: number) => Math.max(0, Math.floor((h - 4 - 18 - 2 + 2) / INSERT_LINE));
 
-const line = "h-ctl-xs flex-none flex items-center gap-1 pl-[3px] pr-1.5 rounded-1 text-xs whitespace-nowrap min-w-0";
+const line = "h-ctl-xs flex-none flex items-center gap-1 pl-0.5 pr-1.5 rounded-1 text-xs whitespace-nowrap min-w-0";
 const STATUS: Record<string, string> = { missing: "Missing", failed: "Failed", limit: "Too many", crashed: "Crashed" };
 
 /** The plug-in's name without its maker in front or a format at the end ("FabFilter Pro-Q 4 (Mono)" is Pro-Q 4). */
@@ -133,7 +133,7 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
       })}
       {more > 0 && (
         <Button data-insert-more={t.id} onPress={() => act.openFx(sel)}
-          className={cx(line, "border-0 bg-transparent text-fg-2 text-micro pl-[18px] outline-none data-hovered:text-fg")}>
+          className={cx(line, "border-0 bg-transparent text-fg-2 text-micro pl-4.5 outline-none data-hovered:text-fg")}>
           {more} more in Track View
         </Button>
       )}

@@ -204,7 +204,7 @@ function Strip({ t, unit, name, preset, off, picked, rack, at, onSwitch, onOpen 
         className="h-4 w-5 grid place-items-center flex-none text-fg-2 hover:bg-white/6">
         <Icon name="chevron" className="-rotate-90" />
       </Button>
-      <span className="flex-1 min-h-0 px-[3px] [writing-mode:vertical-rl] rotate-180 text-xs leading-[16px] break-words">
+      <span className="flex-1 min-h-0 px-0.5 [writing-mode:vertical-rl] rotate-180 text-xs leading-[16px] break-words">
         <span className={cx("font-medium", off ? "text-fg-3" : "text-fg")}>{name}</span>
         {preset && <span className="text-fg-2"> · {preset}</span>}
       </span>
@@ -375,7 +375,7 @@ function Macros({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] })
                     onChange={(e) => setNaming({ n, v: e.target.value })} onBlur={commitName}
                     onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") commitName(); if (e.key === "Escape") setNaming(null); }} />
                 : <button type="button" aria-pressed={sel === null ? undefined : sel === n}
-                    className={cx("w-full min-h-5 px-1 py-[3px] text-xs leading-[13px] text-center break-words border-0 rounded-1",
+                    className={cx("w-full min-h-5 px-1 py-0.5 text-xs leading-[13px] text-center break-words border-0 rounded-1",
                       sel === n ? "bg-accent text-white" : m.maps.length ? "bg-fill-3 text-fg" : "bg-fill-2 text-fg-3")}
                     onClick={() => { if (sel !== null) act.macroMap({ rack: rack.id, n }); }}
                     onDoubleClick={() => { if (edit) setNaming({ n, v: m.name ?? "" }); }}>{name}</button>}
@@ -787,7 +787,7 @@ export function PluginPicker({ label, onPick, onClose, midi = false }: { label: 
       }}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); act.openMenu(e.clientX, e.clientY, collectionEntries(p, toast)); }}
       onBlur={leaving}
-      className="text-left border-0 bg-transparent px-1.5 py-[3px] rounded-1 flex items-center gap-2 hover:bg-accent hover:text-white focus:bg-accent focus:text-white outline-none text-sm">
+      className="text-left border-0 bg-transparent px-1.5 py-0.5 rounded-1 flex items-center gap-2 hover:bg-accent hover:text-white focus:bg-accent focus:text-white outline-none text-sm">
       <span className="flex-1 min-w-0 flex flex-col">{p.name}<small className="text-micro opacity-70">{p.vendor} · {p.category} · {p.format}</small></span>
       <CollectionDots p={p} />
     </button>

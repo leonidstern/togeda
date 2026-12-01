@@ -75,20 +75,17 @@ pub const T_BASE: f32 = 13.0;
 pub const T_TITLE: f32 = 15.0;
 pub const T_DISPLAY: f32 = 22.0;
 
-// On the 4 px grid. Controls h-ctl-xs to h-ctl-lg; a segmented control is h-ctl outside with h-seg items; bars are
-// the panel tops; the ruler and the bars level with it; the timeline's rows. Main's row is a track row, a take lane
-// is ctl-lg, a list row with a second line is bar (Leo 2026-12-01: same values, one name).
+// On the 4 px grid. Controls h-ctl-xs to h-ctl; a segmented control is h-ctl outside with items 2 px in (24); bars
+// are the panel tops; the ruler and the bars level with it; the timeline's rows. Main's row is a track row, a take
+// lane is ctl, a list row with a second line is bar (Leo 2026-12-01: same values, one name; sizes used in one place
+// live there).
 pub const H_CTL_XS: f32 = 18.0;
 pub const H_CTL_SM: f32 = 22.0;
 pub const H_CTL: f32 = 28.0;
-pub const H_CTL_LG: f32 = 32.0;
-pub const H_SEG: f32 = 24.0;
 pub const H_BAR: f32 = 40.0;
 pub const H_TOOLBAR: f32 = 52.0;
 pub const H_RULER: f32 = 56.0;
 pub const H_TRACK: f32 = 64.0;
-pub const H_PICTURE: f32 = 104.0;
-pub const H_REVIEW_MIX: f32 = 144.0;
 
 // 1 px for small parts (20 px tall and under), 2 px for controls, menus, sheets and clips; round only for avatars,
 // dots and radios.

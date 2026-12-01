@@ -155,7 +155,7 @@ function Export() {
 // A message that says something went wrong. It stays until closed (I3):
 // a 6 s toast is easy to miss, and the next message used to replace it.
 const isError = (t: string) => /^(Couldn't|Could not|Can't|Cannot|That did not work)/.test(t);
-const toastCls = cx("px-3.5 py-[9px] text-sm", popPanel);
+const toastCls = cx("px-3.5 py-2 text-sm", popPanel);
 
 /** Shows the last message for 6 s; errors stay until closed: three show at once, the others wait their turn, none is dropped. */
 function Toast() {
