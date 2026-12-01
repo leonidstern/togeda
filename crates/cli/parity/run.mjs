@@ -22,7 +22,6 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../../..");
-const RENDER = process.env.TOGEDA_PARITY_RENDER ?? join(HERE, "fake-render.sh"); const PICTURE = process.env.TOGEDA_PARITY_PICTURE ?? null; const HOST = process.env.TOGEDA_PARITY_HOST ?? null;
 const NODE_CLI = process.env.TOGEDA_NODE ?? join(ROOT, "web/scripts/headless/togeda.mjs");
 const RS = process.env.TOGEDA_RS ?? [join(HERE, "../../../target/release/togeda"), join(process.env.CARGO_TARGET_DIR ?? "", "release/togeda")].find((p) => existsSync(p));
 // The native tools both CLIs call. Stand-ins by default (this container can't build them); the Mac job
