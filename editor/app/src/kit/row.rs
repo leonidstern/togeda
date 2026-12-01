@@ -54,17 +54,17 @@ impl RenderOnce for ListRow {
             .flex_none()
             .items_center()
             .gap(px(8.))
-            .min_h(px(if self.sub.is_some() { theme::H_ROW2 } else { theme::H_ROW }))
-            .py(px(3.))
+            .min_h(px(if self.sub.is_some() { theme::H_BAR } else { theme::H_ROW }))
+            .py(px(2.))
             .pl(px(8. + 14. * self.indent as f32))
             .pr(px(8.))
             .rounded(px(theme::R2))
-            .when(self.selected, |d| d.bg(theme::c(theme::SEG)))
+            .when(self.selected, |d| d.bg(theme::c(theme::FILL_2)))
             .when(!self.selected, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.04))))
             .when(self.dim, |d| d.opacity(0.5))
             .when_some(self.color, |d, c| d.child(div().flex_none().size(px(10.)).rounded(px(theme::R1)).bg(theme::c(c))))
             .when_some(self.glyph, |d, g| {
-                d.child(div().flex_none().min_w(px(14.)).text_color(theme::c(theme::TEXT2)).text_size(px(theme::T_SM)).child(g))
+                d.child(div().flex_none().min_w(px(14.)).text_color(theme::c(theme::FG_2)).text_size(px(theme::T_SM)).child(g))
             })
             .child(
                 div()
@@ -72,11 +72,11 @@ impl RenderOnce for ListRow {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_size(px(theme::T_BASE)).text_color(theme::c(theme::TEXT)).child(self.title))
-                    .when_some(self.sub, |d, s| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2)).child(s))),
+                    .child(div().text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG)).child(self.title))
+                    .when_some(self.sub, |d, s| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s))),
             )
             .when_some(self.right, |d, r| {
-                d.child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2)).child(r))
+                d.child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(r))
             })
             .children(self.trailing)
             .on_click(move |e, w, cx| {
@@ -119,7 +119,7 @@ impl RenderOnce for GroupRow {
             .h(px(theme::H_ROW))
             .px(px(8.))
             .text_size(px(theme::T_SM))
-            .text_color(theme::c(theme::TEXT2))
+            .text_color(theme::c(theme::FG_2))
             .child(div().w(px(10.)).child(if self.open { "▾" } else { "▸" }))
             .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(self.title))
             .when_some(self.count, |d, c| d.child(c))

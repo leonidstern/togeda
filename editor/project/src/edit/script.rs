@@ -134,6 +134,12 @@ impl Runner {
             "reply" => json!(ed.reply(&s(&a, "id"), &s(&a, "body"), &strs(&a, "mentions"))),
             "resolve" => { ed.resolve_comment(&s(&a, "id")); Value::Null }
             "editComment" => { ed.edit_comment(&s(&a, "thread"), os(&a, "reply").as_deref(), a["body"].as_str(), &strs(&a, "mentions")); Value::Null }
+            "fromSections" => json!(ed.scenes_from_sections()),
+            "sceneIds" => json!(ed.song().session.scenes.iter().map(|x| x.id.clone()).collect::<Vec<_>>()),
+            "sceneToArrangement" => {
+                let items: Vec<(String, Option<String>)> = ed.scene_clips(&s(&a, "scene")).into_iter().map(|i| (i, None)).collect();
+                ids(ed.to_arrangement(&items, f(&a, "tick")))
+            }
             other => return Err(anyhow!("unknown op {other}")),
         };
         if let Some(name) = raw["as"].as_str() { self.vars.insert(name.to_string(), out); }

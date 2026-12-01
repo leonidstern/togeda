@@ -53,7 +53,7 @@ pub const OPS: &[Op] = &[
     Op { name: "color", usage: "color <project> <track> <0-11>", write: true, help: "a track's color by index (Rust CLI only: the Node CLI has no color command)", run: color },
 ];
 
-pub fn find_op(name: &str) -> Option<&'static Op> { OPS.iter().find(|o| o.name == name) }
+pub fn find_op(name: &str) -> Option<&'static Op> { OPS.iter().chain(crate::ops2::OPS2.iter()).chain(crate::ops3::OPS3.iter()).find(|o| o.name == name) }
 
 fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 fn tick_of(o: &Open, s: &str) -> Result<f64> { tick(&song(o), s) }
@@ -91,8 +91,14 @@ fn version(o: &mut Open, a: &Args) -> Result<Out> {
 
 fn comments(o: &mut Open, a: &Args) -> Result<Out> {
     o.read_only = true;
-    if a.has("frames") || a.has("csv") || a.has("mid") { bail!("comments --csv, --mid and --frames aren't ported to the Rust CLI yet (togeda comments reads the list)"); }
+    if a.has("frames") { bail!("comments --frames needs the picture's frames (a Mac feature, not ported to the Rust CLI yet)"); }
     let s = song(o);
+    if let Some(to) = a.str("csv").or_else(|| a.str("mid")) {
+        let (bytes, n) = crate::export::export_comments(&s, o.ed.comments.as_ref(), a.has("mid"), a.has("all"))?;
+        let file = resolve(&to);
+        fs::write(&file, bytes)?;
+        return t(format!("{} → {}", if n == 1 { "1 comment".to_string() } else { format!("{n} comments") }, file.display()));
+    }
     Ok(Out::Json(list_comments(&s, o.ed.comments.as_ref(), a.has("all"), a.str("for").as_deref())))
 }
 
@@ -305,7 +311,7 @@ fn split(o: &mut Open, a: &Args) -> Result<Out> {
         let new = o.ed.split(&ids, tk);
         return t(format!("new clips: {}", new.iter().map(|i| format!("#{i}")).collect::<Vec<_>>().join(" ")));
     }
-    bail!("split: several bars, --from/--to, --hits and --every aren't ported to the Rust CLI yet (one --at <bar> splits)")
+    crate::ops3::split_cut(o, a)
 }
 
 fn trim(o: &mut Open, a: &Args) -> Result<Out> {
@@ -444,5 +450,34 @@ fn section(o: &mut Open, a: &Args) -> Result<Out> {
         // JavaScript joins [op, ...rest] with undefined as an empty word.
         return t(format!("section {} at {first}", a.pos[1..].join(" ")).replace("section  at", "section  at"));
     }
-    bail!("section {}: duplicate, delete, move and copy aren't ported to the Rust CLI yet (they move every track's clips and automation); adding and listing sections work", op.unwrap())
+    let op = op.unwrap();
+    let find = |sg: &togeda_project::Song, r: &str| -> Result<togeda_project::types::Section> {
+        let all: Vec<&togeda_project::types::Section> = sg.sections.iter().filter(|x| x.key != "all" && x.key != "start").collect();
+        let x = if !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()) { r.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|n| all.get(n).copied()) } else { all.iter().copied().find(|y| y.name.to_lowercase() == r.to_lowercase()) };
+        match x { Some(x) => Ok(x.clone()), None => bail!("no section {r}; there are: {}", if all.is_empty() { "none".to_string() } else { all.iter().enumerate().map(|(i, y)| format!("{} {}", i + 1, y.name)).collect::<Vec<_>>().join(", ") }) }
+    };
+    let sg = song(o);
+    let sec = find(&sg, &first)?;
+    let Some((ts, te)) = section_span(&sg, &sec.key) else { bail!("{} has no length", sec.name) };
+    let mk = sg.markers.iter().find(|m| m.id == sec.key).cloned().unwrap();
+    if o.ed.has_written_auto() { bail!("section {op}: this project has written automation ranges (from the window), which the Rust CLI doesn't settle yet"); }
+    if op == "duplicate" { o.ed.copy_song_range(ts, te, te, Some(&mk)); }
+    else if op == "delete" { o.ed.delete_song_range(Some(&sec.key), ts, te); }
+    else {
+        let to = a.str("to").unwrap_or_default();
+        if to.is_empty() { bail!("{op}: say where with --to <section|bar|end>"); }
+        let lst: Vec<&togeda_project::types::Section> = sg.sections.iter().filter(|x| x.key != "all" && x.key != "start").collect();
+        let map = sg.tempo.as_ref().unwrap();
+        let last_end = lst.iter().map(|y| section_span(&sg, &y.key).map_or(0.0, |x| x.1)).fold(f64::NEG_INFINITY, f64::max);
+        let bar_like = { let parts: Vec<&str> = to.split('.').collect(); parts.len() <= 3 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) };
+        let at = if to == "end" { last_end.max(map.tick_of_bar((map.bar_at(song_end(&sg)) - 1e-9).ceil())) }
+            else if bar_like && !lst.iter().any(|y| y.name == to) && js_number(&to) > lst.len() as f64 { tick(&sg, &to)? }
+            else { match find(&sg, &to) { Ok(x) => x.start, Err(_) => tick(&sg, &to)? } };
+        if at > ts && at < te { bail!("--to is inside {}", sec.name); }
+        o.ed.copy_song_range(ts, te, at, Some(&mk));
+        if op == "move" { let len = te - ts; let s0 = if ts >= at { ts + len } else { ts }; o.ed.delete_song_range(Some(&sec.key), s0, s0 + len); }
+    }
+    let sg = song(o);
+    let lst: Vec<String> = sg.sections.iter().filter(|x| x.key != "all" && x.key != "start").enumerate().map(|(i, x)| format!("{} {}  bar {}", i + 1, x.name, bar(&sg, x.start))).collect();
+    t(format!("{} {}\n{}", match op.as_str() { "duplicate" => "duplicated", "delete" => "deleted", "move" => "moved", _ => "copied" }, sec.name, lst.join("\n")))
 }

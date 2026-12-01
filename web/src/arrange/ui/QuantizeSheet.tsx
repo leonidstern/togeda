@@ -19,7 +19,7 @@ export function QuantizeSheet() {
   useSignal(app.selTime); // a time selection being dragged out
   const info = app.quantize.info();
   return (
-    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) app.quantize.close(); }} id="quantize" label="Quantize Audio" side className="w-[min(460px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) app.quantize.close(); }} id="quantize" label="Quantize Audio" side className="w-[min(460px,calc(100vw-32px))] px-5 pt-4.5 pb-4">
       {info && <QuantizeBody info={info} />}
     </Sheet>
   );
@@ -48,7 +48,7 @@ function QuantizeBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof
     <span className="flex items-center gap-1.5 text-sm">
       <ScrubField id={id} label={label} value={Math.round(value * 100)} digits={0} min={0} max={100} step={5} fine={1} disabled={!on}
         onSet={(n) => set(n / 100)} onLive={(n) => set(n / 100)}
-        className="w-[52px] h-ctl-sm bg-lane border-0 rounded-2 px-2 text-sm shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40" />
+        className="w-[52px] h-ctl-sm bg-page border-0 rounded-2 px-2 text-sm shadow-[inset_0_0_0_1px_var(--color-fill-2)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40" />
       %
     </span>
   );
@@ -60,11 +60,11 @@ function QuantizeBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); const r = quantize.apply(v); if (!r.ok) setError(r.text); }}>
       <h2 className="m-0 text-title font-medium">Quantize Audio</h2>
-      <p className="m-0 -mt-1.5 text-text2 text-sm">
+      <p className="m-0 -mt-1.5 text-fg-2 text-sm">
         {info.tracks.length === 1 ? info.tracks[0].name : `${info.tracks.length} tracks`}, {info.where}.
       </p>
       <div className={row}>
-        <span className="text-text2 text-sm">Method</span>
+        <span className="text-fg-2 text-sm">Method</span>
         <Seg role="radiogroup" aria-label="Quantize method" className="justify-self-start">
           {([["slices", "Slices"], ["warp", "Warp Markers"]] as const).map(([id, label]) => (
             <button key={id} type="button" role="radio" aria-checked={v.method === id} id={`quantize-${id}`}
@@ -73,38 +73,38 @@ function QuantizeBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof
         </Seg>
       </div>
       <div className={row}>
-        <span className="text-text2 text-sm">Find Hits In</span>
+        <span className="text-fg-2 text-sm">Find Hits In</span>
         <Select id="quantize-lead" label="Find hits in" value={v.lead ?? ""} small
           options={[{ id: "", label: info.tracks.length === 1 ? info.tracks[0].name : "All Tracks" }, ...(info.tracks.length > 1 ? info.tracks.map((t) => ({ id: t.id, label: t.name })) : [])]}
           onChange={(id) => setV({ ...v, lead: id || null })} />
       </div>
       <div className={row}>
-        <span className="text-text2 text-sm">Grid</span>
+        <span className="text-fg-2 text-sm">Grid</span>
         <Select id="quantize-grid" label="Grid" value={String(v.grid)} small options={GRIDS} onChange={(id) => setV({ ...v, grid: Number(id) })} />
       </div>
       <div className={row}>
-        <span className="text-text2 text-sm">Strength</span>
+        <span className="text-fg-2 text-sm">Strength</span>
         {pct("quantize-strength", "Strength, percent", v.strength, (n) => setV((x) => ({ ...x, strength: n })))}
       </div>
       <div className={row}>
-        <span className="text-text2 text-sm">Swing</span>
+        <span className="text-fg-2 text-sm">Swing</span>
         {pct("quantize-swing", "Swing, percent", v.swing, (n) => setV((x) => ({ ...x, swing: n })))}
       </div>
       <div className={row}>
-        <span className="text-text2 text-sm">Sensitivity</span>
+        <span className="text-fg-2 text-sm">Sensitivity</span>
         {pct("quantize-sensitivity", "Sensitivity, percent", v.sensitivity, (n) => setV((x) => ({ ...x, sensitivity: n })))}
       </div>
       <div className={row}>
         <Checkbox id="quantize-fill" isSelected={slices && v.fill} isDisabled={!slices} onChange={(fill) => setV({ ...v, fill })}>Fill Gaps</Checkbox>
-        <span className="flex items-center gap-1.5 text-sm text-text2">
+        <span className="flex items-center gap-1.5 text-sm text-fg-2">
           Crossfade
           <ScrubField id="quantize-xfade" label="Crossfade length, ms" value={v.xfadeMs} digits={0} min={0} max={50} step={1} fine={1} disabled={!slices || !v.fill}
             onSet={(n) => setV((x) => ({ ...x, xfadeMs: n }))}
-            className="w-[44px] h-ctl-sm bg-lane border-0 rounded-2 px-2 text-sm text-text shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40" />
+            className="w-[44px] h-ctl-sm bg-page border-0 rounded-2 px-2 text-sm text-fg shadow-[inset_0_0_0_1px_var(--color-fill-2)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40" />
           ms
         </span>
       </div>
-      <p className="m-0 text-text2 text-xs leading-[1.45]">
+      <p className="m-0 text-fg-2 text-xs leading-[1.45]">
         {slices
           ? "Cuts every selected track at the same hits and moves the pieces onto the grid, so tracks recorded together stay in phase. Fill Gaps starts each piece earlier in its audio and crossfades the cut."
           : "Puts a warp marker at each hit on every selected track and moves it onto the grid. The clips stretch between the markers; nothing is cut."}
@@ -114,7 +114,7 @@ function QuantizeBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof
         {count}{byHand && ` By hand: ${byHand}. `}
         {edited > 0 && <Button id="quantize-reset-hits" className="inline p-0 border-0 bg-transparent text-accent text-sm cursor-default outline-none" onPress={() => quantize.clearEdits()}>Reset Hits</Button>}
       </p>
-      {error && <p role="alert" className="m-0 text-red text-sm">{error}</p>}
+      {error && <p role="alert" className="m-0 text-danger text-sm">{error}</p>}
       <div className="flex justify-end gap-2 mt-1">
         <Push data-cancel onPress={() => quantize.close()}>Cancel</Push>
         <Push id="quantize-separate" onPress={() => { const r = quantize.separate(v); if (!r.ok) setError(r.text); }}>Separate</Push>

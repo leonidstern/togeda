@@ -17,10 +17,10 @@ const STORE = "togeda.collections";
 /** The account keeps them in its sign-in token: plenty for collections, small enough not to weigh on every request. */
 export const MAX_MEMBERS = 100;
 export const COLLECTIONS = [
-  { color: "var(--color-red)", name: "Favorites" },
-  { color: "var(--color-orange)", name: "Orange" },
-  { color: "var(--color-yellow)", name: "Yellow" },
-  { color: "var(--color-green)", name: "Green" },
+  { color: "var(--color-danger)", name: "Favorites" },
+  { color: "var(--color-track-0)", name: "Orange" },
+  { color: "var(--color-warning)", name: "Yellow" },
+  { color: "var(--color-level)", name: "Green" },
   { color: "var(--color-accent)", name: "Blue" },
 ] as const;
 

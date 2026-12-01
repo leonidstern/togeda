@@ -1,0 +1,46 @@
+name: Video spike
+
+# Manual only. Builds editor/video on a Mac, decodes a generated movie with the AVFoundation source and prints decode
+# ms per frame. Runs on Leo's Mac Studio runner while the repo variable CI_RUNNER is `togeda-mac`, else on GitHub's.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  decode:
+    runs-on: ${{ vars.CI_RUNNER || 'macos-14' }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: editor/video
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          command -v rustup >/dev/null || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          . "$HOME/.cargo/env" 2>/dev/null || true
+          rustup show active-toolchain
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            editor/video/target
+          key: video-spike-${{ runner.os }}-${{ hashFiles('editor/video/Cargo.lock') }}
+      - name: Make a test movie
+        run: |
+          mkdir -p "$RUNNER_TEMP/video"
+          if ! command -v ffmpeg >/dev/null; then brew install ffmpeg; fi
+          # 29.97 fps, 1280x720, a keyframe every 30 frames (like delivery files), start timecode 01:00:00;00 drop frame.
+          ffmpeg -y -loglevel error -f lavfi -i "testsrc2=size=1280x720:rate=30000/1001:duration=20" \
+            -c:v libx264 -pix_fmt yuv420p -g 30 -timecode "01:00:00;00" "$RUNNER_TEMP/video/test.mov"
+          ls -l "$RUNNER_TEMP/video/test.mov"
+      - name: Unit tests (fake source and cache)
+        run: . "$HOME/.cargo/env" 2>/dev/null || true; cargo test --release
+      - name: Decode with AVFoundation
+        run: |
+          . "$HOME/.cargo/env" 2>/dev/null || true
+          cargo run --release --example decode_bench -- "$RUNNER_TEMP/video/test.mov" | tee "$RUNNER_TEMP/video/bench.txt"
+          # The movie starts at 01:00:00;00 and is 29.97 fps drop frame: the file's own timecode track must say so.
+          grep -q "starts at 01:00:00;00" "$RUNNER_TEMP/video/bench.txt" || { echo "::warning::start timecode not read as 01:00:00;00"; }

@@ -16,8 +16,13 @@ pub struct LaunchPiece {
     #[serde(default)] pub gain_db: f64,
     /// Written as the clip's creation stamp (engine.ts passes `order`).
     #[serde(default)] pub order: f64,
-    /// Warped (and MIDI) pieces aren't ported: they are listed in `Built::gaps`.
+    /// Warped audio pieces aren't ported: they are listed in `Built::gaps`.
     #[serde(default)] pub warped: bool,
+    /// A launched MIDI clip's pass (engine.ts `p.notes`): its notes as if a MIDI clip sat on the timeline from
+    /// the piece's start, from source tick `src_tick`; `notes` are the pass's notes in source ticks (loop expanded).
+    #[serde(default)] pub midi: bool,
+    #[serde(default)] pub src_tick: f64,
+    #[serde(default)] pub notes: Vec<crate::input::NoteIn>,
 }
 
 /// Frames of the arrangement clip [start, start + length) left after a cut `(from, to)` on its track.

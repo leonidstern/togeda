@@ -75,15 +75,15 @@ impl Render for SettingsSheet {
         });
         let lw = 110.0;
         sheet::sheet("Project Settings", 440.0,
-            div().flex().flex_col().gap(px(10.))
-                .child(sheet::field_row("Start Timecode", lw, div().w(px(180.)).child(self.text.clone()), None))
+            div().flex().flex_col().gap(theme::sp(2.5))
+                .child(sheet::field_row("Start Timecode", lw, div().w(theme::sp(45.)).child(self.text.clone()), None))
                 .child(sheet::field_row("Frame Rate", lw,
                     if from_picture { div().text_size(px(theme::T_BASE)).child(rate_label(self.rate)).into_any_element() } else { sel.into_any_element() }, None))
-                .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2)).child(format!("{}Dropped WAVs with a time stamp land at the time they were recorded, Spot to Original Time Stamp puts clips back there, and every WAV you export or save carries its time from here, for Pro Tools and other DAWs.",
+                .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(format!("{}Dropped WAVs with a time stamp land at the time they were recorded, Spot to Original Time Stamp puts clips back there, and every WAV you export or save carries its time from here, for Pro Tools and other DAWs.",
                     if from_picture { "The picture sets the timecode at the project's start. Spot Video in the picture track's menu moves it. " }
                     else { "The timecode at the project's start, as Pro Tools' Session Start (often 01:00:00:00 for picture). " })))
-                .when_some(self.error.clone(), |d, e| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::RED)).child(e)))
-                .child(div().flex().justify_end().gap(px(8.))
+                .when_some(self.error.clone(), |d, e| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::DANGER)).child(e)))
+                .child(div().flex().justify_end().gap(theme::sp(2.))
                     .when(!self.read_only, |d| d.child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close)))))
                     .child(Push::new("ok", if self.read_only { "Done" } else { "Save" }).tone(Tone::Main).on_click(cx.listener(|this, _, _, cx| this.save(cx))))),
         )

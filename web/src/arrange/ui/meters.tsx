@@ -77,7 +77,7 @@ const token = (name: string) => getComputedStyle(document.documentElement).getPr
 export function IoMeter({ bridge, track, slot }: { bridge: BridgeClient; track: string; slot: string }) {
   const inRef = useRef<HTMLCanvasElement>(null), outRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    const c = { bg: token("--color-lane"), ok: token("--color-green"), warn: token("--color-yellow"), over: token("--color-red") };
+    const c = { bg: token("--color-page"), ok: token("--color-level"), warn: token("--color-warning"), over: token("--color-danger") };
     let i = FLOOR - 1, o = FLOOR - 1, drawn = "";
     return onFrame((dt) => {
       const l = bridge.levelNow(track, slot);
@@ -91,7 +91,7 @@ export function IoMeter({ bridge, track, slot }: { bridge: BridgeClient; track: 
     });
   }, [bridge, track, slot]);
   return (
-    <div className="fx-io w-[9px] flex-none flex gap-px py-1.5 pr-[3px]" role="img" aria-label="Levels in and out" data-fx-io={slot}>
+    <div className="fx-io w-[9px] flex-none flex gap-px py-1.5 pr-0.5" role="img" aria-label="Levels in and out" data-fx-io={slot}>
       <canvas ref={inRef} className="block w-[3px] h-full" />
       <canvas ref={outRef} className="block w-[3px] h-full" />
     </div>

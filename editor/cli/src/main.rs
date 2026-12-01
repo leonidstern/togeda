@@ -2,9 +2,12 @@
 //! Same words, flags and `--json` shapes as web/scripts/headless/togeda.ts; see README.md for what is not ported.
 mod args;
 mod comments;
+mod export;
 mod hist;
 mod json;
 mod ops;
+mod ops2;
+mod ops3;
 mod project;
 mod util;
 mod view;
@@ -53,7 +56,8 @@ const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [-
 
 fn help_lines() -> Vec<String> {
     let mut l = vec![NEW_LINE.to_string()];
-    l.extend(OPS.iter().filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
+    l.extend(OPS.iter().chain(ops2::OPS2.iter()).chain(ops3::OPS3.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
+    l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
     l.push("togeda color <project> <track> <0-11>   a track's color by index (Rust CLI only)".into());
     l.extend([
         String::new(),
@@ -113,7 +117,6 @@ fn genesis(doc: &loro::LoroDoc, name: &str) -> Result<()> {
 
 fn new_project(a: &Args, agent: &str) -> Result<String> {
     use togeda_project::edit::{Editor, Env};
-    if a.has("from") { bail!("new --from <project> (a template) isn't ported to the Rust CLI yet"); }
     let dir = resolve(a.pos.first().map_or("", |s| s));
     let name = a.str("name").unwrap_or_else(|| basename(&dir));
     if dir.is_dir() && std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().ends_with(".togeda")) { bail!("{} already has a project", dir.display()); }
@@ -124,6 +127,29 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
     let file = dir.join(format!("{}.togeda", basename(&dir)));
     let ed = Editor::new(doc, None, "agent", Env::real());
     let mut o = Open { file, dir: dir.clone(), own: dir, ed, project: uuid(), name: name.clone(), plugins: Default::default(), versions: vec![], read: None, agent: agent.into(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false };
+    // --from <project>: a template: its tracks, returns, groups, faders, pans, routing, Main's level, tempo and
+    // signature; no clips, audio or automation. --sections brings its sections too.
+    if let Some(from) = a.flags.get("from") {
+        let from = from.clone().unwrap_or_else(|| "true".into());
+        let src = open(&from)?;
+        let sg = src.ed.song();
+        let busy = |t: &togeda_project::types::Track| !t.fx.is_empty() || !t.racks.is_empty();
+        if sg.returns.iter().any(busy) || sg.main.as_ref().is_some_and(busy) { bail!("new --from: a template with plug-ins isn't ported to the Rust CLI yet"); }
+        o.ed.set_tempo(sg.bpm, 0.0);
+        if (sg.sig.0, sg.sig.1) != (4, 4) { o.ed.set_sig(sg.sig.0 as u32, sg.sig.1 as u32); }
+        if !sg.tracks.is_empty() { let ids: Vec<String> = o.ed.song().tracks.iter().map(|t| t.id.clone()).collect(); for id in ids { o.ed.delete_track(&id); } }
+        for r in &sg.returns {
+            let Some(id) = o.ed.add_return(&r.name) else { continue };
+            o.ed.set_track(&id, togeda_project::edit::TrackFields { volume_db: Some(r.volume_db), pan: Some(r.pan), mute: Some(r.mute), color: Some(r.color), ..Default::default() });
+        }
+        if !sg.tracks.is_empty() { o.ed.copy_template_tracks(&src.ed)?; }
+        let files: Vec<String> = o.ed.song().files.iter().filter(|f| !f.deleted).map(|f| f.hash.clone()).collect();
+        if !files.is_empty() { o.ed.delete_files(&files); }
+        if let Some(m) = &sg.main { o.ed.set_master_volume(m.volume_db); }
+        if a.has("sections") { for k in &sg.markers { o.ed.add_marker(k.tick, &k.name); } }
+        o.plugins = src.plugins.clone();
+        o.ed.commit();
+    }
     // Made by an agent: until a person edits it, the agents' runs on it are one edit in Comments.
     o.ed.doc.get_map("meta").insert("madeBy", agent)?;
     // (togeda.ts records no commit times for `new`, so neither does this.)
@@ -165,8 +191,15 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     };
     if cmd == "help" { return Ok(help(&rest)); }
     if cmd == "new" { return new_project(&Args::parse(&rest), &agent); }
+    if cmd == "__dump" {
+        // Hidden, for parity/run.mjs: the project's documents as Loro holds them (song and comments), as JSON.
+        let o = open(rest.first().map_or("", |x| x))?;
+        let v = serde_json::json!({ "song": serde_json::to_value(o.ed.doc.get_deep_value())?, "comments": o.ed.comments.as_ref().map(|c| serde_json::to_value(c.get_deep_value())).transpose()? });
+        return Ok(v.to_string());
+    }
+    if cmd == "batch" { return batch(&rest, &agent, as_json, dry, &wrap); }
     let Some(op) = find_op(&cmd) else {
-        if ["alt", "fold", "batch", "guide", "schema", "agent-brief", "similar", "sounds", "listen", "taste", "music", "picture", "plugins", "patterns", "library", "watch", "tui", "serve", "bounce", "fx", "process", "warm", "auto", "warp", "send", "scene", "score", "plan", "words", "check", "kit", "loop", "comment", "reply", "gain", "fade", "notes", "midi"].contains(&cmd.as_str()) {
+        if ["alt", "fold", "guide", "schema", "agent-brief", "similar", "sounds", "listen", "taste", "music", "picture", "plugins", "patterns", "library", "watch", "tui", "serve", "bounce", "fx", "process", "warm", "auto", "warp", "send", "score", "plan", "words", "check", "kit", "loop"].contains(&cmd.as_str()) {
             bail!("togeda {cmd} isn't ported to the Rust CLI yet (see editor/cli/README.md)");
         }
         bail!("no command \"{cmd}\": togeda help");
@@ -201,6 +234,81 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     }
     if as_json && cmd == "info" { let sg = o.ed.song(); return Ok(wrap(data(&o, &sg), chg.as_ref())); }
     Ok(if !as_json && !dry { r.plain() } else { wrap(r.to_j(), chg.as_ref()) })
+}
+
+/// `words()` of togeda.ts: a line split like a shell does (quotes, backslashes).
+fn words(line: &str) -> Vec<String> {
+    let (mut out, mut cur, mut q, mut any) = (Vec::new(), String::new(), None::<char>, false);
+    let c: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < c.len() {
+        let ch = c[i];
+        if let Some(qc) = q {
+            if ch == qc { q = None; } else if ch == '\\' && qc == '"' && i + 1 < c.len() { i += 1; cur.push(c[i]); } else { cur.push(ch); }
+            i += 1; continue;
+        }
+        if ch == '"' || ch == '\'' { q = Some(ch); any = true; i += 1; continue; }
+        if ch == '\\' && i + 1 < c.len() { i += 1; cur.push(c[i]); any = true; i += 1; continue; }
+        if ch.is_whitespace() { if !cur.is_empty() || any { out.push(std::mem::take(&mut cur)); } any = false; i += 1; continue; }
+        cur.push(ch); i += 1;
+    }
+    if !cur.is_empty() || any { out.push(cur); }
+    out
+}
+
+/// togeda batch <project> [<file> | - | --lines '<line>\n<line>']: many commands, one open and one save.
+fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, wrap: &dyn Fn(J, Option<&Vec<Change>>) -> String) -> Result<String> {
+    use std::io::Read;
+    let mut a = Args::parse(rest);
+    if a.pos.is_empty() { bail!("usage: togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']"); }
+    let path = a.pos.remove(0);
+    let from = if a.pos.is_empty() { "-".to_string() } else { a.pos.remove(0) };
+    let lines_flag = a.flags.get("lines").and_then(|v| v.clone());
+    let body = match &lines_flag {
+        Some(l) => l.clone(),
+        None if from == "-" => { let mut t = String::new(); std::io::stdin().read_to_string(&mut t)?; t }
+        None => std::fs::read_to_string(resolve(&from))?,
+    };
+    let body = if lines_flag.is_some() { body.replace("\\n", "\n") } else { body };
+    let lines: Vec<String> = body.split('\n').map(|l| l.trim().to_string()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    let file = song_file_of(&path)?;
+    let _run = run_lock(&file)?;
+    let mut o = open(&path)?;
+    o.agent = agent.to_string();
+    o.what = if lines.len() == 1 { lines[0].clone() } else { format!("batch of {}", lines.len()) };
+    let said: Vec<String> = lines.iter().map(|l| { let w = words(l); what_of(w.first().map_or("", |x| x), w.get(1..).unwrap_or(&[])) }).collect();
+    let all = if said.len() == 1 { said[0].clone() } else {
+        let mut full = format!("batch of {}: {}", said.len(), said.join("; "));
+        if full.encode_utf16().count() > NAME_MAX {
+            let mut k = said.len();
+            while k > 1 && format!("batch of {}: {}; …", said.len(), said[..k].join("; ")).encode_utf16().count() > NAME_MAX { k -= 1; }
+            full = format!("batch of {}: {}; …", said.len(), said[..k].join("; "));
+        }
+        full
+    };
+    o.ed.doc.set_record_timestamp(true);
+    let t = std::env::var("TOGEDA_THREAD").ok().filter(|t| !t.is_empty() && t.len() <= 64 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+    let re = t.map_or(String::new(), |t| format!(" (re: comment {t})"));
+    let keep = (NAME_MAX + 50).saturating_sub(re.len());
+    let msg = format!("{}{re}", format!("{agent}: {all}").chars().take(keep).collect::<String>());
+    let _names = o.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&msg); true }));
+    o.ed.doc.commit();
+    let before = o.ed.doc.oplog_vv();
+    let look = if dry || as_json { let sg = o.ed.song(); Some(data(&o, &sg)) } else { None };
+    let mut results: Vec<String> = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let w = words(line);
+        let c = w.first().cloned().unwrap_or_default();
+        let op2 = if c == "batch" { None } else { find_op(&c) };
+        let Some(op2) = op2 else { bail!("line {}: no command \"{c}\" (nothing saved)", i + 1) };
+        let args = Args::parse(&w[1..]);
+        match (op2.run)(&mut o, &args) { Ok(r) => results.push(r.plain()), Err(e) => bail!("line {} ({line}): {e:#} (nothing saved)", i + 1) }
+    }
+    o.ed.doc.commit();
+    let chg = match &look { Some(l) => { let sg = o.ed.song(); Some(changes(l, &data(&o, &sg))) } None => None };
+    if dry { return Ok(wrap(arr(results.into_iter().map(J::Str).collect()), chg.as_ref())); }
+    if o.ed.doc.oplog_vv() != before { save(&mut o)?; }
+    Ok(if as_json { wrap(arr(results.into_iter().map(J::Str).collect()), chg.as_ref()) } else { results.join("\n") })
 }
 
 impl Out {

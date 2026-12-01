@@ -1,0 +1,83 @@
+# Design system
+
+One look for Togeda everywhere: the web app (`web/src`) and the native Mac editor in Rust and GPUI (`editor/app`).
+These are Leo's rules (2026-10-27 to 2026-12-01, CLAUDE.md "UI rules"); this page is the short form every screen
+follows, and `node .github/ds-check.mjs` (run in CI's `changes` job) fails a change that leaves it.
+
+## Where the values live
+
+| | Web | Native editor (GPUI) |
+| --- | --- | --- |
+| Tokens | `design/tokens.json`, written into `web/src/theme.css` (`@theme`), read by the canvas through `palette.ts` and `ui/sizes.ts` | `editor/app/src/kit/theme.rs`, one for one with theme.css |
+| Controls | `web/src/ui/kit.tsx` (Push, Tool, ToolToggle, Seg, Select, Checkbox, Radio, Sheet, menus, Avatar) and `ui/Icon.tsx` | `editor/app/src/kit/` (Push, Tool, Seg, Select, Checkbox, Menu, TextField, ListRow, GroupRow, sheet, knob, meter, M/S toggles) |
+| Track colors | `--color-track-*` | `project::PALETTE` (re-exported as `theme::TRACK`) |
+
+`design/tokens.json` is the source: the only place a token's value is written. Primitives are its raw values; the
+names are semantic (what a value is for). `design/rename-tokens.mjs` moves a branch from before the rename (2026-12-01)
+to the new names. `node design/tokens.mjs` writes the
+token block of theme.css and of theme.rs from it (between the `tokens.json: begin` and `end` lines); the check fails
+when either block was edited by hand, and still compares every color, size, corner and height of the two.
+
+## The rules
+
+1. **Tokens only.** No color, size, corner or shadow written as a number in a screen. Web: Tailwind utilities from
+   the theme (`bg-fill-2`, `text-fg-2`, `h-ctl`, `rounded-2`) or `var(--color-…)`. GPUI: `theme::c(theme::FILL_2)`,
+   `px(theme::H_CTL)`, `px(theme::T_SM)`, and spacing as `theme::sp(steps)` (Tailwind's 4 px step: `sp(2.)` is the
+   web's `p-2`, 8 px). Spacing stays on the 2 px grid: Tailwind steps on the web (`p-1.5`, `gap-px` for a 1 px
+   hairline), never `p-[6px]`; `sp()` in steps of 0.5 (Leo 2026-12-01). A size used in one place (the picture
+   track's 104 px) is a number there, not a token. Raw `px(…)` numbers belong only inside `kit/`, where the controls are drawn.
+2. **Controls from the kit.** A screen builds with the kit's controls; a control the kit lacks is added to the kit
+   (both kits when it exists on both), never drawn inline in a screen. No native browser controls (`<select>`,
+   visible checkboxes or radios, `<progress>`), no browser right-click menu.
+3. **Hard and soft surfaces, few colors** (Leo 2026-12-01). Hard surfaces are solid: `page`, `float` (menus,
+   pop-ups, sheets) and `edge` (black lines). Everything in the flow is soft, white at an opacity over what it sits
+   on: `fill-1` to `fill-4` (4, 8, 12, 20 %), `sunk` (black 20 %), text `fg`, `fg-2`, `fg-3` (88, 60, 36 %). So a part
+   one level deeper comes out a step lighter by itself. A part drawn over other content (the canvas, absolute or
+   pinned rows, GPUI painting) uses the solid twins (`fill-1-solid` …): soft there would let what's under it through.
+   Blue (`accent`) means on or selected, nothing else. `level` (green) for meters, `warning` (amber) for problems and
+   the squash meter, `danger` (red) for problems and End/Leave/Stop Hosting on Session. A track's color on its own
+   things; people take the track colors by their color index (no palette of their own). Leo's track palette stays:
+   Apple's system colors were rejected.
+4. **Square and compact, like Ableton Live.** Corners 1 px for small parts (20 px tall and under) and 2 px for
+   controls, menus, sheets, cards and clips; round only avatars, dots and radios (`theme::round(d)` in GPUI). Control
+   heights from the tokens: 18, 22, 28, 32; segments 24; bars 40; toolbar 52; ruler and the bars level with it 56;
+   timeline rows 64.
+5. **Type.** One font: SF Pro Display at every size (Leo 2026-12-01, "i like display more"), where it is installed
+   (Apple's SF Pro download); otherwise the Mac's system font (SF Pro, which macOS draws as SF Pro Text below 20 px),
+   and Inter off Apple devices and on the web's timeline canvas (bundled on both). The web's `--font-sans` and the
+   native `theme::font_family()` pick the same; never name another font. Six sizes: 10, 11, 12, 13 (body), 15
+   (titles), 22. Line height 1.35 (GPUI's own default, 1.618, is too loose: the root sets `theme::LEADING`). Regular
+   (400) and Medium (500) only, never Semibold or Bold.
+6. **Lines.** Edges, icons (`svg.icon.stroke`) and drop marks are 1 px; the accent outline round a selected Session
+   slot is 1.5 px. One knob drawing everywhere (the plug-in knob).
+7. **Full text, nothing on hover only.** Labels show their whole text; long names wrap to two lines between words
+   instead of "…" and a tooltip. Tooltips may exist as extras; the info bar says what is under the pointer.
+8. **Words.** Main (never Master) for the main output, project (never song) for what you open and share, the app is
+   Togeda (never Togeda Bridge), Output and Input for routing, US spelling (Color, Quantize, canceled), Mac key
+   names (Cmd, Option, Shift, Control). Session's Live and Intervals modes on the Session app.
+9. **Shadows.** Two: `pop` (menus, pop-ups) and `sheet`; a chosen segment has none, it is lighter. GPUI:
+   `theme::shadow_pop()` and `shadow_sheet()`, never GPUI's `shadow_lg()` presets.
+10. **One for one.** A GPUI screen ported from the web keeps the web's sizes, words and order; where it differs on
+    purpose, a comment says why. The two editors are checked side by side when a screen lands.
+
+## The check
+
+`node .github/ds-check.mjs` reads the files (no build, about a second) and fails on:
+
+- GPUI (`editor/app/src`): a `0xRRGGBB` color or `rgb(…)` outside `theme.rs`; `px(<number>)` outside `kit/`;
+  `theme::sp()` off whole pixels; a font named anywhere but `theme::font_family()`; a font weight other than NORMAL or MEDIUM; a corner that isn't `R1`, `R2` or
+  `round()`; GPUI's presets (`rounded_md()`, `shadow_lg()`, `text_sm()`, `p_2()`, `gap_4()`); "Master",
+  "Togeda Bridge" or British spellings in a string.
+- Web (`web/src`, except the dev pages): Semibold or Bold; corners over 2 px (`rounded-lg`, `rounded-[4px]`,
+  `border-radius: 4px`); a hex color in a class (`bg-[#123456]`) or in a string in .ts/.tsx; `<select>` or
+  `<progress>`.
+- Tokens: a token block in theme.css or theme.rs that differs from design/tokens.json, and any GPUI color, size,
+  corner, height, person or track color that differs from theme.css.
+
+A line that has to break a rule says why on the same line with `ds-ok: <reason>` (a window's first size, a Google
+logo's own colors), or on the line before with `ds-ok-next: <reason>` where a comment can't go. Keep these rare: a
+second use of the same value is a token.
+
+What the check can't see, a person checks on screenshots: spacing that reads differently from the web, truncated
+text, wrong words in sentences, hover-only parts. Editor screenshots: `cargo run --bin panels` (PANELS.md) and the
+web's `web/scripts/guide-shots.mjs`.

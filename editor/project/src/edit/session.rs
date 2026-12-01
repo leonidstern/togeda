@@ -1,7 +1,6 @@
 //! Session View writes (web/src/arrange/session.ts `Session`): scenes are the root MovableList `scenes` with their
 //! names in the root map `sceneData`; a Session clip is a clip of kind "session" whose span names a track and a
-//! scene (`{t, sc, o, n}`). Each call is one commit, so one undo step inside a `tx`. Not here yet: Scenes from
-//! Sections and Session clips to the timeline (`fromSections`, `toArrangement`), `settle` (CD-35).
+//! scene (`{t, sc, o, n}`). Each call is one commit, so one undo step inside a `tx`. Not here yet: `settle` (CD-35).
 use super::*;
 use crate::tempo::{ticks_per_bar, PPQ};
 use loro::{LoroMovableList, LoroValue};
@@ -118,16 +117,16 @@ impl Editor {
 
     // ---------- clips ----------
 
-    fn slot_raw(&mut self, track: &str, scene: &str, frames: f64, name: &str, blob: Option<&str>, offset: f64) -> String {
+    fn slot_raw(&mut self, track: &str, scene: &str, frames: f64, name: &str, blob: Option<&str>, offset: f64, gain_db: f64) -> String {
         let id = self.new_id();
         let m = self.doc.get_map("clips").insert_container(&id, LoroMap::new()).unwrap();
         m.insert("kind", "session").unwrap();
         m.insert("span", sspan(track, scene, offset, frames)).unwrap();
         m.insert("name", cut(name).as_str()).unwrap();
         match blob { Some(b) => m.insert("blob", b).unwrap(), None => m.insert("blob", LoroValue::Null).unwrap() }
-        m.insert("gainDb", LoroValue::I64(0)).unwrap();
+        m.insert("gainDb", lnum(gain_db)).unwrap();
         m.insert("by", self.user.as_str()).unwrap();
-        let ct = self.next_ct();
+        let ct = self.next_slot_ct();
         m.insert("ct", lnum(ct)).unwrap();
         m.insert("deleted", LoroValue::Null).unwrap();
         id
@@ -135,7 +134,7 @@ impl Editor {
     /// An audio clip in a slot of an audio track (never a MIDI track). Returns its id, or None when refused.
     pub fn add_slot_clip(&mut self, c: NewSlotClip, commit: bool) -> Option<String> {
         if self.shut(&c.track) || !self.slot_fits(false, &c.track) { return None; }
-        let id = self.slot_raw(&c.track, &c.scene, c.frames, &c.name, c.blob.as_deref(), c.offset);
+        let id = self.slot_raw(&c.track, &c.scene, c.frames, &c.name, c.blob.as_deref(), c.offset, c.gain_db);
         let m = self.clip(&id)?;
         if let Some(ch) = c.ch { m.insert("ch", LoroValue::I64(ch)).unwrap(); }
         if !c.r#loop { m.insert("loop", false).unwrap(); }
@@ -143,7 +142,6 @@ impl Editor {
         if let Some(wb) = c.wb.filter(|b| *b != 0.0) { m.insert("wb", lnum(wb)).unwrap(); }
         for w in &c.wm { m.insert(&format!("wm:{}", w.f), lnum(w.b)).unwrap(); }
         if c.lq != "global" && LAUNCH_Q.contains(&c.lq.as_str()) { m.insert("lq", c.lq.as_str()).unwrap(); }
-        m.insert("gainDb", lnum(c.gain_db)).unwrap();
         let warped = c.warp.as_ref().is_some_and(|w| w.on).then_some(c.wb).flatten();
         let len = c.len.filter(|l| *l > 0.0).unwrap_or_else(|| self.loop_length(c.frames, warped));
         m.insert("len", lnum(js_round(len))).unwrap();
@@ -153,9 +151,8 @@ impl Editor {
     /// A copy of Session clip `c` in another slot, as it is (audio, or MIDI with its notes and loop).
     fn copy_slot(&mut self, c: &SessionClip, track: &str, scene: &str) -> Option<String> {
         if !self.slot_fits(c.midi, track) { return None; }
-        let id = self.slot_raw(track, scene, c.n, &c.name, c.blob.as_deref(), c.o);
+        let id = self.slot_raw(track, scene, c.n, &c.name, c.blob.as_deref(), c.o, c.gain_db);
         let m = self.clip(&id)?;
-        m.insert("gainDb", lnum(c.gain_db)).unwrap();
         if let Some(ch) = c.ch { m.insert("ch", LoroValue::I64(ch)).unwrap(); }
         if !c.r#loop { m.insert("loop", false).unwrap(); }
         if c.lq != "global" { m.insert("lq", c.lq.as_str()).unwrap(); }
@@ -195,6 +192,34 @@ impl Editor {
         self.commit();
         Some(out)
     }
+    /// Files dropped on a slot (sessionActions.ts placeItems): each goes into the slot, then the slots below on the
+    /// same track (Live), adding scenes as needed; a clip already there is replaced. `items`: (hash, frames, name).
+    /// The files join Project Audio. Returns the new clips (none on a MIDI or protected track).
+    pub fn place_files(&mut self, track: &str, scene: Option<&str>, items: &[(String, f64, String)]) -> Vec<String> {
+        let mut out = vec![];
+        if items.is_empty() || self.shut(track) || !self.slot_fits(false, track) { return out; }
+        let mut order: Vec<String> = self.song().session.scenes.iter().map(|s| s.id.clone()).collect();
+        let mut at = scene.and_then(|s| order.iter().position(|x| x == s)).unwrap_or(order.len());
+        for (hash, frames, name) in items {
+            if *frames <= 0.0 { continue; }
+            self.add_file(hash, name, *frames, None, false);
+            let sc = match order.get(at) { Some(s) => s.clone(), None => { let id = self.add_scene("", Some(order.len()), false); order.push(id.clone()); id } };
+            if let Some(t) = self.slot_at(track, &sc) { self.delete_slot_clips(&[t.id], false); }
+            if let Some(id) = self.add_slot_clip(NewSlotClip::audio(track, &sc, hash, *frames, name), false) { out.push(id); }
+            at += 1;
+        }
+        self.commit();
+        out
+    }
+    /// Duplicate to Slot Below (sessionActions.ts duplicateDown): a copy in the next scene's slot, adding a scene at
+    /// the end when the clip is in the last one. Returns the copy.
+    pub fn duplicate_slot_down(&mut self, id: &str) -> Option<String> {
+        let c = self.slot_clip(id)?;
+        let order: Vec<String> = self.song().session.scenes.iter().map(|s| s.id.clone()).collect();
+        let i = order.iter().position(|s| *s == c.scene)?;
+        let next = match order.get(i + 1) { Some(s) => s.clone(), None => self.add_scene("", Some(order.len()), false) };
+        self.place_slot(id, &c.track, &next, true)
+    }
     /// Soft deletes (CD-24); clips on protected tracks stay.
     pub fn delete_slot_clips(&mut self, ids: &[String], commit: bool) {
         let clips = self.song().session.clips.clone();
@@ -217,4 +242,155 @@ impl Editor {
         if let Some(n) = f.name { m.insert("name", cut(&n).as_str()).unwrap(); }
         self.commit();
     }
+
+    // ---------- scenes from the timeline, clips to it ----------
+
+    /// A MIDI clip in a slot of a MIDI track, with whole notes (chance, ops and locks kept). Returns its id.
+    fn add_midi_slot(&mut self, track: &str, scene: &str, ticks: f64, name: &str, notes: &[Note], len: f64) -> Option<String> {
+        if self.shut(track) || !self.slot_fits(true, track) || !(ticks > 0.0) { return None; }
+        let fpt = midi_fpt(self.song().rate);
+        let id = self.slot_raw(track, scene, (ticks * fpt).round().max(1.0), name, None, 0.0, 0.0);
+        let m = self.clip(&id)?;
+        m.insert("midi", true).unwrap();
+        m.insert("warp", llist(vec![LoroValue::Bool(true), LoroValue::from("repitch"), LoroValue::I64(0), LoroValue::Bool(false)])).unwrap();
+        m.insert("wb", LoroValue::I64(120)).unwrap();
+        for n in notes.iter().take(NOTES_MAX) { let nid = self.new_id(); m.insert(&format!("n:{nid}"), super::clips::note_value(n)).unwrap(); }
+        m.insert("len", lnum(js_round(len))).unwrap();
+        Some(id)
+    }
+
+    /// Scenes from Sections (session.ts fromSections): a scene per section, named after it, with each track's clip
+    /// that plays longest there (the comp's take on a track with takes; MIDI clips with the notes heard there) cut to
+    /// the section; the loop is the section's length. Returns how many scenes it made. One commit.
+    pub fn scenes_from_sections(&mut self) -> usize {
+        let song = self.song();
+        let end = song.clips.iter().map(|c| c.end_tick).fold(0.0, f64::max);
+        let mut made = 0;
+        for sec in &song.sections {
+            let (s0, e0) = (sec.start, sec.end.unwrap_or(f64::INFINITY).min(end));
+            if e0 <= s0 { continue; }
+            let name = if sec.key == "all" { "Whole Project" } else { sec.name.as_str() };
+            let scene = self.add_scene(name, None, false);
+            made += 1;
+            for t in &song.tracks {
+                if !holds_clips(Some(t)) { continue; }
+                // What plays on this track in the section: the comp's pieces with takes, else its own clips.
+                let parts: Vec<(&Clip, f64, f64)> = if t.lanes.is_empty() {
+                    song.clips.iter().filter(|c| c.span.t == t.id && c.lane.as_deref().is_none_or(str::is_empty))
+                        .map(|c| (c, s0.max(c.span.s), e0.min(c.end_tick))).collect()
+                } else {
+                    // A plan piece with lane "" plays no take (model.ts compPieces matches lanes exactly).
+                    let mut v: Vec<(&Clip, f64, f64)> = Self::comp_plan(&song, t).into_iter().flat_map(|(ps, pe, lane)| {
+                        song.clips.iter().filter(move |c| c.span.t == t.id && c.lane.as_deref() == Some(lane.as_str()))
+                            .map(move |c| (c, ps.max(c.span.s).max(s0), pe.min(c.end_tick).min(e0)))
+                    }).collect();
+                    v.sort_by(|a, b| a.1.total_cmp(&b.1));
+                    v
+                };
+                // The longest; on a tie the first (a stable sort in the page).
+                let mut best: Option<(&Clip, f64, f64)> = None;
+                for &p in parts.iter().filter(|p| p.2 > p.1) { if best.is_none_or(|b| p.2 - p.1 > b.2 - b.1) { best = Some(p); } }
+                let Some((c, bs, be)) = best else { continue };
+                if let Some(ns) = &c.notes {
+                    if !t.midi { continue; }
+                    let fpt = midi_fpt(song.rate);
+                    let a = bs - c.span.s + c.span.o / fpt;
+                    let b = a + (be - bs);
+                    let notes: Vec<Note> = notes_in(ns, c.ml, a, b).into_iter().filter(|n| n.t >= a && n.t < b)
+                        .map(|n| Note { t: n.t - a + (bs - s0), d: n.d.min(b - n.t), ..n }).collect();
+                    let nm = if c.name.is_empty() { t.name.clone() } else { c.name.clone() };
+                    self.add_midi_slot(&t.id, &scene, e0 - s0, &nm, &notes, e0 - s0);
+                    continue;
+                }
+                if t.midi { continue; }
+                // Spans are source frames: a warped clip's ticks map through its own tempo.
+                let o = c.span.o + ticks_to_src(&song, c, bs - c.span.s, c.span.o);
+                let n = ticks_to_src(&song, c, be - bs, o).min(c.span.o + c.span.n - o);
+                if n <= 0.0 { continue; }
+                self.add_slot_clip(NewSlotClip {
+                    track: t.id.clone(), scene: scene.clone(), blob: c.blob.clone(), frames: n,
+                    name: if c.name.is_empty() { t.name.clone() } else { c.name.clone() }, offset: o, ch: c.ch, gain_db: c.gain_db,
+                    len: Some(e0 - s0), r#loop: true, lq: "global".into(), warp: c.warp.clone(), wb: c.wb, wm: c.wm.clone(),
+                }, false);
+            }
+        }
+        if made > 0 { self.commit(); }
+        made
+    }
+
+    /// A scene's clips in track order (session.ts sceneClips).
+    pub fn scene_clips(&self, scene: &str) -> Vec<String> {
+        let s = self.song();
+        let mut out: Vec<(usize, String)> = s.session.clips.iter().filter(|c| c.scene == scene && s.session.slots.get(&format!("{}/{}", c.track, c.scene)) == Some(&c.id))
+            .filter_map(|c| s.tracks.iter().position(|t| t.id == c.track).map(|i| (i, c.id.clone()))).collect();
+        out.sort();
+        out.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// Session clips onto the timeline at `tick` (session.ts toArrangement, Bitwig's drag from the launcher): each on
+    /// `track` or its own, one loop long (audio shorter than its loop stays as long as its audio), sounding the same
+    /// (gain, warp, notes). What lay under them goes, as Paste does. Returns the new clips' ids. One commit.
+    pub fn to_arrangement(&mut self, clips: &[(String, Option<String>)], tick: f64) -> Vec<String> {
+        let song = self.song();
+        let tick = tick.max(0.0).round();
+        let mut made = vec![];
+        for (id, track) in clips {
+            let Some(c) = song.session.clips.iter().find(|c| &c.id == id) else { continue };
+            let fits = |t: &str| find_track(&song, t).is_some_and(|tr| holds_clips(Some(tr)) && tr.midi == c.midi);
+            let t = match track { Some(t) if fits(t) => t.clone(), _ => c.track.clone() };
+            if !fits(&t) || self.shut(&t) { continue; }
+            let len = c.len.max(1.0);
+            if c.midi {
+                let fpt = midi_fpt(song.rate);
+                let a = c.o / fpt;
+                let notes: Vec<Note> = notes_in(c.notes.as_deref().unwrap_or(&[]), c.ml, a, a + len).into_iter().filter(|n| n.t >= a && n.t < a + len)
+                    .map(|n| Note { t: n.t - a, d: n.d.min(a + len - n.t), ..n }).collect();
+                let Some(out) = self.add_midi_clip(&t, tick, len, Some(&c.name), &[], None, false) else { continue };
+                let Some(m) = self.clip(&out) else { continue };
+                // Written here: chance, velocity range, ops and locks go along.
+                for n in notes.iter().take(NOTES_MAX) { let nid = self.new_id(); m.insert(&format!("n:{nid}"), super::clips::note_value(n)).unwrap(); }
+                made.push(out);
+                continue;
+            }
+            let frames = c.n.min(slot_ticks_to_src(&song, c, len)).max(1.0);
+            let out = self.add_clip(NewClip { track: t.clone(), tick, blob: c.blob.clone(), frames, name: c.name.clone(), offset: c.o, lane: None, ch: c.ch }, false);
+            let Some(m) = self.clip(&out) else { continue };
+            m.insert("gainDb", lnum(c.gain_db)).unwrap();
+            if let Some(w) = &c.warp { m.insert("warp", llist(vec![LoroValue::Bool(w.on), LoroValue::from(w.mode.as_str()), lnum(w.transpose), LoroValue::Bool(w.formants)])).unwrap(); }
+            if let Some(wb) = c.wb.filter(|b| *b != 0.0) { m.insert("wb", lnum(wb)).unwrap(); }
+            for w in &c.wm { m.insert(&format!("wm:{}", w.f), lnum(w.b)).unwrap(); }
+            made.push(out);
+        }
+        if !made.is_empty() { self.touch(); self.clear_under_clips(&made); }
+        self.commit();
+        made
+    }
+}
+
+const NOTES_MAX: usize = 20_000;
+/// Source frames `ticks` of a Session clip last from its offset: through its warp markers, else at the song's first
+/// tempo (a Session clip has no place on the timeline; model.ts ticksToSrc with no span start).
+fn slot_ticks_to_src(s: &Song, c: &SessionClip, ticks: f64) -> f64 {
+    let warped = c.warp.as_ref().is_some_and(|w| w.on) && c.wb.is_some_and(|b| b != 0.0);
+    if warped { let w = crate::tempo::WarpMap::new(&c.wm, c.wb.unwrap(), s.rate); return js_round(w.frame(w.beat(c.o) + ticks / PPQ) - c.o); }
+    js_round(ticks * 60.0 / map_of(s).bpm_at(0.0) / PPQ * s.rate)
+}
+/// Source frames per tick of a MIDI clip (its steady 120 BPM source).
+fn midi_fpt(rate: f64) -> f64 { 60.0 / 120.0 / PPQ * rate }
+
+/// A clip's notes in source ticks [a, b), its loop (`ml`) repeated (model.ts notesIn, without the pass).
+pub fn notes_in(notes: &[Note], ml: Option<(f64, f64)>, a: f64, b: f64) -> Vec<Note> {
+    let Some((ls, ll)) = ml else { return notes.iter().filter(|n| n.t < b && n.t + n.d > a).cloned().collect() };
+    let mut out = vec![];
+    if ll <= 0.0 { return out; }
+    let inside: Vec<&Note> = notes.iter().filter(|n| n.t >= ls && n.t < ls + ll).collect();
+    let mut k = ((a - ls) / ll).floor() - 1.0;
+    while ls + k * ll < b {
+        for n in &inside {
+            let (t, d) = (n.t + k * ll, n.d.min(ls + ll - n.t));
+            if t < b && t + d > a && t >= 0.0 { out.push(Note { t, d, ..(*n).clone() }); }
+        }
+        k += 1.0;
+    }
+    out
 }

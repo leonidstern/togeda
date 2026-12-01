@@ -125,7 +125,7 @@ impl ExportSheet {
     /// A Seg whose change runs `f` on the options.
     fn seg(&self, id: &'static str, value: &str, items: &[(&'static str, &'static str)], cx: &mut Context<Self>, f: fn(&mut ExportOpts, &str)) -> Seg {
         let view = cx.entity().downgrade();
-        let mut s = Seg::new(id, value.to_string());
+        let mut s = Seg::new(id, value.to_string()).fill();
         for (v, l) in items { s = s.item(*v, *l); }
         s.on_change(move |v: &SharedString, _, cx: &mut App| {
             let v = v.to_string();
@@ -145,7 +145,7 @@ impl Render for ExportSheet {
         let stems = o.kind == Kind::Stems;
         let lw = 64.0;
         let kind_v = match o.kind { Kind::Stems => "stems", Kind::Mix => "mix", Kind::DawProject => "project", Kind::Aaf => "aaf" };
-        let mut left = div().flex().flex_col().gap(px(8.)).flex_1().min_w_0();
+        let mut left = div().flex().flex_col().gap(theme::sp(2.)).flex_1().min_w_0();
         left = left.child(sheet::field_row("Export", lw,
             self.seg("kind", kind_v, &[("stems", "Stems"), ("mix", "Mix"), ("project", "DAWproject"), ("aaf", "AAF")], cx, |o, v| {
                 o.kind = match v { "mix" => Kind::Mix, "project" => Kind::DawProject, "aaf" => Kind::Aaf, _ => Kind::Stems };
@@ -204,73 +204,105 @@ impl Render for ExportSheet {
         let picked = o.tracks.len();
         let ext = match o.kind { Kind::Stems => ".zip", Kind::Mix => ".wav", Kind::DawProject => ".dawproject", Kind::Aaf => ".aaf" };
         let out_name = format!("{}{ext}", if o.name.trim().is_empty() { auto_name(&project_name, o.kind) } else { o.name.trim().to_string() });
-        let file_row = |name: String, meta: String| {
-            div().flex().items_center().gap(px(8.)).px(px(8.)).py(px(4.)).border_t_1().border_color(theme::c(theme::SIDE))
-                .child(div().flex_1().min_w_0().text_size(px(theme::T_SM)).child(name))
-                .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(meta))
+        // A track's plug-ins as the web's plugLine: printed, or "Left out: …"; bypassed ones named as off.
+        let printing = o.printed;
+        let list = |v: &[&str]| match v.len() { 0 => String::new(), 1 => v[0].to_string(), n => format!("{} and {}", v[..n - 1].join(", "), v[n - 1]) };
+        let plug_line = |t: &project::types::Track| -> String {
+            let live: Vec<&str> = t.fx.iter().filter(|s| !s.bypass).map(|s| s.name.as_str()).collect();
+            let off: Vec<&str> = t.fx.iter().filter(|s| s.bypass).map(|s| s.name.as_str()).collect();
+            if live.is_empty() {
+                return if off.is_empty() { "No plug-ins".into() } else { format!("{} {} off", list(&off), if off.len() > 1 { "are" } else { "is" }) };
+            }
+            let l = list(&live);
+            (if printing { l } else { format!("Left out: {l}") }) + &if off.is_empty() { String::new() } else { format!(" ({} off)", list(&off)) }
         };
-        let mut files = div().id("export-files").flex().flex_col().rounded(px(theme::R2)).bg(theme::c(theme::LANE)).max_h(px(268.)).overflow_y_scroll();
+        let main_line = match &song.main {
+            Some(m) if m.fx.iter().any(|s| !s.bypass) => format!("Main: {}", plug_line(m)),
+            _ => "Main: no plug-ins".to_string(),
+        };
+        let any_fx = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).any(|t| !t.fx.is_empty());
+        let file_row = |name: String, meta: String, line: Option<String>| {
+            div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(1.)).border_t_1().border_color(theme::c(theme::FILL_1))
+                .child(div().flex().items_center().gap(theme::sp(2.))
+                    .child(div().flex_1().min_w_0().text_size(px(theme::T_SM)).child(name))
+                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(meta)))
+                .when_some(line, |d, l| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(l)))
+        };
+        let mut files = div().id("export-files").flex().flex_col().rounded(px(theme::R2)).bg(theme::c(theme::PAGE)).max_h(theme::sp(67.)).overflow_y_scroll();
         if stems {
             let (v1, v2, v3) = (cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade());
             let ids: Vec<String> = all.iter().map(|(id, _)| id.clone()).collect();
             let sel = selected_track.clone();
             files = files
                 .child(
-                    div().flex().items_center().justify_between().h(px(26.)).px(px(8.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2))
+                    div().flex().items_center().justify_between().h(theme::sp(6.5)).px(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                         .child(format!("{picked} of {} tracks", all.len()))
-                        .child(div().flex().gap(px(4.))
-                            .child(Push::new("all", "All").small().on_click({ let ids = ids.clone(); move |_, _, cx| { let ids = ids.clone(); v1.update(cx, |t, cx| t.set(|o| o.tracks = ids, cx)).ok(); } }))
-                            .child(Push::new("none", "None").small().on_click(move |_, _, cx| { v2.update(cx, |t, cx| t.set(|o| o.tracks.clear(), cx)).ok(); }))
-                            .child(Push::new("sel", "Selected Tracks").small().disabled(sel.is_none()).on_click(move |_, _, cx| {
+                        .child(div().flex().gap(theme::sp(1.))
+                            .child(Push::new("all", "All").text().on_click({ let ids = ids.clone(); move |_, _, cx| { let ids = ids.clone(); v1.update(cx, |t, cx| t.set(|o| o.tracks = ids, cx)).ok(); } }))
+                            .child(Push::new("none", "None").text().on_click(move |_, _, cx| { v2.update(cx, |t, cx| t.set(|o| o.tracks.clear(), cx)).ok(); }))
+                            .child(Push::new("sel", "Selected Tracks").text().disabled(sel.is_none()).on_click(move |_, _, cx| {
                                 let s = sel.clone();
                                 v3.update(cx, |t, cx| t.set(|o| o.tracks = s.into_iter().collect(), cx)).ok();
                             }))),
                 )
-                .child(file_row("00 Reference Mix.wav".into(), "Stereo".into()));
+                .child(file_row("00 Reference Mix.wav".into(), "Stereo".into(), printing.then(|| main_line.clone())));
             for (i, (id, name)) in all.iter().enumerate() {
                 let on = o.tracks.contains(id);
                 let view = cx.entity().downgrade();
                 let id2 = id.clone();
                 let t = song.tracks.iter().chain(song.returns.iter()).find(|t| &t.id == id);
-                let meta = [t.is_some_and(|t| t.kind == "return").then_some("Return"), t.is_some_and(|t| t.mute).then_some("Muted")]
+                // Mono only for a mixing stem of mono audio with nothing printed on it, as the web's stemCh.
+                let mono = o.for_mixing && t.is_some_and(|t| !(printing && t.fx.iter().any(|s| !s.bypass))) && {
+                    let mut chs = song.clips.iter().filter(|c| &c.span.t == id && !c.midi).map(|c| c.ch.unwrap_or(2));
+                    chs.next().is_some_and(|f| f == 1) && chs.all(|c| c == 1)
+                };
+                let meta = [t.is_some_and(|t| t.kind == "return").then_some("Return"), t.is_some_and(|t| t.mute).then_some("Muted"),
+                    (on || t.is_some_and(|t| !t.mute)).then_some(if mono { "Mono" } else { "Stereo" })]
                     .into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                let line = if any_fx { t.map(|t| plug_line(t)) } else { None };
                 files = files.child(
-                    div().flex().items_center().gap(px(8.)).px(px(8.)).py(px(3.)).border_t_1().border_color(theme::c(theme::SIDE))
+                    div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(0.5)).border_t_1().border_color(theme::c(theme::FILL_1)).child(
+                    div().flex().items_center().gap(theme::sp(2.))
                         .child(div().flex_1().child(Checkbox::new(("stem", i), format!("{:02} {name}.wav", i + 1), on).on_toggle(move |v, _, cx| {
                             let id = id2.clone();
                             view.update(cx, |t, cx| t.set(|o| { if v { if !o.tracks.contains(&id) { o.tracks.push(id) } } else { o.tracks.retain(|x| x != &id) } }, cx)).ok();
                         })))
-                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(meta)),
+                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(meta)))
+                    .when_some(line, |d, l| d.child(div().pl(theme::sp(6.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(l))),
                 );
             }
         } else {
-            files = files.child(file_row(out_name.clone(), match o.kind { Kind::Mix => "Stereo", Kind::DawProject => "DAWproject", Kind::Aaf => "AAF", Kind::Stems => "" }.into()));
+            let line = match o.kind {
+                Kind::Mix => Some(if printing { format!("Every track's plug-ins; {main_line}") } else { "Plug-ins left out".into() }),
+                Kind::DawProject => Some("Every track, clip, send, plug-in setting and automation lane".into()),
+                Kind::Aaf => Some("Every track's clips and audio, fades, clip gain, volume and pan".into()),
+                Kind::Stems => None,
+            };
+            files = files.child(file_row(out_name.clone(), match o.kind { Kind::Mix => "Stereo", Kind::DawProject => "DAWproject", Kind::Aaf => "AAF", Kind::Stems => "" }.into(), line));
         }
-        let right = div().flex().flex_col().gap(px(6.)).flex_1().min_w_0()
-            .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::TEXT2)).child("File name"))
+        let right = div().flex().flex_col().gap(theme::sp(1.5)).flex_1().min_w_0()
+            .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("File name"))
             .child(self.name.clone())
             .child(files)
-            .when(stems, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2)).child(
+            .when(stems, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(
                 if song.notes.trim().is_empty() { "Notes for the engineer go in the Notes tab in Comments; Session info.txt includes them." }
                 else { "Session info.txt includes the project's Notes (the Notes tab in Comments)." })));
 
         let n_files = if stems { picked + 1 } else { 1 } + usize::from(o.m4a && !as_file);
-        let summary = if as_file { String::new() } else { format!("{n_files} file{}", if n_files == 1 { "" } else { "s" }) };
         let view = cx.entity().downgrade();
         let can_go = !(stems && o.tracks.is_empty());
         sheet::sheet("Export", 780.0,
-            div().flex().flex_col().gap(px(12.))
-                .child(div().flex().gap(px(14.)).child(left).child(right))
+            div().flex().flex_col().gap(theme::sp(3.))
+                .child(div().flex().gap(theme::sp(3.5)).child(left).child(right))
                 .child(
-                    div().flex().items_center().gap(px(8.))
+                    div().flex().items_center().gap(theme::sp(2.))
                         .when(!as_file, |d| d.child(Checkbox::new("add-mix", "Add the mix to Project Audio", o.add_mix).on_toggle({
                             let view = view.clone();
                             move |on, _, cx| { view.update(cx, |t, cx| t.set(|o| o.add_mix = on, cx)).ok(); }
                         })))
                         .child(div().flex_1())
-                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2)).child(summary))
                         .child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(ExportEvent::Cancel))))
-                        .child(Push::new("go", "Export").tone(Tone::Main).disabled(!can_go).on_click(cx.listener(|this, _, _, cx| this.run(cx)))),
+                        .child(Push::new("go", if as_file { "Export".to_string() } else { format!("Export {n_files} File{}", if n_files == 1 { "" } else { "s" }) }).tone(Tone::Main).disabled(!can_go).on_click(cx.listener(|this, _, _, cx| this.run(cx)))),
                 ),
         )
     }

@@ -71,6 +71,10 @@ export function script(d) {
   s.push({ op: "editTempo", put: [{ tick: 3840 * 4, bpm: 140, ramp: true }], as: "tp" });
   s.push({ op: "editSigs", put: [{ bar: 6, n: 3, d: 4 }] });
   s.push({ op: "setSig", n: 6, d: 8 });
+  // Session View: scenes from the sections (over the tempo ramp), then the last one back onto the timeline.
+  s.push({ op: "tx", name: "Make Scenes from Sections", ops: [{ op: "fromSections", as: "made" }] });
+  s.push({ op: "sceneIds", as: "scenes" });
+  s.push({ op: "tx", name: "Scene to Arrangement", ops: [{ op: "sceneToArrangement", scene: "$scenes.0", tick: 3840 * 20, as: "arr" }] });
   s.push({ op: "addComment", anchor: { k: "song" }, body: "  Edit comment @anna ", mentions: ["anna"], as: "cm" });
   s.push({ op: "reply", id: "$cm", body: "Reply", mentions: [] });
   s.push({ op: "resolve", id: "$cm" });

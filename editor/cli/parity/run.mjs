@@ -14,7 +14,7 @@
 //     side effects (a backup in Backups/Agents, no lock files left).
 // It prints PASS or FAIL per step and a table per command; exit code 1 when anything fails.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, readFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,17 +38,41 @@ const run = (who, args) => {
 
 // ---------- normalizing ----------
 // Ids (clips, tree ids, the project's uuid) and times differ run to run: each becomes <idN> by first appearance.
-const ID = /#([A-Za-z0-9_-]{16})\b|"(?:id|clip)":\s*"([A-Za-z0-9_-]{16})"|\b(\d+@\d+)\b|\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/g;
+const ID = /#([A-Za-z0-9_-]{16})(?![A-Za-z0-9_-])|"(?:id|clip)":\s*"([A-Za-z0-9_-]{16})"|\b(\d+@\d+)\b|\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b|--(?:remove|ids) ([A-Za-z0-9_-]{16})(?![A-Za-z0-9_-])/g;
 function norm(text, dirs) {
   const ids = new Map();
   let t = text;
   for (const d of dirs) t = t.split(d).join("<DIR>");
-  t = t.replace(ID, (m, a, b, c, d) => {
-    const id = a ?? b ?? c ?? d;
+  t = t.replace(ID, (m, a, b, c, d, e) => {
+    const id = a ?? b ?? c ?? d ?? e;
     if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`);
     return m.replace(id, ids.get(id));
   });
-  return t.replace(/"at":\d{13}/g, '"at":<TIME>').replace(/\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?(\.\d+Z?)?/g, "<TIME>").replace(/\(no time\) +/g, "<TIME>");
+  t = t.replace(/\b(comment|replied to|progress on) ([a-z0-9]{16})\b/g, (m, w, id) => { if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`); return `${w} ${ids.get(id)}`; });
+  return t.replace(/"at":\s*\d{13}/g, '"at":<TIME>').replace(/\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?(\.\d+Z?)?/g, "<TIME>").replace(/\(no time\) +/g, "<TIME>").replace(/^ *<TIME> +\(edit\)\n/gm, ""); // Node leaves one unnamed commit inside `midi --loop` (an implicit commit between its two writes); this CLI makes one named commit
+}
+
+// The documents as Loro holds them (hidden `__dump` of the Rust CLI), ids masked and siblings put in a canonical
+// order: this is the byte-level check that both CLIs write the same document shape (keys, number kinds, nesting).
+const ID16 = /^[A-Za-z0-9_-]{16}$/;
+function maskId(x) { return x.replace(/(^|[:/])([A-Za-z0-9_-]{16})(?![A-Za-z0-9_-])/g, (m, a, b) => `${a}ID`).replace(/\b\d+@\d+\b/g, "ID"); }
+function canonDump(text) {
+  const mask = (v) => {
+    if (Array.isArray(v)) return v.map(mask);
+    if (v && typeof v === "object") {
+      const e = Object.entries(v).map(([k, x]) => [maskId(k), mask(x)]).filter(([, x]) => !(x && typeof x === "object" && !Object.keys(x).length) && x !== "");
+      e.sort((a, b) => (a[0] + JSON.stringify(a[1])).localeCompare(b[0] + JSON.stringify(b[1])));
+      return Object.fromEntries(e);
+    }
+    if (typeof v === "string") return /^\d{15,}$/.test(v) ? "<PEER>" : ID16.test(v) ? "ID" : maskId(v);
+    if (typeof v === "number" && v > 1e12 && v < 1e14) return "<TIME>";
+    return v;
+  };
+  const j = JSON.parse(text);
+  if (j.song) j.song = mask(j.song);
+  if (j.comments) j.comments = mask(j.comments);
+  // heard (the frontiers when a comment was made) and times differ run to run
+  return JSON.stringify(j, null, 1);
 }
 
 // ---------- fixture ----------
@@ -71,7 +95,7 @@ const setup = [
   ["import", fixDir, join(audio, "kick.wav"), "--track", "kick", "--at", "3"], ["import", fixDir, join(audio, "kick.wav"), "--track", "kick", "--at", "3.3"],
   ["rename", fixDir, "bass", "Sub Bass"], ["mix", fixDir, "kick", "--volume", "-6", "--pan", "-0.3"], ["mix", fixDir, "main", "--volume", "-1.5"],
   ["tempo", fixDir, "17=128", "33=~90", "--sig", "9=3/4"], ["section", fixDir, "1", "Intro"], ["section", fixDir, "5", "Verse"], ["section", fixDir, "9", "Chorus"],
-  ["midi-track", fixDir, "Keys"], ["midi", fixDir, "Keys", "--at", "2", "--bars", "2", "--notes", '[{"pitch":"C3","at":0,"length":1},{"pitch":"E3","at":1,"length":1}]'],
+  ["return", fixDir], ["return", fixDir], ["midi-track", fixDir, "Keys"], ["midi", fixDir, "Keys", "--at", "2", "--bars", "2", "--notes", '[{"pitch":"C3","at":0,"length":1},{"pitch":"E3","at":1,"length":1}]'],
   ["comment", fixDir, "busier here", "--track", "kick", "--at", "2", "--to", "3"], ["comment", fixDir, "whole project note"],
   ["comment", fixDir, "keys feel stiff", "--notes", "#KEYS"],
 ];
@@ -97,7 +121,7 @@ const FIX = { kick1: clipOf("kick", 0), kick2: clipOf("kick", 1), kick3: clipOf(
 const S = (cmd, args, o = {}) => ({ cmd, args, ...o });
 const script = [
   S("help", ["help"], { subset: true }),
-  ...["info", "version", "versions", "json", "import", "track", "comments", "rename", "delete", "mix", "move", "copy", "split", "trim", "diff", "history", "tempo", "section", "new"].map((c) => S("help", ["help", c])),
+  ...["info", "version", "versions", "json", "import", "track", "comments", "rename", "delete", "mix", "move", "copy", "split", "trim", "diff", "history", "tempo", "section", "new", "return", "comment", "reply", "gain", "send", "route", "group", "vca", "mix-group", "midi-track", "midi", "notes", "auto", "warp", "fade", "batch", "scene"].map((c) => S("help", ["help", c])),
   S("help", ["help", "nosuchcommand"]),
   S("info", ["info", "{P}"]), S("info", ["info", "--json", "{P}"]), S("info", ["info", "{P}/Fixture.togeda"]),
   S("json", ["json", "{P}"]), S("json", ["json", "--json", "{P}"]),
@@ -144,12 +168,32 @@ const script = [
   S("split", ["split", "{P}", "#{bass}", "--at", "20"], { write: true }),
   S("split", ["split", "{P}", "#{kick3}"], { write: true }),
   S("split", ["split", "{P}", "#{kick3}", "--at", "3.2", "--hits"], { write: true }),
+  S("split", ["split", "{P}", "#{kick1}", "--at", "1.2,1.3"], { write: true }),
+  S("split", ["split", "{P}", "Sub Bass", "--every", "beat", "--from", "1", "--to", "3"], { write: true }),
+  S("split", ["split", "{P}", "pad", "--every", "1/8"], { write: true }),
+  S("split", ["split", "{P}", "#{kick2}", "--every", "nope"], { write: true }),
+  S("split", ["split", "{P}", "#{snare}", "--at", "2.2,2.3"], { write: true }),
+  S("split", ["split", "{P}", "#{keys}", "--at", "2.2,2.3"], { write: true }),
+  S("split", ["split", "{P}", "#{kick2}", "--at", "3.2", "--from", "5", "--to", "2"], { write: true }),
+  S("split", ["split", "{P}", "#{kick2}", "--every", "bar", "--from", "3"], { write: true }),
+  S("split", ["split", "{P}", "#{kick2}", "--every", "1/16t", "--json"], { write: true }),
   S("trim", ["trim", "{P}", "#{pad}", "--start", "4.4"], { write: true }),
   S("trim", ["trim", "{P}", "#{snare}", "--end", "2.2"], { write: true }),
   S("trim", ["trim", "{P}", "#{kick2}", "--slip", "12.5"], { write: true }),
   S("trim", ["trim", "{P}", "#{bassR}", "--start", "3", "--end", "4"], { write: true }),
   S("trim", ["trim", "{P}", "#{kick2}"], { write: true }),
   S("trim", ["trim", "{P}", "#{pad}", "--start", "99"], { write: true }),
+  S("fade", ["fade", "{P}", "#{kick1}", "--in", "0.05", "--out", "0.1", "--shape", "eqp"], { write: true }),
+  S("fade", ["fade", "{P}", "kick", "--in", "0.01", "--in-shape", "fast", "--out-shape", "slow"], { write: true }),
+  S("fade", ["fade", "{P}", "#{kick1}", "--shape", "bad"], { write: true }),
+  S("fade", ["fade", "{P}", "#{kick1}"], { write: true }),
+  S("fade", ["fade", "{P}"], { write: true }),
+  S("fade", ["fade", "{P}", "kick", "--xf", "20"], { write: true }),
+  S("fade", ["fade", "{P}", "Sub Bass", "--xf", "20", "--place", "center", "--link", "lin"], { write: true }),
+  S("fade", ["fade", "{P}", "#{bassR}", "--xf", "30", "--in", "0.5", "--out", "9999"], { write: true }),
+  S("fade", ["fade", "{P}", "#{bassR}", "--xf", "x"], { write: true }),
+  S("fade", ["fade", "{P}", "#{bassR}", "--xf", "5", "--place", "nope"], { write: true }),
+  S("fade", ["fade", "{P}", "#{pad}", "--out", "0.3", "--json"], { write: true }),
   S("delete", ["delete", "{P}", "#{copyNew}"], { write: true }),
   S("delete", ["delete", "{P}", "#{kick3}", "#{snareNew}"], { write: true }),
   // tempo and sections
@@ -166,10 +210,154 @@ const script = [
   S("section", ["section", "{P}", "17"], { write: true }),
   S("section", ["section", "{P}", "list"]),
   S("section", ["section", "{P}", "0", "Bad"], { write: true }),
+  // ported in round 2: comments, mixing and routing
+  S("return", ["return", "{P}"], { write: true }),
+  S("gain", ["gain", "{P}", "#{kick1}", "#{snare}", "-4.5"], { write: true }),
+  S("gain", ["gain", "{P}", "#{kick1}", "abc"], { write: true }),
+  S("gain", ["gain", "{P}", "#nosuch", "1"], { write: true }),
+  S("gain", ["gain", "{P}"], { write: true }),
+  S("send", ["send", "{P}", "kick"]),
+  S("send", ["send", "{P}", "kick", "A", "-6"], { write: true }),
+  S("send", ["send", "{P}", "kick", "b", "-12.34", "--pre"], { write: true }),
+  S("send", ["send", "{P}", "snare", "2", "-100"], { write: true }),
+  S("send", ["send", "{P}", "snare", "Return", "off"], { write: true }),
+  S("send", ["send", "{P}", "kick", "Z", "-3"], { write: true }),
+  S("send", ["send", "{P}", "kick", "A"], { write: true }),
+  S("send", ["send", "{P}", "kick", "A", "-3", "--json"], { write: true }),
+  S("send", ["send", "{P}", "nosuch"]),
+  S("route", ["route", "{P}", "kick"]),
+  S("route", ["route", "{P}", "kick", "--output", "snare"], { write: true }),
+  S("route", ["route", "{P}", "kick", "--output", "kick"], { write: true }),
+  S("route", ["route", "{P}", "kick", "--output", "main"], { write: true }),
+  S("route", ["route", "{P}", "snare", "--output", "Return"], { write: true }),
+  S("route", ["route", "{P}", "Return", "--output", "kick"], { write: true }),
+  S("route", ["route", "{P}", "pad", "--output", "nosuch"], { write: true }),
+  S("group", ["group", "{P}", "Drums", "kick,snare"], { write: true }),
+  S("route", ["route", "{P}", "kick", "--output", "main"], { write: true }),
+  S("group", ["group", "{P}", "Bad"], { write: true }),
+  S("group", ["group", "{P}", "Nested", "Drums,pad"], { write: true }),
+  S("group", ["group", "{P}", "--ungroup", "Nested"], { write: true }),
+  S("group", ["group", "{P}", "--ungroup", "pad"], { write: true }),
+  S("group", ["group", "{P}", "--ungroup", "Drums", "--json"], { write: true }),
+  S("vca", ["vca", "{P}", "Rhythm", "kick,snare"], { write: true }),
+  S("vca", ["vca", "{P}", "Bad", "Return"], { write: true }),
+  S("vca", ["vca", "{P}"], { write: true }),
+  S("mix", ["mix", "{P}", "Rhythm", "--volume", "-3"], { write: true }),
+  S("mix-group", ["mix-group", "{P}", "Low", "Sub Bass,kick"], { write: true }),
+  S("mix-group", ["mix-group", "{P}", "None", "nosuch"], { write: true }),
+  S("mix-group", ["mix-group", "{P}", "--delete", "Nope"], { write: true }),
+  S("mix-group", ["mix-group", "{P}", "--delete", "Low", "--json"], { write: true }),
+  S("comment", ["comment", "{P}", "tighten the kick", "--track", "kick", "--at", "3", "--to", "5"], { write: true }),
+  S("comment", ["comment", "{P}", "whole thing", "--suggest"], { write: true }),
+  S("comment", ["comment", "{P}", "moment", "--at", "2.3"], { write: true }),
+  S("comment", ["comment", "{P}", "on notes", "--notes", "#{keys}"], { write: true }),
+  S("comment", ["comment", "{P}", "on one", "--notes", "#{keys}:nosuchnote"], { write: true }),
+  S("comment", ["comment", "{P}", "on plugin", "--fx", "1", "--track", "kick"], { write: true }),
+  S("comment", ["comment", "{P}", "a pin", "--spot", "0.5,0.5", "--at", "2"], { write: true }),
+  S("comment", ["comment", "{P}", "  "], { write: true }),
+  S("comment", ["comment", "{P}", "by name", "--agent", "Claude"], { write: true }),
+  S("reply", ["reply", "{P}", "{comment1}", "thanks, doing it"], { write: true }),
+  S("reply", ["reply", "{P}", "{comment1}", "ready", "--done"], { write: true }),
+  S("reply", ["reply", "{P}", "{comment1}", "--done", "all set"], { write: true }),
+  S("reply", ["reply", "{P}", "{comment1}", "which?", "--choice", "A: loud", "--hint", "more", "--choice", "quiet", "--recommend", "B"], { write: true }),
+  S("reply", ["reply", "{P}", "{comment1}", "x", "--choice", "only"], { write: true }),
+  S("reply", ["reply", "{P}", "{comment1}", "x", "--choice", "a", "--choice", "b", "--recommend", "zzz"], { write: true }),
+  S("reply", ["reply", "{P}", "{comment1}", "x", "--choice", "a", "--choice", "b", "--done"], { write: true }),
+  S("reply", ["reply", "{P}", "{comment1}", "--progress", "mixing the kick"], { write: true }),
+  S("reply", ["reply", "{P}", "nosuchcomment", "hi"], { write: true }),
+  S("reply", ["reply", "{P}", "{comment1}"], { write: true }),
+  S("comments", ["comments", "{P}", "--all"]), S("comments", ["comments", "{P}", "--json"]),
+  S("comments", ["comments", "{P}", "--csv", "{R}/c.csv"], { cmp: "c.csv" }),
+  S("comments", ["comments", "{P}", "--all", "--csv", "{R}/call.csv"], { cmp: "call.csv" }),
+  S("comments", ["comments", "{P}", "--mid", "{R}/c.mid"], { cmp: "c.mid" }),
+  S("comments", ["comments", "{P}", "--all", "--mid", "{R}/call.mid", "--json"], { cmp: "call.mid" }),
+  // MIDI
+  S("midi-track", ["midi-track", "{P}", "Drum Kit"], { write: true }),
+  S("midi-track", ["midi-track", "{P}", "Strange", "--role", "lead", "--after", "kick"], { write: true }),
+  S("midi-track", ["midi-track", "{P}", "Plain", "--role", "none"], { write: true }),
+  S("midi-track", ["midi-track", "{P}"], { write: true }),
+  S("midi", ["midi", "{P}", "Drum Kit", "--at", "3", "--bars", "2", "--notes", '[{"pitch":"kick","at":0,"length":0.5,"velocity":120},{"pitch":"snare","at":1,"length":0.25,"chance":0.5,"range":10},{"pitch":"F#2","at":2.5,"length":1,"repeats":3,"curve":0.5,"plays":"1of2"}]'], { write: true, cap: { drumClip: /#([A-Za-z0-9_-]{16})/ } }),
+  S("midi", ["midi", "{P}", "Strange", "--at", "5", "--name", "Riff", "--loop", "2", "--notes", '[{"pitch":60,"at":0,"length":1}]'], { write: true, cap: { riff: /#([A-Za-z0-9_-]{16})/ } }),
+  S("midi", ["midi", "{P}", "kick", "--at", "1"], { write: true }),
+  S("midi", ["midi", "{P}", "Strange", "--at", "1", "--bars", "0"], { write: true }),
+  S("midi", ["midi", "{P}", "Strange", "--at", "1", "--notes", '[{"pitch":"H9","at":0,"length":1}]'], { write: true }),
+  S("midi", ["midi", "{P}", "Strange", "--at", "1", "--notes", '[{"pitch":"C3","at":-1,"length":1}]'], { write: true }),
+  S("midi", ["midi", "{P}", "Strange", "--at", "1", "--notes", "not json"], { write: true }),
+  S("notes", ["notes", "{P}", "#{drumClip}"], { cap: { n1: /"id": "([A-Za-z0-9_-]{16})"/ } }),
+  S("notes", ["notes", "{P}", "#{riff}", "--json"]),
+  S("notes", ["notes", "{P}", "#{drumClip}", "--ids", "{n1}"]),
+  S("notes", ["notes", "{P}", "#{drumClip}", "--add", '[{"pitch":"clap","at":3,"length":0.5}]'], { write: true }),
+  S("notes", ["notes", "{P}", "#{drumClip}", "--remove", "{n1}"], { write: true }),
+  S("notes", ["notes", "{P}", "#{drumClip}", "--clear", "--add", '[{"pitch":"hat","at":0,"length":0.25},{"pitch":"hat","at":0.5,"length":0.25}]'], { write: true }),
+  S("notes", ["notes", "{P}", "#{drumClip}"]),
+  S("notes", ["notes", "{P}", "#{kick1}", "--add", "[]"], { write: true }),
+  S("notes", ["notes", "{P}", "#{drumClip}", "--clear"], { write: true }),
+  S("comment", ["comment", "{P}", "on riff", "--notes", "#{riff}"], { write: true }),
+  // automation and warp
+  S("auto", ["auto", "{P}", "kick"]),
+  S("auto", ["auto", "{P}", "kick", "vol", "1=0", "5=-6", "9.3=-12"], { write: true }),
+  S("auto", ["auto", "{P}", "kick", "pan", "2=-1", "6=0.5", "8=3"], { write: true }),
+  S("auto", ["auto", "{P}", "kick"]), S("auto", ["auto", "{P}", "kick", "vol"]),
+  S("auto", ["auto", "{P}", "kick", "vol", "--clear", "--from", "4", "--to", "6"], { write: true }),
+  S("auto", ["auto", "{P}", "main", "vol", "3=-2", "7=-9.55"], { write: true }),
+  S("auto", ["auto", "{P}", "main"]),
+  S("auto", ["auto", "{P}", "snare", "vol", "oops"], { write: true }),
+  S("auto", ["auto", "{P}", "snare", "vol", "3=abc"], { write: true }),
+  S("auto", ["auto", "{P}", "snare", "other", "3=1"], { write: true }),
+  S("auto", ["auto", "{P}", "kick", "pan", "--clear", "--json"], { write: true }),
+  S("auto", ["auto", "{P}", "snare", "vol", "2=-3", "5=-6!", "9=0"], { write: true }),
+  S("auto", ["auto", "{P}", "snare", "vol", "5=-6!"], { write: true }),
+  S("auto", ["auto", "{P}", "snare", "pan", "3=0.5!", "3.2=1!", "7=-1", "8=-0.5!"], { write: true }),
+  S("auto", ["auto", "{P}", "snare", "pan", "20=0!"], { write: true }),
+  S("auto", ["auto", "{P}", "nosuch"]),
+  S("warp", ["warp", "{P}", "#{kick2}", "on", "--bpm", "100"], { write: true }),
+  S("warp", ["warp", "{P}", "#{kick2}", "#{snare}", "on", "--mode", "beats", "--transpose", "3", "--bpm", "90", "--formants"], { write: true }),
+  S("warp", ["warp", "{P}", "#{pad}", "on"], { write: true }),
+  S("warp", ["warp", "{P}", "#{kick2}", "off"], { write: true }),
+  S("warp", ["warp", "{P}", "#{kick2}", "maybe"], { write: true }),
+  S("warp", ["warp", "{P}", "#{kick2}", "on", "--mode", "wobble"], { write: true }),
+  S("warp", ["warp", "{P}", "#{kick2}", "on", "--bpm", "x"], { write: true }),
   // versions
   S("version", ["version", "{P}", "after edits"], { write: true }),
   S("version", ["version", "{P}"], { write: true }),
   S("versions", ["versions", "{P}"]),
+  // scenes (Session View)
+  S("scene", ["scene", "{P}", "list"]),
+  S("scene", ["scene", "{P}", "from-sections"], { write: true }),
+  S("scene", ["scene", "{P}", "list"]), S("scene", ["scene", "{P}", "list", "--json"]), S("scene", ["scene", "{P}"]),
+  S("scene", ["scene", "{P}", "add", "Break", "Down"], { write: true }),
+  S("scene", ["scene", "{P}", "add", "First", "--at", "1"], { write: true }),
+  S("scene", ["scene", "{P}", "add"], { write: true }),
+  S("scene", ["scene", "{P}", "rename", "2", "Verse", "Two"], { write: true }),
+  S("scene", ["scene", "{P}", "rename", "nope", "x"], { write: true }),
+  S("scene", ["scene", "{P}", "Intro", "--track", "kick", "--clip", "#{kick1}"], { write: true, cap: { slot1: /#([A-Za-z0-9_-]{16})/ } }),
+  S("scene", ["scene", "{P}", "first", "--track", "kick", "--clip", "#{kick2}", "--loop", "off"], { write: true }),
+  S("scene", ["scene", "{P}", "first", "--track", "kick", "--clip", "#{slot1}", "--loop", "on"], { write: true }),
+  S("scene", ["scene", "{P}", "Break Down", "--track", "Strange", "--clip", "#{riff}"], { write: true }),
+  S("scene", ["scene", "{P}", "Break Down", "--track", "kick", "--clip", "#{riff}"], { write: true }),
+  S("scene", ["scene", "{P}", "Break Down", "--track", "Drum Kit", "--clip", "#{drumClip}"], { write: true }),
+  S("scene", ["scene", "{P}", "Break Down", "--track", "snare"], { write: true }),
+  S("scene", ["scene", "{P}", "Break Down", "--track", "snare", "--clip", "#nope"], { write: true }),
+  S("scene", ["scene", "{P}", "list"]),
+  S("scene", ["scene", "{P}", "1", "--to-arrangement", "--at", "20"], { write: true }),
+  S("scene", ["scene", "{P}", "Break Down", "--to-arrangement", "--at", "30"], { write: true }),
+  S("scene", ["scene", "{P}", "nope", "--to-arrangement"], { write: true }),
+  S("scene", ["scene", "{P}", "first", "--track", "kick", "--clear"], { write: true }),
+  S("scene", ["scene", "{P}", "first", "--track", "kick", "--clear"], { write: true }),
+  S("scene", ["scene", "{P}", "delete", "3"], { write: true }),
+  S("scene", ["scene", "{P}", "delete", "zzz"], { write: true }),
+  S("info", ["info", "{P}"]),
+  // batch: many lines, one open and one save
+  S("batch", ["batch", "{P}", "--lines", "mix kick --volume -1.5\\nrename snare Snare 2\\n# a comment\\nsend kick A -9"], { write: true }),
+  S("batch", ["batch", "{P}", "--lines", "mix kick --volume -2"], { write: true }),
+  S("batch", ["batch", "{P}", "--lines", "mix kick --volume -3\\ntrack \"Quoted Name\" --after kick", "--dry-run"], { write: true, dry: true }),
+  S("batch", ["batch", "{P}", "--lines", "mix kick --volume -3\\nnope x"], { write: true }),
+  S("batch", ["batch", "{P}", "--lines", "mix kick --volume -4\\nbatch . --lines x"], { write: true }),
+  S("batch", ["batch", "{P}", "--lines", "mix kick --volume -4\\nmix kick --volume x"], { write: true }),
+  S("batch", ["batch", "{P}", "--lines", "info\\ntracks"], { write: true }),
+  S("batch", ["batch", "{P}", "--lines", "mix kick --volume -5\\nmix snare --volume -6", "--json"], { write: true }),
+  S("batch", ["batch", "{P}", "--lines", "mix kick --volume -5", "--dry-run"], { write: true, dry: true }),
+  S("batch", ["batch", "{P}"], { write: true }),
   // agent names and history / diff
   S("track", ["track", "{P}", "Named", "--agent", "Claude"], { write: true }),
   S("history", ["history", "{P}"]), S("history", ["history", "{P}", "--all"]),
@@ -192,13 +380,24 @@ const script = [
   S("new", ["new", "{R}/Made", "--name", "Made Here"], { newDir: "Made" }),
   S("new", ["new", "{R}/Made"], { newDir: "Made" }),
   S("new", ["new", "{R}/Plain", "--agent", "Codex"], { newDir: "Plain" }),
+  S("new", ["new", "{R}/Tpl", "--from", "{P}"], { newDir: "Tpl" }),
+  S("new", ["new", "{R}/Tpl2", "--from", "{P}", "--sections", "--name", "Template Two"], { newDir: "Tpl2" }),
+  S("new", ["new", "{R}/Tpl3", "--from", "{R}/Nowhere"], { newDir: "Tpl3" }),
+  // section range ops: every track's clips, automation, time comments and markers move with the section
+  S("section", ["section", "{P}", "Nope", "delete"], { write: true }),
+  S("section", ["section", "{P}", "Intro", "move"], { write: true }),
+  S("section", ["section", "{P}", "Intro", "move", "--to", "2.2"], { write: true }),
+  S("section", ["section", "{P}", "Intro", "duplicate"], { write: true }),
+  S("section", ["section", "{P}", "list"]),
+  S("section", ["section", "{P}", "Verse", "copy", "--to", "end"], { write: true }),
+  S("section", ["section", "{P}", "list"]),
+  S("section", ["section", "{P}", "2", "move", "--to", "Intro"], { write: true }),
+  S("section", ["section", "{P}", "1", "move", "--to", "30"], { write: true }),
+  S("section", ["section", "{P}", "Verse", "delete"], { write: true }),
+  S("section", ["section", "{P}", "list"]),
+  S("comments", ["comments", "{P}", "--all"]),
+  S("info", ["info", "{P}"]),
   // known gaps: the Node CLI does these, the Rust CLI says it doesn't yet (reported, not counted as failures)
-  S("gaps", ["new", "{R}/Tpl", "--from", "{P}"], { gap: true }),
-  S("gaps", ["split", "{P}", "#{kick1}", "--at", "1.2,1.3"], { write: true, gap: true }),
-  S("gaps", ["split", "{P}", "#{kick1}", "--every", "beat"], { write: true, gap: true }),
-  S("gaps", ["section", "{P}", "Verse", "delete"], { write: true, gap: true }),
-  S("gaps", ["section", "{P}", "Intro", "duplicate"], { write: true, gap: true }),
-  S("gaps", ["comments", "{P}", "--csv", "{R}/c.csv"], { gap: true }),
   S("gaps", ["info", "{P}", "--alt", "Nope"], { gap: true }),
   // errors
   S("errors", ["info", "{P}/nosuch"]), S("errors", ["info", "{P}/nosuch", "--json"]), S("errors", ["frobnicate", "{P}"]), S("errors", ["info"]), S("errors", ["move", "{P}"]),
@@ -210,7 +409,9 @@ function compare(step, a, b, dirs, label) {
   const fails = [];
   if ((a.code === 0) !== (b.code === 0)) fails.push(`exit ${a.code} vs ${b.code}`);
   else if (a.code !== b.code) fails.push(`exit code ${a.code} vs ${b.code}`);
-  const [na, nb] = [norm(a.out, dirs[0]), norm(b.out, dirs[1])];
+  let [na, nb] = [norm(a.out, dirs[0]), norm(b.out, dirs[1])];
+  // `history` shows 50 lines, and Node's own 50 hold the unnamed commit `midi --loop` leaves (dropped by norm): compare what both show.
+  if (step.cmd === "history" && step.args.includes("--all")) { const [la, lb] = [na.trimEnd().split("\n"), nb.trimEnd().split("\n")], k = Math.min(la.length, lb.length); na = la.slice(0, k).join("\n"); nb = lb.slice(0, k).join("\n"); }
   if (na !== nb) fails.push(`stdout differs:\n--- node\n${na}\n--- rust\n${nb}`);
   if (a.code !== 0 && !step.args.includes("--json")) {
     const [ea, eb] = [norm(a.err.trim(), dirs[0]), norm(b.err.trim(), dirs[1])];
@@ -255,6 +456,7 @@ for (const [i, step] of script.entries()) {
       const node = new Set(ra.out.split("\n")), missing = rb.out.split("\n").filter((l) => l && !node.has(l) && !l.startsWith("togeda color "));
       if (missing.length) fails.push(`lines the Node help doesn't have:\n${missing.join("\n")}`);
     } else fails.push(...compare(step, ra, rb, [dirsOf(A), dirsOf(B)]));
+    if (step.cmp) { const [fa, fb] = [join(A.root, step.cmp), join(B.root, step.cmp)]; if (!existsSync(fa) || !existsSync(fb)) fails.push(`file ${step.cmp}: ${existsSync(fa)} / ${existsSync(fb)}`); else if (Buffer.compare(readFileSync(fa), readFileSync(fb))) fails.push(`file ${step.cmp} differs`); }
     for (const [k, re] of Object.entries(step.cap ?? {})) { const ma = re.exec(ra.out), mb = re.exec(rb.out); if (ma) A.vars[k] = ma[1]; if (mb) B.vars[k] = mb[1]; }
   }
   if (step.newDir && ra.code === 0 && rb.code === 0) {
@@ -273,6 +475,10 @@ for (const [i, step] of script.entries()) {
       fails.push(`project differs (${names[0]} vs ${names[odd]})`);
       if (verbose) fails.push(firstDiff(reads[0], reads[odd]));
     } else fails.push(...[]);
+    {
+      const dumps = [A, B].map((s) => canonDump(run("rust", ["__dump", s.dir]).out));
+      if (dumps[0] !== dumps[1]) fails.push(`documents differ (Loro values):\n${firstDiff(dumps[0], dumps[1])}`);
+    }
     const [da, db] = [A, B].map((s) => norm(run("node", ["diff", s.dir, "--runs", "1"]).out, dirsOf(s)));
     if (da !== db && !step.dry) fails.push(`diff --runs 1 differs:\n--- node\n${da}\n--- rust\n${db}`);
     if (lockFiles(A.dir).length || lockFiles(B.dir).length) fails.push(`lock or part files left: ${lockFiles(A.dir)} / ${lockFiles(B.dir)}`);

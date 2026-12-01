@@ -79,7 +79,7 @@ function brand(g: CanvasRenderingContext2D) {
   g.save();
   g.translate(PAD, 52);
   g.scale(44 / 32, 44 / 32);
-  g.fillStyle = "#0e0e0f";
+  g.fillStyle = "#0e0e0f"; // ds-ok: the chat preview image's own background
   g.fillRect(0, 0, 32, 32);
   g.fillStyle = C.white;
   g.fill(new Path2D(SLAB));

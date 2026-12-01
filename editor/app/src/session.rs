@@ -78,6 +78,8 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
             t.safe = s.safe;
         }
     }
+    mix_of(song, &mut input);
+    snapshot::autos::apply(song, &mut input); // volume and pan lanes in Read (lanes/)
     let scale = rate as f64 / song.rate.max(1.0);
     let fpt = (60.0 / 120.0 / project::PPQ) * rate as f64;
     let by_clip: HashMap<&str, &project::types::Clip> = song.clips.iter().map(|c| (c.id.as_str(), c)).collect();
@@ -93,6 +95,38 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
     }
     patch(&mut input);
     snapshot::build(&input)
+}
+
+/// The mix around the clips, which the timeline's `Project` doesn't carry: group and VCA tracks (after the audio
+/// tracks, so the audio tracks keep their places), returns, sends, each track's Output and Main's volume.
+fn mix_of(song: &Song, input: &mut snapshot::SnapshotInput) {
+    let fields = |t: &project::types::Track, ret: bool| snapshot::input::TrackIn {
+        id: t.id.clone(), ret, vca: t.vca, off: t.off, mute: t.mute, safe: t.safe, vca_of: t.vca_of.clone(),
+        pan: t.pan, volume_db: t.volume_db,
+        sends: t.sends.iter().map(|(r, (db, pre))| (r.clone(), *db, *pre)).collect(),
+        ..Default::default()
+    };
+    let by_id: HashMap<&str, &project::types::Track> = song.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
+    for t in &mut input.tracks {
+        if let Some(s) = by_id.get(t.id.as_str()) {
+            t.vca_of = s.vca_of.clone();
+            t.sends = s.sends.iter().map(|(r, (db, pre))| (r.clone(), *db, *pre)).collect();
+        }
+    }
+    for t in song.tracks.iter().filter(|t| t.group || t.vca) {
+        input.tracks.push(fields(t, false));
+    }
+    input.returns = song.returns.iter().map(|r| fields(r, true)).collect();
+    input.routes = song.routes.iter().map(|(id, r)| (id.clone(), r.to.clone())).collect();
+    input.master_db = Some(song.main.as_ref().map_or(0.0, |m| m.volume_db));
+}
+
+/// The snapshot's tracks in its order (the app's meters come in this order, then Main).
+pub fn snapshot_track_ids(song: &Song, tl: &Project) -> Vec<String> {
+    tl.tracks.iter().map(|t| t.id.clone())
+        .chain(song.tracks.iter().filter(|t| t.group || t.vca).map(|t| t.id.clone()))
+        .chain(song.returns.iter().map(|r| r.id.clone()))
+        .collect()
 }
 
 /// The Mac app's data folder unless `DAW_BRIDGE_DATA` says otherwise.
@@ -115,12 +149,17 @@ pub struct Live {
     /// What the snapshot writer says it can't carry yet (kept for display).
     pub gaps: Vec<String>,
     pub snapshot_bytes: usize,
-    /// Frames of each sound by hash (at the device's rate), kept to rebuild the snapshot after an edit.
-    pub frames: HashMap<String, f64>,
+    /// Frames of each sound by hash (at the device's rate), kept to rebuild the snapshot after an edit; files
+    /// dropped in later are added (`import`).
+    pub frames: Mutex<HashMap<String, f64>>,
     /// Newest peaks of the tracks, then Main (linear 0..1), and what the app said went wrong.
     pub meters: Arc<Mutex<Vec<f64>>>,
     pub errors: Arc<Mutex<Vec<String>>>,
-    _media: Media,
+    /// Input pairs of the app's audio interface (`hwStatus`), for the Input menu.
+    pub interface_pairs: Arc<std::sync::atomic::AtomicU32>,
+    /// The app's media store and the runtime its connection lives on (files dropped in are imported through it).
+    pub media: Arc<Media>,
+    pub handle: tokio::runtime::Handle,
 }
 
 fn is_sound(p: &Path) -> bool {
@@ -145,7 +184,9 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let cache = std::env::temp_dir().join(format!("togeda-gpui-peaks-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::create_dir_all(cache.join("cache"))?;
-    let wanted: std::collections::HashSet<&str> = op.tl.tracks.iter().flat_map(|t| t.clips.iter().filter_map(|c| c.hash.as_deref())).collect();
+    // The arrangement's sounds and the Session View's (launched clips play from the same frames, and draw peaks).
+    let wanted: std::collections::HashSet<&str> = op.tl.tracks.iter().flat_map(|t| t.clips.iter().filter_map(|c| c.hash.as_deref()))
+        .chain(op.song.session.clips.iter().filter_map(|c| c.blob.as_deref())).collect();
     if let Ok(dir) = std::fs::read_dir(op.folder.join("Audio Files")) {
         let mut files: Vec<PathBuf> = dir.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| is_sound(p)).collect();
         files.sort();
@@ -180,17 +221,20 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     let meters = Arc::new(Mutex::new(vec![]));
     let errors = Arc::new(Mutex::new(vec![]));
     let mut rx = client.events();
-    let (m2, e2) = (meters.clone(), errors.clone());
+    let interface_pairs = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let (m2, e2, p2) = (meters.clone(), errors.clone(), interface_pairs.clone());
     tokio::spawn(async move {
         while let Ok(msg) = rx.recv().await {
             match msg {
                 ServerMsg::NativeState { peaks, .. } => *m2.lock().unwrap() = peaks,
                 ServerMsg::Error { code, message, .. } => e2.lock().unwrap().push(format!("{code:?}: {message:?}")),
+                ref hw @ ServerMsg::HwStatus { .. } => p2.store(hw.input_pairs().unwrap_or(0), std::sync::atomic::Ordering::Relaxed),
                 _ => {}
             }
         }
     });
     client.song(&built.bytes, &built.sources, &BTreeMap::new(), &[])?;
+    let _ = client.send(&applink::msg::ClientMsg::HwStatus); // an older app without hardware just doesn't answer
     Ok(Live {
         client,
         rate,
@@ -200,23 +244,46 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         unknown_files,
         gaps: built.gaps.clone(),
         snapshot_bytes: built.bytes.len(),
-        frames,
+        frames: Mutex::new(frames),
         meters,
         errors,
-        _media: media,
+        interface_pairs,
+        media: Arc::new(media),
+        handle: tokio::runtime::Handle::current(),
     })
 }
 
 impl Live {
+    /// A dropped file through the app (hashed, kept, decoded, peaks made), on the connection's runtime: its hash,
+    /// frames at `song_rate` and peaks. The snapshot learns its length from here on.
+    pub async fn import(self: Arc<Self>, name: String, bytes: Vec<u8>, song_rate: f64) -> Result<(String, f64, Option<project::Peaks>)> {
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            let got = me.media.import(&name, 48000, &bytes, None, false).await.with_context(|| format!("keep {name}"))?;
+            let h = got.meta.hash.clone();
+            let r = got.meta.rate.max(1) as f64;
+            me.frames.lock().unwrap().insert(h.clone(), got.meta.frames as f64 * me.rate as f64 / r);
+            let mut peaks = None;
+            if let Ok(pk) = me.media.peaks(&h).await {
+                let cache = std::env::temp_dir().join(format!("togeda-gpui-drop-{}", std::process::id()));
+                let _ = std::fs::create_dir_all(cache.join("cache"));
+                if std::fs::write(cache.join("cache").join(format!("{h}.peaks-v1")), pk).is_ok() { peaks = project::peaks(&cache, &h); }
+                let _ = std::fs::remove_file(cache.join("cache").join(format!("{h}.peaks-v1")));
+            }
+            Ok((h, got.meta.frames as f64 * song_rate / r, peaks))
+        }).await.map_err(|e| anyhow!("import stopped: {e}"))?
+    }
     /// Sends the snapshot of the project as it is now (after an edit); the app swaps it in, playing or not.
     pub fn resend(&self, song: &Song, tl: &Project) -> Result<usize> {
         self.resend_with(song, tl, |_| {})
     }
     pub fn resend_with(&self, song: &Song, tl: &Project, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
-        let built = build_snapshot_with(song, tl, self.rate, &self.frames, patch);
+        let built = build_snapshot_with(song, tl, self.rate, &self.frames.lock().unwrap(), patch);
         self.client.song(&built.bytes, &built.sources, &BTreeMap::new(), &[])?;
         Ok(built.bytes.len())
     }
+    /// A fader (what 0), pan (1) or send (2 + return) of snapshot track `i` (-1 Main) while it's dragged, linear.
+    pub fn live(&self, i: i32, what: u32, v: f64) -> Result<()> { self.client.live(i, what, v).map_err(Into::into) }
     pub fn frame_of_beat(&self, beat: f64) -> i64 {
         (beat.max(0.0) * 60.0 / self.bpm * self.rate as f64).round() as i64
     }

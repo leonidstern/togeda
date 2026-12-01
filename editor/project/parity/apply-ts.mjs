@@ -35,6 +35,7 @@ export class Runner {
     this.undo = new lib.Undo(doc, this.um);
     this.user = user; this.comments = null;
   }
+  session() { return (this._session ??= new this.lib.Session(this.model, this.user)); }
   cdoc() { return (this.comments ??= new this.lib.loro.LoroDoc()); }
   thread(id) { const m = this.cdoc().getMap("comments").get(id); return m instanceof this.lib.loro.LoroMap ? m : null; }
   async run(steps) {
@@ -111,6 +112,9 @@ export class Runner {
       case "reply": return this.replyTo(a);
       case "resolve": { const t = this.thread(a.id); if (t) { t.set("resolved", t.get("resolved") ? null : { by: this.user, at: Date.now() }); this.cdoc().commit(); } return null; }
       case "editComment": return this.editComment(a);
+      case "fromSections": return this.session().fromSections();
+      case "sceneIds": return this.session().scenes().map((x) => x.id);
+      case "sceneToArrangement": { const ss = this.session(); return ss.toArrangement(ss.sceneClips(a.scene).map((c) => ({ id: c.id })), a.tick ?? 0); }
       default: throw new Error(`unknown op ${o}`);
     }
   }

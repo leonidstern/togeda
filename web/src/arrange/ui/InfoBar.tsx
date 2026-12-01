@@ -49,7 +49,7 @@ export function InfoBar() {
     ? info.text() || (n > 1 ? `${n} clips selected` : "Point at anything to see what it does. Press ? to hide this help.")
     : "";
   return (
-    <footer id="info-bar" className="h-6 flex-none flex items-center gap-4 px-3 bg-panel shadow-[inset_0_1px_0_var(--color-seg)] text-xs text-text2 min-w-0">
+    <footer id="info-bar" className="h-6 flex-none flex items-center gap-4 px-3 bg-fill-2 shadow-[inset_0_1px_0_var(--color-fill-2)] text-xs text-fg-2 min-w-0">
       <span id="info-text" className="flex-1 min-w-0 overflow-hidden whitespace-nowrap">{text}</span>
       {/* Where the pointer is on the timeline (Pro Tools' Cursor display), written by main.tsx as it moves. */}
       <span id="info-pointer" className="flex-none whitespace-nowrap tabular-nums" data-info="Where the pointer is on the timeline, snapped as a click there would be" />
@@ -79,11 +79,11 @@ function Typed({ id, label, value, set, info: words }: { id: string; label: stri
       <label className="flex items-center gap-1">{label}:
         <input id={`${id}-edit`} aria-label={label} autoFocus defaultValue={value} onFocus={(e) => e.target.select()} onBlur={() => setEdit(false)}
           onKeyDown={(e) => { if (e.key === "Enter") { if (set(e.currentTarget.value)) setEdit(false); } else if (e.key === "Escape") setEdit(false); }}
-          className="w-[84px] h-5 px-1 rounded-1 border-0 bg-panel text-text text-xs tabular-nums outline-none shadow-[inset_0_0_0_1px_var(--color-accent)]" />
+          className="w-[84px] h-5 px-1 rounded-1 border-0 bg-fill-2 text-fg text-xs tabular-nums outline-none shadow-[inset_0_0_0_1px_var(--color-accent)]" />
       </label>
     );
   }
-  return <Button id={id} data-info={words} onPress={() => setEdit(true)} className="h-5 px-1 -mx-1 rounded-1 border-0 bg-transparent text-text2 text-xs tabular-nums hover:bg-white/6">{label}: {value}</Button>;
+  return <Button id={id} data-info={words} onPress={() => setEdit(true)} className="h-5 px-1 -mx-1 rounded-1 border-0 bg-transparent text-fg-2 text-xs tabular-nums hover:bg-white/6">{label}: {value}</Button>;
 }
 
 /**
@@ -137,7 +137,7 @@ function SelectionInfo() {
   };
   return (
     <span id="info-sel" className="flex-none flex items-center gap-3 whitespace-nowrap tabular-nums">
-      <span className="text-text">{what}</span>
+      <span className="text-fg">{what}</span>
       <Typed id="info-start" label="Start" value={pos(s)} info="Where the time selection starts: click to type a new start" set={r ? (v) => typed(v, (t) => ({ s: t, e: r.e })) : undefined} />
       <Typed id="info-end" label="End" value={pos(e)} info="Where the time selection ends: click to type a new end" set={r ? (v) => typed(v, (t) => ({ s: r.s, e: t })) : undefined} />
       {st.clock !== "time" && <Typed id="info-length" label="Length" value={fmtBars(e - s, tpb, beat, true)} info="How long the time selection is, in bars.beats.sixteenths: click to type a new length"
@@ -189,7 +189,7 @@ function AudioLoadInfo() {
         // Quick-copy marker pick 2 (Leo 2026-11-10): how many files you hear as quick copies, while any do.
         <span id="info-quick" className="flex-none flex items-center gap-1 whitespace-nowrap tabular-nums"
           data-info={`You hear ${files(a.quick)} as quick copies (smaller, a little lower quality). The originals replace them as they download; clips that play one say "Quick copy".`}>
-          <Dot c="bg-yellow" />Quick copies: {files(a.quick)}
+          <Dot c="bg-warning" />Quick copies: {files(a.quick)}
         </span>
       )}
     </>
@@ -199,7 +199,7 @@ function AudioLoadInfo() {
 function SyncStatus() {
   const { sync } = useApp();
   const state = sync.statusState();
-  const dot = state === "saved" ? "bg-green" : state === "offline" || state === "online" ? "bg-yellow" : state === "problem" ? "bg-red" : "bg-text3";
+  const dot = state === "saved" ? "bg-level" : state === "offline" || state === "online" ? "bg-warning" : state === "problem" ? "bg-danger" : "bg-fg-3";
   return (
     <span id="sync" data-state={state} data-info={SYNC_INFO[state] ?? "Sending your changes to the server…"} className="flex items-center gap-1 whitespace-nowrap">
       <Dot c={dot} /><span id="sync-text">{sync.statusText()}</span>
@@ -213,17 +213,17 @@ function FollowInfo() {
   const f = following();
   if (!f) return null;
   return (
-    <span id="info-follow" className="flex-none flex items-center gap-1.5 whitespace-nowrap text-text"
+    <span id="info-follow" className="flex-none flex items-center gap-1.5 whitespace-nowrap text-fg"
       data-info={`Your playhead and view follow ${f.user}'s play, stops and jumps. Space or Stop also stops following.`}>
       Following {f.user}
-      <Button data-stop-follow className="h-5 px-1.5 rounded-1 border-0 bg-ctl text-text text-xs cursor-default outline-none hover:brightness-110" onPress={() => act.follow(null)}>Stop Following</Button>
+      <Button data-stop-follow className="h-5 px-1.5 rounded-1 border-0 bg-fill-3 text-fg text-xs cursor-default outline-none hover:brightness-110" onPress={() => act.follow(null)}>Stop Following</Button>
     </span>
   );
 }
 
 function BridgeState() {
   const { bridge: b } = useApp();
-  if (b.state === "ready") return <span id="info-bridge" className="flex items-center gap-1 whitespace-nowrap"><Dot c="bg-green" />{inApp ? `Plug-ins · ${b.plugins.length}` : `${BRIDGE_TITLE} · ${b.plugins.length} plug-ins`}</span>;
-  if (b.state === "connecting") return <span id="info-bridge" className="flex items-center gap-1 whitespace-nowrap"><Dot c="bg-text3" />Looking for {BRIDGE}…{b.access === "prompt" && " If the browser asks about apps on this device, choose Allow."}</span>;
+  if (b.state === "ready") return <span id="info-bridge" className="flex items-center gap-1 whitespace-nowrap"><Dot c="bg-level" />{inApp ? `Plug-ins · ${b.plugins.length}` : `${BRIDGE_TITLE} · ${b.plugins.length} plug-ins`}</span>;
+  if (b.state === "connecting") return <span id="info-bridge" className="flex items-center gap-1 whitespace-nowrap"><Dot c="bg-fg-3" />Looking for {BRIDGE}…{b.access === "prompt" && " If the browser asks about apps on this device, choose Allow."}</span>;
   return null;
 }

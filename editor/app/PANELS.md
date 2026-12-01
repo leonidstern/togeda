@@ -18,9 +18,10 @@ work. This folder's parts:
 Ownership in `kit/`: `knob.rs`, `meter.rs` and `toggle.rs` (M/S boxes) are the mixer work's; the rest is this one's.
 Add a module with one appended line in `kit/mod.rs`.
 
-Rules every panel keeps (Leo): 1 px and 2 px corners, Regular and Medium weights only, full-text labels (nothing
-only on hover, long names wrap), no native controls, blue only for the main action and a picked box, US spelling.
-Numbers come from `kit::theme`, never literals.
+Rules every panel keeps (Leo): docs/dev/design-system.md. In short: 1 px and 2 px corners, Regular and Medium
+weights only, full-text labels (nothing only on hover, long names wrap), no native controls, blue only for on and
+selected, US spelling. Numbers come from `kit::theme` (colors, `T_*`, `H_*`, `W_*`, `R1`/`R2`, shadows) and spacing
+from `theme::sp(steps)`; raw `px(…)` only inside `kit/`. `node .github/ds-check.mjs` checks it.
 
 ## The shared doc
 

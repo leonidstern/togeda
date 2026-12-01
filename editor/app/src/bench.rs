@@ -40,6 +40,7 @@ impl Bench {
             y_px: tri(t / 10.0) as f32 * max_y,
             ppb,
             playhead: centre + t * 2.0 % BEATS_PER_BAR,
+            launch_w: 0.0,
         })
     }
 
