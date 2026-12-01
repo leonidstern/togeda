@@ -10,7 +10,7 @@ pub mod settings;
 pub mod side;
 pub mod state;
 pub mod tabs;
-pub mod timecode;
+pub use editor_core::panels::timecode;
 
 pub use browser::BrowserPanel;
 pub use devices::DevicePanel;

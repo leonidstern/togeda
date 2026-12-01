@@ -3,7 +3,7 @@
 //! arrangement's track headers. What is shared (volume, pan, mute, sends, Solo Safe) is written to the `Doc`; what
 //! is personal stays here and goes to playback through `MixEvent`s (the root view feeds the engine).
 pub mod playback;
-pub mod values;
+pub use editor_core::mixer::values;
 
 use crate::panels::state::Doc;
 use crate::session_view::launcher::{LaunchClip, Launcher};
