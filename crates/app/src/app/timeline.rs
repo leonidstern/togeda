@@ -722,6 +722,12 @@ impl Timeline {
             }
         });
         mixer::flush_auto(&self.mix, &doc, cx); // Touch and Latch passes that ended (Stop, a wrap)
+        // A plug-in knob's pass that ended (Stop, a mode change, lane Off) gives its parameter back to the lane.
+        let ended = self.mix.update(cx, |m, _| m.rec.take_ended_fx());
+        if !ended.is_empty() {
+            let changed = { let mut c = l.chains.lock().unwrap(); ended.iter().fold(false, |a, (t, s, p)| c.release(t, s, p) | a) };
+            if changed { let _ = l.resend_chains(&song); }
+        }
     }
     pub(super) fn undo(&mut self, redo: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
