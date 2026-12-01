@@ -1173,7 +1173,7 @@ impl Render for Timeline {
                     .overflow_hidden()
                     // Left: the name, Nudge, then the info while there is room.
                     .child(
-                        div().flex_1().min_w_0().flex().items_center().gap(theme::sp(4.))
+                        div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap(theme::sp(4.))
                             .child(div().flex_none().max_w(px(theme::W_HEADER)).font_weight(FontWeight::MEDIUM).child(name))
                             .when(self.doc.is_some(), |d| d.child(
                                 div().flex_none().flex().items_center().gap(theme::sp(1.))
