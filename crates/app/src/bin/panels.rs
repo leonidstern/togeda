@@ -100,22 +100,22 @@ fn demo_doc(folder: PathBuf) -> anyhow::Result<Doc> {
         ed.user = "leo".into();
     }
     d.changed_quiet();
-    // Made up: plug-ins on the first track and versions (no app here).
-    let mut song = (*d.song).clone();
-    if let Some(t) = song.tracks.first_mut() {
-        use project::types::FxSlot;
-        let slot = |key: &str, name: &str, vendor: &str, fmt: &str, pos: f64, bypass: bool, folded: bool| FxSlot {
-            key: key.into(), plugin: name.into(), name: name.into(), vendor: vendor.into(), format: fmt.into(),
-            pos, bypass, folded, ..Default::default()
-        };
-        t.fx = vec![
-            slot("a", "AUNBandEQ", "Apple", "au", 0.0, false, false),
-            slot("b", "Pro-C 2", "FabFilter", "vst3", 1.0, false, false),
-            slot("c", "Echo", "Togeda", "clap", 2.0, true, false),
-            slot("d", "Limiter", "Apple", "au", 3.0, false, true),
-        ];
-        d.selected_track = Some(t.id.clone());
+    // Plug-ins on the first track, written as the chain writes them (a rack of two, one off, one folded).
+    if let Some(t) = tracks.first() {
+        use project::edit::NewFx;
+        let ed = &mut d.edit.ed;
+        let fx = |key: &str, name: &str, vendor: &str, fmt: &str| NewFx { key: key.into(), plugin: format!("{fmt}:{name}"), name: name.into(), vendor: vendor.into(), format: fmt.into(), inst: false };
+        for f in [fx("a", "AUNBandEQ", "Apple", "au"), fx("b", "Pro-C 2", "FabFilter", "vst3"), fx("c", "Echo", "Togeda", "clap"), fx("d", "Limiter", "Apple", "au"), fx("e", "AUDelay", "Apple", "au"), fx("f", "Pro-Q 3", "FabFilter", "vst3")] {
+            ed.add_fx(t, &f, true);
+        }
+        ed.set_fx_bypass(t, "c", true);
+        ed.set_fx_folded(t, "d", true);
+        if let Some(r) = ed.group_fx(t, &["e".into(), "f".into()]) { ed.set_rack(t, &r, project::edit::RackFields { name: Some("Space".into()), ..Default::default() }); }
+        d.changed_quiet();
+        d.selected_track = Some(t.clone());
     }
+    // Versions (no app here).
+    let mut song = (*d.song).clone();
     song.notes = "Anna's call, Monday\n- Chords 10 ms later in the verse\n- Bass a touch louder in the chorus\n- Print stems at 48 kHz".into();
     d.song = std::rc::Rc::new(song);
     let now = gpui_timeline::panels::now_ms();
@@ -135,7 +135,7 @@ fn demo_library(root: &std::path::Path) -> Library {
     Library {
         projects: Library::scan_projects(root),
         plugins: vec![
-            pl("1", "AUNBandEQ", "Apple", "au"), pl("2", "AUDelay", "Apple", "au"), pl("3", "Limiter", "Apple", "au"),
+            pl("1", "AUNBandEQ", "Apple", "au"), PluginDesc { category: "Instrument".into(), ..pl("7", "DLSMusicDevice", "Apple", "au") }, pl("2", "AUDelay", "Apple", "au"), pl("3", "Limiter", "Apple", "au"),
             pl("4", "Pro-Q 3", "FabFilter", "vst3"), pl("5", "Pro-C 2", "FabFilter", "vst3"), pl("6", "Omnisphere", "Spectrasonics", "au"),
         ],
         scanning: false,
@@ -193,7 +193,7 @@ fn main() -> anyhow::Result<()> {
                 s.show(&side, cx);
                 s
             });
-            let devices = cx.new(|cx| DevicePanel::new(doc.clone(), cx));
+            let devices = cx.new(|cx| DevicePanel::new(doc.clone(), cx).with_library(lib.clone(), cx));
             let tabs = cx.new(|_| TabRow::new(vec![
                 TabInfo { name, asleep: false },
                 TabInfo { name: "07 Heart Coherence (Claude cut)".into(), asleep: false },
