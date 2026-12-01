@@ -142,7 +142,7 @@ impl Doc {
         self.changed(cx);
         Some(line)
     }
-    pub fn dirty(&self) -> bool { self.edit.dirty }
+    pub fn dirty(&self) -> bool { self.edit.dirty || self.edit.behind }
     /// An agent saved the file: merge what it holds into the open song and tell everyone.
     pub fn bring_in(&mut self, cx: &mut Context<Self>) -> anyhow::Result<bool> {
         let r = self.edit.bring_in()?;

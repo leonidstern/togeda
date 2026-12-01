@@ -1316,6 +1316,13 @@ follow, add one line here in the same PR.
   (window buttons inside it). Plug-in windows float above the editor, hide behind other apps and hand Togeda's keys
   back (native.rs PLUGIN_KEYS). GPUI needs gpui_platform's `font-kit` feature on a Mac, else no text draws. A Mac
   output with inputs (an interface) makes macOS ask for the microphone once: expected.
+- Qt ideas for the native editor (Leo 2026-12-01, "do recs" on the Qt page = 1-6, then "check 8 and 9 too"): an edit's
+  save and engine snapshot run off the window's thread, newest only (`Timeline::run_behind`, `EditDoc::save_job`;
+  2, the incremental read, is `ReadCache`); one clip selection shared through the Doc; the browser, Chat and device
+  chain are cached views; keys and menus come from one table (crates/app/src/commands.rs, Split on Cmd+E and B as
+  the guide says, not S); kit controls carry VoiceOver roles; view tests click real views with no screen
+  (src/view_tests.rs). Kept waveform drawings (9) only if frames measure over budget on the Mac. Checked and not
+  needed, don't raise again: a spatial index, virtualized lists, undo merge, an animation framework, a render thread.
 - The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
   teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
   `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),

@@ -157,11 +157,30 @@ pub struct LauncherOv {
 #[derive(Default)]
 struct Shared {
     live: Mutex<Option<Arc<Live>>>,
+    sends: Arc<Sends>,
     status: Mutex<String>,
     sig: Mutex<(u32, u32)>,
 }
 
+/// The engine's snapshots go out in the order they were made, from whichever thread: each takes a turn when it is
+/// made, and one whose turn has passed (a newer one was made since) isn't sent.
+#[derive(Default)]
+struct Sends { made: std::sync::atomic::AtomicU64, gate: Mutex<()> }
+impl Sends {
+    fn next(&self) -> u64 { self.made.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 }
+    fn send<R>(&self, turn: u64, f: impl FnOnce() -> R) -> Option<R> {
+        let _gate = self.gate.lock().unwrap();
+        (self.made.load(std::sync::atomic::Ordering::SeqCst) == turn).then(f)
+    }
+}
+/// The engine's snapshot of the project as it was at an edit, to build and send off the window's thread.
+struct SendJob { live: Arc<Live>, song: project::Song, tl: Project, patch: playback::Patch, turn: u64 }
+/// What edits left for another thread (`Timeline::run_behind`): the newest save and snapshot only.
+#[derive(Default)]
+struct Behind { save: Option<edit::SaveJob>, send: Option<SendJob>, what: String, running: bool }
+
 struct Timeline {
+    behind: Behind,
     /// A press on the toolbar's empty space, until the pointer moves (then the window moves) or lets go.
     chrome_move: Rc<Cell<bool>>,
     /// Inside the window's columns (the sidebar's top holds the window buttons), not alone in the window.
@@ -475,31 +494,73 @@ impl Timeline {
     /// new snapshot, save the file.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        let (tl, song, what, saved, hsong, htl) = doc.update(cx, |d, _| {
-            let saved = if d.edit.dirty {
-                match d.edit.save() {
-                    Ok(()) => "saved".to_string(),
-                    Err(e) => format!("not saved: {e}"),
-                }
-            } else {
-                "saved".to_string()
-            };
+        // On this thread only what is cheap: the small update for the file and the model for drawing. The file's
+        // snapshot, the write and the engine's snapshot are made on another thread (`run_behind`).
+        let (tl, song, what, save, saved_here, hsong, htl) = doc.update(cx, |d, _| {
+            let (mut save, mut here) = (None, None);
+            if d.edit.dirty {
+                save = d.edit.save_job();
+                if save.is_none() { here = Some(d.edit.save()); }
+            }
             let (hsong, htl) = d.heard();
-            (d.edit.timeline(), d.song.clone(), d.last_step.clone().unwrap_or_else(|| "Edit".into()), saved, hsong, htl)
+            (d.edit.timeline(), d.song.clone(), d.last_step.clone().unwrap_or_else(|| "Edit".into()), save, here, hsong, htl)
         });
         let have: HashSet<&str> = tl.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.as_str())).collect();
         self.sel.keep(|id| have.contains(id));
         self.share_sel(cx);
-        let mut note = String::new();
-        if let Some(l) = self.shared.live.lock().unwrap().clone() {
-            let patch = self.patch.clone();
-            match l.resend_with(&hsong, &htl, |i| patch.apply(i)) {
-                Ok(n) => note = format!(", snapshot {n} bytes sent"),
-                Err(e) => note = format!(", snapshot not sent: {e}"),
-            }
+        if let Some(live) = self.live() {
+            self.behind.send = Some(SendJob { live, song: (*hsong).clone(), tl: htl, patch: self.patch.clone(), turn: self.shared.sends.next() });
         }
+        if save.is_some() { self.behind.save = save; }
+        self.behind.what = what.clone();
         self.data = Arc::new(data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone()));
-        *self.shared.status.lock().unwrap() = format!("{what}: {saved}{note}");
+        *self.shared.status.lock().unwrap() = match saved_here {
+            Some(Err(e)) => format!("{what}: not saved: {e}"),
+            _ => what,
+        };
+        self.run_behind(cx);
+        cx.notify();
+    }
+    /// Runs what edits left to do off the window's thread, one round at a time, the newest of each kind only: the
+    /// engine's snapshot first (it is heard), then the file.
+    fn run_behind(&mut self, cx: &mut Context<Self>) {
+        if self.behind.running { return; }
+        self.behind.running = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(round) = this.update(cx, |t, _| {
+                    let r = (t.behind.send.take(), t.behind.save.take(), t.behind.what.clone());
+                    if r.0.is_none() && r.1.is_none() { t.behind.running = false; None } else { Some(r) }
+                }) else { return };
+                let Some((send, save, what)) = round else { return };
+                let sends = this.read_with(cx, |t, _| t.shared.sends.clone());
+                let Ok(sends) = sends else { return };
+                let (sent, saved) = cx.background_executor().spawn(async move {
+                    let sent = send.and_then(|s| sends.send(s.turn, || s.live.resend_with(&s.song, &s.tl, |i| s.patch.apply(i))));
+                    let saved = save.map(|j| { let r = j.run(); (j, r) });
+                    (sent, saved)
+                }).await;
+                if this.update(cx, |t, cx| t.after_behind(what, sent, saved, cx)).is_err() { return; }
+            }
+        }).detach();
+    }
+    /// A round of `run_behind` came back: the status line, and a save from the doc itself when the job couldn't
+    /// (an agent wrote the file meanwhile, or the write failed).
+    fn after_behind(&mut self, what: String, sent: Option<anyhow::Result<usize>>, saved: Option<(edit::SaveJob, anyhow::Result<bool>)>, cx: &mut Context<Self>) {
+        let mut line = what;
+        if let (Some((job, r)), Some(doc)) = (saved, self.doc.clone()) {
+            let r = doc.update(cx, |d, _| match r {
+                Ok(true) => { d.edit.saved_behind(&job); Ok(()) }
+                _ => d.edit.save(),
+            });
+            line += &match r { Ok(()) => ": saved".to_string(), Err(e) => format!(": not saved: {e}") };
+        }
+        match sent {
+            Some(Ok(n)) => line += &format!(", snapshot {n} bytes sent"),
+            Some(Err(e)) => line += &format!(", snapshot not sent: {e}"),
+            None => {}
+        }
+        *self.shared.status.lock().unwrap() = line;
         cx.notify();
     }
     /// Solo or launches changed: send the snapshot with this person's mix (nothing is saved: none of it is shared).
@@ -513,7 +574,10 @@ impl Timeline {
         self.patch = mix.update(cx, |m, _| playback::Patch::of(m, &song));
         if let Some(l) = self.live() {
             let patch = self.patch.clone();
-            if let Err(e) = l.resend_with(&song, &tl, |i| patch.apply(i)) {
+            // Here and now (a launch may start the transport next); an older snapshot still on its way is dropped.
+            self.behind.send = None;
+            let turn = self.shared.sends.next();
+            if let Some(Err(e)) = self.shared.sends.send(turn, || l.resend_with(&song, &tl, |i| patch.apply(i))) {
                 *self.shared.status.lock().unwrap() = format!("Snapshot not sent: {e}");
             }
         }
@@ -1371,6 +1435,7 @@ fn main() -> anyhow::Result<()> {
                         autoplay,
                         doc: doc.clone(),
                         sel: Default::default(),
+                        behind: Default::default(),
                         drag: None,
                         data,
                         area: Rc::new(Cell::new((0.0, TOOLBAR_H, 0.0, 0.0))),

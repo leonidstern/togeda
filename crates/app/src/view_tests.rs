@@ -25,12 +25,12 @@ impl Render for Controls {
 fn a_click_ticks_a_checkbox_and_picks_a_segment(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, _| Controls { ticked: false, mode: "stems".into() });
     cx.run_until_parked();
-    cx.simulate_click(point(px(7.), px(11.)), Modifiers::default()); // the checkbox's box (14 px, in a 22 px row)
+    cx.simulate_click(point(px(7.), px(11.)), Modifiers::default()); // the checkbox's box (14 px, in a 22 px row) // ds-ok: a test's own layout
     assert!(view.read_with(cx, |v, _| v.ticked), "the first click ticks it");
-    cx.simulate_click(point(px(7.), px(11.)), Modifiers::default());
+    cx.simulate_click(point(px(7.), px(11.)), Modifiers::default()); // ds-ok: a test's own layout
     assert!(!view.read_with(cx, |v, _| v.ticked), "the second unticks it");
     // The Seg sits under the 22 px row: its second item starts after "Stems" (at least 60 px in).
-    cx.simulate_click(point(px(90.), px(22. + 14.)), Modifiers::default());
+    cx.simulate_click(point(px(90.), px(22. + 14.)), Modifiers::default()); // ds-ok: a test's own layout
     assert_eq!(view.read_with(cx, |v, _| v.mode.clone()), "mix");
 }
 
@@ -49,8 +49,8 @@ struct Shell { kept: Entity<Panel>, plain: Entity<Panel> }
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().size_full().flex()
-            .child(div().w(px(200.)).h_full().child(self.kept.clone().cached(gpui::StyleRefinement::default().size_full())))
-            .child(div().w(px(200.)).h_full().child(self.plain.clone()))
+            .child(div().w(px(200.)).h_full().child(self.kept.clone().cached(gpui::StyleRefinement::default().size_full()))) // ds-ok: a test's own layout
+            .child(div().w(px(200.)).h_full().child(self.plain.clone())) // ds-ok: a test's own layout
     }
 }
 

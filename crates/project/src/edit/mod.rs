@@ -103,8 +103,8 @@ pub struct Editor {
     kept: RefCell<ReadCache>,
     changed: std::sync::Arc<std::sync::Mutex<Option<Dirty>>>,
     _changes: loro::Subscription,
-    song_file: FileSnapshot,
-    comments_file: FileSnapshot,
+    song_file: std::sync::Arc<FileSnapshot>,
+    comments_file: std::sync::Arc<FileSnapshot>,
     ct_max: Cell<Option<f64>>,
     last_ct: Cell<f64>,
     shifts: RefCell<Option<std::collections::HashMap<String, f64>>>,
@@ -138,6 +138,53 @@ impl FileSnapshot {
         };
         *last = Some((snap.clone(), now));
         Ok(snap)
+    }
+    /// What a save on another thread needs from the doc (commit first): the small update since the last snapshot.
+    /// None when there is no last snapshot to build on (a doc never opened from or saved to a file).
+    pub fn since(&self, doc: &LoroDoc) -> Option<Since> {
+        let last = self.last.lock().unwrap();
+        let (_, vv) = last.as_ref()?;
+        let now = doc.oplog_vv();
+        let updates = if *vv == now { vec![] } else { doc.export(loro::ExportMode::updates(vv)).ok()? };
+        Some(Since { updates, vv: now })
+    }
+    /// The snapshot with `since` in it, made beside the doc: any thread, the doc isn't needed. A newer `since` holds
+    /// everything an older one did, so only the newest of a row needs to run. Err when it doesn't add up (the
+    /// caller then saves from the doc itself).
+    pub fn with(&self, since: &Since) -> Result<Vec<u8>> {
+        let mut last = self.last.lock().unwrap();
+        let Some((snap, vv)) = last.as_ref() else { return Err(anyhow!("no snapshot to build on")) };
+        if vv.includes_vv(&since.vv) { return Ok(snap.clone()); }
+        let beside = LoroDoc::new();
+        beside.import(snap).and_then(|_| beside.import(&since.updates)).map_err(|e| anyhow!("export: {e}"))?;
+        let now = beside.oplog_vv();
+        if !now.includes_vv(&since.vv) { return Err(anyhow!("the update doesn't reach the doc's version")); }
+        let snap = beside.export(loro::ExportMode::Snapshot).map_err(|e| anyhow!("export: {e}"))?;
+        *last = Some((snap.clone(), now));
+        Ok(snap)
+    }
+}
+
+/// A doc's edits since its file's last snapshot, and the version they reach.
+pub struct Since { updates: Vec<u8>, pub vv: loro::VersionVector }
+
+/// A save that can run on another thread: `Editor::save_behind` takes it on the editor's thread (cheap), `write`
+/// builds the snapshots and writes the file anywhere.
+pub struct SaveBehind {
+    song: (std::sync::Arc<FileSnapshot>, Since),
+    comments: Option<(std::sync::Arc<FileSnapshot>, Since)>,
+}
+impl SaveBehind {
+    /// The song's version this save holds.
+    pub fn version(&self) -> &loro::VersionVector { &self.song.1.vv }
+    pub fn write(&self, path: &std::path::Path, project: Option<&str>, name: &str, at: f64, plugins: std::collections::BTreeMap<String, Vec<u8>>, versions: Vec<LocalVersion>) -> Result<()> {
+        let parts = crate::file::Parts {
+            project: project.map(str::to_string), name: Some(name.to_string()),
+            song: self.song.0.with(&self.song.1)?,
+            comments: match &self.comments { Some((f, s)) => Some(f.with(s)?), None => None },
+            plugins, versions,
+        };
+        crate::file::write_parts(path, &parts, at)
     }
 }
 
@@ -201,7 +248,7 @@ impl Editor {
         let changed = std::sync::Arc::new(std::sync::Mutex::new(None::<Dirty>));
         let c2 = changed.clone();
         let _changes = doc.subscribe_root(std::sync::Arc::new(move |ev| { if let Some(d) = c2.lock().unwrap().as_mut() { d.note(&ev); } }));
-        Editor { doc, comments, user: user.to_string(), undo, env, refused: None, cache: RefCell::new(None), kept: RefCell::new(ReadCache::default()), changed, _changes, song_file: FileSnapshot::default(), comments_file: FileSnapshot::default(), ct_max: Cell::new(None), last_ct: Cell::new(0.0), shifts: RefCell::new(None), slot_ct: Cell::new(None) }
+        Editor { doc, comments, user: user.to_string(), undo, env, refused: None, cache: RefCell::new(None), kept: RefCell::new(ReadCache::default()), changed, _changes, song_file: Default::default(), comments_file: Default::default(), ct_max: Cell::new(None), last_ct: Cell::new(0.0), shifts: RefCell::new(None), slot_ct: Cell::new(None) }
     }
     /// Opens a `.togeda` (zip or bare snapshot).
     pub fn open(path: &std::path::Path, user: &str, env: Env) -> Result<Editor> {
@@ -211,8 +258,8 @@ impl Editor {
         let comments = match &parts.comments { Some(b) => { let c = LoroDoc::new(); c.import(b).map_err(|e| anyhow!("comments.loro: {e}"))?; Some(c) } None => None };
         let (song_file, comments_file) = (FileSnapshot::from_file(parts.song, &doc), match (parts.comments, &comments) { (Some(b), Some(c)) => FileSnapshot::from_file(b, c), _ => FileSnapshot::default() });
         let mut ed = Editor::new(doc, comments, user, env);
-        ed.song_file = song_file;
-        ed.comments_file = comments_file;
+        ed.song_file = song_file.into();
+        ed.comments_file = comments_file.into();
         Ok(ed)
     }
 
@@ -421,4 +468,17 @@ impl Editor {
         };
         crate::file::write_parts(path, &parts, at)
     }
+    /// The same save, to finish on another thread: only the small updates are taken here. None when there is no
+    /// file snapshot to build on yet (save here once first).
+    pub fn save_behind(&self) -> Option<SaveBehind> {
+        self.doc.commit();
+        let song = (self.song_file.clone(), self.song_file.since(&self.doc)?);
+        let comments = match &self.comments {
+            Some(c) => { c.commit(); Some((self.comments_file.clone(), self.comments_file.since(c)?)) }
+            None => None,
+        };
+        Some(SaveBehind { song, comments })
+    }
+    /// The song doc's version (what a `SaveBehind` is compared with).
+    pub fn version(&self) -> loro::VersionVector { self.doc.oplog_vv() }
 }

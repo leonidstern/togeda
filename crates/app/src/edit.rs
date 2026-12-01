@@ -7,7 +7,7 @@ use project::edit::{src_to_ticks, ticks_to_src, Editor, Env, Move};
 use project::types::{Song, Span};
 use project::{Project, PPQ};
 use std::collections::{BTreeMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -176,10 +176,50 @@ pub struct EditDoc {
     pub path: PathBuf,
     pub name: String,
     project: Option<String>,
-    plugins: BTreeMap<String, Vec<u8>>,
+    plugins: Arc<BTreeMap<String, Vec<u8>>>,
     /// Named and auto versions kept in the .togeda (versions.json), newest last; deleted ones are kept with `deleted`.
     pub versions: Vec<project::types::LocalVersion>,
     pub dirty: bool,
+    /// A save was handed to another thread (`save_job`) and the file may not hold it yet.
+    pub behind: bool,
+    /// The file as this window last wrote or read it (time and size): anything else on disk is another writer's.
+    wrote: Arc<Mutex<Stamp>>,
+}
+
+/// A file's modified time and size.
+pub type Stamp = Option<(std::time::SystemTime, u64)>;
+pub fn stamp(file: &Path) -> Stamp {
+    let m = std::fs::metadata(file).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// A save to finish off the window's thread: `EditDoc::save_job` takes it (the small update since the last save),
+/// `run` builds the file and writes it. A newer job holds everything an older one did.
+pub struct SaveJob {
+    save: project::edit::SaveBehind,
+    path: PathBuf,
+    project: Option<String>,
+    name: String,
+    at: f64,
+    plugins: Arc<BTreeMap<String, Vec<u8>>>,
+    versions: Vec<project::types::LocalVersion>,
+    wrote: Arc<Mutex<Stamp>>,
+}
+impl SaveJob {
+    /// The song's version this save holds.
+    pub fn version(&self) -> &loro::VersionVector { self.save.version() }
+    /// Writes the file. False when another writer (an agent) changed it since this window's last write: the
+    /// window then saves from the doc, which brings those edits in first.
+    pub fn run(&self) -> Result<bool> {
+        let _lock = crate::agents::lock(&self.path)?;
+        let mut wrote = self.wrote.lock().unwrap();
+        if stamp(&self.path) != *wrote { return Ok(false); }
+        let tmp = self.path.with_extension("togeda.tmp");
+        self.save.write(&tmp, self.project.as_deref(), &self.name, self.at, (*self.plugins).clone(), self.versions.clone())?;
+        std::fs::rename(&tmp, &self.path)?;
+        *wrote = stamp(&self.path);
+        Ok(true)
+    }
 }
 
 impl EditDoc {
@@ -188,7 +228,7 @@ impl EditDoc {
         let parts = project::read_parts(path)?;
         let ed = Editor::open(path, user, env)?;
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: parts.plugins, versions: parts.versions, dirty: false })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))) })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// The timeline view, redrawn from the model.
@@ -298,11 +338,31 @@ impl EditDoc {
         self.bring_in()?;
         let tmp = self.path.with_extension("togeda.tmp");
         let at = self.ed.now();
-        self.ed.save(&tmp, self.project.as_deref(), &self.name, at, self.plugins.clone(), self.versions.clone())?;
+        self.ed.save(&tmp, self.project.as_deref(), &self.name, at, (*self.plugins).clone(), self.versions.clone())?;
         std::fs::rename(&tmp, &self.path)?;
+        *self.wrote.lock().unwrap() = stamp(&self.path);
         self.dirty = false;
+        self.behind = false;
         Ok(())
     }
+    /// The same save for another thread to finish (`SaveJob::run`), so an edit never waits for the disk. None when
+    /// it can't be made beside the doc: save here then.
+    pub fn save_job(&mut self) -> Option<SaveJob> {
+        let save = self.ed.save_behind()?;
+        self.dirty = false;
+        self.behind = true;
+        Some(SaveJob { save, path: self.path.clone(), project: self.project.clone(), name: self.name.clone(), at: self.ed.now(), plugins: self.plugins.clone(), versions: self.versions.clone(), wrote: self.wrote.clone() })
+    }
+    /// A job ran: the file holds the doc when nothing was written since the job was taken.
+    pub fn saved_behind(&mut self, job: &SaveJob) {
+        if self.ed.version() == *job.version() { self.behind = false; }
+    }
+    /// Before the window closes or quits: whatever a job hasn't written yet is written now.
+    pub fn flush(&mut self) -> Result<()> {
+        if self.behind || self.dirty { self.save() } else { Ok(()) }
+    }
+    /// The file on disk is the one this window last wrote or read (the agents' watcher skips it).
+    pub fn wrote_it(&self) -> bool { stamp(&self.path) == *self.wrote.lock().unwrap() }
 }
 
 #[cfg(test)]
@@ -366,6 +426,43 @@ mod tests {
         let g = ghosts(&t, &d, &p);
         assert_eq!(g.len(), 5000);
         assert!(t0.elapsed().as_millis() < 30, "took {:?}", t0.elapsed());
+    }
+
+    /// A save handed to another thread writes the same project the doc holds; the newest job alone is enough; and
+    /// a file another writer changed is left to the save from the doc.
+    #[test]
+    fn a_save_job_writes_the_file_on_another_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("big.togeda");
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/big.togeda"), &file).unwrap();
+        let mut doc = EditDoc::open(&file, "u1").unwrap();
+        let ids: Vec<String> = doc.timeline().tracks[0].clips.iter().take(2).map(|c| c.id.clone()).collect();
+        let before = doc.timeline().tracks[0].clips.len();
+
+        doc.delete(&ids[..1]);
+        let old = doc.save_job().expect("a doc opened from a file saves beside it");
+        doc.delete(&ids[1..]);
+        let new = doc.save_job().unwrap();
+        assert!(doc.behind && !doc.dirty);
+        // Only the newest runs (the older one is dropped, as the window does), on another thread.
+        drop(old);
+        let new = std::thread::spawn(move || { assert!(new.run().unwrap()); new }).join().unwrap();
+        doc.saved_behind(&new);
+        assert!(!doc.behind && doc.wrote_it());
+        assert_eq!(EditDoc::open(&file, "u2").unwrap().timeline().tracks[0].clips.len(), before - 2);
+
+        // Another writer touches the file: the job steps back, the save from the doc brings it in and writes.
+        let other = dir.path().join("copy.togeda");
+        std::fs::copy(&file, &other).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::copy(&other, &file).unwrap();
+        std::fs::OpenOptions::new().append(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+        doc.undo();
+        let job = doc.save_job().unwrap();
+        assert!(!job.run().unwrap(), "the file isn't the one this window wrote");
+        doc.flush().unwrap();
+        assert!(!doc.behind);
+        assert_eq!(EditDoc::open(&file, "u3").unwrap().timeline().tracks[0].clips.len(), before - 1);
     }
 
     #[test]
