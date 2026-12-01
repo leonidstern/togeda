@@ -261,6 +261,14 @@ pub enum ServerMsg {
         #[serde(default)]
         req: Option<i64>,
     },
+    /// A Spectrasonics product's patches as (folder, name), read from the person's own library files.
+    Library {
+        product: String,
+        #[serde(default)]
+        list: Vec<(String, String)>,
+        #[serde(default)]
+        req: Option<i64>,
+    },
     StateSet {
         track: String,
         key: String,
@@ -467,6 +475,7 @@ impl ServerMsg {
             ServerMsg::State { req, .. }
             | ServerMsg::Presets { req, .. }
             | ServerMsg::PresetLoaded { req, .. }
+            | ServerMsg::Library { req, .. }
             | ServerMsg::NativeRec { req, .. }
             | ServerMsg::NativeTake { req, .. }
             | ServerMsg::NativeMicCalibrated { req, .. }
@@ -581,6 +590,18 @@ pub enum ClientMsg {
     Presets {
         track: String,
         key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        req: Option<i64>,
+    },
+    /// A product's library patches -> `library` (needs `can` "library").
+    Library { product: String, #[serde(skip_serializing_if = "Option::is_none")] req: Option<i64> },
+    /// A library patch into the plug-in that plays (part 1) -> `presetLoaded`, or an `error` for `libraryPatch`.
+    LibraryPatch {
+        track: String,
+        key: String,
+        product: String,
+        folder: String,
+        name: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         req: Option<i64>,
     },

@@ -76,3 +76,24 @@ fn a_loop_recording_makes_a_lane_per_pass_and_the_last_whole_one_plays() {
     assert_eq!(Editor::comp_pieces(&song, &tr, None).len(), 1);
     assert_eq!(song.clips.iter().find(|c| c.lane.as_deref() == Some(one[0].as_str())).unwrap().name, "Gtr take 1");
 }
+
+#[test]
+fn a_left_trimmed_gain_line_starts_at_the_lines_value() {
+    use togeda_project::edit::ClipFields;
+    let mut ed = fresh();
+    let t = ed.add_track("Vox", None, None);
+    let id = ed.add_clip(NewClip::audio(&t, 0.0, "h", 48000.0 * 8.0, "a"), true);
+    ed.set_clip(&id, ClipFields { gp: Some(vec![(100.0, 0.0), (200.0, 6.0)]), ..Default::default() });
+    let song = ed.song();
+    let mut c = (**song.clips.iter().find(|c| c.id == id).unwrap()).clone();
+    // Trimmed from the left to frame 150: the line there is 3 dB, and it rises to 6 dB over the next 50 frames.
+    c.span.o = 150.0;
+    c.span.n -= 150.0;
+    let pts = togeda_project::clip_gain_points(&song, &c);
+    assert_eq!(pts.len(), 2, "{pts:?}");
+    assert_eq!(pts[0], (0.0, 3.0));
+    assert_eq!(pts[1].1, 6.0);
+    // Untrimmed: both points as they are.
+    c.span.o = 0.0;
+    assert_eq!(togeda_project::clip_gain_points(&song, &c).iter().map(|p| p.1).collect::<Vec<_>>(), vec![0.0, 6.0]);
+}

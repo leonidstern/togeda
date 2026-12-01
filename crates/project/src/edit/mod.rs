@@ -56,7 +56,7 @@ pub use scene2::notes_in_range;
 pub use session::{launch_q_label, notes_in, NewSlotClip, SlotFields, LAUNCH_Q};
 pub use undo::{Done, Step};
 pub use fx::{NewFx, RackFields};
-pub use offers::OfferAudio;
+pub use offers::{OfferAudio, Was};
 
 pub const MAIN_OUT: &str = "master";
 pub const MAX_RETURNS: usize = 4;

@@ -14,7 +14,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::link::{hmac_hex, nonce, AppLink};
-use crate::msg::{ClientMsg, NativeOutInfo, RenderSpec, ServerMsg};
+use crate::msg::{ClientMsg, NativeOutInfo, ParamInfo, PresetEntry, RenderSpec, ServerMsg};
 use crate::{Error, Result};
 use serde_json::Value;
 
@@ -31,6 +31,10 @@ pub struct Hello {
     /// What this app can do that older ones can't (`songAdopt`, `exportRun`, ...).
     pub can: Vec<String>,
 }
+
+/// A plug-in's settings (base64) and its parameters as it reports them.
+#[derive(Clone, Debug, Default)]
+pub struct Loaded { pub plugin: String, pub data: String, pub params: Vec<ParamInfo> }
 
 /// The newest `nativeState`, and where the next Play starts while stopped.
 #[derive(Clone, Copy, Debug, Default)]
@@ -299,6 +303,53 @@ impl Client {
         match self.request(|req| ClientMsg::SongLock { req, project: project.into(), on }).await? {
             ServerMsg::SongLocked { locked, .. } => Ok(locked),
             other => Err(Error::Other(format!("expected songLocked, got {other:?}"))),
+        }
+    }
+
+    // ---- a plug-in's sounds (preset surfing, web client.ts pluginPresets, loadPluginPreset, library, slotState) ----
+
+    /// The plug-in's own presets (factory and preset files), in its order.
+    pub async fn plugin_presets(&self, track: &str, key: &str) -> Result<Vec<PresetEntry>> {
+        let (track, key) = (track.to_string(), key.to_string());
+        match self.request(|req| ClientMsg::Presets { track, key, req: Some(req) }).await? {
+            ServerMsg::Presets { list, .. } => Ok(list),
+            other => Err(Error::Other(format!("expected presets, got {other:?}"))),
+        }
+    }
+    /// Loads its preset number `i` into the plug-in that plays; the settings it has then.
+    pub async fn load_plugin_preset(&self, track: &str, key: &str, i: i64) -> Result<Loaded> {
+        let (track, key) = (track.to_string(), key.to_string());
+        Self::loaded(self.request(|req| ClientMsg::LoadPreset { track, key, i, req: Some(req) }).await?)
+    }
+    /// A Spectrasonics product's patches as (folder, name) (the app says `library` in its `can`).
+    pub async fn library(&self, product: &str) -> Result<Vec<(String, String)>> {
+        let product = product.to_string();
+        match self.request_within(Duration::from_secs(120), |req| ClientMsg::Library { product, req: Some(req) }).await? {
+            ServerMsg::Library { list, .. } => Ok(list),
+            other => Err(Error::Other(format!("expected library, got {other:?}"))),
+        }
+    }
+    /// A library patch into the plug-in that plays (part 1); the settings it has then.
+    pub async fn library_patch(&self, track: &str, key: &str, product: &str, folder: &str, name: &str) -> Result<Loaded> {
+        let (track, key, product, folder, name) = (track.to_string(), key.to_string(), product.to_string(), folder.to_string(), name.to_string());
+        Self::loaded(self.request_within(Duration::from_secs(30), |req| ClientMsg::LibraryPatch { track, key, product, folder, name, req: Some(req) }).await?)
+    }
+    /// The settings the plug-in that plays has now (what a window changed, or a surf step put in).
+    pub async fn slot_state(&self, track: &str, key: &str) -> Result<Loaded> {
+        let (track, key) = (track.to_string(), key.to_string());
+        match self.request(|req| ClientMsg::State { track, key, req: Some(req) }).await? {
+            ServerMsg::State { plugin, data, params, .. } => Ok(Loaded { plugin, data, params }),
+            other => Err(Error::Other(format!("expected state, got {other:?}"))),
+        }
+    }
+    /// Settings into the plug-in that plays, without the project (a surf step, or back to where it started).
+    pub fn play_settings(&self, track: &str, key: &str, data: &str, params: &BTreeMap<String, f64>) -> Result<()> {
+        self.send(&ClientMsg::SetState { track: track.into(), key: key.into(), data: data.into(), params: Some(params.clone()) })
+    }
+    fn loaded(m: ServerMsg) -> Result<Loaded> {
+        match m {
+            ServerMsg::PresetLoaded { plugin, data, params, .. } => Ok(Loaded { plugin, data, params }),
+            other => Err(Error::Other(format!("expected presetLoaded, got {other:?}"))),
         }
     }
 

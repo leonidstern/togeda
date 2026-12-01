@@ -19,13 +19,17 @@ pub fn frame_at_tick(song: &project::Song, c: &project::types::Clip, tick: f64) 
     c.span.o + project::edit::ticks_to_src(song, c, (tick - c.span.s).max(0.0), c.span.o)
 }
 
+/// The relative dB a point may hold: any gain on the scale (GAIN_MIN..GAIN_MAX) over any clip gain on it.
+pub const REL_MIN: f64 = GAIN_MIN - GAIN_MAX;
+pub const REL_MAX: f64 = GAIN_MAX - GAIN_MIN;
+
 /// Sorted by frame, one point a frame, frames whole and dB to 0.1 within the scale.
 pub fn tidy(pts: &[Pt]) -> Vec<Pt> {
     let mut v = pts.to_vec();
     v.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut out: Vec<Pt> = vec![];
     for (f, db) in v {
-        let p = (f.round().max(0.0), (db.clamp(-96.0, 48.0) * 10.0).round() / 10.0);
+        let p = (f.round().max(0.0), (db.clamp(REL_MIN, REL_MAX) * 10.0).round() / 10.0);
         match out.last_mut() { Some(l) if l.0 == p.0 => *l = p, _ => out.push(p) }
     }
     out.truncate(MAX_PTS);
@@ -79,8 +83,17 @@ pub fn bend_of(from: f64, dy: f32, fine: bool) -> project::Shape {
     if v.abs() < 0.04 { v = 0.0; }
     if v == 0.0 { project::Shape::Lin } else { project::Shape::Bend((v * 100.0).round() / 100.0) }
 }
-/// A shape's value for `bend_of` (equal power and straight start from straight).
-pub fn bend_value(s: &project::Shape) -> f64 { match s { project::Shape::Bend(b) => *b, _ => 0.0 } }
+/// A fade shape after its diamond went `dy` px down from the press: unchanged when it did not go up or down at all
+/// (a sideways move must not straighten an equal-power fade).
+pub fn bend_shape(now: &project::Shape, dy: f32, fine: bool) -> project::Shape {
+    if dy == 0.0 { now.clone() } else { bend_of(bend_value(now), dy, fine) }
+}
+/// The whole line dragged: the clip's gain `gain0` plus how far the pointer went from `y0` on the dB scale, to 0.1.
+pub fn shifted(gain0: f64, y0: f32, y: f32, top: f32, bottom: f32) -> f64 {
+    ((gain0 + db_at(y, top, bottom) - db_at(y0, top, bottom)).clamp(GAIN_MIN, GAIN_MAX) * 10.0).round() / 10.0
+}
+/// A shape's value for `bend_of` (straight is 0; equal power is matched at its middle).
+pub fn bend_value(s: &project::Shape) -> f64 { match s { project::Shape::Bend(b) => *b, project::Shape::Eqp => 0.5, _ => 0.0 } } // a bend of 0.5 is as loud at the middle (0.5^0.5) as equal power
 
 #[cfg(test)]
 mod tests {
@@ -107,6 +120,24 @@ mod tests {
         assert_eq!(moved(0.0, &gp, 1, 0.0, -200.0, 1000.0)[1], (11.0, GAIN_MIN));
         assert_eq!(moved(0.0, &gp, 2, 5000.0, 0.0, 1000.0)[2].0, 1000.0);
         assert_eq!(removed(&gp, 0), vec![(20.0, 0.0), (30.0, 0.0)]);
+    }
+    #[test]
+    fn a_moved_point_survives_tidy() {
+        let m = moved(0.0, &[(10.0, 0.0)], 0, 10.0, -70.0, 1000.0);
+        assert_eq!(tidy(&m)[0].1, -70.0);
+        let m = moved(-70.0, &[(10.0, 0.0)], 0, 10.0, 24.0, 1000.0);
+        assert_eq!(tidy(&m)[0].1, 94.0);
+        let m = moved(24.0, &[(10.0, 0.0)], 0, 10.0, -70.0, 1000.0);
+        assert_eq!(tidy(&m)[0].1, -94.0);
+    }
+    #[test]
+    fn sideways_leaves_the_shape_and_the_line_moves_by_displacement() {
+        assert_eq!(bend_shape(&project::Shape::Eqp, 0.0, false), project::Shape::Eqp);
+        assert!(matches!(bend_shape(&project::Shape::Eqp, -30.0, false), project::Shape::Bend(b) if b > 0.5));
+        // A line at +6 dB pressed and not moved up or down stays at +6.
+        let y = y_of(0.0, 20.0, 120.0);
+        assert_eq!(shifted(6.0, y, y, 20.0, 120.0), 6.0);
+        assert!((shifted(6.0, y, y - 10.0, 20.0, 120.0) - 6.0 - 10.0 * 94.0 / 100.0).abs() < 0.1);
     }
     #[test]
     fn scale_round_trips() {

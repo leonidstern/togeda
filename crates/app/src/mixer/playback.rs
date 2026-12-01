@@ -33,6 +33,8 @@ pub struct Patch {
     pub song_rate: f64,
     /// The auditioned take's track and what it plays instead of its comp (ticks).
     pub audition: Option<(String, Vec<snapshot::input::CompIn>)>,
+    /// Offered sounds this person tries on clips: the clip and the audio it plays instead (sound options).
+    pub tries: Vec<(String, project::edit::OfferAudio)>,
 }
 
 impl Patch {
@@ -62,6 +64,7 @@ impl Patch {
             }).collect(),
             cuts: mix.launcher.cuts().iter().map(|(t, o)| (t.clone(), (o.from, o.to))).collect(),
             song_rate: if song.rate > 0.0 { song.rate } else { 48000.0 },
+            tries: mix.tries.iter().filter_map(|(c, id)| Some((c.clone(), editor_core::offers::clip_option(song, c, id)?))).collect(),
             audition: mix.audition.as_ref().and_then(|(t, l)| {
                 let tr = song.tracks.iter().find(|x| &x.id == t && x.lanes.iter().any(|y| &y.id == l))?;
                 let pieces = project::edit::Editor::comp_pieces(song, tr, Some(l)).into_iter()
@@ -76,6 +79,7 @@ impl Patch {
         input.solo = self.solo.clone();
         input.launch = self.launch.iter().cloned().map(|p| LaunchPiece { start: (p.start * k).round(), length: (p.length * k).round(), ..p }).collect();
         input.cuts = self.cuts.iter().map(|(t, (a, b))| (t.clone(), (a * k, if b.is_finite() { b * k } else { f64::INFINITY }))).collect();
+        editor_core::offers::apply_tries(input, self.song_rate, &self.tries);
         if let Some((t, pieces)) = &self.audition {
             input.comps.retain(|c| &c.track != t);
             for c in input.clips.iter_mut().filter(|c| &c.span.t == t && c.lane.is_none()) { c.mute = true; } // the track's own clips give way too
