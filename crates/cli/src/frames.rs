@@ -30,9 +30,10 @@ pub fn pinned_frames(o: &Open, dir: &Path, all: bool) -> Result<String> {
     let lines: Vec<String> = list.iter().map(|(id, body, sp)| {
         let safe: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
         let path = dir.join(format!("comment-{safe}-{}.jpg", sp.timecode.replace([':', ';'], "-")));
-        let made = still(sp, &path).is_ok();
+        let made = still(sp, &path);
         let short: String = body.chars().take(60).collect();
-        format!("{}{}  {}  {short}", if made { "" } else { "(couldn't make) " }, path.display(), sp.timecode)
+        let mark = match &made { Ok(_) => String::new(), Err(e) => format!("(couldn't make: {e}) ") };
+        format!("{mark}{}  {}  {short}", path.display(), sp.timecode)
     }).collect();
     Ok(lines.join("\n"))
 }
