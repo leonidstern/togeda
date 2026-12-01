@@ -116,13 +116,15 @@ for n in $(seq "$COPIES"); do
     --name "$name" --labels "$labels" --work _work)
 
   # What jobs see: the tools above, no sound (the native engine's null output),
-  # no Homebrew updates mid-job, and this copy's slot (slot.sh: ports, database).
+  # no Homebrew updates mid-job, and this copy's slot (slot.sh: ports, database) and its own
+  # toolchains (one shared ~/.rustup let one job's install pull rustc from under another's build).
   printf '%s\n' "$PATHS" | as_ci sh -c "cat > '$dir/.path'"
   as_ci sh -c "cat > '$dir/.env'" <<EOF
 LANG=en_US.UTF-8
 DAW_BRIDGE_NATIVE_OUT=null
 HOMEBREW_NO_AUTO_UPDATE=1
 TOGEDA_CI_SLOT=$((n - 1))
+RUSTUP_HOME=$CI_HOME/.rustup-$((n - 1))
 EOF
 
   # Starts at boot, without anyone logged in; lower priority than your apps.
