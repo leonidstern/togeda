@@ -97,8 +97,15 @@ actions!(
         SaveVersion,
         /// Option+Shift+I: File › Import Tracks…, tracks of another project on this Mac (Pro Tools' Import Session Data).
         ImportTracks,
+        /// Cmd+Shift+I: File › Import Audio…, audio files from the Finder on new tracks at the insert line (Pro Tools' Import Audio).
+        ImportAudio,
         /// File › Save as New Project… (and a track header's menu): the selected tracks as a project of their own.
         SaveAsNewProject,
+        /// File › Show in Finder: the project's folder in Music › Togeda.
+        ShowInFinder,
+        /// File › Close Window (Cmd+W; the old app's tabs took Cmd+W and Cmd+Shift+W): the save question, then the window
+        /// closes and Togeda keeps running; Window › Togeda (Cmd+0) opens it again.
+        CloseWindow,
         /// File › Alternatives…: Main and the project's alternatives; one picked opens, at the same spot.
         Alternatives,
         /// File › New Alternative…: the project as it is now, as an alternative inside its folder (Logic's Project Alternatives).
@@ -121,6 +128,12 @@ actions!(
         RenderWithPlugin,
         /// Cmd+Option+Shift+T: a new MIDI track after the selected one (the corner's "+ MIDI").
         NewMidiTrack,
+        /// Cmd+Option+R: a return track (at most four).
+        NewReturnTrack,
+        /// Main heard in mono, to check the mix: only I hear it.
+        MonoCheck,
+        /// Every plug-in bypassed, for a before and after: only I hear it.
+        BypassAll,
         /// Measure Loudness… (right-click menus, no key): the mix of the selected time, else the whole project.
         MeasureLoudness,
         /// Togeda › Settings… (Cmd+,): the app's Settings (General, Plug-ins, MIDI, Places).
@@ -129,8 +142,74 @@ actions!(
         ShowAudio,
         /// Option+Shift+E: the Clip View takes the tracks' room, and back (Bitwig's Edit view, pick 72).
         ExpandClipView,
+        /// Option+4: Snap on and off. Option+1 and 2: a narrower or wider grid. Option+3: triplets on and off.
+        SnapToggle,
+        NarrowGrid,
+        WidenGrid,
+        TripletGrid,
+        /// = and - (Cmd+] and Cmd+[ in Pro Tools): zoom in or out round the playhead.
+        ZoomIn,
+        ZoomOut,
+        /// Z, Control+Cmd+]: the selected time (else clips) fills the window. X: back to the zoom before.
+        ZoomToSelection,
+        ZoomBack,
+        /// Control+E (Pro Tools), Z (Logic): to the selection and back.
+        ZoomToggle,
+        /// W: the whole project in the window.
+        FitProject,
+        /// Cmd+Shift+F: the view follows the playhead (turns the page), or stays where it is.
+        FollowPlayback,
+        /// Option+Return, End.
+        GoToEnd,
+        /// , and .: the bar before or after the playhead.
+        BackOneBar,
+        ForwardOneBar,
+        /// Option+[: plays the selected time once, then stops where it began.
+        PlaySelection,
+        /// Option+G, /: type a position (bars.beats.sixteenths) in the toolbar.
+        GoToPosition,
+        /// View › Show Clip Launcher (the web's menu item; not a toolbar button).
+        ShowClipLauncher,
+        /// Option+D: the Detail View under the tracks, hidden or shown.
+        ShowDetailView,
         /// Cmd+Shift+C (Live's): the last phrase played on a controller, kept as a MIDI clip without Record.
         CaptureMidi,
+        /// Option+R (Pro Tools): the selection N more times, end to end.
+        Repeat,
+        /// Cmd+J (Pro Tools, Logic): pieces of one recording that sit end to end become one clip again.
+        Heal,
+        /// F: crossfades where the selected clips meet (or across the selected time).
+        Crossfade,
+        RemoveCrossfade,
+        /// Trim Clip: to the selected time (Option+Shift+T), start or end to the insert line (Option+Shift+[ and ]),
+        /// end to the next clip, start to the previous one.
+        TrimToSelection,
+        TrimStartToInsertLine,
+        TrimEndToInsertLine,
+        TrimToNextClip,
+        TrimToPreviousClip,
+        /// Edit: the newest agent edit not yet kept is taken back, one Undo step.
+        RevertLastAgentEdit,
+        /// Clip: Option+Shift+N renames, Control+M (Live: 0) mutes, Lock Clip is Pro Tools' Time Lock.
+        RenameClip,
+        MuteClip,
+        LockClip,
+        ResetClipGain,
+        NormalizeClips,
+        /// Option+Shift+R: each selected clip plays its audio backwards from a new file.
+        ReverseClips,
+        ClipColorTrack, ClipColor0, ClipColor1, ClipColor2, ClipColor3, ClipColor4, ClipColor5, ClipColor6, ClipColor7, ClipColor8, ClipColor9, ClipColor10, ClipColor11,
+        /// Track: the selected track's own commands (the header's right-click menu).
+        RenameTrack,
+        TrackColor0, TrackColor1, TrackColor2, TrackColor3, TrackColor4, TrackColor5, TrackColor6, TrackColor7, TrackColor8, TrackColor9, TrackColor10, TrackColor11,
+        TimebaseBars,
+        TimebaseTime,
+        ProtectTrack,
+        MakeInactive,
+        DuplicateTrack,
+        DeleteTrack,
+        NewAudioTrack,
+        CommitTrack,
     ]
 );
 
@@ -185,8 +264,11 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Project Settings…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ProjectSettings), line: false },
     Command { name: "Save Version…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveVersion), line: false },
     // Pro Tools' Import Session Data key in every set (docs/guide/11-shortcuts.md); Save as New Project has none.
-    Command { name: "Import Tracks…", menu: "File", place: Place::Editor, keys: same(&["alt-shift-i"]), action: || Box::new(ImportTracks), line: true },
+    Command { name: "Import Audio…", menu: "File", place: Place::Editor, keys: same(&["cmd-shift-i"]), action: || Box::new(ImportAudio), line: true },
+    Command { name: "Import Tracks…", menu: "File", place: Place::Editor, keys: same(&["alt-shift-i"]), action: || Box::new(ImportTracks), line: false },
     Command { name: "Save as New Project…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsNewProject), line: false },
+    Command { name: "Show in Finder", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowInFinder), line: false },
+    Command { name: "Close Window", menu: "File", place: Place::Editor, keys: same(&["cmd-w"]), action: || Box::new(CloseWindow), line: true },
     // Alternatives (no key in any set, as the web's File › Alternatives).
     Command { name: "Alternatives…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(Alternatives), line: true },
     Command { name: "New Alternative…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(NewAlternative), line: false },
@@ -200,6 +282,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Copy Link for Agent", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(CopyLinkForAgent), line: false },
     Command { name: "Undo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-z"]), action: || Box::new(Undo), line: false },
     Command { name: "Redo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-shift-z"]), action: || Box::new(Redo), line: false },
+    Command { name: "Revert Last Agent Edit", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(RevertLastAgentEdit), line: false },
     // Split is Cmd+E in every set; Pro Tools also has B (Separate Clip).
     Command { name: "Split", menu: "Edit", place: Place::Timeline, keys: [&["cmd-e", "b"], &["cmd-e"], &["cmd-e"]], action: || Box::new(Split), line: true },
     Command { name: "Separate Clip at Transients", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(SeparateAtTransients), line: false },
@@ -215,6 +298,10 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Copy", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-c"]), action: || Box::new(Copy), line: false },
     Command { name: "Paste", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-v"]), action: || Box::new(Paste), line: false },
     Command { name: "Duplicate", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-d"]), action: || Box::new(Duplicate), line: false },
+    // Pro Tools' Option+R (Render with Plug-in moves to Option+Shift+P there); the other sets have no key.
+    Command { name: "Repeat…", menu: "Edit", place: Place::Timeline, keys: [&["alt-r"], &[], &[]], action: || Box::new(Repeat), line: false },
+    // Cmd+J is Heal Separation in Pro Tools and Logic; Live's Cmd+J consolidates.
+    Command { name: "Heal", menu: "Edit", place: Place::Timeline, keys: [&["cmd-j"], &[], &["cmd-j"]], action: || Box::new(Heal), line: false },
     // Pro Tools and Live nudge on the arrows (and Keypad − +), Logic on Option+arrows (its arrows pick clips).
     Command { name: "Nudge Left", menu: "Edit", place: Place::Timeline, keys: [&["left"], &["left"], &["alt-left"]], action: || Box::new(NudgeLeft), line: true },
     Command { name: "Nudge Right", menu: "Edit", place: Place::Timeline, keys: [&["right"], &["right"], &["alt-right"]], action: || Box::new(NudgeRight), line: false },
@@ -223,13 +310,38 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Fade In to Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["d"]), action: || Box::new(FadeIn), line: true },
     Command { name: "Fade Out from Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["g"]), action: || Box::new(FadeOut), line: false },
     Command { name: "Delete Fades", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-alt-backspace"]), action: || Box::new(DeleteFades), line: false },
+    // F in Pro Tools; Live's Cmd+Option+F and F; Logic's Control+Option+X and Cmd+Option+F.
+    Command { name: "Crossfade", menu: "Edit", place: Place::Timeline, keys: [&["f"], &["cmd-alt-f", "f"], &["ctrl-alt-x", "cmd-alt-f"]], action: || Box::new(Crossfade), line: false },
+    Command { name: "Remove Crossfade", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(RemoveCrossfade), line: false },
+    Command { name: "Trim to Selection", menu: "Edit", place: Place::Timeline, keys: same(&["alt-shift-t"]), action: || Box::new(TrimToSelection), line: true },
+    Command { name: "Trim Start to Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["alt-shift-["]), action: || Box::new(TrimStartToInsertLine), line: false },
+    Command { name: "Trim End to Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["alt-shift-]"]), action: || Box::new(TrimEndToInsertLine), line: false },
+    Command { name: "Trim End to Next Clip", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(TrimToNextClip), line: false },
+    Command { name: "Trim Start to Previous Clip", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(TrimToPreviousClip), line: false },
+    // Rename Clip is Option+Shift+N; Mute Clip Control+M (Live's 0); Lock Clip has no key (Pro Tools' Time Lock).
+    Command { name: "Rename Clip…", menu: "Clip", place: Place::Timeline, keys: same(&["alt-shift-n"]), action: || Box::new(RenameClip), line: false },
+    Command { name: "Mute Clip", menu: "Clip", place: Place::Timeline, keys: [&["ctrl-m"], &["0"], &["ctrl-m"]], action: || Box::new(MuteClip), line: false },
+    Command { name: "Lock Clip", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(LockClip), line: false },
     Command { name: "Clip Gain Up 1 dB", menu: "Clip", place: Place::Timeline, keys: same(&["ctrl-shift-up"]), action: || Box::new(ClipGainUp), line: true },
     Command { name: "Clip Gain Down 1 dB", menu: "Clip", place: Place::Timeline, keys: same(&["ctrl-shift-down"]), action: || Box::new(ClipGainDown), line: false },
+    Command { name: "Reset Clip Gain", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(ResetClipGain), line: false },
+    Command { name: "Normalize…", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(NormalizeClips), line: true },
+    Command { name: "Reverse", menu: "Clip", place: Place::Timeline, keys: same(&["alt-shift-r"]), action: || Box::new(ReverseClips), line: false },
     Command { name: "Consolidate", menu: "Clip", place: Place::Timeline, keys: [&["alt-shift-3"], &["cmd-j"], &["alt-shift-3"]], action: || Box::new(Consolidate), line: false },
     // Pro Tools' Option+R is Repeat, so Render with Plug-in sits on Option+Shift+P there; the other sets keep Option+R.
     Command { name: "Render with Plug-in…", menu: "Clip", place: Place::Timeline, keys: [&["alt-shift-p"], &["alt-r"], &["alt-r"]], action: || Box::new(RenderWithPlugin), line: false },
     Command { name: "Copy Selection to Main", menu: "Track", place: Place::Timeline, keys: same(&["alt-shift-up"]), action: || Box::new(CopyToMain), line: false },
+    Command { name: "Rename Track…", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(RenameTrack), line: true },
+    Command { name: "Timebase: Bars", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(TimebaseBars), line: false },
+    Command { name: "Timebase: Time", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(TimebaseTime), line: false },
+    Command { name: "Protect Track", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(ProtectTrack), line: false },
+    Command { name: "Make Inactive", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(MakeInactive), line: false },
+    Command { name: "New Audio Track", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(NewAudioTrack), line: true },
     Command { name: "New MIDI Track", menu: "Track", place: Place::Timeline, keys: same(&["cmd-alt-shift-t"]), action: || Box::new(NewMidiTrack), line: false },
+    Command { name: "New Return Track", menu: "Track", place: Place::Editor, keys: same(&["cmd-alt-r"]), action: || Box::new(NewReturnTrack), line: false },
+    Command { name: "Duplicate Track", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(DuplicateTrack), line: false },
+    Command { name: "Delete Track", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(DeleteTrack), line: false },
+    Command { name: "Commit Track", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(CommitTrack), line: true },
     Command { name: "Select All", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-a"]), action: || Box::new(SelectAll), line: true },
     Command { name: "Deselect", menu: "Edit", place: Place::Timeline, keys: same(&["escape"]), action: || Box::new(Deselect), line: false },
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
@@ -237,13 +349,35 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Show or Hide Tempo Track", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowTempoTrack), line: false },
     Command { name: "Show or Hide Plan", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowPlanRow), line: false },
     Command { name: "Show or Hide Takes", menu: "Track", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
+    // Snap and grid (docs/guide/11-shortcuts.md "Narrow Grid / Widen Grid", "Triplet Grid", "Snap On or Off"): Option+1 to 4 in every set.
+    Command { name: "Snap On or Off", menu: "View", place: Place::Timeline, keys: same(&["alt-4"]), action: || Box::new(SnapToggle), line: true },
+    Command { name: "Narrow Grid", menu: "View", place: Place::Timeline, keys: same(&["alt-1"]), action: || Box::new(NarrowGrid), line: false },
+    Command { name: "Widen Grid", menu: "View", place: Place::Timeline, keys: same(&["alt-2"]), action: || Box::new(WidenGrid), line: false },
+    Command { name: "Triplet Grid On or Off", menu: "View", place: Place::Timeline, keys: same(&["alt-3"]), action: || Box::new(TripletGrid), line: false },
+    // Zoom (guide 11): Pro Tools Cmd+] / Cmd+[, Live Cmd+= / Cmd+-, Logic Cmd+→ / Cmd+←, and = / - in all.
+    Command { name: "Zoom In", menu: "View", place: Place::Timeline, keys: [&["cmd-]", "="], &["cmd-=", "="], &["cmd-right", "="]], action: || Box::new(ZoomIn), line: true },
+    Command { name: "Zoom Out", menu: "View", place: Place::Timeline, keys: [&["cmd-[", "-"], &["cmd--", "-"], &["cmd-left", "-"]], action: || Box::new(ZoomOut), line: false },
+    Command { name: "Zoom to Selection", menu: "View", place: Place::Timeline, keys: [&["ctrl-cmd-]", "z"], &["z"], &[]], action: || Box::new(ZoomToSelection), line: false },
+    Command { name: "Zoom Back", menu: "View", place: Place::Timeline, keys: [&["x"], &["x"], &[]], action: || Box::new(ZoomBack), line: false },
+    Command { name: "Zoom Toggle", menu: "View", place: Place::Timeline, keys: [&["ctrl-e"], &[], &["z"]], action: || Box::new(ZoomToggle), line: false },
+    Command { name: "Fit Project in Window", menu: "View", place: Place::Timeline, keys: [&["ctrl-cmd-[", "w"], &["w"], &["w"]], action: || Box::new(FitProject), line: false },
+    Command { name: "Follow Playback", menu: "View", place: Place::Timeline, keys: same(&["cmd-shift-f"]), action: || Box::new(FollowPlayback), line: false },
+    Command { name: "Show Clip Launcher", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowClipLauncher), line: false },
+    Command { name: "Show or Hide Detail View", menu: "View", place: Place::Editor, keys: [&["alt-d"], &["alt-d"], &["e", "alt-d"]], action: || Box::new(ShowDetailView), line: false },
     Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
     // The info bar's Audio button as a menu item: Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI.
     Command { name: "Audio Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowAudio), line: false },
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: same(&["space"]), action: || Box::new(PlayStop), line: false },
     Command { name: "Record", menu: "Transport", place: Place::Timeline, keys: same(&["r", "f9"]), action: || Box::new(Record), line: false },
+    Command { name: "Mono (only you hear it)", menu: "Transport", place: Place::Editor, keys: same(&[]), action: || Box::new(MonoCheck), line: false },
+    Command { name: "Bypass All Plug-ins (only you hear it)", menu: "Transport", place: Place::Editor, keys: same(&[]), action: || Box::new(BypassAll), line: false },
     Command { name: "Capture MIDI", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-c"]), action: || Box::new(CaptureMidi), line: false },
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
+    Command { name: "Go to End", menu: "Transport", place: Place::Timeline, keys: same(&["alt-enter", "end"]), action: || Box::new(GoToEnd), line: false },
+    Command { name: "Back One Bar", menu: "Transport", place: Place::Timeline, keys: same(&[","]), action: || Box::new(BackOneBar), line: false },
+    Command { name: "Forward One Bar", menu: "Transport", place: Place::Timeline, keys: same(&["."]), action: || Box::new(ForwardOneBar), line: false },
+    Command { name: "Go to Position…", menu: "Transport", place: Place::Timeline, keys: same(&["alt-g", "/"]), action: || Box::new(GoToPosition), line: false },
+    Command { name: "Play Selection", menu: "Transport", place: Place::Timeline, keys: same(&["alt-["]), action: || Box::new(PlaySelection), line: false },
     Command { name: "Loop Playback", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-l", "l"]), action: || Box::new(LoopPlayback), line: true },
     Command { name: "Set Loop Start", menu: "Transport", place: Place::Timeline, keys: same(&["i"]), action: || Box::new(SetLoopStart), line: false },
     Command { name: "Set Loop End", menu: "Transport", place: Place::Timeline, keys: same(&["o"]), action: || Box::new(SetLoopEnd), line: false },
@@ -308,13 +442,80 @@ pub fn init(cx: &mut App) {
     cx.bind_keys(keys);
 }
 
+/// What the bar shows besides the table: the Undo and Redo steps' names ("Undo Split"), the check marks of property
+/// items (Mute Clip, Lock Clip, Protect Track, the track's Timebase) and the verb pairs' words (Make Inactive/Active).
+/// The timeline keeps it current (`set_menu_state`) and rebuilds the bar when it changes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MenuState {
+    pub undo: Option<String>,
+    pub redo: Option<String>,
+    /// Names of the commands drawn with a check mark.
+    pub checked: Vec<&'static str>,
+    /// The selected track is inactive: its menu item reads Make Active.
+    pub inactive: bool,
+    /// The Clip Color checked: None the track's own, Some(i) the palette's.
+    pub clip_color: Option<Option<i64>>,
+    /// The selected track's color index.
+    pub track_color: Option<i64>,
+}
+
+static STATE: std::sync::Mutex<Option<MenuState>> = std::sync::Mutex::new(None);
+
+/// Keeps the state the bar reads; true when it changed (the bar needs rebuilding).
+pub fn set_menu_state(s: MenuState) -> bool {
+    let mut g = STATE.lock().unwrap();
+    if g.as_ref() == Some(&s) { return false; }
+    *g = Some(s);
+    true
+}
+fn menu_state() -> MenuState { STATE.lock().unwrap().clone().unwrap_or_default() }
+
+/// The names of Clip Color's and Track Color's twelve (web main.tsx COLOR_NAMES), in the palette's order.
+pub const COLOR_NAMES: [&str; 12] = ["Orange", "Periwinkle", "Amber", "Indigo", "Vermilion", "Teal", "Pink", "Sky", "Sand", "Purple", "Lilac", "Gray"];
+
+macro_rules! color_actions {
+    ($($a:ident),*) => { vec![$(Box::new($a) as Box<dyn Action>),*] };
+}
+/// Clip Color ▸ and Track Color ▸ as submenus of the bar: each color by name, as the web's (the right-click menus draw
+/// squares; a bar menu has words).
+fn color_menu(name: &str, own: Option<&str>, picked: Option<Option<i64>>, actions: Vec<Box<dyn Action>>) -> MenuItem {
+    let mut items = vec![];
+    let mut it = actions.into_iter();
+    if let Some(own) = own {
+        items.push(MenuItem::Action { name: own.into(), action: it.next().unwrap(), os_action: None, checked: picked == Some(None), disabled: false });
+        items.push(MenuItem::separator());
+    }
+    for (i, a) in it.enumerate() {
+        items.push(MenuItem::Action { name: COLOR_NAMES[i].into(), action: a, os_action: None, checked: picked == Some(Some(i as i64)), disabled: false });
+    }
+    MenuItem::submenu(Menu { name: name.into(), items, disabled: false })
+}
+
 /// The editor's part of the menu bar, from the table. The bar shows each item's key from the bindings.
-pub fn menus() -> Vec<Menu> {
+pub fn menus() -> Vec<Menu> { menus_for(&menu_state()) }
+pub fn menus_for(st: &MenuState) -> Vec<Menu> {
     MENUS.iter().map(|&name| {
         let mut items = vec![];
         for c in COMMANDS.iter().filter(|c| c.menu == name) {
             if c.line && !items.is_empty() { items.push(MenuItem::separator()); }
-            items.push(MenuItem::Action { name: c.name.into(), action: (c.action)(), os_action: None, checked: false, disabled: false });
+            let (mut label, mut disabled) = (c.name.to_string(), false);
+            match c.name {
+                "Undo" | "Redo" => {
+                    let step = if c.name == "Undo" { &st.undo } else { &st.redo };
+                    match step { Some(n) => label = format!("{} {n}", c.name), None => disabled = true }
+                }
+                "Make Inactive" if st.inactive => label = "Make Active".into(),
+                _ => {}
+            }
+            items.push(MenuItem::Action { name: label.into(), action: (c.action)(), os_action: None, checked: st.checked.contains(&c.name), disabled });
+        }
+        if name == "Clip" {
+            items.push(MenuItem::separator());
+            items.push(color_menu("Clip Color", Some("Track's Color"), st.clip_color, color_actions![ClipColorTrack, ClipColor0, ClipColor1, ClipColor2, ClipColor3, ClipColor4, ClipColor5, ClipColor6, ClipColor7, ClipColor8, ClipColor9, ClipColor10, ClipColor11]));
+        }
+        if name == "Track" {
+            let at = items.iter().position(|i| matches!(i, MenuItem::Action { name, .. } if name.as_ref() == "Rename Track…")).map_or(items.len(), |p| p + 1);
+            items.insert(at, color_menu("Track Color", None, st.track_color.map(Some), color_actions![TrackColor0, TrackColor1, TrackColor2, TrackColor3, TrackColor4, TrackColor5, TrackColor6, TrackColor7, TrackColor8, TrackColor9, TrackColor10, TrackColor11]));
         }
         Menu { name: name.into(), items, disabled: false }
     }).collect()
@@ -356,6 +557,38 @@ mod tests {
         for c in COMMANDS { assert!(MENUS.contains(&c.menu), "{} sits in no menu", c.name); }
         let items: usize = bar.iter().map(|m| m.items.iter().filter(|i| matches!(i, MenuItem::Action { .. })).count()).sum();
         assert_eq!(items, COMMANDS.len());
+    }
+
+    fn item<'a>(bar: &'a [Menu], menu: &str, name: &str) -> Option<&'a MenuItem> {
+        bar.iter().find(|m| m.name == menu)?.items.iter().find(|i| matches!(i, MenuItem::Action { name: n, .. } if n.as_ref() == name))
+    }
+
+    #[test]
+    fn the_bar_names_undo_and_marks_properties() {
+        let bar = menus_for(&MenuState::default());
+        assert!(matches!(item(&bar, "Edit", "Undo"), Some(MenuItem::Action { disabled: true, .. })), "no step, nothing to undo");
+        let st = MenuState { undo: Some("Split".into()), redo: Some("Nudge Left".into()), checked: vec!["Lock Clip"], inactive: true, ..Default::default() };
+        let bar = menus_for(&st);
+        assert!(matches!(item(&bar, "Edit", "Undo Split"), Some(MenuItem::Action { disabled: false, .. })));
+        assert!(item(&bar, "Edit", "Redo Nudge Left").is_some());
+        assert!(matches!(item(&bar, "Clip", "Lock Clip"), Some(MenuItem::Action { checked: true, .. })));
+        assert!(matches!(item(&bar, "Clip", "Mute Clip"), Some(MenuItem::Action { checked: false, .. })));
+        assert!(item(&bar, "Track", "Make Active").is_some(), "an inactive track's item flips its word");
+        // Clip Color and Track Color are submenus of the colors' names.
+        let colors = |menu: &str, name: &str| bar.iter().find(|m| m.name == menu).unwrap().items.iter().find_map(|i| match i { MenuItem::Submenu(m) if m.name == name => Some(m.items.len()), _ => None });
+        assert_eq!(colors("Clip", "Clip Color"), Some(14), "the track's own, a line and the twelve");
+        assert_eq!(colors("Track", "Track Color"), Some(12));
+    }
+
+    #[test]
+    fn the_clip_verbs_have_the_old_apps_keys() {
+        let key = |n: &str, set: KeySet| COMMANDS.iter().find(|c| c.name == n).unwrap().keys_in(set).first().copied();
+        assert_eq!(key("Crossfade", KeySet::ProTools), Some("f"));
+        assert_eq!(key("Trim to Selection", KeySet::Logic), Some("alt-shift-t"));
+        assert_eq!(key("Repeat…", KeySet::ProTools), Some("alt-r"));
+        assert_eq!(key("Render with Plug-in…", KeySet::ProTools), Some("alt-shift-p"));
+        assert_eq!(key("Mute Clip", KeySet::Live), Some("0"));
+        assert_eq!(key("Heal", KeySet::Live), None, "Cmd+J consolidates in Live");
     }
 
     #[test]

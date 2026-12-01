@@ -35,6 +35,8 @@ impl Timeline {
         self.view.ppb = (self.lanes_w() / (e - s).max(1e-6)).clamp(MIN_PPB, max);
         self.view.x_beats = s.max(0.0);
     }
+    /// Zoom to Selection / Zoom to Clip: the beats `s` to `e` fill the lanes.
+    pub(crate) fn zoom_beats(&mut self, s: f64, e: f64) { self.set_view(s, e); }
     /// The project's end in beats, at least four bars.
     fn project_end(&self) -> f64 {
         self.data.project.tracks.iter().flat_map(|t| t.clips.iter()).map(|c| c.start_beats + c.len_beats).fold(4.0 * BEATS_PER_BAR, f64::max)

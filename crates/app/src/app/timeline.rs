@@ -28,6 +28,10 @@ pub(crate) mod timeline_quantize;
 mod timeline_strip;
 #[path = "timeline_kit.rs"]
 mod timeline_kit;
+// Crossfade, Trim Clip, Heal, Repeat, Normalize, Reverse, Mute and Lock Clip, Rename Clip.
+#[path = "timeline_verbs.rs"]
+mod timeline_verbs;
+use timeline_verbs::TrackCmd;
 // Recording a take on the armed track.
 #[path = "timeline_record.rs"]
 mod timeline_record;
@@ -53,6 +57,9 @@ pub(super) use timeline_tempo::TempoOv;
 #[path = "timeline_plan.rs"]
 mod timeline_plan;
 pub(super) use timeline_plan::PlanOv;
+// The toolbar's Snap, grid, Nudge, typed displays and the navigation keys.
+#[path = "timeline_toolbar.rs"]
+mod timeline_toolbar;
 // The overview above the ruler.
 #[path = "timeline_overview.rs"]
 mod timeline_overview;
@@ -60,6 +67,8 @@ mod timeline_overview;
 mod timeline_tempo;
 #[path = "timeline_pins.rs"]
 mod timeline_pins;
+#[path = "timeline_import.rs"]
+mod timeline_import;
 // Track actions on the headers: rename, protect, inactive, timebase, Record Enable.
 #[path = "timeline_header.rs"]
 mod timeline_header;
@@ -100,6 +109,8 @@ pub(super) struct Timeline {
     pub(super) knob: Option<KnobDrag>,
     /// The clip launcher shows (View › Show Clip Launcher on the web), its sideways scroll, and a press in it.
     pub(super) launcher_on: bool,
+    /// The toolbar's Snap, grid, Nudge, typed displays, Follow Playback and zoom history (timeline_toolbar.rs).
+    pub(super) tb: timeline_toolbar::Tb,
     pub(super) launch_first: usize,
     pub(super) launch_drag: Option<LaunchDrag>,
     /// Automation lanes drawn over the clips: pointer, keys and the header picker (lanes/).
@@ -166,6 +177,8 @@ pub(super) struct Timeline {
     pub(super) quant: Option<timeline_quantize::Quant>,
     /// Render with Plug-in's open panel (timeline_process.rs).
     pub(super) process: Option<timeline_process::Process>,
+    /// Repeat…, Normalize… and Rename Clip…: the small panel that asks one value (timeline_verbs.rs).
+    pub(super) ask: Option<timeline_verbs::Ask>,
     /// Where that panel floats (timeline_float.rs).
     pub(super) float: timeline_float::Float,
     /// The comments with a place, in timeline order, and the card open beside one's dot (timeline_pins.rs).
@@ -173,6 +186,8 @@ pub(super) struct Timeline {
     pub(super) pin_open: Option<timeline_pins::OpenPin>,
     /// The others in the room and who this window follows (timeline_people.rs).
     pub(super) crowd: timeline_people::Crowd,
+    /// Where the pointer last was in the canvas (None once it left): Cmd+V with Finder files pastes on the track under it.
+    pub(super) pointer: Option<(f32, f32)>,
 }
 
 /// What the toolbar asks of the window around the timeline.
@@ -196,25 +211,7 @@ impl Timeline {
         let (peaks, shared) = (self.data.peaks.clone(), self.shared.clone());
         *shared.status.lock().unwrap() = format!("Adding {} file{}...", paths.len(), if paths.len() == 1 { "" } else { "s" });
         cx.spawn(async move |this, cx| {
-            let mut sounds = vec![];
-            let mut fails = vec![];
-            for p in &paths {
-                let got: anyhow::Result<crate::import::Sound> = async {
-                    let bytes = std::fs::read(p)?;
-                    // Kept in Audio Files only once it reads: a file refused leaves no copy behind.
-                    let sound = match &live {
-                        Some(l) => {
-                            let (hash, frames, pk) = l.clone().import(crate::import::name_of(p), bytes.clone(), song_rate).await?;
-                            if let Some(pk) = pk { peaks.lock().unwrap().insert(hash.clone(), pk); }
-                            crate::import::Sound { hash, frames: frames.round(), name: crate::import::name_of(p) }
-                        }
-                        None => crate::import::local(p, &bytes, song_rate)?,
-                    };
-                    crate::import::keep(&folder, p, &bytes)?;
-                    Ok(sound)
-                }.await;
-                match got { Ok(s) => sounds.push(s), Err(e) => fails.push(e.to_string()) }
-            }
+            let (sounds, fails) = timeline_import::ingest(&paths, &folder, song_rate, live, peaks).await;
             let _ = this.update(cx, |_, cx| {
                 let items: Vec<(String, f64, String)> = sounds.iter().map(|s| (s.hash.clone(), s.frames, s.name.clone())).collect();
                 let made = if items.is_empty() { vec![] } else {
@@ -573,7 +570,7 @@ impl Timeline {
             grab_len: d.grab_len,
             raw_beats: (d.cur.0 - d.start.0) as f64 / ppb,
             raw_tracks: self.data.rows.moved(d.hit.track, d.start.1 - self.view.top() + self.view.y_px, d.cur.1 - d.start.1),
-            step: d.snap.then(|| edit::grid_step(ppb)),
+            step: d.snap.then(|| self.grid_step()),
             marks,
             mark_tol: edit::MARK_PX as f64 / ppb,
         }
@@ -616,6 +613,7 @@ impl Timeline {
             _ => what,
         };
         self.run_behind(cx);
+        self.sync_menus(cx);
         cx.notify();
     }
     /// Runs what edits left to do off the window's thread, one round at a time, the newest of each kind only: the
@@ -664,6 +662,13 @@ impl Timeline {
     pub(super) fn on_mix(&mut self, mix: Entity<Mix>, ev: &MixEvent, cx: &mut Context<Self>) {
         if let MixEvent::Live { id } = ev {
             self.live_to_app(&mix, id, cx); // heard from the next block; the doc write on release resends
+            return;
+        }
+        if matches!(ev, MixEvent::Checks) {
+            let (mono, bypass) = { let m = mix.read(cx); (m.mono, m.bypass) };
+            if let Some(l) = self.live() {
+                if let Err(e) = l.set_mono(mono).and_then(|_| l.set_bypass(bypass)) { *self.shared.status.lock().unwrap() = format!("Check not sent: {e}"); }
+            }
             return;
         }
         let Some(doc) = self.doc.clone() else { return };
@@ -831,6 +836,7 @@ impl Timeline {
     /// and where it is on the timeline.
     fn hover(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
         use crate::info;
+        self.pointer = Some((x, y));
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         if let Some(d) = self.drag.as_ref().filter(|d| d.moved && !matches!(d.hit.zone, Zone::Body)) {
@@ -845,7 +851,7 @@ impl Timeline {
         info::canvas(cx, &info::words(&over, &song, true));
         let pointer = (x >= self.view.lanes_x() && y >= 0.0).then(|| {
             let beat = self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb;
-            let beat = edit::snap(beat.max(0.0), edit::grid_step(self.view.ppb));
+            let beat = edit::snap(beat.max(0.0), self.grid_step());
             song.tempo.as_ref().map(|m| format!("Pointer {}", crate::timefmt::pos(m, beat * project::PPQ))).unwrap_or_default()
         });
         info::pointer(cx, &pointer.unwrap_or_default());
@@ -943,6 +949,11 @@ impl Timeline {
         match p {
             Plan::Move { dbeats, dtracks } => {
                 let name = if d.copy { "Copy" } else { "Move" };
+                // Lock Clip: locked clips stay (an Option-copy of them still works); the line says so.
+                if !d.copy {
+                    let n = doc_song(self, cx).map_or(0, |s| editor_core::clipverbs::movable(&s, &d.ids).1);
+                    if n > 0 { self.status(editor_core::clipverbs::locked_words(n)); }
+                }
                 if let Some(r) = self.edit(name, cx, |e| e.move_clips(&d.ids, dbeats, dtracks, d.copy)) {
                     if d.copy {
                         self.sel.replace(r);
@@ -951,6 +962,9 @@ impl Timeline {
                 }
             }
             Plan::Trim { left, edge } => {
+                if doc_song(self, cx).is_some_and(|s| editor_core::clipverbs::movable(&s, &[d.hit.id.clone()]).1 > 0) {
+                    return self.status(editor_core::clipverbs::locked_words(1));
+                }
                 self.edit("Trim", cx, |e| e.trim(&d.hit.id, left, edge));
             }
             Plan::Fade { fade_in, beats } => self.set_fade(&d.hit.id, fade_in, beats, cx),
@@ -980,6 +994,7 @@ impl Timeline {
         });
         ov.recording = self.recording_ov();
         ov.inserts = self.inserts_ov(cx);
+        ov.checks = { let m = self.mix.read(cx); (m.mono, m.bypass) };
         ov.main_meter = self.mix.read(cx).meters.get(mixer::MAIN_ID).map_or((0.0, 0.0), |(l, r)| (crate::kit::meter::level(*l), crate::kit::meter::level(*r)));
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
@@ -1085,7 +1100,7 @@ impl Render for Timeline {
         let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
         // The canvas's size: the window's until it is painted inside the shell.
         let (_, _, aw, ah) = self.area.get();
-        let (cw, ch) = if aw > 0.0 { (aw, ah) } else { (vw, vh - TOOLBAR_H) };
+        let ch = if aw > 0.0 { ah } else { vh - TOOLBAR_H };
 
         if let Some(b) = self.bench.as_mut() {
             if let Some(v) = b.step(&self.data, vw, vh) {
@@ -1122,13 +1137,8 @@ impl Render for Timeline {
             }
             if self.want_playing {
                 self.view.playhead = l.beat_of_frame(l.transport().pos);
-                // Follow it: when it leaves the window, page to it.
-                let right = self.view.x_beats + (cw - self.view.lanes_x()) as f64 / self.view.ppb;
-                // Margins from what's in view: deep in, the window holds less than a beat.
-                let span = right - self.view.x_beats;
-                if self.view.playhead > right - (span * 0.1).min(1.0) || self.view.playhead < self.view.x_beats {
-                    self.view.x_beats = self.view.playhead - (span * 0.1).min(2.0);
-                }
+                self.follow_playhead(); // Follow Playback: when it leaves the window, the page turns
+                self.check_play_selection();
                 window.request_animation_frame();
             } else {
                 self.view.playhead = self.stopped_at;
@@ -1147,7 +1157,7 @@ impl Render for Timeline {
         ov.quant = self.quant_ov(cx);
         ov.pins = self.pin_dots(cx);
         let pin_card = self.pin_card_element(cx);
-        let strip_panel = self.strip_panel((vw, vh), cx).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx));
+        let strip_panel = self.strip_panel((vw, vh), cx).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
         let view = self.view;
         let name = data.project.name.clone();
         let info = format!(
@@ -1156,23 +1166,21 @@ impl Render for Timeline {
             data.project.tracks.len(),
             data.project.clip_count()
         );
-        let bar = (view.playhead / BEATS_PER_BAR).floor() as i64 + 1;
-        let beat = (view.playhead % BEATS_PER_BAR).floor() as i64 + 1;
-        let pos = format!("{} {bar}.{beat}", if self.want_playing { "Playing" } else { "Stopped" });
-        let tempo = self.doc.as_ref().map(|d| { let song = &d.read(cx).song; (format!("{}", song.bpm.round()), format!("{}/{}", song.sig.0, song.sig.1)) });
         let level = live.as_ref().map(|l| l.main_peak()).unwrap_or(0.0);
         let meter = format!("{:.0} dB", if level > 0.0 { 20.0 * level.log10() } else { -99.0 });
         // Nothing in the toolbar is cut or squeezed to a letter a line (Leo: full text): the name wraps between words
         // inside a header's width, and the status, then the meter, then the info show only while the column has room for them whole.
         // Widths are estimated from the characters (about 6.3 px each at the body size); the launcher's controls ~260 px.
         let est = |s: &str| s.chars().count() as f32 * 6.3 + 16.0; // + the toolbar's gap
-        let room = self.area.get().2;
-        let fixed = est(&name).min(theme::W_HEADER) + est(&pos) + if self.in_shell { 0.0 } else { CHROME_W }
-            + if self.launcher_on { 260.0 } else { 120.0 } + if self.doc.is_some() { 560.0 /* transport, Nudge, icon strip */ } else { 0.0 } + if live.is_some() { est("Stop Recording") } else { 0.0 } + if self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()) { 80.0 } else { 0.0 };
-        let show_status = room >= fixed + est(&status);
-        let fixed = fixed + if show_status { est(&status) } else { 0.0 };
-        let show_meter = room >= fixed + est(&meter);
-        let show_info = show_meter && room >= fixed + est(&meter) + est(&info);
+        let has_picture = self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some());
+        // Whole items drop off the end as the window narrows (editor_core::toolbar): nothing is cut or squeezed.
+        let room = self.area.get().2 - if self.in_shell { 0.0 } else { CHROME_W } - 24.0;
+        let on = self.tb_items(room, [est(&name).min(theme::W_HEADER), est(&status), est(&meter), est(&info)], has_picture, live.is_some());
+        let (show_status, show_meter, show_info) = (on.contains(&"status"), on.contains(&"meter"), on.contains(&"info"));
+        let (tb_left, tb_center) = (self.tb_left(&on, cx), self.tb_center(&on, live.is_some(), cx));
+        let tb_strip = on.contains(&"strip").then(|| self.tb_strip(cx));
+        let show_picture = on.contains(&"picture");
+        let show_launchq = on.contains(&"launchq");
         let area = self.area.clone();
         let (deep_live, me) = (live.clone(), cx.entity().downgrade());
         let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t)); self.lanes.read(cx).menu_element(&self.lanes, doc, &self.mix, mode, &song) });
@@ -1195,6 +1203,23 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::SliceOnGrid, _, cx| this.make_kit(timeline_kit::KitFrom::Grid, cx)))
             .on_action(cx.listener(|this, _: &commands::DrumKitFromClips, _, cx| this.make_kit(timeline_kit::KitFrom::Clips, cx)))
             .on_action(cx.listener(|this, _: &commands::GoToStart, _, cx| { this.relocate(0.0); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::SnapToggle, _, cx| this.snap_toggle(cx)))
+            .on_action(cx.listener(|this, _: &commands::NarrowGrid, _, cx| this.grid_narrower(cx)))
+            .on_action(cx.listener(|this, _: &commands::WidenGrid, _, cx| this.grid_wider(cx)))
+            .on_action(cx.listener(|this, _: &commands::TripletGrid, _, cx| this.grid_triplet(cx)))
+            .on_action(cx.listener(|this, _: &commands::ZoomIn, _, cx| this.zoom_key(crate::nav::ZOOM_KEY, cx)))
+            .on_action(cx.listener(|this, _: &commands::ZoomOut, _, cx| this.zoom_key(1.0 / crate::nav::ZOOM_KEY, cx)))
+            .on_action(cx.listener(|this, _: &commands::ZoomToSelection, _, cx| { this.zoom_to_selection(cx); }))
+            .on_action(cx.listener(|this, _: &commands::ZoomBack, _, cx| this.zoom_back(cx)))
+            .on_action(cx.listener(|this, _: &commands::ZoomToggle, _, cx| this.zoom_toggle(cx)))
+            .on_action(cx.listener(|this, _: &commands::FitProject, _, cx| this.fit_project_in_window(cx)))
+            .on_action(cx.listener(|this, _: &commands::FollowPlayback, _, cx| this.follow_toggle(cx)))
+            .on_action(cx.listener(|this, _: &commands::GoToEnd, _, cx| this.go_to_end(cx)))
+            .on_action(cx.listener(|this, _: &commands::BackOneBar, _, cx| this.bar_step(false, cx)))
+            .on_action(cx.listener(|this, _: &commands::ForwardOneBar, _, cx| this.bar_step(true, cx)))
+            .on_action(cx.listener(|this, _: &commands::PlaySelection, _, cx| this.play_selection(cx)))
+            .on_action(cx.listener(|this, _: &commands::GoToPosition, window, cx| this.tb_open(timeline_toolbar::Field::Position, window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowClipLauncher, _, cx| this.toggle_launcher(cx)))
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| { this.undo(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| { this.undo(true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Save, _, cx| {
@@ -1213,6 +1238,57 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::NewMidiTrack, _, cx| { this.new_track(true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::CaptureMidi, _, cx| this.capture_midi(cx)))
             .on_action(cx.listener(|this, _: &commands::Consolidate, _, cx| this.consolidate(cx)))
+            .on_action(cx.listener(|this, _: &commands::Repeat, window, cx| this.repeat_clips(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::Heal, _, cx| { this.heal(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Crossfade, _, cx| { this.crossfade(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::RemoveCrossfade, _, cx| { this.remove_crossfade(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::TrimToSelection, _, cx| { this.trim_to_selection(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::TrimStartToInsertLine, _, cx| { this.trim_to_insert(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::TrimEndToInsertLine, _, cx| { this.trim_to_insert(false, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::TrimToNextClip, _, cx| { this.trim_to_neighbor(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::TrimToPreviousClip, _, cx| { this.trim_to_neighbor(false, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::RevertLastAgentEdit, _, cx| { this.revert_last_agent_edit(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::RenameClip, window, cx| this.rename_clip(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::MuteClip, _, cx| { this.mute_clips(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::LockClip, _, cx| { this.lock_clips(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::ResetClipGain, _, cx| { this.reset_gain(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::NormalizeClips, window, cx| this.normalize_clips(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ReverseClips, _, cx| { this.reverse_clips(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::RenameTrack, window, cx| this.track_menu_cmd(TrackCmd::Rename, window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TimebaseBars, window, cx| this.track_menu_cmd(TrackCmd::Timebase("bars"), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TimebaseTime, window, cx| this.track_menu_cmd(TrackCmd::Timebase("time"), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ProtectTrack, window, cx| this.track_menu_cmd(TrackCmd::Protect, window, cx)))
+            .on_action(cx.listener(|this, _: &commands::MakeInactive, window, cx| this.track_menu_cmd(TrackCmd::Inactive, window, cx)))
+            .on_action(cx.listener(|this, _: &commands::DuplicateTrack, window, cx| this.track_menu_cmd(TrackCmd::Duplicate, window, cx)))
+            .on_action(cx.listener(|this, _: &commands::DeleteTrack, window, cx| this.track_menu_cmd(TrackCmd::Delete, window, cx)))
+            .on_action(cx.listener(|this, _: &commands::CommitTrack, window, cx| this.track_menu_cmd(TrackCmd::Commit, window, cx)))
+            .on_action(cx.listener(|this, _: &commands::NewAudioTrack, _, cx| { this.new_track(false, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::NewReturnTrack, _, cx| { this.new_return(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::ClipColorTrack, _, cx| this.clip_color(None, cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor0, _, cx| this.clip_color(Some(0), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor1, _, cx| this.clip_color(Some(1), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor2, _, cx| this.clip_color(Some(2), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor3, _, cx| this.clip_color(Some(3), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor4, _, cx| this.clip_color(Some(4), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor5, _, cx| this.clip_color(Some(5), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor6, _, cx| this.clip_color(Some(6), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor7, _, cx| this.clip_color(Some(7), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor8, _, cx| this.clip_color(Some(8), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor9, _, cx| this.clip_color(Some(9), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor10, _, cx| this.clip_color(Some(10), cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipColor11, _, cx| this.clip_color(Some(11), cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor0, window, cx| this.track_menu_cmd(TrackCmd::Color(0), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor1, window, cx| this.track_menu_cmd(TrackCmd::Color(1), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor2, window, cx| this.track_menu_cmd(TrackCmd::Color(2), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor3, window, cx| this.track_menu_cmd(TrackCmd::Color(3), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor4, window, cx| this.track_menu_cmd(TrackCmd::Color(4), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor5, window, cx| this.track_menu_cmd(TrackCmd::Color(5), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor6, window, cx| this.track_menu_cmd(TrackCmd::Color(6), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor7, window, cx| this.track_menu_cmd(TrackCmd::Color(7), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor8, window, cx| this.track_menu_cmd(TrackCmd::Color(8), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor9, window, cx| this.track_menu_cmd(TrackCmd::Color(9), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor10, window, cx| this.track_menu_cmd(TrackCmd::Color(10), window, cx)))
+            .on_action(cx.listener(|this, _: &commands::TrackColor11, window, cx| this.track_menu_cmd(TrackCmd::Color(11), window, cx)))
             .on_action(cx.listener(|this, _: &commands::RenderWithPlugin, _, cx| this.process_clips(cx)))
             .on_action(cx.listener(|this, _: &commands::Split, _, cx| { if !this.split(cx) { this.split_at_playhead(cx); } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Cut, _, cx| { this.cut(cx); cx.notify() }))
@@ -1235,7 +1311,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ClipGainUp, _, cx| { this.gain_step(1.0, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ClipGainDown, _, cx| { this.gain_step(-1.0, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SelectAll, _, cx| { this.select_all(cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process.is_some() { this.process_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process.is_some() { this.process_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Selected automation points go first, then the selected clips.
                 if !this.tempo_delete_selected(cx) && !this.plan_clear_sel(cx) && !this.clear_take(cx)
@@ -1279,59 +1355,32 @@ impl Render for Timeline {
                     // the name, info and status wrap to a second line between words (no cut text), the position and the launcher controls keep their place.
                     .min_w_0()
                     .overflow_hidden()
-                    // Left: the name, Nudge, then the info while there is room.
+                    // Left: the name, Snap and the grid, Nudge, then the info while there is room.
                     .child(
                         div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap(theme::sp(4.))
                             .child(div().flex_none().max_w(px(theme::W_HEADER)).font_weight(FontWeight::MEDIUM).child(name))
-                            .when(self.doc.is_some(), |d| d.child(
-                                div().flex_none().flex().items_center().gap(theme::sp(1.))
-                                    .child(div().flex_none().text_color(theme::c(theme::FG_2)).child("Nudge"))
-                                    .child(kit::Push::new("nudge-left", "\u{25C0}").small().on_click(cx.listener(|this, _, _, cx| { this.nudge(-1.0, cx); cx.notify() })))
-                                    .child(kit::Push::new("nudge-right", "\u{25B6}").small().on_click(cx.listener(|this, _, _, cx| { this.nudge(1.0, cx); cx.notify() }))),
-                            ))
+                            .children(tb_left)
                             .when(show_info, |d| d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(info))),
                     )
-                    // Center: the transport, the position, the tempo and the signature.
+                    // Center: Play, Stop, Record, the loop, then the position, tempo and signature.
                     .child(
-                        div().flex_none().flex().items_center().gap(theme::sp(2.))
-                            .when(self.doc.is_some(), |d| d.child(
-                                kit::Push::new("play", if self.want_playing { "Stop" } else { "Play" }).small()
-                                    .tone(if self.want_playing { kit::Tone::Lit } else { kit::Tone::Plain })
-                                    .on_click(cx.listener(|this, _, _, cx| { this.play_stop(cx); cx.notify() })),
-                            ))
-                            .when(self.doc.is_some() && live.is_some(), |d| d.child(
-                                // Record (R): red while a take records; the app records, so it shows only with the app.
-                                div().id("record").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
-                                    .bg(theme::c(if self.rec.is_some() { theme::DANGER } else { theme::FILL_3 }))
-                                    .text_color(theme::c(if self.rec.is_some() { theme::WHITE } else if self.rec_busy { theme::FG_3 } else { theme::FG }))
-                                    .child(if self.rec.is_some() { "Stop Recording" } else { "Record" })
-                                    .on_click(cx.listener(|this, _, _, cx| { this.record(cx); cx.notify() })),
-                            ))
-                            .child(div().flex_none().whitespace_nowrap().font_weight(FontWeight::MEDIUM).child(pos))
-                            .when_some(tempo, |d, (bpm, sig)| d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(format!("{bpm} BPM   {sig}"))))
+                        div().flex_none().flex().items_center().gap(theme::sp(4.))
+                            .children(tb_center)
                             .when(show_meter, |d| d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(meter))),
                     )
-                    // Right: the status, Picture, Clip Launcher, then Comments, History and Export.
+                    // Right: the status, Picture, Launch Quantize, then the icon strip (Comments, History, Share, Export).
                     .child(
                         div().flex_none().flex().items_center().justify_end().gap(theme::sp(4.))
                             .child(div().flex_1().when(show_status, |d| d.whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(status)))
-                    .when(self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()), |d| d.child(
+                    .when(show_picture, |d| d.child(
                         div().id("picture").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
                             .bg(theme::c(if self.picture_on { theme::FILL_4 } else { theme::FILL_3 })) // a lit toggle is gray: blue is for the main action
                             .text_color(theme::c(if self.picture_on { theme::WHITE } else { theme::FG }))
                             .child("Picture")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_picture(cx))),
                     ))
-                    .when(self.doc.is_some(), |d| d.child(
-                        // View › Show Clip Launcher on the web: lit while it shows.
-                        div().id("clip-launcher").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
-                            .bg(theme::c(if self.launcher_on { theme::ACCENT } else { theme::FILL_3 }))
-                            .text_color(theme::c(if self.launcher_on { theme::WHITE } else { theme::FG }))
-                            .child("Clip Launcher")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_launcher(cx))),
-                    ))
-                    .when_some(self.doc.clone().filter(|_| self.launcher_on), |d, doc| {
-                        // Launch Quantize beside the launcher, as the web's toolbar select (shared, like the tempo).
+                    .when_some(self.doc.clone().filter(|_| self.launcher_on && show_launchq), |d, doc| {
+                        // Launch Quantize, as the web's toolbar select (shared, like the tempo). The launcher itself is View › Show Clip Launcher.
                         let lq = doc.read(cx).song.session.launch_q.clone();
                         let mut sel = kit::select::Select::new("launch-q", lq).width(84.0);
                         for q in project::edit::LAUNCH_Q { sel = sel.option(q, project::edit::launch_q_label(q)); }
@@ -1341,13 +1390,8 @@ impl Render for Timeline {
                                 doc.update(cx, |d, cx| { d.write("Launch Quantize", cx, |e| e.set_launch_q(&v)); });
                             }))
                     })
-                    .when(self.doc.is_some(), |d| d.child(
-                        div().flex_none().flex().items_center().gap(theme::sp(1.))
-                            .child(self.people_chips(cx))
-                            .child(kit::Push::new("tb-comments", "Comments").small().on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("chat")))))
-                            .child(kit::Push::new("tb-history", "History").small().on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions")))))
-                            .child(kit::Push::new("tb-export", "Export").small().on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx))),
-                    ))
+                    .when(self.doc.is_some(), |d| d.child(self.people_chips(cx)))
+                    .children(tb_strip)
                     )
             )
             .when_some(self.picture.clone().filter(|_| self.picture_on), |d, pv| {
@@ -1358,10 +1402,18 @@ impl Render for Timeline {
                 div()
                     .id("timeline-area")
                     .flex_1()
-                    .on_hover(|over, _, cx| if !*over { crate::info::canvas(cx, ""); crate::info::pointer(cx, ""); })
+                    .on_hover(cx.listener(|this, over: &bool, _, cx| if !*over { this.pointer = None; crate::info::canvas(cx, ""); crate::info::pointer(cx, ""); }))
+                    // Audio files from the Finder: onto the track under the drop, or new tracks (timeline_import.rs).
+                    .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                        let at = window.mouse_position();
+                        this.drop_on_arrangement(paths.paths().to_vec(), at, cx);
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    }))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            this.tb.edit = None; // a toolbar display being typed closes when the timeline is clicked
                             // A click on the ruler moves the playhead (the app plays on from there while playing).
                             let (ox, oy, _, _) = this.area.get();
                             let (x, y) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
@@ -1451,7 +1503,7 @@ impl Render for Timeline {
                                 cx.notify();
                                 return;
                             }
-                            if y >= this.view.top() && x < HEADER_W && (this.head_press(x, y, ev.click_count >= 2, window, cx) || this.header_down(x, y, ev.click_count >= 2, cx)) {
+                            if y >= this.view.top() && x < HEADER_W && (this.head_press(x, y, ev.click_count >= 2, ev.modifiers.alt, ev.modifiers.platform, window, cx) || this.header_down(x, y, ev.click_count >= 2, cx)) {
                                 window.focus(&this.focus, cx);
                                 cx.notify();
                                 return;
@@ -1546,6 +1598,7 @@ impl Render for Timeline {
                         if ev.modifiers.platform || ev.modifiers.control {
                             // Zoom around the pointer: the beat under it stays put.
                             let mx = (f32::from(ev.position.x) - ox - this.view.lanes_x()).max(0.0) as f64;
+                            this.stop_following(); // the person's own zoom ends Follow, playing or not
                             let notches = dy as f64 / 40.0;
                             let at = this.view.x_beats + mx / this.view.ppb;
                             this.view.ppb *= ZOOM_NOTCH.powf(notches);
@@ -1559,6 +1612,7 @@ impl Render for Timeline {
                             this.launch_first = f.clamp(0, n.saturating_sub(this.cells_shown()) as i64) as usize;
                         } else {
                             let (dx, dy) = if ev.modifiers.shift { (dy, dx) } else { (dx, dy) };
+                            if dx != 0.0 { this.stop_following(); } // scrolling along the time ends Follow
                             this.view.x_beats -= dx as f64 / this.view.ppb;
                             this.view.y_px -= dy;
                         }
@@ -1596,3 +1650,6 @@ pub(super) fn cut_beats(song: &project::types::Song) -> Vec<f64> {
     pm::cut_secs(song).into_iter().map(|t| pm::beat_of_secs(song, t)).collect()
 }
 
+
+/// The project's song as of the last write, for the checks that read it.
+fn doc_song(t: &Timeline, cx: &gpui::App) -> Option<std::rc::Rc<project::Song>> { t.doc.as_ref().map(|d| d.read(cx).song.clone()) }

@@ -33,6 +33,12 @@ impl Timeline {
     /// Their play, stops, jumps and view move this window's playhead and view.
     fn follow_step(&mut self) {
         let Some(mut f) = self.crowd.follow.take() else { return };
+        if self.rec.is_some() || self.midi_rec.is_some() || self.rec_busy {
+            // A take runs: someone else's transport must not stop or move it.
+            *self.shared.status.lock().unwrap() = format!("Recording, so you're no longer following {}.", f.user);
+            self.crowd.set_view = None;
+            return;
+        }
         let (here, at) = (self.want_playing, if self.want_playing { self.view.playhead } else { self.stopped_at });
         let jump = 0.75 * self.data.project.bpm / 60.0;
         let mut keep = true;

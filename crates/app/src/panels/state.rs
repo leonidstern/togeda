@@ -269,6 +269,8 @@ pub struct ProjectEntry {
 #[derive(Default)]
 pub struct Library {
     pub projects: Vec<ProjectEntry>,
+    /// This person's pins and Trash for `projects` (Pin to Top, Move to Trash).
+    pub marks: editor_core::projects::Marks,
     pub plugins: Vec<PluginDesc>,
     pub scanning: bool,
     pub places: Vec<Place>,
@@ -277,6 +279,15 @@ pub struct Library {
 }
 
 impl Library {
+    /// A fresh library of this Mac's projects (the Projects list and its marks).
+    pub fn with_projects() -> Library {
+        Library { projects: Library::scan_projects(&Library::projects_root()), marks: editor_core::projects::Marks::load(), ..Default::default() }
+    }
+    /// Reads the projects folder and this person's marks again (after New Project, Rename, Trash...).
+    pub fn reload_projects(&mut self) {
+        self.projects = Library::scan_projects(&Library::projects_root());
+        self.marks = editor_core::projects::Marks::load();
+    }
     /// ~/Music/Togeda on a Mac (Music\Togeda on Windows later).
     pub fn projects_root() -> PathBuf {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();

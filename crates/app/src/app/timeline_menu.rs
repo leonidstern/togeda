@@ -79,7 +79,7 @@ impl Timeline {
     pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.in_main(y) && x >= HEADER_W { return false; } // Main's lane has no menu yet
         let lanes_x = self.view.lanes_x();
-        let beat = |t: &Timeline| edit::snap((t.view.x_beats + (x - lanes_x) as f64 / t.view.ppb).max(0.0), edit::grid_step(t.view.ppb));
+        let beat = |t: &Timeline| edit::snap((t.view.x_beats + (x - lanes_x) as f64 / t.view.ppb).max(0.0), t.grid_step());
         // A take lane's menu is its track's (Show Takes, Copy to Main).
         let track = (y >= self.view.top()).then(|| self.data.rows.track_at(y - self.view.top() + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone());
         let take = (x >= lanes_x).then(|| self.lane_at(y)).flatten();
@@ -156,7 +156,9 @@ impl Timeline {
             Some(e) => format!("{} to {}", at(s), at(e)),
             None => at(s),
         };
-        let has_clip = !self.clipboard.is_empty();
+        // Paste takes clips copied here, or audio files copied in the Finder.
+        let finder = cx.read_from_clipboard().is_some_and(|c| c.entries().iter().any(|e| matches!(e, gpui::ClipboardEntry::ExternalPaths(_))));
+        let has_clip = !self.clipboard.is_empty() || finder;
         let here = |tick: f64| -> Vec<MenuItem> {
             let n = song.markers.len();
             vec![
@@ -390,6 +392,13 @@ impl Timeline {
             if midi { e.add_midi_track(&name, None, after.as_deref()) } else { e.add_track(&name, None, after.as_deref()) }
         });
         if let Some(id) = id { doc.update(cx, |d, cx| d.select_track(Some(id), cx)); }
+    }
+    /// New Return Track (Cmd+Option+R, Session View's + Return): at most four returns.
+    pub(crate) fn new_return(&mut self, cx: &mut Context<Self>) {
+        if self.doc.as_ref().is_some_and(|d| d.read(cx).song.returns.len() >= project::edit::MAX_RETURNS) {
+            return self.status(format!("A project has at most {} return tracks.", project::edit::MAX_RETURNS));
+        }
+        self.write("New Return Track", cx, |e| e.add_return("Return"));
     }
     fn select_track_clips(&mut self, id: &str, cx: &mut Context<Self>) {
         let ids: Vec<String> = self.data.project.tracks.iter().filter(|t| t.id == id).flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();

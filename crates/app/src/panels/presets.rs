@@ -112,6 +112,12 @@ impl DevicePanel {
             if let Some(why) = why { self.doc.update(cx, |d, _| d.last_step = Some(why)); return false; }
         }
         let index = replace.as_deref().map_or(t.fx.len(), |u| index_of(t, u));
+        // The preset's plug-in settings come along from where the store keeps them when this project lacks them (a
+        // preset saved in another project); a project that has them gives the store a copy (presets saved earlier).
+        let have = self.doc.read(cx).edit.plugin_states();
+        self.presets.store.keep_states(body, have);
+        let more = self.presets.store.states_for(body, have);
+        if !more.is_empty() { self.doc.update(cx, |d, _| d.edit.add_plugin_states(more)); }
         let mut made = None;
         self.write(what, cx, |e, tid| made = e.place_preset(tid, body, index, replace.as_deref(), pref.as_ref()));
         let Some(u) = made else { return false };
@@ -188,7 +194,8 @@ impl DevicePanel {
     fn save_unit(&mut self, unit: &str, name: &str, colors: i64, cx: &mut Context<Self>) {
         let Some(t) = self.track(cx) else { return };
         let id = self.doc.update(cx, |d, _| d.edit.ed.new_id());
-        let Some(e) = self.presets.store.save_unit(&t, unit, name, colors, id, Self::now_ms()) else { return };
+        let states = self.doc.read(cx).edit.plugin_states();
+        let Some(e) = self.presets.store.save_unit(&t, unit, name, colors, id, Self::now_ms(), states) else { return };
         let by = self.user(cx);
         let u = unit.to_string();
         self.write(&format!("Save Preset {}", e.name), cx, |ed, tid| ed.set_preset_ref(tid, &u, Some(&e.pref(&by))));

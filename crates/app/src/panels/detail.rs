@@ -1,0 +1,150 @@
+//! The Detail View's bar (web ui/Bottom.tsx): Clip | Track, the open clip's color square, editable name and
+//! "on <track>" (Track View: the track's name and plug-in count), and on the right Mute, Reverse, Zoom to Clip, Expand and
+//! Hide with their keys. The bar owns the person's Clip/Track switch and whether the Detail View is hidden (both
+//! kept per person); the shell mounts what it chooses under it. Reverse is left out until a Reverse command exists.
+use super::state::Doc;
+use crate::commands::key_label;
+use crate::kit::{theme, FieldEvent, Push, Seg, TextField, Tone};
+use editor_core::detail::{follow, Picks, View};
+use gpui::{Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div, prelude::*, px};
+use project::edit::ClipFields;
+
+/// What the bar asks of the shell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BarEvent { Expand, Zoom, Hide, Reverse }
+
+pub struct DetailBar {
+    doc: Entity<Doc>,
+    name: Entity<TextField>,
+    view: View,
+    hidden: bool,
+    picks: Picks,
+    expanded: bool,
+    /// What the name field last showed (clip id, name), so a rename elsewhere refreshes it.
+    shown: Option<(String, String)>,
+    _subs: Vec<Subscription>,
+}
+impl EventEmitter<BarEvent> for DetailBar {}
+
+impl DetailBar {
+    pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
+        let name = cx.new(|cx| TextField::new("", cx));
+        let subs = vec![
+            cx.observe(&doc, |_, _, cx| cx.notify()),
+            cx.subscribe(&name, |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Submit(s) => { this.rename(s.trim(), cx); this.shown = None; cx.notify(); }
+                FieldEvent::Cancel => { this.shown = None; cx.notify(); }
+                FieldEvent::Changed(_) => {}
+            }),
+        ];
+        let view = crate::prefs::get("detail").and_then(|v| v.as_str().map(View::from_code)).unwrap_or(View::Track);
+        let hidden = crate::prefs::get_bool("detailHidden") == Some(true);
+        DetailBar { doc, name, view, hidden, picks: Picks::default(), expanded: false, shown: None, _subs: subs }
+    }
+    pub fn view(&self) -> View { self.view }
+    pub fn hidden(&self) -> bool { self.hidden }
+    pub fn toggle_hidden(&mut self, cx: &mut Context<Self>) {
+        self.hidden = !self.hidden;
+        crate::prefs::set("detailHidden", self.hidden.into());
+        cx.notify();
+    }
+    fn set_view(&mut self, v: View, cx: &mut Context<Self>) {
+        if self.view == v { return; }
+        self.view = v;
+        crate::prefs::set("detail", v.code().into());
+        cx.notify();
+    }
+    /// The shell's picks: the open clip and Expand's state. A new pick shows its side.
+    pub fn set_context(&mut self, clip: Option<String>, expanded: bool, cx: &mut Context<Self>) {
+        let track = self.doc.read(cx).selected_track.clone();
+        let now = Picks { clip, track };
+        if now != self.picks {
+            let v = follow(&self.picks, &now, self.view);
+            self.picks = now;
+            self.set_view(v, cx);
+        }
+        if self.expanded != expanded { self.expanded = expanded; cx.notify(); }
+    }
+    fn clip(&self, cx: &gpui::App) -> Option<std::sync::Arc<project::types::Clip>> {
+        let id = self.picks.clip.as_ref()?;
+        self.doc.read(cx).song.clips.iter().find(|c| &c.id == id).cloned()
+    }
+    fn rename(&mut self, s: &str, cx: &mut Context<Self>) {
+        let Some(c) = self.clip(cx) else { return };
+        if s.is_empty() || s == c.name { return; }
+        let (id, n) = (c.id.clone(), s.to_string());
+        self.doc.update(cx, |d, cx| d.write("Rename Clip", cx, move |e| e.set_clip(&id, ClipFields { name: Some(n), ..Default::default() })));
+    }
+    fn mute(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = self.clip(cx) else { return };
+        let (id, on) = (vec![c.id.clone()], !c.mute);
+        self.doc.update(cx, |d, cx| d.write(if on { "Mute Clip" } else { "Unmute Clip" }, cx, move |e| e.set_clip_look(&id, Some(on), None, None)));
+    }
+}
+
+fn dot(c: u32) -> impl IntoElement { div().size(theme::sp(2.)).flex_none().rounded(px(theme::R1)).bg(theme::c(c)) }
+fn words(s: impl Into<SharedString>) -> gpui::Div {
+    div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(s.into())
+}
+
+impl Render for DetailBar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let song = self.doc.read(cx).song.clone();
+        let me = cx.entity().downgrade();
+        let clip = self.clip(cx);
+        let track_of = |id: &str| song.tracks.iter().find(|t| t.id == id).cloned();
+        // Mac glyphs, as the web's keyLabel, so the bar holds on one row.
+        let key = |n: &str| key_label(n).map(|k| format!(" {}", k.replace("Option+", "⌥").replace("Shift+", "⇧").replace("Cmd+", "⌘").replace("Control+", "⌃"))).unwrap_or_default();
+        let color_of = |i: i64| project::PALETTE[i.rem_euclid(12) as usize];
+        let seg = {
+            let me = me.clone();
+            Seg::new("detail-view", self.view.code()).item("clip", "Clip").item("track", "Track")
+                .on_change(move |v, _, cx| { let v = View::from_code(v); let _ = me.update(cx, |b, cx| b.set_view(v, cx)); })
+        };
+        let mut bar = div()
+            .flex().flex_none().items_center().gap(theme::sp(2.)).px(theme::sp(2.)).min_h(px(theme::H_BAR))
+            .bg(theme::c(theme::FILL_2)).border_t_1().border_b_1().border_color(theme::c(theme::EDGE))
+            .text_size(px(theme::T_SM)).flex_wrap()
+            .child(seg);
+        match (self.view, &clip) {
+            (View::Clip, Some(c)) => {
+                let track = track_of(&c.span.t);
+                let col = color_of(c.color.or(track.as_ref().map(|t| t.color)).unwrap_or(0));
+                if self.shown.as_ref() != Some(&(c.id.clone(), c.name.clone())) {
+                    let first = self.shown.as_ref().is_none_or(|(id, _)| id != &c.id);
+                    if first || !self.name.read(cx).focus_handle(cx).is_focused(window) {
+                        let n = c.name.clone();
+                        self.name.update(cx, |f, cx| f.set_text(n, cx));
+                        self.shown = Some((c.id.clone(), c.name.clone()));
+                    }
+                }
+                bar = bar.child(dot(col)).child(div().w(theme::sp(40.)).flex_none().child(self.name.clone()))
+                    .child(words(format!("on {}", track.map_or("?".to_string(), |t| t.name))));
+            }
+            (View::Clip, None) => bar = bar.child(words("No clip selected")),
+            (View::Track, _) => {
+                let t = self.doc.read(cx).selected_track.clone().and_then(|id| track_of(&id));
+                if let Some(t) = t {
+                    let n = t.fx.len();
+                    bar = bar.child(dot(color_of(t.color))).child(div().text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG)).child(t.name.clone()))
+                        .child(words(format!("{n} plug-in{}", if n == 1 { "" } else { "s" })));
+                } else { bar = bar.child(words("No track selected")); }
+            }
+        }
+        bar = bar.child(div().flex_1());
+        let ev = |e: BarEvent| { let me = me.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |_, cx| cx.emit(e)); } };
+        if self.view == View::Clip {
+            if let Some(c) = &clip {
+                let m = me.clone();
+                bar = bar
+                    .child(Push::new("detail-mute", if c.mute { "Muted" } else { "Mute" }).small().tone(if c.mute { Tone::Lit } else { Tone::Plain })
+                        .on_click(move |_, _, cx| { let _ = m.update(cx, |b, cx| b.mute(cx)); }))
+                    .child(Push::new("detail-reverse", format!("Reverse{}", key("Reverse"))).small().on_click(ev(BarEvent::Reverse)))
+                    .child(Push::new("detail-zoom", format!("Zoom to Clip{}", key("Zoom to Selection"))).small().on_click(ev(BarEvent::Zoom)));
+            }
+            bar = bar.child(Push::new("detail-expand", format!("{}{}", if self.expanded { "Collapse" } else { "Expand" }, key("Expand Clip View")))
+                .small().tone(if self.expanded { Tone::Main } else { Tone::Plain }).on_click(ev(BarEvent::Expand)));
+        }
+        bar.child(Push::new("detail-hide", format!("Hide{}", key("Show or Hide Detail View"))).small().on_click(ev(BarEvent::Hide)))
+    }
+}

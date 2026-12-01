@@ -30,6 +30,8 @@ pub struct Chains {
     /// None until it answers (client.ts loadPrint).
     pub prints: BTreeMap<String, Option<Vec<SlotStatus>>>,
     next_print: u64,
+    /// Bypass (Main's check, for me only): the snapshot carries no links, so every plug-in is skipped.
+    pub bypass: bool,
     /// Parameters a held knob is recording (track, slot key, parameter id): their lanes are left out of the chain's
     /// `auto` so the lane lets go while the hand is on the knob (web bridge.holdFx / syncAuto).
     held: BTreeSet<(String, String, String)>,

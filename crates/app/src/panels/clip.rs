@@ -101,10 +101,12 @@ impl ClipPanel {
     }
     fn trim_start(&mut self, c: &Clip, to: f64, cx: &mut Context<Self>) {
         let song = self.doc.read(cx).song.clone();
+        if c.lock { return; } // Lock Clip: no trimming
         if let Some(span) = cp::trim_start(&song, c, to) { let id = c.id.clone(); self.write("Trim Clip Start", cx, move |e| e.set_span(&id, span, true)); }
     }
     fn trim_end(&mut self, c: &Clip, ticks: f64, cx: &mut Context<Self>) {
         let song = self.doc.read(cx).song.clone();
+        if c.lock { return; } // Lock Clip: no trimming
         if let Some(span) = cp::trim_to(&song, c, ticks, cp::frames_of(&song, c)) { let id = c.id.clone(); self.write("Trim Clip End", cx, move |e| e.set_span(&id, span, true)); }
     }
     fn gain(&mut self, c: &Clip, db: f64, name: &str, cx: &mut Context<Self>) {
@@ -148,11 +150,9 @@ impl Render for ClipPanel {
         let base = div()
             .id("clip-view")
             .flex()
-            .h(px(super::devices::HEIGHT))
+            .h_full()
             .w_full()
             .bg(theme::c(theme::PAGE))
-            .border_t_1()
-            .border_color(theme::c(theme::EDGE))
             .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_SM));
         let Some(c) = self.current(cx) else { return base.into_any_element() };
@@ -212,7 +212,6 @@ impl Render for ClipPanel {
         let bpm = c.wb.unwrap_or_else(|| song.tempo.as_ref().map_or(120.0, |m| m.bpm_at(c.span.s)));
         let left = div()
             .flex().flex_col().gap(theme::sp(1.)).w(px(COL_W)).flex_none().p(theme::sp(2.5))
-            .child(row().child(label("Name")).child(div().flex_1().child(self.field(F::Name))))
             .child(row().child(label("Start")).child(boxed(self.field(F::Start), FIELD_W))
                 .child(Push::new("start-set", "Set").small().on_click(on(&me, Box::new(move |p, c, cx| p.trim_start(c, playhead, cx))))))
             .child(row().child(label("End")).child(boxed(self.field(F::End), FIELD_W))

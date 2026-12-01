@@ -65,7 +65,7 @@ impl Timeline {
         if clicks >= 2 {
             match hit {
                 Some((id, _)) => self.rename_section(&id, window, cx),
-                None => self.add_section(crate::edit::snap(beat, crate::edit::grid_step(self.view.ppb)), window, cx),
+                None => self.add_section(crate::edit::snap(beat, self.grid_step()), window, cx),
             }
             return;
         }
@@ -80,7 +80,7 @@ impl Timeline {
         self.sec_drag = Some(SectionDrag { id, x0: x, beat0, at: beat0, moved: false });
     }
     pub(super) fn section_move(&mut self, x: f32, cx: &mut Context<Self>) {
-        let step = crate::edit::grid_step(self.view.ppb);
+        let step = self.grid_step();
         let Some(d) = self.sec_drag.as_mut() else { return };
         if !d.moved && (x - d.x0).abs() < 3.0 { return; }
         d.moved = true;
