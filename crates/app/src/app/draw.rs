@@ -150,6 +150,10 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let ly = ay + rows.lane_top(i, k) - v.y_px;
                 window.paint_quad(fill(rect(ax, ly + rows.lane_h() - 1.0, aw, 1.0), hex(theme::EDGE)));
             }
+            for k in 0..rows.autos_of(i) {
+                let ly = ay + rows.auto_top(i, k) - v.y_px;
+                window.paint_quad(fill(rect(ax, ly + rows.auto_h() - 1.0, aw, 1.0), hex(theme::EDGE)));
+            }
         }
         // Clips
         for i in first..last {
@@ -411,6 +415,14 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 window.paint_quad(quad(rect(ox + b.0, ly + b.1, b.2, b.3), Corners::all(px(theme::R2)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
                 let w = text_width(window, "Copy to Main", T_XS);
                 text(window, cx, "Copy to Main", ox + b.0 + (b.2 - w) / 2.0, ly + b.1 + 3.0, T_XS, hex(theme::FG));
+            }
+            // Automation lanes in their own rows: name, Read, Off and Hide (the lines are drawn with the lanes' frame).
+            for r in ov.lanes.rows.iter().filter(|r| r.ti == i && r.own.is_some()) {
+                let ly = ay + rows.auto_top(i, r.own.unwrap_or(0)) - v.y_px;
+                let lh = rows.auto_h();
+                lanes::paint::own_header(window, cx, r, ox, ly, HEADER_W, lh, hex(t.color));
+                window.paint_quad(fill(rect(ox, ly + lh - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
+                window.paint_quad(fill(rect(ox + HEADER_W - 1.0, ly, 1.0, lh), hex(theme::EDGE)));
             }
         }
     });

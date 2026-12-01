@@ -5,11 +5,12 @@
 //! A press on a point picks it up (Shift adds to the pick; Option-click or a double-click deletes it); on the line, a click
 //! adds a point and a drag moves that stretch of the line up or down; in free lane space a click adds a point at that
 //! height and a drag places it where it is let go. The name bar and edges of a clip under the line stay the clip's.
-use super::geo::{hit, in_rect, picker_rect, Geo, LaneHit};
+use super::geo::{hit, in_rect, own_buttons, picker_rect, Geo, LaneHit, OwnBtn};
 use super::ops::{self, commit, commit_read};
 use super::record::AutoMode;
 use crate::mixer::Mix;
 use super::paint::{Frame, RowFrame};
+use crate::rows::Slot;
 use super::plan::{self, LaneEdit};
 use super::values::{from_frac, name, value_at};
 use crate::edit::Zone;
@@ -55,24 +56,29 @@ enum Kind {
 }
 /// Positions are arrangement-relative (right of the headers, under the ruler), as `edit::hit` takes them.
 #[derive(Clone, Debug)]
-struct Drag { node: String, target: String, ti: usize, kind: Kind, start: (f32, f32), cur: (f32, f32), moved: bool, mods: Mods, grab_tick: f64, geo: Geo }
+struct Drag { node: String, target: String, ti: usize, own: Option<usize>, kind: Kind, start: (f32, f32), cur: (f32, f32), moved: bool, mods: Mods, grab_tick: f64, geo: Geo }
 
 #[derive(Clone, Debug, Default)]
 struct Sel { node: String, target: String, ids: BTreeSet<String> }
 
 struct MenuAt { track: String, at: (f32, f32), w: f32 }
 
+/// The lane under a pointer: its track, what it automates, and which own row it sits in (None: over the track's clips).
+struct Under { ti: usize, node: String, target: String, own: Option<usize>, geo: Geo }
+
 pub struct Lanes {
     /// A shows or hides every lane (web: st.autoShow).
     pub show: bool,
     picks: HashMap<String, String>,
+    /// The lanes shown in their own rows under a track, after the one over its clips (web: st.autoShown, per person).
+    own: HashMap<String, Vec<String>>,
     sel: Sel,
     drag: Option<Drag>,
     hover: Option<(String, String, String)>,
     menu: Option<MenuAt>,
 }
 impl Default for Lanes {
-    fn default() -> Lanes { Lanes { show: true, picks: HashMap::new(), sel: Sel::default(), drag: None, hover: None, menu: None } }
+    fn default() -> Lanes { Lanes { show: true, picks: HashMap::new(), own: HashMap::new(), sel: Sel::default(), drag: None, hover: None, menu: None } }
 }
 
 impl Lanes {
@@ -82,7 +88,26 @@ impl Lanes {
         let has = |t: &str| !ops::points(song, node, t).is_empty();
         if !has("vol") && has("pan") { "pan".into() } else { "vol".into() }
     }
-    pub fn pick(&mut self, node: &str, target: &str) { self.picks.insert(node.to_string(), target.to_string()); self.sel = Sel::default(); }
+    /// Picking a lane that already has its own row swaps the two (web autoEdit.ts setTarget).
+    pub fn pick(&mut self, node: &str, target: &str, was: &str) {
+        if let Some(t) = self.own.get_mut(node).and_then(|o| o.iter_mut().find(|t| *t == target)) { *t = was.to_string(); }
+        self.picks.insert(node.to_string(), target.to_string());
+        self.sel = Sel::default();
+    }
+    /// The lanes in their own rows under a track, top to bottom.
+    pub fn own_of(&self, node: &str) -> &[String] { self.own.get(node).map_or(&[], |v| v) }
+    /// How many own rows each track has (what `Rows` lays out): none while automation is hidden.
+    pub fn own_counts(&self, tl: &Project) -> Vec<usize> {
+        tl.tracks.iter().map(|t| if self.show { self.own_of(&t.id).len() } else { 0 }).collect()
+    }
+    /// Shows `target` in its own row under the track, or takes the row away (the points stay). The lane over the clips can't.
+    pub fn set_own(&mut self, node: &str, target: &str, on: bool) {
+        let v = self.own.entry(node.to_string()).or_default();
+        v.retain(|t| t != target);
+        if on { v.push(target.to_string()); }
+        if v.is_empty() { self.own.remove(node); }
+        self.sel = Sel::default();
+    }
     pub fn selected(&self) -> &BTreeSet<String> { &self.sel.ids }
     pub fn dragging(&self) -> bool { self.drag.is_some() }
     pub fn cancel(&mut self) { self.drag = None; }
@@ -94,6 +119,17 @@ impl Lanes {
         let node = env.tl.tracks.get(ti)?.id.clone();
         let target = self.shown(env.song, &node);
         Some((node, target))
+    }
+    /// The lane under arrangement-relative `ay`: the track's own row shows its first lane, an own row its lane.
+    fn under(&self, env: &Env, ay: f32) -> Option<Under> {
+        if ay < 0.0 { return None; }
+        let (ti, own) = match env.geo.rows.at(ay + env.geo.y_px)? { Slot::Track(t) => (t, None), Slot::Auto(t, k) => (t, Some(k)), Slot::Lane(..) => return None };
+        let node = env.tl.tracks.get(ti)?.id.clone();
+        let (target, geo) = match own {
+            None => (self.shown(env.song, &node), env.geo.clone()),
+            Some(k) => (self.own_of(&node).get(k)?.clone(), env.geo.own(ti, k)),
+        };
+        Some(Under { ti, node, target, own, geo })
     }
     fn rel(env: &Env, x: f32, y: f32) -> (f32, f32) { (x - env.header_w, y - env.ruler_h) }
 
@@ -115,13 +151,12 @@ impl Lanes {
     }
     fn press_on(&mut self, env: &Env, x: f32, y: f32, m: Mods, clicks: usize) -> (bool, Option<LaneEdit>) {
         let (ax, ay) = Self::rel(env, x, y);
-        let g = env.geo.clone();
-        let Some(ti) = g.row_at(ay).filter(|&r| r < env.tl.tracks.len()).filter(|_| ax >= 0.0) else { return (false, None) };
-        let Some((node, target)) = self.lane_of(env, ti) else { return (false, None) };
+        if ax < 0.0 { return (false, None); }
+        let Some(Under { ti, node, target, own, geo: g }) = self.under(env, ay) else { return (false, None) };
         let pts = ops::points(env.song, &node, &target);
         let st = ops::static_value(env.song, &node, &target);
-        let clip = crate::edit::hit(env.tl, ax, ay, g.x_beats, g.y_px, g.ppb, &g.rows);
-        let drag = |kind: Kind, grab_tick: f64| Drag { node: node.clone(), target: target.clone(), ti, kind, start: (ax, ay), cur: (ax, ay), moved: false, mods: m, grab_tick, geo: g.clone() };
+        let clip = if own.is_some() { None } else { crate::edit::hit(env.tl, ax, ay, g.x_beats, g.y_px, g.ppb, &g.rows) };
+        let drag = |kind: Kind, grab_tick: f64| Drag { node: node.clone(), target: target.clone(), ti, own, kind, start: (ax, ay), cur: (ax, ay), moved: false, mods: m, grab_tick, geo: g.clone() };
         match hit(&g, ti, pts, &target, st, ax, ay) {
             LaneHit::Point(id) => {
                 if m.alt || clicks >= 2 {
@@ -158,15 +193,15 @@ impl Lanes {
         if let Some(d) = self.drag.as_mut() {
             d.cur = (ax, ay);
             d.mods = Mods { shift: m.shift, alt: d.mods.alt, cmd: m.cmd };
-            d.geo = env.geo.clone();
+            d.geo = match d.own { Some(k) => env.geo.own(d.ti, k), None => env.geo.clone() };
             d.moved |= (ax - d.start.0).abs() > DRAG_PX || (ay - d.start.1).abs() > DRAG_PX;
             return true;
         }
         if !self.show { return false; }
-        let now = env.geo.row_at(ay).filter(|&r| r < env.tl.tracks.len()).filter(|_| ax >= 0.0).and_then(|ti| {
-            let (node, target) = self.lane_of(env, ti)?;
+        let now = self.under(env, ay).filter(|_| ax >= 0.0).and_then(|u| {
+            let Under { ti, node, target, geo, .. } = u;
             let pts = ops::points(env.song, &node, &target);
-            match hit(&env.geo, ti, pts, &target, ops::static_value(env.song, &node, &target), ax, ay) {
+            match hit(&geo, ti, pts, &target, ops::static_value(env.song, &node, &target), ax, ay) {
                 LaneHit::Point(id) => Some((node, target, id)),
                 _ => None,
             }
@@ -181,11 +216,11 @@ impl Lanes {
     pub fn words(&self, env: &Env, x: f32, y: f32) -> Option<String> {
         if !self.show { return None; }
         let (ax, ay) = Self::rel(env, x, y);
-        let ti = env.geo.row_at(ay).filter(|&r| r < env.tl.tracks.len()).filter(|_| ax >= 0.0)?;
-        let (node, target) = self.lane_of(env, ti)?;
+        if ax < 0.0 { return None; }
+        let Under { ti, node, target, geo, .. } = self.under(env, ay)?;
         let pts = ops::points(env.song, &node, &target);
         let name = super::values::name(&target);
-        match hit(&env.geo, ti, pts, &target, ops::static_value(env.song, &node, &target), ax, ay) {
+        match hit(&geo, ti, pts, &target, ops::static_value(env.song, &node, &target), ax, ay) {
             LaneHit::Point(id) => {
                 let p = pts.iter().find(|p| p.id == id)?;
                 let at = env.song.tempo.as_ref().map(|m| crate::timefmt::pos(m, p.tick)).unwrap_or_default();
@@ -236,15 +271,35 @@ impl Lanes {
 
     // ---------- header picker and keys ----------
 
-    /// A press in the track headers: the picker chip opens the lane menu. True when it was on the chip.
-    pub fn header_down(&mut self, env: &Env, x: f32, y: f32, cx: &mut Context<Self>) -> bool {
+    /// A press in the track headers: the picker chip opens the lane menu; in an own row's header Read, Off and Hide act.
+    /// True when it was on one of them.
+    pub fn header_down(&mut self, env: &Env, doc: &Entity<Doc>, x: f32, y: f32, cx: &mut Context<Self>) -> bool {
         if !self.show { return false; }
-        let Some(ti) = env.geo.row_at(y - env.ruler_h).filter(|&r| r < env.tl.tracks.len()) else { return false };
-        let r = picker_rect(0.0, env.geo.row_top(ti) + env.ruler_h);
-        if !in_rect(r, x, y) { return false; }
-        self.menu = Some(MenuAt { track: env.tl.tracks[ti].id.clone(), at: (env.origin.0 + r.0, env.origin.1 + r.1 + r.3 + 2.0), w: r.2 });
-        cx.notify();
-        true
+        let Some(slot) = env.geo.rows.at(y - env.ruler_h + env.geo.y_px) else { return false };
+        match slot {
+            Slot::Track(ti) if ti < env.tl.tracks.len() => {
+                let r = picker_rect(0.0, env.geo.row_top(ti) + env.ruler_h);
+                if !in_rect(r, x, y) { return false; }
+                self.menu = Some(MenuAt { track: env.tl.tracks[ti].id.clone(), at: (env.origin.0 + r.0, env.origin.1 + r.1 + r.3 + 2.0), w: r.2 });
+                cx.notify();
+                true
+            }
+            Slot::Auto(ti, k) => {
+                let Some(node) = env.tl.tracks.get(ti).map(|t| t.id.clone()) else { return false };
+                let Some(target) = self.own_of(&node).get(k).cloned() else { return false };
+                let top = env.geo.rows.auto_top(ti, k) - env.geo.y_px + env.ruler_h;
+                let hitb = own_buttons(0.0, top).into_iter().find(|(_, r)| in_rect(*r, x, y));
+                let Some((b, _)) = hitb else { return false };
+                match b {
+                    OwnBtn::Read => commit_read(doc, &node, &target, true, cx),
+                    OwnBtn::Off => commit_read(doc, &node, &target, false, cx),
+                    OwnBtn::Hide => self.set_own(&node, &target, false),
+                }
+                cx.notify();
+                true
+            }
+            _ => false,
+        }
     }
     /// Keys the lanes own: A shows or hides them, Delete takes the picked points out, Esc lets a drag go. True when used.
     pub fn key(&mut self, key: &str, m: Mods, doc: &Entity<Doc>, cx: &mut Context<Self>) -> bool {
@@ -276,20 +331,28 @@ impl Lanes {
         if !self.show { return Frame::default(); }
         let mut out = vec![];
         for ti in rows.start..rows.end.min(env.tl.tracks.len()) {
-            let Some((node, target)) = self.lane_of(env, ti) else { continue };
+            let Some((node, first)) = self.lane_of(env, ti) else { continue };
+            let own = self.own_of(&node);
+            let lanes = std::iter::once((None, first)).chain(own.iter().enumerate().map(|(k, t)| (Some(k), t.clone())));
+            for (k, target) in lanes {
             let mut pts = ops::points(env.song, &node, &target).to_vec();
-            if let Some(d) = self.drag.as_ref().filter(|d| d.moved && d.node == node && d.target == target) {
+            if let Some(d) = self.drag.as_ref().filter(|d| d.moved && d.node == node && d.target == target && d.own == k) {
                 pts = plan::preview(&pts, &Self::plan_of(d, env.song));
             }
             let here = self.sel.node == node && self.sel.target == target;
             out.push(RowFrame {
-                ti, label: name(&target), read: ops::reads(env.song, &node, &target), static_v: ops::static_value(env.song, &node, &target),
+                ti, own: k, label: self.label_of(env.song, &node, &target), read: ops::reads(env.song, &node, &target), static_v: ops::static_value(env.song, &node, &target),
                 sel: if here { self.sel.ids.clone() } else { BTreeSet::new() },
                 hover: self.hover.as_ref().filter(|h| h.0 == node && h.1 == target).map(|h| h.2.clone()),
                 pts, target,
             });
+            }
         }
         Frame { show: true, rows: out }
+    }
+    /// A lane's name for a header: "Volume", "Pan", or a plug-in's name and parameter.
+    fn label_of(&self, song: &Song, node: &str, target: &str) -> String {
+        ops::options(song, node).into_iter().find(|o| o.0 == target).map_or_else(|| name(target), |o| o.1)
     }
 
     // ---------- the picker menu ----------
@@ -298,9 +361,11 @@ impl Lanes {
         let cur = self.shown(song, track);
         let mut items = vec![MenuItem::Heading("Lane".into())];
         for (target, label) in ops::options(song, track).into_iter().take(MENU_MAX) {
-            let (this, node, t) = (this.clone(), track.to_string(), target.clone());
-            items.push(MenuItem::new(label, move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.pick(&node, &t); cx.notify(); }); }).checked(target == cur));
+            let (this, node, t, cur0) = (this.clone(), track.to_string(), target.clone(), cur.clone());
+            items.push(MenuItem::new(label, move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.pick(&node, &t, &cur0); cx.notify(); }); }).checked(target == cur));
         }
+        items.push(MenuItem::Divider);
+        items.push(self.own_sub(this, song, track));
         items.push(MenuItem::Divider);
         let read = ops::reads(song, track, &cur);
         // Off (shared), Read (shared), Touch and Latch (mine: they record my moves while playing, and play as Read).
@@ -325,6 +390,16 @@ impl Lanes {
         let this = this.clone();
         items.push(MenuItem::new("Hide Automation", move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.show = false; cx.notify(); }); }).key("A"));
         items
+    }
+    /// "Show in Own Lane": each lane but the one over the clips, checked when it has its own row (web autoEdit.ts menu).
+    pub fn own_sub(&self, this: &Entity<Lanes>, song: &Song, track: &str) -> MenuItem {
+        let (cur, mine) = (self.shown(song, track), self.own_of(track));
+        let items = ops::options(song, track).into_iter().take(MENU_MAX).filter(|(t, _)| *t != cur).map(|(target, label)| {
+            let on = mine.contains(&target);
+            let (this, node, t) = (this.clone(), track.to_string(), target);
+            MenuItem::new(label, move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.set_own(&node, &t, !on); cx.notify(); }); }).checked(on)
+        }).collect();
+        MenuItem::sub("Show in Own Lane", items)
     }
     /// Closes the picker (another menu opened).
     pub fn close_menu(&mut self, cx: &mut Context<Self>) { if self.menu.take().is_some() { cx.notify(); } }

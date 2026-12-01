@@ -9,11 +9,12 @@
 //! - `plan`: what a drag writes (`LaneEdit`), Hold, typed Time and Value. Pure.
 //! - `ops`: the writes (`apply` without a window, `commit` through the `Doc`), what the picker lists.
 //! - `state`: the `Lanes` entity (pointer, keys, picker menu) and its `Frame`.
-//! - `paint`: the line, points and the header chip.
+//! - `paint`: the line, points, the header chip and the header of a lane in its own row.
 //! - `record` (pure, editor_core): Touch and Latch recording; the Mix owns the recorder and each track's mode, the lane
 //!   picker's menu sets it (Read, Touch, Latch), volume and pan drags feed it, `mixer::flush_auto` writes finished passes.
-//! Not here yet: plug-in parameter moves reaching the recorder (the logic is ready: `Recorder::held`), a time selection on a lane (Write to Selection, range drags), Option-drag
-//! freehand drawing, extra lanes in rows under a track, plug-in lanes reaching the plug-in host.
+//! Other lanes open in rows of their own under the track (picker or right-click: Show in Own Lane; `Lanes::own`, per person).
+//! Not here yet: plug-in parameter moves reaching the recorder (the logic is ready: `Recorder::held`), a time selection
+//! on a lane (Write to Selection, range drags), Option-drag freehand drawing.
 pub use editor_core::lanes::geo;
 pub mod ops;
 pub mod paint;
