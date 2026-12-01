@@ -76,8 +76,11 @@ HardwareHub::~HardwareHub() {
     keeper_.join();
     if (duplex_ && running_) duplex_->stop();
     running_ = false;
-    midiQuit_ = true;
-    midiWake_.notify_all();
+    {
+        std::lock_guard<std::mutex> g(midiMutex_);  // under its lock, so the worker's long idle wait can't miss it
+        midiQuit_ = true;
+        midiWake_.notify_all();
+    }
     midiThread_.join();
 }
 
