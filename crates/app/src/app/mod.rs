@@ -49,7 +49,7 @@ use crate::roll::{self, RollView};
 use crate::session_view::SessionView;
 use project::{Peaks, Project};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     rc::Rc,
@@ -97,6 +97,9 @@ pub struct Overlay {
     pub sel: Arc<HashSet<String>>,
     /// This person's loop (beats): the brace, and lines down the tracks while it plays.
     pub looped: crate::looping::Loop,
+    /// The sections' pills in the ruler's top strip, and where the painter leaves them for the pointer.
+    pub sections: Vec<SectionOv>,
+    pub pills: Rc<RefCell<Vec<(String, crate::sections::Pill)>>>,
     /// (track row, start, length) in beats.
     pub ghosts: Vec<(usize, f64, f64)>,
     /// Each track's volume (dB) and pan as this person hears them now (a held knob included), for the header knobs.

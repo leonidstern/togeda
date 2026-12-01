@@ -191,6 +191,9 @@ pub fn run() -> anyhow::Result<()> {
                         hover_clip: None,
                         looped: Default::default(),
                         loop_drag: None,
+                        sec_drag: None,
+                        naming: None,
+                        pills: Default::default(),
                         lanes,
                     }
                 });

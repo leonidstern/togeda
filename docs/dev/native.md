@@ -153,6 +153,17 @@ bridge `nativeLoop`, sent again after each snapshot since the tempo map places i
 press on a brace end drags that end, inside the loop moves it, outside draws a new loop once held 300 ms or moved;
 a click plays from there.
 
+## Sections
+
+A section is its marker up to the next one (`crates/editor_core/src/sections.rs`: pills, made-up names, a section's
+time). `draw.rs` `paint_sections` draws them as pills in the ruler's top strip (number for the first nine, the name
+unless another DAW made it up, its color with dark words, a padlock when locked to its time) and a faint line down the
+tracks. `app/timeline_sections.rs`: a click goes there, a drag moves the marker, Option-click deletes it, a
+double-click renames it in place (or adds one on an empty spot, named in turn, unless playing), 1 to 9 go to sections
+1 to 9, and the ruler's right-click menu adds Play from, Loop, Rename, Section Color, Lock to Time, Duplicate, Move
+Earlier/Later, Delete Section Marker and Delete Section and Its Time (`project::edit` `copy_song_range`,
+`delete_song_range`). Clip, Track and Section Color are a row of color squares in the menu itself, no names (`MenuItem::colors`; on a Mac a view in the NSMenu, `Popup.swift` ColorRow).
+
 ## Design tokens
 
 `design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into

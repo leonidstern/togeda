@@ -6,7 +6,7 @@ use super::{Timeline, HEADER_W, RULER_H};
 use gpui::{AnyElement, App, Context, Pixels, Point, WeakEntity, Window, anchored, deferred, div, prelude::*};
 use crate::commands::key_label;
 use crate::edit;
-use crate::kit::menu::{Menu, MenuItem};
+use crate::kit::menu::{Menu, MenuItem, Swatch};
 use crate::panels::state::Draft;
 use crate::timefmt;
 use project::PPQ;
@@ -26,10 +26,8 @@ pub enum Ctx {
 
 pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx }
 
-/// The 12 track colors' names (main.tsx COLOR_NAMES), in `project::PALETTE`'s order.
-const COLOR_NAMES: [&str; 12] = ["Orange", "Periwinkle", "Amber", "Indigo", "Vermilion", "Teal", "Pink", "Sky", "Sand", "Purple", "Lilac", "Gray"];
 /// What Add Section Here names a new section, in turn (main.tsx SECTION_NAMES).
-const SECTION_NAMES: [&str; 5] = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
+pub(super) const SECTION_NAMES: [&str; 5] = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
 
 /// A menu item's action on the timeline; the menu closes after it.
 fn act(me: &WeakEntity<Timeline>, f: impl Fn(&mut Timeline, &mut Context<Timeline>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
@@ -174,15 +172,14 @@ impl Timeline {
                     })).disabled(song.clips.iter().filter(|c| ids.contains(&c.id)).all(|c| c.gain_db == 0.0)),
                 ]));
                 items.push(MenuItem::Divider);
-                let mut colors = vec![{
+                // Clip Color: the track's (hollow), then the palette, as squares in the menu itself.
+                let g = ids.clone();
+                let mut colors = vec![Swatch::new(None, c.color.is_none(), act(&me, move |t, cx| { t.write("Clip Color", cx, |e| e.set_clip_look(&g, None, Some(None), None)); }))];
+                for (i, rgb) in project::PALETTE.iter().enumerate() {
                     let g = ids.clone();
-                    MenuItem::new("Track Color", act(&me, move |t, cx| { t.write("Clip Color", cx, |e| e.set_clip_look(&g, None, Some(None), None)); })).checked(c.color.is_none())
-                }, MenuItem::Divider];
-                for (i, name) in COLOR_NAMES.iter().enumerate() {
-                    let g = ids.clone();
-                    colors.push(MenuItem::new(*name, act(&me, move |t, cx| { t.write("Clip Color", cx, |e| e.set_clip_look(&g, None, Some(Some(i as i64)), None)); })).checked(c.color == Some(i as i64)));
+                    colors.push(Swatch::new(Some(*rgb), c.color == Some(i as i64), act(&me, move |t, cx| { t.write("Clip Color", cx, |e| e.set_clip_look(&g, None, Some(Some(i as i64)), None)); })));
                 }
-                items.push(MenuItem::sub("Clip Color", colors));
+                items.push(MenuItem::colors("Clip Color", colors));
                 let (g, on) = (ids.clone(), !c.mute);
                 items.push(MenuItem::new("Mute Clip", act(&me, move |t, cx| { t.write(if on { "Mute Clip" } else { "Unmute Clip" }, cx, |e| e.set_clip_look(&g, Some(on), None, None)); })).checked(c.mute));
                 let (g, on) = (ids.clone(), !c.lock);
@@ -240,6 +237,7 @@ impl Timeline {
             Ctx::Ruler { tick } => {
                 let mut items = here(*tick);
                 items.extend(comment("Add Comment Here…", json!({ "k": "time", "s": tick.round(), "e": null, "track": null }), format!("At {}", bars(*tick, None))));
+                items.extend(self.section_items(*tick, cx));
                 items
             }
             Ctx::Take { track, lane, tick } => {
@@ -256,16 +254,16 @@ impl Timeline {
             }
             Ctx::Header { track } => {
                 let Some(t) = song.tracks.iter().find(|t| &t.id == track).cloned() else { return vec![] };
-                let mut colors = vec![];
-                for (i, name) in COLOR_NAMES.iter().enumerate() {
+                let colors = project::PALETTE.iter().enumerate().map(|(i, rgb)| {
                     let id = t.id.clone();
-                    colors.push(MenuItem::new(*name, act(&me, move |tl, cx| {
+                    Swatch::new(Some(*rgb), t.color == i as i64, act(&me, move |tl, cx| {
                         tl.write("Track Color", cx, |e| e.set_track(&id, project::edit::TrackFields { color: Some(i as i64), ..Default::default() }));
-                    })).checked(t.color == i as i64));
-                }
+                    }))
+                }).collect();
                 let id = t.id.clone();
                 let mut items = vec![
-                    MenuItem::sub("Track Color", colors),
+                    MenuItem::colors("Track Color", colors),
+                    MenuItem::Divider,
                     MenuItem::new("Select Clips on Track", act(&me, move |tl, cx| tl.select_track_clips(&id, cx))),
                 ];
                 // Record Enable (main.tsx track menu): this person's, one track at a time; not while a take records.

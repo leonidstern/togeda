@@ -76,6 +76,8 @@ pub fn tip(d: gpui::Stateful<gpui::Div>, words: impl Into<String>) -> gpui::Stat
 pub enum Over {
     /// The ruler's bar numbers at a tick.
     Ruler { tick: f64 },
+    /// The section strip: section `i` (its name, tick, locked to its time), or `i` usize::MAX for an empty spot at `tick`.
+    Section { i: usize, name: String, tick: f64, lock: bool },
     /// The play strip under the bar numbers: on a loop end (`Some(true)`), inside the loop (`Some(false)`), or not.
     PlayStrip { tick: f64, on_loop: Option<bool> },
     /// A track header: its name, and the knob under the pointer (Some(true) pan, Some(false) volume).
@@ -96,6 +98,10 @@ pub fn words(o: &Over, song: &Song, can_edit: bool) -> String {
     use crate::edit::Zone;
     match o {
         Over::Ruler { tick } => format!("Bar numbers at {}: click to move the playhead there", at(*tick)),
+        Over::Section { i: usize::MAX, .. } => if can_edit { "Section strip: double-click to add a section here".into() } else { "Sections".into() },
+        Over::Section { i, name, tick, lock } => format!("Section {} “{name}” at {}: click to go there{}{}", i + 1, at(*tick),
+            if can_edit { " · drag to move it · double-click to rename · Option-click to delete · right-click: color and Lock to Time" } else { "" },
+            if *lock { " · locked to its time: a tempo change doesn't move it" } else { "" }),
         Over::PlayStrip { tick, on_loop } => format!("Play strip at {}: {}", at(*tick), match on_loop {
             Some(true) => "drag to move this end of the loop · click to play from here",
             Some(false) => "drag to move the loop · click to play from here · L turns it on or off",
@@ -266,6 +272,8 @@ mod tests {
         let w = words(&Over::Clip { name: "Bass".into(), s: 0.0, e: PPQ * 8.0, zone: Zone::Name, midi: false }, &s, true);
         assert!(w.starts_with("“Bass” 1.1.1 to 3.1.1 · name bar: drag to move"), "{w}");
         assert_eq!(words(&Over::Ruler { tick: PPQ * 4.0 }, &s, true), "Bar numbers at 2.1.1: click to move the playhead there");
+        let w = words(&Over::Section { i: 0, name: "Verse".into(), tick: PPQ * 4.0, lock: true }, &s, true);
+        assert!(w.starts_with("Section 1 “Verse” at 2.1.1: click to go there · drag to move it") && w.ends_with("a tempo change doesn't move it"), "{w}");
         assert_eq!(words(&Over::Clip { name: "Bass".into(), s: 0.0, e: PPQ, zone: Zone::EdgeL, midi: false }, &s, false), "“Bass” 1.1.1 to 1.2.1");
         let d = drag_words(&s, &crate::edit::Plan::Move { dbeats: -4.0, dtracks: 1 }, 2, true);
         assert_eq!(d, "Copying 2 clips by −1.0.0, 1 track down · Option: copy · Cmd: off the grid");

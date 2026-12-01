@@ -9,6 +9,51 @@ private final class PopupTarget: NSObject {
     @objc func pick(_ sender: NSMenuItem) { picked = sender.tag }
 }
 
+/// A row of color squares in the menu itself, no names (Leo 2026-12-01): a click picks one (its number goes back as
+/// an item's would) and closes the menu. The current one has a white ring, the default one (None) is hollow.
+private final class ColorRow: NSView {
+    let colors: [(NSColor?, Bool)]
+    let first: Int
+    let target: PopupTarget
+    static let side: CGFloat = 14, gap: CGFloat = 4, inset: CGFloat = 20
+    init(_ colors: [(NSColor?, Bool)], first: Int, target: PopupTarget) {
+        self.colors = colors
+        self.first = first
+        self.target = target
+        let w = ColorRow.inset * 2 + CGFloat(colors.count) * (ColorRow.side + ColorRow.gap) - ColorRow.gap
+        super.init(frame: NSRect(x: 0, y: 0, width: w, height: ColorRow.side + 8))
+    }
+    required init?(coder: NSCoder) { nil }
+    private func box(_ i: Int) -> NSRect {
+        NSRect(x: ColorRow.inset + CGFloat(i) * (ColorRow.side + ColorRow.gap), y: 4, width: ColorRow.side, height: ColorRow.side)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        for (i, (c, on)) in colors.enumerated() {
+            let r = box(i)
+            let p = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 1, yRadius: 1)
+            if let c = c { c.setFill(); p.fill() } else { NSColor.tertiaryLabelColor.setStroke(); p.lineWidth = 1; p.stroke() }
+            if on {
+                let ring = NSBezierPath(roundedRect: r.insetBy(dx: -1.5, dy: -1.5), xRadius: 2, yRadius: 2)
+                NSColor.labelColor.setStroke()
+                ring.lineWidth = 1.5
+                ring.stroke()
+            }
+        }
+    }
+    override func mouseUp(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        guard let i = colors.indices.first(where: { box($0).insetBy(dx: -2, dy: -4).contains(p) }) else { return }
+        target.picked = first + i
+        enclosingMenuItem?.menu?.cancelTracking()
+    }
+}
+
+private func color(_ hex: Substring) -> NSColor? {
+    guard let rgb = UInt32(hex, radix: 16) else { return nil }
+    return NSColor(srgbRed: CGFloat((rgb >> 16) & 0xff) / 255, green: CGFloat((rgb >> 8) & 0xff) / 255,
+                   blue: CGFloat(rgb & 0xff) / 255, alpha: 1)
+}
+
 @_cdecl("togeda_shell_popup")
 public func togeda_shell_popup(_ spec: UnsafePointer<CChar>?, _ x: Double, _ y: Double, _ ctx: TGCtx, _ done: TGBool?) {
     let text = spec.map { String(cString: $0) } ?? ""
@@ -46,6 +91,15 @@ public func togeda_shell_popup(_ spec: UnsafePointer<CChar>?, _ x: Double, _ y: 
                 n += 1
                 it.state = f[1] == "1" ? .on : .off
                 it.isEnabled = f[2] != "1"
+                menu.addItem(it)
+            case "C" where f.count > 2:
+                let row = f[2].split(separator: ",").map { part -> (NSColor?, Bool) in
+                    let kv = part.split(separator: ":")
+                    return (kv.first.flatMap(color), kv.count > 1 && kv[1] == "1")
+                }
+                let it = NSMenuItem(title: f[1], action: nil, keyEquivalent: "")
+                it.view = ColorRow(row, first: n, target: target)
+                n += row.count
                 menu.addItem(it)
             default:
                 break
