@@ -22,6 +22,8 @@ pub enum Ctx {
     Take { track: String, lane: String, tick: f64 },
     Ruler { tick: f64 },
     Header { track: String },
+    /// The tempo track (timeline_tempo.rs): the tick, and where in the canvas.
+    Tempo { tick: f64, x: f32, y: f32 },
 }
 
 pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx }
@@ -61,14 +63,16 @@ impl Timeline {
         let lanes_x = self.view.lanes_x();
         let beat = |t: &Timeline| edit::snap((t.view.x_beats + (x - lanes_x) as f64 / t.view.ppb).max(0.0), edit::grid_step(t.view.ppb));
         // A take lane's menu is its track's (Show Takes, Copy to Main).
-        let track = (y >= RULER_H).then(|| self.data.rows.track_at(y - RULER_H + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone());
+        let track = (y >= self.view.top()).then(|| self.data.rows.track_at(y - self.view.top() + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone());
         let take = (x >= lanes_x).then(|| self.lane_at(y)).flatten();
         let what = if let Some((track, lane)) = take {
             if let Some(doc) = self.doc.clone() { let t = track.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
             Ctx::Take { track, lane, tick: (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ }
+        } else if self.in_tempo(y) {
+            Ctx::Tempo { tick: (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ, x, y }
         } else if y < RULER_H && x >= lanes_x {
             Ctx::Ruler { tick: beat(self) * PPQ }
-        } else if x < HEADER_W && y >= RULER_H {
+        } else if x < HEADER_W && y >= self.view.top() {
             let Some(t) = track else { return false };
             if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(t.clone()), cx)); }
             Ctx::Header { track: t }
@@ -76,7 +80,7 @@ impl Timeline {
             let tick = beat(self) * PPQ;
             let raw = (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb) * PPQ;
             let in_range = self.range(cx).is_some_and(|r| raw >= r.s && raw < r.e && track.as_ref().is_some_and(|t| r.tracks.contains(t)));
-            let hit = edit::hit(&self.data.project, x - lanes_x, y - RULER_H, self.view.x_beats, self.view.y_px, self.view.ppb, &self.data.rows);
+            let hit = edit::hit(&self.data.project, x - lanes_x, y - self.view.top(), self.view.x_beats, self.view.y_px, self.view.ppb, &self.data.rows);
             if let Some(t) = &track { if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(t.clone()), cx)); } }
             match hit {
                 // Inside selected time the range's menu, and the range stays.
@@ -241,8 +245,11 @@ impl Timeline {
                 let mut items = here(*tick);
                 items.extend(comment("Add Comment Here…", json!({ "k": "time", "s": tick.round(), "e": null, "track": null }), format!("At {}", bars(*tick, None))));
                 items.extend(self.section_items(*tick, cx));
+                items.push(MenuItem::Divider);
+                items.push(self.tempo_add_item(*tick, cx));
                 items
             }
+            Ctx::Tempo { tick, x, y } => self.tempo_items(*tick, *x, *y, cx),
             Ctx::Take { track, lane, tick } => {
                 let Some(l) = song.tracks.iter().find(|t| &t.id == track).and_then(|t| t.lanes.iter().find(|l| &l.id == lane)) else { return vec![] };
                 let sel = self.lane_sel.as_ref().filter(|r| &r.track == track && &r.lane == lane);

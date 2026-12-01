@@ -10,6 +10,7 @@ pub mod commit;
 pub mod looping;
 pub mod overview;
 pub mod sections;
+pub mod tempo_track;
 pub mod edit;
 pub mod export;
 pub mod fixture;

@@ -127,6 +127,8 @@ pub struct Overlay {
     pub strip: Vec<(usize, f64, f64, bool)>,
     /// Quantize Audio's preview: its tracks' rows, and each hit with where it goes (beats).
     pub quant: Option<(Vec<usize>, Vec<(f64, f64)>)>,
+    /// The tempo track under the ruler while it shows.
+    pub tempo: Option<TempoOv>,
 }
 
 /// A volume or pan knob held on a track header: the track, which knob, its value (0..1) and the pointer's y at the start.
@@ -158,8 +160,12 @@ pub struct View {
     pub playhead: f64,
     /// The clip launcher's width between the headers and the lanes (0 while hidden).
     pub launch_w: f32,
+    /// The rows under the ruler that stay put (the tempo track), 0 when none show.
+    pub band_h: f32,
 }
 impl View {
+    /// Where the tracks start: under the ruler and the rows that stay put.
+    pub fn top(&self) -> f32 { RULER_H + self.band_h }
     /// Where the lanes start: after the headers and the clip launcher.
     pub fn lanes_x(&self) -> f32 { HEADER_W + self.launch_w }
 }

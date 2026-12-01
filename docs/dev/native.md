@@ -173,6 +173,16 @@ blue box for what the timeline shows. Drag the box to scroll (it keeps its size;
 an end of it to zoom, click elsewhere to go there, double-click to fit the project. Cmd+Option+O (View › Show or Hide
 Overview) shows or hides it, per person (prefs `overview`).
 
+## Tempo track
+
+A row under the ruler that stays put (`crates/editor_core/src/tempo_track.rs` its geometry and typed values,
+`app/timeline_tempo.rs` the edits, `draw.rs` `paint_tempo`): signatures as tags along its top, the tempo as a line with
+each change as a square. Double-click adds a change at that height (on a change removes it, in the top strip types a
+signature), a drag moves one (Shift: fine), Option-click or Delete removes it, the menu switches Step or Ramp, types a
+tempo or signature, hides the row and clears the changes. It shows when the project has changes until the person
+chooses (View › Show or Hide Tempo Track, prefs `tempoTrack`). Rows that stay put under the ruler add to
+`View::band_h`; `View::top()` is where the tracks start.
+
 ## Design tokens
 
 `design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into
