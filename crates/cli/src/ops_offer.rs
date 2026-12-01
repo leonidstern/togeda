@@ -35,11 +35,9 @@ fn find_place(s: &Song, r: &str) -> Result<Option<Place>> {
     let all = all_tracks(s);
     let digits = |x: &str| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit());
     let t = all.iter().find(|x| x.id == tn).or_else(|| all.iter().find(|x| x.name.to_lowercase() == tn.to_lowercase())).copied()
-        .or_else(|| if digits(&tn) { tn.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| s.tracks.get(i)) } else { None });
-    let Some(t) = t else {
-        if tn.to_lowercase() == "main" && s.main.is_some() { return Err(nope("a plug-in on Main")); }
-        return Ok(None);
-    };
+        .or_else(|| if digits(&tn) { tn.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| s.tracks.get(i)) } else { None })
+        .or_else(|| if tn.to_lowercase() == "main" { s.main.as_ref() } else { None });
+    let Some(t) = t else { return Ok(None) };
     if t.fx.iter().any(|x| x.kit) { return Err(nope("a track with a kit (its pads)")); }
     let slot = (if digits(&what) { what.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| t.fx.get(i)) } else { None })
         .or_else(|| t.fx.iter().find(|x| x.key == what))
@@ -48,13 +46,15 @@ fn find_place(s: &Song, r: &str) -> Result<Option<Place>> {
     Ok(slot.map(|x| Place::Fx { track: t.id.clone(), key: x.key.clone() }))
 }
 
+/// A track, a return or Main by id (Node: `m.track(id) ?? m.masterTrack()`).
+fn track_of<'a>(s: &'a Song, id: &str) -> Option<&'a togeda_project::types::Track> { all_tracks(s).into_iter().find(|t| t.id == id).or(s.main.as_ref().filter(|m| m.id == id)) }
 fn clip_of(s: &Song, id: &str) -> Option<Clip> { s.clips.iter().find(|c| c.id == id).map(|c| (**c).clone()) }
 
 fn where_of(s: &Song, p: &Place) -> String {
     match p {
         Place::Clip(id) => { let n = clip_of(s, id).map(|c| c.name).unwrap_or_default(); if n.is_empty() { "a clip".into() } else { n } }
         Place::Fx { track, key } => {
-            let t = all_tracks(s).into_iter().find(|t| t.id == *track);
+            let t = track_of(s, track);
             let slot = t.and_then(|t| t.fx.iter().find(|x| x.key == *key));
             format!("{} {}", t.map_or("a track", |t| t.name.as_str()), slot.map_or("plug-in", |x| x.name.as_str()))
         }
@@ -65,7 +65,7 @@ fn list_at(s: &Song, p: &Place) -> Vec<Value> {
     match p {
         Place::Clip(id) => clip_of(s, id).and_then(|c| c.offers).and_then(|v| v.as_array().cloned()).unwrap_or_default(),
         Place::Fx { track, key } => {
-            let slot = all_tracks(s).into_iter().find(|t| t.id == *track).and_then(|t| t.fx.iter().find(|x| x.key == *key));
+            let slot = track_of(s, track).and_then(|t| t.fx.iter().find(|x| x.key == *key));
             slot.and_then(|x| x.offers.as_ref()).and_then(|v| v.as_array()).map(|a| a.iter().filter(|x| x.get("pad").is_none()).cloned().collect()).unwrap_or_default()
         }
     }
@@ -78,7 +78,7 @@ fn on_at(s: &Song, p: &Place) -> Option<String> {
     match p {
         Place::Clip(id) => clip_of(s, id).and_then(|c| c.offer_on).or_else(|| list[0]["id"].as_str().map(String::from)),
         Place::Fx { track, key } => {
-            let slot = all_tracks(s).into_iter().find(|t| t.id == *track).and_then(|t| t.fx.iter().find(|x| x.key == *key))?;
+            let slot = track_of(s, track).and_then(|t| t.fx.iter().find(|x| x.key == *key))?;
             let r = slot.preset.as_ref()?;
             if r["factory"].as_bool() == Some(true) && r["folder"].as_str() == Some(PLUGIN_FOLDER) {
                 list.iter().find(|x| x["name"] == r["name"]).and_then(|x| x["id"].as_str().map(String::from))
@@ -110,7 +110,7 @@ fn write(o: &mut Open, p: &Place, next: Option<Vec<Value>>) -> bool {
         Place::Clip(id) => o.ed.set_clip_offers(id, next.as_deref()),
         Place::Fx { track, key } => {
             let sg = song(o);
-            let others: Vec<Value> = all_tracks(&sg).into_iter().find(|t| t.id == *track).and_then(|t| t.fx.iter().find(|x| x.key == *key))
+            let others: Vec<Value> = track_of(&sg, track).and_then(|t| t.fx.iter().find(|x| x.key == *key))
                 .and_then(|x| x.offers.as_ref()).and_then(|v| v.as_array()).map(|a| a.iter().filter(|x| x.get("pad").is_some()).cloned().collect()).unwrap_or_default();
             let all: Vec<Value> = others.into_iter().chain(next.unwrap_or_default()).collect();
             let ok = o.ed.set_slot_offers(track, key, if all.is_empty() { None } else { Some(&all) });
@@ -206,13 +206,17 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
         }
         Place::Clip(id) => {
             if flags.iter().any(|(k, _)| k != "cut") { bail!("{w} takes audio: files, freesound:<id> or --cut <file>@<from>-<to>"); }
-            struct Src { path: String, name: String, from: f64 }
+            struct Src { path: String, name: String, from: f64, to: Option<f64>, credit: Option<String>, bpm: Option<f64> }
             let mut srcs: Vec<Src> = vec![];
             for p in &a.pos[1..] {
-                if p.get(..10).is_some_and(|x| x.eq_ignore_ascii_case("freesound:")) { return Err(nope("a Freesound sound")); }
+                if p.get(..10).is_some_and(|x| x.eq_ignore_ascii_case("freesound:")) {
+                    let fs = crate::freesound::by_id(&p[10..])?;
+                    srcs.push(Src { path: fs.file, name: fs.name, from: 0.0, to: None, credit: Some(fs.credit), bpm: fs.bpm });
+                    continue;
+                }
                 let path = resolve(p);
                 if !path.exists() { bail!("no file {p}"); }
-                srcs.push(Src { path: path.to_string_lossy().to_string(), name: strip_ext(&basename(&path)), from: 0.0 });
+                srcs.push(Src { path: path.to_string_lossy().to_string(), name: strip_ext(&basename(&path)), from: 0.0, to: None, credit: None, bpm: None });
             }
             for (_, v) in &flags {
                 let v = v.clone().unwrap_or_else(|| "true".into());
@@ -223,25 +227,46 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
                 if file.is_empty() { return Err(bad()); }
                 let path = resolve(file);
                 if !path.exists() { bail!("no file {file}"); }
-                srcs.push(Src { path: path.to_string_lossy().to_string(), name: format!("{} {from}-{to} s", strip_ext(&basename(&path))), from: from.parse::<f64>().unwrap() });
+                srcs.push(Src { path: path.to_string_lossy().to_string(), name: format!("{} {from}-{to} s", strip_ext(&basename(&path))), from: from.parse::<f64>().unwrap(), to: Some(to.parse::<f64>().unwrap()), credit: None, bpm: None });
             }
             if srcs.is_empty() { bail!("offer: which sounds? files, freesound:<id>, or --cut <file>@<from>-<to>"); }
             let sg = song(o);
             let c = clip_of(&sg, id).ok_or_else(|| anyhow!("{w} couldn't go in"))?;
+            let (onid, cur) = (on_at(&sg, &place), list_at(&sg, &place));
             drop(sg);
             if c.notes.is_some() { bail!("{} is a MIDI clip: offer sounds for its instrument (<track>/<plug-in>), not audio", c.name); }
-            if !a.has("no-match") { return Err(nope("matching an option's loudness (use --no-match)")); }
-            if c.warp.as_ref().is_some_and(|w| w.on) { return Err(nope("offering audio for a warped clip (its tempo is measured)")); }
+            // Levels are against the original: what plays now measured, plus its own offset from the original.
+            let matching = !a.has("no-match");
+            let on_db = cur.iter().find(|x| x["id"].as_str() == onid.as_deref()).and_then(|x| x["db"].as_f64()).unwrap_or(0.0);
+            let now = if matching { Some(loud_db(&clip_pcm(o, &c)?, c.span.o, c.span.n)) } else { None };
+            let reference = now.flatten().map(|n| n + on_db);
+            let warped = c.warp.as_ref().is_some_and(|w| w.on);
             for x in &srcs {
                 let file = add_audio(o, &x.path)?;
+                let chs = crate::hits::pcm_of(std::path::Path::new(&x.path))?;
+                let from = js_round(x.from * RATE);
+                let wb = if warped { x.bpm.or_else(|| measured_bpm(&x.path)).or(c.wb) } else { None };
+                let r = match (c.wb, wb) { (Some(cw), Some(w)) if warped && cw != 0.0 && w != 0.0 => cw / w, _ => 1.0 };
+                let lvl = match reference { Some(_) if matching => loud_db(&chs, from, x.to.map_or(c.span.n * r, |t| js_round(t * RATE) - from)), _ => None };
                 let mut m = Map::new();
                 m.insert("name".into(), json!(x.name));
                 m.insert("b".into(), json!(file.hash));
-                m.insert("o".into(), json!(js_round(x.from * RATE)));
-                m.insert("wb".into(), Value::Null);
+                m.insert("o".into(), json!(from));
+                m.insert("wb".into(), wb.map_or(Value::Null, |w| json!(w)));
                 m.insert("ch".into(), Value::Null);
+                if let (Some(l), Some(rf)) = (lvl, reference) { m.insert("db".into(), json!((js_round((rf - l) * 10.0) / 10.0).clamp(-24.0, 24.0))); }
+                if let Some(cr) = &x.credit { m.insert("credit".into(), json!(cr)); }
                 add(&mut made, m, &x.name);
             }
+        }
+    }
+    // Credits for Freesound sounds, as library freesound --import keeps them.
+    if !matches!(place, Place::Fx { .. }) {
+        let credits: Vec<String> = made.iter().filter_map(|x| x["credit"].as_str().filter(|c| !c.is_empty()).map(String::from)).collect();
+        if !credits.is_empty() {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).create(true).open(o.dir.join("Credits.txt"))?;
+            f.write_all(credits.iter().map(|c| format!("{c}\n")).collect::<String>().as_bytes())?;
         }
     }
 
@@ -350,4 +375,39 @@ fn fx_options(o: &mut Open, place: &Place, flags: &[(String, Option<String>)], a
 
 fn strip_ext(n: &str) -> String {
     match n.rfind('.') { Some(i) if i + 1 < n.len() => n[..i].to_string(), _ => n.to_string() }
+}
+
+/// offers.ts loudDb: the loudest 400 ms (RMS of all channels, dB) of `n` frames from `from`, so a hit and a loop compare alike.
+fn loud_db(chs: &[Vec<f32>], from: f64, n: f64) -> Option<f64> {
+    let a = from.floor().max(0.0);
+    let len = (chs.first().map_or(0, |c| c.len()) as f64).min(a + n.min(1e12).floor()) - a;
+    if len <= 0.0 { return None; }
+    let step = 4800.0;
+    let w = (len / step).floor().max(1.0).min(4.0) as usize;
+    let mut e: Vec<f64> = vec![];
+    let mut i = a;
+    while i + step <= a + len || (i == a && len < step) {
+        let mut s2 = 0.0;
+        let end = (a + len).min(i + step);
+        for ch in chs { for k in (i as usize)..(end as usize) { let x = ch[k] as f64; s2 += x * x; } }
+        e.push(s2 / f64::max(1.0, (end - i) * chs.len() as f64));
+        if end >= a + len { break; }
+        i += step;
+    }
+    let mut best = 0.0f64;
+    for i in 0..(e.len() + 1).saturating_sub(w) { let m: f64 = e[i..i + w].iter().sum(); best = best.max(m / w as f64); }
+    if e.is_empty() || best <= 1e-10 { return None; }
+    Some(10.0 * best.log10())
+}
+/// A clip's audio as 48 kHz float channels (togeda.ts clipPcm).
+fn clip_pcm(o: &Open, c: &Clip) -> Result<Vec<Vec<f32>>> {
+    let path = c.blob.as_ref().and_then(|b| crate::hits::audio_paths(o).get(b).cloned());
+    let Some(path) = path else { bail!("{}: its audio isn't in Audio Files", c.name) };
+    crate::hits::pcm_of(&path)
+}
+/// A file's tempo from its audio (togeda-render beats), when it's sure enough.
+fn measured_bpm(path: &str) -> Option<f64> {
+    let j = crate::hits::render_json(&["beats", path]).ok()?;
+    let (b, c) = (j.get("bpm")?.as_f64()?, j.get("confidence")?.as_f64()?);
+    (b > 0.0 && c > 2.0).then(|| js_round(b * 10.0) / 10.0)
 }

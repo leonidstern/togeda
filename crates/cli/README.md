@@ -83,14 +83,15 @@ Writes behave as in `togeda.ts`:
   skeleton and the drums are made here, the same words and `--json`. `--drums-to` finds the nearest drummer loop
   (`patterns::nearest_loop`) and runs `pattern` or `score --file` as Node does.
 - `patterns [words] [--kind --fill --bpm --source --all --max --json]`, `patterns sources`, `patterns clean <source>`.
-  Not ported: `patterns fill|fetch` (they download the drummers' sets) and `patterns repeats` once a set is fetched.
+  `patterns fill|fetch [--source groove-midi|e-gmd|lean]` and `patterns repeats` download with the system `curl` and `unzip`
+  (src/patterns_fetch.rs), same files as Node.
 - `similar <audio file> [--in <folder>]… [--by timbre|rhythm|harmony] [--max n] [--json]`: fingerprints from
   `togeda-render features` (cached in ~/.togeda/similar/features-5.json, shared with the Node CLI), ranked as
-  similar.ts does. Not ported: a project as the reference (Node bounces it first; needs `bounce`).
+  similar.ts does. A project as the reference is bounced dry first, as Node does.
 - `sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--limit n] [--tempo] [--like <file> [--by …]]`:
   names read for tempo and key, lengths from the WAV header or `togeda-render probe`, `--tempo` by `music` and `beats`.
   The list is sorted with an ICU-like name order (punctuation, digits, letters), close to but not the same as
-  JavaScript's `localeCompare`. Not ported: `--import` (it runs `import` and `warp`).
+  JavaScript's `localeCompare`. `--import <project>` imports, then Warps at the loop's tempo and in the project's key.
 
 ## Audio cutting (src/ops_audio.rs)
 
@@ -149,9 +150,9 @@ through togeda-render, so without `--no-kit` it is refused when there is a kit t
 in JSON.parse's order (`json::JsKeys`), not serde_json's sorted one: parts, cues and bar overrides keep the file's order.
 
 `offer` (src/ops_offer.rs): `--list`, `--keep` and `--clear` for a clip and for a plug-in's list, and new audio options for a
-clip from files or `--cut <file>@<from>-<to>` with `--no-match` (the same options, `orig` entry and document). Refused with
-"isn't ported to the Rust CLI yet": level matching (without `--no-match`), a warped clip (its tempo is measured),
-Freesound ids, a plug-in's `--patch`, kit pads and Main's plug-ins.
+clip from files or `--cut <file>@<from>-<to>` with `--no-match` (the same options, `orig` entry and document). Level matching, warped clips, mp3 (through
+`togeda-render probe`/`decode`), Freesound ids (src/freesound.rs, the person's key; credits to Credits.txt) and Main's plug-ins
+work. Refused with "isn't ported to the Rust CLI yet": a plug-in's `--patch` and kit pads.
 
 Plug-ins (src/ops_fx.rs, src/host.rs): `plugins [<search>]` (AU from `togeda-render au`, VST3 and CLAP from the app's scan
 caches in `TOGEDA_APP_DATA`) and `fx` with list, `add` (by name or id, `--at`, instruments only on MIDI tracks), `rack`,
@@ -165,7 +166,7 @@ ported and their pure parts unit-tested (frames, base64, unit parsing, preset na
 only with `TOGEDA_PARITY_HOST`. Not ported (refused with "isn't ported to the Rust CLI yet"): `fx patch|fxrack|effect|omni|map|tweak`
 (Omnisphere's library files and parameter map), a drum kit slot's settings (`togeda-audio:` sounds put in), `warm`, `process`, `kit`
 and `tidy` making a kit (they print through the host's block protocol and togeda-render).
-`offer` for a plug-in: `--now`, `--state <file>`, `--preset <name>` (through the host) and `--keep`; not `--patch`, kit pads, Freesound.
+`offer` for a plug-in: `--now`, `--state <file>`, `--preset <name>` (through the host) and `--keep`; not `--patch` or kit pads.
 
 `watch` (src/live.rs): `watch <project> [--once] [--timeout s] [--json]` (the file's changes with who made them) and `--window`
 (the window's .togeda-events.jsonl, one line per event, local times). `serve` (src/serve.rs): the same local server as
@@ -185,14 +186,14 @@ Plug-ins views, play and bounce (they need `grid`, `plugins`, `fx`, `bounce`), K
 the bars an open agent edit changed (`editPlaces`); those keys say so on the message line, and Tab goes round the three views
 that exist.
 
-Next in line: `words` hearing the project (needs `bounce` and the ear analysis), `offer`'s level matching, the rest of `tui`.
+Next in line: `words` hearing the project (needs `bounce` and the ear analysis), the rest of `tui`.
 
 Inside the ported commands:
 
 - `new --from` refuses a source with plug-ins
   (tracks, returns or Main) or take lanes, which it doesn't copy yet (tempo, signature, returns, tracks, groups, mixer,
   routing, sends and the automation lanes' start values do);
-- `import` of anything but WAV (needs `togeda-render`);
+- `import` of mp3 and other non-WAV files goes through `togeda-render probe` (length only);
 - `scene from-sections` on tracks with take lanes; `section ... duplicate|delete|move|copy` and `scene` need no
   written automation ranges (`autoWr`, made by the window), which the page settles first and this CLI refuses to guess;
 - `info --json` plug-ins: the patch name (`preset`) read from a plug-in's saved state and `settings` of inline state;

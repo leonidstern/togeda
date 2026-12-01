@@ -130,6 +130,17 @@ fn history(o: &mut Open, a: &Args) -> Result<Out> {
 
 // ---------- audio files ----------
 
+/// togeda.ts probe for a file that isn't a WAV: its header read by togeda-render with the engine's own decoders
+/// (frames at 48 kHz). Without the tool, or when it says no, "<name>: not audio" (or what it says).
+fn probe_other(p: &std::path::Path) -> Result<f64> {
+    let out = crate::hits::render_bin().ok().and_then(|bin| std::process::Command::new(bin).arg("probe").arg(p).output().ok()).map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let j: serde_json::Value = serde_json::from_str(out.trim().lines().last().filter(|l| !l.is_empty()).unwrap_or("{}")).unwrap_or_else(|_| serde_json::json!({}));
+    let (frames, rate) = (j["frames"].as_f64().unwrap_or(0.0), j["rate"].as_f64().unwrap_or(0.0));
+    if !j["error"].is_null() && j["error"] != false && j["error"] != "" || !(frames > 0.0) {
+        bail!("{}: {}", basename(p), j["error"].as_str().unwrap_or("not audio"));
+    }
+    Ok(js_round(frames * 48000.0 / rate))
+}
 pub struct Added { pub hash: String, pub name: String, pub frames: f64 }
 /// A WAV's frames at 48 kHz; None when it isn't a WAV this reads (other formats need togeda-render).
 pub fn wav_frames(b: &[u8]) -> Option<f64> {
@@ -146,7 +157,7 @@ pub fn add_audio(o: &mut Open, path: &str) -> Result<Added> {
     let have = song(o).files.iter().find(|f| f.hash == hash && !f.deleted).cloned();
     let ext = p.extension().map_or(String::new(), |e| format!(".{}", e.to_string_lossy()));
     let name = stem(&p);
-    let frames = wav_frames(&bytes).ok_or_else(|| anyhow!("{}: not a WAV this reads (other formats need togeda-render, not yet ported to the Rust CLI)", basename(&p)))?;
+    let frames = match wav_frames(&bytes) { Some(f) => f, None => probe_other(&p)? };
     let mut target = dir.join(basename(&p));
     // A file of that name already there: the same sound is kept, another gets "name 2".
     let same = |q: &std::path::Path| fs::read(q).map(|b| b == bytes).unwrap_or(false);

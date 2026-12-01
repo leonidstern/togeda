@@ -15,6 +15,8 @@ mod serve;
 mod tui;
 mod kit_tracks;
 mod patterns;
+mod patterns_fetch;
+mod freesound;
 mod score_file;
 mod ops_alt;
 mod ops_core;

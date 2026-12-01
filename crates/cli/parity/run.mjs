@@ -129,6 +129,8 @@ mkdirSync(audio);
   rich(join(audio, "rich.wav"), 1, 16); rich(join(audio, "rich2.wav"), 2, 24);
   writeFileSync(join(audio, "words.txt"), "not audio");
 }
+
+writeFileSync(join(audio, "loop.mp3"), Buffer.alloc(4000, 7)); writeFileSync(join(audio, "bad.mp3"), Buffer.alloc(300, 3));
 wav(join(audio, "kick.wav"), 60, 1.5); wav(join(audio, "snare.wav"), 220, 0.9); wav(join(audio, "bass.wav"), 55, 6); wav(join(audio, "pad.wav"), 330, 3.25);
 
 // Score files and a made-up lean set (one loop, one fill) for pattern, score --file and transform … feel.
@@ -513,6 +515,18 @@ const script = [
           S("sounds", ["sounds", "--in", "{R}/sounds", "--like", "{A}/snare.wav", "--by", "rhythm", "--json"], o()),
           S("sounds", ["sounds", "nosuchword", "--in", "{R}/sounds"], o()), S("sounds", ["sounds", "kick", "--in", "{R}/sounds", "--dry-run"], o()),
           S("sounds", ["sounds", "nosuchword", "--in", "{R}/sounds", "--import", "{P}"], o()),
+          // --import: import, then Warp at the loop's tempo and in the project's key (a project of its own for the writes)
+          ...["sp1", "sp2", "sp3"].map((n) => S("setup", ["new", `{R}/${n}`], { setup: true })),
+          ...["sp1", "sp2", "sp3"].map((n) => S("setup", ["tempo", `{R}/${n}`, "100"], { setup: true })),
+          ...["sp1", "sp3"].map((n) => S("setup", ["scale", `{R}/${n}`, "D minor"], { setup: true })),
+          ...[
+            ["Kick", "--import", "{R}/sp1"], ["Pad", "--import", "{R}/sp1", "--no-key"], ["loop", "--import", "{R}/sp1", "--at", "3", "--track", "Loops"],
+            ["--import", "{R}/sp1", "--pick", "2,3"], ["--import", "{R}/sp1", "--pick", "99"], ["--import", "{R}/sp1", "--pick", "x"],
+            ["Perc", "--import", "{R}/sp1", "--no-warp"], ["Bass", "--import", "{R}/sp1", "--dry-run"],
+            ["Snare", "--import", "{R}/nosuchproject"], ["Kick", "--import", "{R}/sp1", "--json"],
+          ].map((args) => S("sounds", ["sounds", ...args, "--in", "{R}/sounds"], { ...o(), after: [["json", "{R}/sp1"], ["history", "{R}/sp1"]], dump: [["{R}/sp1"]] })),
+          S("sounds", ["sounds", "Kick", "--in", "{R}/sounds", "--import", "{R}/sp2", "--limit", "1"], { ...o(), after: [["json", "{R}/sp2"]], dump: [["{R}/sp2"]] }),
+          S("sounds", ["sounds", "Pad", "--in", "{R}/sounds", "--import", "{R}/sp3", "--alt", "none"], o()),
         ];
       })(),
       // similar: a made-up fingerprint per file name (fake-render.sh features), a cache folder of its own for each side
@@ -529,6 +543,10 @@ const script = [
           S("similar", ["similar", "{A}/kick.wav", "--in", "{A}", "--max", "x"], { env: sim }),
           S("similar", ["similar", "{A}/nosuch.wav"], { env: sim }), S("similar", ["similar"], { env: sim }),
           S("similar", ["similar", "{A}/kick.wav", "--in", "{A}", "--dry-run"], { env: sim }),
+          // a project as the reference: its mix bounced dry first (the stand-in bounce makes a small WAV)
+          S("similar", ["similar", "{P}", "--in", "{A}"], { env: sim }),
+          S("similar", ["similar", "{P}/Fixture.togeda", "--in", "{A}", "--by", "rhythm", "--max", "2"], { env: sim }),
+          S("similar", ["similar", "{P}", "--in", "{A}", "--by", "mood"], { env: sim }),
         ];
       })(),
       S("music", ["music", "{A}/kick.wav", "--drums-to", "{R}/mt4", "--bars", "2", "--at", "9"], { env: taste, after: [["json", "{R}/mt4"], ["history", "{R}/mt4"]] }),
@@ -901,6 +919,26 @@ const script = [
       ...(HOST ? [O(["snare/1", "--preset", "Nonesuch"])] : [O(["snare/1", "--preset", "x"])]),
     ];
   })(),
+  // offer, more: levels matched (the stand-in render decodes mp3), a warped clip, Freesound ids and Main's plug-ins
+  ...(() => {
+    const T = "Test:Bridge:Gain:1";
+    const env = { TOGEDA_RENDER: RENDER, TOGEDA_APP_DATA: "{R}/appdata", HOME: "{R}/home", FREESOUND_API_KEY: "" };
+    const prep = (s) => { writeFileSync(join(s.root, "st1.txt"), Buffer.from('<Preset PatchName="Warm Pad"/>').toString("base64") + "\n"); mkdirSync(join(s.root, "home"), { recursive: true }); };
+    const O = (args, o = {}) => S("offer", ["offer", "{P}", ...args], { env, write: true, prep, ...o });
+    return [
+      O(["#{kick2}", "{A}/snare.wav", "--why", "louder"]), O(["#{kick2}", "{A}/loop.mp3", "--name", "Mp3 loop"]), O(["#{kick2}", "--cut", "{A}/bass.wav@1-2"]),
+      O(["#{kick2}", "{A}/bad.mp3"]), O(["#{kick2}", "{A}/pad.wav", "--replace", "--json"]), O(["#{kick2}", "--list"], { write: false }),
+      O(["#{kick2}", "freesound:123"]), O(["#{kick2}", "freesound:x"]),
+      O(["#{kick2}", "freesound:1"], { env: { ...env, FREESOUND_API_KEY: "abc" } }),
+      S("setup", ["warp", "{P}", "#{kick1}", "on", "--bpm", "100"], { setup: true }),
+      O(["#{kick1}", "{A}/snare.wav"]), O(["#{kick1}", "{A}/pad.wav", "--cut", "{A}/bass.wav@0-1.5"]), O(["#{kick1}", "--list"], { write: false }), O(["#{kick1}", "--keep", "2"]),
+      S("setup", ["fx", "{P}", "main", "add", T], { env, setup: true }),
+      O(["main/1", "--state", "{R}/st1.txt", "--name", "Warm", "--why", "soft"]), O(["Main/1", "--list"], { write: false }), O(["main/1", "--keep", "1"]),
+      O(["main/2", "--list"], { write: false }), O(["main/1", "{A}/kick.wav"]), O(["main/1", "--clear"]), O(["main/1", "--now"]),
+      S("import", ["import", "{P}", "{A}/loop.mp3", "--track", "new"], { env, write: true }), S("import", ["import", "{P}", "{A}/bad.mp3"], { env, write: true }),
+      S("import", ["import", "{P}", "{A}/loop.mp3"], { env: { TOGEDA_RENDER: "{R}/no-such-render" }, write: true }),
+    ];
+  })(),
   // errors
   S("errors", ["info", "{P}/nosuch"]), S("errors", ["info", "{P}/nosuch", "--json"]), S("errors", ["frobnicate", "{P}"]), S("errors", ["info"]), S("errors", ["move", "{P}"]),
   // patterns (crates/cli/src/ops_hear.rs): the lean set here, the drummers' sets not fetched; clean last
@@ -912,6 +950,45 @@ const script = [
   S("patterns", ["patterns", "fill"]), S("patterns", ["patterns", "fill", "saved"]), S("patterns", ["patterns", "fill", "nosuch"]),
   S("patterns", ["patterns", "clean"]), S("patterns", ["patterns", "clean", "saved"]), S("patterns", ["patterns", "clean", "groove-midi"]),
   S("patterns", ["patterns", "repeats"]),
+  // The sets after a download (made up here: Groove MIDI's index and take files), then repeats and lean (patterns_fetch.rs)
+  ...(() => {
+    const GMD = "Groove MIDI Dataset, Gillick, Roberts, Engel, Eck and Bamman (Google Magenta), CC BY 4.0, https://magenta.tensorflow.org/datasets/groove";
+    const smf = (notes) => {
+      const ev = [];
+      for (const [p, b, l, v] of notes) { ev.push([Math.round(b * 480), 1, p, v]); ev.push([Math.round((b + l) * 480), 0, p, 0]); }
+      ev.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+      const body = []; let at = 0;
+      const vlq = (n) => { const o = [n & 127]; while ((n >>= 7)) o.unshift((n & 127) | 128); return o; };
+      for (const [tk, on, p, v] of ev) { body.push(...vlq(tk - at), on ? 0x90 : 0x80, p, v); at = tk; }
+      body.push(0, 0xff, 0x2f, 0);
+      const head = Buffer.from([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 1, 0xe0]);
+      const trk = Buffer.alloc(8); trk.write("MTrk", 0); trk.writeUInt32BE(body.length, 4);
+      return Buffer.concat([head, trk, Buffer.from(body)]);
+    };
+    const bar = (b, extra = false) => [[36, b * 4, 0.2, 100], [38, b * 4 + 1, 0.2, 90], [36, b * 4 + 2, 0.2, 100], [38, b * 4 + 3, 0.2, 90], ...(extra ? [[36, b * 4 + 3.5, 0.2, 80]] : []), ...[0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5].map((x) => [42, b * 4 + x, 0.1, 70]), [42, b * 4 + 0.25, 0.1, 20]];
+    const takes = {
+      "a.mid": smf([0, 1, 2].flatMap((b) => bar(b)).concat(bar(3, true))), "b.mid": smf([0, 1, 2].flatMap((b) => bar(b)).concat(bar(3, true))),
+      "c.mid": smf([[38, 0, 0.1, 100], [38, 0.5, 0.1, 100], [38, 1, 0.1, 100], [38, 1.25, 0.1, 100], [45, 2, 0.1, 100], [41, 3, 0.1, 100]]),
+      "d.mid": smf([0, 1, 2, 3].flatMap((b) => [0, 1, 2, 3].map((x) => [59, b * 4 + x, 0.2, 80]))), "e.mid": Buffer.from("not a midi file"),
+    };
+    const take = (dir, name, file, o) => ({ name, source: "groove-midi", kind: "drums", style: o.style, bpm: o.bpm, bars: o.bars, fill: !!o.fill, tags: [o.style, o.fill ? "fill" : "beat", o.drummer], file: file === null ? join(dir, "groove-midi", "groove", "gone.mid") : join(dir, "groove-midi", "groove", file), credit: GMD, drummer: o.drummer });
+    const prep = () => {
+      for (const who of ["node", "rust"]) {
+        const dir = join(work, `${who}-patterns`);
+        mkdirSync(join(dir, "groove-midi", "groove"), { recursive: true });
+        for (const [f, b] of Object.entries(takes)) writeFileSync(join(dir, "groove-midi", "groove", f), b);
+        writeFileSync(join(dir, "groove-midi.json"), JSON.stringify([take(dir, "gmd-d1-a", "a.mid", { style: "funk", bpm: 100, bars: 4, drummer: "d1" }), take(dir, "gmd-d2-b", "b.mid", { style: "funk", bpm: 100, bars: 4, drummer: "d2" }),
+          take(dir, "gmd-d1-c", "c.mid", { style: "funk", bpm: 100, bars: 1, fill: true, drummer: "d1" }), take(dir, "gmd-d3-d", "d.mid", { style: "jazz", bpm: 120, bars: 4, drummer: "d3" }),
+          take(dir, "gmd-d3-e", "e.mid", { style: "jazz", bpm: 120, bars: 1, drummer: "d3" }), take(dir, "gmd-d3-f", null, { style: "jazz", bpm: 120, bars: 1, drummer: "d3" })]));
+      }
+    };
+    return [
+      S("patterns", ["patterns", "sources"], { prep, files: ["groove-midi.json"] }), S("patterns", ["patterns", "repeats"], { files: ["groove-midi.json"] }), S("patterns", ["patterns", "repeats"], { files: ["groove-midi.json"] }),
+      S("patterns", ["patterns", "--source", "groove-midi", "--bpm", "100"]), S("patterns", ["patterns", "--all", "--source", "groove-midi", "jazz"]),
+      S("patterns", ["patterns", "fill", "lean"], { files: ["lean.json"] }), S("patterns", ["patterns", "sources"]), S("patterns", ["patterns", "--source", "lean"]),
+      S("patterns", ["patterns", "clean", "groove-midi"]), S("patterns", ["patterns", "fill", "lean"]),
+    ];
+  })(),
   S("patterns", ["patterns", "clean", "lean"]), S("patterns", ["patterns", "clean", "lean"]), S("patterns", ["patterns", "sources"]), S("patterns", ["patterns"]),
 
   // (last: these cut the fixture's kick clips, which the fade and tempo steps above read)
@@ -1113,6 +1190,14 @@ for (const [i, step] of script.entries()) {
     if (da !== db && !step.dry) fails.push(`diff --runs 1 differs:\n--- node\n${da}\n--- rust\n${db}`);
     if (lockFiles(A.dir).length || lockFiles(B.dir).length) fails.push(`lock or part files left: ${lockFiles(A.dir)} / ${lockFiles(B.dir)}`);
     if (backups(A.dir) !== backups(B.dir)) fails.push(`Backups/Agents: ${backups(A.dir)} vs ${backups(B.dir)}`);
+  }
+  if (step.files) {
+    // Index files the step wrote (their paths name each side's own folder): the same bytes on both sides.
+    for (const f of step.files) {
+      const read = (who) => { const p = join(work, `${who}-patterns`, f); return existsSync(p) ? readFileSync(p, "utf8").split(`${who}-patterns`).join("<PAT>") : "(none)"; };
+      const [pn, pr] = [read("node"), read("rust")];
+      if (pn !== pr) fails.push(`${f} differs:\n${firstDiff(pn, pr)}`);
+    }
   }
   if (step.cmd === "groove") {
     // Saved parts: the same files with the same bytes on both sides.

@@ -19,7 +19,7 @@ pub fn global(cmd: &str, rest: &[String], agent: &str, dry: bool, as_json: bool,
         "music" => Some(music(rest, agent, dry, as_json, wrap)),
         "patterns" => Some(patterns(rest, agent, dry, as_json, wrap)),
         "similar" => Some(similar(rest, as_json)),
-        "sounds" => Some(sounds(rest, as_json, wrap)),
+        "sounds" => Some(sounds(rest, agent, dry, as_json, wrap)),
         _ => None,
     }
 }
@@ -497,7 +497,11 @@ fn patterns(rest: &[String], _agent: &str, _dry: bool, as_json: bool, _wrap: Wra
         let want = if op == Some("fetch") { Some(if a.has("expanded") { "e-gmd" } else { "groove-midi" }) } else { id };
         let sres = want.and_then(source_of);
         if !sres.is_some_and(|x| x.fill) { bail!("patterns fill <source>: {}", SOURCES.iter().filter(|x| x.fill).map(|x| x.id).collect::<Vec<_>>().join(", ")); }
-        bail!("togeda patterns fill isn't ported to the Rust CLI yet (it downloads the drummers' sets; see crates/cli/README.md)");
+        return match sres.map(|x| x.id) {
+            Some("lean") => crate::patterns_fetch::build_lean(),
+            Some("e-gmd") => Ok(format!("{}\n{}", crate::patterns_fetch::fetch_expanded()?, crate::patterns_fetch::index_repeats()?)),
+            _ => Ok(format!("{}\n{}", crate::patterns_fetch::fetch_groove()?, crate::patterns_fetch::index_repeats()?)),
+        };
     }
     if op == Some("clean") {
         let sres = id.and_then(source_of);
@@ -516,9 +520,7 @@ fn patterns(rest: &[String], _agent: &str, _dry: bool, as_json: bool, _wrap: Wra
         return Ok(if had { format!("{}: removed from this computer", x.id) } else { format!("{}: wasn't here", x.id) });
     }
     if op == Some("repeats") {
-        let d = crate::gen::data_dir();
-        if !d.join("groove-midi.json").exists() && !d.join("e-gmd.json").exists() { return Ok("nothing fetched yet: togeda patterns fetch".into()); }
-        bail!("togeda patterns repeats isn't ported to the Rust CLI yet (see crates/cli/README.md)");
+        return crate::patterns_fetch::index_repeats();
     }
     let words: Vec<String> = a.pos.iter().filter(|w| *w != "search").map(|w| w.to_lowercase()).collect();
     let all: Vec<J> = SOURCES.iter().filter(|x| x.here()).flat_map(|x| x.list()).collect();
@@ -699,10 +701,16 @@ fn rank(reference: &Value, items: &[(String, Value)], by: &str) -> Ranked {
 fn similar(rest: &[String], as_json: bool) -> Result<String> {
     let a = Args::parse(rest);
     let reference = a.pos.first().map(|p| home(p));
-    let Some(reference) = reference.filter(|p| p.exists()) else { bail!("usage: togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]") };
-    let rs = reference.to_string_lossy().to_string();
+    let Some(mut reference) = reference.filter(|p| p.exists()) else { bail!("usage: togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]") };
+    let mut rs = reference.to_string_lossy().to_string();
+    // A project: its mix as it plays now (bounced dry, so no plug-in host is needed), against the library.
     if rs.ends_with(".togeda") || (reference.is_dir() && std::fs::read_dir(&reference).is_ok_and(|r| r.flatten().any(|e| e.file_name().to_string_lossy().ends_with(".togeda")))) {
-        bail!("togeda similar <project> isn't ported to the Rust CLI yet (it bounces the project first; see crates/cli/README.md)");
+        let tmp = std::env::temp_dir().join(format!("togeda-similar-{}", &crate::util::uuid().replace('-', "")[..6]));
+        std::fs::create_dir_all(&tmp)?;
+        let out = tmp.join("mix.wav");
+        crate::run(vec!["bounce".into(), rs.clone(), out.to_string_lossy().to_string(), "--dry".into(), "--json".into()])?;
+        reference = out;
+        rs = reference.to_string_lossy().to_string();
     }
     let mut ins: Vec<String> = a.str("in").into_iter().collect();
     for (k, v) in &a.order { if k == "in" { if let Some(v) = v { if !ins.contains(v) { ins.push(v.clone()); } } } }
@@ -852,6 +860,46 @@ fn wav_len(b: &[u8], total: u64) -> Option<f64> {
     None
 }
 
+/// `[...text.matchAll(/#([\w-]+)/g)]`: the ids after each `#`.
+fn hash_ids(text: &str) -> Vec<String> {
+    let c: Vec<char> = text.chars().collect();
+    let (mut out, mut i) = (vec![], 0);
+    while i < c.len() {
+        if c[i] == '#' {
+            let n = c[i + 1..].iter().take_while(|x| x.is_ascii_alphanumeric() || **x == '_' || **x == '-').count();
+            if n > 0 { out.push(c[i + 1..i + 1 + n].iter().collect()); i += 1 + n; continue; }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// togeda.ts keyHeard: each file's heard key, asked once per run.
+static KEY_HEARD: std::sync::Mutex<Vec<(String, Option<String>)>> = std::sync::Mutex::new(Vec::new());
+/// A sound's key as heard (togeda-render analyze-wav, when sure), else its name's; the name's words when they say the same key.
+fn sound_key(x: &Sound) -> Option<String> {
+    let known = KEY_HEARD.lock().unwrap().iter().find(|e| e.0 == x.path).map(|e| e.1.clone());
+    let k = match known {
+        Some(k) => k,
+        None => {
+            let k = render_ordered(&["analyze-wav", &x.path]).ok().and_then(|j| { let key = j.get("key")?; if f(key.get("confidence")) > 0.6 { if let Some(J::Str(nm)) = key.get("name") { return Some(nm.clone()); } } None });
+            KEY_HEARD.lock().unwrap().push((x.path.clone(), k.clone()));
+            k
+        }
+    };
+    let same = match (&k, &x.key) {
+        (Some(a), Some(b)) => match (crate::midi::parse_scale(a), crate::midi::parse_scale(b)) { (Some(p), Some(q)) => p.root == q.root && p.mode == q.mode, _ => false },
+        _ => false,
+    };
+    if same { x.key.clone() } else { k.or_else(|| x.key.clone()) }
+}
+/// togeda.ts keyShift: the fewest semitones (-6 to 5) that move a loop in `from` into the key `to` (the relative minor or major when one is minor).
+fn key_shift(from: &crate::midi::Scale, to: &crate::midi::Scale) -> i64 {
+    let minor = |m: &str| ["minor", "dorian", "phrygian", "harmonic", "melodic", "minor-pent", "blues"].contains(&m);
+    let target = if minor(&from.mode) == minor(&to.mode) { to.root } else if minor(&from.mode) { (to.root + 9) % 12 } else { (to.root + 3) % 12 };
+    (((target - from.root) % 12 + 18) % 12) - 6
+}
+
 fn sound_tempo(x: &Sound) -> Option<f64> {
     let rate = crate::hits::RATE;
     let mut secs = x.seconds;
@@ -931,7 +979,7 @@ fn find_sounds(words: &[String], inn: Option<&str>, limit: f64, min: Option<f64>
     out
 }
 
-fn sounds(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
+fn sounds(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> Result<String> {
     let a = Args::parse(rest);
     let flag_num = |k: &str| -> Result<Option<f64>> { match a.flags.get(k) { None => Ok(None), Some(v) => Ok(Some(crate::util::num_of(v.as_deref().unwrap_or("true"), k)?)) } };
     let truthy_flag = |k: &str| a.flags.get(k).is_some_and(|v| v.as_deref() != Some(""));
@@ -952,12 +1000,48 @@ fn sounds(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
         list.sort_by_key(|x| order.get(&x.path).copied().unwrap_or(1_000_000_000));
     }
     if truthy_flag("tempo") { for x in list.iter_mut() { x.bpm = sound_tempo(x); } }
-    if let Some(project) = a.flags.get("import") {
-        let _ = project;
+    if truthy_flag("import") {
+        let project = a.str("import").unwrap_or_default();
         let pick: Vec<f64> = match a.str("pick").filter(|_| truthy_flag("pick")) { Some(p) => p.split(',').map(|x| crate::util::num_of(x, "pick").map(|v| v - 1.0)).collect::<Result<_>>()?, None => vec![0.0] };
-        let files: Vec<&Sound> = pick.iter().filter_map(|i| if *i >= 0.0 && i.fract() == 0.0 { list.get(*i as usize) } else { None }).collect();
+        let at = |i: f64| -> Option<&Sound> { if i >= 0.0 && i.fract() == 0.0 { list.get(i as usize) } else { None } };
+        let files: Vec<String> = pick.iter().filter_map(|i| at(*i).map(|x| x.path.clone())).collect();
         if files.is_empty() { bail!("no sound to import: nothing matched"); }
-        bail!("togeda sounds --import isn't ported to the Rust CLI yet (it runs import and warp; see crates/cli/README.md)");
+        // (the Node CLI's nested `run` keeps the --alt of this one)
+        let alt = crate::project::current_alt().map(|a| vec!["--alt".to_string(), a]).unwrap_or_default();
+        let mut argv: Vec<String> = vec!["import".into(), project.clone()];
+        argv.extend(files);
+        if truthy_flag("track") { argv.extend(["--track".into(), a.str("track").unwrap_or_default()]); }
+        if truthy_flag("at") { argv.extend(["--at".into(), a.str("at").unwrap_or_default()]); }
+        argv.extend(["--agent".into(), agent.to_string()]);
+        if dry { argv.push("--dry-run".into()); }
+        argv.extend(alt.clone());
+        let done = crate::run(argv)?;
+        if dry || a.has("no-warp") { return Ok(done); }
+        // Loops follow the project's tempo (Warp on at the loop's own tempo: its name, else measured), and its key.
+        let (proj, proj_scale) = { let o = open(&project)?; let sg = o.ed.song(); (sg.bpm, crate::midi::song_scale(&sg)) };
+        let ids = hash_ids(&done);
+        let mut lines: Vec<String> = vec![done];
+        for (i, id) in ids.iter().enumerate() {
+            let x = pick.get(i).and_then(|p| at(*p));
+            let bpm = x.and_then(sound_tempo);
+            let mut shift = 0i64;
+            if let (Some(ps), Some(x)) = (&proj_scale, x) {
+                if !a.has("no-key") && x.seconds.unwrap_or(0.0) >= 1.0 {
+                    if let Some(ls) = sound_key(x).and_then(|k| crate::midi::parse_scale(&k)) { shift = key_shift(&ls, ps); }
+                }
+            }
+            if let (Some(x), Some(b)) = (x, bpm) { if let Some(nb) = x.bpm { if (b - nb).abs() >= 0.5 { lines.push(format!("  {}: its name says {} BPM, it plays {}", x.name, num(nb), num(b))); } } }
+            if let Some(x) = x { if let Some(k) = x.key.as_ref().filter(|k| !k.is_empty()) { let heard = sound_key(x); if heard.as_deref() != Some(k.as_str()) { lines.push(format!("  {}: its name says {k}, it sounds in {}", x.name, heard.unwrap_or_else(|| "null".into()))); } } }
+            let tempo_off = bpm.is_some_and(|b| (b - proj).abs() >= 0.5) && x.and_then(|x| x.seconds).unwrap_or(0.0) >= 1.0;
+            if !tempo_off && shift == 0 { continue; }
+            let mut w: Vec<String> = vec!["warp".into(), project.clone(), format!("#{id}"), "on".into(), "--bpm".into(), num(bpm.unwrap_or(proj))];
+            if shift != 0 { w.extend(["--transpose".into(), shift.to_string()]); }
+            w.extend(["--agent".into(), agent.to_string()]);
+            w.extend(alt.clone());
+            lines.push(crate::run(w)?);
+        }
+        let out = lines.join("\n");
+        return Ok(if as_json { wrap(s(out), None) } else { out });
     }
     if as_json {
         return Ok(wrap(arr(list.iter().map(|x| obj(vec![("path", s(x.path.clone())), ("name", s(x.name.clone())), ("seconds", x.seconds.map_or(J::Null, n)), ("bpm", x.bpm.map_or(J::Null, n)), ("key", x.key.clone().map_or(J::Null, s))])).collect()), None));

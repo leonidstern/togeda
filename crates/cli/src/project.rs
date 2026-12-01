@@ -49,6 +49,7 @@ pub fn stamp(file: &Path) -> (f64, i64) {
 static ALT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 /// `--alt <name>`: every command works in that alternative of the project (ops_alt.rs).
 pub fn set_alt(a: Option<String>) { *ALT.lock().unwrap() = a; }
+pub fn current_alt() -> Option<String> { ALT.lock().unwrap().clone() }
 
 /// The .togeda of a project: the file itself, or the one in a project folder; with --alt, that alternative's.
 pub fn song_file_of(path: &str) -> Result<PathBuf> {
