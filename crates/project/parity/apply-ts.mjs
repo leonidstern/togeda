@@ -84,6 +84,10 @@ export class Runner {
       case "moveIntoGroup": m.moveIntoGroup(a.id, a.group ?? null); return null;
       case "groupTracks": return m.groupTracks(ids("ids"), a.name ?? "Group", { closed: !!a.closed });
       case "addVca": return m.addVca(ids("ids"), a.name ?? "VCA");
+      case "addMixGroup": return m.addMixGroup(ids("ids"), a.name ?? "Mix");
+      case "setMixGroup": m.setMixGroup(a.id, { ...(a.name != null ? { name: a.name } : {}), ...(a.on != null ? { on: a.on } : {}) }); return null;
+      case "setMix": m.setMix(a.id, a.group ?? null); return null;
+      case "deleteMixGroup": m.deleteMixGroup(a.id); return null;
       case "setVca": m.setVca(a.id, a.vca ?? null); return null;
       case "ungroup": m.ungroup(a.id); return null;
       case "addClip": return m.addClip({ track: a.track ?? "", tick: a.tick ?? 0, blob: a.blob ?? null, frames: a.frames ?? 0, name: a.name ?? "", offset: a.offset ?? 0, lane: a.lane ?? null, ch: a.ch ?? null }, true);
