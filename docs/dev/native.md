@@ -309,6 +309,19 @@ tracks have no meter in the timeline header). Main's automation lanes are built 
   the app shell it says where the copy is.
 - **Online**: Invite by email (Can edit, Can comment) with the project's address and **Copy Link**, the people in
   it, and the project link's mode and address.
+- **Stop Sharing…** (the owner of the online project; the button here, File › Stop Sharing…, `editor_core::stop_sharing`,
+  web `stopSharing.ts`): a confirm with the online copy moved to Trash or deleted now. Then, before anything closes,
+  what this Mac lacks comes down: audio originals the project plays or lists (token from `blobs/tokens`, the media
+  edge, checked against their hash) into Audio Files, voice notes into the project's `Voice Notes`, plug-in settings
+  (`fx-states/<hash>`) into the project file, and each named version as a version saved here (its snapshot's version
+  vector). The run asks the window for what it uses now and repeats until nothing new came in, saves the file once
+  to prove it takes writes, calls `POST /v1/projects/{id}/stop-sharing {delete}`, and only then gives the open
+  project a new id in the same file and folder (history, comments and versions stay; the window keeps playing it,
+  and leaves its relay rooms). A failure before the server answers leaves the online project as it was and the
+  sheet's line says what failed; files that can't come down are named and **Stop Sharing Anyway** goes on without
+  them. The app's projects list names the project again (`with_local`). Not done: the app's own id-to-folder index
+  (song-folders.json) isn't told about the new id, and it isn't offered from the "(before sharing)" project, whose
+  online copy isn't open here.
 
 The services are the one environment's; `TOGEDA_API_URL`, `TOGEDA_RELAY_URL`, `TOGEDA_MEDIA_URL`,
 `TOGEDA_WEB_ORIGIN`, `TOGEDA_SUPABASE_URL` and `TOGEDA_SUPABASE_KEY` name a local stack, and `TOGEDA_DEV_USER` is
@@ -321,7 +334,24 @@ this Mac go up as the person's (`share::own_peers`, web adoptPeers), the status 
 changes…" or "Offline" with who else is here, and Put Online and Share asks the window to check again
 (`collab::recheck`). Not yet: others' playheads and selections, Follow.
 Not here yet: voice notes and plug-in settings don't go up, and uploads run in the editor
-(not the app's upload queue). Review, role changes, Remove, Make New Link and Stop Sharing are the web's still.
+(not the app's upload queue). Role changes, Remove and Make New Link are the web's still.
+
+### Send for Review
+
+**File › Send for Review…** (`crates/app/src/panels/review.rs`; the work is `crates/editor_core/src/review.rs`, web
+`ShareDialog.tsx` ReviewTab, `main.tsx` `sendReviewIn`/`makeMix`, `localProjects.ts` `reviewOnly`): a review's name
+(default "<project> v<n>", which sends no label: the api names it "Review v<n>"), email addresses and a link for
+anyone, an optional cover (the middle square of a JPEG or PNG, sent as a PNG under 1 MB), how long the links work, Send.
+Signed out it signs in as Share does. The app renders the mix (`mix_render::render_in_app`, the export Export uses:
+32-bit float WAV plus Apple's AAC copy, plug-ins printed); this side reads the WAV for the waveform levels and the
+sync piece, hashes the AAC file, claims it as a `video` file of the project, uploads it, waits until the api says
+ready, and `POST /v1/projects/{id}/reviews` with the section names and tempo as `info`. A project only on this Mac first
+gets its review-only entry (`POST /v1/projects {only: "reviews"}`, its own id) and sends nothing else; an online project
+reviews itself (the api saves its named version with the mix). The sheet ends with each person's link and Copy Link;
+the project saves a "Review <name>" version, and the exported files are deleted. Not yet: the picture's copy, the
+review's preview card, More People on a review already sent, reviewers' comments coming back into the project, the
+number in the default name for an online project (counted from this Mac's "Review" versions), and the `reviews` note
+that carries a renamed project's name to its links.
 
 ## Presence and Follow
 

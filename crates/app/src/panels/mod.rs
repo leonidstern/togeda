@@ -15,6 +15,7 @@ pub mod pin_card;
 pub mod export;
 pub mod feedback;
 pub mod presets;
+pub mod review;
 pub mod settings;
 pub mod share;
 pub mod side;

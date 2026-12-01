@@ -13,6 +13,7 @@ pub mod picture_mount;
 pub mod roll;
 pub mod collab;
 pub mod info;
+pub mod mix_render;
 pub mod agents;
 pub mod app;
 #[cfg(test)]

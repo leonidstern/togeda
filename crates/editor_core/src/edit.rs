@@ -354,6 +354,8 @@ impl EditDoc {
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// The project's id, when the file has one.
     pub fn project_id(&self) -> Option<&str> { self.project.as_deref() }
+    /// Gives the file another project id (Stop Sharing: the project is local again under a new id). Saved with the next save.
+    pub fn set_project_id(&mut self, id: String) { self.project = Some(id); self.dirty = true; }
     /// The plug-in settings the file keeps, by SHA-256.
     pub fn plugin_states(&self) -> &BTreeMap<String, Vec<u8>> { &self.plugins }
     /// Keeps more plug-in settings (Import Tracks brings the ones its plug-ins point at); those already here stay.
