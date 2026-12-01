@@ -162,8 +162,8 @@ impl SidePanel {
             .id("chat")
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .p(px(8.))
+            .gap(theme::sp(2.))
+            .p(theme::sp(2.))
             .overflow_y_scroll()
             .flex_1()
             .children(msgs.into_iter().enumerate().map(move |(i, m)| {
@@ -173,8 +173,8 @@ impl SidePanel {
                     .id(i)
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
-                    .max_w(px(260.))
+                    .gap(theme::sp(0.5))
+                    .max_w(theme::sp(65.))
                     .when(m.mine, |d| d.self_end())
                     .when(!m.mine, |d| d.self_start())
                     .when(!m.mine, |d| d.child(div().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::TEXT2)).child(author_name(&m.author))))
@@ -182,21 +182,21 @@ impl SidePanel {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(4.))
-                            .px(px(8.))
-                            .py(px(6.))
+                            .gap(theme::sp(1.))
+                            .px(theme::sp(2.))
+                            .py(theme::sp(1.5))
                             .rounded(px(theme::R2))
                             .bg(theme::c(if m.mine { theme::SEG } else { theme::PANEL }))
                             .when(m.resolved, |d| d.opacity(0.6))
                             .when_some(m.quote.clone(), |d, q| {
-                                d.child(div().pl(px(6.)).border_l_1().border_color(theme::c(theme::SEL)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2)).child(q))
+                                d.child(div().pl(theme::sp(1.5)).border_l_1().border_color(theme::c(theme::SEL)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2)).child(q))
                             })
                             .child(div().text_size(px(theme::T_BASE)).child(m.body.clone())),
                     )
                     .child(
                         div()
                             .flex()
-                            .gap(px(6.))
+                            .gap(theme::sp(1.5))
                             .text_size(px(theme::T_XS))
                             .text_color(theme::c(theme::TEXT3))
                             .when_some(m.place.clone(), |d, p| d.child(p))
@@ -215,7 +215,7 @@ impl SidePanel {
         if notes.trim().is_empty() {
             return hint("No notes yet. Everyone in the project shares these notes.").into_any_element();
         }
-        div().id("notes").flex_1().p(px(12.)).overflow_y_scroll().text_size(px(theme::T_BASE)).child(notes).into_any_element()
+        div().id("notes").flex_1().p(theme::sp(3.)).overflow_y_scroll().text_size(px(theme::T_BASE)).child(notes).into_any_element()
     }
 
     fn versions(&self, cx: &App) -> gpui::AnyElement {
@@ -228,8 +228,8 @@ impl SidePanel {
             .id("versions")
             .flex()
             .flex_col()
-            .gap(px(1.))
-            .p(px(8.))
+            .gap(theme::sp(0.25))
+            .p(theme::sp(2.))
             .overflow_y_scroll()
             .flex_1()
             .children(d.versions().rev().enumerate().map(|(i, v)| {
@@ -259,8 +259,8 @@ impl SidePanel {
             .id("undo")
             .flex()
             .flex_col()
-            .gap(px(1.))
-            .p(px(8.))
+            .gap(theme::sp(0.25))
+            .p(theme::sp(2.))
             .overflow_y_scroll()
             .flex_1()
             .children(rows.into_iter().enumerate().map(move |(i, (name, at, k))| {
@@ -284,14 +284,14 @@ impl SidePanel {
                         })
                     })
             }))
-            .child(div().h(px(4.)))
-            .child(div().px(px(8.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(if n_undo == 1 { "1 step".to_string() } else { format!("{n_undo} steps") }))
+            .child(div().h(theme::sp(1.)))
+            .child(div().px(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(if n_undo == 1 { "1 step".to_string() } else { format!("{n_undo} steps") }))
             .into_any_element()
     }
 }
 
 fn hint(s: &str) -> impl IntoElement {
-    div().flex_1().px(px(16.)).py(px(12.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(s.to_string())
+    div().flex_1().px(theme::sp(4.)).py(theme::sp(3.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(s.to_string())
 }
 
 impl Render for SidePanel {
@@ -320,7 +320,7 @@ impl Render for SidePanel {
                     .flex()
                     .items_center()
                     .h(px(theme::H_BAR))
-                    .px(px(8.))
+                    .px(theme::sp(2.))
                     .flex_none()
                     .border_b_1()
                     .border_color(theme::c(theme::LINE))
@@ -342,8 +342,8 @@ impl Render for SidePanel {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
-                        .p(px(8.))
+                        .gap(theme::sp(1.5))
+                        .p(theme::sp(2.))
                         .flex_none()
                         .border_t_1()
                         .border_color(theme::c(theme::LINE))

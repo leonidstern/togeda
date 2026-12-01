@@ -145,7 +145,7 @@ impl Render for ExportSheet {
         let stems = o.kind == Kind::Stems;
         let lw = 64.0;
         let kind_v = match o.kind { Kind::Stems => "stems", Kind::Mix => "mix", Kind::DawProject => "project", Kind::Aaf => "aaf" };
-        let mut left = div().flex().flex_col().gap(px(8.)).flex_1().min_w_0();
+        let mut left = div().flex().flex_col().gap(theme::sp(2.)).flex_1().min_w_0();
         left = left.child(sheet::field_row("Export", lw,
             self.seg("kind", kind_v, &[("stems", "Stems"), ("mix", "Mix"), ("project", "DAWproject"), ("aaf", "AAF")], cx, |o, v| {
                 o.kind = match v { "mix" => Kind::Mix, "project" => Kind::DawProject, "aaf" => Kind::Aaf, _ => Kind::Stems };
@@ -205,20 +205,20 @@ impl Render for ExportSheet {
         let ext = match o.kind { Kind::Stems => ".zip", Kind::Mix => ".wav", Kind::DawProject => ".dawproject", Kind::Aaf => ".aaf" };
         let out_name = format!("{}{ext}", if o.name.trim().is_empty() { auto_name(&project_name, o.kind) } else { o.name.trim().to_string() });
         let file_row = |name: String, meta: String| {
-            div().flex().items_center().gap(px(8.)).px(px(8.)).py(px(4.)).border_t_1().border_color(theme::c(theme::SIDE))
+            div().flex().items_center().gap(theme::sp(2.)).px(theme::sp(2.)).py(theme::sp(1.)).border_t_1().border_color(theme::c(theme::SIDE))
                 .child(div().flex_1().min_w_0().text_size(px(theme::T_SM)).child(name))
                 .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(meta))
         };
-        let mut files = div().id("export-files").flex().flex_col().rounded(px(theme::R2)).bg(theme::c(theme::LANE)).max_h(px(268.)).overflow_y_scroll();
+        let mut files = div().id("export-files").flex().flex_col().rounded(px(theme::R2)).bg(theme::c(theme::LANE)).max_h(theme::sp(67.)).overflow_y_scroll();
         if stems {
             let (v1, v2, v3) = (cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade());
             let ids: Vec<String> = all.iter().map(|(id, _)| id.clone()).collect();
             let sel = selected_track.clone();
             files = files
                 .child(
-                    div().flex().items_center().justify_between().h(px(26.)).px(px(8.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2))
+                    div().flex().items_center().justify_between().h(theme::sp(6.5)).px(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2))
                         .child(format!("{picked} of {} tracks", all.len()))
-                        .child(div().flex().gap(px(4.))
+                        .child(div().flex().gap(theme::sp(1.))
                             .child(Push::new("all", "All").small().on_click({ let ids = ids.clone(); move |_, _, cx| { let ids = ids.clone(); v1.update(cx, |t, cx| t.set(|o| o.tracks = ids, cx)).ok(); } }))
                             .child(Push::new("none", "None").small().on_click(move |_, _, cx| { v2.update(cx, |t, cx| t.set(|o| o.tracks.clear(), cx)).ok(); }))
                             .child(Push::new("sel", "Selected Tracks").small().disabled(sel.is_none()).on_click(move |_, _, cx| {
@@ -235,7 +235,7 @@ impl Render for ExportSheet {
                 let meta = [t.is_some_and(|t| t.kind == "return").then_some("Return"), t.is_some_and(|t| t.mute).then_some("Muted")]
                     .into_iter().flatten().collect::<Vec<_>>().join(" · ");
                 files = files.child(
-                    div().flex().items_center().gap(px(8.)).px(px(8.)).py(px(3.)).border_t_1().border_color(theme::c(theme::SIDE))
+                    div().flex().items_center().gap(theme::sp(2.)).px(theme::sp(2.)).py(theme::sp(0.75)).border_t_1().border_color(theme::c(theme::SIDE))
                         .child(div().flex_1().child(Checkbox::new(("stem", i), format!("{:02} {name}.wav", i + 1), on).on_toggle(move |v, _, cx| {
                             let id = id2.clone();
                             view.update(cx, |t, cx| t.set(|o| { if v { if !o.tracks.contains(&id) { o.tracks.push(id) } } else { o.tracks.retain(|x| x != &id) } }, cx)).ok();
@@ -246,7 +246,7 @@ impl Render for ExportSheet {
         } else {
             files = files.child(file_row(out_name.clone(), match o.kind { Kind::Mix => "Stereo", Kind::DawProject => "DAWproject", Kind::Aaf => "AAF", Kind::Stems => "" }.into()));
         }
-        let right = div().flex().flex_col().gap(px(6.)).flex_1().min_w_0()
+        let right = div().flex().flex_col().gap(theme::sp(1.5)).flex_1().min_w_0()
             .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::TEXT2)).child("File name"))
             .child(self.name.clone())
             .child(files)
@@ -259,10 +259,10 @@ impl Render for ExportSheet {
         let view = cx.entity().downgrade();
         let can_go = !(stems && o.tracks.is_empty());
         sheet::sheet("Export", 780.0,
-            div().flex().flex_col().gap(px(12.))
-                .child(div().flex().gap(px(14.)).child(left).child(right))
+            div().flex().flex_col().gap(theme::sp(3.))
+                .child(div().flex().gap(theme::sp(3.5)).child(left).child(right))
                 .child(
-                    div().flex().items_center().gap(px(8.))
+                    div().flex().items_center().gap(theme::sp(2.))
                         .when(!as_file, |d| d.child(Checkbox::new("add-mix", "Add the mix to Project Audio", o.add_mix).on_toggle({
                             let view = view.clone();
                             move |on, _, cx| { view.update(cx, |t, cx| t.set(|o| o.add_mix = on, cx)).ok(); }

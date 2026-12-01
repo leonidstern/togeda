@@ -7,9 +7,11 @@
 /* Leave the dev pages (sync, media, check) out. */
 @source not "../public";
 
-/* The Mac's own font (SF Pro) on Apple devices; everywhere else Inter, which
-   ships with the app (SIL OFL, fonts/Inter-LICENSE.txt). Browsers only fetch
-   it when the system font is missing. */
+/* SF Pro Display at every size (Leo 2026-12-01, "i like display more") where
+   it is installed, else the Mac's own font (SF Pro) on Apple devices;
+   everywhere else Inter, which ships with the app (SIL OFL,
+   fonts/Inter-LICENSE.txt). Browsers only fetch it when the system font is
+   missing. The native editor picks the same (editor/app/src/kit/theme.rs). */
 @font-face {
   font-family: Inter;
   font-style: normal;
@@ -19,7 +21,7 @@
 }
 
 @theme static {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
+  --font-sans: "SF Pro Display", -apple-system, BlinkMacSystemFont, Inter, sans-serif;
 
   /* Sizes on the 4 px grid (Tailwind's spacing step is 4 px: p-1, gap-2).
      Control heights as on the Mac: h-ctl-sm, h-ctl and h-ctl-lg. A segmented

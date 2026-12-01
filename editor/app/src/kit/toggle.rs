@@ -3,9 +3,9 @@
 //! it switches mute, as in Live) and S (solo, for this person only: blue when on, a ring when solo safe). Painted;
 //! the owner hit-tests the same rectangle.
 use super::theme;
-use gpui::{App, BorderStyle, Bounds, Corners, Edges, Font, Hsla, Pixels, TextAlign, TextRun, Window, fill, font, point, px, quad, transparent_black};
+use gpui::{App, BorderStyle, Bounds, Corners, Edges, Hsla, Pixels, TextAlign, TextRun, Window, fill, point, px, quad, transparent_black};
 
-pub fn ui_font() -> Font { font(".SystemUIFont") }
+pub use theme::ui_font;
 
 /// One line of text at `x, y` (top), `sz` px. `align` centers it on `x` when Center.
 pub fn text(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32, color: Hsla, align: TextAlign, medium: bool) {

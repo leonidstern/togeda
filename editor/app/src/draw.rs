@@ -3,8 +3,9 @@
 use crate::{BEATS_PER_BAR, Data, HEADER_W, LAUNCH, Overlay, RULER_H, TRACK_H, View};
 use gpui::{
     App, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, TextAlign, TextRun, Window, fill,
-    font, point, px, quad, size, transparent_black, BorderStyle,
+    point, px, quad, size, transparent_black, BorderStyle,
 };
+use gpui_timeline::kit::theme::{self, T_BASE, T_XS};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -12,8 +13,9 @@ use std::time::Instant;
 pub static FRAMES: Mutex<Vec<(Instant, f64)>> = Mutex::new(Vec::new());
 pub static FIRST_FRAME: Mutex<Option<f64>> = Mutex::new(None);
 
+/// A theme color (`kit::theme`) as GPUI wants it.
 pub fn hex(h: u32) -> Hsla {
-    gpui::rgb(h).into()
+    theme::c(h)
 }
 
 /// Mix two 0xRRGGBB colors, t = 0 is a, t = 1 is b.
@@ -21,6 +23,15 @@ fn mix(a: u32, b: u32, t: f32) -> Hsla {
     let ch = |s: u32| ((a >> s) & 255) as f32 * (1.0 - t) + ((b >> s) & 255) as f32 * t;
     let (r, g, bl) = (ch(16) as u32, ch(8) as u32, ch(0) as u32);
     hex((r << 16) | (g << 8) | bl)
+}
+
+/// A dark track color (web/src/arrange/canvas.ts `dark`): relative luminance under 0.18.
+fn is_dark(c: u32) -> bool {
+    let lin = |v: u32| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * lin((c >> 16) & 255) + 0.7152 * lin((c >> 8) & 255) + 0.0722 * lin(c & 255) < 0.18
 }
 
 /// A 1.5 px frame.
@@ -37,7 +48,7 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
 }
 
 fn text_font() -> Font {
-    font(".SystemUIFont")
+    theme::ui_font()
 }
 
 fn text(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32, color: Hsla) {
@@ -93,7 +104,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     let last = (((v.y_px + ah) / TRACK_H).ceil() as usize).min(tracks.len());
 
     let peaks = data.peaks.lock().unwrap();
-    window.paint_quad(fill(bounds, hex(0x1c1c1e)));
+    window.paint_quad(fill(bounds, hex(theme::LANE)));
 
     // Arrangement area: lanes, grid, clips.
     let arr = rect(ax, ay, aw, ah);
@@ -101,8 +112,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // Lanes
         for i in first..last {
             let y = ay + i as f32 * TRACK_H - v.y_px;
-            let bg = if i % 2 == 0 { 0x1c1c1e } else { 0x1f1f21 };
-            window.paint_quad(fill(rect(ax, y, aw, TRACK_H), hex(bg)));
+            window.paint_quad(fill(rect(ax, y, aw, TRACK_H), hex(theme::LANE)));
         }
         // Grid: bar lines (and beat lines when there is room).
         let bar_px = ppb * BEATS_PER_BAR as f32;
@@ -111,21 +121,21 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         let mut b = (left / step).floor() * step;
         while b <= right {
             let x = x_of(b);
-            window.paint_quad(fill(rect(x, ay, 1.0, ah), hex(0x2c2c2e)));
+            window.paint_quad(fill(rect(x, ay, 1.0, ah), hex(theme::PANEL)));
             b += step;
         }
         if ppb >= 18.0 {
             let mut b = left.floor();
             while b <= right {
                 if (b % BEATS_PER_BAR).abs() > 1e-9 {
-                    window.paint_quad(fill(rect(x_of(b), ay, 1.0, ah), hex(0x222224)));
+                    window.paint_quad(fill(rect(x_of(b), ay, 1.0, ah), hex(theme::RAISED)));
                 }
                 b += 1.0;
             }
         }
         for i in first..last {
             let y = ay + i as f32 * TRACK_H - v.y_px;
-            window.paint_quad(fill(rect(ax, y + TRACK_H - 1.0, aw, 1.0), hex(0x000000)));
+            window.paint_quad(fill(rect(ax, y + TRACK_H - 1.0, aw, 1.0), hex(theme::LINE)));
         }
         // Clips
         for i in first..last {
@@ -145,7 +155,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             }
         }
         // Selection outlines and the drag's ghosts
-        let accent = hex(0x0a84ff);
+        let accent = hex(theme::ACCENT);
         for i in first..last {
             let y = ay + i as f32 * TRACK_H - v.y_px;
             for c in &tracks[i].clips {
@@ -165,12 +175,12 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
         // Playhead
         let px_ = x_of(v.playhead);
-        window.paint_quad(fill(rect(px_, ay, 1.0, ah), hex(0xe5e5e7)));
+        window.paint_quad(fill(rect(px_, ay, 1.0, ah), hex(theme::TEXT)));
     });
 
     // Ruler
-    window.paint_quad(fill(rect(ox, oy, w, RULER_H), hex(0x262628)));
-    window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, w, 1.0), hex(0x000000)));
+    window.paint_quad(fill(rect(ox, oy, w, RULER_H), hex(theme::SIDE)));
+    window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, w, 1.0), hex(theme::LINE)));
     window.with_content_mask(Some(ContentMask { bounds: rect(ax, oy, aw, RULER_H) }), |window| {
         let bar_px = ppb * BEATS_PER_BAR as f32;
         let bar_step = (56.0 / bar_px).ceil().max(1.0) as f64;
@@ -178,14 +188,14 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         let mut b = (left / step).floor() * step;
         while b <= right {
             let x = x_of(b);
-            window.paint_quad(fill(rect(x, oy + RULER_H - 8.0, 1.0, 7.0), hex(0x636366)));
+            window.paint_quad(fill(rect(x, oy + RULER_H - 8.0, 1.0, 7.0), hex(theme::SEL)));
             if b >= 0.0 {
-                text(window, cx, &format!("{}", (b / BEATS_PER_BAR) as i64 + 1), x + 4.0, oy + 6.0, 11.0, hex(0xa1a1a6));
+                text(window, cx, &format!("{}", (b / BEATS_PER_BAR) as i64 + 1), x + 4.0, oy + RULER_H - 20.0, T_XS, hex(theme::RULER_TEXT));
             }
             b += step;
         }
         let px_ = x_of(v.playhead);
-        window.paint_quad(fill(rect(px_ - 3.0, oy + RULER_H - 6.0, 7.0, 5.0), hex(0xe5e5e7)));
+        window.paint_quad(fill(rect(px_ - 3.0, oy + RULER_H - 6.0, 7.0, 5.0), hex(theme::TEXT)));
     });
 
     // Headers
@@ -193,32 +203,32 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         for i in first..last {
             let t = &tracks[i];
             let y = ay + i as f32 * TRACK_H - v.y_px;
-            window.paint_quad(fill(rect(ox, y, HEADER_W, TRACK_H), hex(0x2c2c2e)));
+            window.paint_quad(fill(rect(ox, y, HEADER_W, TRACK_H), hex(theme::PANEL)));
             window.paint_quad(fill(rect(ox, y, 3.0, TRACK_H), hex(t.color)));
-            window.paint_quad(fill(rect(ox, y + TRACK_H - 1.0, HEADER_W, 1.0), hex(0x000000)));
-            window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, TRACK_H), hex(0x000000)));
-            text(window, cx, &t.name, ox + 12.0, y + 8.0, 13.0, hex(0xe5e5e7));
+            window.paint_quad(fill(rect(ox, y + TRACK_H - 1.0, HEADER_W, 1.0), hex(theme::LINE)));
+            window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, TRACK_H), hex(theme::LINE)));
+            text(window, cx, &t.name, ox + 12.0, y + 8.0, T_BASE, hex(theme::TEXT));
             if t.midi {
-                text(window, cx, "MIDI", ox + 12.0, y + 28.0, 11.0, hex(0xa1a1a6));
+                text(window, cx, "MIDI", ox + 12.0, y + 28.0, T_XS, hex(theme::TEXT2));
             }
             for (k, label) in ["M", "S"].iter().enumerate() {
                 let bx = ox + HEADER_W - 52.0 + 24.0 * k as f32;
                 window.paint_quad(quad(
                     rect(bx, y + 8.0, 20.0, 18.0),
-                    Corners::all(px(2.0)),
-                    hex(0x48484a),
-                    Edges::all(px(0.0)),
+                    Corners::all(px(theme::R2)),
+                    hex(theme::CTL),
+                    Edges::default(),
                     transparent_black(),
                     BorderStyle::default(),
                 ));
-                text(window, cx, label, bx + 6.0, y + 10.0, 11.0, hex(0xe5e5e7));
+                text(window, cx, label, bx + 6.0, y + 10.0, T_XS, hex(theme::TEXT));
             }
         }
     });
     // Corner above the headers
-    window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(0x262628)));
-    window.paint_quad(fill(rect(ox + HEADER_W - 1.0, oy, 1.0, RULER_H), hex(0x000000)));
-    window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, HEADER_W, 1.0), hex(0x000000)));
+    window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(theme::SIDE)));
+    window.paint_quad(fill(rect(ox + HEADER_W - 1.0, oy, 1.0, RULER_H), hex(theme::LINE)));
+    window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, HEADER_W, 1.0), hex(theme::LINE)));
 
     let dt = t_start.elapsed().as_secs_f64() * 1e3;
     FRAMES.lock().unwrap().push((t_start, dt));
@@ -251,9 +261,10 @@ fn paint_clip(
     let clip = rect(x0, y0, cw, ch);
     window.paint_quad(quad(
         clip,
-        Corners::all(px(2.0)),
-        mix(color, 0x000000, 0.12),
-        Edges::all(px(0.0)),
+        Corners::all(px(theme::R2)),
+        // As the web (canvas.ts): audio solid in the track color (look D), MIDI a dark shade of it (midiBody).
+        if midi { mix(color, theme::LANE, if is_dark(color) { 0.45 } else { 0.7 }) } else { hex(color) },
+        Edges::default(),
         transparent_black(),
         BorderStyle::default(),
     ));
@@ -266,13 +277,14 @@ fn paint_clip(
     }
     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
         if cw > 28.0 {
-            let lum = ((color >> 16) & 255) * 3 + ((color >> 8) & 255) * 6 + (color & 255);
-            text(window, cx, &c.name, vx0 + 4.0, y0 + 1.0, 11.0, hex(if lum < 1000 { 0xe5e5e7 } else { 0x161617 }));
+            // inkOn (web/src/palette.ts): white on dark track colors, ink on light ones.
+            let lum = ((color >> 16) & 255) as f32 * 0.299 + ((color >> 8) & 255) as f32 * 0.587 + (color & 255) as f32 * 0.114;
+            text(window, cx, &c.name, vx0 + 4.0, y0 + 1.0, T_XS, hex(if lum < 120.0 { theme::WHITE } else { theme::INK }));
         }
         let by = y0 + NAME_H;
         let bh = ch - NAME_H;
         let mid = by + bh * 0.5;
-        let dark = mix(color, 0x000000, 0.55);
+        let dark = mix(color, theme::LINE, 0.55);
         if midi {
             if c.notes.is_empty() {
                 return;
@@ -282,7 +294,7 @@ fn paint_clip(
             let rh = (bh - 4.0) / rows;
             let rh = rh.min(8.0);
             let top = mid - rh * rows * 0.5;
-            let bright = mix(color, 0xffffff, 0.55);
+            let bright = mix(color, theme::WHITE, if is_dark(color) { 0.45 } else { 0.15 }); // midiNote
             for &(p, s, l) in &c.notes {
                 let nx = x0 + (s * ppb64) as f32;
                 let nw = ((l * ppb64) as f32).max(1.0);

@@ -645,7 +645,7 @@ const others = () => {
 const trackColor = (t: { color: number }) => TRACK[((t.color % 12) + 12) % 12];
 /** A clip's color on the timeline: grey when muted (Pro Tools), its own color, else its track's. */
 const clipLook = (c: Clip, t: { color: number }) => (c.mute ? MUTED_CLIP : c.color !== undefined ? TRACK[c.color] : trackColor(t));
-const MUTED_CLIP = "#7a7a80";
+const MUTED_CLIP = "#7a7a80"; // ds-ok: a muted clip on the canvas, between ctl and sel
 let switching = false; // another project is opening in this page (switchProject): no edits meanwhile
 /** Stops a long Undo History jump where it is (undoTo); null when none runs. */
 let jumping: (() => void) | null = null;

@@ -76,7 +76,7 @@ impl DevicePanel {
 }
 
 fn light(on: bool) -> impl IntoElement {
-    div().flex_none().size(px(8.)).rounded_full().bg(theme::c(if on { theme::YELLOW } else { theme::SEL }))
+    div().flex_none().size(theme::sp(2.)).rounded_full().bg(theme::c(if on { theme::YELLOW } else { theme::SEL }))
 }
 
 fn folded(id: String, name: String, on: bool) -> impl IntoElement {
@@ -86,10 +86,10 @@ fn folded(id: String, name: String, on: bool) -> impl IntoElement {
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(2.))
+        .gap(theme::sp(0.5))
         .w(px(FOLDED_W))
         .h_full()
-        .py(px(6.))
+        .py(theme::sp(1.5))
         .rounded(px(theme::R2))
         .bg(theme::c(theme::PANEL))
         .text_size(px(theme::T_MICRO))
@@ -114,9 +114,9 @@ fn card_frame(id: String, title: String, on: bool) -> gpui::Stateful<gpui::Div> 
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(theme::sp(1.5))
                 .min_h(px(theme::H_CTL_SM))
-                .px(px(6.))
+                .px(theme::sp(1.5))
                 .bg(theme::c(theme::SEG))
                 .text_size(px(theme::T_SM))
                 .font_weight(FontWeight::MEDIUM)
@@ -128,9 +128,9 @@ fn card_frame(id: String, title: String, on: bool) -> gpui::Stateful<gpui::Div> 
 fn line(label: &str, value: String) -> impl IntoElement {
     div()
         .flex()
-        .gap(px(6.))
+        .gap(theme::sp(1.5))
         .text_size(px(theme::T_XS))
-        .child(div().w(px(48.)).flex_none().text_color(theme::c(theme::TEXT3)).child(label.to_string()))
+        .child(div().w(theme::sp(12.)).flex_none().text_color(theme::c(theme::TEXT3)).child(label.to_string()))
         .child(div().flex_1().text_color(theme::c(theme::TEXT)).child(value))
 }
 
@@ -143,10 +143,10 @@ impl Render for DevicePanel {
         let base = div()
             .id("devices")
             .flex()
-            .gap(px(4.))
+            .gap(theme::sp(1.))
             .h(px(HEIGHT))
             .w_full()
-            .p(px(6.))
+            .p(theme::sp(1.5))
             .bg(theme::c(theme::LANE))
             .border_t_1()
             .border_color(theme::c(theme::LINE))
@@ -167,8 +167,8 @@ impl Render for DevicePanel {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(4.))
-                        .p(px(8.))
+                        .gap(theme::sp(1.))
+                        .p(theme::sp(2.))
                         .child(line("Maker", maker))
                         .child(line("Kind", kind))
                         .child(line("Sound", preset.unwrap_or_else(|| "Its own settings".into())))
@@ -177,7 +177,7 @@ impl Render for DevicePanel {
                 .into_any_element(),
             Card::Rack { id, name, on, inner, .. } => card_frame(id, name, on)
                 .child(
-                    div().flex().flex_col().gap(px(2.)).p(px(8.)).children(
+                    div().flex().flex_col().gap(theme::sp(0.5)).p(theme::sp(2.)).children(
                         inner.into_iter().map(|n| div().text_size(px(theme::T_XS)).child(n)),
                     ),
                 )
@@ -188,5 +188,5 @@ impl Render for DevicePanel {
 }
 
 fn note(s: &str) -> impl IntoElement {
-    div().p(px(10.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(s.to_string())
+    div().p(theme::sp(2.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(s.to_string())
 }

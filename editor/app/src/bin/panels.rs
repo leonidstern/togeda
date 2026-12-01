@@ -34,21 +34,22 @@ impl Render for Root {
             .flex_col()
             .bg(theme::c(theme::LANE))
             .relative()
-            .font_family(".SystemUIFont")
+            .font_family(theme::font_family())
+            .line_height(gpui::relative(theme::LEADING))
             .child(self.tabs.clone())
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(div().w(px(280.)).flex_none().h_full().child(self.browser.clone()))
+                    .child(div().w(px(theme::W_BROWSER)).flex_none().h_full().child(self.browser.clone()))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(div().h(px(52.)).flex_none().bg(theme::c(theme::PANEL)).border_b_1().border_color(theme::c(theme::LINE)))
+                            .child(div().h(px(theme::H_TOOLBAR)).flex_none().bg(theme::c(theme::PANEL)).border_b_1().border_color(theme::c(theme::LINE)))
                             .child(
                                 div()
                                     .flex_1()
@@ -61,7 +62,7 @@ impl Render for Root {
                             )
                             .child(div().flex_none().child(self.devices.clone())),
                     )
-                    .child(div().w(px(300.)).flex_none().h_full().child(self.side.clone())),
+                    .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(self.side.clone())),
             )
             .when_some(self.sheet.clone(), |d, s| d.child(s))
     }
@@ -177,7 +178,7 @@ fn main() -> anyhow::Result<()> {
 
     application().run(move |cx: &mut App| {
         kit::init(cx);
-        let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
+        let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx); // ds-ok: window size
         cx.open_window(WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() }, move |_, cx| {
             let doc = cx.new(|_| doc);
             let lib = cx.new(|_| lib);

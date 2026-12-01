@@ -60,7 +60,7 @@ impl RenderOnce for Menu {
             .bg(theme::c(theme::PANEL))
             .border_1()
             .border_color(theme::ca(theme::WHITE, 0.1))
-            .shadow_lg()
+            .shadow(theme::shadow_pop())
             .text_size(px(theme::T_BASE))
             .text_color(theme::c(theme::TEXT))
             .when_some(close.clone(), |d, f| d.on_mouse_down_out(move |_, w, cx| f(w, cx)))

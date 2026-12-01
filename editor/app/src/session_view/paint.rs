@@ -111,7 +111,7 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             if f.overriding {
                 toggle::boxed(window, bnd, theme::c(theme::CTL), None);
                 let d = R::new(r.x + 8.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0);
-                window.paint_quad(gpui::quad(rb(d, ox, oy), gpui::Corners::all(px(4.0)), theme::c(theme::ORANGE), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
+                window.paint_quad(gpui::quad(rb(d, ox, oy), gpui::Corners::all(theme::round(8.0)), theme::c(theme::ORANGE), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
                 label(window, cx, "Back to Arrangement", r.inset(16.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::TEXT, TextAlign::Left, true);
             } else {
                 toggle::boxed(window, bnd, theme::c(theme::PANEL), None);
@@ -202,7 +202,7 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
         window.paint_quad(fill(rb(R::new(r.x, r.y + r.h - 2.0, r.w * ts.phase as f32, 2.0), ox, oy), theme::c(theme::WHITE)));
     }
     if let Some(ring) = ring {
-        window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R2)), gpui::transparent_black(), gpui::Edges::all(px(1.5)), ring, gpui::BorderStyle::Solid));
+        window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R2)), gpui::transparent_black(), gpui::Edges::all(px(theme::RING_W)), ring, gpui::BorderStyle::Solid));
     }
 }
 

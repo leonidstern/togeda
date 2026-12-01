@@ -273,7 +273,7 @@ impl BrowserPanel {
     }
 
     fn head_buttons(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let row = div().flex().gap(px(4.));
+        let row = div().flex().gap(theme::sp(1.));
         match self.section {
             Section::Project => {
                 let unused = {
@@ -351,45 +351,45 @@ impl Render for BrowserPanel {
             .text_color(theme::c(theme::TEXT))
             .text_size(px(theme::T_BASE))
             // Search, level with the ruler.
-            .child(div().flex().items_center().h(px(theme::H_RULER)).px(px(8.)).flex_none().child(self.search.clone()))
+            .child(div().flex().items_center().h(px(theme::H_RULER)).px(theme::sp(2.)).flex_none().child(self.search.clone()))
             // Sections.
             .child(
-                div().flex().flex_col().gap(px(1.)).px(px(8.)).pb(px(6.)).flex_none().children(song_counts.into_iter().map(|(s, n)| {
+                div().flex().flex_col().gap(theme::sp(0.25)).px(theme::sp(2.)).pb(theme::sp(1.5)).flex_none().children(song_counts.into_iter().map(|(s, n)| {
                     let on = !searching && s == self.section;
                     div()
                         .id(s.name())
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(theme::sp(2.))
                         .h(px(theme::H_CTL))
-                        .px(px(8.))
+                        .px(theme::sp(2.))
                         .rounded(px(theme::R2))
                         .when(on, |d| d.bg(theme::c(theme::CTL)).text_color(theme::c(theme::WHITE)).font_weight(FontWeight::MEDIUM))
                         .when(!on, |d| d.hover(|st| st.bg(theme::ca(theme::WHITE, 0.06))))
                         .text_size(px(theme::T_SM))
-                        .child(div().w(px(14.)).text_color(theme::c(if n == 0 { theme::SEL } else { theme::ACCENT })).child(s.glyph()))
+                        .child(div().w(theme::sp(3.5)).text_color(theme::c(if n == 0 { theme::SEL } else { theme::ACCENT })).child(s.glyph()))
                         .child(div().flex_1().child(s.name()))
                         .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::TEXT2 } else { theme::TEXT3 })).child(if n > 0 { n.to_string() } else { String::new() }))
                         .on_click(cx.listener(move |this, _, _, cx| this.set_section(s, cx)))
                 })),
             )
-            .child(div().h(px(1.)).flex_none().bg(theme::c(theme::LINE)))
+            .child(div().h(px(theme::LINE_W)).flex_none().bg(theme::c(theme::LINE)))
             // What the list shows, and its buttons.
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .min_h(px(36.))
-                    .px(px(12.))
+                    .gap(theme::sp(2.))
+                    .min_h(theme::sp(9.))
+                    .px(theme::sp(3.))
                     .flex_none()
                     .child(div().flex_1().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::TEXT2)).child(head))
                     .when(!searching, |d| d.child(self.head_buttons(cx))),
             )
             .when(!searching && self.section == Section::Plugins, |d| {
                 d.child(
-                    div().flex().items_center().gap(px(8.)).px(px(12.)).pb(px(6.)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2))
-                        .child(div().size(px(8.)).rounded_full().bg(theme::c(if app { theme::GREEN } else { theme::SEL })))
+                    div().flex().items_center().gap(theme::sp(2.)).px(theme::sp(3.)).pb(theme::sp(1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2))
+                        .child(div().size(theme::sp(2.)).rounded_full().bg(theme::c(if app { theme::GREEN } else { theme::SEL })))
                         .child(if app {
                             format!("Plug-ins ready · {n_plugins} plug-ins{}", if scanning { ", looking for more…" } else { "" })
                         } else {
@@ -400,8 +400,8 @@ impl Render for BrowserPanel {
             .child(if empty {
                 div()
                     .flex_1()
-                    .px(px(16.))
-                    .py(px(8.))
+                    .px(theme::sp(4.))
+                    .py(theme::sp(2.))
                     .text_size(px(theme::T_XS))
                     .text_color(theme::c(theme::TEXT3))
                     .child(if searching { "Nothing found." } else { empty_text(self.section) })
@@ -412,7 +412,7 @@ impl Render for BrowserPanel {
                         .map(|i| {
                             let it = rows[i].clone();
                             if let Some(g) = &it.group {
-                                return div().px(px(8.)).child(GroupRow::new(i, g.clone(), true).count(it.right.clone().unwrap_or_default())).into_any_element();
+                                return div().px(theme::sp(2.)).child(GroupRow::new(i, g.clone(), true).count(it.right.clone().unwrap_or_default())).into_any_element();
                             }
                             let mut r = ListRow::new(i, it.title.clone()).indent(it.indent).dim(it.dim).selected(selected.as_deref() == Some(it.key.as_str()));
                             if let Some(s) = &it.sub { r = r.sub(s.clone()); }
@@ -420,7 +420,7 @@ impl Render for BrowserPanel {
                             if let Some(c) = it.color { r = r.color(c); }
                             let (v1, v2, a, b) = (view.clone(), view.clone(), it.clone(), it.clone());
                             div()
-                                .px(px(8.))
+                                .px(theme::sp(2.))
                                 .child(
                                     r.on_click(move |_, _, cx| {
                                         v1.update(cx, |this, cx| { this.selected = Some(a.key.clone()); cx.notify(); }).ok();

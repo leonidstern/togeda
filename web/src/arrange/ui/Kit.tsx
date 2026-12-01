@@ -130,7 +130,7 @@ export function KitBody({ t, s }: { t: Track; s: FxSlot }) {
             const on = p.key === pad.key, quiet = mute.has(p.key) || (solo.size > 0 && !solo.has(p.key));
             return (
               <div key={key} data-kit-pad={p.key} aria-current={on || undefined}
-                className={cx("w-[72px] h-[50px] rounded-1 border-l-[3px] border-solid flex flex-col bg-ctl data-[lit]:bg-[#5c5c63]", on && "outline outline-1 outline-accent")}
+                className={cx("w-[72px] h-[50px] rounded-1 border-l-[3px] border-solid flex flex-col bg-ctl data-[lit]:bg-[#5c5c63]", /* ds-ok: a lit pad, one step over ctl */ on && "outline outline-1 outline-accent")}
                 style={{ borderLeftColor: colorOf(p.from) }}>
                 <Button data-kit-pick={p.key} aria-pressed={on} aria-label={`${p.name}, ${noteName(p.key)}`} onPress={() => { setPicked(p.key); setLive(null); }}
                   data-info={`${p.name} on ${noteName(p.key)}${p.from ? `, from ${model.track(p.from)?.name ?? "a deleted track"}` : ""}. Click to pick it.`}

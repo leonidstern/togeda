@@ -226,10 +226,10 @@ export function FrameStill({ tick, spot }: { tick: number; spot: Spot2D }) {
       const g = el.getContext("2d")!;
       g.scale(dpr, dpr);
       g.drawImage(b, 0, 0, w, h);
-      const accent = getComputedStyle(el).getPropertyValue("--color-accent").trim() || "#0a84ff";
+      const accent = getComputedStyle(el).getPropertyValue("--color-accent").trim() || "#0a84ff"; // ds-ok: fallback while the theme loads
       g.strokeStyle = accent; g.fillStyle = accent; g.lineWidth = 1;
       if (spot.w > 0 || spot.h > 0) { g.setLineDash([3, 2]); g.strokeRect(Math.round(spot.x * w) + 0.5, Math.round(spot.y * h) + 0.5, Math.max(1, Math.round(spot.w * w) - 1), Math.max(1, Math.round(spot.h * h) - 1)); }
-      else { g.beginPath(); g.arc(spot.x * w, spot.y * h, 3.5, 0, Math.PI * 2); g.fill(); g.strokeStyle = "#fff"; g.stroke(); }
+      else { g.beginPath(); g.arc(spot.x * w, spot.y * h, 3.5, 0, Math.PI * 2); g.fill(); g.strokeStyle = "#fff"; g.stroke(); } // ds-ok: a white rim on the picture, any frame
       setReady(true);
     };
     draw();

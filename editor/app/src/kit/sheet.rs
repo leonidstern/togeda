@@ -28,7 +28,7 @@ pub fn sheet(title: impl Into<SharedString>, w: f32, body: impl IntoElement) -> 
                 .bg(theme::c(theme::PANEL))
                 .border_1()
                 .border_color(theme::ca(theme::WHITE, 0.08))
-                .shadow_lg()
+                .shadow(theme::shadow_sheet())
                 .text_color(theme::c(theme::TEXT))
                 .text_size(px(theme::T_BASE))
                 .child(div().text_size(px(theme::T_TITLE)).font_weight(FontWeight::MEDIUM).child(title.into()))
