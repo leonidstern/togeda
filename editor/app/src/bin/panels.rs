@@ -1,0 +1,207 @@
+//! The GPUI panels around a stand-in for the timeline, on a made-up project: for trying the panels and for the
+//! guide's screenshots until the root view mounts them. The plug-ins, Places and the device chain's plug-ins are made
+//! up here (no app connected); everything else is the project's own data read and written through the editor.
+//! Usage: panels [project folder | file.togeda] [--seconds N] [--side chat|notes|versions|undo] [--section NAME]
+use gpui::{App, AppContext, Bounds, Context, Entity, Window, WindowBounds, WindowOptions, div, prelude::*, px, size};
+use gpui_platform::application;
+use gpui_timeline::kit::{self, theme};
+use gpui_timeline::panels::{
+    browser::{BrowserPanel, Section, SECTIONS},
+    devices::{self, DevicePanel},
+    side::{Kind, SidePanel},
+    state::{Doc, Library},
+    tabs::{TabInfo, TabRow},
+};
+use std::path::PathBuf;
+use std::time::Duration;
+
+struct Root {
+    tabs: Entity<TabRow>,
+    browser: Entity<BrowserPanel>,
+    side: Entity<SidePanel>,
+    devices: Entity<DevicePanel>,
+}
+
+impl Render for Root {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme::c(theme::LANE))
+            .font_family(".SystemUIFont")
+            .child(self.tabs.clone())
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(div().w(px(280.)).flex_none().h_full().child(self.browser.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().h(px(52.)).flex_none().bg(theme::c(theme::PANEL)).border_b_1().border_color(theme::c(theme::LINE)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(theme::c(theme::TEXT3))
+                                    .text_size(px(theme::T_SM))
+                                    .child("Timeline"),
+                            )
+                            .child(div().flex_none().child(self.devices.clone())),
+                    )
+                    .child(div().w(px(300.)).flex_none().h_full().child(self.side.clone())),
+            )
+    }
+}
+
+fn demo_doc(folder: PathBuf) -> anyhow::Result<Doc> {
+    let mut d = Doc::open(&folder, "leo")?;
+    let tracks: Vec<String> = d.song.tracks.iter().map(|t| t.id.clone()).collect();
+    // The fixture's two sounds are on the timeline; two more are only in the project (Unused).
+    let mut used: Vec<String> = d.song.clips.iter().filter_map(|c| c.blob.clone()).collect();
+    used.sort();
+    used.dedup();
+    let hash_of = |i: usize| used.get(i).cloned().unwrap_or_else(|| format!("{:064x}", i + 1));
+    let ppb = project::PPQ;
+    let bar = 4.0 * ppb;
+    let ed = &mut d.editor;
+    for (name, at) in [("Intro", 0.0), ("Verse", 4.0), ("Chorus", 12.0), ("Outro", 20.0)] {
+        ed.tx(&format!("Add Section {name}"), |e| { e.add_marker(at * bar, name); });
+    }
+    let files: Vec<(String, f64)> = vec![("Chords.wav".into(), 16.0), ("Bass.wav".into(), 16.0), ("Vocal take 3.wav".into(), 41.5), ("Room tone.wav".into(), 7.2)];
+    let hashes: Vec<String> = (0..files.len()).map(hash_of).collect();
+    let ed = &mut d.editor;
+    for (i, (n, s)) in files.iter().enumerate() {
+        let hash = hashes[i].clone();
+        ed.tx(&format!("Import {n}"), |e| e.add_file(&hash, n, s * 48000.0, None, true));
+    }
+    let t0 = tracks.first().cloned();
+    let c1 = ed.add_comment(&serde_json::json!({"k":"time","s": 4.0 * bar, "e": 8.0 * bar, "track": t0}), "The chords feel early here, can we nudge them?", &[], None);
+    ed.add_comment(&serde_json::json!({"k":"song"}), "Mix notes from Anna's call are in Notes.", &[], None);
+    if let Some(c) = &c1 {
+        ed.user = "anna".into();
+        ed.reply(c, "Agreed, about 10 ms.", &[]);
+        ed.user = "agent:claude".into();
+        ed.reply(c, "Moved the Chords clip 10 ms later in bars 5 to 8.", &[]);
+        ed.user = "leo".into();
+    }
+    d.changed_quiet();
+    // Made up: plug-ins on the first track and versions (no app here).
+    let mut song = (*d.song).clone();
+    if let Some(t) = song.tracks.first_mut() {
+        use project::types::FxSlot;
+        let slot = |key: &str, name: &str, vendor: &str, fmt: &str, pos: f64, bypass: bool, folded: bool| FxSlot {
+            key: key.into(), plugin: name.into(), name: name.into(), vendor: vendor.into(), format: fmt.into(),
+            pos, bypass, folded, ..Default::default()
+        };
+        t.fx = vec![
+            slot("a", "AUNBandEQ", "Apple", "au", 0.0, false, false),
+            slot("b", "Pro-C 2", "FabFilter", "vst3", 1.0, false, false),
+            slot("c", "Echo", "Togeda", "clap", 2.0, true, false),
+            slot("d", "Limiter", "Apple", "au", 3.0, false, true),
+        ];
+        d.selected_track = Some(t.id.clone());
+    }
+    song.notes = "Anna's call, Monday\n- Chords 10 ms later in the verse\n- Bass a touch louder in the chorus\n- Print stems at 48 kHz".into();
+    d.song = std::rc::Rc::new(song);
+    let now = gpui_timeline::panels::now_ms();
+    d.versions = vec![
+        project::types::LocalVersion { id: "v1".into(), kind: "named".into(), name: Some("First mix".into()), at: now - 86_400_000.0 * 2.0, by: "leo".into(), vv: String::new(), deleted: false, ed: None },
+        project::types::LocalVersion { id: "v2".into(), kind: "auto".into(), name: None, at: now - 3_600_000.0 * 5.0, by: "leo".into(), vv: String::new(), deleted: false, ed: None },
+        project::types::LocalVersion { id: "v3".into(), kind: "named".into(), name: Some("Before Anna's notes".into()), at: now - 600_000.0, by: "leo".into(), vv: String::new(), deleted: false, ed: None },
+    ];
+    Ok(d)
+}
+
+fn demo_library(root: &std::path::Path) -> Library {
+    use applink::msg::{Place, PluginDesc};
+    let pl = |id: &str, name: &str, vendor: &str, fmt: &str| PluginDesc {
+        id: id.into(), format: fmt.into(), name: name.into(), vendor: vendor.into(), version: "1".into(), category: "Effect".into(), tags: None,
+    };
+    Library {
+        projects: Library::scan_projects(root),
+        plugins: vec![
+            pl("1", "AUNBandEQ", "Apple", "au"), pl("2", "AUDelay", "Apple", "au"), pl("3", "Limiter", "Apple", "au"),
+            pl("4", "Pro-Q 3", "FabFilter", "vst3"), pl("5", "Pro-C 2", "FabFilter", "vst3"), pl("6", "Omnisphere", "Spectrasonics", "au"),
+        ],
+        scanning: false,
+        places: vec![Place { id: "p1".into(), name: "Samples".into() }, Place { id: "p2".into(), name: "Field recordings".into() }],
+        app: true,
+    }
+}
+
+fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut seconds = None;
+    let mut side = "chat".to_string();
+    let mut section = "Project Audio".to_string();
+    let mut spec = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--seconds" => seconds = it.next().and_then(|s| s.parse::<f64>().ok()),
+            "--side" => side = it.next().cloned().unwrap_or(side),
+            "--section" => section = it.next().cloned().unwrap_or(section),
+            s => spec = Some(PathBuf::from(s)),
+        }
+    }
+    let tmp = std::env::temp_dir().join("togeda-panels-demo");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let folder = match spec {
+        Some(p) => p,
+        None => {
+            gpui_timeline::fixture::make_project(&tmp, "Calm My Thoughts")?;
+            gpui_timeline::fixture::make_project(&tmp, "Heart Coherence")?;
+            gpui_timeline::fixture::make_project(&tmp.join("Heart Coherence/Alternatives"), "Slower Intro")?;
+            tmp.join("Calm My Thoughts")
+        }
+    };
+    let doc = demo_doc(folder)?;
+    let lib = demo_library(&tmp);
+    let name = doc.name.clone();
+
+    application().run(move |cx: &mut App| {
+        kit::init(cx);
+        let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
+        cx.open_window(WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() }, move |_, cx| {
+            let doc = cx.new(|_| doc);
+            let lib = cx.new(|_| lib);
+            let kind = if side == "versions" || side == "undo" { Kind::History } else { Kind::Comments };
+            let browser = cx.new(|cx| {
+                let mut b = BrowserPanel::new(doc.clone(), lib.clone(), cx);
+                if let Some(s) = SECTIONS.iter().find(|s| s.name().eq_ignore_ascii_case(&section)) { b.set_section(*s, cx); }
+                b
+            });
+            let side_panel = cx.new(|cx| {
+                let mut s = SidePanel::new(doc.clone(), kind, cx);
+                s.show(&side, cx);
+                s
+            });
+            let devices = cx.new(|cx| DevicePanel::new(doc.clone(), cx));
+            let tabs = cx.new(|_| TabRow::new(vec![
+                TabInfo { name, asleep: false },
+                TabInfo { name: "07 Heart Coherence (Claude cut)".into(), asleep: false },
+                TabInfo { name: "Field recordings".into(), asleep: true },
+            ]));
+            let _ = (Section::Projects, devices::HEIGHT);
+            cx.new(|_| Root { tabs, browser, side: side_panel, devices })
+        })
+        .unwrap();
+        cx.activate(true);
+        if let Some(s) = seconds {
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(Duration::from_secs_f64(s)).await;
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        }
+    });
+    Ok(())
+}

@@ -1,0 +1,464 @@
+//! The browser panel left of the arrangement (web arrange/ui/Browser.tsx, Live's browser): search on top, the
+//! sections as a list (icon, name, count), a head bar naming what the list shows with that section's buttons, then
+//! the list. Sections here: Projects (this Mac's, alternatives folded under their Main), Project Audio (the project's
+//! files by folder, Unused filter), Tracks (show or hide each for me), Sections, Plug-ins (the app's scan) and Places
+//! (the app's pinned folders). Typing in search shows every section's matches with counts.
+//! Not yet here: Recordings, My Library, Collections, the preview bar and drags onto the timeline.
+use super::state::{Doc, Library};
+use crate::kit::{theme, FieldEvent, GroupRow, ListRow, Push, Seg, TextField};
+use gpui::{
+    App, Context, Entity, FontWeight, SharedString, Subscription, Window, div, prelude::*, px, uniform_list,
+};
+use project::Song;
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Section { Projects, Project, Tracks, Sections, Plugins, Places }
+
+pub const SECTIONS: [Section; 6] =
+    [Section::Projects, Section::Project, Section::Tracks, Section::Sections, Section::Plugins, Section::Places];
+
+impl Section {
+    pub fn name(self) -> &'static str {
+        match self {
+            Section::Projects => "Projects",
+            Section::Project => "Project Audio",
+            Section::Tracks => "Tracks",
+            Section::Sections => "Sections",
+            Section::Plugins => "Plug-ins",
+            Section::Places => "Places",
+        }
+    }
+    fn glyph(self) -> &'static str {
+        match self {
+            Section::Projects => "▤",
+            Section::Project => "∿",
+            Section::Tracks => "≡",
+            Section::Sections => "▭",
+            Section::Plugins => "⏚",
+            Section::Places => "▱",
+        }
+    }
+}
+
+/// One line of the list, built from the song and the library (plain data, so it can be tested without a window).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub key: String,
+    pub group: Option<String>,
+    pub title: String,
+    pub sub: Option<String>,
+    pub right: Option<String>,
+    pub color: Option<u32>,
+    pub indent: u8,
+    pub dim: bool,
+    pub what: What,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum What {
+    Header,
+    Project(std::path::PathBuf),
+    File(String),
+    Track(String),
+    Section(f64),
+    Plugin(String),
+    Place(String),
+}
+
+fn item(key: impl Into<String>, title: impl Into<String>, what: What) -> Item {
+    Item { key: key.into(), group: None, title: title.into(), sub: None, right: None, color: None, indent: 0, dim: false, what }
+}
+fn header(key: impl Into<String>, title: impl Into<String>, count: usize) -> Item {
+    Item { group: Some(title.into()), right: Some(count.to_string()), ..item(key, "", What::Header) }
+}
+
+/// "1:05" or "0:04.2" for a file of `frames` at `rate`.
+pub fn fmt_length(frames: f64, rate: f64) -> String {
+    let s = frames / rate.max(1.0);
+    if s < 10.0 {
+        format!("0:{:04.1}", s)
+    } else {
+        format!("{}:{:02}", (s / 60.0) as i64, (s % 60.0) as i64)
+    }
+}
+
+/// Every word of the query is in the text (case-free), as the web's `matches`.
+pub fn matches(text: &str, q: &str) -> bool {
+    let t = text.to_lowercase();
+    q.split_whitespace().all(|w| t.contains(&w.to_lowercase()))
+}
+
+pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, hidden: &BTreeSet<String>, unused_only: bool, now: f64) -> Vec<Item> {
+    match section {
+        Section::Projects => {
+            let mut v = vec![];
+            for p in &lib.projects {
+                let mut it = item(format!("p:{}", p.file.display()), &p.name, What::Project(p.file.clone()));
+                it.right = Some(super::ago(p.at, now));
+                if p.name == open_name { it.right = Some("Open".into()); }
+                v.push(it);
+                for a in &p.alternatives {
+                    let mut it = item(format!("p:{}", a.file.display()), &a.name, What::Project(a.file.clone()));
+                    it.indent = 1;
+                    it.right = Some("Alternative".into());
+                    v.push(it);
+                }
+            }
+            v
+        }
+        Section::Project => {
+            let used: BTreeSet<&str> = song.clips.iter().filter_map(|c| c.blob.as_deref()).collect();
+            let files: Vec<_> = song.files.iter().filter(|f| !f.deleted && (!unused_only || !used.contains(f.hash.as_str()))).collect();
+            let mut v = vec![];
+            let mut folders = song.folders.clone();
+            folders.sort_by(|a, b| a.pos.partial_cmp(&b.pos).unwrap_or(std::cmp::Ordering::Equal));
+            let file_item = |f: &project::types::ProjectFile, indent: u8| {
+                let mut it = item(format!("f:{}", f.hash), &f.name, What::File(f.hash.clone()));
+                it.right = Some(fmt_length(f.frames, song.rate));
+                it.indent = indent;
+                it.dim = !used.contains(f.hash.as_str());
+                it
+            };
+            for fo in &folders {
+                let inside: Vec<_> = files.iter().filter(|f| f.folder.as_deref() == Some(fo.id.as_str())).collect();
+                v.push(header(format!("fo:{}", fo.id), &fo.name, inside.len()));
+                v.extend(inside.into_iter().map(|f| file_item(f, 1)));
+            }
+            let known: BTreeSet<&str> = folders.iter().map(|f| f.id.as_str()).collect();
+            v.extend(files.iter().filter(|f| f.folder.as_deref().is_none_or(|x| !known.contains(x))).map(|f| file_item(f, 0)));
+            v
+        }
+        Section::Tracks => song
+            .tracks
+            .iter()
+            .map(|t| {
+                let mut it = item(format!("t:{}", t.id), &t.name, What::Track(t.id.clone()));
+                it.color = Some(project::PALETTE[t.color.rem_euclid(12) as usize]);
+                it.indent = t.depth.min(4) as u8;
+                it.dim = hidden.contains(&t.id);
+                it.right = Some(if hidden.contains(&t.id) { "Hidden".into() } else if t.midi { "MIDI".into() } else if t.group { "Group".into() } else { String::new() });
+                it
+            })
+            .collect(),
+        Section::Sections => {
+            let mut s = song.sections.clone();
+            s.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
+            let (num, _) = song.sig;
+            s.iter()
+                .map(|x| {
+                    let bar = (x.start / project::PPQ / num.max(1) as f64).floor() as i64 + 1;
+                    let mut it = item(format!("s:{}", x.key), if x.name.is_empty() { "Section" } else { &x.name }, What::Section(x.start));
+                    it.right = Some(format!("Bar {bar}"));
+                    it
+                })
+                .collect()
+        }
+        Section::Plugins => {
+            let mut v = vec![];
+            let mut by_vendor: std::collections::BTreeMap<String, Vec<&applink::msg::PluginDesc>> = Default::default();
+            for p in &lib.plugins {
+                by_vendor.entry(if p.vendor.is_empty() { "Other".into() } else { p.vendor.clone() }).or_default().push(p);
+            }
+            for (vendor, list) in by_vendor {
+                v.push(header(format!("v:{vendor}"), &vendor, list.len()));
+                for p in list {
+                    let mut it = item(format!("pl:{}", p.id), &p.name, What::Plugin(p.id.clone()));
+                    it.right = Some(p.format.to_uppercase());
+                    it.indent = 1;
+                    v.push(it);
+                }
+            }
+            v
+        }
+        Section::Places => lib.places.iter().map(|p| item(format!("pc:{}", p.id), &p.name, What::Place(p.id.clone()))).collect(),
+    }
+}
+
+fn count(section: Section, song: &Song, lib: &Library) -> usize {
+    match section {
+        Section::Projects => lib.projects.len(),
+        Section::Project => song.files.iter().filter(|f| !f.deleted).count(),
+        Section::Tracks => song.tracks.len(),
+        Section::Sections => song.sections.len(),
+        Section::Plugins => lib.plugins.len(),
+        Section::Places => lib.places.len(),
+    }
+}
+
+/// What a double-click (or Return) on a row asks the root view to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BrowserEvent {
+    OpenProject(std::path::PathBuf),
+    AddFile(String),
+    AddPlugin(String),
+    OpenPlace(String),
+}
+
+impl gpui::EventEmitter<BrowserEvent> for BrowserPanel {}
+
+pub struct BrowserPanel {
+    doc: Entity<Doc>,
+    lib: Entity<Library>,
+    search: Entity<TextField>,
+    query: String,
+    section: Section,
+    selected: Option<String>,
+    unused_only: bool,
+    _subs: Vec<Subscription>,
+}
+
+impl BrowserPanel {
+    pub fn new(doc: Entity<Doc>, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| TextField::new("Search", cx));
+        let subs = vec![
+            cx.observe(&doc, |_, _, cx| cx.notify()),
+            cx.observe(&lib, |_, _, cx| cx.notify()),
+            cx.subscribe(&search, |this: &mut Self, _, ev: &FieldEvent, cx| {
+                match ev {
+                    FieldEvent::Changed(q) => this.query = q.clone(),
+                    FieldEvent::Cancel => {
+                        this.query.clear();
+                        this.search.update(cx, |f, cx| f.set_text("", cx));
+                    }
+                    FieldEvent::Submit(_) => {}
+                }
+                cx.notify();
+            }),
+        ];
+        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Project, selected: None, unused_only: false, _subs: subs }
+    }
+    pub fn section(&self) -> Section { self.section }
+    pub fn set_section(&mut self, s: Section, cx: &mut Context<Self>) {
+        self.section = s;
+        self.selected = None;
+        cx.notify();
+    }
+
+    fn rows(&self, cx: &App) -> Vec<Item> {
+        let doc = self.doc.read(cx);
+        let lib = self.lib.read(cx);
+        let now = super::now_ms();
+        if self.query.trim().is_empty() {
+            return items(self.section, &doc.song, &doc.name, lib, &doc.hidden, self.unused_only, now);
+        }
+        let mut v = vec![];
+        for s in SECTIONS {
+            let found: Vec<Item> = items(s, &doc.song, &doc.name, lib, &doc.hidden, false, now)
+                .into_iter()
+                .filter(|i| i.what != What::Header && matches(&i.title, &self.query))
+                .map(|mut i| { i.indent = 0; i })
+                .collect();
+            if !found.is_empty() {
+                v.push(header(format!("r:{}", s.name()), s.name(), found.len()));
+                v.extend(found);
+            }
+        }
+        v
+    }
+
+    fn activate(&mut self, it: &Item, cx: &mut Context<Self>) {
+        match &it.what {
+            What::Project(p) => cx.emit(BrowserEvent::OpenProject(p.clone())),
+            What::File(h) => cx.emit(BrowserEvent::AddFile(h.clone())),
+            What::Plugin(id) => cx.emit(BrowserEvent::AddPlugin(id.clone())),
+            What::Place(id) => cx.emit(BrowserEvent::OpenPlace(id.clone())),
+            What::Section(tick) => self.doc.update(cx, |_, cx| cx.emit(super::DocEvent::Show { tick: *tick })),
+            What::Track(id) => {
+                let id = id.clone();
+                self.doc.update(cx, |d, cx| d.select_track(Some(id), cx));
+            }
+            What::Header => {}
+        }
+    }
+
+    fn head_buttons(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let row = div().flex().gap(px(4.));
+        match self.section {
+            Section::Project => {
+                let unused = {
+                    let s = &self.doc.read(cx).song;
+                    let used: BTreeSet<&str> = s.clips.iter().filter_map(|c| c.blob.as_deref()).collect();
+                    s.files.iter().filter(|f| !f.deleted && !used.contains(f.hash.as_str())).count()
+                };
+                row.child(
+                    Seg::new("unused", if self.unused_only { "unused" } else { "all" })
+                        .small()
+                        .item("all", "All")
+                        .item("unused", format!("Unused {unused}"))
+                        .on_change(cx.listener_fn(|this: &mut Self, v: &SharedString, cx| {
+                            this.unused_only = v.as_ref() == "unused";
+                            cx.notify();
+                        })),
+                )
+                .into_any_element()
+            }
+            Section::Tracks => {
+                let any_hidden = !self.doc.read(cx).hidden.is_empty();
+                let doc = self.doc.clone();
+                row.child(
+                    Push::new("tracks-show-all", "Show All").small().disabled(!any_hidden).on_click(move |_, _, cx| {
+                        doc.update(cx, |d, cx| { d.hidden.clear(); cx.notify(); });
+                    }),
+                )
+                .into_any_element()
+            }
+            _ => row.into_any_element(),
+        }
+    }
+}
+
+/// `cx.listener` for kit callbacks that take a value and no event.
+trait ListenerFn<V> {
+    fn listener_fn<T: 'static>(&self, f: impl Fn(&mut V, &T, &mut Context<V>) + 'static) -> impl Fn(&T, &mut Window, &mut App) + 'static;
+}
+impl<V: 'static> ListenerFn<V> for Context<'_, V> {
+    fn listener_fn<T: 'static>(&self, f: impl Fn(&mut V, &T, &mut Context<V>) + 'static) -> impl Fn(&T, &mut Window, &mut App) + 'static {
+        let view = self.entity().downgrade();
+        move |v: &T, _: &mut Window, cx: &mut App| {
+            view.update(cx, |this, cx| f(this, v, cx)).ok();
+        }
+    }
+}
+
+impl Render for BrowserPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let searching = !self.query.trim().is_empty();
+        let rows = self.rows(cx);
+        let (song_counts, head): (Vec<(Section, usize)>, String) = {
+            let doc = self.doc.read(cx);
+            let lib = self.lib.read(cx);
+            (
+                SECTIONS.iter().map(|&s| (s, count(s, &doc.song, lib))).collect(),
+                if searching { format!("Results for “{}”", self.query.trim()) } else { self.section.name().to_string() },
+            )
+        };
+        let app = self.lib.read(cx).app;
+        let scanning = self.lib.read(cx).scanning;
+        let n_plugins = self.lib.read(cx).plugins.len();
+        let selected = self.selected.clone();
+        let view = cx.entity().downgrade();
+        let empty = rows.is_empty();
+
+        div()
+            .id("browser")
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(theme::c(theme::SIDE))
+            .border_r_1()
+            .border_color(theme::c(theme::LINE))
+            .text_color(theme::c(theme::TEXT))
+            .text_size(px(theme::T_BASE))
+            // Search, level with the ruler.
+            .child(div().flex().items_center().h(px(theme::H_RULER)).px(px(8.)).flex_none().child(self.search.clone()))
+            // Sections.
+            .child(
+                div().flex().flex_col().gap(px(1.)).px(px(8.)).pb(px(6.)).flex_none().children(song_counts.into_iter().map(|(s, n)| {
+                    let on = !searching && s == self.section;
+                    div()
+                        .id(s.name())
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .h(px(theme::H_CTL))
+                        .px(px(8.))
+                        .rounded(px(theme::R2))
+                        .when(on, |d| d.bg(theme::c(theme::CTL)).text_color(theme::c(theme::WHITE)).font_weight(FontWeight::MEDIUM))
+                        .when(!on, |d| d.hover(|st| st.bg(theme::ca(theme::WHITE, 0.06))))
+                        .text_size(px(theme::T_SM))
+                        .child(div().w(px(14.)).text_color(theme::c(if n == 0 { theme::SEL } else { theme::ACCENT })).child(s.glyph()))
+                        .child(div().flex_1().child(s.name()))
+                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::TEXT2 } else { theme::TEXT3 })).child(if n > 0 { n.to_string() } else { String::new() }))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_section(s, cx)))
+                })),
+            )
+            .child(div().h(px(1.)).flex_none().bg(theme::c(theme::LINE)))
+            // What the list shows, and its buttons.
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .min_h(px(36.))
+                    .px(px(12.))
+                    .flex_none()
+                    .child(div().flex_1().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::TEXT2)).child(head))
+                    .when(!searching, |d| d.child(self.head_buttons(cx))),
+            )
+            .when(!searching && self.section == Section::Plugins, |d| {
+                d.child(
+                    div().flex().items_center().gap(px(8.)).px(px(12.)).pb(px(6.)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2))
+                        .child(div().size(px(8.)).rounded_full().bg(theme::c(if app { theme::GREEN } else { theme::SEL })))
+                        .child(if app {
+                            format!("Plug-ins ready · {n_plugins} plug-ins{}", if scanning { ", looking for more…" } else { "" })
+                        } else {
+                            "The Togeda app isn't connected".to_string()
+                        }),
+                )
+            })
+            .child(if empty {
+                div()
+                    .flex_1()
+                    .px(px(16.))
+                    .py(px(8.))
+                    .text_size(px(theme::T_XS))
+                    .text_color(theme::c(theme::TEXT3))
+                    .child(if searching { "Nothing found." } else { empty_text(self.section) })
+                    .into_any_element()
+            } else {
+                uniform_list("browser-list", rows.len(), move |range, _, _| {
+                    range
+                        .map(|i| {
+                            let it = rows[i].clone();
+                            if let Some(g) = &it.group {
+                                return div().px(px(8.)).child(GroupRow::new(i, g.clone(), true).count(it.right.clone().unwrap_or_default())).into_any_element();
+                            }
+                            let mut r = ListRow::new(i, it.title.clone()).indent(it.indent).dim(it.dim).selected(selected.as_deref() == Some(it.key.as_str()));
+                            if let Some(s) = &it.sub { r = r.sub(s.clone()); }
+                            if let Some(s) = &it.right { if !s.is_empty() { r = r.right(s.clone()); } }
+                            if let Some(c) = it.color { r = r.color(c); }
+                            let (v1, v2, a, b) = (view.clone(), view.clone(), it.clone(), it.clone());
+                            div()
+                                .px(px(8.))
+                                .child(
+                                    r.on_click(move |_, _, cx| {
+                                        v1.update(cx, |this, cx| { this.selected = Some(a.key.clone()); cx.notify(); }).ok();
+                                    })
+                                    .on_double(move |_, _, cx| {
+                                        v2.update(cx, |this, cx| this.activate(&b, cx)).ok();
+                                    }),
+                                )
+                                .into_any_element()
+                        })
+                        .collect()
+                })
+                .flex_1()
+                .into_any_element()
+            })
+    }
+}
+
+fn empty_text(s: Section) -> &'static str {
+    match s {
+        Section::Projects => "No projects in Music › Togeda yet.",
+        Section::Project => "No audio in this project yet. Drop files on the timeline to add them.",
+        Section::Tracks => "No tracks.",
+        Section::Sections => "No sections. Add one from the ruler's menu.",
+        Section::Plugins => "No plug-ins found yet.",
+        Section::Places => "No Places. Add a folder from the Togeda app.",
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lengths_and_matches() {
+        assert_eq!(fmt_length(48000.0 * 65.0, 48000.0), "1:05");
+        assert_eq!(fmt_length(48000.0 * 4.2, 48000.0), "0:04.2");
+        assert!(matches("Kick Drum 01", "drum kick"));
+        assert!(!matches("Kick Drum 01", "snare"));
+    }
+}
