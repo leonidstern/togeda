@@ -52,7 +52,7 @@ export const video = z.object({
   id: z.string(), name: z.string().check(z.maxLength(255)), size: z.number().check(z.gte(0)),
   dur: z.number().check(z.gte(0), z.lte(86400)), w: z.int().check(z.gte(0)), h: z.int().check(z.gte(0)),
   tc: z.int().check(z.gte(0), z.lt(86400 * 60)), by: z.string(),
-  code: z.catch(z.optional(z.enum(["svg", "html"])), undefined),
+  code: z.catch(z.optional(z.enum(["svg", "html", "cut"])), undefined),
   src: z.catch(z.optional(z.string().check(z.maxLength(2000), z.regex(/^https:\/\//))), undefined),
 });
 /** Its frame rate: [frames per second, drop frame]. */

@@ -14,13 +14,23 @@
 // app keeps it (core/PictureRead.h writePrints: 16x9 brightness, each the
 // mean of a 2x2 block of the 32x18 picture), to <file>: per frame its second
 // (float64, little-endian) and then the 144 bytes.
+//
+// A cut list's picture (Leo 2026-12-01, agent video; mac/CutRender.h draws it from the plan `togeda cut` makes):
+//   togeda-picture --cut <plan.json> --stills <s>=<jpg>… [--max-w <px>]   {"stills":[path…]}
+//   togeda-picture --cut <plan.json> --sheet <jpg> --at <s,s…> [--labels <a|b…>] [--cols <n>]
+//   togeda-picture --cut <plan.json> --luma <s,s…>                          {"frame":[…],"shots":[…]}
+//   togeda-picture --cut <plan.json> --render <mov> --cache <dir> --segments <json> [--codec h264|prores] [--audio <wav>]
+//   togeda-picture --proxy <video> <mp4> [--width <px>]
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+#include "CutRender.h"
 #include "ReadPictureMac.h"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -28,6 +38,8 @@
 #include <cstdlib>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -128,10 +140,119 @@ bool pinned(AVAsset* asset, double t, double x, double y, double w, double h, NS
     return ok;
 }
 
+std::vector<std::string> split(const std::string& s, char by) {
+    std::vector<std::string> out;
+    std::string cur;
+    for (char c : s) {
+        if (c == by) out.push_back(cur), cur.clear();
+        else cur += c;
+    }
+    out.push_back(cur);
+    return out;
+}
+
+std::string nums(const std::vector<double>& v) {
+    std::string o;
+    for (double x : v) o += (o.empty() ? "" : ",") + std::to_string(std::round(x * 1e4) / 1e4);
+    return o;
+}
+
+int fail(const std::string& why) {
+    std::printf("{\"error\":\"%s\"}\n", esc(why).c_str());
+    return 2;
+}
+
+// --cut and --proxy: see the top of this file.
+int cutMain(int argc, char** argv) {
+    const std::string first = argv[1];
+    if (first == "--proxy") {
+        if (argc < 4) return fail("--proxy <video> <mp4>");
+        int width = 960;
+        for (int i = 4; i + 1 < argc; ++i)
+            if (std::string(argv[i]) == "--width") width = std::atoi(argv[++i]);
+        const std::string err = bridge::makeProxy(argv[2], argv[3], width);
+        if (!err.empty()) return fail(err);
+        std::printf("{\"proxy\":\"%s\"}\n", esc(argv[3]).c_str());
+        return 0;
+    }
+    if (argc < 3) return fail("--cut <plan.json>");
+    std::ifstream in(argv[2]);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    bridge::CutPlan plan;
+    if (const std::string err = bridge::readCutPlan(ss.str(), plan); !err.empty()) return fail(err);
+    std::vector<std::pair<double, std::string>> stills;
+    std::vector<double> at;
+    std::vector<std::string> labels;
+    std::string sheet, luma, render, cache, segsFile, codec = "h264", audio;
+    int maxW = 960, cols = 4;
+    for (int i = 3; i < argc; ++i) {
+        const std::string a = argv[i];
+        const bool more = i + 1 < argc;
+        if (a == "--stills") {
+            while (i + 1 < argc && argv[i + 1][0] != '-') {
+                const std::string one = argv[++i];
+                const size_t eq = one.find('=');
+                if (eq != std::string::npos) stills.push_back({std::atof(one.substr(0, eq).c_str()), one.substr(eq + 1)});
+            }
+        } else if (a == "--max-w" && more) maxW = std::atoi(argv[++i]);
+        else if (a == "--sheet" && more) sheet = argv[++i];
+        else if (a == "--at" && more) for (const std::string& t : split(argv[++i], ',')) at.push_back(std::atof(t.c_str()));
+        else if (a == "--labels" && more) labels = split(argv[++i], '|');
+        else if (a == "--cols" && more) cols = std::max(1, std::atoi(argv[++i]));
+        else if (a == "--luma" && more) luma = argv[++i];
+        else if (a == "--render" && more) render = argv[++i];
+        else if (a == "--cache" && more) cache = argv[++i];
+        else if (a == "--segments" && more) segsFile = argv[++i];
+        else if (a == "--codec" && more) codec = argv[++i];
+        else if (a == "--audio" && more) audio = argv[++i];
+    }
+    if (!stills.empty()) {
+        for (const auto& s : stills)
+            [NSFileManager.defaultManager createDirectoryAtPath:@(s.second.c_str()).stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        if (const std::string err = bridge::cutStills(plan, stills, maxW); !err.empty()) return fail(err);
+        std::string list;
+        for (const auto& s : stills) list += (list.empty() ? "\"" : ",\"") + esc(s.second) + "\"";
+        std::printf("{\"stills\":[%s]}\n", list.c_str());
+        return 0;
+    }
+    if (!sheet.empty()) {
+        if (at.empty()) return fail("--sheet needs --at");
+        if (const std::string err = bridge::cutSheet(plan, at, labels, cols, sheet); !err.empty()) return fail(err);
+        std::printf("{\"sheet\":\"%s\"}\n", esc(sheet).c_str());
+        return 0;
+    }
+    if (!luma.empty()) {
+        std::vector<double> when, frame, shots;
+        for (const std::string& t : split(luma, ',')) when.push_back(std::atof(t.c_str()));
+        if (const std::string err = bridge::cutLuma(plan, when, frame, shots); !err.empty()) return fail(err);
+        std::printf("{\"frame\":[%s],\"shots\":[%s]}\n", nums(frame).c_str(), nums(shots).c_str());
+        return 0;
+    }
+    if (!render.empty()) {
+        if (cache.empty() || segsFile.empty()) return fail("--render needs --cache and --segments");
+        std::ifstream sf(segsFile);
+        const nlohmann::json j = nlohmann::json::parse(sf, nullptr, false);
+        if (!j.is_array() || j.empty()) return fail("the segments aren't a JSON list");
+        std::vector<bridge::CutSegment> segs;
+        for (const auto& e : j) {
+            if (!e.is_object() || !e.contains("key")) return fail("a segment has no key");
+            segs.push_back({e.value("from", 0.0), e.value("to", 0.0), e.value("key", std::string())});
+        }
+        int rendered = 0;
+        [NSFileManager.defaultManager createDirectoryAtPath:@(cache.c_str()) withIntermediateDirectories:YES attributes:nil error:nil];
+        if (const std::string err = bridge::cutRender(plan, segs, cache, render, codec, audio, rendered); !err.empty()) return fail(err);
+        std::printf("{\"out\":\"%s\",\"segments\":%zu,\"rendered\":%d}\n", esc(render).c_str(), segs.size(), rendered);
+        return 0;
+    }
+    return fail("--cut needs --stills, --sheet, --luma or --render");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     @autoreleasepool {
+        if (argc >= 2 && (std::string(argv[1]) == "--cut" || std::string(argv[1]) == "--proxy")) return cutMain(argc, argv);
         if (argc < 2) {
             std::fprintf(stderr, "usage: togeda-picture <video> [--frames <dir>] [--no-cuts] [--prints <file>] [--pin <s> <x> <y> <w> <h> <jpg>]...\n");
             return 1;

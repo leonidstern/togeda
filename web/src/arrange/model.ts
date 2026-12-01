@@ -673,7 +673,7 @@ export type Video = { id: string; name: string; size: number; dur: number; w: nu
    * A code picture (Leo 2026-11-29, recs 14-17 of the picture pins page): an animated SVG or an HTML page whose
    * text is in the project (`pictureCode`, ./codePicture.ts), so there's no file to link.
    */
-  code?: "svg" | "html";
+  code?: "svg" | "html" | "cut";
   /** A video linked from an address (rec 12): every computer downloads it from there once. */
   src?: string };
 /**

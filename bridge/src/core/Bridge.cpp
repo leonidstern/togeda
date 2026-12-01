@@ -827,6 +827,7 @@ void Bridge::onOpen(Connection::Ptr c) {
                    if (songs_) can.push_back("exportSave");   // the page's own exports straight into Bounced Files
                    if (songs_) can.push_back("songAlts");     // alternatives in a project's folder, Combine into One Project
                    if (songs_ && platform_.pictureCells) can.push_back("pictureRead");  // cuts, prints, guide (PictureRead.h)
+                   if (songs_) can.push_back("pictureProxy");  // songPicture {proxy}: Picture/Proxies (agent video rec 3)
                    if (songs_) can.push_back("exportMeasure");  // Measure Loudness made here, nothing written (rec 13)
                    if (songs_) can.push_back("analyze");        // beats, hits and levels of the project's files (rec 11)
                    if (songs_) can.push_back("linkedRead");     // an AAF's linked media from disk (rec 15)
@@ -2012,9 +2013,20 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         const fs::path folder = songs_->folder(project);
         json r = {{"t", "songPictured"}, {"req", req}};
         if (folder.empty() || !plainName(name)) return send(s, r), true;
-        const fs::path dir = folder / "Picture";
-        fs::path file = dir / name;
+        // {proxy: true}: the small copy `togeda cut` made in Picture/Proxies/<name's stem>.mp4 (agent video rec 3),
+        // none when there isn't one (the window then plays the file itself).
+        const bool proxy = msg.contains("proxy") && msg["proxy"].is_boolean() && msg["proxy"].get<bool>();
+        const fs::path dir = proxy ? folder / "Picture" / "Proxies" : folder / "Picture";
+        fs::path file = dir / (proxy ? fs::path(name).stem().string() + ".mp4" : name);
         std::error_code ec;
+        if (proxy) {
+            if (!directlyIn(dir, file) || !fs::is_regular_file(file, ec)) return send(s, r), true;
+            Offer o{randomHex(12), "picture", file.stem().string(), file};
+            offers_[o.token] = o;
+            r["token"] = o.token;
+            r["size"] = uint64_t(fs::file_size(file, ec));
+            return send(s, r), true;
+        }
         if (!directlyIn(dir, file)) {
             // A video the person picked in the app's panel (Add Video in the window, rec 7), wherever it is.
             auto it = picked_.find(project + "/" + name);
