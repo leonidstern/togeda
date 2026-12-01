@@ -27,6 +27,8 @@ use gpui::{
 use gpui_platform::application;
 use gpui_timeline::commands;
 use gpui_timeline::edit::{self, DragSpec, EditDoc, Hit, Plan, Zone};
+use gpui_timeline::picture::PictureEvent;
+use gpui_timeline::picture_mount as pm;
 use gpui_timeline::kit::{self, theme};
 use gpui_timeline::lanes::{self, Lanes};
 use gpui_timeline::panels::side::Kind as SideKind;
@@ -96,6 +98,8 @@ pub struct Overlay {
     pub launcher: Option<LauncherOv>,
     /// The automation lanes in view (lanes/).
     pub lanes: lanes::Frame,
+    /// The picture's cut marks, in beats (yellow lines in the ruler).
+    pub cuts: Vec<f64>,
 }
 
 /// A volume or pan knob held on a track header: the track, which knob, its value (0..1) and the pointer's y at the start.
@@ -216,6 +220,15 @@ struct Timeline {
     /// The picture window (View › Picture): the project's video in its Picture folder, under the playhead.
     picture: Option<Entity<gpui_timeline::picture::PictureView>>,
     picture_on: bool,
+    /// The picture file it plays (the 2-pop check opens its own reader on it) and its event subscription.
+    picture_path: Option<std::path::PathBuf>,
+    picture_sub: Option<Subscription>,
+    /// The song the picture's pins were last read from (pins are read again only when the doc changed).
+    picture_song: (usize, usize),
+    /// Counts 2-pop checks, so only the newest one's result shows.
+    pop_check: u64,
+    /// The head pop (seconds) the last check read: a moved pop checks again.
+    pop_at: Option<f64>,
 }
 
 impl Timeline {
@@ -276,23 +289,113 @@ impl Timeline {
             match gpui_timeline::picture_mount::find_picture(&folder, name.as_deref()) {
                 None => { self.picture_on = false; status("No picture in this project's Picture folder".into()); }
                 Some(path) => match togeda_video::open_native(&path) {
-                    Ok(src) => self.picture = Some(gpui_timeline::picture::mount(cx, src, at)),
+                    Ok(src) => {
+                        let pv = gpui_timeline::picture::mount(cx, src, at);
+                        self.picture_sub = Some(cx.subscribe(&pv, |this, _, ev: &PictureEvent, cx| this.on_picture(ev, cx)));
+                        self.picture = Some(pv);
+                        self.picture_path = Some(path);
+                        self.picture_song = (0, 0);
+                    }
                     Err(e) => { self.picture_on = false; status(format!("Can't open the picture: {e}")); }
                 },
             }
         }
+        // The 2-pop line each time the picture shows (pictureEdit.ts checks after Add Pops).
+        if self.picture_on { self.check_pop(cx); }
         cx.notify();
     }
-    /// Feeds the picture the clock and its pins (called each render while it shows).
-    fn feed_picture(&mut self, secs: f64, cx: &mut Context<Self>) {
+    /// Feeds the picture the clock, and its pins when the doc changed (called each render while it shows).
+    fn feed_picture(&mut self, cx: &mut Context<Self>) {
         let (Some(pv), Some(doc)) = (self.picture.clone(), self.doc.clone()) else { return };
         let playing = self.want_playing;
-        let pins = {
+        let (secs, pins) = {
             let d = doc.read(cx);
-            let info = pv.read(cx).model().info().clone();
-            gpui_timeline::picture_mount::pins_of(&d.editor().threads(), &info, d.song.tempo.as_ref().map_or(120.0, |_| self.data.project.bpm), pv.read(cx).model().offset)
+            let secs = pm::secs_of_beat(&d.song, self.view.playhead);
+            // The song (pins' frames) or the comments doc (pins themselves) changed.
+            let at = (Rc::as_ptr(&d.song) as usize, d.editor().comments.as_ref().map_or(0, |c| c.len_ops()));
+            let pins = (at != self.picture_song).then(|| {
+                self.picture_song = at;
+                let p = pv.read(cx);
+                (pm::pins_of(&d.song, &d.editor().threads(), p.model().info(), p.model().offset, &d.user), pm::head_pop_secs(&d.song))
+            });
+            (secs, pins)
         };
-        pv.update(cx, |p, cx| { p.set_position(secs, playing, cx); p.set_pins(pins, cx); });
+        let pop_moved = pins.as_ref().is_some_and(|(_, pop)| pop.is_some() && *pop != self.pop_at);
+        if pins.as_ref().is_some_and(|(_, pop)| pop.is_none()) { self.pop_at = None; self.pop_check += 1; } // no pop, no line (a check in flight is dropped); a pop put back checks again
+        pv.update(cx, |p, cx| {
+            p.set_position(secs, playing, cx);
+            if let Some((pins, pop)) = pins { p.set_pins(pins, cx); p.set_has_pops(pop.is_some(), cx); }
+        });
+        if pop_moved { self.check_pop(cx); } // the line never speaks for a pop that has moved
+    }
+    /// A pin placed, moved, or the 2-pop line clicked in the picture.
+    fn on_picture(&mut self, ev: &PictureEvent, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        match ev {
+            PictureEvent::AddPin { spot, body, secs } => {
+                // On the frame it was placed on (collab.ts commentOnPicture: the playhead when the pin went down).
+                let anchor = pm::pin_anchor(pm::beat_of_secs(&doc.read(cx).song, *secs) * project::PPQ, *spot);
+                doc.update(cx, |d, cx| {
+                    if d.edit.ed.add_comment(&anchor, body, &[], None).is_some() {
+                        d.edit.dirty = true;
+                        d.last_step = Some("Add Comment".into());
+                        d.changed(cx);
+                    }
+                });
+            }
+            PictureEvent::MovePin { id, spot } => {
+                doc.update(cx, |d, cx| {
+                    if d.edit.ed.move_spot(id, &pm::spot_json(*spot)) {
+                        d.edit.dirty = true;
+                        d.last_step = Some("Move Pin".into());
+                        d.changed(cx);
+                    }
+                });
+            }
+            PictureEvent::CheckPop => self.check_pop(cx),
+        }
+        self.refresh(cx);
+    }
+    /// Check 2-Pop Sync (pictureEdit.ts checkPops): reads the frames around the head pop on a reader of its own, off the
+    /// main thread, and gives the picture its line.
+    fn check_pop(&mut self, cx: &mut Context<Self>) {
+        let (Some(pv), Some(doc), Some(path)) = (self.picture.clone(), self.doc.clone(), self.picture_path.clone()) else { return };
+        let Some(pop) = pm::head_pop_secs(&doc.read(cx).song) else { return };
+        self.pop_at = Some(pop);
+        let into = pop - pv.read(cx).model().offset;
+        self.pop_check += 1;
+        let check = self.pop_check;
+        pv.update(cx, |p, cx| p.set_pop(None, cx)); // no old line while the new pop is read
+        let job = cx.background_spawn(async move {
+            match togeda_video::open_native(&path) {
+                Ok(mut src) => pm::check_pop(src.as_mut(), into),
+                Err(e) => pm::PopCheck { ok: false, text: format!("2-pop not checked: {e}") },
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let r = job.await;
+            let _ = this.update(cx, |t, cx| if t.pop_check == check { pv.update(cx, |p, cx| p.set_pop(Some(r), cx)) });
+        }).detach();
+    }
+    /// Option+Shift+. and , (pictureEdit.ts goToCut): the playhead to the next or previous cut mark, or to the
+    /// picture's first or last frame, as Pro Tools' Tab on a video track.
+    fn go_to_cut(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        if song.picture.video.is_none() { return; }
+        let info = self.picture.as_ref().map(|p| p.read(cx).model().info().clone());
+        let fps = info.as_ref().map(|i| i.fps).or_else(|| song.picture.rate.as_ref()?.get(0)?.as_f64()).unwrap_or(24.0);
+        let stops = pm::stops(&song, info.map(|i| i.duration), fps);
+        let now = pm::secs_of_beat(&song, self.view.playhead);
+        match pm::next_stop(&stops, now, forward) {
+            Some(t) => {
+                let beat = pm::beat_of_secs(&song, t);
+                self.relocate(beat);
+                self.show(beat); // stopped, the view doesn't follow the playhead
+            }
+            None => *self.shared.status.lock().unwrap() = format!("No cut mark {}", if forward { "after the playhead" } else { "before the playhead" }),
+        }
+        cx.notify();
     }
     fn toggle_launcher(&mut self, cx: &mut Context<Self>) {
         self.launcher_on = !self.launcher_on && self.doc.is_some();
@@ -478,8 +581,13 @@ impl Timeline {
             let _ = l.play_from(beat, sig);
         }
     }
-    fn spec(&self, d: &Drag) -> DragSpec {
+    fn spec(&self, d: &Drag, cx: &App) -> DragSpec {
         let ppb = self.view.ppb;
+        // With Snap on, an edge that comes within a few pixels of a cut mark lands on it (guide 04-picture.md Cut marks).
+        let marks = match (&self.doc, d.snap) {
+            (Some(doc), true) => { let song = &doc.read(cx).song; if song.picture.video.is_some() { cut_beats(song) } else { vec![] } }
+            _ => vec![],
+        };
         DragSpec {
             zone: d.hit.zone,
             ids: d.ids.clone(),
@@ -489,6 +597,8 @@ impl Timeline {
             raw_beats: (d.cur.0 - d.start.0) as f64 / ppb,
             raw_tracks: ((d.cur.1 - d.start.1) / TRACK_H).round() as isize,
             step: d.snap.then(|| edit::grid_step(ppb)),
+            marks,
+            mark_tol: edit::MARK_PX as f64 / ppb,
         }
     }
     /// After every change to the doc (the timeline's edits, a panel's, Undo): redraw from the model, send the app the
@@ -707,12 +817,78 @@ impl Timeline {
             d.moved |= (x - d.start.0).abs() > 3.0 || (y - d.start.1).abs() > 3.0;
         }
     }
+    /// The info bar's words for the pointer at (x, y) in the canvas: the drag in progress, else what is under it,
+    /// and where it is on the timeline.
+    fn hover(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        use gpui_timeline::info;
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        if let Some(d) = self.drag.as_ref().filter(|d| d.moved && !matches!(d.hit.zone, Zone::Body)) {
+            let p = edit::plan(&self.data.project, &self.spec(d));
+            info::drag(cx, &info::drag_words(&song, &p, d.ids.len(), d.copy && matches!(p, Plan::Move { .. })));
+            return;
+        }
+        let over = self.over_at(x, y, &song, cx);
+        info::canvas(cx, &info::words(&over, &song, true));
+        let pointer = (x >= self.view.lanes_x() && y >= 0.0).then(|| {
+            let beat = self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb;
+            let beat = edit::snap(beat.max(0.0), edit::grid_step(self.view.ppb));
+            song.tempo.as_ref().map(|m| format!("Pointer {}", gpui_timeline::timefmt::pos(m, beat * project::PPQ))).unwrap_or_default()
+        });
+        info::pointer(cx, &pointer.unwrap_or_default());
+    }
+    fn over_at(&self, x: f32, y: f32, song: &project::Song, cx: &mut Context<Self>) -> gpui_timeline::info::Over {
+        use gpui_timeline::info::Over;
+        if let Some((scene, row)) = self.launch_at(x, y, cx) {
+            let name = song.session.scenes.iter().position(|s| s.id == scene).map(|i| {
+                let s = &song.session.scenes[i];
+                if s.name.is_empty() { (i + 1).to_string() } else { s.name.clone() }
+            }).unwrap_or_default();
+            return Over::Said(match row {
+                None => format!("Scene {name}: click to launch it · drag onto the timeline to put its clips there"),
+                Some(r) => {
+                    let t = &self.data.project.tracks[r];
+                    match song.session.slots.get(&format!("{}/{scene}", t.id)).and_then(|id| song.session.clips.iter().find(|c| &c.id == id)) {
+                        Some(c) => format!("Clip “{}” in scene {name}: click to launch it · drag onto the timeline to put it there", c.name),
+                        None => format!("Empty slot on {}: click to stop the track's launched clip", t.name),
+                    }
+                }
+            });
+        }
+        if y < RULER_H {
+            if x < self.view.lanes_x() { return Over::Nothing; }
+            return Over::Ruler { tick: (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0) * project::PPQ };
+        }
+        let row = ((y - RULER_H + self.view.y_px) / TRACK_H).floor();
+        let Some(t) = (row >= 0.0).then(|| self.data.project.tracks.get(row as usize)).flatten() else { return Over::Nothing };
+        if x < HEADER_W {
+            let top = RULER_H + row * TRACK_H - self.view.y_px;
+            let (vol, pan) = draw::header_knobs(0.0, top);
+            let inside = |r: (f32, f32, f32, f32)| x >= r.0 && x < r.0 + r.2 + 40.0 && y >= r.1 && y < r.1 + r.3;
+            let knob = if inside(pan) { Some(true) } else if inside(vol) { Some(false) } else { None };
+            return Over::Header { name: t.name.clone(), knob };
+        }
+        let (ax, ay) = (x - self.view.lanes_x(), y - RULER_H);
+        let clip = edit::hit(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, self.view.ppb, TRACK_H);
+        let clip_over = |h: &Hit| {
+            let c = &self.data.project.tracks[h.track].clips[h.clip];
+            let sc = song.clips.iter().find(|x| x.id == h.id);
+            let (s, e) = sc.map_or((c.start_beats * project::PPQ, (c.start_beats + c.len_beats) * project::PPQ), |x| (x.span.s, x.end_tick));
+            Over::Clip { name: c.name.clone(), s, e, zone: h.zone, midi: t.midi }
+        };
+        if let Some(h) = clip.as_ref().filter(|h| h.zone != Zone::Body) { return clip_over(h); }
+        let (ox, oy, _, _) = self.area.get();
+        let env = lanes::Env { tl: &self.data.project, song, geo: lanes::Geo::new(self.view.x_beats, self.view.y_px, self.view.ppb, TRACK_H), header_w: self.view.lanes_x(), ruler_h: RULER_H, origin: (ox, oy) };
+        if let Some(w) = self.lanes.read(cx).words(&env, x, y) { return Over::Said(w); }
+        match clip { Some(h) => clip_over(&h), None => Over::Lane }
+    }
     fn mouse_up(&mut self, cx: &mut Context<Self>) {
+        gpui_timeline::info::drag(cx, "");
         let Some(d) = self.drag.take() else { return };
         if !d.moved || matches!(d.hit.zone, Zone::Body) || self.doc.is_none() {
             return;
         }
-        let p = edit::plan(&self.data.project, &self.spec(&d));
+        let p = edit::plan(&self.data.project, &self.spec(&d, cx));
         match p {
             Plan::Move { dbeats, dtracks } => {
                 let name = if d.copy { "Copy" } else { "Move" };
@@ -734,6 +910,7 @@ impl Timeline {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
             ov.mix = self.data.project.tracks.iter().map(|t| (t.id.clone(), (m.volume(&song, &t.id), m.pan(&song, &t.id)))).collect();
+            if song.picture.video.is_some() { ov.cuts = cut_beats(&song); }
         }
         self.launcher_ov(&mut ov, cx);
         // A launcher drag over the lanes: where its clips would land, one loop long each.
@@ -754,7 +931,7 @@ impl Timeline {
             ov.lanes = self.lanes.read(cx).frame(&env, first..first + ((ah / TRACK_H).ceil() as usize + 2));
         }
         if let Some(d) = self.drag.as_ref().filter(|d| d.moved && !matches!(d.hit.zone, Zone::Body)) {
-            let spec = self.spec(d);
+            let spec = self.spec(d, cx);
             let p = edit::plan(&self.data.project, &spec);
             ov.ghosts = edit::ghosts(&self.data.project, &spec, &p);
         }
@@ -798,6 +975,7 @@ impl Render for Timeline {
 
         let live = self.live();
         let status = self.shared.status.lock().unwrap().clone();
+        gpui_timeline::info::audio(cx, if live.is_some() { "Audio ready" } else if status.starts_with("Connecting") { "Starting audio…" } else { "No audio" });
         if live.is_some() {
             self.feed_mix(false, cx);
         }
@@ -823,7 +1001,7 @@ impl Render for Timeline {
             window.request_animation_frame();
         }
 
-        if self.picture_on { let secs = self.view.playhead * 60.0 / self.data.project.bpm.max(1.0); self.feed_picture(secs, cx); }
+        if self.picture_on { self.feed_picture(cx); }
         self.fit_launcher(cx);
         if self.launcher_on && live.is_none() { self.feed_mix(false, cx); } // the playhead for launches without the app
         if self.launcher_on && self.mix.read(cx).launcher.active() { window.request_animation_frame(); }
@@ -864,6 +1042,8 @@ impl Render for Timeline {
                 }
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &commands::NextCut, _, cx| { this.go_to_cut(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::PreviousCut, _, cx| { this.go_to_cut(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Split, _, cx| { this.split_at_playhead(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Selected automation points go first, then the selected clips.
@@ -910,7 +1090,7 @@ impl Render for Timeline {
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(status))
                     .when(self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()), |d| d.child(
                         div().id("picture").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
-                            .bg(theme::c(if self.picture_on { theme::ACCENT } else { theme::FILL_3 }))
+                            .bg(theme::c(if self.picture_on { theme::FILL_4 } else { theme::FILL_3 })) // a lit toggle is grey: blue is for the main action
                             .text_color(theme::c(if self.picture_on { theme::WHITE } else { theme::FG }))
                             .child("Picture")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_picture(cx))),
@@ -940,7 +1120,9 @@ impl Render for Timeline {
             })
             .child(
                 div()
+                    .id("timeline-area")
                     .flex_1()
+                    .on_hover(|over, _, cx| if !*over { gpui_timeline::info::canvas(cx, ""); gpui_timeline::info::pointer(cx, ""); })
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
@@ -1005,6 +1187,7 @@ impl Render for Timeline {
                             this.mouse_move(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, ev.modifiers.alt, !ev.modifiers.platform);
                             cx.notify();
                         }
+                        this.hover(lx, ly, cx);
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
                         this.launch_up(cx);
@@ -1069,6 +1252,11 @@ impl Render for Timeline {
     }
 }
 
+/// The picture's cut marks in beats of the timeline.
+fn cut_beats(song: &project::types::Song) -> Vec<f64> {
+    pm::cut_secs(song).into_iter().map(|t| pm::beat_of_secs(song, t)).collect()
+}
+
 /// A panel drawn once and kept: GPUI reuses its last drawing until the panel (or something it read) is notified, so
 /// a frame of playback redraws the timeline alone, not the browser list, the Chat and the device chain with it.
 /// A kept view takes its size from this style, not from its content: each panel fills the box the shell gives it.
@@ -1089,6 +1277,8 @@ struct Shell {
     in_session: bool,
     /// The piano roll: it takes the device chain's place while a MIDI clip is selected.
     roll: Option<Entity<RollView>>,
+    /// The info bar along the window's bottom edge.
+    info: Entity<gpui_timeline::info::InfoBar>,
 }
 
 impl Shell {
@@ -1101,7 +1291,8 @@ impl Shell {
         });
         let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
         timeline.update(cx, |t, _| t.in_shell = true);
-        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll }
+        let info = cx.new(|cx| gpui_timeline::info::InfoBar::new(doc.clone(), cx));
+        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, info }
     }
     /// Tab: the Session View in the timeline's place, and back.
     fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1119,6 +1310,7 @@ impl Shell {
         }
         let view = self.session.clone().unwrap();
         self.in_session = !self.in_session;
+        gpui_timeline::info::session(cx, self.in_session);
         let f = if self.in_session { view.read(cx).focus_handle().clone() } else { self.timeline.read(cx).focus.clone() };
         window.focus(&f, cx);
         cx.notify();
@@ -1128,7 +1320,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some((browser, devices, side)) = self.panels.clone() else {
-            return div().size_full().child(self.timeline.clone());
+            return div().size_full().flex().flex_col().child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone());
         };
         // The timeline isn't drawn while the Session View shows: feed the mix its transport and meters from here.
         let main: gpui::AnyView = match (&self.session, self.in_session) {
@@ -1153,8 +1345,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| this.timeline.update(cx, |t, cx| t.undo(false, cx))))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| this.timeline.update(cx, |t, cx| t.undo(true, cx))))
             .flex()
+            .flex_col()
             .bg(theme::c(theme::PAGE))
-            .child(
+            .child(div().flex_1().min_h_0().flex().child(
                 // The sidebar runs the window's height, as Finder's and Mail's: its top strip, level with the toolbar,
                 // holds the window buttons and moves the window.
                 div()
@@ -1189,7 +1382,8 @@ impl Render for Shell {
                         None => div().flex_none().h(px(gpui_timeline::panels::devices::HEIGHT)).child(devices.cached(kept())),
                     }),
             )
-            .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side.cached(kept())))
+            .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side.cached(kept()))))
+            .child(self.info.clone())
     }
 }
 
@@ -1432,6 +1626,7 @@ fn main() -> anyhow::Result<()> {
             },
             move |window, cx| {
                 kit::init(cx);
+                gpui_timeline::info::Info::init(cx);
                 commands::init(cx);
                 #[cfg(feature = "native")]
                 native_menus::set_editor_menus(cx, std::sync::Arc::new(commands::menus));
@@ -1486,6 +1681,11 @@ fn main() -> anyhow::Result<()> {
                         launcher_on: gpui_timeline::prefs::get_bool("launcher").unwrap_or(false),
                         picture: None,
                         picture_on: false,
+                        picture_path: None,
+                        picture_sub: None,
+                        picture_song: (0, 0),
+                        pop_check: 0,
+                        pop_at: None,
                         launch_first: 0,
                         launch_drag: None,
                         lanes,

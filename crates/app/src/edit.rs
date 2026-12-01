@@ -103,6 +103,17 @@ pub struct DragSpec {
     pub raw_beats: f64,
     pub raw_tracks: isize,
     pub step: Option<f64>,
+    /// Marks an edge snaps to when it comes within `mark_tol` beats (the picture's cut marks, with Snap on).
+    pub marks: Vec<f64>,
+    pub mark_tol: f64,
+}
+
+/// How near a cut mark, in pixels, a dragged edge snaps to it.
+pub const MARK_PX: f32 = 8.0;
+
+/// The nearest mark within `tol` of `beat`.
+pub fn near_mark(beat: f64, marks: &[f64], tol: f64) -> Option<f64> {
+    marks.iter().copied().filter(|m| (m - beat).abs() <= tol).min_by(|a, b| (a - beat).abs().total_cmp(&(b - beat).abs()))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -114,8 +125,26 @@ pub enum Plan {
 
 pub fn plan(tl: &Project, d: &DragSpec) -> Plan {
     match d.zone {
-        Zone::EdgeL | Zone::EdgeR => Plan::Trim { left: d.zone == Zone::EdgeL, edge: plan_trim(d.grab_start, d.grab_len, d.zone, d.raw_beats, d.step) },
-        _ => { let (dbeats, dtracks) = plan_move(tl, &d.ids, d.grab_start, d.raw_beats, d.raw_tracks, d.step); Plan::Move { dbeats, dtracks } }
+        Zone::EdgeL | Zone::EdgeR => {
+            let left = d.zone == Zone::EdgeL;
+            let raw = if left { d.grab_start } else { d.grab_start + d.grab_len } + d.raw_beats;
+            let edge = match near_mark(raw, &d.marks, d.mark_tol) {
+                // The trim's own limits still hold (plan_trim with the mark as the pointer).
+                Some(m) => plan_trim(d.grab_start, d.grab_len, d.zone, m - (raw - d.raw_beats), None),
+                None => plan_trim(d.grab_start, d.grab_len, d.zone, d.raw_beats, d.step),
+            };
+            Plan::Trim { left, edge }
+        }
+        _ => {
+            // The grabbed clip's start or end on a cut mark wins over the grid.
+            let (s0, e0) = (d.grab_start + d.raw_beats, d.grab_start + d.grab_len + d.raw_beats);
+            let to = near_mark(s0, &d.marks, d.mark_tol).map(|m| m - d.grab_start).or_else(|| near_mark(e0, &d.marks, d.mark_tol).map(|m| m - d.grab_start - d.grab_len));
+            let (dbeats, dtracks) = match to {
+                Some(raw) => plan_move(tl, &d.ids, d.grab_start, raw, d.raw_tracks, None),
+                None => plan_move(tl, &d.ids, d.grab_start, d.raw_beats, d.raw_tracks, d.step),
+            };
+            Plan::Move { dbeats, dtracks }
+        }
     }
 }
 
@@ -420,7 +449,7 @@ mod tests {
     fn a_drag_of_everything_is_cheap() {
         let t = project::synthetic(100, 50);
         let ids: Vec<String> = t.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
-        let d = DragSpec { zone: Zone::Name, ids, grab_id: "c0-0".into(), grab_start: t.tracks[0].clips[0].start_beats, grab_len: 4.0, raw_beats: 3.2, raw_tracks: 0, step: Some(1.0) };
+        let d = DragSpec { zone: Zone::Name, ids, grab_id: "c0-0".into(), grab_start: t.tracks[0].clips[0].start_beats, grab_len: 4.0, raw_beats: 3.2, raw_tracks: 0, step: Some(1.0), marks: vec![], mark_tol: 0.0 };
         let t0 = std::time::Instant::now();
         let p = plan(&t, &d);
         let g = ghosts(&t, &d, &p);
@@ -490,9 +519,25 @@ mod tests {
     }
 
     #[test]
+    fn edges_snap_to_cut_marks_before_the_grid() {
+        let tl = Project { name: String::new(), bpm: 120.0, tracks: vec![] };
+        let mut d = DragSpec { zone: Zone::Name, ids: vec![], grab_id: "c".into(), grab_start: 4.0, grab_len: 2.0, raw_beats: 1.3, raw_tracks: 0, step: Some(1.0), marks: vec![5.4, 20.0], mark_tol: 0.25 };
+        // Move: the start lands at 5.3, next to the cut at 5.4, so it goes there (not to the grid's 5).
+        assert_eq!(near_mark(5.3, &d.marks, d.mark_tol), Some(5.4));
+        d.ids = vec![];
+        // Trim the right edge from 6 to 5.5: the cut at 5.4 takes it.
+        d.zone = Zone::EdgeR;
+        d.raw_beats = -0.5;
+        assert_eq!(plan(&tl, &d), Plan::Trim { left: false, edge: 5.4 });
+        // Far from any cut, the grid as before.
+        d.raw_beats = 3.2;
+        assert_eq!(plan(&tl, &d), Plan::Trim { left: false, edge: 9.0 });
+    }
+
+    #[test]
     fn plans_and_ghosts() {
         let t = tl();
-        let mut d = DragSpec { zone: Zone::Name, ids: vec!["a1".into(), "b1".into()], grab_id: "a1".into(), grab_start: 0.0, grab_len: 8.0, raw_beats: 2.4, raw_tracks: 0, step: Some(1.0) };
+        let mut d = DragSpec { zone: Zone::Name, ids: vec!["a1".into(), "b1".into()], grab_id: "a1".into(), grab_start: 0.0, grab_len: 8.0, raw_beats: 2.4, raw_tracks: 0, step: Some(1.0), marks: vec![], mark_tol: 0.0 };
         let p = plan(&t, &d);
         assert_eq!(p, Plan::Move { dbeats: 2.0, dtracks: 0 });
         assert_eq!(ghosts(&t, &d, &p), vec![(0, 2.0, 8.0), (1, 4.0, 4.0)]);
