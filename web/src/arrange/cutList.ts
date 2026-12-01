@@ -280,7 +280,7 @@ export function parseCut(text: string): { list: CutList } | { error: string } {
       env[k] = { rate: e.rate, v: e.v as number[] };
     }
   }
-  for (const [i, l] of layers.entries()) for (const f of l.follow ?? []) if (!env?.[f.by]) return { error: `layer ${i + 1}: follows ${f.by}, which isn't in env (togeda cut … follow makes it from the mix)` };
+  for (const [i, l] of layers.entries()) for (const f of l.follow ?? []) if (!env?.[f.by]) return { error: `layer ${i + 1}: follows ${f.by}, which isn't in env (togeda video … env --mix makes it from the mix)` };
   if (layers[0]?.matte) return { error: "layer 1: a matte uses the layer before it, and there's none" };
   return { list: clean({ w: w - (w % 2), h: h - (h % 2), fps, shots, layers, env }) };
 }
