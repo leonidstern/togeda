@@ -179,6 +179,7 @@ pub fn run() -> anyhow::Result<()> {
                         launch_first: 0,
                         launch_drag: None,
                         range_drag: None,
+                        takes_shown: HashSet::new(),
                         clipboard: Default::default(),
                         play_from: None,
                         ctx_menu: None,
