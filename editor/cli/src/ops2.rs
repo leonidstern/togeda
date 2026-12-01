@@ -1,0 +1,477 @@
+//! More commands from `togeda.ts`, model work only: comments, mixing and routing. Same words as the Node CLI.
+use crate::args::Args;
+use crate::json::*;
+use crate::ops::{Op, Out};
+use crate::project::Open;
+use crate::util::*;
+use crate::view::*;
+use anyhow::{anyhow, bail, Result};
+use serde_json::{json, Value};
+use togeda_project::edit::{auto::{auto_clamp, AutoPut}, notes::NotePut, ClipFields, SEND_OFF_DB};
+use togeda_project::tempo::PPQ;
+
+fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
+fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
+/// `by(a, o)`: --by, --agent, else the run's agent.
+fn by(a: &Args, o: &Open) -> String { a.str("by").or_else(|| a.str("agent")).unwrap_or_else(|| o.agent.clone()) }
+fn letter(i: usize) -> char { (b'A' + i as u8) as char }
+fn names_of(o: &Open, ids: &[String]) -> Vec<String> { let s = song(o); ids.iter().map(|i| track_by_id(&s, i).map_or("undefined".to_string(), |t| t.name.clone())).collect() }
+fn track_list(o: &Open, list: &str) -> Result<Vec<String>> { list.split(',').map(|x| find_track(&song(o), x.trim()).map(|t| t.id.clone())).collect() }
+
+pub const OPS2: &[Op] = &[
+    Op { name: "return", usage: "return <project>", write: true, help: "a new return track (up to 4)", run: return_op },
+    Op { name: "comment", usage: "comment <project> <words> [--track <track>] [--at <bar>] [--to <bar>] [--notes <#clip>[:id,id]] [--fx <n> --track <track>] [--spot x,y[,w,h] --at <bar>] [--suggest]", write: true,
+        help: "a comment from the agent: on a track's bars, a moment, the whole project, some notes of a MIDI clip (--notes), a plug-in (--fx) or a spot on the picture's frame (--spot, parts of the frame from its top left); --suggest: a change you propose there, which the person can tap Do It on", run: comment },
+    Op { name: "reply", usage: "reply <project> <comment id> <words> [--done] [--progress <what you're on>] [--choice <A> [--hint <why>] --choice <B> … --recommend A]", write: true,
+        help: "an answer in a comment's thread, under the agent's name: --done resolves it; --progress shows what you're on until you answer; --choice asks with 2-6 choices to tap", run: reply },
+    Op { name: "gain", usage: "gain <project> <#clip…> <dB>", write: true, help: "clip gain", run: gain },
+    Op { name: "send", usage: "send <project> <track> [<return> <dB>|off] [--pre]", write: true,
+        help: "a track's sends to the returns (A-D, by letter, number or name): list (no return), set one's level in dB (pre-fader with --pre), or off", run: send },
+    Op { name: "route", usage: "route <project> <track> [--output <track|group|return|main>]", write: true,
+        help: "a track's Output (Pro Tools' word): where it plays into, a group, another track, a return, or Main; no flag says where it plays now", run: route },
+    Op { name: "group", usage: "group <project> <name> <track,track…> | group <project> --ungroup <group>", write: true,
+        help: "a group track (Logic's summing stack, Cmd+G): the tracks play into it, nested under it; --ungroup puts them back where it was", run: group },
+    Op { name: "vca", usage: "vca <project> <name> <track,track…>", write: true,
+        help: "a VCA (fader only): its volume moves the tracks' faders together, their balance kept; set it with `mix <project> <vca> --volume`", run: vca },
+    Op { name: "mix-group", usage: "mix-group <project> <name> <track,track…> | mix-group <project> --delete <name>", write: true,
+        help: "a mix group (Pro Tools): volume (relative), mute, solo and selection linked, not pan or Output", run: mix_group },
+    Op { name: "midi-track", usage: "midi-track <project> <name> [--after <track>] [--role drums|bass|chords|lead|pad|none]", write: true,
+        help: "a new MIDI track (notes play a test tone for now); its role from --role, else from its name", run: midi_track },
+    Op { name: "midi", usage: "midi <project> <track> --at <bar> [--bars n] [--notes json | --file notes.json] [--name n] [--loop beats]", write: true,
+        help: "a MIDI clip with notes (pitch C3 = middle C, at and length in beats from its start); --loop repeats its first beats to its end", run: midi },
+    Op { name: "notes", usage: "notes <project> <#clip> [--ids id,id] [--add json | --file notes.json] [--remove id,id] [--clear]", write: true,
+        help: "a MIDI clip's notes: read (no flags; --ids: only those, as a comment on notes names them), add, remove or replace (--clear --add)", run: notes },
+    Op { name: "auto", usage: "auto <project> <track|main> [vol|pan|<plug-in>/<parameter>] [<bar>=<value>[!]…] [--clear] [--from <bar> --to <bar>] [--shape duck|ramp|sine|triangle|saw|square --from <bar> --to <bar> [--every 1/4] [--low v --high v | --depth v] [--start v --end v]]", write: true,
+        help: "automation: volume (dB), pan (-1..1) or any plug-in parameter (0..1, as \"Pro-Q 3/Gain\" or \"1/gain\"): list, put points (5=-6 9.3=0; 5=-6! holds it until the next point, which jumps), clear all or a range; no lane lists the track's lanes; --shape draws a duck (sidechain pump), a ramp (a riser, a filter opening) or an LFO over a range", run: auto },
+    Op { name: "warp", usage: "warp <project> <#clip…> on|off [--bpm <its tempo>] [--mode complex|repitch|beats] [--transpose st] [--formants]", write: true,
+        help: "Warp on a clip (it follows the project's tempo from its own --bpm), its mode and transpose", run: warp },
+];
+
+fn return_op(o: &mut Open, _: &Args) -> Result<Out> { o.ed.add_return("Return"); t("return added") }
+
+fn gain(o: &mut Open, a: &Args) -> Result<Out> {
+    let mut pos = a.pos.clone();
+    let last = pos.pop();
+    let db = num_of(last.as_deref().unwrap_or("undefined"), "dB")?;
+    for p in &pos {
+        let id = find_clip(&song(o), p.strip_prefix('#').unwrap_or(p))?.id.clone();
+        o.ed.set_clip(&id, ClipFields { gain_db: Some(db), ..Default::default() });
+    }
+    t(format!("{} clip(s) at {} dB", pos.len(), num(db)))
+}
+
+fn send(o: &mut Open, a: &Args) -> Result<Out> {
+    let (tname, rref, level) = (a.pos.first(), a.pos.get(1), a.pos.get(2));
+    let sg = song(o);
+    let tr = find_track(&sg, tname.map_or("", |x| x))?.clone();
+    let rets: Vec<_> = sg.returns.clone();
+    drop(sg);
+    let show = |o: &Open| -> String {
+        let sg = song(o);
+        let tr = track_by_id(&sg, &tr.id).unwrap();
+        let l: Vec<String> = rets.iter().enumerate().map(|(i, r)| {
+            let on = match tr.sends.get(&r.id) { Some(v) if v.0 > SEND_OFF_DB => format!("{} dB{}", num(v.0), if v.1 { " pre" } else { "" }), _ => "off".into() };
+            format!("{} {}: {on}", letter(i), r.name)
+        }).collect();
+        if l.is_empty() { "no returns (togeda return <project>)".into() } else { l.join("\n") }
+    };
+    let Some(rref) = rref else { o.read_only = true; return t(show(o)); };
+    let one = |s: &str| s.chars().count() == 1;
+    let ri: Option<usize> = if one(rref) && rref.chars().all(|c| matches!(c, 'A'..='D' | 'a'..='d')) { Some((rref.to_ascii_uppercase().as_bytes()[0] - b'A') as usize) }
+        else if one(rref) && rref.chars().all(|c| c.is_ascii_digit()) { (rref.parse::<usize>().unwrap()).checked_sub(1) }
+        else { rets.iter().position(|r| r.name.to_lowercase() == rref.to_lowercase()) };
+    let Some(r) = ri.and_then(|i| rets.get(i)) else {
+        bail!("no return {rref}; there are: {}", if rets.is_empty() { "none (togeda return <project>)".to_string() } else { rets.iter().enumerate().map(|(i, x)| format!("{} {}", letter(i), x.name)).collect::<Vec<_>>().join(", ") });
+    };
+    let Some(level) = level else { bail!("send: a level in dB, or off") };
+    if level == "off" { o.ed.set_send(&tr.id, &r.id, f64::NEG_INFINITY, false); }
+    else { o.ed.set_send(&tr.id, &r.id, num_of(level, "dB")?, a.has("pre")); }
+    t(show(o))
+}
+
+fn route(o: &mut Open, a: &Args) -> Result<Out> {
+    let sg = song(o);
+    let tr = find_track(&sg, a.pos.first().map_or("", |x| x))?.clone();
+    let where_ = |o: &Open, id: &str| -> String {
+        let sg = song(o);
+        let x = track_by_id(&sg, id).unwrap();
+        let to = x.out.as_deref().and_then(|out| sg.tracks.iter().chain(sg.returns.iter()).find(|y| y.id == out));
+        to.map_or("Main".into(), |y| y.name.clone())
+    };
+    drop(sg);
+    let Some(want) = a.str("output") else { o.read_only = true; return t(format!("{} → {}", tr.name, where_(o, &tr.id))); };
+    let to = if want.to_lowercase() == "main" { None } else { Some(find_track(&song(o), &want)?.id.clone()) };
+    if to.as_deref() == Some(tr.id.as_str()) { bail!("{} can't play into itself", tr.name); }
+    if tr.kind != "audio" { bail!("{} has no Output to set", tr.name); }
+    o.ed.set_audio_to(&tr.id, to.as_deref());
+    t(format!("{} → {}", tr.name, where_(o, &tr.id)))
+}
+
+fn group(o: &mut Open, a: &Args) -> Result<Out> {
+    if let Some(u) = a.str("ungroup") {
+        let g = find_track(&song(o), &u)?.clone();
+        if !g.group { bail!("{} isn't a group track", g.name); }
+        o.ed.ungroup(&g.id);
+        return t(format!("{} ungrouped", g.name));
+    }
+    let (Some(name), Some(list)) = (a.pos.first(), a.pos.get(1)) else { bail!("group <project> <name> <track,track…>") };
+    let ids = track_list(o, list)?;
+    let Some(_) = o.ed.group_tracks(&ids, name, false) else { bail!("couldn't group them (VCAs and returns can't be grouped; groups nest at most a few levels deep)") };
+    let sg = song(o);
+    t(format!("group {name}: {}", sg.tracks.iter().filter(|x| ids.contains(&x.id)).map(|x| x.name.clone()).collect::<Vec<_>>().join(", ")))
+}
+
+fn vca(o: &mut Open, a: &Args) -> Result<Out> {
+    let (Some(name), Some(list)) = (a.pos.first(), a.pos.get(1)) else { bail!("vca <project> <name> <track,track…>") };
+    let ids = track_list(o, list)?;
+    let Some(id) = o.ed.add_vca(&ids, name) else { bail!("couldn't make it (VCAs follow audio, MIDI and group tracks, not returns or other VCAs)") };
+    let sg = song(o);
+    let members: Vec<String> = sg.tracks.iter().filter(|x| x.vca_of.as_deref() == Some(id.as_str())).map(|x| x.id.clone()).collect();
+    t(format!("VCA {name} over {}", names_of(o, &members).join(", ")))
+}
+
+fn mix_group(o: &mut Open, a: &Args) -> Result<Out> {
+    if let Some(d) = a.str("delete") {
+        let sg = song(o);
+        let Some(g) = sg.mix_groups.iter().find(|x| x.name == d).cloned() else {
+            bail!("no mix group \"{d}\": {}", if sg.mix_groups.is_empty() { "none".to_string() } else { sg.mix_groups.iter().map(|x| x.name.clone()).collect::<Vec<_>>().join(", ") });
+        };
+        drop(sg);
+        o.ed.delete_mix_group(&g.id);
+        return t(format!("mix group {} deleted (its tracks stay)", g.name));
+    }
+    let (Some(name), Some(list)) = (a.pos.first(), a.pos.get(1)) else { bail!("mix-group <project> <name> <track,track…>") };
+    let ids = track_list(o, list)?;
+    let Some(id) = o.ed.add_mix_group(&ids, name) else { bail!("no tracks") };
+    let sg = song(o);
+    let members: Vec<String> = sg.tracks.iter().filter(|x| x.mix.as_deref() == Some(id.as_str())).map(|x| x.id.clone()).collect();
+    t(format!("mix group {name}: {}", names_of(o, &members).join(", ")))
+}
+
+// ---------- comments ----------
+
+fn comment(o: &mut Open, a: &Args) -> Result<Out> {
+    let words = a.pos.join(" ");
+    let sg = song(o);
+    let anchor: Value = if let Some(n) = a.str("notes") {
+        let (rf, list) = match n.split_once(':') { Some((r, l)) => (r.to_string(), Some(l.to_string())), None => (n.clone(), None) };
+        let c = find_clip(&sg, rf.strip_prefix('#').unwrap_or(&rf))?;
+        let Some(notes) = &c.notes else { bail!("comment --notes: #{} isn't a MIDI clip", c.id) };
+        let ids: Vec<String> = match list.as_deref().filter(|l| !l.is_empty()) { Some(l) => l.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect(), None => notes.iter().map(|n| n.id.clone()).collect() };
+        let gone: Vec<&String> = ids.iter().filter(|id| !notes.iter().any(|n| &n.id == *id)).collect();
+        if ids.is_empty() || !gone.is_empty() {
+            bail!("comment --notes: {} (togeda notes lists them)", if ids.is_empty() { format!("#{} has no notes", c.id) } else { format!("no note {} in #{}", gone.iter().map(|x| x.as_str()).collect::<Vec<_>>().join(", "), c.id) });
+        }
+        json!({"k": "clip", "clip": c.id, "dt": 0, "dl": null, "piece": {"k": "notes", "ids": ids}})
+    } else if let Some(fx) = a.str("fx") {
+        let Some(tr) = a.str("track") else { bail!("comment --fx <n>: and --track, whose plug-in") };
+        let t = if tr.to_lowercase() == "main" { sg.main.clone().ok_or_else(|| anyhow!("no Main"))? } else { find_track(&sg, &tr)?.clone() };
+        let i = num_of(&fx, "fx")?;
+        let f = if i >= 1.0 && i.fract() == 0.0 { t.fx.get(i as usize - 1) } else { None };
+        let Some(f) = f else { bail!("comment --fx: {} has no plug-in {fx} (togeda fx lists them)", t.name) };
+        let s = match a.str("at") { Some(x) => tick(&sg, &x)?, None => 0.0 };
+        json!({"k": "time", "s": s, "e": null, "track": t.id, "piece": {"k": "fx", "slot": f.key, "name": f.name}})
+    } else if let Some(sp) = a.str("spot") {
+        let n: Vec<f64> = sp.split(',').map(js_number).collect();
+        if sg.picture.video.is_none() { bail!("comment --spot: the project has no picture"); }
+        if !(n.len() == 2 || n.len() == 4) || n.iter().any(|x| !(*x >= 0.0 && *x <= 1.0)) || (n.len() == 4 && (n[0] + n[2] > 1.0 || n[1] + n[3] > 1.0)) {
+            bail!("comment --spot x,y or x,y,w,h: parts of the picture from its top left, 0 to 1");
+        }
+        let Some(at) = a.str("at") else { bail!("comment --spot: and --at <bar>, the frame it's on") };
+        json!({"k": "time", "s": tick(&sg, &at)?, "e": null, "track": null, "piece": {"k": "spot", "x": n[0], "y": n[1], "w": n.get(2).copied().unwrap_or(0.0), "h": n.get(3).copied().unwrap_or(0.0)}})
+    } else if let Some(at) = a.str("at") {
+        let e = match a.str("to") { Some(x) => json!(tick(&sg, &x)?), None => Value::Null };
+        let tr = match a.str("track") { Some(x) => json!(find_track(&sg, &x)?.id), None => Value::Null };
+        json!({"k": "time", "s": tick(&sg, &at)?, "e": e, "track": tr})
+    } else { json!({"k": "song"}) };
+    drop(sg);
+    let by = by(a, o);
+    let id = o.ed.agent_comment(&by, &words, &anchor, a.has("suggest"))?;
+    o.comments_changed = true;
+    t(format!("comment {id}"))
+}
+
+fn reply(o: &mut Open, a: &Args) -> Result<Out> {
+    let (id, words) = (a.pos.first().cloned().unwrap_or_else(|| "undefined".into()), a.pos.iter().skip(1).cloned().collect::<Vec<_>>());
+    let by = by(a, o);
+    if let Some(Some(p)) = a.flags.get("progress") {
+        let r = o.ed.agent_progress(&by, &id, p)?;
+        o.comments_changed = true;
+        return t(r);
+    }
+    if a.flags.get("progress").is_some() { /* a bare --progress is `true`, not a string: falls through as in JS */ }
+    let mut choices: Vec<(String, Option<String>)> = vec![];
+    for (k, v) in &a.order {
+        match (k.as_str(), v) {
+            ("choice", Some(v)) => choices.push((v.clone(), None)),
+            ("hint", Some(v)) => if let Some(l) = choices.last_mut() { l.1 = Some(v.clone()); },
+            _ => {}
+        }
+    }
+    let rec = a.flags.get("recommend").and_then(|v| v.clone()).map(|r| r.trim().to_string()).unwrap_or_default();
+    let recommend: Option<i64> = if rec.is_empty() { None } else if rec.len() == 1 && rec.chars().all(|c| matches!(c, 'A'..='F' | 'a'..='f')) { Some((rec.to_ascii_uppercase().as_bytes()[0] - b'A') as i64) } else { Some(choices.iter().position(|c| c.0 == rec).map_or(-1, |i| i as i64)) };
+    if let Some(r) = recommend { if r < 0 || r as usize >= choices.len() { bail!("reply: --recommend {rec} isn't one of the choices"); } }
+    let tail = ["done", "resolve"].iter().filter_map(|k| a.flags.get(*k).and_then(|v| v.clone())).next().unwrap_or_default();
+    let said = words.iter().cloned().chain(std::iter::once(tail)).filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ");
+    let r = o.ed.agent_reply(&by, &id, &said, a.has("done") || a.has("resolve"), &choices, recommend.map(|r| r as usize))?;
+    o.comments_changed = true;
+    t(r)
+}
+
+// ---------- MIDI ----------
+
+const DRUMS: &[(&str, i64)] = &[("kick", 36), ("kick 2", 35), ("rim", 37), ("snare", 38), ("clap", 39), ("snare 2", 40), ("tom 3", 43), ("floor tom", 41), ("hat", 42), ("closed hat", 42), ("pedal hat", 44),
+    ("tom 2", 47), ("open hat", 46), ("tom 1", 50), ("high tom", 50), ("mid tom", 47), ("low tom", 45), ("crash", 49), ("ride", 51), ("china", 52), ("ride bell", 53), ("tambourine", 54),
+    ("splash", 55), ("cowbell", 56), ("crash 2", 57), ("shaker", 70), ("conga high", 62), ("conga low", 64)];
+fn drum_name(p: i64) -> Option<&'static str> {
+    Some(match p { 35 => "kick 2", 36 => "kick", 37 => "rim", 38 => "snare", 39 => "clap", 40 => "snare 2", 41 => "floor tom", 42 => "hat", 43 => "tom 3", 44 => "pedal hat", 45 => "low tom", 46 => "open hat", 47 => "tom 2", 48 => "tom 2b",
+        49 => "crash", 50 => "tom 1", 51 => "ride", 52 => "china", 53 => "ride bell", 54 => "tambourine", 55 => "splash", 56 => "cowbell", 57 => "crash 2", 62 => "conga high", 64 => "conga low", 70 => "shaker", _ => return None })
+}
+const SHOWN: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+fn pitch_name(p: i64) -> String { format!("{}{}", SHOWN[p.rem_euclid(12) as usize], p.div_euclid(12) - 2) }
+
+/// midiOps.ts pitchOf: a name ("C3", "F#2", "Bb1"), a drum's name, or 0-127.
+fn pitch_of(v: &Value) -> Option<i64> {
+    match v {
+        Value::Number(n) => n.as_f64().filter(|f| f.fract() == 0.0 && (0.0..=127.0).contains(f)).map(|f| f as i64),
+        Value::String(s) => {
+            let key = s.trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+            if let Some((_, d)) = DRUMS.iter().find(|(k, _)| *k == key) { return Some(*d); }
+            let b: Vec<char> = s.trim().chars().collect();
+            let mut i = 0;
+            if b.is_empty() || !matches!(b[0], 'A'..='G' | 'a'..='g') {
+                return if !s.trim().is_empty() && s.trim().chars().all(|c| c.is_ascii_digit()) { pitch_of(&Value::from(s.trim().parse::<f64>().ok()?)) } else { None };
+            }
+            let base = match b[0].to_ascii_uppercase() { 'C' => 0, 'D' => 2, 'E' => 4, 'F' => 5, 'G' => 7, 'A' => 9, _ => 11 };
+            i += 1;
+            let acc = match b.get(i) { Some('#' | '♯') => { i += 1; 1 } Some('b' | '♭') => { i += 1; -1 } _ => 0 };
+            let rest: String = b[i..].iter().collect();
+            let oct: i64 = rest.parse().ok().filter(|_| !rest.is_empty() && rest.chars().enumerate().all(|(k, c)| c.is_ascii_digit() || (k == 0 && c == '-')))?;
+            let p = base + acc + (oct + 2) * 12;
+            (0..=127).contains(&p).then_some(p)
+        }
+        _ => None,
+    }
+}
+fn js_str(v: &Value) -> String { match v { Value::Null => "null".into(), Value::String(s) => s.clone(), Value::Number(n) => num(n.as_f64().unwrap_or(0.0)), x => x.to_string() } }
+fn jnum(v: &Value, k: &str) -> Option<f64> { v.get(k).and_then(Value::as_f64) }
+
+const PLAYS: &[(&str, Option<&str>, Option<(f64, f64)>)] = &[("all", None, None), ("first", Some("first"), None), ("later", Some("later"), None), ("1of2", None, Some((2.0, 1.0))), ("2of2", None, Some((2.0, 2.0))),
+    ("1of4", None, Some((4.0, 1.0))), ("4of4", None, Some((4.0, 8.0))), ("3of4", None, Some((4.0, 7.0)))];
+
+/// midiOps.ts toNote: a note from the agent's words, in the clip's source ticks.
+fn to_note(n: &Value, i: usize, o_ticks: f64) -> Result<NotePut> {
+    let k = i + 1;
+    let p = pitch_of(n.get("pitch").unwrap_or(&Value::Null)).ok_or_else(|| anyhow!("note {k}: \"{}\" isn't a pitch (C3 is middle C, or 0-127)", n.get("pitch").map_or("undefined".into(), js_str)))?;
+    let at = jnum(n, "at").filter(|x| x.is_finite() && *x >= 0.0).ok_or_else(|| anyhow!("note {k}: at {} (beats from the clip's start, 0 or more)", n.get("at").map_or("undefined".into(), js_str)))?;
+    let len = jnum(n, "length").filter(|x| x.is_finite() && *x > 0.0).ok_or_else(|| anyhow!("note {k}: length {} (beats, more than 0)", n.get("length").map_or("undefined".into(), js_str)))?;
+    let v = match n.get("velocity") { None | Some(Value::Null) => 100.0, Some(x) => x.as_f64().unwrap_or(f64::NAN) };
+    if !v.is_finite() || v < 1.0 || v > 127.0 { bail!("note {k}: velocity {} (1-127)", n.get("velocity").map_or("100".into(), js_str)); }
+    let chance = jnum(n, "chance");
+    if n.get("chance").is_some() && !chance.is_some_and(|c| (0.0..=1.0).contains(&c)) { bail!("note {k}: chance {} (0-1)", js_str(&n["chance"])); }
+    let range = jnum(n, "range");
+    if n.get("range").is_some() && !range.is_some_and(|c| (0.0..=126.0).contains(&c)) { bail!("note {k}: range {} (0-126)", js_str(&n["range"])); }
+    let repeats = jnum(n, "repeats");
+    if n.get("repeats").is_some() && !repeats.is_some_and(|c| c.fract() == 0.0 && (1.0..=16.0).contains(&c)) { bail!("note {k}: repeats {} (1-16)", js_str(&n["repeats"])); }
+    let curve = jnum(n, "curve");
+    if n.get("curve").is_some() && !curve.is_some_and(|c| (-1.0..=1.0).contains(&c)) { bail!("note {k}: curve {} (-1 to 1)", js_str(&n["curve"])); }
+    let plays = match n.get("plays") {
+        None => None,
+        Some(x) => Some(PLAYS.iter().find(|p| Some(p.0) == x.as_str()).ok_or_else(|| anyhow!("note {k}: plays \"{}\" ({})", js_str(x), PLAYS.iter().map(|p| p.0).collect::<Vec<_>>().join(", ")))?),
+    };
+    let mut op = serde_json::Map::new();
+    if let Some(r) = repeats.filter(|r| *r > 1.0) { op.insert("rp".into(), json!(r)); if let Some(c) = curve.filter(|c| *c != 0.0) { op.insert("rc".into(), json!(c)); } }
+    if let Some(p) = plays { if let Some(oc) = p.1 { op.insert("oc".into(), json!(oc)); } if let Some((a, b)) = p.2 { op.insert("rec".into(), json!([a, b])); } }
+    Ok(NotePut {
+        p: p as f64, t: js_round(o_ticks + at * PPQ), d: js_round(len * PPQ).max(1.0), v: js_round(v),
+        c: chance.filter(|c| *c < 1.0), r: range.filter(|r| *r != 0.0).map(js_round), op: (!op.is_empty()).then(|| Value::Object(op)),
+    })
+}
+
+fn notes_arg(a: &Args, key: &str) -> Result<Vec<Value>> {
+    let raw = match a.str("file") { Some(f) => Some(std::fs::read_to_string(resolve(&f)).map_err(|e| anyhow!("ENOENT: {e}"))?), None => a.flags.get(key).and_then(|v| v.clone()) };
+    let Some(raw) = raw else { return Ok(vec![]) };
+    let v: Value = serde_json::from_str(&raw).map_err(|_| anyhow!("--{}: JSON, like [{{\"pitch\":\"A1\",\"at\":0,\"length\":1}}]", if a.has("file") { "file" } else { key }))?;
+    match v { Value::Array(l) => Ok(l), _ => bail!("--{key}: a list of notes") }
+}
+
+fn guess_role(name: &str) -> Option<&'static str> {
+    let n = name.to_lowercase();
+    let any = |w: &[&str]| w.iter().any(|x| n.contains(x));
+    if any(&["drum", "beat", "perc", "kit"]) { Some("drums") } else if any(&["bass", "sub"]) { Some("bass") } else if any(&["chord", "keys", "piano", "rhodes", "organ", "comp"]) { Some("chords") }
+    else if any(&["lead", "melod", "top", "hook", "vocal"]) { Some("lead") } else if any(&["pad", "string", "atmo"]) { Some("pad") } else { None }
+}
+
+fn midi_track(o: &mut Open, a: &Args) -> Result<Out> {
+    let name = { let j = a.pos.join(" "); if j.is_empty() { "MIDI".to_string() } else { j } };
+    let role: Option<String> = match a.str("role") { Some(r) if r == "none" => None, Some(r) => Some(r), None => guess_role(&name).map(str::to_string) };
+    let after = match a.str("after") { Some(r) => Some(find_track(&song(o), &r)?.id.clone()), None => None };
+    let id = o.ed.add_midi_track(&name, None, after.as_deref());
+    if let Some(r) = &role { o.ed.set_track_role(&id, Some(r)); }
+    let sg = song(o);
+    let tr = track_by_id(&sg, &id);
+    t(format!("MIDI track {}{}  {id}", tr.map_or("undefined", |x| x.name.as_str()), tr.and_then(|x| x.role.as_ref()).map_or(String::new(), |r| format!(" ({r})"))))
+}
+
+fn midi(o: &mut Open, a: &Args) -> Result<Out> {
+    let sg = song(o);
+    let tr = find_track(&sg, &a.pos.join(" "))?.clone();
+    let at = tick(&sg, &a.str("at").unwrap_or_else(|| "1".into()))?;
+    let bars = match a.str("bars") { Some(b) => num_of(&b, "bars")?, None => 1.0 };
+    let notes = notes_arg(a, "notes")?;
+    if !tr.midi { bail!("{} is an audio track: MIDI clips go on MIDI tracks (togeda midi-track)", tr.name); }
+    if !(bars > 0.0) { bail!("bars {}: more than 0", num(bars)); }
+    let ticks = bars * sg.tempo.as_ref().unwrap().ticks_per_bar_at(at);
+    drop(sg);
+    let name = a.str("name");
+    let Some(id) = o.ed.add_midi_clip(&tr.id, at, ticks, Some(name.as_deref().unwrap_or("MIDI")), &[], None, true) else { bail!("{} is protected", tr.name) };
+    put_notes(o, &id, &notes, &[], false)?;
+    if let Some(l) = a.str("loop") {
+        let beats = num_of(&l, "loop")?;
+        if !(beats > 0.0) { bail!("--loop: beats, more than 0"); }
+        let sg = song(o);
+        let c = sg.clips.iter().find(|c| c.id == id).unwrap();
+        let fpt = (60.0 / 120.0 / PPQ) * sg.rate;
+        let start = c.span.o / fpt;
+        drop(sg);
+        o.ed.set_midi_loop(&id, Some((start, js_round(beats * 960.0))), false);
+    }
+    o.ed.commit();
+    let sg = song(o);
+    let c = sg.clips.iter().find(|c| c.id == id).unwrap();
+    t(format!("MIDI clip on {} at {}, {} notes  #{id}", tr.name, bar(&sg, c.span.s), c.notes.as_ref().map_or(0, |n| n.len())))
+}
+
+/// midiOps.ts setNotes.
+fn put_notes(o: &mut Open, id: &str, add: &[Value], remove: &[String], clear: bool) -> Result<Vec<String>> {
+    let sg = song(o);
+    let Some(c) = sg.clips.iter().find(|c| c.id == id) else { bail!("clip {id} isn't a MIDI clip") };
+    let Some(have) = &c.notes else { bail!("clip {id} isn't a MIDI clip") };
+    let tr = find_track(&sg, &c.span.t).ok();
+    if !tr.is_some_and(|t| t.midi) { bail!("{} is on {}, an audio track: notes are edited only on MIDI tracks (togeda move #{id} --track <MIDI track>)", c.name, tr.map_or("a track", |t| t.name.as_str())); }
+    let fpt = (60.0 / 120.0 / PPQ) * sg.rate;
+    let o_ticks = c.span.o / fpt;
+    let put: Vec<NotePut> = add.iter().enumerate().map(|(i, n)| to_note(n, i, o_ticks)).collect::<Result<_>>()?;
+    let rm: Vec<String> = if clear { have.iter().map(|n| n.id.clone()).collect() } else { remove.to_vec() };
+    let (cname, tname, nl) = (c.name.clone(), tr.map(|t| t.name.clone()), c.nl);
+    if c.alias.is_some() { bail!("{cname} is an alias of another clip: notes on aliases aren't ported to the Rust CLI yet"); }
+    drop(sg);
+    match o.ed.edit_notes(id, &put, &rm, false, true) {
+        Some((ids, locked)) => { if locked > 0 { eprintln!("{locked} locked note{} left as {} (locked for agents)", if locked == 1 { "" } else { "s" }, if locked == 1 { "it is" } else { "they are" }); } Ok(ids) }
+        None => bail!("{}", if nl { format!("{cname} on {} is locked for agents: its notes stay as they are", tname.as_deref().unwrap_or("its track")) } else { format!("{} is protected", tname.as_deref().unwrap_or("the track")) }),
+    }
+}
+
+fn round3(v: f64) -> f64 { js_round(v * 1000.0) / 1000.0 }
+fn notes(o: &mut Open, a: &Args) -> Result<Out> {
+    let r = a.pos.first().ok_or_else(|| anyhow!("Cannot read properties of undefined (reading 'replace')"))?;
+    let sg = song(o);
+    let c = find_clip(&sg, r.strip_prefix('#').unwrap_or(r))?.clone();
+    if !a.has("add") && !a.has("file") && !a.has("remove") && !a.has("clear") {
+        o.read_only = true;
+        let Some(ns) = &c.notes else { bail!("clip {} isn't a MIDI clip", c.id) };
+        let drums = find_track(&sg, &c.span.t).is_ok_and(|t| t.role.as_deref() == Some("drums"));
+        let fpt = (60.0 / 120.0 / PPQ) * sg.rate;
+        let off = c.span.o / fpt;
+        let want: Option<Vec<String>> = a.str("ids").map(|s| s.split(',').map(str::to_string).collect());
+        let list: Vec<J> = ns.iter().filter(|n| want.as_ref().is_none_or(|w| w.contains(&n.id))).map(|n| {
+            let mut f = vec![("id", s(n.id.clone())), ("pitch", s(if drums { drum_name(n.p).map_or_else(|| pitch_name(n.p), str::to_string) } else { pitch_name(n.p) })), ("note", self::n(n.p as f64)),
+                ("at", self::n(round3((n.t - off) / PPQ))), ("length", self::n(round3(n.d / PPQ))), ("velocity", self::n(n.v as f64))];
+            if n.lk { f.push(("locked", J::Bool(true))); }
+            if let Some(c) = n.c { f.push(("chance", self::n(c))); }
+            if let Some(r) = n.r.filter(|r| *r != 0.0) { f.push(("range", self::n(r))); }
+            if let Some(op) = &n.op {
+                if let Some(rp) = op.get("rp").and_then(Value::as_f64).filter(|x| *x != 0.0) { f.push(("repeats", self::n(rp))); }
+                if let Some(rc) = op.get("rc").and_then(Value::as_f64).filter(|x| *x != 0.0) { f.push(("curve", self::n(rc))); }
+                if op.get("oc").is_some() || op.get("rec").is_some() {
+                    let oc = op.get("oc").and_then(Value::as_str);
+                    let rec = op.get("rec").and_then(Value::as_array).map(|r| format!("{},{}", num(r[0].as_f64().unwrap_or(0.0)), num(r[1].as_f64().unwrap_or(0.0))));
+                    let id = PLAYS.iter().find(|p| p.1 == oc && p.2.map(|(x, y)| format!("{},{}", num(x), num(y))) == rec).map_or("all", |p| p.0);
+                    f.push(("plays", s(id)));
+                }
+            }
+            obj(f)
+        }).collect();
+        return Ok(Out::Json(arr(list)));
+    }
+    drop(sg);
+    let add = notes_arg(a, "add")?;
+    let remove: Vec<String> = a.str("remove").map(|r| r.split(',').map(str::to_string).collect()).unwrap_or_default();
+    let ids = put_notes(o, &c.id, &add, &remove, a.has("clear"))?;
+    o.ed.commit();
+    let sg = song(o);
+    t(format!("{}: {} notes ({} added)", c.name, sg.clips.iter().find(|x| x.id == c.id).and_then(|x| x.notes.as_ref()).map_or(0, |n| n.len()), ids.len()))
+}
+
+// ---------- automation and warp ----------
+
+fn round3_(v: f64) -> f64 { js_round(v * 1000.0) / 1000.0 }
+fn auto(o: &mut Open, a: &Args) -> Result<Out> {
+    if a.has("shape") || a.has("like") { bail!("auto --shape and --like aren't ported to the Rust CLI yet (points and lists are)"); }
+    let tname = a.pos.first().map_or("", |x| x);
+    let sg = song(o);
+    let is_main = tname.to_lowercase() == "main";
+    let (node, tr) = if is_main { let m = sg.main.clone().ok_or_else(|| anyhow!("no track"))?; (m.id.clone(), m) } else { let t = find_track(&sg, tname)?.clone(); (t.id.clone(), t) };
+    let line_of = |o: &Open, target: &str| -> String {
+        let sg = song(o);
+        sg.auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(String::new(), |l| l.pts.iter().map(|p| format!("{}={}", bar(&sg, p.tick), num(round3_(p.v)))).collect::<Vec<_>>().join(" "))
+    };
+    let Some(spec) = a.pos.get(1) else {
+        o.read_only = true;
+        let l: Vec<String> = sg.auto_lanes.iter().filter(|l| l.node == node && !l.pts.is_empty()).map(|l| {
+            let name = match l.target.strip_prefix("fx:").and_then(|r| r.split_once(':')) {
+                Some((slot, param)) => { let f = tr.fx.iter().find(|f| f.key == slot); format!("{}/{}", f.map_or("(removed plug-in)", |f| f.name.as_str()), f.and_then(|f| f.info.as_ref()).and_then(|i| i.as_array()).and_then(|a| a.iter().find(|p| p["id"].as_str() == Some(param))).and_then(|p| p["name"].as_str()).unwrap_or(param)) }
+                None => l.target.clone(),
+            };
+            format!("{name}{}: {}", if l.read { "" } else { " (off)" }, line_of(o, &l.target))
+        }).collect();
+        return t(if l.is_empty() { format!("{} has no automation", tr.name) } else { l.join("\n") });
+    };
+    let pts = &a.pos[2..];
+    let target = if spec == "vol" || spec == "pan" || spec.starts_with("fx:") { spec.clone() }
+        else if !spec.contains('/') { bail!("auto: vol, pan or <plug-in>/<parameter> (like \"1/gain\"); {}'s plug-ins: {}", tr.name, if tr.fx.is_empty() { "none".to_string() } else { tr.fx.iter().enumerate().map(|(i, f)| format!("{} {}", i + 1, f.name)).collect::<Vec<_>>().join(", ") }); }
+        else { bail!("auto: plug-in parameter lanes by name aren't ported to the Rust CLI yet (use vol or pan, or fx:<slot key>:<param>)") };
+    let show = |o: &Open| { let l = line_of(o, &target); if l.is_empty() { "no points".to_string() } else { l } };
+    if pts.is_empty() && !a.has("clear") { o.read_only = true; return t(show(o)); }
+    let from = match a.str("from") { Some(x) => tick(&sg, &x)?, None => f64::NEG_INFINITY };
+    let to = match a.str("to") { Some(x) => tick(&sg, &x)?, None => f64::INFINITY };
+    let remove: Vec<String> = if a.has("clear") { sg.auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(vec![], |l| l.pts.iter().filter(|p| p.tick >= from && p.tick <= to).map(|p| p.id.clone()).collect()) } else { vec![] };
+    let mut put = vec![];
+    for x in pts {
+        let mut it = x.split('=');
+        let (at, v0) = (it.next().unwrap_or(""), it.next());
+        let Some(v0) = v0 else { bail!("\"{x}\": a point is <bar>=<value>, like 5=-6 (5=-6! holds it until the next point)") };
+        let hold = v0.ends_with('!');
+        let v = if hold { &v0[..v0.len() - 1] } else { v0 };
+        let n = num_of(v, "value")?;
+        if target.starts_with("fx:") && !(0.0..=1.0).contains(&n) { bail!("\"{x}\": a plug-in parameter goes from 0 to 1"); }
+        if hold { bail!("auto: holds (5=-6!) aren't ported to the Rust CLI yet"); }
+        put.push(AutoPut { id: None, tick: tick(&sg, at)?, v: n, sub: None });
+    }
+    drop(sg);
+    let _ = auto_clamp;
+    if !o.ed.edit_auto(&node, &target, &remove, &put) { bail!("the track is protected, or too many points"); }
+    t(show(o))
+}
+
+fn warp(o: &mut Open, a: &Args) -> Result<Out> {
+    let mut pos = a.pos.clone();
+    let on_off = pos.pop();
+    if !matches!(on_off.as_deref(), Some("on" | "off")) { bail!("warp: end with on or off"); }
+    let on = on_off.as_deref() == Some("on");
+    let mode = a.str("mode").unwrap_or_else(|| "complex".into());
+    if !["complex", "repitch", "beats"].contains(&mode.as_str()) { bail!("--mode complex, repitch or beats"); }
+    let mut out = vec![];
+    for r in &pos {
+        let c = find_clip(&song(o), r.strip_prefix('#').unwrap_or(r))?.clone();
+        let bpm = match a.str("bpm") { Some(b) => Some(num_of(&b, "bpm")?), None => c.wb };
+        let has = bpm.is_some_and(|b| b != 0.0);
+        if on && !has { bail!("{}: say its tempo with --bpm (Warp needs the clip's own tempo)", c.name); }
+        let tr = match a.str("transpose") { Some(x) => Some(num_of(&x, "transpose")?), None => None };
+        let w = togeda_project::types::Warp { on, mode: mode.clone(), transpose: tr.unwrap_or_else(|| c.warp.as_ref().map_or(0.0, |w| w.transpose)), formants: a.has("formants") };
+        o.ed.set_warp(&c.id, &w, bpm.filter(|b| *b != 0.0));
+        let st = tr.unwrap_or(0.0);
+        out.push(format!("{}: Warp {}{}", c.name, on_off.as_deref().unwrap(), if on { format!(" ({mode}, its tempo {}{})", bpm.map_or("null".into(), num), if st != 0.0 { format!(", {}{} semitones", if st > 0.0 { "+" } else { "" }, num(st)) } else { String::new() }) } else { String::new() }));
+    }
+    t(out.join("\n"))
+}

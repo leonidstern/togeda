@@ -172,7 +172,7 @@ impl Editor {
         kept
     }
     /// Before these clips change: the takes among them keep the comp as it sounds.
-    fn keep_takes(&mut self, ids: &[String]) {
+    pub(crate) fn keep_takes(&mut self, ids: &[String]) {
         for id in ids {
             // Only a clip on a take lane needs the song read.
             let on_lane = self.clip(id).is_some_and(|m| matches!(getv(&m, "lane"), Some(LoroValue::String(s)) if !s.is_empty()));
