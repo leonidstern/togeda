@@ -109,6 +109,27 @@ mkdirSync(audio);
   for (let i = 0; i < n; i++) if (i < 48000 || i >= 96000) b.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / 48000) * 8000), 44 + i * 2);
   writeFileSync(join(audio, "gap.wav"), b);
 }
+// rich.wav (mono) and rich2.wav (stereo, 24-bit): a made-up broadband sound (pseudo-noise, a bass, a 1 kHz tone amplitude-modulated at 70 Hz) for the frequency commands.
+{
+  const rich = (path, ch, bits) => {
+    const n = 48000 * 4, by = bits / 8, b = Buffer.alloc(44 + n * ch * by);
+    b.write("RIFF", 0); b.writeUInt32LE(36 + n * ch * by, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(ch, 22);
+    b.writeUInt32LE(48000, 24); b.writeUInt32LE(48000 * ch * by, 28); b.writeUInt16LE(ch * by, 32); b.writeUInt16LE(bits, 34); b.write("data", 36); b.writeUInt32LE(n * ch * by, 40);
+    let seed = 12345;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x3fffffff - 1; };
+    for (let i = 0; i < n; i++) {
+      const t = i / 48000, env = i < 24000 ? 1 : 0.6 + 0.4 * Math.sin(2 * Math.PI * 0.5 * t);
+      for (let c = 0; c < ch; c++) {
+        const x = env * (0.25 * Math.sin(2 * Math.PI * 55 * t) + 0.12 * Math.sin(2 * Math.PI * 440 * t + c) + 0.15 * (1 + Math.cos(2 * Math.PI * 70 * t)) * Math.sin(2 * Math.PI * 1000 * t) + 0.04 * rnd() + 0.03 * Math.sin(2 * Math.PI * 3500 * t));
+        const o = 44 + (i * ch + c) * by;
+        if (bits === 16) b.writeInt16LE(Math.round(x * 32767), o); else b.writeIntLE(Math.round(x * 8388607), o, 3);
+      }
+    }
+    writeFileSync(path, b);
+  };
+  rich(join(audio, "rich.wav"), 1, 16); rich(join(audio, "rich2.wav"), 2, 24);
+  writeFileSync(join(audio, "words.txt"), "not audio");
+}
 wav(join(audio, "kick.wav"), 60, 1.5); wav(join(audio, "snare.wav"), 220, 0.9); wav(join(audio, "bass.wav"), 55, 6); wav(join(audio, "pad.wav"), 330, 3.25);
 
 // Score files and a made-up lean set (one loop, one fill) for pattern, score --file and transform … feel.
@@ -938,6 +959,22 @@ const script = [
       S("loop", ["loop", "{A}/kick.wav"], { env: R }), S("loop", ["loop", "{A}/nosuch.wav"], { env: R }),
       S("loop", ["loop", "{A}/bass.wav", "--import", "{P}"], { env: R, write: true }),
       S("loop", ["loop", "{A}/bass.wav", "--import", "{P}", "--pick", "1", "--times", "2"], { env: R, write: true }),
+    ];
+  })(),
+  // spectrum (crates/cli/src/ops_spectrum.rs, spectrum.rs): the DSP of spectrum.ts and hearing.ts on a file
+  ...(() => {
+    const T = { TOGEDA_RENDER: RENDER, TOGEDA_TASTE_DIR: "{R}/taste" };
+    const prof = (name, songs) => (s) => { mkdirSync(join(s.root, "taste"), { recursive: true }); writeFileSync(join(s.root, "taste", `${name}.json`), JSON.stringify({ name, made: "x", songs: songs.map((f) => ({ file: join(audio, f), title: f, measures: {}, added: "x", via: "file" })) })); };
+    const prep = (s) => { prof("Mine", ["kick.wav"])(s); prof("Gone", ["nosuch.wav"])(s); };
+    return [
+      S("spectrum", ["spectrum", "{P}", "--file", "{A}/rich.wav"], { env: T }), S("spectrum", ["spectrum", "{P}", "--file", "{A}/rich.wav", "--json"], { env: T }),
+      S("spectrum", ["spectrum", "{P}", "--file", "{A}/rich2.wav"], { env: T }), S("spectrum", ["spectrum", "{P}", "--file", "{A}/rich2.wav", "--json"], { env: T }),
+      S("spectrum", ["spectrum", "{P}", "--file", "{A}/kick.wav"], { env: T }), S("spectrum", ["spectrum", "{P}", "--file", "{A}/bass.wav", "--json"], { env: T }),
+      S("spectrum", ["spectrum", "{P}", "--file", "{A}/gap.wav"], { env: T }), S("spectrum", ["spectrum", "{P}", "--file", "{A}/pad.wav", "--json"], { env: T }),
+      S("spectrum", ["spectrum", "{P}", "--file", "{A}/rich.wav", "--like", "Mine"], { env: T, prep }), S("spectrum", ["spectrum", "{P}", "--file", "{A}/rich2.wav", "--like", "Mine", "--json"], { env: T }),
+      S("spectrum", ["spectrum", "{P}", "--file", "{A}/rich.wav", "--like", "Nope"], { env: T }), S("spectrum", ["spectrum", "{P}", "--file", "{A}/rich.wav", "--like", "Gone"], { env: T }),
+      S("spectrum", ["spectrum", "{P}", "--file", "{A}/rich.wav", "--like"], { env: T }),
+      S("spectrum", ["spectrum", "{P}", "--file", "{A}/nosuch.wav"], { env: T }), S("spectrum", ["spectrum", "{P}", "--file", "{A}/words.txt"], { env: T }),
     ];
   })(),
 ];

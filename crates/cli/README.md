@@ -113,13 +113,18 @@ plug-in host only through `RENDER`, `PICTURE` and `HOST` in run.mjs. The manual 
 
 ## Not yet ported
 
-Needs the plug-in host or a render (out of scope here): `ab`, `analyze`, `brief`, `compare`, `conform`, `kit`, `level`, `library`, `listen`, `loop`, `masking`, `match`, `music`, `patterns`, `picture`, `process`, `similar`, `sounds`, `spectrum`, `taste`, `warm`.
+Needs the plug-in host or a render (out of scope here): `ab`, `analyze`, `brief`, `compare`, `conform`, `kit`, `level`, `library`, `listen`, `masking`, `match`, `music`, `patterns`, `picture`, `process`, `similar`, `sounds`, `taste`, `warm`.
 
 Render commands ported (they run `togeda-render` as a subprocess, `TOGEDA_RENDER` names it): `bounce`, `heal`, `cut`,
 `normalize`, `reverse`, `consolidate`, `export --m4a`. The snapshot handed to the tool is built by `togeda-snapshot` from the
 full reader and matches the Node CLI byte for byte (parity compares it through a fake render tool). A chain with plug-ins
 that play needs the plug-in host, so `bounce` without `--dry`, `consolidate` of such a track and `commit` stop with
 "isn't ported". `export --dawproject` and `conform` (the picture tool) are not ported.
+
+`loop` is ported except `loop --in <folder> --save <folder>` (the loop library), which stays Node-only (`loops.rs`, `ops_loop.rs`).
+`spectrum` is ported for `--file <wav>` (the DSP of spectrum.ts and hearing.ts is `spectrum.rs`); without `--file` it needs
+`bounce`. Every measuring command that bounces the project asks through the one function `readbounce::bounce`, which
+refuses until `bounce` is ported.
 
 MIDI tools ported: `cc`, `scale`, `transform` (all tools, `feel` too: drummers' takes, lean or saved parts), `bars`, `grid`,
 `harmony`, `copy-bars`, `midi-import`, `midi-export`, `role`, `alias` (notes are written through
