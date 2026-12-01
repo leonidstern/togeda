@@ -153,14 +153,14 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 if c.start_beats > right {
                     break;
                 }
-                let x0 = x_of(c.start_beats) + 1.0;
-                let cw = (c.len_beats * v.ppb) as f32 - 1.0;
-                if cw < 0.5 || x0 + cw < ax {
+                // Deep in, a clip can be millions of px wide: its edges are found and kept near the screen in f64
+                // (an f32 that far out is pixels off), and what's inside it is placed from beats in f64 too.
+                let ex = |beat: f64| ax as f64 + (beat - left) * v.ppb;
+                let (e0, e1) = (ex(c.start_beats) + 1.0, ex(c.start_beats + c.len_beats));
+                if e1 - e0 < 0.5 || e1 < ax as f64 {
                     continue;
                 }
-                // Deep in, a clip can be millions of px wide: only its part near the screen is drawn (an f32 that
-                // far out is a few px off), and what's inside it is placed from beats in f64.
-                let (x0, x1) = (x0.max(ax - 8.0), (x0 + cw).min(ax + aw + 8.0));
+                let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
                 paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, x1 - x0, TRACK_H - 2.0, ax, aw, v.ppb, left, window, cx);
             }
         }

@@ -26,11 +26,14 @@ pub fn deep(frames_per_px: f64, finest_per_peak: u32) -> bool {
 pub struct Samples {
     got: HashMap<(String, u64), Arc<Vec<f32>>>,
     order: VecDeque<(String, u64)>,
-    /// Asked for and not back yet; a fetch that failed stays here, so a file the app can't read isn't asked every frame.
+    /// Asked for and not back yet (and chunks that failed `TRIES` times), so nothing is asked every frame.
     asked: HashSet<(String, u64)>,
     /// Asked by the last frames, for the window to fetch.
     pub want: Vec<(String, u64)>,
+    /// Failed fetches by chunk: asked again up to `TRIES` times, then left to the peaks.
+    failed: HashMap<(String, u64), u32>,
 }
+const TRIES: u32 = 3;
 
 impl Samples {
     pub fn put(&mut self, hash: &str, chunk: u64, data: Vec<f32>) {
@@ -42,6 +45,15 @@ impl Samples {
         while self.order.len() > KEEP {
             if let Some(old) = self.order.pop_front() { self.got.remove(&old); }
         }
+    }
+    /// A fetch failed: true when the chunk may be asked again (the next frame that needs it asks).
+    pub fn retry(&mut self, hash: &str, chunk: u64) -> bool {
+        let k = (hash.to_string(), chunk);
+        let n = self.failed.entry(k.clone()).or_insert(0);
+        *n += 1;
+        if *n >= TRIES { self.asked.insert(k); return false; }
+        self.asked.remove(&k);
+        true
     }
     /// The samples of `[from, to)` (clamped at 0) if every chunk is here; the missing ones are asked for.
     /// The result starts at frame `from.max(0)`; frames past the file's end are missing from it.
@@ -140,5 +152,20 @@ mod tests {
         assert!((c[0].unwrap().0 - 1.0).abs() < 1e-6);
         assert!(c[1].unwrap().0 > 0.5, "between samples it stays near the peak");
         assert_eq!(columns(&d, 100, 0.0, 1.0, 2), vec![None, None]);
+    }
+
+    #[test]
+    fn a_failed_chunk_is_asked_again_a_few_times() {
+        let mut s = Samples::default();
+        assert!(s.range("h", 0, 4).is_none());
+        s.want.clear();
+        assert!(s.retry("h", 0));
+        assert!(s.range("h", 0, 4).is_none());
+        assert_eq!(s.want.len(), 1, "asked again");
+        s.want.clear();
+        assert!(s.retry("h", 0));
+        assert!(!s.retry("h", 0), "then left to the peaks");
+        assert!(s.range("h", 0, 4).is_none());
+        assert!(s.want.is_empty());
     }
 }

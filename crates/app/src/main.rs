@@ -734,8 +734,10 @@ impl Render for Timeline {
                 self.view.playhead = l.beat_of_frame(l.transport().pos);
                 // Follow it: when it leaves the window, page to it.
                 let right = self.view.x_beats + (cw - self.view.lanes_x()) as f64 / self.view.ppb;
-                if self.view.playhead > right - 1.0 || self.view.playhead < self.view.x_beats {
-                    self.view.x_beats = self.view.playhead - 2.0;
+                // Margins from what's in view: deep in, the window holds less than a beat.
+                let span = right - self.view.x_beats;
+                if self.view.playhead > right - (span * 0.1).min(1.0) || self.view.playhead < self.view.x_beats {
+                    self.view.x_beats = self.view.playhead - (span * 0.1).min(2.0);
                 }
                 window.request_animation_frame();
             } else {
@@ -973,8 +975,10 @@ impl Render for Timeline {
                                 area.set((f32::from(bounds.origin.x), f32::from(bounds.origin.y), f32::from(bounds.size.width), f32::from(bounds.size.height)));
                                 draw::paint_all(&data, view, &ov, bounds, window, cx);
                                 // Samples the deep zoom asked for: fetched now, drawn the frame they arrive.
-                                let want = std::mem::take(&mut data.samples.lock().unwrap().want);
-                                if let (false, Some(l)) = (want.is_empty(), &deep_live) { fetch_samples(l, &data, want, &me, cx); }
+                                if let Some(l) = &deep_live { // without the app they wait for it
+                                    let want = std::mem::take(&mut data.samples.lock().unwrap().want);
+                                    if !want.is_empty() { fetch_samples(l, &data, want, &me, cx); }
+                                }
                             },
                         )
                         .size_full(),
@@ -1116,7 +1120,7 @@ impl Render for Shell {
 }
 
 /// Reads chunks of the files' samples from the app's media store (at each file's own rate, its first channel) and
-/// redraws the timeline as each arrives. A chunk that fails stays asked, so it isn't asked again.
+/// redraws the timeline as each arrives. A chunk that fails is asked again 2 s later, at most 3 times.
 fn fetch_samples(l: &Arc<Live>, data: &Data, want: Vec<(String, u64)>, me: &gpui::WeakEntity<Timeline>, cx: &mut App) {
     use gpui_timeline::samples::CHUNK;
     for (hash, chunk) in want {
@@ -1125,10 +1129,14 @@ fn fetch_samples(l: &Arc<Live>, data: &Data, want: Vec<(String, u64)>, me: &gpui
         let h = hash.clone();
         let job = l.handle.spawn(async move { media.pcm(&h, rate, chunk * CHUNK, CHUNK).await });
         cx.spawn(async move |cx| {
-            if let Ok(Ok(got)) = job.await {
-                samples.lock().unwrap().put(&hash, chunk, got.channels.into_iter().next().unwrap_or_default());
-                let _ = me.update(cx, |_, cx| cx.notify());
+            match job.await {
+                Ok(Ok(got)) => samples.lock().unwrap().put(&hash, chunk, got.channels.into_iter().next().unwrap_or_default()),
+                _ => {
+                    cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                    if !samples.lock().unwrap().retry(&hash, chunk) { return; }
+                }
             }
+            let _ = me.update(cx, |_, cx| cx.notify());
         })
         .detach();
     }
