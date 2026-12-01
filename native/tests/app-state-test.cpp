@@ -109,7 +109,7 @@ int main() {
         }
         {
             // A store that can't answer for one launch (a locked Keychain) doesn't sign the person out.
-            { AppState s(file, store); s.set("other", "2"); }
+            { AppState s(file, store); s.set("resaved", "1"); }
             SecretStore locked = store;
             locked.read = [](const std::string&) -> std::optional<std::string> { return std::nullopt; };
             {
