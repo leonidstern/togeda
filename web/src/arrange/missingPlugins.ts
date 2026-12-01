@@ -2,7 +2,7 @@
 // Opening a Session with Missing Plugins, Leo 2026-10-29). Per person: what is
 // missing depends on your own computer, and nothing goes into the song. A slot
 // is missing when its plug-in isn't in Bridge's scan list, as Bridge decides
-// (bridge/src/core/Bridge.cpp); while Bridge still scans the answer is unknown.
+// (native/services/Bridge.cpp); while Bridge still scans the answer is unknown.
 // A format hidden in Settings › Plug-ins only shortens the picker: its plug-ins
 // are still installed and play, so they never count as missing.
 

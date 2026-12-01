@@ -1,4 +1,4 @@
-//! The writer makes exactly engine/tests/snapshot_v1.bin (the song web/scripts/snapshot-test.mjs writes).
+//! The writer makes exactly native/tests/engine/snapshot_v1.bin (the song web/scripts/snapshot-test.mjs writes).
 use togeda_snapshot::SnapshotWriter;
 
 #[test]
@@ -20,6 +20,6 @@ fn writer_matches_the_engine_fixture() {
     assert_eq!(e, 0);
     w.clip(0, 48000.0, 96000.0, 4, 120.0, -1, 0.5, 480, 960, 2.0, -0.5, 7.0, e, 3, 5, 77.0);
     w.clip(1, 0.0, 2f64.powi(33), 0, 0.0, 1, 1.0, 0, 0, 0.25, 0.0, 1.0, -1, 0, -1, 0.0);
-    let want = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/tests/snapshot_v1.bin")).unwrap();
+    let want = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../native/tests/engine/snapshot_v1.bin")).unwrap();
     assert_eq!(w.bytes(), &want[..]);
 }

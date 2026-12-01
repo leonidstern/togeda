@@ -1,7 +1,7 @@
 // Alternatives for agents (Leo 2026-11-30, "need better version control to
 // avoid this spam", recs 3 and 5): a variant of a project lives inside its
 // folder, never as a copied folder beside it. The layout is the app's
-// (bridge/src/core/SongFolders.h):
+// (native/services/SongFolders.h):
 //
 //   <Project>/<Project>.togeda
 //   <Project>/Alternatives/<Name>/<Name>.togeda      its own history, versions, comments

@@ -71,7 +71,7 @@ export function Opening({ me, problem, onRetry }: { me: Me; problem: string; onR
   );
 }
 
-// The Togeda mark, also the favicon and the Togeda Bridge icon (bridge/tools/make-icon.py).
+// The Togeda mark, also the favicon and the Togeda Bridge icon (native/tools/make-icon.py).
 const Logo = () => (
   <svg viewBox="0 4 20 12" width="20" height="12" fill="currentColor" aria-hidden="true">
     <path d="M0 4.4H20V16H15.23A5.6 5.6 0 1 0 4.77 16H0Z" />

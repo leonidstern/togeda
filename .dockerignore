@@ -4,5 +4,5 @@
 **/.wrangler
 web
 edge
-engine/build*
+native/build*
 .git

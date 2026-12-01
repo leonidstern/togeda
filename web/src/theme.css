@@ -158,7 +158,7 @@
 /* The insert line in the grid (Live's insert marker), breathing softly instead of blinking. */
 @keyframes micro-pulse { 50% { opacity: 0.55; } }
 
-/* The Togeda window in the Mac app (bridge/src/mac/Studio.mm, Leo 2026-11-08
+/* The Togeda window in the Mac app (native/old_app/mac/Studio.mm, Leo 2026-11-08
    "reuse topnav for app"): the page's toolbar is the window's title bar. The
    app marks the page `in-app` before it paints; the three window buttons sit
    at the toolbar's left, so its content starts after them (not in full
@@ -210,7 +210,7 @@ html.full-screen #tabbar { padding-left: 8px; }
 #tabbar .tabbar-more:hover { background: var(--color-fill-1); }
 #tabbar .tabbar-mark { position: absolute; top: 4px; bottom: 4px; width: 1px; background: var(--color-accent); pointer-events: none; }
 
-/* The Togeda window on Windows (bridge/src/win/Studio.cpp, Leo 2026-11-10
+/* The Togeda window on Windows (win/Studio.cpp on the park/windows branch, Leo 2026-11-10
    rec 2a): no Windows title bar; the menu row on top is it (src/winBar.ts).
    Its empty space drags the window (WebView2's app-region); the menus, the
    project's name and the window's buttons keep their clicks. Windows' own

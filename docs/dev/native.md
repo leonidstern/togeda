@@ -1,6 +1,6 @@
 # The native Mac app
 
-How the Mac app is put together today. The editor is Rust (GPUI); the engine is the C++ in `bridge/`; a small Swift
+How the Mac app is put together today. The editor is Rust (GPUI); the engine is the C++ in `native/`; a small Swift
 layer does what only AppKit can. The browser page (`web/`) is for listening and reviewing, see CLAUDE.md.
 
 ## The one process
@@ -8,7 +8,7 @@ layer does what only AppKit can. The browser page (`web/`) is for listening and 
 `Togeda.app` runs one process:
 
 - the **editor**: the GPUI app in `crates/app` (windows, timeline, panels, project model through `crates/project`),
-- the **engine**: `libtogeda_engine.dylib`, the C++ bridge from `bridge/` built with `-DDAW_BRIDGE_EMBED=ON` by
+- the **engine**: `libtogeda_engine.dylib`, the C++ in `native/` built with `-DDAW_BRIDGE_EMBED=ON` by
   `crates/engine/build.rs`. It plays the project, hosts plug-ins, stores media and uploads, as the old app did,
 - the **Swift shell**: `crates/macshell`, for the Quit question, recent projects, login launch, links, files and updates.
 
@@ -30,9 +30,9 @@ a module that imports `gpui` stays in `crates/app`.
 
 Both are started by the engine and live in `Togeda.app/Contents/Helpers/` (laid out by `crates/app/macos/bundle.sh`):
 
-- **Togeda Plug-ins**: one helper per plug-in, with its window (`bridge/src/mac/PluginHelper.mm`). A crash stops
+- **Togeda Plug-ins**: one helper per plug-in, with its window (`native/helpers/PluginHelper.mm`). A crash stops
   only that plug-in.
-- **Togeda Helper**: plug-in scans (`bridge/src/mac/Helper.cpp`, `bridge/src/core/Scan.cpp`), so a bad plug-in
+- **Togeda Helper**: plug-in scans (`native/helpers/Helper.cpp`, `native/plugin_host/Scan.cpp`), so a bad plug-in
   can't take the scan down.
 
 The editor's own binary also serves as a helper: `main()` calls `togeda_engine_run_helper` first.
@@ -53,7 +53,7 @@ One Cargo workspace at the root (`Cargo.toml`, one `Cargo.lock`, one `rust-toolc
 | `crates/applink` | `togeda-applink` | Client of the engine's loopback WebSocket | none of ours |
 | `crates/cli` | `togeda-cli` | The Rust `togeda` command line (binary `togeda`) | project |
 | `crates/video` | `togeda-video` | Picture decoding with AVFoundation, frame cache, a fake source for tests | none of ours |
-| `crates/engine` | `togeda-engine` | Builds `bridge/` with CMake and links `libtogeda_engine` | none of ours |
+| `crates/engine` | `togeda-engine` | Builds `native/` with CMake and links `libtogeda_engine` | none of ours |
 | `crates/macshell` | `togeda-macshell` | Safe Rust calls to the Swift shell; no-ops off macOS | none of ours |
 
 `default-members` leaves out `crates/engine` (CMake) and `crates/macshell` (needs swiftc). Name them with `-p`, or
@@ -61,7 +61,7 @@ they come with the app's `native` feature.
 
 ## How the editor reaches the engine
 
-Today the direct calls only start, feed and stop it. `bridge/src/embed/Engine.h` has seven C functions:
+Today the direct calls only start, feed and stop it. `native/include/togeda_engine.h` has seven C functions:
 `togeda_engine_run_helper`, `_start`, `_port`, `_offer_file`, `_uploads_pending`, `_set_plugin_keys` and `_stop`.
 Everything else goes over the loopback WebSocket on
 `127.0.0.1:47800`. The editor finds it through `<data>/app-link.json` (`{port, origin, id, token}`, mode 0600) and
@@ -80,7 +80,7 @@ never need Swift. Sparkle is loaded at run time by `Updates.swift`.
 
 `crates/video` is the editor's picture: an AVFoundation source (`src/av.rs` over `src/shim/`), a frame cache that
 decodes on its own thread, and a fake source for tests. Cut lists (the picture made of code) play and render in
-`bridge/src/mac/CutRender.mm`, in the engine.
+`native/services/CutRender.mm`, in the engine.
 
 In the editor (`crates/app/src/picture.rs`, `picture_mount.rs`), as the guide's [picture chapter](../guide/04-picture.md):
 
@@ -149,9 +149,9 @@ Three benches print one line per measure, so a change is timed before and after 
   Togeda is left alone; without a window server it prints what needs no window. The shell also writes launch marks
   ("shell launch", "first window", and `mac::mark(name)` from the editor) to the log, subsystem `app.togeda.shell`,
   category `launch`, and as Points of Interest signposts for Instruments.
-- `bridge/tools/picture-bench.sh` times the picture path through `togeda-picture` (docs/dev/agents.md).
+- `native/tools/picture-bench.sh` times the picture path through `togeda-picture` (docs/dev/agents.md).
 - `player_bench` (engine build) times the mix, bounce, meters and encoders with a hash of each output;
-  `engine/tests/bench/best.sh` takes the best of 7 runs and `tools.sh` the wall time and md5 of each offline tool.
+  `native/tests/engine/bench/best.sh` takes the best of 7 runs and `tools.sh` the wall time and md5 of each offline tool.
 - `round2_bench` (engine build: `snap`, `swap`, `stems`, `warp`, `stream`, `decode`, `lanes`) and
   `native-edit-bench 100 50 10 16` (bridge build: edits while playing, CPU per thread, a hash of the output).
 
@@ -177,4 +177,4 @@ Three benches print one line per measure, so a change is timed before and after 
 - The Node `togeda` command line in `web/scripts/headless` (104 commands in its help) against 43 in `crates/cli`. Agents use the
   Node one until the Rust one catches up (`crates/cli/README.md` lists what works).
 - The browser's listen and review pages in `web/`.
-- The engine's `bridge/` stays C++ and Objective-C++ (plug-in hosting, media, exports, uploads).
+- The engine in `native/` stays C++ and Objective-C++ (plug-in hosting, media, exports, uploads).

@@ -1,5 +1,5 @@
 // Plug-in settings from a DAWproject file, turned into what Togeda Bridge loads
-// (bridge/src/core/Vst3Host.cpp, bridge/src/mac/AuHost.mm):
+// (native/plugin_host/Vst3Host.cpp, native/plugin_host/AuHost.mm):
 //   VST3: a .vstpreset file. Its "Comp" and "Cont" chunks become the bridge's
 //         "DBV3" blob (u32 size + component state, u32 size + controller state).
 //   AU:   an .aupreset (the unit's ClassInfo property list). The bridge hands

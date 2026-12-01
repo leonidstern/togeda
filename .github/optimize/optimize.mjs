@@ -9,7 +9,7 @@
 //   node .github/optimize/optimize.mjs rust <out.json>      unused Rust crates (cargo machete, in services/)
 //   node .github/optimize/optimize.mjs native <out.json> <togeda-render>
 //                                                           togeda-render's size and the headless togeda's instruction counts (valgrind)
-//   node .github/optimize/optimize.mjs cpp <out.json>      C++ functions in engine/ and bridge/ that no Linux build links (Linux only)
+//   node .github/optimize/optimize.mjs cpp <out.json>      C++ functions in native/ that no Linux build links (Linux only)
 //   node .github/optimize/optimize.mjs baseline <part> <out.json>   main's last <part>.json (artifact optimize-<part>), if any
 //   node .github/optimize/optimize.mjs report <part> <pr.json> [<main.json>]
 //                                                           the part's section: the run's summary, and the PR comment on a pull request
@@ -221,17 +221,17 @@ function native(out, renderBin) {
   write(out, { part: "native", sha, rows, symbols });
 }
 
-// ---------- cpp: functions in engine/ and bridge/ nothing links ----------
+// ---------- cpp: functions in native/ nothing links ----------
 
 // Every function in its own section (-ffunction-sections, -O0 so nothing is inlined away), each link
 // drops the sections nothing reaches (--gc-sections) and prints its map (-M): a function of ours that
 // no executable of the engine's or the app's Linux build keeps is unused. Tests count as users. Code
 // that only the Mac or Windows builds call isn't built here, so a function whose name is
-// written more than twice in engine/ or bridge/ is left out (it may be called from there).
+// written more than twice in native/ is left out (it may be called from there).
 function cpp(out) {
   const work = join(ROOT, "build-unused");
   const flags = "-O0 -ffunction-sections -fdata-sections";
-  const builds = [["engine", join(work, "engine")], ["bridge", join(work, "bridge")]];
+  const builds = [["native", join(work, "native")]];
   const used = new Set();
   const objects = new Map(); // object path → { source, dir }
   for (const [part, dir] of builds) {
@@ -253,18 +253,18 @@ function cpp(out) {
       if (tail) used.add(`${tail[1]}|${pending}`);
       pending = null;
     }
-    // Our own objects (not fetched libraries, not tests): engine/src, bridge/src and tools.
+    // Our own objects (not fetched libraries, not tests): native/ and its tools.
     for (const o of walk(dir).filter((f) => f.endsWith(".o") && f.includes("/CMakeFiles/") && !f.includes("/_deps/"))) {
       const rel = relative(dir, o);
-      const m = rel.match(/^(?:(engine)\/)?CMakeFiles\/([^/]+)\.dir\/(.+)\.o$/);
+      const m = rel.match(/^CMakeFiles\/([^/]+)\.dir\/(.+)\.o$/);
       if (!m) continue;
-      const source = `${m[1] ? "engine" : part}/${m[3]}`;
-      if (!/\/(src|tools)\//.test(source) || /\/tests?\//.test(source)) continue;
-      objects.set(o, { source, rel, lib: m[2], base: basename(rel) });
+      const source = `${part}/${m[2]}`;
+      if (/\/(tests?|third_party)\//.test(source)) continue;
+      objects.set(o, { source, rel, lib: m[1], base: basename(rel) });
     }
   }
   // A map names an archive's member as lib<target>.a(<file>.o), and an executable's own object by path.
-  const keyOf = (o) => [`${o.rel}`, `lib${o.lib}.a(${o.base})`, `engine/lib${o.lib}.a(${o.base})`];
+  const keyOf = (o) => [`${o.rel}`, `lib${o.lib}.a(${o.base})`];
   const usedBy = (o, section) => keyOf(o).some((k) => used.has(`${k}|${section}`)) || [...used].some((u) => u.endsWith(`|${section}`) && u.includes(o.base));
   const byName = new Map();
   for (const [file, o] of objects) {
@@ -280,8 +280,8 @@ function cpp(out) {
   }
   const mangled = [...byName.keys()];
   const names = mangled.length ? execFileSync("c++filt", { input: mangled.join("\n"), encoding: "utf8", maxBuffer: 64 << 20 }).trim().split("\n") : [];
-  // Every text file of engine/ and bridge/ but fetched code, once, for the name check.
-  const texts = ["engine", "bridge"].flatMap((d) => walk(join(ROOT, d)).filter((f) => /\.(c|cc|cpp|h|hpp|mm|m|js|mjs|ts)$/.test(f))).map((f) => [relative(ROOT, f), readFileSync(f, "utf8")]);
+  // Every text file of native/ but fetched code, once, for the name check.
+  const texts = ["native"].flatMap((d) => walk(join(ROOT, d)).filter((f) => /\.(c|cc|cpp|h|hpp|mm|m|js|mjs|ts)$/.test(f))).map((f) => [relative(ROOT, f), readFileSync(f, "utf8")]);
   const items = [];
   mangled.forEach((sym, i) => {
     const full = names[i].replace(/\(anonymous namespace\)/g, "{anon}");
@@ -289,8 +289,8 @@ function cpp(out) {
     const source = byName.get(sym);
     if (/\b(std|__gnu_cxx|nlohmann)::/.test(full)) return; // library templates made for our types
     if (!short || /^(operator|~|_)/.test(short) || /\[(clone|abi)/.test(full) || /^(typeinfo|vtable|non-virtual thunk|guard variable)/.test(full)) return;
-    // Its name written more than twice (its definition and one declaration) anywhere in engine/ or
-    // bridge/ means something may call it: a build this one doesn't make, or another overload.
+    // Its name written more than twice (its definition and one declaration) anywhere in
+    // native/ means something may call it: a build this one doesn't make, or another overload.
     const word = new RegExp(`\\b${short.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "g");
     let seen = 0;
     for (const [f, t] of texts) {

@@ -23,7 +23,7 @@ follow, add one line here in the same PR.
 ## Names and wording
 
 - **Togeda** = this browser DAW, the desktop app and the domain togeda.app.
-  Not "Togeda Studio", not "the DAW" in UI text. The desktop app (bridge/)
+  Not "Togeda Studio", not "the DAW" in UI text. The desktop app
   is just **Togeda** on Mac and Windows (Togeda.app, Togeda.exe; Leo
   2026-11-09, "rename app to just Togeda, without bridge"): never "Togeda
   Bridge" in anything a user sees (app, page, downloads `Togeda-macos.zip`
@@ -93,7 +93,7 @@ follow, add one line here in the same PR.
   on main: the Mac and Windows app release is a manual Bridge run on main
   (start it when Leo wants a Bridge change out); Deploy staging redeploys
   only the Railway services whose code changed (a manual run deploys all);
-  the engine job runs only when engine/ changed (native tests; smoke reads daw-media from the cache);
+  the engine job runs only when the engine (native/rt, media, include/daw) changed (native tests; smoke reads daw-media from the cache);
   artifacts keep 1 day (optimize baselines 30); Clean storage (manual)
   deletes old artifacts and caches.
 - CI on the Mac Studio (Leo 2026-11-30, "move ci to mac studio", then
@@ -139,7 +139,7 @@ follow, add one line here in the same PR.
   functions) against main (`.github/optimize/`, docs/dev/setup.md); the
   unused code found on 2026-11-28 was removed, so each list starts at zero.
   Advice only, never a failing check; it rides in the existing Linux jobs
-  (optimize.yml only for engine/, bridge/, headless changes). Timings are
+  (optimize.yml only for native/ and headless changes). Timings are
   instruction counts, not wall time. `/review` adds a Claude optimize read.
 - The Claude GitHub App isn't installed on this repo, so PR events (CI,
   reviews, merges) don't reach sessions: check PRs and CI by hand.
@@ -162,7 +162,7 @@ follow, add one line here in the same PR.
   Play starts (arrange/appKeys.ts); the app plays and stops Native itself on those keys and tells the page
   (bridge `keyPlay`/`keyStop`, App.mm "Keys in the app"); Togeda's keys run from plug-in windows, helpers'
   included, except arrows, Tab, Esc, Delete, Cut/Copy/Paste/Select All and anything while a plug-in text field
-  types (mac/Keys.h); keys from System Settings › App Shortcuts for Togeda's menu items replace that command's
+  types (plugin_host/Keys.h); keys from System Settings › App Shortcuts for Togeda's menu items replace that command's
   keys (`userKeys`). Set Loop Start / Set Loop End are I / O (Live has none; picture editors' in and out).
   Windows keeps the page's keys for now.
 - Tab switches Arrangement and Session View in every key set (Leo
@@ -663,12 +663,12 @@ follow, add one line here in the same PR.
   natively (text by letter/word/line, boxes, shapes with draw-on, images, blur/glow/grade/LUT/vignette, blend modes,
   masks, track mattes, keys with easing, values following the mix); agents look at stills, sheets, strips and
   `describe` instead of renders, and export renders once on the Mac, kept per stretch (`togeda video`,
-  togeda-picture --cut, mac/CutRender.mm). Not taken: precomps (later), expressions, 3D and particles, Remotion,
+  togeda-picture --cut, services/CutRender.mm). Not taken: precomps (later), expressions, 3D and particles, Remotion,
   ffmpeg, AI clips. Next picks (Leo 2026-12-01, "1,3,4,5"): Export Video › To Share of a cut list made in the Mac app
   (whole list, kept per stretch), pins on its frame name the layer or shot under them, `video shots` for raw
   footage, cutting to bars, beats and cues (`grid`, `snap`, `fit`). Not taken: live loop with Before/After (2), shot
   sound (6), title packs (7), two cuts (8), captions (9).
-  Played natively (Leo 2026-12-01, "do it now web leaves app soon"): `CutLive` in mac/CutRender.mm (AVPlayer for the
+  Played natively (Leo 2026-12-01, "do it now web leaves app soon"): `CutLive` in services/CutRender.mm (AVPlayer for the
   shots, the same layer drawing as the export, CVPixelBuffer frames on the engine's clock) for the GPUI app's picture
   through `togeda_engine_cut_*`; the web view's cutPlayer.ts stays until the web view goes. Drawn on the GPU (Leo
   2026-12-01, "1"): live and export composite the layers with Core Image on Metal, each layer rasterized once, up to 4K
@@ -822,7 +822,7 @@ follow, add one line here in the same PR.
   inside the window the page says "Plug-ins" (info bar "Plug-ins ·
   214", Audio menu Plug-ins section). The app never says "Togeda
   Bridge" (Mac or Windows, since 2026-11-09). Plug-ins run in their own process (rec 8,
-  `core/RemoteHost.h`, Togeda Plug-ins.app in the app's Helpers): one helper
+  `plugin_host/RemoteHost.h`, Togeda Plug-ins.app in the app's Helpers): one helper
   per plug-in by default; a crash stops only that plug-in's card ("Stopped
   working · Reload"), never the window or the song. An export's or render's own
   copies (`render:` chains, Host::Start `group` "print") get helpers apart
@@ -845,7 +845,7 @@ follow, add one line here in the same PR.
   audio workgroup at real time (the link, warp workers, and plug-in chains
   while Native plays); decoding, cache, pager, scans and page serving run at
   lower QoS; the window's web view isn't throttled when hidden
-  (`core/AudioPriority.h`, numbers in docs/dev/bridge.md).
+  (`rt/AudioPriority.h`, numbers in docs/dev/bridge.md).
   The window's page runs under the build's Content-Security-Policy
   (`app-csp.txt` from web/vite.config.ts, sent by AppServer); the Web
   Inspector only in local builds or with the `TogedaInspector` default; no
@@ -855,7 +855,7 @@ follow, add one line here in the same PR.
   update's restart ask when playback, recording or an export would stop,
   About lists the bundled libraries, the window's place per screen setup,
   the song comes back after the page's process ends, and a hang watchdog
-  writes `hangs.log` in Bridge's data folder (`bridge/src/mac/AppBasics.mm`).
+  writes `hangs.log` in Bridge's data folder (`native/old_app/mac/AppBasics.mm`).
   Files of 30 s or more stream from disk (OPFS, a 192 MB page cache, see
   docs/dev/architecture.md); warped and Session View clips stay in memory.
 - Togeda for Windows (Leo 2026-11-10, Windows spec page 1xmZ2NTWVfCHM7XthLX9kn):
@@ -867,7 +867,7 @@ follow, add one line here in the same PR.
   installs itself into %LOCALAPPDATA%\Programs\Togeda with the web build
   inside (8a), projects in Music\Togeda unless OneDrive syncs it, else
   C:\Users\<you>\Togeda (10a), Windows 10 22H2 and 11 x64 (11a). W2
-  (Leo 2026-11-10, "go w2"): Native on WASAPI (`core/NativeOutWasapi.cpp`),
+  (Leo 2026-11-10, "go w2"): Native on WASAPI (`NativeOutWasapi.cpp`),
   shared by default, Low Latency (Exclusive) the person's own switch in the
   Audio menu (off to start, remembered per PC; when the output can't, it
   plays shared and says why), one helper process per plug-in (Togeda.exe
@@ -878,7 +878,7 @@ follow, add one line here in the same PR.
   Mix, Invert, Delay with Ping) and Hardware Instrument (MIDI Clock and
   Start/Stop to a synth's own sequencer, its audio back into an audio track;
   no MIDI notes to the synth yet) are built-in plug-ins of the Togeda
-  app (`bridge/src/core/Hardware.h`, docs/dev/bridge.md), Mac only, with the
+  app (`native/plugin_host/Hardware.h`, docs/dev/bridge.md), Mac only, with the
   Audio menu's Hardware Interface. Prints (Commit Track, Render with Plug-in,
   Export) run through the gear in real time; the gear stays on the Mac it was
   set up on, others play the track without it and hear it through Commit.
@@ -1268,7 +1268,7 @@ follow, add one line here in the same PR.
   "do recs"). `togeda auto` writes them; `fx add`/`show` read parameter
   names from the headless plug-in host.
 - iLok pop-ups (Leo 2026-11-28): plug-in scans are shared by every Togeda on
-  the computer (`core/Scan.cpp` shared cache, docs/dev/bridge.md), so agents,
+  the computer (`plugin_host/Scan.cpp` shared cache, docs/dev/bridge.md), so agents,
   the headless host and tests never open a plug-in the app already read;
   `daw-bridge-headless` defaults to the test plug-ins; helpers end with their
   bridge. Agents and tests keep to existing plug-ins, no extra tools.
@@ -1288,7 +1288,7 @@ follow, add one line here in the same PR.
   into Audio Files (same samples); what the window still makes (AAF, DAWproject, M4A, gear prints) saves straight
   into Bounced Files, no download; a video picked in the app's panel is remembered, so To Share works for it
   anywhere; the app reads the picture with AVFoundation (cut marks, Conform's fingerprints, guide audio:
-  core/PictureRead.h), the page's worker only when it can't.
+  services/PictureRead.h), the page's worker only when it can't.
   More in the app (Leo 2026-11-30, "11,12,13,14,15,16, 8 and 9?"; 8, warp renders in Browser mode, skipped): in the
   window plug-in prints are kept on disk in the project folder's Print Cache (newest 2 GB) by their chain's key and
   input; Measure Loudness measures in the app and writes no file; Auto-Warp's beats, hits and Strip Silence's levels
@@ -1297,24 +1297,24 @@ follow, add one line here in the same PR.
   the app (AVAudioRecorder, no echo cancellation). docs/dev/bridge.md "More in the app".
   More in the app 3 (Leo 2026-11-30, "17,18,19,21,22"; 20 Freesound and Video from Link not taken): files the
   window was handed go into Audio Files from disk (`songAdopt`), the app writes the .togeda from parts
-  (`songAssemble`, core/Zip.h), the Mac's microphone records and calibrates in Native (`nativeMic`, a beep out of
+  (`songAssemble`, base/Zip.h), the Mac's microphone records and calibrates in Native (`nativeMic`, a beep out of
   the speakers), Share Copy is made with AVFoundation (`pictureRead` copy); Main's meters were already Native's.
   Commit and Render speed (Leo 2026-11-30, "do recs" 1, 3, 5, 6, 7; not 2 binary read-back, 4 background commit):
   the page uses an app-made file at once (peaks sent, played from Audio Files, its own copy read behind), prints
   decode only the files and stretch they play, Commit Track takes several selected tracks (4 at a time, one Undo
   step), Render with Plug-in keeps its chain loaded 60 s (docs/dev/bridge.md).
 - No WebAssembly in the window (Leo 2026-11-30, "so can all be native instead and remove webassembly?", "1,2"): the Mac
-  window does every Wasm job in the app and loads no engine or media Wasm (core/MediaStore.h, a second WebSocket;
+  window does every Wasm job in the app and loads no engine or media Wasm (services/MediaStore.h, a second WebSocket;
   page `appOnly`, web/src/media/app.ts; docs/dev/bridge.md "The window's media"); if Native can't start the window
   says why, no fallback. Step 2 is done (Leo 2026-11-30, "delete it dont care now about windows"): the engine and media Wasm are
-  removed everywhere (engine/ builds natively only, no emsdk, no `web/public/engine`, `pnpm dev` is plain `vite`);
+  removed everywhere (the engine builds natively only, no emsdk, no `web/public/engine`, `pnpm dev` is plain `vite`);
   browsers are listen-and-comment only and the e2e tests go through the window path with daw-bridge-headless. Windows
   keeps no engine until it gets a native window.
   CanvasKit and loro-crdt stay Wasm (timeline drawing and the data layer; a native Loro would make every editor read
   a round trip: Leo kept it, 2026-11-30). GPUI spike (spike/gpui, "lets try"): a native editor is only measured, not
   decided.
 - The Mac shell (Leo 2026-12-01, "rewrite", "do recs" 1-7, "do it" on 9, "use apple macos app gudelines"): one
-  process, the GPUI editor with the C++ engine in it (bridge/src/embed, crates/engine) and a thin Swift shell
+  process, the GPUI editor with the C++ engine in it (native/capi, crates/engine) and a thin Swift shell
   (crates/macshell: Quit question, Open Recent, Dock menu, links, Sparkle); crates/app/macos/bundle.sh builds
   Togeda.app (`--dev`: Togeda Dev beside the installed one, signed with the Mac's own identity so macOS keeps its
   answers). The shell follows Apple's HIG, the editor's drawing the design system. The toolbar is the title bar
@@ -1409,7 +1409,7 @@ auto-numbered split names, and pencil waveform repair.
   exactly where to click.
 - "Deploys have been paused temporarily" in Railway logs is a Railway-wide
   pause: wait, don't change code.
-- The Togeda app (bridge/): Mac build (Togeda.app, with the web build from
+- The Togeda app: Mac build (Togeda.app, with the web build from
   bridge.yml's web job inside) signed and notarized in CI, Sparkle auto-update;
   Windows unsigned for now (SmartScreen "Run anyway"), own updater. The app's
   plug-in server lets in only the window's own page (127.0.0.1:47801), the
@@ -1432,6 +1432,11 @@ auto-numbered split names, and pencil waveform repair.
   edits). Effect-TS is not used.
 - Every Bridge-to-page message needs a Zod schema in
   `web/src/arrange/bridge/messages.ts` or the page drops it.
+- All C++ is `native/`, one CMake tree with a library per folder (Leo 2026-12-01, options 4 and 7 of the native map; once `engine/` and
+  `bridge/`): rt, media, io, plugin_host, services, wire, base, capi (`include/togeda_engine.h`, all the Rust app sees),
+  helpers, tools, tests, and old_app (the web-view app until it is deleted). `-DTOGEDA_ENGINE_ONLY=ON` builds just the
+  engine and daw-media. The Windows app is parked on the `park/windows` branch: nothing on main builds or publishes it
+  (the site keeps its last build), and Windows notes in this file describe that branch. docs/dev/bridge.md.
 - Repo layout (Leo 2026-12-01, "do recs" on the native map): the app side is one Cargo workspace at the root
   (`crates/*`, one Cargo.lock, one toolchain file); `cargo test` takes the default members, `crates/engine` and
   `crates/macshell` are named with -p or come with the app's `native` feature. The editor's logic that draws nothing is `crates/editor_core`
@@ -1443,7 +1448,7 @@ auto-numbered split names, and pencil waveform repair.
   `cargo test` needs no Node (Leo 2026-12-01, "do recs" 9 and 11 of the native map); `cargo xtask` lists the chores.
   docs/dev/native.md.
 - Never stretch or scan plug-ins on a real-time or main thread.
-- Real-time code is marked `DAW_NONBLOCKING` (engine/include/daw/rt.h, Leo 2026-12-01, "do recs" 1-4 on the
+- Real-time code is marked `DAW_NONBLOCKING` (native/include/daw/rt.h, Leo 2026-12-01, "do recs" 1-4 on the
   C++ features page): Clang 20+ builds with `-Wfunction-effects` flag a lock, allocation or wait inside it; a new
   function the audio thread calls gets the mark too, and a call that is safe on purpose sits between
   `DAW_RT_TRUSTED_BEGIN/END` with a comment why. Blocks reach plug-in chains through a ring the chain's
@@ -1471,8 +1476,8 @@ auto-numbered split names, and pencil waveform repair.
   Leo 2026-10-29 "smoother edges"). Check with `web/scripts/zoom-bench.mjs`
   (its frame gaps show GPU time; FIXTURE=fades for edges).
 - The engine gets the song as one ESN1 snapshot (ENG-123): a new field goes
-  in `web/src/arrange/snapshot.ts` and `engine/src/snapshot_io.cpp` together
-  (layout in `engine/include/daw/snapshot_io.h`), then
+  in `web/src/arrange/snapshot.ts` and `native/rt/snapshot_io.cpp` together
+  (layout in `native/include/daw/snapshot_io.h`), then
   `node web/scripts/snapshot-test.mjs --write` refreshes the shared fixture.
   Engine.fill only reads (it runs in `model.reading()`).
 - Comments are read through `collab.threads()`, which keeps its list until
@@ -1513,14 +1518,14 @@ auto-numbered split names, and pencil waveform repair.
   ahead With Quick Copies, named in Session info.txt.
 - App uploads (cloud upload pick 6): in the Togeda window the page claims
   each original and hands the claim to the app (`songUpload`,
-  `bridge/src/core/Uploads.h`), which sends it from the project's Audio
+  `native/services/Uploads.h`), which sends it from the project's Audio
   Files with the upload token alone (the api's complete takes
   `X-Upload-Token`), queued in `uploads.json`, through NSURLSession on a Mac
   (Low Data Mode: originals wait). The page sends it itself only when the
   app can't (not in the folder yet, an older app). The app uploads only to
-  the addresses in `kUploadHosts` (bridge/src/core/Bridge.cpp): a new api or
+  the addresses in `kUploadHosts` (native/services/Bridge.cpp): a new api or
   media domain goes there too. Tests:
-  `bridge/tests/uploads-test.cpp`, `web/scripts/app-upload-e2e.mjs`.
+  `native/tests/uploads-test.cpp`, `web/scripts/app-upload-e2e.mjs`.
 - Stop Sharing, Lock, Download Originals (cloud upload picks 7-9): Stop
   Sharing (`web/src/arrange/stopSharing.ts`, owner, Togeda window) brings
   every original, voice note and plug-in setting down first, makes a new
@@ -1555,10 +1560,10 @@ auto-numbered split names, and pencil waveform repair.
   reads through `song_after`; `Work` (an edit's clips by id) borrows the song's ids and lists a lane only when asked.
 - The web view goes from the Mac app (Leo 2026-12-01, "removing webview"): what the page keeps between launches
   (projects on this Mac, the sign-in session, per-person settings) goes through `appState` (web/src/appState.ts),
-  never `localStorage` directly; in the Mac window the app keeps it in app-state.json (bridge core/AppState.h) for
+  never `localStorage` directly; in the Mac window the app keeps it in app-state.json (bridge services/AppState.h) for
   the native editor too, elsewhere it is localStorage. What it keeps to work offline (presets, settings, voice notes,
-  the outbox, pending uploads) goes through web/src/kept.ts, never its own IndexedDB (app: Kept/, core/KeptStore.h);
-  each project's docs are handed to the app as working copies (Docs/, core/DocStore.h, docs/dev/doc-store.md).
+  the outbox, pending uploads) goes through web/src/kept.ts, never its own IndexedDB (app: Kept/, services/KeptStore.h);
+  each project's docs are handed to the app as working copies (Docs/, services/DocStore.h, docs/dev/doc-store.md).
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never
@@ -1574,8 +1579,8 @@ auto-numbered split names, and pencil waveform repair.
 - Repo tooling (Leo 2026-11-06, the lean option, not Turborepo): one pnpm
   workspace at the root for web, edge/media and edge/pages (one lockfile);
   CI's `changes` job runs each job only when its part changed; the engine's
-  native build comes from the Actions cache while `engine/` is
-  unchanged (key = hash of engine/), shared with Deploy staging. Code that
+  native build comes from the Actions cache while the engine's folders in `native/` are
+  unchanged (key = their hash), shared with Deploy staging. Code that
   reads a file in another folder needs that path in the job's filter in
   ci.yml; `.github/ci-filters-check.mjs` fails CI when it's missing.
 - Local stack: docs/dev/setup.md. `pnpm dev` is plain `vite` (no engine

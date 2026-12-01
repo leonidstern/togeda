@@ -7,7 +7,7 @@ agents", "trully headless fast access", "no mcp"). Two ways:
   opens a project folder's `.togeda` in Node with the page's own project code
   (`src/arrange/model.ts` on Loro), edits it, writes it back (the old file
   goes to `Backups/`, the newest 10), and bounces the mix through the native
-  engine (`bridge/src/tools/togeda-render.cpp`, `NativeEngine` faster than
+  engine (`native/tools/togeda-render.cpp`, `NativeEngine` faster than
   real time). About 60 ms a command, 0.3 s to bounce 8 s; any number at once.
   A project it makes opens in the Togeda window as any .togeda does.
 - **`togeda-agent`** (`web/scripts/agent/`, below): the real Mac app with its
@@ -118,7 +118,7 @@ everything drawn on a canvas). `togeda video` (`scripts/headless/cut.ts`) edits 
 looks at it without a render (frames, sheet, strip: JPEGs drawn by the Mac; describe: words); checks it (black
 and flash frames, text off frame, small or hard to read, cuts more than a frame off the beat); diff shows the
 last edit; export renders on the Mac. The Mac side is `togeda-picture --cut <plan>` / `--proxy`
-(`bridge/src/mac/CutRender.mm`): one AVFoundation composition for the shots (crossfades as opacity ramps,
+(`native/services/CutRender.mm`): one AVFoundation composition for the shots (crossfades as opacity ramps,
 fill/fit and zoom as transforms) with the layers drawn by Core Graphics, Core Text and Core Image over each
 frame, in Picture/Render Cache/<key>.mov per stretch (`cutList.ts segments`: a stretch per shot start, keyed
 by its shots, files, layers and envelope slice) joined without encoding again. The window and the Mac draw by
@@ -143,12 +143,12 @@ and the last frame stays until the new one is decoded. A new plan keeps the plac
 change. The GPUI app reaches it through libtogeda_engine's C interface (`togeda_engine_cut_open/list/frame/close`: `list` takes the .cut text and the Picture folder, `cutListPlan` places the shots and draws the shapes as cutList.ts cutPlan does, proxies first).
 The export composites the same way (`gpuFrame` per frame, layers kept per stretch), and so do stills and sheets
 (`gpuFrames`: frames close together come from one reader decoding straight through, far apart from one image
-generator, a frame at a time); To Share's scaling and burn-in run on the same GPU context (mac/Gpu.h,
+generator, a frame at a time); To Share's scaling and burn-in run on the same GPU context (services/Gpu.h,
 ShareVideo.mm). A plain picture file plays through the same player (`setVideo`, `togeda_engine_cut_video`: one shot,
 its proxy when there is one; `togeda-picture --video <file> --play …`). `TOGEDA_CUT_CPU=1` draws both
 with Core Graphics on the CPU as before (live at most 1080p) to compare.
 Timed with `togeda-picture --cut <plan or Picture/<name>.cut> --play <secs> [--from s] [--size WxH] [--window] [--still t out.jpg]`
-(frame times, late frames, stopped seeks). `bridge/tools/picture-bench.sh` (Mac, no ffmpeg: it makes its movies with
+(frame times, late frames, stopped seeks). `native/tools/picture-bench.sh` (Mac, no ffmpeg: it makes its movies with
 togeda-picture) times the whole picture path, one line per measure with peak memory: live cut list and plain movie at
 1080p and 4K, the export (fresh, unchanged, ProRes), To Share (as decoded, burn-in, scaled), stills, sheet, strip,
 brightness, cuts and prints, proxies; `--repo <checkout> --label <name>` for another checkout and `--compare a.tsv
@@ -162,7 +162,7 @@ appends the decoded frame itself, in the decoder's own 4:2:0, when nothing is bu
 is, at another size the writer scales it (`AVVideoScalingModeResize`).
 
 **Picture** (Leo 2026-11-28): `togeda picture <video>` runs `togeda-picture`
-(bridge/src/tools, Mac: AVFoundation, no other library): size, rate, start
+(native/tools, Mac: AVFoundation, no other library): size, rate, start
 timecode (the timecode track), cuts found as the window's video worker finds
 them (16-bin histograms at 32x18, a cut where the change is far above the
 last 8 frames', half a second apart) and a still per shot. `--to` gives each
@@ -287,7 +287,7 @@ key 36; no slicing names a pad a clip. On a Mac `kit` then bounces the kit
 silently and prints a check: each hit's timing (best lag within 15 ms), its
 level (first 30 ms), the whole level and the null against the audio laid
 where it sat (`--no-check` skips it). Hits come from findHits
-(engine/src/media/hpss.cpp): findOnsets' transients plus the soft hits the
+(native/media/hpss.cpp): findOnsets' transients plus the soft hits the
 percussive layer of a harmonic-percussive split finds (sharp rises over both
 the loudest and the quietest of the 27 ms before). `togeda loop`'s chroma keeps
 only what each bin has over its neighbours' median (the tonal part). Tests:
@@ -600,11 +600,11 @@ as Open does, CD-55). Sounds an agent put
 in Audio Files become the song's (`adoptAudio`) and are imported. The app
 refuses to write the song file over an outside change (`song-changed`)
 until the page has brought it in, so nothing is lost; both sides' edits
-merge as collaborators' do. Tested in `bridge/tests/song-folders-e2e.mjs`.
+merge as collaborators' do. Tested in `native/tests/song-folders-e2e.mjs`.
 
 ## togeda-agent (the hidden app)
 
-It is driven through the app's test driver (`bridge/src/mac/TestControl.mm`,
+It is driven through the app's test driver (`native/old_app/mac/TestControl.mm`,
 `web/scripts/app/`), so it needs a **local build** (release builds never open
 the driver). Mac only. A cloud/Linux version (headless Bridge plus headless
 Chromium) would need the headless Bridge to serve the page and keep local
@@ -614,7 +614,7 @@ projects; not built.
 
 ```sh
 (cd web && npx vite build --mode staging)
-cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-bridge --target DawBridge
 ```
 
@@ -661,7 +661,7 @@ answers the other commands over HTTP on 127.0.0.1, one at a time, only with the 
 
 ## In the code
 
-- `bridge/src/mac/TestControl.{h,mm}` `tbHeadless()`; `App.mm` (Accessory
+- `native/TestControl.{h,mm}` `tbHeadless()`; `App.mm` (Accessory
   app, no menu bar icon); `Studio.mm` (`show` puts the window off every
   screen behind everything; `TBTestWindow` isn't pulled back on;
   `window.__togedaHeadless` for the page).
@@ -701,7 +701,7 @@ and FX with no steady beat, or a 4/5 reading); a mix of 5 of them: 138 BPM
 right, the drums-out bars found.
 
 **Tempo per stretch** (Leo 2026-11-29, tempo recs 1, 4 and 6): the engine's
-`findBeats` (engine/src/media/beats.cpp; music, sounds, loop and the app's
+`findBeats` (native/media/beats.cpp; music, sounds, loop and the app's
 Auto-Warp) reads the tempo in windows of 12 s every 4 s: autocorrelation of a
 slightly smoothed onset envelope (each peak's top by a parabola) times a
 log-normal around 120 BPM. The low end's hits (a 6 dB rise under 150 Hz) then
@@ -1289,7 +1289,7 @@ download path in Togeda.
   of sight: all 17 finished in 449 s (7.5 min), each played whole at 2x; nothing
   heard (Leo listened to the first check) and nothing on screen. At 1x (always,
   since) it takes about twice that, about 15 min.
-- **How a player plays silently**: `togeda-listen` (bridge/src/tools/togeda-listen.mm,
+- **How a player plays silently**: `togeda-listen` (native/tools/togeda-listen.mm,
   Mac) opens the page in a WKWebView in a transparent window (a page plays only
   while visible), presses play (SoundCloud through its embed player and Widget API,
   which play without a sign-in and say the track's length and end; YouTube's ads
@@ -1351,7 +1351,7 @@ answer with `togeda reply . <thread>`, which comes into the window as any
 agent's edit. `togeda` on its PATH is `~/.togeda/bin/togeda`, a shim every
 run of togeda.mjs keeps pointing at this checkout and Node. Output in
 `<app data>/agent-runs/<thread>.json`. Test:
-`bridge/tests/agent-ask-e2e.mjs` (a stand-in claude). Projects only on the
+`native/tests/agent-ask-e2e.mjs` (a stand-in claude). Projects only on the
 Mac now take comments without signing in (sync client role 0 until they go
 up). The agent hears what is in Audio Files: sounds not yet copied there
 (a Demo Song's) are silent to it.

@@ -1,7 +1,7 @@
 // Songs in a folder, like a Pro Tools session (Togeda for Mac, rec 3 of the
 // offline-first plan, Leo 2026-11-08): in the Togeda window, the open song is
 // copied to ~/Music/Togeda/<Song name>/ by Togeda Bridge
-// (bridge/src/core/SongFolders.h): <Song name>.togeda (./songFile.ts: the
+// (native/services/SongFolders.h): <Song name>.togeda (./songFile.ts: the
 // song with its whole history, its comments and every plug-in setting it
 // uses) a few seconds after edits settle and when the window closes, and
 // every sound it uses that this Mac holds into Audio Files, once per file.

@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { connect as wsConnect } from "../../bridge/tests/ws.mjs";
+import { connect as wsConnect } from "../../native/tests/ws.mjs";
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const BIN = resolve(process.env.BRIDGE_BIN ?? join(ROOT, "build-bridge", "daw-bridge-headless"));
@@ -260,7 +260,7 @@ try {
 
   // ---------- To Share: made by the app from a linked picture ----------
   // The picture as Add Video links it from outside the project's folder, picked in the app's own panel (rec 7; a
-  // picture in the folder's Picture works the same: bridge/tests/native-export-e2e.mjs). The headless app's
+  // picture in the folder's Picture works the same: native/tests/native-export-e2e.mjs). The headless app's
   // stand-in writes the job it was given.
   ok(!existsSync(join(folder, "Picture", "Cut.mp4")), "the picture isn't in the project's folder");
   await A.evaluate(() => {

@@ -176,7 +176,7 @@ fn lower_priority() {
     unsafe extern "C" {
         fn pthread_set_qos_class_self_np(qos: u32, rel: i32) -> i32;
     }
-    // QOS_CLASS_UTILITY: the app keeps the real-time threads for sound (bridge `core/AudioPriority.h`).
+    // QOS_CLASS_UTILITY: the app keeps the real-time threads for sound (bridge `rt/AudioPriority.h`).
     unsafe {
         pthread_set_qos_class_self_np(0x11, 0);
     }

@@ -1,46 +1,41 @@
-# The Togeda app (bridge/, once called Togeda Bridge): the core's end-to-end
+# The Togeda app's C++ (native/, once bridge/): the services' end-to-end
 # test on Linux with the built-in test plug-ins, the VST3 SDK's sample delay and our test CLAP, and MIDI
 # through the test controller ports (tests/midi-e2e.mjs), and a plug-in that
 # stops working (tests/stopped-e2e.mjs), outboard gear through the loop-back
 # test interface (tests/hardware-e2e.mjs); on macOS the
 # app, the same test against Apple's own Audio Units too, and a zipped
 # "Togeda.app" to download from the run (Developer ID signed and
-# notarized when the signing secrets are set); on Windows the same test and a
-# zipped "Togeda.exe" (not code signed yet: SmartScreen asks first).
+# notarized when the signing secrets are set).
+# The Windows app waits on the park/windows branch (Leo 2026-12-01, option 7 of the native map): nothing here
+# builds it. The publish job keeps the last published Windows build and its feed on the site as they are.
 #
-# Updates: with the SPARKLE_PRIVATE_KEY secret both apps get the matching
-# public key; the Mac app checks https://bridge.togeda.app/appcast.xml
-# (Sparkle) and the Windows app windows.json there (src/win/Updater.cpp). On
-# main the publish job signs both builds with the key (Ed25519, as Sparkle's
-# sign_update does) and puts them there with the feeds. The site also keeps
-# the latest builds at /Togeda-macos.zip and /Togeda-windows.zip,
-# with a download page (bridge/site/index.html) at its root; the old
+# Updates: with the SPARKLE_PRIVATE_KEY secret the app gets the matching
+# public key and checks https://bridge.togeda.app/appcast.xml (Sparkle). On
+# main the publish job signs the build with the key (Ed25519, as Sparkle's
+# sign_update does) and puts it there with the feed. The site also keeps
+# the latest build at /Togeda-macos.zip,
+# with a download page (native/old_app/site/index.html) at its root; the old
 # /Togeda-Bridge-macos.zip and /Togeda-Bridge-windows.zip links redirect there
 # (Leo 2026-11-09: the app is just Togeda). The feeds keep their addresses, so
 # installed apps keep updating.
 #
-# The Mac app carries the Togeda window (src/mac/Studio.h): the web job builds
+# The Mac app carries the Togeda window (old_app/mac/Studio.h): the web job builds
 # Togeda's web app (the public staging addresses of
 # web/.env.staging) on Linux and the macOS job puts it in Resources/web. Later
 # web builds reach the window without a release (it downloads each one).
 #
 # Smallest Actions use (Leo 2026-11-29, "cut it to smallest possible"; macOS
-# minutes count 10x, Windows 2x): a pull request that is ready (not a draft)
-# gets the Linux job, and nothing runs on a push to main. The macOS and
-# Windows apps are built and published only when started by hand (Actions ›
+# minutes count 10x): a pull request that is ready (not a draft)
+# gets the Linux job, and nothing runs on a push to main. The macOS
+# app is built and published only when started by hand (Actions ›
 # Bridge › Run workflow, on main): that is the app release.
 name: Bridge
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ["bridge/**", ".github/workflows/bridge.yml"]
+    paths: ["native/**", ".github/workflows/bridge.yml"]
   workflow_dispatch:
-    inputs:
-      windows_only:
-        description: Build and check only the Windows app (no macOS build)
-        type: boolean
-        default: false
 
 concurrency:
   group: bridge-${{ github.ref }}
@@ -56,11 +51,9 @@ jobs:
       # Togeda's own 479xx and of the other runner copies' jobs (.github/runner/slot.sh).
       - run: bash .github/runner/slot.sh ${{ runner.environment }}
       - run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
-      - run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - run: cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build
-      - run: build/update-test
       - run: build/panel-test
-      - run: build/web-pack-test
       - run: build/uploads-test
       - run: build/app-state-test
       - run: build/sign-in-test
@@ -71,25 +64,25 @@ jobs:
       - run: build/remote-host-test
       - run: build/native-engine-test
       - run: build/native-export-test
-      - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
-      - run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless vst3,clap,test
+      - run: native/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
+      - run: node native/tests/bridge-e2e.mjs build/daw-bridge-headless vst3,clap,test
         env:
           # only the sample plug-ins, not ones installed on the Mac Studio's runner
           DAW_BRIDGE_SYSTEM_PLUGINS: '0'
           DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}/vst3
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
-      - run: node bridge/tests/midi-e2e.mjs build/daw-bridge-headless
-      - run: node bridge/tests/stopped-e2e.mjs build/daw-bridge-headless
-      - run: node bridge/tests/hardware-e2e.mjs build/daw-bridge-headless
-      - run: node bridge/tests/native-e2e.mjs build/daw-bridge-headless
-      - run: node bridge/tests/native-record-e2e.mjs build/daw-bridge-headless
-      - run: node bridge/tests/song-folders-e2e.mjs build/daw-bridge-headless
-      - run: node bridge/tests/alternatives-e2e.mjs build/daw-bridge-headless
-      - run: node bridge/tests/native-export-e2e.mjs build/daw-bridge-headless
+      - run: node native/tests/midi-e2e.mjs build/daw-bridge-headless
+      - run: node native/tests/stopped-e2e.mjs build/daw-bridge-headless
+      - run: node native/tests/hardware-e2e.mjs build/daw-bridge-headless
+      - run: node native/tests/native-e2e.mjs build/daw-bridge-headless
+      - run: node native/tests/native-record-e2e.mjs build/daw-bridge-headless
+      - run: node native/tests/song-folders-e2e.mjs build/daw-bridge-headless
+      - run: node native/tests/alternatives-e2e.mjs build/daw-bridge-headless
+      - run: node native/tests/native-export-e2e.mjs build/daw-bridge-headless
       - run: |
           command -v zsh >/dev/null || sudo apt-get install -y zsh
-          node bridge/tests/agent-ask-e2e.mjs build/daw-bridge-headless
-      - run: node bridge/tests/open-file-e2e.mjs build/daw-bridge-headless
+          node native/tests/agent-ask-e2e.mjs build/daw-bridge-headless
+      - run: node native/tests/open-file-e2e.mjs build/daw-bridge-headless
 
   # The update key's public half (Sparkle's SUPublicEDKey) from the secret,
   # which is the base64 32-byte Ed25519 seed `generate_keys -x` exports.
@@ -109,80 +102,6 @@ jobs:
           (printf '\060\056\002\001\000\060\005\006\003\053\145\160\004\042\004\040'; cat seed) > key.der
           echo "ed=$(openssl pkey -inform DER -in key.der -pubout -outform DER | tail -c 32 | base64 | tr -d '\n')" >> "$GITHUB_OUTPUT"
           rm -f seed key.der
-
-  windows:
-    if: github.event_name != 'pull_request'
-    needs: [key, web]
-    runs-on: windows-2022
-    defaults:
-      run:
-        shell: bash
-    env:
-      CMAKE_GENERATOR: Visual Studio 17 2022
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: togeda-web
-          path: web/dist
-      - name: Build (x64, Windows 10 22H2 and 11, with the Togeda window's web build inside)
-        run: >-
-          cmake -S bridge -B build -A x64 -DDAW_BRIDGE_BUILD=${{ github.run_number }} "-DDAW_BRIDGE_ED_KEY=${{ needs.key.outputs.ed }}"
-          "-DDAW_BRIDGE_WEB_DIR=$(cygpath -m "$PWD/web/dist")"
-          && cmake --build build --config Release
-      - name: The web build is inside Togeda.exe, and its unpacking works
-        run: |
-          ls -l build/Release/Togeda.exe
-          test "$(stat -c %s build/Release/Togeda.exe)" -gt 4000000
-          build/Release/web-pack-test.exe
-      - name: Native playback (W2), plug-ins in their own process, the sound output (none on CI runners)
-        run: |
-          build/Release/native-engine-test.exe
-          build/Release/native-export-test.exe
-          build/Release/remote-host-test.exe 2000
-          build/Release/native-out-test.exe
-      - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
-      - name: End-to-end with the VST3 sample delay and our test CLAP
-        run: node bridge/tests/bridge-e2e.mjs build/Release/daw-bridge-headless.exe vst3,clap,test
-        env:
-          DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}\vst3
-          DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}\build\test-clap\Release
-      - name: Scheduling bench, old priority vs real-time threads (8 tracks × 2 plug-ins, every core busy)
-        run: node bridge/tests/bridge-bench.mjs build/Release/daw-bridge-headless.exe
-      - name: Window screenshots (every state, the tray flyout, Settings)
-        run: |
-          mkdir -p shots
-          states="ready tab ending paused connected scanning skipped empty error update menu-ready menu-connected settings"
-          for state in $states; do
-            DAW_BRIDGE_SNAPSHOT_STATE=$state DAW_BRIDGE_SNAPSHOT="$(cygpath -w "$PWD/shots/bridge-$state-windows.bmp")" \
-              timeout 60 "build/Release/Togeda.exe"
-          done
-          ls -l shots
-          test "$(ls shots/*.bmp | wc -l)" -eq $(echo $states | wc -w)
-      - name: The Togeda window (WebView2), with its own data and ports
-        run: |
-          export DAW_BRIDGE_DATA="$(cygpath -w "$RUNNER_TEMP/togeda-data")" DAW_BRIDGE_SONGS="$(cygpath -w "$RUNNER_TEMP/songs")"
-          export DAW_BRIDGE_PORT=47900 DAW_APP_PORT=47901 DAW_BRIDGE_STUDIO_SHOT_WAIT=20
-          export DAW_BRIDGE_STUDIO_SHOT="$(cygpath -w "$PWD/shots/togeda-window-windows.png")"
-          timeout 90 "build/Release/Togeda.exe" || true
-          ls -l shots
-          cat shots/togeda-window-windows.png.json
-          test -s shots/togeda-window-windows.png
-          grep -q '"isolated":true' shots/togeda-window-windows.png.json
-          grep -q '"app":true' shots/togeda-window-windows.png.json
-          grep -q '"bridge":"paired"' shots/togeda-window-windows.png.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Togeda-windows-screens
-          path: shots
-          retention-days: 1
-      - name: Zip
-        run: mkdir -p dist && 7z a dist/Togeda-windows.zip "./build/Release/Togeda.exe"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Togeda-windows
-          path: dist/Togeda-windows.zip
-          retention-days: 1
 
   web:
     if: github.event_name != 'pull_request'
@@ -204,7 +123,7 @@ jobs:
           retention-days: 1
 
   macos:
-    if: github.event_name != 'pull_request' && !inputs.windows_only
+    if: github.event_name != 'pull_request'
     needs: [key, web]
     runs-on: ${{ vars.CI_RUNNER || 'macos-15' }}
     env:
@@ -221,22 +140,22 @@ jobs:
           path: web/dist
       - name: Build (universal, macOS 12 and later, with the Togeda window's web app)
         run: >-
-          cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
           -DDAW_BRIDGE_BUILD=${{ github.run_number }} "-DDAW_BRIDGE_ED_KEY=${{ needs.key.outputs.ed }}"
           "-DDAW_BRIDGE_WEB_DIR=$PWD/web/dist"
           && cmake --build build
-      - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
-      - name: Plug-ins in their own process (core/RemoteHost.h)
+      - run: native/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
+      - name: Plug-ins in their own process (plugin_host/RemoteHost.h)
         run: build/remote-host-test
       - name: End-to-end with Apple's AUDelay and AUPeakLimiter, the VST3 sample delay and our test CLAP
-        run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless au,vst3,clap,test
+        run: node native/tests/bridge-e2e.mjs build/daw-bridge-headless au,vst3,clap,test
         env:
           # only the sample plug-ins, not ones installed on the Mac Studio's runner
           DAW_BRIDGE_SYSTEM_PLUGINS: '0'
           DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}/vst3
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
       - name: Scheduling bench, old priority vs real-time threads (8 tracks × 2 plug-ins, every core busy)
-        run: node bridge/tests/bridge-bench.mjs build/daw-bridge-headless
+        run: node native/tests/bridge-bench.mjs build/daw-bridge-headless
       - name: Window screenshots (every state, the menu-bar panel, Settings; one light)
         run: |
           mkdir -p shots
@@ -317,7 +236,7 @@ jobs:
           # didn't search this one ("no identity found", 2026-11-30).
           for H in "Togeda Helper" "Togeda Plug-ins"; do
             codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" \
-              --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP/Contents/Helpers/$H.app"
+              --entitlements crates/app/macos/DawBridge.entitlements --sign "$IDENTITY" "$APP/Contents/Helpers/$H.app"
           done
           # Sparkle's helpers each signed on their own, then the app without
           # --deep, so the app's entitlements don't spread to them (Sparkle's docs).
@@ -326,7 +245,7 @@ jobs:
           codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" "$SPARKLE/Versions/B/Updater.app"
           codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" "$SPARKLE"
           codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" \
-            --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP"
+            --entitlements crates/app/macos/DawBridge.entitlements --sign "$IDENTITY" "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
 
           ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/notarize.zip"
@@ -361,22 +280,18 @@ jobs:
           path: dist/Togeda-macos.zip
           retention-days: 1
 
-  # main only: sign both builds and publish them with their feeds.
+  # main only: sign the build and publish it with its feed.
   publish:
     if: github.ref == 'refs/heads/main' && needs.key.outputs.ed != ''
-    needs: [key, linux, macos, windows]
+    needs: [key, linux, macos]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: bridge/site
+          sparse-checkout: native/old_app/site
       - uses: actions/download-artifact@v4
         with:
           name: Togeda-macos
-          path: dl
-      - uses: actions/download-artifact@v4
-        with:
-          name: Togeda-windows
           path: dl
       - name: Sign, publish and check
         env:
@@ -401,12 +316,14 @@ jobs:
           mkdir -p site
           cp dl/Togeda-macos.zip "site/Togeda-$VERSION.zip"
           cp dl/Togeda-macos.zip site/Togeda-macos.zip
-          cp dl/Togeda-windows.zip site/Togeda-windows.zip
-          unzip -j -o dl/Togeda-windows.zip "*Togeda.exe" -d win
-          cp "win/Togeda.exe" "site/Togeda-$VERSION.exe"
-          sed "s/__VERSION__/$VERSION/" bridge/site/index.html > site/index.html
+          # The parked Windows app: its last published build and feed stay on the site (a deploy replaces the
+          # whole site), so its download link and installed copies keep working.
+          curl -fsS "$SITE/windows.json" -o site/windows.json
+          curl -fsS "$SITE/Togeda-windows.zip" -o site/Togeda-windows.zip
+          WIN_EXE="$(sed -E 's/.*"url":"[^"]*\/([^"\/]+)".*/\1/' site/windows.json)"
+          curl -fsS "$SITE/$WIN_EXE" -o "site/$WIN_EXE"
+          sed "s/__VERSION__/$VERSION/" native/old_app/site/index.html > site/index.html
           MAC_SIG="$(sign "site/Togeda-$VERSION.zip")"
-          WIN_SIG="$(sign "site/Togeda-$VERSION.exe")"
           rm -f "$KEY" sig.bin
           cat > site/appcast.xml <<XML
           <?xml version="1.0" encoding="utf-8"?>
@@ -425,16 +342,13 @@ jobs:
             </channel>
           </rss>
           XML
-          printf '{"build":%s,"version":"%s","url":"%s","size":%s,"sig":"%s"}\n' "$BUILD" "$VERSION" \
-            "$SITE/Togeda-$VERSION.exe" "$(wc -c < "site/Togeda-$VERSION.exe" | tr -d ' ')" "$WIN_SIG" > site/windows.json
           printf '/appcast.xml\n  Cache-Control: no-cache\n/windows.json\n  Cache-Control: no-cache\n/Togeda-macos.zip\n  Cache-Control: no-cache\n/Togeda-windows.zip\n  Cache-Control: no-cache\n' > site/_headers
           printf '/Togeda-Bridge-macos.zip /Togeda-macos.zip 301\n/Togeda-Bridge-windows.zip /Togeda-windows.zip 301\n' > site/_redirects
           cat site/appcast.xml site/windows.json
           npx --yes wrangler@4.153.0 pages project create togeda-bridge --production-branch main || true
           npx --yes wrangler@4.153.0 pages deploy site --project-name togeda-bridge --branch main --commit-dirty=true
           for i in 1 2 3 4 5 6; do
-            if curl -fsS "$SITE/appcast.xml" | grep -q "<sparkle:version>$BUILD</sparkle:version>" &&
-               curl -fsS "$SITE/windows.json" | grep -q "\"build\":$BUILD,"; then exit 0; fi
+            if curl -fsS "$SITE/appcast.xml" | grep -q "<sparkle:version>$BUILD</sparkle:version>"; then exit 0; fi
             sleep 10
           done
           echo "$SITE doesn't list build $BUILD"; exit 1
