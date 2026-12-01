@@ -5,12 +5,11 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { PROTOCOL } from "./src/protocol";
 
-// Every response is cross-origin isolated (CD-93), kept from when the Wasm
-// engine needed SharedArrayBuffer; dropping it is a separate decision.
-// Production gets the same headers from public/_headers on Cloudflare Pages.
-const isolation = {
+// Pages keep to their own window group (sign-in is a redirect, never a pop-up). They are no longer cross-origin
+// isolated: only the Wasm engine needed SharedArrayBuffer, and it is gone (Leo 2026-12-01, "recs").
+// Production gets the same header from public/_headers on Cloudflare Pages.
+const pageHeaders = {
   "Cross-Origin-Opener-Policy": "same-origin",
-  "Cross-Origin-Embedder-Policy": "require-corp",
 };
 
 // Pages are linked without ".html", a project is /p/<id> and a reviewer's link /r/<token>: Cloudflare
@@ -155,8 +154,8 @@ const sizesPlugin: Plugin = {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), cleanUrlsPlugin, offlinePlugin, appFilesPlugin, sizesPlugin],
-  server: { headers: isolation },
-  preview: { headers: isolation },
+  server: { headers: pageHeaders },
+  preview: { headers: pageHeaders },
   build: {
     target: "es2022",
     rollupOptions: { input: { main: "index.html", ...Object.fromEntries(PAGES.map((p) => [p, `${p}.html`])) } },

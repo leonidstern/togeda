@@ -21,7 +21,7 @@ psql "$DATABASE_URL" -f ../db/seeds/dev.sql
 PORT=8080 cargo run -p relay   # dev sign-in while SUPABASE_URL is unset
 cargo test                     # relay tests use DATABASE_URL when set
 
-# Web app (dev server sends COOP/COEP).
+# Web app (dev server sends COOP, as production does).
 cd web && cp .env.example .env.local && pnpm install && pnpm dev
 
 # Or only the frontend, against the staging servers (no Postgres or Rust). Open
@@ -224,7 +224,7 @@ RELAY_BIN=services/target/debug/relay node web/scripts/bwf-e2e.mjs http://localh
 | `/p/<id>` (or `/arrange?project=<id>`) | A project. `&link=<token>` opens an older share link, `&version=<id>` an earlier version read-only |
 | `/r/<song-name>-v<n>/<code>` | A reviewer's link (older ones are `/r/<token>`) |
 | `/connect` | The Session app's "Connect with Togeda" sign-in sheet |
-| `/check.html` | Staging check: cross-origin isolation, api and database health, relay, sign-in (no engine check since the Wasm engine was removed) |
+| `/check.html` | Staging check: api and database health, relay, sign-in (no engine check since the Wasm engine was removed) |
 
 With the dev services, add `?dev_user=anna` (or `ben`, `carl`) to sign in
 without Supabase. `?record=1` shows the hidden recording controls.

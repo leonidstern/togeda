@@ -28,7 +28,6 @@ const WAIT_MS = 2000;
 // The page's own headers (web/public/_headers): _headers doesn't reach a Function's answers.
 const PAGE_HEADERS: Record<string, string> = {
   "Cross-Origin-Opener-Policy": "same-origin",
-  "Cross-Origin-Embedder-Policy": "require-corp",
   "Cross-Origin-Resource-Policy": "same-origin",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "strict-origin-when-cross-origin",
