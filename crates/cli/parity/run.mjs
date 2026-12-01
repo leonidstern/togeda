@@ -666,6 +666,8 @@ const script = [
     const link = { HOME: "{R}/home", TOGEDA_SONGS: "{R}", DAW_BRIDGE_DATA: "{R}/appdata", DAW_BRIDGE_SONGS: "" };
     const index = (m) => (s) => { mkdirSync(join(s.root, "appdata"), { recursive: true }); writeFileSync(join(s.root, "appdata", "song-folders.json"), JSON.stringify(m)); };
     const app = { HOME: "{R}/home", TOGEDA_APP_DATA: "{R}/appdata" };
+    // fold moves folders to the Mac's ~/.Trash: each side its own home there, so the second side's copy isn't "<name> 2".
+    const trash = { HOME: "{R}/home" };
     const alt = (name) => [["json", "{P}", "--alt", name], ["versions", "{P}", "--alt", name], ["comments", "{P}", "--alt", name, "--all"], ["diff", "{P}", "--alt", name, "--runs", "1"]];
     const C = "Claude cut", D = "Drums only";
     return [
@@ -698,11 +700,11 @@ const script = [
       S("new", ["new", "{R}/home/Music/Togeda/Bare"], { env: app }),
       S("new", ["new", "{R}/home/Music/Togeda/Fresh"], { env: app, newDir: "home/Music/Togeda/Fresh" }),
       // fold
-      S("fold", ["fold", "{P}"]), S("fold", ["fold", "{P}", "{R}/Fixture"]), S("fold", ["fold", "{P}", "{P}/Alternatives/Drums only"]), S("fold", ["fold", "{P}", "{R}/nosuch"]), S("fold", ["fold", "{R}/nosuch", "{R}/Windhover v4"]),
-      S("fold", ["fold", "{P}", "{R}/Fixture v2", "{R}/Fixture v3", "--dry"], { prep: sounds, tree: true }),
-      S("fold", ["fold", "{P}", "{R}/Fixture v2", "{R}/Fixture v3", "--dry", "--json"]), S("fold", ["fold", "{P}", "{R}/Windhover v5b", "--dry-run"], { tree: true }),
-      S("fold", ["fold", "{P}", "{R}/Fixture v2", "{R}/Fixture v3"], { tree: true, after: [["alt", "{P}", "--json"], ["json", "{P}", "--alt", "v2"], ["json", "{P}", "--alt", "v3"], ["json", "{P}", "--alt", "Inner"]], dump: [["{P}", "--alt", "v2"], ["{P}", "--alt", "Inner"]] }),
-      S("fold", ["fold", "{P}", "{R}/Fixture v2"]), S("fold", ["fold", "{P}/Fixture.togeda", "{R}/Windhover v4", "--json"], { tree: true, after: [["alt", "{P}", "--json"]] }),
+      S("fold", ["fold", "{P}"], { env: trash }), S("fold", ["fold", "{P}", "{R}/Fixture"], { env: trash }), S("fold", ["fold", "{P}", "{P}/Alternatives/Drums only"], { env: trash }), S("fold", ["fold", "{P}", "{R}/nosuch"], { env: trash }), S("fold", ["fold", "{R}/nosuch", "{R}/Windhover v4"], { env: trash }),
+      S("fold", ["fold", "{P}", "{R}/Fixture v2", "{R}/Fixture v3", "--dry"], { env: trash, prep: sounds, tree: true }),
+      S("fold", ["fold", "{P}", "{R}/Fixture v2", "{R}/Fixture v3", "--dry", "--json"], { env: trash }), S("fold", ["fold", "{P}", "{R}/Windhover v5b", "--dry-run"], { env: trash, tree: true }),
+      S("fold", ["fold", "{P}", "{R}/Fixture v2", "{R}/Fixture v3"], { env: trash, tree: true, after: [["alt", "{P}", "--json"], ["json", "{P}", "--alt", "v2"], ["json", "{P}", "--alt", "v3"], ["json", "{P}", "--alt", "Inner"]], dump: [["{P}", "--alt", "v2"], ["{P}", "--alt", "Inner"]] }),
+      S("fold", ["fold", "{P}", "{R}/Fixture v2"], { env: trash }), S("fold", ["fold", "{P}/Fixture.togeda", "{R}/Windhover v4", "--json"], { env: trash, tree: true, after: [["alt", "{P}", "--json"]] }),
       // project links: the app's index first, else the id inside each project
       S("link", ["info", "togeda://project/{PID}/Fixture"], { env: link }), S("link", ["info", "https://studio.togeda.app/p/{PID}", "--json"], { env: link }),
       S("link", ["mix", "togeda://project/{PID}/Fixture", "snare", "--volume", "-4", "--agent", "Linker"], { env: link, write: true }),

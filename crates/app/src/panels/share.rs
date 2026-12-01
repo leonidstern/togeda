@@ -8,6 +8,7 @@ use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Select, TextField, To
 use crate::panels::audio::LiveOf;
 use crate::panels::Doc;
 use editor_core::share::{self, Online, PutError, PutOpts, SharePlan, Site, Standing};
+use editor_core::share_copy::{self, Placed};
 use gpui::{App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, FontWeight, Global, SharedString, Subscription, Window, div, prelude::*, px};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -15,7 +16,11 @@ use std::time::Duration;
 use sync::api::ProjectInfo;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum ShareEvent { Close }
+pub enum ShareEvent {
+    Close,
+    /// A clean copy went online and is a project on this Mac now: the window moves to it.
+    Moved(Placed, String),
+}
 
 /// Where a togeda-bridge://auth link goes when the system hands it to this program: on to the app's sign-in
 /// (`ClientMsg::SignInBack`). The window sets it once it has the app's connection.
@@ -122,17 +127,18 @@ impl ShareSheet {
         d.edit.project_id().map(String::from).or_else(|| (self.live)(cx).map(|l| l.project.clone())).unwrap_or_default()
     }
 
-    /// Where the project stands: signed out, only here, or online. `note`: a line for the online sheet (it just went up).
+    /// Where the project stands: signed out, only here, or online. `note`: what just happened (it went up, or its copy
+    /// couldn't open), kept whatever the answer.
     fn load(&mut self, note: Option<String>, cx: &mut Context<Self>) {
         let project = self.project(cx);
         self.run(cx, move |client, site| async move { share::standing(&client, &site, &project).await }, move |this, got, cx| match got {
-            Err(e) => this.stage = Stage::Problem(e),
-            Ok(Standing::SignedOut) => this.stage = Stage::SignedOut { waiting: false, error: None },
+            Err(e) => this.stage = Stage::Problem(note.map_or(e.clone(), |n| format!("{n} {e}"))),
+            Ok(Standing::SignedOut) => this.stage = Stage::SignedOut { waiting: false, error: note },
             Ok(Standing::Online { id, info }) => this.stage = Stage::Online { id, info, note },
             Ok(Standing::Local { locked }) => {
                 let alt = editor_core::alternatives::is_alternative(this.doc.read(cx).path());
                 let blocked = if alt { Some(share::ALT_TEXT) } else if locked { Some(share::LOCKED_TEXT) } else { None };
-                this.stage = Stage::Local(Local { blocked, ..Default::default() });
+                this.stage = Stage::Local(Local { blocked, error: note, ..Default::default() });
                 if blocked.is_none() { this.plan(cx); }
             }
         });
@@ -148,7 +154,7 @@ impl ShareSheet {
             let plan = cx.background_executor().spawn(async move { share::plan(&song, versions, &share::audio_index(&dirs)) }).await;
             let _ = this.update(cx, |s, cx| {
                 if let Stage::Local(l) = &mut s.stage {
-                    match plan { Ok(p) => l.plan = Some(p), Err(e) => l.error = Some(e) }
+                    match plan { Ok(p) => l.plan = Some(p), Err(e) => l.error = Some(match l.error.take() { Some(n) => format!("{n} {e}"), None => e }) }
                 }
                 cx.notify();
             });
@@ -158,7 +164,7 @@ impl ShareSheet {
     fn sign_in(&mut self, cx: &mut Context<Self>) {
         self.stage = Stage::SignedOut { waiting: true, error: None };
         self.run(cx, |client, site| async move { share::sign_in(&client, &site).await }, |this, got, cx| match got {
-            Ok(_) => { this.stage = Stage::Loading; this.load(None, cx); }
+            Ok(_) => { crate::collab::recheck(cx); this.stage = Stage::Loading; this.load(None, cx); }
             Err(e) => this.stage = Stage::SignedOut { waiting: false, error: Some(e) },
         });
         cx.notify();
@@ -186,11 +192,48 @@ impl ShareSheet {
         self.run(cx, move |client, site| async move {
             share::put_online_from_app(&client, &site, &song, comments.as_ref(), &plan, &o, move |s| *said.lock().unwrap() = s).await
         }, |this, got: Result<Online, PutError>, cx| match got {
-            Ok(online) => { this.stage = Stage::Loading; this.load(Some(online.line()), cx); }
+            Ok(online) if online.copy.song.is_some() => this.move_to_copy(online, cx),
+            Ok(online) => { crate::collab::recheck(cx); this.stage = Stage::Loading; this.load(Some(online.line()), cx); }
             Err(e) => if let Stage::Local(l) = &mut this.stage { l.going = None; l.error = Some(e.text()); },
         });
         cx.notify();
     }
+
+    /// A clean copy is online: it becomes a project on this Mac (the original steps aside as "<Name> (before sharing)")
+    /// and the window moves to it. If that can't be done the sheet shows the online project and says why.
+    fn move_to_copy(&mut self, online: Online, cx: &mut Context<Self>) {
+        let project = self.project(cx);
+        // The copy and its audio are written off the window's thread; only the renames happen on it.
+        let (file, name, plugins, user) = {
+            let d = self.doc.read(cx);
+            (d.edit.path.clone(), d.edit.name.clone(), d.edit.plugin_states().clone(), d.edit.ed.user.clone())
+        };
+        let (copy, id) = (online.copy.clone(), online.id.clone());
+        cx.spawn(async move |this, cx| {
+            let staged = cx.background_executor().spawn(async move { share_copy::stage(&file, &name, &plugins, &copy, &id, &user) }).await;
+            // The staged copy is the sheet's until `swap` moves it; if the sheet is gone by then, it goes.
+            let mut staged = Some(staged);
+            let done = this.update(cx, |s, cx| {
+                let placed = staged.take().unwrap_or_else(|| Err(anyhow::anyhow!("The copy wasn't made.")))
+                    .and_then(|st| s.doc.update(cx, |d, _| share_copy::swap(&mut d.edit, st)));
+                match placed {
+                    Ok(p) => {
+                        // The online line comes first, then where things are; the shell says the rest.
+                        let id = online.id.clone();
+                        let noted = p.clone();
+                        s.run(cx, move |client, _| async move { share_copy::note_in_app(&client, &project, &noted, &id).await }, |_, _, _| {});
+                        cx.emit(ShareEvent::Moved(p, online.line()));
+                    }
+                    Err(e) => { s.stage = Stage::Loading; s.load(Some(format!("{} {e}", online.line())), cx); }
+                }
+                cx.notify();
+            });
+            if done.is_err() { if let Some(Ok(st)) = staged { st.discard(); } }
+        }).detach();
+    }
+
+    /// Put Online is still running (the sheet may close meanwhile: the shell keeps it until it ends).
+    pub fn going(&self) -> bool { matches!(&self.stage, Stage::Local(l) if l.going.is_some()) }
 
     pub(crate) fn invite(&mut self, cx: &mut Context<Self>) {
         let Stage::Online { id, .. } = &self.stage else { return };
@@ -208,7 +251,7 @@ impl ShareSheet {
                 this.invited = true;
                 this.typed.clear();
                 this.email.update(cx, |f, cx| f.set_text("", cx));
-                this.reload(cx);
+                this.reload(false, cx);
             }
             Err(_) => this.msg = Some(("invite", "Couldn't save the change. Try again.".into(), true)),
         });
@@ -222,18 +265,19 @@ impl ShareSheet {
         self.run(cx, move |client, site| async move {
             sync::Api::new(site.api.clone(), share::credentials(&client, &site)).set_link_mode(&id, &mode).await
         }, |this, got, cx| match got {
-            Ok(()) => { this.msg = None; this.reload(cx); }
+            Ok(()) => { this.msg = None; this.reload(true, cx); }
             Err(_) => { this.linking = false; this.msg = Some(("link", "Couldn't save the change. Try again.".into(), true)); }
         });
     }
 
     /// The people and the link again, after a change that was saved.
-    fn reload(&mut self, cx: &mut Context<Self>) {
+    /// `link`: after a link change, whose wait ends with this refresh (an invite's refresh leaves it alone).
+    fn reload(&mut self, link: bool, cx: &mut Context<Self>) {
         let Stage::Online { id, .. } = &self.stage else { return };
         let id = id.clone();
         self.run(cx, move |client, site| async move {
             sync::Api::new(site.api.clone(), share::credentials(&client, &site)).project(&id).await
-        }, |this, got, _| match { this.linking = false; (got, &mut this.stage) } {
+        }, move |this, got, _| match { if link { this.linking = false; } (got, &mut this.stage) } {
             (Ok(new), Stage::Online { info, .. }) => *info = new,
             (Err(_), _) => this.msg = Some((this.msg.as_ref().map_or("invite", |m| m.0), "The change was saved, but the list couldn't refresh. Close and reopen Share to see it.".into(), true)),
             _ => {}
@@ -325,9 +369,10 @@ impl ShareSheet {
         let (owner, can_invite) = (info.role == "owner", matches!(info.role.as_str(), "owner" | "editor"));
         let address = share::invite_url(&self.site.web, id);
         let view = cx.entity().downgrade();
-        // The native editor doesn't keep an online project in step with the relay yet: say so where people are invited.
+        // A clean copy went online: this window's project is the one from before sharing, kept on this Mac alone.
+        let here = self.project(cx) != id;
         let mut body = div().flex().flex_col().gap(theme::sp(3.)).when_some(note.clone(), |d, n| d.child(grey(n)))
-            .child(danger("Edits you make in this window don't go online yet. Collaborators see the project as it was put online."));
+            .when(here, |d| d.child(grey("This window has the project from before sharing: its edits stay on this Mac. People you invite work in the online copy.")));
         if can_invite {
             let v = view.clone();
             let mut roles = Select::new("invite-role", self.role.clone()).width(120.0).on_change(move |r: &SharedString, _, cx: &mut App| {

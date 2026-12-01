@@ -6,6 +6,7 @@ use super::{Timeline, HEADER_W, RULER_H};
 use gpui::{AnyElement, App, Context, Pixels, Point, WeakEntity, Window, anchored, deferred, div, prelude::*};
 use crate::commands::key_label;
 use crate::edit;
+use crate::lanes::record::AutoMode;
 use crate::kit::menu::{Menu, MenuItem, Swatch};
 use crate::panels::state::Draft;
 use crate::timefmt;
@@ -26,6 +27,8 @@ pub enum Ctx {
     Tempo { tick: f64, x: f32, y: f32 },
     /// The Plan row (timeline_plan.rs): the tick, and where in the canvas.
     Plan { tick: f64, x: f32, y: f32 },
+    /// Main's row header: its automation mode (volume lane).
+    Main,
 }
 
 pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx }
@@ -74,14 +77,16 @@ impl Timeline {
     /// A right press in the canvas (x, y) at `at` in the window: opens the menu for what is there. False where there
     /// is no menu (the launcher, past the last track's header).
     pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.in_main(y) { return false; } // Main's row has no menu yet
+        if self.in_main(y) && x >= HEADER_W { return false; } // Main's lane has no menu yet
         let lanes_x = self.view.lanes_x();
         let beat = |t: &Timeline| edit::snap((t.view.x_beats + (x - lanes_x) as f64 / t.view.ppb).max(0.0), edit::grid_step(t.view.ppb));
         // A take lane's menu is its track's (Show Takes, Copy to Main).
         let track = (y >= self.view.top()).then(|| self.data.rows.track_at(y - self.view.top() + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone());
         let take = (x >= lanes_x).then(|| self.lane_at(y)).flatten();
         if !self.in_tempo(y) { self.tempo_sel = None; }
-        let what = if let Some((track, lane)) = take {
+        let what = if self.in_main(y) {
+            Ctx::Main
+        } else if let Some((track, lane)) = take {
             if let Some(doc) = self.doc.clone() { let t = track.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
             Ctx::Take { track, lane, tick: (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ }
         } else if self.in_tempo(y) {
@@ -280,6 +285,24 @@ impl Timeline {
             }
             Ctx::Tempo { tick, x, y } => self.tempo_items(*tick, *x, *y, cx),
             Ctx::Plan { tick, x, y } => self.plan_items(*tick, *x, *y, cx),
+            Ctx::Main => {
+                // Main's volume lane: Off and Read are shared, Touch and Latch are mine (Pro Tools' modes).
+                let Some(node) = song.main.as_ref().map(|m| m.id.clone()) else { return vec![] };
+                let read = crate::lanes::ops::reads(&song, &node, "vol");
+                let mode = self.mix.read(cx).auto_mode(&node);
+                let mut items = vec![MenuItem::Heading("Automation".into())];
+                for (label, m) in [("Off", None), ("Read", Some(AutoMode::Read)), ("Touch", Some(AutoMode::Touch)), ("Latch", Some(AutoMode::Latch))] {
+                    let (doc, mix, node) = (doc.clone(), self.mix.clone(), node.clone());
+                    let checked = match m { None => !read, Some(m) => read && m == mode };
+                    items.push(MenuItem::new(label, act(&me, move |_, cx| {
+                        mix.update(cx, |x, cx| x.set_auto_mode(&node, m.unwrap_or_default(), cx));
+                        crate::mixer::flush_auto(&mix, &doc, cx);
+                        let on = m.is_some();
+                        if on != crate::lanes::ops::reads(&doc.read(cx).song, &node, "vol") { crate::lanes::ops::commit_read(&doc, &node, "vol", on, cx); }
+                    })).checked(checked));
+                }
+                items
+            }
             Ctx::Take { track, lane, tick } => {
                 let Some(l) = song.tracks.iter().find(|t| &t.id == track).and_then(|t| t.lanes.iter().find(|l| &l.id == lane)) else { return vec![] };
                 let sel = self.lane_sel.as_ref().filter(|r| &r.track == track && &r.lane == lane);

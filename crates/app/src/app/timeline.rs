@@ -32,6 +32,8 @@ mod timeline_kit;
 #[path = "timeline_record.rs"]
 mod timeline_record;
 
+#[path = "timeline_window_settings.rs"]
+mod timeline_window_settings;
 #[path = "timeline_midi_rec.rs"]
 mod timeline_midi_rec;
 // Consolidate and Commit Track: sounds the app renders into Audio Files, placed as new clips.
@@ -714,12 +716,19 @@ impl Timeline {
         self.mix.update(cx, |m, cx| {
             m.interface_pairs = pairs;
             m.set_transport(playback::transport(t.playing, t.pos, l.rate as f64, &song), cx);
-            m.auto_tick(&song);
+            m.auto_tick(&song, cx);
             if meters {
                 m.set_meters(playback::meters(&ids, &peaks));
             }
         });
         mixer::flush_auto(&self.mix, &doc, cx); // Touch and Latch passes that ended (Stop, a wrap)
+        // A plug-in knob's pass that ended (Stop, a mode change, lane Off) gives its parameter back to the lane.
+        let ended = self.mix.update(cx, |m, _| m.rec.take_ended_fx());
+        if !ended.is_empty() {
+            let changed = { let mut c = l.chains.lock().unwrap(); ended.iter().fold(false, |a, (t, s, p)| c.release(t, s, p) | a) };
+            // flush_auto may have just committed the finished pass: send the lanes as they are now.
+            if changed { let song = doc.read(cx).song.clone(); let _ = l.resend_chains(&song); }
+        }
     }
     pub(super) fn undo(&mut self, redo: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };

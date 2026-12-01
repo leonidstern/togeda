@@ -62,6 +62,8 @@ pub struct Mix {
     pub auto_modes: HashMap<String, AutoMode>,
     /// Passes of volume and pan moves being recorded while playing (lanes::record).
     pub rec: Recorder,
+    /// Main's node id while a pass records on it (its live key is MAIN_ID).
+    main_node: Option<String>,
 }
 
 impl EventEmitter<MixEvent> for Mix {}
@@ -250,22 +252,44 @@ impl Mix {
 
     pub fn auto_mode(&self, id: &str) -> AutoMode { self.auto_modes.get(id).copied().unwrap_or_default() }
     pub fn set_auto_mode(&mut self, id: &str, m: AutoMode, cx: &mut Context<Self>) {
+        let was = self.auto_mode(id);
         if m == AutoMode::Read { self.auto_modes.remove(id); } else { self.auto_modes.insert(id.to_string(), m); }
+        // Any change of mode ends the node's open passes (the caller flushes them) and lets go of a latched live value,
+        // so a released Latch pass never goes on as Touch; picking the same mode again keeps them.
+        if was != m {
+            let latched = self.rec.end_node(id);
+            self.clear_latched(latched, cx);
+        }
         cx.notify();
     }
     fn auto_ticks(&self, song: &Song) -> f64 { self.transport.pos / Self::frames_per_tick(song) }
     /// The lane a fader or pan drag key ("id" or "pan:id") records into: (node, target); None for sends. Main's key is
-    /// `MAIN_ID`; its lane's node is the project's Main track (Main has no pan).
+    /// its own node's id in the lanes.
     fn auto_lane_of<'a>(song: &'a Song, key: &'a str) -> Option<(&'a str, &'static str)> {
-        if key.starts_with("send:") { return None; }
-        let (id, target) = match key.strip_prefix("pan:") { Some(id) => (id, "pan"), None => (key, "vol") };
-        if id == MAIN_ID { return crate::lanes::ops::main_node(song).filter(|_| target == "vol").map(|n| (n, target)); }
-        Some((id, target))
+        crate::lanes::record::lane_of(key, MAIN_ID, song.main.as_ref().map(|m| m.id.as_str()))
     }
     /// A held fader or knob moved to `v` (live key as in `live`): while playing in Touch or Latch with the lane
     /// reading, the move goes to the recorder. True when it did, so the static value stays as it is.
     pub fn auto_drag(&mut self, song: &Song, key: &str, v: f64) -> bool {
         let Some((id, target)) = Self::auto_lane_of(song, key) else { return false };
+        self.auto_move(song, id, target, v)
+    }
+    /// A held plug-in knob moved to `v` (0..1): records into the parameter's lane as `auto_drag` does, but only when the
+    /// parameter has a lane (the web's rule: shown or with points; here, one in the project). Playing, Touch or Latch.
+    pub fn auto_fx_drag(&mut self, song: &Song, track: &str, slot: &str, param: &str, v: f64) -> bool {
+        let target = crate::lanes::values::fx_target(slot, param);
+        let has_lane = crate::lanes::ops::lane(song, track, &target).is_some() || self.rec.recording(track, &target);
+        has_lane && self.auto_move(song, track, &target, v)
+    }
+    /// The plug-in knob was let go: as `auto_drop` (Touch writes now, Latch goes on until Stop).
+    pub fn auto_fx_drop(&mut self, song: &Song, track: &str, slot: &str, param: &str) -> Option<AutoMode> {
+        let target = crate::lanes::values::fx_target(slot, param);
+        if !self.rec.recording(track, &target) { return None; }
+        let tick = self.auto_ticks(song);
+        self.rec.release(track, &target, tick);
+        Some(self.auto_mode(track))
+    }
+    fn auto_move(&mut self, song: &Song, id: &str, target: &str, v: f64) -> bool {
         let mode = self.auto_mode(id);
         if !mode.records() || !self.transport.playing || !crate::lanes::ops::reads(song, id, target) { return false; }
         let ppq_ms = song.bpm.max(1.0) / 60.0 * PPQ / 1000.0;
@@ -273,6 +297,7 @@ impl Mix {
         self.rec.min_ticks = 10.0 * ppq_ms;
         let base = crate::lanes::ops::static_value(song, id, target);
         let tick = self.auto_ticks(song);
+        self.main_node = song.main.as_ref().map(|m| m.id.clone());
         self.rec.r#move(id, target, mode, tick, v, base);
         true
     }
@@ -287,8 +312,21 @@ impl Mix {
     }
 
     /// Each frame while playing: held controls and latched passes write on, a loop wrap ends a pass.
-    pub fn auto_tick(&mut self, song: &Song) {
+    pub fn auto_tick(&mut self, song: &Song, cx: &mut Context<Self>) {
+        // A lane switched to Off (or no longer reading) ends its pass, so a Latch pass stops writing there.
+        let off: Vec<_> = self.rec.open().into_iter().filter(|(n, t)| !crate::lanes::ops::reads(song, n, t)).collect();
+        let latched: Vec<_> = off.into_iter().filter(|(n, t)| self.rec.end_lane(n, t)).collect();
+        if !latched.is_empty() { self.clear_latched(latched, cx); }
         if self.transport.playing && self.rec.any() { let t = self.auto_ticks(song); self.rec.tick(t); }
+    }
+    /// Latched lanes let go: their live values go.
+    fn clear_latched(&mut self, latched: Vec<(String, String)>, cx: &mut Context<Self>) {
+        for (id, target) in latched {
+            if target.starts_with("fx:") { continue; } // a plug-in knob keeps its last value; no live value of ours
+            let id = if self.main_node.as_deref() == Some(id.as_str()) { MAIN_ID.to_string() } else { id };
+            let key = if target == "pan" { format!("pan:{id}") } else { id };
+            self.set_live(&key, None, cx);
+        }
     }
     /// The root view calls this as the transport moves.
     pub fn set_transport(&mut self, t: Transport, cx: &mut Context<Self>) {
@@ -297,10 +335,7 @@ impl Mix {
         if was.playing && !t.playing {
             let latched = self.rec.latched();
             self.rec.stop();
-            for (id, target) in latched {
-                let key = if target == "pan" { format!("pan:{id}") } else { id };
-                self.set_live(&key, None, cx);
-            }
+            self.clear_latched(latched, cx);
         }
         if was.playing && !t.playing {
             self.launcher.stopped();
