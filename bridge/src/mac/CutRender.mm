@@ -45,6 +45,8 @@ std::string str(const json& j, const char* k, const std::string& d = "") { retur
 double smooth(double x) { return x * x * (3 - 2 * x); }
 double clamp01(double x) { return std::clamp(x, 0.0, 1.0); }
 const CGBitmapInfo kBGRA = CGBitmapInfo(kCGImageAlphaPremultipliedFirst) | kCGBitmapByteOrder32Little;
+// How long to wait before asking the encoder again whether it takes more (ShareVideo.mm kEncoderWait).
+const NSTimeInterval kEncoderWait = 0.0005;
 
 // A frame's length: exact for 23.976, 29.97 and 59.94.
 CMTime frameLength(double fps) {
@@ -1336,12 +1338,14 @@ std::string makeProxy(const std::string& src, const std::string& dst, int width)
         [wr startSessionAtSourceTime:kCMTimeZero];
         bool ok = true;
         for (;;) {
-            while (!in.readyForMoreMediaData) [NSThread sleepForTimeInterval:0.002];
-            CMSampleBufferRef sb = [out copyNextSampleBuffer];
-            if (!sb) break;
-            ok = [in appendSampleBuffer:sb];
-            CFRelease(sb);
-            if (!ok) break;
+            @autoreleasepool {
+                while (!in.readyForMoreMediaData) [NSThread sleepForTimeInterval:kEncoderWait];
+                CMSampleBufferRef sb = [out copyNextSampleBuffer];
+                if (!sb) break;
+                ok = [in appendSampleBuffer:sb];
+                CFRelease(sb);
+                if (!ok) break;
+            }
         }
         [in markAsFinished];
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
@@ -1426,7 +1430,7 @@ std::string cutRender(const CutPlan& p, const std::vector<CutSegment>& segs, con
                         CFRelease(next);
                         next = [ro copyNextSampleBuffer];
                     }
-                    while (!in.readyForMoreMediaData) [NSThread sleepForTimeInterval:0.002];
+                    while (!in.readyForMoreMediaData) [NSThread sleepForTimeInterval:kEncoderWait];
                     CVPixelBufferRef px = nullptr;
                     if (CVPixelBufferPoolCreatePixelBuffer(nullptr, ad.pixelBufferPool, &px) != kCVReturnSuccess || !px) {
                         failed = "the Mac ran out of video memory";

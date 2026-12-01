@@ -21,6 +21,9 @@ namespace bridge {
 namespace {
 
 NSString* ns(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()]; }
+// How long to wait before asking the encoder again whether it takes more: short, as a frame is a few milliseconds'
+// work and a 2 ms wait each time the encoder was busy came to about a millisecond a frame.
+const NSTimeInterval kEncoderWait = 0.0005;
 
 // A frame's time in the file: n / fps exactly, on a 90 kHz clock.
 CMTime frameTime(int64_t n, double fps) { return CMTimeMake(int64_t(std::llround(double(n) * 90000.0 / fps)), 90000); }
@@ -99,6 +102,7 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
                 AVFormatIDKey : @(kAudioFormatLinearPCM), AVLinearPCMIsFloatKey : @YES, AVLinearPCMBitDepthKey : @32,
                 AVLinearPCMIsNonInterleaved : @NO, AVLinearPCMIsBigEndianKey : @NO, AVSampleRateKey : @(rate), AVNumberOfChannelsKey : @2,
             }];
+            aout.alwaysCopiesSampleData = NO;  // appended as read, never changed
             [aread addOutput:aout];
         }
 
@@ -221,7 +225,7 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
                     audioDone = true;
                     [ain markAsFinished];
                 }
-                [NSThread sleepForTimeInterval:0.002];
+                [NSThread sleepForTimeInterval:kEncoderWait];
             }
             CVPixelBufferRef px = nullptr;
             // The decoded frame is already the file's size and nothing is burned in: it goes to the encoder as it
@@ -262,6 +266,7 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
         double lastTold = 0;
         int64_t shownUntil = 0;  // the slot after the last frame read stops showing
         while (made < count && failed.empty()) {
+            @autoreleasepool {  // per frame: a long picture's temporary objects go as it runs, not at its end
             if (cancel.load()) break;
             CMSampleBufferRef s = [vout copyNextSampleBuffer];
             if (!s) {
@@ -306,6 +311,7 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
             while (made <= n && made < count && slot(made)) ++made;  // its own slot (the first also fills any before it)
             const double p = double(made) / expected;
             if (p - lastTold > 0.01) progress(std::min(0.99, lastTold = p));
+            }
         }
         if (cancel.load()) failed = "cancelled";
         else if (failed.empty() && j.count > 0 && made < j.count)
@@ -314,12 +320,13 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
         [vin markAsFinished];
         // The rest of the mix.
         while (failed.empty() && !audioDone) {
+            @autoreleasepool {
             if (cancel.load()) {
                 failed = "cancelled";
                 break;
             }
             if (!ain.readyForMoreMediaData) {
-                [NSThread sleepForTimeInterval:0.002];
+                [NSThread sleepForTimeInterval:kEncoderWait];
                 continue;
             }
             CMSampleBufferRef a = [aout copyNextSampleBuffer];
@@ -335,6 +342,7 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
             const BOOL ok = [ain appendSampleBuffer:a];
             CFRelease(a);
             if (!ok) failed = "the AAC encoder stopped";
+            }
         }
         if (aread) [aread cancelReading];
         cleanup();
