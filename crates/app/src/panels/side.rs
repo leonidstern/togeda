@@ -208,8 +208,15 @@ impl SidePanel {
             return;
         }
         let sent = self.doc.update(cx, |d, cx| {
-            let anchor = d.draft.take().map_or_else(|| serde_json::json!({ "k": "song" }), |x| x.anchor);
+            let draft = d.draft.take();
+            let plan = draft.as_ref().is_some_and(|x| x.plan && x.ask);
+            let anchor = draft.map_or_else(|| serde_json::json!({ "k": "song" }), |x| x.anchor);
             let id = d.edit.ed.add_comment(&anchor, &body, &[], None);
+            if let (true, Some(id), Some(s)) = (plan, &id, anchor.get("s").and_then(|v| v.as_f64())) {
+                let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |t| t.as_millis() as f64);
+                d.plan_asks.retain(|a| editor_core::plan_row::working(a, at, false, false));
+                d.plan_asks.push(editor_core::plan_row::PlanAsk { thread: id.clone(), s, e: anchor.get("e").and_then(|v| v.as_f64()).unwrap_or(s), at });
+            }
             d.edit.dirty = true;
             d.last_step = Some("Add Comment".into());
             d.changed(cx);

@@ -25,7 +25,7 @@ pub(super) fn fetch_samples(l: &Arc<Live>, data: &Data, want: Vec<(String, u64)>
 }
 
 /// `takes`: the tracks whose take lanes show (per person).
-pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bool, peaks: Arc<Mutex<HashMap<String, Peaks>>>, takes: &HashSet<String>, autos: &[usize]) -> Data {
+pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bool, peaks: Arc<Mutex<HashMap<String, Peaks>>>, takes: &HashSet<String>, autos: &[usize], fx: &HashMap<String, usize>) -> Data {
     let max_len = project
         .tracks
         .iter()
@@ -36,15 +36,18 @@ pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bo
         .iter()
         .flat_map(|t| t.clips.iter().map(|c| c.start_beats + c.len_beats))
         .fold(16.0, f64::max);
-    let rows = Arc::new(rows_of(&project, takes, autos));
-    Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats, heads: Mutex::new(HashMap::new()), chips_x: Mutex::default(), rows, autos: autos.to_vec() }
+    let rows = Arc::new(rows_of(&project, takes, autos, fx));
+    Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats, heads: Mutex::new(HashMap::new()), chips_x: Mutex::default(), rows, autos: autos.to_vec(), fx: fx.clone() }
 }
 
 /// The rows of `project` with the take lanes of the tracks in `takes` showing and `autos` automation lanes in their own
-/// rows under each track (`Lanes::own_counts`).
-pub(super) fn rows_of(project: &Project, takes: &HashSet<String>, autos: &[usize]) -> crate::rows::Rows {
+/// rows under each track (`Lanes::own_counts`); `fx` is each track's number of inserts (`inserts::counts`, Main's under
+/// `MAIN_ID`), which sets how tall its header is (`inserts::height`).
+pub(super) fn rows_of(project: &Project, takes: &HashSet<String>, autos: &[usize], fx: &HashMap<String, usize>) -> crate::rows::Rows {
     let lanes = project.tracks.iter().map(|t| if takes.contains(&t.id) { t.lanes.len() } else { 0 });
-    crate::rows::Rows::with_autos(TRACK_H, crate::rows::LANE_H, lanes, crate::rows::AUTO_H, autos.iter().copied())
+    let heights = project.tracks.iter().map(|t| crate::inserts::height(TRACK_H, fx.get(&t.id).copied().unwrap_or(0)));
+    let main = crate::inserts::height(TRACK_H, fx.get(crate::mixer::MAIN_ID).copied().unwrap_or(0));
+    crate::rows::Rows::with_heights(TRACK_H, heights, crate::rows::LANE_H, lanes, crate::rows::AUTO_H, autos.iter().copied()).with_main(main)
 }
 
 /// The project the window shows: a made-up one, or a real one through the full reader. `opened` is kept for the app.
@@ -71,7 +74,7 @@ pub(super) fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, 
                 }
             }
         }
-        return Ok((data_of(project, HashMap::new(), true, Arc::new(Mutex::new(peaks)), &HashSet::new(), &[]), None, t_open, t0.elapsed() - t_open));
+        return Ok((data_of(project, HashMap::new(), true, Arc::new(Mutex::new(peaks)), &HashSet::new(), &[], &HashMap::new()), None, t_open, t0.elapsed() - t_open));
     }
     let p = Path::new(spec);
     let opened = session::open(p)?;
@@ -89,7 +92,7 @@ pub(super) fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, 
             }
         }
     }
-    let data = data_of(opened.tl.clone(), opened.offsets.clone(), false, Arc::new(Mutex::new(peaks)), &HashSet::new(), &[]);
+    let data = data_of(opened.tl.clone(), opened.offsets.clone(), false, Arc::new(Mutex::new(peaks)), &HashSet::new(), &[], &crate::inserts::counts(&opened.song));
     Ok((data, Some(opened), t_open, t0.elapsed() - t_open))
 }
 

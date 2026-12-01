@@ -33,13 +33,17 @@ pub struct PlanState {
     /// The selected bars (1-based, inclusive).
     pub sel: Option<(i64, i64)>,
     hover: Option<usize>,
+    /// Where the project stood when the heard reading first showed here (so it hides at the next edit).
+    heard_base: std::cell::RefCell<Option<(f64, String)>>,
+    /// A once-a-second repaint is running for the working glow.
+    ticking: bool,
 }
 impl PlanState {
     /// A point or a bar selection is being dragged.
     pub(super) fn drag_or_sel(&self) -> bool { self.drag.is_some() || self.selecting.is_some() }
 }
 impl Default for PlanState {
-    fn default() -> Self { PlanState { choice: crate::prefs::get_bool("planRow"), on: false, tempo_h: 0.0, drag: None, selecting: None, sel: None, hover: None } }
+    fn default() -> Self { PlanState { choice: crate::prefs::get_bool("planRow"), on: false, tempo_h: 0.0, drag: None, selecting: None, sel: None, hover: None, heard_base: Default::default(), ticking: false } }
 }
 
 /// The row as the painter draws it (ticks; `y` is how far under the ruler it starts).
@@ -57,8 +61,17 @@ pub struct PlanOv {
     pub pts: Vec<(f64, f64, bool, bool)>,
     /// (start, end, name, vibe words)
     pub sections: Vec<(f64, f64, String, String)>,
-    pub marks: Vec<(f64, String)>,
+    /// (tick, words, the mix missed it when Claude last checked)
+    pub marks: Vec<(f64, String, bool)>,
+    /// What the mix did when an agent last checked, as the tension line's steps (empty once the project changed).
+    pub heard: Vec<(f64, f64)>,
+    /// Asks Claude is working on: a glow over their bars.
+    pub work: Vec<PlanWork>,
 }
+/// Claude working on an ask about bars: its bars, where the edit lands (a tick, while playing) and the label.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanWork { pub s: f64, pub e: f64, pub land: Option<f64>, pub label: String }
+fn now_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |t| t.as_millis() as f64) }
 
 /// What a typed field in the row sets.
 #[derive(Clone)]
@@ -141,6 +154,10 @@ impl Timeline {
             (tick_of(m, e.from), l, self.plan.hover == Some(i), dragged)
         }).collect();
         let last = self.plan_last_bar(m, song, &p);
+        // What `togeda check` heard shows only until the next edit of the project.
+        let fresh = p.heard.as_ref().is_some_and(|h| pr::heard_fresh(&mut self.plan.heard_base.borrow_mut(), h.at, &self.doc_stamp(cx)));
+        if p.heard.is_none() { *self.plan.heard_base.borrow_mut() = None; }
+        let heard = p.heard.as_ref().filter(|_| fresh);
         Some(PlanOv {
             y: self.plan.tempo_h,
             key: song.scale.as_ref().map(|s| pr::scale_name(s.root, &s.mode)),
@@ -150,8 +167,50 @@ impl Timeline {
             line: if shown.is_empty() { vec![] } else { pr::line(&levels, |b| tick_of(m, b)) },
             pts,
             sections,
-            marks: p.marks.iter().map(|(b, t)| (tick_of(m, *b), t.clone())).collect(),
+            marks: p.marks.iter().map(|(b, t)| (tick_of(m, *b), t.clone(), pr::missed(heard, *b))).collect(),
+            heard: heard.map_or_else(Vec::new, |h| pr::heard_line(h, |b| tick_of(m, b))),
+            work: self.plan_work(m, &p, now_ms(), cx),
         })
+    }
+
+    /// Where the project stands, as one string: it changes at every edit.
+    fn doc_stamp(&self, cx: &gpui::App) -> String {
+        self.doc.as_ref().map_or_else(String::new, |d| format!("{:?}", d.read(cx).edit.ed.doc.state_frontiers()))
+    }
+    /// The asks Claude is working on, as glows: where the edit lands while playing is the next bar line after the 25 s
+    /// estimate (planEdit.ts `work`).
+    fn plan_work(&self, m: &TempoMap, p: &pr::Plan, now: f64, cx: &gpui::App) -> Vec<PlanWork> {
+        let Some(doc) = self.doc.as_ref() else { return vec![] };
+        let song = &doc.read(cx).song;
+        let starts = Self::plan_starts(m, song);
+        doc.read(cx).plan_asks_working(now).into_iter().map(|a| {
+            let secs = ((now - a.at) / 1000.0).round() as i64;
+            let left = (pr::ASK_S - secs).max(1) as f64;
+            let land = self.want_playing.then(|| {
+                let at = self.view.playhead * PPQ;
+                let (n, d) = m.sig_at(at);
+                let bps = m.bpm_at(at) / 60.0 / (n as f64 * 4.0 / d as f64);
+                tick_of(m, pr::phrase_ceil(bar_of(m, at) + (left * bps).ceil() as i64 + 1, &starts, p.phrase))
+            });
+            PlanWork { s: a.s, e: a.e, land, label: pr::work_label(secs, land.map(|t| bar_of(m, t))) }
+        }).collect()
+    }
+    /// While an ask is being worked on, the row repaints once a second (its timer and landing estimate move).
+    pub(super) fn plan_keep_ticking(&mut self, cx: &mut Context<Self>) {
+        let busy = self.plan.on && self.doc.as_ref().is_some_and(|d| !d.read(cx).plan_asks_working(now_ms()).is_empty());
+        if !busy || self.plan.ticking { return; }
+        self.plan.ticking = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                let Ok(more) = this.update(cx, |t, cx| {
+                    let more = t.doc.as_ref().is_some_and(|d| !d.read(cx).plan_asks_working(now_ms()).is_empty());
+                    if more { cx.notify(); } else { t.plan.ticking = false; cx.notify(); }
+                    more
+                }) else { return };
+                if !more { return; }
+            }
+        }).detach();
     }
 
     // ---------- Pointer ----------
@@ -355,7 +414,7 @@ impl Timeline {
         let place = bars.clone();
         let mut items = vec![
             MenuItem::new(format!("Ask Claude about {bars}…"), move |_: &mut Window, cx: &mut gpui::App| {
-                if let Some(doc) = &doc { doc.update(cx, |d, cx| d.compose(Draft { anchor: json!({ "k": "time", "s": ts.round(), "e": te.round(), "track": null }), place: place.clone(), ask: true }, cx)); }
+                if let Some(doc) = &doc { doc.update(cx, |d, cx| d.compose(Draft { anchor: json!({ "k": "time", "s": ts.round(), "e": te.round(), "track": null }), place: place.clone(), ask: true, plan: true }, cx)); }
             }),
             if locked { MenuItem::new(format!("Unlock {bars} for Claude"), run(Box::new(move |t, _, cx| t.plan_lock(s.0, s.1, false, cx)))) }
             else { MenuItem::new(format!("Lock {bars} from Claude"), run(Box::new(move |t, _, cx| t.plan_lock(s.0, s.1, true, cx)))) },

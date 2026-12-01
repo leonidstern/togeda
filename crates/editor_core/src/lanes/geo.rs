@@ -40,7 +40,7 @@ impl Geo {
     }
     /// The lane's range inside row `ti`: (top, bottom) in px.
     pub fn range(&self, ti: usize) -> (f32, f32) {
-        let (t, h) = match self.focus { Some((top, h)) => (top - self.y_px, h), None => (self.row_top(ti), self.rows.track_h()) };
+        let (t, h) = match self.focus { Some((top, h)) => (top - self.y_px, h), None => (self.row_top(ti), self.rows.track_h_of(ti)) };
         (t + BOX_PAD, t + h - BOX_PAD)
     }
     pub fn y_of(&self, ti: usize, frac: f64) -> f32 {
