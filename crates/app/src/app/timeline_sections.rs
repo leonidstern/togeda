@@ -13,7 +13,7 @@ use project::PPQ;
 pub struct SectionDrag { pub id: String, pub x0: f32, pub beat0: f64, pub at: f64, pub moved: bool }
 
 /// A section's name being typed in place, over its pill.
-pub struct Naming { pub id: String, pub x: f32, pub field: Entity<TextField> }
+pub struct Naming { pub x: f32, pub field: Entity<TextField> }
 
 /// A section as the overlay draws it (beats; `color` a palette index).
 #[derive(Clone, Debug, Default)]
@@ -122,7 +122,7 @@ impl Timeline {
         let x = (self.view.lanes_x() + ((m.tick / PPQ - self.view.x_beats) * self.view.ppb) as f32).max(self.view.lanes_x());
         let h = gpui::Focusable::focus_handle(f.read(cx), cx);
         window.focus(&h, cx);
-        self.naming = Some(Naming { id: id.to_string(), x, field: f });
+        self.naming = Some(Naming { x, field: f });
         cx.notify();
     }
     /// The name field, placed over the section strip (window coordinates from the timeline's area).

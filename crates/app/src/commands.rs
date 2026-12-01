@@ -58,6 +58,8 @@ actions!(
         ClipGainDown,
         /// U: the selected track's take lanes show or hide (Pro Tools' Playlists view).
         ShowTakes,
+        /// Cmd+Option+O: the overview above the ruler on or off (per person).
+        ShowOverview,
         /// Shift+Option+↑: the selection on a take lane plays on its track (Pro Tools' Copy Selection to Target Playlist).
         CopyToMain,
         /// L (Cmd+Shift+L): the selected time becomes the loop, else the loop goes on or off (timeline_loop.rs).
@@ -158,6 +160,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Select All", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-a"]), action: || Box::new(SelectAll), line: true },
     Command { name: "Deselect", menu: "Edit", place: Place::Timeline, keys: same(&["escape"]), action: || Box::new(Deselect), line: false },
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
+    Command { name: "Show or Hide Overview", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-o"]), action: || Box::new(ShowOverview), line: false },
     Command { name: "Show or Hide Takes", menu: "View", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
     Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: same(&["space"]), action: || Box::new(PlayStop), line: false },
