@@ -383,7 +383,8 @@ pub async fn stop_sharing(net: &Net, o: &StopOpts, link: &DocLink, say: impl Fn(
         if need.lacking(&run.b) {
             say("Copying the last changes…".into());
             let before: BTreeSet<String> = run.b.settings.keys().cloned().collect();
-            let _ = run.gather(&need, &say).await;
+            // The project is already closed, so a failure here can't stop it: it is said as left instead.
+            if run.gather(&need, &say).await.is_err() { run.lose("the last changes since the check (they couldn't be copied)".into()); }
             late.settings = run.b.settings.iter().filter(|(h, _)| !before.contains(*h)).map(|(h, b)| (h.clone(), b.clone())).collect();
         }
     }
