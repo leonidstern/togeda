@@ -181,6 +181,12 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
                 paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, window, cx);
+                if !c.gain.is_empty() {
+                    let head = data.heads.lock().unwrap().get(&c.id).copied().unwrap_or(NAME_H);
+                    let cx0 = ex(c.start_beats) as f32;
+                    let pts: Vec<(f32, f64)> = c.gain.iter().map(|(b, db)| (cx0 + (*b * v.ppb) as f32, *db)).collect();
+                    paint_gain(window, (x0, x1), y + 1.0 + head, y + th(i) - 3.0, &pts);
+                }
                 if let Some(f) = &c.fades {
                     // The fade being dragged shows its new length; handles on the selected clips and the one pointed at.
                     let mut len = f.0;
@@ -188,7 +194,10 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     let handles = ov.sel.contains(&c.id) || ov.hover.as_deref() == Some(c.id.as_str()) || ov.fade.as_ref().is_some_and(|d| d.0 == c.id);
                     let head = data.heads.lock().unwrap().get(&c.id).copied().unwrap_or(NAME_H);
                     let (cx0, cx1) = (ex(c.start_beats) as f32, ex(c.start_beats + c.len_beats) as f32);
-                    paint_fades(window, (cx0, cx1), (x0, x1), y + 1.0 + head, y + th(i) - 3.0, len.map(|b| (b * v.ppb) as f32), &f.1, handles, c.color.unwrap_or(t.color), head);
+                    let mut shapes = f.1.clone();
+                    if let Some((_, fade_in, shape)) = ov.bend.as_ref().filter(|d| d.0 == c.id) { shapes[if *fade_in { 0 } else { 1 }] = shape.clone(); }
+                    let handles = handles || ov.bend.as_ref().is_some_and(|d| d.0 == c.id);
+                    paint_fades(window, (cx0, cx1), (x0, x1), y + 1.0 + head, y + th(i) - 3.0, len.map(|b| (b * v.ppb) as f32), &shapes, handles, c.color.unwrap_or(t.color), head);
                 }
             }
             // Its take lanes when they show: each take dim, the parts the track plays from it lit (canvas.ts highlights).
@@ -202,9 +211,15 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     let (cy, ch) = (ly + 1.0, rows.lane_h() - 2.0);
                     paint_clip(data, &peaks, t.color, t.midi, c, x0, cy, x1 - x0, ch, ax, aw, v.ppb, left, true, window, cx);
                     let color = c.color.unwrap_or(t.color);
+                    // The parts the track plays, with one "Used" tag per stretch however many pieces it is made of.
+                    let mut used: Vec<(f64, f64)> = vec![];
                     for u in t.comp.iter().filter(|u| u.lane == lane.id && u.clip == c.id) {
-                        let (u0, u1) = (x_of(u.start_beats).max(x0), x_of(u.start_beats + u.len_beats).min(x1));
+                        match used.last_mut() { Some(l) if (u.start_beats - l.1).abs() < 1e-6 => l.1 = u.start_beats + u.len_beats, _ => used.push((u.start_beats, u.start_beats + u.len_beats)) }
+                    }
+                    for (a, b) in used {
+                        let (u0, u1) = (x_of(a).max(x0), x_of(b).min(x1));
                         if u1 > u0 { window.paint_quad(fill(rect(u0, cy, u1 - u0, ch), Hsla { a: 0.3, ..hex(color) })); }
+                        if u1 - u0 >= 36.0 && x_of(a) >= x0 - 1.0 { text(window, cx, "Used", u0 + 4.0, cy + 3.0, T_XS, hex(theme::WHITE)); }
                     }
                 }
             }
@@ -216,7 +231,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let (e0, e1) = (ex(k.start_beats) + 1.0, ex(k.start_beats + k.len_beats));
                 if e1 - e0 < 0.5 { continue; }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
-                let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], color: take.color, mute: take.mute, lock: false, fades: None };
+                let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], color: take.color, mute: take.mute, lock: false, fades: None, gain: vec![] };
                 paint_clip(data, &peaks, t.color, t.midi, &c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, window, cx);
             }
         }
@@ -293,6 +308,16 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let (gx, gw) = (x_of(start) + 1.0, (len * v.ppb) as f32 - 1.0);
             window.paint_quad(fill(rect(gx, y + 1.0, gw, th(ti) - 2.0), Hsla { a: 0.25, ..accent }));
             outline(window, gx, y + 1.0, gw, th(ti) - 2.0, accent);
+        }
+        if let Some((ti, k, start, len)) = ov.take_ghost.filter(|g| (first..last).contains(&g.0)) {
+            let (gy, gh) = match k { Some(k) => (ay + rows.lane_top(ti, k) - v.y_px + 1.0, rows.lane_h() - 2.0), None => (top(ti) + 1.0, th(ti) - 2.0) };
+            let (gx, gw) = (x_of(start) + 1.0, (len * v.ppb) as f32 - 1.0);
+            window.paint_quad(fill(rect(gx, gy, gw, gh), Hsla { a: 0.25, ..accent }));
+            outline(window, gx, gy, gw, gh, accent);
+        }
+        if let Some(ry) = ov.reorder {
+            let y = ay + ry - v.y_px;
+            window.paint_quad(fill(rect(ox, y - 1.0, HEADER_W + (aw + v.launch_w), 2.0), accent));
         }
         lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, data.rows.clone()), (ax, ay, aw, ah), false); // automation lanes over the clips
         // Each section starts with a faint line down the tracks, in its color (canvas.ts drawOverlay).
@@ -924,6 +949,38 @@ fn paint_clip(
     if c.mute { window.paint_quad(quad(clip, Corners::all(px(theme::R2)), Hsla { a: 0.6, ..hex(theme::PAGE) }, Edges::default(), transparent_black(), BorderStyle::default())); }
 }
 
+/// A clip's gain line over its waveform when it has points: dashed, flat before the first and after the last, a small
+/// square on each point. dB runs from the waveform's bottom (the scale's floor) to its top, as in Clip View.
+fn paint_gain(window: &mut Window, seen: (f32, f32), top: f32, bottom: f32, pts: &[(f32, f64)]) {
+    let y = |db: f64| editor_core::gain_env::y_of(db, top, bottom).round();
+    let (Some(first), Some(last)) = (pts.first(), pts.last()) else { return };
+    let mut line: Vec<(f32, f32)> = vec![(seen.0, y(first.1))];
+    line.extend(pts.iter().map(|p| (p.0, y(p.1))));
+    line.push((seen.1, y(last.1)));
+    let ink = Hsla { a: 0.8, ..hex(theme::WHITE) };
+    window.with_content_mask(Some(ContentMask { bounds: rect(seen.0, top, (seen.1 - seen.0).max(0.0), (bottom - top).max(0.0)) }), |window| {
+        for w in line.windows(2) {
+            let ((x1, y1), (x2, y2)) = (w[0], w[1]);
+            let len = ((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt();
+            // Only the part on screen: a clip can be millions of px wide when zoomed deep.
+            let dx = x2 - x1;
+            let (t0, t1) = if dx.abs() < 1e-3 { (0.0, 1.0) } else { let (a, b) = ((seen.0 - x1) / dx, (seen.1 - x1) / dx); (a.min(b).clamp(0.0, 1.0), a.max(b).clamp(0.0, 1.0)) };
+            let mut d = (t0 * len / 7.0).floor() * 7.0;
+            while d < t1 * len {
+                let (a, b) = (d / len, (d + 4.0).min(len) / len);
+                let mut p = gpui::PathBuilder::stroke(px(theme::LINE_W));
+                p.move_to(point(px(x1 + (x2 - x1) * a), px(y1 + (y2 - y1) * a)));
+                p.line_to(point(px(x1 + (x2 - x1) * b), px(y1 + (y2 - y1) * b)));
+                if let Ok(p) = p.build() { window.paint_path(p, ink); }
+                d += 7.0;
+            }
+        }
+        for p in pts {
+            window.paint_quad(fill(rect(p.0 - 2.0, y(p.1) - 2.0, 5.0, 5.0), ink));
+        }
+    });
+}
+
 /// A clip's fades over its waveform (canvas.ts drawFades): the part a fade quiets shaded, its curve as a line, and
 /// with `handles` the small squares on the waveform's top corners (Live's, in the clip's color inside a dark edge).
 /// `edge` is the clip's real left and right in px (its fades are measured from them), `seen` what is drawn of it.
@@ -958,6 +1015,21 @@ fn paint_fades(window: &mut Window, edge: (f32, f32), seen: (f32, f32), top: f32
         if hx < seen.0 - 4.0 || hx > seen.1 + 4.0 { continue; }
         window.paint_quad(fill(rect(hx - 3.0, hy - 3.0, 6.0, 6.0), hex(theme::EDGE)));
         window.paint_quad(fill(rect(hx - 2.0, hy - 2.0, 4.0, 4.0), hex(color)));
+    }
+    // The curve's diamonds: drag up or down to bend a fade (a double-click straightens it).
+    for (a, b, shape) in [(x0, x0 + fin, &shapes[0]), (x1 - fout, x1, &shapes[1])] {
+        if b - a < 16.0 { continue; }
+        let (dx, dy) = crate::edit::diamond_at(a, b, shape, top, bottom);
+        if dx < seen.0 || dx > seen.1 { continue; }
+        for (r, col) in [(4.0, hex(theme::EDGE)), (3.0, hex(color))] {
+            let mut p = gpui::PathBuilder::fill();
+            p.move_to(point(px(dx), px(dy - r)));
+            p.line_to(point(px(dx + r), px(dy)));
+            p.line_to(point(px(dx), px(dy + r)));
+            p.line_to(point(px(dx - r), px(dy)));
+            p.close();
+            if let Ok(p) = p.build() { window.paint_path(p, col); }
+        }
     }
 }
 

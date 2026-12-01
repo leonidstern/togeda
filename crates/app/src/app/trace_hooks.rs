@@ -48,7 +48,9 @@ macro_rules! every_action {
     ClipColor9, ClipColor10, ClipColor11, RenameTrack, TrackColor0, TrackColor1, TrackColor2, TrackColor3,
     TrackColor4, TrackColor5, TrackColor6, TrackColor7, TrackColor8, TrackColor9, TrackColor10, TrackColor11,
     TimebaseBars, TimebaseTime, ProtectTrack, MakeInactive, DuplicateTrack, DeleteTrack, NewAudioTrack,
-    CommitTrack, SendFeedback, CloseTab, ReopenClosedTab, NextTab, PreviousTab
+    CommitTrack, SendFeedback, CloseTab, ReopenClosedTab, NextTab, PreviousTab,
+    GroupTracks, RestoreNextSelection, RestoreSelection, SelectNextClip, SelectPreviousClip, ShorterSelectedTracks,
+    ShorterTracks, TallerSelectedTracks, TallerTracks, UngroupTracks
         )
     };
 }

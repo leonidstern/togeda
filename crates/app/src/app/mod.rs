@@ -133,6 +133,12 @@ pub struct Overlay {
     pub insert: Option<(f64, usize)>,
     /// A fade handle being dragged: the clip, which fade, its length in beats.
     pub fade: Option<(String, bool, f64)>,
+    /// A fade's curve diamond being dragged: the clip, which fade, the shape it would get.
+    pub bend: Option<(String, bool, project::Shape)>,
+    /// A header dragged to a new place: the y (in the rows) of the line that shows where it lands.
+    pub reorder: Option<f32>,
+    /// A take dragged: its track, the take lane it would sit on (None: the track's row), start and length in beats.
+    pub take_ghost: Option<(usize, Option<usize>, f64, f64)>,
     /// The clip under the pointer: it shows its fade handles, as the selected clips do.
     pub hover: Option<String>,
     /// Selected time on a take lane: track row, lane, start and end in beats.
@@ -181,6 +187,12 @@ struct Drag {
     grab_start: f64,
     grab_len: f64,
     ids: Vec<String>,
+    /// Control+Cmd (Ctrl+Shift off a Mac): slip inside the clip, stretch on an edge.
+    mode: editor_core::edit::Mode,
+    /// Shift is down (a fade diamond bends finer).
+    fine: bool,
+    /// The view's left when the drag began: scrolling by the edge counts as the pointer moving on.
+    x0_beats: f64,
 }
 
 #[derive(Clone, Copy)]
