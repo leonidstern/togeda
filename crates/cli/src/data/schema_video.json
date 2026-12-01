@@ -1,0 +1,78 @@
+{
+  "file": "Picture/<name>.cut, JSON; the project keeps its text (everyone has it) and the window plays it live",
+  "top": {
+    "w": "pixels (1920)",
+    "h": "pixels (1080)",
+    "fps": "frames a second (25)",
+    "shots": "list",
+    "layers": "list, drawn in order over the shots",
+    "env": "{name: {rate, v: [0..1]}} envelopes of the mix (togeda video … env)"
+  },
+  "shot": {
+    "src": "a video's file name in Picture/",
+    "in": "seconds of the file",
+    "out": "seconds of the file",
+    "at": "where it starts in the picture (seconds); left out: after the one before, less its crossfade",
+    "xf": "seconds of crossfade from the shot before",
+    "speed": "0.25 to 4",
+    "fit": "\"fit\" shows all of it (bars); fill by default",
+    "zoom": "[start, end] scale over the shot (1 is none)",
+    "name": "words"
+  },
+  "layer": {
+    "all": {
+      "kind": "text | box | shape | image | adjust",
+      "from": "seconds of the picture",
+      "to": "seconds",
+      "x": "part of the frame's width from the left",
+      "y": "part of the height from the top",
+      "scale": "1",
+      "rotation": "degrees, clockwise",
+      "opacity": "0 to 1",
+      "fade": "seconds in and out",
+      "keys": "[{t: seconds from the layer's start, x|y|scale|rotation|opacity|trim: value, ease: ease|linear|in|out|hold|[x1,y1,x2,y2]}]",
+      "fx": "[{kind: blur|glow|grade|vignette|lut, radius, amount, exposure, contrast, saturation, temperature, file (lut: a .cube in Picture/)}]",
+      "blend": "normal | multiply | screen | overlay | add",
+      "mask": "{shape: rect|ellipse, x, y, w, h, invert}",
+      "matte": "alpha | inverted: shows only where the layer before is (or isn't) opaque; that layer isn't drawn",
+      "follow": "[{prop, by: an env name, amount}]: adds amount × the envelope",
+      "name": "words"
+    },
+    "text": {
+      "text": "words, lines by \\n",
+      "size": "type height as a part of the frame's (0.06 a title)",
+      "color": "#rgb, #rrggbb or #rrggbbaa (white)",
+      "box": "a color behind the text",
+      "align": "left | center | right",
+      "weight": "regular | medium",
+      "anim": "{by: letter|word|line, in: fade|type|slide|rise|scale, out: fade|slide|rise|scale, stagger: s, dur: s}",
+      "at": "x, y is the text's middle; (0.5, 0.85) by default"
+    },
+    "box": {
+      "w": "part of the frame",
+      "h": "part of the frame",
+      "color": "#000a",
+      "round": "part of the height",
+      "anchor": "[0..1, 0..1] of the box at x, y (top left)"
+    },
+    "shape": {
+      "shape": "rect | ellipse | line | path",
+      "w": "part of the frame",
+      "h": "part of the frame",
+      "d": "a path: SVG letters M L H V C Q Z in parts of the frame from x, y",
+      "fill": "color",
+      "stroke": "color",
+      "width": "stroke width, part of the height",
+      "round": "corner radius",
+      "trim": "[start, end] of the stroke drawn: key trim from 0 to 1 to draw it on"
+    },
+    "image": {
+      "src": "a PNG or JPEG in Picture/",
+      "w": "width, part of the frame's",
+      "anchor": "[0.5, 0.5]"
+    },
+    "adjust": {
+      "fx": "effects on everything under it, faded by its opacity"
+    }
+  }
+}

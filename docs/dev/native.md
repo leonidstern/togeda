@@ -167,7 +167,7 @@ Three benches print one line per measure, so a change is timed before and after 
 
 - The parity generators in `crates/*/parity` (Node): they run the page's own code and write the frozen answers in
   `crates/fixtures` and `crates/snapshot/parity/out`. Tests only read those files; Node is needed to regenerate them.
-- The Node `togeda` command line in `web/scripts/headless` (101 commands) against 38 in `crates/cli`. Agents use the
+- The Node `togeda` command line in `web/scripts/headless` (104 commands in its help) against 43 in `crates/cli`. Agents use the
   Node one until the Rust one catches up (`crates/cli/README.md` lists what works).
 - The browser's listen and review pages in `web/`.
 - The engine's `bridge/` stays C++ and Objective-C++ (plug-in hosting, media, exports, uploads).
