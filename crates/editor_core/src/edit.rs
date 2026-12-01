@@ -388,9 +388,16 @@ impl EditDoc {
             moves.push(Move { id: c.id.clone(), span: Span { t: tl.tracks[to as usize].id.clone(), s: (c.span.s + dt).max(0.0), ..c.span.clone() }, lane: None });
         }
         if moves.is_empty() || (dt == 0.0 && dtracks == 0 && !copy) { return sel.to_vec(); }
-        // Automation Follows Edit: the clips' volume and pan lines move with them.
-        let parts = if crate::follow::on() { crate::follow::parts(&song, &moves) } else { vec![] };
-        let r = self.ed.tx(if copy { "Copy Clips" } else { "Move Clips" }, |e| { let r = e.place_clips(moves, copy); crate::follow::apply(e, &parts, copy); r });
+        // Automation Follows Edit: the volume and pan lines of the clips that are really placed move with them (a move onto
+        // a protected track or one the clip doesn't fit is refused and takes nothing along).
+        let follow = crate::follow::on();
+        let r = self.ed.tx(if copy { "Copy Clips" } else { "Move Clips" }, |e| {
+            let moves = e.accepted_moves(moves, copy);
+            let parts = if follow { crate::follow::parts(&e.song(), &moves) } else { vec![] };
+            let r = e.place_clips(moves, copy);
+            crate::follow::apply(e, &parts, copy, &r);
+            r
+        });
         self.dirty = true;
         r
     }

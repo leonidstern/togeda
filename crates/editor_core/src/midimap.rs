@@ -178,6 +178,9 @@ pub struct MidiMap {
     /// The last mapping a controller moved, for the list.
     pub last_hit: Option<String>,
     runs: HashMap<String, Run>,
+    /// Moves whose mapping was edited, replaced or deleted before they were committed: (target, value, when it last
+    /// moved). They still commit (one write) so the live value never stays set without reaching the project.
+    orphans: Vec<(String, f64, f64)>,
     seq: u64,
 }
 
@@ -192,18 +195,25 @@ impl MidiMap {
             _ => None,
         };
     }
+    /// Forgets a mapping's run (takeover, encoder history), but a move it still has to commit goes on to commit.
+    fn drop_run(&mut self, id: &str) {
+        let Some(r) = self.runs.remove(id) else { return };
+        let Some((v, at)) = r.pending else { return };
+        if let Some(m) = self.mappings.iter().find(|m| m.id == id) { self.orphans.push((m.target.clone(), v, at)); }
+    }
     pub fn update(&mut self, id: &str, f: impl FnOnce(&mut Mapping)) -> bool {
-        let Some(m) = self.mappings.iter_mut().find(|m| m.id == id) else { return false };
+        if !self.mappings.iter().any(|m| m.id == id) { return false; }
+        self.drop_run(id); // while the mapping still names its target
+        let m = self.mappings.iter_mut().find(|m| m.id == id).unwrap();
         f(m);
         m.min = m.min.clamp(0.0, 1.0);
         m.max = m.max.clamp(0.0, 1.0);
-        self.runs.remove(id);
         true
     }
     pub fn remove(&mut self, id: &str) -> bool {
+        self.drop_run(id);
         let n = self.mappings.len();
         self.mappings.retain(|m| m.id != id);
-        self.runs.remove(id);
         self.mappings.len() != n
     }
     /// The controls that move something now: messages from them are not for playing.
@@ -212,12 +222,12 @@ impl MidiMap {
     fn add(&mut self, key: &str, src: Src) {
         // One control moves one thing, and one thing has one control (as in Live). A 14-bit fader owns both its bytes.
         let gone: Vec<String> = self.mappings.iter().filter(|m| m.src.clashes(&src) || m.target == key).map(|m| m.id.clone()).collect();
-        for id in &gone { self.runs.remove(id); }
+        for id in &gone { self.drop_run(id); }
         self.mappings.retain(|m| !gone.contains(&m.id));
         self.seq += 1;
         let id = format!("{:x}{:x}", (crate::midi::now_ms() as u64) & 0xffff_ffff, self.seq);
         self.mappings.push(Mapping { id: id.clone(), src, target: key.to_string(), min: 0.0, max: 1.0, takeover: Takeover::Pickup, knob: KnobMode::Auto });
-        if self.mappings.len() > MAX_MAPPINGS { let g = self.mappings.remove(0); self.runs.remove(&g.id); }
+        if self.mappings.len() > MAX_MAPPINGS { let id = self.mappings[0].id.clone(); self.drop_run(&id); self.mappings.remove(0); }
         self.last_hit = Some(id);
     }
 
@@ -253,6 +263,7 @@ impl MidiMap {
                             s.hi = true;
                             // CC n+32 is this fader's now: a mapping of its own on it is replaced.
                             let gone: Vec<String> = self.mappings.iter().filter(|m| m.id != j.id && m.src.clashes(&s)).map(|m| m.id.clone()).collect();
+                            for id in &gone { self.drop_run(id); }
                             self.mappings.retain(|m| !gone.contains(&m.id));
                             if let Some(m) = self.mappings.iter_mut().find(|m| m.id == j.id) { m.src.hi = true; }
                         }
@@ -353,12 +364,18 @@ impl MidiMap {
             .filter_map(|m| self.runs.get(&m.id).and_then(|r| r.pending.filter(|(_, at)| now - at >= COMMIT_MS).map(|(v, _)| (m.id.clone(), m.target.clone(), v))))
             .collect();
         for (id, key, v) in due {
+            // The value the target held for this move, read before the commit: a `sel:` target names another track once
+            // it is let go, and what that one holds says nothing about this run.
+            let held = host.get(&key);
             host.set(&key, v, true);
-            if let Some(r) = self.runs.get_mut(&id) { r.pending = None; r.last_set = Some(host.get(&key)); }
+            if let Some(r) = self.runs.get_mut(&id) { r.pending = None; r.last_set = Some(held); }
         }
+        let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.orphans).into_iter().partition(|o| now - o.2 >= COMMIT_MS);
+        self.orphans = wait;
+        for (key, v, _) in due { host.set(&key, v, true); }
     }
     /// Whether a move waits for its commit (the window keeps asking for frames meanwhile).
-    pub fn settling(&self) -> bool { self.runs.values().any(|r| r.pending.is_some()) }
+    pub fn settling(&self) -> bool { !self.orphans.is_empty() || self.runs.values().any(|r| r.pending.is_some()) }
 
     /// Settles every move now (Map mode closes, the project changes).
     pub fn flush(&mut self, host: &mut dyn Host) { self.tick(f64::INFINITY, host); }
@@ -410,12 +427,18 @@ impl Store {
         .to_string()
     }
     /// A project's mappings and the person's global ones, as the map shows them.
-    pub fn for_project(&self, project: &str) -> Vec<Mapping> {
-        self.projects.get(project).into_iter().flatten().chain(self.global.iter()).cloned().collect()
+    pub fn for_project(&self, project: &str) -> Vec<Mapping> { self.split_for_project(project).0 }
+    /// The same, with the global mappings this project's own control clash with set apart: one control never moves two
+    /// things, and in a project the control it was mapped to there wins (the global one still works everywhere else).
+    pub fn split_for_project(&self, project: &str) -> (Vec<Mapping>, Vec<Mapping>) {
+        let own: Vec<&Mapping> = self.projects.get(project).into_iter().flatten().collect();
+        let (hidden, global): (Vec<&Mapping>, Vec<&Mapping>) = self.global.iter().partition(|g| own.iter().any(|o| o.src.clashes(&g.src)));
+        (own.into_iter().chain(global).cloned().collect(), hidden.into_iter().cloned().collect())
     }
-    /// Takes the map's mappings back: the global ones by their target, the rest under `project`.
-    pub fn put(&mut self, project: &str, all: &[Mapping]) {
-        self.global = all.iter().filter(|m| is_global(&m.target)).cloned().collect();
+    /// Takes the map's mappings back: the global ones by their target, the rest under `project`. `shadowed` are the global
+    /// ones [`Store::split_for_project`] set apart: they were not on the map and are kept as they are.
+    pub fn put(&mut self, project: &str, all: &[Mapping], shadowed: &[Mapping]) {
+        self.global = all.iter().filter(|m| is_global(&m.target)).chain(shadowed.iter().filter(|s| !all.iter().any(|m| m.id == s.id || (is_global(&m.target) && m.src.clashes(&s.src))))).cloned().collect();
         let own: Vec<Mapping> = all.iter().filter(|m| !is_global(&m.target)).cloned().collect();
         if own.is_empty() { self.projects.remove(project); } else { self.projects.insert(project.to_string(), own); }
     }
@@ -629,7 +652,7 @@ mod tests {
         let mut m2 = learned("play", 9, &mut h);
         m2.mappings.extend(m.mappings.clone());
         let mut s = Store::default();
-        s.put("p1", &m2.mappings);
+        s.put("p1", &m2.mappings, &[]);
         assert_eq!(s.global.len(), 1);
         assert_eq!(s.projects["p1"].len(), 1);
         let again = Store::parse(&s.to_json());
@@ -640,7 +663,82 @@ mod tests {
         let bad = r#"{"global":[{"id":"x","src":{"port":"K","kind":"cc","ch":99,"n":1},"target":"play","min":0,"max":1,"takeover":"none","knob":"auto"}]}"#;
         assert!(Store::parse(bad).global.is_empty(), "channel out of range");
         let mut s2 = s.clone();
-        s2.put("p1", &[]);
+        s2.put("p1", &[], &[]);
         assert!(s2.projects.is_empty() && s2.global.is_empty());
+    }
+
+    #[test]
+    fn a_pending_move_is_committed_even_if_its_mapping_is_edited_or_deleted_first() {
+        for edit in 0..3 {
+            let mut h = host();
+            let mut m = learned("vol:a", 7, &mut h);
+            m.mappings[0].takeover = Takeover::None;
+            let id = m.mappings[0].id.clone();
+            m.message("Keys", &cc(7, 90), 0.0, &mut h);
+            assert!(h.sets.last().is_some_and(|s| !s.2), "moving, not committed");
+            match edit {
+                0 => { m.update(&id, |x| x.max = 0.5); }
+                1 => { m.remove(&id); }
+                _ => { m.set_on(true); m.learn(Some("vol:a"), &h); m.message("Keys", &cc(8, 1), 10.0, &mut h); } // learned onto another control: replaced
+            }
+            assert!(m.settling(), "the move waits for its commit");
+            m.tick(100.0, &mut h);
+            assert!(h.sets.last().is_some_and(|s| !s.2) || edit == 2, "not yet");
+            m.tick(1000.0, &mut h);
+            assert!(!m.settling());
+            assert!(h.sets.iter().any(|s| s.0 == "vol:a" && s.2 && (s.1 - 90.0 / 127.0).abs() < 1e-9), "edit {edit}: the value reached the project: {:?}", h.sets);
+        }
+    }
+
+    /// A host where `sel:vol` is whichever track is selected, and a move keeps the track it began on until it is committed.
+    #[derive(Default)]
+    struct SelH { sel: &'static str, moving: Option<&'static str>, vals: HashMap<&'static str, f64> }
+    impl Host for SelH {
+        fn kind(&self, k: &str) -> Option<TKind> { (k == "sel:vol").then_some(TKind::Cont) }
+        fn get(&self, _: &str) -> f64 { self.vals[self.moving.unwrap_or(self.sel)] }
+        fn set(&mut self, _: &str, v: f64, c: bool) { let t = *self.moving.get_or_insert(self.sel); self.vals.insert(t, v); if c { self.moving = None; } }
+        fn can_edit(&self) -> bool { true }
+    }
+
+    #[test]
+    fn selecting_another_track_before_a_commit_does_not_make_it_jump() {
+        let mut h = SelH { sel: "A", vals: HashMap::from([("A", 0.5), ("B", 1.0)]), ..Default::default() };
+        let mut m = MidiMap::default();
+        m.set_on(true);
+        m.learn(Some("sel:vol"), &h);
+        m.message("Keys", &cc(7, 10), 0.0, &mut h);
+        m.set_on(false);
+        m.message("Keys", &cc(7, 64), 1.0, &mut h); // A follows the fader (Pickup, already where the knob is)
+        assert!((h.vals["A"] - 64.0 / 127.0).abs() < 1e-9);
+        h.sel = "B"; // the person selects B before the commit
+        m.tick(1000.0, &mut h);
+        assert_eq!(h.moving, None);
+        m.message("Keys", &cc(7, 65), 1001.0, &mut h);
+        assert_eq!(h.vals["B"], 1.0, "B waits for the knob to cross it (Pickup)");
+    }
+
+    #[test]
+    fn a_control_mapped_in_a_project_beats_the_global_one_there_only() {
+        let mut h = host();
+        let fader = learned("vol:a", 7, &mut h).mappings; // CC 7 moves a project's fader
+        let mut play = learned("play", 7, &mut h).mappings; // and in another project CC 7 is Play (global)
+        play[0].id = "play-id".into(); // (two fresh maps hand out the same first id)
+        let mut s = Store::default();
+        s.put("A", &fader, &[]);
+        s.put("B", &play, &[]);
+        let (shown, shadowed) = s.split_for_project("A");
+        assert_eq!((shown.len(), shadowed.len()), (1, 1), "CC 7 moves the fader in A, and Play is set apart");
+        assert_eq!(shown[0].target, "vol:a");
+        assert_eq!(s.for_project("B").len(), 1, "B has only the global one");
+        // Saving from A keeps the shadowed global mapping
+        s.put("A", &shown, &shadowed);
+        assert_eq!(s.global.len(), 1);
+        assert_eq!(s.global[0].target, "play");
+        // A 14-bit fader clashes with its second byte too
+        let mut hi = fader[0].clone();
+        hi.src.hi = true;
+        let mut other = play[0].clone();
+        other.src.n = 39;
+        assert!(hi.src.clashes(&other.src));
     }
 }

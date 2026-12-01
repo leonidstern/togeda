@@ -768,11 +768,11 @@ impl RollView {
             })
         };
         let label = |t: &'static str| div().text_color(theme::c(theme::FG_2)).child(t);
-        let mut groove = Select::new("roll-q-groove", q.groove.clone().unwrap_or_else(|| "none".into())).width(140.).option("none", "None (the grid)");
-        for g in &d.grooves { groove = groove.option(g.name.clone(), g.name.clone()); }
+        let mut groove = Select::new("roll-q-groove", ops::groove_option(&q.groove)).width(140.).option("grid", "None (the grid)");
+        for g in &d.grooves { groove = groove.option(ops::groove_option(&Some(g.name.clone())), g.name.clone()); }
         let (me1, me2, me3) = (me.clone(), me.clone(), me.clone());
         let on_groove = groove.on_change(move |v, _, cx| {
-            let g = (v.as_ref() != "none").then(|| v.to_string());
+            let g = ops::groove_pick(v.as_ref());
             let _ = me1.update(cx, |t, cx| { t.prefs.q.groove = g; t.keep(); cx.notify(); });
         });
         let straight = q.groove.as_ref().is_none_or(|n| !d.grooves.iter().any(|g| &g.name == n));
