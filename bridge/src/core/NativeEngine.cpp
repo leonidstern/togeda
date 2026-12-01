@@ -608,10 +608,8 @@ void NativeEngine::pager() {
         bool ready = false, loop = false;
         int64_t page = 0, ls = 0, le = 0;
         int cmd = 0;
-        int64_t wrap = 0;  // the page the window's end reaches after the loop's start, +1 (0: it doesn't wrap)
         bool operator==(const PlanKey&) const = default;
     };
-    int64_t lastAhead = kAhead;  // how far the last full pass read ahead (shortened with many files)
     PlanKey lastKey;
     std::shared_ptr<const std::vector<Use>> lastUses;  // held so its address can't be reused by another list
     bool lastIdle = false;                             // the last full pass read nothing and didn't fail
@@ -648,9 +646,8 @@ void NativeEngine::pager() {
         if (playCmd_.load(std::memory_order_acquire) != pc) continue;  // a new request came in: start over with it
         // Same plan as the last pass, which read nothing: only the slots are looked at again. A Play cueing its
         // pages (3) or being set up (4) is never skipped: its wait is time-based.
-        // With a short read-ahead the window can pass the loop's end inside one page of `from`: that is its own plan.
-        const int64_t wrap = loop && le > ls && from < le && from + lastAhead > le ? ((from + lastAhead - le) >> daw::kPageShift) + 1 : 0;
-        const PlanKey key{uses.get(), ready, loop, from >> daw::kPageShift, loop ? ls : 0, loop ? le : 0, cmd, wrap};
+        // The plan is made for the whole timeline page `from` is in (see `plan`), so the key needs only that page.
+        const PlanKey key{uses.get(), ready, loop, from >> daw::kPageShift, loop ? ls : 0, loop ? le : 0, cmd};
         if (lastIdle && cmd != 3 && cmd != 4 && key == lastKey) {
             if (reclaimSlots(ready)) lastIdle = false;
             restPager(bell, restMs(10));
@@ -671,9 +668,14 @@ void NativeEngine::pager() {
             int64_t first, last;
         };
         std::vector<std::pair<std::shared_ptr<Decoded>, int64_t>> order;
+        // The windows are those of every place in `from`'s timeline page together (a page back from the page's
+        // start, `ahead` past its end), so a pass that is skipped while `from` stays in the page misses nothing:
+        // a clip's offset or a loop's start needn't sit on a page line, and the window's end crosses file pages
+        // and the loop's end in the middle of a timeline page.
+        const int64_t page0 = (from >> daw::kPageShift) << daw::kPageShift, page1 = page0 + daw::kPageFrames;
         const auto plan = [&](int64_t ahead) {
-            std::vector<std::pair<int64_t, int64_t>> windows = {{std::max<int64_t>(0, from - daw::kPageFrames), from + ahead}};
-            if (loop && le > ls && from < le && from + ahead > le) windows.push_back({ls, ls + (from + ahead - le)});
+            std::vector<std::pair<int64_t, int64_t>> windows = {{std::max<int64_t>(0, page0 - daw::kPageFrames), page1 + ahead}};
+            if (loop && le > ls && page0 < le && page1 + ahead > le) windows.push_back({ls, ls + (page1 + ahead - le)});
             order.clear();
             want.clear();
             for (const auto& [w0, w1] : windows) {
@@ -697,11 +699,9 @@ void NativeEngine::pager() {
             }
         };
         plan(kAhead);
-        lastAhead = kAhead;
         for (int64_t ahead = kAhead; order.size() > std::size_t(kWindowPages) && ahead > daw::kPageFrames;) {
             ahead = std::max<int64_t>(daw::kPageFrames, int64_t(double(ahead) * std::min(0.9, double(kWindowPages) / double(order.size()))));
             plan(ahead);
-            lastAhead = ahead;
         }
         bool did = false, readFailed = false;
         for (const auto& [d, p] : order) {
