@@ -34,7 +34,7 @@ enum Ask { Save(String), Rename(String), Delete(String) }
 struct MacroDrag { track: String, rack: String, n: i64, y0: f32, v0: f32, moved: bool }
 
 pub struct PresetUi {
-    store: Store,
+    pub(super) store: Store,
     menu: Option<(PMenu, (f32, f32))>,
     ask: Option<Ask>,
     name: Entity<TextField>,
