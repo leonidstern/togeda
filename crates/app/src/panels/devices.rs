@@ -318,6 +318,11 @@ impl DevicePanel {
         (pick_knobs(all, s.look.knobs.as_deref()), running, total)
     }
     fn knob_down(&mut self, track: &str, s: &FxSlot, k: &KnobView, y: f32, alt: bool, cx: &mut Context<Self>) {
+        // MIDI Map mode: a click arms the knob for a controller instead of turning it.
+        if crate::midimap_link::on() {
+            if !k.id.is_empty() { crate::midimap_link::arm(editor_core::midimap_targets::param_key(track, &s.key, &k.id)); }
+            return;
+        }
         if alt {
             if let Some(d) = k.def { self.knob = Some(self.drag_of(track, s, k, y)); self.knob_to(d, cx); self.knob_end(cx); }
             return;

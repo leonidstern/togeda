@@ -14,6 +14,8 @@ pub mod detail;
 pub mod loader;
 pub mod looping;
 pub mod midi;
+pub mod midimap;
+pub mod midimap_targets;
 pub mod overview;
 pub mod pins;
 pub mod plan_row;
