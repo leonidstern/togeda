@@ -43,7 +43,7 @@ picture you linked in the app, wherever the file is.
 **Export**, at the top left, gives these choices. **Video** shows only when
 the project has a picture.
 
-- **Stems**: one ZIP with a WAV per track, all from the same start and the
+- **Stems**: a folder in **Bounced Files** with a WAV per track, all from the same start and the
   same length, mono tracks as mono files (a track with plug-ins or an
   instrument is stereo), plus the reference mix and
   `Session info.txt` (with the project's
@@ -86,7 +86,7 @@ up. Loudness and peaks are measured on the files as saved, and
 `Session info.txt` says the rate, the bit depth and whether there is dither.
 
 **Copy**: tick **M4A of the mix** for a small AAC file (256 kbps) for
-listening on a phone. A Mix export saves it next to the WAV; stems put it in the ZIP as `00 Reference Mix.m4a`. Where
+listening on a phone. A Mix export saves it next to the WAV; stems put it in their folder as `00 Reference Mix.m4a`. Where
 the computer can't make AAC files, the box is grayed out and says so.
 
 **Time stamp**: every WAV carries a BWF time stamp at its first sample,

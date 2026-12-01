@@ -7,6 +7,7 @@ pub mod audio;
 pub mod chains;
 pub mod clipprops;
 pub mod edit;
+pub mod export;
 pub mod fixture;
 pub mod import;
 pub mod lock;

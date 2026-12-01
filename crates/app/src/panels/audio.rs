@@ -58,6 +58,28 @@ fn pair(k: &'static str, v: impl IntoElement) -> gpui::Div {
     div().flex().gap(theme::sp(3.)).child(div().w(theme::sp(24.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(div().flex_1().min_w_0().child(v))
 }
 
+/// The MIDI controllers with Use and Feedback (the Audio menu and Settings › MIDI).
+pub fn controllers(st: &AudioStatus, live: bool, of: &LiveOf) -> gpui::Div {
+    let ctl = st.controllers();
+    let mut list = div().flex().flex_col().gap(theme::sp(1.5));
+    if !live { return list.child(line("They work once the Togeda app is running.")); }
+    if ctl.is_empty() { return list.child(line("None connected.")); }
+    for (i, (name, inp, out)) in ctl.into_iter().enumerate() {
+        let err = inp.and_then(|p| p.error.clone()).or_else(|| out.and_then(|p| p.error.clone()));
+        let mut row = div().flex().items_center().gap(theme::sp(3.))
+            .child(div().flex_1().min_w_0().child(name.clone()).when_some(err, |d, e| d.child(warn(e))));
+        for (input, p) in [(true, inp), (false, out)] {
+            let Some(p) = p else { continue };
+            let (of, n) = (of.clone(), name.clone());
+            let id = if input { ("midi-use", i) } else { ("midi-feedback", i) };
+            row = row.child(Checkbox::new(id, if input { "Use" } else { "Feedback" }, p.on)
+                .on_toggle(move |on, _, cx| if let Some(l) = of(cx) { l.midi_set(&n, input, on) }));
+        }
+        list = list.child(row);
+    }
+    list
+}
+
 impl Render for AudioMenu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let st = &self.status;
@@ -120,26 +142,7 @@ impl Render for AudioMenu {
                 .child(if hw.error.is_some() { warn(words) } else { line(words) }));
         }
         // MIDI controllers: Use takes its knobs and buttons, Feedback lights its LEDs and moves its motor faders.
-        let ctl = st.controllers();
-        let mut midi = section("MIDI Controllers");
-        if !live { midi = midi.child(line("They work once the Togeda app is running.")); }
-        else if ctl.is_empty() { midi = midi.child(line("None connected.")); }
-        else {
-            for (i, (name, inp, out)) in ctl.into_iter().enumerate() {
-                let err = inp.and_then(|p| p.error.clone()).or_else(|| out.and_then(|p| p.error.clone()));
-                let mut row = div().flex().items_center().gap(theme::sp(3.))
-                    .child(div().flex_1().min_w_0().child(name.clone()).when_some(err, |d, e| d.child(warn(e))));
-                if let Some(p) = inp {
-                    let (v, n) = (view.clone(), name.clone());
-                    row = row.child(Checkbox::new(("midi-use", i), "Use", p.on).on_toggle(move |on, _, cx| { v.update(cx, |m, cx| m.with_live(cx, |l| l.midi_set(&n, true, on))).ok(); }));
-                }
-                if let Some(p) = out {
-                    let (v, n) = (view.clone(), name.clone());
-                    row = row.child(Checkbox::new(("midi-feedback", i), "Feedback", p.on).on_toggle(move |on, _, cx| { v.update(cx, |m, cx| m.with_live(cx, |l| l.midi_set(&n, false, on))).ok(); }));
-                }
-                midi = midi.child(row);
-            }
-        }
+        let midi = section("MIDI Controllers").child(controllers(st, live, &self.live));
         body = body.child(midi);
 
         div()

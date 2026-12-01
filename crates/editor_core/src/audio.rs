@@ -39,8 +39,21 @@ pub struct AudioStatus {
     pub midi_outs: Vec<MidiPort>,
     /// None until the app answered (an app without outboard gear never does).
     pub hardware: Option<Hardware>,
+    /// Settings › Plug-ins: None until the app answered `settings`.
+    pub settings: Option<PluginSettings>,
+    /// Settings › Places: the folders listed under Places, and whether this app can show a folder dialog.
+    pub places: Vec<applink::msg::Place>,
+    pub can_add_place: bool,
     /// Counts every change, so a view redraws only when something it shows moved.
     pub stamp: u64,
+}
+
+/// The formats this computer hosts, those the picker leaves out, and plug-in windows kept in front.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PluginSettings { pub formats: Vec<String>, pub hidden: Vec<String>, pub in_front: bool }
+
+impl PluginSettings {
+    pub fn shown(&self, format: &str) -> bool { !self.hidden.iter().any(|f| f == format) }
 }
 
 impl AudioStatus {
@@ -75,6 +88,19 @@ impl AudioStatus {
                 let hw = Hardware { devices: devices.clone(), picked: picked.clone(), open: *open, device: device.clone(), error: error.clone() };
                 let c = self.hardware.as_ref() != Some(&hw);
                 self.hardware = Some(hw);
+                c
+            }
+            ServerMsg::Settings { formats, hidden, in_front } => {
+                let st = PluginSettings { formats: formats.clone(), hidden: hidden.clone(), in_front: *in_front };
+                let c = self.settings.as_ref() != Some(&st);
+                self.settings = Some(st);
+                c
+            }
+            ServerMsg::Places { list, can_add, .. } => {
+                let add = can_add.unwrap_or(false);
+                let c = &self.places != list || self.can_add_place != add;
+                self.places = list.clone();
+                self.can_add_place = add;
                 c
             }
             _ => false,

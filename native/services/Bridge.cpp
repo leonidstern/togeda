@@ -1019,6 +1019,15 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         return;
     }
 
+    // Settings › Plug-ins in the native editor: the formats listed and plug-in windows in front.
+    if (t == "settings" || t == "setFormat" || t == "setInFront") {
+        const bool on = !(msg.contains("on") && msg["on"].is_boolean()) || msg["on"].get<bool>();
+        if (t == "setFormat") setFormatShown(str(msg, "format", 20), on);
+        if (t == "setInFront") setPluginWindowsInFront(on);
+        send(s, {{"t", "settings"}, {"formats", formats()}, {"hidden", hiddenFormats_}, {"inFront", pluginWindowsInFront_}});
+        return;
+    }
+
     if (handlePlaces(sp, t, msg)) return;
     if (handleSongs(sp, t, msg)) return;
     if (handleAppState(sp, t, msg)) return;

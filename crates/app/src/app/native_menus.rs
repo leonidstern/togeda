@@ -15,8 +15,6 @@ actions!(
     [
         About,
         CheckForUpdates,
-        /// Togeda > Settings… (⌘,): the Settings window is the panels' (greyed until they handle it).
-        OpenSettings,
         HideApp,
         HideOthers,
         ShowAll,
@@ -59,7 +57,6 @@ const DOCS: &str = "https://togeda.app/docs";
 /// Once, inside `application().run`: keys, handlers, the menu bar and the Dock menu.
 pub fn install(cx: &mut App, open: Open) {
     cx.bind_keys([
-        KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("cmd-h", HideApp, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-q", QuitApp, None),
@@ -159,7 +156,7 @@ fn app_menu() -> Menu {
             MenuItem::action("About Togeda", About),
             MenuItem::action("Check for Updates…", CheckForUpdates),
             MenuItem::separator(),
-            MenuItem::action("Settings…", OpenSettings),
+            MenuItem::action("Settings…", crate::commands::AppSettings),
             MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
