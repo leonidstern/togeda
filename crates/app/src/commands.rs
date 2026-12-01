@@ -215,6 +215,8 @@ actions!(
         DeleteTrack,
         NewAudioTrack,
         CommitTrack,
+        /// Help › Send Feedback… and the info bar's bug icon: the Send Feedback sheet.
+        SendFeedback,
     ]
 );
 

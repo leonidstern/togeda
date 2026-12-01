@@ -20,6 +20,7 @@ mod native_menus;
 mod draw;
 mod rss;
 mod timeline;
+pub(crate) mod trace_hooks;
 mod shell;
 mod loader;
 mod open;
