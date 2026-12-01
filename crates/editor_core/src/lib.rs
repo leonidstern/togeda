@@ -19,6 +19,7 @@ pub mod import;
 pub mod lock;
 pub mod prefs;
 pub mod ranges;
+pub mod ruler;
 pub mod record;
 pub mod rows;
 pub mod samples;
@@ -29,6 +30,7 @@ pub mod trackcopy;
 pub mod lanes {
     pub mod geo;
     pub mod plan;
+    pub mod record;
     pub mod values;
 }
 pub mod roll {

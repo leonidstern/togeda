@@ -50,6 +50,16 @@ fn separate_menu(me: &WeakEntity<Timeline>) -> MenuItem {
         MenuItem::new("On Grid", act(me, |t, cx| t.separate(At::Grid, cx))),
     ])
 }
+/// Slice to MIDI Track ▸ (the clip and range menus; a Mac's, as AUSampler is).
+fn kit_menu(me: &WeakEntity<Timeline>) -> Vec<MenuItem> {
+    use super::timeline_kit::KitFrom;
+    if !super::timeline_kit::kits_here() { return vec![]; }
+    vec![MenuItem::sub("Slice to MIDI Track", vec![
+        MenuItem::new("At Transients", act(me, |t, cx| t.make_kit(KitFrom::Transients, cx))),
+        MenuItem::new("On Grid", act(me, |t, cx| t.make_kit(KitFrom::Grid, cx))),
+        MenuItem::new("New Drum Kit from Clips", act(me, |t, cx| t.make_kit(KitFrom::Clips, cx))),
+    ])]
+}
 /// Quantize Audio… (the clip and range menus, as the web's).
 fn quantize_item(me: &WeakEntity<Timeline>) -> MenuItem { MenuItem::new("Quantize Audio…", act(me, |t, cx| t.quantize_audio(cx))) }
 /// Render with Plug-in… (the clip and range menus; audio clips only).
@@ -157,7 +167,7 @@ impl Timeline {
                 ];
                 // Pro Tools' Fades and Clip Gain (the page's clip menu): fades at the press, the gain nudges and reset.
                 let midi = c.notes.is_some();
-                if !midi { items.splice(1..1, [separate_menu(&me), quantize_item(&me)]); }
+                if !midi { items.splice(1..1, [separate_menu(&me), quantize_item(&me)].into_iter().chain(kit_menu(&me))); }
                 if !midi {
                     let (f1, f2) = (id.clone(), id.clone());
                     items.push(MenuItem::sub("Fades", vec![
@@ -205,6 +215,9 @@ impl Timeline {
                     keyed(MenuItem::new("Split", act(&me, |t, cx| { t.split(cx); })), "Split"),
                     separate_menu(&me),
                     quantize_item(&me),
+                ]);
+                items.extend(kit_menu(&me));
+                items.extend([
                     MenuItem::Divider,
                     keyed(MenuItem::new("Cut", act(&me, |t, cx| t.cut(cx))), "Cut"),
                     keyed(MenuItem::new("Copy", act(&me, |t, cx| t.copy(cx))), "Copy"),

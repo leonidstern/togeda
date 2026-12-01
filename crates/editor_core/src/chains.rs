@@ -52,15 +52,29 @@ pub fn print_tracks(song: &Song) -> Vec<String> {
 }
 
 /// A track's slots as the app takes them: settings kept by hash come from the project file.
-fn slots_of(t: &Track, states: &BTreeMap<String, Vec<u8>>) -> Vec<ChainSlot> {
+fn slots_of(song: &Song, t: &Track, states: &BTreeMap<String, Vec<u8>>) -> Vec<ChainSlot> {
+    let auto = fx_automation(song, &t.id);
     let state = |s: &FxSlot| match &s.state_hash {
         Some(h) => states.get(h).map(|b| base64::engine::general_purpose::STANDARD.encode(b)),
         None => s.state.clone(),
     };
     t.fx.iter().map(|s| ChainSlot {
         key: s.key.clone(), plugin: s.plugin.clone(), bypass: fx_off(t, s), state: state(s), by: s.by.clone(),
-        params: s.params.clone(), auto: serde_json::json!({}),
+        params: s.params.clone(), auto: auto.get(&s.key).cloned().unwrap_or_else(|| serde_json::json!({})),
     }).collect()
+}
+
+/// The plug-in lanes a track's chain plays (automation.ts `fxAutomation`, sent as each slot's `auto`): only lanes in
+/// Read with points, per slot key then parameter id, each point `[frame at 48 kHz with the tempo map, value rounded
+/// to 5 places]` in the lane's order. Slots with no lane are left out.
+pub fn fx_automation(song: &Song, node: &str) -> BTreeMap<String, serde_json::Value> {
+    let mut out: BTreeMap<String, serde_json::Map<String, serde_json::Value>> = BTreeMap::new();
+    for l in song.auto_lanes.iter().filter(|l| l.node == node && l.read && !l.pts.is_empty()) {
+        let Some((slot, param)) = crate::lanes::values::parse_fx(&l.target) else { continue };
+        let pts = l.pts.iter().map(|p| serde_json::json!([crate::export::frames_at(song, p.tick).round(), (p.v * 1e5).round() / 1e5])).collect();
+        out.entry(slot).or_default().insert(param, serde_json::Value::Array(pts));
+    }
+    out.into_iter().map(|(k, v)| (k, serde_json::Value::Object(v))).collect()
 }
 
 /// What a plug-in's card says under its title (TrackView.tsx `badge`), and whether it is a problem.
@@ -112,11 +126,12 @@ impl Chains {
         let mut out = vec![];
         let mut want = BTreeMap::new();
         for t in fx.iter().filter(|t| self.links.contains_key(&t.id)) {
-            let sig = serde_json::to_string(&t.fx.iter().map(|s| (&s.key, &s.plugin, fx_off(t, s))).collect::<Vec<_>>()).unwrap_or_default();
+            // The lanes are part of the signature: an edit to one sends the chain again.
+            let sig = serde_json::to_string(&(t.fx.iter().map(|s| (&s.key, &s.plugin, fx_off(t, s))).collect::<Vec<_>>(), fx_automation(song, &t.id))).unwrap_or_default();
             if self.sent.get(&t.id) != Some(&sig) {
                 out.push(ClientMsg::Chain {
                     track: t.id.clone(), track_name: t.name.clone(), project: project.into(), project_name: project_name.into(), rate,
-                    slots: slots_of(t, states),
+                    slots: slots_of(song, t, states),
                 });
             }
             want.insert(t.id.clone(), sig);
@@ -164,7 +179,7 @@ impl Chains {
         self.prints.insert(id.clone(), None);
         Some((id.clone(), ClientMsg::Chain {
             track: id, track_name: format!("{} (render)", t.name), project: project.into(), project_name: project_name.into(), rate: 48000.0,
-            slots: slots_of(t, states),
+            slots: slots_of(song, t, states),
         }))
     }
     /// A print copy of one plug-in with its settings, for Render with Plug-in (client.ts loadPrint with a chain): its id
@@ -279,5 +294,37 @@ mod tests {
         assert!(badge(true, false, Some(&st)).1);
         assert!(badge(true, true, Some(&st)).0.contains("64 tracks"));
         assert!(badge(false, false, None).0.contains("isn't connected"));
+    }
+
+    fn auto_song() -> Song {
+        project::open_song(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/automation.togeda")).unwrap()
+    }
+    const AUTO_A: &str = "16@7509895534497236446";
+
+    #[test]
+    fn plug_in_lanes_go_as_frames_and_values_per_slot() {
+        let s = auto_song();
+        let a = fx_automation(&s, AUTO_A);
+        // 120 BPM: a quarter note (960 ticks) is 24000 frames; ticks 0, 5760, 13440.
+        assert_eq!(a["fxa"], serde_json::json!({"cutoff": [[0.0, 0.2], [144000.0, 0.9], [336000.0, 0.0]]}));
+        assert_eq!(a.len(), 1); // vol and pan lanes stay out
+        assert!(fx_automation(&s, "nope").is_empty());
+        let mut s2 = s.clone();
+        for l in &mut s2.auto_lanes { l.read = false; }
+        assert!(fx_automation(&s2, AUTO_A).is_empty());
+    }
+
+    #[test]
+    fn a_lane_edit_sends_the_chain_again() {
+        let mut s = auto_song();
+        let mut c = Chains::default();
+        let first = plan(&mut c, &s);
+        let ClientMsg::Chain { slots, .. } = first.iter().find(|m| matches!(m, ClientMsg::Chain { track, .. } if track == AUTO_A)).unwrap() else { unreachable!() };
+        assert_eq!(slots[0].auto["cutoff"][1], serde_json::json!([144000.0, 0.9]));
+        assert!(plan(&mut c, &s).is_empty());
+        for l in &mut s.auto_lanes { if l.target.starts_with("fx:") { l.pts[1].v = 0.5; } }
+        let again = plan(&mut c, &s);
+        assert_eq!(again.len(), 1);
+        assert!(plan(&mut c, &s).is_empty());
     }
 }

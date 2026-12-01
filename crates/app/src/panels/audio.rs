@@ -83,6 +83,7 @@ pub fn controllers(st: &AudioStatus, live: bool, of: &LiveOf) -> gpui::Div {
 impl Render for AudioMenu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let st = &self.status;
+        let live = (self.live)(cx).is_some();
         let view = cx.entity().downgrade();
         let mut body = div().flex().flex_col().gap(theme::sp(2.5));
         match &st.out {
@@ -122,8 +123,24 @@ impl Render for AudioMenu {
                     .when(total > HIGH_LATENCY_MS, |d| d.child(warn("Slow output, likely Bluetooth: use wired headphones or your interface.")));
             }
         }
+        // Recording: takes move back by the round trip Calibrate measured (the app keeps it per interface and buffer).
+        if let Some(out) = &st.out {
+            let running = st.calibration == audio::Calibration::Running;
+            let interface = st.calibrates_interface();
+            let mut rec = section("Recording").child(div().flex().items_center().gap(theme::sp(2.))
+                .child(div().flex_1().text_color(theme::c(theme::FG_2))
+                    .child(st.hardware.as_ref().and_then(|h| audio::takes_line(h, out.rate)).unwrap_or_default()))
+                .child(Push::new("audio-calibrate", if running { "Calibrating…" } else { "Calibrate" }).small().disabled(running || !live)
+                    .on_click(cx.listener(|m, _, _, cx| {
+                        m.with_live(cx, |l| l.calibrate());
+                        m.status = (m.live)(cx).map(|l| l.audio()).unwrap_or_default();
+                        cx.notify();
+                    }))))
+                .child(line(audio::calibrate_hint(interface)));
+            if let audio::Calibration::Failed(e) = &st.calibration { rec = rec.child(warn(format!("Couldn't calibrate: {e}"))); }
+            body = body.child(rec);
+        }
         // Plug-ins: how many the app found, Rescan.
-        let live = (self.live)(cx).is_some();
         body = body.child(section("Plug-ins").child(div().flex().items_center().gap(theme::sp(2.))
             .child(div().flex_1().text_color(theme::c(theme::FG_2)).child(if !live { "The plug-in host isn't running.".to_string() }
                 else if st.scanning { format!("{} found, looking for more", st.plugins) } else { format!("{} found", st.plugins) }))

@@ -23,6 +23,8 @@ pub(crate) mod timeline_quantize;
 // Strip Silence's panel and preview.
 #[path = "timeline_strip.rs"]
 mod timeline_strip;
+#[path = "timeline_kit.rs"]
+mod timeline_kit;
 // Recording a take on the armed track.
 #[path = "timeline_record.rs"]
 mod timeline_record;
@@ -133,6 +135,14 @@ pub(super) struct Timeline {
     pub(super) pins: Vec<crate::pins::Pin>,
     pub(super) pin_open: Option<timeline_pins::OpenPin>,
 }
+
+/// What the toolbar asks of the window around the timeline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ToolbarEvent {
+    /// Comments or History: the side panel's tab ("chat" or "versions").
+    Side(&'static str),
+}
+impl gpui::EventEmitter<ToolbarEvent> for Timeline {}
 
 impl Timeline {
     fn scenes(&self, cx: &App) -> Vec<(String, String)> {
@@ -448,17 +458,26 @@ impl Timeline {
         k.moved = true;
         let k = k.clone();
         let v = Self::knob_value(&k, y, fine);
-        self.mix.update(cx, |m, cx| m.set_live(&Self::knob_key(&k), Some(v), cx));
+        let key = Self::knob_key(&k);
+        self.mix.update(cx, |m, cx| m.set_live(&key, Some(v), cx));
+        if let Some(doc) = self.doc.clone() {
+            let song = doc.read(cx).song.clone();
+            self.mix.update(cx, |m, _| m.auto_drag(&song, &key, v));
+        }
     }
     /// Release: the held value is written (one Undo step) and the live value goes.
     fn knob_up(&mut self, cx: &mut Context<Self>) {
         let (Some(k), Some(doc)) = (self.knob.take(), self.doc.clone()) else { return };
         let key = Self::knob_key(&k);
         let v = self.mix.read(cx).live.get(&key).copied();
-        if let Some(v) = v.filter(|_| k.moved) {
+        // While Touch or Latch records, the move is automation's and the static value stays.
+        let song = doc.read(cx).song.clone();
+        let rec = if k.moved { self.mix.update(cx, |m, _| m.auto_drop(&song, &key)) } else { None };
+        if let Some(v) = v.filter(|_| k.moved && rec.is_none()) {
             if k.pan { mixer::write_pan(&doc, &k.id, v, cx) } else { mixer::write_volume(&doc, &k.id, v, cx) }
         }
-        self.mix.update(cx, |m, cx| m.set_live(&key, None, cx));
+        if rec != Some(lanes::record::AutoMode::Latch) { self.mix.update(cx, |m, cx| m.set_live(&key, None, cx)); } // Latch holds it until Stop
+        mixer::flush_auto(&self.mix, &doc, cx);
     }
     pub(super) fn live(&self) -> Option<Arc<Live>> {
         self.shared.live.lock().unwrap().clone()
@@ -663,10 +682,12 @@ impl Timeline {
         self.mix.update(cx, |m, cx| {
             m.interface_pairs = pairs;
             m.set_transport(playback::transport(t.playing, t.pos, l.rate as f64, &song), cx);
+            m.auto_tick(&song);
             if meters {
                 m.set_meters(playback::meters(&ids, &peaks));
             }
         });
+        mixer::flush_auto(&self.mix, &doc, cx); // Touch and Latch passes that ended (Stop, a wrap)
     }
     pub(super) fn undo(&mut self, redo: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
@@ -1051,6 +1072,7 @@ impl Render for Timeline {
         let bar = (view.playhead / BEATS_PER_BAR).floor() as i64 + 1;
         let beat = (view.playhead % BEATS_PER_BAR).floor() as i64 + 1;
         let pos = format!("{} {bar}.{beat}", if self.want_playing { "Playing" } else { "Stopped" });
+        let tempo = self.doc.as_ref().map(|d| { let song = &d.read(cx).song; (format!("{}", song.bpm.round()), format!("{}/{}", song.sig.0, song.sig.1)) });
         let level = live.as_ref().map(|l| l.main_peak()).unwrap_or(0.0);
         let meter = format!("{:.0} dB", if level > 0.0 { 20.0 * level.log10() } else { -99.0 });
         // Nothing in the toolbar is cut or squeezed to a letter a line (Leo: full text): the name wraps between words
@@ -1059,14 +1081,14 @@ impl Render for Timeline {
         let est = |s: &str| s.chars().count() as f32 * 6.3 + 16.0; // + the toolbar's gap
         let room = self.area.get().2;
         let fixed = est(&name).min(theme::W_HEADER) + est(&pos) + if self.in_shell { 0.0 } else { CHROME_W }
-            + if self.launcher_on { 260.0 } else { 120.0 } + if live.is_some() { est("Stop Recording") } else { 0.0 } + if self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()) { 80.0 } else { 0.0 };
+            + if self.launcher_on { 260.0 } else { 120.0 } + if self.doc.is_some() { 560.0 /* transport, Nudge, icon strip */ } else { 0.0 } + if live.is_some() { est("Stop Recording") } else { 0.0 } + if self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()) { 80.0 } else { 0.0 };
         let show_status = room >= fixed + est(&status);
         let fixed = fixed + if show_status { est(&status) } else { 0.0 };
         let show_meter = room >= fixed + est(&meter);
         let show_info = show_meter && room >= fixed + est(&meter) + est(&info);
         let area = self.area.clone();
         let (deep_live, me) = (live.clone(), cx.entity().downgrade());
-        let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); self.lanes.read(cx).menu_element(&self.lanes, doc, &song) });
+        let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t)); self.lanes.read(cx).menu_element(&self.lanes, doc, &self.mix, mode, &song) });
         let ctx_menu = self.context_menu(cx);
 
         div()
@@ -1082,6 +1104,9 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::SeparateOnGrid, _, cx| { this.separate(timeline_cut::At::Grid, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::StripSilence, _, cx| this.strip_silence(cx)))
             .on_action(cx.listener(|this, _: &commands::QuantizeAudio, _, cx| this.quantize_audio(cx)))
+            .on_action(cx.listener(|this, _: &commands::SliceAtTransients, _, cx| this.make_kit(timeline_kit::KitFrom::Transients, cx)))
+            .on_action(cx.listener(|this, _: &commands::SliceOnGrid, _, cx| this.make_kit(timeline_kit::KitFrom::Grid, cx)))
+            .on_action(cx.listener(|this, _: &commands::DrumKitFromClips, _, cx| this.make_kit(timeline_kit::KitFrom::Clips, cx)))
             .on_action(cx.listener(|this, _: &commands::GoToStart, _, cx| { this.relocate(0.0); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| { this.undo(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| { this.undo(true, cx); cx.notify() }))
@@ -1163,19 +1188,42 @@ impl Render for Timeline {
                     // the name, info and status wrap to a second line between words (no cut text), the position and the launcher controls keep their place.
                     .min_w_0()
                     .overflow_hidden()
-                    .child(div().flex_none().max_w(px(theme::W_HEADER)).font_weight(FontWeight::MEDIUM).child(name))
-                    .when(show_info, |d| d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(info)))
-                    .child(div().flex_none().whitespace_nowrap().font_weight(FontWeight::MEDIUM).child(pos))
-                    .when(show_meter, |d| d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(meter)))
-                    .child(div().flex_1().when(show_status, |d| d.whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(status)))
-                    .when(self.doc.is_some() && live.is_some(), |d| d.child(
-                        // Record (R): red while a take records; the app records, so it shows only with the app.
-                        div().id("record").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
-                            .bg(theme::c(if self.rec.is_some() { theme::DANGER } else { theme::FILL_3 }))
-                            .text_color(theme::c(if self.rec.is_some() { theme::WHITE } else if self.rec_busy { theme::FG_3 } else { theme::FG }))
-                            .child(if self.rec.is_some() { "Stop Recording" } else { "Record" })
-                            .on_click(cx.listener(|this, _, _, cx| { this.record(cx); cx.notify() })),
-                    ))
+                    // Left: the name, Nudge, then the info while there is room.
+                    .child(
+                        div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap(theme::sp(4.))
+                            .child(div().flex_none().max_w(px(theme::W_HEADER)).font_weight(FontWeight::MEDIUM).child(name))
+                            .when(self.doc.is_some(), |d| d.child(
+                                div().flex_none().flex().items_center().gap(theme::sp(1.))
+                                    .child(div().flex_none().text_color(theme::c(theme::FG_2)).child("Nudge"))
+                                    .child(kit::Push::new("nudge-left", "\u{25C0}").small().on_click(cx.listener(|this, _, _, cx| { this.nudge(-1.0, cx); cx.notify() })))
+                                    .child(kit::Push::new("nudge-right", "\u{25B6}").small().on_click(cx.listener(|this, _, _, cx| { this.nudge(1.0, cx); cx.notify() }))),
+                            ))
+                            .when(show_info, |d| d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(info))),
+                    )
+                    // Center: the transport, the position, the tempo and the signature.
+                    .child(
+                        div().flex_none().flex().items_center().gap(theme::sp(2.))
+                            .when(self.doc.is_some(), |d| d.child(
+                                kit::Push::new("play", if self.want_playing { "Stop" } else { "Play" }).small()
+                                    .tone(if self.want_playing { kit::Tone::Lit } else { kit::Tone::Plain })
+                                    .on_click(cx.listener(|this, _, _, cx| { this.play_stop(cx); cx.notify() })),
+                            ))
+                            .when(self.doc.is_some() && live.is_some(), |d| d.child(
+                                // Record (R): red while a take records; the app records, so it shows only with the app.
+                                div().id("record").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
+                                    .bg(theme::c(if self.rec.is_some() { theme::DANGER } else { theme::FILL_3 }))
+                                    .text_color(theme::c(if self.rec.is_some() { theme::WHITE } else if self.rec_busy { theme::FG_3 } else { theme::FG }))
+                                    .child(if self.rec.is_some() { "Stop Recording" } else { "Record" })
+                                    .on_click(cx.listener(|this, _, _, cx| { this.record(cx); cx.notify() })),
+                            ))
+                            .child(div().flex_none().whitespace_nowrap().font_weight(FontWeight::MEDIUM).child(pos))
+                            .when_some(tempo, |d, (bpm, sig)| d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(format!("{bpm} BPM   {sig}"))))
+                            .when(show_meter, |d| d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(meter))),
+                    )
+                    // Right: the status, Picture, Clip Launcher, then Comments, History and Export.
+                    .child(
+                        div().flex_none().flex().items_center().justify_end().gap(theme::sp(4.))
+                            .child(div().flex_1().when(show_status, |d| d.whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(status)))
                     .when(self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()), |d| d.child(
                         div().id("picture").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
                             .bg(theme::c(if self.picture_on { theme::FILL_4 } else { theme::FILL_3 })) // a lit toggle is gray: blue is for the main action
@@ -1202,6 +1250,13 @@ impl Render for Timeline {
                                 doc.update(cx, |d, cx| { d.write("Launch Quantize", cx, |e| e.set_launch_q(&v)); });
                             }))
                     })
+                    .when(self.doc.is_some(), |d| d.child(
+                        div().flex_none().flex().items_center().gap(theme::sp(1.))
+                            .child(kit::Push::new("tb-comments", "Comments").small().on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("chat")))))
+                            .child(kit::Push::new("tb-history", "History").small().on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions")))))
+                            .child(kit::Push::new("tb-export", "Export").small().on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx))),
+                    ))
+                    )
             )
             .when_some(self.picture.clone().filter(|_| self.picture_on), |d, pv| {
                 d.child(div().h(theme::sp(70.)).flex_none().border_b_1().border_color(theme::c(theme::EDGE)).child(pv))

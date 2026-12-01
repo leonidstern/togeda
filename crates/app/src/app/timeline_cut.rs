@@ -12,8 +12,20 @@ use project::PPQ;
 pub enum At { Transients, Grid }
 
 
+/// What the selection cuts into: the audio clips it takes (unlocked, on the timeline), the selected time, and the
+/// pieces each clip that gets a cut becomes (cutting::pieces_at, source frames).
+pub(super) struct CutPlan { pub song: std::rc::Rc<project::Song>, pub clips: Vec<std::sync::Arc<project::types::Clip>>, pub range: Option<(f64, f64)>, pub pieces: Vec<(String, Vec<(f64, f64)>)> }
+
 impl Timeline {
     pub(super) fn separate(&mut self, at: At, cx: &mut Context<Self>) {
+        let name = if at == At::Grid { "Separate Clip on Grid" } else { "Separate Clip at Transients" };
+        let none = if at == At::Grid { "No grid lines cross those clips: zoom in for a finer grid" } else { "No hits found in those clips" };
+        self.cut_plan(at, "to separate", cx, move |t, p, cx| t.cut_pieces(name, p.pieces, none, cx));
+    }
+
+    /// The selection's cuts at its hits (found in the app) or on the grid, handed to `then` (later, for hits).
+    /// `what` ends the hint when nothing is selected ("to separate").
+    pub(super) fn cut_plan(&mut self, at: At, what: &str, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, CutPlan, &mut Context<Self>) + 'static) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         let range = self.range(cx).map(|r| (r.s, r.e));
@@ -21,16 +33,15 @@ impl Timeline {
         let clips: Vec<_> = song.clips.iter().filter(|c| ids.contains(&c.id) && c.lane.is_none() && c.blob.is_some() && c.notes.is_none() && !c.lock).cloned().collect();
         let say = |t: &Self, m: &str| *t.shared.status.lock().unwrap() = m.to_string();
         let how = if at == At::Grid { "on the grid" } else { "at their hits" };
-        if clips.is_empty() { return say(self, &format!("Select audio clips, or time on audio tracks, to separate {how}")); }
+        if clips.is_empty() { return say(self, &format!("Select audio clips, or time on audio tracks, {what} {how}")); }
         let s = range.map_or_else(|| clips.iter().map(|c| c.span.s).fold(f64::INFINITY, f64::min), |r| r.0);
         let e = range.map_or_else(|| clips.iter().map(|c| c.end_tick).fold(0.0, f64::max), |r| r.1);
-        let name = if at == At::Grid { "Separate Clip on Grid" } else { "Separate Clip at Transients" };
         if at == At::Grid {
             let lines = cutting::grid_lines(&song, s, e, edit::grid_step(self.view.ppb) * PPQ);
             let pieces = cutting::pieces_at(&song, clips.iter().map(|c| &**c), |_| lines.clone(), range);
-            return self.cut_pieces(name, pieces, "No grid lines cross those clips: zoom in for a finer grid", cx);
+            return then(self, CutPlan { song: song.clone(), clips, range, pieces }, cx);
         }
-        let Some(live) = self.live() else { return say(self, "Separate at Transients finds the hits in the Togeda app") };
+        let Some(live) = self.live() else { return say(self, "Hits are found in the Togeda app") };
         let mut tracks: Vec<String> = vec![];
         for c in &clips { if !tracks.contains(&c.span.t) { tracks.push(c.span.t.clone()); } }
         // Every clip on those tracks in the stretch counts (a hit's loudness is against its track's loudest).
@@ -48,7 +59,8 @@ impl Timeline {
                 let per: std::collections::HashMap<String, Vec<f64>> = tracks.iter()
                     .map(|tr| (tr.clone(), cutting::cuts(&hits, Some(tr), sens, merge, s, e).into_iter().map(|x| x - pre).collect())).collect();
                 let pieces = cutting::pieces_at(&song, clips.iter().map(|c| &**c), |c| per.get(&c.span.t).cloned().unwrap_or_default(), range);
-                t.cut_pieces(name, pieces, "No hits found in those clips", cx);
+                say(t, "");
+                then(t, CutPlan { song: song.clone(), clips, range, pieces }, cx);
                 cx.notify();
             });
         }).detach();

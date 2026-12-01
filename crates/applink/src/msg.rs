@@ -365,6 +365,30 @@ pub enum ServerMsg {
         device: Option<HwDevice>,
         #[serde(default)]
         error: Option<String>,
+        /// Frames a take from the interface's inputs moves back by (the app keeps it per interface and buffer).
+        #[serde(default, rename = "roundTrip")]
+        round_trip: Option<f64>,
+        /// Whether `round_trip` was measured by Calibrate, else estimated.
+        #[serde(default)]
+        measured: bool,
+    },
+    /// Calibrate through the interface is done (`hwCalibrate`): the round trip in frames, or why not.
+    HwCalibrated {
+        ok: bool,
+        #[serde(default, deserialize_with = "num0")]
+        frames: f64,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// Calibrate through the Mac's microphone is done (`nativeMicCalibrate`).
+    NativeMicCalibrated {
+        ok: bool,
+        #[serde(default, deserialize_with = "num0")]
+        frames: f64,
+        #[serde(default)]
+        error: Option<String>,
+        #[serde(default)]
+        req: Option<i64>,
     },
     /// The MIDI controllers on this computer (after `midiOn`, and whenever they change).
     MidiPorts {
@@ -408,6 +432,7 @@ impl ServerMsg {
             | ServerMsg::PresetLoaded { req, .. }
             | ServerMsg::NativeRec { req, .. }
             | ServerMsg::NativeTake { req, .. }
+            | ServerMsg::NativeMicCalibrated { req, .. }
             | ServerMsg::NativeTakeData { req, .. }
             | ServerMsg::Error { req, .. }
             | ServerMsg::MediaKey { req, .. } => *req,
@@ -557,6 +582,11 @@ pub enum ClientMsg {
     HwStatus,
     /// The Hardware Interface outboard gear plays through ("" automatic).
     HwPick { id: String },
+    /// Calibrate through the interface: a click out of pair `out` into pair `in` (0 is 1-2) through a cable; the app
+    /// keeps the round trip for this interface and buffer and answers `hwCalibrated`, then `hwStatus`.
+    HwCalibrate { out: u32, #[serde(rename = "in")] inp: u32 },
+    /// Calibrate through the Mac's microphone: Native beeps out of the output; answers `nativeMicCalibrated`.
+    NativeMicCalibrate { req: i64 },
     /// Asks for the MIDI controllers ([`ServerMsg::MidiPorts`]) and their messages.
     MidiOn,
     /// A controller used (`dir` "in") or given feedback (`dir` "out"), or not.
@@ -629,6 +659,11 @@ mod hw_tests {
         let m = ServerMsg::parse(r#"{"t":"hwStatus","devices":[{"id":"a","name":"Mac","ins":2,"outs":2},{"id":"b","name":"UAD","ins":8,"outs":8}],"picked":"b","open":false,"mac":"x","midi":[]}"#).unwrap();
         assert_eq!(m.input_pairs(), Some(4));
         assert_eq!(ClientMsg::HwStatus.to_text(), r#"{"t":"hwStatus"}"#);
+        assert_eq!(ClientMsg::HwCalibrate { out: 0, inp: 1 }.to_text(), r#"{"t":"hwCalibrate","out":0,"in":1}"#);
+        assert_eq!(ClientMsg::NativeMicCalibrate { req: 5 }.to_text(), r#"{"t":"nativeMicCalibrate","req":5}"#);
+        let m = ServerMsg::parse(r#"{"t":"nativeMicCalibrated","ok":true,"frames":312,"req":5}"#).unwrap();
+        assert!(matches!(m, ServerMsg::NativeMicCalibrated { ok: true, frames, req: Some(5), .. } if frames == 312.0));
+        assert_eq!(m.req(), Some(5));
     }
     #[test]
     fn midi_ports_and_picks() {

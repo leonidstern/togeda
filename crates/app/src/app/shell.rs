@@ -75,6 +75,13 @@ impl Shell {
             cx.observe(r, move |_, r, cx| { let now = r.read(cx).expanded(); if now != was { was = now; cx.notify(); } }).detach();
         }
         timeline.update(cx, |t, _| t.in_shell = true);
+        // The toolbar's Comments and History pick the side panel's tab.
+        if let Some((_, _, side)) = &panels {
+            let side = side.clone();
+            cx.subscribe(&timeline, move |_, _, ev: &super::timeline::ToolbarEvent, cx| match ev {
+                super::timeline::ToolbarEvent::Side(tab) => side.update(cx, |s, cx| s.show(tab, cx)),
+            }).detach();
+        }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
         Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, info, audio: None, sheet: None, export_cancel: None }
