@@ -374,19 +374,23 @@ impl DevicePanel {
     fn knob_end(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.knob.take() else { return };
         cx.notify();
-        if !d.id.is_empty() { self.hold_lane(&d.track, &d.key, &d.id, false, cx); }
         if d.id.is_empty() { return; }
         // On the track the drag started on, even if the selection moved meanwhile.
         let (track, key, id, v) = (d.track.clone(), d.key.clone(), d.id.clone(), d.v as f64);
         // A pass opened by this drag is closed even when the knob came back to its start value.
         // While Touch or Latch records, the move is the lane's and the parameter's kept value stays.
         let mut recorded = d.rec;
+        // Touch lets the lane play again at once; a Latch pass keeps the hold until it ends (Stop, a mode change, lane Off:
+        // the timeline's `release_ended_holds`), so the knob's last value stays.
+        let mut latched = false;
         if let Some(mix) = self.mix.clone() {
             let song = self.doc.read(cx).song.clone();
             let rec = mix.update(cx, |m, _| m.auto_fx_drop(&song, &track, &key, &id));
             crate::mixer::flush_auto(&mix, &self.doc, cx);
             recorded |= rec.is_some();
+            latched = rec == Some(crate::lanes::record::AutoMode::Latch);
         }
+        if !latched { self.hold_lane(&track, &key, &id, false, cx); }
         if recorded || d.v == d.v0 { return; }
         self.doc.update(cx, |doc, cx| doc.write(&format!("{}: {}", d.plugin, d.name), cx, |e| e.set_fx_param(&track, &key, &id, v, true)));
     }

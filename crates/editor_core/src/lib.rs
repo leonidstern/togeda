@@ -13,6 +13,7 @@ pub mod looping;
 pub mod midi;
 pub mod overview;
 pub mod pins;
+pub mod presence;
 pub mod plan_row;
 pub mod process;
 pub mod plugparams;

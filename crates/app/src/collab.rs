@@ -17,6 +17,7 @@ use gpui::{App, AsyncApp, Entity, Global, WeakEntity};
 use sync::{Event, RelayClient};
 use tokio::sync::broadcast::error::RecvError;
 
+use editor_core::presence::{self, Mine, Outgoing, Person};
 use editor_core::session::Live;
 use editor_core::share::{self, Rooms, Site};
 
@@ -60,9 +61,16 @@ pub fn line(c: &RelayClient) -> String {
     if who.is_empty() { s } else { format!("{s} · with {}", who.join(", ")) }
 }
 
+/// What the window gives its room: what it shows of itself (`mine`, asked about every 40 ms) and what to do with
+/// the others in the room (`crowd`, on every change).
+pub struct Presence {
+    pub mine: Box<dyn Fn(&App) -> Option<Mine>>,
+    pub crowd: Box<dyn Fn(&mut App, Vec<Person>)>,
+}
+
 /// Watches for the app's connection, then joins the open project's rooms if it is online; checks again after each
 /// `recheck`. `say` gets the status line.
-pub fn follow(doc: &Entity<Doc>, live: impl Fn(&App) -> Option<Arc<Live>> + 'static, cx: &mut App, say: impl Fn(&App, String) + 'static) {
+pub fn follow(doc: &Entity<Doc>, live: impl Fn(&App) -> Option<Arc<Live>> + 'static, cx: &mut App, say: impl Fn(&App, String) + 'static, presence: Presence) {
     let again = Arc::new(AtomicBool::new(false));
     cx.default_global::<Rechecks>().0.lock().unwrap().push(Arc::downgrade(&again));
     let doc = doc.downgrade();
@@ -91,7 +99,7 @@ pub fn follow(doc: &Entity<Doc>, live: impl Fn(&App) -> Option<Arc<Live>> + 'sta
             if cx.update(|cx| entity.read(cx).edit.project_id() != Some(project.as_str())) { due = Some(Instant::now()); continue; }
             let joined = cx.update(|cx| join(&entity, rooms, &live, cx));
             drop(entity);
-            run(doc.clone(), project, joined, cx, &say).await;
+            run(doc.clone(), project, joined, cx, &say, &presence).await;
             return; // one room per window: the window ends with it
         }
     })
@@ -137,11 +145,12 @@ fn join(doc: &Entity<Doc>, rooms: Rooms, live: &Live, cx: &App) -> Joined {
 }
 
 /// Keeps the doc in step with the rooms until the window's doc is gone, then leaves them.
-async fn run(doc: WeakEntity<Doc>, project: String, j: Joined, cx: &mut AsyncApp, say: &impl Fn(&App, String)) {
+async fn run(doc: WeakEntity<Doc>, project: String, j: Joined, cx: &mut AsyncApp, say: &impl Fn(&App, String), presence: &Presence) {
     cx.update(|cx| say(cx, line(&j.song)));
     // The clients start before their events are subscribed: the first pass reads the doc once anyway, so a
     // remote merge in that gap isn't left out (and the window saves what the join brought in).
     let mut first = true;
+    let (mut out, mut crowd) = (Outgoing::default(), true);
     loop {
         cx.background_executor().timer(Duration::from_millis(40)).await;
         // The window's project got another id (Stop Sharing made it local again): leave the rooms.
@@ -151,7 +160,7 @@ async fn run(doc: WeakEntity<Doc>, project: String, j: Joined, cx: &mut AsyncApp
             match e {
                 Event::Doc { remote: true } => remote = true,
                 Event::Status => status = true,
-                Event::Presence if is_song => status = true,
+                Event::Presence if is_song => { status = true; crowd = true; }
                 Event::NeedReload => old = true,
                 _ => {}
             }
@@ -160,6 +169,14 @@ async fn run(doc: WeakEntity<Doc>, project: String, j: Joined, cx: &mut AsyncApp
             if doc.update(cx, |d, cx| { d.edit_remote_changed(); d.changed(cx); }).is_err() { break; }
         } else if doc.upgrade().is_none() {
             break;
+        }
+        // Our own place goes out (throttled here and again by the client), and the others' come in.
+        if let Some(m) = cx.update(|cx| (presence.mine)(cx)) {
+            if let Some(p) = out.next(&m, Instant::now()) { j.song.set_presence(p); }
+        }
+        if std::mem::take(&mut crowd) {
+            let people = presence::people(&j.song.presence(), &j.song.me());
+            cx.update(|cx| (presence.crowd)(cx, people));
         }
         if old {
             cx.update(|cx| say(cx, "This Togeda is older than its services. Update Togeda to keep working together.".into()));

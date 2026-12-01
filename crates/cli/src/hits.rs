@@ -32,6 +32,11 @@ pub fn render_bin() -> Result<PathBuf> {
 pub fn render_json(args: &[&str]) -> Result<serde_json::Value> {
     let bin = render_bin()?;
     let out = Command::new(&bin).args(args).output().with_context(|| format!("can't run {}", bin.display()))?;
+    if !out.status.success() {
+        // Node's execFileSync: "Command failed: <bin> <args>", then the tool's stderr when it wrote any.
+        let err = String::from_utf8_lossy(&out.stderr);
+        bail!("Command failed: {} {}{}", bin.display(), args.join(" "), if err.is_empty() { String::new() } else { format!("\n{err}") });
+    }
     let text = String::from_utf8_lossy(&out.stdout);
     let v: serde_json::Value = serde_json::from_str(text.trim()).map_err(|_| anyhow!("togeda-render {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()))?;
     if let Some(e) = v.get("error").and_then(|e| e.as_str()) { bail!("togeda-render {}: {e}", args[0]); }

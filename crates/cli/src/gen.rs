@@ -110,8 +110,10 @@ pub fn saved_file(name: &str) -> std::path::PathBuf {
     for c in name.chars() { if c.is_ascii_alphanumeric() || c == '_' || c == ' ' || c == '.' || c == '-' { out.push(c); bad = false; } else if !bad { out.push('_'); bad = true; } }
     saved_dir().join(format!("{out}.json"))
 }
-/// saved.ts savedPatterns: each file's JSON, in the folder's order.
+/// saved.ts savedPatterns: each file's JSON, by file name (Node's readdirSync sorts; read_dir is the disk's order).
 pub fn saved_patterns() -> Vec<serde_json::Value> {
     let Ok(rd) = std::fs::read_dir(saved_dir()) else { return vec![] };
-    rd.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".json")).filter_map(|e| std::fs::read_to_string(e.path()).ok().and_then(|t| serde_json::from_str(&t).ok())).collect()
+    let mut files: Vec<std::path::PathBuf> = rd.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".json")).map(|e| e.path()).collect();
+    files.sort_by(|a, b| a.file_name().map(|x| x.as_encoded_bytes()).cmp(&b.file_name().map(|x| x.as_encoded_bytes())));
+    files.iter().filter_map(|p| std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok())).collect()
 }
