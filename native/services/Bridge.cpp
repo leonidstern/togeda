@@ -4466,7 +4466,16 @@ void Bridge::tick() {
     lastNetMs_ = n;
     lastCpuWall_ = w;
     sendStats();
-    if (midi_ && !midi_->notifies()) refreshMidi();  // winmm has no notice when a controller is plugged in; CoreMIDI does
+    if (midi_) {
+        // winmm has no notice when a controller is plugged in; CoreMIDI does. A port that failed to open is tried
+        // again every second either way.
+        const auto failed = [](const std::map<std::string, std::string>& m) {
+            for (const auto& [n, state] : m)
+                if (!state.empty() && state != "Off") return true;
+            return false;
+        };
+        if (!midi_->notifies() || failed(midiIn_) || failed(midiOut_)) refreshMidi();
+    }
     if (platform_.changed) platform_.changed();
 }
 
