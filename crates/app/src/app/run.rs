@@ -210,6 +210,9 @@ pub fn run() -> anyhow::Result<()> {
                     }
                 });
                 timeline.update(cx, |t, cx| { t.load_loop(cx); t.refresh_pins(cx); });
+                // Opened from another alternative of the project: the same spot (editor_core::alternatives::Spot).
+                let spot = doc.as_ref().and_then(|d| editor_core::alternatives::Spot::take(&d.read(cx).edit.path));
+                if let Some(s) = &spot { timeline.update(cx, |t, cx| t.apply_spot(s, cx)); }
                 let focus = timeline.read(cx).focus.clone();
                 window.focus(&focus, cx);
                 #[cfg(feature = "native")]
@@ -226,7 +229,9 @@ pub fn run() -> anyhow::Result<()> {
                         .detach()
                     });
                 }
-                cx.new(|cx| Shell::new(timeline, doc, side, mix, cx))
+                let shell = cx.new(|cx| Shell::new(timeline, doc, side, mix, cx));
+                if let Some(from) = spot.and_then(|s| s.bring_from) { shell.update(cx, |s, cx| s.resume_alt(Some(from), window, cx)); }
+                shell
             },
         )
         .unwrap();
