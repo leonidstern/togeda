@@ -26,7 +26,13 @@ pub fn slip_span(song: &Song, c: &Clip, dbeats: f64) -> Option<Span> {
     let dt = (dbeats * PPQ).round();
     let max = frames_of(song, c).map_or(f64::INFINITY, |f| (f - c.span.n).max(0.0));
     let o = (c.span.o - ticks_to_src(song, c, dt, c.span.o)).clamp(0.0, max);
-    (o != c.span.o).then(|| Span { o, ..c.span.clone() })
+    if o == c.span.o { return None; }
+    // A warped clip's length in time depends on where it starts in the file: keep both edges by sizing the source to it.
+    let n = if is_warped(c) {
+        let n = ticks_to_src(song, c, src_to_ticks(song, c, c.span.n, c.span.o), o);
+        frames_of(song, c).map_or(n, |f| n.min((f - o).max(0.0)))
+    } else { c.span.n };
+    Some(Span { o, n, ..c.span.clone() })
 }
 
 /// A stretch: the new span, warp state, Seg. BPM and the length as a percent of what it was.
@@ -106,6 +112,28 @@ mod tests {
         assert_eq!(moved, some.is_some());
         assert_eq!((after.span.s, after.span.n), before);
         assert!(after.span.o >= 0.0);
+    }
+
+    #[test]
+    fn slip_of_a_warped_clip_keeps_both_edges() {
+        let (_d, d) = doc();
+        let s = d.song();
+        let mut c = audio(&s);
+        let r = s.rate;
+        // Markers at 0, 1 s and 2 s of the file land on beats 0, 1 and 3: the second second is twice as long.
+        c.warp = Some(Warp { on: true, mode: "complex".into(), transpose: 0.0, formants: false });
+        c.wb = Some(60.0);
+        c.wm = vec![project::tempo::WarpMarker { f: 0.0, b: 0.0 }, project::tempo::WarpMarker { f: r, b: 1.0 }, project::tempo::WarpMarker { f: 2.0 * r, b: 3.0 }];
+        c.span.o = r;
+        c.span.n = r;
+        let l0 = src_to_ticks(&s, &c, c.span.n, c.span.o);
+        let sp = slip_span(&s, &c, 0.5).expect("slips");
+        assert!(sp.o < c.span.o);
+        let mut after = c.clone();
+        after.span = sp.clone();
+        let l1 = src_to_ticks(&s, &after, sp.n, sp.o);
+        assert!((l1 - l0).abs() < 4.0, "{l1} vs {l0}");
+        assert_eq!(sp.s, c.span.s);
     }
 
     #[test]

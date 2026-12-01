@@ -70,6 +70,59 @@ impl ClipPanel {
         song.tempo.as_ref().map_or(0.0, |m| m.tick_at(self.mix.read(cx).transport.pos))
     }
 
+    /// Hear option `id` of the clip's offered sounds (only this person does), or put its own back.
+    fn try_option(&mut self, clip: &str, id: Option<&str>, cx: &mut Context<Self>) {
+        self.mix.update(cx, |m, cx| m.set_try(clip, id, cx));
+        cx.notify();
+    }
+    /// ‹ ›: the next or previous option from the one that plays, as a try.
+    fn step_option(&mut self, c: &Clip, dir: i32, cx: &mut Context<Self>) {
+        let song = self.doc.read(cx).song.clone();
+        let place = crate::offers::Place::Clip(c.id.clone());
+        let list = crate::offers::offers_at(&song, &place);
+        let on = self.mix.read(cx).trying(&c.id).map(str::to_string).or_else(|| crate::offers::on_at(&song, &place));
+        let at = list.iter().position(|x| Some(&x.id) == on.as_ref()).unwrap_or(0);
+        if let Some(x) = list.get(crate::offers::step_index(list.len(), at, dir)) { self.try_option(&c.id, Some(&x.id.clone()), cx); }
+    }
+    /// Keep: the option that plays goes into the project as one Undo step (its level, its length and place as they are).
+    fn keep_option(&mut self, c: &Clip, cx: &mut Context<Self>) {
+        let Some(id) = self.mix.read(cx).trying(&c.id).map(str::to_string) else { return };
+        let song = self.doc.read(cx).song.clone();
+        let place = crate::offers::Place::Clip(c.id.clone());
+        let Some(name) = crate::offers::offers_at(&song, &place).into_iter().find(|o| o.id == id).map(|o| o.name) else { return };
+        self.write(&format!("Keep Sound “{name}”"), cx, move |e| { crate::offers::use_offer(e, &song, &place, &id); });
+        self.try_option(&c.id, None, cx);
+    }
+    /// The sound line: ‹ name ▾ › with "2 of 4", and Keep and Back while another sound than the clip's plays.
+    fn sound_line(&self, c: &Clip, me: &gpui::WeakEntity<Self>, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let song = self.doc.read(cx).song.clone();
+        let place = crate::offers::Place::Clip(c.id.clone());
+        let list = crate::offers::offers_at(&song, &place);
+        if list.len() < 2 { return None; }
+        let trying = self.mix.read(cx).trying(&c.id).map(str::to_string);
+        let on = trying.clone().or_else(|| crate::offers::on_at(&song, &place)).unwrap_or_else(|| list[0].id.clone());
+        let at = list.iter().position(|x| x.id == on).unwrap_or(0);
+        let (m1, m2, m3, m4, m5) = (me.clone(), me.clone(), me.clone(), me.clone(), me.clone());
+        let mut sel = Select::new("clip-sound", SharedString::from(on.clone())).width(WARP_W - 100.0);
+        for x in &list { sel = sel.option(SharedString::from(x.id.clone()), SharedString::from(x.name.clone())); }
+        let sel = sel.on_change(move |v, _, cx| { let id = v.to_string(); m1.update(cx, |p, cx| if let Some(c) = p.current(cx) { p.try_option(&c.id, Some(&id), cx) }).ok(); });
+        let why = list[at].why.clone().filter(|w| !w.is_empty());
+        let step = |id: &'static str, glyph: &'static str, dir: i32, me: gpui::WeakEntity<Self>| Push::new(id, glyph).small()
+            .on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| if let Some(c) = p.current(cx) { p.step_option(&c, dir, cx) }).ok(); });
+        Some(div().flex().flex_col().gap(theme::sp(1.))
+            .child(row().child(label("Sound"))
+                .child(step("sound-prev", "‹", -1, m2)).child(sel).child(step("sound-next", "›", 1, m3)))
+            .child(row().child(label("")).child(unit(&format!("{} of {}", at + 1, list.len()))).when_some(why, |d, w| d.child(unit(&format!("· {w}")))))
+            .when(trying.is_some(), |d| d.child(row().child(label(""))
+                .child(Push::new("sound-keep", "Keep").small().tone(Tone::Main).on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                    m4.update(cx, |p, cx| if let Some(c) = p.current(cx) { p.keep_option(&c, cx) }).ok();
+                }))
+                .child(Push::new("sound-back", "Back").small().on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                    m5.update(cx, |p, cx| if let Some(c) = p.current(cx) { p.try_option(&c.id, None, cx) }).ok();
+                }))))
+            .into_any_element())
+    }
+
     /// A typed value goes in as one Undo step; nothing changes when it can't be read or is the same.
     fn apply(&mut self, f: F, s: &str, cx: &mut Context<Self>) {
         let Some(c) = self.current(cx) else { return };
@@ -209,6 +262,7 @@ impl Render for ClipPanel {
                     p.write("Warp Mode", cx, move |e| e.set_warp(&id, &w, None));
                 }).ok();
             });
+        let sound = self.sound_line(&c, &me, cx);
         let bpm = c.wb.unwrap_or_else(|| song.tempo.as_ref().map_or(120.0, |m| m.bpm_at(c.span.s)));
         let left = div()
             .flex().flex_col().gap(theme::sp(1.)).w(px(COL_W)).flex_none().p(theme::sp(2.5))
@@ -227,6 +281,7 @@ impl Render for ClipPanel {
         let right = div()
             .flex().flex_col().gap(theme::sp(1.)).w(px(WARP_W)).flex_none().p(theme::sp(2.5))
             .border_l_1().border_color(theme::c(theme::FILL_2))
+            .children(sound)
             .child(row()
                 .child(Push::new("clip-warp", "Warp").small().tone(if warp_on { Tone::Lit } else { Tone::Plain }).disabled(!has_audio)
                     .on_click(on(&me, Box::new(move |p, c, cx| {

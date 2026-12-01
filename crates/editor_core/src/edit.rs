@@ -201,7 +201,7 @@ pub fn plan(tl: &Project, d: &DragSpec) -> Plan {
             let fade_in = d.zone == Zone::CurveIn;
             let c = tl.tracks.iter().flat_map(|t| &t.clips).find(|c| c.id == d.grab_id);
             let now = c.and_then(|c| c.fades.as_ref().map(|f| f.1[if fade_in { 0 } else { 1 }].clone())).unwrap_or(project::Shape::Lin);
-            Plan::Bend { fade_in, shape: crate::gain_env::bend_of(crate::gain_env::bend_value(&now), d.raw_dy, d.fine) }
+            Plan::Bend { fade_in, shape: crate::gain_env::bend_shape(&now, d.raw_dy, d.fine) }
         }
         Zone::FadeIn | Zone::FadeOut => {
             let fade_in = d.zone == Zone::FadeIn;
