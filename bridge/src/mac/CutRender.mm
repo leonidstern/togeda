@@ -615,6 +615,10 @@ struct Built {
     AVMutableComposition* comp = nil;
     AVMutableVideoComposition* vc = nil;
     bool any = false;  // a shot in it (else every frame is black)
+    // The one image generator for stills from it (shotsAt), made at the first: a generator per still set its
+    // decoders up again each time.
+    AVAssetImageGenerator* gen = nil;
+    double genW = 0;
 };
 
 std::string build(const CutPlan& p, double W, double H, Built& b) {
@@ -694,15 +698,18 @@ std::string build(const CutPlan& p, double W, double H, Built& b) {
 }
 
 // The shots' frame at `t` (nil: black), at most `maxW` wide.
-CGImageRef shotsAt(const Built& b, double t, double maxW) {
+CGImageRef shotsAt(Built& b, double t, double maxW) {
     if (!b.any) return nullptr;
-    AVAssetImageGenerator* g = [AVAssetImageGenerator assetImageGeneratorWithAsset:b.comp];
-    g.videoComposition = b.vc;
-    g.maximumSize = CGSizeMake(maxW, maxW);
-    g.requestedTimeToleranceBefore = kCMTimeZero;
-    g.requestedTimeToleranceAfter = kCMTimeZero;
+    if (!b.gen || b.genW != maxW) {
+        b.gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:b.comp];
+        b.gen.videoComposition = b.vc;
+        b.gen.maximumSize = CGSizeMake(maxW, maxW);
+        b.gen.requestedTimeToleranceBefore = kCMTimeZero;
+        b.gen.requestedTimeToleranceAfter = kCMTimeZero;
+        b.genW = maxW;
+    }
     NSError* e = nil;
-    return [g copyCGImageAtTime:T(t) actualTime:nil error:&e];
+    return [b.gen copyCGImageAtTime:T(t) actualTime:nil error:&e];
 }
 
 bool saveJpeg(CGImageRef img, const std::string& path) {
@@ -724,7 +731,7 @@ bool saveJpeg(CGContextRef g, const std::string& path) {
 }
 
 // The whole frame at `t` (shots and layers) into a new W×H context.
-CGContextRef frameAt(const Built& b, const CutPlan& p, double t, double W, double H) {
+CGContextRef frameAt(Built& b, const CutPlan& p, double t, double W, double H) {
     CGContextRef g = canvas(size_t(W), size_t(H), true);
     if (CGImageRef img = shotsAt(b, t, std::max(W, H))) CGContextDrawImage(g, CGRectMake(0, 0, W, H), img), CGImageRelease(img);
     drawLayers(g, p, t, W, H);
@@ -1277,12 +1284,14 @@ std::string cutLuma(const CutPlan& p, const std::vector<double>& at, std::vector
         std::string err = build(p, W, H, b);
         if (!err.empty()) return err;
         for (double t : at) {
+            @autoreleasepool {
             CGContextRef g = canvas(size_t(W), size_t(H), true);
             if (CGImageRef img = shotsAt(b, t, W)) CGContextDrawImage(g, CGRectMake(0, 0, W, H), img), CGImageRelease(img);
             shots.push_back(meanLuma(g));
             drawLayers(g, p, t, W, H);
             frame.push_back(meanLuma(g));
             CGContextRelease(g);
+            }
         }
         return "";
     }
