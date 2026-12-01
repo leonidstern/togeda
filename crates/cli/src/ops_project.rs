@@ -179,7 +179,7 @@ fn schema(rest: &[String]) -> Result<String> {
     let known = SCHEMAS.iter().map(|k| k.0).collect::<Vec<_>>().join("|");
     match rest.first().and_then(|w| SCHEMAS.iter().find(|k| k.0 == w)) {
         Some(k) => Ok(k.1.trim_end_matches('\n').to_string()),
-        None => Err(CliError(if rest.first().is_some() { "not_found" } else { "usage" }, format!("usage: togeda schema {known}{}", rest.first().map_or(String::new(), |w| format!(" (no schema for \"{w}\" yet)")))).into()),
+        None => Err(CliError(if !rest.is_empty() { "not_found" } else { "usage" }, format!("usage: togeda schema {known}{}", rest.first().map_or(String::new(), |w| format!(" (no schema for \"{w}\" yet)")))).into()),
     }
 }
 
