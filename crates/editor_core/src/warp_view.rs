@@ -63,6 +63,12 @@ pub fn clamp_beat(wm: &[WarpMarker], i: usize, want: f64, bpm: f64, rate: f64) -
     want.clamp(min, max)
 }
 
+/// The beat a pointer at `want` drags a marker to: on the grid `step` (beats), or free with Shift held (web
+/// `app.snap(t, ev.shiftKey)`). Clamp it afterwards with `clamp_beat`.
+pub fn snap_beat(want: f64, step: f64, free: bool) -> f64 {
+    if free || !(step > 0.0) { want } else { (want / step).round() * step }
+}
+
 /// The markers with marker `i` on beat `b`.
 pub fn moved(wm: &[WarpMarker], i: usize, b: f64) -> Vec<WarpMarker> {
     wm.iter().enumerate().map(|(j, m)| if j == i { WarpMarker { f: m.f, b } } else { *m }).collect()
@@ -137,6 +143,17 @@ mod tests {
         assert_eq!(clamp_beat(&wm, 1, 2.5, 120.0, RATE), 2.5);
         // the first marker has no left neighbour
         assert!(clamp_beat(&wm, 0, -3.0, 120.0, RATE) < 0.0);
+    }
+
+    #[test]
+    fn a_drag_snaps_to_the_grid_unless_shift_is_held() {
+        assert_eq!(snap_beat(2.4, 0.5, false), 2.5);
+        assert_eq!(snap_beat(2.4, 1.0, false), 2.0);
+        assert_eq!(snap_beat(2.4, 0.5, true), 2.4);
+        // snapping first, then the clamp keeps a marker between its neighbours
+        let wm = [m(0.0, 0.0), m(48000.0, 2.0), m(96000.0, 4.0)];
+        let b = clamp_beat(&wm, 1, snap_beat(3.99, 1.0, false), 120.0, RATE);
+        assert!(b < 4.0 && b > 3.0, "{b}");
     }
 
     #[test]

@@ -58,8 +58,11 @@ to a beat.
 
 - Double-click the waveform in Clip View to add one. It snaps to a nearby
   hit, shown as a gray tick.
-- Drag a marker to move the audio there.
-- Double-click a marker to delete it. **Remove All** clears them.
+- Drag a marker to move the audio there. It snaps to the grid; hold
+  Shift to move it freely.
+- Double-click a marker to delete it, or right-click and choose
+  **Delete Warp Marker**. **Clear Warp Markers** in the same menu removes
+  them all.
 
 To put a marker on every hit and move each onto the grid at once, on one
 track or several in phase, use [Quantize Audio](05-arrangement.md#quantize-audio)
