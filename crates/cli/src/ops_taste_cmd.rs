@@ -1,5 +1,463 @@
-//! `togeda taste …` (togeda.ts `taste`): profiles, decisions, learn, words and rank.
+//! `togeda taste …` (togeda.ts `taste`, `tasteCheck`, `tasteDecide`, `learnDecisions`, `tasteRank`, `playQueue`):
+//! profiles (add, list, show, remove, check), decisions (decide, learn), what the words learned (words) and rank.
+//! Not ported: playing a link (togeda-listen is a Mac tool the Node CLI starts; the rules around it are), measuring an
+//! edit's bars before and after (`learn`, which needs the edit's places), `rank` of takes on a MIDI clip, the vibe read.
 use crate::args::Args;
-use anyhow::{bail, Result};
+use crate::json::*;
+use crate::ops_midi::{fnum, home};
+use crate::ops_taste::*;
+use crate::taste::*;
+use crate::taste_profile::*;
+use crate::util::{basename, iso, js_round, now_ms, resolve, sha1_hex};
+use anyhow::{anyhow, bail, Result};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
 
-pub fn taste(_a: &Args, _as_json: bool, _agent: &str) -> Result<String> { bail!("taste: not yet") }
+fn say(w: &str) { eprintln!("{w}"); }
+fn plural(n: usize) -> &'static str { if n == 1 { "" } else { "s" } }
+fn strs(v: &[String]) -> J { arr(v.iter().map(|x| s(x.clone())).collect()) }
+
+pub fn taste(a: &Args, as_json: bool, agent: &str) -> Result<String> {
+    let sub = a.pos.first().cloned();
+    let pos: Vec<String> = a.pos.iter().skip(1).cloned().collect();
+    let out = |v: J, text: String| -> String { if as_json { obj(vec![("ok", J::Bool(true)), ("command", s(format!("taste {}", sub.clone().unwrap_or_else(|| "undefined".into())))), ("result", v)]).compact() } else { text } };
+    let sub_s = sub.as_deref().unwrap_or("");
+    if sub.is_none() || sub_s == "list" {
+        let list = profiles();
+        let text = if list.is_empty() { "no taste profiles yet: togeda taste add <name> <files, folders or links>".to_string() }
+            else { list.iter().map(|p| format!("{}  {} song{}  (made {})", p.0, p.1, plural(p.1), p.2.chars().take(10).collect::<String>())).collect::<Vec<_>>().join("\n") };
+        return Ok(out(arr(list.iter().map(|p| obj(vec![("name", s(p.0.clone())), ("songs", n(p.1 as f64)), ("made", s(p.2.clone()))])).collect()), text));
+    }
+    match sub_s {
+        "add" => add(a, &pos, as_json, &out),
+        "show" => {
+            let name = pos.first().cloned().unwrap_or_default();
+            let Some(p) = load_profile(&name)? else { bail!("no taste profile \"{name}\" (taste list)") };
+            Ok(if as_json { obj(vec![("ok", J::Bool(true)), ("command", s("taste show")), ("result", p.to_j())]).compact() } else { show_profile(&p) })
+        }
+        "remove" => {
+            let Some(name) = pos.first().cloned() else { bail!("no taste profile \"undefined\"") };
+            let which = &pos[1..];
+            if which.is_empty() {
+                if !remove_profile(&name) { bail!("no taste profile \"{name}\""); }
+                return Ok(out(obj(vec![("removed", s(name.clone()))]), format!("{name} removed")));
+            }
+            let Some(mut p) = load_profile(&name)? else { bail!("no taste profile \"{name}\"") };
+            let before = p.songs.len();
+            let rs: Vec<String> = which.iter().map(|w| resolve(w).to_string_lossy().to_string()).collect();
+            p.songs.retain(|sg| !which.iter().zip(&rs).any(|(w, r)| sg.file == *r || sg.file == *w || sg.title == *w));
+            save_profile(&p)?;
+            let gone = before - p.songs.len();
+            Ok(out(obj(vec![("profile", s(name.clone())), ("removed", n(gone as f64))]), format!("{gone} removed from {name}, {} left", p.songs.len())))
+        }
+        "check" => {
+            let (Some(target), Some(name)) = (pos.first(), pos.get(1)) else { bail!("taste check <project | file> <profile>") };
+            let (v, text) = taste_check(target, name)?;
+            Ok(out(v, text))
+        }
+        "decide" => decide(&pos, as_json),
+        "learn" => {
+            let got = learn(&pos)?;
+            let rows = decisions(false);
+            let ws = words_learned(&rows);
+            let learned = learned_text(&rows);
+            let mut text: Vec<String> = vec![];
+            if got > 0 { text.push(format!("{got} new decision{} measured", plural(got))); }
+            text.extend(learned.iter().cloned());
+            if !ws.is_empty() { text.push("by the words asked:".into()); text.extend(ws.iter().map(|w| format!("  {}", w.line))); }
+            Ok(out(obj(vec![("measuredNow", n(got as f64)), ("decisions", n(rows.len() as f64)), ("enough", J::Bool(rows.len() >= ENOUGH)), ("words", strs(&learned)), ("asked", arr(ws.iter().map(WordLearned::to_j).collect()))]), text.join("\n")))
+        }
+        "words" => {
+            let ws = words_learned(&decisions(false));
+            let ex = word_examples();
+            let mut names: Vec<String> = vec![];
+            for e in &ex { if !names.contains(&e.word) { names.push(e.word.clone()); } }
+            let count = |w: &str| ex.iter().filter(|e| e.word == w).count();
+            let mut text: Vec<String> = vec![if ws.is_empty() { "no asks with words learned yet (taste learn after Keep or Revert on an ask)".into() } else { "by the words asked (Keep and Revert in the window, taste learn):".into() }];
+            text.extend(ws.iter().map(|w| format!("  {}", w.line)));
+            text.push(if names.is_empty() { "no words shown by example yet (togeda plan --means \"dark=1-8\", then togeda words)".into() } else { format!("words shown by example (togeda words): {}", names.iter().map(|w| format!("{w} ({})", count(w))).collect::<Vec<_>>().join(", ")) });
+            Ok(out(obj(vec![("asked", arr(ws.iter().map(WordLearned::to_j).collect())), ("examples", arr(names.iter().map(|w| obj(vec![("word", s(w.clone())), ("examples", n(count(w) as f64))])).collect()))]), text.join("\n")))
+        }
+        "rank" => rank(a, &pos, as_json),
+        _ => { let _ = agent; bail!("taste add <name> <files|folders|links…> | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | words | rank <project> <comment id | #clip --a … --b … | other projects…>") }
+    }
+}
+
+// ---------- add ----------
+
+fn is_link(x: &str) -> bool { let l = x.to_lowercase(); l.starts_with("http://") || l.starts_with("https://") }
+
+/// audioUnder(folders, /\.(wav|wave|aif|aiff|flac|mp3|m4a)$/i, 5000), the folder's files, sorted.
+fn audio_in(root: &Path, max: usize) -> Vec<String> {
+    fn walk(d: &Path, depth: usize, out: &mut Vec<String>, max: usize) {
+        if out.len() >= max || depth > 8 { return; }
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            let l = n.to_lowercase();
+            if n.starts_with('.') || [".app", ".photoslibrary", ".musiclibrary", ".logicx", ".band"].iter().any(|x| l.ends_with(x)) || n == "Backups" { continue; }
+            let p = d.join(&n);
+            if e.file_type().is_ok_and(|t| t.is_dir()) { walk(&p, depth + 1, out, max); }
+            else if [".wav", ".wave", ".aif", ".aiff", ".flac", ".mp3", ".m4a"].iter().any(|x| l.ends_with(x)) { out.push(p.to_string_lossy().to_string()); }
+            if out.len() >= max { return; }
+        }
+    }
+    let mut out = vec![];
+    walk(root, 0, &mut out, max);
+    out
+}
+
+fn vibe_none(_h: &Heard) -> Option<J> { None }
+
+fn add(a: &Args, pos: &[String], as_json: bool, out: &dyn Fn(J, String) -> String) -> Result<String> {
+    let (Some(name), true) = (pos.first(), pos.len() > 1) else { bail!("taste add <name> <files | folders | links…>") };
+    let inputs = &pos[1..];
+    let mut p = load_profile(name)?.unwrap_or_else(|| Profile::new(name, &iso(now_ms())));
+    let (mut files, mut links): (Vec<String>, Vec<String>) = (vec![], vec![]);
+    for x in inputs {
+        if is_link(x) { links.push(x.clone()); continue; }
+        let f = home(x);
+        if !f.exists() { bail!("no file or folder {x}"); }
+        if f.is_dir() { let mut l = audio_in(&f, 5000); l.sort(); files.extend(l); } else { files.push(f.to_string_lossy().to_string()); }
+    }
+    let (mut added, mut failed, mut how): (Vec<String>, Vec<String>, Vec<String>) = (vec![], vec![], vec![]);
+    // Several files at once (TOGEDA_TASTE_JOBS, default 6), kept in order.
+    let jobs = { let v = std::env::var("TOGEDA_TASTE_JOBS").ok().filter(|x| !x.is_empty()).map_or(6.0, |x| crate::util::js_number(&x)); if v.is_nan() { 1usize } else { v.max(1.0) as usize } };
+    let measured: std::sync::Mutex<Vec<Option<std::result::Result<SongP, String>>>> = std::sync::Mutex::new((0..files.len()).map(|_| None).collect());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|sc| {
+        for _ in 0..jobs.min(files.len()) {
+            sc.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let Some(f) = files.get(i) else { break };
+                let r: std::result::Result<SongP, String> = (|| -> Result<std::result::Result<SongP, String>> {
+                    let path = PathBuf::from(f);
+                    let mu = music_of(&path)?;
+                    need_no_vibe(&mu.ear)?;
+                    let h = heard_file(&strip_ext(&basename(&path)), &mu);
+                    if mu.ear.bars.len() < 8 { return Ok(Err(format!("{}: under 8 bars, not a song", basename(&path)))); }
+                    let bpc = if h.pitched { bars_per_chord(&mu.chords, mu.key.first().map(String::as_str)) } else { None };
+                    Ok(Ok(SongP::make(f, &h.name, &measure(&h, bpc), vibe_none(&h), &iso(now_ms()), "file")))
+                })().unwrap_or_else(|e| Err(format!("{}: {e}", basename(Path::new(f)))));
+                measured.lock().unwrap()[i] = Some(r);
+                let d = done.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                say(&format!("taste add: {d} of {} files read", files.len()));
+            });
+        }
+    });
+    let measured = measured.into_inner().unwrap();
+    let put = |p: &mut Profile, added: &mut Vec<String>, sg: SongP| { p.songs.retain(|x| x.file != sg.file); added.push(sg.title.clone()); p.songs.push(sg); };
+    for r in measured.into_iter().flatten() { match r { Err(m) => failed.push(m), Ok(sg) => put(&mut p, &mut added, sg) } }
+    // Links: only ever played, and only when the person asked (--on-request).
+    if !links.is_empty() && !a.flags.get("on-request").is_some_and(|v| v.as_deref() != Some("")) {
+        bail!("links are played only when the person asks for them: add --on-request once they have ({} link{}; files and folders work without it)", links.len(), plural(links.len()));
+    }
+    if !links.is_empty() {
+        let mut store = load_links();
+        let cap = match a.flags.get("limit") { Some(v) if v.as_deref() != Some("") => fnum(a, "limit", "limit")?.unwrap_or(50.0), _ => 50.0 };
+        let players = match a.flags.get("players") { Some(v) if v.as_deref() != Some("") => fnum(a, "players", "players")?.unwrap_or(5.0), _ => 5.0 };
+        let max = match a.flags.get("max") { Some(v) if v.as_deref() != Some("") => fnum(a, "max", "max")?.unwrap_or(1800.0), _ => 1800.0 };
+        let refresh = a.flags.get("refresh").is_some_and(|v| v.as_deref() != Some(""));
+        let mut songs: Vec<SongP> = vec![];
+        play_queue(&links, &mut store, players, cap, max, refresh, &mut songs, &mut how, &mut failed)?;
+        for sg in songs { put(&mut p, &mut added, sg); }
+    }
+    // (A profile nothing was measured into isn't saved: an empty shape would read as a song.)
+    if p.songs.is_empty() {
+        let mut lines = vec![format!("{name}: nothing measured, so no profile was saved")];
+        lines.extend(failed.iter().map(|f| format!("  not added: {f}")));
+        bail!("{}", lines.join("\n"));
+    }
+    save_profile(&p)?;
+    let mut text = vec![format!("{name}: {} added, {} song{} in all ({}/{name}.json; measurements only, no audio)", added.len(), p.songs.len(), plural(p.songs.len()), taste_dir_shown())];
+    text.extend(how.iter().map(|h| format!("  {h}")));
+    text.extend(failed.iter().map(|f| format!("  not added: {f}")));
+    let _ = as_json;
+    Ok(out(obj(vec![("profile", s(name.clone())), ("added", strs(&added)), ("links", strs(&how)), ("failed", strs(&failed)), ("songs", n(p.songs.len() as f64))]), text.join("\n")))
+}
+
+// ---------- links (links.ts and playQueue) ----------
+
+fn links_file() -> PathBuf { taste_dir().join("links").join("links.json") }
+fn load_links() -> J {
+    match std::fs::read_to_string(links_file()).ok().and_then(|t| crate::jsonparse::parse_ordered(&t)) { Some(j @ J::Obj(_)) => j, _ => obj(vec![("songs", obj(vec![])), ("sites", obj(vec![]))]) }
+}
+fn save_links(st: &J) { let _ = std::fs::create_dir_all(taste_dir().join("links")); let _ = std::fs::write(links_file(), st.pretty_n(1)); }
+fn today() -> String { iso(now_ms()).chars().take(10).collect() }
+fn obj_get<'a>(j: &'a mut J, k: &str) -> &'a mut Vec<(String, J)> {
+    let J::Obj(e) = j else { unreachable!() };
+    if !e.iter().any(|x| x.0 == k) { e.push((k.to_string(), J::Obj(vec![]))); }
+    match &mut e.iter_mut().find(|x| x.0 == k).unwrap().1 { J::Obj(o) => o, other => { *other = J::Obj(vec![]); let J::Obj(o) = other else { unreachable!() }; o } }
+}
+/// siteGate: a site over today's cap says so (when it continues).
+fn site_gate(store: &mut J, site: &str, cap: f64) -> Option<String> {
+    let sites = obj_get(store, "sites");
+    if !sites.iter().any(|x| x.0 == site) { sites.push((site.to_string(), obj(vec![("day", s(today())), ("count", n(0.0))]))); }
+    let J::Obj(e) = &mut sites.iter_mut().find(|x| x.0 == site).unwrap().1 else { return None };
+    let day = today();
+    if !matches!(e.iter().find(|x| x.0 == "day"), Some((_, J::Str(d))) if *d == day) { set(e, "day", s(day)); set(e, "count", n(0.0)); }
+    let count = match e.iter().find(|x| x.0 == "count") { Some((_, J::Num(c))) => *c, _ => 0.0 };
+    if count >= cap { return Some(format!("{} tracks from {site} today (the day's cap; --limit changes it): it continues tomorrow", js(cap))); }
+    None
+}
+fn set(e: &mut Vec<(String, J)>, k: &str, v: J) { match e.iter_mut().find(|x| x.0 == k) { Some(x) => x.1 = v, None => e.push((k.to_string(), v)) } }
+fn site_count(store: &mut J, site: &str, by: f64) {
+    if let Some(J::Obj(e)) = obj_get(store, "sites").iter_mut().find(|x| x.0 == site).map(|x| &mut x.1) {
+        let c = match e.iter().find(|x| x.0 == "count") { Some((_, J::Num(c))) => *c, _ => 0.0 };
+        set(e, "count", n(c + by));
+    }
+}
+/// The site a track's address is on (www., m. and *.bandcamp.com folded).
+fn site_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |x| x.1);
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = auth.rsplit('@').next().unwrap_or("").split(':').next().unwrap_or("").to_lowercase();
+    if host.is_empty() { return "other".into(); }
+    let host = host.strip_prefix("www.").or_else(|| host.strip_prefix("m.")).unwrap_or(&host).to_string();
+    if host.ends_with(".bandcamp.com") { "bandcamp.com".into() } else { host }
+}
+/// `played:<address without its scheme and query, but a ?v= id kept>`.
+fn link_key(url: &str) -> String {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).or_else(|| { let l = url.to_lowercase(); if l.starts_with("https://") { Some(&url[8..]) } else if l.starts_with("http://") { Some(&url[7..]) } else { None } }).unwrap_or(url);
+    let (head, q) = match rest.find(['?', '#']) { Some(i) => (&rest[..i], &rest[i..]), None => (rest, "") };
+    let mut keep = String::new();
+    let b = q.as_bytes();
+    for i in 0..b.len() {
+        if (b[i] == b'?' || b[i] == b'&') && q[i + 1..].starts_with("v=") {
+            let id: String = q[i + 3..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
+            if !id.is_empty() { keep = format!("{}v={id}", b[i] as char); break; }
+        }
+    }
+    format!("played:{head}{keep}")
+}
+fn link_music_file(key: &str) -> PathBuf { taste_dir().join("links").join("music").join(format!("{}.json", &sha1_hex(key.as_bytes())[..20])) }
+fn listen_bin() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("TOGEDA_LISTEN_BIN") { if !p.is_empty() { return Some(PathBuf::from(p)); } }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    [root.join("build-bridge/togeda-listen"), root.join("build/togeda-listen")].into_iter().find(|p| p.exists())
+}
+fn measures_of(j: Option<&J>) -> Measures {
+    match j { Some(J::Obj(o)) => Measures(o.iter().map(|(k, v)| (k.clone(), if let J::Num(x) = v { Some(*x) } else { None })).collect()), _ => Measures::default() }
+}
+fn jstr(j: Option<&J>) -> String { match j { Some(J::Str(t)) => t.clone(), _ => String::new() } }
+
+/// listTracks' pattern: bandcamp albums, soundcloud sets, playlists, envato music.
+fn lists_tracks(u: &str) -> bool {
+    u.contains("bandcamp.com/album/") || u.contains("?list=") || u.contains("&list=") || u.contains("youtube.com/playlist")
+        || u.split("soundcloud.com/").skip(1).any(|r| { let mut it = r.split('/'); matches!((it.next(), it.next()), (Some(a), Some("sets")) if !a.is_empty()) })
+        || u.split("elements.envato.com/").nth(1).is_some_and(|r| r.contains("music"))
+}
+
+struct Pending { url: String, title: String, site: String, key: String }
+
+/// What playQueue does without a player: the kept numbers of a track played before, the day's cap, and the plain
+/// failures of silent playback being off or togeda-listen being absent. Playing one for real isn't ported.
+#[allow(clippy::too_many_arguments)]
+fn play_queue(links: &[String], store: &mut J, players: f64, cap: f64, _max: f64, refresh: bool, put: &mut Vec<SongP>, how: &mut Vec<String>, failed: &mut Vec<String>) -> Result<()> {
+    let mut tracks: Vec<Pending> = vec![];
+    for url in links {
+        // an album's, set's or playlist's own track list is read by the player; none here (a page that lists tracks needs togeda-listen)
+        if lists_tracks(url) && listen_bin().is_some() { bail!("{url}: reading an album's or playlist's track list needs togeda-listen, which isn't ported to the Rust CLI yet"); }
+        let site = site_of(url);
+        let key = link_key(url);
+        if tracks.iter().any(|x| x.key == key) { continue; }
+        let kept = match obj_get(store, "songs").iter().find(|x| x.0 == key) { Some((_, j)) => Some(j.clone()), None => None };
+        let ear_file = link_music_file(&key);
+        if let (Some(k), false, true) = (&kept, refresh, ear_file.exists()) {
+            let text = std::fs::read_to_string(&ear_file)?;
+            let mu = Music::from_value(&serde_json::from_str::<Value>(&text).map_err(|e| anyhow!("{e}"))?);
+            need_no_vibe(&mu.ear)?;
+            let title = jstr(k.get("title"));
+            let h = heard_file(&title, &mu);
+            let bpc = if h.pitched { bars_per_chord(&mu.chords, mu.key.first().map(String::as_str)) } else { None };
+            let ms = measure(&h, bpc);
+            // store.songs[key] = { ...kept, ...again }: title, url, measures replaced; no vibe
+            let J::Obj(mut e) = k.clone() else { bail!("links.json: a kept song isn't an object") };
+            set(&mut e, "title", s(title.clone())); set(&mut e, "url", s(url.clone())); set(&mut e, "measures", ms.to_j()); e.retain(|x| x.0 != "vibe");
+            set(obj_get(store, "songs"), &key, J::Obj(e));
+            put.push(SongP::make(url, &title, &ms, None, &iso(now_ms()), "link"));
+            how.push(format!("{title}: measured again from its kept numbers (played {})", jstr(k.get("at")).chars().take(10).collect::<String>()));
+            continue;
+        }
+        if let (Some(k), false) = (&kept, refresh) {
+            let title = jstr(k.get("title"));
+            put.push(SongP::make(url, &title, &measures_of(k.get("measures")), k.get("vibe").cloned().filter(|v| !matches!(v, J::Null)), &iso(now_ms()), "link"));
+            how.push(format!("{title}: measured before ({}), not played again", jstr(k.get("at")).chars().take(10).collect::<String>()));
+            continue;
+        }
+        tracks.push(Pending { url: url.clone(), title: url.clone(), site, key });
+    }
+    if tracks.is_empty() { return Ok(()); }
+    let players = js_round(players).clamp(1.0, 5.0) as usize;
+    say(&format!("playing {} track{} silently, whole, {} at a time (muted players at 1x; Ctrl+C stops)", tracks.len(), plural(tracks.len()), players.min(tracks.len())));
+    // No player: each track fails the way listenToLink does. The workers take tracks in turn (each one's failure comes
+    // after the others have taken theirs), so the day's cap shows as it does with a few players at once.
+    let reason = if std::env::var("TOGEDA_LISTEN_OFF").is_ok_and(|v| !v.is_empty()) { "silent playback is off (TOGEDA_LISTEN_OFF)".to_string() }
+        else if listen_bin().is_none() { "listening to links needs togeda-listen (Mac): cmake --build build-bridge --target togeda-listen".to_string() }
+        else { bail!("playing a link (togeda-listen's hidden muted player) isn't ported to the Rust CLI yet") };
+    let mut per_site: Vec<(String, i64)> = vec![];
+    let pc = |ps: &Vec<(String, i64)>, site: &str| ps.iter().find(|x| x.0 == site).map_or(0, |x| x.1);
+    let bump = |ps: &mut Vec<(String, i64)>, site: &str, by: i64| match ps.iter_mut().find(|x| x.0 == site) { Some(x) => x.1 += by, None => ps.push((site.to_string(), by)) };
+    // one worker's turn: takes tracks until one passes the gate (it then waits on its player)
+    let step = |tracks: &mut Vec<Pending>, store: &mut J, ps: &mut Vec<(String, i64)>, failed: &mut Vec<String>| -> Option<Pending> {
+        loop {
+            let i = tracks.iter().position(|t| pc(ps, &t.site) < 5)?;
+            let t = tracks.remove(i);
+            if let Some(g) = site_gate(store, &t.site, cap) { failed.push(format!("{}: {g}", t.title)); continue; }
+            site_count(store, &t.site, 1.0);
+            bump(ps, &t.site, 1);
+            return Some(t);
+        }
+    };
+    let mut pending: std::collections::VecDeque<Pending> = Default::default();
+    let mut idle = vec![];
+    for w in 0..players.min(tracks.len()) { match step(&mut tracks, store, &mut per_site, failed) { Some(t) => pending.push_back(t), None => idle.push(w) } }
+    while let Some(t) = pending.pop_front() {
+        site_count(store, &t.site, -1.0);
+        failed.push(format!("{}: {reason}", t.title));
+        bump(&mut per_site, &t.site, -1);
+        save_links(store);
+        if let Some(nt) = step(&mut tracks, store, &mut per_site, failed) { pending.push_back(nt); }
+    }
+    Ok(())
+}
+
+// ---------- check ----------
+
+/// A profile's vibe words: the ones at least half its songs have (or the one song's), most shared first.
+fn profile_words(p: &Profile) -> Option<J> {
+    let vs: Vec<&J> = p.songs.iter().filter_map(|x| x.vibe.as_ref().and_then(|v| v.get("words"))).filter(|w| !matches!(w, J::Null)).collect();
+    if vs.is_empty() { return None; }
+    let pick = |k: &str| -> J {
+        let mut c: Vec<(String, usize)> = vec![];
+        for w in &vs { if let Some(J::Arr(l)) = w.get(k) { for x in l { let t = jstr(Some(x)); match c.iter_mut().find(|e| e.0 == t) { Some(e) => e.1 += 1, None => c.push((t, 1)) } } } }
+        let mut keep: Vec<(String, usize)> = c.into_iter().filter(|e| e.1 as f64 >= vs.len() as f64 / 2.0).collect();
+        keep.sort_by(|a, b| b.1.cmp(&a.1));
+        arr(keep.into_iter().map(|e| s(e.0)).collect())
+    };
+    Some(obj(vec![("mood", pick("mood")), ("timbre", pick("timbre")), ("genre", pick("genre"))]))
+}
+
+/// taste check, and compare --taste: the project's measures against a profile.
+fn taste_check(target: &str, name: &str) -> Result<(J, String)> {
+    let Some(p) = load_profile(name)? else { bail!("no taste profile \"{name}\" (taste list; taste add {name} <files>)") };
+    if p.songs.is_empty() { bail!("{name} has no songs yet"); }
+    let h = hear_any(target, true)?;
+    let heard = &h.heard;
+    let ms = measure(heard, h.bars_per_chord);
+    let tr = transitions(heard);
+    let mono = monotony(heard);
+    let r = check(&ms, &p, &CheckOpts { project: heard.project.as_deref(), transitions_of: Some(&tr), monotony_of: Some(&mono), drum_track: heard.drum_track.as_deref() });
+    let theirs = profile_words(&p);
+    let mut j = r.to_j();
+    j.push(("vibe".into(), J::Null));
+    j.push(("theirVibe".into(), theirs.unwrap_or(J::Null)));
+    let mut text = vec![format!("{} against {} ({} song{}):", heard.name, p.name, p.songs.len(), plural(p.songs.len()))];
+    if let Some(note) = &r.note { text.push(format!("  ({note})")); }
+    text.extend(r.outside.iter().map(|l| format!("  {l}")));
+    if !r.suggested.is_empty() { text.push(String::new()); text.push("to try (not run):".into()); text.extend(r.suggested.iter().map(|l| format!("  {l}"))); }
+    Ok((J::Obj(j), text.join("\n")))
+}
+
+// ---------- decide ----------
+
+fn decide(pos: &[String], as_json: bool) -> Result<String> {
+    let (path, kind, rf) = (pos.first(), pos.get(1), pos.get(2));
+    let (Some(path), Some(kind)) = (path, kind.filter(|k| *k == "keep" || *k == "revert")) else { bail!("taste decide <project> keep|revert [<edit id> | last]") };
+    let mut o = crate::project::open(path)?;
+    let sg = o.ed.song();
+    let done: Vec<String> = sg.agent_decisions.iter().filter_map(|d| d.get("edit").and_then(Value::as_str).map(str::to_string)).collect();
+    drop(sg);
+    let edits = togeda_project::edit::agent_edits::agent_edits(&o.ed.doc);
+    let e = match rf.map(String::as_str) { None | Some("") | Some("last") => edits.iter().find(|x| !done.contains(&x.id)), Some(r) => edits.iter().find(|x| x.id == r) };
+    let Some(e) = e.cloned() else { bail!("{}", match rf.map(String::as_str) { Some(r) if !r.is_empty() && r != "last" => format!("no agent edit {r} (togeda history)"), _ => "no agent edit left to decide on".to_string() }) };
+    let mut said = String::new();
+    if kind == "revert" { let r = o.ed.revert_agent_edit(&e)?; said = format!(" ({} put back{})", r.put, if r.kept > 0 { format!(", {} newer kept", r.kept) } else { String::new() }); }
+    let d = obj(vec![("kind", s(kind.clone())), ("edit", s(e.id.clone())), ("by", s(e.by.clone())), ("what", s(e.what.clone())), ("at", n(now_ms()))]);
+    o.ed.doc.get_list("agentDecisions").push(crate::plan::j_loro(&d)).map_err(|x| anyhow!("{x}"))?;
+    o.ed.commit();
+    crate::project::save(&mut o)?;
+    Ok(if as_json { obj(vec![("ok", J::Bool(true)), ("command", s("taste decide")), ("result", obj(vec![("kind", s(kind.clone())), ("edit", s(e.id.clone())), ("by", s(e.by.clone())), ("what", s(e.what.clone()))]))]).compact() }
+        else { format!("{} {}: {}{said}", if kind == "keep" { "kept" } else { "reverted" }, e.by, e.what) })
+}
+
+// ---------- learn ----------
+
+/// taste learn: every decision kept in the projects not measured yet is measured and logged. Returns how many were new.
+fn learn(paths: &[String]) -> Result<usize> {
+    let dirs: Vec<String> = if !paths.is_empty() { paths.to_vec() } else {
+        let root = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Music").join("Togeda");
+        let mut v: Vec<String> = std::fs::read_dir(&root).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).map(|p| p.to_string_lossy().to_string()).collect()).unwrap_or_default();
+        v.sort();
+        v
+    };
+    let seen: Vec<String> = decisions(true).into_iter().map(|d| d.key).collect();
+    for d in &dirs {
+        let Ok(o) = crate::project::open(d) else { continue };
+        let sg = o.ed.song();
+        if sg.agent_decisions.is_empty() { continue; }
+        let edits = togeda_project::edit::agent_edits::agent_edits(&o.ed.doc);
+        for k in &sg.agent_decisions {
+            let kind = k.get("kind").and_then(Value::as_str).unwrap_or("");
+            let edit = k.get("edit").and_then(Value::as_str);
+            let id = edit.map(str::to_string).or_else(|| k.get("reply").and_then(Value::as_str).map(str::to_string)).unwrap_or_else(|| "undefined".into());
+            let key = format!("{}|{kind}|{id}", o.project);
+            if seen.contains(&key) || kind == "take" { continue; }
+            if edit.is_none_or(|e| !edits.iter().any(|x| x.id == e)) { continue; }
+            bail!("taste learn: measuring an edit's bars before and after (the edit's places and the project as it was) isn't ported to the Rust CLI yet; {} has {kind} of {} not measured", basename(Path::new(d)), edit.unwrap_or(""));
+        }
+    }
+    Ok(0)
+}
+
+// ---------- rank ----------
+
+fn sub_feat(x: &Feat, y: &Feat) -> Feat { let mut o = [0.0; 10]; for k in 0..10 { o[k] = js_round((x[k] - y[k]) * 1000.0) / 1000.0; } o }
+fn feat_j(x: &Feat) -> J { J::Obj(FEATURES.iter().enumerate().map(|(i, f)| (f.to_string(), n(x[i]))).collect()) }
+/// A state of the project in the learned features over bars a..z (dry bounce, the ear on its bars).
+fn features_at(o: &crate::project::Open, a: f64, z: f64, notes: f64) -> Result<Feat> {
+    let sg = o.ed.song();
+    if crate::render::song_end(&sg) <= 0.0 { return Ok(region_features(&Ear::default(), a, z, -70.0, notes, &[])); }
+    let h = hear_project(o, &sg, false, None, true)?;
+    Ok(region_features(&h.heard.ear, a, z, h.lufs.unwrap_or(-70.0), notes, &transitions(&h.heard)))
+}
+/// How many notes differ between two states, over all MIDI clips.
+fn notes_changed(x: &togeda_project::types::Song, y: &togeda_project::types::Song) -> f64 {
+    let set = |m: &togeda_project::types::Song| -> Vec<String> { m.clips.iter().flat_map(|c| c.notes.iter().flatten().map(|nt| format!("{}:{}:{}:{}:{}", c.id, nt.p, js(nt.t), js(nt.d), nt.v)).collect::<Vec<_>>()).collect() };
+    let (a, b) = (set(x), set(y));
+    let (sa, sb): (std::collections::HashSet<&String>, std::collections::HashSet<&String>) = (a.iter().collect(), b.iter().collect());
+    (sa.iter().filter(|k| !sb.contains(**k)).count() + sb.iter().filter(|k| !sa.contains(**k)).count()) as f64
+}
+
+fn rank(a: &Args, pos: &[String], as_json: bool) -> Result<String> {
+    let (path, refs) = (pos.first(), pos.get(1..).unwrap_or(&[]));
+    let Some(path) = path.filter(|_| !refs.is_empty() || a.flags.contains_key("a")) else { bail!("taste rank <project> <#clip> --a <notes> --b <notes> … | <other .togeda…>") };
+    let o = crate::project::open(path)?;
+    let rows = decisions(false);
+    if refs.first().is_some_and(|r| r.starts_with('#')) { bail!("taste rank: versions of some bars of a MIDI clip (#clip --a … --b …) isn't ported to the Rust CLI yet; other projects' .togeda files are"); }
+    let sg = o.ed.song();
+    let end = crate::render::song_end(&sg);
+    let region: (f64, f64) = (1.0, bar_lines(&sg, end).len() as f64 - 1.0);
+    let mut cands: Vec<(String, crate::project::Open)> = vec![];
+    for r in refs { cands.push((basename(Path::new(r)), crate::project::open(r)?)); }
+    let now = features_at(&o, (region.0 - 1.0).max(1.0), region.1 + 1.0, 0.0)?;
+    struct Scored { label: String, score: Option<f64>, change: String, x: Feat }
+    let mut scored: Vec<Scored> = vec![];
+    for (label, co) in &cands {
+        let csg = co.ed.song();
+        let x = sub_feat(&features_at(co, (region.0 - 1.0).max(1.0), region.1 + 1.0, notes_changed(&sg, &csg))?, &now);
+        scored.push(Scored { label: label.clone(), score: score(&rows, &x), change: delta_text(&x), x });
+    }
+    let enough = rows.len() >= ENOUGH;
+    if enough { scored.sort_by(|x, y| y.score.unwrap_or(0.0).partial_cmp(&x.score.unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal)); }
+    let head = if enough { format!("ranked by {} decisions (taste learn): most likely kept first", rows.len()) }
+        else { format!("{} decision{} learned: too few to rank ({ENOUGH} first); in the order given, with what each changes", rows.len(), plural(rows.len())) };
+    if as_json {
+        return Ok(obj(vec![("ok", J::Bool(true)), ("command", s("taste rank")), ("result", obj(vec![("decisions", n(rows.len() as f64)), ("ranked", J::Bool(enough)),
+            ("list", arr(scored.iter().map(|c| obj(vec![("label", s(c.label.clone())), ("score", c.score.map_or(J::Null, n)), ("change", s(c.change.clone())), ("x", feat_j(&c.x))])).collect()))]))]).compact());
+    }
+    let mut lines = vec![head];
+    for (i, c) in scored.iter().enumerate() { lines.push(format!("{}. {}{}  {}", i + 1, c.label, c.score.map_or(String::new(), |sc| format!("  {}{}", if sc > 0.0 { "+" } else { "" }, js(sc))), c.change)); }
+    Ok(lines.join("\n"))
+}

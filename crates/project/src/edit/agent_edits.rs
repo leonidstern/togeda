@@ -119,6 +119,8 @@ impl Editor {
             items.sort_by_key(|(_, d)| matches!(d, Diff::Tree(_))); // values first, then the tracks it made
             for (cid, d) in items {
                 let Some(now) = doc.get_container(cid.clone()) else { continue };
+                // (a container an earlier revert or edit took away: agentEdits.ts skips it)
+                if now.is_deleted() { continue; }
                 match (d, now) {
                     (Diff::Map(m), Container::Map(now)) => {
                         let old = match before.get_container(cid.clone()) { Some(Container::Map(o)) => Some(o), _ => None };

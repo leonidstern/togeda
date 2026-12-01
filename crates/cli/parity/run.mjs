@@ -570,6 +570,70 @@ const script = [
       L(["{R}/ear/Alpha.wav", "--dry-run"]),
     ];
   })(),
+  // taste (crates/cli/src/ops_taste_cmd.rs): profiles in a taste folder of their own for each side, decisions kept in the project
+  ...(() => {
+    const t = { TOGEDA_RENDER: RENDER, TOGEDA_TASTE_DIR: "{R}/taste", FAKE_EAR: "1", HOME: "{R}/home" };
+    const t2 = { ...t, TOGEDA_TASTE_DIR: "{R}/taste2" };
+    const files = (s) => { mkdirSync(join(s.root, "ear"), { recursive: true }); for (const n of ["Alpha.wav", "Beta Song.wav", "short one.wav", "bad one.wav", "quiet intro.wav"]) copyFileSync(join(audio, "kick.wav"), join(s.root, "ear", n)); };
+    const solo = (s) => { mkdirSync(join(s.root, "solo"), { recursive: true }); copyFileSync(join(audio, "kick.wav"), join(s.root, "solo", "Gamma.wav")); mkdirSync(join(s.root, "badonly"), { recursive: true }); copyFileSync(join(audio, "kick.wav"), join(s.root, "badonly", "bad two.wav")); };
+    // twelve decisions (a fit needs ten), some asked with words
+    const rows = (s) => {
+      mkdirSync(join(s.root, "taste2"), { recursive: true });
+      const lines = [];
+      for (let i = 0; i < 12; i++) {
+        const x = { loudness: -3 + i * 0.5, brightness: 1 + (i % 4) * 0.5, busy: (i % 3) * 0.75, lowEnd: i % 2 ? 1.5 : -1.5, width: 0.1 * (i % 5), novelty: 0.01 * i, copied: i % 2 ? 0.25 : 0, earCandy: i % 3, lufs: i % 2 ? 0.5 : -0.5, notes: i % 4 };
+        lines.push(JSON.stringify({ key: `p|${i % 3 ? "keep" : "revert"}|e${i}`, project: "p", kind: i % 3 ? "keep" : "revert", at: 1700000000000 + i, by: "Claude", what: `edit ${i}`, x, y: i % 3 ? 1 : 0, ...(i < 6 ? { words: i % 2 ? "darker" : "wider" } : {}) }));
+      }
+      writeFileSync(join(s.root, "taste2", "decisions.jsonl"), lines.join("\n") + "\n");
+      writeFileSync(join(s.root, "taste2", "words.json"), JSON.stringify([{ word: "dark", project: "p", from: 1, to: 4, x: { loudness: -20, brightness: 1 }, at: 1 }, { word: "dark", project: "q", from: 2, to: 3, x: { loudness: -18, brightness: 2 }, at: 2 }, { word: "airy", project: "p", from: 1, to: 2, x: { loudness: -22, brightness: 4 }, at: 3 }], null, 1));
+    };
+    // a link played before: its numbers kept (what fake-render-ear.mjs says for a file of that name) and its measures
+    const kept = (s) => {
+      const key = "played:example.com/a/track";
+      const sha = createHash("sha1").update(key).digest("hex").slice(0, 20);
+      mkdirSync(join(s.root, "taste", "links", "music"), { recursive: true });
+      const r = spawnSync(process.execPath, [join(HERE, "fake-render-ear.mjs"), "music", "kept.wav"], { encoding: "utf8" });
+      writeFileSync(join(s.root, "taste", "links", "music", `${sha}.json`), r.stdout.trim());
+      writeFileSync(join(s.root, "taste", "links", "links.json"), JSON.stringify({ songs: { [key]: { title: "Kept One", url: "https://example.com/a/track", measures: { bars: 30 }, at: "2026-11-01T10:00:00.000Z", via: "played" }, "played:example.com/b/other": { title: "Kept Two", url: "https://example.com/b/other", measures: { bars: 12, swing: null }, at: "2026-11-02T10:00:00.000Z", via: "played" } }, sites: {} }, null, 1));
+    };
+    const T = (args, o = {}) => S("taste", ["taste", ...args], { env: t, prep: files, ...o });
+    const T2 = (args, o = {}) => S("taste", ["taste", ...args], { env: t2, prep: files, ...o });
+    const prof = (name) => (s) => { files(s); mkdirSync(join(s.root, "taste"), { recursive: true }); writeFileSync(join(s.root, "taste", `${name}.json`), JSON.stringify({ name, made: "2026-11-01T00:00:00.000Z", songs: [] })); };
+    const su = (...args) => S("setup", args, { setup: true });
+    return [
+      su("new", "{R}/rk1"), su("import", "{R}/rk1", "{A}/kick.wav", "--at", "1"), su("new", "{R}/dec"),
+      su("import", "{R}/dec", "{A}/kick.wav", "--at", "1", "--agent", "Claude"), su("mix", "{R}/dec", "kick", "--volume", "-3", "--agent", "Claude"), su("rename", "{R}/dec", "kick", "Drum", "--agent", "Claude"),
+      T([]), T(["list", "--json"]), T(["add"]), T(["add", "Mine"]), T(["add", "Mine", "{R}/nosuch"]), T(["nonsense"]),
+      T(["show", "Mine"]), T(["show"]), T(["remove", "Mine"]), T(["remove"]), T(["remove", "Mine", "x"]), T(["check", "{R}/ear/Alpha.wav", "Mine"]), T(["check"]),
+      T(["add", "Mine", "{R}/ear/Alpha.wav", "{R}/ear/Beta Song.wav"], { after: [["taste", "show", "Mine", "--json"]] }),
+      T(["list"]), T(["list", "--json"]), T(["show", "Mine"]), T(["show", "Mine", "--json"]),
+      T(["add", "Mine", "{R}/ear"], { after: [["taste", "show", "Mine", "--json"]] }),
+      T(["add", "Mine", "{R}/ear/Alpha.wav", "--json"]),
+      T(["show", "Mine"]),
+      T(["add", "Solo", "{R}/solo/Gamma.wav"], { prep: solo }),
+      T(["check", "{R}/ear/Alpha.wav", "Solo"]), T(["check", "{R}/ear/Beta Song.wav", "Mine", "--json"]), T(["check", "{R}/ear/quiet intro.wav", "Mine"]),
+      T(["check", "{P}", "Mine"]), T(["check", "{P}", "Mine", "--json"]), T(["check", "{P}/Fixture.togeda", "Mine"]), T(["check", "{R}/ear/nosuch.wav", "Mine"]), T(["check", "{R}/ear/Alpha.wav", "Nope"]),
+      T(["check", "{R}/ear/Alpha.wav", "Empty"], { prep: prof("Empty") }),
+      T(["add", "Bad", "{R}/badonly"], { prep: solo }), T(["add", "Bad", "{R}/badonly/bad two.wav", "{R}/ear/short one.wav"]),
+      // links: only on request, and only played; without a player each fails by its reason, a kept one is measured again
+      T(["add", "L", "https://example.com/a/track"]), T(["add", "L", "{R}/ear/Alpha.wav", "https://example.com/a/track", "https://example.com/c"]),
+      T(["add", "L", "https://example.com/c", "--on-request"], { env: { ...t, TOGEDA_LISTEN_OFF: "1" }, cmp: "taste/links/links.json" }),
+      T(["add", "L", "https://www.youtube.com/watch?v=abc&t=3", "https://m.example.com/x?y=1", "https://example.com/c", "--on-request", "--limit", "2"], { env: { ...t, TOGEDA_LISTEN_OFF: "1", TOGEDA_LISTEN_BIN: "" }, cmp: "taste/links/links.json" }),
+      T(["add", "L", "https://example.com/c", "--on-request", "--limit", "x"], { env: { ...t, TOGEDA_LISTEN_OFF: "1" } }),
+      T(["add", "K", "https://example.com/a/track", "https://example.com/b/other", "--on-request"], { prep: kept, after: [["taste", "show", "K", "--json"]], cmp: "taste/links/links.json" }),
+      T(["add", "K", "https://example.com/a/track", "--on-request", "--refresh"], { env: { ...t, TOGEDA_LISTEN_OFF: "1" } }),
+      T(["remove", "Mine", "{R}/ear/Alpha.wav", "Beta Song", "nosuch"], { after: [["taste", "show", "Mine", "--json"]] }),
+      T(["remove", "Mine"]), T(["list", "--json"]),
+      // decisions kept in a project, and what is learned from them
+      T2(["decide"]), T2(["decide", "{R}/dec"]), T2(["decide", "{R}/dec", "maybe"]), T2(["decide", "{R}/dec", "keep", "1@1"], { write: true }),
+      T2(["decide", "{R}/dec", "keep"], { write: true }), T2(["decide", "{R}/dec", "revert", "last"], { write: true }), T2(["decide", "{R}/dec", "revert", "--json"], { write: true }), T2(["decide", "{R}/dec", "keep", "last"], { write: true }),
+      T2(["learn", "{R}/ear"]), T2(["learn", "{R}/ear", "--json"], { prep: rows }),
+      T2(["words"]), T2(["words", "--json"]),
+      T2(["rank"]), T2(["rank", "{P}"]), T2(["rank", "{P}", "{R}/nosuch"]), T2(["rank", "{P}", "#abc", "--a", "[]", "--b", "[]"], { gap: true }),
+      T2(["rank", "{P}", "{R}/rk1", "{P}"]), T2(["rank", "{P}", "{R}/rk1", "{P}", "--json"]), T2(["rank", "{P}", "{R}/rk1"], { env: t }),
+      T2(["learn", "{R}/dec"], { gap: true }),
+    ];
+  })(),
   // score --file: parts rendered into clips, the plan, sections; groups by name family; tidy
   S("score", ["score", "{P}", "--file", "{A}/score1.json"], { write: true }),
   S("score", ["score", "{P}", "--file", "{A}/score2.json", "--keep"], { write: true }),
