@@ -135,7 +135,6 @@ fn fade(o: &mut Open, a: &Args) -> Result<Out> {
 
 // ---------- split: several bars, --from/--to, --every ----------
 
-const MIN_PIECE: f64 = 480.0;
 
 /// Audio clips from refs: #clip ids (or names) and tracks (all their clips, takes left out).
 pub fn audio_clips_of(o: &Open, refs: &[String], what: &str) -> Result<Vec<Clip>> {
@@ -198,40 +197,10 @@ pub fn split_cut(o: &mut Open, a: &Args) -> Result<Out> {
         let q = g.strip_prefix("1/").and_then(|r| { let (d, t) = match r.strip_suffix('t') { Some(d) => (d, true), None => (r, false) }; if !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()) { Some((d.parse::<f64>().unwrap(), t)) } else { None } });
         let step = if g == "bar" { map.ticks_per_bar_at(s) } else if g == "beat" { map.beat_ticks_at(s) } else if let Some((d, t)) = q { js_round(PPQ * 4.0 / d * if t { 2.0 / 3.0 } else { 1.0 }) } else { f64::NAN };
         if !(step > 0.0) { bail!("--every {every}: bar, beat, 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t"); }
-        // gridLines
-        let mut out = vec![];
-        let bar_start = |t: f64| map.tick_of_bar((map.bar_at(t) + 1e-9).floor());
-        let mut b = bar_start(s.max(0.0));
-        while b <= e {
-            let tpb = map.ticks_per_bar_at(b);
-            let mut t = b;
-            while t < b + tpb - 0.5 && t <= e { if t >= s { out.push(js_round(t)); } t += step; }
-            if !(tpb > 0.0) { break; }
-            b += tpb;
-        }
-        (out, format!("on the {g} grid"))
+        (togeda_project::edit::cutting::grid_lines(&sg, s, e, step), format!("on the {g} grid"))
     };
-    // piecesAt
-    let mut pieces: Vec<(String, Vec<(f64, f64)>)> = vec![];
-    for c in &cs {
-        let (o0, end, c0) = (c.span.o, c.span.o + c.span.n, c.span.s);
-        let c1 = c0 + length_ticks(&sg, c);
-        let (lo, hi) = (c0.max(r.map_or(f64::NEG_INFINITY, |r| r.0)), c1.min(r.map_or(f64::INFINITY, |r| r.1)));
-        let mut frames: Vec<f64> = vec![];
-        let at = if a.has("hits") { per.get(lead.as_ref().unwrap_or(&c.span.t)).map_or(&[][..], Vec::as_slice) } else { &ts[..] };
-        for t in at {
-            if *t < lo || *t > hi { continue; }
-            let f = js_round(o0 + ticks_to_src(&sg, c, t - c0, c.span.o));
-            if f - o0 < MIN_PIECE || end - f < MIN_PIECE || frames.last().is_some_and(|l| f - l < MIN_PIECE) { continue; }
-            frames.push(f);
-        }
-        if frames.is_empty() { continue; }
-        let mut ps = vec![];
-        let mut x = o0;
-        for f in frames { ps.push((x, f)); x = f; }
-        ps.push((x, end));
-        pieces.push((c.id.clone(), ps));
-    }
+    let at = |c: &togeda_project::types::Clip| if a.has("hits") { per.get(lead.as_ref().unwrap_or(&c.span.t)).cloned().unwrap_or_default() } else { ts.clone() };
+    let pieces = togeda_project::edit::cutting::pieces_at(&sg, cs.iter(), at, r);
     if pieces.is_empty() { bail!("split: nothing to cut {what} (cuts within 10 ms of an edge are left out)"); }
     drop(sg);
     let n = pieces.len();

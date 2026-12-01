@@ -230,6 +230,8 @@ pub struct Live {
     chain_project: (String, String),
     /// The last snapshot's input without links: a chain the app starts (or loses) sends it again with new links.
     last: Arc<Mutex<Option<snapshot::SnapshotInput>>>,
+    /// Files' onsets and levels found in the app (`analysis`), by hash.
+    found: Mutex<HashMap<String, Arc<(Vec<f64>, Vec<f32>)>>>,
 }
 
 /// The song's tempo map at `rate` frames a second (steady at its tempo when it has none).
@@ -376,6 +378,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         states: Mutex::new(states),
         chain_project: (op.id.clone(), op.song.name.clone()),
         last,
+        found: Mutex::new(HashMap::new()),
     })
 }
 
@@ -392,6 +395,28 @@ impl Live {
             let peaks = me.media.peaks(&h).await.ok().and_then(|pk| project::peaks_from(&pk));
             Ok((h, got.meta.frames as f64 * song_rate / r, peaks))
         }).await.map_err(|e| anyhow!("import stopped: {e}"))?
+    }
+    /// The onsets and levels of each file in `hashes`, found in the app once each (Analyze.cpp), by hash.
+    pub async fn analysis(self: Arc<Self>, hashes: Vec<String>) -> Result<HashMap<String, Arc<(Vec<f64>, Vec<f32>)>>> {
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            let mut out = HashMap::new();
+            for h in hashes {
+                let kept = me.found.lock().unwrap().get(&h).cloned();
+                let a = match kept {
+                    Some(a) => a,
+                    None => {
+                        let hits = me.client.analyze(&me.project, &h, "hits").await.with_context(|| format!("hits of {h}"))?;
+                        let levels = me.client.analyze(&me.project, &h, "levels").await.with_context(|| format!("levels of {h}"))?;
+                        let a = Arc::new((hits.at, levels.levels));
+                        me.found.lock().unwrap().insert(h.clone(), a.clone());
+                        a
+                    }
+                };
+                out.insert(h, a);
+            }
+            Ok(out)
+        }).await.map_err(|e| anyhow!("analysis stopped: {e}"))?
     }
     /// Starts a take from `from` (`track_index`: a track's place in the snapshot, for a take from its output).
     pub async fn record_start(self: Arc<Self>, from: crate::record::Source, track_index: Option<i32>) -> Result<()> {

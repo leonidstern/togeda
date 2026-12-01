@@ -225,7 +225,7 @@ impl Timeline {
     }
 
     /// The clips an edit on "the selection" takes: the selected time's clips, else the selected clips.
-    fn picked_clips(&self, cx: &gpui::App) -> Vec<String> {
+    pub(crate) fn picked_clips(&self, cx: &gpui::App) -> Vec<String> {
         let Some(doc) = self.doc.as_ref() else { return vec![] };
         match self.range(cx) { Some(r) => ranges::clips_in(&doc.read(cx).song, &r), None => self.sel.ids().to_vec() }
     }

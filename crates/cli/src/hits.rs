@@ -8,57 +8,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use togeda_project::audio::sha256_hex;
-use togeda_project::edit::{js_round, length_ticks, map_of, src_to_ticks};
+use togeda_project::edit::length_ticks;
 use togeda_project::types::Clip;
 use togeda_project::Song;
 
-/// The project's rate: hits and levels are in 48 kHz frames.
-pub const RATE: f64 = 48000.0;
-/// A cut sits this far ahead of its hit, so no attack is cut into (cutting.ts PRE_HIT, 2 ms).
-pub const PRE_HIT: f64 = 96.0;
-
-/// A hit in a track's audio: where it is heard (ticks) and how loud its attack is (dB).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Hit { pub track: String, pub tick: f64, pub db: f64 }
-
-/// How loud a hit at source frame f is: the peak of its first 10 ms, in dB (quantize.ts hitDb).
-pub fn hit_db(channels: &[Vec<f32>], f: f64, rate: f64) -> f64 {
-    let len = channels.first().map_or(0, Vec::len) as f64;
-    let end = (f + (rate * 0.01).round()).min(len);
-    let mut peak = 0f32;
-    for ch in channels {
-        let mut i = f.max(0.0);
-        while i < end { peak = peak.max(ch[i as usize].abs()); i += 1.0; }
-    }
-    if peak > 0.0 { 20.0 * (peak as f64).log10() } else { -120.0 }
-}
-
-/// The cuts: the lead's hits (or every track's), the quiet ones left out by the sensitivity (0 keeps hits within
-/// 6 dB of the loudest, 1 within 48 dB), and hits closer than `merge` ticks to the one before joined into it.
-pub fn cuts(hits: &[Hit], lead: Option<&str>, sensitivity: f64, merge: f64, s: f64, e: f64) -> Vec<f64> {
-    let mine: Vec<&Hit> = hits.iter().filter(|h| lead.is_none_or(|l| h.track == l) && h.tick > s && h.tick < e).collect();
-    if mine.is_empty() { return vec![]; }
-    let loud = mine.iter().fold(f64::NEG_INFINITY, |m, h| m.max(h.db));
-    let floor = loud - 6.0 - 42.0 * sensitivity.clamp(0.0, 1.0);
-    let mut ts: Vec<f64> = mine.iter().filter(|h| h.db >= floor).map(|h| h.tick).collect();
-    ts.sort_by(|a, b| a.total_cmp(b));
-    let mut out: Vec<f64> = vec![];
-    for t in ts { if out.last().is_none_or(|l| t - l >= merge) { out.push(js_round(t)); } }
-    out
-}
-
-/// Hits fixed by hand (Beat Detective's Edit): `remove` takes out found hits within `tol` ticks, `add` puts hits in.
-pub fn edit_hits(found: Vec<f64>, add: &[f64], remove: &[f64], tol: f64) -> Vec<f64> {
-    if add.is_empty() && remove.is_empty() { return found; }
-    let mut all: Vec<f64> = found.into_iter().filter(|t| !remove.iter().any(|r| (r - t).abs() <= tol)).chain(add.iter().copied()).collect();
-    all.sort_by(|a, b| a.total_cmp(b));
-    let mut out: Vec<f64> = vec![];
-    for t in all { if out.last().is_none_or(|l| t - l > tol) { out.push(js_round(t)); } }
-    out
-}
-
-/// Ticks spanning `frames` from tick s (model.ts ticksFor).
-pub fn ticks_for(sg: &Song, s: f64, frames: f64) -> f64 { let m = map_of(sg); m.tick_at(m.frame_at(s) + frames) - s }
+pub use togeda_project::edit::cutting::{cuts, edit_hits, ticks_for, Hit, PRE_HIT, RATE};
 
 // ---------- togeda-render ----------
 
@@ -180,44 +134,11 @@ pub fn hits_in(o: &Open, sg: &Song, tracks: &[String], s: f64, e: f64) -> Result
     Ok(hits)
 }
 
-fn hit_at(sg: &Song, c: &Clip, f: f64, pcm: &[Vec<f32>]) -> Hit {
-    Hit { track: c.span.t.clone(), tick: c.span.s + src_to_ticks(sg, c, f - c.span.o, c.span.o), db: hit_db(pcm, f, RATE) }
-}
+fn hit_at(sg: &Song, c: &Clip, f: f64, pcm: &[Vec<f32>]) -> Hit { togeda_project::edit::cutting::hit_at(sg, c, f, pcm, RATE) }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn h(t: &str, tick: f64, db: f64) -> Hit { Hit { track: t.into(), tick, db } }
-
-    #[test]
-    fn cuts_drop_quiet_and_join_close_hits() {
-        let hits = [h("a", 100.0, -3.0), h("a", 110.0, -4.0), h("a", 960.0, -60.0), h("a", 1920.0, -20.0), h("b", 500.0, 0.0)];
-        // Sensitivity 0.5: floor = loudest - 27 dB. a's -60 dB hit is out, 110 joins 100 (merge 30).
-        assert_eq!(cuts(&hits, Some("a"), 0.5, 30.0, 0.0, 1e9), vec![100.0, 1920.0]);
-        // All tracks: b's 0 dB is the loudest, so the floor is -27 dB.
-        assert_eq!(cuts(&hits, None, 0.5, 30.0, 0.0, 1e9), vec![100.0, 500.0, 1920.0]);
-        // The range is open at both ends: only 110 is inside (100, 1920), and it is the loudest left.
-        assert_eq!(cuts(&hits, Some("a"), 1.0, 30.0, 100.0, 1920.0), vec![110.0]);
-        // Sensitivity 1 keeps hits within 48 dB (-51 here: -60 is still out); merge 1 keeps 110 apart from 100.
-        assert_eq!(cuts(&hits, Some("a"), 1.0, 1.0, 0.0, 1e9), vec![100.0, 110.0, 1920.0]);
-    }
-
-    #[test]
-    fn edits_add_and_remove_hits() {
-        assert_eq!(edit_hits(vec![100.0, 500.0, 900.0], &[], &[], 10.0), vec![100.0, 500.0, 900.0]);
-        assert_eq!(edit_hits(vec![100.0, 500.0, 900.0], &[700.0, 905.0], &[495.0], 10.0), vec![100.0, 700.0, 900.0]);
-    }
-
-    #[test]
-    fn hit_level_is_the_first_10_ms_peak() {
-        let mut ch = vec![0f32; 2000];
-        ch[1000] = 0.5;
-        ch[1600] = 1.0; // past 10 ms (480 frames) from 1000
-        assert!((hit_db(&[ch.clone()], 1000.0, RATE) - 20.0 * 0.5f64.log10()).abs() < 1e-9);
-        assert_eq!(hit_db(&[vec![0f32; 10]], 0.0, RATE), -120.0);
-        assert_eq!(hit_db(&[ch], 1990.0, RATE), -120.0);
-    }
-
     #[test]
     fn wav_formats_read_back() {
         fn wav(format: u16, bits: u16, data: &[u8]) -> Vec<u8> {

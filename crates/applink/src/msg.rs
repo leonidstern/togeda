@@ -290,6 +290,16 @@ pub enum ServerMsg {
         #[serde(default)]
         req: Option<i64>,
     },
+    /// An analysis of a project's file (`analyze`'s answer): hits or beats in `at`, else `levels` (float32, base64).
+    Analyzed {
+        req: i64,
+        #[serde(deserialize_with = "num0")]
+        frames: f64,
+        #[serde(default)]
+        at: Option<Vec<f64>>,
+        #[serde(default)]
+        levels: Option<String>,
+    },
     /// A piece of the recorded take (`nativeTakeRead`'s answer): float32 little-endian stereo, interleaved, base64.
     NativeTakeData {
         #[serde(deserialize_with = "num0")]
@@ -401,7 +411,7 @@ impl ServerMsg {
             | ServerMsg::NativeTakeData { req, .. }
             | ServerMsg::Error { req, .. }
             | ServerMsg::MediaKey { req, .. } => *req,
-            ServerMsg::Song { req, .. } => Some(*req),
+            ServerMsg::Song { req, .. } | ServerMsg::Analyzed { req, .. } => Some(*req),
             ServerMsg::Unknown(v) => v.get("req").and_then(Value::as_i64),
             _ => None,
         }
@@ -551,6 +561,15 @@ pub enum ClientMsg {
     MidiOn,
     /// A controller used (`dir` "in") or given feedback (`dir` "out"), or not.
     MidiSet { port: String, dir: String, on: bool },
+    /// Hits, beats or levels of a project's file (Analyze.cpp); answers `analyzed`.
+    Analyze {
+        req: i64,
+        project: String,
+        hash: String,
+        what: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ch: Option<i32>,
+    },
     /// Recording starts (NativeEngine::recordStart): from a track's output (`track`, its engine index), an
     /// interface input pair (`pair`, 0 is In 1-2) or the Mac's microphone (`mic`). Answers `nativeRec`.
     NativeRec {

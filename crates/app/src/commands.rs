@@ -21,6 +21,10 @@ actions!(
         Save,
         /// Splits the selected clips (or every clip under the playhead) at the playhead.
         Split,
+        /// The selected clips (or time) cut at every hit in their own audio (Pro Tools' Separate Clip › At Transients).
+        SeparateAtTransients,
+        /// ... or at every grid line the timeline shows (Separate Clip › On Grid).
+        SeparateOnGrid,
         Delete,
         /// The selected time's audio, or the selected clips, to the clipboard and out of the project.
         Cut,
@@ -123,6 +127,8 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Redo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-shift-z"]), action: || Box::new(Redo), line: false },
     // Split is Cmd+E in every set; Pro Tools also has B (Separate Clip).
     Command { name: "Split", menu: "Edit", place: Place::Timeline, keys: [&["cmd-e", "b"], &["cmd-e"], &["cmd-e"]], action: || Box::new(Split), line: true },
+    Command { name: "Separate Clip at Transients", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(SeparateAtTransients), line: false },
+    Command { name: "Separate Clip on Grid", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(SeparateOnGrid), line: false },
     Command { name: "Delete", menu: "Edit", place: Place::Timeline, keys: same(&["backspace", "delete"]), action: || Box::new(Delete), line: false },
     Command { name: "Cut", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-x"]), action: || Box::new(Cut), line: true },
     Command { name: "Copy", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-c"]), action: || Box::new(Copy), line: false },
