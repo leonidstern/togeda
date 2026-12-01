@@ -9,6 +9,10 @@ mod hits;
 mod host;
 mod ops_fx;
 mod json;
+mod jsonparse;
+mod live;
+mod serve;
+mod tui;
 mod kit_tracks;
 mod patterns;
 mod score_file;
@@ -187,7 +191,16 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
 
 // ---------- run ----------
 
+/// An opened project, left to the OS when the process ends after its command (it is freed piece by piece otherwise),
+/// but freed when `togeda serve` runs the command: that process goes on.
+struct Hold(std::mem::ManuallyDrop<Open>);
+impl std::ops::Deref for Hold { type Target = Open; fn deref(&self) -> &Open { &self.0 } }
+impl std::ops::DerefMut for Hold { fn deref_mut(&mut self) -> &mut Open { &mut self.0 } }
+impl Drop for Hold { fn drop(&mut self) { if SERVING.load(Ordering::Relaxed) { unsafe { std::mem::ManuallyDrop::drop(&mut self.0) } } } }
+
 fn run(mut argv: Vec<String>) -> Result<String> {
+    // (a serve runs many commands in one process: nothing of the last one's options stays)
+    ops_alt::reset_alt();
     ops_alt::take_alt(&mut argv)?;
     ops_alt::take_links(&mut argv)?;
     let agent = {
@@ -229,7 +242,7 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     if cmd == "batch" { return batch(&rest, &agent, as_json, dry, &icon, &wrap); }
     if let Some(r) = ops_project::global(&cmd, &rest) { return r; } // (their text is printed as it is, --json and --dry-run or not, as in togeda.ts)
     let Some(op) = find_op(&cmd) else {
-        if ["similar", "sounds", "listen", "taste", "music", "picture", "patterns", "library", "watch", "tui", "serve", "bounce", "process", "warm", "auto", "warp", "send", "kit", "loop"].contains(&cmd.as_str()) {
+        if ["similar", "sounds", "listen", "taste", "music", "picture", "patterns", "library", "bounce", "process", "warm", "auto", "warp", "send", "kit", "loop"].contains(&cmd.as_str()) {
             bail!("togeda {cmd} isn't ported to the Rust CLI yet (see crates/cli/README.md)");
         }
         bail!("no command \"{cmd}\": togeda help");
@@ -240,7 +253,7 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     let file = song_file_of(&path)?;
     let _run = if op.write { Some(run_lock(&file)?) } else { None };
     // The process ends after this command: leave the opened project to the OS instead of freeing it piece by piece.
-    let mut o = std::mem::ManuallyDrop::new(open(&path)?);
+    let mut o = Hold(std::mem::ManuallyDrop::new(open(&path)?));
     o.agent = agent.clone();
     o.what = what_of(&cmd, &rest.iter().filter(|x| **x != path).cloned().collect::<Vec<_>>());
     o.ed.doc.set_record_timestamp(true);
@@ -293,7 +306,6 @@ fn words(line: &str) -> Vec<String> {
 
 /// togeda batch <project> [<file> | - | --lines '<line>\n<line>']: many commands, one open and one save.
 fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<String>, wrap: &dyn Fn(J, Option<&Vec<Change>>) -> String) -> Result<String> {
-    use std::io::Read;
     let mut a = Args::parse(rest);
     if a.pos.is_empty() { bail!("usage: togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']"); }
     let path = a.pos.remove(0);
@@ -301,7 +313,7 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
     let lines_flag = a.flags.get("lines").and_then(|v| v.clone());
     let body = match &lines_flag {
         Some(l) => l.clone(),
-        None if from == "-" => { let mut t = String::new(); std::io::stdin().read_to_string(&mut t)?; t }
+        None if from == "-" => read_stdin()?,
         None => std::fs::read_to_string(resolve(&from))?,
     };
     let body = if lines_flag.is_some() { body.replace("\\n", "\n") } else { body };
@@ -309,7 +321,7 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
     let file = song_file_of(&path)?;
     let _run = run_lock(&file)?;
     // The process ends after this command: leave the opened project to the OS instead of freeing it piece by piece.
-    let mut o = std::mem::ManuallyDrop::new(open(&path)?);
+    let mut o = Hold(std::mem::ManuallyDrop::new(open(&path)?));
     o.agent = agent.to_string();
     o.what = if lines.len() == 1 { lines[0].clone() } else { format!("batch of {}", lines.len()) };
     let said: Vec<String> = lines.iter().map(|l| { let w = words(l); what_of(w.first().map_or("", |x| x), w.get(1..).unwrap_or(&[])) }).collect();
@@ -357,21 +369,52 @@ impl Out {
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-fn main() {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
+/// A command line run to its end, as `main` does: the text for stdout (or, failed, the --json envelope or the words
+/// for stderr) and the exit code.
+pub fn execute(argv: Vec<String>) -> serve::Done {
     let command = argv.first().cloned();
     let as_json = argv.iter().any(|x| x == "--json");
-    match run(argv) {
-        Ok(out) => { use std::io::Write; let _ = writeln!(std::io::stdout(), "{out}"); }
-        Err(e) => {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(argv))) {
+        Ok(Ok(text)) => serve::Done { ok: true, text, exit: 0 },
+        Ok(Err(e)) => {
             let msg = format!("{e:#}");
             let (code, exit) = e.downcast_ref::<ops_project::CliError>().map_or_else(|| error_code(&msg), |c| (c.0, c.exit()));
-            if as_json {
-                { use std::io::Write; let _ = writeln!(std::io::stdout(), "{}", obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", J::Str(msg)), ("code", J::Str(code.into()))]).compact()); }
-            } else { eprintln!("{msg}"); }
-            std::process::exit(exit);
+            let text = if as_json { obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", J::Str(msg)), ("code", J::Str(code.into()))]).compact() } else { msg };
+            serve::Done { ok: false, text, exit }
+        }
+        Err(_) => serve::Done { ok: false, text: "togeda: internal error".into(), exit: 1 },
+    }
+}
+
+fn out_line(to_err: bool, text: &str) {
+    use std::io::Write;
+    if to_err { let _ = writeln!(std::io::stderr(), "{text}"); } else { let _ = writeln!(std::io::stdout(), "{text}"); }
+}
+
+fn main() {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let as_json = argv.iter().any(|x| x == "--json");
+    // watch, serve and tui are long-running and never go to a serve; the others do, when one of this binary is up.
+    if let Some(c) = argv.first().filter(|c| ["watch", "serve", "tui"].contains(&c.as_str())) {
+        // serve and tui start programs of their own: not from a run asked from a comment (TOGEDA_GUARD).
+        let guarded = std::env::var("TOGEDA_GUARD").is_ok_and(|g| !g.is_empty());
+        let r = if guarded && c != "watch" { Err(anyhow::anyhow!("This run was asked from a comment, so it keeps to the asked project: `togeda {c}` isn't available here.")) } else {
+            match c.as_str() { "watch" => live::watch_cmd(&argv[1..]), "serve" => serve::serve_cmd(&argv[1..]), _ => tui::tui_cmd(&argv[1..]) }
+        };
+        match r {
+            Ok(()) => std::process::exit(0),
+            Err(e) => { out_line(true, &format!("{e:#}")); std::process::exit(1) }
         }
     }
+    if let Some((code, text)) = serve::via_serve(&argv) {
+        use std::io::Write;
+        let to_err = code != 0 && !as_json;
+        if to_err { let _ = std::io::stderr().write_all(text.as_bytes()); } else { let _ = std::io::stdout().write_all(text.as_bytes()); }
+        std::process::exit(code);
+    }
+    serve::start_serve(&argv);
+    let d = execute(argv);
+    if d.ok { out_line(false, &d.text); } else { out_line(!as_json, &d.text); std::process::exit(d.exit); }
 }
 
 #[cfg(test)]

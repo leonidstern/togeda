@@ -18,6 +18,7 @@ fn truthy(a: &Args, k: &str) -> bool { a.flags.get(k).is_some_and(|v| v.as_ref()
 fn js_str(t: &str) -> String { let mut o = String::new(); quote(t, &mut o); o }
 
 /// `--alt <name>` (anywhere in the line): the command works in that alternative of the project.
+pub fn reset_alt() { crate::project::set_alt(None); }
 pub fn take_alt(argv: &mut Vec<String>) -> Result<()> {
     let Some(i) = argv.iter().position(|x| x == "--alt") else { return Ok(()) };
     let Some(name) = argv.get(i + 1).cloned() else { bail!("--alt: the alternative's name, like --alt \"Claude cut\"") };

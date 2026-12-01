@@ -132,7 +132,18 @@ only with `TOGEDA_PARITY_HOST`. Not ported (refused with "isn't ported to the Ru
 and `tidy` making a kit (they print through the host's block protocol and togeda-render).
 `offer` for a plug-in: `--now`, `--state <file>`, `--preset <name>` (through the host) and `--keep`; not `--patch`, kit pads, Freesound.
 
-Next in line: `words` hearing the project (needs `bounce` and the ear analysis), `offer`'s level matching, `watch`, `tui`, `serve`.
+`watch` (src/live.rs): `watch <project> [--once] [--timeout s] [--json]` (the file's changes with who made them) and `--window`
+(the window's .togeda-events.jsonl, one line per event, local times). `serve` (src/serve.rs): the same local server as
+the Node one, with its guardrails kept exactly (a 0600 note with the key, X-Togeda-Key, 403 for an Origin or Referer or
+another Host, 503 while stopping, `x-togeda-exit` on a 400, one command at a time, `--auto --idle <min>` ends by itself when
+idle, rebuilt or replaced). Every other command first hands itself to a live serve of this same binary (path and time in
+`~/.togeda/serve-<hash>.json`, same settings: `TOGEDA_*`/`DAW_*` except the passed ones) and, finding none, starts one in the
+background (`TOGEDA_AUTOSERVE=0` and `TOGEDA_NO_SERVE=1` stop that), as client.mjs does for Node. Not ported of serve:
+projects kept open between requests (a Rust open is a few ms, so each request opens its project) and the warm-up of plug-in
+chains (needs `warm`, which isn't ported). `serve` and `tui` refuse a run with TOGEDA_GUARD set. Tests: tests/serve_watch.rs
+starts the Node CLI beside the Rust one (TOGEDA_NODE names its togeda.mjs) and compares watch's lines and serve's answers.
+
+Next in line: `words` hearing the project (needs `bounce` and the ear analysis), `offer`'s level matching, `tui`.
 
 Inside the ported commands:
 
