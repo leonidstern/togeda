@@ -161,7 +161,7 @@ pub fn run() -> anyhow::Result<()> {
                         .collect();
                     subs.push(cx.observe(&lanes, |_, _, cx| cx.notify()));
                     Timeline {
-                        view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 0.0, launch_w: 0.0 },
+                        view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 0.0, launch_w: 0.0, band_h: 0.0 },
                         bench: bench.then(|| bench::Bench::new(spec.clone())),
                         quit_at: seconds.map(|s| Instant::now() + Duration::from_secs_f64(s)),
                         shared,
@@ -216,11 +216,12 @@ pub fn run() -> anyhow::Result<()> {
                         loop_drag: None,
                         sec_drag: None,
                         naming: None,
+                        head_naming: None,
                         pills: Default::default(),
                         overview_on: crate::prefs::get_bool("overview").unwrap_or(true),
                         ov_drag: None,
                         ov_held: None,
-                        ov_strip: Default::default(),
+                        ov_strip: Default::default(), tempo_choice: crate::prefs::get_bool("tempoTrack"), tempo_sel: None, tempo_drag: None, tempo_hover: None, plan: Default::default(),
                         lanes,
                     }
                 });

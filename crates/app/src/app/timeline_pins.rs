@@ -51,7 +51,7 @@ impl Timeline {
         // The last drawn is on top.
         self.pin_dots(cx).into_iter().rev().find(|d| {
             let (px_, py) = self.dot_at(d);
-            let on_row = d.row.is_none() || y >= RULER_H;
+            let on_row = d.row.is_none() || y >= self.view.top();
             on_row && (x - px_).abs() <= PIN_R + 2.0 && (y - py).abs() <= PIN_R + 2.0
         }).map(|d| d.thread)
     }
@@ -65,6 +65,7 @@ impl Timeline {
         let beat = p.tick / PPQ;
         if self.want_playing { self.show(beat) } else { self.relocate(beat); self.show(beat); }
         self.show_pin_track(&p);
+        self.tempo_sel = None; // the comment's selection is the only one: Delete never takes a hidden tempo change
         self.open_card(id, cx);
         cx.notify();
     }
@@ -74,7 +75,7 @@ impl Timeline {
         let top = self.data.rows.top(ti);
         let (_, _, _, ah) = self.area.get();
         // Only when the dot's row is out of view.
-        if top < self.view.y_px || top + self.data.rows.track_h() > self.view.y_px + (ah - RULER_H).max(0.0) { self.show_track(t); }
+        if top < self.view.y_px || top + self.data.rows.track_h() > self.view.y_px + (ah - self.view.top()).max(0.0) { self.show_track(t); }
     }
     fn open_card(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
@@ -103,6 +104,7 @@ impl Timeline {
         self.relocate(beat);
         self.show(beat);
         self.show_pin_track(&p);
+        self.tempo_sel = None; // the comment's selection is the only one: Delete never takes a hidden tempo change
         match pins::pick(&doc.read(cx).song, &p) {
             Pick::Clip(id) => {
                 self.sel.replace(vec![id]);

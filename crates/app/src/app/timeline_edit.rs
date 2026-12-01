@@ -3,7 +3,7 @@
 //! selected with it), a click there leaves the insert line, Shift extends either. Cut, Copy, Paste, Duplicate, Nudge,
 //! Delete Time and Insert Silence act on them (crate::ranges does the edits). Play starts at the selected
 //! time, else the insert line, else the playhead, until the playhead is moved by hand (Leo 2026-11-03, picks 1 and 2).
-use super::{Timeline, RULER_H};
+use super::Timeline;
 use gpui::{Context, Entity};
 use crate::edit;
 use crate::panels::Doc;
@@ -18,7 +18,7 @@ impl Timeline {
     pub(crate) fn rows(&self) -> Vec<String> { self.data.project.tracks.iter().map(|t| t.id.clone()).collect() }
     fn beat_at(&self, x: f32) -> f64 { self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb }
     fn row_at(&self, y: f32) -> usize {
-        let r = self.data.rows.track_at((y - RULER_H + self.view.y_px).max(0.0)).unwrap_or(0);
+        let r = self.data.rows.track_at((y - self.view.top() + self.view.y_px).max(0.0)).unwrap_or(0);
         r.min(self.data.project.tracks.len().saturating_sub(1))
     }
     fn snap_beat(&self, b: f64, free: bool) -> f64 { if free { b.max(0.0) } else { edit::snap(b.max(0.0), edit::grid_step(self.view.ppb)) } }
@@ -87,6 +87,7 @@ impl Timeline {
     /// Esc: no clips, no selected time, no insert line.
     pub(crate) fn deselect(&mut self, cx: &mut Context<Self>) {
         if self.ctx_menu.take().is_some() { cx.notify(); return; } // Esc closes an open menu first
+        self.tempo_sel = None;
         self.range_drag = None; // a drag held through Esc doesn't bring the range back
         self.lane_sel = None;
         self.lane_drag = None;
@@ -100,6 +101,7 @@ impl Timeline {
         self.lane_sel = None; // Delete then removes these clips, not an older take range
         self.lane_drag = None;
         self.sel.replace(all);
+        self.tempo_sel = None;
         self.share_sel(cx);
         self.set_marks(None, None, cx);
     }

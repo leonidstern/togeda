@@ -145,8 +145,8 @@ impl Timeline {
     /// A press on the preview (canvas x, y): a yellow line within 4 px is taken out, Option adds a hit at the
     /// (snapped) pointer. True when it did.
     pub(super) fn quant_click(&mut self, x: f32, y: f32, alt: bool, cx: &mut Context<Self>) -> bool {
-        if self.quant.is_none() || x < self.view.lanes_x() || y < super::RULER_H { return false; }
-        let Some(row) = self.data.rows.track_at(y - super::RULER_H + self.view.y_px) else { return false };
+        if self.quant.is_none() || x < self.view.lanes_x() || y < self.view.top() { return false; }
+        let Some(row) = self.data.rows.track_at(y - self.view.top() + self.view.y_px) else { return false };
         let Some(track) = self.data.project.tracks.get(row).map(|t| t.id.clone()) else { return false };
         let Some(p) = self.quant_plan(cx) else { return false };
         let beat = self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb;

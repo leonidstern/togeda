@@ -15,7 +15,7 @@ pub const GRAB: f32 = 8.0;
 /// A press this close to the line is on it.
 pub const ONLINE: f32 = 5.0;
 /// The picker chip in a track header (from the header's left and the row's top): x, y, w, h.
-pub const PICKER: (f32, f32, f32, f32) = (168.0, 34.0, 84.0, 18.0);
+pub const PICKER: (f32, f32, f32, f32) = (168.0, 44.0, 84.0, 18.0);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Geo {
@@ -203,6 +203,6 @@ mod tests {
     #[test]
     fn the_picker_sits_in_the_header() {
         let r = picker_rect(0.0, 128.0);
-        assert!(in_rect(r, 200.0, 170.0) && !in_rect(r, 100.0, 170.0));
+        assert!(in_rect(r, 200.0, 180.0) && !in_rect(r, 100.0, 180.0));
     }
 }
