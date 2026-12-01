@@ -103,6 +103,8 @@ pub(super) fn start_app(opened: Opened, data: Arc<Data>, shared: Arc<Shared>, ap
                 Ok(live) => {
                     let msg = format!("Connected: {} sounds, snapshot {} bytes", live.imported, live.snapshot_bytes);
                     *data.peaks.lock().unwrap() = live.peaks.clone();
+                    let l = *shared.looped.lock().unwrap();
+                    if l.has() { let _ = live.set_loop(l); }
                     *shared.live.lock().unwrap() = Some(Arc::new(live));
                     *shared.status.lock().unwrap() = msg;
                 }

@@ -52,6 +52,11 @@ actions!(
         ShowTakes,
         /// Shift+Option+↑: the selection on a take lane plays on its track (Pro Tools' Copy Selection to Target Playlist).
         CopyToMain,
+        /// L (Cmd+Shift+L): the selected time becomes the loop, else the loop goes on or off (timeline_loop.rs).
+        LoopPlayback,
+        /// I and O: the loop's start and end at the insert line (the playhead while playing).
+        SetLoopStart,
+        SetLoopEnd,
         /// Option+Shift+. and ,: the picture's next and previous cut mark.
         NextCut,
         PreviousCut,
@@ -145,6 +150,9 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: same(&["space"]), action: || Box::new(PlayStop), line: false },
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
+    Command { name: "Loop Playback", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-l", "l"]), action: || Box::new(LoopPlayback), line: true },
+    Command { name: "Set Loop Start", menu: "Transport", place: Place::Timeline, keys: same(&["i"]), action: || Box::new(SetLoopStart), line: false },
+    Command { name: "Set Loop End", menu: "Transport", place: Place::Timeline, keys: same(&["o"]), action: || Box::new(SetLoopEnd), line: false },
     Command { name: "Next Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-."]), action: || Box::new(NextCut), line: true },
     Command { name: "Previous Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-,"]), action: || Box::new(PreviousCut), line: false },
     // No key (web: Edit, keys []): the mix of the selected time, else the whole project, measured by the app.

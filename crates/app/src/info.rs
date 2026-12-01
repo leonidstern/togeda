@@ -76,6 +76,8 @@ pub fn tip(d: gpui::Stateful<gpui::Div>, words: impl Into<String>) -> gpui::Stat
 pub enum Over {
     /// The ruler's bar numbers at a tick.
     Ruler { tick: f64 },
+    /// The play strip under the bar numbers: on a loop end (`Some(true)`), inside the loop (`Some(false)`), or not.
+    PlayStrip { tick: f64, on_loop: Option<bool> },
     /// A track header: its name, and the knob under the pointer (Some(true) pan, Some(false) volume).
     Header { name: String, knob: Option<bool> },
     /// A clip: name, start and end in ticks, which part of it.
@@ -94,6 +96,11 @@ pub fn words(o: &Over, song: &Song, can_edit: bool) -> String {
     use crate::edit::Zone;
     match o {
         Over::Ruler { tick } => format!("Bar numbers at {}: click to move the playhead there", at(*tick)),
+        Over::PlayStrip { tick, on_loop } => format!("Play strip at {}: {}", at(*tick), match on_loop {
+            Some(true) => "drag to move this end of the loop · click to play from here",
+            Some(false) => "drag to move the loop · click to play from here · L turns it on or off",
+            None => "click to play from here · hold and drag to draw a loop · I and O set its ends",
+        }),
         Over::Header { name, knob: Some(true) } => format!("{name}'s pan: drag up or down · Shift: fine · double-click: center"),
         Over::Header { name, knob: Some(false) } => format!("{name}'s volume: drag up or down · Shift: fine · double-click: 0 dB"),
         Over::Header { name, knob: None } => format!("Track {name}: click to select it · right-click for the track's menu"),

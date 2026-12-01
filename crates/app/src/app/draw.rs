@@ -252,6 +252,13 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             outline(window, gx, y + 1.0, gw, TRACK_H - 2.0, accent);
         }
         lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, data.rows.clone()), (ax, ay, aw, ah)); // automation lanes over the clips
+        // The loop while on: a dark line down the tracks at each end, no tint (canvas.ts, as in Live).
+        if ov.looped.heard() {
+            let bottom = (ay + data.rows.total() - v.y_px).min(ay + ah);
+            for x in [x_of(ov.looped.s).round(), x_of(ov.looped.e).round() - 1.0] {
+                window.paint_quad(fill(rect(x, ay, 1.0, (bottom - ay).max(0.0)), Hsla { a: 0.9, ..hex(theme::EDGE) }));
+            }
+        }
         // Playhead
         let px_ = x_of(v.playhead);
         window.paint_quad(fill(rect(px_, ay, 1.0, ah), hex(theme::FG)));
@@ -261,10 +268,16 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     window.paint_quad(fill(rect(ox, oy, w, RULER_H), hex(theme::FILL_1_SOLID)));
     window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, w, 1.0), hex(theme::EDGE)));
     window.with_content_mask(Some(ContentMask { bounds: rect(ax, oy, aw, RULER_H) }), |window| {
+        use crate::looping::BARS_END;
+        // The play strip under the bar numbers (canvas.ts): the loop brace, and a click plays from there.
+        window.paint_quad(fill(rect(ax, oy + BARS_END, aw, RULER_H - BARS_END - 1.0), hex(theme::FILL_2_TWICE_SOLID)));
         if let Some((s0, e0, _)) = &ov.range {
             // The selected time on the bar numbers, as the web's ruler shows it.
             let (x0, x1) = (x_of(*s0).max(ax - 1.0), x_of(*e0).min(ax + aw + 1.0));
-            window.paint_quad(fill(rect(x0, oy + RULER_H - 9.0, (x1 - x0).max(1.0), 8.0), Hsla { a: 0.5, ..hex(theme::SEL_TIME) }));
+            window.paint_quad(fill(rect(x0, oy + BARS_END - 9.0, (x1 - x0).max(1.0), 8.0), Hsla { a: 0.5, ..hex(theme::SEL_TIME) }));
+        }
+        if ov.looped.has() {
+            paint_brace(window, cx, &ov.looped, x_of(ov.looped.s), x_of(ov.looped.e), oy);
         }
         let bar_px = ppb * BEATS_PER_BAR as f32;
         let bar_step = (56.0 / bar_px).ceil().max(1.0) as f64;
@@ -272,9 +285,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         let mut b = (left / step).floor() * step;
         while b <= right {
             let x = x_of(b);
-            window.paint_quad(fill(rect(x, oy + RULER_H - 8.0, 1.0, 7.0), hex(theme::FILL_4_SOLID)));
+            window.paint_quad(fill(rect(x, oy + BARS_END - 8.0, 1.0, 7.0), hex(theme::FILL_4_SOLID)));
             if b >= 0.0 {
-                text(window, cx, &format!("{}", (b / BEATS_PER_BAR) as i64 + 1), x + 4.0, oy + RULER_H - 20.0, T_XS, hex(theme::RULER_TEXT));
+                text(window, cx, &format!("{}", (b / BEATS_PER_BAR) as i64 + 1), x + 4.0, oy + BARS_END - 20.0, T_XS, hex(theme::RULER_TEXT));
             }
             b += step;
         }
@@ -453,6 +466,31 @@ fn chevron(window: &mut Window, x: f32, y: f32, open: bool, color: Hsla) {
         pb.line_to(point(px(x - 1.5), px(y + 3.5)));
     }
     if let Ok(p) = pb.build() { window.paint_path(p, color); }
+}
+/// The loop brace in the play strip (canvas.ts, Live's): light blue while the loop plays, grey while off, a dark
+/// outline, a hollow triangle at each end and its length in words when it fits.
+fn paint_brace(window: &mut Window, cx: &mut App, l: &crate::looping::Loop, a: f32, b: f32, oy: f32) {
+    use crate::looping::BARS_END;
+    let (top, h) = (oy + BARS_END + 3.0, RULER_H - BARS_END - 7.0);
+    let (a, b) = (a.round(), b.round());
+    window.paint_quad(fill(rect(a, top, b - a, h), hex(if l.on { theme::SEL_TIME } else { theme::FILL_4_SOLID })));
+    outline(window, a, top, b - a, h, hex(theme::EDGE));
+    if b - a >= 2.0 * h {
+        let t = h - 4.0;
+        for (x0, dir) in [(a + 2.0, 1.0f32), (b - 2.0, -1.0)] {
+            let mut pb = gpui::PathBuilder::stroke(px(theme::LINE_W));
+            pb.move_to(point(px(x0), px(top + 2.0)));
+            pb.line_to(point(px(x0 + dir * t * 0.7), px(top + 2.0 + t / 2.0)));
+            pb.line_to(point(px(x0), px(top + 2.0 + t)));
+            pb.close();
+            if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::EDGE)); }
+        }
+    }
+    let label = l.label(BEATS_PER_BAR);
+    let lw = text_width(window, &label, theme::T_MICRO);
+    if b - a > lw + 4.0 * h {
+        text(window, cx, &label, (a + b - lw) / 2.0, top - 2.0, theme::T_MICRO, hex(if l.on { theme::PAGE } else { theme::RULER_TEXT }));
+    }
 }
 /// A launch triangle pointing right, `s` px tall, its top-left at (x, y).
 fn tri(window: &mut Window, x: f32, y: f32, s: f32, color: Hsla) {

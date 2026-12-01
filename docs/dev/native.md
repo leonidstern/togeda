@@ -143,6 +143,16 @@ hit zone (`Zone::FadeIn`/`FadeOut`) and its drag is `Plan::Fade`. D and G, Delet
 commands (`commands.rs`), also in the clip menu's Fades and Clip Gain submenus. Not yet: the curve's diamond (bending
 a fade), crossfades between clips (F), the Fades… sheet.
 
+## Loop Playback
+
+The loop is this person's own, in beats (`crates/editor_core/src/looping.rs`: L, I and O, the play strip's grabs and
+drags, the brace's label). The ruler is three strips as on the web: sections, bar numbers, and the play strip at its
+foot with the loop brace (`draw.rs` `paint_brace`; blue while on, grey while off, lines down the tracks while heard).
+`app/timeline_loop.rs` keeps it per project in prefs (`loop:<path>`) and hands it to the engine (`Live::set_loop`,
+bridge `nativeLoop`, sent again after each snapshot since the tempo map places it in frames). In the play strip a
+press on a brace end drags that end, inside the loop moves it, outside draws a new loop once held 300 ms or moved;
+a click plays from there.
+
 ## Design tokens
 
 `design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into

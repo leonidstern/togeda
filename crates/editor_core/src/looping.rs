@@ -1,0 +1,151 @@
+//! Loop Playback (web main.tsx `toggleLoop`, `setLoopEdge`, `loopSelection`, the play strip's loop drag; canvas.ts
+//! `loopLabel`): this person's loop, in beats, never shared. The ruler is three strips as on the web: sections
+//! (0 to `MARKERS_H`), bar numbers (to `BARS_END`) and the play strip with the loop brace (to the ruler's foot).
+
+/// Where the ruler's strips end, from its top (canvas.ts MARKERS_H, BARS_END).
+pub const MARKERS_H: f32 = 18.0;
+pub const BARS_END: f32 = MARKERS_H + 20.0;
+/// How near (px) a press must be to a brace end to drag that end (main.tsx `loopEdge`).
+pub const EDGE_GRAB: f32 = 7.0;
+/// A press outside the loop draws a new one only after it is held this long (ms) or moved (main.tsx `loopHold`):
+/// a quick click plays from there.
+pub const HOLD_MS: u128 = 300;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Loop {
+    pub on: bool,
+    pub s: f64,
+    pub e: f64,
+}
+
+impl Loop {
+    /// A loop has been set (it may be off).
+    pub fn has(&self) -> bool { self.e > self.s }
+    /// The engine loops it.
+    pub fn heard(&self) -> bool { self.on && self.has() }
+    /// L with no selected time: on or off; with no loop yet, four bars from the bar `at` is in.
+    pub fn toggle(self, at: f64, bar: f64) -> Loop {
+        if !self.has() {
+            let b = (at.max(0.0) / bar + 1e-9).floor() * bar;
+            return Loop { on: true, s: b, e: b + 4.0 * bar };
+        }
+        Loop { on: !self.on, ..self }
+    }
+    /// L with selected time: loops it, or turns the loop off when it already is that loop.
+    pub fn selection(self, s: f64, e: f64) -> Loop {
+        if self.on && (self.s - s).abs() < 1e-9 && (self.e - e).abs() < 1e-9 { Loop { on: false, ..self } } else { Loop { on: true, s, e } }
+    }
+    /// Set Loop Start (I) or Set Loop End (O) at `at`: the other end stays when it can, else the loop keeps its length
+    /// (four bars when there is none). None when the end would be at the very start.
+    pub fn edge(self, start: bool, at: f64, bar: f64) -> Option<Loop> {
+        let at = at.max(0.0);
+        let len = if self.has() { self.e - self.s } else { 4.0 * bar };
+        if start {
+            Some(Loop { s: at, e: if self.has() && self.e > at { self.e } else { at + len }, ..self })
+        } else if at <= 0.0 {
+            None
+        } else {
+            Some(Loop { s: if self.has() && self.s < at { self.s } else { (at - len).max(0.0) }, e: at, ..self })
+        }
+    }
+    /// The brace's words: whole bars ("4 bars"), else bars.beats.sixteenths as in the toolbar's Length.
+    pub fn label(&self, bar: f64) -> String {
+        let whole = |b: f64| (b - b.round()).abs() < 1e-6;
+        let (b0, b1) = (self.s / bar, self.e / bar);
+        if whole(b0) && whole(b1) {
+            let n = (b1 - b0).round() as i64;
+            return format!("{n} bar{}", if n == 1 { "" } else { "s" });
+        }
+        let len = self.e - self.s;
+        let bars = (len / bar + 1e-9).floor();
+        let beats = ((len - bars * bar) + 1e-9).floor();
+        let six = ((len - bars * bar - beats) * 4.0).round();
+        format!("{bars}.{beats}.{six}")
+    }
+    pub fn to_json(&self) -> serde_json::Value { serde_json::json!({ "on": self.on, "s": self.s, "e": self.e }) }
+    pub fn from_json(v: &serde_json::Value) -> Option<Loop> {
+        let l = Loop { on: v.get("on")?.as_bool()?, s: v.get("s")?.as_f64()?, e: v.get("e")?.as_f64()? };
+        (l.s >= 0.0 && l.e >= l.s).then_some(l)
+    }
+}
+
+/// What a press in the play strip takes hold of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Grab {
+    /// One end of the brace; the other stays (it holds that end's beat).
+    End { other: f64 },
+    /// Inside the loop: the whole loop moves, held `at` beats after its start.
+    Move { at: f64 },
+    /// Outside it: a new loop from the press (once held or moved), else a click plays from there.
+    New { from: f64 },
+}
+
+/// A press at `x` (px, `x_of` places a beat) over `beat` (`snapped` on the grid) in the play strip.
+pub fn grab(l: Loop, x: f32, beat: f64, snapped: f64, x_of: impl Fn(f64) -> f32) -> Grab {
+    if l.has() {
+        if (x - x_of(l.s)).abs() <= EDGE_GRAB { return Grab::End { other: l.e }; }
+        if (x - x_of(l.e)).abs() <= EDGE_GRAB { return Grab::End { other: l.s }; }
+        if beat > l.s && beat < l.e { return Grab::Move { at: beat - l.s }; }
+    }
+    Grab::New { from: snapped }
+}
+
+/// The loop while dragging: `beat` is where the pointer is now and `snapped` that on the grid. None while a new
+/// loop has no length yet.
+pub fn drag(l0: Loop, g: Grab, beat: f64, snapped: impl Fn(f64) -> f64) -> Option<Loop> {
+    match g {
+        Grab::End { other } | Grab::New { from: other } => {
+            let t = snapped(beat).max(0.0);
+            ((t - other).abs() > 1e-9).then(|| Loop { on: true, s: t.min(other), e: t.max(other) })
+        }
+        Grab::Move { at } => {
+            let s = snapped(beat - at).max(0.0);
+            Some(Loop { on: true, s, e: s + (l0.e - l0.s) })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const BAR: f64 = 4.0;
+
+    #[test]
+    fn l_makes_four_bars_then_turns_it_on_and_off() {
+        let l = Loop::default().toggle(9.5, BAR);
+        assert_eq!(l, Loop { on: true, s: 8.0, e: 24.0 });
+        assert_eq!(l.label(BAR), "4 bars");
+        assert!(!l.toggle(0.0, BAR).on);
+        assert!(l.toggle(0.0, BAR).toggle(0.0, BAR).heard());
+        let sel = l.selection(2.0, 3.5);
+        assert_eq!(sel, Loop { on: true, s: 2.0, e: 3.5 });
+        assert_eq!(sel.label(BAR), "0.1.2");
+        assert!(!sel.selection(2.0, 3.5).on, "the same selection again turns it off");
+    }
+
+    #[test]
+    fn i_and_o_keep_the_other_end_or_the_length() {
+        let l = Loop { on: true, s: 8.0, e: 16.0 };
+        assert_eq!(l.edge(true, 12.0, BAR), Some(Loop { on: true, s: 12.0, e: 16.0 }));
+        assert_eq!(l.edge(true, 20.0, BAR), Some(Loop { on: true, s: 20.0, e: 28.0 }), "past the end: same length");
+        assert_eq!(l.edge(false, 4.0, BAR), Some(Loop { on: true, s: 0.0, e: 4.0 }));
+        assert_eq!(Loop::default().edge(false, 0.0, BAR), None);
+        assert_eq!(Loop::default().edge(true, 2.0, BAR).map(|l| (l.s, l.e)), Some((2.0, 18.0)));
+    }
+
+    #[test]
+    fn the_play_strip_drags_ends_moves_and_draws_new_loops() {
+        let l = Loop { on: false, s: 4.0, e: 8.0 };
+        let x_of = |b: f64| (b * 10.0) as f32;
+        let snap = |b: f64| b.round();
+        assert_eq!(grab(l, 41.0, 4.1, 4.0, x_of), Grab::End { other: 8.0 });
+        assert_eq!(grab(l, 79.0, 7.9, 8.0, x_of), Grab::End { other: 4.0 });
+        assert_eq!(grab(l, 60.0, 6.0, 6.0, x_of), Grab::Move { at: 2.0 });
+        assert_eq!(grab(l, 120.0, 12.0, 12.0, x_of), Grab::New { from: 12.0 });
+        assert_eq!(drag(l, Grab::End { other: 8.0 }, 10.2, snap), Some(Loop { on: true, s: 8.0, e: 10.0 }), "an end dragged past the other swaps");
+        assert_eq!(drag(l, Grab::Move { at: 2.0 }, 9.0, snap), Some(Loop { on: true, s: 7.0, e: 11.0 }));
+        assert_eq!(drag(l, Grab::New { from: 12.0 }, 12.2, snap), None);
+        let j = Loop { on: true, s: 1.0, e: 2.0 }.to_json();
+        assert_eq!(Loop::from_json(&j), Some(Loop { on: true, s: 1.0, e: 2.0 }));
+    }
+}
