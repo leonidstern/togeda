@@ -27,6 +27,8 @@ pub struct VersionsPanel {
     field: Entity<TextField>,
     /// The ··· menu: which version, where (window px).
     menu: Option<(String, (f32, f32))>,
+    /// Focus the name field on the next draw (Save Version…, Rename…), so typing never reaches the timeline's keys.
+    want_focus: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -58,7 +60,7 @@ impl VersionsPanel {
                 FieldEvent::Changed(_) => {}
             }),
         ];
-        VersionsPanel { doc, ask: None, field, menu: None, _subs: subs }
+        VersionsPanel { doc, ask: None, field, menu: None, want_focus: false, _subs: subs }
     }
 
     fn version(&self, id: &str, cx: &App) -> Option<LocalVersion> { self.doc.read(cx).versions().find(|v| v.id == id).cloned() }
@@ -68,6 +70,7 @@ impl VersionsPanel {
         self.field.update(cx, |f, cx| f.set_text("", cx));
         self.ask = Some(Ask::Save);
         self.menu = None;
+        self.want_focus = true;
         cx.notify();
     }
     pub fn field_focus(&self, cx: &App) -> gpui::FocusHandle { gpui::Focusable::focus_handle(self.field.read(cx), cx) }
@@ -75,6 +78,7 @@ impl VersionsPanel {
         let Some(v) = self.version(id, cx) else { return };
         self.field.update(cx, |f, cx| { f.set_text(v.name.clone().unwrap_or_default(), cx); f.select_whole(cx); });
         self.ask = Some(Ask::Rename(id.to_string()));
+        self.want_focus = true;
         cx.notify();
     }
     fn answer_name(&mut self, name: String, cx: &mut Context<Self>) {
@@ -193,6 +197,7 @@ pub fn banner(doc: &Entity<Doc>, cx: &App) -> Option<gpui::AnyElement> {
             .border_b_1()
             .border_color(theme::c(theme::EDGE))
             .text_size(px(theme::T_BASE))
+            .text_color(theme::c(theme::FG))
             .child(div().flex_1().min_w_0().child(format!("Previewing {name}. Read-only: nothing here changes the project.")))
             .child(Push::new("preview-restore", "Restore").small().tone(Tone::Main).on_click(move |_, _, cx| {
                 let id = id.clone();
@@ -206,7 +211,11 @@ pub fn banner(doc: &Entity<Doc>, cx: &App) -> Option<gpui::AnyElement> {
 }
 
 impl Render for VersionsPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.want_focus) {
+            let h = self.field_focus(cx);
+            window.focus(&h, cx);
+        }
         let (list, previewing): (Vec<LocalVersion>, Option<String>) = {
             let d = self.doc.read(cx);
             (d.versions().rev().cloned().collect(), d.preview.as_ref().map(|p| p.id.clone()))
