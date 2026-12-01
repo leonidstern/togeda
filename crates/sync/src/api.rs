@@ -251,6 +251,26 @@ pub struct DownloadTokens {
     pub tokens: HashMap<String, String>,
 }
 
+/// One person's link of a review: `token` (and the short `code` the pretty address uses).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct ReviewPerson {
+    pub id: String,
+    pub name: String,
+    pub token: String,
+    #[serde(default)]
+    pub code: Option<String>,
+}
+
+/// The answer to `POST /v1/projects/{id}/reviews`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct ReviewCreated {
+    pub id: String,
+    pub n: i64,
+    #[serde(default)]
+    pub version: Option<String>,
+    pub reviewers: Vec<ReviewPerson>,
+}
+
 /// Which doc a snapshot is of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotDoc {
@@ -505,6 +525,24 @@ impl Api {
     /// One-hour download tokens for hashes verified in the project.
     pub async fn download_tokens(&self, project: &str, hashes: &[String]) -> Result<DownloadTokens> {
         self.json(Method::POST, "/v1/blobs/tokens", Some(serde_json::json!({ "project": project, "hashes": hashes })), Some(project)).await
+    }
+
+    // ----- reviews (services/api/src/reviews.rs, links.rs) -----
+
+    /// Send for Review: `POST /v1/projects/{id}/reviews` (`body` as reviews.rs `NewReview`). For a project that is not
+    /// review-only the api saves a named version too and puts the mix on it.
+    pub async fn create_review(&self, project: &str, body: &Value) -> Result<ReviewCreated> {
+        self.json(Method::POST, &format!("/v1/projects/{project}/reviews"), Some(body.clone()), Some(project)).await
+    }
+
+    /// The review's cover picture (a JPEG or PNG, at most 1 MB).
+    pub async fn put_review_cover(&self, project: &str, review: &str, bytes: Vec<u8>) -> Result<()> {
+        self.call(Method::PUT, &format!("/v1/projects/{project}/reviews/{review}/cover"), None, Some(bytes), Some(project), &[]).await.map(|_| ())
+    }
+
+    /// `PUT /v1/projects/{id}/versions/{v}/mix`: a named version's mix (B4).
+    pub async fn put_version_mix(&self, project: &str, version: &str, body: &Value) -> Result<()> {
+        self.nothing(Method::PUT, &format!("/v1/projects/{project}/versions/{version}/mix"), Some(body.clone()), Some(project)).await
     }
 
     /// Any call by path, for what the typed ones don't cover yet (the outbox sends through this).

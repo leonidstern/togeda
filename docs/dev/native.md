@@ -309,7 +309,24 @@ this Mac go up as the person's (`share::own_peers`, web adoptPeers), the status 
 changes…" or "Offline" with who else is here, and Put Online and Share asks the window to check again
 (`collab::recheck`). Not yet: others' playheads and selections, Follow.
 Not here yet: voice notes and plug-in settings don't go up, and uploads run in the editor
-(not the app's upload queue). Review, role changes, Remove, Make New Link and Stop Sharing are the web's still.
+(not the app's upload queue). Role changes, Remove, Make New Link and Stop Sharing are the web's still.
+
+### Send for Review
+
+**File › Send for Review…** (`crates/app/src/panels/review.rs`; the work is `crates/editor_core/src/review.rs`, web
+`ShareDialog.tsx` ReviewTab, `main.tsx` `sendReviewIn`/`makeMix`, `localProjects.ts` `reviewOnly`): a review's name
+(default "<project> v<n>", which sends no label: the api names it "Review v<n>"), email addresses and a link for
+anyone, an optional cover (the middle square of a JPEG or PNG, sent as a PNG under 1 MB), how long the links work, Send.
+Signed out it signs in as Share does. The app renders the mix (`mix_render::render_in_app`, the export Export uses:
+32-bit float WAV plus Apple's AAC copy, plug-ins printed); this side reads the WAV for the waveform levels and the
+sync piece, hashes the AAC file, claims it as a `video` file of the project, uploads it, waits until the api says
+ready, and `POST /v1/projects/{id}/reviews` with the section names and tempo as `info`. A project only on this Mac first
+gets its review-only entry (`POST /v1/projects {only: "reviews"}`, its own id) and sends nothing else; an online project
+reviews itself (the api saves its named version with the mix). The sheet ends with each person's link and Copy Link;
+the project saves a "Review <name>" version, and the exported files are deleted. Not yet: the picture's copy, the
+review's preview card, More People on a review already sent, reviewers' comments coming back into the project, the
+number in the default name for an online project (counted from this Mac's "Review" versions), and the `reviews` note
+that carries a renamed project's name to its links.
 
 ## Design tokens
 

@@ -755,7 +755,7 @@ pub enum PutError {
 }
 
 impl PutError {
-    fn of(e: sync::Error) -> PutError {
+    pub(crate) fn of(e: sync::Error) -> PutError {
         match e {
             sync::Error::Http { status, message } if status != 401 && status < 500 => PutError::Refused(message),
             sync::Error::NeedReload => PutError::Failed("This Togeda is older than its services. Update Togeda, then share.".into()),

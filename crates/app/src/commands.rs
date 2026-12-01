@@ -87,6 +87,8 @@ actions!(
         Export,
         /// File › Share…: sign in, Put Online and Share, or the online project's people and link.
         Share,
+        /// File › Send for Review…: a mix and the section names go up for reviewers, who comment on its page.
+        SendForReview,
         /// File › Project Settings…: the Start Timecode and frame rate.
         ProjectSettings,
         /// File › Save Version…: the project as it is now, under a name (Versions tab).
@@ -175,6 +177,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Export…", menu: "File", place: Place::Editor, keys: [&["cmd-alt-b"], &["cmd-shift-e"], &["cmd-b"]], action: || Box::new(Export), line: true },
     // No key in any set, as the web's Share.
     Command { name: "Share…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(Share), line: false },
+    Command { name: "Send for Review…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SendForReview), line: false },
     // No key in any set: the menu only.
     Command { name: "Project Settings…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ProjectSettings), line: false },
     Command { name: "Save Version…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveVersion), line: false },

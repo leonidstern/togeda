@@ -17,6 +17,8 @@ tokio = { version = "1", features = ["net"] }
 [dependencies]
 anyhow = "1"
 base64 = "0.22"
+sha2 = "0.10"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 serde_json = "1"
 project = { path = "../project", package = "togeda-project" }
 applink = { path = "../applink", package = "togeda-applink" }

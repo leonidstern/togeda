@@ -151,3 +151,29 @@ fn share_without_the_app_says_so_and_escape_closes_it(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, _| v.seen().2).as_deref(), Some("Enter an email address."));
     cx.run_until_parked();
 }
+
+/// File › Send for Review… with no Togeda app connected says so and Esc closes it; at its form the name starts as
+/// "<project> v<n>", and Send with nobody to send to says what's missing.
+#[gpui::test]
+fn send_for_review_names_the_review_and_asks_for_a_person(cx: &mut TestAppContext) {
+    use crate::panels::review::{ReviewEvent, ReviewSheet};
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let (view, cx) = cx.add_window_view(|_, cx| ReviewSheet::new(doc, Rc::new(|_| None), cx));
+    let closed = Rc::new(Cell::new(false));
+    let c = closed.clone();
+    let _sub = cx.update(|_, cx| cx.subscribe(&view, move |_, ev: &ReviewEvent, _| c.set(*ev == ReviewEvent::Close)));
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| v.seen()).0, "problem", "no app, no review");
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus_handle().clone(), cx));
+    cx.simulate_keystrokes("escape");
+    assert!(closed.get(), "Esc closes the sheet");
+
+    view.update_in(cx, |v, _, cx| v.stand(None, cx));
+    view.update_in(cx, |v, _, cx| { v.set_people("", false, cx); });
+    cx.run_until_parked();
+    view.update_in(cx, |v, _, cx| v.send_now(cx));
+    assert_eq!(view.read_with(cx, |v, _| v.seen()), ("form", Some("Add an email address, or make a link.".into())));
+    assert_eq!(view.read_with(cx, |v, cx| v.name_text(cx)), "Night Drive v1");
+}
