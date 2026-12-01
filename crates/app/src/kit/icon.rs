@@ -6,7 +6,7 @@ use super::theme;
 use gpui::{Bounds, Div, PathBuilder, Pixels, Role, Stateful, Toggled, Window, canvas, div, point, prelude::*, px};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Icon { Play, Stop, Record, Loop, Comment, History, Share, Export, Import }
+pub enum Icon { Play, Stop, Record, Loop, Comment, History, Share, Export, Import, Bug }
 
 type Line = (&'static [(f32, f32)], bool);
 
@@ -29,6 +29,13 @@ fn lines(i: Icon) -> &'static [Line] {
         Icon::Export => &[
             (&[(0.5, 0.2), (0.2, 0.2), (0.2, 0.8), (0.8, 0.8), (0.8, 0.5)], false),
             (&[(0.45, 0.55), (0.85, 0.15)], false), (&[(0.6, 0.15), (0.85, 0.15), (0.85, 0.4)], false),
+        ],
+        // The bug's legs and feelers; its body and head are circles (paint).
+        Icon::Bug => &[
+            (&[(0.3, 0.5), (0.14, 0.42)], false), (&[(0.7, 0.5), (0.86, 0.42)], false),
+            (&[(0.29, 0.62), (0.12, 0.62)], false), (&[(0.71, 0.62), (0.88, 0.62)], false),
+            (&[(0.32, 0.76), (0.16, 0.86)], false), (&[(0.68, 0.76), (0.84, 0.86)], false),
+            (&[(0.44, 0.2), (0.36, 0.1)], false), (&[(0.56, 0.2), (0.64, 0.1)], false),
         ],
         Icon::Import => &[
             (&[(0.2, 0.55), (0.2, 0.8), (0.8, 0.8), (0.8, 0.55)], false),
@@ -58,6 +65,11 @@ pub fn paint(window: &mut Window, b: Bounds<Pixels>, i: Icon, color: gpui::Hsla,
     match i {
         Icon::Record => { let c = circle(0.5, 0.5, 0.3); stroke(&c, true, solid); }
         Icon::History => { let c = circle(0.5, 0.5, 0.36); stroke(&c, true, false); for (pts, close) in lines(i) { stroke(pts, *close, false); } }
+        Icon::Bug => {
+            let (body, head) = (circle(0.5, 0.58, 0.24), circle(0.5, 0.3, 0.1));
+            stroke(&body, true, false); stroke(&head, true, false);
+            for (pts, close) in lines(i) { stroke(pts, *close, false); }
+        }
         _ => for (pts, close) in lines(i) { stroke(pts, *close, false); },
     }
 }

@@ -101,6 +101,7 @@ impl Doc {
         let r = self.edit.ed.tx(name, f);
         self.edit.dirty = true;
         self.last_step = Some(name.to_string());
+        editor_core::trace::log("edit", name); // the feedback trace keeps each named step
         self.changed(cx);
         r
     }
@@ -114,12 +115,14 @@ impl Doc {
     pub fn undo(&mut self, cx: &mut Context<Self>) -> Option<String> {
         let n = self.edit.undo()?;
         self.last_step = Some(format!("Undo {n}"));
+        editor_core::trace::log("undo", n.as_str());
         self.changed(cx);
         Some(n)
     }
     pub fn redo(&mut self, cx: &mut Context<Self>) -> Option<String> {
         let n = self.edit.redo()?;
         self.last_step = Some(format!("Redo {n}"));
+        editor_core::trace::log("redo", n.as_str());
         self.changed(cx);
         Some(n)
     }

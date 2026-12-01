@@ -1,6 +1,6 @@
 //! The Projects panel's actions and File › Show in Finder, Close Window (web Browser.tsx `trashMany`, `deleteNow`,
 //! `rename`; `editor_core::projects` does the work on the folders). Opening a project is what File › Open does: the
-//! save question, then Togeda opens again on it.
+//! tab (or the tab it is already in).
 use super::*;
 use crate::panels::alternatives::{AltEvent, Shape};
 use crate::panels::browser::BrowserEvent;
@@ -30,18 +30,13 @@ impl Shell {
     pub(super) fn projects_event(&mut self, ev: BrowserEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
             BrowserEvent::OpenProject(f) => {
+                // A new tab, or the tab it is already open in (the Tabs view owns the window's projects).
                 if self.is_open(&f, cx) { return; }
-                if let Some(doc) = self.doc.clone()
-                    && let Err(e) = doc.update(cx, |d, _| d.edit.flush()) { return self.say(cx, format!("Couldn't save the project first: {e}")); }
-                #[cfg(feature = "native")]
-                if super::super::native_menus::open_project(cx, f.clone()) { return; }
-                self.say(cx, format!("Open {} with File › Open…", f.display()));
+                cx.defer(move |cx| { super::super::tabs::open_path(cx, f); });
             }
             BrowserEvent::NewProject => {
-                #[cfg(feature = "native")]
-                window.dispatch_action(Box::new(super::super::native_menus::NewProject), cx);
-                #[cfg(not(feature = "native"))]
-                self.say(cx, "New projects are made in the Togeda app.");
+                let _ = window;
+                cx.defer(super::super::tabs::new_project);
             }
             BrowserEvent::RevealProject(f) => reveal(&f),
             BrowserEvent::RenameProject(f) => self.rename_project(f, window, cx),
@@ -60,13 +55,13 @@ impl Shell {
         self.say(cx, if list.len() == 1 { format!("Moved “{}” to Trash.", names[0]) } else { format!("Moved {} projects to Trash.", list.len()) });
         if !list.iter().any(|f| self.is_open(f, cx)) { return; }
         // The open project went: the newest other one opens (Projects lists newest first), else a new one.
-        #[cfg(feature = "native")]
         let next = { let l = lib.read(cx); l.projects.iter().find(|p| !l.marks.in_trash(&p.file)).map(|p| p.file.clone()) };
-        #[cfg(feature = "native")]
-        match next {
-            Some(f) => { super::super::native_menus::open_project(cx, f); }
-            None => super::super::native_menus::new_project(cx),
-        }
+        // The next one opens in a tab, then the trashed project's tab closes.
+        cx.defer(move |cx| {
+            let t = super::super::tabs::open_path;
+            match next { Some(f) => { t(cx, f); } None => super::super::tabs::new_project(cx) }
+            for f in list { super::super::tabs::close_path(cx, f); }
+        });
     }
 
     /// Delete Immediately and Empty Trash…: asked once. The folders move to Music › Togeda › .Trash.
@@ -121,18 +116,6 @@ impl Shell {
             Some(f) => reveal(&f),
             None => self.say(cx, "This project has no folder yet."),
         }
-    }
-
-    /// File › Close Window: playback stops, then the save question, then the window closes (Togeda keeps running).
-    pub(super) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.export_cancel.is_some() { return self.say(cx, "Wait for the export to finish, or stop it, before closing the window."); }
-        self.timeline.update(cx, |t, cx| if t.rec.is_some() || t.midi_rec.is_some() || t.want_playing { t.play_stop(cx) });
-        #[cfg(feature = "native")]
-        super::super::native::close_window(cx);
-        #[cfg(not(feature = "native"))]
-        window.remove_window();
-        #[cfg(feature = "native")]
-        let _ = window;
     }
 }
 

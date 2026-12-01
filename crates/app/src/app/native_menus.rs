@@ -169,7 +169,7 @@ pub fn refresh(cx: &mut App) {
     bar.push(file);
     bar.extend(rest);
     bar.push(window_menu());
-    bar.push(Menu { name: "Help".into(), items: vec![MenuItem::action("Togeda Help", TogedaHelp)], disabled: false });
+    bar.push(Menu { name: "Help".into(), items: vec![MenuItem::action("Togeda Help", TogedaHelp), MenuItem::separator(), MenuItem::action("Send Feedback…", crate::commands::SendFeedback)], disabled: false });
     cx.set_menus(bar);
     mac::menus_set();
     let mut dock = recent_items(&recent);

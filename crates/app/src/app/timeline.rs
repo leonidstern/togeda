@@ -530,12 +530,16 @@ impl Timeline {
             let _ = l.stop();
             self.stopped_at = l.beat_of_frame(l.transport().pos);
             self.want_playing = false;
+            editor_core::trace::log("play", format!("stop at beat {:.2}", self.stopped_at));
         } else {
             let sig = *self.shared.sig.lock().unwrap();
             let from = self.play_from.unwrap_or(self.stopped_at);
             if l.play_from(from, sig).is_ok() {
                 self.stopped_at = from;
                 self.want_playing = true;
+                editor_core::trace::log("play", format!("start at beat {from:.2}"));
+            } else {
+                editor_core::trace::log("error", "Play didn't start");
             }
         }
     }
@@ -744,6 +748,7 @@ impl Timeline {
     /// Runs one of the timeline's edits on the shared doc; the doc's Changed event then refreshes and saves.
     fn edit<R>(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut EditDoc) -> R) -> Option<R> {
         let doc = self.doc.clone()?;
+        editor_core::trace::log("edit", name);
         Some(doc.update(cx, |d, cx| {
             d.last_step = Some(name.to_string());
             d.with_edit(cx, f)
@@ -1116,6 +1121,7 @@ impl Render for Timeline {
         if band != self.view.band_h { self.view.band_h = band; self.clamp(ch); } // the tracks' room changed: keep the scroll in range
         let live = self.live();
         let status = self.shared.status.lock().unwrap().clone();
+        editor_core::trace::status(&status); // the feedback trace keeps the status line when it changes
         crate::info::audio(cx, if live.is_some() { "Audio ready" } else if status.starts_with("Connecting") { "Starting audio…" } else { "No audio" });
         if live.is_some() {
             self.feed_mix(false, cx);
