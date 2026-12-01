@@ -84,6 +84,8 @@ pub fn added(wm: &[WarpMarker], map: &WarpMap, span: &Span, f: f64, src_frames: 
     if !wm.iter().any(|w| w.f <= o) && o < f { next.push(WarpMarker { f: o, b: map.beat(o) }); }
     next.push(WarpMarker { f, b: map.beat(f) });
     next.sort_by(|a, b| a.f.total_cmp(&b.f));
+    // Too close to a neighbor (the start marker too), it could never move: refuse rather than shift its beat.
+    if next.windows(2).any(|p| p[1].b - p[0].b < MIN_MARKER_BEATS) { return None; }
     Some(next)
 }
 
@@ -163,5 +165,13 @@ mod tests {
     fn removing_keeps_the_rest() {
         let wm = [m(0.0, 0.0), m(1.0, 1.0), m(2.0, 2.0)];
         assert_eq!(removed(&wm, 1), vec![m(0.0, 0.0), m(2.0, 2.0)]);
+    }
+
+    #[test]
+    fn added_refuses_a_marker_too_close_to_the_start() {
+        let map = WarpMap::new(&[], 120.0, RATE);
+        // 30 frames past the start is 0.00125 beats: neither marker could ever move.
+        assert!(added(&[], &map, &span(), 30.0, 4.0 * 24000.0).is_none());
+        assert!(added(&[], &map, &span(), 24000.0, 4.0 * 24000.0).is_some());
     }
 }

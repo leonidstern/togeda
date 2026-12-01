@@ -42,6 +42,13 @@ impl Timeline {
         self.mix.update(cx, |m, cx| m.set_armed(Some(track.clone()), cx));
         l.midi.lock().unwrap().begin_take();
         if !self.want_playing { self.toggle_play(); }
+        if !self.want_playing {
+            // Notes played while stopped have no place, so the take would come out empty.
+            l.midi.lock().unwrap().end_take();
+            self.status("Can't record MIDI: the song didn't start playing");
+            cx.notify();
+            return true;
+        }
         self.midi_rec = Some(MidiRec { track });
         self.status("Recording MIDI: play on your controller, then Stop");
         cx.notify();

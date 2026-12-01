@@ -39,6 +39,8 @@ pub struct WavePane {
     drag: Option<Drag>,
     /// The markers as the drag has them so far; the clip's own until it ends.
     draft: Option<Vec<WarpMarker>>,
+    /// The markers a drag started from: a drag ends unwritten if they change under it (an edit brought in).
+    base: Option<Vec<WarpMarker>>,
 }
 
 /// What a gesture needs of the clip, read once.
@@ -47,7 +49,7 @@ struct Ctx { clip: Arc<Clip>, rate: f64, bpm: f64, src: f64 }
 impl WavePane {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
         cx.observe(&doc, |_, _, cx| cx.notify()).detach();
-        WavePane { doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None }
+        WavePane { doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None }
     }
     pub fn set_peaks(&mut self, peaks: Arc<Mutex<HashMap<String, project::Peaks>>>) { self.peaks = peaks; }
     pub fn set_clip(&mut self, id: Option<String>, cx: &mut Context<Self>) {
@@ -93,6 +95,7 @@ impl WavePane {
             } else {
                 self.picked = Some(c.clip.wm[i].f);
                 self.drag = Some(Drag { i, beat: c.clip.wm[i].b, x0: x, moved: false });
+                self.base = Some(c.clip.wm.clone());
             }
         } else if ev.click_count >= 2 {
             let f = g.frame_at(&map, x);
@@ -104,6 +107,7 @@ impl WavePane {
             // Between markers: the waveform moves the nearest one.
             self.picked = Some(c.clip.wm[i].f);
             self.drag = Some(Drag { i, beat: c.clip.wm[i].b, x0: x, moved: false });
+            self.base = Some(c.clip.wm.clone());
         } else {
             self.picked = None;
         }
@@ -113,7 +117,7 @@ impl WavePane {
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = self.drag else { return };
         let Some(c) = self.ctx(cx) else { return };
-        if d.i >= c.clip.wm.len() { self.drag = None; self.draft = None; return; }
+        if self.base.as_ref() != Some(&c.clip.wm) { self.drag = None; self.draft = None; self.base = None; return cx.notify(); }
         let (x, _) = self.local(ev.position);
         if !d.moved && (x - d.x0).abs() < 2.0 { return; }
         let wb = c.clip.wb.unwrap_or(c.bpm);
@@ -127,9 +131,9 @@ impl WavePane {
     }
 
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let (drag, draft) = (self.drag.take(), self.draft.take());
+        let (drag, draft, base) = (self.drag.take(), self.draft.take(), self.base.take());
         let (Some(d), Some(next), Some(c)) = (drag, draft, self.ctx(cx)) else { return cx.notify() };
-        if d.moved && next != c.clip.wm { let id = c.clip.id.clone(); self.write("Move Warp Marker", &id, next, c.src, cx); }
+        if base.as_ref() == Some(&c.clip.wm) && d.moved && next != c.clip.wm { let id = c.clip.id.clone(); self.write("Move Warp Marker", &id, next, c.src, cx); }
         cx.notify();
     }
 
@@ -139,11 +143,12 @@ impl WavePane {
                 let (Some(c), Some(f)) = (self.ctx(cx), self.picked) else { return };
                 let Some(i) = c.clip.wm.iter().position(|m| m.f == f) else { return };
                 self.picked = None;
+                (self.drag, self.draft, self.base) = (None, None, None); // releasing must not put it back
                 let id = c.clip.id.clone();
                 self.write("Delete Warp Marker", &id, wv::removed(&c.clip.wm, i), c.src, cx);
                 cx.stop_propagation();
             }
-            "escape" if self.drag.is_some() => { self.drag = None; self.draft = None; cx.notify(); cx.stop_propagation(); }
+            "escape" if self.drag.is_some() => { (self.drag, self.draft, self.base) = (None, None, None); cx.notify(); cx.stop_propagation(); }
             _ => {}
         }
     }
@@ -167,9 +172,11 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
         window.paint_quad(fill(Bounds::new(point(px(ox + x), px(oy + y)), size(px(qw.max(0.0)), px(qh.max(0.0)))), c));
     };
     let wb = f.clip.wb.unwrap_or(f.bpm);
-    let committed = WarpMap::new(&f.clip.wm, wb, f.rate);
+    // Unwarped, the clip plays at its own speed whatever markers it keeps for later.
+    let none: &[WarpMarker] = &[];
+    let committed = WarpMap::new(if f.warped { &f.clip.wm } else { none }, wb, f.rate);
     let g = Geo::of(&committed, &f.clip.span, w);
-    let map = WarpMap::new(&f.wm, wb, f.rate);
+    let map = WarpMap::new(if f.warped { &f.wm } else { none }, wb, f.rate);
     // Beat lines, once they are at least a few px apart.
     if g.ppb() >= 12.0 {
         let mut beat = g.b0.ceil();
