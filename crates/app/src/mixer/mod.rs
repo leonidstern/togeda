@@ -28,6 +28,8 @@ pub enum MixEvent {
     Live { id: String },
     /// A clip or scene was launched while stopped: the transport starts (Live), after the launch is sent.
     Start,
+    /// Mono or Bypass changed (Main's checks, heard only by me): playback needs the new flags.
+    Checks,
 }
 
 /// The transport as the root view last saw it.
@@ -58,6 +60,9 @@ pub struct Mix {
     pub audition: Option<(String, String)>,
     /// The track Record records on, for this person (main.tsx `st.armed`, Record Enable): one at a time.
     pub armed: Option<String>,
+    /// Main's checks, for me only (main.tsx `st.mono`, `st.bypass`): Main heard in mono; every plug-in bypassed.
+    pub mono: bool,
+    pub bypass: bool,
     /// My Touch or Latch per track (Pro Tools' modes, personal as `st.autoMode`); Read when unset.
     pub auto_modes: HashMap<String, AutoMode>,
     /// Passes of volume and pan moves being recorded while playing (lanes::record).
@@ -127,6 +132,11 @@ impl Mix {
     pub fn set_armed(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if self.armed != id { self.armed = id; cx.notify(); }
     }
+
+    /// Mono: hear Main as L+R / 2, to check the mix. Only I hear it.
+    pub fn toggle_mono(&mut self, cx: &mut Context<Self>) { self.mono = !self.mono; cx.emit(MixEvent::Checks); cx.notify(); }
+    /// Bypass: hear the project with every plug-in off, for a before and after. Only I hear it.
+    pub fn toggle_bypass(&mut self, cx: &mut Context<Self>) { self.bypass = !self.bypass; cx.emit(MixEvent::Checks); cx.notify(); }
 
     // ---------- groups ----------
 
