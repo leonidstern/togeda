@@ -50,4 +50,42 @@ impl Editor {
         if commit { self.commit(); }
         Some(ids)
     }
+
+    /// A controller lane's points on a MIDI clip (model.ts setClipCC), or None to take the lane away; every alias of
+    /// the clip too, as the notes. Lanes: "pb", "at", or a control change "0".."119". Points in source ticks, values
+    /// 0..1 (clamped, sorted, at most CC_POINTS_MAX). False when the clip can't change.
+    pub fn set_clip_cc(&mut self, clip: &str, lane: &str, pts: Option<&[(f64, f64)]>, commit: bool) -> bool {
+        if !is_cc_lane(lane) { return false; }
+        let lead = self.notes_lead(clip);
+        let song = self.song();
+        let Some(c) = song.clips.iter().find(|c| c.id == lead) else { return false };
+        if c.notes.is_none() || !find_track(&song, &c.span.t).is_some_and(|t| t.midi) || self.free(&[lead.clone()]).is_empty() { return false; }
+        let clean: Option<Vec<(f64, f64)>> = pts.map(|p| {
+            let mut v: Vec<(f64, f64)> = p.iter().filter(|(t, v)| t.is_finite() && v.is_finite() && *t >= 0.0)
+                .take(CC_POINTS_MAX).map(|&(t, v)| (t, v.clamp(0.0, 1.0))).collect();
+            v.sort_by(|a, b| a.0.total_cmp(&b.0));
+            v
+        }).filter(|v| !v.is_empty());
+        let group: Vec<String> = match &c.alias {
+            Some(a) => song.clips.iter().filter(|x| x.alias.as_ref() == Some(a)).map(|x| x.id.clone()).collect(),
+            None => vec![lead.clone()],
+        };
+        let key = format!("cc:{lane}");
+        for id in group {
+            let Some(m) = self.clip(&id) else { continue };
+            match &clean {
+                Some(v) => { m.insert(&key, llist(v.iter().map(|(a, b)| llist(vec![lnum(*a), lnum(*b)])).collect())).unwrap(); }
+                None => if m.get(&key).is_some() { m.delete(&key).unwrap(); },
+            }
+        }
+        if commit { self.commit(); }
+        true
+    }
+}
+
+/// At most this many points a lane (model.ts CC_POINTS_MAX).
+pub const CC_POINTS_MAX: usize = 4000;
+/// A lane id is pb, at or a control change 0-119 (120-127 are channel mode messages).
+pub fn is_cc_lane(id: &str) -> bool {
+    id == "pb" || id == "at" || (!id.is_empty() && id.len() <= 3 && id.bytes().all(|b| b.is_ascii_digit()) && id.parse::<u32>().is_ok_and(|n| n <= 119))
 }

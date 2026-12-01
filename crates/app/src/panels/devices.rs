@@ -18,6 +18,7 @@ use gpui::{
 };
 use project::edit::{NewFx, RackFields};
 use project::types::{FxSlot, Track};
+use editor_core::chains;
 
 pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
 const CARD_W: f32 = 196.0; // ds-ok: a device card, as the web's 3 knob columns
@@ -161,6 +162,8 @@ pub struct DevicePanel {
     /// The chain's sideways scroll; `reveal` brings the picker into view once it is drawn.
     scroll: gpui::ScrollHandle,
     reveal: bool,
+    /// The app's connection: what it says of each plug-in (Loading, Not installed, Stopped working) and Reload.
+    live: Option<crate::panels::audio::LiveOf>,
     _subs: Vec<Subscription>,
 }
 
@@ -187,13 +190,45 @@ impl DevicePanel {
             }),
         ];
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, _subs: subs }
+        DevicePanel { doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
         self._subs.push(cx.observe(&lib, |_, _, cx| cx.notify()));
         self.lib = Some(lib);
         self
+    }
+
+    /// The app's connection, looked at a few times a second for the cards' status lines.
+    pub fn with_live(mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) -> Self {
+        cx.spawn(async move |this, cx| {
+            let mut seen = (false, 0);
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                let alive = this.update(cx, |p, cx| {
+                    let now = p.live.as_ref().and_then(|f| f(cx)).map_or((false, 0), |l| (true, l.chains.lock().unwrap().ticks));
+                    if now != seen { seen = now; cx.notify(); }
+                });
+                if alive.is_err() { break; }
+            }
+        }).detach();
+        self.live = Some(live);
+        self
+    }
+    /// Each plug-in's status line under its title: (line, a problem, stopped so Reload shows). None: no app.
+    fn badge(&self, track: &str, key: &str, cx: &gpui::App) -> Option<(String, bool, bool)> {
+        let live = self.live.as_ref()?;
+        let Some(live) = live(cx) else { let (l, b) = chains::badge(false, false, None); return Some((l, b, false)) };
+        let c = live.chains.lock().unwrap();
+        let unlinked = c.unlinked.contains(track);
+        let st = c.slot(track, key);
+        let (l, b) = chains::badge(true, unlinked, st);
+        Some((l, b, !unlinked && st.is_some_and(|s| s.status == "stopped")))
+    }
+    fn reload(&self, track: &str, key: &str, cx: &gpui::App) {
+        if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) {
+            let _ = live.client.send(&applink::msg::ClientMsg::Reload { track: track.into(), key: key.into() });
+        }
     }
 
     fn track(&self, cx: &gpui::App) -> Option<Track> {
@@ -588,6 +623,16 @@ impl Render for DevicePanel {
                     .flex().flex_col().flex_none().w(px(CARD_W)).h_full().rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
                     .border_1().border_color(if picked { theme::c(theme::ACCENT) } else { theme::c(theme::EDGE) })
                     .child(self.title(&tid, c, picked, cx))
+                    .children({
+                        let key = match c { Card::Slot { key, .. } => key.clone(), _ => String::new() };
+                        let (text, bad, stopped) = self.badge(&tid, &key, cx).unwrap_or_default();
+                        let (t2, k2) = (tid.clone(), key.clone());
+                        (!text.is_empty()).then(|| div().flex().items_center().gap(theme::sp(1.)).px(theme::sp(2.)).pt(theme::sp(1.))
+                            .text_size(px(theme::T_XS)).text_color(if bad { theme::c(theme::WARNING) } else { theme::c(theme::FG_2) })
+                            .child(div().flex_1().min_w_0().child(text))
+                            .children(stopped.then(|| tool(format!("fx-reload-{key}"), "Reload", "Reload").px(theme::sp(1.5)).bg(theme::c(theme::FILL_3))
+                                .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.reload(&t2, &k2, cx) })))))
+                    })
                     .child(div().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).when(!on, |d| d.opacity(0.55))
                         .child(line("Maker", maker.clone()))
                         .child(line("Kind", kind.clone()))

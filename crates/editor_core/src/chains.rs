@@ -1,0 +1,218 @@
+//! Which tracks' plug-in chains run in the app, and through which engine link (web/src/arrange/bridge/client.ts
+//! `sync` and `syncLinks`). Main first, then returns, then tracks, so with more plug-in tracks than links the last
+//! tracks play dry, never the whole mix. A chain goes to the app again only when its plug-ins, order or bypass
+//! changed; a link plays through its chain once the app runs at least one of its plug-ins (a stopped one counts: it
+//! passes its sound lined up, as bypass does).
+use applink::msg::{ChainSlot, ClientMsg, SlotStatus};
+use base64::Engine as _;
+use project::types::{FxSlot, Track};
+use project::Song;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// daw::kBridgeLinks.
+pub const LINKS: u32 = 64;
+
+#[derive(Default, Debug)]
+pub struct Chains {
+    /// Track id → its engine link (kept while the track has plug-ins).
+    links: BTreeMap<String, u32>,
+    /// Track id → the signature of the chain the app has.
+    sent: BTreeMap<String, String>,
+    /// Track id → what the app says of each slot (`chain` answers).
+    pub status: BTreeMap<String, Vec<SlotStatus>>,
+    /// Tracks with plug-ins that play without them: every link is taken.
+    pub unlinked: BTreeSet<String>,
+    /// Main's id: its link goes in the snapshot as its own record.
+    pub main: Option<String>,
+    /// Counts the changes a card shows (statuses, links): the panel draws again when it moves.
+    pub ticks: u64,
+}
+
+/// What a plug-in's card says under its title (TrackView.tsx `badge`), and whether it is a problem.
+/// `app`: the Togeda app is connected; `unlinked`: the track's chain has no engine link.
+pub fn badge(app: bool, unlinked: bool, status: Option<&SlotStatus>) -> (String, bool) {
+    if !app { return ("Plays without it: the Togeda app isn't connected".into(), true); }
+    if unlinked { return (format!("Plays without it: Togeda runs plug-ins on {LINKS} tracks at most"), true); }
+    let Some(s) = status else { return (String::new(), false) };
+    match s.status.as_str() {
+        "ok" => (s.warning.clone().unwrap_or_default(), false),
+        "loading" => ("Loading…".into(), false),
+        "failed" => (format!("Didn't load: {}", s.error.clone().unwrap_or_default()), true),
+        // It ran, then stopped working (the app passes the track's sound past it, in time): Reload makes it again.
+        "stopped" => ("Stopped working · Plays without it".into(), true),
+        "missing" => ("Not installed on this Mac · plays without it".into(), true),
+        "limit" => ("Too many plug-ins on this track · plays without it".into(), true),
+        other => (format!("{other} · plays without it"), true),
+    }
+}
+
+/// The slot plays as if bypassed: the track is inactive, the slot is off, or its rack is.
+pub fn fx_off(t: &Track, s: &FxSlot) -> bool {
+    t.off || s.bypass || s.rack.as_ref().is_some_and(|r| t.racks.iter().any(|x| &x.id == r && x.bypass))
+}
+
+/// The tracks that can hold plug-ins, in the order they take links.
+fn ranked(song: &Song) -> Vec<&Track> {
+    song.main.iter().chain(song.returns.iter()).chain(song.tracks.iter()).filter(|t| !t.fx.is_empty()).collect()
+}
+
+impl Chains {
+    /// What to send the app for the project as it is now: `chain` for a track whose chain changed, `unchain` for
+    /// one that has none any more. `states` are the project file's `plugins/<sha256>` (slots that keep their
+    /// settings by hash).
+    pub fn plan(&mut self, song: &Song, states: &BTreeMap<String, Vec<u8>>, project: &str, project_name: &str, rate: f64) -> Vec<ClientMsg> {
+        self.main = song.main.as_ref().map(|m| m.id.clone());
+        let fx = ranked(song);
+        let has: BTreeSet<&str> = fx.iter().take(LINKS as usize).map(|t| t.id.as_str()).collect();
+        self.links.retain(|id, _| has.contains(id.as_str()));
+        let used: BTreeSet<u32> = self.links.values().copied().collect();
+        let mut free = (0..LINKS).filter(|k| !used.contains(k));
+        for t in &fx {
+            if self.links.contains_key(&t.id) { continue; }
+            let Some(k) = free.next() else { break };
+            self.links.insert(t.id.clone(), k);
+        }
+        self.unlinked = fx.iter().filter(|t| !self.links.contains_key(&t.id)).map(|t| t.id.clone()).collect();
+
+        let mut out = vec![];
+        let mut want = BTreeMap::new();
+        for t in fx.iter().filter(|t| self.links.contains_key(&t.id)) {
+            let sig = serde_json::to_string(&t.fx.iter().map(|s| (&s.key, &s.plugin, fx_off(t, s))).collect::<Vec<_>>()).unwrap_or_default();
+            if self.sent.get(&t.id) != Some(&sig) {
+                let state = |s: &FxSlot| match &s.state_hash {
+                    Some(h) => states.get(h).map(|b| base64::engine::general_purpose::STANDARD.encode(b)),
+                    None => s.state.clone(),
+                };
+                out.push(ClientMsg::Chain {
+                    track: t.id.clone(), track_name: t.name.clone(), project: project.into(), project_name: project_name.into(), rate,
+                    slots: t.fx.iter().map(|s| ChainSlot {
+                        key: s.key.clone(), plugin: s.plugin.clone(), bypass: fx_off(t, s), state: state(s), by: s.by.clone(),
+                        params: s.params.clone(), auto: serde_json::json!({}),
+                    }).collect(),
+                });
+            }
+            want.insert(t.id.clone(), sig);
+        }
+        for id in self.sent.keys() {
+            if !want.contains_key(id) {
+                out.push(ClientMsg::Unchain { track: id.clone() });
+                self.status.remove(id);
+            }
+        }
+        self.sent = want;
+        if !out.is_empty() { self.ticks += 1; }
+        out
+    }
+
+    /// The app's answer for a track's chain. True when that changed which links play.
+    pub fn on_status(&mut self, track: &str, slots: Vec<SlotStatus>) -> bool {
+        if !self.sent.contains_key(track) { return false; }
+        let before = self.live_links();
+        self.status.insert(track.to_string(), slots);
+        self.ticks += 1;
+        self.live_links() != before
+    }
+
+    /// Every track that plays through its chain now, with its link (the snapshot's and `nativeSong`'s links).
+    pub fn live_links(&self) -> BTreeMap<String, u32> {
+        self.links.iter()
+            .filter(|(t, _)| self.status.get(*t).is_some_and(|s| s.iter().any(|x| x.status == "ok" || x.status == "stopped")))
+            .map(|(t, k)| (t.clone(), *k))
+            .collect()
+    }
+
+    /// What the app says of one slot.
+    pub fn slot(&self, track: &str, key: &str) -> Option<&SlotStatus> {
+        self.status.get(track)?.iter().find(|s| s.key == key)
+    }
+
+    /// The app went away or came back: every chain is sent again with the next plan.
+    pub fn forget(&mut self) {
+        self.sent.clear();
+        self.status.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    // mix.togeda: Kick has EQ and Comp in a rack, then a limiter; Vox has three plug-ins.
+    const KICK: &str = "9@16607850090080060497";
+    fn song() -> Song {
+        let mut s = project::open_song(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/mix.togeda")).unwrap();
+        for t in s.tracks.iter_mut().chain(s.returns.iter_mut()).chain(s.main.iter_mut()) {
+            if t.id != KICK { t.fx.clear(); }
+        }
+        s
+    }
+    fn plan(c: &mut Chains, s: &Song) -> Vec<ClientMsg> { c.plan(s, &BTreeMap::new(), "p", "P", 48000.0) }
+    fn ok(key: &str) -> SlotStatus {
+        SlotStatus { key: key.into(), plugin: "p".into(), name: None, status: "ok".into(), error: None, warning: None, latency: None, editor: None }
+    }
+    fn first_track(s: &Song) -> String { s.tracks.iter().find(|t| t.id != KICK && !t.group && !t.vca).unwrap().id.clone() }
+
+    #[test]
+    fn main_and_returns_take_links_first_and_a_chain_goes_once() {
+        let mut s = song();
+        let other = first_track(&s);
+        s.tracks.iter_mut().find(|t| t.id == other).unwrap().fx = vec![FxSlot { key: "a1".into(), plugin: "AU:eq".into(), ..Default::default() }];
+        if s.returns.is_empty() { s.returns.push(Track { id: "ret".into(), kind: "return".into(), ..Default::default() }); }
+        s.returns[0].fx = vec![FxSlot { key: "r1".into(), plugin: "AU:verb".into(), ..Default::default() }];
+        let ret = s.returns[0].id.clone();
+        let mut c = Chains::default();
+        let msgs = plan(&mut c, &s);
+        let tracks: Vec<&str> = msgs.iter().map(|m| match m { ClientMsg::Chain { track, .. } => track.as_str(), _ => "?" }).collect();
+        assert_eq!(tracks[0], ret, "a return before tracks");
+        assert_eq!(tracks.len(), 3);
+        assert_eq!(c.links[&ret], 0);
+        assert!(plan(&mut c, &s).is_empty(), "nothing changed: nothing sent");
+        // Nothing plays through a chain before the app says it runs.
+        assert!(c.live_links().is_empty());
+        assert!(c.on_status(KICK, vec![ok("9@eq")]));
+        assert_eq!(c.live_links().len(), 1);
+        assert!(!c.on_status(KICK, vec![ok("9@eq")]), "the same answer changes nothing");
+    }
+
+    #[test]
+    fn bypass_of_a_rack_resends_and_an_emptied_track_is_unchained() {
+        let mut s = song();
+        let mut c = Chains::default();
+        let m = plan(&mut c, &s);
+        assert!(matches!(&m[..], [ClientMsg::Chain { slots, .. }] if slots.len() == 3 && !slots[0].bypass));
+        let kick = s.tracks.iter_mut().find(|t| t.id == KICK).unwrap();
+        let lim = kick.fx[2].bypass; // outside the rack: keeps its own
+        kick.racks[0].bypass = true;
+        let m = plan(&mut c, &s);
+        assert!(matches!(&m[..], [ClientMsg::Chain { slots, .. }] if slots[0].bypass && slots[1].bypass && slots[2].bypass == lim));
+        c.on_status(KICK, vec![ok("9@eq")]);
+        s.tracks.iter_mut().find(|t| t.id == KICK).unwrap().fx.clear();
+        let m = plan(&mut c, &s);
+        assert!(matches!(&m[..], [ClientMsg::Unchain { track }] if track == KICK));
+        assert!(c.live_links().is_empty());
+    }
+
+    #[test]
+    fn settings_kept_by_hash_come_from_the_file() {
+        let mut s = song();
+        let kick = s.tracks.iter_mut().find(|t| t.id == KICK).unwrap();
+        kick.fx[0].state = None;
+        kick.fx[0].state_hash = Some("h".into());
+        let states = BTreeMap::from([("h".to_string(), b"abc".to_vec())]);
+        let m = Chains::default().plan(&s, &states, "p", "P", 48000.0);
+        assert!(matches!(&m[..], [ClientMsg::Chain { slots, .. }] if slots[0].state.as_deref() == Some("YWJj")));
+    }
+
+    #[test]
+    fn a_card_says_why_a_plug_in_plays_without_it() {
+        let mut st = ok("k");
+        assert_eq!(badge(true, false, Some(&st)), (String::new(), false));
+        st.status = "stopped".into();
+        assert_eq!(badge(true, false, Some(&st)).0, "Stopped working · Plays without it");
+        st.status = "missing".into();
+        assert!(badge(true, false, Some(&st)).1);
+        assert!(badge(true, true, Some(&st)).0.contains("64 tracks"));
+        assert!(badge(false, false, None).0.contains("isn't connected"));
+    }
+}

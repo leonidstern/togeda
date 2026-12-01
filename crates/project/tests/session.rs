@@ -138,3 +138,18 @@ fn dropped_files_and_duplicate_down() {
     let c = song.session.clips.iter().find(|c| c.id == dup).unwrap();
     assert_eq!((c.scene.as_str(), c.name.as_str()), (s2.as_str(), "One"), "the copy replaces the slot below");
 }
+
+#[test]
+fn controller_lanes_on_a_midi_clip() {
+    let mut ed = fresh();
+    let m = ed.add_midi_track("Keys", None, None);
+    let a = ed.add_track("Drums", None, None);
+    let c = ed.add_midi_clip(&m, 0.0, 3840.0, None, &[(60, 0.0, 960.0, 100)], None, true).unwrap();
+    assert!(ed.set_clip_cc(&c, "pb", Some(&[(960.0, 2.0), (0.0, 0.5), (-1.0, 0.3)]), true));
+    let lanes = |ed: &Editor| ed.song().clips.iter().find(|x| x.id == c).unwrap().cc.clone();
+    assert_eq!(lanes(&ed).unwrap()["pb"], vec![(0.0, 0.5), (960.0, 1.0)], "sorted, clamped, no negative ticks");
+    assert!(!ed.set_clip_cc(&c, "120", Some(&[(0.0, 1.0)]), true), "120-127 are channel mode messages");
+    assert!(ed.set_clip_cc(&c, "pb", None, true));
+    assert!(lanes(&ed).is_none());
+    let _ = a;
+}

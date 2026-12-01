@@ -7,6 +7,7 @@
 
 pub mod adapter;
 pub mod autos;
+pub mod cc;
 pub mod fill;
 pub mod input;
 pub mod launch;
