@@ -18,6 +18,8 @@ pub mod roll;
 pub mod collab;
 pub mod info;
 pub mod timefmt;
+pub mod ranges;
 pub mod agents;
+pub mod app;
 #[cfg(test)]
 mod view_tests;

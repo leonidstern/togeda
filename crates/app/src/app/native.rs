@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use gpui::{App, Entity, Global};
-use gpui_timeline::panels::Doc;
+use crate::panels::Doc;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use macshell::{mac, Link};
@@ -54,9 +54,9 @@ pub fn set_open(path: Option<PathBuf>, doc: Option<Entity<Doc>>, cx: &mut App) {
 static ANSWERED: AtomicBool = AtomicBool::new(false);
 
 /// The editor's keys a plug-in's window gives back (bridge/src/mac/Keys.h's words), as Logic and Live do: transport,
-/// Undo, Save, Split and the app's own commands. Arrows, Tab, Esc, Delete and Cut/Copy/Paste/Select All stay the
+/// Undo, Save, Split (Cmd+E, and B in the Pro Tools set: commands.rs) and the app's own commands. Arrows, Tab, Esc, Delete and Cut/Copy/Paste/Select All stay the
 /// plug-in's, as in the old app (CLAUDE.md "Native keys in the Mac app"); so does Cmd+W, which closes the plug-in.
-const PLUGIN_KEYS: &[&str] = &["Space", "Home", "S", "Mod+Z", "Mod+Shift+Z", "Mod+S", "Mod+O", "Mod+Q", "Mod+H", "Mod+Alt+H", "Mod+,"];
+const PLUGIN_KEYS: &[&str] = &["Space", "Home", "B", "Mod+E", "Mod+Z", "Mod+Shift+Z", "Mod+S", "Mod+O", "Mod+Q", "Mod+H", "Mod+Alt+H", "Mod+,"];
 
 /// "Mod+Shift+Z" (Keys.h) as GPUI writes a keystroke ("cmd-shift-z").
 fn keystroke_of(combo: &str) -> Option<String> {
@@ -151,7 +151,7 @@ pub fn in_app(native: &Native, cx: &mut App) {
     // The menu bar, Dock menu and Apple's standard keys (native_menus.rs); a project opened from them opens as a
     // Finder file does.
     let tx = native.tx.clone();
-    crate::native_menus::install(
+    super::native_menus::install(
         cx,
         Arc::new(move |path| {
             let _ = tx.send(Req::Open(path));
@@ -331,7 +331,7 @@ pub fn opened(path: &Path, cx: &mut App) {
         path.to_path_buf()
     };
     mac::note_recent(&file);
-    crate::native_menus::refresh(cx);
+    super::native_menus::refresh(cx);
 }
 
 /// State restoration (Apple's "reopen windows"): with no project named on the command line the window opens the

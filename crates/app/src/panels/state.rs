@@ -47,6 +47,10 @@ pub struct Doc {
     pub hear_before: Option<String>,
     /// The name of the last step written, undone or redone (the timeline's status line).
     pub last_step: Option<String>,
+    /// Selected time (ranges.rs): the timeline draws it, the info bar types it, the menus act on it.
+    pub range: Option<crate::ranges::TimeRange>,
+    /// Where a click left the insert line: Paste, Split and Play start there.
+    pub insert: Option<crate::ranges::Insert>,
 }
 
 impl EventEmitter<DocEvent> for Doc {}
@@ -54,7 +58,7 @@ impl EventEmitter<DocEvent> for Doc {}
 impl Doc {
     pub fn new(edit: EditDoc, user: String) -> Doc {
         let song = edit.song();
-        Doc { edit, song, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, last_step: None }
+        Doc { edit, song, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, last_step: None, range: None, insert: None }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -167,6 +171,14 @@ impl Doc {
             cx.emit(DocEvent::ClipsSelected);
             cx.notify();
         }
+    }
+    /// Selected time, or none; a range has room (its end after its start) and at least one track.
+    pub fn set_range(&mut self, r: Option<crate::ranges::TimeRange>, cx: &mut Context<Self>) {
+        let r = r.filter(|r| r.e > r.s && !r.tracks.is_empty());
+        if self.range != r { self.range = r; cx.notify(); }
+    }
+    pub fn set_insert(&mut self, i: Option<crate::ranges::Insert>, cx: &mut Context<Self>) {
+        if self.insert != i { self.insert = i; cx.notify(); }
     }
     pub fn select_track(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if !self.track_sel.is_empty() { self.track_sel.clear(); cx.notify(); }

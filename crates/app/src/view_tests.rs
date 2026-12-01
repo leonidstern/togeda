@@ -54,7 +54,7 @@ impl Render for Shell {
     }
 }
 
-/// The shell's panels are kept views (main.rs `kept()`): a frame that only moves the playhead doesn't draw them
+/// The shell's panels are kept views (app/shell.rs `kept()`): a frame that only moves the playhead doesn't draw them
 /// again, and a change to what they read still does.
 #[gpui::test]
 fn a_kept_panel_is_drawn_again_only_when_what_it_reads_changes(cx: &mut TestAppContext) {

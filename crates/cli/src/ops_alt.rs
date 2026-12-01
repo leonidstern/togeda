@@ -1,0 +1,156 @@
+//! `alt`, `fold`, project links, `new`'s look-alike check and `--icon` (togeda.ts: "Alternatives and folding copies in",
+//! `runCommand`'s link loop, `agentIcon`, `setIcon`; the file-level code is `togeda_project::alt` and `::link`).
+use crate::args::Args;
+use crate::json::*;
+use crate::project::{main_file_of, song_file_of, window_has, Open};
+use crate::util::*;
+use crate::view::Change;
+use anyhow::{bail, Result};
+use std::path::{Path, PathBuf};
+use togeda_project::alt::*;
+
+pub const ALT_LINE: &str = "togeda alt <project> [list | new \"<name>\" | rename \"<name>\" \"<new name>\"]   the project's alternatives: variants inside its folder (Alternatives/<name>/) sharing its audio; --alt \"<name>\" on any command works in one";
+pub const FOLD_LINE: &str = "togeda fold <main project> <other project>… [--dry]   copies of a project folded in as its alternatives (sounds moved in once, old folders to the Trash); --dry says what it would do and moves nothing";
+
+type Wrap<'a> = &'a dyn Fn(J, Option<&Vec<Change>>) -> String;
+/// A flag's truthiness in JavaScript: given with no value or a non-empty one.
+fn truthy(a: &Args, k: &str) -> bool { a.flags.get(k).is_some_and(|v| v.as_ref().is_none_or(|s| !s.is_empty())) }
+fn js_str(t: &str) -> String { let mut o = String::new(); quote(t, &mut o); o }
+
+/// `--alt <name>` (anywhere in the line): the command works in that alternative of the project.
+pub fn take_alt(argv: &mut Vec<String>) -> Result<()> {
+    let Some(i) = argv.iter().position(|x| x == "--alt") else { return Ok(()) };
+    let Some(name) = argv.get(i + 1).cloned() else { bail!("--alt: the alternative's name, like --alt \"Claude cut\"") };
+    argv.drain(i..i + 2);
+    crate::project::set_alt(Some(name));
+    Ok(())
+}
+
+/// A project link (togeda://project/<id>/<name>, or the project's studio address) wherever a project folder goes:
+/// the folder the Togeda app keeps for that project here.
+pub fn take_links(argv: &mut [String]) -> Result<()> {
+    for x in argv.iter_mut() { if togeda_project::link::parse_agent_link(x).is_some() { *x = togeda_project::link::folder_of_link(x)?.display().to_string(); } }
+    Ok(())
+}
+
+/// togeda alt <project> [list | new "<name>" | rename "<name>" "<new name>"]
+pub fn alt(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
+    let a = Args::parse(rest);
+    let path = a.pos.first().cloned().unwrap_or_default();
+    let op = a.pos.get(1).cloned().unwrap_or_else(|| "list".into());
+    let names: Vec<String> = a.pos.iter().skip(2).cloned().collect();
+    if path.is_empty() { bail!("usage: togeda alt <project> [list | new \"<name>\" | rename \"<name>\" \"<new name>\"]"); }
+    let file = song_file_of(&path)?;
+    let main = main_dir_of(main_file_of(&path)?.parent().unwrap_or(Path::new("")));
+    match op.as_str() {
+        "list" => {
+            let all = alternatives_in(&main);
+            if as_json { return Ok(wrap(arr(all.iter().map(|x| obj(vec![("name", s(x.name.clone())), ("file", s(x.file.display().to_string())), ("project", x.note.as_ref().map_or(J::Null, |n| s(n.project.clone())))])).collect()), None)); }
+            let mut lines = vec![format!("Main  {}", main_file_of(&main.display().to_string())?.display())];
+            lines.extend(all.iter().map(|x| format!("{}  {}", x.name, x.file.display())));
+            let tail = if all.is_empty() { format!("\nno alternatives yet: togeda alt {} new \"<name>\"", js_str(&path)) } else { "\n(--alt \"<name>\" on any command works in one)".to_string() };
+            Ok(lines.join("\n") + &tail)
+        }
+        "new" => {
+            if names.is_empty() { bail!("usage: togeda alt <project> new \"<name>\""); }
+            let (name, f) = new_alternative(&file, &names.join(" "))?;
+            Ok(wrap(if as_json { obj(vec![("name", s(name)), ("file", s(f.display().to_string()))]) } else { s(format!("made the alternative \"{name}\" ({}); work in it with --alt {}", f.display(), js_str(&name))) }, None))
+        }
+        "rename" => {
+            if names.len() < 2 { bail!("usage: togeda alt <project> rename \"<name>\" \"<new name>\""); }
+            let name = rename_alternative(&main_file_of(&path)?, &names[0], &names[1..].join(" "), &|d| window_has(d))?;
+            Ok(wrap(if as_json { obj(vec![("name", s(name))]) } else { s(format!("renamed to \"{name}\"")) }, None))
+        }
+        _ => bail!("togeda alt: list, new or rename, not \"{op}\""),
+    }
+}
+
+/// togeda fold <main project> <other project>… [--dry]
+pub fn fold_cmd(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
+    let a = Args::parse(rest);
+    if a.pos.len() < 2 { bail!("usage: togeda fold <main project> <other project>… [--dry]"); }
+    let dry = truthy(&a, "dry");
+    let others: Vec<PathBuf> = a.pos[1..].iter().map(|p| resolve(p)).collect();
+    let steps = fold(&resolve(&a.pos[0]), &others, dry, &|d| window_has(d))?;
+    if as_json {
+        return Ok(wrap(arr(steps.iter().map(|x| obj(vec![("from", s(x.from.display().to_string())), ("name", s(x.name.clone())), ("project", x.project.clone().map_or(J::Null, J::Str)),
+            ("audio", obj(vec![("moved", n(x.moved as f64)), ("same", n(x.same as f64))])), ("bounced", n(x.bounced as f64)), ("picture", n(x.picture as f64)), ("alts", n(x.alts as f64)), ("trash", s(x.trash.clone()))])).collect()), None));
+    }
+    let into = resolve(&a.pos[0]);
+    let mut lines = vec![format!("{} into {}:", if dry { "Would fold" } else { "Folded" }, basename(&main_dir_of(&into)))];
+    lines.extend(steps.iter().map(|x| format!("  {}", fold_line(x, dry))));
+    if dry { lines.push("Nothing moved. Run again without --dry to fold.".into()); }
+    Ok(lines.join("\n"))
+}
+
+// ---------- new ----------
+
+/// `new`'s checks after "already has a project": a name like an existing project's, and a folder the Togeda app keeps
+/// one of its projects in.
+pub fn new_checks(dir: &Path, a: &Args) -> Result<()> {
+    let like = if truthy(a, "force") { None } else { look_alike_of(dir, &basename(dir)) };
+    if let Some(like) = like {
+        let suffix = suffix_name(&basename(dir), &like, "");
+        let alt_name = if suffix.is_empty() { basename(dir) } else { suffix };
+        bail!("\"{}\" looks like a variant of \"{like}\": make it an alternative inside that project (togeda alt \"{}\" new \"{alt_name}\"), or save a version first (togeda version). --force makes a separate project anyway", basename(dir), dir.parent().unwrap_or(Path::new("")).join(&like).display());
+    }
+    // A folder the Togeda app keeps one of its projects in (its song-folders.json), even if empty now: the app writes there.
+    if let Some(Ok(sf)) = std::fs::read_to_string(app_data().join("song-folders.json")).ok().map(|t| serde_json::from_str::<serde_json::Value>(&t)) {
+        let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
+        if let Some(m) = sf.as_object() {
+            for x in m.values() {
+                let Some(folder) = x.get("folder").and_then(|f| f.as_str()).filter(|f| !f.is_empty()) else { continue };
+                if resolve(&home.join("Music").join("Togeda").join(folder).display().to_string()) == dir {
+                    bail!("{} is where the Togeda app keeps its copy of \"{}\": pick another folder", dir.display(), x.get("name").and_then(|f| f.as_str()).unwrap_or(folder));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The Togeda app's data folder (TOGEDA_APP_DATA to point elsewhere).
+fn app_data() -> PathBuf {
+    if let Some(d) = std::env::var("TOGEDA_APP_DATA").ok().filter(|d| !d.is_empty()) { return PathBuf::from(d); }
+    let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
+    if cfg!(target_os = "windows") { return std::env::var("LOCALAPPDATA").map_or_else(|_| home.join("AppData").join("Local"), PathBuf::from).join("Togeda Bridge"); }
+    if cfg!(target_os = "macos") { return home.join("Library").join("Application Support").join("DAW Bridge"); }
+    std::env::var("XDG_DATA_HOME").ok().filter(|d| !d.is_empty()).map_or_else(|| home.join(".local").join("share"), PathBuf::from).join("daw-bridge")
+}
+
+// ---------- --icon ----------
+
+fn base64(b: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut o = String::new();
+    for c in b.chunks(3) {
+        let v = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 { if i <= c.len() { o.push(T[(v >> (18 - 6 * i) & 63) as usize] as char); } else { o.push('='); } }
+    }
+    o
+}
+
+/// `--icon <file>` or TOGEDA_AGENT_ICON: an agent's icon file as a data: URL for the window's toolbar (SVG, PNG, JPEG or WebP, up to 16 KB).
+pub fn take_icon(argv: &mut Vec<String>) -> Result<Option<String>> {
+    let file = match argv.iter().position(|x| x == "--icon") {
+        Some(i) => { let v = argv.get(i + 1).cloned(); argv.drain(i..(i + 2).min(argv.len())); v }
+        None => std::env::var("TOGEDA_AGENT_ICON").ok(),
+    };
+    let Some(file) = file.filter(|f| !f.is_empty()) else { return Ok(None) };
+    let home = std::env::var("HOME").unwrap_or_default();
+    let p = resolve(&match file.strip_prefix('~') { Some(r) if r.is_empty() || r.starts_with('/') => format!("{home}{r}"), _ => file.clone() });
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase())).unwrap_or_default();
+    let Some(kind) = [(".svg", "image/svg+xml"), (".png", "image/png"), (".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".webp", "image/webp")].iter().find(|(e, _)| *e == ext).map(|x| x.1) else { bail!("--icon: an .svg, .png, .jpg or .webp file") };
+    let bytes = std::fs::read(&p).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow::anyhow!("ENOENT: no such file or directory, open '{}'", p.display()) } else { e.into() })?;
+    if bytes.len() > 16 * 1024 { bail!("--icon: {} KB; keep it under 16 KB (it travels in the project)", (bytes.len() as f64 / 1024.0).round()); }
+    Ok(Some(format!("data:{kind};base64,{}", base64(&bytes))))
+}
+
+/// Puts the agent's icon in the project when it's new or changed (part of the run's own edits).
+pub fn set_icon(o: &mut Open, agent: &str, icon: &Option<String>) {
+    let Some(icon) = icon else { return };
+    let (meta, key) = (o.ed.doc.get_map("meta"), format!("agentIcon:{agent}"));
+    if matches!(meta.get(&key), Some(loro::ValueOrContainer::Value(loro::LoroValue::String(s))) if s.as_str() == icon) { return; }
+    let _ = meta.insert(&key, icon.as_str());
+    o.ed.doc.commit();
+}
