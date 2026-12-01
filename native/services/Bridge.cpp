@@ -4466,7 +4466,7 @@ void Bridge::tick() {
     lastNetMs_ = n;
     lastCpuWall_ = w;
     sendStats();
-    refreshMidi();  // winmm has no notice when a controller is plugged in
+    if (midi_ && !midi_->notifies()) refreshMidi();  // winmm has no notice when a controller is plugged in; CoreMIDI does
     if (platform_.changed) platform_.changed();
 }
 
