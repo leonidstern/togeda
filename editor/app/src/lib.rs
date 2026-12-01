@@ -4,3 +4,5 @@ pub mod fixture;
 pub mod session;
 pub mod kit;
 pub mod panels;
+pub mod mixer;
+pub mod session_view;

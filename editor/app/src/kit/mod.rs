@@ -27,3 +27,6 @@ pub type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub fn init(cx: &mut App) {
     field::bind_keys(cx);
 }
+pub mod knob;
+pub mod meter;
+pub mod toggle;
