@@ -1,5 +1,6 @@
 //! More commands from `togeda.ts`: fade, split (several bars, --every), the rest of `section`. Same words as the Node CLI.
 use crate::args::Args;
+use crate::json::*;
 use crate::ops::{Op, Out};
 use crate::project::Open;
 use crate::util::*;
@@ -17,6 +18,8 @@ fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 pub const OPS3: &[Op] = &[
     Op { name: "fade", usage: "fade <project> <#clip|track…> [--in seconds] [--out seconds] [--shape lin|eqp|fast|slow] [--in-shape …] [--out-shape …] [--xf ms [--place before|center|after] [--link auto|eqp|lin]]", write: true,
         help: "fades as the Fades dialog makes them: in and out lengths and shapes (Linear, Equal Power, Fast Start, Slow Start); --xf crossfades the edits where these clips meet their neighbors (between them when several), before, centered on or after the cut, equal power or gain (auto: gain inside one recording); a track means all its clips", run: fade },
+    Op { name: "scene", usage: "scene <project> list | from-sections | add <name> [--at n] | rename <scene> <name> | delete <scene> | <scene> --track <track> --clip <#clip> [--loop on|off] | <scene> --track <track> --clear | <scene> --to-arrangement --at <bar>", write: true,
+        help: "Session View scenes (Leo 2026-11-28, \"ok do it\"): list them with their slots, make a scene per section (Make Scenes from Sections: each audio track's clip there, cut to the section), add, rename or delete one (by name or number), put an arrangement or Session clip in a slot (a copy; MIDI on MIDI tracks, audio on audio), or commit a scene to the timeline at a bar (a variant picked by launching it)", run: scene },
 ];
 
 const DEFAULT_FADE_FRAMES: f64 = 192.0;
@@ -216,4 +219,161 @@ pub fn split_cut(o: &mut Open, a: &Args) -> Result<Out> {
     let n = pieces.len();
     let ids = o.ed.cut_into(&pieces);
     t(format!("separated {n} clip{} into {} {what}: {}", if n == 1 { "" } else { "s" }, ids.len(), ids.iter().map(|i| format!("#{i}")).collect::<Vec<_>>().join(" ")))
+}
+
+
+// ---------- scene ----------
+
+fn scene_slot<'a>(s: &'a togeda_project::Song, track: &str, sc: &str) -> Option<&'a togeda_project::types::SessionClip> {
+    let id = s.session.slots.get(&format!("{track}/{sc}"))?;
+    s.session.clips.iter().find(|c| &c.id == id)
+}
+fn scene_name(n: &str) -> String { if n.is_empty() { "(no name)".into() } else { n.into() } }
+fn scene_list_text(s: &togeda_project::Song) -> String {
+    if s.session.scenes.is_empty() { return "no scenes".into(); }
+    s.session.scenes.iter().enumerate().map(|(i, sc)| {
+        let slots: Vec<String> = s.tracks.iter().filter_map(|t| scene_slot(s, &t.id, &sc.id).map(|c| format!("{}: {} #{}", t.name, c.name, c.id))).collect();
+        format!("{} {}{}", i + 1, scene_name(&sc.name), if slots.is_empty() { "  (empty)".to_string() } else { format!("  {}", slots.join(" \u{b7} ")) })
+    }).collect::<Vec<_>>().join("\n")
+}
+
+fn scene(o: &mut Open, a: &Args) -> Result<Out> {
+    let mut pos = a.pos.clone();
+    let verb = if pos.is_empty() { None } else { Some(pos.remove(0)) };
+    let rest = pos;
+    let scene_of = |s: &togeda_project::Song, r: &str| -> Result<togeda_project::types::SceneRow> {
+        let list = &s.session.scenes;
+        let n = js_number(r);
+        let by_idx = n.fract() == 0.0 && n >= 1.0 && n <= list.len() as f64 && !list.iter().any(|x| x.name == r);
+        let sc = if by_idx { list.get(n as usize - 1) } else { list.iter().find(|x| x.name.to_lowercase() == r.to_lowercase()) };
+        match sc {
+            Some(x) => Ok(x.clone()),
+            None => bail!("no scene \"{r}\": {}", if list.is_empty() { "none yet (scene <project> add <name> or from-sections)".to_string() } else { list.iter().enumerate().map(|(i, x)| format!("{} {}", i + 1, scene_name(&x.name))).collect::<Vec<_>>().join(", ") }),
+        }
+    };
+    let verb = verb.unwrap_or_default();
+    if verb.is_empty() || verb == "list" {
+        o.read_only = true;
+        let s = song(o);
+        if crate::json_out() {
+            let rows = s.session.scenes.iter().map(|sc| obj(vec![("id", J::Str(sc.id.clone())), ("name", J::Str(sc.name.clone())),
+                ("slots", arr(s.tracks.iter().filter_map(|t| scene_slot(&s, &t.id, &sc.id).map(|c| obj(vec![("track", J::Str(t.name.clone())), ("clip", J::Str(c.id.clone())), ("name", J::Str(c.name.clone()))]))).collect()))])).collect();
+            return Ok(Out::Json(arr(rows)));
+        }
+        return t(scene_list_text(&s));
+    }
+    if verb == "from-sections" {
+        let made = from_sections(o)?;
+        let s = song(o);
+        return t(format!("made {made} scene{} from the project's sections (each track's clip there, MIDI with the notes heard there)\n{}", if made == 1 { "" } else { "s" }, scene_list_text(&s)));
+    }
+    if verb == "add" {
+        let name = rest.join(" ");
+        let at = match a.str("at") { Some(v) => Some((num_of(&v, "at")? - 1.0).max(0.0) as usize), None => None };
+        let id = o.ed.add_scene(&name, at, true);
+        let s = song(o);
+        let idx = s.session.scenes.iter().position(|x| x.id == id).map_or(0, |i| i + 1);
+        return t(format!("scene {} added ({idx})", if name.is_empty() { "(no name)".into() } else { name }));
+    }
+    if verb == "rename" {
+        let (r, nm) = (rest.first().cloned().unwrap_or_default(), rest.get(1..).unwrap_or(&[]).join(" "));
+        let sc = scene_of(&song(o), &r)?;
+        o.ed.rename_scene(&sc.id, &nm);
+        return t(format!("scene {r} is {nm}"));
+    }
+    if verb == "delete" {
+        let r = rest.join(" ");
+        let sc = scene_of(&song(o), &r)?;
+        o.ed.delete_scenes(&[sc.id.clone()]);
+        return t(format!("scene {} deleted", if sc.name.is_empty() { r } else { sc.name }));
+    }
+    let r = std::iter::once(verb.clone()).chain(rest.iter().cloned()).collect::<Vec<_>>().join(" ");
+    let sg = song(o);
+    let sc = scene_of(&sg, &r)?;
+    if a.has("to-arrangement") {
+        let at = tick(&sg, &a.str("at").unwrap_or_else(|| "1".into()))?;
+        let order: Vec<&str> = sg.tracks.iter().map(|t| t.id.as_str()).collect();
+        let mut clips: Vec<&togeda_project::types::SessionClip> = sg.session.slots.values().filter_map(|id| sg.session.clips.iter().find(|c| &c.id == id)).filter(|c| c.scene == sc.id && order.contains(&c.track.as_str())).collect();
+        clips.sort_by_key(|c| order.iter().position(|x| *x == c.track).unwrap_or(0));
+        let ids: Vec<String> = clips.iter().map(|c| c.id.clone()).collect();
+        let made = o.ed.to_arrangement(&ids, at);
+        let sg = song(o);
+        return t(format!("{} at {}: {} clip{} on the timeline (what lay under them went, as Paste does)", if sc.name.is_empty() { "the scene".to_string() } else { sc.name.clone() }, bar(&sg, at), made.len(), if made.len() == 1 { "" } else { "s" }));
+    }
+    let Some(tr) = a.str("track") else { bail!("scene <project> <scene> --track <track> --clip <#clip> (or --clear), or --to-arrangement --at <bar>") };
+    let tk = find_track(&sg, &tr)?.clone();
+    if a.has("clear") {
+        let Some(c) = scene_slot(&sg, &tk.id, &sc.id).cloned() else { return t(format!("{} in {} was empty", tk.name, sc.name)) };
+        o.ed.delete_slot_clips(&[c.id], true);
+        return t(format!("{} in {} cleared", tk.name, sc.name));
+    }
+    let cref = a.str("clip").map(|c| c.trim_start_matches('#').to_string()).unwrap_or_default();
+    if cref.is_empty() { bail!("--clip <#clip>: an arrangement clip (info) or a Session clip (scene list)"); }
+    let id: Option<String> = if sg.session.clips.iter().any(|x| x.id == cref) {
+        o.ed.place_slot(&cref, &tk.id, &sc.id, true)
+    } else {
+        let c = find_clip(&sg, &cref)?.clone();
+        if let Some(there) = scene_slot(&sg, &tk.id, &sc.id) { o.ed.delete_slot_clips(&[there.id.clone()], false); }
+        let nm = if c.name.is_empty() { tk.name.clone() } else { c.name.clone() };
+        if let Some(ns) = &c.notes {
+            let a0 = c.span.o / o.ed.midi_frames_per_tick();
+            let len = length_ticks(&sg, &c);
+            let notes: Vec<togeda_project::types::Note> = ns.iter().filter(|n| n.t >= a0 && n.t < a0 + len).map(|n| togeda_project::types::Note { t: n.t - a0, ..n.clone() }).collect();
+            o.ed.add_slot_midi(&tk.id, &sc.id, len, &nm, &notes, Some(len), true)
+        } else {
+            let mut n = togeda_project::edit::NewSlotClip::audio(&tk.id, &sc.id, c.blob.as_deref().unwrap_or(""), c.span.n, &nm);
+            n.blob = c.blob.clone(); n.offset = c.span.o; n.ch = c.ch; n.gain_db = c.gain_db; n.warp = c.warp.clone(); n.wb = c.wb; n.wm = c.wm.clone();
+            o.ed.add_slot_clip(n, true)
+        }
+    };
+    let s2 = song(o);
+    let Some(id) = id.filter(|id| s2.session.clips.iter().any(|x| &x.id == id)) else { bail!("{} can't take that clip in {} (MIDI on MIDI tracks, audio on audio tracks; or it's protected)", tk.name, sc.name) };
+    if let Some(l) = a.flags.get("loop") {
+        let on = match l { None => true, Some(v) => v == "on" };
+        o.ed.set_slot_clip(&id, togeda_project::edit::SlotFields { r#loop: Some(on), ..Default::default() });
+    }
+    let s3 = song(o);
+    t(format!("{} in {}: {} #{}", tk.name, sc.name, s3.session.clips.iter().find(|x| x.id == id).map_or("", |x| x.name.as_str()), id))
+}
+
+/// Scenes from Sections (session.ts fromSections): a scene per section, each track's clip there cut to it.
+fn from_sections(o: &mut Open) -> Result<usize> {
+    let sg = song(o);
+    if sg.tracks.iter().any(|t| !t.lanes.is_empty()) { bail!("scene from-sections: tracks with takes aren't ported to the Rust CLI yet"); }
+    let end = song_end(&sg);
+    let fpt = o.ed.midi_frames_per_tick();
+    let mut made = 0;
+    let first = sg.session.scenes.len();
+    for sec in &sg.sections {
+        let (s0, e0) = (sec.start, sec.end.unwrap_or(f64::INFINITY).min(end));
+        if e0 <= s0 { continue; }
+        let at = first + made;
+        let scene = o.ed.add_scene(if sec.key == "all" { "Whole Project" } else { &sec.name }, Some(at), false);
+        made += 1;
+        for tr in &sg.tracks {
+            let mut best: Option<(&Clip, f64, f64)> = None;
+            for c in sg.clips.iter().filter(|c| c.span.t == tr.id && c.lane.as_deref().unwrap_or("").is_empty()) {
+                let (st, en) = (s0.max(c.span.s), e0.min(c.span.s + length_ticks(&sg, c)));
+                if en > st && best.map_or(true, |b| (en - st) > (b.2 - b.1)) { best = Some((c, st, en)); }
+            }
+            let Some((c, bs, be)) = best else { continue };
+            let nm = if c.name.is_empty() { tr.name.clone() } else { c.name.clone() };
+            if let Some(ns) = &c.notes {
+                if !tr.midi { continue; }
+                let (lo, hi) = (bs - c.span.s + c.span.o / fpt, be - c.span.s + c.span.o / fpt);
+                let notes: Vec<togeda_project::types::Note> = togeda_project::edit::notes_in_range(ns, c.ml, lo, hi).into_iter().map(|n| togeda_project::types::Note { t: n.t - lo + (bs - s0), ..n }).collect();
+                o.ed.add_slot_midi(&tr.id, &scene, e0 - s0, &nm, &notes, Some(e0 - s0), false);
+                continue;
+            }
+            if tr.midi { continue; }
+            let off = c.span.o + ticks_to_src(&sg, c, bs - c.span.s, c.span.o);
+            let n = ticks_to_src(&sg, c, be - bs, off).min(c.span.o + c.span.n - off);
+            if n <= 0.0 { continue; }
+            let mut sl = togeda_project::edit::NewSlotClip::audio(&tr.id, &scene, c.blob.as_deref().unwrap_or(""), n, &nm);
+            sl.blob = c.blob.clone(); sl.offset = off; sl.ch = c.ch; sl.gain_db = c.gain_db; sl.len = Some(e0 - s0); sl.warp = c.warp.clone(); sl.wb = c.wb; sl.wm = c.wm.clone();
+            o.ed.add_slot_clip(sl, false);
+        }
+    }
+    if made > 0 { o.ed.commit(); }
+    Ok(made)
 }
