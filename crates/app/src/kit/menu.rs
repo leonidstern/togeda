@@ -11,29 +11,35 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 pub enum MenuItem {
-    Item { label: SharedString, key: Option<SharedString>, checked: bool, disabled: bool, swatch: Option<u32>, act: Rc<dyn Fn(&mut Window, &mut App)> },
+    Item { label: SharedString, key: Option<SharedString>, checked: bool, disabled: bool, act: Rc<dyn Fn(&mut Window, &mut App)> },
     Divider,
     Heading(SharedString),
     Sub { label: SharedString, items: Vec<MenuItem> },
+    /// A row of color squares, no names (Leo 2026-12-01, "just colors no names"): `label` names the row for VoiceOver.
+    Colors { label: SharedString, swatches: Vec<Swatch> },
+}
+
+/// One square of a color row: its color (None: the default, drawn hollow, such as Track Color for a clip), whether
+/// it is the current one, and what picking it does.
+pub struct Swatch { pub rgb: Option<u32>, pub on: bool, pub act: Rc<dyn Fn(&mut Window, &mut App)> }
+impl Swatch {
+    pub fn new(rgb: Option<u32>, on: bool, act: impl Fn(&mut Window, &mut App) + 'static) -> Self { Swatch { rgb, on, act: Rc::new(act) } }
 }
 
 impl MenuItem {
     pub fn new(label: impl Into<SharedString>, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        MenuItem::Item { label: label.into(), key: None, checked: false, disabled: false, swatch: None, act: Rc::new(act) }
+        MenuItem::Item { label: label.into(), key: None, checked: false, disabled: false, act: Rc::new(act) }
     }
     /// A row that opens `items` beside it.
     pub fn sub(label: impl Into<SharedString>, items: Vec<MenuItem>) -> Self { MenuItem::Sub { label: label.into(), items } }
+    /// A row of color squares in the menu itself.
+    pub fn colors(label: impl Into<SharedString>, swatches: Vec<Swatch>) -> Self { MenuItem::Colors { label: label.into(), swatches } }
     pub fn key(mut self, k: impl Into<SharedString>) -> Self {
         if let MenuItem::Item { key, .. } = &mut self { *key = Some(k.into()) }
         self
     }
     pub fn checked(mut self, on: bool) -> Self {
         if let MenuItem::Item { checked, .. } = &mut self { *checked = on }
-        self
-    }
-    /// A color square before the label (Clip Color, Track Color), as 0xRRGGBB.
-    pub fn swatch(mut self, rgb: u32) -> Self {
-        if let MenuItem::Item { swatch, .. } = &mut self { *swatch = Some(rgb) }
         self
     }
     pub fn disabled(mut self, d: bool) -> Self {
@@ -94,6 +100,35 @@ impl RenderOnce for Menu {
             })
             .children(self.items.into_iter().enumerate().map(move |(i, it)| match it {
                 MenuItem::Divider => div().my(px(4.)).h(px(1.)).bg(theme::c(theme::FILL_2)).into_any_element(),
+                MenuItem::Colors { label, swatches } => div()
+                    .id(i)
+                    .role(gpui::Role::Group)
+                    .aria_label(label)
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(3.))
+                    .pl(px(28.)) // under the labels, past the check column
+                    .pr(px(8.))
+                    .py(px(4.))
+                    .children(swatches.into_iter().enumerate().map(|(k, sw)| {
+                        let close = close.clone();
+                        let act = sw.act.clone();
+                        div()
+                            .id(ElementId::NamedChild(std::sync::Arc::new(ElementId::from(i)), format!("sw-{k}").into()))
+                            .role(gpui::Role::Button)
+                            .size(px(14.))
+                            .rounded(px(theme::R1))
+                            .border_1()
+                            .when_some(sw.rgb, |d, c| d.bg(theme::c(c)).border_color(theme::c(c)))
+                            .when(sw.rgb.is_none(), |d| d.border_color(theme::c(theme::FG_3)))
+                            .when(sw.on, |d| d.border_color(theme::c(theme::WHITE)))
+                            .hover(|d| d.border_color(theme::c(theme::WHITE)))
+                            .on_click(move |_, w, cx| {
+                                act(w, cx);
+                                if let Some(f) = &close { f(w, cx) }
+                            })
+                    }))
+                    .into_any_element(),
                 MenuItem::Heading(t) => div()
                     .px(px(8.)).pt(px(4.)).pb(px(2.))
                     .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3))
@@ -127,7 +162,7 @@ impl RenderOnce for Menu {
                         ))
                         .into_any_element()
                 }
-                MenuItem::Item { label, key, checked, disabled, swatch, act } => {
+                MenuItem::Item { label, key, checked, disabled, act } => {
                     let close = close.clone();
                     let o = open.clone();
                     div()
@@ -152,7 +187,6 @@ impl RenderOnce for Menu {
                                 })
                         })
                         .child(div().w(px(12.)).child(if checked { "✓" } else { "" }))
-                        .when_some(swatch, |d, rgb| d.child(div().size(px(12.)).rounded(px(theme::R1)).bg(theme::c(rgb))))
                         .child(div().flex_1().child(label))
                         .when_some(key, |d, k| d.child(div().text_color(theme::c(theme::FG_3)).child(k)))
                         .into_any_element()
@@ -191,22 +225,27 @@ pub fn pop(items: Vec<MenuItem>, at: Point<Pixels>, window: &mut Window, cx: &mu
 }
 
 /// One line per row: `I\t<checked>\t<disabled>\t<modifier mask>\t<key equivalent>\t<label>`, `-` a divider,
-/// `H\t<label>` a heading, `S\t<label>` … `E` a submenu. Items are numbered in order, as `acts`.
+/// `H\t<label>` a heading, `S\t<label>` … `E` a submenu, `C\t<label>\t<rrggbb or ->:<on>,…` a row of color squares
+/// (one number per square). Items are numbered in order, as `acts`.
 fn flatten(items: Vec<MenuItem>, spec: &mut String, acts: &mut Vec<Rc<dyn Fn(&mut Window, &mut App)>>) {
     let clean = |s: &str| s.replace(['\t', '\n', '\r'], " "); // one line each: Swift reads \r\n as one character
     for it in items {
         match it {
             MenuItem::Divider => spec.push_str("-\n"),
             MenuItem::Heading(t) => spec.push_str(&format!("H\t{}\n", clean(&t))),
+            MenuItem::Colors { label, swatches } => {
+                let row: Vec<String> = swatches.iter().map(|w| format!("{}:{}", w.rgb.map_or("-".into(), |c| format!("{c:06x}")), w.on as u8)).collect();
+                spec.push_str(&format!("C\t{}\t{}\n", clean(&label), row.join(",")));
+                acts.extend(swatches.into_iter().map(|w| w.act));
+            }
             MenuItem::Sub { label, items } => {
                 spec.push_str(&format!("S\t{}\n", clean(&label)));
                 flatten(items, spec, acts);
                 spec.push_str("E\n");
             }
-            MenuItem::Item { label, key, checked, disabled, swatch, act } => {
+            MenuItem::Item { label, key, checked, disabled, act } => {
                 let (mods, k) = key.as_deref().map(key_equivalent).unwrap_or((0, String::new()));
-                let sw = swatch.map(|c| format!("{c:06x}")).unwrap_or_default();
-                spec.push_str(&format!("I\t{}\t{}\t{mods}\t{k}\t{}\t{sw}\n", checked as u8, disabled as u8, clean(&label)));
+                spec.push_str(&format!("I\t{}\t{}\t{mods}\t{k}\t{}\n", checked as u8, disabled as u8, clean(&label)));
                 acts.push(act);
             }
         }
@@ -248,12 +287,12 @@ mod tests {
             MenuItem::Divider,
             MenuItem::sub("Fades", vec![MenuItem::new("Fade In", |_, _| {}).key("D").checked(true)]),
             MenuItem::new("Paste", |_, _| {}).key("Cmd+V").disabled(true),
-            MenuItem::new("Orange", |_, _| {}).swatch(project::PALETTE[0]),
+            MenuItem::colors("Track Color", vec![Swatch::new(None, true, |_, _| {}), Swatch::new(Some(project::PALETTE[0]), false, |_, _| {})]),
         ];
         let (mut spec, mut acts) = (String::new(), vec![]);
         flatten(items, &mut spec, &mut acts);
-        assert_eq!(spec, "I\t0\t0\t0\t\tSplit Here\t\n-\nS\tFades\nI\t1\t0\t0\td\tFade In\t\nE\nI\t0\t1\t1048576\tv\tPaste\t\nI\t0\t0\t0\t\tOrange\tf18701\n");
-        assert_eq!(acts.len(), 4);
+        assert_eq!(spec, "I\t0\t0\t0\t\tSplit Here\n-\nS\tFades\nI\t1\t0\t0\td\tFade In\nE\nI\t0\t1\t1048576\tv\tPaste\nC\tTrack Color\t-:1,f18701:0\n");
+        assert_eq!(acts.len(), 5, "a color row takes a number per square");
         assert_eq!(key_equivalent("Option+Shift+←"), ((1 << 19) | (1 << 17), "\u{f702}".into()));
     }
 }

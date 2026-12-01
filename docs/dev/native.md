@@ -162,7 +162,7 @@ tracks. `app/timeline_sections.rs`: a click goes there, a drag moves the marker,
 double-click renames it in place (or adds one on an empty spot, named in turn, unless playing), 1 to 9 go to sections
 1 to 9, and the ruler's right-click menu adds Play from, Loop, Rename, Section Color, Lock to Time, Duplicate, Move
 Earlier/Later, Delete Section Marker and Delete Section and Its Time (`project::edit` `copy_song_range`,
-`delete_song_range`). Color submenus carry swatches (`MenuItem::swatch`; on a Mac the NSMenu item's image).
+`delete_song_range`). Clip, Track and Section Color are a row of color squares in the menu itself, no names (`MenuItem::colors`; on a Mac a view in the NSMenu, `Popup.swift` ColorRow).
 
 ## Design tokens
 

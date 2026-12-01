@@ -4,7 +4,7 @@
 //! ruler's right-click menu has the section's edits: play, loop, rename, color, Lock to Time, duplicate, move, delete.
 use super::Timeline;
 use crate::kit::field::{FieldEvent, TextField};
-use crate::kit::menu::MenuItem;
+use crate::kit::menu::{MenuItem, Swatch};
 use crate::sections::{self, Pill};
 use gpui::{prelude::*, px, Context, Entity, Window};
 use project::PPQ;
@@ -178,14 +178,15 @@ impl Timeline {
         let (s, e) = self.section_time(&id, cx).unwrap_or((m.tick / PPQ, m.tick / PPQ + 4.0 * super::BEATS_PER_BAR));
         let first = song.markers.first().is_some_and(|x| x.id == id);
         let last = song.markers.last().is_some_and(|x| x.id == id);
+        // Section Color: gray (hollow), then the palette, as squares in the menu itself.
         let mut colors = vec![{
             let id = id.clone();
-            MenuItem::new("Gray", act(Box::new(move |t, _, cx| { t.write("Section Color", cx, |e| e.set_marker(&id, None, None, Some(None))); }))).checked(m.color.is_none())
-        }, MenuItem::Divider];
-        for (i, name) in super::timeline_menu::COLOR_NAMES.iter().enumerate() {
+            Swatch::new(None, m.color.is_none(), act(Box::new(move |t, _, cx| { t.write("Section Color", cx, |e| e.set_marker(&id, None, None, Some(None))); })))
+        }];
+        for (i, rgb) in project::PALETTE.iter().enumerate() {
             let id = id.clone();
-            colors.push(MenuItem::new(*name, act(Box::new(move |t, _, cx| { t.write("Section Color", cx, |e| e.set_marker(&id, None, None, Some(Some(i as f64)))); })))
-                .checked(m.color.is_some_and(|c| c as usize == i)).swatch(project::PALETTE[i]));
+            colors.push(Swatch::new(Some(*rgb), m.color.is_some_and(|c| c as usize == i),
+                act(Box::new(move |t, _, cx| { t.write("Section Color", cx, |e| e.set_marker(&id, None, None, Some(Some(i as f64)))); }))));
         }
         let (i1, i2, i3, i4, i5, i6, i7) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
         let lock = m.time;
@@ -195,7 +196,7 @@ impl Timeline {
             MenuItem::new(format!("Loop “{}”", m.name), act(Box::new(move |t, _, cx| t.set_loop(crate::looping::Loop { on: true, s, e }, true, cx)))),
             MenuItem::Divider,
             MenuItem::new("Rename Section…", act(Box::new(move |t, w, cx| t.rename_section(&i1, w, cx)))),
-            MenuItem::sub("Section Color", colors),
+            MenuItem::colors("Section Color", colors),
             // Logic's Lock SMPTE Position: the section keeps its time when the tempo changes.
             MenuItem::new("Lock to Time", act(Box::new(move |t, _, cx| { t.write(if lock { "Unlock Section" } else { "Lock Section to Time" }, cx, |e| e.set_marker_lock(&[i2.clone()], !lock)); }))).checked(lock),
             MenuItem::new("Duplicate Section", act(Box::new(move |t, _, cx| t.duplicate_section(&i3, cx)))),
