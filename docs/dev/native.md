@@ -12,8 +12,13 @@ layer does what only AppKit can. The browser page (`web/`) is for listening and 
   `crates/engine/build.rs`. It plays the project, hosts plug-ins, stores media and uploads, as the old app did,
 - the **Swift shell**: `crates/macshell`, for the Quit question, recent projects, login launch, links, files and updates.
 
-The app's `native` feature (`crates/app/Cargo.toml`) turns on the engine and the shell (`crates/app/src/native.rs`).
+The app's `native` feature (`crates/app/Cargo.toml`) turns on the engine and the shell (`crates/app/src/app/native.rs`).
 Without it the editor connects to a running Togeda app instead.
+
+The editor's own code is in the library: `crates/app/src/main.rs` only calls `gpui_timeline::app::run()`, and
+`src/app/` holds the window (`timeline.rs`: the timeline view and its edits; `shell.rs`: the panels round it;
+`open.rs`: reading a project and `--check`; `timeline_edit.rs`: selected time, clipboard, the insert line; `run.rs`: arguments and start; `draw.rs`, `bench.rs`, `native.rs`,
+`native_menus.rs`). Tests and other binaries reach the same code through the library.
 
 ## Helper processes
 

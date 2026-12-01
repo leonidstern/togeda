@@ -68,6 +68,8 @@ follow, add one line here in the same PR.
 - **Merge only on Leo's word.** Open the PR, show the result, and wait for him
   to say "merge". Never auto-merge. When he says merge, don't hold it for CI;
   watch main afterwards and fix any red fast.
+- Until the native/GPUI migration is done (Leo 2026-12-01, "automerge all until done with native/gpui migration"):
+  a thread merges its own migration PRs once CI is green, no merge card; real choices still go to Leo.
 - **Research first for terse or new asks.** For a new feature, integration or
   a short/ambiguous request, write up options with a recommendation (and
   mockups for UI), then wait for his go before writing code.
@@ -1317,7 +1319,7 @@ follow, add one line here in the same PR.
   Togeda.app (`--dev`: Togeda Dev beside the installed one, signed with the Mac's own identity so macOS keeps its
   answers). The shell follows Apple's HIG, the editor's drawing the design system. The toolbar is the title bar
   (window buttons inside it). Plug-in windows float above the editor, hide behind other apps and hand Togeda's keys
-  back (native.rs PLUGIN_KEYS). GPUI needs gpui_platform's `font-kit` feature on a Mac, else no text draws. A Mac
+  back (app/native.rs PLUGIN_KEYS). GPUI needs gpui_platform's `font-kit` feature on a Mac, else no text draws. A Mac
   output with inputs (an interface) makes macOS ask for the microphone once: expected.
 - Qt ideas for the native editor (Leo 2026-12-01, "do recs" on the Qt page = 1-6, then "check 8 and 9 too"): an edit's
   save and engine snapshot run off the window's thread, newest only (`Timeline::run_behind`, `EditDoc::save_job`;
