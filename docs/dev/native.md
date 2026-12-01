@@ -12,8 +12,13 @@ layer does what only AppKit can. The browser page (`web/`) is for listening and 
   `crates/engine/build.rs`. It plays the project, hosts plug-ins, stores media and uploads, as the old app did,
 - the **Swift shell**: `crates/macshell`, for the Quit question, recent projects, login launch, links, files and updates.
 
-The app's `native` feature (`crates/app/Cargo.toml`) turns on the engine and the shell (`crates/app/src/native.rs`).
+The app's `native` feature (`crates/app/Cargo.toml`) turns on the engine and the shell (`crates/app/src/app/native.rs`).
 Without it the editor connects to a running Togeda app instead.
+
+The editor's own code is in the library: `crates/app/src/main.rs` only calls `gpui_timeline::app::run()`, and
+`src/app/` holds the window (`timeline.rs`: the timeline view and its edits; `shell.rs`: the panels round it;
+`open.rs`: reading a project and `--check`; `timeline_edit.rs`: selected time, clipboard, the insert line; `timeline_menu.rs`: right-click menus; `run.rs`: arguments and start; `draw.rs`, `bench.rs`, `native.rs`,
+`native_menus.rs`). Tests and other binaries reach the same code through the library.
 
 ## Helper processes
 
@@ -109,7 +114,7 @@ web's `data-info`. Positions read as bar.beat.sixteenth through the tempo map (`
 
 ## Selection and right-click menus
 
-`crates/app/src/timeline_edit.rs` is the page's selected time and insert line (`Doc::range`, `Doc::insert`; the edits
+`crates/app/src/app/timeline_edit.rs` is the page's selected time and insert line (`Doc::range`, `Doc::insert`; the edits
 in `ranges.rs` and `project::edit::clipboard`). `timeline_menu.rs` is the page's `canvasMenu`, `rulerMenu` and
 `trackMenu`: a clip, selected time, an empty lane, the ruler and a header each get our own `kit::menu::Menu` (with
 submenus), listing only what the native editor does today. Add Comment… and Ask Agent… start a comment on that place

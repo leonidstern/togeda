@@ -25,7 +25,7 @@ from `theme::sp(steps)`; raw `px(…)` only inside `kit/`. `node .github/ds-chec
 
 ## The shared doc
 
-The window (`src/main.rs`) owns one `Entity<Doc>`; the timeline and every panel read and write the same one, so there
+The window (`src/app/`, started by `src/main.rs`) owns one `Entity<Doc>`; the timeline and every panel read and write the same one, so there
 is one undo history and one selected track. `Doc` holds the timeline's `EditDoc` (`doc.edit`: the `Editor`, the file it
 saves to, versions) and the `Song` read after the last change (`doc.song`).
 
@@ -36,7 +36,7 @@ saves to, versions) and the `Song` read after the last change (`doc.song`).
   redraws at once and leaves the save and the engine's snapshot to another thread (`run_behind`: the newest of each
   only; `EditDoc::save_job`, and `flush` before the window closes); nobody else needs to save or resend. Panels that
   only draw use `cx.observe(&doc, ...)`.
-- The shell keeps the browser, Chat and device chain as cached views (`kept()` in main.rs): they are drawn again only
+- The shell keeps the browser, Chat and device chain as cached views (`kept()` in src/app/shell.rs): they are drawn again only
   when they or something they read notifies, so a panel must `cx.observe` every entity it draws from.
 - Selected clips are `doc.selected_clips` (`edit::Selection`: the ids in order plus a shared set); the timeline writes
   it, `DocEvent::ClipsSelected` says it changed.
@@ -49,7 +49,7 @@ saves to, versions) and the `Song` read after the last change (`doc.song`).
 
 ## Mounting
 
-`Shell` in `src/main.rs` lays out a real project: the browser (280 px) on the left, the timeline with the device chain
+`Shell` in `src/app/shell.rs` lays out a real project: the browser (280 px) on the left, the timeline with the device chain
 under it in the middle, Comments and History (300 px; Chat, Notes, Versions, Undo in one row) on the right. A made-up
 project (`synthetic:`, `--bench`) shows the timeline alone. The timeline paints into whatever box it gets and reads
 its canvas's place for the mouse (`Timeline::area`), so panels can move around it. Each panel is built from the doc:

@@ -1,13 +1,13 @@
 //! The timeline's selection of time and insert line (M4 of the native parity audit; web main.tsx `st.range`, `mark`):
 //! a drag on an empty lane or below a clip's name bar selects time on the tracks it crosses (the clips it touches are
 //! selected with it), a click there leaves the insert line, Shift extends either. Cut, Copy, Paste, Duplicate, Nudge,
-//! Delete Time and Insert Silence act on them (gpui_timeline::ranges does the edits). Play starts at the selected
+//! Delete Time and Insert Silence act on them (crate::ranges does the edits). Play starts at the selected
 //! time, else the insert line, else the playhead, until the playhead is moved by hand (Leo 2026-11-03, picks 1 and 2).
-use crate::{Timeline, RULER_H, TRACK_H};
+use super::{Timeline, RULER_H, TRACK_H};
 use gpui::{Context, Entity};
-use gpui_timeline::edit;
-use gpui_timeline::panels::Doc;
-use gpui_timeline::ranges::{self, Clipboard, Insert, TimeRange};
+use crate::edit;
+use crate::panels::Doc;
+use crate::ranges::{self, Clipboard, Insert, TimeRange};
 use project::PPQ;
 
 /// A press that may become selected time: where it began (beats, track row, pointer) and whether it moved yet.

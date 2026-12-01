@@ -2,13 +2,13 @@
 //! `trackMenu`): on a clip, inside selected time, on an empty lane, on the ruler and on a track's header. Each lists
 //! what can be done there now, in Pro Tools' order, and ends with Add Comment… and Ask Agent… on that place.
 //! Comments go to the Chat's box (`Doc::compose`); an ask starts with @Claude, as in a browser.
-use crate::{Timeline, HEADER_W, RULER_H, TRACK_H};
+use super::{Timeline, HEADER_W, RULER_H, TRACK_H};
 use gpui::{AnyElement, App, Context, Pixels, Point, WeakEntity, Window, anchored, deferred, div, prelude::*};
-use gpui_timeline::commands::key_label;
-use gpui_timeline::edit;
-use gpui_timeline::kit::menu::{Menu, MenuItem};
-use gpui_timeline::panels::state::Draft;
-use gpui_timeline::timefmt;
+use crate::commands::key_label;
+use crate::edit;
+use crate::kit::menu::{Menu, MenuItem};
+use crate::panels::state::Draft;
+use crate::timefmt;
 use project::PPQ;
 use serde_json::json;
 
