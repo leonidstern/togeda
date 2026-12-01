@@ -60,7 +60,14 @@ pub fn open(p: &Path) -> Result<Opened> {
 /// Where each arrangement clip's audio starts inside its file, in beats of the project tempo.
 pub fn offsets_of(song: &Song) -> HashMap<String, f64> {
     let beat_frames = song.rate * 60.0 / song.bpm;
-    song.clips.iter().filter(|c| c.span.o != 0.0).map(|c| (c.id.clone(), c.span.o / beat_frames)).collect()
+    let mut out: HashMap<String, f64> = song.clips.iter().filter(|c| c.span.o != 0.0).map(|c| (c.id.clone(), c.span.o / beat_frames)).collect();
+    // A comp piece plays its take from where the piece starts (drawn under its own key: project::comp_key).
+    for t in song.tracks.iter().filter(|t| !t.lanes.is_empty()) {
+        for (c, s, _) in project::edit::Editor::comp_pieces(song, t, None) {
+            out.insert(project::comp_key(&c.id, s), (c.span.o + project::edit::ticks_to_src(song, c, s - c.span.s, c.span.o)) / beat_frames);
+        }
+    }
+    out
 }
 
 /// The ESN1 snapshot of a project as it stands: the timeline view through the adapter, then what the full reader
@@ -97,6 +104,10 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
             c.length_ticks = Some(c.span.n / fpt);
         }
     }
+    // Takes play through the comp, at the model's own ticks (the timeline's beats are rounded).
+    input.comps = song.tracks.iter().filter(|t| !t.lanes.is_empty()).flat_map(|t| {
+        project::edit::Editor::comp_pieces(song, t, None).into_iter().map(|(c, s, e)| snapshot::input::CompIn { track: t.id.clone(), clip: c.id.clone(), s, e })
+    }).collect();
     patch(&mut input);
     snapshot::build(&input)
 }
@@ -163,6 +174,8 @@ pub struct Live {
     pub interface_pairs: Arc<std::sync::atomic::AtomicU32>,
     /// The app's plug-ins (its scan, asked for once connected; it sends the list again as a scan finds more).
     pub plugins: Arc<Mutex<PluginList>>,
+    /// What the Audio menu and Settings show of the app (output, dropouts, plug-ins, MIDI, Hardware Interface).
+    pub audio: Arc<Mutex<crate::audio::AudioStatus>>,
     /// The app's media store and the runtime its connection lives on (files dropped in are imported through it).
     pub media: Arc<Media>,
     pub handle: tokio::runtime::Handle,
@@ -219,7 +232,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     let unknown_files: Vec<String> = wanted.iter().filter(|h| !frames.contains_key(**h)).map(|h| h.to_string()).collect();
 
     client.song_open(&op.id, &op.song.name).await?;
-    let (rate, _) = client.native_on(&op.id, Some(buffer), false).await?;
+    let (rate, out) = client.native_on(&op.id, Some(buffer), false).await?;
     let rate = rate as u32;
 
     let built = build_snapshot(&op.song, &op.tl, rate, &frames);
@@ -228,10 +241,17 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     let errors = Arc::new(Mutex::new(vec![]));
     let mut rx = client.events();
     let interface_pairs = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let audio = Arc::new(Mutex::new(crate::audio::AudioStatus::default()));
+    {
+        // `nativeOn`'s answer came before this reader: its output starts the menu.
+        let mut a = audio.lock().unwrap();
+        if let Some(out) = &out { a.take(&ServerMsg::NativeOut { out: out.clone() }); }
+    }
     let plugins = Arc::new(Mutex::new(PluginList::default()));
-    let (m2, e2, p2, pl2) = (meters.clone(), errors.clone(), interface_pairs.clone(), plugins.clone());
+    let (m2, e2, p2, a2, pl2) = (meters.clone(), errors.clone(), interface_pairs.clone(), audio.clone(), plugins.clone());
     tokio::spawn(async move {
         while let Ok(msg) = rx.recv().await {
+            a2.lock().unwrap().take(&msg);
             match msg {
                 ServerMsg::NativeState { peaks, .. } => *m2.lock().unwrap() = peaks,
                 ServerMsg::Error { code, message, .. } => e2.lock().unwrap().push(format!("{code:?}: {message:?}")),
@@ -248,7 +268,9 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     });
     client.song(&built.bytes, &built.sources, &BTreeMap::new(), &[])?;
     let _ = client.send(&applink::msg::ClientMsg::HwStatus); // an older app without hardware just doesn't answer
+    // The plug-ins found and the MIDI controllers, for the Audio menu and Settings.
     let _ = client.send(&applink::msg::ClientMsg::Plugins);
+    let _ = client.send(&applink::msg::ClientMsg::MidiOn);
     Ok(Live {
         client,
         rate,
@@ -263,6 +285,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         errors,
         interface_pairs,
         plugins,
+        audio,
         media: Arc::new(media),
         handle: tokio::runtime::Handle::current(),
     })
@@ -314,6 +337,30 @@ impl Live {
     pub fn stop(&self) -> Result<()> {
         Ok(self.client.stop()?)
     }
+    /// Buffer Size in Native (64 to 2048): the app reopens the output; its answer (or a refusal) lands in `audio`.
+    pub fn set_buffer(self: &Arc<Self>, frames: u32) {
+        crate::audio::save_buffer(frames);
+        let me = self.clone();
+        self.handle.spawn(async move {
+            match me.client.native_buffer(frames).await {
+                Ok(out) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
+                Err(e) => me.errors.lock().unwrap().push(format!("Buffer Size {frames}: {e}")),
+            }
+        });
+    }
+    /// Plug-ins: look for new ones (the list follows as each format is done).
+    pub fn rescan(&self) { let _ = self.client.send(&applink::msg::ClientMsg::Scan); }
+    /// A MIDI controller used (`input`) or given feedback, or not.
+    pub fn midi_set(&self, port: &str, input: bool, on: bool) {
+        let _ = self.client.send(&applink::msg::ClientMsg::MidiSet { port: port.into(), dir: if input { "in" } else { "out" }.into(), on });
+    }
+    /// The Hardware Interface outboard gear plays through ("" automatic); the app answers with its state.
+    pub fn hw_pick(&self, id: &str) {
+        let _ = self.client.send(&applink::msg::ClientMsg::HwPick { id: id.into() });
+        let _ = self.client.send(&applink::msg::ClientMsg::HwStatus);
+    }
+    /// A copy of what the Audio menu shows.
+    pub fn audio(&self) -> crate::audio::AudioStatus { self.audio.lock().unwrap().clone() }
     /// The Main meter (the last peak the app sent; 0 when nothing came yet).
     pub fn main_peak(&self) -> f64 {
         self.meters.lock().unwrap().last().copied().unwrap_or(0.0)

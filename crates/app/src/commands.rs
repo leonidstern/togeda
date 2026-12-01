@@ -42,6 +42,8 @@ actions!(
         /// Option+Shift+. and ,: the picture's next and previous cut mark.
         NextCut,
         PreviousCut,
+        /// The info bar's Audio: the Audio menu (Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI), or closes it.
+        ShowAudio,
     ]
 );
 

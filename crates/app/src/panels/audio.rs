@@ -1,0 +1,164 @@
+//! The Audio menu (web ui/Audio.tsx, Native's NativeBody; Leo 2026-11-09 picks 1-3): opened from Audio in the info
+//! bar. Buffer Size at the Mac's output (64 to 2048, kept per Mac), the output latency it makes, the dropouts heard
+//! while playing and why, the output device, a warning for a slow (Bluetooth) output; then Plug-ins (how many found,
+//! Rescan), the Hardware Interface outboard gear plays through, and the MIDI controllers (Use, Feedback). Short
+//! settings text (Leo 2026-11-10): numbers and settings, a line only where something needs doing.
+use crate::audio::{self, AudioStatus, BUFFER_SIZES, HIGH_LATENCY_MS};
+use crate::kit::{theme, Checkbox, Push, Seg, Select};
+use crate::session::Live;
+use gpui::{App, Context, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, SharedString, Window, div, prelude::*, px};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AudioEvent { Close }
+
+/// How the menu reaches the app's connection (the window's; None until it connected, or with --no-app).
+pub type LiveOf = Rc<dyn Fn(&App) -> Option<Arc<Live>>>;
+
+pub const WIDTH: f32 = 340.0;
+
+pub struct AudioMenu {
+    live: LiveOf,
+    status: AudioStatus,
+    focus: FocusHandle,
+}
+
+impl EventEmitter<AudioEvent> for AudioMenu {}
+
+impl AudioMenu {
+    pub fn new(live: LiveOf, cx: &mut Context<Self>) -> Self {
+        let status = live(cx).map(|l| l.audio()).unwrap_or_default();
+        // The app's answers land in the connection's status: look at it a few times a second while the menu is open.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            let alive = this.update(cx, |m, cx| {
+                let now = (m.live)(cx).map(|l| l.audio()).unwrap_or_default();
+                if now.stamp != m.status.stamp || now.out != m.status.out { m.status = now; cx.notify(); }
+            });
+            if alive.is_err() { break; }
+        }).detach();
+        AudioMenu { live, status, focus: cx.focus_handle() }
+    }
+    pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
+    fn with_live(&self, cx: &App, f: impl FnOnce(&Arc<Live>)) {
+        if let Some(l) = (self.live)(cx) { f(&l); }
+    }
+}
+
+fn section(title: &'static str) -> gpui::Div {
+    div().flex().flex_col().gap(theme::sp(1.5)).pt(theme::sp(2.5)).border_t_1().border_color(theme::ca(theme::WHITE, 0.1))
+        .child(div().font_weight(FontWeight::MEDIUM).text_size(px(theme::T_BASE)).child(title))
+}
+fn line(s: impl Into<SharedString>) -> gpui::Div { div().text_color(theme::c(theme::FG_2)).child(s.into()) }
+fn warn(s: impl Into<SharedString>) -> gpui::Div { div().text_color(theme::c(theme::WARNING)).child(s.into()) }
+/// A label in grey and its value, one row of the status list.
+fn pair(k: &'static str, v: impl IntoElement) -> gpui::Div {
+    div().flex().gap(theme::sp(3.)).child(div().w(theme::sp(24.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(div().flex_1().min_w_0().child(v))
+}
+
+impl Render for AudioMenu {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let st = &self.status;
+        let view = cx.entity().downgrade();
+        let mut body = div().flex().flex_col().gap(theme::sp(2.5));
+        match &st.out {
+            None => {
+                body = body.child(line(if (self.live)(cx).is_some() { "Starting the output…" } else { "Audio starts with the Togeda app." }));
+            }
+            Some(out) => {
+                let sizes: Vec<u32> = BUFFER_SIZES.iter().copied().filter(|&n| n as i64 >= out.min && n as i64 <= out.max).collect();
+                let mut seg = Seg::new("audio-buffer", out.buffer.to_string()).fill();
+                for n in &sizes { seg = seg.item(n.to_string(), n.to_string()); }
+                let v = view.clone();
+                let seg = seg.on_change(move |s: &SharedString, _, cx| {
+                    let Ok(n) = s.parse::<u32>() else { return };
+                    v.update(cx, |m, cx| m.with_live(cx, |l| l.set_buffer(n))).ok();
+                });
+                let total = audio::output_ms(out);
+                body = body
+                    .child(div().flex().flex_col().gap(theme::sp(1.5))
+                        .child(div().flex().items_center().gap(theme::sp(2.))
+                            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child("Buffer Size"))
+                            .child(div().text_color(theme::c(theme::FG_2)).child(format!("{} samples · {:.1} ms", out.buffer, audio::buffer_ms(out)))))
+                        .child(seg)
+                        .when(out.min > BUFFER_SIZES[0] as i64, |d| d.child(line(format!("{} can't go below {}.",
+                            if out.device.is_empty() { "This output" } else { out.device.as_str() }, out.min)))))
+                    .child(div().flex().flex_col().gap(theme::sp(1.))
+                        .child(pair("Output latency", div().flex().flex_wrap().gap(theme::sp(1.)).child(format!("{total:.1} ms"))
+                            .child(div().text_color(theme::c(theme::FG_3)).child(format!("({:.1} buffer + {:.1} device)", audio::buffer_ms(out), out.device_ms)))))
+                        .child(pair("Dropouts", div().flex().gap(theme::sp(2.)).child(audio::drops_line(st))
+                            .when(st.drop_total() > 0, |d| d.child(Push::new("audio-drops-clear", "Clear").text().small()
+                                .on_click(cx.listener(|m, _, _, cx| {
+                                    m.with_live(cx, |l| l.audio.lock().unwrap().clear_drops());
+                                    m.status.clear_drops();
+                                    cx.notify();
+                                }))))))
+                        .child(pair("Output device", format!("{}{}", if out.device.is_empty() { String::new() } else { format!("{} · ", out.device) }, audio::khz(out.rate)))))
+                    .children(audio::drop_kinds(st).into_iter().map(line))
+                    .when(total > HIGH_LATENCY_MS, |d| d.child(warn("Slow output, likely Bluetooth: use wired headphones or your interface.")));
+            }
+        }
+        // Plug-ins: how many the app found, Rescan.
+        let live = (self.live)(cx).is_some();
+        body = body.child(section("Plug-ins").child(div().flex().items_center().gap(theme::sp(2.))
+            .child(div().flex_1().text_color(theme::c(theme::FG_2)).child(if !live { "The plug-in host isn't running.".to_string() }
+                else if st.scanning { format!("{} found, looking for more", st.plugins) } else { format!("{} found", st.plugins) }))
+            .when(live, |d| d.child(Push::new("audio-rescan", "Rescan").small().on_click(cx.listener(|m, _, _, cx| m.with_live(cx, |l| l.rescan())))))));
+        // The Hardware Interface (only an app with outboard gear answers).
+        if let Some(hw) = &st.hardware {
+            let mut sel = Select::new("audio-hardware", hw.picked.clone()).width(WIDTH - 32.);
+            for (id, label) in audio::hardware_options(hw) { sel = sel.option(id, label); }
+            let v = view.clone();
+            let sel = sel.on_change(move |id: &SharedString, _, cx| {
+                let id = id.to_string();
+                v.update(cx, |m, cx| m.with_live(cx, |l| l.hw_pick(&id))).ok();
+            });
+            let words = audio::hardware_line(hw);
+            body = body.child(section("Hardware Interface").child(sel)
+                .child(if hw.error.is_some() { warn(words) } else { line(words) }));
+        }
+        // MIDI controllers: Use takes its knobs and buttons, Feedback lights its LEDs and moves its motor faders.
+        let ctl = st.controllers();
+        let mut midi = section("MIDI Controllers");
+        if !live { midi = midi.child(line("They work once the Togeda app is running.")); }
+        else if ctl.is_empty() { midi = midi.child(line("None connected.")); }
+        else {
+            for (i, (name, inp, out)) in ctl.into_iter().enumerate() {
+                let err = inp.and_then(|p| p.error.clone()).or_else(|| out.and_then(|p| p.error.clone()));
+                let mut row = div().flex().items_center().gap(theme::sp(3.))
+                    .child(div().flex_1().min_w_0().child(name.clone()).when_some(err, |d, e| d.child(warn(e))));
+                if let Some(p) = inp {
+                    let (v, n) = (view.clone(), name.clone());
+                    row = row.child(Checkbox::new(("midi-use", i), "Use", p.on).on_toggle(move |on, _, cx| { v.update(cx, |m, cx| m.with_live(cx, |l| l.midi_set(&n, true, on))).ok(); }));
+                }
+                if let Some(p) = out {
+                    let (v, n) = (view.clone(), name.clone());
+                    row = row.child(Checkbox::new(("midi-feedback", i), "Feedback", p.on).on_toggle(move |on, _, cx| { v.update(cx, |m, cx| m.with_live(cx, |l| l.midi_set(&n, false, on))).ok(); }));
+                }
+                midi = midi.child(row);
+            }
+        }
+        body = body.child(midi);
+
+        div()
+            .id("audio-menu")
+            .role(gpui::Role::Dialog)
+            .aria_label("Audio")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(AudioEvent::Close) }))
+            .w(px(WIDTH))
+            .max_h(theme::sp(140.))
+            .overflow_y_scroll()
+            .p(theme::sp(3.5))
+            .rounded(px(theme::R2))
+            .bg(theme::c(theme::FLOAT))
+            .border_1()
+            .border_color(theme::ca(theme::WHITE, 0.08))
+            .shadow(theme::shadow_pop())
+            .text_size(px(theme::T_SM))
+            .text_color(theme::c(theme::FG))
+            .child(body)
+    }
+}
