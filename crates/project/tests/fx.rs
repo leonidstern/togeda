@@ -163,3 +163,92 @@ fn a_knob_drag_is_one_undo_step() {
     ed.undo();
     assert_eq!(track(&ed, VOX).fx[2].params.get("gain"), None, "one undo takes the whole drag back");
 }
+
+// ---------- presets and macro values (edit/presets.rs) ----------
+use togeda_project::edit::presets::{preset_of, same_preset};
+
+const SH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+#[test]
+fn a_rack_preset_loads_as_a_new_rack_with_its_macros_in_one_step() {
+    let mut ed = open(1);
+    let r = "68ITZswU-DBlgqaw";
+    ed.map_macro(KICK, r, 5, "9@comp", "attack", 0.4, true);
+    ed.set_macro_name(KICK, r, 5, Some("Tone"));
+    let body = preset_of(&track(&ed, KICK), &format!("rack:{r}")).unwrap();
+    assert_eq!(body.slots.len(), 2);
+    assert_eq!(body.rack.as_ref().unwrap().macros[5].maps[0].slot, 1, "mappings name plug-ins by their place");
+    // The JSON is the web's body (peer.rs reads it back from a project's `preset`).
+    let j = serde_json::to_value(&body).unwrap();
+    assert!(j["rack"]["showMacros"].is_boolean() && j["slots"][0]["look"].is_object());
+    let before = keys(&ed, VOX);
+    let pref = serde_json::json!({"id": "p1", "name": "Punch", "by": "u1", "base": body});
+    let unit = ed.tx("Load Preset Punch", |e| e.place_preset(VOX, &body, 1, None, Some(&pref))).unwrap();
+    let t = track(&ed, VOX);
+    assert_eq!(t.fx.len(), before.len() + 2);
+    assert!(unit.starts_with("rack:"));
+    let rack = t.racks.iter().find(|x| format!("rack:{}", x.id) == unit).unwrap();
+    assert_eq!(rack.macros[5].name.as_deref(), Some("Tone"));
+    let m = &rack.macros[5].maps;
+    assert_eq!(m.len(), 1);
+    let new_comp = t.fx.iter().find(|s| s.key == m[0].slot).unwrap();
+    assert_eq!((new_comp.rack.as_deref(), new_comp.plugin.as_str()), (Some(rack.id.as_str()), body.slots[1].plugin.as_str()));
+    assert_eq!(rack.preset.as_ref().unwrap()["name"], "Punch");
+    // it landed between the first and second plug-in
+    assert_eq!(t.fx[0].key, "51eq");
+    assert!(t.fx[1].rack.is_some() && t.fx[2].rack.is_some() && t.fx[3].key == "51comp");
+    ed.undo();
+    assert_eq!(keys(&ed, VOX), before);
+    assert!(track(&ed, VOX).racks.is_empty());
+}
+
+#[test]
+fn a_plugin_preset_replaces_a_slot_and_the_same_plugin_keeps_its_key() {
+    let mut ed = open(1);
+    let mut body = preset_of(&track(&ed, VOX), "51comp").unwrap();
+    body.slots[0].sh = Some(SH.into());
+    body.slots[0].params.insert("attack".into(), 0.25);
+    // A different plug-in's preset swaps the slot (new key) and keeps its place.
+    let mut other = body.clone();
+    other.slots[0].plugin = "AU:other".into();
+    let k = ed.tx("Load", |e| e.place_preset(VOX, &other, 1, Some("51comp"), None)).unwrap();
+    assert_eq!(keys(&ed, VOX).len(), 3);
+    assert_eq!(keys(&ed, VOX)[1], k);
+    // The comp's own plug-in replaces it with a new key (nothing to take over in place)...
+    let again = ed.tx("Load", |e| e.place_preset(VOX, &body, 1, Some(&k), None)).unwrap();
+    assert_ne!(again, k);
+    // ...and the same plug-in with settings goes in place.
+    let k2 = ed.tx("Load", |e| e.place_preset(VOX, &body, 1, Some(&again), None)).unwrap();
+    assert_eq!(k2, again, "same plug-in: same key");
+    let s = track(&ed, VOX).fx.into_iter().find(|s| s.key == k2).unwrap();
+    assert_eq!((s.state_hash.as_deref(), s.params.get("attack")), (Some(SH), Some(&0.25)));
+}
+
+#[test]
+fn changed_ignores_values_the_project_never_touched() {
+    let ed = open(1);
+    let t = track(&ed, KICK);
+    let now = preset_of(&t, "rack:68ITZswU-DBlgqaw").unwrap();
+    let mut saved = now.clone();
+    assert!(same_preset(&now, &saved));
+    saved.slots[0].params.insert("never".into(), 0.5);
+    assert!(same_preset(&now, &saved));
+    saved.rack.as_mut().unwrap().macros[0].v = 0.9;
+    assert!(!same_preset(&now, &saved));
+}
+
+#[test]
+fn turning_a_macro_moves_what_it_maps_in_one_undo_step() {
+    let mut ed = open(1);
+    let r = "68ITZswU-DBlgqaw";
+    ed.map_macro(KICK, r, 5, "9@comp", "attack", 0.4, true);
+    ed.map_macro(KICK, r, 5, "9@eq", "gain", 0.1, true);
+    ed.tx("Turn Macro 6", |e| e.set_macro_value(KICK, r, 5, 0.75));
+    let t = track(&ed, KICK);
+    assert_eq!(t.racks[0].macros[5].v, 0.75);
+    let p = |k: &str, id: &str| t.fx.iter().find(|s| s.key == k).unwrap().params.get(id).copied();
+    assert_eq!((p("9@comp", "attack"), p("9@eq", "gain")), (Some(0.75), Some(0.75)));
+    ed.undo();
+    let t = track(&ed, KICK);
+    assert_eq!(t.racks[0].macros[5].v, 0.4);
+}

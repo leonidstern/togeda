@@ -16,11 +16,11 @@ pub struct RackFields {
     pub show_macros: Option<bool>, pub show_devices: Option<bool>, pub macro_count: Option<i64>,
 }
 
-const MACROS: i64 = 8;
+pub(crate) const MACROS: i64 = 8;
 
 impl Editor {
     /// The track's data map, with an older project's one-value chain moved to slot maps first (model.ts fxNode).
-    fn fx_node(&self, track: &str) -> Option<LoroMap> {
+    pub(crate) fn fx_node(&self, track: &str) -> Option<LoroMap> {
         let d = self.data(self.node(track)?);
         if let Some(LoroValue::List(legacy)) = getv(&d, "fx") {
             for (i, s) in legacy.iter().enumerate() {
@@ -36,23 +36,23 @@ impl Editor {
         }
         Some(d)
     }
-    fn fx_map(d: &LoroMap, key: &str) -> Option<LoroMap> {
+    pub(crate) fn fx_map(d: &LoroMap, key: &str) -> Option<LoroMap> {
         match d.get(&format!("fx:{key}")) {
             Some(ValueOrContainer::Container(Container::Map(m))) if !truthy(getv(&m, "deleted")) => Some(m),
             _ => None,
         }
     }
-    fn rack_map(d: &LoroMap, id: &str) -> Option<LoroMap> {
+    pub(crate) fn rack_map(d: &LoroMap, id: &str) -> Option<LoroMap> {
         match d.get(&format!("rack:{id}")) {
             Some(ValueOrContainer::Container(Container::Map(m))) if !truthy(getv(&m, "deleted")) => Some(m),
             _ => None,
         }
     }
     /// The chain as the reader gives it (play order, a rack's slots together).
-    fn chain(d: &LoroMap) -> Vec<FxSlot> { read_fx(&d.get_deep_value()) }
-    fn gone(&mut self) -> LoroValue { let at = self.now(); lobj(vec![("by", LoroValue::from(self.user.as_str())), ("at", lnum(at))]) }
+    pub(crate) fn chain(d: &LoroMap) -> Vec<FxSlot> { read_fx(&d.get_deep_value()) }
+    pub(crate) fn gone(&mut self) -> LoroValue { let at = self.now(); lobj(vec![("by", LoroValue::from(self.user.as_str())), ("at", lnum(at))]) }
     /// Puts the chain in this order: positions 0, 1, 2 … (only changed ones are written).
-    fn order_fx(d: &LoroMap, keys: &[String]) {
+    pub(crate) fn order_fx(d: &LoroMap, keys: &[String]) {
         for (i, key) in keys.iter().enumerate() {
             if let Some(m) = Self::fx_map(d, key) {
                 if getv(&m, "pos") != Some(LoroValue::I64(i as i64)) && getv(&m, "pos") != Some(LoroValue::Double(i as f64)) {

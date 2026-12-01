@@ -110,7 +110,15 @@ fn demo_doc(folder: PathBuf) -> anyhow::Result<Doc> {
         }
         ed.set_fx_bypass(t, "c", true);
         ed.set_fx_folded(t, "d", true);
-        if let Some(r) = ed.group_fx(t, &["e".into(), "f".into()]) { ed.set_rack(t, &r, project::edit::RackFields { name: Some("Space".into()), ..Default::default() }); }
+        if let Some(r) = ed.group_fx(t, &["e".into(), "f".into()]) {
+            ed.set_rack(t, &r, project::edit::RackFields { name: Some("Space".into()), ..Default::default() });
+            // Two macros in use: Wet turns the delay's mix, Tone the EQ's gain.
+            ed.set_fx_param(t, "e", "wet", 0.35, true);
+            ed.set_fx_param(t, "f", "gain", 0.5, true);
+            ed.map_macro(t, &r, 0, "e", "wet", 0.35, true);
+            ed.map_macro(t, &r, 1, "f", "gain", 0.5, true);
+            ed.set_macro_name(t, &r, 1, Some("Tone"));
+        }
         d.changed_quiet();
         d.selected_track = Some(t.clone());
     }

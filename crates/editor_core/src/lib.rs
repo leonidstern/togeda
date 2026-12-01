@@ -19,6 +19,7 @@ pub mod fixture;
 pub mod import;
 pub mod lock;
 pub mod prefs;
+pub mod presets;
 pub mod ranges;
 pub mod ruler;
 pub mod record;

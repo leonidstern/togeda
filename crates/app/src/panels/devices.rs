@@ -19,6 +19,7 @@ use gpui::{
 use project::edit::{NewFx, RackFields};
 use project::types::{FxSlot, Track};
 use editor_core::chains;
+use super::presets::PresetUi;
 
 pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
 const CARD_W: f32 = 196.0; // ds-ok: a device card, as the web's 3 knob columns
@@ -180,14 +181,14 @@ impl Render for DragGhost {
 }
 
 pub struct DevicePanel {
-    doc: Entity<Doc>,
+    pub(super) doc: Entity<Doc>,
     lib: Option<Entity<Library>>,
     focus: FocusHandle,
     /// Picked cards (units), on the selected track.
-    sel: Vec<String>,
+    pub(super) sel: Vec<String>,
     sel_track: Option<String>,
     /// The ··· menu: which unit, where (window px).
-    menu: Option<(String, (f32, f32))>,
+    pub(super) menu: Option<(String, (f32, f32))>,
     pick: Option<Pick>,
     search: Entity<TextField>,
     query: String,
@@ -201,13 +202,16 @@ pub struct DevicePanel {
     /// Plug-ins whose parameters were asked of the app (track, key), and the knob being turned.
     asked: std::collections::BTreeSet<(String, String)>,
     knob: Option<KnobDrag>,
+    /// Presets and rack macros (panels/presets.rs).
+    pub(super) presets: PresetUi,
     _subs: Vec<Subscription>,
 }
 
 impl DevicePanel {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| { let mut f = TextField::new("Search plug-ins", cx); f.lead = Some("⌕".into()); f });
-        let subs = vec![
+        let presets = PresetUi::new(cx);
+        let mut subs = vec![
             cx.observe(&doc, |this, doc, cx| {
                 // Another track: its own selection, no picker left open.
                 let t = doc.read(cx).selected_track.clone();
@@ -226,8 +230,9 @@ impl DevicePanel {
                 cx.notify();
             }),
         ];
+        subs.push(presets.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), knob: None, _subs: subs }
+        DevicePanel { doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), knob: None, presets, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -355,7 +360,7 @@ impl DevicePanel {
         foot_text(on && pp.asleep.contains(&k), if on { latency } else { 0.0 }, pp.load.get(&k).copied().filter(|_| on), count)
     }
 
-    fn track(&self, cx: &gpui::App) -> Option<Track> {
+    pub(super) fn track(&self, cx: &gpui::App) -> Option<Track> {
         let d = self.doc.read(cx);
         let id = d.selected_track.as_ref()?;
         d.song.tracks.iter().chain(d.song.returns.iter()).chain(d.song.main.iter()).find(|t| &t.id == id).cloned()
@@ -365,7 +370,7 @@ impl DevicePanel {
         let Some(lib) = &self.lib else { return vec![] };
         offered(&lib.read(cx).plugins, &self.query, midi).into_iter().cloned().collect()
     }
-    fn write(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut project::edit::Editor, &str)) {
+    pub(super) fn write(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut project::edit::Editor, &str)) {
         let Some(t) = self.track(cx) else { return };
         self.doc.update(cx, |d, cx| d.write(name, cx, |e| f(e, &t.id)));
     }
@@ -563,6 +568,7 @@ impl DevicePanel {
             let (this, u) = (this.clone(), vec![unit.to_string()]);
             v.push(MenuItem::new("Ungroup Plug-ins", move |_, cx| { let _ = this.update(cx, |p, cx| { p.menu = None; p.ungroup(u.clone(), cx) }); }).key("Cmd+Shift+G"));
         }
+        if let Card::Slot { key, .. } = &card { v.extend(self.slot_preset_items(&t, key, cx)); }
         v.push(MenuItem::Divider);
         let label = match &card { Card::Rack { name, .. } => format!("Delete {name} and Its Plug-ins"), _ if several => format!("Delete {} Plug-ins", units.len()), c => format!("Delete {}", c.name()) };
         let (this2, u) = (this.clone(), units);
@@ -745,16 +751,16 @@ fn line(label: &str, value: String) -> impl IntoElement {
 }
 
 impl Render for DevicePanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let track = self.track(cx);
         let base = div()
             .id("devices")
             .key_context("Devices")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
-            .on_mouse_move(cx.listener(|p, ev: &gpui::MouseMoveEvent, _, cx| p.knob_move(ev, cx)))
-            .on_mouse_up(MouseButton::Left, cx.listener(|p, _, _, cx| p.knob_end(cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _, _, cx| p.knob_end(cx)))
+            .on_mouse_move(cx.listener(|p, ev: &gpui::MouseMoveEvent, _, cx| { p.knob_move(ev, cx); p.macro_drag_move(ev, cx) }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.macro_drag_end(cx) }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.macro_drag_end(cx) }))
             .flex()
             .gap(theme::sp(1.))
             .h(px(HEIGHT))
@@ -825,6 +831,7 @@ impl Render for DevicePanel {
                         .flex().flex_col().flex_none().w(px(CARD_W)).h_full().rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
                         .border_1().border_color(if picked { theme::c(theme::ACCENT) } else { theme::c(theme::EDGE) })
                         .child(self.title(&tid, c, picked, cx))
+                        .child(self.preset_line(&t, id, cx))
                         .children(naming.map(|f| div().p(theme::sp(1.)).child(f)))
                         .child(div().flex().flex_col().gap(theme::sp(0.5)).p(theme::sp(2.)).when(!on, |d| d.opacity(0.55)).children(
                             inner.iter().map(|(k, n, son)| {
@@ -838,6 +845,7 @@ impl Render for DevicePanel {
                                     .child(div().flex_1().min_w_0().child(n.clone()))
                             }),
                         ))
+                        .child(self.macros_block(&t, id, cx))
                         .into_any_element()
                 }
             };
@@ -869,6 +877,7 @@ impl Render for DevicePanel {
             .children(row)
             .child(match picker { Some(p) => p, None => add.into_any_element() })
             .children(menu)
+            .children(self.preset_overlay(&t, window, cx))
             .into_any_element()
     }
 }
