@@ -13,6 +13,10 @@
 #include <string>
 #include <vector>
 
+#ifdef __APPLE__
+#include <CommonCrypto/CommonDigest.h>
+#endif
+
 namespace daw::media {
 
 // ---------- SHA-256 (CD-76) ----------
@@ -25,11 +29,15 @@ public:
     static std::string hex(const std::array<uint8_t, 32>& digest);
 
 private:
+#ifdef __APPLE__
+    CC_SHA256_CTX cc_;  // CommonCrypto does the work on a Mac
+#else
     void block(const uint8_t* p);
     uint32_t h_[8];
     uint8_t buf_[64];
     size_t used_ = 0;
     uint64_t total_ = 0;
+#endif
 };
 
 // ---------- Byte sources ----------
