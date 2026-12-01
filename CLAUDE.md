@@ -102,6 +102,9 @@ follow, add one line here in the same PR.
   optimize.yml stay on GitHub. Workflow steps stay portable (no apt-get
   without a check, `shasum -a 256`, no `stat -c` / `base64 -w0`) and a native
   build's cache key names `runner.os` (docs/dev/setup.md).
+  Five runner copies there (Leo 2026-12-01, "run 5", "do recs"): `mac-studio-1..5`, five jobs side by side; a
+  job's database and ports come from `.github/runner/slot.sh` (per copy, never fixed), and the long manual jobs
+  (GPUI bench, GPUI editor on a Mac) ask for `togeda-mac-heavy`, which only copy 1 carries.
 - **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
   keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests and
   the 43 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)

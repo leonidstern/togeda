@@ -12,7 +12,8 @@ permissions:
 
 jobs:
   editor:
-    runs-on: ${{ vars.CI_RUNNER || 'macos-14' }}
+    # The heavy label: one runner copy on the Mac Studio, so this never holds up pull requests (install-mac.sh).
+    runs-on: ${{ vars.CI_RUNNER && format('{0}-heavy', vars.CI_RUNNER) || 'macos-14' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
