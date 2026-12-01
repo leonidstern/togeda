@@ -83,6 +83,12 @@ int main() {
             s.set("other", "1");
             check(fileHas("tok-1"), "and a save keeps it in the file");
         }
+        {
+            AppState s(file, store);
+            check(s.remove("sb-ref-auth-token") && !fileHas("tok-1"), "signing out clears the file even when the store refuses");
+            s.set("other", "0");
+        }
+        { AppState s(file); s.set("sb-ref-auth-token", "tok-1"); }
         refuse = false;
         {
             AppState s(file, store);
@@ -93,6 +99,13 @@ int main() {
         {
             AppState s(file, store);
             check(s.get("sb-ref-auth-token") && *s.get("sb-ref-auth-token") == "tok-1", "the session comes back from the store");
+        }
+        {
+            // A stale string in the file never replaces what the store holds.
+            vault["sb-ref-auth-token"] = "tok-2";
+            { AppState plain(file); plain.set("sb-ref-auth-token", "tok-old"); }
+            AppState s(file, store);
+            check(*s.get("sb-ref-auth-token") == "tok-2" && vault["sb-ref-auth-token"] == "tok-2", "the store's session wins over a stale file");
         }
     }
     fs::remove_all(dir);
