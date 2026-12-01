@@ -35,6 +35,8 @@ pub(super) struct Shell {
     in_session: bool,
     /// The piano roll: it takes the device chain's place while a MIDI clip is selected.
     roll: Option<Entity<RollView>>,
+    /// The info bar along the window's bottom edge.
+    info: Entity<crate::info::InfoBar>,
 }
 
 impl Shell {
@@ -47,7 +49,8 @@ impl Shell {
         });
         let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
         timeline.update(cx, |t, _| t.in_shell = true);
-        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll }
+        let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
+        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, info }
     }
     /// Tab: the Session View in the timeline's place, and back.
     fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -65,6 +68,7 @@ impl Shell {
         }
         let view = self.session.clone().unwrap();
         self.in_session = !self.in_session;
+        crate::info::session(cx, self.in_session);
         let f = if self.in_session { view.read(cx).focus_handle().clone() } else { self.timeline.read(cx).focus.clone() };
         window.focus(&f, cx);
         cx.notify();
@@ -74,7 +78,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some((browser, devices, side)) = self.panels.clone() else {
-            return div().size_full().child(self.timeline.clone());
+            return div().size_full().flex().flex_col().child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone());
         };
         // The timeline isn't drawn while the Session View shows: feed the mix its transport and meters from here.
         let main: gpui::AnyView = match (&self.session, self.in_session) {
@@ -99,8 +103,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| this.timeline.update(cx, |t, cx| t.undo(false, cx))))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| this.timeline.update(cx, |t, cx| t.undo(true, cx))))
             .flex()
+            .flex_col()
             .bg(theme::c(theme::PAGE))
-            .child(
+            .child(div().flex_1().min_h_0().flex().child(
                 // The sidebar runs the window's height, as Finder's and Mail's: its top strip, level with the toolbar,
                 // holds the window buttons and moves the window.
                 div()
@@ -135,7 +140,8 @@ impl Render for Shell {
                         None => div().flex_none().h(px(crate::panels::devices::HEIGHT)).child(devices.cached(kept())),
                     }),
             )
-            .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side.cached(kept())))
+            .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side.cached(kept()))))
+            .child(self.info.clone())
     }
 }
 

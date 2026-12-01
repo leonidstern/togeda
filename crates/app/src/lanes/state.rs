@@ -172,6 +172,29 @@ impl Lanes {
         changed
     }
 
+    /// The info bar's words for the lane under the pointer (canvas coordinates): a point, the line, or None where the
+    /// clips speak for themselves.
+    pub fn words(&self, env: &Env, x: f32, y: f32) -> Option<String> {
+        if !self.show { return None; }
+        let (ax, ay) = Self::rel(env, x, y);
+        let ti = env.geo.row_at(ay).filter(|&r| r < env.tl.tracks.len()).filter(|_| ax >= 0.0)?;
+        let (node, target) = self.lane_of(env, ti)?;
+        let pts = ops::points(env.song, &node, &target);
+        let name = super::values::name(&target);
+        match hit(&env.geo, ti, pts, &target, ops::static_value(env.song, &node, &target), ax, ay) {
+            LaneHit::Point(id) => {
+                let p = pts.iter().find(|p| p.id == id)?;
+                let at = env.song.tempo.as_ref().map(|m| crate::timefmt::pos(m, p.tick)).unwrap_or_default();
+                Some(format!("{name} point {} at {at}: drag to move it · Shift-click adds it to the selection · double-click or Option-click deletes it", super::values::fmt(&target, p.v)))
+            }
+            LaneHit::Line { tick } => {
+                let v = if pts.is_empty() { ops::static_value(env.song, &node, &target) } else { value_at(pts, &target, tick) };
+                Some(format!("{name} line at {}: click to add a point · drag up or down to move this stretch", super::values::fmt(&target, v)))
+            }
+            LaneHit::Empty { .. } => None,
+        }
+    }
+
     /// The edit a held drag would write at the pointer's place now: what `up` writes and what the frame shows.
     fn plan_of(d: &Drag, song: &Song) -> LaneEdit {
         let pts = ops::points(song, &d.node, &d.target);

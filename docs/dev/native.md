@@ -105,6 +105,13 @@ past that, the curve the samples play (Lanczos-windowed sinc, as canvas.ts `samp
 Deep in, a clip can be millions of pixels wide: the painter draws only its part near the screen and places what's
 inside it from beats in f64.
 
+## The info bar
+
+`crates/app/src/info.rs` is the web's info bar (InfoBar.tsx, info.ts): an `Info` global holds the words, and the bar,
+its own view, redraws only when they change. The timeline writes what the pointer is over (`Over`, `words`) and the
+drag in progress (`drag_words`) on each pointer move; a control gets words with `info::tip(element, words)`, the
+web's `data-info`. Positions read as bar.beat.sixteenth through the tempo map (`crates/app/src/timefmt.rs`).
+
 ## Design tokens
 
 `design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into
@@ -124,6 +131,22 @@ projects, golden dumps, edit, merge and undo results; [crates/fixtures/README.md
 CI runs the `editor` job when `crates/**`, `tooling/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or
 `design/tokens.json` change. It tests every default member but the app, and the app's library on a Mac only (GPUI
 needs system libraries on Linux).
+
+## Measuring
+
+Three benches print one line per measure, so a change is timed before and after on the same Mac:
+
+- `crates/app/macos/launch-bench.sh --app "<Togeda Dev.app>" --label before` launches a built bundle five times and
+  gives the time to the first window, engine ready and project open, the memory after 10 s idle, the size and the
+  linked libraries. It uses its own data folder and port (`DAW_BRIDGE_PORT`, 47875 unless set), so the installed
+  Togeda is left alone; without a window server it prints what needs no window. The shell also writes launch marks
+  ("shell launch", "first window", and `mac::mark(name)` from the editor) to the log, subsystem `app.togeda.shell`,
+  category `launch`, and as Points of Interest signposts for Instruments.
+- `bridge/tools/picture-bench.sh` times the picture path through `togeda-picture` (docs/dev/agents.md).
+- `player_bench` (engine build) times the mix, bounce, meters and encoders with a hash of each output;
+  `engine/tests/bench/best.sh` takes the best of 7 runs and `tools.sh` the wall time and md5 of each offline tool.
+- `round2_bench` (engine build: `snap`, `swap`, `stems`, `warp`, `stream`, `decode`, `lanes`) and
+  `native-edit-bench 100 50 10 16` (bridge build: edits while playing, CPU per thread, a hash of the output).
 
 ## Chores
 

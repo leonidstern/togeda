@@ -22,6 +22,7 @@
 #include <functional>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <cstdio>
@@ -44,6 +45,8 @@ std::string str(const json& j, const char* k, const std::string& d = "") { retur
 double smooth(double x) { return x * x * (3 - 2 * x); }
 double clamp01(double x) { return std::clamp(x, 0.0, 1.0); }
 const CGBitmapInfo kBGRA = CGBitmapInfo(kCGImageAlphaPremultipliedFirst) | kCGBitmapByteOrder32Little;
+// How long to wait before asking the encoder again whether it takes more (ShareVideo.mm kEncoderWait).
+const NSTimeInterval kEncoderWait = 0.0005;
 
 // A frame's length: exact for 23.976, 29.97 and 59.94.
 CMTime frameLength(double fps) {
@@ -614,6 +617,10 @@ struct Built {
     AVMutableComposition* comp = nil;
     AVMutableVideoComposition* vc = nil;
     bool any = false;  // a shot in it (else every frame is black)
+    // The one image generator for stills from it (shotsAt), made at the first: a generator per still set its
+    // decoders up again each time.
+    AVAssetImageGenerator* gen = nil;
+    double genW = 0;
 };
 
 std::string build(const CutPlan& p, double W, double H, Built& b) {
@@ -693,15 +700,18 @@ std::string build(const CutPlan& p, double W, double H, Built& b) {
 }
 
 // The shots' frame at `t` (nil: black), at most `maxW` wide.
-CGImageRef shotsAt(const Built& b, double t, double maxW) {
+CGImageRef shotsAt(Built& b, double t, double maxW) {
     if (!b.any) return nullptr;
-    AVAssetImageGenerator* g = [AVAssetImageGenerator assetImageGeneratorWithAsset:b.comp];
-    g.videoComposition = b.vc;
-    g.maximumSize = CGSizeMake(maxW, maxW);
-    g.requestedTimeToleranceBefore = kCMTimeZero;
-    g.requestedTimeToleranceAfter = kCMTimeZero;
+    if (!b.gen || b.genW != maxW) {
+        b.gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:b.comp];
+        b.gen.videoComposition = b.vc;
+        b.gen.maximumSize = CGSizeMake(maxW, maxW);
+        b.gen.requestedTimeToleranceBefore = kCMTimeZero;
+        b.gen.requestedTimeToleranceAfter = kCMTimeZero;
+        b.genW = maxW;
+    }
     NSError* e = nil;
-    return [g copyCGImageAtTime:T(t) actualTime:nil error:&e];
+    return [b.gen copyCGImageAtTime:T(t) actualTime:nil error:&e];
 }
 
 bool saveJpeg(CGImageRef img, const std::string& path) {
@@ -723,7 +733,7 @@ bool saveJpeg(CGContextRef g, const std::string& path) {
 }
 
 // The whole frame at `t` (shots and layers) into a new W×H context.
-CGContextRef frameAt(const Built& b, const CutPlan& p, double t, double W, double H) {
+CGContextRef frameAt(Built& b, const CutPlan& p, double t, double W, double H) {
     CGContextRef g = canvas(size_t(W), size_t(H), true);
     if (CGImageRef img = shotsAt(b, t, std::max(W, H))) CGContextDrawImage(g, CGRectMake(0, 0, W, H), img), CGImageRelease(img);
     drawLayers(g, p, t, W, H);
@@ -752,7 +762,8 @@ CIContext* gpu() {
     static CIContext* c = [] {
         id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
         NSDictionary* o = @{kCIContextWorkingColorSpace : CFBridgingRelease(CGColorSpaceCreateWithName(kCGColorSpaceSRGB)),
-                            kCIContextWorkingFormat : @(kCIFormatRGBAh), kCIContextCacheIntermediates : @NO};
+                            kCIContextWorkingFormat : @(kCIFormatRGBAh), kCIContextCacheIntermediates : @NO,
+                            kCIContextName : @"TogedaPicture"};  // its name in Core Image's debug output (CI_PRINT_TREE)
         return dev ? [CIContext contextWithMTLDevice:dev options:o] : [CIContext contextWithOptions:o];
     }();
     return c;
@@ -1026,7 +1037,8 @@ void shotsFrames(const Built& b, const CutPlan& p, const std::vector<double>& ts
         AVAssetReaderVideoCompositionOutput* ro = [AVAssetReaderVideoCompositionOutput
             assetReaderVideoCompositionOutputWithVideoTracks:[b.comp tracksWithMediaType:AVMediaTypeVideo]
                                                videoSettings:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
-                                                               (id)kCVPixelBufferIOSurfacePropertiesKey : @{}}];
+                                                               (id)kCVPixelBufferIOSurfacePropertiesKey : @{},
+                                                               (id)kCVPixelBufferMetalCompatibilityKey : @YES}];
         ro.videoComposition = b.vc;
         ro.alwaysCopiesSampleData = NO;
         const double from = std::max(0.0, lo - 2 * fd);
@@ -1268,12 +1280,14 @@ std::string cutLuma(const CutPlan& p, const std::vector<double>& at, std::vector
         std::string err = build(p, W, H, b);
         if (!err.empty()) return err;
         for (double t : at) {
+            @autoreleasepool {
             CGContextRef g = canvas(size_t(W), size_t(H), true);
             if (CGImageRef img = shotsAt(b, t, W)) CGContextDrawImage(g, CGRectMake(0, 0, W, H), img), CGImageRelease(img);
             shots.push_back(meanLuma(g));
             drawLayers(g, p, t, W, H);
             frame.push_back(meanLuma(g));
             CGContextRelease(g);
+            }
         }
         return "";
     }
@@ -1318,12 +1332,14 @@ std::string makeProxy(const std::string& src, const std::string& dst, int width)
         [wr startSessionAtSourceTime:kCMTimeZero];
         bool ok = true;
         for (;;) {
-            while (!in.readyForMoreMediaData) [NSThread sleepForTimeInterval:0.002];
-            CMSampleBufferRef sb = [out copyNextSampleBuffer];
-            if (!sb) break;
-            ok = [in appendSampleBuffer:sb];
-            CFRelease(sb);
-            if (!ok) break;
+            @autoreleasepool {
+                while (!in.readyForMoreMediaData) [NSThread sleepForTimeInterval:kEncoderWait];
+                CMSampleBufferRef sb = [out copyNextSampleBuffer];
+                if (!sb) break;
+                ok = [in appendSampleBuffer:sb];
+                CFRelease(sb);
+                if (!ok) break;
+            }
         }
         [in markAsFinished];
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
@@ -1363,7 +1379,11 @@ std::string cutRender(const CutPlan& p, const std::vector<CutSegment>& segs, con
             if (b.any) {
                 r = [AVAssetReader assetReaderWithAsset:b.comp error:&e];
                 ro = [AVAssetReaderVideoCompositionOutput assetReaderVideoCompositionOutputWithVideoTracks:[b.comp tracksWithMediaType:AVMediaTypeVideo]
-                                                                                             videoSettings:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)}];
+                                                                                             videoSettings:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+                                                                                                             // On an IOSurface the GPU can use as a texture: Core Image reads the frame where it
+                                                                                                             // is instead of uploading a copy of it each frame.
+                                                                                                             (id)kCVPixelBufferIOSurfacePropertiesKey : @{},
+                                                                                                             (id)kCVPixelBufferMetalCompatibilityKey : @YES}];
                 ro.videoComposition = b.vc;
                 ro.alwaysCopiesSampleData = NO;
                 r.timeRange = CMTimeRangeMake(T(double(first) * fd), T(double(count) * fd));
@@ -1404,7 +1424,7 @@ std::string cutRender(const CutPlan& p, const std::vector<CutSegment>& segs, con
                         CFRelease(next);
                         next = [ro copyNextSampleBuffer];
                     }
-                    while (!in.readyForMoreMediaData) [NSThread sleepForTimeInterval:0.002];
+                    while (!in.readyForMoreMediaData) [NSThread sleepForTimeInterval:kEncoderWait];
                     CVPixelBufferRef px = nullptr;
                     if (CVPixelBufferPoolCreatePixelBuffer(nullptr, ad.pixelBufferPool, &px) != kCVReturnSuccess || !px) {
                         failed = "the Mac ran out of video memory";
@@ -1663,7 +1683,9 @@ struct CutLive::Impl {
     CutPlan plan;
     bool hasPlan = false;
     std::string shotsKey;  // the shots as text: the composition is built again only when they change
-    int W = 0, H = 0;      // the size the composition is drawn at
+    int W = 0, H = 0;      // the size frames are given at
+    int bW = 0, bH = 0;    // the size the composition is drawn at (0: to build); behind W×H while the size is changing
+    double sizedAt = 0;    // when W×H last changed (host seconds)
     Built built;
     AVPlayer* player = nil;
     AVPlayerItem* item = nil;
@@ -1678,17 +1700,34 @@ struct CutLive::Impl {
     CVPixelBufferPoolRef bgraPool = nullptr;  // for a ycc frame: drawn in BGRA first
     int late = 0, asked = 0;
     GpuLayers kept;  // the layers' drawings on the GPU, rasterized once
+    // The frame given last, with its time and which shots' frame it drew: asked again for the same (stopped, or a
+    // display faster than the clock moves) it is given again, nothing is composited.
+    CVPixelBufferRef last = nullptr;
+    double lastT = 0;
+    uint64_t shotsGen = 0, lastGen = 0;  // counts the shots' frames taken or dropped
 
     void dropShots() {
         if (shots) CVPixelBufferRelease(shots);
         shots = nullptr;
         shotsAt = -1;
+        ++shotsGen;
+    }
+    void dropLast() {
+        if (last) CVPixelBufferRelease(last);
+        last = nullptr;
+    }
+    // `px` (+1, the caller's) is also kept as the frame given last.
+    CVPixelBufferRef given(CVPixelBufferRef px, double t) {
+        dropLast();
+        if (px) last = CVPixelBufferRetain(px), lastT = t, lastGen = shotsGen;
+        return px;
     }
     void dropPools() {
         if (pool) CVPixelBufferPoolRelease(pool);
         if (bgraPool) CVPixelBufferPoolRelease(bgraPool);
         pool = bgraPool = nullptr;
         poolW = poolH = 0;
+        dropLast();  // another size or format: drawn again
     }
     ~Impl() {
         [player pause];
@@ -1712,12 +1751,13 @@ struct CutLive::Impl {
         [player pause];
         player = nil, item = nil, out = nil;
         built = Built{};
-        if (const std::string err = build(plan, W, H, built); !err.empty()) return err;
+        if (const std::string err = build(plan, bW, bH, built); !err.empty()) return err;
         if (!built.any) return "";
         item = [AVPlayerItem playerItemWithAsset:built.comp];
         item.videoComposition = built.vc;
         out = [[AVPlayerItemVideoOutput alloc] initWithPixelBufferAttributes:@{
-            (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA), (id)kCVPixelBufferIOSurfacePropertiesKey : @{}}];
+            (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA), (id)kCVPixelBufferIOSurfacePropertiesKey : @{},
+            (id)kCVPixelBufferMetalCompatibilityKey : @YES}];
         [item addOutput:out];
         player = [AVPlayer playerWithPlayerItem:item];
         player.muted = YES;  // the engine plays the sound
@@ -1840,10 +1880,11 @@ std::string CutLive::setPlan(const std::string& json) {
     d_->plan = std::move(p);
     d_->hasPlan = true;
     d_->kept.clear();  // kept by layer index: a new plan draws them again
+    d_->dropLast();
     d_->late = d_->asked = 0;
     if (same) return "";
     d_->shotsKey = key;
-    d_->W = 0;  // built at the next frame's size
+    d_->bW = 0;  // built at the next frame's size
     return "";
 }
 
@@ -1888,10 +1929,19 @@ void* CutLive::frame(double t, bool playing, int w, int h, bool ycc) {
     const double cw = cpu ? 1920 : 3840, ch = cpu ? 1080 : 2160;
     const double k = std::min({double(w) / d.plan.w, double(h) / d.plan.h, cw / d.plan.w, ch / d.plan.h});
     const int W = std::max(2, int(std::lround(d.plan.w * k / 2)) * 2), H = std::max(2, int(std::lround(d.plan.h * k / 2)) * 2);
+    const double now = CACurrentMediaTime();
     if (W != d.W || H != d.H) {
         d.W = W, d.H = H;
         d.dropPools();
         d.kept.clear();
+        d.sizedAt = now;
+    }
+    // The shots' composition and player at this size: at once for new shots, but after a change of size only when
+    // it has held a quarter second. A window being dragged asks for a new size every frame, and a new composition,
+    // player and decoders for each took far longer than a frame; meanwhile the shots' frames at the size before
+    // are scaled as they are drawn.
+    if (d.bW == 0 || ((d.bW != W || d.bH != H) && now - d.sizedAt >= 0.25)) {
+        d.bW = W, d.bH = H;
         if (!d.rebuild().empty()) d.player = nil, d.out = nil;  // drawn without shots: the layers still show
     }
     if (d.poolW != W || d.poolH != H || d.poolYcc != ycc) {
@@ -1903,22 +1953,27 @@ void* CutLive::frame(double t, bool playing, int w, int h, bool ycc) {
     @autoreleasepool {
         d.follow(t, playing);
     }
-    // A plain picture with nothing on it, already the size asked for: the decoded frame itself, no copy.
-    if (d.plan.layers.empty() && !ycc && d.shots && int(CVPixelBufferGetWidth(d.shots)) == W && int(CVPixelBufferGetHeight(d.shots)) == H &&
+    // A plain picture with nothing on it, already the size asked for: the decoded frame itself, no copy. (Not for a
+    // cut list between its titles: a decoded frame and a composited one may differ a shade in color, which would
+    // show as a step where a title starts.)
+    if (!ycc && d.shots && d.plan.layers.empty() && int(CVPixelBufferGetWidth(d.shots)) == W && int(CVPixelBufferGetHeight(d.shots)) == H &&
         CVPixelBufferGetPixelFormatType(d.shots) == kCVPixelFormatType_32BGRA)
         return CVPixelBufferRetain(d.shots);
-    if (!cpu) return d.drawGpu(t, d.pool);
+    // The same time and the same shots' frame as the frame given last (the plan, the size and the format too, or it
+    // was dropped): that frame again. A frame is only its plan at `t` over the shots' frame.
+    if (d.last && t == d.lastT && d.shotsGen == d.lastGen) return CVPixelBufferRetain(d.last);
+    if (!cpu) return d.given(d.drawGpu(t, d.pool), t);
     CVPixelBufferRef bgra = d.draw(t, d.bgraPool);
-    if (!ycc || !bgra) return bgra;
+    if (!ycc || !bgra) return d.given(bgra, t);
     if (!d.xfer && VTPixelTransferSessionCreate(nullptr, &d.xfer) != noErr) d.xfer = nullptr;
     CVPixelBufferRef yuv = nullptr;
     if (d.xfer && d.pool && CVPixelBufferPoolCreatePixelBuffer(nullptr, d.pool, &yuv) == kCVReturnSuccess && yuv &&
         VTPixelTransferSessionTransferImage(d.xfer, bgra, yuv) == noErr) {
         CVPixelBufferRelease(bgra);
-        return yuv;
+        return d.given(yuv, t);
     }
     if (yuv) CVPixelBufferRelease(yuv);
-    return bgra;  // the converter failed: BGRA it is
+    return d.given(bgra, t);  // the converter failed: BGRA it is
 }
 
 bool CutLive::shownAt(double t) const {

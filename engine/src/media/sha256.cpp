@@ -5,8 +5,14 @@
 
 #include "daw/media.h"
 
+#if defined(__x86_64__) && !defined(__APPLE__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#define DAW_SHA_NI 1
+#endif
+
 namespace daw::media {
 
+#ifndef __APPLE__
 namespace {
 
 constexpr uint32_t K[64] = {
@@ -21,13 +27,94 @@ constexpr uint32_t K[64] = {
 
 inline uint32_t rotr(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
 
-}  // namespace
+void scalarBlocks(uint32_t* hs, const uint8_t* p, size_t n);
 
+#ifdef DAW_SHA_NI
+// SHA-NI rounds: state kept as ABEF / CDGH, four rounds per step.
+__attribute__((target("sha,sse4.1,ssse3"))) void shaNiBlocks(uint32_t* hs, const uint8_t* p,
+                                                              size_t n) {
+    const __m128i swap = _mm_set_epi64x(0x0c0d0e0f08090a0bLL, 0x0405060700010203LL);
+    __m128i t = _mm_loadu_si128(reinterpret_cast<const __m128i*>(hs));
+    __m128i s1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(hs + 4));
+    t = _mm_shuffle_epi32(t, 0xB1);
+    s1 = _mm_shuffle_epi32(s1, 0x1B);
+    __m128i s0 = _mm_alignr_epi8(t, s1, 8);
+    s1 = _mm_blend_epi16(s1, t, 0xF0);
+    for (; n; --n, p += 64) {
+        const __m128i save0 = s0, save1 = s1;
+        __m128i m[4];
+        for (int i = 0; i < 4; ++i)
+            m[i] = _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + 16 * i)),
+                                    swap);
+        for (int i = 0; i < 16; ++i) {
+            if (i >= 4) {
+                // w[i] from w[i-4..i-1]: msg1 + the middle words, then msg2.
+                __m128i w = _mm_sha256msg1_epu32(m[i & 3], m[(i + 1) & 3]);
+                w = _mm_add_epi32(w, _mm_alignr_epi8(m[(i + 3) & 3], m[(i + 2) & 3], 4));
+                m[i & 3] = _mm_sha256msg2_epu32(w, m[(i + 3) & 3]);
+            }
+            __m128i msg = _mm_add_epi32(
+                m[i & 3], _mm_loadu_si128(reinterpret_cast<const __m128i*>(K + 4 * i)));
+            s1 = _mm_sha256rnds2_epu32(s1, s0, msg);
+            msg = _mm_shuffle_epi32(msg, 0x0E);
+            s0 = _mm_sha256rnds2_epu32(s0, s1, msg);
+        }
+        s0 = _mm_add_epi32(s0, save0);
+        s1 = _mm_add_epi32(s1, save1);
+    }
+    t = _mm_shuffle_epi32(s0, 0x1B);
+    s1 = _mm_shuffle_epi32(s1, 0xB1);
+    s0 = _mm_blend_epi16(t, s1, 0xF0);
+    s1 = _mm_alignr_epi8(s1, t, 8);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(hs), s0);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(hs + 4), s1);
+}
+
+// Chosen once, on first use.
+const bool haveShaNi = [] {
+    __builtin_cpu_init();
+    return __builtin_cpu_supports("sha") && __builtin_cpu_supports("sse4.1") &&
+           __builtin_cpu_supports("ssse3");
+}();
+#endif
+
+void compress(uint32_t* hs, const uint8_t* p, size_t n) {
+#ifdef DAW_SHA_NI
+    if (haveShaNi) return shaNiBlocks(hs, p, n);
+#endif
+    scalarBlocks(hs, p, n);
+}
+
+}  // namespace
+#endif  // !__APPLE__
+
+#ifdef __APPLE__
+Sha256::Sha256() { CC_SHA256_Init(&cc_); }
+
+void Sha256::update(const void* data, size_t size) {
+    auto p = static_cast<const uint8_t*>(data);
+    // CC_SHA256_Update takes a 32-bit length: feed in chunks under 4 GB.
+    while (size) {
+        const size_t n = std::min<size_t>(size, size_t(1) << 30);
+        CC_SHA256_Update(&cc_, p, CC_LONG(n));
+        p += n;
+        size -= n;
+    }
+}
+
+std::array<uint8_t, 32> Sha256::finish() {
+    std::array<uint8_t, 32> out;
+    CC_SHA256_Final(out.data(), &cc_);
+    return out;
+}
+#else
 Sha256::Sha256()
     : h_{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
          0x5be0cd19} {}
 
-void Sha256::block(const uint8_t* p) {
+namespace {
+
+void scalarBlock(uint32_t* h_, const uint8_t* p) {
     uint32_t w[64];
     for (int i = 0; i < 16; ++i)
         w[i] = uint32_t(p[i * 4]) << 24 | uint32_t(p[i * 4 + 1]) << 16 |
@@ -61,6 +148,14 @@ void Sha256::block(const uint8_t* p) {
     h_[7] += h;
 }
 
+void scalarBlocks(uint32_t* hs, const uint8_t* p, size_t n) {
+    for (; n; --n, p += 64) scalarBlock(hs, p);
+}
+
+}  // namespace
+
+void Sha256::block(const uint8_t* p) { compress(h_, p, 1); }
+
 void Sha256::update(const void* data, size_t size) {
     auto p = static_cast<const uint8_t*>(data);
     total_ += size;
@@ -74,7 +169,11 @@ void Sha256::update(const void* data, size_t size) {
         block(buf_);
         used_ = 0;
     }
-    for (; size >= 64; p += 64, size -= 64) block(p);
+    if (size >= 64) {
+        compress(h_, p, size / 64);
+        p += size & ~size_t(63);
+        size &= 63;
+    }
     std::memcpy(buf_, p, size);
     used_ = size;
 }
@@ -93,6 +192,8 @@ std::array<uint8_t, 32> Sha256::finish() {
         for (int j = 0; j < 4; ++j) out[i * 4 + j] = uint8_t(h_[i] >> (24 - 8 * j));
     return out;
 }
+
+#endif  // __APPLE__
 
 std::string Sha256::hex(const std::array<uint8_t, 32>& digest) {
     static const char* d = "0123456789abcdef";

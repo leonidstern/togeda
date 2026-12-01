@@ -116,6 +116,7 @@ pub fn run() -> anyhow::Result<()> {
             },
             move |window, cx| {
                 kit::init(cx);
+                crate::info::Info::init(cx);
                 commands::init(cx);
                 #[cfg(feature = "native")]
                 native_menus::set_editor_menus(cx, std::sync::Arc::new(commands::menus));
