@@ -61,10 +61,17 @@ impl Timeline {
         let Some(l) = self.live() else { return };
         let end = l.beat_of_frame(l.transport().pos) * PPQ;
         if self.want_playing { self.toggle_play(); }
-        let played = l.midi.lock().unwrap().end_take();
+        let (played, dropped) = { let mut m = l.midi.lock().unwrap(); let p = m.end_take(); (p, m.take_dropped()) };
         let evs: Vec<(f64, Vec<u8>)> = played.into_iter().filter_map(|p| Some((l.beat_of_frame(p.pos?) * PPQ, p.d))).collect();
         let last = evs.iter().map(|e| e.0).fold(end, f64::max);
-        self.put_midi_take(&r.track, midi::to_take(&evs, last), "Record MIDI", cx);
+        let had_notes = !evs.is_empty();
+        let put = self.put_midi_take(&r.track, midi::to_take(&evs, last), "Record MIDI", cx);
+        // What was played is still in the ring, so a take the track wouldn't take (gone, protected) isn't lost.
+        if !put && had_notes {
+            self.status("Couldn't put the MIDI take on the track. It is kept: select a MIDI track and use Capture MIDI.");
+        } else if put && dropped > 0 {
+            self.status(format!("Recorded MIDI, but the take was too long: {dropped} messages at its end were left out."));
+        }
     }
 
     /// Capture MIDI (Live's, Logic's Capture as Recording): the last phrase played on the MIDI track, kept without

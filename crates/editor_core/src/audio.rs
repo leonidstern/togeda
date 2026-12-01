@@ -39,6 +39,8 @@ pub enum Calibration { #[default] Idle, Running, Failed(String) }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioStatus {
     pub calibration: Calibration,
+    /// An audio take is starting, recording or being saved (set by the editor): Calibrate waits.
+    pub recording: bool,
     pub out: Option<NativeOutInfo>,
     /// Dropouts heard while playing since the project opened (or Clear): the Mac's overloads, plug-ins late, disk.
     pub drops: [u64; 3],
