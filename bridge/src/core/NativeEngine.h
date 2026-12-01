@@ -38,6 +38,7 @@
 #include <utility>
 #include <vector>
 
+#include "daw/rt.h"
 #include "Chain.h"
 #include "Hardware.h"
 #include "Util.h"
@@ -125,7 +126,7 @@ public:
 
     // Audio thread: `frames` of stereo at kRate into l and r (overwritten);
     // `host`: the host clock when the first of them goes out.
-    void render(float* l, float* r, int frames, uint64_t host = 0);
+    void render(float* l, float* r, int frames, uint64_t host = 0) DAW_NONBLOCKING;  // the output's thread
     // The output's host clock ticks per second (NativeOut::hostRate). Before play.
     void setHostRate(double perSecond) { hostPerFrame_ = perSecond / kRate; }
 
@@ -332,6 +333,9 @@ private:
     };
     std::atomic<Song*> pending_{nullptr};
     Song* current_ = nullptr;  // audio thread
+    // What plays before the first song: made with the engine, not on the audio thread's first block (a function's
+    // static would be, under a guard; the real-time check found it, C++ upgrades pick 1).
+    const daw::Snapshot empty_{};
     Song* replaced_ = nullptr;  // audio thread: the song before the last edit, retired after one more block
     static constexpr int kRetired = 16;
     std::atomic<Song*> retired_[kRetired] = {};

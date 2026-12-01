@@ -108,7 +108,7 @@ void WarpStreams::collect() {
     });
 }
 
-int WarpStreams::fetch(int slot, int64_t from, int n, float* l, float* r, int& first, int64_t& fadeFrom) const {
+int WarpStreams::fetch(int slot, int64_t from, int n, float* l, float* r, int& first, int64_t& fadeFrom) const DAW_NONBLOCKING {
     if (slot < 0 || slot >= kSlots || n <= 0) return 0;
     const Slot& s = slots_[slot];
     const uint64_t g = s.gen.load(std::memory_order_acquire);

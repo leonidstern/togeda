@@ -67,7 +67,7 @@ public:
     // Audio thread: the frames of [from, from + n) the stream holds, written
     // at l/r + first; returns how many (0 for none). fadeFrom: the stream's
     // first frame (fade in from the fallback after it).
-    int fetch(int slot, int64_t from, int n, float* l, float* r, int& first, int64_t& fadeFrom) const;
+    int fetch(int slot, int64_t from, int n, float* l, float* r, int& first, int64_t& fadeFrom) const DAW_NONBLOCKING;
 
     // Worker `index` of `workers`: a block for each of its slots (slot %
     // workers == index) that needs one. Returns 2 when it rendered, 1 when

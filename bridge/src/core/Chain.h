@@ -1,6 +1,8 @@
 // One track's plug-in chain and its audio stream. Blocks arrive from the
-// connection's I/O thread and are processed in order on the chain's own
-// thread; the slot list is swapped in from the main thread under a lock.
+// connection's I/O thread (or the native engine's link thread, an export)
+// through a ring the chain's own thread reads without a lock, and are
+// processed in order there; the slot list is swapped in from the main thread
+// under a lock.
 #pragma once
 
 #include <algorithm>
@@ -18,6 +20,7 @@
 #include <vector>
 
 #include "Host.h"
+#include "daw/rt.h"
 #include "Protocol.h"
 #include "Spectrum.h"
 
@@ -101,6 +104,9 @@ struct Slot {
 class Chain final : public CycleClient {
 public:
     using Sender = std::function<void(std::vector<uint8_t>)>;
+    // A tap gets each processed block in the chain's own buffer, which the chain uses again for the next one: read
+    // it, or swap it out to keep it.
+    using Tap = std::function<void(std::vector<uint8_t>& block)>;
     using SlotList = std::vector<std::shared_ptr<Slot>>;
 
     // A live chain drops blocks that waited too long to be of use (see
@@ -141,7 +147,7 @@ public:
     // interface's own I/O cycle (Host.h Cycler, Hardware.h Timing): the chain's
     // thread processes a new epoch's pre-roll itself and hands the rest to the
     // interface's cycles, a cycle's worth each, in order.
-    void setTap(std::shared_ptr<const Sender> tap);
+    void setTap(std::shared_ptr<const Tap> tap);
     // CycleClient: on the interface's I/O thread.
     void cycle(int64_t io, int frames) override;
     // A render that missed its moment somewhere (gear blocks late, cycles missed): its print has a gap.
@@ -149,8 +155,12 @@ public:
     int reportedLate = 0;  // main thread: what Bridge already told the page (Bridge::checkLate)
     bool live() const { return live_; }
 
-    // I/O thread (or the native engine's link thread).
+    // I/O thread (or the native engine's link thread, an export): one block, a BlockHeader then its samples.
+    // pushBlock writes it straight into the ring (nothing allocated once the ring's buffers have grown).
+    // Producers take a lock among themselves only; when the chain is kQueue blocks behind they wait for room up
+    // to kFullWaitMs, then drop the block (counted as late).
     void push(std::vector<uint8_t> block);
+    void pushBlock(const BlockHeader& h, const float* left, const float* right, const MidiEvent* events);
     size_t backlog() const;
     // nowMs() of the last audio block, or 0.
     double lastBlockMs() const { return lastBlock_.load(std::memory_order_relaxed); }
@@ -186,7 +196,7 @@ public:
      *  chain is busy, empty or runs in the interface's cycle, or idle: no controller event for kLiveIdleMs, no
      *  note held and its output silent. Never sent on: the caller mixes it in.
      *  deadlineNs (steady_clock): plug-ins in a helper process that haven't answered by then play silence. */
-    bool playLive(float* left, float* right, int frames, int64_t deadlineNs = 0);
+    bool playLive(float* left, float* right, int frames, int64_t deadlineNs = 0) DAW_NONBLOCKING;
     static constexpr double kLiveIdleMs = 3000;
 
 private:
@@ -241,14 +251,24 @@ private:
     std::atomic<int> latency_{0};
 
 
-    mutable std::mutex queueMutex_;
-    std::condition_variable cv_;
+    // Blocks in (Leo 2026-12-01, C++ upgrades pick 2; was a mutex, a deque and a condition variable): a ring of
+    // kQueue blocks, each keeping its buffer. Producers fill queue_[queueW_] under pushMutex_ and publish queueW_;
+    // the chain's thread reads queue_[queueR_] with no lock and publishes queueR_ when done with it. bell_ counts
+    // pushes; the chain's thread sleeps on it (sleeping_ says so, so a push wakes it only then).
+    static constexpr uint32_t kQueue = 512;  // 1.4 s of 128-frame blocks
+    static constexpr int kFullWaitMs = 200;
     struct Queued {
-        double at;  // nowMs() on arrival
+        double at = 0;  // nowMs() on arrival
         std::vector<uint8_t> block;
     };
-    std::deque<Queued> queue_;
-    bool quit_ = false;
+    template <class Fill>
+    void pushWith(Fill&& fill);
+    std::unique_ptr<Queued[]> queue_{new Queued[kQueue]};
+    std::atomic<uint32_t> queueW_{0}, queueR_{0};
+    std::mutex pushMutex_;
+    std::atomic<uint32_t> bell_{0};
+    std::atomic<bool> sleeping_{false};
+    std::atomic<bool> quit_{false};
     std::thread thread_;
 
     // Chain thread.
@@ -259,7 +279,7 @@ private:
     // gets note ons for them with its first block.
     uint8_t held_[16][128] = {};  // velocity of each note held now, by channel and pitch
     const Slot* noteSlot_ = nullptr;
-    std::atomic<int> epochLatency_{0};  // written under slotsMutex_, read by the worker under queueMutex_
+    std::atomic<int> epochLatency_{0};  // written under slotsMutex_, read by the chain's thread
     // Output of this epoch: where the next frame goes, and the last kept_
     // frames sent before it (at the end of last_) to fade from when the
     // latency changes.
@@ -276,7 +296,12 @@ private:
     void sendOut(const BlockHeader& h, int32_t pos, int frames, const float* left, const float* right);
 
     mutable std::mutex tapMutex_;
-    std::shared_ptr<const Sender> tap_;
+    std::shared_ptr<const Tap> tap_;
+    std::vector<uint8_t> outBuf_;  // chain thread: the block sendOut hands a tap, used again each time
+    std::shared_ptr<const Tap> tapNow_;  // chain thread: the tap it uses, taken from tap_ when that changes
+    // A slot that waits in pace() (outboard gear): only then does each block look at the slots before it locks
+    // them (set with the slots).
+    std::atomic<bool> pacers_{false};
 
     std::atomic<double> busyMs_{0};
     std::atomic<double> audioMs_{0};

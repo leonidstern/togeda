@@ -347,7 +347,7 @@ LiveLoudness::LiveLoudness(int rate) : step_(std::max(1, rate / 10)) {
     clear();
 }
 
-void LiveLoudness::clear() {
+void LiveLoudness::clear() DAW_NONBLOCKING {
     std::fill(ring_, ring_ + kSteps, 0.0);
     ringPos_ = ringFilled_ = 0;
     acc_ = 0;
@@ -356,18 +356,18 @@ void LiveLoudness::clear() {
     reset();
 }
 
-void LiveLoudness::reset() {
+void LiveLoudness::reset() DAW_NONBLOCKING {
     std::fill(binEnergy_, binEnergy_ + kBins, 0.0);
     std::fill(binCount_, binCount_ + kBins, 0u);
     integrated_ = -std::numeric_limits<double>::infinity();
     truePeak_ = 0;
 }
 
-double LiveLoudness::truePeakDb() const {
+double LiveLoudness::truePeakDb() const DAW_NONBLOCKING {
     return truePeak_ > 0 ? 20.0 * std::log10(truePeak_) : -std::numeric_limits<double>::infinity();
 }
 
-void LiveLoudness::add(const float* l, const float* r, int frames) {
+void LiveLoudness::add(const float* l, const float* r, int frames) DAW_NONBLOCKING {
     constexpr int kTaps = kTruePeakTaps;
     for (int i = 0; i < frames; ++i) {
         const float x[2] = {l[i], r[i]};
@@ -389,7 +389,7 @@ void LiveLoudness::add(const float* l, const float* r, int frames) {
     }
 }
 
-void LiveLoudness::step() {
+void LiveLoudness::step() DAW_NONBLOCKING {
     ring_[ringPos_] = acc_;
     ringPos_ = (ringPos_ + 1) % kSteps;
     ringFilled_ = std::min(ringFilled_ + 1, kSteps);

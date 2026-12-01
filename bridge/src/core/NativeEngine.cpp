@@ -918,7 +918,7 @@ void NativeEngine::setLinks(const std::vector<std::pair<int, std::shared_ptr<Cha
         w.sink->engine = this;
         w.sink->link = k;
         std::shared_ptr<Sink> sink = w.sink;
-        chain->setTap(std::make_shared<const Chain::Sender>([sink](std::vector<uint8_t> b) {
+        chain->setTap(std::make_shared<const Chain::Tap>([sink](std::vector<uint8_t>& b) {
             std::lock_guard<std::mutex> sl(sink->m);
             if (sink->engine) sink->engine->receive(sink->link, b);
         }));
@@ -1016,12 +1016,9 @@ void NativeEngine::pump(int k, Chain& chain) {
         // An instrument's notes go along (Leo 2026-11-28): the engine's NoteEvent is the bridge's MidiEvent.
         const int events = std::clamp(slot.events, 0, daw::kBridgeEvents);
         h.events = events;
-        std::vector<uint8_t> block(sizeof h + std::size_t(frames) * 2 * sizeof(float) + std::size_t(events) * sizeof(MidiEvent));
-        std::memcpy(block.data(), &h, sizeof h);
-        std::memcpy(block.data() + sizeof h, slot.left, std::size_t(frames) * sizeof(float));
-        std::memcpy(block.data() + sizeof h + std::size_t(frames) * sizeof(float), slot.right, std::size_t(frames) * sizeof(float));
-        if (events) std::memcpy(block.data() + sizeof h + std::size_t(frames) * 2 * sizeof(float), slot.event, std::size_t(events) * sizeof(MidiEvent));
-        chain.push(std::move(block));
+        // Straight into the chain's ring: nothing allocated per block (C++ upgrades pick 2).
+        static_assert(sizeof(daw::NoteEvent) == sizeof(MidiEvent), "the engine's NoteEvent is the bridge's MidiEvent");
+        chain.pushBlock(h, slot.left, slot.right, events ? reinterpret_cast<const MidiEvent*>(slot.event) : nullptr);
     }
     L.sendR.store(r, std::memory_order_release);
 }
@@ -1097,7 +1094,7 @@ NativeEngine::State NativeEngine::take() {
     return st;
 }
 
-void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
+void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NONBLOCKING {
     constexpr int B = daw::Player::kMaxBlock;
     int done = 0;
     // Plug-ins played live while stopped (playLive) wait for their helper process at most half this cycle's time;
@@ -1105,7 +1102,9 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
     int64_t liveDeadline = 0;
     {
         const auto half = std::chrono::nanoseconds(int64_t(5e8 * double(std::max(frames, B)) / kRate));
+        DAW_RT_TRUSTED_BEGIN  // reads the clock: no lock, no allocation
         liveDeadline = std::chrono::duration_cast<std::chrono::nanoseconds>((std::chrono::steady_clock::now() + half).time_since_epoch()).count();
+        DAW_RT_TRUSTED_END
     }
     // What's left of the last block first.
     while (done < frames && leftAt_ < leftN_) {
@@ -1180,8 +1179,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) {
             }
         }
         warp_.transport(transport_.position, transport_.playing);
-        static const daw::Snapshot kEmpty;
-        const daw::Snapshot& s = current_ ? current_->snapshot : kEmpty;
+        const daw::Snapshot& s = current_ ? current_->snapshot : empty_;
         float peaks[daw::kMaxTracks];
         float master = 0.0f;
         // This block's take and monitoring, each read once: what they say holds for the whole block, and the

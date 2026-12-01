@@ -16,6 +16,13 @@ if(MSVC)
 else()
   target_compile_options(daw_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+# Real-time checks (daw/rt.h, Leo 2026-12-01, C++ upgrades pick 1): functions marked DAW_NONBLOCKING warn about
+# locks, allocations and waits inside them. Clang 20 and later; others don't know the flag.
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-Wfunction-effects DAW_HAS_FUNCTION_EFFECTS)
+if(DAW_HAS_FUNCTION_EFFECTS)
+  target_compile_options(daw_core PRIVATE -Wfunction-effects -Wno-perf-constraint-implies-noexcept)
+endif()
 
 
 # ---------- Media library (decode, peaks, proxies, takes, calibration) ----------
@@ -55,6 +62,9 @@ target_include_directories(daw_media PUBLIC include PRIVATE third_party/dr_libs 
 # Stretch is heavy number crunching: optimise it even in Debug builds.
 set_source_files_properties(src/media/stretch.cpp src/media/beats.cpp src/media/hpss.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2>")
 target_link_libraries(daw_media PRIVATE opus FLAC)
+if(APPLE)
+  target_link_libraries(daw_media PUBLIC "-framework Accelerate")  # daw/fft.h on a Mac is vDSP
+endif()
 
 # Native build: tests now; server renders and the v2 connector later.
 # No fused multiply-adds (clang contracts them on arm64 Macs): the tests

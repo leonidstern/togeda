@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "Realtime.h"
+#include "ShmWait.h"
 #include "Util.h"
 
 namespace bridge {
@@ -58,11 +59,9 @@ Chain::Chain(int stream, double rate, Sender send, bool live)
 }
 
 Chain::~Chain() {
-    {
-        std::lock_guard<std::mutex> lock(queueMutex_);
-        quit_ = true;
-    }
-    cv_.notify_all();
+    quit_.store(true, std::memory_order_seq_cst);
+    bell_.fetch_add(1, std::memory_order_seq_cst);
+    shm::wakeHere(&bell_);
     thread_.join();  // detaches from the interface first
 }
 
@@ -96,6 +95,9 @@ void Chain::setSlots(SlotList slots) {
         }
         old.swap(slots_);
         slots_ = std::move(slots);
+        bool pacers = false;
+        for (const auto& s : slots_) pacers = pacers || (s->plugin && s->plugin->paces());
+        pacers_.store(pacers, std::memory_order_relaxed);
         updateCycledLocked();
         refreshLatencyLocked();
     }
@@ -157,17 +159,49 @@ int Chain::lead() const {
     return most;
 }
 
-void Chain::push(std::vector<uint8_t> block) {
-    {
-        std::lock_guard<std::mutex> lock(queueMutex_);
-        queue_.push_back({nowMs(), std::move(block)});
+template <class Fill>
+void Chain::pushWith(Fill&& fill) {
+    std::lock_guard<std::mutex> lock(pushMutex_);
+    const uint32_t w = queueW_.load(std::memory_order_relaxed);
+    // Full: the chain's thread is kQueue blocks behind (a plug-in stuck, a page sending faster than it plays).
+    for (int waited = 0; w - queueR_.load(std::memory_order_acquire) >= kQueue; ++waited) {
+        if (waited >= kFullWaitMs || quit_.load(std::memory_order_relaxed)) {
+            late_.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    cv_.notify_one();
+    Queued& q = queue_[w % kQueue];
+    q.at = nowMs();
+    fill(q.block);
+    queueW_.store(w + 1, std::memory_order_seq_cst);
+    // The chain's thread sets sleeping_ before it looks at queueW_ a last time (both seq_cst): either it sees this
+    // block, or this sees it sleeping and wakes it.
+    bell_.fetch_add(1, std::memory_order_seq_cst);
+    if (sleeping_.load(std::memory_order_seq_cst)) shm::wakeHere(&bell_);
+}
+
+void Chain::push(std::vector<uint8_t> block) {
+    pushWith([&](std::vector<uint8_t>& into) { into.swap(block); });
+}
+
+void Chain::pushBlock(const BlockHeader& h, const float* left, const float* right, const MidiEvent* events) {
+    const size_t frames = size_t(std::clamp(h.frames, 0, kMaxFrames));
+    const size_t nev = events ? size_t(std::clamp(h.events, 0, kMaxEvents)) : 0;
+    pushWith([&](std::vector<uint8_t>& into) {
+        into.resize(sizeof h + frames * 2 * sizeof(float) + nev * sizeof(MidiEvent));  // the buffer's room stays
+        BlockHeader hd = h;
+        hd.frames = int32_t(frames);
+        hd.events = int32_t(nev);
+        std::memcpy(into.data(), &hd, sizeof hd);
+        std::memcpy(into.data() + sizeof hd, left, frames * sizeof(float));
+        std::memcpy(into.data() + sizeof hd + frames * sizeof(float), right, frames * sizeof(float));
+        if (nev) std::memcpy(into.data() + sizeof hd + frames * 2 * sizeof(float), events, nev * sizeof(MidiEvent));
+    });
 }
 
 size_t Chain::backlog() const {
-    std::lock_guard<std::mutex> lock(queueMutex_);
-    return queue_.size();
+    return size_t(queueW_.load(std::memory_order_acquire) - queueR_.load(std::memory_order_acquire));
 }
 
 Chain::Stats Chain::takeStats() {
@@ -203,30 +237,43 @@ std::vector<std::pair<std::shared_ptr<Slot>, std::vector<Slot::Level>>> Chain::t
 void Chain::run() {
     RealtimeThread rt(rate_);
     for (;;) {
-        std::vector<uint8_t> block;
-        bool got = false;
-        {
-            std::unique_lock<std::mutex> lock(queueMutex_);
-            const auto ready = [this] { return quit_ || !queue_.empty(); };
-            // Cycling: back every millisecond for what the cycles processed.
-            if (attached_) cv_.wait_for(lock, std::chrono::milliseconds(1), ready);
-            else cv_.wait(lock, ready);
-            if (quit_) {
-                lock.unlock();
-                stopCycling(false);
-                return;
-            }
-            if (!queue_.empty()) {
-                const double stale = kStaleMs + epochLatency_ * 1000.0 / rate_;
-                int late = 0;
-                if (live_)
-                    for (const double now = nowMs(); queue_.size() > 1 && now - queue_.front().at > stale; ++late) queue_.pop_front();
-                if (late) late_ += late;  // the next block starts a new epoch: its position doesn't follow on
-                block = std::move(queue_.front().block);
-                queue_.pop_front();
-                got = true;
-            }
+        uint32_t r = queueR_.load(std::memory_order_relaxed);
+        if (r == queueW_.load(std::memory_order_acquire) && !quit_.load(std::memory_order_acquire)) {
+            // Nothing to do: sleep until a push rings (cycling: back every millisecond for what the cycles processed).
+            const uint32_t seen = bell_.load(std::memory_order_seq_cst);
+            sleeping_.store(true, std::memory_order_seq_cst);
+            if (r == queueW_.load(std::memory_order_seq_cst) && !quit_.load(std::memory_order_seq_cst))
+                shm::waitHere(&bell_, seen, attached_ ? 1000 : 0);
+            sleeping_.store(false, std::memory_order_relaxed);
         }
+        if (quit_.load(std::memory_order_acquire)) {
+            stopCycling(false);
+            return;
+        }
+        Queued* q = nullptr;
+        if (const uint32_t w = queueW_.load(std::memory_order_acquire); r != w) {
+            const double stale = kStaleMs + epochLatency_ * 1000.0 / rate_;
+            int late = 0;
+            if (live_)
+                for (const double now = nowMs(); w - r > 1 && now - queue_[r % kQueue].at > stale; ++late) ++r;
+            if (late) {
+                late_ += late;  // the next block starts a new epoch: its position doesn't follow on
+                queueR_.store(r, std::memory_order_release);
+            }
+            q = &queue_[r % kQueue];
+        }
+        const bool got = q != nullptr;
+        // The block stays in its ring slot while it's processed; the slot goes back to the producers after.
+        struct Done {
+            std::atomic<uint32_t>& read;
+            uint32_t next;
+            bool on;
+            ~Done() {
+                if (on) read.store(next, std::memory_order_release);
+            }
+        } done{queueR_, r + 1, got};
+        std::vector<uint8_t> none;
+        std::vector<uint8_t>& block = got ? q->block : none;
         if (attached_) {
             drainOut();
             // The interface stopped, or the gear left the chain: on with what's queued here.
@@ -241,7 +288,7 @@ void Chain::run() {
         if (block.size() >= sizeof(BlockHeader)) std::memcpy(&frames, block.data() + offsetof(BlockHeader, frames), sizeof frames);
         // Outboard gear (Hardware.h) waits here for the audio interface,
         // outside the slot lock, so the main thread can still change slots.
-        if (block.size() >= sizeof(BlockHeader) && frames > 0 && frames <= kMaxFrames) {
+        if (block.size() >= sizeof(BlockHeader) && frames > 0 && frames <= kMaxFrames && pacers_.load(std::memory_order_relaxed)) {
             BlockHeader h;
             std::memcpy(&h, block.data(), sizeof h);
             for (const auto& s : slots())
@@ -335,7 +382,7 @@ void Chain::liveMidi(const uint8_t* d, size_t n) {
     liveQ_[nLive_++] = {0, d[0], d[1], uint8_t(n > 2 ? d[2] : 0), 0};
 }
 
-bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) {
+bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) DAW_NONBLOCKING {
     if (frames <= 0 || frames > kMaxFrames || cycled_.load(std::memory_order_relaxed)) return false;
     // Only while it's of use (speed fix 1a): from a controller's event until kLiveIdleMs after the last one, and on
     // while a note is held or the output still sounds (a release, a reverb's tail). Idle, the plug-ins aren't run
@@ -344,7 +391,9 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
     liveTick_.store(now, std::memory_order_relaxed);  // still played live: liveMidi keeps what comes in
     if (now - liveMidiAt_.load(std::memory_order_relaxed) > kLiveIdleMs && !liveHeld_ && liveQuiet_ >= kLiveQuietFrames)
         return false;
+    DAW_RT_TRUSTED_BEGIN  // a try: it never waits
     std::unique_lock<std::mutex> lock(slotsMutex_, std::try_to_lock);  // never waits in the audio thread
+    DAW_RT_TRUSTED_END
     if (!lock.owns_lock() || slots_.empty() || outTail_.load(std::memory_order_acquire)) return false;
     BlockHeader h{};
     h.type = kAudioIn;
@@ -356,7 +405,9 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
     std::fill(right, right + frames, 0.0f);
     monitorBlock_ = true;
     liveDeadline_ = deadlineNs;
+    DAW_RT_TRUSTED_BEGIN  // the plug-ins' own code, which no compiler sees: held to liveDeadline_ (half the cycle)
     processBlock(h, left, right, true);
+    DAW_RT_TRUSTED_END
     liveDeadline_ = 0;
     monitorBlock_ = false;
     livePos_ += frames;
@@ -678,7 +729,9 @@ void Chain::sendOut(const BlockHeader& h, int32_t pos, int frames, const float* 
         }
         return;
     }
-    std::vector<uint8_t> out(sizeof h + size_t(frames) * 2 * sizeof(float));
+    // One buffer, used again for every block (a tap reads it in place; the page's connection gets a copy it keeps).
+    std::vector<uint8_t>& out = outBuf_;
+    out.resize(sizeof h + size_t(frames) * 2 * sizeof(float));
     BlockHeader o = h;
     o.type = kAudioOut;
     o.pos = pos;
@@ -686,16 +739,17 @@ void Chain::sendOut(const BlockHeader& h, int32_t pos, int frames, const float* 
     std::memcpy(out.data(), &o, sizeof o);
     std::memcpy(out.data() + sizeof o, left, size_t(frames) * sizeof(float));
     std::memcpy(out.data() + sizeof o + size_t(frames) * sizeof(float), right, size_t(frames) * sizeof(float));
-    std::shared_ptr<const Sender> tap;
+    const Tap* tap = nullptr;
     {
-        std::lock_guard<std::mutex> l(tapMutex_);
-        tap = tap_;
+        std::lock_guard<std::mutex> l(tapMutex_);  // never held for long: setTap swaps a pointer under it
+        if (tap_.get() != tapNow_.get()) tapNow_ = tap_;
+        tap = tapNow_.get();
     }
-    if (tap) (*tap)(std::move(out));
-    else send_(std::move(out));
+    if (tap) (*tap)(out);
+    else send_(out);
 }
 
-void Chain::setTap(std::shared_ptr<const Sender> tap) {
+void Chain::setTap(std::shared_ptr<const Tap> tap) {
     {
         std::lock_guard<std::mutex> l(tapMutex_);
         tap_ = std::move(tap);
@@ -853,7 +907,7 @@ void Chain::cycle(int64_t io, int frames) {
     std::unique_lock<std::mutex> lock(slotsMutex_, std::try_to_lock);
     for (int i = 0; !lock && i < 64; ++i) {
         std::this_thread::yield();
-        lock.try_lock();
+        if (lock.try_lock()) break;
     }
     if (!lock) {
         missed_.fetch_add(1, std::memory_order_relaxed);
