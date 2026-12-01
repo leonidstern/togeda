@@ -15,7 +15,11 @@ AppState::AppState(fs::path file, SecretStore secrets) : file_(std::move(file)),
             values_[k] = v.get<std::string>();
             // A session an app without the Keychain left in the file: into the Keychain now, so the next save's
             // marker has something behind it. If that fails it stays in the file.
-            if (secretKey(k) && secrets_.write && !secrets_.write(k, &values_[k])) plain_.insert(k);
+            // What the store already holds is the newer one (a save that didn't finish left the file behind).
+            if (secretKey(k) && secrets_.write) {
+                if (auto kept = secrets_.read ? secrets_.read(k) : std::nullopt) values_[k] = *kept;
+                else if (!secrets_.write(k, &values_[k])) plain_.insert(k);
+            }
         } else if (v.is_object() && secrets_.read)
             if (auto s = secrets_.read(k)) values_[k] = *s;  // gone from the Keychain: signed out
     }
@@ -70,7 +74,10 @@ bool AppState::set(const std::string& key, const std::string& value) {
 
 bool AppState::remove(const std::string& key) {
     if (!values_.count(key)) return validKey(key);
-    if (!keepSecret(key, nullptr)) return false;
+    // Signing out always works: if the store won't delete its copy, the file still loses the session and its
+    // marker, and a copy with no marker is never read again.
+    keepSecret(key, nullptr);
+    plain_.erase(key);
     values_.erase(key);
     return save();
 }
