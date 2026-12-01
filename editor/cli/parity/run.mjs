@@ -1,0 +1,303 @@
+#!/usr/bin/env node
+// Parity of the Rust `togeda` (editor/cli) with the Node CLI (web/scripts/headless/togeda.ts).
+//
+//   cargo build --release            (in editor/cli; or set TOGEDA_RS to the binary)
+//   node parity/run.mjs [--keep] [--only <command>] [--verbose]
+//
+// A fixture project is made once with the Node CLI (tracks, audio clips, tempo map, sections, comments, a
+// version, a MIDI clip). Two copies are made. The same command script then runs on both: step by step, the
+// Node CLI on one copy and the Rust CLI on the other. Each step compares
+//   * exit status, stdout (normalized: ids, the project's folder and times become placeholders) and, on
+//     failure, stderr or the --json error envelope,
+//   * after a write: the project as `json` gives it (both files read by the Node CLI and by the Rust CLI, so the
+//     Rust file is also read back by the Node reader), `diff --runs 1` (same changes, same named commit), and the
+//     side effects (a backup in Backups/Agents, no lock files left).
+// It prints PASS or FAIL per step and a table per command; exit code 1 when anything fails.
+import { spawnSync } from "node:child_process";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(HERE, "../../..");
+const NODE_CLI = process.env.TOGEDA_NODE ?? join(ROOT, "web/scripts/headless/togeda.mjs");
+const RS = process.env.TOGEDA_RS ?? [join(HERE, "../target/release/togeda"), join(process.env.CARGO_TARGET_DIR ?? "", "release/togeda")].find((p) => existsSync(p));
+const argv = process.argv.slice(2);
+const keep = argv.includes("--keep"), verbose = argv.includes("--verbose");
+const only = argv.includes("--only") ? argv[argv.indexOf("--only") + 1] : null;
+if (!RS || !existsSync(RS)) { console.error("no Rust binary: cargo build --release in editor/cli, or set TOGEDA_RS"); process.exit(2); }
+
+const env = { ...process.env, TOGEDA_NO_WINDOW: "1", TOGEDA_AUTOSERVE: "0", TOGEDA_NO_WARM: "1", TOGEDA_AGENT: "", TOGEDA_THREAD: "", TOGEDA_GUARD: "" };
+delete env.TOGEDA_AGENT; delete env.TOGEDA_THREAD; delete env.TOGEDA_GUARD;
+const run = (who, args) => {
+  const [bin, pre] = who === "node" ? [process.execPath, [NODE_CLI]] : [RS, []];
+  const r = spawnSync(bin, [...pre, ...args], { encoding: "utf8", env, maxBuffer: 64 << 20 });
+  return { code: r.status ?? -1, out: r.stdout ?? "", err: r.stderr ?? "" };
+};
+
+// ---------- normalizing ----------
+// Ids (clips, tree ids, the project's uuid) and times differ run to run: each becomes <idN> by first appearance.
+const ID = /#([A-Za-z0-9_-]{16})\b|"(?:id|clip)":\s*"([A-Za-z0-9_-]{16})"|\b(\d+@\d+)\b|\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/g;
+function norm(text, dirs) {
+  const ids = new Map();
+  let t = text;
+  for (const d of dirs) t = t.split(d).join("<DIR>");
+  t = t.replace(ID, (m, a, b, c, d) => {
+    const id = a ?? b ?? c ?? d;
+    if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`);
+    return m.replace(id, ids.get(id));
+  });
+  return t.replace(/"at":\d{13}/g, '"at":<TIME>').replace(/\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?(\.\d+Z?)?/g, "<TIME>").replace(/\(no time\) +/g, "<TIME>");
+}
+
+// ---------- fixture ----------
+function wav(path, hz, secs, amp = 8000) {
+  const n = Math.round(48000 * secs), b = Buffer.alloc(44 + n * 2);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + n * 2, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(48000, 24); b.writeUInt32LE(96000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin((2 * Math.PI * hz * i) / 48000) * amp), 44 + i * 2);
+  writeFileSync(path, b);
+}
+const work = mkdtempSync(join(tmpdir(), "togeda-parity-"));
+const audio = join(work, "audio");
+mkdirSync(audio);
+wav(join(audio, "kick.wav"), 60, 1.5); wav(join(audio, "snare.wav"), 220, 0.9); wav(join(audio, "bass.wav"), 55, 6); wav(join(audio, "pad.wav"), 330, 3.25);
+
+const fixDir = join(work, "fixture", "Fixture");
+const setup = [
+  ["new", fixDir], ["import", fixDir, join(audio, "kick.wav"), "--at", "1"], ["import", fixDir, join(audio, "snare.wav"), "--at", "2"],
+  ["import", fixDir, join(audio, "bass.wav"), "--at", "1"], ["import", fixDir, join(audio, "pad.wav"), "--at", "4.2"],
+  ["import", fixDir, join(audio, "kick.wav"), "--track", "kick", "--at", "3"], ["import", fixDir, join(audio, "kick.wav"), "--track", "kick", "--at", "3.3"],
+  ["rename", fixDir, "bass", "Sub Bass"], ["mix", fixDir, "kick", "--volume", "-6", "--pan", "-0.3"], ["mix", fixDir, "main", "--volume", "-1.5"],
+  ["tempo", fixDir, "17=128", "33=~90", "--sig", "9=3/4"], ["section", fixDir, "1", "Intro"], ["section", fixDir, "5", "Verse"], ["section", fixDir, "9", "Chorus"],
+  ["midi-track", fixDir, "Keys"], ["midi", fixDir, "Keys", "--at", "2", "--bars", "2", "--notes", '[{"pitch":"C3","at":0,"length":1},{"pitch":"E3","at":1,"length":1}]'],
+  ["comment", fixDir, "busier here", "--track", "kick", "--at", "2", "--to", "3"], ["comment", fixDir, "whole project note"],
+  ["comment", fixDir, "keys feel stiff", "--notes", "#KEYS"],
+];
+const fx = (args) => run("node", args);
+for (const s of setup) {
+  if (s.includes("#KEYS")) { const j = JSON.parse(fx(["json", fixDir]).out); s[s.indexOf("#KEYS")] = `#${j.tracks.find((t) => t.name === "Keys").clips[0].id}`; }
+  const r = fx(s);
+  if (r.code) { console.error(`fixture step failed: ${s.join(" ")}\n${r.err}${r.out}`); process.exit(2); }
+}
+{
+  const cs = JSON.parse(fx(["comments", fixDir, "--all"]).out);
+  fx(["reply", fixDir, cs[0].id, "on it", "--done"]);
+  fx(["reply", fixDir, cs[1].id, "which part?", "--choice", "drums", "--choice", "bass", "--recommend", "A"]);
+  fx(["version", fixDir, "fixture ready"]);
+}
+const fixJson = JSON.parse(fx(["json", fixDir]).out);
+const clipOf = (track, i = 0) => fixJson.tracks.find((t) => t.name === track).clips[i].id;
+const FIX = { kick1: clipOf("kick", 0), kick2: clipOf("kick", 1), kick3: clipOf("kick", 2), snare: clipOf("snare"), bass: clipOf("Sub Bass"), pad: clipOf("pad"), keys: clipOf("Keys"), comment1: JSON.parse(fx(["comments", fixDir, "--all"]).out)[0].id };
+
+// ---------- the script ----------
+// A step: [command word for the table, args (with {var} for ids), options]. `cap`: variables read from stdout.
+// {P} is the project folder of each side. `rw: false` marks a step that must leave the project as it was.
+const S = (cmd, args, o = {}) => ({ cmd, args, ...o });
+const script = [
+  S("help", ["help"], { subset: true }),
+  ...["info", "version", "versions", "json", "import", "track", "comments", "rename", "delete", "mix", "move", "copy", "split", "trim", "diff", "history", "tempo", "section", "new"].map((c) => S("help", ["help", c])),
+  S("help", ["help", "nosuchcommand"]),
+  S("info", ["info", "{P}"]), S("info", ["info", "--json", "{P}"]), S("info", ["info", "{P}/Fixture.togeda"]),
+  S("json", ["json", "{P}"]), S("json", ["json", "--json", "{P}"]),
+  S("versions", ["versions", "{P}"]), S("versions", ["versions", "{P}", "--json"]),
+  S("comments", ["comments", "{P}"]), S("comments", ["comments", "{P}", "--all"]), S("comments", ["comments", "{P}", "--all", "--json"]), S("comments", ["comments", "{P}", "--for", "claude"]),
+  S("tempo", ["tempo", "{P}"]), S("section", ["section", "{P}", "list"]), S("section", ["section", "{P}"]),
+  S("history", ["history", "{P}"]), S("history", ["history", "{P}", "--all"]),
+  // tracks
+  S("track", ["track", "{P}", "Lead Synth"], { write: true }),
+  S("track", ["track", "{P}", "Vox", "--after", "kick"], { write: true }),
+  S("track", ["track", "{P}"], { write: true }),
+  S("track", ["track", "{P}", "Dry", "--dry-run"], { write: true, dry: true }),
+  S("track", ["track", "{P}", "Json One", "--json"], { write: true }),
+  S("track", ["track", "{P}", "X", "--after", "nosuchtrack"], { write: true }),
+  S("rename", ["rename", "{P}", "Vox", "Backing Vox"], { write: true }),
+  S("rename", ["rename", "{P}", "#{kick1}", "Kick A"], { write: true }),
+  S("rename", ["rename", "{P}", "New Name", "--project"], { write: true }),
+  S("rename", ["rename", "{P}", "nosuchtrack", "x"], { write: true }),
+  S("color", ["color", "{P}", "snare", "7"], { write: true, rustOnly: true }),
+  S("mix", ["mix", "{P}", "snare", "--volume", "-3.5", "--pan", "0.25"], { write: true }),
+  S("mix", ["mix", "{P}", "snare", "--mute", "on"], { write: true }),
+  S("mix", ["mix", "{P}", "snare", "--pan", "5"], { write: true }),
+  S("mix", ["mix", "{P}", "main", "--volume", "-2"], { write: true }),
+  S("mix", ["mix", "{P}", "pad", "--volume", "-6", "--dry-run"], { write: true, dry: true }),
+  S("mix", ["mix", "{P}", "pad", "--volume", "-6", "--json"], { write: true }),
+  S("mix", ["mix", "{P}", "pad", "--volume", "abc"], { write: true }),
+  S("delete", ["delete", "{P}", "Lead Synth"], { write: true }),
+  S("delete", ["delete", "{P}", "nosuchtrack"], { write: true }),
+  // clips
+  S("import", ["import", "{P}", "{A}/snare.wav", "--track", "Json One", "--at", "5.3"], { write: true, cap: { snareNew: /#([A-Za-z0-9_-]{16})/ } }),
+  S("import", ["import", "{P}", "{A}/pad.wav", "--at", "9"], { write: true, cap: { padNew: /#([A-Za-z0-9_-]{16})/ } }),
+  S("import", ["import", "{P}", "{A}/kick.wav", "--track", "Keys"], { write: true }),
+  S("import", ["import", "{P}", "{A}/nosuch.wav"], { write: true }),
+  S("import", ["import", "{P}", "{A}/kick.wav", "--at", "0"], { write: true }),
+  S("move", ["move", "{P}", "#{snareNew}", "--at", "6"], { write: true }),
+  S("move", ["move", "{P}", "#{padNew}", "--track", "snare", "--at", "7.2.3"], { write: true }),
+  S("move", ["move", "{P}", "#{kick2}", "--track", "Keys"], { write: true }),
+  S("move", ["move", "{P}", "#{keys}", "--track", "kick"], { write: true }),
+  S("move", ["move", "{P}", "#nosuchclip", "--at", "2"], { write: true }),
+  S("copy", ["copy", "{P}", "#{kick1}", "--at", "12"], { write: true, cap: { copyNew: /#([A-Za-z0-9_-]{16})/ } }),
+  S("copy", ["copy", "{P}", "#{kick1}", "--at", "13", "--track", "snare"], { write: true }),
+  S("copy", ["copy", "{P}", "#{kick1}", "--at", "0"], { write: true }),
+  S("split", ["split", "{P}", "#{bass}", "--at", "2.3"], { write: true, cap: { bassR: /#([A-Za-z0-9_-]{16})/ } }),
+  S("split", ["split", "{P}", "#{bass}", "--at", "20"], { write: true }),
+  S("split", ["split", "{P}", "#{kick3}"], { write: true }),
+  S("split", ["split", "{P}", "#{kick3}", "--at", "3.2", "--hits"], { write: true }),
+  S("trim", ["trim", "{P}", "#{pad}", "--start", "4.4"], { write: true }),
+  S("trim", ["trim", "{P}", "#{snare}", "--end", "2.2"], { write: true }),
+  S("trim", ["trim", "{P}", "#{kick2}", "--slip", "12.5"], { write: true }),
+  S("trim", ["trim", "{P}", "#{bassR}", "--start", "3", "--end", "4"], { write: true }),
+  S("trim", ["trim", "{P}", "#{kick2}"], { write: true }),
+  S("trim", ["trim", "{P}", "#{pad}", "--start", "99"], { write: true }),
+  S("delete", ["delete", "{P}", "#{copyNew}"], { write: true }),
+  S("delete", ["delete", "{P}", "#{kick3}", "#{snareNew}"], { write: true }),
+  // tempo and sections
+  S("tempo", ["tempo", "{P}", "96"], { write: true }),
+  S("tempo", ["tempo", "{P}", "5=110", "21=~140"], { write: true }),
+  S("tempo", ["tempo", "{P}", "--sig", "13=5/8,17=4/4"], { write: true }),
+  S("tempo", ["tempo", "{P}", "1=100", "9=104.5"], { write: true }),
+  S("tempo", ["tempo", "{P}", "oops=12"], { write: true }),
+  S("tempo", ["tempo", "{P}", "--sig", "3=7/9"], { write: true }),
+  S("tempo", ["tempo", "{P}", "--clear"], { write: true }),
+  S("tempo", ["tempo", "{P}"]),
+  S("section", ["section", "{P}", "13", "Bridge"], { write: true }),
+  S("section", ["section", "{P}", "15.2", "Outro", "Long"], { write: true }),
+  S("section", ["section", "{P}", "17"], { write: true }),
+  S("section", ["section", "{P}", "list"]),
+  S("section", ["section", "{P}", "0", "Bad"], { write: true }),
+  // versions
+  S("version", ["version", "{P}", "after edits"], { write: true }),
+  S("version", ["version", "{P}"], { write: true }),
+  S("versions", ["versions", "{P}"]),
+  // agent names and history / diff
+  S("track", ["track", "{P}", "Named", "--agent", "Claude"], { write: true }),
+  S("history", ["history", "{P}"]), S("history", ["history", "{P}", "--all"]),
+  S("diff", ["diff", "{P}"]), S("diff", ["diff", "{P}", "--runs", "3"]), S("diff", ["diff", "{P}", "--since", "1h"]),
+  S("diff", ["diff", "{P}", "--comment", "{comment1}"]),
+  S("diff", ["diff", "{P}", "--since", "soon"]),
+  S("info", ["info", "{P}"]), S("info", ["info", "{P}", "--json"]), S("json", ["json", "{P}"]),
+  // --json, --dry-run and "nothing changed"
+  S("mix", ["mix", "{P}", "main", "--volume", "-2"], { write: true }),
+  S("delete", ["delete", "{P}", "#{padNew}", "--json"], { write: true }),
+  S("move", ["move", "{P}", "#{pad}", "--at", "5", "--track", "Keys", "--json"], { write: true }),
+  S("move", ["move", "{P}", "#{pad}", "--at", "8", "--dry-run"], { write: true, dry: true }),
+  S("trim", ["trim", "{P}", "#{pad}", "--slip", "3", "--json"], { write: true }),
+  S("tempo", ["tempo", "{P}", "--json"]), S("tempo", ["tempo", "{P}", "140", "--json"], { write: true }),
+  S("section", ["section", "{P}", "list", "--json"]), S("section", ["section", "{P}", "20", "End", "--dry-run"], { write: true, dry: true }),
+  S("version", ["version", "{P}", "json one", "--json"], { write: true }), S("versions", ["versions", "{P}", "--json"]),
+  S("info", ["info", "{P}", "--dry-run"]), S("history", ["history", "{P}", "--json"]), S("diff", ["diff", "{P}", "--json"]),
+  S("rename", ["rename", "{P}", "Other Name", "--project", "--json"], { write: true }),
+  // a new project
+  S("new", ["new", "{R}/Made", "--name", "Made Here"], { newDir: "Made" }),
+  S("new", ["new", "{R}/Made"], { newDir: "Made" }),
+  S("new", ["new", "{R}/Plain", "--agent", "Codex"], { newDir: "Plain" }),
+  // known gaps: the Node CLI does these, the Rust CLI says it doesn't yet (reported, not counted as failures)
+  S("gaps", ["new", "{R}/Tpl", "--from", "{P}"], { gap: true }),
+  S("gaps", ["split", "{P}", "#{kick1}", "--at", "1.2,1.3"], { write: true, gap: true }),
+  S("gaps", ["split", "{P}", "#{kick1}", "--every", "beat"], { write: true, gap: true }),
+  S("gaps", ["section", "{P}", "Verse", "delete"], { write: true, gap: true }),
+  S("gaps", ["section", "{P}", "Intro", "duplicate"], { write: true, gap: true }),
+  S("gaps", ["comments", "{P}", "--csv", "{R}/c.csv"], { gap: true }),
+  S("gaps", ["info", "{P}", "--alt", "Nope"], { gap: true }),
+  // errors
+  S("errors", ["info", "{P}/nosuch"]), S("errors", ["info", "{P}/nosuch", "--json"]), S("errors", ["frobnicate", "{P}"]), S("errors", ["info"]), S("errors", ["move", "{P}"]),
+];
+
+// ---------- running ----------
+const results = [];
+function compare(step, a, b, dirs, label) {
+  const fails = [];
+  if ((a.code === 0) !== (b.code === 0)) fails.push(`exit ${a.code} vs ${b.code}`);
+  else if (a.code !== b.code) fails.push(`exit code ${a.code} vs ${b.code}`);
+  const [na, nb] = [norm(a.out, dirs[0]), norm(b.out, dirs[1])];
+  if (na !== nb) fails.push(`stdout differs:\n--- node\n${na}\n--- rust\n${nb}`);
+  if (a.code !== 0 && !step.args.includes("--json")) {
+    const [ea, eb] = [norm(a.err.trim(), dirs[0]), norm(b.err.trim(), dirs[1])];
+    if (ea !== eb) fails.push(`stderr differs:\n--- node\n${ea}\n--- rust\n${eb}`);
+  }
+  return fails;
+}
+const lockFiles = (d) => readdirSync(d).filter((n) => n.endsWith(".lock") || n.endsWith(".part"));
+const backups = (d) => { const p = join(d, "Backups", "Agents"); return existsSync(p) ? readdirSync(p).length : 0; };
+
+function side(name) {
+  const base = join(work, name);
+  mkdirSync(base);
+  cpSync(join(work, "fixture", "Fixture"), join(base, "Fixture"), { recursive: true });
+  return { name, dir: join(base, "Fixture"), vars: { ...FIX }, root: base };
+}
+const A = side("node"), B = side("rust");
+const dirsOf = (s) => [s.dir, s.root, audio];
+
+function expand(args, s) { return args.map((x) => x.replace(/\{P\}/g, s.dir).replace(/\{R\}/g, s.root).replace(/\{A\}/g, audio).replace(/\{(\w+)\}/g, (m, k) => s.vars[k] ?? m)); }
+
+for (const [i, step] of script.entries()) {
+  if (only && step.cmd !== only) continue;
+  const fails = [];
+  const [pa, pb] = [expand(step.args, A), expand(step.args, B)];
+  let ra, rb;
+  if (!step.rustOnly) { ra = run("node", pa); rb = run("rust", pb); }
+  if (step.rustOnly) {
+    // No Node command to compare with: the Rust one runs on a throwaway copy of its project, must work and change it,
+    // and the Node reader must read the result.
+    const tmp = join(work, "rustonly"); rmSync(tmp, { recursive: true, force: true }); cpSync(B.dir, join(tmp, "Fixture"), { recursive: true });
+    const r = run("rust", pb.map((x) => x.split(B.dir).join(join(tmp, "Fixture"))));
+    if (r.code) fails.push(`rust failed: ${r.err}${r.out}`);
+    else {
+      const was = run("node", ["json", B.dir]).out, now = run("node", ["json", join(tmp, "Fixture")]);
+      if (now.code || now.out === was) fails.push("the Node reader doesn't read the change");
+      if (verbose) console.log(r.out);
+    }
+  } else {
+    if (step.subset) {
+      // The full help: every line the Rust CLI lists is one the Node CLI lists (the rest is not ported).
+      const node = new Set(ra.out.split("\n")), missing = rb.out.split("\n").filter((l) => l && !node.has(l) && !l.startsWith("togeda color "));
+      if (missing.length) fails.push(`lines the Node help doesn't have:\n${missing.join("\n")}`);
+    } else fails.push(...compare(step, ra, rb, [dirsOf(A), dirsOf(B)]));
+    for (const [k, re] of Object.entries(step.cap ?? {})) { const ma = re.exec(ra.out), mb = re.exec(rb.out); if (ma) A.vars[k] = ma[1]; if (mb) B.vars[k] = mb[1]; }
+  }
+  if (step.newDir && ra.code === 0 && rb.code === 0) {
+    const reads = [["node", A], ["node", B], ["rust", A], ["rust", B]].map(([who, s]) => norm(run(who, ["json", join(s.root, step.newDir)]).out, dirsOf(s)));
+    if (new Set(reads).size !== 1) fails.push(`new project differs: ${firstDiff(reads[0], reads.find((r) => r !== reads[0]))}`);
+    for (const sub of ["Audio Files", "Bounced Files", "Backups"]) if (!existsSync(join(A.root, step.newDir, sub)) || !existsSync(join(B.root, step.newDir, sub))) fails.push(`no ${sub} folder`);
+    const hist = [A, B].map((s) => norm(run("node", ["history", join(s.root, step.newDir)]).out, dirsOf(s)));
+    if (hist[0] !== hist[1]) fails.push(`history differs:\n${hist[0]}\n${hist[1]}`);
+  }
+  if (!step.rustOnly && (step.write || step.dry || i > 0) && (step.write || step.cmd === "new") && !step.newDir && step.cmd !== "new") {
+    // The project after the step, read by both readers from both files.
+    const reads = [["node", A], ["node", B], ["rust", A], ["rust", B]].map(([who, s]) => norm(run(who, ["json", s.dir]).out, dirsOf(s)));
+    if (new Set(reads).size !== 1) {
+      const names = ["node reads node's file", "node reads rust's file", "rust reads node's file", "rust reads rust's file"];
+      const odd = reads.findIndex((r) => r !== reads[0]);
+      fails.push(`project differs (${names[0]} vs ${names[odd]})`);
+      if (verbose) fails.push(firstDiff(reads[0], reads[odd]));
+    } else fails.push(...[]);
+    const [da, db] = [A, B].map((s) => norm(run("node", ["diff", s.dir, "--runs", "1"]).out, dirsOf(s)));
+    if (da !== db && !step.dry) fails.push(`diff --runs 1 differs:\n--- node\n${da}\n--- rust\n${db}`);
+    if (lockFiles(A.dir).length || lockFiles(B.dir).length) fails.push(`lock or part files left: ${lockFiles(A.dir)} / ${lockFiles(B.dir)}`);
+    if (backups(A.dir) !== backups(B.dir)) fails.push(`Backups/Agents: ${backups(A.dir)} vs ${backups(B.dir)}`);
+  }
+  results.push({ i, cmd: step.cmd, line: pa.map((x) => x.replace(work, "~")).join(" "), ok: !fails.length || !!step.gap, gap: !!step.gap && fails.length > 0, fails });
+}
+
+function firstDiff(a, b) {
+  const [x, y] = [a.split("\n"), b.split("\n")];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if (x[i] !== y[i]) return `first difference, line ${i + 1}:\n  node: ${(x[i] ?? "").slice(0, 300)}\n  rust: ${(y[i] ?? "").slice(0, 300)}`;
+  return "";
+}
+
+// ---------- report ----------
+const table = new Map();
+for (const r of results) { const t = table.get(r.cmd) ?? { pass: 0, fail: 0, gap: 0 }; r.gap ? t.gap++ : r.ok ? t.pass++ : t.fail++; table.set(r.cmd, t); }
+for (const r of results) {
+  if (r.ok && !verbose && !r.gap) continue;
+  console.log(`${r.gap ? "GAP " : r.ok ? "PASS" : "FAIL"}  #${r.i}  ${r.line}`);
+  if (!r.gap || verbose) for (const f of r.fails) console.log(f.split("\n").map((l) => `    ${l}`).join("\n"));
+}
+console.log("\nper command:");
+for (const [c, t] of table) console.log(`  ${c.padEnd(10)} ${t.pass}/${t.pass + t.fail} ${t.fail ? "FAIL" : "ok"}${t.gap ? `  (${t.gap} known gap${t.gap > 1 ? "s" : ""}: not ported)` : ""}`);
+const gaps = results.filter((r) => r.gap).length, total = results.length - gaps, pass = results.filter((r) => r.ok && !r.gap).length;
+console.log(`\n${pass}/${total} steps pass, ${gaps} known gaps`);
+if (!keep) rmSync(work, { recursive: true, force: true }); else console.log(`kept ${work}`);
+process.exit(pass === total ? 0 : 1);
