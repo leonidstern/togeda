@@ -27,6 +27,8 @@ pub const OPS5: &[Op] = &[
         help: "the brief's rules checked against the MIDI (in scale, <part> below/above <note>, no <part> in bars a-b, max n notes a beat, no low voicings) and the score plan: chords by bar, a hit within 30 ms of each cue, each section's energy and its direction at the changes (the MIDI's, and the sound's with --mix, a bounce of the project); with --mix it also writes what it heard to the Plan row (tension per bar on the plan's scale, each mark heard or not)", run: check },
     Op { name: "vary", usage: "vary <project> <#clip> [--busier 0-1] [--sparser 0-1] [--ghosts 0-1] [--accents beats|offbeats|shift] [--rotate n] [--swing 0.5-0.67] [--bar n] [--seed n]", write: true,
         help: "a MIDI clip made a little different: busier or sparser, ghost notes, accents moved, rotated by 16ths, swung; --bar n changes only that bar (a fill-ish bar 8)", run: vary },
+    Op { name: "groove", usage: "groove <project> save <name> --tracks Kick,Snare,Hat [--bars 9-12] | groove <project> list | groove <project> remove <name>", write: true,
+        help: "a part written by hand kept as a pattern the generators reuse (rec 3): pattern <project> <name> plays it again (a pitched part follows the plan's chords), --feel <name> lays its timing and accents on any other pattern; drum tracks of one sound each are kept as General MIDI pieces", run: groove },
     Op { name: "time", usage: "time <project> insert --at <bar> (--bars n | --seconds s) | time <project> delete --from <bar> --to <bar>", write: true,
         help: "Insert Silence or Delete Time across the whole project: clips, automation, sections and comments move with it (refused while a track is protected)", run: time },
 ];
@@ -292,4 +294,74 @@ fn vary(o: &mut Open, a: &Args) -> Result<Out> {
     let add: Vec<Value> = out.iter().map(|n| json!({"pitch": n.pitch, "at": n.at, "length": n.length, "velocity": n.velocity})).collect();
     crate::ops_mix::put_notes(o, &c.id, &add, &[], true)?;
     t(format!("{}: {} notes → {}", c.name, before.len(), out.len()))
+}
+
+// ---------- groove (saved parts) ----------
+
+fn groove(o: &mut Open, a: &Args) -> Result<Out> {
+    use crate::json::*;
+    let verb = a.pos.first().cloned().unwrap_or_default();
+    let name = a.pos[1.min(a.pos.len())..].join(" ");
+    let jstr = |v: &Value| match v { Value::String(x) => x.clone(), Value::Null => "null".into(), Value::Number(x) => num(x.as_f64().unwrap_or(0.0)), other => other.to_string() };
+    if verb == "list" {
+        o.read_only = true;
+        let l: Vec<String> = crate::gen::saved_patterns().iter().map(|p| format!("{}  {}, {} bars, {} notes  {}", jstr(&p["name"]), jstr(&p["kind"]), jstr(&p["bars"]), p.get("notes").and_then(Value::as_array).map_or(0, |x| x.len()), p.get("tags").and_then(|t| t.get(0)).map_or("undefined".into(), jstr))).collect();
+        return t(if l.is_empty() { "no saved parts yet".into() } else { l.join("\n") });
+    }
+    if verb == "remove" {
+        o.read_only = true;
+        let f = crate::gen::saved_file(&name);
+        return t(if f.exists() { std::fs::remove_file(&f)?; format!("{name} removed") } else { format!("no saved part {name}") });
+    }
+    if verb != "save" || name.is_empty() { bail!("groove <project> save <name> --tracks Kick,Snare --bars 9-12"); }
+    let names: Vec<String> = a.str("tracks").unwrap_or_default().split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+    if names.is_empty() { bail!("--tracks: the tracks to keep, as Kick,Snare,Hat"); }
+    let sg = song(o);
+    let ts: Vec<togeda_project::types::Track> = names.iter().map(|n| crate::view::find_track(&sg, n).cloned()).collect::<Result<_>>()?;
+    let map = sg.tempo.as_ref().unwrap();
+    let range = match sp(a, "bars") { Some(b) => b, None => {
+        let end = sg.clips.iter().filter(|c| !c.mute && c.lane.is_none()).map(|c| map.frame_at(c.end_tick)).fold(0.0, f64::max);
+        format!("1-{}", num(1f64.max(map.bar_at(if end > 0.0 { map.tick_at(end) } else { 0.0 }).ceil())))
+    } };
+    let js_n = |x: &str| -> f64 { let x = x.trim(); if x.is_empty() { 0.0 } else { x.parse().unwrap_or(f64::NAN) } };
+    let parts: Vec<&str> = range.split('-').collect();
+    let b0 = js_n(parts[0]);
+    let bars_n = parts.get(1).map_or(b0, |x| js_n(x)) - b0 + 1.0;
+    let kit = crate::gen::kit_of(&sg);
+    let drums = ts.iter().all(|t| t.role.as_deref() == Some("drums") || crate::check::piece_of_track(&t.name).is_some());
+    let gm = |p: &str| match p { "kick" => 36, "snare" => 38, "clap" => 39, "rim" => 37, "hat" => 42, "openhat" => 46, "crash" => 49, "ride" => 51, "tom" => 45, "shaker" => 82, "perc" => 75, _ => -1 };
+    let mut notes: Vec<(i64, f64, f64, i64)> = vec![];
+    for t in &ts {
+        let piece = kit.as_ref().and_then(|k| k.iter().find(|x| x.1 == t.name).map(|x| x.0.clone()));
+        for x in crate::ops_midi::read_bars(&sg, &t.id, &range)? { notes.push((if drums && piece.is_some() { gm(piece.as_deref().unwrap()) } else { x.p }, x.at, x.length, x.v)); }
+    }
+    if notes.is_empty() { bail!("no notes on {} in bars {range}", names.join(", ")); }
+    let plan = read_plan(&sg);
+    let hm = crate::ops_midi::harmony(&sg, None)?;
+    let root_at = |b: f64| -> Option<i64> {
+        let bar = b0 + b;
+        if let Some(h) = plan.as_ref().and_then(|p| chord_at_bar(p, bar)) { return Some(h.root); }
+        parse_chord(hm.bars.iter().find(|x| x.bar == bar).map_or("N", |x| x.chord.as_str())).map(|c| c.root)
+    };
+    let kind = if drums { "drums" } else if ts.iter().all(|t| t.role.as_deref() == Some("bass")) { "bass" } else { "chords" };
+    // saved.ts savePart.
+    let (mut off, mut vel): (Vec<Vec<f64>>, Vec<Vec<f64>>) = (vec![vec![]; 16], vec![vec![]; 16]);
+    for nt in &notes { let st = js_round(nt.1 * 4.0); let slot = (st as i64).rem_euclid(16) as usize; off[slot].push(nt.1 - st / 4.0); vel[slot].push(nt.3 as f64); }
+    let median = |v: &Vec<f64>| { if v.is_empty() { 0.0 } else { let mut q = v.clone(); q.sort_by(|a, b| a.partial_cmp(b).unwrap()); q[q.len() / 2] } };
+    let all: Vec<f64> = vel.iter().flatten().copied().collect();
+    let mean = if all.is_empty() { 100.0 } else { all.iter().sum::<f64>() / all.len() as f64 };
+    let feel = obj(vec![("offset", arr(off.iter().map(|v| n(js_round(median(v) * 1000.0) / 1000.0)).collect())),
+        ("velocity", arr(vel.iter().map(|v| n(if v.is_empty() { 1.0 } else { js_round((v.iter().sum::<f64>() / v.len() as f64 / mean) * 100.0) / 100.0 })).collect()))]);
+    let roots: Option<Vec<Option<i64>>> = (kind != "drums").then(|| (0..bars_n.max(0.0) as usize).map(|b| root_at(b as f64)).collect());
+    let made_from = format!("{} bars {range}", o.name);
+    let mut f = vec![("name", s(name.clone())), ("source", s("saved")), ("kind", s(kind)), ("style", s("saved")), ("bpm", n(sg.bpm)), ("bars", n(bars_n)),
+        ("tags", arr(vec![s(format!("kept from {made_from} ({})", names.join(", ")))])),
+        ("notes", arr(notes.iter().map(|x| arr(vec![n(x.0 as f64), n(js_round(x.1 * 1000.0) / 1000.0), n(js_round(x.2 * 1000.0) / 1000.0), n(x.3 as f64)])).collect())),
+        ("feel", feel), ("madeFrom", s(made_from.clone())), ("tracks", arr(names.iter().map(|x| s(x.clone())).collect()))];
+    if let Some(r) = roots.filter(|r| r.iter().any(Option::is_some)) { f.push(("roots", arr(r.iter().map(|x| x.map_or(J::Null, |v| n(v as f64))).collect()))); }
+    let file = crate::gen::saved_file(&name);
+    std::fs::create_dir_all(file.parent().unwrap())?;
+    std::fs::write(&file, obj(f).compact())?;
+    o.read_only = true;
+    t(format!("{name}: {} notes over {} bars from {} kept (togeda pattern <project> \"{name}\", or --feel \"{name}\")", notes.len(), num(bars_n), names.join(", ")))
 }

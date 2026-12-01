@@ -32,7 +32,8 @@ const env = { ...process.env, TOGEDA_NO_WINDOW: "1", TOGEDA_AUTOSERVE: "0", TOGE
 delete env.TOGEDA_AGENT; delete env.TOGEDA_THREAD; delete env.TOGEDA_GUARD;
 const run = (who, args) => {
   const [bin, pre] = who === "node" ? [process.execPath, [NODE_CLI]] : [RS, []];
-  const r = spawnSync(bin, [...pre, ...args], { encoding: "utf8", env, maxBuffer: 64 << 20 });
+  // Saved parts (groove save) go to a folder per side, compared after the run.
+  const r = spawnSync(bin, [...pre, ...args], { encoding: "utf8", env: { ...env, TOGEDA_PATTERNS: join(work, `${who}-patterns`) }, maxBuffer: 64 << 20 });
   return { code: r.status ?? -1, out: r.stdout ?? "", err: r.stderr ?? "" };
 };
 
@@ -343,6 +344,13 @@ const script = [
   S("notes", ["notes", "{P}", "#{beat}"]),
   S("vary", ["vary", "{P}", "#nope"], { write: true }), S("vary", ["vary", "{P}"], { write: true }),
   S("notes", ["notes", "{P}", "#{keys}"]), S("notes", ["notes", "{P}", "#{kick1}"]),
+  S("groove", ["groove", "{P}", "list"]),
+  S("groove", ["groove", "{P}", "save", "Beat", "One", "--tracks", "Drum Kit", "--bars", "41-42"], { write: true }),
+  S("groove", ["groove", "{P}", "save", "Keys/part", "--tracks", "Keys,MIDI"], { write: true }),
+  S("groove", ["groove", "{P}", "save", "Empty", "--tracks", "Keys", "--bars", "90-91"], { write: true }),
+  S("groove", ["groove", "{P}", "save", "x", "--tracks", "Nope"], { write: true }), S("groove", ["groove", "{P}", "save", "x"], { write: true }),
+  S("groove", ["groove", "{P}", "save"], { write: true }), S("groove", ["groove", "{P}", "list"]),
+  S("groove", ["groove", "{P}", "remove", "Beat", "One"], { write: true }), S("groove", ["groove", "{P}", "remove", "Beat", "One"], { write: true }),
   // plans: plan, score, brief, time
   S("plan", ["plan", "{P}"]), S("plan", ["plan", "{P}", "--json"]),
   S("plan", ["plan", "{P}", "--vibe", "Verse=dark, dry"], { write: true }),
@@ -572,6 +580,12 @@ for (const [i, step] of script.entries()) {
     if (da !== db && !step.dry) fails.push(`diff --runs 1 differs:\n--- node\n${da}\n--- rust\n${db}`);
     if (lockFiles(A.dir).length || lockFiles(B.dir).length) fails.push(`lock or part files left: ${lockFiles(A.dir)} / ${lockFiles(B.dir)}`);
     if (backups(A.dir) !== backups(B.dir)) fails.push(`Backups/Agents: ${backups(A.dir)} vs ${backups(B.dir)}`);
+  }
+  if (step.cmd === "groove") {
+    // Saved parts: the same files with the same bytes on both sides.
+    const read = (who) => { const d = join(work, `${who}-patterns`, "saved"); return existsSync(d) ? readdirSync(d).sort().map((f) => `${f}\n${readFileSync(join(d, f), "utf8")}`).join("\n") : ""; };
+    const [pn, pr] = [read("node"), read("rust")];
+    if (pn !== pr) fails.push(`saved parts differ:\n${firstDiff(pn, pr)}`);
   }
   results.push({ i, cmd: step.cmd, line: pa.map((x) => x.replace(work, "~")).join(" "), ok: !fails.length || !!step.gap, gap: !!step.gap && fails.length > 0, fails });
 }

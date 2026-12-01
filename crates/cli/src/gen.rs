@@ -77,3 +77,41 @@ pub fn vary(notes: &[NoteIn], v: &Vary, bars: f64) -> Vec<NoteIn> {
     out.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap());
     out
 }
+
+/// headless/score.ts kitOf: the project's own one-sound drum tracks (piece → track name, the note it plays); None
+/// with a "Drums" track or fewer than two.
+pub fn kit_of(s: &togeda_project::types::Song) -> Option<Vec<(String, String, i64)>> {
+    let tracks: Vec<_> = s.tracks.iter().filter(|t| t.midi).collect();
+    let drums_name = |n: &str| { let l = n.to_lowercase(); let r = l.strip_prefix("drums").or_else(|| l.strip_prefix("drum")); r.is_some_and(|r| r.is_empty() || (r.starts_with(' ') && r.len() > 1 && r[1..].bytes().all(|b| b.is_ascii_digit()))) };
+    if tracks.iter().any(|t| drums_name(&t.name)) { return None; }
+    let mut kit: Vec<(String, String, i64)> = vec![];
+    for t in tracks {
+        if t.role.as_deref().is_some_and(|r| r != "drums") { continue; }
+        let Some(piece) = crate::check::piece_of_track(&t.name) else { continue };
+        if kit.iter().any(|k| k.0 == piece) { continue; }
+        if t.role.is_none() && !["kick", "snare", "hat", "clap", "crash", "ride", "tom", "shaker", "rim"].iter().any(|w| t.name.to_lowercase().contains(w)) { continue; }
+        let mut count: Vec<(i64, usize)> = vec![];
+        for c in s.clips.iter().filter(|c| c.span.t == t.id) { for n in c.notes.iter().flatten() { match count.iter_mut().find(|x| x.0 == n.p) { Some(x) => x.1 += 1, None => count.push((n.p, 1)) } } }
+        count.sort_by(|a, b| b.1.cmp(&a.1));
+        kit.push((piece.to_string(), t.name.clone(), count.first().map_or(60, |x| x.0)));
+    }
+    (kit.len() >= 2).then_some(kit)
+}
+
+// ---------- saved parts (saved.ts) ----------
+
+pub fn data_dir() -> std::path::PathBuf {
+    match std::env::var("TOGEDA_PATTERNS") { Ok(v) => v.into(), Err(_) => std::path::Path::new(&std::env::var("HOME").unwrap_or_default()).join(".togeda").join("patterns") }
+}
+fn saved_dir() -> std::path::PathBuf { data_dir().join("saved") }
+pub fn saved_file(name: &str) -> std::path::PathBuf {
+    let mut out = String::new();
+    let mut bad = false;
+    for c in name.chars() { if c.is_ascii_alphanumeric() || c == '_' || c == ' ' || c == '.' || c == '-' { out.push(c); bad = false; } else if !bad { out.push('_'); bad = true; } }
+    saved_dir().join(format!("{out}.json"))
+}
+/// saved.ts savedPatterns: each file's JSON, in the folder's order.
+pub fn saved_patterns() -> Vec<serde_json::Value> {
+    let Ok(rd) = std::fs::read_dir(saved_dir()) else { return vec![] };
+    rd.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".json")).filter_map(|e| std::fs::read_to_string(e.path()).ok().and_then(|t| serde_json::from_str(&t).ok())).collect()
+}
