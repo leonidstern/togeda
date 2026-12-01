@@ -10,7 +10,6 @@
 
 use std::{fs, path::{Path, PathBuf}, time::{Duration, SystemTime}};
 
-use anyhow::Result;
 use gpui::{App, Entity};
 
 use crate::panels::Doc;
