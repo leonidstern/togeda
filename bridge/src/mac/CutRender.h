@@ -91,7 +91,7 @@ public:
     std::string setPlan(const std::string& json);
     // The same from the cut list's own text and the project's Picture folder (cutListPlan, proxies first).
     std::string setList(const std::string& list, const std::string& picture, const std::string& fonts);
-    // The frame at `t` seconds of the picture, fitted in w×h (the plan's shape), as a CVPixelBufferRef (+1, BGRA or
+    // The frame at `t` seconds of the picture, fitted in w×h (the plan's shape, at most 1080p), as a CVPixelBufferRef (+1, BGRA or
     // with `ycc` 4:2:0 full range, IOSurface backed); nullptr before a plan.
     void* frame(double t, bool playing, int w, int h, bool ycc = false);
     // How many frames came out late (the shots more than 1.5 frames behind t) and how many were asked, since the plan.

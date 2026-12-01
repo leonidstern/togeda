@@ -1455,7 +1455,8 @@ void* CutLive::frame(double t, bool playing, int w, int h, bool ycc) {
     Impl& d = *d_;
     if (!d.hasPlan || w < 2 || h < 2) return nullptr;
     // The plan's shape fitted in w×h, even sides (4:2:0 needs them).
-    const double k = std::min(double(w) / d.plan.w, double(h) / d.plan.h);
+    // At most 1080p: bigger windows (a 4K screen) scale it up, as the CPU's grade and vignette at 4K took 60 ms.
+    const double k = std::min({double(w) / d.plan.w, double(h) / d.plan.h, 1920.0 / d.plan.w, 1080.0 / d.plan.h});
     const int W = std::max(2, int(std::lround(d.plan.w * k / 2)) * 2), H = std::max(2, int(std::lround(d.plan.h * k / 2)) * 2);
     if (W != d.W || H != d.H) {
         d.W = W, d.H = H;
