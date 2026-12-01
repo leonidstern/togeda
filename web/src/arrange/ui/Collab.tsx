@@ -9,10 +9,10 @@ import { ShareDialog } from "../../ShareDialog";
 import { useSignal } from "../../ui/store";
 import { Icon } from "../../ui/Icon";
 import { Avatar, Checkbox, cx, fieldClass, menuItem, menuPop, Push, pushClass, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
-import { RULER_H } from "../canvas";
+import { SIZE } from "../../ui/sizes";
 import { FrameStill } from "./PicturePins";
 import { pinShift, type ChatEntry, type Collab, type Reply, type Spot, type Thread } from "../collab";
-import { whenAt } from "../browser";
+import { whenAt } from "../when";
 import { COMMENT_NEXT, COMMENT_PREV, keyLabel } from "../keys";
 import { commentKey } from "../keySet";
 import { lifted, useApp } from "./ctx";
@@ -25,7 +25,7 @@ import { ButtonMenu } from "./ContextMenu";
 import { leaveVoice, RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
 import { spoken, type Take } from "../voice";
 import { newerUrl } from "../../review/data";
-import { LISTEN } from "../listen";
+import { LISTEN } from "../../listen/player";
 import { isLocalProject } from "../../localProjects";
 import { agentAsked, agentFailed, agentWorking, askAgent, canAskAgent, stopAgent } from "../agentAsk";
 
@@ -41,6 +41,8 @@ const grow = (el: HTMLTextAreaElement) => {
   el.style.height = `${Math.min(el.scrollHeight + 2, 180)}px`;
   el.style.overflowY = el.scrollHeight + 2 > 180 ? "auto" : "hidden";
 };
+
+const RULER_H = SIZE.ruler; // canvas.ts's own RULER_H, without loading the timeline
 
 export function CollabBanner() {
   const { ui, collab } = useApp();

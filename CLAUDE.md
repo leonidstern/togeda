@@ -445,7 +445,7 @@ follow, add one line here in the same PR.
   mappings are private per user.
 - **The browser is for listening and reviewing** (Leo 2026-11-30, "browser will be now just for listening mostly or
   reviewing", "do it" on B1-B5; plan page Xrk5tREP6Je1mqiYxmKVPX): making happens in the Togeda app. B2 built: a project
-  link in a browser opens the listen view (arrange/listen.ts, ui/Listen.tsx: the newest review mix from
+  link in a browser opens the listen view (listen/main.tsx, listen/player.ts, listen/Listen.tsx: the newest review mix from
   `GET /v1/projects/{id}/mix` in an <audio>, pins, sections, the editor's Chat/Pins/Notes/Versions panel; no track
   audio loads), Open in Togeda is `togeda-bridge://open/p/<id>`. Edit in Browser was removed (Leo 2026-11-30, "1,2" on
   the Wasm picks): no URL parameter or stored key opens the editor in a browser, and the listen view's MediaPipeline
@@ -462,6 +462,7 @@ follow, add one line here in the same PR.
   and a review's mix goes on its version on the server; `GET …/mix` is the newest of both (`?version=` one), and
   the listen view's Versions have Listen. Auto versions and a browser's editor make none (Q2). B5: the browser
   engine gets fixes only, no features.
+  The listen view is its own entry since 2026-12-01 (Leo "do recs", option 8 of the native map): `listen/main.tsx`, chosen by `arrange/boot.ts` through `listen/decide.ts`; the editor (`arrange/main.tsx`, CanvasKit) never loads in a browser and has no listen branches (docs/dev/architecture.md "The listen page").
   Not picked (need his word): B6 new projects only in the app, B7 hiding studio tools in browsers, B8 docs leading
   with Download.
 - **No master limiter** and nothing applied to stems or mix by default.
