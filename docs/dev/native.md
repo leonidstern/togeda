@@ -164,6 +164,15 @@ double-click renames it in place (or adds one on an empty spot, named in turn, u
 Earlier/Later, Delete Section Marker and Delete Section and Its Time (`project::edit` `copy_song_range`,
 `delete_song_range`). Clip, Track and Section Color are a row of color squares in the menu itself, no names (`MenuItem::colors`; on a Mac a view in the NSMenu, `Popup.swift` ColorRow).
 
+## Overview
+
+The strip above the ruler (`crates/editor_core/src/overview.rs`: the strip's length, what a press holds, a drag, track
+rows; `app/timeline_overview.rs` draws it): the whole project, a thin line per track with its clips (squeezed, then
+sharing device pixel rows when there are many), every other section lighter, the loop along the top, the playhead and a
+blue box for what the timeline shows. Drag the box to scroll (it keeps its size; the strip keeps its length while held),
+an end of it to zoom, click elsewhere to go there, double-click to fit the project. Cmd+Option+O (View › Show or Hide
+Overview) shows or hides it, per person (prefs `overview`).
+
 ## Design tokens
 
 `design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into

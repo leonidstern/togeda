@@ -1,0 +1,159 @@
+//! The overview above the ruler (M5 of the native parity audit; web overview.ts): the whole project, one thin line per
+//! track with its clips, the sections, the loop along the top, the playhead, and a blue box for what the timeline
+//! shows. Drag the box to scroll (it keeps its size), an end of it to zoom, click elsewhere to go there, double-click
+//! to fit the project. Cmd+Option+O shows or hides it (per person, prefs `overview`).
+use super::{Timeline, BEATS_PER_BAR, MIN_PPB};
+use crate::kit::theme;
+use crate::overview::{self, Grab};
+use gpui::{canvas, div, fill, point, prelude::*, px, size, AnyElement, Bounds, Context, Hsla, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels};
+use std::{cell::Cell, rc::Rc};
+
+/// A press on the strip: what it holds, where (window x), the view and the strip's length then.
+pub struct OverviewDrag { pub grab: Grab, pub x0: f32, pub view0: (f64, f64), pub total: f64 }
+
+/// What the strip draws, read from the timeline once a frame.
+struct Picture {
+    tracks: Vec<(u32, Vec<(f64, f64)>)>,
+    sections: Vec<(f64, f64)>,
+    looped: crate::looping::Loop,
+    playhead: f64,
+    view: (f64, f64),
+    total: f64,
+}
+
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> { Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) } }
+
+impl Timeline {
+    /// The lanes' width in px.
+    fn lanes_w(&self) -> f64 { (self.area.get().2 - self.view.lanes_x()).max(1.0) as f64 }
+    /// What the timeline shows, start and end in beats.
+    pub(super) fn view_range(&self) -> (f64, f64) { (self.view.x_beats, self.view.x_beats + self.lanes_w() / self.view.ppb) }
+    /// Shows beats s to e.
+    fn set_view(&mut self, s: f64, e: f64) {
+        let max = crate::samples::max_ppb(self.data.project.bpm);
+        self.view.ppb = (self.lanes_w() / (e - s).max(1e-6)).clamp(MIN_PPB, max);
+        self.view.x_beats = s.max(0.0);
+    }
+    /// The project's end in beats, at least four bars.
+    fn project_end(&self) -> f64 {
+        self.data.project.tracks.iter().flat_map(|t| t.clips.iter()).map(|c| c.start_beats + c.len_beats).fold(4.0 * BEATS_PER_BAR, f64::max)
+    }
+    /// The whole project in view (double-click on the strip).
+    pub(super) fn fit_project(&mut self) {
+        let e = self.project_end();
+        self.set_view(0.0, e * 1.02);
+    }
+    pub(super) fn toggle_overview(&mut self, cx: &mut Context<Self>) {
+        self.overview_on = !self.overview_on;
+        crate::prefs::set("overview", serde_json::Value::Bool(self.overview_on));
+        cx.notify();
+    }
+    fn strip_total(&self) -> f64 { overview::total(self.project_end(), self.view_range().1, self.ov_held) }
+
+    fn ov_down(&mut self, x: f32, clicks: usize, cx: &mut Context<Self>) {
+        if clicks >= 2 { self.ov_drag = None; self.fit_project(); cx.notify(); return; }
+        let (sx, w) = (self.ov_strip.get().0, self.ov_strip.get().1);
+        let total = self.strip_total();
+        let px_of = |b: f64| sx + (b / total) as f32 * w;
+        let view = self.view_range();
+        let grab = match overview::hit(px_of(view.0), px_of(view.1), x) {
+            Some(g) => g,
+            None => {
+                // Elsewhere: the view, centred there.
+                let at = ((x - sx) / w) as f64 * total;
+                let span = view.1 - view.0;
+                self.set_view((at - span / 2.0).max(0.0), (at - span / 2.0).max(0.0) + span);
+                Grab::Move
+            }
+        };
+        self.ov_held = Some(total);
+        self.ov_drag = Some(OverviewDrag { grab, x0: x, view0: self.view_range(), total });
+        cx.notify();
+    }
+    pub(super) fn ov_move(&mut self, x: f32, cx: &mut Context<Self>) {
+        let Some(d) = &self.ov_drag else { return };
+        // In the strip's scale as the drag began, so the box keeps its size under the pointer.
+        let dt = ((x - d.x0) / self.ov_strip.get().1.max(1.0)) as f64 * d.total;
+        let (s, e) = overview::drag(d.grab, d.view0, dt, d.total);
+        if d.grab == Grab::Move { self.view.x_beats = s.max(0.0); } else { self.set_view(s, e); } // a move keeps the zoom
+        cx.notify();
+    }
+    pub(super) fn ov_up(&mut self, cx: &mut Context<Self>) {
+        if self.ov_drag.take().is_some() { self.ov_held = None; cx.notify(); }
+    }
+
+    /// The strip, over the lanes' width (the headers' part stays empty, as on the web).
+    pub(super) fn overview_element(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.overview_on || self.doc.is_none() { return None; }
+        let sections = self.doc.as_ref().map(|d| {
+            let starts: Vec<f64> = d.read(cx).song.markers.iter().map(|m| m.tick / project::PPQ).collect();
+            (0..starts.len()).filter_map(|i| crate::sections::time(&starts, i, self.project_end(), BEATS_PER_BAR)).collect()
+        }).unwrap_or_default();
+        let pic = Picture {
+            tracks: self.data.project.tracks.iter().map(|t| (t.color, t.clips.iter().map(|c| (c.start_beats, c.start_beats + c.len_beats)).collect())).collect(),
+            sections,
+            looped: self.looped,
+            playhead: self.view.playhead,
+            view: self.view_range(),
+            total: self.strip_total(),
+        };
+        let strip = self.ov_strip.clone();
+        Some(div()
+            .id("overview")
+            .h(px(overview::H))
+            .flex_none()
+            .flex()
+            .border_b_1()
+            .border_color(theme::c(theme::EDGE))
+            .child(div().w(px(self.view.lanes_x())).h_full().flex_none().bg(theme::c(theme::FILL_2_SOLID)).border_r_1().border_color(theme::c(theme::EDGE)))
+            .child(
+                div()
+                    .id("overview-strip")
+                    .flex_1()
+                    .h_full()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, cx| this.ov_down(f32::from(ev.position.x), ev.click_count, cx)))
+                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                        if ev.pressed_button == Some(MouseButton::Left) { this.ov_move(f32::from(ev.position.x), cx); }
+                        let words = if this.ov_drag.is_some() { "" } else { "Overview: drag the blue box to scroll, an end of it to zoom · click elsewhere to go there · double-click: the whole project · Cmd+Option+O hides it" };
+                        crate::info::canvas(cx, words);
+                    }))
+                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.ov_up(cx)))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.ov_up(cx)))
+                    .child(canvas(|_, _, _| (), move |b, _, window, _| paint(&pic, &strip, b, window)).size_full()),
+            )
+            .into_any_element())
+    }
+}
+
+/// The strip's picture (overview.ts draw and drawBase), and where it is for the pointer.
+fn paint(p: &Picture, strip: &Rc<Cell<(f32, f32)>>, b: Bounds<Pixels>, window: &mut gpui::Window) {
+    let (ox, oy, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
+    strip.set((ox, w));
+    let x = |t: f64| ox + (t / p.total) as f32 * w;
+    window.paint_quad(fill(b, theme::c(theme::FILL_1_SOLID)));
+    // Sections, every other one a little lighter.
+    for (i, (s, e)) in p.sections.iter().enumerate() {
+        if i % 2 == 0 { window.paint_quad(fill(rect(x(*s), oy, x(*e) - x(*s), h), theme::c(theme::FILL_2))); }
+    }
+    // One line per track, squeezed when there are many.
+    let (top, room) = (6.0, h - 11.0);
+    for ((color, clips), (y, lh)) in p.tracks.iter().zip(overview::rows(p.tracks.len(), room, window.scale_factor())) {
+        for &(s, e) in clips {
+            window.paint_quad(fill(rect(x(s), oy + top + y, (x(e) - x(s)).max(1.0), lh), theme::c(*color)));
+        }
+    }
+    // The loop along the top, light blue while on.
+    if p.looped.has() {
+        let c: Hsla = theme::c(if p.looped.on { theme::SEL_TIME } else { theme::FILL_4_SOLID });
+        window.paint_quad(fill(rect(x(p.looped.s), oy + 2.0, x(p.looped.e) - x(p.looped.s), 2.0), c));
+    }
+    // What the timeline shows: a blue box.
+    let (a, e) = (x(p.view.0).round(), x(p.view.1).round());
+    let bw = (e - a).max(2.0);
+    window.paint_quad(fill(rect(a, oy, bw, h), theme::c(theme::FILL_2)));
+    window.paint_quad(gpui::outline(rect(a + 1.0, oy + 1.0, (bw - 2.0).max(2.0), h - 2.0), theme::c(theme::ACCENT), gpui::BorderStyle::default()));
+    window.paint_quad(gpui::outline(rect(a, oy, bw, h), theme::c(theme::ACCENT), gpui::BorderStyle::default()));
+    // The playhead.
+    window.paint_quad(fill(rect(x(p.playhead).round(), oy, 1.0, h), theme::c(theme::FG)));
+}

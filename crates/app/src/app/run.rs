@@ -194,6 +194,10 @@ pub fn run() -> anyhow::Result<()> {
                         sec_drag: None,
                         naming: None,
                         pills: Default::default(),
+                        overview_on: crate::prefs::get_bool("overview").unwrap_or(true),
+                        ov_drag: None,
+                        ov_held: None,
+                        ov_strip: Default::default(),
                         lanes,
                     }
                 });

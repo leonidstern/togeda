@@ -8,6 +8,7 @@ pub mod chains;
 pub mod clipprops;
 pub mod commit;
 pub mod looping;
+pub mod overview;
 pub mod sections;
 pub mod edit;
 pub mod export;

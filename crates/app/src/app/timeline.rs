@@ -30,6 +30,9 @@ mod timeline_loop;
 #[path = "timeline_sections.rs"]
 mod timeline_sections;
 pub(super) use timeline_sections::SectionOv;
+// The overview above the ruler.
+#[path = "timeline_overview.rs"]
+mod timeline_overview;
 
 pub(super) struct Timeline {
     pub(super) behind: Behind,
@@ -94,6 +97,11 @@ pub(super) struct Timeline {
     pub(super) naming: Option<timeline_sections::Naming>,
     /// The section pills as drawn last frame (marker id, pill), for the pointer.
     pub(super) pills: Rc<RefCell<Vec<(String, crate::sections::Pill)>>>,
+    /// The overview: shown (per person), a press on it, its length held while dragging, its x and width as drawn.
+    pub(super) overview_on: bool,
+    pub(super) ov_drag: Option<timeline_overview::OverviewDrag>,
+    pub(super) ov_held: Option<f64>,
+    pub(super) ov_strip: Rc<Cell<(f32, f32)>>,
     /// Tracks whose take lanes show, for this person (main.tsx `takesShown`): hidden until asked for.
     pub(super) takes_shown: HashSet<String>,
     /// Selected time on one take lane, and the press that makes it (timeline_takes.rs).
@@ -1073,6 +1081,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::InsertSilence, _, cx| { this.insert_silence(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::FadeIn, _, cx| { this.fade_to(true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::LoopPlayback, _, cx| this.loop_selection(cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowOverview, _, cx| this.toggle_overview(cx)))
             .on_action(cx.listener(|this, _: &commands::SetLoopStart, _, cx| this.loop_edge(true, cx)))
             .on_action(cx.listener(|this, _: &commands::SetLoopEnd, _, cx| this.loop_edge(false, cx)))
             .on_action(cx.listener(|this, _: &commands::FadeOut, _, cx| { this.fade_to(false, cx); cx.notify() }))
@@ -1167,6 +1176,7 @@ impl Render for Timeline {
             .when_some(self.picture.clone().filter(|_| self.picture_on), |d, pv| {
                 d.child(div().h(theme::sp(70.)).flex_none().border_b_1().border_color(theme::c(theme::EDGE)).child(pv))
             })
+            .children(self.overview_element(cx))
             .child(
                 div()
                     .id("timeline-area")
@@ -1271,6 +1281,7 @@ impl Render for Timeline {
                         }
                         if this.loop_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.loop_move(lx, cx); }
                         if this.sec_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.section_move(lx, cx); }
+                        if this.ov_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.ov_move(f32::from(ev.position.x), cx); }
                         if this.drag.is_some() {
                             let (ox, oy, _, _) = this.area.get();
                             this.mouse_move(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, ev.modifiers.alt, !ev.modifiers.platform);
@@ -1281,6 +1292,7 @@ impl Render for Timeline {
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
                         this.loop_up(cx);
                         this.section_up(cx);
+                        this.ov_up(cx);
                         this.launch_up(cx);
                         this.take_up();
                         this.lane_call(cx, |l, e, d, lc| l.up(e, d, lc));
@@ -1291,6 +1303,7 @@ impl Render for Timeline {
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
                         this.loop_up(cx);
                         this.section_up(cx);
+                        this.ov_up(cx);
                         this.launch_up(cx);
                         this.lane_call(cx, |l, e, d, lc| l.up(e, d, lc));
                         this.knob_up(cx);
