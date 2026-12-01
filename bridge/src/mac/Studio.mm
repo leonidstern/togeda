@@ -7,7 +7,7 @@
 #import "AppBasics.h"
 
 // What the page may ask (web/src/app.ts): signIn, open, hello, checkUpdates,
-// installUpdate. Songs in a folder go through Bridge's own socket instead
+// installUpdate, appStateSet, appStateMerge. Songs in a folder go through Bridge's own socket instead
 // (core/SongFolders.h, web/src/arrange/songFolder.ts). Answers go back through window.togedaApp.reply, events
 // through window.togedaApp.event.
 
@@ -300,6 +300,7 @@ bool outsideScheme(NSURL* u) {
                                                   injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                                forMainFrameOnly:YES]];
     }
+    [self addStateScript:ucc];
     if (gStudioTest.bridgePort && gStudioTest.bridgePort != 47800)
         [ucc addUserScript:[[WKUserScript alloc] initWithSource:[NSString stringWithFormat:@"window.__togedaBridgePort=%d", gStudioTest.bridgePort]
                                                   injectionTime:WKUserScriptInjectionTimeAtDocumentStart
@@ -311,6 +312,33 @@ bool outsideScheme(NSURL* u) {
                                                forMainFrameOnly:YES]];
     for (NSString* src in gStudioTest.scripts)
         [ucc addUserScript:[[WKUserScript alloc] initWithSource:src injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+}
+
+// The app's state (core/AppState.h) as the page starts, before any of its code: it reads it where it read
+// localStorage (web/src/appState.ts). Made again before each load of the page, so a reload sees what changed.
+static NSString* const kStatePrefix = @"window.togedaAppState=";
+- (void)addStateScript:(WKUserContentController*)ucc {
+    NSString* state = [_host studioAppState];
+    if (!state) return;
+    [ucc addUserScript:[[WKUserScript alloc] initWithSource:[kStatePrefix stringByAppendingFormat:@"%@;", state]
+                                              injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                           forMainFrameOnly:YES]];
+}
+- (void)freshState:(WKWebView*)w {
+    WKUserContentController* ucc = w.configuration.userContentController;
+    NSArray* keep = [ucc.userScripts filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id x, NSDictionary*) {
+                                       return ![((WKUserScript*)x).source hasPrefix:kStatePrefix];
+                                     }]];
+    [ucc removeAllUserScripts];
+    for (WKUserScript* u in keep) [ucc addUserScript:u];
+    [self addStateScript:ucc];
+}
+
+- (void)appStateChanged:(NSString*)key value:(NSString*)value except:(WKWebView*)except {
+    NSDictionary* e = @{@"t" : @"appState", @"key" : key ?: @"", @"value" : value ?: NSNull.null};
+    for (WKWebView* w in self.pages)
+        if (w != except)
+            [w evaluateJavaScript:[NSString stringWithFormat:@"window.togedaApp&&window.togedaApp.event(%@)", json(e)] completionHandler:nil];
 }
 
 - (void)reloadScripts {
@@ -702,6 +730,21 @@ bool outsideScheme(NSURL* u) {
         NSString* act = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
         if ([act isEqualToString:@"Minimize"]) [_window performMiniaturize:nil];
         else if (![act isEqualToString:@"None"]) [_window performZoom:nil];
+    } else if ([t isEqualToString:@"appStateSet"]) {
+        // Any tab may: a project list or a setting changed in a tab behind is still the person's.
+        NSString* key = [msg[@"key"] isKindOfClass:NSString.class] ? msg[@"key"] : nil;
+        NSString* value = [msg[@"value"] isKindOfClass:NSString.class] ? msg[@"value"] : nil;
+        if (!key) return;
+        [_host studioAppStateSet:key value:value];
+        [self appStateChanged:key value:value except:from];
+    } else if ([t isEqualToString:@"appStateMerge"]) {
+        if (![msg[@"values"] isKindOfClass:NSDictionary.class]) return;
+        NSMutableDictionary<NSString*, NSString*>* values = [NSMutableDictionary new];
+        [(NSDictionary*)msg[@"values"] enumerateKeysAndObjectsUsingBlock:^(id k, id v, BOOL*) {
+          if ([k isKindOfClass:NSString.class] && [v isKindOfClass:NSString.class]) values[k] = v;
+        }];
+        [_host studioAppStateMerge:values];
+        [self reply:@{@"id" : rid} to:from];
     } else if ([t isEqualToString:@"checkUpdates"]) {
         [_host studioCheckForUpdates];
     } else if ([t isEqualToString:@"installUpdate"]) {
@@ -753,6 +796,7 @@ bool outsideScheme(NSURL* u) {
     if (a.shouldPerformDownload) return decide(WKNavigationActionPolicyDownload);
     NSURL* u = a.request.URL;
     const bool ours = [[NSString stringWithFormat:@"%@://%@:%@", u.scheme, u.host, u.port] isEqualToString:self.origin];
+    if (a.targetFrame.isMainFrame && ours) [self freshState:w];  // this load starts from the app's state as it is now
     if (!a.targetFrame.isMainFrame || ours || [u.scheme isEqualToString:@"about"] || [u.scheme isEqualToString:@"blob"] ||
         [u.scheme isEqualToString:@"data"])
         return decide(WKNavigationActionPolicyAllow);

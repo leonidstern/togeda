@@ -101,6 +101,8 @@ const message = z.discriminatedUnion("t", [
   // Stop Sharing's project took the folder; Lock to This Mac as it is now.
   z.object({ t: z.literal("songMoved"), req: z.int() }),
   z.object({ t: z.literal("songLocked"), req: z.int(), locked: z.boolean() }),
+  // What the app keeps for the window changed (bridge core/AppState.h): the page hears it from the window instead (../../appState.ts).
+  z.object({ t: z.literal("appStateChanged"), key: str, value: z.nullable(str) }),
   z.object({ t: z.literal("songWritten"), req: z.int(), offset: num, done: z.optional(z.boolean()), skipped: z.optional(z.boolean()) }),
   // Edits from outside the window (headless agents): the song file changed (read it with openRead and its token);
   // sounds another writer put in Audio Files, now the song's.

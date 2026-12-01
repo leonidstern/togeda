@@ -145,6 +145,7 @@ import { mountWinBar } from "../winBar";
 import { lifted } from "./ui/ctx";
 import { menuProblems, tidy } from "./menuRules";
 import { SmoothClock } from "./smoothClock";
+import { appState } from "../appState";
 // Made before anything runs: panels read the playhead (heardTick) while the module is still loading, and a
 // const further down threw "before initialization", so no project opened (2026-11-28).
 const heardClock = new SmoothClock(); // the engine's position runs on the display's clock: the playhead glides
@@ -189,7 +190,7 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySele
 
 // Where you were, this browser's per project (saveView below); the Session View is read this early for presence.
 let VIEW_KEY = `daw.view.${project}`;
-const savedViewOf = () => { try { return JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null")?.view === "session" ? "session" as const : "arrange" as const; } catch { return "arrange" as const; } };
+const savedViewOf = () => { try { return JSON.parse(appState.getItem(VIEW_KEY) ?? "null")?.view === "session" ? "session" as const : "arrange" as const; } catch { return "arrange" as const; } };
 const initialOf = (): Omit<Presence, "colorIdx" | "user"> => ({ area: savedViewOf() === "session" ? "session" : "arr", cursor: null, sel: [], drag: null, play: null, slot: null });
 const initial = initialOf();
 // The review's mix, at 48 kHz: the clip is this long and the decoded mix is cut to it.
@@ -256,9 +257,9 @@ const appUploads = inApp && isMac && !REVIEW ? {
 // window a shared project asks before more than 2 GB of originals come down;
 // a yes is kept per project. Quick copies and proxies play meanwhile.
 const ORIGINALS_OK = "togeda.originalsOk";
-const originalsOk = (id: string) => { try { return (JSON.parse(localStorage.getItem(ORIGINALS_OK) ?? "[]") as unknown[]).includes(id); } catch { return false; } };
+const originalsOk = (id: string) => { try { return (JSON.parse(appState.getItem(ORIGINALS_OK) ?? "[]") as unknown[]).includes(id); } catch { return false; } };
 function downloadOriginals() {
-  try { localStorage.setItem(ORIGINALS_OK, JSON.stringify([...new Set([...(JSON.parse(localStorage.getItem(ORIGINALS_OK) ?? "[]") as string[]), project])].slice(-500))); } catch { /* asked again next time */ }
+  try { appState.setItem(ORIGINALS_OK, JSON.stringify([...new Set([...(JSON.parse(appState.getItem(ORIGINALS_OK) ?? "[]") as string[]), project])].slice(-500))); } catch { /* asked again next time */ }
   media.releaseOriginals();
 }
 // The listen view never decodes: its pipeline has no backend and only streams (./listen.ts).
@@ -311,7 +312,7 @@ const freshState = (): LocalState => ({
   takeFocus: null,
   takesShown: new Set<string>(), // take lanes start hidden, as Pro Tools' Playlists view and Live's take lanes
   heights: new Map<string, number>(),
-  detailHidden: (() => { try { return localStorage.getItem("daw.detailHidden") === "1"; } catch { return false; } })(),
+  detailHidden: (() => { try { return appState.getItem("daw.detailHidden") === "1"; } catch { return false; } })(),
   loop: { on: false, s: 0, e: 0 },
   rollFold: "off",
   rollDraw: false,
@@ -353,7 +354,7 @@ const freshState = (): LocalState => ({
   sessionSel: [],
   slot: null,
   sessionMixerH: savedMixerHeight(),
-  launcher: (() => { try { const v = localStorage.getItem(LAUNCHER_KEY); return v === "1" ? true : v === "0" ? false : null; } catch { return null; } })(),
+  launcher: (() => { try { const v = appState.getItem(LAUNCHER_KEY); return v === "1" ? true : v === "0" ? false : null; } catch { return null; } })(),
   sessionRename: null,
   mono: false,
   bypass: false,
@@ -670,7 +671,7 @@ let keySet: KeySet = localKeySet(); // Pro Tools or Live keys (LIVE_KEYS below);
 
 // Browser panel state (see "Browser panel" below).
 const preview = new Preview(() => ui.bump());
-let previewOn = (() => { try { return localStorage.getItem("daw.previewOn") !== "0"; } catch { return true; } })();
+let previewOn = (() => { try { return appState.getItem("daw.previewOn") !== "0"; } catch { return true; } })();
 let library: { files: LibraryFile[] | null; error: string; loading: boolean } = { files: null, error: "", loading: false };
 const previewWanted = new Set<string>();        // library files fetched only to preview them
 let pendingPreview: { key: string; hash: string; title: string } | null = null;
@@ -782,7 +783,7 @@ const fadesApi: FadesApi = {
 // Strip Silence's panel (./strip.ts, ui/StripPanel.tsx): open, its settings, and the levels it reads.
 let stripOpen = false;
 let stripV: StripSettings = (() => {
-  try { return { ...STRIP_DEFAULTS, ...JSON.parse(localStorage.getItem("daw.strip") ?? "{}") }; } catch { return { ...STRIP_DEFAULTS }; }
+  try { return { ...STRIP_DEFAULTS, ...JSON.parse(appState.getItem("daw.strip") ?? "{}") }; } catch { return { ...STRIP_DEFAULTS }; }
 })();
 /** base64 of little-endian float32s (the app's levels) as floats. */
 function b64Floats(b64: string): Float32Array {
@@ -916,7 +917,7 @@ const stripApi: Ctx["strip"] = {
   settings: () => stripV,
   set(v) {
     stripV = v;
-    try { localStorage.setItem("daw.strip", JSON.stringify(v)); } catch { /* private window */ }
+    try { appState.setItem("daw.strip", JSON.stringify(v)); } catch { /* private window */ }
     invalidate();
     ui.bump();
   },
@@ -1443,7 +1444,7 @@ const ctx: Ctx = {
     previewOn: () => previewOn,
     setPreviewOn(on) {
       previewOn = on;
-      try { localStorage.setItem("daw.previewOn", on ? "1" : "0"); } catch { /* private window */ }
+      try { appState.setItem("daw.previewOn", on ? "1" : "0"); } catch { /* private window */ }
       if (!on) preview.stop();
       ui.bump();
     },
@@ -1604,7 +1605,7 @@ const ctx: Ctx = {
     inputMonitoring: () => monitorOn,
     setInputMonitoring(on) {
       monitorOn = on;
-      try { localStorage.setItem("togeda.inputMonitor", on ? "1" : "0"); } catch { /* private window */ }
+      try { appState.setItem("togeda.inputMonitor", on ? "1" : "0"); } catch { /* private window */ }
       syncMonitor();
       ui.bump();
     },
@@ -1651,17 +1652,17 @@ const OVERVIEW_KEY = "daw.overview";
 /** Show or hide the clip launcher beside the timeline (ui/Launcher.tsx), mine; the frame loop sees the width change. */
 function toggleLauncher() {
   st.launcher = !launcherShown({ ...st, view: "arrange" });
-  try { localStorage.setItem(LAUNCHER_KEY, st.launcher ? "1" : "0"); } catch { /* private window */ }
+  try { appState.setItem(LAUNCHER_KEY, st.launcher ? "1" : "0"); } catch { /* private window */ }
   if (st.view === "session") setView("arrange");
   ui.bump();
   invalidate(false);
 }
-let overviewOn = (() => { try { return localStorage.getItem(OVERVIEW_KEY) !== "0"; } catch { return true; } })();
+let overviewOn = (() => { try { return appState.getItem(OVERVIEW_KEY) !== "0"; } catch { return true; } })();
 const overview = new Overview($<HTMLCanvasElement>("#overview"), { setView: setViewRange, fit: fitSong });
 $("#overview-row").hidden = !overviewOn || !!REVIEW;
 function toggleOverview() {
   overviewOn = !overviewOn;
-  try { localStorage.setItem(OVERVIEW_KEY, overviewOn ? "1" : "0"); } catch { /* private window */ }
+  try { appState.setItem(OVERVIEW_KEY, overviewOn ? "1" : "0"); } catch { /* private window */ }
   $("#overview-row").hidden = !overviewOn || !!REVIEW;
   invalidate(false);
 }
@@ -1861,7 +1862,7 @@ let HIDDEN_KEY = `daw.hidden.${project}`;
 /** Hides or shows tracks for me only (Pro Tools' Tracks list); kept in this browser per project. */
 function hideTracks(ids: string[], hide: boolean) {
   for (const id of ids) if (id !== "master") { if (hide) st.hidden.add(id); else st.hidden.delete(id); }
-  try { localStorage.setItem(HIDDEN_KEY, JSON.stringify([...st.hidden])); } catch { /* private window */ }
+  try { appState.setItem(HIDDEN_KEY, JSON.stringify([...st.hidden])); } catch { /* private window */ }
   if (hide) {
     const gone = (id: string | null) => { const t = id ? model.track(id) : undefined; return !!t && isHidden(t); };
     if (gone(st.selectedTrack)) st.selectedTrack = null;
@@ -2245,13 +2246,13 @@ let lastPresencePlay = 0;
 let followPaused = false; // the user scrolled away while playing (as in Live, scrolling stops Follow)
 const FOLLOW_KEY = "daw.follow";
 /** How the view follows the playhead: Page (by the window), Center (Pro Tools' Continuous Scrolling) or Off; this browser's. */
-let follow: "page" | "center" | "off" = (() => { try { const v = localStorage.getItem(FOLLOW_KEY); return v === "center" || v === "off" ? v : "page"; } catch { return "page"; } })();
+let follow: "page" | "center" | "off" = (() => { try { const v = appState.getItem(FOLLOW_KEY); return v === "center" || v === "off" ? v : "page"; } catch { return "page"; } })();
 let followLast: "page" | "center" = follow === "center" ? "center" : "page";
 function setFollow(v: typeof follow) {
   follow = v;
   if (v !== "off") followLast = v;
   followPaused = false;
-  try { localStorage.setItem(FOLLOW_KEY, v); } catch { /* private window */ }
+  try { appState.setItem(FOLLOW_KEY, v); } catch { /* private window */ }
   toast(v === "off" ? "Follow is off: the view stays where you put it while playing." : v === "center" ? "Follow: the playhead stays in the middle and the project scrolls under it." : "Follow: the view pages along with the playhead.");
   invalidate(false);
   ui.bump();
@@ -2839,12 +2840,12 @@ const RETURN_KEY = "daw.stopReturn";
  * (Leo 2026-11-30, "should be exact moment": Stop leaves the playhead where it stopped, Pro Tools keys too).
  */
 function stopReturns(): boolean {
-  try { const v = localStorage.getItem(RETURN_KEY); if (v) return v === "1"; } catch { /* private window */ }
+  try { const v = appState.getItem(RETURN_KEY); if (v) return v === "1"; } catch { /* private window */ }
   return false;
 }
 function toggleStopReturn() {
   const on = !stopReturns();
-  try { localStorage.setItem(RETURN_KEY, on ? "1" : "0"); } catch { /* private window */ }
+  try { appState.setItem(RETURN_KEY, on ? "1" : "0"); } catch { /* private window */ }
   toast(on ? "Stop now returns the playhead to where play started." : "Stop now leaves the playhead where it stopped.");
   ui.bump();
 }
@@ -3044,10 +3045,10 @@ $("#arrangement").hidden = st.view === "session";
 /** Folds the Detail View away for more timeline, or brings it back (N9). */
 function showDetail(on: boolean) {
   st.detailHidden = !on;
-  try { localStorage.setItem("daw.detailHidden", on ? "0" : "1"); } catch { /* private window */ }
+  try { appState.setItem("daw.detailHidden", on ? "0" : "1"); } catch { /* private window */ }
   invalidate();
 }
-function saveHeights() { try { localStorage.setItem(HEIGHTS_KEY, JSON.stringify([...st.heights])); } catch { /* private window */ } }
+function saveHeights() { try { appState.setItem(HEIGHTS_KEY, JSON.stringify([...st.heights])); } catch { /* private window */ } }
 function zoomTracks(f: number) {
   for (const t of model.tracks()) setTrackHeight(t.id, (st.heights.get(t.id) ?? autoHeight(t.id)) * f, false);
   saveHeights();
@@ -3069,7 +3070,7 @@ function fitSelected(ids = selectedTracks()) {
 let ARMED_KEY = `daw.armed.${project}`;
 function setArmed(id: string | null) {
   st.armed = id;
-  try { if (id) localStorage.setItem(ARMED_KEY, id); else localStorage.removeItem(ARMED_KEY); } catch { /* private window */ }
+  try { if (id) appState.setItem(ARMED_KEY, id); else appState.removeItem(ARMED_KEY); } catch { /* private window */ }
 }
 
 // Bars or time: chosen here before, or (for people who only view or comment) time on their first visit.
@@ -3081,18 +3082,18 @@ function saveView() {
   const { view, scrollTick, pxPerTick, scrollY, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock } = st;
   // While playing, where it plays now: Preview of a version (a reload) then opens at the same spot, for an A/B.
   const stopTick = engine.playing() ? heardTick() : st.stopTick;
-  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock })); } catch { /* private window */ }
+  try { appState.setItem(VIEW_KEY, JSON.stringify({ view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock })); } catch { /* private window */ }
 }
 addEventListener("pagehide", saveView);
 document.addEventListener("visibilitychange", () => { if (document.hidden) saveView(); });
 /** Track heights, the armed track and where you were, this browser's for the project. */
 function restoreView() {
   if (LISTEN) { st.clock = "time"; clockChosen = true; return; } // comments' places in minutes and seconds, as the mix
-  try { for (const [k, v] of JSON.parse(localStorage.getItem(HEIGHTS_KEY) ?? "[]")) st.heights.set(k, v); } catch { /* private window */ }
-  try { st.armed = localStorage.getItem(ARMED_KEY); } catch { /* private window */ }
-  try { for (const id of JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? "[]")) if (typeof id === "string") st.hidden.add(id); } catch { /* private window */ }
+  try { for (const [k, v] of JSON.parse(appState.getItem(HEIGHTS_KEY) ?? "[]")) st.heights.set(k, v); } catch { /* private window */ }
+  try { st.armed = appState.getItem(ARMED_KEY); } catch { /* private window */ }
+  try { for (const id of JSON.parse(appState.getItem(HIDDEN_KEY) ?? "[]")) if (typeof id === "string") st.hidden.add(id); } catch { /* private window */ }
   try {
-    const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null");
+    const v = JSON.parse(appState.getItem(VIEW_KEY) ?? "null");
     const num = (x: unknown, d: number) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : d);
     if (v && typeof v === "object") {
       st.scrollTick = num(v.scrollTick, 0);
@@ -3211,7 +3212,7 @@ function loopPasses(take: { startFrame: number; latency: { frames: number } }, t
 // Input Monitoring in Native (recording rec 8, Leo 2026-11-10): the armed
 // track's interface input plays into Main at its fader and pan, a few ms
 // late, as Pro Tools' input monitoring. On unless turned off on this Mac.
-let monitorOn = (() => { try { return localStorage.getItem("togeda.inputMonitor") !== "0"; } catch { return true; } })();
+let monitorOn = (() => { try { return appState.getItem("togeda.inputMonitor") !== "0"; } catch { return true; } })();
 function syncMonitor() {
   if (!engine.nativeOn) return;
   const t = st.armed ? model.track(st.armed) : undefined, pair = inputPair(t?.input);
@@ -3364,7 +3365,7 @@ function setTempo(v: number) {
     if (end !== null) { stopAt = end; applyLoop(); }
   }
   let noted = false;
-  try { noted = !!localStorage.getItem(TEMPO_NOTE_KEY); localStorage.setItem(TEMPO_NOTE_KEY, "1"); } catch { /* private window */ }
+  try { noted = !!appState.getItem(TEMPO_NOTE_KEY); appState.setItem(TEMPO_NOTE_KEY, "1"); } catch { /* private window */ }
   if (model.clips().some((c) => !isWarped(c)) && !noted) toast(`Clips without Warp keep their speed when the tempo changes. ${keyLabel("Mod+Z")} brings the old tempo back.`);
 }
 
@@ -5438,11 +5439,11 @@ function placeFollowing(moves: { id: string; span: Span; lane?: string | null }[
 }
 // A literal, not a const: freshState() reads it before this part of the module runs.
 function savedFollows(): boolean {
-  try { return localStorage.getItem("togeda.autoFollows") === "1"; } catch { return false; }
+  try { return appState.getItem("togeda.autoFollows") === "1"; } catch { return false; }
 }
 function toggleFollows() {
   st.autoFollows = !st.autoFollows;
-  try { localStorage.setItem("togeda.autoFollows", st.autoFollows ? "1" : "0"); } catch { /* private window: lasts until reload */ }
+  try { appState.setItem("togeda.autoFollows", st.autoFollows ? "1" : "0"); } catch { /* private window: lasts until reload */ }
   toast(st.autoFollows ? "Automation Follows Edit is on: moving clips takes their volume and pan automation along."
     : "Automation Follows Edit is off: automation stays on the timeline when clips move.");
   ui.bump();
@@ -8641,7 +8642,7 @@ canvas = await ArrangeCanvas.create(canvasEl);
 registerServiceWorkerLater();
 // A browser paired before reconnects by itself on every load (it needs the
 // engine, so after attach); the first time is the user's click.
-if (!REVIEW && !LISTEN && PLUGINS_HERE && localStorage.getItem("daw.bridge")) void bridge.connect(true);
+if (!REVIEW && !LISTEN && PLUGINS_HERE && appState.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 // The page's own loader (arrange.html, ./boot.ts) stays until the project's plug-ins have loaded (in the Mac app,
 // ./openWait.ts), then the whole arrangement shows at once.
@@ -9221,12 +9222,12 @@ async function startNative() {
 // output, 256 to start (5.3 ms), remembered on this Mac.
 const BUFFER_KEY = "togeda.nativeBuffer";
 function nativeBuffer(): number {
-  try { const n = Number(localStorage.getItem(BUFFER_KEY)); if (BUFFER_SIZES.includes(n)) return n; } catch { /* storage blocked */ }
+  try { const n = Number(appState.getItem(BUFFER_KEY)); if (BUFFER_SIZES.includes(n)) return n; } catch { /* storage blocked */ }
   return 256;
 }
 function setNativeBuffer(frames: number) {
   if (!BUFFER_SIZES.includes(frames)) return;
-  try { localStorage.setItem(BUFFER_KEY, String(frames)); } catch { /* storage blocked: this visit only */ }
+  try { appState.setItem(BUFFER_KEY, String(frames)); } catch { /* storage blocked: this visit only */ }
   if (engine.nativeOn) bridge.nativeBuffer(frames);
   ui.bump();
 }
@@ -9236,10 +9237,10 @@ function setNativeBuffer(frames: number) {
 const EXCLUSIVE_KEY = "togeda.nativeExclusive";
 let exclusiveAsked = false;
 function nativeExclusive(): boolean {
-  try { return localStorage.getItem(EXCLUSIVE_KEY) === "1"; } catch { return false; }
+  try { return appState.getItem(EXCLUSIVE_KEY) === "1"; } catch { return false; }
 }
 function setNativeExclusive(on: boolean) {
-  try { localStorage.setItem(EXCLUSIVE_KEY, on ? "1" : "0"); } catch { /* storage blocked: this visit only */ }
+  try { appState.setItem(EXCLUSIVE_KEY, on ? "1" : "0"); } catch { /* storage blocked: this visit only */ }
   exclusiveAsked = on;
   if (engine.nativeOn) bridge.nativeMode(on);
   ui.bump();

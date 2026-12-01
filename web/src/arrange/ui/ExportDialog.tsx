@@ -34,6 +34,7 @@ import { BRIDGE, CONNECT_BRIDGE } from "../bridge/name";
 import { useApp } from "./ctx";
 import { gbText } from "./OriginalsBar";
 import { stillQuick } from "./QuickWait";
+import { appState } from "../../appState";
 
 type Result = Awaited<ReturnType<typeof render>>;
 type Stage = "setup" | "running" | "clipped" | "done";
@@ -51,12 +52,12 @@ const textBtn = "text-text text-xs px-1 rounded-2 hover:bg-white/6 disabled:text
 type Saved = Pick<ExportOptions, "kind" | "mode" | "format" | "rate" | "m4a" | "plugins" | "tail" | "range" | "videoFor" | "lines" | "burnIn"> & { addMix: boolean; target?: number | null };
 const savedKey = (ctx: ExportContext) => `togeda.export.${ctx.projectId ?? "local"}`;
 function loadSaved(ctx: ExportContext): Partial<Saved> {
-  try { return JSON.parse(localStorage.getItem(savedKey(ctx)) ?? "{}") as Partial<Saved>; } catch { return {}; }
+  try { return JSON.parse(appState.getItem(savedKey(ctx)) ?? "{}") as Partial<Saved>; } catch { return {}; }
 }
 function save(ctx: ExportContext, o: ExportOptions, addMix: boolean, target: number | null) {
   const s: Saved = { kind: o.kind, mode: o.mode, format: o.kind === "video" && o.videoFor === "share" ? (loadSaved(ctx).format ?? "int24") : o.format, rate: o.rate, m4a: o.m4a, plugins: o.plugins, tail: o.tail,
     range: o.range === "bars" ? "song" : o.range, videoFor: o.videoFor, lines: o.lines, burnIn: o.burnIn, addMix, target };
-  try { localStorage.setItem(savedKey(ctx), JSON.stringify(s)); } catch { /* private window: not remembered */ }
+  try { appState.setItem(savedKey(ctx), JSON.stringify(s)); } catch { /* private window: not remembered */ }
 }
 
 const clock = (sec: number) => `${Math.floor(sec / 60)}:${(sec % 60).toFixed(1).padStart(4, "0")}`;

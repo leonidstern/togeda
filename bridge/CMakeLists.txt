@@ -155,6 +155,7 @@ add_library(daw_bridge_core STATIC
   src/core/RemoteHost.cpp
   src/core/ShmWait.cpp
   src/core/SongFolders.cpp
+  src/core/AppState.cpp
   src/core/Zip.cpp
   src/core/PictureRead.cpp
   src/core/Uploads.cpp
@@ -198,6 +199,8 @@ add_executable(remote-host-test tests/remote-host-test.cpp)
 target_link_libraries(remote-host-test PRIVATE daw_bridge_core)
 add_executable(uploads-test tests/uploads-test.cpp)
 target_link_libraries(uploads-test PRIVATE daw_bridge_core)
+add_executable(app-state-test tests/app-state-test.cpp)
+target_link_libraries(app-state-test PRIVATE daw_bridge_core)
 add_executable(library-test tests/library-test.cpp)
 target_link_libraries(library-test PRIVATE daw_bridge_core)
 if(NOT WIN32)

@@ -17,7 +17,9 @@ const strip = async (name, edit = (c) => c) => {
   tmps.push(tmp);
   return tmp;
 };
-const relink = (c) => ["midiTools", "smf", "consonance", ...mods].reduce((c, m) => c.replace(new RegExp(`"\\./${m}"`, "g"), `"./.midi-notes-test-${m}.mjs"`), c.replace(/"loro-crdt\/web"/g, '"loro-crdt"'));
+const relink = (c) => ["midiTools", "smf", "consonance", ...mods].reduce((c, m) => c.replace(new RegExp(`"\\./${m}"`, "g"), `"./.midi-notes-test-${m}.mjs"`), c.replace(/"loro-crdt\/web"/g, '"loro-crdt"')
+  // What the page keeps (../src/appState.ts): nothing kept in Node.
+  .replace(/"\.\.\/appState"/g, `"data:text/javascript,export const appState={getItem:()=>null,setItem(){},removeItem(){}}"`));
 for (const m of mods) await strip(m, relink);
 const { Model, PPQ, notesIn, playedIn, isMidi } = await import(tmps[mods.indexOf("model")].href);
 const tools = await import((await strip("midiTools", relink)).href);

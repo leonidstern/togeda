@@ -28,6 +28,7 @@ import { isKit, kitFiles } from "../sampler";
 import { b64ToText } from "../plist";
 import { onSongAudio, songFolderHas } from "../songAudio";
 import { hex, toBase64 } from "../../bytes";
+import { appState } from "../../appState";
 
 // The Togeda window in a test run of the Mac app says its own Bridge's port (bridge/src/mac/Studio.mm, test mode).
 const PORT = (globalThis as { __togedaBridgePort?: number }).__togedaBridgePort ?? 47800;
@@ -51,13 +52,13 @@ const SLEEP_KEY = "daw-plugin-sleep";
 export type LoadCrash = { n: number; plugin?: string; track?: string };
 const crashKey = (project: string) => `daw-load-crash:${project}`;
 function readCrash(project: string): LoadCrash | null {
-  try { const v = localStorage.getItem(crashKey(project)); return v ? JSON.parse(v) as LoadCrash : null; } catch { return null; }
+  try { const v = appState.getItem(crashKey(project)); return v ? JSON.parse(v) as LoadCrash : null; } catch { return null; }
 }
 function writeCrash(project: string, c: LoadCrash | null) {
-  try { if (c) localStorage.setItem(crashKey(project), JSON.stringify(c)); else localStorage.removeItem(crashKey(project)); } catch { /* private window */ }
+  try { if (c) appState.setItem(crashKey(project), JSON.stringify(c)); else appState.removeItem(crashKey(project)); } catch { /* private window */ }
 }
 function readSleep(): boolean {
-  try { return localStorage.getItem(SLEEP_KEY) !== "0"; } catch { return true; }
+  try { return appState.getItem(SLEEP_KEY) !== "0"; } catch { return true; }
 }
 
 /** status: ok, loading, missing, failed (didn't load), limit, or stopped (it stopped working while it ran: it plays without it,
@@ -400,7 +401,7 @@ export class BridgeClient {
         return;
       }
       case "paired":
-        localStorage.setItem(STORE, JSON.stringify({ id: msg.id, token: msg.token }));
+        appState.setItem(STORE, JSON.stringify({ id: msg.id, token: msg.token }));
         this.pending = null;
         return;
       case "ready": {
@@ -670,7 +671,7 @@ export class BridgeClient {
         }
         if (msg.for === "addPlace" && this.adding) { this.adding(null); this.adding = null; }
         if (msg.code === "unpaired") {
-          localStorage.removeItem(STORE);
+          appState.removeItem(STORE);
           return this.change("pairing", `${BRIDGE_START} doesn't know this browser any more. Pair again.`);
         }
         if (msg.code === "bad-code" || msg.code === "code-changed") return this.change("pairing", msg.message ?? `That code doesn't match. Check the code ${BRIDGE} shows and try again.`);
@@ -1771,7 +1772,7 @@ export class BridgeClient {
   /** Silent plug-ins sleep, or always run (some make sound from silence, like noise or tape hiss). */
   setSleep(on: boolean) {
     this.sleepSilent = on;
-    try { localStorage.setItem(SLEEP_KEY, on ? "1" : "0"); } catch { /* private window: this tab only */ }
+    try { appState.setItem(SLEEP_KEY, on ? "1" : "0"); } catch { /* private window: this tab only */ }
     if (this.state === "ready") this.send({ t: "sleep", on });
     this.onChange();
   }
@@ -1841,7 +1842,7 @@ export function blockedText(): string {
 
 function loadPairing(): { id: string; token: string } | null {
   try {
-    const p = JSON.parse(localStorage.getItem(STORE) ?? "null");
+    const p = JSON.parse(appState.getItem(STORE) ?? "null");
     return p && typeof p.id === "string" && typeof p.token === "string" ? p : null;
   } catch { return null; }
 }

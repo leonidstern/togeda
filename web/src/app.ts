@@ -15,7 +15,9 @@ export type AppEvent = { t: "updateReady"; version: string }
   // Keys in the app (./arrange/appKeys.ts): Play or Stop the app did on a key (at: the engine's frame), and keys set in
   // System Settings › Keyboard › App Shortcuts for Togeda's menu items (command id: combo).
   | { t: "transport"; did: "play" | "stop"; at: number }
-  | { t: "userKeys"; keys: Record<string, string> };
+  | { t: "userKeys"; keys: Record<string, string> }
+  // Another tab or the native editor changed what the app keeps for the page (./store.ts): null removed it.
+  | { t: "appState"; key: string; value: string | null };
 /** One project tab of the Togeda window (bridge/src/mac/Studio.mm): asleep tabs have no page, so no plug-ins. */
 export type AppTab = { id: string; name: string; project: string; front: boolean; asleep: boolean; playing: boolean; changed: boolean; color: string };
 
@@ -172,6 +174,15 @@ export function setBusy(f: () => string[]): void {
 /** Tells Bridge something; no answer. */
 function tell(msg: Record<string, unknown>): void {
   native?.postMessage(msg);
+}
+
+/** What the page keeps, kept by the app (./store.ts, bridge/src/core/AppState.h): one change (null removes it). */
+export function tellAppState(key: string, value: string | null): void {
+  tell({ t: "appStateSet", key, value });
+}
+/** The page's localStorage, copied to the app once (./store.ts). */
+export function moveToAppState(values: Record<string, string>): void {
+  void ask({ t: "appStateMerge", values }).catch(() => {});
 }
 
 export function onAppEvent(f: (e: AppEvent) => void): void {

@@ -588,6 +588,10 @@ static NSString* projectPathIn(NSString* link) {
         if (AppDelegate* s = weakSelf) s->_songFolder = path.empty() ? nil : ns(path);
         if (!path.empty()) [TBAppBasics noteSongFolder:ns(path)];  // File › Open Recent, the Dock menu
     };
+    // The native editor changed the app's state (core/AppState.h): the web window's pages hear it.
+    p.appStateChanged = [weakSelf](const std::string& key, const std::string* value) {
+        if (AppDelegate* s = weakSelf) [s->_studio appStateChanged:ns(key) value:value ? ns(*value) : nil except:nil];
+    };
     // A song file opened with no Togeda window to tell: open the window; its page asks for it.
     p.opened = [weakSelf] { [weakSelf showStudio:nil]; };
     // The project's audio goes up from its folder through the Mac's own networking (core/Uploads.h).
@@ -837,6 +841,28 @@ static NSString* projectPathIn(NSString* link) {
     [_webUpdater serving:root];
 }
 - (NSString*)studioSongFolder { return _songFolder; }
+
+// The window's old web storage, kept by the app (core/AppState.h).
+- (NSString*)studioAppState {
+    AppState* s = _bridge ? _bridge->appState() : nullptr;
+    return s ? ns(s->json()) : nil;
+}
+- (void)studioAppStateSet:(NSString*)key value:(NSString*)value {
+    AppState* s = _bridge ? _bridge->appState() : nullptr;
+    if (!s) return;
+    const std::string k = key.UTF8String ?: "";
+    const std::string v = value.UTF8String ?: "";
+    if (!(value ? s->set(k, v) : s->remove(k))) return;
+    _bridge->appStateTold(k, value ? &v : nullptr);
+}
+- (void)studioAppStateMerge:(NSDictionary<NSString*, NSString*>*)values {
+    AppState* s = _bridge ? _bridge->appState() : nullptr;
+    if (!s) return;
+    std::map<std::string, std::string> m;
+    [values enumerateKeysAndObjectsUsingBlock:^(NSString* k, NSString* v, BOOL*) { m[k.UTF8String ?: ""] = v.UTF8String ?: ""; }];
+    if (!s->merge(m)) return;
+    for (const auto& [k, v] : m) _bridge->appStateTold(k, &v);
+}
 - (void)studioPicked:(NSArray<NSURL*>*)urls {
     std::vector<fs::path> files;
     for (NSURL* u in urls)

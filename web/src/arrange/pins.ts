@@ -3,11 +3,12 @@
 // browser for the first paint. Never shared.
 
 import { devUser, supabase } from "../account";
+import { appState } from "../appState";
 
 const STORE = "togeda.pins";
 
 export function localPins(): string[] {
-  try { const v = JSON.parse(localStorage.getItem(STORE) ?? "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; }
+  try { const v = JSON.parse(appState.getItem(STORE) ?? "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; }
 }
 
 /** The account's pins, or null when it has none (or no account). */
@@ -20,7 +21,7 @@ export async function accountPins(): Promise<string[] | null> {
 }
 
 export function savePins(pins: string[]) {
-  try { localStorage.setItem(STORE, JSON.stringify(pins)); } catch { /* private window */ }
+  try { appState.setItem(STORE, JSON.stringify(pins)); } catch { /* private window */ }
   const sb = devUser() ? null : supabase();
   if (sb) void sb.auth.updateUser({ data: { togedaPins: pins } });
 }

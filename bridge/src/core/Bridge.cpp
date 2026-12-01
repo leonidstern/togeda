@@ -337,6 +337,7 @@ Bridge::Bridge(BridgeOptions options, Platform platform)
     : options_(std::move(options)), platform_(std::move(platform)) {
     if (!options_.songsDir.empty() && !options_.appOrigin.empty()) {
         songs_ = std::make_unique<SongFolders>(options_.songsDir, options_.dataDir / "song-folders.json");
+        state_ = std::make_unique<AppState>(options_.dataDir / "app-state.json");
         if (platform_.trash) songs_->trash = platform_.trash;  // the system's Trash (else <root>/.Trash)
         media_ = std::make_unique<MediaStore>(options_.dataDir / "Media");
         // A project's sound in its Audio Files: asked on the main thread (SongFolders is the main thread's).
@@ -988,6 +989,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
 
     if (handlePlaces(sp, t, msg)) return;
     if (handleSongs(sp, t, msg)) return;
+    if (handleAppState(sp, t, msg)) return;
     if (handleOpens(sp, t, msg)) return;
     if (handleQuick(sp, t, msg)) return;
     if (handleUploads(sp, t, msg)) return;
@@ -3660,6 +3662,48 @@ void Bridge::startUploads() {
     };
     uploads_ = std::make_unique<Uploads>(options_.dataDir / "uploads.json", platform_.http ? platform_.http : HttpFn(plainHttp),
                                          fileOf, changed);
+}
+
+// The app's state (AppState.h) for the window's connections (the native editor, editor/applink):
+//   appState {req}                      ->  appStateAll {req, values: {key: value}}
+//   appStateSet {key, value|null, req}  ->  appStateSaved {req, ok}; every other window connection and the web
+//                                           window's pages get appStateChanged {key, value|null}
+// Only the window's own origin: a browser never reads the sign-in session or the projects on this Mac.
+bool Bridge::handleAppState(const SessionPtr& sp, const std::string& t, const json& msg) {
+    if (t != "appState" && t != "appStateSet") return false;
+    Session& s = *sp;
+    const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
+    if (!state_ || options_.appOrigin.empty() || s.conn->origin != options_.appOrigin) {
+        send(s, {{"t", "error"}, {"code", "unsupported"}, {"for", t}, {"message", "Only the Togeda app keeps its state."}, {"req", req}});
+        return true;
+    }
+    if (t == "appState") {
+        json values = json::object();
+        for (const auto& [k, v] : state_->all()) values[k] = v;
+        send(s, {{"t", "appStateAll"}, {"req", req}, {"values", values}});
+        return true;
+    }
+    const std::string key = msg.contains("key") && msg["key"].is_string() ? msg["key"].get<std::string>() : "";
+    const bool removing = !msg.contains("value") || msg["value"].is_null();
+    if (!removing && !msg["value"].is_string()) {
+        send(s, {{"t", "error"}, {"code", "bad-request"}, {"for", t}, {"message", "A value is a string."}, {"req", req}});
+        return true;
+    }
+    const std::string value = removing ? "" : msg["value"].get<std::string>();
+    const bool ok = removing ? state_->remove(key) : state_->set(key, value);
+    send(s, {{"t", "appStateSaved"}, {"req", req}, {"ok", ok}});
+    if (!ok) return true;
+    const json m = {{"t", "appStateChanged"}, {"key", key}, {"value", removing ? json(nullptr) : json(value)}};
+    for (const auto& [id, o] : sessions_)
+        if (o.get() != &s && o->authed && !o->media && o->conn->origin == options_.appOrigin) send(*o, m);
+    if (platform_.appStateChanged) platform_.appStateChanged(key, removing ? nullptr : &value);
+    return true;
+}
+
+void Bridge::appStateTold(const std::string& key, const std::string* value) {
+    const json m = {{"t", "appStateChanged"}, {"key", key}, {"value", value ? json(*value) : json(nullptr)}};
+    for (const auto& [id, o] : sessions_)
+        if (o->authed && !o->media && o->conn->origin == options_.appOrigin) send(*o, m);
 }
 
 json Bridge::uploadsMessage() const {

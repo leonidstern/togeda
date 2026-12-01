@@ -32,6 +32,7 @@
 #endif
 #include "PictureRead.h"
 #include "ShareVideo.h"
+#include "AppState.h"
 #include "SongFolders.h"
 #include "Uploads.h"
 #include "Util.h"
@@ -43,6 +44,9 @@ struct Platform {
     std::function<void(std::function<void()>)> postMain;
     // Status changed (main thread), for the window.
     std::function<void()> changed;
+    // A window connection (the native editor) changed the app's state (AppState.h): the web window's pages hear it
+    // (Studio.mm). Main thread; `value` null when the key was removed.
+    std::function<void(const std::string& key, const std::string* value)> appStateChanged;
     // Shows the folder dialog for Places; answers with the path, or "" when
     // cancelled, on the main thread. Unset: pages can't add places.
     std::function<void(std::function<void(std::string path)>)> pickFolder;
@@ -191,6 +195,11 @@ public:
     bool formatShown(const std::string& format) const { return !hiddenFormats_.count(format); }
     void setFormatShown(const std::string& format, bool shown);
     const fs::path& dataDir() const { return options_.dataDir; }
+    // What the window used to keep in its web view's storage (AppState.h); null when the app has no window. Main
+    // thread. A change made here through the platform (the web window's pages) goes to the socket's window
+    // connections with appStateTold.
+    AppState* appState() { return state_.get(); }
+    void appStateTold(const std::string& key, const std::string* value);
     // Files the app still has to upload (Uploads.h): Quit says they go on next time.
     int uploadsPending() const { return uploads_ ? uploads_->pending() : 0; }
     // Places (see Places.h). Main thread.
@@ -276,6 +285,8 @@ private:
     bool handlePlaces(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     // Songs in a folder (SongFolders.h): only the Togeda window's connection.
     std::unique_ptr<SongFolders> songs_;
+    std::unique_ptr<AppState> state_;  // AppState.h: the window's connections only
+    bool handleAppState(const SessionPtr& sp, const std::string& t, const nlohmann::json& msg);
     // The window's media made here (MediaStore.h): its own connection, let in with mediaKey_ (given only to the
     // window's own authenticated page); mediaConns_ under ioMutex_, as binary frames come on I/O threads.
     std::unique_ptr<MediaStore> media_;
