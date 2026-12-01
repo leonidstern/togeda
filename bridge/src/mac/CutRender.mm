@@ -22,6 +22,7 @@
 #include <functional>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <cstdio>
@@ -1098,6 +1099,12 @@ bool onCpu() {
     static const bool cpu = [] { const char* v = std::getenv("TOGEDA_CUT_CPU"); return v && *v && *v != '0'; }();
     return cpu;
 }
+// No layer shows at `t`: the frame is the shots' own.
+bool bare(const CutPlan& p, double t) {
+    for (const CutLayer& l : p.layers)
+        if (t >= l.from && t < l.to) return false;
+    return true;
+}
 
 }  // namespace
 
@@ -1684,17 +1691,34 @@ struct CutLive::Impl {
     CVPixelBufferPoolRef bgraPool = nullptr;  // for a ycc frame: drawn in BGRA first
     int late = 0, asked = 0;
     GpuLayers kept;  // the layers' drawings on the GPU, rasterized once
+    // The frame given last, with its time and which shots' frame it drew: asked again for the same (stopped, or a
+    // display faster than the clock moves) it is given again, nothing is composited.
+    CVPixelBufferRef last = nullptr;
+    double lastT = 0;
+    uint64_t shotsGen = 0, lastGen = 0;  // counts the shots' frames taken or dropped
 
     void dropShots() {
         if (shots) CVPixelBufferRelease(shots);
         shots = nullptr;
         shotsAt = -1;
+        ++shotsGen;
+    }
+    void dropLast() {
+        if (last) CVPixelBufferRelease(last);
+        last = nullptr;
+    }
+    // `px` (+1, the caller's) is also kept as the frame given last.
+    CVPixelBufferRef given(CVPixelBufferRef px, double t) {
+        dropLast();
+        if (px) last = CVPixelBufferRetain(px), lastT = t, lastGen = shotsGen;
+        return px;
     }
     void dropPools() {
         if (pool) CVPixelBufferPoolRelease(pool);
         if (bgraPool) CVPixelBufferPoolRelease(bgraPool);
         pool = bgraPool = nullptr;
         poolW = poolH = 0;
+        dropLast();  // another size or format: drawn again
     }
     ~Impl() {
         [player pause];
@@ -1847,6 +1871,7 @@ std::string CutLive::setPlan(const std::string& json) {
     d_->plan = std::move(p);
     d_->hasPlan = true;
     d_->kept.clear();  // kept by layer index: a new plan draws them again
+    d_->dropLast();
     d_->late = d_->asked = 0;
     if (same) return "";
     d_->shotsKey = key;
@@ -1910,22 +1935,26 @@ void* CutLive::frame(double t, bool playing, int w, int h, bool ycc) {
     @autoreleasepool {
         d.follow(t, playing);
     }
-    // A plain picture with nothing on it, already the size asked for: the decoded frame itself, no copy.
-    if (d.plan.layers.empty() && !ycc && d.shots && int(CVPixelBufferGetWidth(d.shots)) == W && int(CVPixelBufferGetHeight(d.shots)) == H &&
+    // A picture with nothing on it at `t` (a plain video, or a cut list between its titles), already the size asked
+    // for: the decoded frame itself, no copy and nothing composited.
+    if (!ycc && d.shots && bare(d.plan, t) && int(CVPixelBufferGetWidth(d.shots)) == W && int(CVPixelBufferGetHeight(d.shots)) == H &&
         CVPixelBufferGetPixelFormatType(d.shots) == kCVPixelFormatType_32BGRA)
         return CVPixelBufferRetain(d.shots);
-    if (!cpu) return d.drawGpu(t, d.pool);
+    // The same time and the same shots' frame as the frame given last (the plan, the size and the format too, or it
+    // was dropped): that frame again. A frame is only its plan at `t` over the shots' frame.
+    if (d.last && t == d.lastT && d.shotsGen == d.lastGen) return CVPixelBufferRetain(d.last);
+    if (!cpu) return d.given(d.drawGpu(t, d.pool), t);
     CVPixelBufferRef bgra = d.draw(t, d.bgraPool);
-    if (!ycc || !bgra) return bgra;
+    if (!ycc || !bgra) return d.given(bgra, t);
     if (!d.xfer && VTPixelTransferSessionCreate(nullptr, &d.xfer) != noErr) d.xfer = nullptr;
     CVPixelBufferRef yuv = nullptr;
     if (d.xfer && d.pool && CVPixelBufferPoolCreatePixelBuffer(nullptr, d.pool, &yuv) == kCVReturnSuccess && yuv &&
         VTPixelTransferSessionTransferImage(d.xfer, bgra, yuv) == noErr) {
         CVPixelBufferRelease(bgra);
-        return yuv;
+        return d.given(yuv, t);
     }
     if (yuv) CVPixelBufferRelease(yuv);
-    return bgra;  // the converter failed: BGRA it is
+    return d.given(bgra, t);  // the converter failed: BGRA it is
 }
 
 bool CutLive::shownAt(double t) const {

@@ -95,7 +95,8 @@ public:
     // (Proxies/<stem>.mp4 beside it) when there is one.
     std::string setVideo(const std::string& path);
     // The frame at `t` seconds of the picture, fitted in w×h (the plan's shape, at most 4K; 1080p with TOGEDA_CUT_CPU), as a CVPixelBufferRef (+1, BGRA or
-    // with `ycc` 4:2:0 full range, IOSurface backed); nullptr before a plan.
+    // with `ycc` 4:2:0 full range, IOSurface backed); nullptr before a plan. Read only: it can be the decoded frame
+    // itself, or the frame given before when nothing changed since (the same t, shots' frame, plan and size).
     void* frame(double t, bool playing, int w, int h, bool ycc = false);
     // How many frames came out late (the shots more than 1.5 frames behind t) and how many were asked, since the plan.
     void lateness(int& late, int& asked) const;
