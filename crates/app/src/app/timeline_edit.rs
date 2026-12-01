@@ -87,6 +87,7 @@ impl Timeline {
     /// Esc: no clips, no selected time, no insert line.
     pub(crate) fn deselect(&mut self, cx: &mut Context<Self>) {
         if self.ctx_menu.take().is_some() { cx.notify(); return; } // Esc closes an open menu first
+        self.tempo_sel = None;
         self.range_drag = None; // a drag held through Esc doesn't bring the range back
         self.lane_sel = None;
         self.lane_drag = None;

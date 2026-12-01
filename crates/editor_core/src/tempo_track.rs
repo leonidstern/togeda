@@ -50,7 +50,7 @@ pub fn nearest(points: impl IntoIterator<Item = (f32, f32)>, x: f32, y: f32) -> 
 /// A drag of a tempo change: its new tick stays between its neighbours (`prev`, `next` ticks), its tempo follows the
 /// pointer by the row's scale (`dy` px up, `span` px for the range `lo..hi`; Shift: a tenth), rounded to 0.01.
 pub fn dragged(tick: f64, prev: f64, next: f64, bpm0: f64, dy: f32, span: f32, (lo, hi): (f64, f64), fine: bool) -> (f64, f64) {
-    let t = tick.clamp(prev + 1.0, next - 1.0);
+    let t = tick.min(next - 1.0).max(prev + 1.0); // never panics on changes closer than two ticks
     let db = (dy / span.max(1.0)) as f64 * (hi - lo) * if fine { 0.1 } else { 1.0 };
     (t, (((bpm0 + db) * 100.0).round() / 100.0).clamp(MIN_BPM, MAX_BPM))
 }
