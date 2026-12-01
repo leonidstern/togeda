@@ -11,9 +11,11 @@
 #     Helpers/Togeda Plug-ins.app      plug-ins in their own process, with their windows (PluginHelper.mm)
 #     Resources/AppIcon.icns
 #
-# Usage: crates/app/macos/bundle.sh [--dev] [--out DIR]
+# Usage: crates/app/macos/bundle.sh [--dev] [--universal] [--out DIR]
 #   --dev   "Togeda Dev" (com.leonidstern.dawbridge.dev, no updates): runs beside an installed Togeda.app.
 #           Set DAW_BRIDGE_PORT too, since the installed one holds 47800.
+#   --universal   arm64 and x86_64 in one app (the release: installed copies on Intel Macs update to it too).
+#           Builds the app, the engine and the helpers once per architecture and joins them with lipo.
 # Env: BUILD (bundle version, default 0), SIGN_ID (codesign identity for a release: hardened runtime and timestamp; else this Mac's Apple Development or Developer ID identity, else ad hoc),
 #      FEED and ED_KEY (Sparkle; the release values come from bridge.yml).
 set -euo pipefail
@@ -25,9 +27,11 @@ OUT=$TARGET/bundle
 NAME=Togeda
 BUNDLE_ID=com.leonidstern.dawbridge
 DEV=0
+UNIVERSAL=0
 while [ $# -gt 0 ]; do
   case $1 in
     --dev) DEV=1; NAME="Togeda Dev"; BUNDLE_ID=com.leonidstern.dawbridge.dev ;;
+    --universal) UNIVERSAL=1 ;;
     --out) OUT=$2; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
@@ -40,20 +44,49 @@ FEED=${FEED:-https://bridge.togeda.app/appcast.xml}
 ED_KEY=${ED_KEY:-}
 if [ $DEV = 1 ]; then ED_KEY=""; fi # no updates for a dev build: Sparkle stays unloaded without a key
 
-echo "== GPUI app with the engine (release)"
-cargo build --release --features native
-EXE=$TARGET/release/gpui-timeline
-ENGINE=$(ls -t "$TARGET"/release/build/togeda-engine-*/out/build/libtogeda_engine.dylib "$TARGET"/release/build/togeda-engine/*/out/build/libtogeda_engine.dylib 2>/dev/null | head -1 || true)
-if [ -n "${TOGEDA_ENGINE_LIB:-}" ]; then ENGINE=$TOGEDA_ENGINE_LIB/libtogeda_engine.dylib; fi
-[ -f "$ENGINE" ] || { echo "libtogeda_engine.dylib not found" >&2; exit 1; }
-CMAKE_BUILD=$(cd "$(dirname "$ENGINE")" && pwd)
+# The engine's CMake build stamps the version into the engine and the helpers (crates/engine/build.rs).
+export TOGEDA_BUILD=$BUILD
 
-echo "== Helpers (same CMake build as the engine)"
-cmake --build "$CMAKE_BUILD" --target DawBridgeHelper DawPluginHelper
-HELPER=$(find "$CMAKE_BUILD" -maxdepth 2 -name "Togeda Helper.app" -type d | head -1)
-PLUGINS=$(find "$CMAKE_BUILD" -maxdepth 2 -name "Togeda Plug-ins.app" -type d | head -1)
-SPARKLE=$(find "$CMAKE_BUILD/_deps" -maxdepth 2 -name Sparkle.framework -type d | head -1)
-[ -d "$HELPER" ] && [ -d "$PLUGINS" ] || { echo "helper apps not found in $CMAKE_BUILD" >&2; exit 1; }
+# build_one <cargo target or ""> : sets EXE, ENGINE, HELPER, PLUGINS and SPARKLE for that build.
+build_one() {
+  local triple=$1 rel=$TARGET/release
+  if [ -n "$triple" ]; then
+    rel=$TARGET/$triple/release
+    echo "== GPUI app with the engine (release, $triple)"
+    cargo build --release --features native --target "$triple"
+  else
+    echo "== GPUI app with the engine (release)"
+    cargo build --release --features native
+  fi
+  EXE=$rel/gpui-timeline
+  ENGINE=$(ls -t "$rel"/build/togeda-engine-*/out/build/libtogeda_engine.dylib "$rel"/build/togeda-engine/*/out/build/libtogeda_engine.dylib 2>/dev/null | head -1 || true)
+  if [ -n "${TOGEDA_ENGINE_LIB:-}" ]; then ENGINE=$TOGEDA_ENGINE_LIB/libtogeda_engine.dylib; fi
+  [ -f "$ENGINE" ] || { echo "libtogeda_engine.dylib not found" >&2; exit 1; }
+  local cmake_build
+  cmake_build=$(cd "$(dirname "$ENGINE")" && pwd)
+  echo "== Helpers (same CMake build as the engine)"
+  cmake --build "$cmake_build" --target DawBridgeHelper DawPluginHelper
+  HELPER=$(find "$cmake_build" -maxdepth 2 -name "Togeda Helper.app" -type d | head -1)
+  PLUGINS=$(find "$cmake_build" -maxdepth 2 -name "Togeda Plug-ins.app" -type d | head -1)
+  SPARKLE=$(find "$cmake_build/_deps" -maxdepth 2 -name Sparkle.framework -type d | head -1)
+  [ -d "$HELPER" ] && [ -d "$PLUGINS" ] || { echo "helper apps not found in $cmake_build" >&2; exit 1; }
+  # Only the bundle's own places: drop the build folder's rpath the engine crate adds for cargo runs. On a
+  # copy, and before lipo: each architecture's build has its own folder there.
+  cp "$EXE" "$EXE.bundle"
+  EXE=$EXE.bundle
+  install_name_tool -delete_rpath "$(dirname "$ENGINE")" "$EXE" 2>/dev/null || true
+}
+
+if [ $UNIVERSAL = 1 ]; then
+  rustup target add aarch64-apple-darwin x86_64-apple-darwin
+  build_one x86_64-apple-darwin
+  X_EXE=$EXE X_ENGINE=$ENGINE X_HELPER=$HELPER X_PLUGINS=$PLUGINS
+  build_one aarch64-apple-darwin
+else
+  build_one ""
+fi
+# A release updates itself: without Sparkle it would be the last version an installed copy ever gets.
+if [ -n "$ED_KEY" ] && [ -z "$SPARKLE" ]; then echo "Sparkle.framework not found in the engine's CMake build" >&2; exit 1; fi
 
 APP="$OUT/$NAME.app"
 C="$APP/Contents"
@@ -74,8 +107,18 @@ sed -e "s|@BUNDLE_ID@|$BUNDLE_ID|" -e "s|@NAME@|$NAME|g" -e "s|@VERSION@|$VERSIO
     -e "s|@FEED@|$FEED|" -e "s|@ED_KEY@|$ED_KEY|" "$APP_DIR/macos/Info.plist.in" > "$C/Info.plist"
 plutil -lint "$C/Info.plist" >/dev/null
 
-# Only the bundle's own places: drop the build folder's rpath the engine crate adds for cargo runs.
-install_name_tool -delete_rpath "$(dirname "$ENGINE")" "$C/MacOS/Togeda" 2>/dev/null || true
+if [ $UNIVERSAL = 1 ]; then
+  # The second build's copies are in place (arm64): join each binary with its x86_64 twin.
+  join() { lipo -create "$1" "$2" -output "$1.fat" && mv "$1.fat" "$1"; }
+  join "$C/MacOS/Togeda" "$X_EXE"
+  join "$C/Frameworks/libtogeda_engine.dylib" "$X_ENGINE"
+  join "$C/Helpers/Togeda Helper.app/Contents/MacOS/Togeda Helper" "$X_HELPER/Contents/MacOS/Togeda Helper"
+  join "$C/Helpers/Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins" "$X_PLUGINS/Contents/MacOS/Togeda Plug-ins"
+  for f in "$C/MacOS/Togeda" "$C/Frameworks/libtogeda_engine.dylib" "$C/Helpers/Togeda Helper.app/Contents/MacOS/Togeda Helper" \
+      "$C/Helpers/Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins"; do
+    lipo "$f" -verify_arch arm64 x86_64 || { echo "$f is not universal" >&2; exit 1; }
+  done
+fi
 
 # Without SIGN_ID, a keychain identity of this Mac's if it has one: macOS keeps the microphone answer (asked because
 # the output interface also has inputs) per signature, and an ad hoc signature changes with every build.
