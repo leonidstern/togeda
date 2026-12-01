@@ -29,6 +29,8 @@ actions!(
         StripSilence,
         /// Quantize Audio's panel: the hits in the selection moved onto the grid (Beat Detective).
         QuantizeAudio,
+        /// Audio › MIDI Map (Option+M): Map mode on or off.
+        MidiMapMode,
         /// Slice to MIDI Track › At Transients: the selection's hits become a sorted drum kit (AUSampler, Mac).
         SliceAtTransients,
         /// ... › On Grid: the selection's grid chops become a kit's pads in order from key 36.
@@ -399,6 +401,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Show or Hide Detail View", menu: "View", place: Place::Editor, keys: [&["alt-d"], &["alt-d"], &["e", "alt-d"]], action: || Box::new(ShowDetailView), line: false },
     Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
     // The info bar's Audio button as a menu item: Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI.
+    Command { name: "MIDI Map", menu: "Audio", place: Place::Timeline, keys: same(&["alt-m"]), action: || Box::new(MidiMapMode), line: false },
     Command { name: "Audio Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowAudio), line: false },
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: same(&["space"]), action: || Box::new(PlayStop), line: false },
     Command { name: "Record", menu: "Transport", place: Place::Timeline, keys: same(&["r", "f9"]), action: || Box::new(Record), line: false },

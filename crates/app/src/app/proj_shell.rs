@@ -88,6 +88,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             rec_busy: false,
             midi_rec: None,
             midi_thru: None,
+            midimap: Default::default(),
             strip: None,
             quant: None,
             process: None,

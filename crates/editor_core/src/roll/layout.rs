@@ -47,6 +47,19 @@ pub fn scale_steps(mode: &str) -> Option<&'static [i64]> {
         _ => return None,
     })
 }
+/// The modes the Scale picker offers, with their names (midiTools.ts SCALES).
+pub const SCALE_MODES: [(&str, &str); 12] = [
+    ("major", "Major"), ("minor", "Minor"), ("dorian", "Dorian"), ("phrygian", "Phrygian"), ("lydian", "Lydian"),
+    ("mixolydian", "Mixolydian"), ("locrian", "Locrian"), ("harmonic", "Harmonic Minor"), ("melodic", "Melodic Minor"),
+    ("major-pent", "Major Pentatonic"), ("minor-pent", "Minor Pentatonic"), ("blues", "Blues"),
+];
+/// The scale's roots, as the picker writes them (midiTools.ts ROOTS).
+pub const SCALE_ROOTS: [&str; 12] = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
+/// "A Minor": a scale as the Scale picker and the roll's info say it.
+pub fn scale_name(s: &Scale) -> String {
+    let m = SCALE_MODES.iter().find(|(id, _)| *id == s.1).map_or(s.1.as_str(), |(_, l)| *l);
+    format!("{} {m}", SCALE_ROOTS[s.0.rem_euclid(12) as usize])
+}
 /// A project's scale: root pitch class and mode.
 pub type Scale = (i64, String);
 pub fn in_scale(s: Option<&Scale>, p: i64) -> bool {
@@ -264,6 +277,12 @@ mod tests {
         assert_eq!(rows_list(Fold::Scale, &ns, None).len(), 128, "no scale, no fold");
     }
 
+    #[test]
+    fn every_picker_mode_has_steps_and_a_name() {
+        assert!(SCALE_MODES.iter().all(|(id, _)| scale_steps(id).is_some()));
+        assert_eq!(scale_name(&(9, "minor".into())), "A Minor");
+        assert_eq!(scale_name(&(3, "major-pent".into())), "E♭ Major Pentatonic");
+    }
     #[test]
     fn scale_snapping() {
         let a_minor = (9, "minor".to_string());

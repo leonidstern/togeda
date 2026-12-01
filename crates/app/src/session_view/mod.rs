@@ -313,6 +313,16 @@ impl SessionView {
         let cols = self.cols(cx);
         let m = ev.modifiers;
         let dbl = ev.click_count >= 2;
+        if crate::midimap_link::on() {
+            let key = match it.hit {
+                Hit::StopAll => Some("stopall".to_string()),
+                Hit::Scene(i) if x < it.r.x + 22.0 => song.session.scenes.get(i).map(|s| format!("scene:{}", s.id)),
+                Hit::Slot(c, Some(si)) => cols.get(c).zip(song.session.scenes.get(si)).map(|(c, s)| format!("clip:{}:{}", c.id, s.id)),
+                _ => None,
+            };
+            if let Some(k) = key { crate::midimap_link::arm(k); self.info = "MIDI Map: now move a control on your controller.".into(); cx.notify(); return; }
+            if !matches!(it.hit, Hit::Strip(..)) { return; }
+        }
         match it.hit {
             Hit::Head(c) if dbl => {
                 let name = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == cols[c].id).map(|t| t.name.clone()).unwrap_or_default();
@@ -414,6 +424,19 @@ impl SessionView {
         let pan_on = col.as_ref().is_some_and(|c| !c.vca);
         let parts = strip_parts(r, compact, col.is_some(), io, sends, pan_on, col.as_ref().is_some_and(|c| c.can_arm));
         let Some((b, part)) = parts.into_iter().find(|(b, _)| b.contains(x, y)) else { return };
+        // MIDI Map mode: a click arms the control for a controller instead of using it.
+        if crate::midimap_link::on() {
+            let key = match part {
+                Part::Volume | Part::Fader => Some(format!("vol:{id}")),
+                Part::Pan => Some(format!("pan:{id}")),
+                Part::Send(i) => song.returns.get(i).map(|r| format!("send:{id}:{}", r.id)),
+                Part::Activator => col.as_ref().map(|_| format!("mute:{id}")),
+                Part::Solo => col.as_ref().map(|_| format!("solo:{id}")),
+                _ => None,
+            };
+            if let Some(k) = key { crate::midimap_link::arm(k); self.info = "MIDI Map: now move a control on your controller.".into(); cx.notify(); }
+            return;
+        }
         let mix = self.mix.read(cx);
         let reset = dbl || m.alt;
         match part {

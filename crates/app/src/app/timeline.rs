@@ -43,6 +43,9 @@ mod timeline_record;
 mod timeline_window_settings;
 #[path = "timeline_midi_rec.rs"]
 mod timeline_midi_rec;
+// MIDI Map mode: controllers mapped to faders, buttons and plug-in knobs.
+#[path = "timeline_midimap.rs"]
+mod timeline_midimap;
 // Consolidate and Commit Track: sounds the app renders into Audio Files, placed as new clips.
 #[path = "timeline_render.rs"]
 mod timeline_render;
@@ -180,6 +183,8 @@ pub(super) struct Timeline {
     /// The MIDI take being recorded, and the track the app's instrument plays for the controllers (timeline_midi_rec.rs).
     pub(super) midi_rec: Option<timeline_midi_rec::MidiRec>,
     pub(super) midi_thru: Option<String>,
+    /// MIDI Map mode (timeline_midimap.rs).
+    pub(super) midimap: timeline_midimap::MapUi,
     /// Strip Silence's open panel (timeline_strip.rs).
     pub(super) strip: Option<timeline_strip::Strip>,
     /// Quantize Audio's open panel (timeline_quantize.rs).
@@ -1196,6 +1201,7 @@ impl Render for Timeline {
             self.feed_mix(false, cx);
         }
         self.midi_thru(cx);
+        self.midi_map_frame(window, cx);
         if let Some(l) = &live {
             if self.autoplay {
                 self.autoplay = false;
@@ -1223,7 +1229,7 @@ impl Render for Timeline {
         ov.quant = self.quant_ov(cx);
         ov.pins = self.pin_dots(cx);
         let pin_card = self.pin_card_element(cx);
-        let strip_panel = self.strip_panel((vw, vh), cx).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
+        let strip_panel = self.midi_map_panel((vw, vh), cx).or_else(|| self.strip_panel((vw, vh), cx)).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
         let view = self.view;
         let name = data.project.name.clone();
         let info = format!(
@@ -1265,6 +1271,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::SeparateOnGrid, _, cx| { this.separate(timeline_cut::At::Grid, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::StripSilence, _, cx| this.strip_silence(cx)))
             .on_action(cx.listener(|this, _: &commands::QuantizeAudio, _, cx| this.quantize_audio(cx)))
+            .on_action(cx.listener(|this, _: &commands::MidiMapMode, _, cx| this.midi_map_toggle(cx)))
             .on_action(cx.listener(|this, _: &commands::SliceAtTransients, _, cx| this.make_kit(timeline_kit::KitFrom::Transients, cx)))
             .on_action(cx.listener(|this, _: &commands::SliceOnGrid, _, cx| this.make_kit(timeline_kit::KitFrom::Grid, cx)))
             .on_action(cx.listener(|this, _: &commands::DrumKitFromClips, _, cx| this.make_kit(timeline_kit::KitFrom::Clips, cx)))
@@ -1387,7 +1394,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ShorterTracks, _, cx| { this.tracks_taller(0.8, false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::TallerSelectedTracks, _, cx| { this.tracks_taller(1.25, true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ShorterSelectedTracks, _, cx| { this.tracks_taller(0.8, true, cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process.is_some() { this.process_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.midi_map_escape(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process.is_some() { this.process_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Selected automation points go first, then the selected clips.
                 if !this.tempo_delete_selected(cx) && !this.plan_clear_sel(cx) && !this.clear_take(cx)
