@@ -12,6 +12,15 @@ pub fn is_locked(data_dir: &Path, project: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Does this Mac keep a folder for the project (an entry with a "folder" in song-folders.json)? Copy Link for Agent
+/// adds a line to open it in the app once first when it doesn't.
+pub fn has_folder(data_dir: &Path, project: &str) -> bool {
+    std::fs::read_to_string(data_dir.join("song-folders.json")).ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get(project)?.get("folder")?.as_str().map(|f| !f.is_empty()))
+        .unwrap_or(false)
+}
+
 /// What File › Lock to This Mac does next: the project's id and the state to ask for (the opposite of now).
 pub fn plan(project: Option<&str>, now_locked: bool) -> Result<(String, bool), String> {
     let id = project.filter(|p| !p.is_empty()).ok_or("This project has no folder on this Mac yet.")?;
@@ -39,6 +48,7 @@ mod tests {
         std::fs::write(d.join("song-folders.json"), r#"{"a":{"folder":"A","locked":true},"b":{"folder":"B","locked":false},"c":{"folder":"C"}}"#).unwrap();
         assert!(is_locked(&d, "a"));
         assert!(!is_locked(&d, "b") && !is_locked(&d, "c") && !is_locked(&d, "zzz"));
+        assert!(has_folder(&d, "c") && !has_folder(&d, "zzz"));
         std::fs::write(d.join("song-folders.json"), "not json").unwrap();
         assert!(!is_locked(&d, "a"));
         let _ = std::fs::remove_dir_all(&d);

@@ -32,7 +32,8 @@ impl Shell {
     pub(super) fn copy_link_for_agent(&mut self, cx: &mut Context<Self>) {
         let (Some(id), Some(doc)) = (self.project_id(cx), self.doc.clone()) else { return self.say(cx, "This project has no link for agents yet.") };
         let name = doc.read(cx).name().to_string();
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(agentlink::text(&id, &name, true)));
+        let here = mac_lock::has_folder(&editor_core::session::default_data_dir(), &id);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(agentlink::text(&id, &name, here)));
         self.say(cx, "Copied the link for agents.");
     }
 }
