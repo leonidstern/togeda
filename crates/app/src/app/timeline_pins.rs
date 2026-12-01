@@ -65,6 +65,7 @@ impl Timeline {
         let beat = p.tick / PPQ;
         if self.want_playing { self.show(beat) } else { self.relocate(beat); self.show(beat); }
         self.show_pin_track(&p);
+        self.tempo_sel = None; // the comment's selection is the only one: Delete never takes a hidden tempo change
         self.open_card(id, cx);
         cx.notify();
     }
@@ -103,6 +104,7 @@ impl Timeline {
         self.relocate(beat);
         self.show(beat);
         self.show_pin_track(&p);
+        self.tempo_sel = None; // the comment's selection is the only one: Delete never takes a hidden tempo change
         match pins::pick(&doc.read(cx).song, &p) {
             Pick::Clip(id) => {
                 self.sel.replace(vec![id]);
