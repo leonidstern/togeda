@@ -61,6 +61,33 @@ pub struct Clip {
     pub color: Option<u32>,
     /// Clip Mute: drawn faded, not heard.
     pub mute: bool,
+    /// Its own fades (clip key `fades`): in and out in beats, and their shapes; None for a MIDI clip.
+    pub fades: Option<([f64; 2], [Shape; 2])>,
+}
+
+/// A fade's shape (model.ts FadeShape): straight, equal power, or bent (a number, its diamond dragged).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape { Lin, Eqp, Bend(f64) }
+
+impl Shape {
+    pub fn of(v: Option<&serde_json::Value>) -> Shape {
+        match v {
+            Some(serde_json::Value::String(s)) if s == "eqp" => Shape::Eqp,
+            Some(serde_json::Value::Number(n)) => Shape::Bend(n.as_f64().unwrap_or(0.0)),
+            _ => Shape::Lin,
+        }
+    }
+    pub fn value(&self) -> serde_json::Value {
+        match self { Shape::Lin => "lin".into(), Shape::Eqp => "eqp".into(), Shape::Bend(b) => (*b).into() }
+    }
+    /// How loud at `x` (0..1) of the way into a fade-in (model.ts `fadeGain`).
+    pub fn gain(&self, x: f64) -> f64 {
+        match self {
+            Shape::Eqp => (x * std::f64::consts::PI / 2.0).sin(),
+            Shape::Bend(b) if *b != 0.0 => x.powf(2f64.powf(-2.0 * b)),
+            _ => x,
+        }
+    }
 }
 impl Project {
     pub fn clip_count(&self) -> usize { self.tracks.iter().map(|t| t.clips.len()).sum() }
@@ -86,10 +113,18 @@ impl Song {
         for c in &self.clips {
             let Some(&ti) = index.get(&c.span.t) else { continue };
             let notes = c.notes.iter().flatten().map(|n| (n.p as u8, n.t / PPQ, n.d / PPQ)).collect();
+            // Audio clips always carry their fades (0 without), so the handles are there to drag one out.
+            let fades = (!c.midi && c.notes.is_none() && self.tempo.is_some()).then(|| {
+                let a = match &c.fades { Some(serde_json::Value::Array(a)) => a.clone(), _ => vec![] };
+                let n = |i: usize| a.get(i).and_then(|v| v.as_f64()).unwrap_or(0.0).clamp(0.0, c.span.n);
+                let fin = if n(0) > 0.0 { edit::src_to_ticks(self, c, n(0), c.span.o) / PPQ } else { 0.0 };
+                let fout = if n(1) > 0.0 { edit::src_to_ticks(self, c, n(1), c.span.o + c.span.n - n(1)) / PPQ } else { 0.0 };
+                ([fin, fout], [Shape::of(a.get(2)), Shape::of(a.get(3))])
+            });
             let clip = Clip {
                 id: c.id.clone(), name: c.name.clone(), start_beats: c.span.s / PPQ, len_beats: (c.end_tick - c.span.s) / PPQ,
                 hash: c.blob.clone(), notes,
-                color: c.color.map(|i| PALETTE[i.rem_euclid(12) as usize]), mute: c.mute,
+                color: c.color.map(|i| PALETTE[i.rem_euclid(12) as usize]), mute: c.mute, fades,
             };
             match &c.lane {
                 None => tracks[ti].clips.push(clip),
@@ -128,7 +163,7 @@ pub fn synthetic(tracks: usize, clips_per_track: usize) -> Project {
             start_beats: j as f64 * 16.0 + (rnd() * 4.0).floor(), len_beats: if midi { 4.0 } else { 2.0 + (rnd() * 14.0).floor() },
             hash: (!midi).then(|| format!("{:064x}", (i * 31 + j) % 300)),
             notes: if midi { (0..16).map(|k| (48 + (rnd() * 24.0) as u8, k as f64 * 0.5, 0.5)).collect() } else { vec![] },
-            color: None, mute: false,
+            color: None, mute: false, fades: None,
         }).collect();
         Track { id: format!("t{i}"), name: format!("Track {}", i + 1), color: PALETTE[i % 12], midi, clips, lanes: vec![], comp: vec![] }
     }).collect();

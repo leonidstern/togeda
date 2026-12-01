@@ -127,6 +127,18 @@ in `ranges.rs` and `project::edit::clipboard`). `timeline_menu.rs` is the page's
 submenus), listing only what the native editor does today. Add Comment… and Ask Agent… start a comment on that place
 in the Chat's box (`Doc::compose`, `panels::state::Draft`); an ask starts with @Claude, as in a browser.
 
+## Clip View and fades
+
+`crates/app/src/panels/clip.rs` is the page's `ClipProps`: in the Detail View's place while an audio clip is selected
+(the piano roll takes it for a MIDI clip, the device chain otherwise). Start, End, Length, Gain, the fades in ms and
+Seg. BPM are typed fields that go in on Return (one named Undo step each); the math behind them (fades in source
+frames, trims that keep the audio in place, the text each field shows) is `crates/editor_core/src/clipprops.rs`. The
+timeline view's clips carry their fades in beats (`project::Clip::fades`); `draw.rs` shades them with their curve and
+puts the handles on the waveform's top corners for the selected clips and the one under the pointer; a handle is a
+hit zone (`Zone::FadeIn`/`FadeOut`) and its drag is `Plan::Fade`. D and G, Delete Fades and Clip Gain ±1 dB are
+commands (`commands.rs`), also in the clip menu's Fades and Clip Gain submenus. Not yet: the curve's diamond (bending
+a fade), crossfades between clips (F), the Fades… sheet.
+
 ## Design tokens
 
 `design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into

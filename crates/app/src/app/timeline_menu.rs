@@ -128,10 +128,26 @@ impl Timeline {
                     keyed(MenuItem::new("Delete", act(&me, |t, cx| t.delete_selected(cx))), "Delete"),
                     MenuItem::Divider,
                 ];
+                // Pro Tools' Fades and Clip Gain (the page's clip menu): fades at the press, the gain nudges and reset.
+                let midi = c.notes.is_some();
+                if !midi {
+                    let (f1, f2) = (id.clone(), id.clone());
+                    items.push(MenuItem::sub("Fades", vec![
+                        keyed(MenuItem::new("Fade In to Here", act(&me, move |t, cx| t.fade_at(&f1, at, true, cx))), "Fade In to Insert Line"),
+                        keyed(MenuItem::new("Fade Out from Here", act(&me, move |t, cx| t.fade_at(&f2, at, false, cx))), "Fade Out from Insert Line"),
+                        MenuItem::Divider,
+                        keyed(MenuItem::new("Delete Fades", act(&me, |t, cx| t.delete_fades(cx))), "Delete Fades"),
+                    ]));
+                }
                 let g = ids.clone();
-                items.push(MenuItem::new("Reset Clip Gain", act(&me, move |t, cx| {
-                    t.write("Reset Clip Gain", cx, |e| for id in &g { e.set_clip(id, project::edit::ClipFields { gain_db: Some(0.0), ..Default::default() }); });
-                })).disabled(song.clips.iter().filter(|c| ids.contains(&c.id)).all(|c| c.gain_db == 0.0)));
+                items.push(MenuItem::sub("Clip Gain", vec![
+                    keyed(MenuItem::new("Clip Gain Up 1 dB", act(&me, |t, cx| t.gain_step(1.0, cx))), "Clip Gain Up 1 dB"),
+                    keyed(MenuItem::new("Clip Gain Down 1 dB", act(&me, |t, cx| t.gain_step(-1.0, cx))), "Clip Gain Down 1 dB"),
+                    MenuItem::Divider,
+                    MenuItem::new("Reset Clip Gain", act(&me, move |t, cx| {
+                        t.write("Reset Clip Gain", cx, |e| for id in &g { e.set_clip(id, project::edit::ClipFields { gain_db: Some(0.0), ..Default::default() }); });
+                    })).disabled(song.clips.iter().filter(|c| ids.contains(&c.id)).all(|c| c.gain_db == 0.0)),
+                ]));
                 items.push(MenuItem::Divider);
                 let mut colors = vec![{
                     let g = ids.clone();
