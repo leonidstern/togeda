@@ -89,6 +89,8 @@ impl Done {
 pub struct Recorder {
     passes: HashMap<(String, String), Pass>,
     done: Vec<Done>,
+    /// Lanes whose pass ended since the last `take_ended_fx` (a plug-in knob's hold ends with its pass).
+    ended: Vec<(String, String)>,
     /// Ticks the line takes to return to the old one after a pass (100 ms) and the least between kept points (10 ms).
     pub return_ticks: f64,
     pub min_ticks: f64,
@@ -167,12 +169,29 @@ impl Recorder {
     /// The lanes with an open pass.
     pub fn open(&self) -> Vec<(String, String)> { self.passes.keys().cloned().collect() }
     /// Esc or a lost pointer: drops what isn't written yet.
-    pub fn cancel(&mut self) { self.passes.clear(); }
+    pub fn cancel(&mut self) {
+        let keys: Vec<_> = self.passes.drain().map(|(k, _)| k).collect();
+        self.ended.extend(keys);
+    }
+    /// Plug-in parameters (track, slot key, parameter id) whose pass ended since the last call and has not started again
+    /// (a loop wrap restarts it): the lane lets go of them while a pass is open, so their holds end now.
+    pub fn take_ended_fx(&mut self) -> Vec<(String, String, String)> {
+        let ended = std::mem::take(&mut self.ended);
+        let mut out: Vec<(String, String, String)> = vec![];
+        for (node, target) in ended {
+            if self.passes.contains_key(&(node.clone(), target.clone())) { continue; }
+            let Some((slot, param)) = super::values::parse_fx(&target) else { continue };
+            let k = (node, slot, param);
+            if !out.contains(&k) { out.push(k); }
+        }
+        out
+    }
     /// The passes finished since the last call.
     pub fn take_done(&mut self) -> Vec<Done> { std::mem::take(&mut self.done) }
 
     fn finish(&mut self, key: &(String, String), end: f64, ret: bool) {
         let Some(p) = self.passes.remove(key) else { return };
+        self.ended.push(key.clone());
         let kept: Vec<_> = p.pts.iter().copied().filter(|q| q.0 <= end).collect();
         let mut pts = thin(&key.1, &kept, self.min_ticks);
         let Some(&(lt, lv)) = pts.last() else { return };
@@ -308,5 +327,45 @@ mod tests {
         let e = d.edit(&[]);
         assert_eq!((e.node.as_str(), e.target.as_str()), ("t", "vol"));
         assert!(!e.is_empty());
+    }
+
+    #[test]
+    fn a_latch_fx_pass_is_ended_only_by_stop_not_by_release() {
+        let t = "fx:s1:cutoff";
+        let mut r = rec();
+        r.r#move("t1", t, AutoMode::Latch, 0.0, 0.5, 0.0);
+        r.release("t1", t, 10.0);
+        assert!(r.recording("t1", t) && !r.held("t1", t));
+        assert!(r.take_ended_fx().is_empty()); // still writing: the hold stays
+        r.tick(20.0);
+        assert!(r.take_ended_fx().is_empty());
+        r.stop();
+        assert_eq!(r.take_ended_fx(), vec![("t1".to_string(), "s1".to_string(), "cutoff".to_string())]);
+        assert!(r.take_ended_fx().is_empty());
+    }
+
+    #[test]
+    fn touch_fx_pass_ends_on_release_and_a_wrap_restart_keeps_the_hold() {
+        let t = "fx:s1:cutoff";
+        let mut r = rec();
+        r.r#move("t1", t, AutoMode::Touch, 0.0, 0.5, 0.0);
+        r.release("t1", t, 10.0);
+        assert_eq!(r.take_ended_fx().len(), 1);
+        // Latch wraps round the loop: the pass ends and restarts, so the lane stays out.
+        r.r#move("t1", t, AutoMode::Latch, 100.0, 0.5, 0.0);
+        r.release("t1", t, 110.0);
+        r.tick(5.0);
+        assert!(r.recording("t1", t));
+        assert!(r.take_ended_fx().is_empty());
+        // A mode change or lane Off ends it; so does cancel.
+        assert!(r.end_lane("t1", t));
+        assert_eq!(r.take_ended_fx().len(), 1);
+        r.r#move("t1", t, AutoMode::Latch, 0.0, 0.5, 0.0);
+        r.cancel();
+        assert_eq!(r.take_ended_fx().len(), 1);
+        // Volume lanes are not plug-in holds.
+        r.r#move("t1", "vol", AutoMode::Touch, 0.0, 0.5, 0.0);
+        r.stop();
+        assert!(r.take_ended_fx().is_empty());
     }
 }

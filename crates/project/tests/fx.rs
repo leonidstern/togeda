@@ -225,6 +225,30 @@ fn a_plugin_preset_replaces_a_slot_and_the_same_plugin_keeps_its_key() {
 }
 
 #[test]
+fn loading_a_rack_preset_keeps_the_plugins_automation_lanes_in_one_step() {
+    use togeda_project::edit::auto::AutoPut;
+    let mut ed = open(1);
+    let r = "68ITZswU-DBlgqaw";
+    let body = preset_of(&track(&ed, KICK), &format!("rack:{r}")).unwrap();
+    let pt = |tick: f64, v: f64| AutoPut { id: None, tick, v, sub: None };
+    assert!(ed.edit_auto(KICK, "fx:9@comp:attack", &[], &[pt(0.0, 0.2), pt(480.0, 0.8)]));
+    assert!(ed.set_auto_read(KICK, "fx:9@comp:attack", false));
+    assert!(ed.edit_auto(KICK, "fx:9@lim:gain", &[], &[pt(0.0, 0.5)]));
+    let unit = ed.tx("Load", |e| e.place_preset(KICK, &body, 0, Some(&format!("rack:{r}")), None)).unwrap();
+    let t = track(&ed, KICK);
+    let rack = unit.strip_prefix("rack:").unwrap();
+    let new_comp = t.fx.iter().find(|s| s.rack.as_deref() == Some(rack) && s.plugin == body.slots[1].plugin).unwrap().key.clone();
+    let s = ed.song();
+    let lane = s.auto_lanes.iter().find(|l| l.node == KICK && l.target == format!("fx:{new_comp}:attack")).expect("lane followed");
+    assert_eq!((lane.pts.iter().map(|p| p.v).collect::<Vec<_>>(), lane.read), (vec![0.2, 0.8], false));
+    assert!(!s.auto_lanes.iter().any(|l| l.target.starts_with("fx:9@comp:")), "no lane left on the removed slot");
+    assert!(s.auto_lanes.iter().any(|l| l.target == "fx:9@lim:gain"), "an untouched plug-in keeps its lane");
+    ed.undo();
+    let s = ed.song();
+    assert!(s.auto_lanes.iter().any(|l| l.target == "fx:9@comp:attack" && l.pts.len() == 2), "one undo puts it back");
+}
+
+#[test]
 fn changed_ignores_values_the_project_never_touched() {
     let ed = open(1);
     let t = track(&ed, KICK);
