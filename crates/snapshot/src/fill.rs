@@ -146,7 +146,7 @@ pub fn build(inp: &SnapshotInput) -> Built {
             let t1 = c.span.s + (n.t + n.d).min(b) - o;
             let (f0, f1) = (ticks_to_frames(t0), ticks_to_frames(t1));
             if f1 > f0 {
-                sw.note(ti, f0, f1 - f0, 440.0 * 2f64.powf((n.p - 69.0) / 12.0) / rate, 0.3 * (v / 127.0), n.p as i64, v as i64, inst);
+                sw.note(ti, f0, f1 - f0, 440.0 * crate::pow::pitch_pow(n.p) / rate, 0.3 * (v / 127.0), n.p as i64, v as i64, inst);
             }
         }
         if inst { for x in &c.cc { sw.ctrl(ti, ticks_to_frames(c.span.s + x.t - o), x.st, x.d1, x.d2); } }

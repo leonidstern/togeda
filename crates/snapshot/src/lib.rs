@@ -5,6 +5,7 @@
 //! (`daw::readSnapshot`); `adapter::from_project` fills it from `togeda_project::Project`.
 //! Parity with the TypeScript: parity/ (a Node script writes the TS bytes and the same project's input as JSON).
 
+pub mod pow;
 pub mod adapter;
 pub mod autos;
 pub mod cc;

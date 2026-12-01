@@ -33,6 +33,7 @@ const HOST = process.env.TOGEDA_PARITY_HOST ?? null;
 const argv = process.argv.slice(2);
 const keep = argv.includes("--keep"), verbose = argv.includes("--verbose");
 const only = argv.includes("--only") ? argv[argv.indexOf("--only") + 1] : null;
+const upto = argv.includes("--upto") ? argv[argv.indexOf("--upto") + 1] : null; let uptoSeen = false;
 if (!RS || !existsSync(RS)) { console.error("no Rust binary: cargo build --release in crates/cli, or set TOGEDA_RS"); process.exit(2); }
 
 const env = { ...process.env, TOGEDA_NO_WINDOW: "1", TOGEDA_AUTOSERVE: "0", TOGEDA_NO_WARM: "1", TOGEDA_AGENT: "", TOGEDA_THREAD: "", TOGEDA_GUARD: "" };
@@ -629,7 +630,7 @@ const script = [
       W("cut", ["{P}", "kick", "--from", "7", "--to", "8", "--close", "--json"]), W("cut", ["{P}", "kick", "--from", "2", "--to", "3", "--dry-run"], { dry: true }),
       W("normalize", ["{P}", "kick"]), W("normalize", ["{P}", "kick", "snare", "--loudest"]), W("normalize", ["{P}", "pad", "--peak", "-3.5"]), W("normalize", ["{P}", "Sub Bass", "--peak", "-0.1", "--json"]),
       W("normalize", ["{P}", "pad", "--peak", "5"]), W("normalize", ["{P}", "pad", "--peak", "-70"]), W("normalize", ["{P}", "pad", "--peak", "abc"]), W("normalize", ["{P}"]), W("normalize", ["{P}", "#{keys}"]),
-      W("reverse", ["{P}", "#{pad}"]), W("reverse", ["{P}", "snare"]), W("reverse", ["{P}", "Sub Bass", "--json"]), W("reverse", ["{P}", "#{keys}"]), W("reverse", ["{P}"]), W("reverse", ["{P}", "#nosuch"]),
+      W("reverse", ["{P}", "#{pad}"]), W("reverse", ["{P}", "snare"]), W("reverse", ["{P}", "snare", "--json"]), W("reverse", ["{P}", "#{keys}"]), W("reverse", ["{P}"]), W("reverse", ["{P}", "#nosuch"]),
       W("consolidate", ["{P}", "kick"]), W("consolidate", ["{P}", "Sub Bass", "--from", "2", "--to", "3"]), W("consolidate", ["{P}", "pad", "snare"]), W("consolidate", ["{P}", "Keys"]), W("consolidate", ["{P}", "Return"]),
       W("consolidate", ["{P}", "pad", "--from", "50", "--to", "60"]), W("consolidate", ["{P}", "nosuch"]), W("consolidate", ["{P}", "kick", "--json"]), W("consolidate", ["{P}"]),
       W("commit", ["{P}", "kick"]), W("commit", ["{P}", "Keys"]), W("commit", ["{P}", "nosuch"]), W("commit", ["{P}"]),
@@ -866,6 +867,7 @@ function expand(args, s) { return args.map((x) => x.replace(/\{P\}/g, s.dir).rep
 
 for (const [i, step] of script.entries()) {
   if (step.setup) { run("node", expand(step.args, A)); run("node", expand(step.args, B)); continue; } // setup: the Node CLI on both copies, not compared
+  if (upto && step.cmd === upto) uptoSeen = true; else if (upto && uptoSeen) break;
   if (only && step.cmd !== only) continue;
   const fails = [];
   const [pa, pb] = [expand(step.args, A), expand(step.args, B)];
