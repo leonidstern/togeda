@@ -35,7 +35,7 @@ macro_rules! every_action {
     NudgeLeft, NudgeRight, DeleteTime, InsertSilence, SelectAll, Deselect, ToggleSessionView, FadeIn, FadeOut,
     DeleteFades, ClipGainUp, ClipGainDown, ShowTakes, ShowOverview, ShowTempoTrack, ShowPlanRow, CopyToMain,
     LoopPlayback, SetLoopStart, SetLoopEnd, NextCut, PreviousCut, NextComment, PreviousComment, AddComment, ExportCommentsCsv, ExportCommentsMidi, Export, Share,
-    AddVideo, NewCut, SpotVideo, PictureOffset, PictureTimecode, LockPicture, AddPops, CheckPops, CutSections, GuideAudio,
+    AddVideo, NewCut, CompareCuts, SpotVideo, PictureOffset, PictureTimecode, LockPicture, AddPops, CheckPops, CutSections, GuideAudio,
     PlayableCopy, DeletePicture, ShowPictureWindow, PictureFullScreen, PictureOverlay, PictureQuarter, PictureHalf, PictureActual,
     PictureDouble,
     ProjectSettings, SaveVersion, ImportTracks, ImportAudio, SaveAsNewProject, ShowInFinder, CloseWindow,
@@ -94,6 +94,7 @@ pub fn sheet_name(v: &gpui::AnyView) -> &'static str {
     else if v.clone().downcast::<FeedbackSheet>().is_ok() { "Send Feedback" }
     else if v.clone().downcast::<crate::panels::picture_ask::AskSheet>().is_ok() { "Picture" }
     else if v.clone().downcast::<crate::panels::review::ReviewSheet>().is_ok() { "Send for Review" }
+    else if v.clone().downcast::<crate::panels::conform::ConformSheet>().is_ok() { "Conform" }
     else if v.clone().downcast::<crate::panels::app_settings::AppSettings>().is_ok() { "Settings" }
     else { "sheet" }
 }
