@@ -2271,6 +2271,7 @@ dependencies = [
  "smallvec",
  "tempfile",
  "togeda-applink",
+ "togeda-editor-core",
  "togeda-engine",
  "togeda-macshell",
  "togeda-project",
@@ -6239,6 +6240,20 @@ dependencies = [
  "serde_json",
  "togeda-project",
  "togeda-video",
+]
+
+[[package]]
+name = "togeda-editor-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "loro",
+ "serde_json",
+ "tempfile",
+ "togeda-applink",
+ "togeda-project",
+ "togeda-snapshot",
+ "tokio",
 ]
 
 [[package]]

@@ -1,0 +1,35 @@
+//! The editor's core without GPUI: opening a project and handing it to the engine (`session`), clip edits and their
+//! save jobs (`edit`), selected time and the clipboard (`ranges`), the geometry and edit plans of automation lanes,
+//! the piano roll and the Session View, the mixer's values, timecode and position text, sample pages, imports and
+//! per-person settings. No window, no drawing: it builds and tests on any computer, and `crates/app` (the GPUI
+//! editor) re-exports each module under its old path.
+pub mod edit;
+pub mod fixture;
+pub mod import;
+pub mod lock;
+pub mod prefs;
+pub mod ranges;
+pub mod samples;
+pub mod session;
+pub mod timefmt;
+pub mod lanes {
+    pub mod geo;
+    pub mod plan;
+    pub mod values;
+}
+pub mod roll {
+    pub mod layout;
+    pub mod ops;
+    pub mod prefs;
+    pub mod view;
+}
+pub mod mixer {
+    pub mod values;
+}
+pub mod session_view {
+    pub mod launcher;
+    pub mod layout;
+}
+pub mod panels {
+    pub mod timecode;
+}

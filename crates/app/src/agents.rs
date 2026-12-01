@@ -18,10 +18,7 @@ use crate::panels::Doc;
 /// The folder the heartbeat lives in: the project's own folder (a backup or alternative has its own).
 fn folder(file: &Path) -> PathBuf { file.parent().map(Path::to_path_buf).unwrap_or_default() }
 
-/// `<file>.lock`, shared with `togeda` (`togeda_project::file::lock`).
-pub fn lock(file: &Path) -> Result<project::file::FileLock> {
-    project::file::lock(file, |_, l| format!("{} is being written by an agent; try again", l.display()))
-}
+pub use editor_core::lock::lock;
 
 /// Writes the heartbeat (`dirty`: edits not in the file yet; `togeda` then reads the file as it is).
 pub fn heartbeat(file: &Path, dirty: bool) {

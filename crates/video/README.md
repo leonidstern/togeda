@@ -61,7 +61,7 @@ drop-frame flag. It is kept as `start_frame`, a count of real frames at `fps`; f
 `frames_to_tc(start_frame + i)`. Drop frame skips labels, not frames: at 29.97 DF labels `;00` and `;01` do not exist at
 the start of each minute except every tenth (59.94: `;00`-`;03`), so 1800 frames after `01:00:00;00` is `01:01:00;02`.
 `tc_to_frames` is the inverse and rejects labels that do not exist. The maths is the same as the web's
-`arrange/timecode.ts` and the app's `panels/timecode.rs` (copied; merge them when the editor gets a workspace).
+`arrange/timecode.ts` and the editor core's `panels/timecode.rs` (copied; merge them when the editor gets a workspace).
 Without a timecode track the start is 0 (the project's Start Timecode setting in Project Settings overrides it, as on the
 web; that wiring is M7). fps comes from the track's minimum frame duration, so 24000/1001 is exact.
 

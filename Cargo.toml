@@ -6,7 +6,7 @@ members = ["crates/*", "tooling/xtask"]
 # What plain `cargo build` and `cargo test` take (tooling/xtask is a member, not a default). `engine` builds bridge/ with CMake and `macshell` needs swiftc:
 # name them (-p togeda-engine) or build the app with --features native.
 default-members = [
-  "crates/app", "crates/applink", "crates/cli", "crates/project",
+  "crates/app", "crates/applink", "crates/cli", "crates/editor_core", "crates/project",
   "crates/snapshot", "crates/sync", "crates/video", "crates/wire",
 ]
 exclude = ["services", "crates/fixtures"] # fixtures: made by crates/project/parity, not a crate

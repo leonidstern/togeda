@@ -1434,7 +1434,9 @@ auto-numbered split names, and pencil waveform repair.
   `web/src/arrange/bridge/messages.ts` or the page drops it.
 - Repo layout (Leo 2026-12-01, "do recs" on the native map): the app side is one Cargo workspace at the root
   (`crates/*`, one Cargo.lock, one toolchain file); `cargo test` takes the default members, `crates/engine` and
-  `crates/macshell` are named with -p or come with the app's `native` feature. `services/` keeps its own workspace.
+  `crates/macshell` are named with -p or come with the app's `native` feature. The editor's logic that draws nothing is `crates/editor_core`
+  (no GPUI, tests run on Linux; `crates/app` re-exports its modules under their old paths) and `crates/app/src/main.rs` only
+  starts `gpui_timeline::app::run()` (the app's code is `crates/app/src/app/`). `services/` keeps its own workspace.
   GPUI comes from Zed's repository at one commit in `[workspace.dependencies]`; only its Apache-2.0 crates may be
   added (never Zed's GPL `ui`, `theme`, `settings`, `editor`, `rope`, `text`; `deny.toml` bans them by name and allows
   permissive licenses only, `cargo xtask licenses`). The TypeScript model's answers are frozen as files in `crates/fixtures`, so

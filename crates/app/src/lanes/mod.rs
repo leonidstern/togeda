@@ -12,12 +12,12 @@
 //! - `paint`: the line, points and the header chip.
 //! Not here yet: Touch and Latch recording, a time selection on a lane (Write to Selection, range drags), Option-drag
 //! freehand drawing, extra lanes in rows under a track, plug-in lanes reaching the plug-in host.
-pub mod geo;
+pub use editor_core::lanes::geo;
 pub mod ops;
 pub mod paint;
-pub mod plan;
+pub use editor_core::lanes::plan;
 pub mod state;
-pub mod values;
+pub use editor_core::lanes::values;
 
 pub use geo::Geo;
 pub use paint::{Frame, RowFrame};

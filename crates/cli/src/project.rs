@@ -46,8 +46,18 @@ pub fn stamp(file: &Path) -> (f64, i64) {
     }
 }
 
-/// The .togeda of a project: the file itself, or the one in a project folder.
+static ALT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// `--alt <name>`: every command works in that alternative of the project (ops_alt.rs).
+pub fn set_alt(a: Option<String>) { *ALT.lock().unwrap() = a; }
+
+/// The .togeda of a project: the file itself, or the one in a project folder; with --alt, that alternative's.
 pub fn song_file_of(path: &str) -> Result<PathBuf> {
+    let file = main_file_of(path)?;
+    let alt = ALT.lock().unwrap().clone();
+    match alt { Some(a) => togeda_project::alt::alt_file(&file, &a), None => Ok(file) }
+}
+/// The .togeda of a project: the file itself, or the one in a project folder.
+pub fn main_file_of(path: &str) -> Result<PathBuf> {
     let p = resolve(path);
     if p.to_string_lossy().ends_with(".togeda") { return Ok(p); }
     if p.is_dir() {
@@ -61,8 +71,7 @@ pub fn song_file_of(path: &str) -> Result<PathBuf> {
 
 pub fn open(path: &str) -> Result<Open> {
     let file = song_file_of(path)?;
-    // TODO(window sync): when the Togeda window has the project open, togeda.ts first asks it to write the song
-    // (.togeda-inbox/<id>.flush) so the run reads the person's latest. Not ported: see `window_has`.
+    freshen(&file);
     let parts = read_parts(&file)?;
     let doc = LoroDoc::new();
     doc.import(&parts.song).map_err(|e| anyhow!("song.loro: {e}"))?;
@@ -87,17 +96,63 @@ pub fn open(path: &str) -> Result<Open> {
 
 // ---------- the window ----------
 
-/// The Togeda window has the project open (its heartbeat is fresh and its process alive).
-/// TODO(window sync): togeda.ts hands its edits to the window through .togeda-inbox/ and lets the window write the
-/// file. Until that is ported this only detects the window, and `save` refuses rather than write under it.
+/// `windowState` of togeda.ts: the window has the project open and takes asks (`Inbox`), or runs an older page (`Old`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum WinState { Inbox, Old }
+static PROBED: std::sync::Mutex<Vec<(PathBuf, WinState)>> = std::sync::Mutex::new(Vec::new());
+pub fn window_state(dir: &Path) -> Option<WinState> {
+    let text = fs::read_to_string(dir.join(".togeda-window")).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    // (JavaScript: a heartbeat with no `at` isn't "older than 4 s", and one with no pid can't be checked)
+    if v["at"].as_f64().is_some_and(|at| now_ms() / 1000.0 - at > 4.0) { return None; }
+    if let Some(pid) = v["pid"].as_i64().filter(|p| *p > 0) { if unsafe { libc::kill(pid as i32, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) { return None; } }
+    // Togeda 0.1.313 wrote no "inbox": its page may or may not take asks, so the first flush finds out.
+    Some(match v["inbox"].as_bool() { Some(false) => WinState::Old, Some(true) => WinState::Inbox, None => PROBED.lock().ok().and_then(|p| p.iter().find(|x| x.0 == dir).map(|x| x.1)).unwrap_or(WinState::Inbox) })
+}
+/// The Togeda window has the project open and takes asks (`TOGEDA_NO_WINDOW=1` says it doesn't).
+/// TODO(window sync): togeda.ts also hands its edits to the window (`.togeda-inbox/<id>.togeda`) and lets the window
+/// write the file; `save` refuses rather than write under it until that is ported.
 pub fn window_has(own: &Path) -> bool {
     if std::env::var("TOGEDA_NO_WINDOW").is_ok_and(|v| !v.is_empty()) { return false; }
-    let Ok(text) = fs::read_to_string(own.join(".togeda-window")) else { return false };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return false };
-    let (pid, at) = (v["pid"].as_i64().unwrap_or(0), v["at"].as_f64().unwrap_or(0.0));
-    if now_ms() / 1000.0 - at > 4.0 { return false; }
-    if pid > 0 && unsafe { libc::kill(pid as i32, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) { return false; }
-    v["inbox"].as_bool() != Some(false)
+    window_state(own) == Some(WinState::Inbox)
+}
+fn heartbeat(dir: &Path) -> Option<serde_json::Value> { serde_json::from_str(&fs::read_to_string(dir.join(".togeda-window")).ok()?).ok() }
+
+/// What a run hands the window through `.togeda-inbox/`: a flush (write the song now) or a question.
+pub enum Ask { Flush, Ask(String) }
+/// `askWindow`: puts the ask in the inbox and waits up to `wait_ms` for `<id>.done`; None when nothing answered
+/// (or the window closed meanwhile).
+pub fn ask_window(dir: &Path, ask: &Ask, wait_ms: u64) -> Result<Option<String>> {
+    let b = dir.join(".togeda-inbox");
+    fs::create_dir_all(&b)?;
+    let id = uuid().replace('-', "");
+    let (file, done, tmp) = (b.join(format!("{id}.{}", if matches!(ask, Ask::Flush) { "flush" } else { "ask" })), b.join(format!("{id}.done")), b.join(format!("{id}.part")));
+    fs::write(&tmp, match ask { Ask::Flush => "", Ask::Ask(t) => t })?;
+    fs::rename(&tmp, &file)?;
+    let until = now_ms() + wait_ms as f64;
+    while now_ms() < until {
+        if done.exists() { let a = fs::read_to_string(&done)?; let _ = fs::remove_file(&done); return Ok(Some(a)); }
+        if !window_has(dir) { break; } // the window closed meanwhile
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    let _ = fs::remove_file(&file);
+    Ok(None)
+}
+/// `freshen`: the window writes the song now when it has it open, so this run reads the person's latest; and says
+/// once, loudly, when its page is too old to.
+fn freshen(file: &Path) {
+    let Some(dir) = file.parent() else { return };
+    // Nothing unsaved in the window (its heartbeat says so): the file is what it has, no need to ask.
+    if window_has(dir) && heartbeat(dir).is_none_or(|h| h["dirty"].as_bool() != Some(false)) {
+        let answer = ask_window(dir, &Ask::Flush, 3000).ok().flatten();
+        // No answer from a heartbeat without "inbox" (Togeda 0.1.313 with the window's older page): write as before.
+        if answer.is_none() && heartbeat(dir).is_none_or(|h| h.get("inbox").is_none()) { if let Ok(mut p) = PROBED.lock() { p.push((dir.to_path_buf(), WinState::Old)); } }
+    }
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !WARNED.load(std::sync::atomic::Ordering::Relaxed) && window_state(dir) == Some(WinState::Old) {
+        WARNED.store(true, std::sync::atomic::Ordering::Relaxed);
+        eprintln!("WARNING: Togeda has this project open but its window runs an older page, so its unsaved edits and plug-in changes aren't in the file this reads. In Togeda, click Restart on the \"New version is ready\" bar (or quit and reopen it), then run this again.");
+    }
 }
 
 // ---------- locks ----------

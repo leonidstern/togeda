@@ -250,7 +250,7 @@ impl SaveJob {
     /// Writes the file. False when another writer (an agent) changed it since this window's last write: the
     /// window then saves from the doc, which brings those edits in first.
     pub fn run(&self) -> Result<bool> {
-        let _lock = crate::agents::lock(&self.path)?;
+        let _lock = crate::lock::lock(&self.path)?;
         let mut wrote = self.wrote.lock().unwrap();
         if stamp(&self.path) != *wrote { return Ok(false); }
         let tmp = self.path.with_extension("togeda.tmp");
@@ -373,7 +373,7 @@ impl EditDoc {
     /// Writes the `.togeda` (the file next to it is replaced only once the new one is whole).
     pub fn save(&mut self) -> Result<()> {
         // One writer at a time (agents' `togeda` takes the same lock), and what an agent saved meanwhile comes in first.
-        let _lock = crate::agents::lock(&self.path)?;
+        let _lock = crate::lock::lock(&self.path)?;
         self.bring_in()?;
         let tmp = self.path.with_extension("togeda.tmp");
         let at = self.ed.now();
