@@ -70,6 +70,18 @@ never need Swift. Sparkle is loaded at run time by `Updates.swift`.
 decodes on its own thread, and a fake source for tests. Cut lists (the picture made of code) play and render in
 `bridge/src/mac/CutRender.mm`, in the engine.
 
+## Waveforms and deep zoom
+
+The timeline zooms in as far as the web's (`clampZoom`): 16 px a sample at 48 kHz, or 4000 px a bar when that is
+deeper (`samples::max_ppb`). Its waveforms come from each file's peaks (`project::Peaks`, finest 64 frames a peak)
+until a pixel covers less than half the finest peak; then they come from the file's own samples, read from the app's
+media store (`Media::pcm`) in chunks of 65,536 frames for the part on screen (`crates/app/src/samples.rs`, the
+newest 64 chunks kept). A frame asks for what it lacks and draws the peaks stretched meanwhile; the window fetches
+after the frame and redraws as each chunk arrives. A pixel with a sample or more draws its lowest to highest sample;
+past that, the curve the samples play (Lanczos-windowed sinc, as canvas.ts `sampleAt`) filled to the center line.
+Deep in, a clip can be millions of pixels wide: the painter draws only its part near the screen and places what's
+inside it from beats in f64.
+
 ## Design tokens
 
 `design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into
