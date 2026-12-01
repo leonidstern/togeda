@@ -343,11 +343,11 @@ if(DAW_BRIDGE_EMBED)
   target_link_libraries(togeda_engine PRIVATE daw_bridge_core)
   target_include_directories(togeda_engine PUBLIC include)
   if(APPLE)
-    target_sources(togeda_engine PRIVATE capi/EngineMac.mm services/Http.mm services/PlayableCopy.mm services/ShareVideo.mm
+    target_sources(togeda_engine PRIVATE capi/EngineMac.mm services/Keychain.mm services/Http.mm services/PlayableCopy.mm services/ShareVideo.mm
       services/ReadPicture.mm services/CutRender.mm io/AppAudio.mm io/MidiMac.mm ${MAC_PLUGIN_SOURCES})
     target_compile_definitions(togeda_engine PRIVATE DAW_BRIDGE_AU=1)
     target_compile_options(togeda_engine PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
-    target_link_libraries(togeda_engine PRIVATE ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework SystemConfiguration"
+    target_link_libraries(togeda_engine PRIVATE ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework SystemConfiguration" "-framework Security"
       "-framework UniformTypeIdentifiers" "-framework CoreText" "-framework CoreVideo" "-framework CoreMedia"
       "-framework VideoToolbox" "-framework QuartzCore" "-framework CoreImage" "-framework ImageIO" "-framework Metal")
     # Only the C interface leaves the library.

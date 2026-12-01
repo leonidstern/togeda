@@ -14,6 +14,7 @@
 #include "ReadPictureMac.h"
 #include "ShareVideoMac.h"
 #include "Front.h"
+#include "Keychain.h"
 
 using namespace bridge;
 
@@ -51,6 +52,14 @@ void fillMacPlatform(Platform& p) {
         NSError* error = nil;
         return bool([NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:ns(path.string())] resultingItemURL:nil error:&error]);
     };
+    // Sign-in on the web (services/SignIn.h) opens in the person's browser. The session goes in the Keychain, where
+    // the web-view app kept it, so an update stays signed in. Togeda Dev shares the data folder and so the same
+    // items (macOS asks once for it); with no bundle (tests, tools) the session stays in the 0600 file.
+    p.openUrl = [](const std::string& url) {
+        NSURL* u = [NSURL URLWithString:ns(url)];
+        return u && [NSWorkspace.sharedWorkspace openURL:u];
+    };
+    if (NSBundle.mainBundle.bundleIdentifier) p.secrets = macKeychain();
     p.http = macHttp;          // uploads through the Mac's own networking (services/Uploads.h)
     p.download = macDownload;
     p.playableCopy = [](const std::string& dir, std::function<void(double)> progress,
