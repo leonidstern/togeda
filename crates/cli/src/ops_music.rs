@@ -157,7 +157,11 @@ fn score(o: &mut Open, a: &Args) -> Result<Out> {
         let sg = song(o);
         let old: Vec<String> = sg.clips.iter().filter(|c| c.span.t == tr).map(|c| c.id.clone()).collect();
         drop(sg);
-        if !old.is_empty() { o.ed.soft_delete(&old); }
+        if !old.is_empty() {
+            let held = crate::ops_core::is_held(o, &old);
+            if !held.is_empty() { bail!("--cue-track: {} on Cues has notes locked for agents, so the cues stay as they are", held.join(", ")); }
+            o.ed.soft_delete(&old);
+        }
         let sg = song(o);
         let map = sg.tempo.as_ref().unwrap();
         let end = plan.cues.iter().map(|c| tick_of_second(&sg, c.at)).fold(f64::NEG_INFINITY, f64::max);
@@ -311,7 +315,7 @@ fn groove(o: &mut Open, a: &Args) -> Result<Out> {
     if verb == "remove" {
         o.read_only = true;
         let f = crate::gen::saved_file(&name);
-        return t(if f.exists() { std::fs::remove_file(&f)?; format!("{name} removed") } else { format!("no saved part {name}") });
+        return t(if f.exists() { if !crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) { std::fs::remove_file(&f)?; } format!("{name} removed") } else { format!("no saved part {name}") });
     }
     if verb != "save" || name.is_empty() { bail!("groove <project> save <name> --tracks Kick,Snare --bars 9-12"); }
     let names: Vec<String> = a.str("tracks").unwrap_or_default().split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
@@ -360,8 +364,10 @@ fn groove(o: &mut Open, a: &Args) -> Result<Out> {
         ("feel", feel), ("madeFrom", s(made_from.clone())), ("tracks", arr(names.iter().map(|x| s(x.clone())).collect()))];
     if let Some(r) = roots.filter(|r| r.iter().any(Option::is_some)) { f.push(("roots", arr(r.iter().map(|x| x.map_or(J::Null, |v| n(v as f64))).collect()))); }
     let file = crate::gen::saved_file(&name);
-    std::fs::create_dir_all(file.parent().unwrap())?;
-    std::fs::write(&file, obj(f).compact())?;
+    if !crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) { // --dry-run writes no file
+        std::fs::create_dir_all(file.parent().unwrap())?;
+        std::fs::write(&file, obj(f).compact())?;
+    }
     o.read_only = true;
     t(format!("{name}: {} notes over {} bars from {} kept (togeda pattern <project> \"{name}\", or --feel \"{name}\")", notes.len(), num(bars_n), names.join(", ")))
 }

@@ -357,7 +357,7 @@ pub fn read_plan(s: &Song) -> Option<ScorePlan> {
     }).collect()).unwrap_or_default();
     let cues = p.get("cues").and_then(Value::as_array).map(|l| l.iter().filter_map(|c| Some(Cue { at: c.get("at")?.as_f64()?, label: c.get("label").and_then(Value::as_str).map(str::to_string) })).collect()).unwrap_or_default();
     let mut keep = Map::new();
-    for k in ["vibes", "marks", "phrase", "locks", "heard"] { if let Some(v) = p.get(k) { keep.insert(k.into(), v.clone()); } }
+    for k in ["vibes", "marks", "phrase", "locks", "heard", "examples", "line"] { if let Some(v) = p.get(k) { keep.insert(k.into(), v.clone()); } }
     let plan = ScorePlan { chords, energy, cues, keep };
     (!plan_empty(&plan_value(&plan))).then_some(plan)
 }

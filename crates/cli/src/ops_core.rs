@@ -205,7 +205,7 @@ fn color(o: &mut Open, a: &Args) -> Result<Out> {
     o.ed.set_track(&id, TrackFields { color: Some(c), ..Default::default() });
     t(format!("{r}  color {c}"))
 }
-fn is_held(o: &Open, ids: &[String]) -> Vec<String> {
+pub(crate) fn is_held(o: &Open, ids: &[String]) -> Vec<String> {
     let sg = song(o);
     ids.iter().filter_map(|id| sg.clips.iter().find(|c| c.id == *id)).filter(|c| c.nl || c.notes.iter().flatten().any(|n| n.lk)).map(|c| c.name.clone()).collect()
 }

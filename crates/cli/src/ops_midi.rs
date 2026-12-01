@@ -631,7 +631,8 @@ fn midi_import(o: &mut Open, a: &Args) -> Result<Out> {
         let ticks = bar.max((end / bar).ceil() * bar);
         let notes: Vec<(i64, f64, f64, i64)> = part.notes.iter().map(|n| (n.p, js_round(n.t * PPQ), js_round(n.d * PPQ).max(1.0), n.v)).collect();
         let cname = if part.name.is_empty() { name.clone() } else { part.name.clone() };
-        if let Some(id) = o.ed.add_midi_clip(&tr, at, ticks, Some(if cname.is_empty() { "MIDI" } else { &cname }), &notes, None, false) { out.push((id, tr, part.notes.len())); }
+        let Some(id) = o.ed.add_midi_clip(&tr, at, ticks, Some(if cname.is_empty() { "MIDI" } else { &cname }), &notes, None, false) else { bail!("{} is protected", onto.as_ref().map_or(tr.as_str(), |t| t.name.as_str())) };
+        out.push((id, tr, part.notes.len()));
     }
     o.ed.commit();
     let sg = song(o);
