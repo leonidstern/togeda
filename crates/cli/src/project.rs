@@ -258,9 +258,10 @@ pub fn save(o: &mut Open) -> Result<()> {
         match ask_window_full(&o.own, &Ask::Song(bytes?), 60_000)? {
             Answer::Said(a) if a == "ok" => { o.read = Some(stamp(&o.file)); return Ok(()); }
             Answer::Said(a) => bail!("Togeda has this project open and didn't take the edit: {a}"),
-            Answer::None { taken: false } => bail!("Togeda has this project open and didn't take the edit (waited 60 s): nothing was saved"),
-            // The window picked the edit up and never answered: it may still bring it in, so don't say either way.
-            Answer::None { taken: true } => bail!("Togeda has this project open and took the edit but didn't answer (waited 60 s): check the project before running this again"),
+            // The window reads an ask before it takes the file away, so even an ask taken back may have been read:
+            // say only what is known.
+            Answer::None { taken } => bail!("Togeda has this project open and didn't answer (waited 60 s){}: check the project before running this again",
+                if taken { "" } else { "; the edit was taken back, but it may already have been read" }),
         }
     }
     fs::rename(&tmp, &o.file)?;

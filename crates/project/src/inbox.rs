@@ -29,7 +29,8 @@ pub fn ask(dir: &Path, id: &str, ext: &str, bytes: &[u8], wait_ms: u64, alive: i
     Ok(Answer::None { taken: fs::remove_file(&file).is_err() })
 }
 
-/// What the window said, or that it said nothing (`taken`: it had picked the ask up, so it may still act on it).
+/// What the window said, or that it said nothing (`taken`: the ask was gone when we took it back; when not, the
+/// window may still have read it, since it reads before it removes).
 pub enum Answer { Said(String), None { taken: bool } }
 impl Answer {
     pub fn text(self) -> Option<String> { match self { Answer::Said(a) => Some(a), Answer::None { .. } => None } }
