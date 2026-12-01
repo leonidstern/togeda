@@ -999,7 +999,8 @@ impl Render for Timeline {
             window.request_animation_frame();
         }
 
-        self.view.band_h = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
+        let band = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
+        if band != self.view.band_h { self.view.band_h = band; self.clamp(ch); } // the tracks' room changed: keep the scroll in range
         let live = self.live();
         let status = self.shared.status.lock().unwrap().clone();
         crate::info::audio(cx, if live.is_some() { "Audio ready" } else if status.starts_with("Connecting") { "Starting audio…" } else { "No audio" });
