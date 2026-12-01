@@ -20,16 +20,20 @@ private final class Shell {
     static var activity: NSObjectProtocol?
     static var shouldQuit: (TGVoid, TGCtx)?
     static var quitAsking = false
+    static var quitApproved = false  // the editor answered yes: the next terminate goes through
 }
 
 // GPUI's delegate (GPUIApplicationDelegate) has no applicationShouldTerminate: or
 // applicationShouldTerminateAfterLastWindowClosed:, so they're added to its class here.
 private let shouldTerminate: @convention(c) (AnyObject, Selector, NSApplication) -> UInt = { _, _, _ in
     guard let (fn, ctx) = Shell.shouldQuit else { return NSApplication.TerminateReply.terminateNow.rawValue }
+    if Shell.quitApproved { return NSApplication.TerminateReply.terminateNow.rawValue }  // the editor said yes
     if Shell.quitAsking { return NSApplication.TerminateReply.terminateCancel.rawValue }  // already asking
     Shell.quitAsking = true
-    fn(ctx)  // the editor answers with togeda_shell_reply_quit
-    return NSApplication.TerminateReply.terminateLater.rawValue
+    // Cancel for now, not terminateLater: that holds the run loop in a mode where GPUI's own tasks (the save
+    // question, saving) don't run. The editor answers with togeda_shell_reply_quit, which quits again.
+    fn(ctx)
+    return NSApplication.TerminateReply.terminateCancel.rawValue
 }
 private let afterLastWindow: @convention(c) (AnyObject, Selector, NSApplication) -> Bool = { _, _, _ in false }
 
@@ -77,7 +81,10 @@ public func togeda_shell_on_should_quit(_ ctx: TGCtx, _ fn: TGVoid?) {
 @_cdecl("togeda_shell_reply_quit")
 public func togeda_shell_reply_quit(_ go: Int32) {
     Shell.quitAsking = false
-    NSApp.reply(toApplicationShouldTerminate: go != 0)
+    if go != 0 {
+        Shell.quitApproved = true
+        NSApp.terminate(nil)
+    }
 }
 
 // MARK: - Asking before something stops
