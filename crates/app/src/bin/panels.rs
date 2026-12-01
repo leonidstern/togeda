@@ -119,6 +119,11 @@ fn demo_doc(folder: PathBuf) -> anyhow::Result<Doc> {
             ed.map_macro(t, &r, 1, "f", "gain", 0.5, true);
             ed.set_macro_name(t, &r, 1, Some("Tone"));
         }
+        // A drum kit Togeda made: five pads, the snare muted, an offered sound on the kick.
+        ed.add_fx(t, &NewFx { key: "kit".into(), plugin: "au:AUSampler".into(), name: "Drums Kit".into(), vendor: "Apple".into(), format: "au".into(), inst: true }, true);
+        let z = |key: i64, h: &str, g: f64| project::edit::kit::Zone { key, hash: h.repeat(64), gain_db: g };
+        if let Ok(st) = project::edit::kit::state(&[z(36, "a", 0.0), z(38, "b", -3.0), z(42, "c", -6.0), z(46, "d", 0.0), z(49, "e", -1.5)]) { ed.set_kit(t, "kit", &st, true); }
+        ed.set_pad_switch(t, "kit", 38, false, true);
         d.changed_quiet();
         d.selected_track = Some(t.clone());
     }

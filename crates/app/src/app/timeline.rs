@@ -651,6 +651,7 @@ impl Timeline {
         let autos = self.lanes.read(cx).own_counts(&tl, lanes::ops::main_node(&song));
         let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown, &autos, &crate::inserts::counts(&song));
         data.samples = self.data.samples.clone(); // the files' samples stay: an edit doesn't change them
+        data.tags = crate::offers::tags(&song);
         self.data = Arc::new(data);
         self.refresh_pins(cx);
         *self.shared.status.lock().unwrap() = match saved_here {
@@ -1156,6 +1157,7 @@ impl Timeline {
         let autos = self.lanes.read(cx).own_counts(&d.project, self.main_node(cx).as_deref());
         let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown, &autos, &d.fx);
         data.samples = d.samples.clone();
+        data.tags = d.tags.clone();
         data.heads = Mutex::new(d.heads.lock().unwrap().clone());
         data.chips_x = Mutex::new(d.chips_x.lock().unwrap().clone());
         self.data = Arc::new(data);

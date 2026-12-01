@@ -107,9 +107,15 @@ pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
             t.safe = s.safe;
             // An instrument first on a MIDI track plays the notes (and hears the lanes), not the test tone.
             t.instrument = s.midi && s.fx.first().is_some_and(|f| f.inst && !crate::chains::fx_off(s, f));
+            // A kit's muted pads (and, with a solo on, every pad not soloed) make no sound (model.ts `quietPads`).
+            t.quiet_pitches = s.fx.iter().find(|f| f.kit && !f.bypass).map(crate::kitpads::quiet_pitches).unwrap_or_default();
         }
     }
     mix_of(song, &mut input);
+    // The sounds an agent offered for clips: their lengths are known, so one can be heard without a rebuild.
+    for h in crate::offers::files_of(song) {
+        if let Some(f) = frames.get(&h) { input.files.entry(h).or_insert(*f); }
+    }
     // The tempo map: clips, notes and automation land on its frames, and warped clips render through it.
     if let Some(m) = &song.tempo { input.bpm = m.bpm0; input.tempo = m.points.clone(); }
     snapshot::autos::apply(song, &mut input); // volume and pan lanes in Read (lanes/)
@@ -301,8 +307,10 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     let cache = std::env::temp_dir().join(format!("togeda-gpui-peaks-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::create_dir_all(cache.join("cache"))?;
     // The arrangement's sounds and the Session View's (launched clips play from the same frames, and draw peaks).
+    let offered = crate::offers::files_of(&op.song);
     let wanted: std::collections::HashSet<&str> = op.tl.tracks.iter().flat_map(|t| t.clips.iter().filter_map(|c| c.hash.as_deref()))
-        .chain(op.song.session.clips.iter().filter_map(|c| c.blob.as_deref())).collect();
+        .chain(op.song.session.clips.iter().filter_map(|c| c.blob.as_deref()))
+        .chain(offered.iter().map(String::as_str)).collect();
     if let Ok(dir) = std::fs::read_dir(op.folder.join("Audio Files")) {
         let mut files: Vec<PathBuf> = dir.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| is_sound(p)).collect();
         files.sort();
@@ -451,6 +459,10 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
 }
 
 impl Live {
+    /// Run `f` on the connection's runtime (the editor's executor is not tokio; applink's futures need it).
+    pub async fn on_runtime<T: Send + 'static>(&self, f: impl std::future::Future<Output = T> + Send + 'static) -> Result<T> {
+        self.handle.spawn(f).await.map_err(|e| anyhow!("stopped: {e}"))
+    }
     /// A dropped file through the app (hashed, kept, decoded, peaks made), on the connection's runtime: its hash,
     /// frames at `song_rate` and peaks. The snapshot learns its length from here on.
     pub async fn import(self: Arc<Self>, name: String, bytes: Vec<u8>, song_rate: f64) -> Result<(String, f64, Option<project::Peaks>)> {

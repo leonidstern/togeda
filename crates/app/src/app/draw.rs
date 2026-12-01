@@ -884,6 +884,13 @@ fn paint_clip(
             let ink = if dim { theme::FG } else if lum < 120.0 { theme::WHITE } else { theme::PAGE };
             text(window, cx, line, vx0 + 4.0, y0 + 1.0 + k as f32 * NAME_LINE, T_XS, hex(ink));
         }
+        // "2 of 4" at the name bar's right end while other sounds are offered for the clip (sound options).
+        if let Some(tag) = data.tags.get(&c.id).filter(|_| !names.is_empty()) {
+            let w = text_width(window, tag, T_XS);
+            let name_w = names.iter().map(|l| text_width(window, l, T_XS)).fold(0.0, f32::max);
+            let ink = if dim { theme::FG } else if lum < 120.0 { theme::WHITE } else { theme::PAGE };
+            if vx1 - vx0 > name_w + w + 16.0 { text(window, cx, tag, vx1 - w - 4.0, y0 + 1.0, T_XS, Hsla { a: 0.7, ..hex(ink) }); }
+        }
         let by = y0 + head;
         let bh = ch - head;
         let mid = by + bh * 0.5;

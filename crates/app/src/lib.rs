@@ -1,7 +1,7 @@
 //! The GPUI editor's viewer core (M2b): open a project with the `project` crate's full reader, hand it to the Togeda
 //! app (media, ESN1 snapshot, play/stop, position) through `applink`, no window needed.
 // The parts without GPUI live in crates/editor_core; they keep their paths here.
-pub use editor_core::{alternatives, audio, clipprops, drag_modes, edit, fade_dialog, follow, gain_env, selhist, track_layout, grid, nav, export as export_job, fixture, header, import, inserts, looping, overview, pins, plan_row, presence, prefs, projects, ranges, record, rows, ruler, samples, sections, session, tempo_track, timefmt, toolbar, warp_view};
+pub use editor_core::{alternatives, audio, clipprops, drag_modes, edit, kitpads, offers, surf, fade_dialog, follow, gain_env, selhist, track_layout, grid, nav, export as export_job, fixture, header, import, inserts, looping, overview, pins, plan_row, presence, prefs, projects, ranges, record, rows, ruler, samples, sections, session, tempo_track, timefmt, toolbar, warp_view};
 pub mod commands;
 pub mod kit;
 pub mod panels;
