@@ -75,9 +75,18 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
         if (!vread) return fail("can't read the picture");
         const CMTime from = CMTimeSubtract(CMTimeMakeWithSeconds(double(j.first) / j.fps, 600000), CMTimeMakeWithSeconds(1.0 / j.fps, 600000));
         vread.timeRange = CMTimeRangeMake(CMTimeMaximum(kCMTimeZero, from), kCMTimePositiveInfinity);
+        // On the GPU (not with TOGEDA_CUT_CPU=1): the newest decoded frame, scaled into each slot, the burn-in drawn
+        // small and laid on it.
+        const bool gpu = !gpuOff();
+        // Nothing burned in and a file the picture's own size: the frames go to the encoder as they are decoded
+        // (slot), so they are asked for in 4:2:0, what the decoder makes and the encoder takes. As BGRA each frame
+        // was converted twice, to RGB after the decoder and back before the encoder.
+        const CGSize natural = vtrack.naturalSize;
+        const bool direct = gpu && !j.burn && int(std::lround(natural.width)) == j.w && int(std::lround(natural.height)) == j.h;
         AVAssetReaderTrackOutput* vout = [AVAssetReaderTrackOutput
             assetReaderTrackOutputWithTrack:vtrack
-                             outputSettings:@{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+                             outputSettings:@{(id)kCVPixelBufferPixelFormatTypeKey :
+                                                  @(direct ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA),
                                               (id)kCVPixelBufferIOSurfacePropertiesKey : @{}, (id)kCVPixelBufferMetalCompatibilityKey : @YES}];
         vout.alwaysCopiesSampleData = NO;
         [vread addOutput:vout];
@@ -151,8 +160,6 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
             CFRelease(line);
             burn.boxH = std::round(burn.px * 1.5);
         }
-        // On the GPU: the newest decoded frame, scaled into each slot, the burn-in drawn small and laid on it.
-        const bool gpu = !gpuOff();
         CVPixelBufferRef now = nullptr;
         const auto cleanup = [&] {
             CGContextRelease(pic);
