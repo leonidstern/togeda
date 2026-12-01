@@ -185,6 +185,7 @@ pub fn run() -> anyhow::Result<()> {
                         patch: Default::default(),
                         knob: None,
                         launcher_on: crate::prefs::get_bool("launcher").unwrap_or(false),
+                        tb: Default::default(),
                         picture: None,
                         picture_on: false,
                         picture_path: None,
