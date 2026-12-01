@@ -146,13 +146,13 @@ fn the_pointer_adds_moves_and_deletes_points_like_the_page() {
     assert!(shown > moved.v, "the frame has the point where the pointer holds it");
     assert_eq!(pts(&d, &pad, "vol").iter().find(|p| p.id == moved.id).unwrap().v, moved.v, "the project doesn't yet");
     // Esc lets it go: nothing is written.
-    let (used, edit) = l.key_core("escape", NONE);
+    let (used, edit) = l.key_core("escape", NONE, &d.song());
     assert!(used && edit.is_none() && !l.dragging());
 
     // Delete takes the picked points out (one step) and clears the pick.
     with_env(&d, |e| l.press(e, grab.0, grab.1, NONE, 1));
     with_env(&d, |e| l.finish(e));
-    let (used, edit) = l.key_core("delete", NONE);
+    let (used, edit) = l.key_core("delete", NONE, &d.song());
     assert!(used && ops::apply(&mut d, &edit.unwrap()));
     assert_eq!(pts(&d, &pad, "vol").len(), 1);
     assert!(l.selected().is_empty());
@@ -181,7 +181,7 @@ fn the_pointer_adds_moves_and_deletes_points_like_the_page() {
     with_env(&d, |e| l.finish(e));
 
     // A hides the lanes: nothing takes a press then.
-    let (used, edit) = l.key_core("a", NONE);
+    let (used, edit) = l.key_core("a", NONE, &d.song());
     assert!(used && edit.is_none());
     assert!(!with_env(&d, |e| l.press(e, on_line.0, on_line.1, NONE, 1)).0);
     assert!(with_env(&d, |e| l.frame(e, 0..4)).rows.is_empty());
