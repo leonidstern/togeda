@@ -17,6 +17,8 @@ pub mod midi;
 pub mod midimap;
 pub mod midimap_targets;
 pub mod overview;
+pub mod chat;
+pub mod comment_export;
 pub mod pins;
 pub mod plan_row;
 pub mod projects;

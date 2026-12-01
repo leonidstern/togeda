@@ -571,6 +571,12 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Export, window, cx| this.open_export(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Share, window, cx| this.open_share(window, cx)))
+            // The Comments panel's buttons and C (Pick a Spot): the timeline owns the pins and the place.
+            .on_action(cx.listener(|this, _: &commands::AddComment, _, cx| this.timeline.update(cx, |t, cx| t.new_comment(editor_core::chat::Where::PickSpot, cx))))
+            .on_action(cx.listener(|this, _: &commands::NextComment, _, cx| this.timeline.update(cx, |t, cx| t.step_comment(true, cx))))
+            .on_action(cx.listener(|this, _: &commands::PreviousComment, _, cx| this.timeline.update(cx, |t, cx| t.step_comment(false, cx))))
+            .on_action(cx.listener(|this, _: &commands::ExportCommentsCsv, _, cx| this.timeline.update(cx, |t, cx| t.export_comments(false, cx))))
+            .on_action(cx.listener(|this, _: &commands::ExportCommentsMidi, _, cx| this.timeline.update(cx, |t, cx| t.export_comments(true, cx))))
             .on_action(cx.listener(|this, _: &commands::ProjectSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ImportAudio, window, cx| this.open_import_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))

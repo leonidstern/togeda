@@ -651,6 +651,10 @@ impl SessionView {
             items.push(MenuItem::new("Delete Scene", move |_: &mut Window, cx: &mut gpui::App| {
                 d.update(cx, |d, cx| { d.write("Delete Scene", cx, |e| e.delete_scenes(&[s.clone()])); });
             }).disabled(!editable));
+            let name = self.song(cx).session.scenes.iter().find(|x| x.id == sc).map_or(String::new(), |x| x.name.clone());
+            let (anchor, place) = editor_core::chat::piece_anchor("scene", &sc, "", &name);
+            items.push(MenuItem::Divider);
+            items.extend(crate::panels::side::comment_items(&doc, "Add Comment to Scene…", anchor, place));
         }
         items
     }
@@ -687,6 +691,13 @@ impl SessionView {
         let editable = self.editable(cx);
         let tick = self.playhead_tick(cx);
         let me = cx.entity().downgrade();
+        let slot = {
+            let song = doc.read(cx).song.clone();
+            song.session.clips.iter().find(|c| c.id == clip).map(|c| {
+                let sc = song.session.scenes.iter().find(|s| s.id == c.scene).map_or("", |s| s.name.as_str()).to_string();
+                editor_core::chat::piece_anchor("slot", &c.track, &c.scene, &sc)
+            })
+        };
         let mut items = vec![MenuItem::new("Rename Clip…", move |window: &mut Window, cx: &mut gpui::App| {
             let _ = me.update(cx, |v, cx| v.rename_focused(window, cx));
         }).disabled(!editable)];
@@ -705,6 +716,10 @@ impl SessionView {
         items.push(MenuItem::new("Delete Clip", move |_: &mut Window, cx: &mut gpui::App| {
             d.update(cx, |d, cx| { d.write("Delete Clip", cx, |e| e.delete_slot_clips(&[c.clone()], true)); });
         }).disabled(!editable));
+        if let Some((anchor, place)) = slot {
+            items.push(MenuItem::Divider);
+            items.extend(crate::panels::side::comment_items(&doc, "Add Comment to Slot…", anchor, place));
+        }
         items
     }
 

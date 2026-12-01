@@ -1,0 +1,313 @@
+//! The Chat's rules (web collab.ts `newIn`, `mentionsMe`, `unreadCount`, `markAllRead`; ui/Collab.tsx ChatMsg's ✓ and
+//! the New line; the New Comment box's places): who is @-mentioned, what is unread and where the New line goes, which
+//! of your messages were answered, and the anchor each place of the New Comment pop-up gives. No window, no drawing.
+use crate::pins::place_text;
+use crate::ranges::TimeRange;
+use project::types::Thread;
+use project::Song;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+/// The places the New Comment pop-up offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Where {
+    /// The selected time.
+    Selection,
+    /// The selected clip.
+    Clip,
+    /// The playhead's moment on the selected track.
+    Playhead,
+    /// Not about one place.
+    Whole,
+    /// Click a moment (or drag bars) on the timeline.
+    PickSpot,
+}
+
+impl Where {
+    pub const ALL: [Where; 5] = [Where::Selection, Where::Clip, Where::Playhead, Where::Whole, Where::PickSpot];
+    pub fn label(self) -> &'static str {
+        match self {
+            Where::Selection => "Selection",
+            Where::Clip => "Clip",
+            Where::Playhead => "Playhead",
+            Where::Whole => "Whole Project",
+            Where::PickSpot => "Pick a Spot on the Timeline…",
+        }
+    }
+}
+
+/// What the pop-up can use right now.
+pub struct Here<'a> {
+    pub range: Option<&'a TimeRange>,
+    pub clips: &'a [String],
+    pub track: Option<&'a str>,
+    pub playhead: f64,
+}
+
+/// Which places are offered: a selection or clip only when there is one; the playhead needs a track.
+pub fn available(w: Where, here: &Here) -> bool {
+    match w {
+        Where::Selection => here.range.is_some(),
+        Where::Clip => !here.clips.is_empty(),
+        Where::Playhead | Where::Whole | Where::PickSpot => true,
+    }
+}
+
+/// The anchor and its words for a place ("On Bass, bar 17"); None when that place isn't there.
+pub fn anchor_for(w: Where, song: &Song, here: &Here) -> Option<(Value, String)> {
+    match w {
+        Where::Whole => Some((json!({ "k": "song" }), "On the whole project".into())),
+        Where::Selection => {
+            let r = here.range?;
+            let track = if r.tracks.len() == 1 { Some(r.tracks[0].clone()) } else { None };
+            let place = place_text(song, track.as_deref(), r.s, Some(r.e));
+            Some((json!({ "k": "time", "s": r.s, "e": r.e, "track": track }), format!("On {place}")))
+        }
+        Where::Clip => {
+            let c = song.clips.iter().find(|c| here.clips.contains(&c.id))?;
+            Some((json!({ "k": "clip", "clip": c.id, "dt": 0, "dl": c.end_tick - c.span.s }), format!("On {}", c.name)))
+        }
+        Where::Playhead => {
+            let t = here.playhead.round();
+            let track = here.track.map(str::to_string);
+            let place = place_text(song, track.as_deref(), t, None);
+            Some((json!({ "k": "time", "s": t, "e": null, "track": track }), format!("At {place}")))
+        }
+        Where::PickSpot => None,
+    }
+}
+
+/// A spot picked on the timeline: a click is a moment, a drag across bars a range; on a track or on the ruler.
+pub fn spot(song: &Song, a: f64, b: f64, track: Option<&str>) -> (Value, String) {
+    let (s, e) = (a.min(b).round(), a.max(b).round());
+    let range = e - s >= 1.0;
+    let place = place_text(song, track, s, range.then_some(e));
+    (json!({ "k": "time", "s": s, "e": if range { json!(e) } else { Value::Null }, "track": track }), format!("At {place}"))
+}
+
+/// What a comment points at, beyond its place, in words (web `pieceText`): "Pro-Q 3", "Volume automation", "Whole
+/// track", "Clip slot in Drop", "Scene Drop", or "2 notes"; None for a comment with no piece.
+pub fn piece_text(song: &Song, anchor: &Value) -> Option<String> {
+    let p = anchor.get("piece")?;
+    let name = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("");
+    Some(match p.get("k").and_then(Value::as_str)? {
+        "notes" => {
+            let ids: Vec<&str> = p.get("ids").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+            let clip = anchor.get("clip").and_then(Value::as_str).and_then(|id| song.clips.iter().find(|c| c.id == id));
+            let n = clip.and_then(|c| c.notes.as_ref()).map_or(ids.len(), |ns| ns.iter().filter(|x| ids.contains(&x.id.as_str())).count());
+            if n == 0 { "Notes deleted".into() } else { format!("{n} note{}", if n == 1 { "" } else { "s" }) }
+        }
+        "track" => "Whole track".into(),
+        "spot" => if p.get("w").and_then(Value::as_f64).unwrap_or(0.0) > 0.0 || p.get("h").and_then(Value::as_f64).unwrap_or(0.0) > 0.0 { "Box on the picture".into() } else { "Spot on the picture".into() },
+        "fx" => name("name").to_string(),
+        "lane" => format!("{} automation", name("name")),
+        "slot" => if name("name").is_empty() { "Clip slot".into() } else { format!("Clip slot in {}", name("name")) },
+        _ => if name("name").is_empty() { "Scene".into() } else { format!("Scene {}", name("name")) },
+    })
+}
+
+/// A piece right-clicked: a plug-in, a clip slot or a scene (the anchor and its words). A slot sits on the song anchor.
+pub fn piece_anchor(kind: &str, a: &str, b: &str, name: &str) -> (Value, String) {
+    match kind {
+        "slot" => (json!({ "k": "song", "piece": { "k": "slot", "track": a, "scene": b, "name": name } }), format!("On a clip slot in {name}")),
+        "scene" => (json!({ "k": "song", "piece": { "k": "scene", "scene": a, "name": name } }), format!("On scene {name}")),
+        _ => (json!({ "k": "song", "piece": { "k": "fx", "slot": a, "name": name } }), format!("On {name}")),
+    }
+}
+
+/// The names in `body` after an "@" that belong to `people`, longest name first ("@Anna Lee" over "@Anna"), each once.
+pub fn mentions_in(body: &str, people: &[String]) -> Vec<String> {
+    let lower = body.to_lowercase();
+    let mut names: Vec<&String> = people.iter().collect();
+    names.sort_by_key(|n| std::cmp::Reverse(n.chars().count()));
+    let mut out: Vec<String> = vec![];
+    for (i, _) in lower.match_indices('@') {
+        // "me@x.com" is an address, not a mention.
+        if lower[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric()) { continue; }
+        let rest = &lower[i + 1..];
+        let hit = names.iter().find(|n| {
+            let n = n.to_lowercase();
+            rest.starts_with(&n) && !rest[n.len()..].chars().next().is_some_and(|c| c.is_alphanumeric())
+        });
+        if let Some(n) = hit { if !out.contains(n) { out.push((*n).clone()); } }
+    }
+    out
+}
+
+/// Everyone who wrote in the project (people, never agents), for "@" and for the mentions of a new message.
+pub fn people(threads: &[Thread], me: &str) -> Vec<String> {
+    let mut v: Vec<String> = vec![me.to_string()];
+    for t in threads {
+        for a in std::iter::once(&t.author).chain(t.replies.iter().map(|r| &r.author)) {
+            if !a.starts_with("agent:") && !a.is_empty() && !v.contains(a) { v.push(a.clone()); }
+        }
+    }
+    v.sort();
+    v
+}
+
+/// When this person last read each thread, and everything before `all` (Mark All Read).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reads { pub all: f64, pub threads: BTreeMap<String, f64> }
+
+impl Reads {
+    pub fn seen(&self, thread: &str) -> f64 { self.all.max(self.threads.get(thread).copied().unwrap_or(0.0)) }
+    /// These threads are read as of `at`.
+    pub fn mark(&mut self, threads: &[String], at: f64) { for t in threads { self.threads.insert(t.clone(), at); } }
+    /// Everything so far is read.
+    pub fn mark_all(&mut self, at: f64) { self.all = at; self.threads.clear(); }
+    fn key(project: &str) -> String { format!("comments-read:{project}") }
+    /// Kept per project on this computer (`editor-prefs.json`).
+    pub fn load(project: &str) -> Reads {
+        let v = crate::prefs::get(&Self::key(project)).unwrap_or(Value::Null);
+        Reads {
+            all: v.get("all").and_then(Value::as_f64).unwrap_or(0.0),
+            threads: v.get("threads").and_then(Value::as_object).map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_f64()?))).collect()).unwrap_or_default(),
+        }
+    }
+    pub fn save(&self, project: &str) { crate::prefs::set(&Self::key(project), json!({ "all": self.all, "threads": self.threads })); }
+}
+
+/// Others' messages in a thread since it was last read (the thread's own first words count too).
+pub fn fresh<'a>(t: &'a Thread, reads: &Reads, me: &str) -> Vec<(f64, &'a [String])> {
+    let seen = reads.seen(&t.id);
+    std::iter::once((t.at, t.author.as_str(), t.mentions.as_slice()))
+        .chain(t.replies.iter().map(|r| (r.at, r.author.as_str(), r.mentions.as_slice())))
+        .filter(|(at, a, _)| *a != me && *at > seen)
+        .map(|(at, _, m)| (at, m))
+        .collect()
+}
+
+/// "Mentions You": something new in the thread names this person.
+pub fn mentions_me(t: &Thread, reads: &Reads, me: &str) -> bool { fresh(t, reads, me).iter().any(|(_, m)| m.iter().any(|x| x == me)) }
+
+/// The Comments button's count: threads with something new.
+pub fn unread_count(threads: &[Thread], reads: &Reads, me: &str) -> usize { threads.iter().filter(|t| !fresh(t, reads, me).is_empty()).count() }
+
+/// Whether one of my messages (at `at`) got an answer: someone else wrote after it, or the thread was resolved with
+/// nothing after it (ui/Collab.tsx ChatMsg).
+pub fn answered(t: &Thread, at: f64, me: &str) -> bool {
+    let later = |a: &str, x: f64| a != me && x > at;
+    std::iter::once((t.author.as_str(), t.at)).chain(t.replies.iter().map(|r| (r.author.as_str(), r.at))).any(|(a, x)| later(a, x))
+        || (t.resolved.is_some() && !std::iter::once(t.at).chain(t.replies.iter().map(|r| r.at)).any(|x| x > at))
+}
+
+/// Which message the New line goes over: the first (oldest) of `msgs` = (thread, author, at) that is someone else's
+/// and newer than its thread's read time.
+pub fn new_line(msgs: &[(&str, &str, f64)], reads: &Reads, me: &str) -> Option<usize> {
+    msgs.iter().position(|(t, a, at)| *a != me && *at > reads.seen(t))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pins::Pin;
+
+    fn project() -> (tempfile::TempDir, crate::edit::EditDoc) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Viewer: Demo").unwrap().togeda;
+        (dir, crate::edit::EditDoc::open(&file, "Anna").unwrap())
+    }
+
+    fn two_people(doc: &mut crate::edit::EditDoc) -> Vec<Thread> {
+        doc.ed.add_comment(&json!({"k":"song"}), "first", &["Anna".into()], None);
+        doc.ed.threads()
+    }
+
+    #[test]
+    fn mentions_find_known_names_only() {
+        let p = vec!["Anna".to_string(), "Anna Lee".to_string(), "Ben".to_string()];
+        assert_eq!(mentions_in("hey @anna lee, and @Ben!", &p), vec!["Anna Lee", "Ben"]);
+        assert_eq!(mentions_in("@Annabel and me@ben.com", &p), Vec::<String>::new());
+        assert_eq!(mentions_in("@Ben @ben", &p), vec!["Ben"]);
+    }
+
+    #[test]
+    fn people_are_the_authors_never_agents() {
+        let (_d, mut doc) = project();
+        let t = two_people(&mut doc);
+        assert_eq!(people(&t, "Ben"), vec!["Anna", "Ben"]);
+    }
+
+    #[test]
+    fn unread_and_the_new_line_follow_the_read_time() {
+        let (_d, mut doc) = project();
+        let mut t = two_people(&mut doc);
+        t[0].author = "Ben".into(); // written by someone else
+        t[0].at = 100.0;
+        t[0].mentions = vec!["Anna".into()];
+        let mut r = Reads::default();
+        assert_eq!(unread_count(&t, &r, "Anna"), 1);
+        assert!(mentions_me(&t[0], &r, "Anna"));
+        assert_eq!(new_line(&[(t[0].id.as_str(), "Ben", 100.0)], &r, "Anna"), Some(0));
+        r.mark(&[t[0].id.clone()], 100.0);
+        assert_eq!(unread_count(&t, &r, "Anna"), 0);
+        assert!(!mentions_me(&t[0], &r, "Anna"));
+        t[0].at = 200.0;
+        assert_eq!(unread_count(&t, &r, "Anna"), 1);
+        r.mark_all(300.0);
+        assert_eq!(unread_count(&t, &r, "Anna"), 0);
+        assert_eq!(new_line(&[(t[0].id.as_str(), "Ben", 200.0)], &r, "Anna"), None);
+        assert_eq!(unread_count(&t, &Reads::default(), "Ben"), 0, "your own are never new");
+    }
+
+    #[test]
+    fn yours_is_answered_by_someone_elses_later_message_or_a_resolve() {
+        let (_d, mut doc) = project();
+        let mut t = two_people(&mut doc).remove(0);
+        t.at = 10.0;
+        assert!(!answered(&t, 10.0, "Anna"));
+        t.resolved = Some(json!({"by":"Ben","at":50}));
+        assert!(answered(&t, 10.0, "Anna"), "resolved with nothing after it");
+        t.resolved = None;
+        t.replies.push(project::types::Reply { id: "r".into(), author: "Anna".into(), at: 20.0, body: "me again".into(), mentions: vec![], voice: None, orig: None, choices: None, recommend: None });
+        assert!(!answered(&t, 10.0, "Anna"), "your own reply doesn't answer you");
+        t.replies[0].author = "Ben".into();
+        assert!(answered(&t, 10.0, "Anna"));
+    }
+
+    #[test]
+    fn a_piece_has_words() {
+        let (_d, doc) = project();
+        let song = doc.song();
+        let (a, _) = piece_anchor("fx", "s1", "", "Pro-Q 3");
+        assert_eq!(piece_text(&song, &a).as_deref(), Some("Pro-Q 3"));
+        let (a, w) = piece_anchor("slot", "t1", "sc1", "Drop");
+        assert_eq!((piece_text(&song, &a).as_deref(), w.as_str()), (Some("Clip slot in Drop"), "On a clip slot in Drop"));
+        let (a, _) = piece_anchor("scene", "sc1", "", "Drop");
+        assert_eq!(piece_text(&song, &a).as_deref(), Some("Scene Drop"));
+        assert_eq!(piece_text(&song, &json!({"k":"song"})), None);
+        assert_eq!(piece_text(&song, &json!({"k":"time","s":0,"e":null,"track":null,"piece":{"k":"track"}})).as_deref(), Some("Whole track"));
+        assert_eq!(piece_text(&song, &json!({"k":"clip","clip":"x","dt":0,"piece":{"k":"notes","ids":["a","b"]}})).as_deref(), Some("2 notes"));
+    }
+
+    #[test]
+    fn each_place_gives_its_anchor() {
+        let (_d, doc) = project();
+        let song = doc.song();
+        let (t, c) = (song.tracks[0].clone(), song.clips[0].clone());
+        let range = TimeRange { s: 3840.0, e: 7680.0, tracks: vec![t.id.clone()] };
+        let here = Here { range: Some(&range), clips: &[c.id.clone()], track: Some(&t.id), playhead: 960.4 };
+        let (a, words) = anchor_for(Where::Selection, &song, &here).unwrap();
+        assert_eq!((a["k"].as_str(), a["s"].as_f64(), a["e"].as_f64()), (Some("time"), Some(3840.0), Some(7680.0)));
+        assert!(words.starts_with("On ") && words.contains(&t.name), "{words}");
+        let (a, _) = anchor_for(Where::Clip, &song, &here).unwrap();
+        assert_eq!(a["clip"].as_str(), Some(c.id.as_str()));
+        assert_eq!(a["dl"].as_f64(), Some(c.end_tick - c.span.s));
+        let (a, words) = anchor_for(Where::Playhead, &song, &here).unwrap();
+        assert_eq!((a["s"].as_f64(), a["track"].as_str()), (Some(960.0), Some(t.id.as_str())));
+        assert!(words.starts_with("At "));
+        assert_eq!(anchor_for(Where::Whole, &song, &here).unwrap().0["k"], "song");
+        assert!(anchor_for(Where::PickSpot, &song, &here).is_none());
+        let none = Here { range: None, clips: &[], track: None, playhead: 0.0 };
+        assert!(!available(Where::Selection, &none) && !available(Where::Clip, &none) && available(Where::Whole, &none));
+        assert!(anchor_for(Where::Selection, &song, &none).is_none());
+        // The same pin the Chat then shows: a spot is a moment or, dragged, a range.
+        let (a, _) = spot(&song, 100.2, 100.4, None);
+        assert!(a["e"].is_null());
+        let (a, words) = spot(&song, 7680.0, 3840.0, Some(&t.id));
+        assert_eq!((a["s"].as_f64(), a["e"].as_f64()), (Some(3840.0), Some(7680.0)));
+        assert!(words.contains("bars"), "{words}");
+        let _ = Pin { thread: String::new(), track: None, tick: 0.0, end: None, clip: None, author: String::new(), resolved: false, place: String::new() };
+    }
+}

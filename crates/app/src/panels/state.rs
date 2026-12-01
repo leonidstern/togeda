@@ -27,6 +27,8 @@ pub enum DocEvent {
     OpenPin(String),
     /// A menu's Add Comment… or Ask Agent…: the Chat's box takes the keyboard for `Doc::draft`.
     Compose,
+    /// The Chat's New Comment pop-up picked a place; the timeline knows the selection and the playhead.
+    NewComment(editor_core::chat::Where),
 }
 
 /// A comment being written on one place (a menu's Add Comment… or Ask Agent…; the page's `collab.commentOn`): its
@@ -71,6 +73,10 @@ pub struct Doc {
     pub draft: Option<Draft>,
     /// Asks sent from the Plan row that Claude may still be working on (the row glows over their bars).
     pub plan_asks: Vec<editor_core::plan_row::PlanAsk>,
+    /// When this person last read each comment (the New line, the unread count, Mark All Read); kept per project.
+    pub reads: editor_core::chat::Reads,
+    /// Pick a Spot (the C key): the timeline's next click or drag becomes the comment's place.
+    pub pick_spot: bool,
 }
 
 impl EventEmitter<DocEvent> for Doc {}
@@ -78,12 +84,22 @@ impl EventEmitter<DocEvent> for Doc {}
 impl Doc {
     pub fn new(edit: EditDoc, user: String) -> Doc {
         let song = edit.song();
-        Doc { edit, song, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![] }
+        let reads = editor_core::chat::Reads::load(&Self::reads_key(&edit));
+        Doc { edit, song, reads, pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![] }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
         let file = crate::session::find_togeda(path)?;
         Ok(Doc::new(EditDoc::open(&file, user)?, user.to_string()))
+    }
+    fn reads_key(edit: &EditDoc) -> String { edit.project_id().map_or_else(|| edit.name.clone(), str::to_string) }
+    /// Comments with something new for this person.
+    pub fn unread(&self) -> usize { editor_core::chat::unread_count(&self.edit.ed.threads(), &self.reads, &self.user) }
+    /// Everything so far is read (the Chat opened, or Mark All Read).
+    pub fn mark_all_read(&mut self, cx: &mut Context<Self>) {
+        self.reads.mark_all(crate::panels::now_ms());
+        self.reads.save(&Self::reads_key(&self.edit));
+        cx.notify();
     }
     pub fn editor(&self) -> &Editor { &self.edit.ed }
     pub fn path(&self) -> &Path { &self.edit.path }
