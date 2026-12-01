@@ -123,7 +123,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # No Node: the TypeScript model's answers are checked in (crates/fixtures/README.md).
-      - run: command -v rustup >/dev/null || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+      # Some runner copies have rustup only in ~/.cargo/bin, off the steps' PATH (runner-5: "cargo: command not found").
+      - run: |
+          command -v rustup >/dev/null || [ -x "$HOME/.cargo/bin/rustup" ] || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       # rust-toolchain.toml pins the version; rustup installs it on first use.
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
