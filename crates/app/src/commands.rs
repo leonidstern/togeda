@@ -22,6 +22,9 @@ actions!(
         Delete,
         /// Tab: Arrangement and Session View.
         ToggleSessionView,
+        /// Option+Shift+. and ,: the picture's next and previous cut mark.
+        NextCut,
+        PreviousCut,
     ]
 );
 
@@ -74,6 +77,8 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: same(&["space"]), action: || Box::new(PlayStop), line: false },
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
+    Command { name: "Next Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-."]), action: || Box::new(NextCut), line: true },
+    Command { name: "Previous Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-,"]), action: || Box::new(PreviousCut), line: false },
 ];
 
 /// The menus in the bar's order (the shell's own Togeda, Window and Help go around them).

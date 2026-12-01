@@ -212,6 +212,10 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             }
             b += step;
         }
+        // The picture's cut marks (canvas.ts "Cut marks"): yellow lines down the ruler.
+        for &c in ov.cuts.iter().filter(|c| **c >= left && **c <= right) {
+            window.paint_quad(fill(rect(x_of(c).round() - 1.0, oy, 2.0, RULER_H - 1.0), hex(theme::WARNING)));
+        }
         let px_ = x_of(v.playhead);
         window.paint_quad(fill(rect(px_ - 3.0, oy + RULER_H - 6.0, 7.0, 5.0), hex(theme::FG)));
     });
