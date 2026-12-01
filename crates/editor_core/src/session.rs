@@ -381,6 +381,20 @@ impl Live {
             Ok((h, got.meta.frames as f64 * song_rate / r, peaks))
         }).await.map_err(|e| anyhow!("import stopped: {e}"))?
     }
+    /// Loads a print copy of `track`'s plug-ins for an export the app makes (client.ts loadPrint); its id. Wait for it
+    /// with `print_ready`, let it go with `unload_print`.
+    pub fn load_print(&self, song: &Song, track: &str) -> std::result::Result<String, String> {
+        let states = self.states.lock().unwrap().clone();
+        let (id, msg) = self.chains.lock().unwrap().print(song, &states, track, &self.chain_project.0, &self.chain_project.1)
+            .ok_or_else(|| "That track has no plug-ins.".to_string())?;
+        self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
+        Ok(id)
+    }
+    pub fn print_ready(&self, id: &str) -> Option<std::result::Result<(), String>> { self.chains.lock().unwrap().print_ready(id) }
+    pub fn unload_print(&self, id: &str) {
+        self.chains.lock().unwrap().prints.remove(id);
+        let _ = self.client.send(&applink::msg::ClientMsg::Unchain { track: id.to_string() });
+    }
     /// Sends the snapshot of the project as it is now (after an edit); the app swaps it in, playing or not.
     pub fn resend(&self, song: &Song, tl: &Project) -> Result<usize> {
         self.resend_with(song, tl, |_| {})

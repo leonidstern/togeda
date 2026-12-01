@@ -1,0 +1,128 @@
+//! Consolidate (Pro Tools' Option+Shift+3, Live's Cmd+J; web main.tsx consolidateSel, clipTools.ts consolidate): what
+//! plays on each track in the selected time, else across the selected clips, becomes one new clip there. The app
+//! renders it pre-fader without plug-ins into Audio Files (`exportRun` `to: "audio"`), then one Undo step puts the
+//! new clips in (export_job::place_consolidated). Commit Track (web commit.ts) prints a track through a print copy
+//! of its plug-ins the same way, into a new track under it (editor_core::commit).
+use super::*;
+
+/// Loads a print copy of `track`'s plug-ins in the app and waits until every plug-in is ready (client.ts loadPrint).
+async fn print_copy(live: &Arc<Live>, song: &project::Song, track: &str, cx: &mut gpui::AsyncApp) -> Result<String, String> {
+    let id = live.load_print(song, track)?;
+    let since = std::time::Instant::now();
+    loop {
+        match live.print_ready(&id) {
+            Some(Ok(())) => return Ok(id),
+            Some(Err(e)) => { live.unload_print(&id); return Err(e); }
+            None if since.elapsed() > std::time::Duration::from_secs(120) => { live.unload_print(&id); return Err("The Togeda app took too long to load the plug-ins.".into()); }
+            None => cx.background_executor().timer(std::time::Duration::from_millis(50)).await,
+        }
+    }
+}
+
+impl Timeline {
+    pub(crate) fn consolidate(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let shared = self.shared.clone();
+        let say = |m: String| *shared.status.lock().unwrap() = m;
+        let (song, plan) = {
+            let d = doc.read(cx);
+            let range = d.range.as_ref().map(|r| (r.s, r.e, r.tracks.as_slice()));
+            (d.song.clone(), crate::export_job::consolidate_plan(&d.song, range, d.selected_clips.ids()))
+        };
+        let plan = match plan { Ok(p) => p, Err(e) => return say(e) };
+        let Some(live) = self.live() else { return say("Consolidate needs the Togeda app, which isn't connected.".into()) };
+        let tl = song.timeline();
+        let built = crate::session::build_snapshot(&song, &tl, live.rate, &live.frames.lock().unwrap());
+        let ids = crate::session::snapshot_track_ids(&song, &tl);
+        let files: Vec<(String, String)> = plan.tracks.iter().map(|t| (t.id.clone(), t.file.clone())).collect();
+        let body = crate::export_job::audio_body(&song, &live.project, &built.bytes, &built.sources, &|id| ids.iter().position(|t| t == id), &files, plan.s, plan.e);
+        let body = match body { Ok(b) => b, Err(e) => return say(e) };
+        say("Consolidating…".into());
+        cx.notify();
+        let (peaks, song_rate) = (self.data.peaks.clone(), if song.rate > 0.0 { song.rate } else { 48000.0 });
+        let stamp = crate::export_job::start_seconds(&song) + crate::export_job::frames_at(&song, plan.s).round() / 48000.0;
+        cx.spawn(async move |this, cx| {
+            let l2 = live.clone();
+            let done = live.handle.spawn(async move { l2.export(body, |_| {}, Default::default()).await }).await
+                .unwrap_or_else(|e| Err(format!("Consolidate stopped: {e}")));
+            let done = match done { Ok(d) => d, Err(e) => { *shared.status.lock().unwrap() = e; return; } };
+            // The new files play and draw at once: their lengths to the snapshot, their waveforms to the lanes.
+            let mut made = vec![];
+            for f in &done.files {
+                let Some(hash) = f.hash.clone() else { continue };
+                live.frames.lock().unwrap().insert(hash.clone(), done.frames * live.rate as f64 / 48000.0);
+                if let Some(pk) = f.peaks.as_deref().and_then(project::peaks_from) { peaks.lock().unwrap().insert(hash.clone(), pk); }
+                made.push((f.key.clone(), hash, (done.frames * song_rate / 48000.0).round()));
+            }
+            let _ = this.update(cx, |this, cx| {
+                if made.is_empty() { *shared.status.lock().unwrap() = "There's no audio in the selection to consolidate.".into(); return; }
+                let ids = doc.update(cx, |d, cx| d.write("Consolidate", cx, |e| crate::export_job::place_consolidated(e, &plan, &made, stamp)));
+                this.sel.replace(ids.clone());
+                this.share_sel(cx);
+                let n = ids.len();
+                let left = match plan.left_out { 0 => String::new(), 1 => " (left out 1 track with takes)".into(), k => format!(" (left out {k} tracks with takes)") };
+                *shared.status.lock().unwrap() = format!("Consolidated into {n} clip{}{left}. Cmd+Z brings the clips back.", if n == 1 { "" } else { "s" });
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    /// Commit Track on `ids` (the header's menu: the selected tracks when it was one of them): each printed by the app
+    /// through a print copy of its plug-ins, then one Undo step puts the new tracks in.
+    pub(crate) fn commit_tracks(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let shared = self.shared.clone();
+        let say = |m: String| *shared.status.lock().unwrap() = m;
+        let song = doc.read(cx).song.clone();
+        let jobs = match editor_core::commit::plan(&song, &ids) { Ok(j) => j, Err(e) => return say(e) };
+        let Some(live) = self.live() else { return say("Commit Track needs the Togeda app: it runs the plug-ins.".into()) };
+        let tl = song.timeline();
+        let built = crate::session::build_snapshot(&song, &tl, live.rate, &live.frames.lock().unwrap());
+        let order = crate::session::snapshot_track_ids(&song, &tl);
+        let song_rate = if song.rate > 0.0 { song.rate } else { 48000.0 };
+        let peaks = self.data.peaks.clone();
+        cx.spawn(async move |this, cx| {
+            let mut made = vec![];
+            let n = jobs.len();
+            for (k, j) in jobs.iter().enumerate() {
+                *shared.status.lock().unwrap() = if n == 1 { format!("Committing {}…", j.name.trim_end_matches(" Committed")) } else { format!("Committing {} of {n} tracks…", k + 1) };
+                let Some(index) = order.iter().position(|t| t == &j.id) else {
+                    *shared.status.lock().unwrap() = "That track isn't in the project's sound yet. Try again in a moment.".into();
+                    return;
+                };
+                let print = match print_copy(&live, &song, &j.id, cx).await { Ok(id) => id, Err(e) => { *shared.status.lock().unwrap() = e; return; } };
+                let start = crate::export_job::frames_at(&song, j.s).round();
+                let body = crate::export_job::sound_body(&song, &live.project, &built.bytes, &built.sources, &|id| order.iter().position(|t| t == id),
+                    &[(j.id.clone(), format!("{}.wav", j.name))], j.s, j.e, &[(index as i64, print.clone())], editor_core::commit::TAIL);
+                let done = match body {
+                    Err(e) => Err(e),
+                    Ok(body) => { let l2 = live.clone(); live.handle.spawn(async move { l2.export(body, |_| {}, Default::default()).await }).await
+                        .unwrap_or_else(|e| Err(format!("Commit Track stopped: {e}"))) }
+                };
+                live.unload_print(&print);
+                let done = match done { Ok(d) => d, Err(e) => { *shared.status.lock().unwrap() = e; return; } };
+                let Some(f) = done.files.iter().find(|f| f.hash.is_some()) else {
+                    *shared.status.lock().unwrap() = format!("{} isn't in the project's folder yet. Try again in a moment.", j.name);
+                    return;
+                };
+                let hash = f.hash.clone().unwrap();
+                live.frames.lock().unwrap().insert(hash.clone(), done.frames * live.rate as f64 / 48000.0);
+                if let Some(pk) = f.peaks.as_deref().and_then(project::peaks_from) { peaks.lock().unwrap().insert(hash.clone(), pk); }
+                made.push(editor_core::commit::Made { id: j.id.clone(), hash, frames: (done.frames * song_rate / 48000.0).round(),
+                    stamp: crate::export_job::start_seconds(&song) + start / 48000.0 });
+            }
+            let _ = this.update(cx, |_, cx| {
+                let step = if n > 1 { format!("Commit {n} Tracks") } else { "Commit Track".into() };
+                let now = doc.read(cx).song.clone();
+                // A track edited while it printed would commit what it no longer is (commit.ts signature).
+                if let Some(j) = jobs.iter().find(|j| editor_core::commit::plan(&now, std::slice::from_ref(&j.id)).ok().as_deref() != Some(std::slice::from_ref(*j))) {
+                    *shared.status.lock().unwrap() = format!("{} changed while it committed. Commit it again.", j.name.trim_end_matches(" Committed"));
+                    return;
+                }
+                doc.update(cx, |d, cx| d.write(&step, cx, |e| editor_core::commit::place(e, &now, &jobs, &made)));
+                *shared.status.lock().unwrap() = format!("{step}: the original stays muted with its plug-ins off. Cmd+Z takes it back.");
+                cx.notify();
+            });
+        }).detach();
+    }
+}

@@ -11,9 +11,9 @@ mod timeline_menu;
 // Comping on take lanes: a take's selection, Copy to Main, Delete on a take.
 #[path = "timeline_takes.rs"]
 mod timeline_takes;
-// Consolidate: the selection on each track rendered by the app into one new clip.
-#[path = "timeline_consolidate.rs"]
-mod timeline_consolidate;
+// Consolidate and Commit Track: sounds the app renders into Audio Files, placed as new clips.
+#[path = "timeline_render.rs"]
+mod timeline_render;
 
 pub(super) struct Timeline {
     pub(super) behind: Behind,
