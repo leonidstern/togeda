@@ -294,6 +294,12 @@ if(DAW_BRIDGE_EMBED)
     target_compile_options(togeda_engine PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
     target_link_libraries(togeda_engine PRIVATE ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework SystemConfiguration"
       "-framework UniformTypeIdentifiers" "-framework CoreText" "-framework CoreVideo" "-framework CoreMedia")
+    # The cut list's native picture (togeda_engine_cut_*, PR #443): built once that file is in the tree.
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/mac/CutRender.mm)
+      target_sources(togeda_engine PRIVATE src/mac/CutRender.mm)
+      target_link_libraries(togeda_engine PRIVATE "-framework VideoToolbox" "-framework QuartzCore"
+        "-framework CoreImage" "-framework ImageIO")
+    endif()
     # Only the C interface leaves the library.
     target_link_options(togeda_engine PRIVATE "-Wl,-exported_symbol,_togeda_engine_*" -Wl,-dead_strip
       "-Wl,-install_name,@rpath/libtogeda_engine.dylib")
