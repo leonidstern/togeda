@@ -23,7 +23,7 @@ export function MissingBar() {
   const n = missing.length, onTracks = new Set(missing.flatMap((m) => m.tracks.map((t) => t.id))).size;
   const words = missing.slice(0, 3).map(missingWhere).join(", ") + (n > 3 ? `, and ${n - 3} more` : "");
   return (
-    <div id="missing-bar" role="status" className="flex-none flex flex-col gap-1.5 px-3 py-1.5 bg-seg border-b border-line text-sm">
+    <div id="missing-bar" role="status" className="flex-none flex flex-col gap-1.5 px-3 py-1.5 bg-fill-2 border-b border-edge text-sm">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span className="min-w-0 flex-1">
           {n === 1 ? "1 plug-in isn't" : `${n} plug-ins aren't`} on {HERE}: {words}. {onTracks === 1 ? "That track plays" : "Those tracks play"} without {n === 1 ? "it" : "them"}.
@@ -36,9 +36,9 @@ export function MissingBar() {
         <div className="flex flex-col -mx-1">
           {missing.flatMap((m) => m.tracks.map((t) => (
             <Button key={`${m.name}|${t.id}`} data-missing={m.name} onPress={() => { act.selectTrack(t.id); act.setDetail("track"); }}
-              className="text-left px-1 py-0.5 border-0 rounded-1 bg-transparent text-text cursor-default outline-none hover:bg-white/6 data-focus-visible:bg-white/10"
+              className="text-left px-1 py-0.5 border-0 rounded-1 bg-transparent text-fg cursor-default outline-none hover:bg-white/6 data-focus-visible:bg-white/10"
               data-info="Opens this track in Track View">
-              {m.name}<span className="text-text2"> · {t.name}{m.by.length ? ` · added by ${m.by.join(", ")}` : ""}</span>
+              {m.name}<span className="text-fg-2"> · {t.name}{m.by.length ? ` · added by ${m.by.join(", ")}` : ""}</span>
             </Button>
           )))}
         </div>

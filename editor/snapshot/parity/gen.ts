@@ -1,0 +1,243 @@
+// Parity generator (editor/snapshot): builds small projects with the page's own Model, writes the ESN1 bytes
+// Engine.fill makes for each (the way the headless `togeda` does: an Engine with no audio, only its writer), and the
+// same project's `SnapshotInput` as JSON for the Rust port. `node run.mjs` bundles and runs this.
+//
+// The extractor below is the thin part: it reads values off the Model (tracks, clips, tempo map, lanes) and does no
+// engine work of its own. All of fill's arithmetic (frames, fades, crossfades, gain lines, notes, solo) is the
+// code under test on each side.
+
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { LoroDoc } from "loro-crdt";
+import { Model, isWarped, instrumentOf, playedIn, type Clip, type Track } from "../../../web/src/arrange/model";
+import { dbToGain, Engine } from "../../../web/src/arrange/engine";
+import { SnapshotWriter } from "../../../web/src/arrange/snapshot";
+import { ccEvents } from "../../../web/src/arrange/ccLanes";
+import { Warps } from "../../../web/src/arrange/warp";
+
+const RATE = 48000;
+const OUT = process.argv[2];
+mkdirSync(OUT, { recursive: true });
+
+/** The empty project as the relay and the window make one (localProjects.ts startSong; headless genesis). */
+function project(): { doc: LoroDoc; m: Model } {
+  const doc = new LoroDoc();
+  const meta = doc.getMap("meta");
+  meta.set("schema", 1); meta.set("ppq", 960); meta.set("rate", RATE); meta.set("bpm", 120); meta.set("sig", [4, 4]);
+  const tree = doc.getTree("structure");
+  const master = tree.createNode();
+  master.data.set("kind", "master"); master.data.set("name", "Master");
+  meta.set("masterId", master.id);
+  const track = tree.createNode();
+  track.data.set("kind", "audio"); track.data.set("name", "Audio 1"); track.data.set("color", 0);
+  track.data.set("volumeDb", 0); track.data.set("pan", 0); track.data.set("mute", false);
+  doc.setNextCommitOrigin("sys:genesis");
+  doc.commit();
+  meta.set("name", "parity");
+  doc.commit();
+  return { doc, m: new Model(doc as never, "agent") };
+}
+
+type Gap = string;
+type Scenario = { name: string; build: (m: Model) => { files: Record<string, number>; solo?: string[]; gaps?: Gap[] } };
+
+const sec = (s: number) => Math.round(s * RATE);
+const T = (beats: number) => Math.round(beats * 960);
+
+// ---------- the bytes, as togeda.ts's snapshot() makes them ----------
+function tsBytes(m: Model, frames: Map<string, number>, solo: string[]): Uint8Array {
+  const warps = new Warps() as unknown as { ready: Map<string, unknown>; request: (media: unknown, job: { key: string }) => void };
+  warps.request = (_media, job) => { warps.ready.set(job.key, job); };
+  const ids = new Map<string, number>();
+  const eng = Object.create(Engine.prototype) as Record<string, unknown>;
+  Object.assign(eng, {
+    writer: new SnapshotWriter(), warps, trackIndex: new Map(), returnIndex: new Map(), pagedIds: new Set(), exportSpans: [], diskSpans: [], noteSeed: 1,
+    source: (_media: unknown, key: string | null) => {
+      if (!key || !frames.get(key)) return -1;
+      if (!ids.has(key)) ids.set(key, ids.size);
+      return ids.get(key)!;
+    },
+    release: () => {},
+  });
+  const media = { get: (h: string) => (frames.has(h) ? { frames: frames.get(h)!, version: 1 } : undefined), keep: () => {}, dropRender: () => {} };
+  const fill = (Engine.prototype as unknown as { fill: (...a: unknown[]) => SnapshotWriter }).fill;
+  const w = m.reading(() => fill.call(eng, null, m, media, { solo: new Set(solo), audition: null }, (t: Track) => dbToGain(t.volumeDb), new Map()));
+  w.master(dbToGain(m.master().volumeDb));
+  return w.bytes().slice();
+}
+
+// ---------- the Model's values as the Rust crate's SnapshotInput ----------
+function extract(m: Model, frames: Map<string, number>, solo: string[]) {
+  const tracks = m.tracks(), returns = m.returns();
+  const trackIn = (t: Track, ret: boolean) => ({
+    id: t.id, ret, vca: !!t.vca, off: !!t.off, mute: !!t.mute, safe: !!t.safe, vca_of: t.vcaOf ?? null, pan: t.pan, volume_db: t.volumeDb,
+    sends: Object.entries(t.sends).map(([r, s]) => [r, s[0], !!s[1]]),
+    instrument: !!instrumentOf(t),
+    quiet_pitches: (() => { const q = m.quietPads(t.id); return q ? Array.from({ length: 128 }, (_, p) => p).filter((p) => q(p)) : []; })(),
+  });
+  const fpt = m.midiFramesPerTick(), rate = m.rate();
+  const autos: { node: string; target: string; pts: [number, number][] }[] = [];
+  const mainId = m.masterId();
+  for (const id of [...tracks, ...returns].map((t) => t.id).concat(mainId ? [mainId] : []))
+    for (const target of ["vol", "pan"]) {
+      const l = m.autoPlays(id, target as never);
+      if (l?.pts.length) autos.push({ node: id, target, pts: l.pts.map((p) => [p.tick, p.v]) });
+    }
+  const map = m.tempoMap();
+  const clips = m.clips().map((c: Clip) => {
+    const midi = !!c.notes;
+    const out: Record<string, unknown> = {
+      id: c.id, span: c.span, lane: c.lane ?? null, mute: !!c.mute, midi, blob: c.blob, ch: c.ch, gain_db: c.gainDb, fades: c.fades,
+      ct: c.ct, gp: c.gp, xf: c.xf, xs: c.xs ?? null, frame: m.clipFrame(c),
+      // Warped audio plays its source untouched while the render would be the source itself (the tempo equals Seg. BPM, no markers).
+      warped: !midi && isWarped(c) && !(map.steady && !(c.wm ?? []).length && !c.warp?.transpose && Math.abs(m.bpmAt(c.span.s) - c.wb!) < 1e-9),
+    };
+    if (midi) {
+      const o = c.span.o / fpt, len = m.lengthTicks(c), a = o, b = Math.min(o + c.span.n / fpt, o + len);
+      out.length_ticks = len;
+      out.notes = playedIn(c, a, b).map((n) => ({ id: n.id, p: n.p, t: n.t, d: n.d, v: n.v, c: n.c ?? null, r: n.r ?? null, off: !!n.off }));
+      out.cc = c.cc ? ccEvents(c, a, b, (0.002 * rate) / fpt).map((x) => ({ t: x.t, st: x.st, d1: x.d1, d2: x.d2 })) : [];
+    }
+    return out;
+  });
+  return {
+    rate, bpm: m.bpm(), tempo: map.points.map((p) => ({ id: p.id, tick: p.tick, bpm: p.bpm, ramp: p.ramp })),
+    tracks: tracks.map((t) => trackIn(t, false)), returns: returns.map((t) => trackIn(t, true)), main_id: mainId,
+    routes: [...m.routes(tracks, returns)].map(([id, r]) => [id, r.to]), autos, clips,
+    files: Object.fromEntries(frames), solo, master_db: m.master().volumeDb, until: null, note_seed: 1,
+  };
+}
+
+// ---------- the projects ----------
+const scenarios: Scenario[] = [
+  {
+    // Audio clips: fades (equal power, bent, none), clip gain, a gain line shared by two clips of one file, a crossfade
+    // between two cuts of one recording, an offset into the file, a clip past the file's end.
+    name: "audio-fades-gain",
+    build: (m) => {
+      const t = m.tracks()[0].id, b = m.addTrack("Bass"), c = m.addTrack("Keys");
+      m.addFile("aaa", "drums.wav", sec(10)); m.addFile("bbb", "bass.wav", sec(12)); m.addFile("ccc", "keys.wav", sec(8));
+      const k1 = m.addClip({ track: t, tick: 0, blob: "aaa", frames: sec(4), name: "k1" });
+      const k2 = m.addClip({ track: t, tick: T(8), blob: "aaa", frames: sec(2), name: "k2", offset: sec(3) });
+      m.setClip(k1, { gainDb: -3.5, fades: [2400, 4800, "eqp", "lin"] });
+      m.setClip(k2, { gainDb: 2, fades: [100, 0, 0.5, -0.25], gp: [[sec(3), -6], [sec(4), 0]] });
+      const b1 = m.addClip({ track: b, tick: T(0), blob: "bbb", frames: sec(4), name: "b1" });
+      const b2 = m.addClip({ track: b, tick: T(8), blob: "bbb", frames: sec(4), name: "b2", offset: sec(4) }); // 4 s at 120 BPM = 8 beats: touching
+      m.setFades([{ id: b2, fades: [960, 0, "eqp", "lin"], xf: 480 }]);
+      m.setClip(b1, { gp: [[0, -12], [sec(2), 0], [sec(4), -3]] });
+      const b3 = m.addClip({ track: b, tick: T(32), blob: "bbb", frames: sec(4), name: "b3" });
+      m.setClip(b3, { gp: [[0, -12], [sec(2), 0], [sec(4), -3]] }); // same gain line, other place: its own record
+      const b4 = m.addClip({ track: c, tick: T(0), blob: "bbb", frames: sec(4), name: "b4" });
+      m.setClip(b4, { gp: [[0, -12], [sec(2), 0], [sec(4), -3]] }); // the same file, place and line as b1: one shared gain line
+      m.addClip({ track: c, tick: T(2), blob: "ccc", frames: sec(20), name: "long" }); // longer than the file
+      m.addClip({ track: c, tick: T(40), blob: "zzz", frames: sec(1), name: "missing" }); // a file not in the project
+      m.setTrack(b, { volumeDb: -6, pan: -0.5 }); m.setTrack(c, { pan: 0.75, mute: true });
+      return { files: { aaa: sec(10), bbb: sec(12), ccc: sec(8) } };
+    },
+  },
+  {
+    // Sends, returns, Audio To, Main's volume.
+    name: "sends-returns",
+    build: (m) => {
+      const a = m.tracks()[0].id, b = m.addTrack("B"), c = m.addTrack("C");
+      const r1 = m.addReturn("Reverb")!, r2 = m.addReturn("Delay")!;
+      m.setSend(a, r1, -6, false); m.setSend(a, r2, -12.3, true); m.setSend(b, r2, 0, false); m.setSend(c, r1, -80, false);
+      m.setAudioTo(b, r1); m.setAudioTo(c, a);
+      m.setTrack(r1, { volumeDb: -2, pan: 0.1 }); m.setTrack(r2, { mute: true });
+      m.setMasterVolume(-1.5);
+      m.addFile("aaa", "a.wav", sec(5));
+      m.addClip({ track: a, tick: 0, blob: "aaa", frames: sec(5), name: "a" });
+      m.addClip({ track: b, tick: T(4), blob: "aaa", frames: sec(2), name: "b" });
+      return { files: { aaa: sec(5) } };
+    },
+  },
+  {
+    // MIDI: test-tone notes, chance and velocity range rolls, an offset into the clip, a loop.
+    name: "midi-notes",
+    build: (m) => {
+      const t = m.addMidiTrack("Lead");
+      const id = m.addMidiClip({ track: t, tick: T(4), ticks: T(8), name: "riff", notes: [
+        { p: 60, t: 0, d: 480, v: 100 }, { p: 64, t: 480, d: 480, v: 90 }, { p: 67, t: 960, d: 960, v: 127 },
+        { p: 72, t: 2000, d: 100, v: 64 }, { p: 48, t: 3000, d: 480, v: 80 },
+      ] })!;
+      m.editNotes(id, { put: [{ p: 55, t: 1920, d: 240, v: 70, c: 0.5 }, { p: 57, t: 2400, d: 240, v: 70, r: 30 }, { p: 59, t: 2880, d: 240, v: 70, c: 0.9, r: 20 }, { p: 62, t: 3500, d: 100, v: 70 }] });
+      const ids = m.addMidiClip({ track: t, tick: T(20), ticks: T(2), name: "short", notes: [{ p: 70, t: 0, d: 4000, v: 100 }] })!;
+      return { files: {}, gaps: [] };
+    },
+  },
+  {
+    // Tempo map: a step, a ramp and a later step; clips, notes and automation placed across them.
+    name: "tempo-map",
+    build: (m) => {
+      const a = m.tracks()[0].id, t = m.addMidiTrack("Notes");
+      m.addFile("aaa", "a.wav", sec(30));
+      m.editTempo([{ tick: T(16), bpm: 90 }, { tick: T(32), bpm: 140, ramp: true }, { tick: T(48), bpm: 100 }]);
+      m.addClip({ track: a, tick: 0, blob: "aaa", frames: sec(6), name: "a" });
+      m.addClip({ track: a, tick: T(20), blob: "aaa", frames: sec(6), name: "b", offset: sec(1) });
+      m.addClip({ track: a, tick: T(36), blob: "aaa", frames: sec(6), name: "c" });
+      m.addClip({ track: a, tick: T(50), blob: "aaa", frames: sec(6), name: "d" });
+      m.addMidiClip({ track: t, tick: T(30), ticks: T(8), notes: [{ p: 60, t: 0, d: 960, v: 100 }, { p: 62, t: 1920, d: 960, v: 100 }, { p: 64, t: 3840, d: 960, v: 100 }, { p: 65, t: 6000, d: 960, v: 100 }] });
+      m.editAuto(a, "vol", { put: [{ tick: 0, v: 0 }, { tick: T(20), v: -12 }, { tick: T(40), v: 3 }] });
+      return { files: { aaa: sec(30) } };
+    },
+  },
+  {
+    // Automation: volume and pan lanes on a track, a return and Main; a VCA's lane.
+    name: "automation",
+    build: (m) => {
+      const a = m.tracks()[0].id, b = m.addTrack("B"), r = m.addReturn("R")!;
+      const v = m.addVca([a], "VCA")!;
+      m.editAuto(a, "vol", { put: [{ tick: 0, v: -60 }, { tick: 1000, v: -20 }, { tick: 5000, v: 0 }, { tick: 9000, v: 6 }] });
+      m.editAuto(a, "pan", { put: [{ tick: 0, v: -1 }, { tick: 4000, v: 1 }] });
+      m.editAuto(b, "pan", { put: [{ tick: 500, v: 0.25 }] });
+      m.editAuto(r, "vol", { put: [{ tick: 100, v: -3 }, { tick: 900, v: -9 }] });
+      m.editAuto(v, "vol", { put: [{ tick: 0, v: 0 }, { tick: 2000, v: -10 }] });
+      m.editAuto(m.masterId()!, "vol", { put: [{ tick: 0, v: -1 }, { tick: 20000, v: -4 }] });
+      m.setAutoRead(b, "pan", false);
+      m.setSend(a, r, -6, false);
+      m.addFile("aaa", "a.wav", sec(5)); m.addClip({ track: a, tick: 0, blob: "aaa", frames: sec(5), name: "a" });
+      return { files: { aaa: sec(5) } };
+    },
+  },
+  {
+    // Groups, VCA, mute/solo, Solo Safe, an inactive track.
+    name: "groups-vca-solo",
+    build: (m) => {
+      const a = m.tracks()[0].id, b = m.addTrack("B"), c = m.addTrack("C"), d = m.addTrack("D"), e = m.addTrack("E");
+      const r = m.addReturn("R")!, r2 = m.addReturn("R2")!;
+      const g = m.groupTracks([b, c], "Grp")!;
+      const v = m.addVca([a, d], "VCA")!;
+      m.setTrack(v, { volumeDb: -4, mute: false }); m.setTrack(g, { volumeDb: -2 });
+      m.setSoloSafe([e, r2], true); m.setInactive([d], true);
+      m.setAudioTo(e, r);
+      m.addFile("aaa", "a.wav", sec(4));
+      for (const t of [a, b, c, d, e]) m.addClip({ track: t, tick: 0, blob: "aaa", frames: sec(4), name: "x" });
+      return { files: { aaa: sec(4) }, solo: [a, r] };
+    },
+  },
+  {
+    // A warped clip is a known gap: the TS plays its render, the Rust port skips it and says so.
+    name: "warp-gap",
+    build: (m) => {
+      const a = m.tracks()[0].id;
+      m.addFile("aaa", "loop.wav", sec(4)); m.addFile("bbb", "plain.wav", sec(4));
+      const w = m.addClip({ track: a, tick: 0, blob: "aaa", frames: sec(4), name: "warped" });
+      m.setWarp(w, { on: true, mode: "beats", transpose: 0, formants: false } as never, 100);
+      m.addClip({ track: a, tick: T(16), blob: "bbb", frames: sec(4), name: "plain" });
+      return { files: { aaa: sec(4), bbb: sec(4) }, gaps: ["warped clip"] };
+    },
+  },
+];
+
+const summary: Record<string, unknown> = {};
+for (const s of scenarios) {
+  const { m } = project();
+  const made = s.build(m);
+  const frames = new Map(Object.entries(made.files));
+  const bytes = tsBytes(m, frames, made.solo ?? []);
+  writeFileSync(join(OUT, `${s.name}.bin`), bytes);
+  writeFileSync(join(OUT, `${s.name}.json`), JSON.stringify(extract(m, frames, made.solo ?? []), null, 1));
+  summary[s.name] = { bytes: bytes.length, gaps: made.gaps ?? [] };
+}
+writeFileSync(join(OUT, "index.json"), JSON.stringify(summary, null, 1));
+console.log(JSON.stringify(summary));

@@ -1,0 +1,84 @@
+{
+ "rate": 48000,
+ "bpm": 120,
+ "tempo": [],
+ "tracks": [
+  {
+   "id": "9@11514103118344950436",
+   "ret": false,
+   "vca": false,
+   "off": false,
+   "mute": false,
+   "safe": false,
+   "vca_of": null,
+   "pan": 0,
+   "volume_db": 0,
+   "sends": [],
+   "instrument": false,
+   "quiet_pitches": []
+  }
+ ],
+ "returns": [],
+ "main_id": "5@11514103118344950436",
+ "routes": [
+  [
+   "9@11514103118344950436",
+   null
+  ]
+ ],
+ "autos": [],
+ "clips": [
+  {
+   "id": "HxiEDjtfJlxHKdDM",
+   "span": {
+    "t": "9@11514103118344950436",
+    "s": 0,
+    "o": 0,
+    "n": 192000
+   },
+   "lane": null,
+   "mute": false,
+   "midi": false,
+   "blob": "aaa",
+   "ch": null,
+   "gain_db": 0,
+   "fades": null,
+   "ct": 1796082181973,
+   "gp": [],
+   "xf": null,
+   "xs": null,
+   "frame": 0,
+   "warped": true
+  },
+  {
+   "id": "w_4WwLSGWUfwEw8J",
+   "span": {
+    "t": "9@11514103118344950436",
+    "s": 15360,
+    "o": 0,
+    "n": 192000
+   },
+   "lane": null,
+   "mute": false,
+   "midi": false,
+   "blob": "bbb",
+   "ch": null,
+   "gain_db": 0,
+   "fades": null,
+   "ct": 1796082181974,
+   "gp": [],
+   "xf": null,
+   "xs": null,
+   "frame": 384000,
+   "warped": false
+  }
+ ],
+ "files": {
+  "aaa": 192000,
+  "bbb": 192000
+ },
+ "solo": [],
+ "master_db": 0,
+ "until": null,
+ "note_seed": 1
+}

@@ -12,7 +12,7 @@ import { RULER_H, tempoBox, type Row, type TempoDraw } from "./canvas";
 import type { Model } from "./model";
 import { MAX_BPM, MIN_BPM, TempoMap } from "./tempomap";
 import type { LocalState, MenuEntry } from "./ui/ctx";
-import { C } from "../palette";
+import { C, solid } from "../palette";
 
 export type TempoDeps = {
   model: Model; st: LocalState;
@@ -43,7 +43,7 @@ export function createTempoEdit(d: TempoDeps) {
   /** The tempo row, after the picture's: returns the y below it. */
   function addRow(rows: Row[], y: number): number {
     if (!shown()) return y;
-    rows.push({ key: "tempo", kind: "tempo", trackId: "tempo", y, h: TEMPO_H, color: C.text });
+    rows.push({ key: "tempo", kind: "tempo", trackId: "tempo", y, h: TEMPO_H, color: solid(C.text) });
     return y + TEMPO_H;
   }
 

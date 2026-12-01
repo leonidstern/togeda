@@ -49,13 +49,13 @@ type Result = Awaited<ReturnType<typeof render>>;
 type Stage = "setup" | "running" | "clipped" | "done";
 
 
-const sub = "sub text-text2 text-xs leading-[1.4]";
+const sub = "sub text-fg-2 text-xs leading-[1.4]";
 const box = "px-2.5 py-2 rounded-2 text-sm leading-[1.4] mt-2.5";
-const warn = cx("warn", box, "bg-[color-mix(in_srgb,var(--color-yellow)_14%,transparent)]");
-const ok = cx("ok", box, "bg-[color-mix(in_srgb,var(--color-green)_14%,transparent)]");
+const warn = cx("warn", box, "bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)]");
+const ok = cx("ok", box, "bg-[color-mix(in_srgb,var(--color-level)_14%,transparent)]");
 const square = "rounded-2!";
 const field = cx(fieldClass, "h-ctl-sm! text-sm");
-const textBtn = "text-text text-xs px-1 rounded-2 hover:bg-white/6 disabled:text-text3";
+const textBtn = "text-fg text-xs px-1 rounded-2 hover:bg-white/6 disabled:text-fg-3";
 
 // Settings remembered per project in this browser (not the range's bars, the name or the tracks).
 type Saved = Pick<ExportOptions, "kind" | "mode" | "format" | "rate" | "m4a" | "plugins" | "tail" | "range" | "videoFor" | "lines" | "burnIn"> & { addMix: boolean; target?: number | null };
@@ -255,10 +255,10 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           {inWinApp ? "Show in File Explorer" : "Show in Finder"}</Push>
       </div> : <b>Saved {name}</b>}
       <div className="grid grid-cols-[auto_1fr] gap-x-3 mt-1 tabular-nums">
-        <span className="text-text2">Integrated</span><span>{fmtDb(l.lufs, "LUFS")}</span>
-        <span className="text-text2">True peak</span><span>{fmtDb(l.truePeak, "dBTP")}</span>
-        <span className="text-text2">Loudness range</span><span>{l.lra.toFixed(1)} LU</span>
-        <span className="text-text2">Length</span><span>{clock(r.frames / r.rate)}, {mb(size)}</span>
+        <span className="text-fg-2">Integrated</span><span>{fmtDb(l.lufs, "LUFS")}</span>
+        <span className="text-fg-2">True peak</span><span>{fmtDb(l.truePeak, "dBTP")}</span>
+        <span className="text-fg-2">Loudness range</span><span>{l.lra.toFixed(1)} LU</span>
+        <span className="text-fg-2">Length</span><span>{clock(r.frames / r.rate)}, {mb(size)}</span>
       </div>
       {t && <p data-loudness className="m-0 mt-1.5 text-sm">{over > 0 ? `${lu(over)} louder than the ${goal(t)}.`
         : over < 0 ? `${lu(over)} quieter than the ${goal(t)}. Togeda doesn't turn it up or limit it.`
@@ -331,13 +331,13 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           {inWinApp ? "Show in File Explorer" : "Show in Finder"}</Push>}
       </div>
       <div className="grid grid-cols-[auto_1fr] gap-x-3 mt-1 tabular-nums">
-        <span className="text-text2">Integrated</span><span>{fmtDb(l.lufs, "LUFS")}</span>
-        <span className="text-text2">True peak</span><span>{fmtDb(l.truePeak, "dBTP")}</span>
-        <span className="text-text2">Loudness range</span><span>{l.lra.toFixed(1)} LU</span>
-        <span className="text-text2">Length</span><span>{clock(r.frames / r.rate)}{r.tail ? `, with a ${(r.tail / RATE).toFixed(1)} s tail` : ""}</span>
+        <span className="text-fg-2">Integrated</span><span>{fmtDb(l.lufs, "LUFS")}</span>
+        <span className="text-fg-2">True peak</span><span>{fmtDb(l.truePeak, "dBTP")}</span>
+        <span className="text-fg-2">Loudness range</span><span>{l.lra.toFixed(1)} LU</span>
+        <span className="text-fg-2">Length</span><span>{clock(r.frames / r.rate)}{r.tail ? `, with a ${(r.tail / RATE).toFixed(1)} s tail` : ""}</span>
       </div>
       {app.m4aError && <p className="m-0 mt-1.5 text-xs">The M4A copy wasn't made: {app.m4aError}.</p>}
-      {o.kind === "mix" && l.truePeak > -1 && <p className="m-0 mt-1.5 text-text2 text-xs">True peak is above −1 dBTP. That is fine if the mastering engineer expects it; peaks around −6 to −3 dBFS leave them room.</p>}
+      {o.kind === "mix" && l.truePeak > -1 && <p className="m-0 mt-1.5 text-fg-2 text-xs">True peak is above −1 dBTP. That is fine if the mastering engineer expects it; peaks around −6 to −3 dBFS leave them room.</p>}
     </div>);
     setStage("done");
     (window as unknown as { __lastExport?: unknown }).__lastExport = { name: shown, inApp: app, loudness: l, tail: r.tail, rate: r.rate,
@@ -400,12 +400,12 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     setDetail(<div className={ok}>
       {head}
       <div className="grid grid-cols-[auto_1fr] gap-x-3 mt-1 tabular-nums">
-        <span className="text-text2">Integrated</span><span>{fmtDb(l.lufs, "LUFS")}</span>
-        <span className="text-text2">True peak</span><span>{fmtDb(l.truePeak, "dBTP")}</span>
-        <span className="text-text2">Loudness range</span><span>{l.lra.toFixed(1)} LU</span>
-        <span className="text-text2">Length</span><span>{clock(r.frames / r.rate)}{r.tail ? `, with a ${(r.tail / RATE).toFixed(1)} s tail` : ""}</span>
+        <span className="text-fg-2">Integrated</span><span>{fmtDb(l.lufs, "LUFS")}</span>
+        <span className="text-fg-2">True peak</span><span>{fmtDb(l.truePeak, "dBTP")}</span>
+        <span className="text-fg-2">Loudness range</span><span>{l.lra.toFixed(1)} LU</span>
+        <span className="text-fg-2">Length</span><span>{clock(r.frames / r.rate)}{r.tail ? `, with a ${(r.tail / RATE).toFixed(1)} s tail` : ""}</span>
       </div>
-      {o.kind === "mix" && l.truePeak > -1 && <p className="m-0 mt-1.5 text-text2 text-xs">True peak is above −1 dBTP. That is fine if the mastering engineer expects it; peaks around −6 to −3 dBFS leave them room.</p>}
+      {o.kind === "mix" && l.truePeak > -1 && <p className="m-0 mt-1.5 text-fg-2 text-xs">True peak is above −1 dBTP. That is fine if the mastering engineer expects it; peaks around −6 to −3 dBFS leave them room.</p>}
     </div>);
     setStage("done");
     (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: l, tail: r.tail, rate: r.rate,
@@ -441,7 +441,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     const notes = [...seq.report, ...(seq.missing.length ? [`Left out, still loading: ${list(seq.missing.slice(0, 4))}${seq.missing.length > 4 ? ` and ${seq.missing.length - 4} more` : ""}.`] : []),
       ...(blob.size > 2e9 ? ["It's over 2 GB, which some apps can't open. Export a shorter part of the project or fewer tracks if it won't open."] : [])];
     setDetail(<div className={ok}>{head}{seq.out.tracks.length} track{seq.out.tracks.length === 1 ? "" : "s"}, {clips} clip{clips === 1 ? "" : "s"}, {mb(blob.size)}{pic ? `, starting at ${framesToTc(seq.out.tc.start, pic.rate)}` : ""}.
-      {notes.length > 0 && <ul className="mt-1 mb-0 pl-[18px] list-disc">{notes.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
+      {notes.length > 0 && <ul className="mt-1 mb-0 pl-4.5 list-disc">{notes.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
     setStage("done");
     (window as unknown as { __lastExport?: unknown }).__lastExport = { name, size: blob.size, blob, report: notes, tracks: seq.out.tracks.length, clips, missing: seq.missing };
   };
@@ -501,7 +501,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     if (!clipped.length) { finish(o, r, miss); return; }
     setStage("clipped");
     setDetail(<div className={warn}><b>{clipped.length} file{clipped.length > 1 ? "s" : ""} would clip in {o.format === "int16" ? 16 : 24}-bit</b>
-      <ul className="my-1 pl-[18px] list-disc">{clipped.map((f) => <li key={f.key}>{f.name} peaks at {fmtDb(f.peakDb, "dBFS")} ({f.overs.toLocaleString()} samples over)</li>)}</ul>
+      <ul className="my-1 pl-4.5 list-disc">{clipped.map((f) => <li key={f.key}>{f.name} peaks at {fmtDb(f.peakDb, "dBFS")} ({f.overs.toLocaleString()} samples over)</li>)}</ul>
       32-bit Float keeps the overs. Turn Down lowers only these files and says so in Session info.txt.</div>);
   };
 
@@ -522,7 +522,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const seg = (group: "kind" | "mode" | "format" | "rate" | "range" | "plugins" | "tail", items: [string, string, boolean?][], value: string | undefined, off = false) =>
     segOf(group, items, value, (v) => set({ [group]: group === "rate" ? Number(v) : v } as Partial<ExportOptions>), off);
   const segOf = (group: string, items: [string, string, boolean?][], value: string | undefined, pick: (v: string) => void, off = false) => (
-    <div role="group" data-group={group} className={cx("flex gap-0.5 p-0.5 rounded-2 bg-seg min-w-0", items.length > 4 ? "flex-nowrap" : "flex-wrap")}>
+    <div role="group" data-group={group} className={cx("flex gap-0.5 p-0.5 rounded-2 bg-fill-2 min-w-0", items.length > 4 ? "flex-nowrap" : "flex-wrap")}>
       {items.map(([v, label, dis]) => (
         <Button key={v} data-v={v} aria-pressed={v === value} isDisabled={busy || off || dis} onPress={() => pick(v)}
           className={cx("lbl flex-1", segItem, items.length > 4 ? "!px-1.5" : "px-2", v === value && segOn)}>{label}</Button>
@@ -552,13 +552,13 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     return `${range ? rangeLabel(model, range) : `Bars 1–${Math.max(1, Math.ceil(songFrames ? map.barAt(model.framesToTicks(songFrames)) - 1e-9 : 1))}`}, ${clock(seconds)}: ${why}.${off ? ` ${off}` : ""}`;
   };
 
-  const label = "text-text2 text-sm text-right";
+  const label = "text-fg-2 text-sm text-right";
   const subRow = cx(sub, "col-start-2 -mt-0.5 mb-1");
   const fileRow = (key: string, name: string, meta: string, line?: string, check?: ReactNode) => (
-    <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 px-2 py-1 border-t border-side first:border-t-0">
+    <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 px-2 py-1 border-t border-fill-1 first:border-t-0">
       {check ?? <span className="text-sm whitespace-nowrap overflow-hidden">{name}</span>}
-      <span className="text-text3 text-xs whitespace-nowrap text-right">{meta}</span>
-      {line && <span className="col-span-2 text-text3 text-xs pl-[22px]">{line}</span>}
+      <span className="text-fg-3 text-xs whitespace-nowrap text-right">{meta}</span>
+      {line && <span className="col-span-2 text-fg-3 text-xs pl-5.5">{line}</span>}
     </div>
   );
 
@@ -591,7 +591,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       {!asFile && !video && <>
         <span className={label}>Range</span>{seg("range", [["song", "Whole Project"], ["loop", "Loop", !ctx.loop], ["selection", "Selection", !ctx.selection], ["bars", "Bars"]], opts.range)}
         {opts.range === "bars"
-          ? <div className="col-start-2 flex items-center gap-1.5 text-sm text-text2 mb-1">Bars {barField(0)} to {barField(1)} <span className="tabular-nums">{rangeText()}</span></div>
+          ? <div className="col-start-2 flex items-center gap-1.5 text-sm text-fg-2 mb-1">Bars {barField(0)} to {barField(1)} <span className="tabular-nums">{rangeText()}</span></div>
           : <span className={subRow}>{rangeText()}</span>}
       </>}
       {!asFile && !video && fx.length > 0 && <>
@@ -646,13 +646,13 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const selectable = tracks.filter((t) => !stemSkip(model, t, opts.mode));
   const right = (
     <div className="flex flex-col gap-1.5 min-w-0">
-      <label className="flex flex-col gap-1 text-text2 text-sm">File name
+      <label className="flex flex-col gap-1 text-fg-2 text-sm">File name
         <input id="export-name" disabled={busy} value={opts.name ?? ""} placeholder={autoName} spellCheck={false}
           onChange={(e) => { const name = e.target.value; setOpts((o) => ({ ...o, name })); }}
-          className={cx(field, "w-full placeholder:text-text3")} />
+          className={cx(field, "w-full placeholder:text-fg-3")} />
       </label>
-      <div className="files rounded-2 bg-lane flex flex-col min-h-0">
-        {stems && <div className="flex justify-between items-center gap-2 px-2 h-6 text-xs text-text2 border-b border-black">
+      <div className="files rounded-2 bg-page flex flex-col min-h-0">
+        {stems && <div className="flex justify-between items-center gap-2 px-2 h-6 text-xs text-fg-2 border-b border-black">
           <span>{picked.length} of {selectable.length} tracks</span>
           <span className="flex gap-1">
             <Button data-act="all" className={textBtn} isDisabled={busy} onPress={() => set({ tracks: selectable.map((t) => t.id) })}>All</Button>
@@ -663,21 +663,21 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         </div>}
         <div className="tracks max-h-[268px] overflow-auto">
           {toShare && picture ? <div data-video-file className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-2 gap-y-1 px-2 py-1.5 text-sm">
-            <span className="text-text2">Picture</span>
+            <span className="text-fg-2">Picture</span>
             <span>H.264 · {shareDims ? `${shareDims.w}×${shareDims.h}` : "reading…"} · {picture.rate}{shareRate ? ` · ${Math.round(shareRate / 1e5) / 10} Mbps` : ""}</span>
-            <span className="text-text2">Sound</span><span>Main · stereo · AAC {SHARE_AUDIO / 1000} kbps</span>
-            <span className="text-text2">Timecode</span>
+            <span className="text-fg-2">Sound</span><span>Main · stereo · AAC {SHARE_AUDIO / 1000} kbps</span>
+            <span className="text-fg-2">Timecode</span>
             <span>{opts.burnIn !== false && shareRange
               ? <span data-burn-in className="inline-block bg-black/80 text-white px-1.5 font-mono tabular-nums">{shareTc(shareRange.first)}</span>
               : <span className="tabular-nums">{shareRange ? `${shareTc(shareRange.first)}, not drawn on the picture` : "–"}</span>}</span>
-            <span className="text-text2">Length</span><span className="tabular-nums">{clock(seconds)}{shareRate ? ` · about ${mb(totalBytes)}` : ""}</span>
+            <span className="text-fg-2">Length</span><span className="tabular-nums">{clock(seconds)}{shareRate ? ` · about ${mb(totalBytes)}` : ""}</span>
           </div>
           : video && picture ? <div data-video-file className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-2 gap-y-1 px-2 py-1.5 text-sm">
-            <span className="text-text2">Picture</span>
+            <span className="text-fg-2">Picture</span>
             <span>{picture.name} · {src && !src.problem ? `${src.codec} · ` : ""}{picture.size} · {picture.rate}, copied as is</span>
-            <span className="text-text2">Sound</span><span>Main · stereo · {RATE / 1000} kHz {opts.format === "int16" ? 16 : 24}-bit PCM</span>
-            <span className="text-text2">Timecode</span><span className="tabular-nums">{picture.tc}</span>
-            <span className="text-text2">Length</span><span className="tabular-nums">{clock(seconds)}{picture.file ? ` · about ${mb(totalBytes)}` : ""}</span>
+            <span className="text-fg-2">Sound</span><span>Main · stereo · {RATE / 1000} kHz {opts.format === "int16" ? 16 : 24}-bit PCM</span>
+            <span className="text-fg-2">Timecode</span><span className="tabular-nums">{picture.tc}</span>
+            <span className="text-fg-2">Length</span><span className="tabular-nums">{clock(seconds)}{picture.file ? ` · about ${mb(totalBytes)}` : ""}</span>
           </div>
           : aaf ? fileRow("aaf", outName(ctx, opts), "AAF", `Every track's clips and audio, fades, clip gain, volume and pan${picture ? `, from ${picture.tc}` : ""}`)
             : !stems ? fileRow("mix", outName(ctx, opts), "Stereo", printing ? `Every track's plug-ins; ${mainLine}` : "Plug-ins left out")
@@ -688,7 +688,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
                 const sel = !skip && opts.tracks.includes(t.id);
                 const meta = skip ? `No stem: ${skip}` : [t.kind === "return" && "Return", t.mute && "Muted", sel || !t.mute ? (stemCh(t) === 1 ? "Mono" : "Stereo") : ""].filter(Boolean).join(" · ");
                 return fileRow(t.id, names.get(t.id)!, meta, !skip && fx.length ? plugLine(t) : undefined,
-                  <Checkbox className={cx("text-sm min-w-0", !sel && "text-text3")} data-track={t.id} isSelected={sel} isDisabled={busy || !!skip}
+                  <Checkbox className={cx("text-sm min-w-0", !sel && "text-fg-3")} data-track={t.id} isSelected={sel} isDisabled={busy || !!skip}
                     onChange={(v) => set({ tracks: tracks.filter((x) => (x.id === t.id ? v : opts.tracks.includes(x.id))).map((x) => x.id) })}>
                     <span className="n whitespace-nowrap overflow-hidden">{names.get(t.id)}</span>
                   </Checkbox>);
@@ -696,7 +696,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             </>}
         </div>
       </div>
-      {stems && <p id="export-notes" className="m-0 text-xs text-text2">
+      {stems && <p id="export-notes" className="m-0 text-xs text-fg-2">
         {model.notes().trim() ? "Session info.txt includes the project's Notes (the Notes tab in Comments)." : "Notes for the engineer go in the Notes tab in Comments; Session info.txt includes them."}</p>}
     </div>
   );
@@ -714,7 +714,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       <div className="grid grid-cols-1 min-[820px]:grid-cols-2 gap-3.5">{left}{right}</div>
       {missing.length > 0 && (
         <div className={warn}><b>Waiting for audio ({missing.length} clip{missing.length > 1 ? "s" : ""})</b>
-          <ul className="my-1 pl-[18px] list-disc">
+          <ul className="my-1 pl-4.5 list-disc">
             {missing.slice(0, 6).map((g, i) => <li key={i}>{g.clip} on {g.track}, bar {g.bar}</li>)}
             {missing.length > 6 && <li>and {missing.length - 6} more</li>}
           </ul>
@@ -734,9 +734,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       <div className="foot flex flex-wrap items-center justify-end gap-2 mt-3">
         {stage === "running" ? <>
           <div id="export-progress" role="progressbar" aria-label="Export progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}
-            className="flex-1 h-1 rounded-1 bg-seg overflow-hidden"><div className="h-full bg-accent" style={{ width: `${progress * 100}%` }} /></div>
-          <span className="text-text2 text-xs tabular-nums w-9 text-right">{Math.round(progress * 100)}%</span>
-        </> : stage === "done" ? <span className="flex-1 text-sm text-text2">
+            className="flex-1 h-1 rounded-1 bg-fill-2 overflow-hidden"><div className="h-full bg-accent" style={{ width: `${progress * 100}%` }} /></div>
+          <span className="text-fg-2 text-xs tabular-nums w-9 text-right">{Math.round(progress * 100)}%</span>
+        </> : stage === "done" ? <span className="flex-1 text-sm text-fg-2">
             {(saved.current?.mix || saved.current?.token) && canAdd && (added === "yes" ? "Added the mix to Project Audio."
               : added === "adding" ? "Adding the mix to Project Audio…"
               : <Push small className={square} data-act="add-mix" onPress={() => void addToProject(saved.current!.name, saved.current!.mix, saved.current!.token)}>Add Mix to Project Audio</Push>)}
@@ -744,7 +744,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           : <>
             {!asFile && !video && <Checkbox className="text-sm mr-auto" data-act="add-mix-check" isSelected={addMix && canAdd} isDisabled={busy || !canAdd} onChange={setAddMix}>
               {canAdd ? "Add the mix to Project Audio" : "Only editors can add the mix to Project Audio"}</Checkbox>}
-            <span className="text-text2 text-xs tabular-nums">{summary}</span>
+            <span className="text-fg-2 text-xs tabular-nums">{summary}</span>
           </>}
         {stage === "clipped" ? <>
           <Push className={square} data-act="save" onPress={() => finish(opts, result.current!, missing)}>Export Clipped</Push>

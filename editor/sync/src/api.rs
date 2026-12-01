@@ -1,0 +1,515 @@
+//! The api client (services/api): the calls the editor needs first, typed.
+//!
+//! Headers as web/src/account.ts `api()` sends them: `X-Daw` (the protocol
+//! number; also the api's CSRF header), `Authorization: Bearer` or
+//! `X-Dev-User`, and `X-Share-Link` for a project opened by link. A read is
+//! retried with backoff on 5xx or no answer; a 401 with a token gets one
+//! fresh token. 426 means the services are newer than this client.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use reqwest::Method;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::auth::Credentials;
+use crate::wire::PROTOCOL;
+use crate::{Error, Result};
+
+#[derive(Clone)]
+pub struct Api {
+    base: String,
+    http: reqwest::Client,
+    creds: Credentials,
+    /// Waits between retries of a GET (the page: 0.5, 1, 2, 4 s ±20 %).
+    retries: Arc<Vec<Duration>>,
+}
+
+// ---------- types ----------
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Me {
+    pub id: String,
+    pub email: String,
+    pub name: String,
+    /// May make projects (the waitlist lets them in).
+    #[serde(default)]
+    pub allowed: bool,
+    #[serde(default)]
+    pub admin: bool,
+}
+
+/// Which projects `GET /v1/projects` lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectFilter {
+    Mine,
+    Shared,
+    Trash,
+}
+
+impl ProjectFilter {
+    fn as_str(self) -> &'static str {
+        match self {
+            ProjectFilter::Mine => "mine",
+            ProjectFilter::Shared => "shared",
+            ProjectFilter::Trash => "trash",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSummary {
+    pub id: String,
+    pub name: String,
+    /// Milliseconds since the epoch.
+    pub edited_at: i64,
+    #[serde(default)]
+    pub trashed_at: Option<i64>,
+    pub role: String,
+    pub owner: String,
+    #[serde(default)]
+    pub people: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+    /// Empty unless the caller edits.
+    #[serde(default)]
+    pub email: String,
+    pub role: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Invite {
+    pub email: String,
+    pub role: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct LinkInfo {
+    pub mode: String,
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub code: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct ProjectInfo {
+    pub id: String,
+    pub name: String,
+    pub owner: String,
+    pub role: String,
+    /// The caller's user id (None for a link visitor).
+    #[serde(default)]
+    pub me: Option<String>,
+    #[serde(default)]
+    pub people: Vec<Person>,
+    /// Editors only.
+    #[serde(default)]
+    pub invites: Option<Vec<Invite>>,
+    #[serde(default)]
+    pub link: Option<LinkInfo>,
+}
+
+/// `POST /v1/projects`. A project made on this computer first (the Mac
+/// window's offline start) brings its own `id` with `genesis: "client"`.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct NewProject {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub genesis: Option<String>,
+    /// `"reviews"`: a review-only entry (needs `id` and genesis).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub only: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Created {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Version {
+    pub id: String,
+    /// "auto", "named" or "restore".
+    pub kind: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub summary: String,
+    /// Milliseconds since the epoch.
+    pub at: i64,
+    pub seq: i64,
+    #[serde(default)]
+    pub authors: Vec<String>,
+    /// A review mix is attached.
+    #[serde(default)]
+    pub mix: bool,
+}
+
+/// `POST /v1/projects/{id}/versions`. A version saved with no network brings
+/// its own `id`, when it was saved (`at`, ms) and the doc's version vector
+/// (`vv`, hex) so a retry makes no second one; the three go together.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct NewVersion {
+    pub name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// "named" (the default) or "restore".
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vv: Option<String>,
+}
+
+/// One file in `POST /v1/blobs/check`.
+#[derive(Debug, Clone, Serialize)]
+pub struct FileClaim {
+    /// SHA-256, 64 lowercase hex.
+    pub hash: String,
+    pub size: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// "video", "voice" or "proxy"; audio when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// A quick copy's original (kind "proxy").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
+}
+
+impl FileClaim {
+    pub fn audio(hash: impl Into<String>, size: i64) -> Self {
+        FileClaim { hash: hash.into(), size, name: None, kind: None, of: None }
+    }
+}
+
+/// What the api says to one claimed file.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(tag = "action", rename_all = "lowercase")]
+pub enum ClaimAnswer {
+    /// A verified copy the caller may use.
+    Have,
+    /// Upload to the media edge with `upload` and `token`, then call `complete`.
+    Upload {
+        upload: String,
+        /// The upload's own token: `complete` takes it as `X-Upload-Token`
+        /// with no account (how the Mac app uploads).
+        token: String,
+        size: i64,
+        multipart: bool,
+        #[serde(rename = "partSize")]
+        part_size: i64,
+    },
+    Refused { reason: String },
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BlobStatus {
+    /// "ready", "uploading", "pending", "invalid" or "failed".
+    pub state: String,
+    #[serde(default)]
+    pub holder: Option<String>,
+    #[serde(default)]
+    pub holder_name: Option<String>,
+    #[serde(default)]
+    pub format: Option<String>,
+    #[serde(default)]
+    pub rate: Option<i64>,
+    #[serde(default)]
+    pub channels: Option<i64>,
+    #[serde(default)]
+    pub frames: Option<i64>,
+    #[serde(default)]
+    pub error: Option<String>,
+    /// The quick copy's hash, when a proxy plays meanwhile.
+    #[serde(default)]
+    pub quick: Option<String>,
+    #[serde(default)]
+    pub size: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct DownloadTokens {
+    pub expires: u64,
+    pub tokens: HashMap<String, String>,
+}
+
+/// Which doc a snapshot is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotDoc {
+    Project,
+    Comments,
+}
+
+// ---------- client ----------
+
+impl Api {
+    pub fn new(base: impl Into<String>, creds: Credentials) -> Api {
+        crate::tls::init();
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("togeda-editor/", env!("CARGO_PKG_VERSION")))
+            .timeout(Duration::from_secs(60))
+            .build()
+            .expect("http client");
+        Api {
+            base: base.into().trim_end_matches('/').to_string(),
+            http,
+            creds,
+            retries: Arc::new([500, 1000, 2000, 4000].map(Duration::from_millis).to_vec()),
+        }
+    }
+
+    /// No waiting between retries (tests).
+    pub fn without_backoff(mut self) -> Api {
+        self.retries = Arc::new(vec![Duration::ZERO; 4]);
+        self
+    }
+
+    pub fn credentials(&self) -> &Credentials {
+        &self.creds
+    }
+
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        bytes: Option<Vec<u8>>,
+        project: Option<&str>,
+        extra: &[(&str, String)],
+    ) -> Result<reqwest::Response> {
+        let mut token = match (&self.creds.tokens, &self.creds.dev_user) {
+            (Some(t), _) => Some(t.token().await?).filter(|t| !t.is_empty()),
+            _ => None,
+        };
+        let get = method == Method::GET;
+        let mut i = 0;
+        let mut refreshed = false;
+        loop {
+            let last = !get || i == self.retries.len();
+            let mut req = self
+                .http
+                .request(method.clone(), format!("{}{path}", self.base))
+                .header("X-Daw", PROTOCOL.to_string());
+            if let Some(t) = &token {
+                req = req.bearer_auth(t);
+            }
+            if let Some(d) = &self.creds.dev_user {
+                req = req.header("X-Dev-User", d);
+            }
+            if let (Some(l), Some(_)) = (&self.creds.link, project) {
+                req = req.header("X-Share-Link", l);
+            }
+            for (k, v) in extra {
+                req = req.header(*k, v);
+            }
+            if let Some(b) = &body {
+                req = req.json(b);
+            } else if let Some(b) = &bytes {
+                req = req.header("Content-Type", "application/octet-stream").body(b.clone());
+            }
+            let res = match req.send().await {
+                Ok(r) => Some(r),
+                Err(e) if last => return Err(e.into()),
+                Err(_) => None,
+            };
+            if let Some(r) = res {
+                if r.status().as_u16() == 401 && token.is_some() && !refreshed {
+                    refreshed = true;
+                    if let Some(t) = self.creds.tokens.as_ref() {
+                        if let Some(fresh) = t.refresh().await? {
+                            token = Some(fresh);
+                            continue;
+                        }
+                    }
+                }
+                if last || r.status().as_u16() < 500 {
+                    return check(r).await;
+                }
+            }
+            let wait = self.retries[i];
+            i += 1;
+            tokio::time::sleep(wait.mul_f64(0.8 + 0.4 * rand::random::<f64>())).await;
+        }
+    }
+
+    async fn json<T: serde::de::DeserializeOwned>(&self, method: Method, path: &str, body: Option<Value>, project: Option<&str>) -> Result<T> {
+        let r = self.call(method, path, body, None, project, &[]).await?;
+        let text = r.text().await?;
+        serde_json::from_str(&text).map_err(|e| Error::Protocol(format!("{path}: {e}")))
+    }
+
+    async fn nothing(&self, method: Method, path: &str, body: Option<Value>, project: Option<&str>) -> Result<()> {
+        self.call(method, path, body, None, project, &[]).await.map(|_| ())
+    }
+
+    // ----- account -----
+
+    pub async fn me(&self) -> Result<Me> {
+        self.json(Method::GET, "/v1/me", None, None).await
+    }
+
+    // ----- projects -----
+
+    pub async fn list_projects(&self, filter: ProjectFilter) -> Result<Vec<ProjectSummary>> {
+        #[derive(Deserialize)]
+        struct R {
+            projects: Vec<ProjectSummary>,
+        }
+        let r: R = self.json(Method::GET, &format!("/v1/projects?filter={}", filter.as_str()), None, None).await?;
+        Ok(r.projects)
+    }
+
+    pub async fn project(&self, id: &str) -> Result<ProjectInfo> {
+        self.json(Method::GET, &format!("/v1/projects/{id}"), None, Some(id)).await
+    }
+
+    pub async fn create_project(&self, new: &NewProject) -> Result<Created> {
+        self.json(Method::POST, "/v1/projects", Some(serde_json::to_value(new).unwrap()), None).await
+    }
+
+    pub async fn rename_project(&self, id: &str, name: &str) -> Result<()> {
+        self.nothing(Method::PATCH, &format!("/v1/projects/{id}"), Some(serde_json::json!({ "name": name })), Some(id)).await
+    }
+
+    /// Move to Trash (owner only); it is deleted for good after 30 days.
+    pub async fn trash_project(&self, id: &str) -> Result<()> {
+        self.nothing(Method::PATCH, &format!("/v1/projects/{id}"), Some(serde_json::json!({ "trashed": true })), Some(id)).await
+    }
+
+    /// Restore from Trash (410 when its 30 days are over).
+    pub async fn restore_project(&self, id: &str) -> Result<()> {
+        self.nothing(Method::PATCH, &format!("/v1/projects/{id}"), Some(serde_json::json!({ "trashed": false })), Some(id)).await
+    }
+
+    /// Delete Immediately, from Trash only.
+    pub async fn delete_project(&self, id: &str) -> Result<()> {
+        self.nothing(Method::PATCH, &format!("/v1/projects/{id}"), Some(serde_json::json!({ "deleted": true })), Some(id)).await
+    }
+
+    /// The doc as Loro bytes (a snapshot), for anyone who can open the project.
+    pub async fn snapshot(&self, id: &str, doc: SnapshotDoc) -> Result<Vec<u8>> {
+        let q = match doc {
+            SnapshotDoc::Project => "",
+            SnapshotDoc::Comments => "?doc=comments",
+        };
+        let r = self.call(Method::GET, &format!("/v1/projects/{id}/snapshot{q}"), None, None, Some(id), &[]).await?;
+        Ok(r.bytes().await?.to_vec())
+    }
+
+    /// The project doc as it was at a version, as Loro bytes.
+    pub async fn version_snapshot(&self, id: &str, version: &str) -> Result<Vec<u8>> {
+        let r = self.call(Method::GET, &format!("/v1/projects/{id}/versions/{version}/snapshot"), None, None, Some(id), &[]).await?;
+        Ok(r.bytes().await?.to_vec())
+    }
+
+    /// A snapshot imported into a fresh doc (read only use: a version, Import Tracks).
+    pub async fn fetch_doc(&self, id: &str, doc: SnapshotDoc) -> Result<loro::LoroDoc> {
+        let bytes = self.snapshot(id, doc).await?;
+        let d = loro::LoroDoc::new();
+        d.import(&bytes).map_err(|e| Error::Protocol(format!("snapshot: {e}")))?;
+        Ok(d)
+    }
+
+    // ----- versions -----
+
+    pub async fn versions(&self, id: &str) -> Result<Vec<Version>> {
+        #[derive(Deserialize)]
+        struct R {
+            versions: Vec<Version>,
+        }
+        let r: R = self.json(Method::GET, &format!("/v1/projects/{id}/versions"), None, Some(id)).await?;
+        Ok(r.versions)
+    }
+
+    /// Save Version. Returns the new version's id.
+    pub async fn create_version(&self, id: &str, new: &NewVersion) -> Result<String> {
+        #[derive(Deserialize)]
+        struct R {
+            id: String,
+        }
+        let r: R = self.json(Method::POST, &format!("/v1/projects/{id}/versions"), Some(serde_json::to_value(new).unwrap()), Some(id)).await?;
+        Ok(r.id)
+    }
+
+    // ----- blobs -----
+
+    /// Claims files: per hash `have` or an upload session.
+    pub async fn blobs_check(&self, project: &str, files: &[FileClaim]) -> Result<HashMap<String, ClaimAnswer>> {
+        #[derive(Deserialize)]
+        struct R {
+            files: HashMap<String, ClaimAnswer>,
+        }
+        let r: R = self
+            .json(Method::POST, "/v1/blobs/check", Some(serde_json::json!({ "project": project, "files": files })), Some(project))
+            .await?;
+        Ok(r.files)
+    }
+
+    /// Upload claim, second half: the bytes are staged, queue verification.
+    /// With `upload_token` (from `ClaimAnswer::Upload.token`) no sign-in is
+    /// needed, as the Mac app's uploader does it.
+    pub async fn blobs_complete(&self, hash: &str, upload: &str, upload_token: Option<&str>) -> Result<()> {
+        let extra: Vec<(&str, String)> = upload_token.map(|t| ("X-Upload-Token", t.to_string())).into_iter().collect();
+        self.call(Method::POST, &format!("/v1/blobs/{hash}/complete"), Some(serde_json::json!({ "upload": upload })), None, None, &extra)
+            .await
+            .map(|_| ())
+    }
+
+    /// State per hash as this project sees it.
+    pub async fn blob_status(&self, project: &str, hashes: &[String]) -> Result<HashMap<String, BlobStatus>> {
+        #[derive(Deserialize)]
+        struct R {
+            blobs: HashMap<String, BlobStatus>,
+        }
+        let r: R = self
+            .json(Method::POST, "/v1/blobs/status", Some(serde_json::json!({ "project": project, "hashes": hashes })), Some(project))
+            .await?;
+        Ok(r.blobs)
+    }
+
+    /// One-hour download tokens for hashes verified in the project.
+    pub async fn download_tokens(&self, project: &str, hashes: &[String]) -> Result<DownloadTokens> {
+        self.json(Method::POST, "/v1/blobs/tokens", Some(serde_json::json!({ "project": project, "hashes": hashes })), Some(project)).await
+    }
+
+    /// Any call by path, for what the typed ones don't cover yet (the outbox sends through this).
+    pub async fn raw(&self, method: &str, path: &str, body: Option<Value>, bytes: Option<Vec<u8>>, project: Option<&str>) -> Result<()> {
+        let m = Method::from_bytes(method.as_bytes()).map_err(|_| Error::Protocol(format!("method {method}")))?;
+        self.call(m, path, body, bytes, project, &[]).await.map(|_| ())
+    }
+}
+
+/// Turns an error status into `Error::Http` (its `error` field as the message).
+async fn check(r: reqwest::Response) -> Result<reqwest::Response> {
+    let status = r.status().as_u16();
+    if r.status().is_success() {
+        return Ok(r);
+    }
+    if status == 426 {
+        return Err(Error::NeedReload);
+    }
+    let text = r.text().await.unwrap_or_default();
+    let message = serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| v.get("error").and_then(|e| e.as_str().map(String::from)))
+        .unwrap_or_else(|| format!("HTTP {status}"));
+    Err(Error::Http { status, message })
+}

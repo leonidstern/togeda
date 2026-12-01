@@ -305,7 +305,7 @@ export function showPeaks(levels: Map<string, number>) {
     const v = peakHold.get(el.dataset.peak!);
     const text = v === undefined ? "−∞" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}`;
     if (el.textContent !== text) el.textContent = text;
-    el.classList.toggle("text-red", v !== undefined && v > 0);
+    el.classList.toggle("text-danger", v !== undefined && v > 0);
   }
 }
 

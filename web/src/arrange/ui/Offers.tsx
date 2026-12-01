@@ -12,8 +12,8 @@ import { noteDecision } from "../agentEdits";
 import { offersAt, onAt, placeKey, placeName, useOffer, type OfferPlace } from "../offers";
 import { useApp } from "./ctx";
 
-const arrow = "h-5 w-5 grid place-items-center flex-none text-text2 hover:bg-white/6 data-disabled:opacity-40";
-const tiny = "h-ctl-xs px-1.5 text-xs leading-none whitespace-nowrap flex-none border-0 rounded-1 bg-ctl text-text data-disabled:opacity-40";
+const arrow = "h-5 w-5 grid place-items-center flex-none text-fg-2 hover:bg-white/6 data-disabled:opacity-40";
+const tiny = "h-ctl-xs px-1.5 text-xs leading-none whitespace-nowrap flex-none border-0 rounded-1 bg-fill-3 text-fg data-disabled:opacity-40";
 
 /** The option playing for this person at `place` (tried), else null. */
 export function triedAt(st: { tryOffer: { place: OfferPlace; id: string } | null }, place: OfferPlace): string | null {
@@ -64,7 +64,7 @@ export function OfferLine({ place }: { place: OfferPlace }) {
         <Button aria-label="Previous sound" isDisabled={!edit} onPress={() => step(-1)} className={arrow}><Icon name="chevron" className="rotate-90" /></Button>
         <span className={cx("flex-1 min-w-0 flex items-center gap-1 px-1 py-px leading-[13px]", tried && "bg-white/8")}>
           <span className="flex-1 min-w-0 break-words" data-offer-name>{cur.name}</span>
-          <span className="flex-none text-text3 tabular-nums" data-offer-count>{at + 1} of {list.length}</span>
+          <span className="flex-none text-fg-3 tabular-nums" data-offer-count>{at + 1} of {list.length}</span>
         </span>
         <Button aria-label="Next sound" isDisabled={!edit} onPress={() => step(1)} className={arrow}><Icon name="chevron" className="-rotate-90" /></Button>
         {tried && <>
@@ -72,14 +72,14 @@ export function OfferLine({ place }: { place: OfferPlace }) {
           <Button data-offer-back onPress={() => tryIt(null)} className={tiny} data-info="Back: what was there plays again; the project didn't change">Back</Button>
         </>}
       </div>
-      <div role="listbox" aria-label={`Sounds for ${placeName(model, place)}`} className="flex flex-col border border-line rounded-1">
+      <div role="listbox" aria-label={`Sounds for ${placeName(model, place)}`} className="flex flex-col border border-edge rounded-1">
         {list.map((x, i) => {
           const now = x.id === playing;
           return (
             <button key={x.id} type="button" role="option" aria-selected={now} data-offer={x.id} disabled={!edit}
               onClick={() => tryIt(x.id)}
-              className={cx("text-left border-0 border-t border-line first:border-t-0 px-1 py-px leading-[14px] grid grid-cols-[14px_1fr_auto] gap-1",
-                now ? (tried ? "bg-accent text-white" : "bg-sel text-text") : "bg-transparent text-text hover:bg-white/6")}>
+              className={cx("text-left border-0 border-t border-edge first:border-t-0 px-1 py-px leading-[14px] grid grid-cols-[14px_1fr_auto] gap-1",
+                now ? (tried ? "bg-accent text-white" : "bg-fill-4 text-fg") : "bg-transparent text-fg hover:bg-white/6")}>
               <span className="tabular-nums opacity-70">{i + 1}</span>
               <span className="min-w-0 break-words">{x.name}
                 {(x.why || x.credit) && <span className="block text-micro opacity-70">{[x.why, x.credit].filter(Boolean).join(" · ")}</span>}
@@ -91,7 +91,7 @@ export function OfferLine({ place }: { place: OfferPlace }) {
           );
         })}
       </div>
-      {tried && <span className="text-micro text-orange leading-[13px]">Only you hear this until Keep</span>}
+      {tried && <span className="text-micro text-warning leading-[13px]">Only you hear this until Keep</span>}
     </div>
   );
 }

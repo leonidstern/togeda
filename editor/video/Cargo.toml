@@ -1,0 +1,20 @@
+[package]
+name = "togeda-video"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "UNLICENSED"
+build = "build.rs"
+
+# Standalone: not part of any parent workspace.
+[workspace]
+
+[lib]
+name = "togeda_video"
+path = "src/lib.rs"
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+debug = "limited"

@@ -49,14 +49,14 @@ function Wave({ bars, played = 0, color }: { bars: number[]; played?: number; co
   return (
     <span className="wave flex-1 min-w-0 h-5 flex items-center gap-px overflow-hidden" aria-hidden="true">
       {bars.map((v, i) => (
-        <span key={i} className={cx("flex-1 min-w-px rounded-1", !color && (i / bars.length < played ? "bg-accent" : "bg-text2/70"))}
+        <span key={i} className={cx("flex-1 min-w-px rounded-1", !color && (i / bars.length < played ? "bg-accent" : "bg-fg-2/70"))}
           style={{ height: `${Math.max(2, Math.round(v * 18))}px`, background: color }} />
       ))}
     </span>
   );
 }
 const digits = (w: string) => [...w].map((d) => Number(d) / 9);
-const bar = "voice flex items-center gap-2 h-8 px-1.5 rounded-2 bg-ctl/60 text-xs tabular-nums";
+const bar = "voice flex items-center gap-2 h-8 px-1.5 rounded-2 bg-fill-3/60 text-xs tabular-nums";
 const roundBtn = "size-6 flex-none grid place-items-center rounded-2 border-0 ";
 
 /** Record, Stop, Record Again, by where the take is. */
@@ -66,7 +66,7 @@ export function RecordButton({ rec, disabled, big, icon }: { rec: VoiceRecorder;
     <Tool dim small data-voice-record isDisabled={disabled || rec.state === "asking"} onPress={() => void rec.start()}
       aria-label={rec.state === "done" ? "Record Again" : "Record a Voice Note"} data-info={rec.state === "asking" ? "Allow the mic in the browser to record" : "Record a voice note (up to a minute) to send with your reply"}><Icon name="mic" /></Tool>
   );
-  if (rec.state === "recording") return <Push small={!big} touch={big} data-voice-stop onPress={() => rec.stop()}><Icon name="stopSm" className="text-red" />Stop</Push>;
+  if (rec.state === "recording") return <Push small={!big} touch={big} data-voice-stop onPress={() => rec.stop()}><Icon name="stopSm" className="text-danger" />Stop</Push>;
   return (
     <Push small={!big} touch={big} data-voice-record isDisabled={disabled || rec.state === "asking"} onPress={() => void rec.start()}>
       <Icon name="mic" />{rec.state === "asking" ? "Allow the Mic…" : rec.state === "done" ? "Record Again" : "Record"}
@@ -76,14 +76,14 @@ export function RecordButton({ rec, disabled, big, icon }: { rec: VoiceRecorder;
 
 /** The red line while recording, then the take to play back or remove (✕); and the mic error, if any. */
 export function TakeBar({ rec }: { rec: VoiceRecorder }) {
-  if (rec.error) return <p data-voice-error className="m-0 text-xs text-red">{rec.error}</p>;
+  if (rec.error) return <p data-voice-error className="m-0 text-xs text-danger">{rec.error}</p>;
   if (rec.state === "recording") {
     const live = rec.levels.slice(-BARS);
     return (
-      <div data-voice-recording className={cx(bar, "bg-red/15 shadow-[inset_0_0_0_1px_var(--color-red)]")}>
-        <span className="size-2 flex-none ml-1 rounded-full bg-red animate-[rec-blink_1s_steps(2)_infinite] motion-reduce:animate-none" />
-        <Wave bars={[...Array(BARS - live.length).fill(0), ...live]} color="var(--color-red)" />
-        <span className="flex-none text-text">{clock(rec.secs)} / {clock(VOICE_MAX_S)}</span>
+      <div data-voice-recording className={cx(bar, "bg-danger/15 shadow-[inset_0_0_0_1px_var(--color-danger)]")}>
+        <span className="size-2 flex-none ml-1 rounded-full bg-danger animate-[rec-blink_1s_steps(2)_infinite] motion-reduce:animate-none" />
+        <Wave bars={[...Array(BARS - live.length).fill(0), ...live]} color="var(--color-danger)" />
+        <span className="flex-none text-fg">{clock(rec.secs)} / {clock(VOICE_MAX_S)}</span>
       </div>
     );
   }
@@ -109,8 +109,8 @@ export function TakePlayer({ url, secs, wave, onRemove, onPlay }: { url: string;
     <div data-voice-take={onRemove ? "" : undefined} data-voice-note={onRemove ? undefined : url} className={bar}>
       <PlayButton on={on} onPress={toggle} label={on ? "Pause the voice note" : "Play the voice note"} />
       <Wave bars={digits(wave)} played={t / secs} />
-      <span className="flex-none text-text">{on || t > 0 ? `${clock(t)} / ${clock(secs)}` : clock(secs)}</span>
-      {onRemove && <Button data-voice-remove aria-label="Remove the voice note" className="size-5 flex-none grid place-items-center text-text2 outline-none" onPress={onRemove}><Icon name="clear" /></Button>}
+      <span className="flex-none text-fg">{on || t > 0 ? `${clock(t)} / ${clock(secs)}` : clock(secs)}</span>
+      {onRemove && <Button data-voice-remove aria-label="Remove the voice note" className="size-5 flex-none grid place-items-center text-fg-2 outline-none" onPress={onRemove}><Icon name="clear" /></Button>}
     </div>
   );
 }
@@ -132,7 +132,7 @@ export function VoiceNote({ c, v, k }: { c: Collab; v: Voice; k: string }) {
     <div data-voice-note={k} className={cx(bar, "mt-1")}>
       <PlayButton on={on} onPress={() => void c.playVoice(k, v)} label={on ? "Pause the voice note" : "Play the voice note"} />
       <Wave bars={digits(v.w)} played={p ? p.t / v.s : 0} />
-      <span className="flex-none text-text pr-1">{p ? `${clock(p.t)} / ${clock(v.s)}` : clock(v.s)}</span>
+      <span className="flex-none text-fg pr-1">{p ? `${clock(p.t)} / ${clock(v.s)}` : clock(v.s)}</span>
     </div>
   );
 }

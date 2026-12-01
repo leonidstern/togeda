@@ -19,8 +19,8 @@ const GRIDS = [
   { id: String(Math.round(PPQ / 3)), label: "1/8T" }, { id: String(Math.round(PPQ / 6)), label: "1/16T" },
 ];
 const grid = "grid grid-cols-[56px_minmax(0,1fr)] gap-x-1.5 gap-y-1.5 items-center";
-const rowLabel = "text-text2 whitespace-nowrap";
-const pct = "w-[52px] h-ctl-sm bg-lane border-0 rounded-2 px-2 text-sm shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40";
+const rowLabel = "text-fg-2 whitespace-nowrap";
+const pct = "w-[52px] h-ctl-sm bg-page border-0 rounded-2 px-2 text-sm shadow-[inset_0_0_0_1px_var(--color-fill-2)] disabled:opacity-40";
 
 /** A whole number field, typed (Enter or leaving it sets it). */
 function Num({ id, label, value, min, max, onSet }: { id: string; label: string; value: number; min: number; max: number; onSet: (v: number) => void }) {
@@ -83,7 +83,7 @@ export function NoteTools({ c, part }: { c: Clip; part: "notes" | "tools" }) {
       </div>
       {/* 32: Draw mode, B in the piano roll. */}
       <ToggleButton id="roll-draw" isSelected={st.rollDraw} onChange={(on) => { st.rollDraw = on; bump(); }}
-        className={cx("h-ctl-sm w-fit px-2.5 border-0 rounded-2 text-sm font-medium", st.rollDraw ? "bg-accent text-white" : "bg-ctl text-text")}>
+        className={cx("h-ctl-sm w-fit px-2.5 border-0 rounded-2 text-sm font-medium", st.rollDraw ? "bg-accent text-white" : "bg-fill-3 text-fg")}>
         Draw (B)
       </ToggleButton>
       </>}
@@ -162,13 +162,13 @@ function Selected({ c, picked }: { c: Clip; picked: Note[] }) {
     ui.bump(); app.act.invalidate();
   };
   const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
-  const cls = "w-[76px] h-ctl-sm bg-lane border-0 rounded-2 px-2 text-sm tabular-nums shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40";
+  const cls = "w-[76px] h-ctl-sm bg-page border-0 rounded-2 px-2 text-sm tabular-nums shadow-[inset_0_0_0_1px_var(--color-fill-2)] disabled:opacity-40";
   const lo = Math.min(...picked.map((n) => n.p)), hi = Math.max(...picked.map((n) => n.p));
   const t0 = Math.min(...picked.map((n) => n.t));
   const vel = (n: Note) => n.v, ch = (n: Note) => Math.round((n.c ?? 1) * 100);
   return (
     <div className={grid} id="note-values" data-count={picked.length}>
-      <span className="col-span-2 text-sm text-text">Selected · {picked.length === 1 ? "1 note" : `${picked.length} notes`}</span>
+      <span className="col-span-2 text-sm text-fg">Selected · {picked.length === 1 ? "1 note" : `${picked.length} notes`}</span>
       <span className={rowLabel}>Pitch</span>
       <ScrubField id="note-pitch" label="Pitch of the selected notes" value={lead.p} mixed={mixed((n) => n.p)} digits={0} min={0} max={127} step={1} fine={1} perPx={0.15}
         format={(v) => noteName(Math.round(v))} parse={parsePitch} disabled={!edit} className={cls}

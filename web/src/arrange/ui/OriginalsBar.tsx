@@ -18,7 +18,7 @@ export function OriginalsBar() {
   const held = media.originalsHeld();
   if (closed || !held) return null;
   return (
-    <div id="originals-bar" role="status" className="flex-none flex flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3 py-1.5 bg-seg border-b border-line text-sm">
+    <div id="originals-bar" role="status" className="flex-none flex flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3 py-1.5 bg-fill-2 border-b border-edge text-sm">
       <span className="min-w-0 flex-1">
         This project's original audio is {gbText(held.bytes)} ({held.files} file{held.files === 1 ? "" : "s"}). It plays from quick copies until you download the originals.
       </span>

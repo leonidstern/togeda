@@ -18,7 +18,7 @@ export function FadesSheet() {
   useSignal(app.selTime); // a time selection being dragged out
   const info = app.fades.info();
   return (
-    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) app.fades.close(); }} id="fades" label="Fades" className="w-[min(480px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) app.fades.close(); }} id="fades" label="Fades" className="w-[min(480px,calc(100vw-32px))] px-5 pt-4.5 pb-4">
       {info && <FadesBody info={info} />}
     </Sheet>
   );
@@ -44,7 +44,7 @@ function FadesBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof us
   const ms = (id: string, label: string, value: number, on: boolean, set: (n: number) => void) => (
     <span className="flex items-center gap-1.5 text-sm">
       <ScrubField id={id} label={label} value={value} digits={0} min={0} max={10_000} step={10} fine={1} disabled={!on} onSet={set}
-        className="w-[52px] h-ctl-sm bg-lane border-0 rounded-2 px-2 text-sm shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40" />
+        className="w-[52px] h-ctl-sm bg-page border-0 rounded-2 px-2 text-sm shadow-[inset_0_0_0_1px_var(--color-fill-2)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40" />
       ms
     </span>
   );
@@ -52,7 +52,7 @@ function FadesBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof us
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); const r = fades.apply(v); if (!r.ok) setError(r.text); }}>
       <h2 className="m-0 text-title font-medium">Fades</h2>
-      <p className="m-0 -mt-1.5 text-text2 text-sm">{info.range ? `The selection: ${what}.` : `${what}.`}</p>
+      <p className="m-0 -mt-1.5 text-fg-2 text-sm">{info.range ? `The selection: ${what}.` : `${what}.`}</p>
       <div className={row}>
         <Checkbox id="fades-in" isSelected={v.fin.on} onChange={(on) => setV({ ...v, fin: { ...v.fin, on } })}>Fade In</Checkbox>
         {ms("fades-in-ms", "Fade in length, ms", v.fin.ms, v.fin.on, (n) => setV({ ...v, fin: { ...v.fin, ms: n } }))}
@@ -69,22 +69,22 @@ function FadesBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof us
       </div>
       <div className={row}>
         <Checkbox id="fades-xf" isSelected={v.xf.on} isDisabled={!info.edits} onChange={(on) => setV({ ...v, xf: { ...v.xf, on } })}>Crossfades</Checkbox>
-        {info.range ? <span className="col-span-2 text-text2 text-sm">Across the selection</span>
+        {info.range ? <span className="col-span-2 text-fg-2 text-sm">Across the selection</span>
           : <>{ms("fades-xf-ms", "Crossfade length, ms", v.xf.ms, v.xf.on && !!info.edits, (n) => setV({ ...v, xf: { ...v.xf, ms: n } }))}<span /></>}
         <Select id="fades-xf-link" label="Crossfade link" isDisabled={!v.xf.on || !info.edits} value={v.xf.link} options={LINKS}
           onChange={(id) => setV({ ...v, xf: { ...v.xf, link: id as XfLink } })} />
       </div>
       {!info.range && <div className={row}>
-        <span className="text-text2 text-sm">Crossfade place</span>
+        <span className="text-fg-2 text-sm">Crossfade place</span>
         <Select id="fades-xf-place" label="Crossfade place" className="col-span-3" isDisabled={!v.xf.on || !info.edits} value={v.xf.place} options={PLACES}
           onChange={(id) => setV({ ...v, xf: { ...v.xf, place: id as XfPlace } })} />
       </div>}
-      <p className="m-0 text-text2 text-xs leading-[1.45]">
+      <p className="m-0 text-fg-2 text-xs leading-[1.45]">
         {info.edits ? "Automatic link: equal gain across a cut in one recording, where both sides are the same sound, and equal power between different audio. " : "No clips meet in the selection, so there's nothing to crossfade. "}
         An end that is a crossfade keeps it.
       </p>
-      <div className="flex items-center gap-2 border-t border-line pt-3">
-        <span className="text-text2 text-sm">Preset</span>
+      <div className="flex items-center gap-2 border-t border-edge pt-3">
+        <span className="text-fg-2 text-sm">Preset</span>
         {naming === null ? <>
           <Select id="fades-preset" label="Fades preset" className="flex-1" value="" isDisabled={!presets.length}
             options={[{ id: "", label: presets.length ? "Choose a Preset" : "No Presets Yet", disabled: true }, ...presets.map((p) => ({ id: p.name, label: p.name }))]}
@@ -100,13 +100,13 @@ function FadesBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof us
       </div>
       {presets.length > 0 && naming === null && <div className="flex flex-wrap gap-1.5 -mt-1">
         {presets.map((p) => (
-          <span key={p.name} className="inline-flex items-center h-ctl-sm rounded-2 bg-ctl text-sm">
-            <button type="button" className="px-2 h-full border-0 bg-transparent text-text" onClick={() => pick(p.name)}>{p.name}</button>
-            <button type="button" aria-label={`Delete preset ${p.name}`} className="px-1.5 h-full border-0 border-l border-line bg-transparent text-text2" onClick={() => fades.deletePreset(p.name)}>Delete</button>
+          <span key={p.name} className="inline-flex items-center h-ctl-sm rounded-2 bg-fill-3 text-sm">
+            <button type="button" className="px-2 h-full border-0 bg-transparent text-fg" onClick={() => pick(p.name)}>{p.name}</button>
+            <button type="button" aria-label={`Delete preset ${p.name}`} className="px-1.5 h-full border-0 border-l border-edge bg-transparent text-fg-2" onClick={() => fades.deletePreset(p.name)}>Delete</button>
           </span>
         ))}
       </div>}
-      {error && <p role="alert" className="m-0 text-red text-sm">{error}</p>}
+      {error && <p role="alert" className="m-0 text-danger text-sm">{error}</p>}
       <div className="flex justify-end gap-2 mt-1">
         <Push data-cancel onPress={() => fades.close()}>Cancel</Push>
         <Push type="submit" primary id="fades-ok">Apply</Push>
@@ -123,7 +123,7 @@ function Curve({ shape, rising, on }: { shape: FadeShape; rising?: boolean; on: 
   }).join(" ");
   return (
     <svg viewBox="0 0 40 20" className={cx("w-10 h-5 flex-none", !on && "opacity-40")} aria-hidden="true">
-      <rect x="0" y="0" width="40" height="20" rx="1" className="fill-lane" />
+      <rect x="0" y="0" width="40" height="20" rx="1" className="fill-page" />
       <polyline points={pts} fill="none" className="stroke-accent" strokeWidth="1" />
     </svg>
   );

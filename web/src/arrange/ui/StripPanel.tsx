@@ -56,24 +56,24 @@ export function StripPanel() {
         <Push small id="strip-close" onPress={() => app.strip.close()}>Close</Push>
       </div>
       <div className="flex flex-col gap-1.5 px-2.5 pb-2.5">
-        <p className="m-0 text-text2">{what}. The dark parts go, the outlined parts stay.</p>
+        <p className="m-0 text-fg-2">{what}. The dark parts go, the outlined parts stay.</p>
         <div className="grid grid-cols-[1fr_auto_22px] items-center gap-x-2 gap-y-1">
           {FIELDS.map((f) => (
             <label key={f.key} className="contents">
               <span>{f.label}</span>
               <ScrubField id={`strip-${f.key}`} label={f.label} info={f.info} value={v[f.key]} digits={f.key === "db" ? 1 : 0}
                 min={f.min} max={f.max} step={f.step} fine={f.fine} onSet={(n) => app.strip.set({ ...v, [f.key]: n })} onLive={(n) => app.strip.set({ ...v, [f.key]: n })}
-                className="w-[64px] h-ctl-sm bg-lane border-0 rounded-2 px-2 text-sm text-right shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]" />
-              <span className="text-text2">{f.unit}</span>
+                className="w-[64px] h-ctl-sm bg-page border-0 rounded-2 px-2 text-sm text-right shadow-[inset_0_0_0_1px_var(--color-fill-2)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]" />
+              <span className="text-fg-2">{f.unit}</span>
             </label>
           ))}
         </div>
-        <p id="strip-result" className="m-0 text-text2">{result}</p>
+        <p id="strip-result" className="m-0 text-fg-2">{result}</p>
         <div className="flex justify-end gap-2 mt-0.5">
           <Push id="strip-separate" isDisabled={!info.clips || !!info.waiting} onPress={() => app.strip.apply(true)}>Separate</Push>
           <Push id="strip-go" primary isDisabled={!info.clips || !!info.waiting} onPress={() => app.strip.apply(false)}>Strip</Push>
         </div>
-        <p className="m-0 text-text3 text-xs leading-[1.4]">Separate cuts at the same places and keeps everything.</p>
+        <p className="m-0 text-fg-3 text-xs leading-[1.4]">Separate cuts at the same places and keeps everything.</p>
       </div>
     </section>
   );

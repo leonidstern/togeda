@@ -17,7 +17,7 @@ export function ProjectSettingsSheet() {
   const open = app.st.settings;
   return (
     <Sheet isOpen={open} onOpenChange={(o) => { if (!o) app.act.projectSettings(false); }} id="project-settings" label="Project Settings"
-      className="w-[min(440px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+      className="w-[min(440px,calc(100vw-32px))] px-5 pt-4.5 pb-4">
       {open && <SettingsBody />}
     </Sheet>
   );
@@ -41,22 +41,22 @@ function SettingsBody() {
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); save(); }}>
       <h2 className="m-0 text-title font-medium">Project Settings</h2>
-      <label className={row}><span className="text-text2 text-sm">Start Timecode</span>
+      <label className={row}><span className="text-fg-2 text-sm">Start Timecode</span>
         <input id="start-tc" autoFocus={!ro} readOnly={ro} value={text} onChange={(e) => { setText(e.target.value); setError(""); }} onFocus={(e) => e.target.select()}
-          className={cx(fieldClass, "tabular-nums", ro && "text-text2")} /></label>
-      <div className={row}><span className="text-text2 text-sm">Frame Rate</span>
+          className={cx(fieldClass, "tabular-nums", ro && "text-fg-2")} /></label>
+      <div className={row}><span className="text-fg-2 text-sm">Frame Rate</span>
         {now.fromPicture
           ? <span id="start-rate" className="text-sm">{rateLabel(now.rate)}</span>
           : <Select id="start-rate" small label="Frame rate" value={rateId(rate)} isDisabled={ro} options={RATES.map((r) => ({ id: r.id, label: r.label }))}
               onChange={(id) => { const r = RATES.find((x) => x.id === id); if (r) setRate(r.rate); }} />}
       </div>
-      <p className="m-0 text-text2 text-xs leading-[1.45]">
+      <p className="m-0 text-fg-2 text-xs leading-[1.45]">
         {now.fromPicture
           ? "The picture sets the timecode at the project's start. Spot Video in the picture track's menu moves it. "
           : "The timecode at the project's start, as Pro Tools' Session Start (often 01:00:00:00 for picture). "}
         Dropped WAVs with a time stamp land at the time they were recorded, Spot to Original Time Stamp puts clips back there, and every WAV you export or save carries its time from here, for Pro Tools and other DAWs.
       </p>
-      {error && <p role="alert" className="m-0 text-red text-sm">{error}</p>}
+      {error && <p role="alert" className="m-0 text-danger text-sm">{error}</p>}
       <div className="flex justify-end gap-2 mt-1">
         {!ro && <Push data-cancel onPress={() => act.projectSettings(false)}>Cancel</Push>}
         <Push type="submit" primary id="settings-ok">{ro ? "Done" : "Save"}</Push>

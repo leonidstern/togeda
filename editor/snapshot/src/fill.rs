@@ -1,0 +1,261 @@
+//! `Engine.fill` (web/src/arrange/engine.ts) in Rust: the snapshot of the project as the engine hears it, the
+//! unwarped, comp-free part. Warped clips, take lanes and launched Session clips are known gaps (listed in
+//! `Built::gaps`). Where a line says "as the TypeScript", the order of operations is kept so the floats match.
+
+use crate::input::*;
+use crate::tempo::{js_round, TempoMap, PPQ};
+use crate::writer::SnapshotWriter;
+use std::collections::HashMap;
+
+const DEFAULT_FADE_FRAMES: f64 = 192.0; // 4 ms at 48 kHz (PUX-69)
+
+pub fn db_to_gain(db: f64) -> f64 { if db <= -60.0 { 0.0 } else { 10f64.powf(db / 20.0) } }
+/// A fader position for a dB value (values.ts `dbToPos`).
+pub fn db_to_pos(db: f64) -> f64 {
+    if db <= -60.0 { 0.0 } else if db >= 0.0 { 0.8 + (db.min(6.0) / 6.0) * 0.2 } else { 0.8 * (1.0 + db / 60.0) }
+}
+
+/// A seeded roll per note and play (midiTools.ts `roll`).
+pub fn roll(seed: i64, id: &str, k: f64) -> f64 {
+    let to_i32 = |x: f64| -> u32 { (x as i64) as u32 };
+    let mut h: u32 = (seed as i32 as u32) ^ 0x9e3779b9;
+    for c in id.encode_utf16() { h = (h ^ c as u32).wrapping_mul(0x85ebca6b); }
+    h = (h ^ to_i32(k + 1.0)).wrapping_mul(0xc2b2ae35);
+    h ^= h >> 16;
+    h as f64 / 4294967296.0
+}
+
+struct Part {
+    ti: i32, a: f64, len: f64, src: i32, fo: f64, ci: usize,
+    f: (f64, f64, Shape, Shape), d: (f64, f64), x: u8,
+    env: bool, head: bool, tail: bool, pre: f64, after: f64,
+    /// The gain line's share key and points, in timeline frames.
+    env_key: String, env_pts: Vec<(f64, f64)>,
+}
+
+struct Sources<'a> { files: &'a HashMap<String, f64>, ids: Vec<String> }
+impl Sources<'_> {
+    /// The engine source of a file: ids in the order files are first met; -1 for a file not known.
+    fn source(&mut self, key: Option<&str>) -> i32 {
+        let Some(k) = key else { return -1 };
+        if !self.files.get(k).is_some_and(|f| *f != 0.0) { return -1; }
+        if let Some(i) = self.ids.iter().position(|x| x == k) { return i as i32; }
+        self.ids.push(k.to_string());
+        self.ids.len() as i32 - 1
+    }
+}
+
+pub fn build(inp: &SnapshotInput) -> Built {
+    let mut gaps: Vec<String> = vec![];
+    let mut sw = SnapshotWriter::new();
+    let map = TempoMap::new(inp.bpm, &inp.tempo, inp.rate);
+    let ticks_to_frames = |t: f64| js_round(map.frame_at(t));
+    let rate = inp.rate;
+    let fpt = (60.0 / 120.0 / PPQ) * rate; // a MIDI clip's source frames per tick
+    let all: Vec<&TrackIn> = inp.tracks.iter().chain(inp.returns.iter()).collect();
+    let index: HashMap<&str, usize> = all.iter().enumerate().map(|(i, t)| (t.id.as_str(), i)).collect();
+    let by_id: HashMap<&str, &TrackIn> = inp.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
+    let solo: std::collections::HashSet<&str> = inp.solo.iter().map(|s| s.as_str()).collect();
+    sw.begin(all.len() as u32, inp.clips.len() as u32);
+
+    let vca_of = |t: &TrackIn| -> Option<&TrackIn> { t.vca_of.as_deref().and_then(|v| by_id.get(v)).copied().filter(|v| v.vca) };
+    let solo_t = inp.tracks.iter().any(|t| !t.off && solo.contains(t.id.as_str()));
+    let solo_r = inp.returns.iter().any(|t| !t.off && solo.contains(t.id.as_str()));
+    for (i, t) in all.iter().enumerate() {
+        let v = vca_of(t);
+        let gain = if t.vca { 0.0 } else { db_to_gain(t.volume_db) };
+        let mute = t.mute || t.off || v.is_some_and(|v| v.mute);
+        let soloed = !t.off && (solo.contains(t.id.as_str())
+            || v.is_some_and(|v| !v.off && solo.contains(v.id.as_str()))
+            || (t.safe && if t.ret { solo_r } else { solo_t }));
+        sw.track(i as u32, gain, t.pan, mute, soloed, -1);
+        if let Some(v) = v { sw.vca(i as u32, db_to_gain(v.volume_db)); }
+    }
+    for (ri, r) in inp.returns.iter().enumerate() {
+        sw.ret((inp.tracks.len() + ri) as u32, ri as u32);
+        for (i, t) in inp.tracks.iter().enumerate() {
+            if let Some((_, db, pre)) = t.sends.iter().find(|s| s.0 == r.id) { sw.send(i as u32, ri as u32, db_to_gain(*db), *pre); }
+        }
+    }
+    // Automation: lanes in Read with points.
+    let lane = |node: &str, target: &str| inp.autos.iter().find(|a| a.node == node && a.target == target && !a.pts.is_empty());
+    let auto = |sw: &mut SnapshotWriter, i: i32, kind: u8, node: &str, target: &str| {
+        let Some(l) = lane(node, target) else { return };
+        let pts: Vec<(f64, f64)> = l.pts.iter().map(|&(tick, v)| (ticks_to_frames(tick), if target == "vol" { db_to_pos(v) } else { v })).collect();
+        sw.auto(i, kind, &pts);
+    };
+    for (i, t) in all.iter().enumerate() {
+        auto(&mut sw, i as i32, 0, &t.id, "vol");
+        auto(&mut sw, i as i32, 1, &t.id, "pan");
+        if let Some(v) = vca_of(t) { auto(&mut sw, i as i32, 2, &v.id, "vol"); }
+    }
+    if let Some(m) = &inp.main_id { auto(&mut sw, -1, 0, m, "vol"); }
+    for (id, to) in &inp.routes {
+        let i = index.get(id.as_str());
+        let to = to.as_ref().and_then(|t| index.get(t.as_str()));
+        if let (Some(i), Some(to)) = (i, to) { sw.out(*i as u32, *to as i32); }
+    }
+
+    // Clips.
+    let mut src = Sources { files: &inp.files, ids: vec![] };
+    let off: std::collections::HashSet<&str> = inp.tracks.iter().filter(|t| t.off).map(|t| t.id.as_str()).collect();
+    let mut pieces: Vec<Part> = vec![];
+    let note_seed = inp.note_seed;
+    let midi_notes = |sw: &mut SnapshotWriter, ti: i32, c: &ClipIn, s: f64, e: f64| {
+        let tr = by_id.get(c.span.t.as_str()).copied().or_else(|| inp.returns.iter().find(|r| r.id == c.span.t));
+        let inst = tr.is_some_and(|t| t.instrument);
+        let quiet = |p: f64| inst && tr.is_some_and(|t| t.quiet_pitches.iter().any(|q| *q as f64 == p));
+        let o = c.span.o / fpt;
+        let a = o + (s - c.span.s);
+        let b = (o + c.span.n / fpt).min(o + (e - c.span.s));
+        for n in &c.notes {
+            if n.off || n.c.is_some_and(|ch| roll(note_seed, &n.id, n.t) >= ch) { continue; }
+            if quiet(n.p) { continue; }
+            let v = match n.r {
+                Some(r) if r != 0.0 => (n.v - js_round(roll(((note_seed as i32) ^ 0x5bd1e995u32 as i32) as i64, &n.id, n.t) * r)).max(1.0),
+                _ => n.v,
+            };
+            let t0 = c.span.s + n.t.max(a) - o;
+            let t1 = c.span.s + (n.t + n.d).min(b) - o;
+            let (f0, f1) = (ticks_to_frames(t0), ticks_to_frames(t1));
+            if f1 > f0 {
+                sw.note(ti, f0, f1 - f0, 440.0 * 2f64.powf((n.p - 69.0) / 12.0) / rate, 0.3 * (v / 127.0), n.p as i64, v as i64, inst);
+            }
+        }
+        if inst { for x in &c.cc { sw.ctrl(ti, ticks_to_frames(c.span.s + x.t - o), x.st, x.d1, x.d2); } }
+    };
+    for (ci, c) in inp.clips.iter().enumerate() {
+        let Some(&ti) = index.get(c.span.t.as_str()) else { continue };
+        if c.lane.is_some() { if !c.midi { gaps.push(format!("clip {}: a take lane's clip plays through the comp (not ported)", c.id)); } continue; }
+        if off.contains(c.span.t.as_str()) { continue; }
+        if c.mute { continue; }
+        let ti = ti as i32;
+        if c.midi {
+            let len = c.length_ticks.unwrap_or(c.span.n / fpt);
+            // Bars a launched Session clip takes over are left out, as on audio.
+            match inp.cuts.get(c.span.t.as_str()).copied() {
+                None => midi_notes(&mut sw, ti, c, c.span.s, c.span.s + len),
+                Some(cut) => {
+                    let (f0, f1) = (ticks_to_frames(c.span.s), ticks_to_frames(c.span.s + len));
+                    for (a, b) in crate::launch::uncut(f0, f1 - f0, Some(cut)) {
+                        let s = if a == f0 { c.span.s } else { map.tick_at(a) };
+                        let e = if b == f1 { c.span.s + len } else { map.tick_at(b) };
+                        midi_notes(&mut sw, ti, c, s, e);
+                    }
+                }
+            }
+            continue;
+        }
+        if c.warped { gaps.push(format!("clip {}: warped audio (warp renders and live streams not ported)", c.id)); continue; }
+        let s = c.span.s;
+        let start = c.frame.unwrap_or_else(|| ticks_to_frames(s));
+        let o = c.span.o;
+        let so = o + 0.0;
+        let key = c.blob.as_deref();
+        let (r0, f0) = (js_round(so), js_round(so));
+        let length = js_round(o + c.span.n) - r0;
+        if length <= 0.0 { continue; }
+        let (fin, fout) = match c.fades {
+            Some(f) => (js_round((o + f.0) - o), js_round((o + c.span.n) - (o + c.span.n - f.1))),
+            None => (0.0, 0.0),
+        };
+        let env_key = format!("{}|{}|{:?}", key.unwrap_or("null"), js_round(start - so), c.gp);
+        let env_pts: Vec<(f64, f64)> = c.gp.iter().map(|g| (start + g.0 - so, g.1)).collect();
+        let key_frames = key.and_then(|k| inp.files.get(k)).copied().filter(|f| *f != 0.0).unwrap_or(f64::INFINITY);
+        // Frames a launched Session clip takes over are left out, with declicks on the new edges.
+        let frames = key.and_then(|k| inp.files.get(k)).copied().unwrap_or(f64::INFINITY);
+        let source = src.source(key);
+        for (a, b) in crate::launch::uncut(start, length, inp.cuts.get(c.span.t.as_str()).copied()) {
+            let fo = f0 + (a - start);
+            let d = (if fo > 0.0 { DEFAULT_FADE_FRAMES } else { 0.0 }, if fo + (b - a) < frames { DEFAULT_FADE_FRAMES } else { 0.0 });
+            let head = a == start && c.fades.is_some();
+            let tail = b == start + length && c.fades.is_some();
+            let f = (
+                if head { fin } else { d.0 }, if tail { fout } else { d.1 },
+                if head { c.fades.unwrap().2 } else { Shape::LIN }, if tail { c.fades.unwrap().3 } else { Shape::LIN },
+            );
+            let whole = a == start;
+            let pre = match c.xf { Some(xf) if whole => fo.min(js_round(o - (o - xf).max(0.0))), _ => 0.0 };
+            pieces.push(Part { ti, a, len: b - a, src: source, fo, ci, f, d, x: 0, env: !c.gp.is_empty(), head: whole, tail: b == start + length, pre,
+                after: key_frames - (fo + (b - a)), env_key: env_key.clone(), env_pts: env_pts.clone() });
+        }
+    }
+
+    // Crossfades: the clip after the edit starts early by the part before it and fades in over the whole crossfade;
+    // the clip before plays on to the end of it, fading out.
+    let mut ends: HashMap<(i32, i64), usize> = HashMap::new();
+    for (pi, p) in pieces.iter().enumerate() { if p.tail { ends.insert((p.ti, (p.a + p.len) as i64), pi); } }
+    for bi in 0..pieces.len() {
+        let bc = &inp.clips[pieces[bi].ci];
+        if !pieces[bi].head || bc.xf.is_none() { continue; }
+        let near = |d: i64| ends.get(&(pieces[bi].ti, (pieces[bi].a + d as f64) as i64)).copied();
+        let ai = near(0).or_else(|| near(-1)).or_else(|| near(1)).or_else(|| near(-2)).or_else(|| near(2));
+        let (pre, post) = match ai {
+            Some(ai) if ai != bi => (
+                pieces[bi].pre.min(pieces[ai].len),
+                (if bc.fades.is_some() { pieces[bi].f.0 } else { 0.0 }).min(pieces[ai].after).min(pieces[bi].len),
+            ),
+            _ => (0.0, 0.0),
+        };
+        let Some(ai) = ai.filter(|_| pre + post > 0.0) else {
+            pieces[bi].f.0 = pieces[bi].f.0.max(pieces[bi].d.0); // no clip to cross into: declick as any edit
+            continue;
+        };
+        let ac = &inp.clips[pieces[ai].ci];
+        let same = ac.blob == bc.blob && ac.ch == bc.ch && (pieces[ai].fo + pieces[ai].len - pieces[bi].fo).abs() <= 2.0;
+        if same { pieces[bi].fo = pieces[ai].fo + pieces[ai].len; }
+        let shape = bc.xs.unwrap_or(if same { Shape::LIN } else { Shape::EQP });
+        let b = &mut pieces[bi];
+        b.a -= pre; b.len += pre; b.fo -= pre;
+        b.f.0 = pre + post; b.f.2 = shape; b.x |= 1;
+        let a = &mut pieces[ai];
+        a.len += post; a.f.1 = pre + post; a.f.3 = shape; a.x |= 2;
+    }
+
+    let mut envs: HashMap<String, i32> = HashMap::new();
+    for p in pieces.iter_mut() {
+        if let Some(until) = inp.until {
+            if p.a >= until { continue; }
+            if p.a + p.len > until {
+                p.len = until - p.a;
+                p.f.1 = p.len.min(DEFAULT_FADE_FRAMES);
+                p.f.3 = Shape::LIN;
+                p.x &= !2;
+            }
+        }
+        let c = &inp.clips[p.ci];
+        let env = if p.env {
+            *envs.entry(p.env_key.clone()).or_insert_with(|| sw.env(&p.env_pts))
+        } else { -1 };
+        sw.clip(p.ti, p.a, p.len, p.src, p.fo, c.ch.unwrap_or(-1), db_to_gain(c.gain_db), p.f.0 as i32, p.f.1 as i32,
+            p.f.2.code(), p.f.3.code(), c.ct, env, p.x, -1, 0.0);
+    }
+    // Launched Session clips (engine.ts: after the arrangement's clips).
+    for p in &inp.launch {
+        let Some(&ti) = index.get(p.track.as_str()) else { continue };
+        if off.contains(p.track.as_str()) { continue; }
+        if p.midi {
+            // A launched MIDI clip: this pass's notes, as if a MIDI clip sat on the timeline from the piece's start.
+            let (s, e) = (map.tick_at(p.start), map.tick_at(p.start + p.length));
+            if e > s {
+                let at = ClipIn {
+                    id: String::new(), span: Span { t: p.track.clone(), s, o: p.src_tick * fpt, n: (e - s) * fpt },
+                    lane: None, mute: false, midi: true, warped: false, frame: None, blob: None, ch: None, gain_db: 0.0,
+                    fades: None, ct: 0.0, gp: vec![], xf: None, xs: None, length_ticks: None, notes: p.notes.clone(), cc: vec![],
+                };
+                midi_notes(&mut sw, ti as i32, &at, s, e);
+            }
+            continue;
+        }
+        if p.warped { gaps.push(format!("launched clip on {}: warped audio (not ported)", p.track)); continue; }
+        let key = p.blob.as_deref();
+        let ro = js_round(p.offset);
+        let frames = key.and_then(|k| inp.files.get(k)).copied().unwrap_or(f64::INFINITY);
+        let d = (if ro > 0.0 { DEFAULT_FADE_FRAMES } else { 0.0 }, if ro + p.length < frames { DEFAULT_FADE_FRAMES } else { 0.0 });
+        let source = src.source(key);
+        sw.clip(ti as i32, p.start, p.length, source, ro, p.ch.unwrap_or(-1), db_to_gain(p.gain_db), d.0 as i32, d.1 as i32, 0.0, 0.0, p.order, -1, 0, -1, 0.0);
+    }
+    if let Some(db) = inp.master_db { sw.master(db_to_gain(db)); }
+    let sources = src.ids.iter().enumerate().map(|(i, h)| (i as u32, h.clone())).collect();
+    Built { bytes: sw.into_bytes(), sources, gaps }
+}

@@ -1,0 +1,121 @@
+//! Small helpers shared by the commands: JavaScript-flavored numbers and dates, paths, ids.
+use std::path::{Component, Path, PathBuf};
+
+pub fn now_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64) }
+pub fn js_round(x: f64) -> f64 { (x + 0.5).floor() }
+
+/// `x.toFixed(d)`: the exact binary value rounded half up (Rust's `{:.d}` rounds half to even), "-0.0" never.
+pub fn to_fixed(x: f64, d: usize) -> String {
+    if !x.is_finite() { return if x.is_nan() { "NaN".into() } else if x > 0.0 { "Infinity".into() } else { "-Infinity".into() }; }
+    let neg = x < 0.0;
+    let exact = format!("{:.60}", x.abs());
+    let (int, frac) = exact.split_once('.').unwrap_or((&exact, ""));
+    let mut digits: Vec<u8> = int.bytes().chain(frac.bytes().take(d)).map(|b| b - b'0').collect();
+    let next = frac.as_bytes().get(d).map_or(0, |b| b - b'0');
+    if next >= 5 {
+        let mut i = digits.len();
+        loop {
+            if i == 0 { digits.insert(0, 1); break; }
+            i -= 1;
+            if digits[i] == 9 { digits[i] = 0 } else { digits[i] += 1; break; }
+        }
+    }
+    let ilen = digits.len() - d;
+    let mut s: String = digits[..ilen].iter().map(|x| (b'0' + x) as char).collect();
+    if d > 0 { s.push('.'); s.extend(digits[ilen..].iter().map(|x| (b'0' + x) as char)); }
+    if neg && s.bytes().any(|b| b != b'0' && b != b'.') { s.insert(0, '-'); }
+    s
+}
+/// `+(x).toFixed(d)`.
+pub fn fixed_num(x: f64, d: usize) -> f64 { to_fixed(x, d).parse().unwrap_or(x) }
+/// `Math.round(x * 10^d) / 10^d`.
+pub fn round_to(x: f64, d: i32) -> f64 { let k = 10f64.powi(d); js_round(x * k) / k }
+
+// ---- dates ----
+fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = if m > 2 { m - 3 } else { m + 9 } as i64;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+/// `new Date(ms).toISOString()`.
+pub fn iso(ms: f64) -> String {
+    let t = ms as i64;
+    let (days, rem) = (t.div_euclid(86_400_000), t.rem_euclid(86_400_000));
+    let (y, m, d) = civil(days);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z", rem / 3_600_000, rem / 60_000 % 60, rem / 1000 % 60, rem % 1000)
+}
+/// `Date.parse` for ISO dates and date-times (no zone: UTC here); None when it isn't one.
+pub fn parse_iso(s: &str) -> Option<f64> {
+    let s = s.trim().trim_end_matches('Z');
+    let (date, time) = s.split_once('T').or_else(|| s.split_once(' ')).unwrap_or((s, ""));
+    let mut d = date.split('-');
+    let (y, m, dd): (i64, u32, u32) = (d.next()?.parse().ok()?, d.next().unwrap_or("1").parse().ok()?, d.next().unwrap_or("1").parse().ok()?);
+    if d.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&dd) { return None; }
+    let mut secs = 0.0;
+    if !time.is_empty() {
+        let mut p = time.split(':');
+        let h: f64 = p.next()?.parse().ok()?;
+        let mi: f64 = p.next().unwrap_or("0").parse().ok()?;
+        let se: f64 = p.next().unwrap_or("0").parse().ok()?;
+        secs = h * 3600.0 + mi * 60.0 + se;
+    }
+    Some(days_from_civil(y, m, dd) as f64 * 86400.0 * 1000.0 + secs * 1000.0)
+}
+
+// ---- paths ----
+/// `path.resolve`: absolute and normalized (no symlinks followed).
+pub fn resolve(p: &str) -> PathBuf {
+    let p = Path::new(p);
+    let abs = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(p) };
+    let mut out = PathBuf::new();
+    for c in abs.components() {
+        match c { Component::ParentDir => { out.pop(); } Component::CurDir => {} c => out.push(c.as_os_str()) }
+    }
+    out
+}
+pub fn basename(p: &Path) -> String { p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() }
+pub fn stem(p: &Path) -> String { p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() }
+pub fn uuid() -> String {
+    let mut b = [0u8; 16];
+    getrandom::getrandom(&mut b).expect("random");
+    b[6] = b[6] & 0x0f | 0x40;
+    b[8] = b[8] & 0x3f | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+pub fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
+pub fn sha256_hex(b: &[u8]) -> String { use sha2::{Digest, Sha256}; hex(&Sha256::digest(b)) }
+
+/// JavaScript's `Number(text)`: trimmed, "" is 0, 0x/0o/0b prefixes, else a decimal; NaN when it isn't a number.
+pub fn js_number(t: &str) -> f64 {
+    let t = t.trim();
+    if t.is_empty() { return 0.0; }
+    let radix = |p: &str, r: u32| t.strip_prefix(p).or_else(|| t.strip_prefix(&p.to_uppercase())).map(|d| if d.is_empty() { f64::NAN } else { u64::from_str_radix(d, r).map_or(f64::NAN, |v| v as f64) });
+    if let Some(v) = radix("0x", 16).or_else(|| radix("0o", 8)).or_else(|| radix("0b", 2)) { return v; }
+    if t == "Infinity" || t == "+Infinity" { return f64::INFINITY; }
+    if t == "-Infinity" { return f64::NEG_INFINITY; }
+    let ok = t.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-'));
+    if !ok { return f64::NAN; }
+    t.parse::<f64>().unwrap_or(f64::NAN)
+}
+/// togeda.ts `num(v, what)`: a finite number or "what: a number, not "v"".
+pub fn num_of(v: &str, what: &str) -> anyhow::Result<f64> {
+    let n = js_number(v);
+    if n.is_finite() { Ok(n) } else { anyhow::bail!("{what}: a number, not \"{v}\"") }
+}

@@ -1,0 +1,4 @@
+{
+  global: togeda_engine_*;
+  local: *;
+};
