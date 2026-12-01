@@ -4,6 +4,7 @@
 //! collaborator's edit of the same slot meet in one map. Every function is one commit unless it takes `commit`.
 use super::*;
 use crate::read::read_fx;
+use std::collections::BTreeMap;
 
 /// What a new slot is (the plug-in's id from the app's scan, and how it shows).
 #[derive(Clone, Debug, Default)]
@@ -243,6 +244,32 @@ impl Editor {
         m.insert(&k, lnum(v)).unwrap();
         if getstr(&m, "by").as_deref() != Some(self.user.as_str()) { m.insert("by", self.user.as_str()).unwrap(); }
         if commit { self.commit(); } else { self.touch(); }
+    }
+    /// A plug-in's settings as its own window left them (model.ts `setFxStateHash`): `hash` is the settings' sha256
+    /// (the bytes live in the file's `plugins/<sha256>`; None for a kit, which keeps Togeda's own state), `info` the
+    /// parameters' names and shown values, `params` the kept `p:` values that moved (the caller decides which; lanes
+    /// stay). One commit; false when the slot is gone, protected or belongs to another plug-in, or nothing differs.
+    pub fn set_fx_state(&mut self, track: &str, key: &str, plugin: &str, hash: Option<&str>, info: &Value, params: &BTreeMap<String, f64>) -> bool {
+        if self.shut(track) { return false; }
+        let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return false };
+        if getstr(&m, "plugin").as_deref() != Some(plugin) { return false; }
+        let mut changed = false;
+        if let Some(h) = hash {
+            if getstr(&m, "sh").as_deref() != Some(h) { m.insert("sh", h).unwrap(); changed = true; }
+            if m.get("state").is_some() && getv(&m, "state") != Some(LoroValue::Null) { m.insert("state", LoroValue::Null).unwrap(); changed = true; }
+        }
+        if !info.is_null() && getv(&m, "info").map(|v| serde_json::to_value(&v).unwrap_or(Value::Null)).as_ref() != Some(info) { m.insert("info", lv(info)).unwrap(); changed = true; }
+        for (id, v) in params {
+            let k = format!("p:{id}");
+            let was = match getv(&m, &k) { Some(LoroValue::Double(x)) => x, Some(LoroValue::I64(x)) => x as f64, _ => f64::NAN };
+            if was.is_nan() || (was - v).abs() < 1e-6 { continue; } // only values kept already follow the plug-in
+            m.insert(&k, lnum(*v)).unwrap();
+            changed = true;
+        }
+        if !changed { return false; }
+        if getstr(&m, "by").as_deref() != Some(self.user.as_str()) { m.insert("by", self.user.as_str()).unwrap(); }
+        self.commit();
+        true
     }
     /// A macro's value, 0..1 (the caller moves the mapped parameters). `commit` false while a drag goes on.
     pub fn set_macro(&mut self, track: &str, rack: &str, n: i64, v: f64, commit: bool) {

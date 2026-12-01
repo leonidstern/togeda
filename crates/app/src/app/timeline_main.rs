@@ -9,11 +9,19 @@ impl Timeline {
     /// The arrangement's height under the ruler (0 before the first paint).
     pub(super) fn avail_h(&self) -> f32 { (self.area.get().3 - self.view.top()).max(0.0) }
     /// Main's top in the arrangement area, under the ruler.
-    pub(super) fn main_top(&self) -> f32 { rows::main_top(self.data.rows.total(), self.view.y_px, self.avail_h(), self.data.rows.main_h()) }
-    /// Whether a canvas y is on Main's row.
+    pub(super) fn main_top(&self) -> f32 { rows::main_top(self.data.rows.total(), self.view.y_px, self.avail_h(), self.data.rows.main_block_h()) }
+    /// Whether a canvas y is on Main's block: its row or one of its own automation rows.
     pub(super) fn in_main(&self, y: f32) -> bool {
-        y >= self.view.top() && rows::over_main(y - self.view.top(), self.data.rows.total(), self.view.y_px, self.avail_h(), self.data.rows.main_h())
+        y >= self.view.top() && rows::over_main(y - self.view.top(), self.data.rows.total(), self.view.y_px, self.avail_h(), self.data.rows.main_block_h())
     }
+    /// Main's row for the lanes (`lanes::Env::main`): its top under the ruler and its height; None before the first paint.
+    pub(super) fn main_span(&self) -> Option<(f32, f32)> { (self.avail_h() > 0.0).then(|| (self.main_top(), self.data.rows.main_h())) }
+    /// The node Main's lanes are written under (its track id in the project).
+    pub(super) fn main_node(&self, cx: &App) -> Option<String> {
+        self.doc.as_ref().and_then(|d| lanes::ops::main_node(&d.read(cx).song).map(str::to_string))
+    }
+    /// Whether a canvas y is on Main's row itself (its header and knob), not on one of its own automation rows.
+    pub(super) fn on_main_row(&self, y: f32) -> bool { y < self.main_top() + self.view.top() + self.data.rows.main_h() }
     /// A press on Main's row (canvas x, y): its volume knob starts a drag, a double-click resets it to 0 dB. True when
     /// the press was on the knob; the rest of the row does nothing.
     pub(super) fn main_down(&mut self, x: f32, y: f32, dbl: bool, cx: &mut Context<Self>) -> bool {
@@ -31,7 +39,12 @@ impl Timeline {
         x >= vol.0 && x < vol.0 + vol.2 + 40.0 && y >= vol.1 && y < vol.1 + vol.3
     }
     /// The info bar's words for the pointer on Main's row.
-    pub(super) fn main_words(&self, x: f32, y: f32, cx: &App) -> String {
+    pub(super) fn main_words(&self, x: f32, y: f32, song: &project::Song, cx: &App) -> String {
+        let (ox, oy, _, _) = self.area.get();
+        let env = lanes::Env { tl: &self.data.project, song, geo: self.geo(), header_w: self.view.lanes_x(), ruler_h: self.view.top(), origin: (ox, oy), main: self.main_span() };
+        if x >= HEADER_W {
+            if let Some(w) = self.lanes.read(cx).words(&env, x, y) { return w; }
+        }
         if let Some(w) = self.main_insert_words(x, y, cx).filter(|_| x < HEADER_W) {
             w
         } else if x < HEADER_W && Self::on_main_knob(self.main_top() + self.view.top(), x, y) {

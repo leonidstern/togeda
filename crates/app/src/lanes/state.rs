@@ -5,7 +5,7 @@
 //! A press on a point picks it up (Shift adds to the pick; Option-click or a double-click deletes it); on the line, a click
 //! adds a point and a drag moves that stretch of the line up or down; in free lane space a click adds a point at that
 //! height and a drag places it where it is let go. The name bar and edges of a clip under the line stay the clip's.
-use super::geo::{hit, in_rect, own_buttons, picker_rect, Geo, LaneHit, OwnBtn};
+use super::geo::{hit, in_rect, own_buttons, picker_rect, Geo, LaneHit, OwnBtn, MAIN};
 use super::ops::{self, commit, commit_read};
 use super::record::AutoMode;
 use crate::mixer::Mix;
@@ -35,6 +35,9 @@ pub struct Env<'a> {
     pub ruler_h: f32,
     /// The canvas's top-left in the window (a menu opens in window coordinates).
     pub origin: (f32, f32),
+    /// Main's row: its top under the arrangement's top and its height (None before the first paint). Main sits outside
+    /// `geo.rows`' tracks; its own automation rows follow it (`Rows::auto_h` each).
+    pub main: Option<(f32, f32)>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -96,9 +99,11 @@ impl Lanes {
     }
     /// The lanes in their own rows under a track, top to bottom.
     pub fn own_of(&self, node: &str) -> &[String] { self.own.get(node).map_or(&[], |v| v) }
-    /// How many own rows each track has (what `Rows` lays out): none while automation is hidden.
-    pub fn own_counts(&self, tl: &Project) -> Vec<usize> {
-        tl.tracks.iter().map(|t| if self.show { self.own_of(&t.id).len() } else { 0 }).collect()
+    /// How many own rows each track has (what `Rows` lays out), then Main's (`main`: its lane node) last: none while
+    /// automation is hidden.
+    pub fn own_counts(&self, tl: &Project, main: Option<&str>) -> Vec<usize> {
+        let n = |id: &str| if self.show { self.own_of(id).len() } else { 0 };
+        tl.tracks.iter().map(|t| n(&t.id)).chain(std::iter::once(main.map_or(0, n))).collect()
     }
     /// Shows `target` in its own row under the track, or takes the row away (the points stay). The lane over the clips can't.
     pub fn set_own(&mut self, node: &str, target: &str, on: bool) {
@@ -123,6 +128,7 @@ impl Lanes {
     /// The lane under arrangement-relative `ay`: the track's own row shows its first lane, an own row its lane.
     fn under(&self, env: &Env, ay: f32) -> Option<Under> {
         if ay < 0.0 { return None; }
+        if let Some(u) = self.under_main(env, ay) { return u; }
         let (ti, own) = match env.geo.rows.at(ay + env.geo.y_px)? { Slot::Track(t) => (t, None), Slot::Auto(t, k) => (t, Some(k)), Slot::Lane(..) => return None };
         let node = env.tl.tracks.get(ti)?.id.clone();
         let (target, geo) = match own {
@@ -130,6 +136,33 @@ impl Lanes {
             Some(k) => (self.own_of(&node).get(k)?.clone(), env.geo.own(ti, k)),
         };
         Some(Under { ti, node, target, own, geo })
+    }
+    /// Main's block (its row, then its own rows) when `ay` is on it: Some(its lane, if it has one there).
+    fn under_main(&self, env: &Env, ay: f32) -> Option<Option<Under>> {
+        let (top, h) = env.main?;
+        let node = ops::main_node(env.song)?;
+        let (auto_h, n) = (env.geo.rows.auto_h(), if self.show { self.own_of(node).len() } else { 0 });
+        if ay < top || ay >= top + h + n as f32 * auto_h { return None; }
+        let own = (ay >= top + h).then(|| (((ay - top - h) / auto_h) as usize).min(n.saturating_sub(1)));
+        Some(self.lane_in(env, node, own))
+    }
+    /// Main's lane in its row (`own` None: the one over its row) or in own row `k`.
+    fn lane_in(&self, env: &Env, node: &str, own: Option<usize>) -> Option<Under> {
+        let (top, h) = env.main?;
+        let (target, geo) = match own {
+            None => (self.shown(env.song, node), env.geo.main_row(top, h)),
+            Some(k) => (self.own_of(node).get(k)?.clone(), env.geo.main_row(top + h + k as f32 * env.geo.rows.auto_h(), env.geo.rows.auto_h())),
+        };
+        Some(Under { ti: MAIN, node: node.to_string(), target, own, geo })
+    }
+    /// The geometry of a lane's row (a held drag follows the view).
+    fn geo_of(env: &Env, ti: usize, own: Option<usize>) -> Geo {
+        match (ti == MAIN, own, env.main) {
+            (true, None, Some((top, h))) => env.geo.main_row(top, h),
+            (true, Some(k), Some((top, h))) => env.geo.main_row(top + h + k as f32 * env.geo.rows.auto_h(), env.geo.rows.auto_h()),
+            (false, Some(k), _) => env.geo.own(ti, k),
+            _ => env.geo.clone(),
+        }
     }
     fn rel(env: &Env, x: f32, y: f32) -> (f32, f32) { (x - env.header_w, y - env.ruler_h) }
 
@@ -155,7 +188,7 @@ impl Lanes {
         let Some(Under { ti, node, target, own, geo: g }) = self.under(env, ay) else { return (false, None) };
         let pts = ops::points(env.song, &node, &target);
         let st = ops::static_value(env.song, &node, &target);
-        let clip = if own.is_some() { None } else { crate::edit::hit(env.tl, ax, ay, g.x_beats, g.y_px, g.ppb, &g.rows) };
+        let clip = if own.is_some() || ti == MAIN { None } else { crate::edit::hit(env.tl, ax, ay, g.x_beats, g.y_px, g.ppb, &g.rows) };
         let drag = |kind: Kind, grab_tick: f64| Drag { node: node.clone(), target: target.clone(), ti, own, kind, start: (ax, ay), cur: (ax, ay), moved: false, mods: m, grab_tick, geo: g.clone() };
         match hit(&g, ti, pts, &target, st, ax, ay) {
             LaneHit::Point(id) => {
@@ -193,7 +226,7 @@ impl Lanes {
         if let Some(d) = self.drag.as_mut() {
             d.cur = (ax, ay);
             d.mods = Mods { shift: m.shift, alt: d.mods.alt, cmd: m.cmd };
-            d.geo = match d.own { Some(k) => env.geo.own(d.ti, k), None => env.geo.clone() };
+            d.geo = Self::geo_of(env, d.ti, d.own);
             d.moved |= (ax - d.start.0).abs() > DRAG_PX || (ay - d.start.1).abs() > DRAG_PX;
             return true;
         }
@@ -275,6 +308,31 @@ impl Lanes {
     /// True when it was on one of them.
     pub fn header_down(&mut self, env: &Env, doc: &Entity<Doc>, x: f32, y: f32, cx: &mut Context<Self>) -> bool {
         if !self.show { return false; }
+        if let Some((top, h)) = env.main {
+            if let Some(node) = ops::main_node(env.song) {
+                let (ay, auto_h, n) = (y - env.ruler_h, env.geo.rows.auto_h(), self.own_of(node).len());
+                if ay >= top && ay < top + h + n as f32 * auto_h {
+                    if ay < top + h {
+                        let r = picker_rect(0.0, top + env.ruler_h);
+                        if !in_rect(r, x, y) { return false; }
+                        self.menu = Some(MenuAt { track: node.to_string(), at: (env.origin.0 + r.0, env.origin.1 + r.1 + r.3 + 2.0), w: r.2 });
+                        cx.notify();
+                        return true;
+                    }
+                    let k = (((ay - top - h) / auto_h) as usize).min(n.saturating_sub(1));
+                    let Some(target) = self.own_of(node).get(k).cloned() else { return false };
+                    let rt = top + h + k as f32 * auto_h + env.ruler_h;
+                    let Some((b, _)) = own_buttons(0.0, rt).into_iter().find(|(_, r)| in_rect(*r, x, y)) else { return false };
+                    match b {
+                        OwnBtn::Read => commit_read(doc, node, &target, true, cx),
+                        OwnBtn::Off => commit_read(doc, node, &target, false, cx),
+                        OwnBtn::Hide => self.set_own(node, &target, false),
+                    }
+                    cx.notify();
+                    return true;
+                }
+            }
+        }
         let Some(slot) = env.geo.rows.at(y - env.ruler_h + env.geo.y_px) else { return false };
         match slot {
             Slot::Track(ti) if ti < env.tl.tracks.len() => {
@@ -330,8 +388,12 @@ impl Lanes {
     pub fn frame(&self, env: &Env, rows: std::ops::Range<usize>) -> Frame {
         if !self.show { return Frame::default(); }
         let mut out = vec![];
-        for ti in rows.start..rows.end.min(env.tl.tracks.len()) {
-            let Some((node, first)) = self.lane_of(env, ti) else { continue };
+        // Main's lanes last (its block sits under the tracks), then the tracks in view.
+        let main_node = env.main.and(ops::main_node(env.song)).map(str::to_string);
+        let nodes = rows.start..rows.end.min(env.tl.tracks.len());
+        let todo = nodes.map(|ti| (ti, self.lane_of(env, ti))).chain(main_node.map(|n| { let t = self.shown(env.song, &n); (MAIN, Some((n, t))) }));
+        for (ti, lane) in todo {
+            let Some((node, first)) = lane else { continue };
             let own = self.own_of(&node);
             let lanes = std::iter::once((None, first)).chain(own.iter().enumerate().map(|(k, t)| (Some(k), t.clone())));
             for (k, target) in lanes {
@@ -348,7 +410,7 @@ impl Lanes {
             });
             }
         }
-        Frame { show: true, rows: out }
+        Frame { show: true, rows: out, main: env.main, auto_h: env.geo.rows.auto_h() }
     }
     /// A lane's name for a header: "Volume", "Pan", or a plug-in's name and parameter.
     fn label_of(&self, song: &Song, node: &str, target: &str) -> String {
@@ -374,6 +436,7 @@ impl Lanes {
             let checked = match m { None => !read, Some(m) => read && m == mode };
             items.push(MenuItem::new(label, move |_: &mut Window, cx: &mut App| {
                 mix.update(cx, |x, cx| x.set_auto_mode(&node, m.unwrap_or_default(), cx));
+                crate::mixer::flush_auto(&mix, &doc, cx);
                 let on = m.is_some();
                 if on != ops::reads(&doc.read(cx).song, &node, &t) { commit_read(&doc, &node, &t, on, cx); }
             }).checked(checked));
