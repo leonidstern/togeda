@@ -2,7 +2,7 @@
 //! The pane shows the whole clip, left edge to right edge, and a warped clip's markers as small handles with a line
 //! down: double-click the waveform adds one where it plays now, drag a marker to move where that source frame plays
 //! (the audio stretches around it), drag the waveform between markers to move the nearest one, Delete or a
-//! double-click on a marker removes it; the right-click menu deletes one or clears them all. A drag snaps to the grid
+//! double-click on a marker removes it; a new marker snaps to a detected hit (faint ticks) within 8 px; the right-click menu deletes one or clears them all. A drag snaps to the grid
 //! (Shift: free). Each gesture is one named Undo step through `Editor::set_warp_markers`. The
 //! geometry and the next marker lists are `editor_core::warp_view`; this file wires the mouse and paints.
 use super::state::Doc;
@@ -17,7 +17,7 @@ use project::edit::is_warped;
 use project::tempo::{WarpMap, WarpMarker};
 use project::types::Clip;
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -45,6 +45,10 @@ pub struct WavePane {
     base: Option<Vec<WarpMarker>>,
     /// The pointer is over a marker's handle (resize cursor).
     over: bool,
+    /// The app, which finds each file's hits (source frames), once per file.
+    live: Option<crate::panels::audio::LiveOf>,
+    hits: HashMap<String, Arc<Vec<f64>>>,
+    asked: HashSet<String>,
 }
 
 /// What a gesture needs of the clip, read once.
@@ -52,12 +56,29 @@ struct Ctx { clip: Arc<Clip>, rate: f64, bpm: f64, src: f64 }
 
 impl WavePane {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&doc, |_, _, cx| cx.notify()).detach();
-        WavePane { doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false }
+        cx.observe(&doc, |this, _, cx| { this.want_hits(cx); cx.notify(); }).detach();
+        WavePane { doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new() }
     }
+    pub fn set_live(&mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) { self.live = Some(live); self.want_hits(cx); }
+    /// Asks the app for the shown warped clip's hits once (never blocks; no hits yet draws and snaps as before).
+    fn want_hits(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = self.ctx(cx) else { return };
+        let Some(blob) = c.clip.blob.clone() else { return };
+        if !is_warped(&c.clip) || self.asked.contains(&blob) { return; }
+        let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else { return };
+        self.asked.insert(blob.clone());
+        cx.spawn(async move |this, cx| {
+            let found = live.analysis(vec![blob.clone()]).await;
+            let _ = this.update(cx, |t, cx| match found {
+                Ok(f) => { if let Some(a) = f.get(&blob) { t.hits.insert(blob, Arc::new(a.0.clone())); cx.notify(); } }
+                Err(_) => { t.asked.remove(&blob); }
+            });
+        }).detach();
+    }
+    fn hits_of(&self, clip: &Clip) -> Arc<Vec<f64>> { clip.blob.as_ref().and_then(|b| self.hits.get(b)).cloned().unwrap_or_default() }
     pub fn set_peaks(&mut self, peaks: Arc<Mutex<HashMap<String, project::Peaks>>>) { self.peaks = peaks; }
     pub fn set_clip(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        if self.clip != id { self.clip = id; self.picked = None; self.drag = None; self.draft = None; cx.notify(); }
+        if self.clip != id { self.clip = id; self.picked = None; self.drag = None; self.draft = None; self.want_hits(cx); cx.notify(); }
     }
 
     fn ctx(&self, cx: &gpui::App) -> Option<Ctx> {
@@ -102,7 +123,7 @@ impl WavePane {
                 self.base = Some(c.clip.wm.clone());
             }
         } else if ev.click_count >= 2 {
-            let f = g.frame_at(&map, x);
+            let f = wv::snap_to_hit(&self.hits_of(&c.clip), &g, &map, &c.clip.span, x);
             if let Some(next) = wv::added(&c.clip.wm, &map, &c.clip.span, f, c.src) {
                 self.picked = Some(f.round());
                 self.write("Add Warp Marker", &id, next, c.src, cx);
@@ -172,7 +193,7 @@ impl WavePane {
         };
         let first = match wv::hit_marker(&xs, x) {
             Some(i) => MenuItem::new("Delete Warp Marker", run("Delete Warp Marker", wv::removed(&c.clip.wm, i))),
-            None => match wv::added(&c.clip.wm, &map, &c.clip.span, g.frame_at(&map, x), c.src) {
+            None => match wv::added(&c.clip.wm, &map, &c.clip.span, wv::snap_to_hit(&self.hits_of(&c.clip), &g, &map, &c.clip.span, x), c.src) {
                 Some(next) => MenuItem::new("Add Warp Marker", run("Add Warp Marker", next)),
                 None => MenuItem::new("Add Warp Marker", |_, _| {}).disabled(true),
             },
@@ -214,6 +235,7 @@ struct Frame {
     bpm: f64,
     warped: bool,
     peaks: Arc<Mutex<HashMap<String, project::Peaks>>>,
+    hits: Arc<Vec<f64>>,
 }
 
 fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) {
@@ -259,6 +281,11 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
         toggle::text(window, cx, "Warp the clip to add markers.", ox + 8.0, oy + h - 22.0, theme::T_XS, theme::c(theme::FG_3), TextAlign::Left, false);
         return;
     }
+    // Detected hits, faint ticks along the top (the web's grey ticks): where a double-click snaps a new marker.
+    for &hf in f.hits.iter().filter(|h| **h >= f.clip.span.o && **h < f.clip.span.o + f.clip.span.n) {
+        let x = g.x_of_frame(&map, hf).round();
+        if (0.0..w).contains(&x) { quad(window, x, 0.0, 1.0, h, theme::c(theme::FILL_2)); }
+    }
     // Markers: a line down and a small handle on top, the yellow of problems and warnings, bright when picked.
     for m in &f.wm {
         let x = g.x_of_frame(&map, m.f).round();
@@ -283,9 +310,10 @@ impl Render for WavePane {
             .border_color(theme::c(theme::FILL_2));
         let Some(c) = self.ctx(cx) else { return base.into_any_element() };
         let warped = is_warped(&c.clip);
+        let hits = self.hits_of(&c.clip);
         let frame = Frame {
             wm: self.draft.clone().unwrap_or_else(|| c.clip.wm.clone()),
-            clip: c.clip, picked: self.picked, rate: c.rate, bpm: c.bpm, warped, peaks: self.peaks.clone(),
+            clip: c.clip, picked: self.picked, rate: c.rate, bpm: c.bpm, warped, peaks: self.peaks.clone(), hits,
         };
         let placed = self.placed.clone();
         base
