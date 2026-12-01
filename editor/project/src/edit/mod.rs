@@ -19,6 +19,7 @@ pub mod script;
 mod tracks;
 mod session;
 mod view;
+mod cut;
 
 use crate::read::{read_song, Inputs};
 use crate::tempo::{TempoMap, WarpMap, PPQ};

@@ -14,7 +14,7 @@
 //     side effects (a backup in Backups/Agents, no lock files left).
 // It prints PASS or FAIL per step and a table per command; exit code 1 when anything fails.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, readFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -168,12 +168,32 @@ const script = [
   S("split", ["split", "{P}", "#{bass}", "--at", "20"], { write: true }),
   S("split", ["split", "{P}", "#{kick3}"], { write: true }),
   S("split", ["split", "{P}", "#{kick3}", "--at", "3.2", "--hits"], { write: true }),
+  S("split", ["split", "{P}", "#{kick1}", "--at", "1.2,1.3"], { write: true }),
+  S("split", ["split", "{P}", "Sub Bass", "--every", "beat", "--from", "1", "--to", "3"], { write: true }),
+  S("split", ["split", "{P}", "pad", "--every", "1/8"], { write: true }),
+  S("split", ["split", "{P}", "#{kick2}", "--every", "nope"], { write: true }),
+  S("split", ["split", "{P}", "#{snare}", "--at", "2.2,2.3"], { write: true }),
+  S("split", ["split", "{P}", "#{keys}", "--at", "2.2,2.3"], { write: true }),
+  S("split", ["split", "{P}", "#{kick2}", "--at", "3.2", "--from", "5", "--to", "2"], { write: true }),
+  S("split", ["split", "{P}", "#{kick2}", "--every", "bar", "--from", "3"], { write: true }),
+  S("split", ["split", "{P}", "#{kick2}", "--every", "1/16t", "--json"], { write: true }),
   S("trim", ["trim", "{P}", "#{pad}", "--start", "4.4"], { write: true }),
   S("trim", ["trim", "{P}", "#{snare}", "--end", "2.2"], { write: true }),
   S("trim", ["trim", "{P}", "#{kick2}", "--slip", "12.5"], { write: true }),
   S("trim", ["trim", "{P}", "#{bassR}", "--start", "3", "--end", "4"], { write: true }),
   S("trim", ["trim", "{P}", "#{kick2}"], { write: true }),
   S("trim", ["trim", "{P}", "#{pad}", "--start", "99"], { write: true }),
+  S("fade", ["fade", "{P}", "#{kick1}", "--in", "0.05", "--out", "0.1", "--shape", "eqp"], { write: true }),
+  S("fade", ["fade", "{P}", "kick", "--in", "0.01", "--in-shape", "fast", "--out-shape", "slow"], { write: true }),
+  S("fade", ["fade", "{P}", "#{kick1}", "--shape", "bad"], { write: true }),
+  S("fade", ["fade", "{P}", "#{kick1}"], { write: true }),
+  S("fade", ["fade", "{P}"], { write: true }),
+  S("fade", ["fade", "{P}", "kick", "--xf", "20"], { write: true }),
+  S("fade", ["fade", "{P}", "Sub Bass", "--xf", "20", "--place", "center", "--link", "lin"], { write: true }),
+  S("fade", ["fade", "{P}", "#{bassR}", "--xf", "30", "--in", "0.5", "--out", "9999"], { write: true }),
+  S("fade", ["fade", "{P}", "#{bassR}", "--xf", "x"], { write: true }),
+  S("fade", ["fade", "{P}", "#{bassR}", "--xf", "5", "--place", "nope"], { write: true }),
+  S("fade", ["fade", "{P}", "#{pad}", "--out", "0.3", "--json"], { write: true }),
   S("delete", ["delete", "{P}", "#{copyNew}"], { write: true }),
   S("delete", ["delete", "{P}", "#{kick3}", "#{snareNew}"], { write: true }),
   // tempo and sections
@@ -247,6 +267,10 @@ const script = [
   S("reply", ["reply", "{P}", "nosuchcomment", "hi"], { write: true }),
   S("reply", ["reply", "{P}", "{comment1}"], { write: true }),
   S("comments", ["comments", "{P}", "--all"]), S("comments", ["comments", "{P}", "--json"]),
+  S("comments", ["comments", "{P}", "--csv", "{R}/c.csv"], { cmp: "c.csv" }),
+  S("comments", ["comments", "{P}", "--all", "--csv", "{R}/call.csv"], { cmp: "call.csv" }),
+  S("comments", ["comments", "{P}", "--mid", "{R}/c.mid"], { cmp: "c.mid" }),
+  S("comments", ["comments", "{P}", "--all", "--mid", "{R}/call.mid", "--json"], { cmp: "call.mid" }),
   // MIDI
   S("midi-track", ["midi-track", "{P}", "Drum Kit"], { write: true }),
   S("midi-track", ["midi-track", "{P}", "Strange", "--role", "lead", "--after", "kick"], { write: true }),
@@ -281,6 +305,10 @@ const script = [
   S("auto", ["auto", "{P}", "snare", "vol", "3=abc"], { write: true }),
   S("auto", ["auto", "{P}", "snare", "other", "3=1"], { write: true }),
   S("auto", ["auto", "{P}", "kick", "pan", "--clear", "--json"], { write: true }),
+  S("auto", ["auto", "{P}", "snare", "vol", "2=-3", "5=-6!", "9=0"], { write: true }),
+  S("auto", ["auto", "{P}", "snare", "vol", "5=-6!"], { write: true }),
+  S("auto", ["auto", "{P}", "snare", "pan", "3=0.5!", "3.2=1!", "7=-1", "8=-0.5!"], { write: true }),
+  S("auto", ["auto", "{P}", "snare", "pan", "20=0!"], { write: true }),
   S("auto", ["auto", "{P}", "nosuch"]),
   S("warp", ["warp", "{P}", "#{kick2}", "on", "--bpm", "100"], { write: true }),
   S("warp", ["warp", "{P}", "#{kick2}", "#{snare}", "on", "--mode", "beats", "--transpose", "3", "--bpm", "90", "--formants"], { write: true }),
@@ -317,12 +345,8 @@ const script = [
   S("new", ["new", "{R}/Plain", "--agent", "Codex"], { newDir: "Plain" }),
   // known gaps: the Node CLI does these, the Rust CLI says it doesn't yet (reported, not counted as failures)
   S("gaps", ["new", "{R}/Tpl", "--from", "{P}"], { gap: true }),
-  S("gaps", ["split", "{P}", "#{kick1}", "--at", "1.2,1.3"], { write: true, gap: true }),
-  S("gaps", ["split", "{P}", "#{kick1}", "--every", "beat"], { write: true, gap: true }),
   S("gaps", ["section", "{P}", "Verse", "delete"], { write: true, gap: true }),
   S("gaps", ["section", "{P}", "Intro", "duplicate"], { write: true, gap: true }),
-  S("gaps", ["comments", "{P}", "--csv", "{R}/c.csv"], { gap: true }),
-  S("gaps", ["auto", "{P}", "snare", "vol", "5=-6!"], { write: true, gap: true }),
   S("gaps", ["info", "{P}", "--alt", "Nope"], { gap: true }),
   // errors
   S("errors", ["info", "{P}/nosuch"]), S("errors", ["info", "{P}/nosuch", "--json"]), S("errors", ["frobnicate", "{P}"]), S("errors", ["info"]), S("errors", ["move", "{P}"]),
@@ -334,7 +358,9 @@ function compare(step, a, b, dirs, label) {
   const fails = [];
   if ((a.code === 0) !== (b.code === 0)) fails.push(`exit ${a.code} vs ${b.code}`);
   else if (a.code !== b.code) fails.push(`exit code ${a.code} vs ${b.code}`);
-  const [na, nb] = [norm(a.out, dirs[0]), norm(b.out, dirs[1])];
+  let [na, nb] = [norm(a.out, dirs[0]), norm(b.out, dirs[1])];
+  // `history` shows 50 lines, and Node's own 50 hold the unnamed commit `midi --loop` leaves (dropped by norm): compare what both show.
+  if (step.cmd === "history" && step.args.includes("--all")) { const [la, lb] = [na.trimEnd().split("\n"), nb.trimEnd().split("\n")], k = Math.min(la.length, lb.length); na = la.slice(0, k).join("\n"); nb = lb.slice(0, k).join("\n"); }
   if (na !== nb) fails.push(`stdout differs:\n--- node\n${na}\n--- rust\n${nb}`);
   if (a.code !== 0 && !step.args.includes("--json")) {
     const [ea, eb] = [norm(a.err.trim(), dirs[0]), norm(b.err.trim(), dirs[1])];
@@ -379,6 +405,7 @@ for (const [i, step] of script.entries()) {
       const node = new Set(ra.out.split("\n")), missing = rb.out.split("\n").filter((l) => l && !node.has(l) && !l.startsWith("togeda color "));
       if (missing.length) fails.push(`lines the Node help doesn't have:\n${missing.join("\n")}`);
     } else fails.push(...compare(step, ra, rb, [dirsOf(A), dirsOf(B)]));
+    if (step.cmp) { const [fa, fb] = [join(A.root, step.cmp), join(B.root, step.cmp)]; if (!existsSync(fa) || !existsSync(fb)) fails.push(`file ${step.cmp}: ${existsSync(fa)} / ${existsSync(fb)}`); else if (Buffer.compare(readFileSync(fa), readFileSync(fb))) fails.push(`file ${step.cmp} differs`); }
     for (const [k, re] of Object.entries(step.cap ?? {})) { const ma = re.exec(ra.out), mb = re.exec(rb.out); if (ma) A.vars[k] = ma[1]; if (mb) B.vars[k] = mb[1]; }
   }
   if (step.newDir && ra.code === 0 && rb.code === 0) {

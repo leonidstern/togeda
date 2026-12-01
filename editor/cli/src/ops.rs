@@ -53,7 +53,7 @@ pub const OPS: &[Op] = &[
     Op { name: "color", usage: "color <project> <track> <0-11>", write: true, help: "a track's color by index (Rust CLI only: the Node CLI has no color command)", run: color },
 ];
 
-pub fn find_op(name: &str) -> Option<&'static Op> { OPS.iter().chain(crate::ops2::OPS2.iter()).find(|o| o.name == name) }
+pub fn find_op(name: &str) -> Option<&'static Op> { OPS.iter().chain(crate::ops2::OPS2.iter()).chain(crate::ops3::OPS3.iter()).find(|o| o.name == name) }
 
 fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 fn tick_of(o: &Open, s: &str) -> Result<f64> { tick(&song(o), s) }
@@ -91,8 +91,14 @@ fn version(o: &mut Open, a: &Args) -> Result<Out> {
 
 fn comments(o: &mut Open, a: &Args) -> Result<Out> {
     o.read_only = true;
-    if a.has("frames") || a.has("csv") || a.has("mid") { bail!("comments --csv, --mid and --frames aren't ported to the Rust CLI yet (togeda comments reads the list)"); }
+    if a.has("frames") { bail!("comments --frames needs the picture's frames (a Mac feature, not ported to the Rust CLI yet)"); }
     let s = song(o);
+    if let Some(to) = a.str("csv").or_else(|| a.str("mid")) {
+        let (bytes, n) = crate::export::export_comments(&s, o.ed.comments.as_ref(), a.has("mid"), a.has("all"))?;
+        let file = resolve(&to);
+        fs::write(&file, bytes)?;
+        return t(format!("{} → {}", if n == 1 { "1 comment".to_string() } else { format!("{n} comments") }, file.display()));
+    }
     Ok(Out::Json(list_comments(&s, o.ed.comments.as_ref(), a.has("all"), a.str("for").as_deref())))
 }
 
@@ -305,7 +311,7 @@ fn split(o: &mut Open, a: &Args) -> Result<Out> {
         let new = o.ed.split(&ids, tk);
         return t(format!("new clips: {}", new.iter().map(|i| format!("#{i}")).collect::<Vec<_>>().join(" ")));
     }
-    bail!("split: several bars, --from/--to, --hits and --every aren't ported to the Rust CLI yet (one --at <bar> splits)")
+    crate::ops3::split_cut(o, a)
 }
 
 fn trim(o: &mut Open, a: &Args) -> Result<Out> {

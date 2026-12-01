@@ -64,7 +64,7 @@ impl Editor {
     }
 
     /// A copy or a cut piece keeps how the clip sounds: gain, fades, warp and its markers.
-    fn copy_sound(&mut self, id: &str, src: &Clip, with_fades: bool) {
+    pub(crate) fn copy_sound(&mut self, id: &str, src: &Clip, with_fades: bool) {
         let Some(m) = self.clip(id) else { return };
         m.insert("gainDb", lnum(src.gain_db)).unwrap();
         if !src.gp.is_empty() { m.insert("gp", llist(src.gp.iter().map(|(a, b)| llist(vec![lnum(*a), lnum(*b)])).collect())).unwrap(); }

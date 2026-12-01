@@ -2,10 +2,12 @@
 //! Same words, flags and `--json` shapes as web/scripts/headless/togeda.ts; see README.md for what is not ported.
 mod args;
 mod comments;
+mod export;
 mod hist;
 mod json;
 mod ops;
 mod ops2;
+mod ops3;
 mod project;
 mod util;
 mod view;
@@ -54,7 +56,7 @@ const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [-
 
 fn help_lines() -> Vec<String> {
     let mut l = vec![NEW_LINE.to_string()];
-    l.extend(OPS.iter().chain(ops2::OPS2.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
+    l.extend(OPS.iter().chain(ops2::OPS2.iter()).chain(ops3::OPS3.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
     l.push("togeda color <project> <track> <0-11>   a track's color by index (Rust CLI only)".into());
     l.extend([
         String::new(),
