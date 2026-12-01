@@ -1117,7 +1117,10 @@ follow, add one line here in the same PR.
 - Clip trim (Leo 2026-12-01, "do it" on recs 1, 2, 3, 6 of the clip trim page, "what clip features can be
   removed now with more agentic flow?"): Find Loop… left the app (agents: `togeda loop`), Remove Gaps… and
   Quantize Clip Starts to Grid are gone; every other clip feature stays (Pro Tools/Logic users do them by hand).
-  Not taken: Combine into Kit agent only (4), Clip FX without versions (5).
+  Not taken: Combine into Kit agent only (4), Clip FX without versions (5). Round 2 (Leo 2026-12-01, "do it" on
+  recs 7, 8, 11): DAWproject export is agents' only (`togeda export --dawproject`; import stays) and the piano
+  roll's Notes tab has no Repeats or Plays (`togeda notes` writes `op`; the roll still draws them); the rest of
+  Export stays. Not taken: dropping Tail "2 s" (9), M4A copy agent only (10).
 - Sample cutting (Leo 2026-11-30, "do recs" on the sample cutting page): Separate
   Clip › At Transients / On Grid (clip and range menus, Edit menu; cuts just
   before each hit, `PRE_HIT`, nothing moves), hits fixed by hand in Quantize
@@ -1396,6 +1399,14 @@ auto-numbered split names, and pencil waveform repair.
 - Every Bridge-to-page message needs a Zod schema in
   `web/src/arrange/bridge/messages.ts` or the page drops it.
 - Never stretch or scan plug-ins on a real-time or main thread.
+- Real-time code is marked `DAW_NONBLOCKING` (engine/include/daw/rt.h, Leo 2026-12-01, "do recs" 1-4 on the
+  C++ features page): Clang 20+ builds with `-Wfunction-effects` flag a lock, allocation or wait inside it; a new
+  function the audio thread calls gets the mark too, and a call that is safe on purpose sits between
+  `DAW_RT_TRUSTED_BEGIN/END` with a comment why. Blocks reach plug-in chains through a ring the chain's
+  thread reads without a lock (producers share a mutex; a full ring drops a live block, a print waits; the native
+  engine's `Chain::pushBlock` allocates nothing per block, the page's `push` still does); the FFT (ours and Signalsmith's) is Accelerate's vDSP on a Mac; the
+  Bridge core builds with precompiled headers (single-arch builds). Native's link thread, disk pager and warp
+  workers wait on a bell (`shm::waitHere`) that render, Play or a new stream rings, never a bare sleep poll.
 - Performance recs 10, 11 and 14 (Leo 2026-10-29, "do recs"): Bridge lanes
   share one catch-up budget per quantum (`BridgeStreams::kCatchUp`) and a
   loop change restarts a stream only when the audio sent can't follow; a

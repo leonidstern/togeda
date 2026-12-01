@@ -38,6 +38,7 @@
 #include <utility>
 #include <vector>
 
+#include "daw/rt.h"
 #include "Chain.h"
 #include "Hardware.h"
 #include "Util.h"
@@ -125,7 +126,7 @@ public:
 
     // Audio thread: `frames` of stereo at kRate into l and r (overwritten);
     // `host`: the host clock when the first of them goes out.
-    void render(float* l, float* r, int frames, uint64_t host = 0);
+    void render(float* l, float* r, int frames, uint64_t host = 0) DAW_NONBLOCKING;  // the output's thread
     // The output's host clock ticks per second (NativeOut::hostRate). Before play.
     void setHostRate(double perSecond) { hostPerFrame_ = perSecond / kRate; }
 
@@ -226,6 +227,15 @@ private:
     std::map<int, Wire> wires_;  // by link
     std::thread linkThread_;
     std::atomic<bool> linkQuit_{false};
+    // The link thread sleeps on linkBell_ until the output's thread has written send blocks (render rings it while
+    // playing), rather than looking every millisecond: blocks reach the chains at once, and it rests while stopped.
+    std::atomic<uint32_t> linkBell_{0};
+    std::atomic<bool> linkSleeping_{false};
+    // The pager's rest between looks; a Play waiting for its first pages rings it, so its reads start at once.
+    std::atomic<uint32_t> pagerBell_{0};
+    // The live warp workers' rest: a new stream or a Play rings them.
+    std::atomic<uint32_t> warpBell_{0};
+    void ringWarp();
     std::atomic<double> bpm_{120};
     std::atomic<int> sigNum_{4}, sigDen_{4};
     // Native epochs on a chain are offset, so they never equal one the page's
@@ -261,6 +271,7 @@ private:
         int64_t start = 0, length = 0, offset = 0;
     };
     void pager();
+    void restPager(uint32_t seen, int ms);
     // Play waits (in silence, or with the old place playing) until the pages of
     // the first kCueFrames are in, kCueMs at most, as the page's engine.cue().
     static constexpr int64_t kCueFrames = daw::kPageFrames;
@@ -332,6 +343,9 @@ private:
     };
     std::atomic<Song*> pending_{nullptr};
     Song* current_ = nullptr;  // audio thread
+    // What plays before the first song: made with the engine, not on the audio thread's first block (a function's
+    // static would be, under a guard; the real-time check found it, C++ upgrades pick 1).
+    const daw::Snapshot empty_{};
     Song* replaced_ = nullptr;  // audio thread: the song before the last edit, retired after one more block
     static constexpr int kRetired = 16;
     std::atomic<Song*> retired_[kRetired] = {};

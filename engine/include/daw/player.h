@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "daw/rt.h"
+
 namespace daw {
 
 class WarpStreams;
@@ -261,11 +263,11 @@ struct Transport {
 // Controller changes come with them, after a frame's note offs and before its note ons. With chase (playback
 // jumped to pos), first each controller's value at pos: its last change before pos, else its first.
 // and a note on for each note sounding at pos (started before, ends after): long notes play from the middle.
-int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out, int max, bool chase = false);
+int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out, int max, bool chase = false) DAW_NONBLOCKING;
 // The pitches of track t's instrument notes that started before pos and end at pos or later (their note off
 // not sent yet), a bit each in bits[2]: what an instrument should still hold there (BridgeStreams lets go of
 // the rest after an edit).
-void soundingPitches(const Snapshot& s, int t, int64_t pos, uint64_t bits[2]);
+void soundingPitches(const Snapshot& s, int t, int64_t pos, uint64_t bits[2]) DAW_NONBLOCKING;
 
 class Player {
 public:
@@ -294,12 +296,12 @@ public:
     void process(const Snapshot& s, Transport& t, float* outL, float* outR, int frames,
                  float* trackPeaks, float& masterPeak, const float* const* ext = nullptr,
                  int tap = -1, float* tapOut = nullptr, const float* masterExt = nullptr,
-                 const float* masterPeaks = nullptr);
+                 const float* masterPeaks = nullptr) DAW_NONBLOCKING;
 
     // One track's clips, before fader and pan, for `frames` (<= kMaxBlock)
     // from `pos` with no loop.
     static void renderDry(const Snapshot& s, int track, int64_t pos, float* outL, float* outR,
-                          int frames);
+                          int frames) DAW_NONBLOCKING;
 
     // What a track's plug-ins get (ENG-110), for `frames` (<= kMaxBlock)
     // from `pos` with no loop: an audio track's clips plus every track that
@@ -308,7 +310,7 @@ public:
     // entries render dry.
     static void renderInput(const Snapshot& s, int track, int64_t pos, float* outL, float* outR, int frames,
                             RouteBuffers& rb, const float* const* ext = nullptr, TrackSmooth* sm = nullptr,
-                            const LiveControls* lv = nullptr);
+                            const LiveControls* lv = nullptr) DAW_NONBLOCKING;
 
     // What the master's plug-ins get: the mix before the master volume, as
     // process would play it, for `frames` (<= kMaxBlock) from `pos` with no
@@ -316,7 +318,7 @@ public:
     // receive the tracks' peaks, as process gives them.
     static void renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames, RouteBuffers& rb,
                           const float* const* ext = nullptr, float* trackPeaks = nullptr, TrackSmooth* sm = nullptr,
-                          const LiveControls* lv = nullptr);
+                          const LiveControls* lv = nullptr) DAW_NONBLOCKING;
     // sm (kMaxTracks, playback only): ramps fader, pan, sends and mutes from
     // what this stream played, as process does; lv: live drags (Leo
     // 2026-11-29, a fader into a plug-in on Main or a return moves smoothly).
@@ -330,7 +332,7 @@ public:
     // The transport held in silence while plug-in streams cue up after play
     // or a locate (BridgeStreams::prepare returned false): fades out what was
     // playing instead of cutting it. outL/outR are overwritten.
-    void hold(const Snapshot& s, float* outL, float* outR, int frames);
+    void hold(const Snapshot& s, float* outL, float* outR, int frames) DAW_NONBLOCKING;
 
     static constexpr int kDeclick = 128;  // frames of a transport fade (2.7 ms at 48 kHz)
 
@@ -341,7 +343,7 @@ private:
     // smoothed gains per track, and lv the live controls over s.
     static void route(const Snapshot& s, int64_t pos, int frames, const float* const* ext, int extOffset,
                       int target, RouteBuffers& rb, float* outL, float* outR, float* trackPeaks, int tap,
-                      float* tapL, float* tapR, TrackSmooth* sm = nullptr, const LiveControls* lv = nullptr);
+                      float* tapL, float* tapR, TrackSmooth* sm = nullptr, const LiveControls* lv = nullptr) DAW_NONBLOCKING;
     // The mix at pos with no plug-ins, after the master volume, for a fade
     // out of where playback was (into oldL/oldR, overwritten).
     void renderOld(const Snapshot& s, int64_t pos, int frames, float* oldL, float* oldR);
@@ -349,15 +351,15 @@ public:
     // A new song arrives (an edit): when what plays under the playhead changed (a clip moved, trimmed, cut,
     // deleted, its gain or fades), the next process() crossfades from `old` to it over kDeclick (Leo 2026-11-29,
     // live edits 7), so an edit doesn't click. `old` must live until swapped(nullptr) after that process().
-    void swapped(const Snapshot& old, const Snapshot& now);
-    void swapped(std::nullptr_t) { xfSnap_ = nullptr; }
+    void swapped(const Snapshot& old, const Snapshot& now) DAW_NONBLOCKING;
+    void swapped(std::nullptr_t) DAW_NONBLOCKING { xfSnap_ = nullptr; }
 private:
     const Snapshot* xfSnap_ = nullptr;
     int xfLeft_ = 0;
     TrackSmooth xfSmooth_[kMaxTracks];  // the fader ramps the song before an edit fades out with
     // Crossfades `frames` of out (from playback) with where playback was, as
     // far as a running transport fade goes.
-    void fade(const Snapshot& s, float* outL, float* outR, int frames);
+    void fade(const Snapshot& s, float* outL, float* outR, int frames) DAW_NONBLOCKING;
     float masterGain(const Snapshot& s, int64_t pos, int frames, float& dm);
 
     RouteBuffers rb_;

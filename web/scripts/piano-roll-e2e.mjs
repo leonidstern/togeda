@@ -489,15 +489,11 @@ ok("an agent's edit waits while a note is dragged, then comes in", heldWhileDrag
   let ns = await nn();
   const inKey = (p) => [9, 11, 0, 2, 4, 5, 7].includes(p % 12);
   ok("Snap to Key: notes added on three neighbouring rows all land in A minor", ns.length === 3 && ns.every((n) => inKey(n.p)), JSON.stringify(ns.map((n) => n.p)));
-  // Repeats: select one note, Notes tab › Repeats 4×.
+  // Repeats and Plays On are agents' (Leo 2026-12-01, clip trim 8: `togeda notes` writes `op`): not in the Notes tab.
   await page.evaluate(({ id, nid }) => { __arrange.st.noteSel = { clip: id, ids: [nid] }; __arrange.act.invalidate(); }, { id: nc, nid: ns[0].id });
   await sleep(200);
   await page.click('[data-midi-tab="notes"]');
-  await page.click("#op-repeats");
-  await page.getByRole("option", { name: "4×", exact: true }).click();
-  await sleep(200);
-  ns = await nn();
-  ok("Repeats 4× on the selected note", ns.find((n) => n.op?.rp === 4), JSON.stringify(ns.map((n) => n.op)));
+  ok("the Notes tab has no Repeats or Plays (agents only)", await page.locator("#op-repeats, #op-plays").count() === 0);
   // Duplicate as Alias, then an edit in the copy shows in the original.
   await page.evaluate((id) => { __arrange.st.selection = [id]; __arrange.st.noteSel = { clip: "", ids: [] }; __arrange.command("duplicate-alias"); }, nc);
   await sleep(300);

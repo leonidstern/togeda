@@ -57,9 +57,11 @@ void setDevice(void* workgroup, double periodSeconds) {
 
 void clearDevice() { setDevice(nullptr, 0); }
 
-void beat() {
+void beat() DAW_NONBLOCKING {
+    DAW_RT_TRUSTED_BEGIN  // reads the clock: no lock, no allocation
     lastBeatNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(),
                      std::memory_order_relaxed);
+    DAW_RT_TRUSTED_END
 }
 
 double secondsSinceBeat() {

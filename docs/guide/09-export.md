@@ -2,7 +2,7 @@
 
 **Deliver exactly what the next person needs.** Stems that line up from the
 same start, a mix for mastering, the picture with your mix for the editor,
-a DAWproject for another DAW, or an AAF for Pro Tools and the video editor.
+or an AAF for Pro Tools and the video editor.
 Choose 48 or 44.1 kHz and 24-bit, 16-bit with dither or 32-bit float. Print
 your plug-ins, or leave them out.
 
@@ -33,7 +33,7 @@ download, nothing to save. Stems get a folder of their own with
 opens the folder. The files are the same,
 sample for sample, whichever way they're made.
 
-What the window still makes itself, such as an AAF, a DAWproject, an M4A
+What the window still makes itself, such as an AAF, an M4A
 copy or a print through outboard gear, goes into **Bounced Files** too, with
 **Show in Finder**, instead of a download. A **To Share** video works with any
 picture you linked in the app, wherever the file is.
@@ -57,10 +57,6 @@ the project has a picture.
   only for 16-bit.
 - **Video**: one `.mov` for the editor, with your picture and the Main mix
   ([Video](#video)).
-- **DAWproject**: one `.dawproject` file for Bitwig Studio, Cubase, Studio
-  One and others: tracks, clips with their audio and warp mode, Session View
-  scenes and clips, sends, plug-ins with their settings (Main's too), volume,
-  pan and plug-in automation, and sections (as markers).
 - **AAF**: one `.aaf` file for Pro Tools, Media Composer, Premiere Pro and
   DaVinci Resolve, with the audio inside it ([AAF](#aaf)).
 
@@ -93,8 +89,6 @@ up. Loudness and peaks are measured on the files as saved, and
 listening on a phone. A Mix export saves it next to the WAV; stems put it in the ZIP as `00 Reference Mix.m4a`. Where
 the computer can't make AAC files, the box is grayed out and says so.
 
-DAWproject keeps its audio at 48 kHz, in 24-bit or 32-bit float.
-
 **Time stamp**: every WAV carries a BWF time stamp at its first sample,
 counted from the project's Start Timecode (see [Start timecode and time
 stamps](04-picture.md#start-timecode-and-time-stamps)). In Pro Tools,
@@ -121,8 +115,9 @@ and the format. Type your own name to use that instead.
 - **Left Out**: the files are dry, as if every plug-in were off.
 
 `Session info.txt` says which one you chose, the tail, and lists the
-plug-ins. To carry the plug-ins themselves and their settings to another DAW,
-use DAWproject.
+plug-ins. To carry the plug-ins themselves and their settings to Bitwig
+Studio, Cubase or Studio One, ask Claude for a DAWproject file (**Ask Agent…**):
+tracks, clips, sends, plug-in settings, automation and sections.
 
 **Add the mix to Project Audio** (bottom left): the exported mix (or the
 stems' reference mix) is also added to Project Audio, so everyone in the

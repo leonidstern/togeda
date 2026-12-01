@@ -150,6 +150,7 @@ public:
     virtual void pace(int epoch, int32_t pos, int frames, bool live) {
         (void)epoch, (void)pos, (void)frames, (void)live;
     }
+    virtual bool paces() const { return false; }  // true: pace() does something (the chain calls it only then)
     virtual bool maySleep() const { return true; }
     // Outboard gear in a render (an export, Commit): blocks that came after their moment to go out through the
     // interface (a CPU hiccup), so the print has a gap. Counted since the plug-in was made; any thread.

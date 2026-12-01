@@ -49,6 +49,8 @@
 #include <atomic>
 #include <cstdint>
 
+#include "daw/rt.h"
+
 #include "daw/player.h"
 
 namespace daw {
@@ -109,7 +111,7 @@ public:
     // false while cueing at play: the caller holds the transport and plays
     // silence until each stream's first audio is back (or kCueMax passes).
     bool prepare(const Snapshot& s, const Transport& t, bool restart, int frames, const BridgeTempo& tempo,
-                 const float** ext, int extSize);
+                 const float** ext, int extSize) DAW_NONBLOCKING;
     // After prepare: the master's processed audio for this quantum (planar,
     // for Player::process masterExt), or null to play the mix as it is.
     const float* master() const { return master_; }
@@ -118,7 +120,7 @@ public:
     // masterPeaks).
     const float* masterPeaks() const { return master_ && peaksOk_ ? masterPeaks_ : nullptr; }
     // After Player::process (only when prepare returned true).
-    void advance(int frames);
+    void advance(int frames) DAW_NONBLOCKING;
 
     static constexpr int kPreroll = 12000;   // frames: 250 ms at 48 kHz
     static constexpr int kCueMax = 300 * 48; // frames: give up waiting after 300 ms (more with a link's cue)
@@ -176,7 +178,7 @@ private:
     bool loopRestarts(int k, const Transport& t) const;
     // urgent: only up to latency + 2 blocks ahead, all from the shared
     // budget; else up to the horizon, the steady share plus what is left.
-    void fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo, bool urgent);  // track -1: the master
+    void fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo, bool urgent) DAW_NONBLOCKING;  // track -1: the master
     // Track-frames lane k renders per frame of its stream.
     static int cost(const Snapshot& s, int track, bool input);
     bool ready(int k, int frames) const;
