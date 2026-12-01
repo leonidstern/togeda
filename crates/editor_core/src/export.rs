@@ -33,6 +33,11 @@ pub struct Job {
     pub tracks: Vec<String>,
     /// The project's name, for the automatic file names.
     pub project: String,
+    /// Plug-ins printed: each print copy loaded in the app (client.ts loadPrint) with its snapshot track (-1 Main).
+    pub prints: Vec<(i64, String)>,
+    /// Frames after the end where printed plug-ins ring out (48 kHz), cut where all falls silent when `until_silent`.
+    pub tail: f64,
+    pub until_silent: bool,
 }
 
 /// A file or folder name with nothing a Mac or Windows refuses, at most 60 characters (export.ts safeName).
@@ -106,7 +111,8 @@ pub fn run_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(
             if !job.tracks.contains(&id) { continue; }
             let Some(i) = index_of(&id) else { continue };
             // 0: the app gives the track its own channels; heard stems are stereo after pan.
-            passes.push(json!({"key": id, "name": name, "track": i, "channels": if job.heard { 2 } else { 0 }, "measure": false, "gain": 1.0}));
+            let printed = job.prints.iter().any(|(k, _)| *k == i as i64);
+            passes.push(json!({"key": id, "name": name, "track": i, "channels": if job.heard || printed { 2 } else { 0 }, "measure": false, "gain": 1.0}));
         }
         if passes.len() == 1 { return Err("Pick at least one track.".into()); }
     }
@@ -125,8 +131,8 @@ pub fn run_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(
         "sources": sources.iter().map(|(i, h)| json!([i, h])).collect::<Vec<_>>(),
         "renders": [],
         "start": start, "end": end,
-        // Nothing prints in the editor yet (plug-ins play in the app only through the web's chains): no tail.
-        "tail": 0, "untilSilent": false, "prints": [],
+        "tail": if job.prints.is_empty() { 0.0 } else { job.tail.round() }, "untilSilent": !job.prints.is_empty() && job.until_silent,
+        "prints": job.prints.iter().map(|(i, id)| json!([i, id])).collect::<Vec<_>>(),
         "bpm": map.map_or(song.bpm, |m| m.bpm_at(tick)), "num": num, "den": den,
         "passes": passes,
         "heard": job.heard,
@@ -144,11 +150,19 @@ pub fn run_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(
 /// pre-fader, no plug-ins, 32-bit float, into the project's Audio Files (`to: "audio"`; web clipTools.ts).
 pub fn audio_body(song: &Song, project: &str, snap: &[u8], sources: &[(u32, String)], index_of: &dyn Fn(&str) -> Option<usize>,
     tracks: &[(String, String)], s: f64, e: f64) -> Result<Value, String> {
+    sound_body(song, project, snap, sources, index_of, tracks, s, e, &[], 0.0)
+}
+
+/// A sound made for the project in the app (`to: "audio"`): Consolidate's (no plug-ins) or Commit Track's (`prints`:
+/// the tracks' print copies, stereo, with a `tail` in frames cut where it falls silent; web commit.ts).
+#[allow(clippy::too_many_arguments)]
+pub fn sound_body(song: &Song, project: &str, snap: &[u8], sources: &[(u32, String)], index_of: &dyn Fn(&str) -> Option<usize>,
+    tracks: &[(String, String)], s: f64, e: f64, prints: &[(i64, String)], tail: f64) -> Result<Value, String> {
     let (start, end) = (frames_at(song, s).round(), frames_at(song, e).round());
     if end <= start { return Err("There's no audio in the selection to consolidate.".into()); }
     let passes: Vec<Value> = tracks.iter().filter_map(|(id, name)| index_of(id).map(|i| {
         let d = name.trim_end_matches(".wav").to_string();
-        json!({"key": id, "name": name, "track": i, "channels": 0, "measure": false, "gain": 1.0, "description": d})
+        json!({"key": id, "name": name, "track": i, "channels": if prints.is_empty() { 0 } else { 2 }, "measure": false, "gain": 1.0, "description": d})
     })).collect();
     if passes.is_empty() { return Err("There's no audio in the selection to consolidate.".into()); }
     let (num, den) = song.tempo.as_ref().map_or(song.sig, |m| m.sig_at(s));
@@ -157,7 +171,8 @@ pub fn audio_body(song: &Song, project: &str, snap: &[u8], sources: &[(u32, Stri
         "to": "audio", "project": project,
         "snap": base64::engine::general_purpose::STANDARD.encode(snap),
         "sources": sources.iter().map(|(i, h)| json!([i, h])).collect::<Vec<_>>(),
-        "renders": [], "start": start, "end": end, "tail": 0, "untilSilent": false, "prints": [],
+        "renders": [], "start": start, "end": end, "tail": tail.round(), "untilSilent": tail > 0.0,
+        "prints": prints.iter().map(|(i, id)| json!([i, id])).collect::<Vec<_>>(),
         "bpm": song.tempo.as_ref().map_or(song.bpm, |m| m.bpm_at(s)), "num": num, "den": den,
         "passes": passes, "heard": false, "master": 1.0, "format": Format::Float32.code(), "rate": 48000, "bext": true,
         "stampAt": start_seconds(song) + start / 48000.0, "folder": "", "m4a": false,
@@ -376,7 +391,7 @@ mod tests {
         let n = stem_names(&[("a".into(), "Bass".into()), ("b".into(), "bass".into()), ("c".into(), "".into())]);
         assert_eq!(n.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(), ["01 Bass.wav", "02 bass 2.wav", "03 Track.wav"]);
         let s = song();
-        let mut j = Job { stems: false, range: None, heard: false, format: Format::Int24, rate: 48000, m4a: false, name: String::new(), tracks: vec![], project: String::new() };
+        let mut j = Job { stems: false, range: None, heard: false, format: Format::Int24, rate: 48000, m4a: false, name: String::new(), tracks: vec![], project: String::new(), prints: vec![], tail: 0.0, until_silent: false };
         assert_eq!(out_name(&s, &j), format!("{} - mix.wav", safe_name(&s.name, "Project")));
         j.stems = true;
         j.rate = 44100;
@@ -390,7 +405,7 @@ mod tests {
         let s = song();
         let tracks: Vec<(String, String)> = s.tracks.iter().map(|t| (t.id.clone(), t.name.clone())).collect();
         let j = Job { stems: true, range: Some((0.0, PPQ * 4.0)), heard: false, format: Format::Int16, rate: 48000, m4a: false, name: "Take".into(),
-            tracks: vec![tracks[1].0.clone()], project: String::new() };
+            tracks: vec![tracks[1].0.clone()], project: String::new(), prints: vec![(-1, "render:0:m".into())], tail: 480000.0, until_silent: true };
         let b = run_body(&s, &j, "p1", b"ESN1", &[(0, "ab".into())], &|id| tracks.iter().position(|(t, _)| t == id), &tracks, PPQ * 32.0).unwrap();
         assert_eq!(b["end"], json!(96000.0)); // one bar at 120 BPM
         assert_eq!(b["format"], json!(2));
@@ -400,6 +415,7 @@ mod tests {
         assert_eq!(p[0]["name"], json!("00 Reference Mix.wav"));
         assert_eq!(p[1]["track"], json!(1));
         assert!(p[1]["name"].as_str().unwrap().starts_with("02 "));
+        assert_eq!((b["prints"][0][0].clone(), b["tail"].clone(), b["untilSilent"].clone()), (json!(-1), json!(480000.0), json!(true)));
         let none = Job { tracks: vec![], ..j };
         assert!(run_body(&s, &none, "p1", b"", &[], &|_| None, &tracks, PPQ).is_err());
     }

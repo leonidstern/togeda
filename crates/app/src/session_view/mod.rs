@@ -561,7 +561,14 @@ impl SessionView {
             _ => Pop::Scene(None),
         };
         let o = self.placed.borrow().1;
-        self.menu = Some(IoMenu { what, at: (x + o.0, y + o.1), w: 200.0 });
+        let m = IoMenu { what, at: (x + o.0, y + o.1), w: 200.0 };
+        if crate::kit::menu::native(cx) {
+            // The Mac's own menu in the Mac app (kit::menu::pop).
+            let items = self.io_items(&m, cx);
+            crate::kit::menu::pop(items, ev.position, window, cx, |_, _| {});
+        } else {
+            self.menu = Some(m);
+        }
         cx.notify();
     }
 

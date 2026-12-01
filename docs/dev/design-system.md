@@ -28,7 +28,8 @@ when either block was edited by hand, and still compares every color, size, corn
    track's 104 px) is a number there, not a token. Raw `px(…)` numbers belong only inside `kit/`, where the controls are drawn.
 2. **Controls from the kit.** A screen builds with the kit's controls; a control the kit lacks is added to the kit
    (both kits when it exists on both), never drawn inline in a screen. No native browser controls (`<select>`,
-   visible checkboxes or radios, `<progress>`), no browser right-click menu.
+   visible checkboxes or radios, `<progress>`), no browser right-click menu. In the Mac app right-click menus are the
+   Mac's own (`kit::menu::pop`, Leo 2026-12-01); their items still come from the kit's `MenuItem`.
 3. **Hard and soft surfaces, few colors** (Leo 2026-12-01). Hard surfaces are solid: `page`, `float` (menus,
    pop-ups, sheets) and `edge` (black lines). Everything in the flow is soft, white at an opacity over what it sits
    on: `fill-1` to `fill-4` (4, 8, 12, 20 %), `sunk` (black 20 %), text `fg`, `fg-2`, `fg-3` (88, 60, 36 %). So a part

@@ -49,7 +49,7 @@ fn keyed(item: MenuItem, command: &str) -> MenuItem { match key_label(command) {
 impl Timeline {
     /// A right press in the canvas (x, y) at `at` in the window: opens the menu for what is there. False where there
     /// is no menu (the launcher, past the last track's header).
-    pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let lanes_x = self.view.lanes_x();
         let beat = |t: &Timeline| edit::snap((t.view.x_beats + (x - lanes_x) as f64 / t.view.ppb).max(0.0), edit::grid_step(t.view.ppb));
         // A take lane's menu is its track's (Show Takes, Copy to Main).
@@ -86,7 +86,13 @@ impl Timeline {
         } else {
             return false;
         };
-        self.ctx_menu = Some(CtxMenu { at, what });
+        if crate::kit::menu::native(cx) {
+            // The Mac's own menu (kit::menu::pop); the items act as from ours.
+            let items = self.menu_items(&what, cx);
+            crate::kit::menu::pop(items, at, window, cx, |_, _| {});
+        } else {
+            self.ctx_menu = Some(CtxMenu { at, what });
+        }
         cx.notify();
         true
     }
@@ -265,6 +271,13 @@ impl Timeline {
                     let word = if self.takes_shown.contains(&t.id) { "Hide Takes" } else { "Show Takes" };
                     items.push(MenuItem::new(word, act(&me, move |tl, cx| tl.toggle_takes(&id, cx))));
                 }
+                // The selected tracks when this is one of them (Pro Tools commits the selection).
+                let sel = doc.read(cx).selected_tracks();
+                let ids: Vec<String> = if sel.len() > 1 && sel.contains(&t.id) { sel } else { vec![t.id.clone()] };
+                let label = if ids.len() > 1 { format!("Commit {} Tracks", ids.len()) } else { "Commit Track".into() };
+                items.push(MenuItem::Divider);
+                // Enabled even when it can't run: the click says why (no hover-only reasons).
+                items.push(MenuItem::new(label, act(&me, move |tl, cx| tl.commit_tracks(ids.clone(), cx))));
                 items.push(MenuItem::Divider);
                 items.extend(comment("Add Comment to Track…", json!({ "k": "time", "s": 0, "e": null, "track": t.id }), format!("On {}", t.name)));
                 items
