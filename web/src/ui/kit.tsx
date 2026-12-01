@@ -113,8 +113,8 @@ export function Sheet({ isOpen, onOpenChange, children, id, label, className, di
     was.current = isOpen;
     trace.event("sheet", { id: id ?? label, open: isOpen });
   }, [isOpen, id, label]);
-  // A side sheet isn't modal: the timeline beside it takes clicks and keys (Quantize Audio's hits fixed by hand,
-  // Find Loop's Listen), as Strip Silence's panel does. Esc still closes it, unless a field or menu has it.
+  // A side sheet isn't modal: the timeline beside it takes clicks and keys (Quantize Audio's hits fixed by hand),
+  // as Strip Silence's panel does. Esc still closes it, unless a field or menu has it.
   useEffect(() => {
     if (!side || !isOpen || !dismissable) return;
     const esc = (e: KeyboardEvent) => {

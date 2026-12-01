@@ -842,8 +842,8 @@ page checks and a fallback to the page's own way:
   findBeats / findHits (all cores but one, `setParallelFor`) or the 128-frame
   levels → `analyzed {frames, at?, bpm?, downbeat?, confidence?, levels?
   (base64 float32)}`. warp.ts `inApp` (beats, hits: Auto-Warp, At
-  Transients, Quantize Audio, Find Loop's input), main.tsx `diskLevelsOf`
-  (Strip Silence). Find Loop's ranking stays in loops.ts.
+  Transients, Quantize Audio), main.tsx `diskLevelsOf`
+  (Strip Silence). `togeda loop`'s ranking stays in loops.ts.
 - **Save to Computer** (14): `exportCopy {project, hash, name?}`
   (`exportCopy`) copies the sound from Audio Files into Bounced Files under a
   free name → `exportCopied {token, name}`; the page sends `exportReveal`. A

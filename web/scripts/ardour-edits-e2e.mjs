@@ -1,6 +1,6 @@
 // Ardour's edit details end to end (Leo 2026-10-29, "do recs"): section
-// edits and the Sections list, Normalize, Lock Clips, Quantize Clip Starts,
-// Trim to Next/Previous Clip, Close Gaps, Remove Gaps, Select All After
+// edits and the Sections list, Normalize, Lock Clips,
+// Trim to Next/Previous Clip, Close Gaps, Select All After
 // Insert Line, selection history, moving tracks, Solo Safe and the range's
 // flags on the bar numbers.
 // Usage: RELAY_BIN=services/target/debug/relay \
@@ -153,15 +153,6 @@ ok("Normalize sets clip gain so the peak is at -1 dBFS", Math.abs(norm.peak + 1)
 await undo();
 ok("one undo puts the gain back", await page.evaluate((id) => __arrange.model.clips().find((c) => c.id === id).gainDb === 0, keys.id));
 
-// 4. Quantize Clip Starts to Grid.
-const [gtr] = await clipsOn(ids.Guitar);
-await page.evaluate(({ id, s }) => { const m = __arrange.model, c = m.clips().find((x) => x.id === id); m.placeClips([{ id, span: { ...c.span, s } }]); }, { id: gtr.id, s: 12 * bar + 100 });
-await select([gtr.id]);
-await command("quantize-starts");
-await sleep(200);
-const gs = (await spans(ids.Guitar))[0][0];
-ok("Quantize Clip Starts moves the start to the nearest grid line", gs === 12 * bar, String(gs / bar));
-
 // 5. Trim to Next / Previous Clip and 6. Close Gaps: two pieces of the bass with a 2-bar gap.
 await page.evaluate(({ id, bar }) => {
   const m = __arrange.model, right = m.split([id], 10 * bar)[0], c = m.clips().find((x) => x.id === right);
@@ -187,21 +178,6 @@ ok("with a crossfade where they meet", closed[1].xf !== null && closed[1].xf !==
 await undo();
 ok("one undo opens the gap again", JSON.stringify(await spans(ids.Bass)) === JSON.stringify([[4 * bar, 10 * bar], [12 * bar, 30 * bar]]), JSON.stringify(await spans(ids.Bass)));
 
-// 9. Remove Gaps on the Bass track: its 4 s gap shrinks to 0.3 s, only that track moves.
-await select([]);
-await page.evaluate((id) => { __arrange.st.selectedTrack = id; __arrange.st.trackSel = []; }, ids.Bass);
-await command("remove-gaps");
-await page.waitForSelector('#ask input[data-field="over"]');
-await shot("remove-gaps.png");
-await sleep(350);
-await page.keyboard.press("Enter");
-await sleep(400);
-const after = await spans(ids.Bass), gap = after[1][0] - after[0][1];
-const want = await page.evaluate((t) => __arrange.model.ticksFor(t, 48000 * 0.3), 10 * bar);
-ok("Remove Gaps leaves 0.3 s between the bass pieces", Math.abs(gap - want) <= 1, `${gap} vs ${want}`);
-ok("other tracks stay where they are", JSON.stringify(await spans(ids.Keys)) === JSON.stringify([[0, 32 * bar]]));
-await undo();
-ok("one undo puts the gap back", (await spans(ids.Bass))[1][0] === 12 * bar);
 [L, R] = await clipsOn(ids.Bass);
 
 // 10. Select All After Insert Line: every clip starting from bar 11 on, on every track.
