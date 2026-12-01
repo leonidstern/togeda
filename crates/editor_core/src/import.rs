@@ -75,7 +75,7 @@ pub fn place_audio(e: &mut project::edit::Editor, items: &[(String, f64, String)
             None => { let t = e.add_track(&name, None, after.as_deref()); out.tracks.push(t.clone()); t }
         };
         after = Some(track.clone());
-        if paste { let end = tick + frames_to_ticks(e, *frames); e.clear_range(std::slice::from_ref(&track), tick, end); }
+        if paste { let end = end_tick(e, tick, *frames); e.clear_range(std::slice::from_ref(&track), tick, end); }
         let id = e.add_clip(project::edit::NewClip { track, tick: tick.max(0.0), blob: Some(hash.clone()), frames: *frames, name, offset: 0.0, lane: None, ch: None }, false);
         out.clips.push(id);
     }
@@ -83,11 +83,11 @@ pub fn place_audio(e: &mut project::edit::Editor, items: &[(String, f64, String)
     out
 }
 fn is_audio_n(n: &str) -> bool { n.strip_prefix("Audio ").is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_digit())) }
-fn frames_to_ticks(e: &mut project::edit::Editor, frames: f64) -> f64 {
-    // At the song's first tempo, as the page's framesToTicks does for a clip's end.
+/// Where a plain (unwarped) clip of `frames` placed at `tick` ends, through the tempo map from that place on.
+fn end_tick(e: &mut project::edit::Editor, tick: f64, frames: f64) -> f64 {
     let s = e.song();
-    let bpm = s.tempo.as_ref().map(|m| m.bpm_at(0.0)).filter(|b| *b > 0.0).unwrap_or(120.0);
-    frames / (if s.rate > 0.0 { s.rate } else { 48000.0 }) * bpm / 60.0 * project::PPQ
+    let m = project::edit::map_of(&s);
+    m.tick_at(m.frame_at(tick.max(0.0)) + frames)
 }
 
 #[cfg(test)]
