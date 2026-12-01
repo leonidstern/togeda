@@ -99,6 +99,10 @@ actions!(
         UseAsMain,
         /// File › Bring Tracks to Main…: the Main opens with this alternative's tracks to pick.
         BringTracksToMain,
+        /// File › Lock to This Mac: the project never goes online and the app uploads nothing of it (on and off).
+        LockToThisMac,
+        /// File › Copy Link for Agent: `togeda://project/<id>/<name>` and what to run, on the clipboard.
+        CopyLinkForAgent,
         RenameAlternative,
         DeleteAlternative,
         /// Option+Shift+3 (Pro Tools, Logic), Cmd+J (Live): the selection on each track becomes one new clip.
@@ -174,6 +178,9 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Bring Tracks to Main…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(BringTracksToMain), line: false },
     Command { name: "Rename Alternative…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(RenameAlternative), line: false },
     Command { name: "Delete Alternative…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(DeleteAlternative), line: false },
+    // No key in any set. The menu bar has no check marks yet, so Lock to This Mac says its new state in the status line.
+    Command { name: "Lock to This Mac", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(LockToThisMac), line: true },
+    Command { name: "Copy Link for Agent", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(CopyLinkForAgent), line: false },
     Command { name: "Undo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-z"]), action: || Box::new(Undo), line: false },
     Command { name: "Redo", menu: "Edit", place: Place::Editor, keys: same(&["cmd-shift-z"]), action: || Box::new(Redo), line: false },
     // Split is Cmd+E in every set; Pro Tools also has B (Separate Clip).
