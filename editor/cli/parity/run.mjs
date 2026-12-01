@@ -380,6 +380,9 @@ const script = [
   S("new", ["new", "{R}/Made", "--name", "Made Here"], { newDir: "Made" }),
   S("new", ["new", "{R}/Made"], { newDir: "Made" }),
   S("new", ["new", "{R}/Plain", "--agent", "Codex"], { newDir: "Plain" }),
+  S("new", ["new", "{R}/Tpl", "--from", "{P}"], { newDir: "Tpl" }),
+  S("new", ["new", "{R}/Tpl2", "--from", "{P}", "--sections", "--name", "Template Two"], { newDir: "Tpl2" }),
+  S("new", ["new", "{R}/Tpl3", "--from", "{R}/Nowhere"], { newDir: "Tpl3" }),
   // section range ops: every track's clips, automation, time comments and markers move with the section
   S("section", ["section", "{P}", "Nope", "delete"], { write: true }),
   S("section", ["section", "{P}", "Intro", "move"], { write: true }),
@@ -395,7 +398,6 @@ const script = [
   S("comments", ["comments", "{P}", "--all"]),
   S("info", ["info", "{P}"]),
   // known gaps: the Node CLI does these, the Rust CLI says it doesn't yet (reported, not counted as failures)
-  S("gaps", ["new", "{R}/Tpl", "--from", "{P}"], { gap: true }),
   S("gaps", ["info", "{P}", "--alt", "Nope"], { gap: true }),
   // errors
   S("errors", ["info", "{P}/nosuch"]), S("errors", ["info", "{P}/nosuch", "--json"]), S("errors", ["frobnicate", "{P}"]), S("errors", ["info"]), S("errors", ["move", "{P}"]),

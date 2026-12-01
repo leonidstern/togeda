@@ -49,7 +49,7 @@ fn fade(o: &mut Open, a: &Args) -> Result<Out> {
         }))
     };
     let mut cs: Vec<Clip> = vec![];
-    let mut add = |c: &Clip, cs: &mut Vec<Clip>| { if let Some(i) = cs.iter().position(|x| x.id == c.id) { cs[i] = c.clone(); } else { cs.push(c.clone()); } };
+    let add = |c: &Clip, cs: &mut Vec<Clip>| { if let Some(i) = cs.iter().position(|x| x.id == c.id) { cs[i] = c.clone(); } else { cs.push(c.clone()); } };
     for p in &a.pos {
         if p.starts_with('#') || sg.clips.iter().any(|c| &c.id == p) { let c = find_clip(&sg, p.strip_prefix('#').unwrap_or(p))?; add(c, &mut cs); continue; }
         let tr = find_track(&sg, p)?;
@@ -132,8 +132,6 @@ fn fade(o: &mut Open, a: &Args) -> Result<Out> {
         .into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" and "))
 }
 
-#[allow(dead_code)]
-fn unused(_: f64) -> f64 { PPQ }
 
 // ---------- split: several bars, --from/--to, --every ----------
 
@@ -143,7 +141,7 @@ const MIN_PIECE: f64 = 480.0;
 pub fn audio_clips_of(o: &Open, refs: &[String], what: &str) -> Result<Vec<Clip>> {
     let sg = song(o);
     let mut cs: Vec<Clip> = vec![];
-    let mut add = |c: &Clip, cs: &mut Vec<Clip>| { if let Some(i) = cs.iter().position(|x| x.id == c.id) { cs[i] = c.clone(); } else { cs.push(c.clone()); } };
+    let add = |c: &Clip, cs: &mut Vec<Clip>| { if let Some(i) = cs.iter().position(|x| x.id == c.id) { cs[i] = c.clone(); } else { cs.push(c.clone()); } };
     for r in refs {
         if r.starts_with('#') || sg.clips.iter().any(|c| &c.id == r) { add(find_clip(&sg, r.strip_prefix('#').unwrap_or(r))?, &mut cs); continue; }
         let tr = find_track(&sg, r)?;

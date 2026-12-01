@@ -22,6 +22,7 @@ mod view;
 mod cut;
 mod scene2;
 mod range;
+mod template;
 
 use crate::read::{read_song, Inputs};
 use crate::tempo::{TempoMap, WarpMap, PPQ};
