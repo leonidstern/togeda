@@ -23,6 +23,7 @@ pub mod rows;
 pub mod samples;
 pub mod session;
 pub mod timefmt;
+pub mod warp_view;
 pub mod lanes {
     pub mod geo;
     pub mod plan;

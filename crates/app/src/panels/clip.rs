@@ -25,6 +25,7 @@ pub struct ClipPanel {
     doc: Entity<Doc>,
     mix: Entity<Mix>,
     clip: Option<String>,
+    wave: Entity<super::clip_wave::WavePane>,
     fields: Vec<(F, Entity<TextField>)>,
     /// What the fields last showed, so a change elsewhere (a drag, Undo) refreshes them.
     shown: Option<(String, cp::Texts, String)>,
@@ -43,11 +44,17 @@ impl ClipPanel {
                 FieldEvent::Changed(_) => {}
             }));
         }
-        ClipPanel { doc, mix, clip: None, fields, shown: None, _subs: subs }
+        let wave = cx.new(|cx| super::clip_wave::WavePane::new(doc.clone(), cx));
+        ClipPanel { doc, mix, clip: None, wave, fields, shown: None, _subs: subs }
     }
     /// The clip Clip View shows (the shell's pick: the first selected audio clip).
     pub fn set_clip(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        if self.clip != id { self.clip = id; self.shown = None; cx.notify(); }
+        if self.clip != id { self.clip = id.clone(); self.shown = None; cx.notify(); }
+        self.wave.update(cx, |w, cx| w.set_clip(id, cx));
+    }
+    /// The timeline's peaks, so the waveform shows the sound.
+    pub fn set_peaks(&mut self, peaks: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, project::Peaks>>>, cx: &mut Context<Self>) {
+        self.wave.update(cx, |w, _| w.set_peaks(peaks));
     }
     fn field(&self, f: F) -> Entity<TextField> { self.fields.iter().find(|x| x.0 == f).unwrap().1.clone() }
     fn current(&self, cx: &gpui::App) -> Option<Arc<Clip>> {
@@ -229,7 +236,7 @@ impl Render for ClipPanel {
                 .child(Push::new("bpm-half", "÷2").small().disabled(!has_audio || bpm / 2.0 < 20.0).on_click(on(&me, Box::new(move |p, c, cx| p.seg_bpm(c, bpm / 2.0, cx)))))
                 .child(Push::new("bpm-double", "×2").small().disabled(!has_audio || bpm * 2.0 > 999.0).on_click(on(&me, Box::new(move |p, c, cx| p.seg_bpm(c, bpm * 2.0, cx))))))
             .when(!warp_on, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Plays at its own speed.")));
-        base.child(left).child(right).into_any_element()
+        base.child(left).child(self.wave.clone()).child(right).into_any_element()
     }
 }
 

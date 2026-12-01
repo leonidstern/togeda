@@ -7,6 +7,7 @@ pub mod app_settings;
 pub mod audio;
 pub mod browser;
 pub mod clip;
+pub mod clip_wave;
 pub mod devices;
 pub mod export;
 pub mod settings;

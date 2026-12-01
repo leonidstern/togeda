@@ -1,0 +1,167 @@
+//! Warp markers edited on Clip View's waveform (web ui/ClipEditor.tsx `markerAt`, `markerBeat`, `addMarker`,
+//! `deleteMarker`; Live's moves). The pane shows the whole clip: its left edge is the beat the clip starts on, its
+//! right edge the beat it ends on, and a marker sits where its source frame plays. Pure geometry and plans: the
+//! pane (`crates/app/src/panels/clip_wave.rs`) draws them and writes the result through `Editor::set_warp_markers`.
+use project::tempo::{WarpMap, WarpMarker};
+use project::types::Span;
+
+/// No segment shorter than this many beats between two markers (web warpmap.ts MIN_MARKER_BEATS).
+pub const MIN_MARKER_BEATS: f64 = 1.0 / 64.0;
+/// A marker's line is grabbed this many px either side.
+pub const GRAB_PX: f32 = 4.0;
+
+/// The pane's mapping between pixels and the clip's beats.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Geo {
+    /// Pane width in px.
+    pub w: f32,
+    /// The beat at the pane's left edge (the clip's first beat) and how many beats the pane holds.
+    pub b0: f64,
+    pub beats: f64,
+}
+
+impl Geo {
+    /// The pane for a clip's `span` under `map` (the clip's own markers).
+    pub fn of(map: &WarpMap, span: &Span, w: f32) -> Geo {
+        let b0 = map.beat(span.o);
+        Geo { w, b0, beats: (map.beat(span.o + span.n) - b0).max(1e-9) }
+    }
+    pub fn ppb(&self) -> f64 { self.w as f64 / self.beats }
+    pub fn x_of_beat(&self, b: f64) -> f32 { ((b - self.b0) * self.ppb()) as f32 }
+    pub fn beat_at(&self, x: f32) -> f64 { self.b0 + x as f64 / self.ppb() }
+    /// Where a source frame plays.
+    pub fn x_of_frame(&self, map: &WarpMap, f: f64) -> f32 { self.x_of_beat(map.beat(f)) }
+    /// The source frame playing at pixel `x`.
+    pub fn frame_at(&self, map: &WarpMap, x: f32) -> f64 { map.frame(self.beat_at(x)) }
+}
+
+/// The marker whose line is within `GRAB_PX` of `x` (the nearest one).
+pub fn hit_marker(xs: &[f32], x: f32) -> Option<usize> { nearest(xs, x).filter(|&i| (xs[i] - x).abs() <= GRAB_PX) }
+
+/// The marker nearest `x`, however far.
+pub fn nearest(xs: &[f32], x: f32) -> Option<usize> {
+    xs.iter().enumerate().min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs())).map(|(i, _)| i)
+}
+
+/// A marker's new beat for a pointer that asks for `want`: between its neighbours, no segment slower than 20 BPM or
+/// past 8x the project's tempo (web `markerBeat`). The marker stays put when no beat fits.
+pub fn clamp_beat(wm: &[WarpMarker], i: usize, want: f64, bpm: f64, rate: f64) -> f64 {
+    let m = wm[i];
+    let lo = 20f64.max(bpm / 8.0) / (60.0 * rate); // beats per frame, slowest and fastest
+    let hi = 999f64.min(bpm * 8.0) / (60.0 * rate);
+    let (mut min, mut max) = (f64::NEG_INFINITY, f64::INFINITY);
+    if i > 0 {
+        let p = wm[i - 1];
+        min = min.max(p.b + MIN_MARKER_BEATS).max(p.b + (m.f - p.f) * lo);
+        max = max.min(p.b + (m.f - p.f) * hi);
+    }
+    if let Some(n) = wm.get(i + 1) {
+        max = max.min(n.b - MIN_MARKER_BEATS).min(n.b - (n.f - m.f) * lo);
+        min = min.max(n.b - (n.f - m.f) * hi);
+    }
+    if min > max { return m.b; }
+    want.clamp(min, max)
+}
+
+/// The markers with marker `i` on beat `b`.
+pub fn moved(wm: &[WarpMarker], i: usize, b: f64) -> Vec<WarpMarker> {
+    wm.iter().enumerate().map(|(j, m)| if j == i { WarpMarker { f: m.f, b } } else { *m }).collect()
+}
+
+/// The markers without marker `i`.
+pub fn removed(wm: &[WarpMarker], i: usize) -> Vec<WarpMarker> {
+    wm.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, m)| *m).collect()
+}
+
+/// A marker at source frame `f`, where it plays now, so no timing changes. As in Live the first marker comes with one
+/// on the clip's start, so dragging it stretches the audio between them instead of sliding all of it. None when `f`
+/// is the start or end of the sound or already has a marker.
+pub fn added(wm: &[WarpMarker], map: &WarpMap, span: &Span, f: f64, src_frames: f64) -> Option<Vec<WarpMarker>> {
+    let f = f.round();
+    if f <= 0.0 || f >= src_frames || wm.iter().any(|w| w.f == f) { return None; }
+    let o = span.o;
+    let mut next = wm.to_vec();
+    if !wm.iter().any(|w| w.f <= o) && o < f { next.push(WarpMarker { f: o, b: map.beat(o) }); }
+    next.push(WarpMarker { f, b: map.beat(f) });
+    next.sort_by(|a, b| a.f.total_cmp(&b.f));
+    Some(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const RATE: f64 = 48000.0;
+    fn span() -> Span { Span { t: "t".into(), s: 0.0, o: 0.0, n: 4.0 * 24000.0 } } // 4 beats at 120 BPM
+    fn m(f: f64, b: f64) -> WarpMarker { WarpMarker { f, b } }
+
+    #[test]
+    fn geo_maps_the_clip_across_the_pane() {
+        let map = WarpMap::new(&[], 120.0, RATE);
+        let g = Geo::of(&map, &span(), 400.0);
+        assert!((g.beats - 4.0).abs() < 1e-9);
+        assert_eq!(g.x_of_beat(2.0), 200.0);
+        assert!((g.beat_at(100.0) - 1.0).abs() < 1e-9);
+        assert!((g.frame_at(&map, 100.0) - 24000.0).abs() < 1e-6);
+        assert!((g.x_of_frame(&map, 48000.0) - 200.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_marker_moves_where_its_frame_plays() {
+        let wm = [m(0.0, 0.0), m(48000.0, 2.0), m(96000.0, 4.0)];
+        let map = WarpMap::new(&wm, 120.0, RATE);
+        let g = Geo::of(&map, &span(), 400.0);
+        let drawn = moved(&wm, 1, 1.5);
+        let map2 = WarpMap::new(&drawn, 120.0, RATE);
+        assert_eq!(g.x_of_frame(&map2, 48000.0), 150.0);
+        assert_eq!(g.x_of_frame(&map2, 96000.0), 400.0); // the neighbours stay
+    }
+
+    #[test]
+    fn hits_the_line_within_four_px_else_the_nearest() {
+        let xs = [10.0, 100.0, 300.0];
+        assert_eq!(hit_marker(&xs, 103.5), Some(1));
+        assert_eq!(hit_marker(&xs, 110.0), None);
+        assert_eq!(nearest(&xs, 250.0), Some(2));
+        assert_eq!(nearest(&[], 5.0), None);
+    }
+
+    #[test]
+    fn a_drag_stays_between_the_neighbours() {
+        let wm = [m(0.0, 0.0), m(48000.0, 2.0), m(96000.0, 4.0)];
+        let b = clamp_beat(&wm, 1, 10.0, 120.0, RATE);
+        assert!(b < 4.0 && b > 3.0, "{b}");
+        let b = clamp_beat(&wm, 1, -5.0, 120.0, RATE);
+        assert!(b > 0.0 && b < 1.0, "{b}");
+        assert_eq!(clamp_beat(&wm, 1, 2.5, 120.0, RATE), 2.5);
+        // the first marker has no left neighbour
+        assert!(clamp_beat(&wm, 0, -3.0, 120.0, RATE) < 0.0);
+    }
+
+    #[test]
+    fn the_first_marker_brings_one_on_the_clips_start() {
+        let map = WarpMap::new(&[], 120.0, RATE);
+        let sp = Span { t: "t".into(), s: 0.0, o: 12000.0, n: 60000.0 };
+        let next = added(&[], &map, &sp, 48000.0, 200000.0).unwrap();
+        assert_eq!(next, vec![m(12000.0, 0.5), m(48000.0, 2.0)]);
+        // a second one needs no start marker
+        let again = added(&next, &map, &sp, 60000.0, 200000.0).unwrap();
+        assert_eq!(again.len(), 3);
+        assert_eq!(again[2], m(60000.0, 2.5));
+    }
+
+    #[test]
+    fn nothing_added_at_the_ends_or_on_a_marker() {
+        let map = WarpMap::new(&[], 120.0, RATE);
+        let sp = span();
+        assert!(added(&[], &map, &sp, 0.0, 96000.0).is_none());
+        assert!(added(&[], &map, &sp, 96000.0, 96000.0).is_none());
+        let wm = vec![m(0.0, 0.0), m(24000.0, 0.5)];
+        assert!(added(&wm, &map, &sp, 24000.0, 96000.0).is_none());
+    }
+
+    #[test]
+    fn removing_keeps_the_rest() {
+        let wm = [m(0.0, 0.0), m(1.0, 1.0), m(2.0, 2.0)];
+        assert_eq!(removed(&wm, 1), vec![m(0.0, 0.0), m(2.0, 2.0)]);
+    }
+}
