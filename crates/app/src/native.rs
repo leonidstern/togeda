@@ -234,6 +234,11 @@ fn is_open(path: &Path, cx: &App) -> bool {
 
 /// Before the project closes: Apple's save question when it has unsaved changes, then `then`.
 fn close_then(then: Then, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &mut App) {
+    // An edit's save may still be on its way to the disk (it is written off the window's thread): write it now.
+    // If that fails the project stays unsaved and the question below comes.
+    if let Some(d) = cx.try_global::<OpenProject>().and_then(|o| o.doc.clone()) {
+        d.update(cx, |d, _| { if d.edit.behind && d.edit.flush().is_err() { d.edit.dirty = true; } });
+    }
     let dirty = cx.try_global::<OpenProject>().and_then(|o| o.doc.as_ref()).is_some_and(|d| d.read(cx).edit.dirty);
     if !dirty {
         return finish(then, engine, cx);

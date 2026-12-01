@@ -288,7 +288,20 @@ Always on GitHub: the Bridge's Windows build, the CLI's Linux tools
 (`cli-package.yml` linux and try-linux) and `optimize.yml` (valgrind's
 instruction counts need Linux). With the Mac off or asleep, jobs wait in the
 queue until it's back (up to a day); clear the variable to send them to
-GitHub meanwhile. One runner runs one job at a time.
+GitHub meanwhile.
+
+The Mac Studio runs **five copies** of the runner, `mac-studio-1` to
+`mac-studio-5` (Leo 2026-12-01, "run 5"), so five jobs run side by side:
+with one copy, pull requests from parallel threads waited up to 43 minutes
+for each other and for the long manual runs. Each copy has its own folder
+(`/Users/togeda-ci/runner-N`), service (`app.togeda.ci-runner-N`), log and
+`TOGEDA_CI_SLOT` (0-4). A job that needs Postgres or ports starts with
+`bash .github/runner/slot.sh ${{ runner.environment }}`, which gives it its
+copy's own empty database and ports (smoke: 18080 and up plus 1000 a slot;
+bridge/tests: 479xx plus 10000 plus 100 a slot, `BRIDGE_TEST_PORT_SHIFT`), so a
+new job or test that opens a port takes them from there. Only `mac-studio-1`
+carries `togeda-mac-heavy` as well: GPUI bench and GPUI editor on a Mac
+(runs of up to 90 minutes) ask for it, so they hold one copy at most.
 
 To set it up (once, in Terminal on the Mac Studio, as yourself):
 
@@ -297,16 +310,18 @@ To set it up (once, in Terminal on the Mac Studio, as yourself):
 2. `bash .github/runner/install-mac.sh <token>`: it installs what CI needs
    from Homebrew (cmake, ninja, node@22, postgresql@16, openssl@3) and rustup for the
    CI user, makes the `togeda-ci` user, downloads GitHub's runner (checked
-   against its SHA-256) and starts it at boot as `app.togeda.ci-runner`,
-   at lower priority than your apps. It asks for your password once.
-3. When the runner shows Idle, set `CI_RUNNER` to `togeda-mac`.
+   against its SHA-256) and starts its five copies at boot as
+   `app.togeda.ci-runner-1` to `-5`, at lower priority than your apps (one
+   token registers all five; an older single `mac-studio` runner is stopped).
+   It asks for your password once.
+3. When the copies show Idle, set `CI_RUNNER` to `togeda-mac`, and remove
+   the old `mac-studio` from the Runners list if it's there.
 
-On the Mac, Postgres is the CI user's own (port 5433, an empty `togeda_ci`
-database for each job, `.github/runner/postgres.sh`) instead of GitHub's
-Docker service. The smoke job uses the ports 8080, 8081, 8090, 4173 and 8787
-on the Mac while it runs, so a local stack of yours there can make it fail.
-Log: `sudo tail -f /Users/togeda-ci/runner.log`. To remove it:
-`bash .github/runner/install-mac.sh --uninstall`, then remove the runner in
+On the Mac, Postgres is the CI user's own (port 5433, shared by the copies,
+an empty `togeda_ci_<slot>` database for each job, `.github/runner/postgres.sh`)
+instead of GitHub's Docker service. Logs: `sudo tail -f
+/Users/togeda-ci/runner-1.log` (one per copy). To remove them:
+`bash .github/runner/install-mac.sh --uninstall`, then remove the runners in
 Settings › Actions › Runners and clear `CI_RUNNER`.
 
 ## Tests on your computer

@@ -50,11 +50,11 @@ jobs:
   linux:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    env:
-      # On the Mac Studio, Togeda and other sessions' local servers use 479xx: the tests' bridges move up 10000
-      BRIDGE_TEST_PORT_SHIFT: ${{ vars.CI_RUNNER && '10000' || '0' }}
     steps:
       - uses: actions/checkout@v4
+      # BRIDGE_TEST_PORT_SHIFT: on the Mac Studio the tests' bridges move clear of
+      # Togeda's own 479xx and of the other runner copies' jobs (.github/runner/slot.sh).
+      - run: bash .github/runner/slot.sh ${{ runner.environment }}
       - run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
       - run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build
@@ -209,9 +209,11 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'macos-15' }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
-      BRIDGE_TEST_PORT_SHIFT: ${{ vars.CI_RUNNER && '10000' || '0' }}
     steps:
       - uses: actions/checkout@v4
+      # BRIDGE_TEST_PORT_SHIFT: on the Mac Studio the tests' bridges move clear of
+      # Togeda's own 479xx and of the other runner copies' jobs (.github/runner/slot.sh).
+      - run: bash .github/runner/slot.sh ${{ runner.environment }}
       - run: command -v ninja >/dev/null || brew install ninja
       - uses: actions/download-artifact@v4
         with:

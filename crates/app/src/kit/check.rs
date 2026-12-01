@@ -1,6 +1,7 @@
 //! Checkbox: a 14 px box (1 px corners, accent when ticked) and its full label; the whole row is the target.
 use super::theme;
 use gpui::{App, ElementId, SharedString, Window, div, prelude::*, px};
+use gpui::{Role, Toggled};
 use std::rc::Rc;
 
 #[derive(IntoElement)]
@@ -25,6 +26,9 @@ impl RenderOnce for Checkbox {
         let on = self.on;
         div()
             .id(self.id)
+            .role(Role::CheckBox)
+            .aria_label(self.label.clone())
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .flex()
             .items_center()
             .gap(px(8.))

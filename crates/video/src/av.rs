@@ -24,6 +24,21 @@ unsafe extern "C" {
     fn tv_seek(h: *mut c_void, t: f64);
     fn tv_read(h: *mut c_void, t: f64, rgba: *mut u8, cap: usize, w: *mut u32, hgt: *mut u32, err: *mut c_char, cap_err: usize) -> i32;
     fn tv_close(h: *mut c_void);
+    fn tv_write_jpeg(path: *const c_char, rgba: *const u8, w: u32, h: u32, quality: f64, err: *mut c_char, cap: usize) -> i32;
+}
+
+/// A frame as a JPEG file (ImageIO), `quality` 0..1: the stills `togeda comments --frames` writes.
+pub fn write_jpeg(path: &Path, f: &Frame, quality: f64) -> Result<()> {
+    if f.rgba.len() < f.width as usize * f.height as usize * 4 {
+        return Err(Error::Decode("frame smaller than its size".into()));
+    }
+    let c = CString::new(path.to_str().ok_or_else(|| Error::Open("path is not valid UTF-8".into()))?).map_err(|_| Error::Open("path has a NUL".into()))?;
+    let mut err = [0u8; 256];
+    let rc = unsafe { tv_write_jpeg(c.as_ptr(), f.rgba.as_ptr(), f.width, f.height, quality, err.as_mut_ptr() as *mut c_char, err.len()) };
+    if rc != 0 {
+        return Err(Error::Decode(message(&err)));
+    }
+    Ok(())
 }
 
 fn message(buf: &[u8]) -> String {
@@ -41,7 +56,7 @@ unsafe impl Send for AvSource {}
 
 impl FrameSource for AvSource {
     fn open(path: &Path) -> Result<Self> {
-        let c = CString::new(path.to_string_lossy().as_bytes()).map_err(|_| Error::Open("path has a NUL".into()))?;
+        let c = CString::new(path.to_str().ok_or_else(|| Error::Open("path is not valid UTF-8".into()))?).map_err(|_| Error::Open("path has a NUL".into()))?;
         let (mut raw, mut err) = (TvInfo::default(), [0u8; 256]);
         let h = unsafe { tv_open(c.as_ptr(), &mut raw, err.as_mut_ptr() as *mut c_char, err.len()) };
         if h.is_null() {

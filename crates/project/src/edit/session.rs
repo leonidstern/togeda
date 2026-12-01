@@ -277,12 +277,12 @@ impl Editor {
                 // What plays on this track in the section: the comp's pieces with takes, else its own clips.
                 let parts: Vec<(&Clip, f64, f64)> = if t.lanes.is_empty() {
                     song.clips.iter().filter(|c| c.span.t == t.id && c.lane.as_deref().is_none_or(str::is_empty))
-                        .map(|c| (c, s0.max(c.span.s), e0.min(c.end_tick))).collect()
+                        .map(|c| (&**c, s0.max(c.span.s), e0.min(c.end_tick))).collect()
                 } else {
                     // A plan piece with lane "" plays no take (model.ts compPieces matches lanes exactly).
                     let mut v: Vec<(&Clip, f64, f64)> = Self::comp_plan(&song, t).into_iter().flat_map(|(ps, pe, lane)| {
                         song.clips.iter().filter(move |c| c.span.t == t.id && c.lane.as_deref() == Some(lane.as_str()))
-                            .map(move |c| (c, ps.max(c.span.s).max(s0), pe.min(c.end_tick).min(e0)))
+                            .map(move |c| (&**c, ps.max(c.span.s).max(s0), pe.min(c.end_tick).min(e0)))
                     }).collect();
                     v.sort_by(|a, b| a.1.total_cmp(&b.1));
                     v

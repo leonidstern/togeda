@@ -102,6 +102,9 @@ follow, add one line here in the same PR.
   optimize.yml stay on GitHub. Workflow steps stay portable (no apt-get
   without a check, `shasum -a 256`, no `stat -c` / `base64 -w0`) and a native
   build's cache key names `runner.os` (docs/dev/setup.md).
+  Five runner copies there (Leo 2026-12-01, "run 5", "do recs"): `mac-studio-1..5`, five jobs side by side; a
+  job's database and ports come from `.github/runner/slot.sh` (per copy, never fixed), and the long manual jobs
+  (GPUI bench, GPUI editor on a Mac) ask for `togeda-mac-heavy`, which only copy 1 carries.
 - **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
   keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests and
   the 43 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)
@@ -1316,6 +1319,13 @@ follow, add one line here in the same PR.
   (window buttons inside it). Plug-in windows float above the editor, hide behind other apps and hand Togeda's keys
   back (native.rs PLUGIN_KEYS). GPUI needs gpui_platform's `font-kit` feature on a Mac, else no text draws. A Mac
   output with inputs (an interface) makes macOS ask for the microphone once: expected.
+- Qt ideas for the native editor (Leo 2026-12-01, "do recs" on the Qt page = 1-6, then "check 8 and 9 too"): an edit's
+  save and engine snapshot run off the window's thread, newest only (`Timeline::run_behind`, `EditDoc::save_job`;
+  2, the incremental read, is `ReadCache`); one clip selection shared through the Doc; the browser, Chat and device
+  chain are cached views; keys and menus come from one table (crates/app/src/commands.rs, Split on Cmd+E and B as
+  the guide says, not S); kit controls carry VoiceOver roles; view tests click real views with no screen
+  (src/view_tests.rs). Kept waveform drawings (9) only if frames measure over budget on the Mac. Checked and not
+  needed, don't raise again: a spatial index, virtualized lists, undo merge, an animation framework, a render thread.
 - The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
   teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
   `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),
@@ -1532,6 +1542,11 @@ auto-numbered split names, and pencil waveform repair.
   that needs an off-screen header or slot scrolls to it or reads the model,
   never the page. Session View's reads cache on `model.sessionStamp()`, so a
   track edit doesn't re-read every Session clip. A track header redraws only when its `rowSig` (Headers.tsx) changes: anything new a header reads goes into it; Project Audio's list caches on `model.audioStamp()`. Session View is built hidden once the page is idle and nothing plays, so the first Tab only shows it; `ctx.others()` is read once per task.
+- Reading a project in Rust (crates/project): `Editor::song()` re-reads only the roots and clips Loro's events named
+  (`read::ReadCache`, `Dirty`), clips are `Arc<Clip>` shared between reads, and a save exports only the changes since
+  the last one into a kept copy of the file (`FileSnapshot`; a snapshot export of the live doc keeps a file's worth of
+  memory each time). A new thing a clip's read depends on goes into `CtxKey`; run tests and parity with
+  `TOGEDA_VERIFY_READ=1`. One edit of 5,000 clips: 85 → 18 ms (`bench --edit`).
 - The web view goes from the Mac app (Leo 2026-12-01, "removing webview"): what the page keeps between launches
   (projects on this Mac, the sign-in session, per-person settings) goes through `appState` (web/src/appState.ts),
   never `localStorage` directly; in the Mac window the app keeps it in app-state.json (bridge core/AppState.h) for

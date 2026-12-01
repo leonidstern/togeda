@@ -8,6 +8,21 @@ pub use togeda_project::util::js_round;
 pub fn to_fixed(x: f64, d: usize) -> String {
     if !x.is_finite() { return if x.is_nan() { "NaN".into() } else if x > 0.0 { "Infinity".into() } else { "-Infinity".into() }; }
     let neg = x < 0.0;
+    // Rust's `{:.d}` is exact and differs from JS only on exact ties (it rounds those to even). A tie at d decimals
+    // needs |x| * 2^(d+1) to be an integer while x is not one; anything else can take the fast path.
+    if d <= 20 && x.abs() < 1e21 && (x.fract() == 0.0 || (x.abs() * 2f64.powi(d as i32 + 1)).fract() != 0.0) {
+        return finish(format!("{:.*}", d, x.abs()), neg);
+    }
+    to_fixed_slow(x, d)
+}
+/// Puts the sign back unless the text is all zeros ("-0.00" never).
+fn finish(mut s: String, neg: bool) -> String {
+    if neg && s.bytes().any(|b| b != b'0' && b != b'.') { s.insert(0, '-'); }
+    s
+}
+/// The exact-expansion path, which rounds ties up like JS.
+fn to_fixed_slow(x: f64, d: usize) -> String {
+    let neg = x < 0.0;
     let exact = format!("{:.60}", x.abs());
     let (int, frac) = exact.split_once('.').unwrap_or((&exact, ""));
     let mut digits: Vec<u8> = int.bytes().chain(frac.bytes().take(d)).map(|b| b - b'0').collect();
@@ -23,8 +38,7 @@ pub fn to_fixed(x: f64, d: usize) -> String {
     let ilen = digits.len() - d;
     let mut s: String = digits[..ilen].iter().map(|x| (b'0' + x) as char).collect();
     if d > 0 { s.push('.'); s.extend(digits[ilen..].iter().map(|x| (b'0' + x) as char)); }
-    if neg && s.bytes().any(|b| b != b'0' && b != b'.') { s.insert(0, '-'); }
-    s
+    finish(s, neg)
 }
 /// `+(x).toFixed(d)`.
 pub fn fixed_num(x: f64, d: usize) -> f64 { to_fixed(x, d).parse().unwrap_or(x) }
@@ -118,4 +132,42 @@ pub fn js_number(t: &str) -> f64 {
 pub fn num_of(v: &str, what: &str) -> anyhow::Result<f64> {
     let n = js_number(v);
     if n.is_finite() { Ok(n) } else { anyhow::bail!("{what}: a number, not \"{v}\"") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn same(x: f64, d: usize) {
+        let a = to_fixed(x, d);
+        let b = if x.is_finite() { to_fixed_slow(x, d) } else { a.clone() };
+        assert_eq!(a, b, "to_fixed({x:?}, {d})");
+    }
+
+    #[test]
+    fn to_fixed_fast_path_matches_slow_path() {
+        let edge = [0.5, 1.5, 2.5, 0.125, 0.375, 1.005, 8.345, -0.0, 0.0, -0.4, -0.5, 1e21, -1e21, 1e20, 123456789.125, 5e-324, 1e-300, -1e-10, 0.995, 9.995, 99.5, 0.05, 0.25, 2.675, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX, f64::MIN_POSITIVE];
+        for x in edge { for d in 0..=6 { same(x, d); } }
+        assert_eq!(to_fixed(0.5, 0), "1");
+        assert_eq!(to_fixed(2.5, 0), "3");
+        assert_eq!(to_fixed(-0.4, 0), "0");
+        assert_eq!(to_fixed(-0.5, 0), "-1");
+        assert_eq!(to_fixed(0.125, 2), "0.13");
+        let mut s = 0x9E3779B97F4A7C15u64;
+        let mut next = move || { s ^= s << 13; s ^= s >> 7; s ^= s << 17; s };
+        for i in 0..300_000u32 {
+            let r = next();
+            let unit = (r >> 11) as f64 / (1u64 << 53) as f64;
+            let sign = if r & 1 == 0 { 1.0 } else { -1.0 };
+            let x = match i % 6 {
+                0 => unit * 2.0 - 1.0,
+                1 => unit * 1000.0,
+                2 => unit * 1e9,
+                3 => (r % 100_000) as f64 / 8.0,            // many exact ties
+                4 => ((r >> 8) % 1_000_000) as f64 / 1024.0, // dyadic fractions
+                _ => f64::from_bits(next() & 0x7FEF_FFFF_FFFF_FFFF), // any magnitude
+            };
+            same(sign * x, (r >> 40) as usize % 7);
+        }
+    }
 }

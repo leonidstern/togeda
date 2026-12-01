@@ -25,6 +25,7 @@ use gpui::{
     MouseUpEvent, ScrollDelta, ScrollEvent, Window, WindowBounds, WindowOptions, canvas, div, point, prelude::*, px, size,
 };
 use gpui_platform::application;
+use gpui_timeline::commands;
 use gpui_timeline::edit::{self, DragSpec, EditDoc, Hit, Plan, Zone};
 use gpui_timeline::kit::{self, theme};
 use gpui_timeline::lanes::{self, Lanes};
@@ -67,13 +68,14 @@ pub const HEADER_W: f32 = theme::W_HEADER; // the web's track headers
 pub const BEATS_PER_BAR: f64 = 4.0;
 pub const ZOOM_NOTCH: f64 = 1.28; // Leo: 1.28x per wheel notch
 pub const MIN_PPB: f64 = 0.05;
-pub const MAX_PPB: f64 = 400.0;
 
 /// Everything the painter needs, shared cheaply with the canvas closure.
 pub struct Data {
     pub project: Project,
     /// Waveform summaries by file hash; the app's answers arrive after the window is up.
     pub peaks: Arc<Mutex<HashMap<String, Peaks>>>,
+    /// Samples read for a deep zoom (past the finest peak), by file hash and chunk.
+    pub samples: Arc<Mutex<gpui_timeline::samples::Samples>>,
     /// Where a clip's audio starts inside its file, in beats (the full reader's `span.o`).
     pub offsets: HashMap<String, f64>,
     /// A made-up project: files without peaks draw a made-up waveform (a real project draws a flat line).
@@ -86,7 +88,7 @@ pub struct Data {
 /// What the painter adds over the project: the selection and where a drag would drop.
 #[derive(Default, Clone)]
 pub struct Overlay {
-    pub sel: HashSet<String>,
+    pub sel: Arc<HashSet<String>>,
     /// (track row, start, length) in beats.
     pub ghosts: Vec<(usize, f64, f64)>,
     /// Each track's volume (dB) and pan as this person hears them now (a held knob included), for the header knobs.
@@ -156,11 +158,30 @@ pub struct LauncherOv {
 #[derive(Default)]
 struct Shared {
     live: Mutex<Option<Arc<Live>>>,
+    sends: Arc<Sends>,
     status: Mutex<String>,
     sig: Mutex<(u32, u32)>,
 }
 
+/// The engine's snapshots go out in the order they were made, from whichever thread: each takes a turn when it is
+/// made, and one whose turn has passed (a newer one was made since) isn't sent.
+#[derive(Default)]
+struct Sends { made: std::sync::atomic::AtomicU64, gate: Mutex<()> }
+impl Sends {
+    fn next(&self) -> u64 { self.made.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 }
+    fn send<R>(&self, turn: u64, f: impl FnOnce() -> R) -> Option<R> {
+        let _gate = self.gate.lock().unwrap();
+        (self.made.load(std::sync::atomic::Ordering::SeqCst) == turn).then(f)
+    }
+}
+/// The engine's snapshot of the project as it was at an edit, to build and send off the window's thread.
+struct SendJob { live: Arc<Live>, song: project::Song, tl: Project, patch: playback::Patch, turn: u64 }
+/// What edits left for another thread (`Timeline::run_behind`): the newest save and snapshot only.
+#[derive(Default)]
+struct Behind { save: Option<edit::SaveJob>, send: Option<SendJob>, what: String, running: bool }
+
 struct Timeline {
+    behind: Behind,
     /// A press on the toolbar's empty space, until the pointer moves (then the window moves) or lets go.
     chrome_move: Rc<Cell<bool>>,
     /// Inside the window's columns (the sidebar's top holds the window buttons), not alone in the window.
@@ -177,7 +198,7 @@ struct Timeline {
     autoplay: bool,
     /// The project being edited (None for a made-up one), shared with the panels; its selection and the drag in progress.
     doc: Option<Entity<Doc>>,
-    sel: Vec<String>,
+    sel: edit::Selection,
     drag: Option<Drag>,
     /// Where the canvas was last painted (x, y, width, height in window px): the panels around it move it.
     area: Rc<Cell<(f32, f32, f32, f32)>>,
@@ -428,6 +449,13 @@ impl Timeline {
     fn live(&self) -> Option<Arc<Live>> {
         self.shared.live.lock().unwrap().clone()
     }
+    /// The selection changed here: the shared doc gets it, so every panel reads the same one.
+    fn share_sel(&self, cx: &mut Context<Self>) {
+        if let Some(doc) = self.doc.clone() {
+            let sel = self.sel.clone();
+            doc.update(cx, |d, cx| d.select_clips(sel, cx));
+        }
+    }
     /// Space: play from where the playhead stands, or stop where it is.
     fn toggle_play(&mut self) {
         let Some(l) = self.live() else { return };
@@ -467,30 +495,75 @@ impl Timeline {
     /// new snapshot, save the file.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        let (tl, song, what, saved, hsong, htl) = doc.update(cx, |d, _| {
-            let saved = if d.edit.dirty {
-                match d.edit.save() {
-                    Ok(()) => "saved".to_string(),
-                    Err(e) => format!("not saved: {e}"),
-                }
-            } else {
-                "saved".to_string()
-            };
+        // On this thread only what is cheap: the small update for the file and the model for drawing. The file's
+        // snapshot, the write and the engine's snapshot are made on another thread (`run_behind`).
+        let (tl, song, what, save, saved_here, hsong, htl) = doc.update(cx, |d, _| {
+            let (mut save, mut here) = (None, None);
+            if d.edit.dirty {
+                save = d.edit.save_job();
+                if save.is_none() { here = Some(d.edit.save()); }
+            }
             let (hsong, htl) = d.heard();
-            (d.edit.timeline(), d.song.clone(), d.last_step.clone().unwrap_or_else(|| "Edit".into()), saved, hsong, htl)
+            (d.edit.timeline(), d.song.clone(), d.last_step.clone().unwrap_or_else(|| "Edit".into()), save, here, hsong, htl)
         });
         let have: HashSet<&str> = tl.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.as_str())).collect();
-        self.sel.retain(|id| have.contains(id.as_str()));
-        let mut note = String::new();
-        if let Some(l) = self.shared.live.lock().unwrap().clone() {
-            let patch = self.patch.clone();
-            match l.resend_with(&hsong, &htl, |i| patch.apply(i)) {
-                Ok(n) => note = format!(", snapshot {n} bytes sent"),
-                Err(e) => note = format!(", snapshot not sent: {e}"),
-            }
+        self.sel.keep(|id| have.contains(id));
+        self.share_sel(cx);
+        if let Some(live) = self.live() {
+            self.behind.send = Some(SendJob { live, song: (*hsong).clone(), tl: htl, patch: self.patch.clone(), turn: self.shared.sends.next() });
         }
-        self.data = Arc::new(data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone()));
-        *self.shared.status.lock().unwrap() = format!("{what}: {saved}{note}");
+        if save.is_some() { self.behind.save = save; }
+        self.behind.what = what.clone();
+        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone());
+        data.samples = self.data.samples.clone(); // the files' samples stay: an edit doesn't change them
+        self.data = Arc::new(data);
+        *self.shared.status.lock().unwrap() = match saved_here {
+            Some(Err(e)) => format!("{what}: not saved: {e}"),
+            _ => what,
+        };
+        self.run_behind(cx);
+        cx.notify();
+    }
+    /// Runs what edits left to do off the window's thread, one round at a time, the newest of each kind only: the
+    /// engine's snapshot first (it is heard), then the file.
+    fn run_behind(&mut self, cx: &mut Context<Self>) {
+        if self.behind.running { return; }
+        self.behind.running = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(round) = this.update(cx, |t, _| {
+                    let r = (t.behind.send.take(), t.behind.save.take(), t.behind.what.clone());
+                    if r.0.is_none() && r.1.is_none() { t.behind.running = false; None } else { Some(r) }
+                }) else { return };
+                let Some((send, save, what)) = round else { return };
+                let sends = this.read_with(cx, |t, _| t.shared.sends.clone());
+                let Ok(sends) = sends else { return };
+                let (sent, saved) = cx.background_executor().spawn(async move {
+                    let sent = send.and_then(|s| sends.send(s.turn, || s.live.resend_with(&s.song, &s.tl, |i| s.patch.apply(i))));
+                    let saved = save.map(|j| { let r = j.run(); (j, r) });
+                    (sent, saved)
+                }).await;
+                if this.update(cx, |t, cx| t.after_behind(what, sent, saved, cx)).is_err() { return; }
+            }
+        }).detach();
+    }
+    /// A round of `run_behind` came back: the status line, and a save from the doc itself when the job couldn't
+    /// (an agent wrote the file meanwhile, or the write failed).
+    fn after_behind(&mut self, what: String, sent: Option<anyhow::Result<usize>>, saved: Option<(edit::SaveJob, anyhow::Result<bool>)>, cx: &mut Context<Self>) {
+        let mut line = what;
+        if let (Some((job, r)), Some(doc)) = (saved, self.doc.clone()) {
+            let r = doc.update(cx, |d, _| match r {
+                Ok(true) => { d.edit.saved_behind(&job); Ok(()) }
+                _ => d.edit.save(),
+            });
+            line += &match r { Ok(()) => ": saved".to_string(), Err(e) => format!(": not saved: {e}") };
+        }
+        match sent {
+            Some(Ok(n)) => line += &format!(", snapshot {n} bytes sent"),
+            Some(Err(e)) => line += &format!(", snapshot not sent: {e}"),
+            None => {}
+        }
+        *self.shared.status.lock().unwrap() = line;
         cx.notify();
     }
     /// Solo or launches changed: send the snapshot with this person's mix (nothing is saved: none of it is shared).
@@ -504,7 +577,10 @@ impl Timeline {
         self.patch = mix.update(cx, |m, _| playback::Patch::of(m, &song));
         if let Some(l) = self.live() {
             let patch = self.patch.clone();
-            if let Err(e) = l.resend_with(&song, &tl, |i| patch.apply(i)) {
+            // Here and now (a launch may start the transport next); an older snapshot still on its way is dropped.
+            self.behind.send = None;
+            let turn = self.shared.sends.next();
+            if let Some(Err(e)) = self.shared.sends.send(turn, || l.resend_with(&song, &tl, |i| patch.apply(i))) {
                 *self.shared.status.lock().unwrap() = format!("Snapshot not sent: {e}");
             }
         }
@@ -574,7 +650,7 @@ impl Timeline {
     }
     fn split_at_playhead(&mut self, cx: &mut Context<Self>) {
         let at = if self.want_playing { self.view.playhead } else { self.stopped_at };
-        let sel = self.sel.clone();
+        let sel = self.sel.ids().to_vec();
         if let Some(r) = self.edit("Split", cx, |d| d.split(&sel, at)) {
             if r.is_empty() {
                 *self.shared.status.lock().unwrap() = "Split: no clip under the playhead".into();
@@ -582,15 +658,17 @@ impl Timeline {
         }
     }
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
-        let sel = std::mem::take(&mut self.sel);
+        let sel = self.sel.take();
+        self.share_sel(cx);
         self.edit("Delete", cx, |d| d.delete(&sel));
     }
     /// Scrolls so `beat` shows near the left edge (a section or comment picked in a panel).
     fn show(&mut self, beat: f64) {
         let (_, _, w, _) = self.area.get();
         let right = self.view.x_beats + (w - self.view.lanes_x()).max(0.0) as f64 / self.view.ppb;
-        if beat < self.view.x_beats || beat > right - 1.0 {
-            self.view.x_beats = (beat - 2.0).max(-BEATS_PER_BAR);
+        let span = right - self.view.x_beats; // deep in, less than a beat: the margins follow it
+        if beat < self.view.x_beats || beat > right - (span * 0.1).min(1.0) {
+            self.view.x_beats = (beat - (span * 0.1).min(2.0)).max(-BEATS_PER_BAR);
         }
     }
     /// `x` and `y` are in the canvas (its top-left corner is 0, 0; the ruler is its top strip).
@@ -601,24 +679,24 @@ impl Timeline {
         let Some(h) = hit else {
             if !shift {
                 self.sel.clear();
+                self.share_sel(cx);
             }
             return;
         };
         if shift {
-            if let Some(p) = self.sel.iter().position(|i| *i == h.id) {
-                self.sel.remove(p);
-                return;
-            }
-            self.sel.push(h.id.clone());
+            let on = self.sel.toggle(&h.id);
+            self.share_sel(cx);
+            if !on { return; }
         } else if !self.sel.contains(&h.id) {
-            self.sel = vec![h.id.clone()];
+            self.sel.replace(vec![h.id.clone()]);
+            self.share_sel(cx);
         }
         if let Some(doc) = self.doc.clone() {
             let track = self.data.project.tracks[h.track].id.clone();
             doc.update(cx, |d, cx| d.select_track(Some(track), cx));
         }
         let c = &self.data.project.tracks[h.track].clips[h.clip];
-        let ids = if matches!(h.zone, Zone::Name) { self.sel.clone() } else { vec![h.id.clone()] };
+        let ids = if matches!(h.zone, Zone::Name) { self.sel.ids().to_vec() } else { vec![h.id.clone()] };
         self.drag = Some(Drag { grab_start: c.start_beats, grab_len: c.len_beats, hit: h, start: (x, y), cur: (x, y), copy: alt, snap, moved: false, ids });
     }
     fn mouse_move(&mut self, x: f32, y: f32, alt: bool, snap: bool) {
@@ -640,7 +718,8 @@ impl Timeline {
                 let name = if d.copy { "Copy" } else { "Move" };
                 if let Some(r) = self.edit(name, cx, |e| e.move_clips(&d.ids, dbeats, dtracks, d.copy)) {
                     if d.copy {
-                        self.sel = r;
+                        self.sel.replace(r);
+                        self.share_sel(cx);
                     }
                 }
             }
@@ -650,7 +729,7 @@ impl Timeline {
         }
     }
     fn overlay(&self, cx: &App) -> Overlay {
-        let mut ov = Overlay { sel: self.sel.iter().cloned().collect(), ..Default::default() };
+        let mut ov = Overlay { sel: self.sel.set(), ..Default::default() };
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
@@ -689,7 +768,7 @@ impl Timeline {
         let max_y = (self.total_h() - (h - RULER_H)).max(0.0);
         self.view.y_px = self.view.y_px.clamp(0.0, max_y);
         self.view.x_beats = self.view.x_beats.max(-BEATS_PER_BAR);
-        self.view.ppb = self.view.ppb.clamp(MIN_PPB, MAX_PPB);
+        self.view.ppb = self.view.ppb.clamp(MIN_PPB, gpui_timeline::samples::max_ppb(self.data.project.bpm));
     }
 }
 
@@ -731,8 +810,10 @@ impl Render for Timeline {
                 self.view.playhead = l.beat_of_frame(l.transport().pos);
                 // Follow it: when it leaves the window, page to it.
                 let right = self.view.x_beats + (cw - self.view.lanes_x()) as f64 / self.view.ppb;
-                if self.view.playhead > right - 1.0 || self.view.playhead < self.view.x_beats {
-                    self.view.x_beats = self.view.playhead - 2.0;
+                // Margins from what's in view: deep in, the window holds less than a beat.
+                let span = right - self.view.x_beats;
+                if self.view.playhead > right - (span * 0.1).min(1.0) || self.view.playhead < self.view.x_beats {
+                    self.view.x_beats = self.view.playhead - (span * 0.1).min(2.0);
                 }
                 window.request_animation_frame();
             } else {
@@ -762,6 +843,7 @@ impl Render for Timeline {
         let level = live.as_ref().map(|l| l.main_peak()).unwrap_or(0.0);
         let meter = format!("{:.0} dB", if level > 0.0 { 20.0 * level.log10() } else { -99.0 });
         let area = self.area.clone();
+        let (deep_live, me) = (live.clone(), cx.entity().downgrade());
         let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); self.lanes.read(cx).menu_element(&self.lanes, doc, &song) });
 
         div()
@@ -769,29 +851,34 @@ impl Render for Timeline {
             .flex()
             .flex_col()
             .track_focus(&self.focus)
+            // Commands come from the table (commands.rs); a key no command took still reaches the lanes here.
+            .key_context("Editor Timeline")
+            .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| { this.toggle_play(); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::GoToStart, _, cx| { this.relocate(0.0); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Undo, _, cx| { this.undo(false, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Redo, _, cx| { this.undo(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Save, _, cx| {
+                if let Some(doc) = this.doc.clone() {
+                    let r = doc.update(cx, |d, _| d.edit.save());
+                    *this.shared.status.lock().unwrap() = match r { Ok(()) => "Saved".into(), Err(e) => format!("Not saved: {e}") };
+                }
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &commands::Split, _, cx| { this.split_at_playhead(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
+                // Selected automation points go first, then the selected clips.
+                if this.lane_call(cx, |l, _, d, lc| l.key("delete", lanes::Mods { shift: false, alt: false, cmd: false }, d, lc)) != Some(true) {
+                    this.delete_selected(cx);
+                }
+                cx.notify();
+            }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 let k = &ev.keystroke;
                 let cmd = k.modifiers.platform || k.modifiers.control;
                 let m = lanes::Mods { shift: k.modifiers.shift, alt: k.modifiers.alt, cmd };
                 if this.lane_call(cx, |l, _, d, lc| l.key(k.key.as_str(), m, d, lc)) == Some(true) {
                     cx.notify();
-                    return;
                 }
-                match k.key.as_str() {
-                    "space" => this.toggle_play(),
-                    "home" => this.relocate(0.0),
-                    "z" if cmd => this.undo(k.modifiers.shift, cx),
-                    "s" if cmd => {
-                        if let Some(doc) = this.doc.clone() {
-                            let r = doc.update(cx, |d, _| d.edit.save());
-                            *this.shared.status.lock().unwrap() = match r { Ok(()) => "Saved".into(), Err(e) => format!("Not saved: {e}") };
-                        }
-                    }
-                    "s" => this.split_at_playhead(cx),
-                    "delete" | "backspace" => this.delete_selected(cx),
-                    _ => return,
-                }
-                cx.notify();
             }))
             .bg(theme::c(theme::PAGE))
             .text_color(theme::c(theme::FG))
@@ -946,7 +1033,7 @@ impl Render for Timeline {
                             let notches = dy as f64 / 40.0;
                             let at = this.view.x_beats + mx / this.view.ppb;
                             this.view.ppb *= ZOOM_NOTCH.powf(notches);
-                            this.view.ppb = this.view.ppb.clamp(MIN_PPB, MAX_PPB);
+                            this.view.ppb = this.view.ppb.clamp(MIN_PPB, gpui_timeline::samples::max_ppb(this.data.project.bpm));
                             this.view.x_beats = at - mx / this.view.ppb;
                         } else if this.launcher_on && (HEADER_W..this.view.lanes_x()).contains(&(f32::from(ev.position.x) - ox)) && (dx.abs() > dy.abs() || ev.modifiers.shift) {
                             // Sideways over the launcher: its scene columns scroll, a column at a time.
@@ -968,6 +1055,11 @@ impl Render for Timeline {
                             move |bounds, _, window, cx| {
                                 area.set((f32::from(bounds.origin.x), f32::from(bounds.origin.y), f32::from(bounds.size.width), f32::from(bounds.size.height)));
                                 draw::paint_all(&data, view, &ov, bounds, window, cx);
+                                // Samples the deep zoom asked for: fetched now, drawn the frame they arrive.
+                                if let Some(l) = &deep_live { // without the app they wait for it
+                                    let want = std::mem::take(&mut data.samples.lock().unwrap().want);
+                                    if !want.is_empty() { fetch_samples(l, &data, want, &me, cx); }
+                                }
                             },
                         )
                         .size_full(),
@@ -975,6 +1067,13 @@ impl Render for Timeline {
             )
             .children(lane_menu)
     }
+}
+
+/// A panel drawn once and kept: GPUI reuses its last drawing until the panel (or something it read) is notified, so
+/// a frame of playback redraws the timeline alone, not the browser list, the Chat and the device chain with it.
+/// A kept view takes its size from this style, not from its content: each panel fills the box the shell gives it.
+fn kept() -> gpui::StyleRefinement {
+    gpui::StyleRefinement::default().size_full()
 }
 
 /// The window: the timeline alone for a made-up project, else the panels around it.
@@ -1024,25 +1123,6 @@ impl Shell {
         window.focus(&f, cx);
         cx.notify();
     }
-    /// Keys while the Session View has the focus that belong to the window (the timeline isn't on the key path then).
-    fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.in_session && self.session.as_ref().is_some_and(|v| v.read(cx).typing()) {
-            return; // a name is being typed in the Session View
-        }
-        let k = &ev.keystroke;
-        let cmd = k.modifiers.platform || k.modifiers.control;
-        match k.key.as_str() {
-            "tab" if !cmd && !k.modifiers.alt => self.toggle_session(window, cx),
-            _ if !self.in_session && !self.roll.as_ref().is_some_and(|r| r.read(cx).focus_handle().is_focused(window)) => return,
-            "space" => self.timeline.update(cx, |t, cx| { t.toggle_play(); cx.notify() }),
-            "z" if cmd => {
-                let redo = k.modifiers.shift;
-                self.timeline.update(cx, |t, cx| t.undo(redo, cx));
-            }
-            _ => return,
-        }
-        cx.stop_propagation();
-    }
 }
 
 impl Render for Shell {
@@ -1062,11 +1142,16 @@ impl Render for Shell {
             _ => self.timeline.clone().into(),
         };
         // The detail area: the piano roll for a selected MIDI clip, else the selected track's device chain.
-        let clip = self.doc.as_ref().and_then(|d| roll::first_midi_clip(&d.read(cx).song, &self.timeline.read(cx).sel));
+        let clip = self.doc.as_ref().and_then(|d| roll::first_midi_clip(&d.read(cx).song, d.read(cx).selected_clips.ids()));
         let roll = self.roll.clone().filter(|r| { r.update(cx, |r, cx| r.set_clip(clip.clone(), cx)); clip.is_some() });
         div()
             .size_full()
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
+            // The window's commands; the timeline answers Play, Undo and Redo itself while it has the keyboard.
+            .key_context("Editor")
+            .on_action(cx.listener(|this, _: &commands::ToggleSessionView, window, cx| this.toggle_session(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| this.timeline.update(cx, |t, cx| { t.toggle_play(); cx.notify() })))
+            .on_action(cx.listener(|this, _: &commands::Undo, _, cx| this.timeline.update(cx, |t, cx| t.undo(false, cx))))
+            .on_action(cx.listener(|this, _: &commands::Redo, _, cx| this.timeline.update(cx, |t, cx| t.undo(true, cx))))
             .flex()
             .bg(theme::c(theme::PAGE))
             .child(
@@ -1089,7 +1174,7 @@ impl Render for Shell {
                             .border_color(theme::c(theme::EDGE))
                             .map(|d| title_bar(d, &self.chrome_move)),
                     )
-                    .child(div().flex_1().min_h_0().child(browser)),
+                    .child(div().flex_1().min_h_0().child(browser.cached(kept()))),
             )
             .child(
                 div()
@@ -1101,10 +1186,33 @@ impl Render for Shell {
                     .child(div().flex_1().min_h_0().child(main))
                     .child(match roll {
                         Some(r) => div().flex_none().h(px(gpui_timeline::panels::devices::HEIGHT)).child(r),
-                        None => div().flex_none().child(devices),
+                        None => div().flex_none().h(px(gpui_timeline::panels::devices::HEIGHT)).child(devices.cached(kept())),
                     }),
             )
-            .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side))
+            .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side.cached(kept())))
+    }
+}
+
+/// Reads chunks of the files' samples from the app's media store (at each file's own rate, its first channel) and
+/// redraws the timeline as each arrives. A chunk that fails is asked again 2 s later, at most 3 times.
+fn fetch_samples(l: &Arc<Live>, data: &Data, want: Vec<(String, u64)>, me: &gpui::WeakEntity<Timeline>, cx: &mut App) {
+    use gpui_timeline::samples::CHUNK;
+    for (hash, chunk) in want {
+        let Some(rate) = data.peaks.lock().unwrap().get(&hash).map(|p| p.rate) else { continue };
+        let (media, samples, me) = (l.media.clone(), data.samples.clone(), me.clone());
+        let h = hash.clone();
+        let job = l.handle.spawn(async move { media.pcm(&h, rate, chunk * CHUNK, CHUNK).await });
+        cx.spawn(async move |cx| {
+            match job.await {
+                Ok(Ok(got)) => samples.lock().unwrap().put(&hash, chunk, got.channels.into_iter().next().unwrap_or_default()),
+                _ => {
+                    cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                    if !samples.lock().unwrap().retry(&hash, chunk) { return; }
+                }
+            }
+            let _ = me.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 }
 
@@ -1119,7 +1227,7 @@ fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bool, peaks: 
         .iter()
         .flat_map(|t| t.clips.iter().map(|c| c.start_beats + c.len_beats))
         .fold(16.0, f64::max);
-    Data { project, peaks, offsets, synth, max_len, end_beats }
+    Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats }
 }
 
 /// The project the window shows: a made-up one, or a real one through the full reader. `opened` is kept for the app.
@@ -1324,6 +1432,9 @@ fn main() -> anyhow::Result<()> {
             },
             move |window, cx| {
                 kit::init(cx);
+                commands::init(cx);
+                #[cfg(feature = "native")]
+                native_menus::set_editor_menus(cx, std::sync::Arc::new(commands::menus));
                 let doc = doc.map(|d| cx.new(|_| d));
                 #[cfg(feature = "native")]
                 native::set_open(opened_path.clone(), doc.clone(), cx); // the save question and Open know it
@@ -1343,7 +1454,7 @@ fn main() -> anyhow::Result<()> {
                                     this.show(tick / project::PPQ);
                                     cx.notify();
                                 }
-                                DocEvent::Selected(_) => {}
+                                DocEvent::Selected(_) | DocEvent::ClipsSelected => {}
                             })
                         })
                         .collect();
@@ -1358,7 +1469,8 @@ fn main() -> anyhow::Result<()> {
                         want_playing: false,
                         autoplay,
                         doc: doc.clone(),
-                        sel: vec![],
+                        sel: Default::default(),
+                        behind: Default::default(),
                         drag: None,
                         data,
                         area: Rc::new(Cell::new((0.0, TOOLBAR_H, 0.0, 0.0))),

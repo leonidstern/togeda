@@ -1,4 +1,5 @@
 //! cargo run --release --bin bench -- [file.togeda] [runs=5]
+//! cargo run --release --bin bench -- --edit [file.togeda] [edits=30]: what one edit costs (write, re-read, timeline, save).
 //! Cold open = read zip + import Loro snapshot + build Project. Peak RSS = VmHWM (Linux) / ru_maxrss (mac).
 use std::{path::PathBuf, time::Instant};
 fn peak_rss_mb() -> f64 {
@@ -12,8 +13,55 @@ fn peak_rss_mb() -> f64 {
     let r = u.ru_maxrss as f64;
     if cfg!(target_os = "macos") { r / 1048576.0 } else { r / 1024.0 }
 }
+fn rss_mb() -> f64 {
+    std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|l| l.starts_with("VmRSS:")).and_then(|l| l.split_whitespace().nth(1)?.parse::<f64>().ok())).unwrap_or(0.0) / 1024.0
+}
+fn ms(t: Instant) -> f64 { t.elapsed().as_secs_f64() * 1000.0 }
+fn med(v: &mut Vec<f64>) -> f64 { v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v[v.len() / 2] }
+
+/// One edit the way the editor's window does it after a drag: move a clip (one undo step), read the song again,
+/// build the timeline view, save the file. Medians over `edits` moves of different clips.
+fn edit_bench(path: PathBuf, edits: usize) {
+    use togeda_project::edit::{clips::Move, Editor, Env};
+    let mut ed = Editor::open(&path, "bench", Env::real()).expect("open");
+    let rss_open = rss_mb();
+    let ids: Vec<String> = ed.song().clips.iter().map(|c| c.id.clone()).collect();
+    let (rss_read, peak_read) = (rss_mb(), peak_rss_mb());
+    if ids.is_empty() || edits == 0 { eprintln!("bench --edit needs a project with a clip and at least one edit"); std::process::exit(2); }
+    let out = std::env::temp_dir().join(format!("togeda-bench-{}.togeda", std::process::id()));
+    let (mut write, mut read, mut view, mut save, mut all) = (vec![], vec![], vec![], vec![], vec![]);
+    for i in 0..edits {
+        let song = ed.song();
+        let c = song.clips.iter().find(|c| c.id == ids[(i * 97) % ids.len()]).expect("clip");
+        let mv = Move { id: c.id.clone(), span: togeda_project::types::Span { s: c.span.s + 960.0, ..c.span.clone() }, lane: None };
+        drop(song);
+        let t0 = Instant::now();
+        ed.tx("Move Clips", |e| e.place_clips(vec![mv], false));
+        write.push(ms(t0));
+        let t = Instant::now();
+        let song = ed.song();
+        read.push(ms(t));
+        let t = Instant::now();
+        let tl = song.timeline();
+        view.push(ms(t));
+        let t = Instant::now();
+        if std::env::var_os("BENCH_NOSAVE").is_none() { ed.save(&out, None, "bench", 0.0, Default::default(), vec![]).expect("save"); }
+        save.push(ms(t));
+        all.push(ms(t0));
+        std::hint::black_box(tl);
+    }
+    let _ = std::fs::remove_file(&out);
+    if rss_read > 0.0 { println!("memory: opened_mb={rss_open:.1} read_mb={rss_read:.1} peak_at_read_mb={peak_read:.1} after_edits_mb={:.1}", rss_mb()); }
+    println!("edit: write_ms={:.2} read_ms={:.2} timeline_ms={:.2} save_ms={:.2} total_ms={:.2} peak_rss_mb={:.1}", med(&mut write), med(&mut read), med(&mut view), med(&mut save), med(&mut all), peak_rss_mb());
+}
+
 fn main() {
-    let mut a = std::env::args().skip(1);
+    let mut a = std::env::args().skip(1).peekable();
+    if a.peek().map(String::as_str) == Some("--edit") {
+        a.next();
+        let path = a.next().map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/big.togeda"));
+        return edit_bench(path, a.next().and_then(|r| r.parse().ok()).unwrap_or(30));
+    }
     let path = a.next().map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/big.togeda"));
     let runs: usize = a.next().and_then(|r| r.parse().ok()).unwrap_or(5);
     let mut times = vec![];
