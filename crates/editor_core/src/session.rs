@@ -232,6 +232,8 @@ pub struct Live {
     last: Arc<Mutex<Option<snapshot::SnapshotInput>>>,
     /// Files' onsets and levels found in the app (`analysis`), by hash.
     found: Mutex<HashMap<String, Arc<(Vec<f64>, Vec<f32>)>>>,
+    /// This person's loop (beats): sent again in frames whenever the tempo map changes.
+    looped: Mutex<crate::looping::Loop>,
 }
 
 /// The song's tempo map at `rate` frames a second (steady at its tempo when it has none).
@@ -360,6 +362,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         rate,
         bpm: op.song.bpm,
         map: Mutex::new(map_at(&op.song, rate)),
+        looped: Mutex::new(Default::default()),
         peaks,
         imported,
         unknown_files,
@@ -480,7 +483,18 @@ impl Live {
         for m in chains.plan(song, &states, &self.chain_project.0, &self.chain_project.1, self.rate as f64) { self.client.send(&m)?; }
         *self.map.lock().unwrap() = map_at(song, self.rate);
         *self.last.lock().unwrap() = Some(input.clone());
-        send_linked(&self.client, &chains, input)
+        let n = send_linked(&self.client, &chains, input)?;
+        let l = *self.looped.lock().unwrap();
+        if l.has() { self.send_loop(l)?; } // its frames follow a tempo change
+        Ok(n)
+    }
+    /// Loop Playback (bridge `nativeLoop`): the engine loops `l` while it is on; kept for later snapshots.
+    pub fn set_loop(&self, l: crate::looping::Loop) -> Result<()> {
+        *self.looped.lock().unwrap() = l;
+        self.send_loop(l)
+    }
+    fn send_loop(&self, l: crate::looping::Loop) -> Result<()> {
+        Ok(self.client.set_loop(l.heard(), self.frame_of_beat(l.s), self.frame_of_beat(l.e))?)
     }
     /// A fader (what 0), pan (1) or send (2 + return) of snapshot track `i` (-1 Main) while it's dragged, linear.
     pub fn live(&self, i: i32, what: u32, v: f64) -> Result<()> { self.client.live(i, what, v).map_err(Into::into) }
