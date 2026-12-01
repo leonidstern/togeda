@@ -1108,12 +1108,6 @@ bool onCpu() {
     static const bool cpu = [] { const char* v = std::getenv("TOGEDA_CUT_CPU"); return v && *v && *v != '0'; }();
     return cpu;
 }
-// No layer shows at `t`: the frame is the shots' own.
-bool bare(const CutPlan& p, double t) {
-    for (const CutLayer& l : p.layers)
-        if (t >= l.from && t < l.to) return false;
-    return true;
-}
 
 }  // namespace
 
@@ -1959,9 +1953,10 @@ void* CutLive::frame(double t, bool playing, int w, int h, bool ycc) {
     @autoreleasepool {
         d.follow(t, playing);
     }
-    // A picture with nothing on it at `t` (a plain video, or a cut list between its titles), already the size asked
-    // for: the decoded frame itself, no copy and nothing composited.
-    if (!ycc && d.shots && bare(d.plan, t) && int(CVPixelBufferGetWidth(d.shots)) == W && int(CVPixelBufferGetHeight(d.shots)) == H &&
+    // A plain picture with nothing on it, already the size asked for: the decoded frame itself, no copy. (Not for a
+    // cut list between its titles: a decoded frame and a composited one may differ a shade in color, which would
+    // show as a step where a title starts.)
+    if (!ycc && d.shots && d.plan.layers.empty() && int(CVPixelBufferGetWidth(d.shots)) == W && int(CVPixelBufferGetHeight(d.shots)) == H &&
         CVPixelBufferGetPixelFormatType(d.shots) == kCVPixelFormatType_32BGRA)
         return CVPixelBufferRetain(d.shots);
     // The same time and the same shots' frame as the frame given last (the plan, the size and the format too, or it
