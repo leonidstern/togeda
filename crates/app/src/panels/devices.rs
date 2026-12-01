@@ -348,7 +348,18 @@ impl DevicePanel {
         if d.id.is_empty() { return; }
         let (t, k, id) = (d.track.clone(), d.key.clone(), d.id.clone());
         let song = self.doc.read(cx).song.clone();
-        mix.update(cx, |m, _| m.auto_fx_drag(&song, &t, &k, &id, v as f64));
+        let rec = mix.update(cx, |m, _| m.auto_fx_drag(&song, &t, &k, &id, v as f64));
+        // The pass is recording this knob: the lane lets go of it until the knob is released.
+        if rec { self.hold_lane(&t, &k, &id, true, cx); }
+    }
+    /// The lane lets go of a held knob (or takes it back): the chain goes to the app again without (or with) it.
+    fn hold_lane(&self, track: &str, key: &str, id: &str, hold: bool, cx: &gpui::App) {
+        let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return };
+        let changed = {
+            let mut c = live.chains.lock().unwrap();
+            if hold { c.hold(track, key, id) } else { c.release(track, key, id) }
+        };
+        if changed { let _ = live.resend_chains(&self.doc.read(cx).song); }
     }
     fn knob_move(&mut self, ev: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
         let Some(d) = &self.knob else { return };
@@ -359,6 +370,7 @@ impl DevicePanel {
     fn knob_end(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.knob.take() else { return };
         cx.notify();
+        if !d.id.is_empty() { self.hold_lane(&d.track, &d.key, &d.id, false, cx); }
         if d.id.is_empty() || d.v == d.v0 { return; }
         // On the track the drag started on, even if the selection moved meanwhile.
         let (track, key, id, v) = (d.track.clone(), d.key.clone(), d.id.clone(), d.v as f64);

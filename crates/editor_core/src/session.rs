@@ -568,6 +568,13 @@ impl Live {
     pub fn resend(&self, song: &Song, tl: &Project) -> Result<usize> {
         self.resend_with(song, tl, |_| {})
     }
+    /// Sends only the plug-in chains that changed (a held knob's lane let go or came back), not the snapshot.
+    pub fn resend_chains(&self, song: &Song) -> Result<()> {
+        let states = self.states.lock().unwrap().clone();
+        let mut chains = self.chains.lock().unwrap();
+        for m in chains.plan(song, &states, &self.chain_project.0, &self.chain_project.1, self.rate as f64) { self.client.send(&m)?; }
+        Ok(())
+    }
     pub fn resend_with(&self, song: &Song, tl: &Project, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
         let input = snapshot_input(song, tl, self.rate, &self.frames.lock().unwrap(), patch);
         let states = self.states.lock().unwrap().clone();
