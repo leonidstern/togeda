@@ -29,6 +29,8 @@ pub struct RowFrame {
     pub static_v: f64,
     pub sel: BTreeSet<String>,
     pub hover: Option<String>,
+    /// The lane's time selection (ticks), drawn as a light band.
+    pub range: Option<(f64, f64)>,
 }
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
@@ -65,6 +67,11 @@ pub fn paint(window: &mut Window, f: &Frame, geo: &Geo, area: (f32, f32, f32, f3
             (false, Some(k), _) => { og = geo.own(r.ti, k); &og }
             _ => geo,
         };
+        if let Some((s, e)) = r.range {
+            let (top, bottom) = geo.range(r.ti);
+            let (x0, x1) = ((ax + geo.x_of(s)).max(ax), (ax + geo.x_of(e)).min(ax + aw));
+            if x1 > x0 { boxed(window, bounds(x0, ay + top, x1 - x0, bottom - top), theme::ca(theme::SEL_TIME, 0.22), Some(theme::ca(theme::SEL_TIME, 0.5))); }
+        }
         let (line, halo) = if r.read { (theme::c(theme::FG), theme::ca(theme::EDGE, 0.5)) } else { (theme::c(theme::FG_3), theme::ca(theme::EDGE, 0.3)) };
         let at = |l: Vec<(f32, f32)>| -> Vec<(f32, f32)> { l.into_iter().map(|(x, y)| (ax + x, ay + y)).collect() };
         let l = at(polyline(geo, r.ti, &r.pts, &r.target, r.static_v, 0.0, aw));

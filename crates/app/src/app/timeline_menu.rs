@@ -270,6 +270,7 @@ impl Timeline {
                 // Another automation lane in a row of its own under the track (web: Show Pan in Own Lane).
                 if let Some(t) = track.as_deref().filter(|_| self.lanes.read(cx).show) {
                     items.extend([MenuItem::Divider, self.lanes.read(cx).own_sub(&self.lanes, &song, t)]);
+                    items.extend(self.lanes.read(cx).plugin_sub(&self.lanes, &song, t, &self.fx_lanes(&song, t)));
                 }
                 items.extend([
                     MenuItem::Divider,

@@ -124,6 +124,55 @@ pub fn toggle_hold(node: &str, target: &str, pts: &[AutoPt], ids: &[String]) -> 
     e
 }
 
+// ---------- Time ranges and freehand lines (autoEdit.ts deleteSelected, writeToSelection, draw) ----------
+
+/// Delete with a time selection on the lane: every point inside it (edges included) goes, the line joins its neighbors.
+pub fn delete_range(node: &str, target: &str, pts: &[AutoPt], s: f64, e: f64) -> LaneEdit {
+    let ids: Vec<String> = pts.iter().filter(|p| p.tick >= s && p.tick <= e).map(|p| p.id.clone()).collect();
+    remove_points(node, target, &ids)
+}
+/// The points a time selection holds (what the drag that makes it reports).
+pub fn ids_in(pts: &[AutoPt], s: f64, e: f64) -> Vec<String> { pts.iter().filter(|p| p.tick >= s && p.tick <= e).map(|p| p.id.clone()).collect() }
+
+/// Write to Selection (Pro Tools): `v` flat across [s, e], the line outside it kept (`base`: a lane with no points).
+pub fn write_range(old: &[AutoPt], node: &str, target: &str, s: f64, e: f64, v: f64, base: f64) -> LaneEdit {
+    let mut x = super::record::replace_range(old, node, target, s, e, &[(s, v), (e, v)], base);
+    x.name = "Write Automation to Selection";
+    x
+}
+
+/// The indexes of the fewest points that keep a line within `tol` px of itself (Ramer-Douglas-Peucker); `pts` are (x, y) px.
+pub fn simplify(pts: &[(f64, f64)], tol: f64) -> Vec<usize> {
+    if pts.len() < 3 { return (0..pts.len()).collect(); }
+    let mut keep = vec![false; pts.len()];
+    keep[0] = true;
+    keep[pts.len() - 1] = true;
+    let mut stack = vec![(0, pts.len() - 1)];
+    while let Some((a, b)) = stack.pop() {
+        let ((ax, ay), (bx, by)) = (pts[a], pts[b]);
+        let (dx, dy) = (bx - ax, by - ay);
+        let len = dx.hypot(dy).max(1e-9);
+        let (mut far, mut fd) = (None, tol);
+        for (i, &(x, y)) in pts.iter().enumerate().take(b).skip(a + 1) {
+            let d = (dy * (x - ax) - dx * (y - ay)).abs() / len;
+            if d > fd { far = Some(i); fd = d; }
+        }
+        if let Some(i) = far { keep[i] = true; stack.push((a, i)); stack.push((i, b)); }
+    }
+    keep.iter().enumerate().filter(|(_, k)| **k).map(|(i, _)| i).collect()
+}
+
+/// A freehand stroke: one (tick, fraction of the lane's height) per pixel column, in order. The stroke replaces the
+/// line between its first and last column with the fewest points that look the same (`box_h` px tall, `tol` px).
+pub fn draw(old: &[AutoPt], node: &str, target: &str, cols: &[(f64, f64)], box_h: f64, tol: f64, base: f64) -> LaneEdit {
+    let xy: Vec<(f64, f64)> = cols.iter().enumerate().map(|(i, c)| (i as f64, c.1 * box_h)).collect();
+    let kept: Vec<(f64, f64)> = simplify(&xy, tol).into_iter().map(|i| (cols[i].0.round().max(0.0), from_frac(target, cols[i].1))).collect();
+    let (Some(first), Some(last)) = (kept.first(), kept.last()) else { return LaneEdit::new("Draw Automation", node, target) };
+    let mut x = super::record::replace_range(old, node, target, first.0, last.0, &kept, base);
+    x.name = "Draw Automation";
+    x
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,5 +264,36 @@ mod tests {
         assert_eq!(off.remove, vec!["n".to_string()]);
         assert_eq!(off.put.len(), 1);
         assert_eq!((off.put[0].id.as_deref(), off.put[0].sub), (Some("b"), Some(0.0)));
+    }
+
+    #[test]
+    fn a_range_delete_and_write() {
+        let pts = vec![p("a", 0.0, 0.0, 0), p("b", 960.0, -6.0, 0), p("c", 1920.0, -12.0, 0), p("d", 2880.0, 0.0, 0)];
+        let e = delete_range("t", "vol", &pts, 900.0, 1920.0);
+        assert_eq!(e.remove, vec!["b".to_string(), "c".to_string()]);
+        assert_eq!(ids_in(&pts, 0.0, 10.0), vec!["a".to_string()]);
+        let w = write_range(&pts, "t", "vol", 1000.0, 2000.0, -3.0, 0.0);
+        assert_eq!(w.name, "Write Automation to Selection");
+        assert_eq!(w.remove, vec!["c".to_string()]);
+        let vals: Vec<(f64, f64)> = w.put.iter().map(|x| (x.tick, x.v)).collect();
+        assert_eq!(vals.len(), 4);
+        assert_eq!((vals[1], vals[2]), ((1000.0, -3.0), (2000.0, -3.0)));
+        // an empty lane holds `base` around the range
+        let w = write_range(&[], "t", "pan", 100.0, 200.0, 0.5, 0.0);
+        assert_eq!((w.put[0].v, w.put[3].v), (0.0, 0.0));
+    }
+    #[test]
+    fn a_stroke_keeps_only_the_points_it_needs() {
+        // a straight ramp over 100 columns is its two ends; a corner stays
+        let ramp: Vec<(f64, f64)> = (0..100).map(|i| (i as f64 * 10.0, i as f64 / 100.0)).collect();
+        assert_eq!(simplify(&ramp.iter().enumerate().map(|(i, c)| (i as f64, c.1 * 200.0)).collect::<Vec<_>>(), 0.75), vec![0, 99]);
+        let tent: Vec<(f64, f64)> = (0..21).map(|i| (i as f64, if i <= 10 { i as f64 } else { 20.0 - i as f64 })).collect();
+        assert_eq!(simplify(&tent, 0.5), vec![0, 10, 20]);
+        let e = draw(&[], "t", "pan", &ramp, 200.0, 0.75, 0.0);
+        assert_eq!(e.name, "Draw Automation");
+        // two edge points (the old line, here the static value) around the two stroke ends
+        assert_eq!(e.put.len(), 4);
+        assert_eq!((e.put[1].tick, e.put[2].tick), (0.0, 990.0));
+        assert!(draw(&[], "t", "pan", &[], 200.0, 0.75, 0.0).is_empty());
     }
 }
