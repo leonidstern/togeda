@@ -34,7 +34,7 @@ pub fn from_project(p: &Project, rate: f64, frames_of: &dyn Fn(&str) -> Option<f
             clips.push(ClipIn {
                 id: c.id.clone(),
                 span: Span { t: t.id.clone(), s: js_round(c.start_beats * PPQ), o: 0.0, n },
-                lane, mute: false, midi, warped: false, frame: None,
+                lane, mute: false, midi, warp: None, wb: None, wm: vec![], frame: None,
                 blob: if midi { None } else { c.hash.clone() },
                 ch: None, gain_db: 0.0, fades: None, ct, gp: vec![], xf: None, xs: None,
                 length_ticks: midi.then(|| n / ((60.0 / 120.0 / PPQ) * rate)),

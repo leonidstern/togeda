@@ -3,19 +3,19 @@
  "bpm": 120,
  "tempo": [
   {
-   "id": "iaQowkXFEeam4Ozy",
+   "id": "jR3NiTvX3dzjJob_",
    "tick": 15360,
    "bpm": 90,
    "ramp": false
   },
   {
-   "id": "jaIqOVQMpWZC4B0P",
+   "id": "jQLrmTNDA07yk2mo",
    "tick": 30720,
    "bpm": 140,
    "ramp": true
   },
   {
-   "id": "_i4SWO3TUWVSjI9I",
+   "id": "Nh3R4ZuscZC0Dh8Y",
    "tick": 46080,
    "bpm": 100,
    "ramp": false
@@ -23,7 +23,7 @@
  ],
  "tracks": [
   {
-   "id": "9@16398151157692217133",
+   "id": "9@5566894583732431299",
    "ret": false,
    "vca": false,
    "off": false,
@@ -37,7 +37,7 @@
    "quiet_pitches": []
   },
   {
-   "id": "17@16398151157692217133",
+   "id": "17@5566894583732431299",
    "ret": false,
    "vca": false,
    "off": false,
@@ -52,20 +52,20 @@
   }
  ],
  "returns": [],
- "main_id": "5@16398151157692217133",
+ "main_id": "5@5566894583732431299",
  "routes": [
   [
-   "9@16398151157692217133",
+   "9@5566894583732431299",
    null
   ],
   [
-   "17@16398151157692217133",
+   "17@5566894583732431299",
    null
   ]
  ],
  "autos": [
   {
-   "node": "9@16398151157692217133",
+   "node": "9@5566894583732431299",
    "target": "vol",
    "pts": [
     [
@@ -85,9 +85,9 @@
  ],
  "clips": [
   {
-   "id": "zqKhVtK44GjVepB-",
+   "id": "OwHZUOXF9A7D9L4z",
    "span": {
-    "t": "9@16398151157692217133",
+    "t": "9@5566894583732431299",
     "s": 0,
     "o": 0,
     "n": 288000
@@ -99,17 +99,19 @@
    "ch": null,
    "gain_db": 0,
    "fades": null,
-   "ct": 1796082181953,
+   "ct": 1796147194644,
    "gp": [],
    "xf": null,
    "xs": null,
    "frame": 0,
-   "warped": false
+   "warp": null,
+   "wb": null,
+   "wm": []
   },
   {
-   "id": "9sX1P3_eedgAQ2qw",
+   "id": "zZD2fsayikIZ_UaC",
    "span": {
-    "t": "9@16398151157692217133",
+    "t": "9@5566894583732431299",
     "s": 19200,
     "o": 48000,
     "n": 288000
@@ -121,17 +123,19 @@
    "ch": null,
    "gain_db": 0,
    "fades": null,
-   "ct": 1796082181954,
+   "ct": 1796147194645,
    "gp": [],
    "xf": null,
    "xs": null,
    "frame": 503857,
-   "warped": false
+   "warp": null,
+   "wb": null,
+   "wm": []
   },
   {
-   "id": "BwIOKarHz7YNP-Iq",
+   "id": "xLsqBHHhitpigYq0",
    "span": {
-    "t": "9@16398151157692217133",
+    "t": "9@5566894583732431299",
     "s": 34560,
     "o": 0,
     "n": 288000
@@ -143,17 +147,19 @@
    "ch": null,
    "gain_db": 0,
    "fades": null,
-   "ct": 1796082181955,
+   "ct": 1796147194646,
    "gp": [],
    "xf": null,
    "xs": null,
    "frame": 873479,
-   "warped": false
+   "warp": null,
+   "wb": null,
+   "wm": []
   },
   {
-   "id": "-Xtvyfj-0SDuO_MY",
+   "id": "LR1xx2aTyAbb8WVT",
    "span": {
-    "t": "9@16398151157692217133",
+    "t": "9@5566894583732431299",
     "s": 48000,
     "o": 0,
     "n": 288000
@@ -165,17 +171,19 @@
    "ch": null,
    "gain_db": 0,
    "fades": null,
-   "ct": 1796082181956,
+   "ct": 1796147194647,
    "gp": [],
    "xf": null,
    "xs": null,
    "frame": 1177936,
-   "warped": false
+   "warp": null,
+   "wb": null,
+   "wm": []
   },
   {
-   "id": "eb1s7MCEzFX2gOQT",
+   "id": "gd7IZB8BhmWR1IAG",
    "span": {
-    "t": "17@16398151157692217133",
+    "t": "17@5566894583732431299",
     "s": 28800,
     "o": 0,
     "n": 192000
@@ -187,16 +195,23 @@
    "ch": null,
    "gain_db": 0,
    "fades": null,
-   "ct": 1796082181957,
+   "ct": 1796147194648,
    "gp": [],
    "xf": null,
    "xs": null,
    "frame": 749104,
-   "warped": false,
+   "warp": {
+    "on": true,
+    "mode": "repitch",
+    "transpose": 0,
+    "formants": false
+   },
+   "wb": 120,
+   "wm": [],
    "length_ticks": 7680,
    "notes": [
     {
-     "id": "P_pGoXsrpa5nAoP-",
+     "id": "I2muytK_q8QeE29P",
      "p": 60,
      "t": 0,
      "d": 960,
@@ -206,7 +221,7 @@
      "off": false
     },
     {
-     "id": "8LvYgymAb-1Mgmg1",
+     "id": "0qSPvhqtxB2Ia-XH",
      "p": 62,
      "t": 1920,
      "d": 960,
@@ -216,7 +231,7 @@
      "off": false
     },
     {
-     "id": "bA8eHmiTgH0PL6HM",
+     "id": "QusrWFxw0dzu8CTH",
      "p": 64,
      "t": 3840,
      "d": 960,
@@ -226,7 +241,7 @@
      "off": false
     },
     {
-     "id": "DAyjaM3ebxOxnJI2",
+     "id": "dZ5GgG8vqi0_SITE",
      "p": 65,
      "t": 6000,
      "d": 960,
@@ -245,5 +260,6 @@
  "solo": [],
  "master_db": 0,
  "until": null,
- "note_seed": 1
+ "note_seed": 1,
+ "comps": []
 }
