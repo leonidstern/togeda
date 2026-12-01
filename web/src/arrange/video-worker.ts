@@ -766,7 +766,7 @@ async function share(j: ShareJob, post: (m: FromWorker) => void) {
       const x = Math.round((w - boxW) / 2), y = j.tc.top ? Math.round(px * 0.8) : h - boxH - Math.round(px * 0.8);
       g.fillStyle = "rgba(0,0,0,0.75)";
       g.fillRect(x, y, boxW, boxH);
-      g.fillStyle = "#fff";
+      g.fillStyle = "#fff"; // ds-ok: burn-in text on the picture
       g.textAlign = "center";
       g.textBaseline = "middle";
       g.fillText(framesToTc(j.tc.start + at, j.tc.rate), w / 2, y + boxH / 2 + 1);

@@ -20,7 +20,7 @@ import { api, ApiError, signedIn, signInWithGoogle, devUser as savedDevUser, kno
 import { clock, reviewCard, songCard, type CardTrack } from "../shareCard";
 import { Ended } from "../ui/Ended";
 import { loroReady, openProject, openSnapshot } from "../sync/client";
-import { C, PEOPLE, TRACK } from "../palette";
+import { C, PEOPLE, solid, TRACK } from "../palette";
 import { panelSignal, signal } from "../ui/store";
 import { applyState, mountCollab, type Anchor, type Collab } from "./collab";
 import { adoptAlternative, alternativesOf, familyOf as altFamily, freeAltName, mainName, mainOf, makeAlternative } from "./alternatives";
@@ -651,7 +651,7 @@ const others = () => {
 const trackColor = (t: { color: number }) => TRACK[((t.color % 12) + 12) % 12];
 /** A clip's color on the timeline: grey when muted (Pro Tools), its own color, else its track's. */
 const clipLook = (c: Clip, t: { color: number }) => (c.mute ? MUTED_CLIP : c.color !== undefined ? TRACK[c.color] : trackColor(t));
-const MUTED_CLIP = "#7a7a80";
+const MUTED_CLIP = "#7a7a80"; // ds-ok: a muted clip on the canvas, between ctl and sel
 let switching = false; // another project is opening in this page (switchProject): no edits meanwhile
 /** Stops a long Undo History jump where it is (undoTo); null when none runs. */
 let jumping: (() => void) | null = null;
@@ -1859,8 +1859,8 @@ function sceneNow(): Scene {
   }
   if (!REVIEW) { // a review has no Main to show: the mix is the whole song
     const mh = st.heights.get("master") ?? autoHeight("master"); // Main's header can be made taller for its inserts too
-    rows.push({ key: "master", kind: "master", trackId: "master", y, h: mh, color: C.text });
-    autoEdit.addRows(rows, y + mh, "master", C.text);
+    rows.push({ key: "master", kind: "master", trackId: "master", y, h: mh, color: solid(C.text) });
+    autoEdit.addRows(rows, y + mh, "master", solid(C.text));
   }
 
   const trackById = new Map(tracks.map((t) => [t.id, t]));
@@ -2324,8 +2324,8 @@ function frame() {
   if (lr) lr.style.transform = `translateY(${-st.scrollY}px)`;
   const pin = pinOf(), hr = $("#header-rows"); // Main's headers follow its rows (Headers.tsx)
   hr.style.setProperty("--pin", `${pin?.shift ?? 0}px`);
-  hr.style.setProperty("--pin-line", pin ? "var(--color-ink)" : "transparent");
-  if (lr) { lr.style.setProperty("--pin", `${pin?.shift ?? 0}px`); lr.style.setProperty("--pin-line", pin ? "var(--color-ink)" : "transparent"); }
+  hr.style.setProperty("--pin-line", pin ? "var(--color-page)" : "transparent");
+  if (lr) { lr.style.setProperty("--pin", `${pin?.shift ?? 0}px`); lr.style.setProperty("--pin-line", pin ? "var(--color-page)" : "transparent"); }
   if (drag || autoEdit.dragging() || tempoEdit.dragging() || planEdit.dragging()) edgeScroll();
   if (playing || pvAt || drag || autoEdit.dragging() || tempoEdit.dragging() || planEdit.dragging()) invalidate(false);
   else if (metersActive && !meterLoop) { meterLoop = true; requestAnimationFrame(meterFrame); }

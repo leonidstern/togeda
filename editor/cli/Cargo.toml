@@ -1,0 +1,21 @@
+[package]
+name = "togeda-cli"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "togeda"
+path = "src/main.rs"
+
+[dependencies]
+togeda-project = { path = "../project" }
+anyhow = "1"
+loro = "=1.19.1"
+serde_json = "1"
+sha2 = "0.10"
+libc = "0.2"
+getrandom = "0.2"
+
+[profile.release]
+debug = false

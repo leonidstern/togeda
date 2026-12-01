@@ -1,0 +1,525 @@
+//! Typed messages of the Togeda app's WebSocket: `{"t": "<kind>", ...}` JSON text. The shapes follow
+//! web/src/arrange/bridge/messages.ts (app to client) and the senders in web/src/arrange/bridge/client.ts and
+//! native.ts (client to app); the handlers are in bridge/src/core/Bridge.cpp.
+//!
+//! JSON has no NaN: the app writes a plug-in's NaN as `null`, so numbers the app reads from plug-ins use
+//! [`num0`] (null is 0, as the page's `num` does).
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+
+fn num0<'de, D: Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    Ok(Option::<f64>::deserialize(d)?.unwrap_or(0.0))
+}
+fn num0_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    Ok(Some(Option::<f64>::deserialize(d)?.unwrap_or(0.0)))
+}
+
+/// The output in Native (core/NativeOut.h Info).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeOutInfo {
+    pub buffer: i64,
+    pub min: i64,
+    pub max: i64,
+    #[serde(deserialize_with = "num0")]
+    pub rate: f64,
+    #[serde(deserialize_with = "num0")]
+    pub device_ms: f64,
+    pub device: String,
+    #[serde(default)]
+    pub can_exclusive: Option<bool>,
+    #[serde(default)]
+    pub exclusive: Option<bool>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct PluginDesc {
+    pub id: String,
+    pub format: String,
+    pub name: String,
+    pub vendor: String,
+    pub version: String,
+    pub category: String,
+    #[serde(default)]
+    pub tags: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct SlotStatus {
+    pub key: String,
+    pub plugin: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    pub status: String,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub warning: Option<String>,
+    #[serde(default, deserialize_with = "num0_opt")]
+    pub latency: Option<f64>,
+    #[serde(default)]
+    pub editor: Option<bool>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Param {
+    pub i: i64,
+    pub id: String,
+    pub name: String,
+    pub unit: String,
+    #[serde(deserialize_with = "num0")]
+    pub v: f64,
+    pub text: String,
+    pub steps: i64,
+    #[serde(default, deserialize_with = "num0_opt")]
+    pub def: Option<f64>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct ParamInfo {
+    pub id: String,
+    pub name: String,
+    pub unit: String,
+    #[serde(deserialize_with = "num0")]
+    pub v: f64,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct PresetEntry {
+    pub name: String,
+    pub folder: String,
+    pub file: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Place {
+    pub id: String,
+    pub name: String,
+}
+
+/// Main's loudness etc.: null before there is any.
+pub type Loud = Vec<Option<f64>>;
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Drops {
+    #[serde(deserialize_with = "num0")]
+    pub over: f64,
+    #[serde(deserialize_with = "num0")]
+    pub plugins: f64,
+    #[serde(deserialize_with = "num0")]
+    pub disk: f64,
+}
+
+/// An audio interface the app sees (messages.ts hwDevice).
+#[derive(Clone, Debug, Deserialize, PartialEq, Default)]
+pub struct HwDevice {
+    pub id: String,
+    pub name: String,
+    pub ins: u32,
+    pub outs: u32,
+}
+impl ServerMsg {
+    /// The interface's input pairs to offer as Inputs (inputs.ts interfacePairs): the open interface's, else the
+    /// picked one's (or the first), at most 16.
+    pub fn input_pairs(&self) -> Option<u32> {
+        let ServerMsg::HwStatus { devices, picked, device, .. } = self else { return None };
+        let d = device.as_ref().or_else(|| devices.iter().find(|d| &d.id == picked)).or(devices.first());
+        Some((d.map_or(0, |d| d.ins) / 2).min(16))
+    }
+}
+
+/// Messages from the app. A kind this client has no type for is [`ServerMsg::Unknown`] with the raw JSON.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(tag = "t", rename_all = "camelCase")]
+pub enum ServerMsg {
+    Hello {
+        nonce: String,
+        #[serde(default)]
+        version: Option<String>,
+        #[serde(default)]
+        formats: Vec<String>,
+        #[serde(default)]
+        can: Vec<String>,
+    },
+    Paired { id: String, token: String },
+    Ready {
+        #[serde(default)]
+        mac: Option<String>,
+    },
+    Plugins {
+        list: Vec<PluginDesc>,
+        #[serde(default)]
+        hidden: Vec<String>,
+        #[serde(default)]
+        scanning: Option<bool>,
+    },
+    Chain {
+        track: String,
+        stream: i64,
+        #[serde(deserialize_with = "num0")]
+        latency: f64,
+        #[serde(default)]
+        realign: Option<bool>,
+        #[serde(default)]
+        lead: Option<i64>,
+        slots: Vec<SlotStatus>,
+    },
+    Latency {
+        track: String,
+        #[serde(deserialize_with = "num0")]
+        samples: f64,
+        #[serde(default)]
+        realign: Option<bool>,
+        #[serde(default)]
+        lead: Option<i64>,
+    },
+    RenderLate { track: String, count: i64 },
+    Params { track: String, key: String, list: Vec<Param> },
+    Param {
+        track: String,
+        key: String,
+        i: i64,
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(deserialize_with = "num0")]
+        v: f64,
+        text: String,
+        #[serde(default)]
+        echo: Option<bool>,
+    },
+    Dirty { track: String, key: String },
+    /// A plug-in's settings (base64) as it reports them.
+    State {
+        track: String,
+        key: String,
+        plugin: String,
+        data: String,
+        #[serde(default)]
+        params: Vec<ParamInfo>,
+        #[serde(default)]
+        req: Option<i64>,
+    },
+    Presets {
+        track: String,
+        key: String,
+        list: Vec<PresetEntry>,
+        #[serde(default)]
+        req: Option<i64>,
+    },
+    PresetLoaded {
+        track: String,
+        key: String,
+        plugin: String,
+        data: String,
+        #[serde(default)]
+        params: Vec<ParamInfo>,
+        #[serde(default)]
+        req: Option<i64>,
+    },
+    StateSet {
+        track: String,
+        key: String,
+        #[serde(default)]
+        ok: Option<bool>,
+        #[serde(default)]
+        latency: Option<f64>,
+    },
+    Editor { track: String, key: String, open: bool },
+    Places {
+        list: Vec<Place>,
+        #[serde(default, rename = "canAdd")]
+        can_add: Option<bool>,
+        #[serde(default)]
+        added: Option<String>,
+    },
+    /// A song's folder (`songOpen`'s answer).
+    Song {
+        req: i64,
+        project: String,
+        folder: String,
+        #[serde(default)]
+        have: Vec<String>,
+        #[serde(default)]
+        locked: Option<bool>,
+        #[serde(default, rename = "altOf")]
+        alt_of: Option<String>,
+    },
+    /// The key a second connection says to be let in for media (`mediaKey`'s answer).
+    MediaKey { req: Option<i64>, key: String },
+    /// On the media connection, after `mediaAuth`.
+    MediaReady,
+    /// Native on or off.
+    Native {
+        on: bool,
+        rate: i64,
+        #[serde(default)]
+        out: Option<NativeOutInfo>,
+    },
+    NativeOut { out: NativeOutInfo },
+    NativeRec {
+        on: bool,
+        #[serde(default)]
+        req: Option<i64>,
+    },
+    NativeTake {
+        #[serde(deserialize_with = "num0")]
+        start: f64,
+        #[serde(deserialize_with = "num0")]
+        frames: f64,
+        lost: bool,
+        #[serde(default)]
+        req: Option<i64>,
+    },
+    /// 20 times a second while it plays (and once when it stops): the playhead in frames at 48 kHz, peaks
+    /// (tracks, then Main), files not found (said once each), Main's loudness, dropouts since the last.
+    NativeState {
+        playing: bool,
+        #[serde(deserialize_with = "num0")]
+        pos: f64,
+        peaks: Vec<f64>,
+        #[serde(default)]
+        missing: Vec<String>,
+        #[serde(default)]
+        loud: Option<Loud>,
+        #[serde(default)]
+        drops: Option<Drops>,
+    },
+    Error {
+        #[serde(default)]
+        code: Option<String>,
+        #[serde(default)]
+        message: Option<String>,
+        #[serde(default, rename = "for")]
+        for_: Option<String>,
+        #[serde(default)]
+        req: Option<i64>,
+        #[serde(default)]
+        track: Option<String>,
+        #[serde(default)]
+        key: Option<String>,
+    },
+    Pong {
+        #[serde(default, deserialize_with = "num0_opt")]
+        at: Option<f64>,
+    },
+    /// A media answer on the media connection ([`crate::media`]).
+    Media {
+        id: u32,
+        #[serde(default)]
+        result: Option<Value>,
+        #[serde(default)]
+        error: Option<String>,
+        #[serde(default)]
+        progress: Option<Value>,
+    },
+    /// The audio interface (Settings › Audio, the Hardware Interface): devices with their input and output counts,
+    /// the one picked, and the open one (`device`, with its buffer) while Native plays through it.
+    HwStatus {
+        #[serde(default)]
+        devices: Vec<HwDevice>,
+        #[serde(default)]
+        picked: String,
+        #[serde(default)]
+        open: bool,
+        #[serde(default)]
+        device: Option<HwDevice>,
+    },
+    /// A kind (or a shape) this client doesn't type yet: the raw message.
+    #[serde(skip)]
+    Unknown(Value),
+    /// The connection ended (made by this client, never sent by the app).
+    #[serde(skip)]
+    Closed,
+}
+
+impl ServerMsg {
+    /// Parses one text message; one that doesn't match a typed shape comes back as `Unknown`, never lost.
+    pub fn parse(text: &str) -> Result<ServerMsg, serde_json::Error> {
+        let raw: Value = serde_json::from_str(text)?;
+        Ok(match serde_json::from_value::<ServerMsg>(raw.clone()) {
+            Ok(m) => m,
+            Err(_) => ServerMsg::Unknown(raw),
+        })
+    }
+
+    /// The request id this answers, when it carries one.
+    pub fn req(&self) -> Option<i64> {
+        match self {
+            ServerMsg::State { req, .. }
+            | ServerMsg::Presets { req, .. }
+            | ServerMsg::PresetLoaded { req, .. }
+            | ServerMsg::NativeRec { req, .. }
+            | ServerMsg::NativeTake { req, .. }
+            | ServerMsg::Error { req, .. }
+            | ServerMsg::MediaKey { req, .. } => *req,
+            ServerMsg::Song { req, .. } => Some(*req),
+            ServerMsg::Unknown(v) => v.get("req").and_then(Value::as_i64),
+            _ => None,
+        }
+    }
+}
+
+/// How a warped clip's render is made in the app (web/src/arrange/warp.ts `RenderSpec`).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct RenderSpec {
+    pub key: String,
+    pub blob: String,
+    /// Flat (output frame, source frame) pairs.
+    pub map: Vec<f64>,
+    /// 0 Complex, 1 Repitch, 2 Beats.
+    pub mode: u8,
+    pub transpose: f64,
+    pub formants: bool,
+}
+
+/// One slot of a track's plug-in chain, as `chain` sends it.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct ChainSlot {
+    pub key: String,
+    pub plugin: String,
+    pub bypass: bool,
+    /// Base64 settings, or null for the plug-in's own defaults.
+    pub state: Option<String>,
+    pub by: String,
+    pub params: BTreeMap<String, f64>,
+    /// Automation lanes (see docs/dev/agents.md); opaque here.
+    pub auto: Value,
+}
+
+/// Messages to the app.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(tag = "t", rename_all = "camelCase")]
+pub enum ClientMsg {
+    /// Pairing by the code the app shows (a browser's way); the editor uses [`ClientMsg::Auth`].
+    Pair { code: String, name: String },
+    /// `mac` = HMAC(token, "client|<app nonce>|<our nonce>").
+    Auth { id: String, nonce: String, mac: String },
+    Ping { at: f64 },
+    /// On the media connection (second socket) as its first message.
+    MediaAuth { key: String },
+    MediaKey { req: i64 },
+    Sleep { on: bool },
+
+    // ---- plug-ins (types only so far) ----
+    Plugins,
+    Scan,
+    #[serde(rename_all = "camelCase")]
+    Chain {
+        track: String,
+        track_name: String,
+        project: String,
+        project_name: String,
+        rate: f64,
+        slots: Vec<ChainSlot>,
+    },
+    Unchain { track: String },
+    Reload { track: String, key: String },
+    Meter {
+        track: String,
+        key: String,
+        on: bool,
+        spectrum: bool,
+        stereo: bool,
+    },
+    Params { track: String, key: String },
+    /// A parameter by index `i` or by id (one of them).
+    Set {
+        track: String,
+        key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        i: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        v: f64,
+    },
+    State {
+        track: String,
+        key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        req: Option<i64>,
+    },
+    SetState {
+        track: String,
+        key: String,
+        data: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        params: Option<BTreeMap<String, f64>>,
+    },
+    Presets {
+        track: String,
+        key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        req: Option<i64>,
+    },
+    LoadPreset {
+        track: String,
+        key: String,
+        i: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        req: Option<i64>,
+    },
+    Editor { track: String, key: String },
+
+    // ---- the project's folder ----
+    #[serde(rename_all = "camelCase")]
+    SongOpen {
+        req: i64,
+        project: String,
+        name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        alt_of: Option<String>,
+    },
+    SongClose,
+
+    // ---- the native engine (core/NativeEngine.h; web/src/arrange/native.ts) ----
+    NativeOn {
+        project: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        buffer: Option<u32>,
+        exclusive: bool,
+    },
+    NativeOff,
+    NativeBuffer { frames: u32 },
+    NativeMode { exclusive: bool },
+    /// `snap`: the ESN1 snapshot, base64. `sources`: (engine source id, sha256 or render key). `links`: track id
+    /// to engine link (the tracks the window runs plug-ins for).
+    NativeSong {
+        snap: String,
+        sources: Vec<(u32, String)>,
+        links: BTreeMap<String, u32>,
+        renders: Vec<RenderSpec>,
+    },
+    NativePlay { from: i64, bpm: f64, num: u32, den: u32 },
+    NativeStop,
+    NativeLoop { on: bool, start: i64, end: i64 },
+    /// A fader (0), pan (1) or send (2 + r) dragged; `i` -1 is Main.
+    NativeLive { i: i32, what: u32, v: f64 },
+    /// Asks for the audio interface's state ([`ServerMsg::HwStatus`]).
+    HwStatus,
+    NativeFocus { tracks: Vec<String> },
+    NativeMono { on: bool },
+    NativeLoudReset,
+}
+
+impl ClientMsg {
+    pub fn to_text(&self) -> String {
+        serde_json::to_string(self).expect("messages serialize")
+    }
+}
+
+#[cfg(test)]
+mod hw_tests {
+    use super::*;
+    #[test]
+    fn interface_pairs() {
+        let m = ServerMsg::parse(r#"{"t":"hwStatus","devices":[{"id":"a","name":"Mac","ins":2,"outs":2},{"id":"b","name":"UAD","ins":8,"outs":8}],"picked":"b","open":false,"mac":"x","midi":[]}"#).unwrap();
+        assert_eq!(m.input_pairs(), Some(4));
+        assert_eq!(ClientMsg::HwStatus.to_text(), r#"{"t":"hwStatus"}"#);
+    }
+}

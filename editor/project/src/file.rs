@@ -1,0 +1,131 @@
+//! The `.togeda` file (web/src/arrange/songFile.ts): a zip with `togeda.json`, `song.loro`,
+//! `comments.loro`, `plugins/<sha256>` and `versions.json`, or a first-version bare snapshot.
+use crate::read::{read_song, Inputs};
+use crate::types::{LocalVersion, Song};
+use crate::util::utf16_prefix;
+use anyhow::{anyhow, Context, Result};
+use loro::LoroDoc;
+use serde_json::Value;
+use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
+
+pub const FORMAT: u64 = 1;
+
+/// The parts of a `.togeda`.
+#[derive(Default)]
+pub struct Parts {
+    pub project: Option<String>,
+    pub name: Option<String>,
+    pub song: Vec<u8>,
+    pub comments: Option<Vec<u8>>,
+    /// Plug-in settings by SHA-256.
+    pub plugins: BTreeMap<String, Vec<u8>>,
+    pub versions: Vec<LocalVersion>,
+}
+
+fn is_uuid(s: &str) -> bool {
+    s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+}
+
+/// `cleanVersions` (localVersions.ts): the versions in a list, anything else left out.
+pub fn clean_versions(v: &Value) -> Vec<LocalVersion> {
+    let Some(a) = v.as_array() else { return vec![] };
+    a.iter().filter_map(|x| {
+        let o = x.as_object()?;
+        let id = o.get("id")?.as_str()?;
+        let kind = o.get("kind")?.as_str().filter(|k| matches!(*k, "auto" | "named" | "restore"))?;
+        let at = o.get("at")?.as_f64()?;
+        let vv = o.get("vv")?.as_str().filter(|s| s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))?;
+        Some(LocalVersion {
+            id: id.to_string(), kind: kind.to_string(),
+            name: o.get("name").and_then(Value::as_str).map(|s| utf16_prefix(s, 200)),
+            at, by: o.get("by").and_then(Value::as_str).map(|s| utf16_prefix(s, 100)).unwrap_or_default(), vv: vv.to_string(),
+            deleted: o.get("deleted").is_some_and(|d| !matches!(d, Value::Null | Value::Bool(false)) && d != &Value::from(0) && d != &Value::from("")),
+            ed: o.get("ed").and_then(Value::as_f64),
+        })
+    }).collect()
+}
+
+pub fn read_parts(path: &Path) -> Result<Parts> {
+    let mut f = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mut head = [0u8; 4];
+    f.read_exact(&mut head)?;
+    if head != [0x50, 0x4b, 3, 4] {
+        return Ok(Parts { song: std::fs::read(path)?, ..Default::default() });
+    }
+    let mut z = zip::ZipArchive::new(File::open(path)?)?;
+    let mut parts = Parts::default();
+    let info: Option<Value> = z.by_name("togeda.json").ok().and_then(|mut e| {
+        let mut s = String::new();
+        e.read_to_string(&mut s).ok()?;
+        serde_json::from_str(&s).ok()
+    }).filter(Value::is_object);
+    if let Some(i) = &info {
+        if i.get("format").and_then(Value::as_u64).is_some_and(|f| f > FORMAT) {
+            return Err(anyhow!("This project was saved by a newer Togeda. Update Togeda, then open it again."));
+        }
+        parts.project = i.get("project").and_then(Value::as_str).filter(|s| is_uuid(s)).map(str::to_lowercase);
+        parts.name = i.get("name").and_then(Value::as_str).map(|s| utf16_prefix(s, 200));
+    }
+    z.by_name("song.loro").map_err(|_| anyhow!("This .togeda has no project in it."))?.read_to_end(&mut parts.song)?;
+    if let Ok(mut e) = z.by_name("comments.loro") {
+        let mut b = vec![];
+        e.read_to_end(&mut b)?;
+        parts.comments = Some(b);
+    }
+    if let Ok(mut e) = z.by_name("versions.json") {
+        let mut s = String::new();
+        if e.read_to_string(&mut s).is_ok() {
+            if let Ok(v) = serde_json::from_str::<Value>(&s) { parts.versions = v.get("versions").map(clean_versions).unwrap_or_default(); }
+        }
+    }
+    let names: Vec<String> = z.file_names().map(str::to_string).collect();
+    for n in names {
+        let Some(hash) = n.strip_prefix("plugins/") else { continue };
+        if !crate::schema::is_sha(hash) { continue; }
+        let mut b = vec![];
+        z.by_name(&n)?.read_to_end(&mut b)?;
+        parts.plugins.insert(hash.to_string(), b);
+    }
+    Ok(parts)
+}
+
+/// Opens a `.togeda` as a whole `Song`.
+pub fn open_song(path: &Path) -> Result<Song> {
+    let parts = read_parts(path)?;
+    let doc = LoroDoc::new();
+    doc.import(&parts.song).map_err(|e| anyhow!("song.loro: {e}"))?;
+    let comments = match &parts.comments {
+        Some(b) => { let c = LoroDoc::new(); c.import(b).map_err(|e| anyhow!("comments.loro: {e}"))?; Some(c) }
+        None => None,
+    };
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    Ok(read_song(Inputs {
+        doc: &doc, project_id: parts.project.clone(), name_hint: parts.name.clone().unwrap_or(stem), comments: comments.as_ref(),
+        versions: parts.versions.clone(), plugins: parts.plugins.iter().map(|(k, v)| (k.clone(), v.len())).collect(),
+    }))
+}
+
+/// Writes the parts as a `.togeda` zip (songFile.ts songFileBlob): togeda.json, song.loro, comments.loro,
+/// plugins/<sha256>, versions.json. `at` is the time in `togeda.json`.
+pub fn write_parts(path: &Path, parts: &Parts, at: f64) -> Result<()> {
+    use std::io::Write;
+    let mut z = zip::ZipWriter::new(File::create(path)?);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut info = serde_json::Map::new();
+    info.insert("format".into(), FORMAT.into());
+    info.insert("project".into(), parts.project.clone().map_or(Value::Null, Value::from));
+    info.insert("name".into(), parts.name.clone().map_or(Value::Null, Value::from));
+    info.insert("at".into(), at.into());
+    z.start_file("togeda.json", opts)?;
+    z.write_all(serde_json::to_string(&Value::Object(info))?.as_bytes())?;
+    z.start_file("song.loro", opts)?;
+    z.write_all(&parts.song)?;
+    if let Some(c) = &parts.comments { z.start_file("comments.loro", opts)?; z.write_all(c)?; }
+    for (h, b) in &parts.plugins { z.start_file(format!("plugins/{h}"), opts)?; z.write_all(b)?; }
+    if !parts.versions.is_empty() {
+        z.start_file("versions.json", opts)?;
+        z.write_all(serde_json::to_string(&serde_json::json!({ "versions": parts.versions }))?.as_bytes())?;
+    }
+    z.finish()?;
+    Ok(())
+}

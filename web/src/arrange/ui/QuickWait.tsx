@@ -57,11 +57,11 @@ export function QuickWaitHost() {
   };
   return (
     <Sheet isOpen={!!q} onOpenChange={(o) => { if (!o) close(false); }} id="quick-wait" label={q ? stillQuick(left) : ""}
-      className="w-[min(480px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+      className="w-[min(480px,calc(100vw-32px))] px-5 pt-4.5 pb-4">
       {q && (
         <div className="flex flex-col gap-3">
           <h2 className="m-0 text-title font-medium">{stillQuick(left)}</h2>
-          <p className="m-0 text-text2 text-sm leading-[1.45]">
+          <p className="m-0 text-fg-2 text-sm leading-[1.45]">
             {waiting ? `${q.what} runs when their originals are here. ${files(left)} to go.`
               : `${q.what} would print ${left === 1 ? "it" : "them"} smaller and a little lower in quality. ${q.verb} When Ready waits for the originals, then runs.`}
           </p>

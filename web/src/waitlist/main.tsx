@@ -33,12 +33,12 @@ function NoteVoice({ id, secs, wave }: { id: number; secs: number; wave: string 
       .then((b) => { made = URL.createObjectURL(new Blob([b])); setUrl(made); }, () => setProblem(true));
     return () => { if (made) URL.revokeObjectURL(made); };
   }, [id]);
-  if (problem) return <span className="text-sm text-red">Can't load the voice note. Reload to try again.</span>;
-  return url ? <div className="max-w-[360px]"><TakePlayer url={url} secs={secs} wave={wave} /></div> : <span className="text-sm text-text2">Loading the voice note…</span>;
+  if (problem) return <span className="text-sm text-danger">Can't load the voice note. Reload to try again.</span>;
+  return url ? <div className="max-w-[360px]"><TakePlayer url={url} secs={secs} wave={wave} /></div> : <span className="text-sm text-fg-2">Loading the voice note…</span>;
 }
 
 const lines = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-const mono = "m-0 max-h-[260px] overflow-auto rounded-2 bg-lane px-2 py-1.5 text-xs leading-[1.4] whitespace-pre-wrap break-all select-text";
+const mono = "m-0 max-h-[260px] overflow-auto rounded-2 bg-page px-2 py-1.5 text-xs leading-[1.4] whitespace-pre-wrap break-all select-text";
 
 /** What they were doing when they sent it (web/src/trace/trace.ts, issue #218): folded under the item. */
 function Context({ c }: { c: Record<string, unknown> }) {
@@ -46,16 +46,16 @@ function Context({ c }: { c: Record<string, unknown> }) {
   const env = (c.env ?? {}) as Record<string, unknown>;
   const s = c.session as { from?: number; to?: number; events?: number; lines?: unknown } | undefined;
   const flags = lines(c.flags), events = lines(c.events);
-  const h = "m-0 text-xs font-medium text-text2";
+  const h = "m-0 text-xs font-medium text-fg-2";
   return (
     <div className="flex flex-col gap-2 mt-1" data-context="">
-      <span className="text-sm text-text2">Togeda {String(c.build ?? "?")} · {String(env.browser ?? "?")} · {String(env.os ?? "?")} · {String(env.screen ?? "")}{env.memoryGB ? ` · ${String(env.memoryGB)} GB` : ""}</span>
-      {flags.length > 0 && (<><h4 className={h}>Look here first</h4><pre className={cx(mono, "text-red")} data-flags="">{flags.join("\n")}</pre></>)}
+      <span className="text-sm text-fg-2">Togeda {String(c.build ?? "?")} · {String(env.browser ?? "?")} · {String(env.os ?? "?")} · {String(env.screen ?? "")}{env.memoryGB ? ` · ${String(env.memoryGB)} GB` : ""}</span>
+      {flags.length > 0 && (<><h4 className={h}>Look here first</h4><pre className={cx(mono, "text-danger")} data-flags="">{flags.join("\n")}</pre></>)}
       <h4 className={h}>Where they were</h4>
       <pre className={mono}>{JSON.stringify(c.state ?? {}, null, 1)}</pre>
       <h4 className={h}>What they did last</h4>
       <pre className={mono} data-events="">{events.join("\n") || "Nothing yet."}</pre>
-      {(c.pointer as { now?: string } | undefined)?.now && <span className="text-sm text-text2">Pointer over: {String((c.pointer as { now: string }).now)}</span>}
+      {(c.pointer as { now?: string } | undefined)?.now && <span className="text-sm text-fg-2">Pointer over: {String((c.pointer as { now: string }).now)}</span>}
       {s && (
         <div className="flex flex-col gap-2">
           <div><Push small onPress={() => setSession(!session)}>{session ? "Hide Their Session" : `Show Their Session (${s.events ?? 0} events)`}</Push></div>
@@ -70,9 +70,9 @@ function Context({ c }: { c: Record<string, unknown> }) {
 function NoteRow({ n, onDone }: { n: Note; onDone: (done: boolean) => void }) {
   const [open, setOpen] = useState(false);
   return (
-    <li className={cx("py-2.5 border-b border-line flex gap-3 items-start", n.doneAt != null && "text-text2")} data-feedback={n.id}>
+    <li className={cx("py-2.5 border-b border-edge flex gap-3 items-start", n.doneAt != null && "text-fg-2")} data-feedback={n.id}>
       <span className="flex-1 min-w-0 flex flex-col gap-1">
-        <span className="text-sm text-text2 break-all">
+        <span className="text-sm text-fg-2 break-all">
           {n.name || "Someone"}{n.email ? ` (${n.email})` : ""}, {ago(n.at)}{n.project ? `, in “${n.project}”` : ""}
           {n.doneAt != null ? `. Done ${ago(n.doneAt)}` : ""}
         </span>
@@ -80,7 +80,7 @@ function NoteRow({ n, onDone }: { n: Note; onDone: (done: boolean) => void }) {
         {n.voice && <NoteVoice id={n.id} secs={n.voice.secs} wave={n.voice.wave} />}
         {(n.same > 1 || n.context) && (
           <span className="flex flex-wrap items-center gap-2">
-            {n.same > 1 && <span className="text-sm text-text2" data-same={n.same}>Same problem in {n.same - 1} other {n.same === 2 ? "report" : "reports"} ({n.fingerprint})</span>}
+            {n.same > 1 && <span className="text-sm text-fg-2" data-same={n.same}>Same problem in {n.same - 1} other {n.same === 2 ? "report" : "reports"} ({n.fingerprint})</span>}
             {n.context && <Push small onPress={() => setOpen(!open)}>{open ? "Hide What They Did" : "Show What They Did"}</Push>}
           </span>
         )}
@@ -111,18 +111,18 @@ function Feedback() {
   };
   const open = (notes ?? []).filter((n) => n.doneAt == null);
   const done = (notes ?? []).filter((n) => n.doneAt != null).sort((a, b) => b.doneAt! - a.doneAt!);
-  const h2 = "m-0 mt-4 text-base font-medium text-text2";
+  const h2 = "m-0 mt-4 text-base font-medium text-fg-2";
   return (
     <section className="max-w-[640px] mx-auto mt-10 flex flex-col gap-3">
       <h1 className="m-0 text-display font-medium">Feedback</h1>
-      <p className={cx("m-0", problem ? "text-red" : "text-text2")} id="feedback-summary" role="status">
+      <p className={cx("m-0", problem ? "text-danger" : "text-fg-2")} id="feedback-summary" role="status">
         {problem || (notes === null ? "Loading…" : notes.length === 0 ? "No feedback yet. People send it with the bug button at the bottom right of a project."
           : "From people using Togeda, newest first. Tick Done when you've dealt with one; untick to bring it back.")}
       </p>
       {notes !== null && notes.length > 0 && (
         <>
           <h2 className={h2}>To Do · {open.length}</h2>
-          {open.length === 0 && <p className="m-0 text-text2">Nothing left to do.</p>}
+          {open.length === 0 && <p className="m-0 text-fg-2">Nothing left to do.</p>}
           <ul id="feedback" className="m-0 p-0 list-none">
             {open.map((n) => <NoteRow key={n.id} n={n} onDone={(d) => void mark(n, d)} />)}
           </ul>
@@ -148,10 +148,10 @@ const FROM: Record<string, string> = {
 
 function Row({ p, busy, onLetIn, onRemove }: { p: Person; busy: boolean; onLetIn: () => void; onRemove: () => void }) {
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 border-b border-line" data-email={p.email}>
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 border-b border-edge" data-email={p.email}>
       <span className="flex-1 min-w-[200px] flex flex-col gap-0.5">
         <span className="break-all">{p.email}</span>
-        <span className="text-sm text-text2">
+        <span className="text-sm text-fg-2">
           {p.letInAt ? `Let in ${ago(p.letInAt)}` : `Asked ${ago(p.joinedAt)}`}, {FROM[p.source] ?? p.source}
           {p.account ? ", has an account" : ""}
         </span>
@@ -204,25 +204,25 @@ function Waitlist() {
   };
   const waiting = (people ?? []).filter((p) => !p.letInAt);
   const letInList = (people ?? []).filter((p) => p.letInAt);
-  const h2 = "m-0 mt-4 text-base font-medium text-text2";
+  const h2 = "m-0 mt-4 text-base font-medium text-fg-2";
   return (
     <section className="max-w-[640px] mx-auto mt-8 flex flex-col gap-3">
       <h1 className="m-0 text-display font-medium">Waitlist</h1>
-      <p className="m-0 text-text2">
+      <p className="m-0 text-fg-2">
         Only people you let in can make projects. Anyone can still open a project through a share link or an invite.
         Togeda doesn't send emails yet, so write to people yourself when you let them in.
       </p>
-      <p className="m-0 text-sm text-text2" id="admins">Admins, always let in: {admins.join(", ") || "none"}</p>
+      <p className="m-0 text-sm text-fg-2" id="admins">Admins, always let in: {admins.join(", ") || "none"}</p>
       <form noValidate className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (email.trim()) { void letIn(email.trim()); setEmail(""); } }}>
         <input id="let-in-email" className={cx(fieldClass, "flex-1 min-w-[200px]")} type="email" placeholder="name@example.com"
           aria-label="Email to let in" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
         <Push primary type="submit" id="let-in" isDisabled={busy || !email.trim()}>Let In</Push>
       </form>
-      <p className={cx("m-0", msg.err ? "text-red" : "text-text2")} role="status" id="msg">{msg.text}</p>
-      {people === null ? <p className="m-0 text-text2">Loading…</p> : (
+      <p className={cx("m-0", msg.err ? "text-danger" : "text-fg-2")} role="status" id="msg">{msg.text}</p>
+      {people === null ? <p className="m-0 text-fg-2">Loading…</p> : (
         <>
           <h2 className={h2}>Waiting · {waiting.length}</h2>
-          {waiting.length === 0 ? <p className="m-0 text-text2">Nobody is waiting.</p> : (
+          {waiting.length === 0 ? <p className="m-0 text-fg-2">Nobody is waiting.</p> : (
             <ul id="waiting" className="m-0 p-0 list-none">
               {waiting.map((p) => <Row key={p.email} p={p} busy={busy} onLetIn={() => void letIn(p.email)} onRemove={() => void remove(p)} />)}
             </ul>
@@ -249,7 +249,7 @@ if (!(await signedIn())) {
       <Bar me={me} />
       <main className="px-4 pb-12">
         {me?.admin ? <><Waitlist /><Feedback /></> : (
-          <p id="not-admin" className="max-w-[420px] mx-auto mt-[10vh] text-center text-text2">
+          <p id="not-admin" className="max-w-[420px] mx-auto mt-[10vh] text-center text-fg-2">
             {me ? "Only Togeda admins can see the waitlist." : "Can't reach Togeda. Check your connection, then reload."}
           </p>
         )}

@@ -180,6 +180,15 @@ follow, add one line here in the same PR.
 
 ## UI rules (Leo's taste)
 
+- **Design system** (Leo 2026-12-01, "create ds rules and system to stay in it"): the rules are
+  docs/dev/design-system.md, for the web app and the native GPUI editor alike. Tokens only (theme.css on the web,
+  `editor/app/src/kit/theme.rs` in GPUI, one for one), controls only from the kits, nothing raw in a screen.
+  `node .github/ds-check.mjs` (CI's `changes` job) fails raw colors, sizes, corners, weights, GPUI presets and
+  token drift; run it before pushing UI code. A token is written only in design/tokens.json; `node design/tokens.mjs` writes theme.css's and theme.rs's blocks. Tokens
+  (Leo 2026-12-01, options 2, 4, 5 and recs on the tokens page): semantic names, hard surfaces solid (page, float,
+  edge), the flow soft (white at 4, 8, 12, 20 %, text 88, 60, 36 %), no orange, people take the track colors.
+  Sizes (Leo 2026-12-01, recs 1-4): heights ctl-xs/ctl-sm/ctl/bar/toolbar/ruler/track only, spacing on the 2 px grid
+  as Tailwind steps (no `p-[Npx]`).
 - **No hover-only information.** Visible full-text labels; no truncation with
   "…" plus a tooltip where space allows (wrap to two lines instead, breaking
   between words). Tooltips may exist as extras, nothing may depend on them.
@@ -201,8 +210,8 @@ follow, add one line here in the same PR.
   (#f18701 #7678ed #f7b801 #3d348b #f35b04 + 7 matching, in theme.css).
   Leo rejected Apple system colors for tracks: don't propose them again.
   All colors are tokens in theme.css (palette.ts reads the same CSS vars).
-  Buttons on track headers and strips are the button grey (`ctl`), never
-  `seg`: a selected header is `seg` and hid the S box (Leo 2026-10-29).
+  Buttons on track headers and strips are the button fill (`fill-3`, was `ctl`),
+  never `fill-2`: a selected header is `fill-2` and hid the S box (Leo 2026-10-29).
 - Drop marks are 1 px of the accent color. Fade handles are Live-size, lime
   #8cff5a. Selected time is light blue with the grid through it. Hover is a
   very subtle brightness change. Scrollbars 4 px, square.
@@ -1298,6 +1307,14 @@ follow, add one line here in the same PR.
   CanvasKit and loro-crdt stay Wasm (timeline drawing and the data layer; a native Loro would make every editor read
   a round trip: Leo kept it, 2026-11-30). GPUI spike (spike/gpui, "lets try"): a native editor is only measured, not
   decided.
+- The Mac shell (Leo 2026-12-01, "rewrite", "do recs" 1-7, "do it" on 9, "use apple macos app gudelines"): one
+  process, the GPUI editor with the C++ engine in it (bridge/src/embed, editor/engine) and a thin Swift shell
+  (editor/macshell: Quit question, Open Recent, Dock menu, links, Sparkle); editor/app/macos/bundle.sh builds
+  Togeda.app (`--dev`: Togeda Dev beside the installed one, signed with the Mac's own identity so macOS keeps its
+  answers). The shell follows Apple's HIG, the editor's drawing the design system. The toolbar is the title bar
+  (window buttons inside it). Plug-in windows float above the editor, hide behind other apps and hand Togeda's keys
+  back (native.rs PLUGIN_KEYS). GPUI needs gpui_platform's `font-kit` feature on a Mac, else no text draws. A Mac
+  output with inputs (an interface) makes macOS ask for the microphone once: expected.
 - The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
   teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
   `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),

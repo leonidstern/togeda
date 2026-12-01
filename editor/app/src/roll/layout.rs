@@ -1,0 +1,287 @@
+//! Where everything in the piano roll sits (web arrange/ui/PianoRoll.tsx: RULER 24, KEYS 44, a bar over the lane, rows
+//! 6-24 px). Pure functions of a `Geom`: pixel and tick maps, the rows (with Fold), what a point hits. No window in
+//! here, so every rule is tested. Ticks are the timeline's (960 a beat); a note's own tick is the clip's source tick, so
+//! a note sits at `n.t + shift` on the timeline (`shift` = the clip's start minus where its source begins).
+use project::types::Note;
+
+pub const RULER: f32 = 24.0;
+pub const KEYS: f32 = 44.0;
+/// The bar over the lane (it names the lane shown).
+pub const LANE_BAR: f32 = 20.0;
+/// Px of a note's ends that change its length or start.
+pub const EDGE: f32 = 5.0;
+pub const ROW_MIN: f32 = 6.0;
+pub const ROW_MAX: f32 = 24.0;
+pub const ROW_DEFAULT: f32 = 10.0;
+pub const LANE_MIN: f32 = 30.0;
+pub const LANE_DEFAULT: f32 = 52.0;
+/// Rows a white key's name shows from (every white key named from this row height; below it only the Cs).
+pub const NAME_ROW: f32 = 14.0;
+/// Nearest stem a click in the lane takes, px.
+pub const STEM_NEAR: f32 = 5.0;
+
+const NAMES: [&str; 12] = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
+/// C3 is middle C (60), as in Live and Logic.
+pub fn note_name(p: i64) -> String { format!("{}{}", NAMES[p.rem_euclid(12) as usize], p.div_euclid(12) - 2) }
+pub fn is_black(p: i64) -> bool { matches!(p.rem_euclid(12), 1 | 3 | 6 | 8 | 10) }
+
+/// Which rows the roll shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Fold { #[default] All, Notes, Scale }
+
+/// Intervals from the root, in semitones (midiTools.ts SCALES).
+pub fn scale_steps(mode: &str) -> Option<&'static [i64]> {
+    Some(match mode {
+        "major" => &[0, 2, 4, 5, 7, 9, 11],
+        "minor" => &[0, 2, 3, 5, 7, 8, 10],
+        "dorian" => &[0, 2, 3, 5, 7, 9, 10],
+        "phrygian" => &[0, 1, 3, 5, 7, 8, 10],
+        "lydian" => &[0, 2, 4, 6, 7, 9, 11],
+        "mixolydian" => &[0, 2, 4, 5, 7, 9, 10],
+        "locrian" => &[0, 1, 3, 5, 6, 8, 10],
+        "harmonic" => &[0, 2, 3, 5, 7, 8, 11],
+        "melodic" => &[0, 2, 3, 5, 7, 9, 11],
+        "major-pent" => &[0, 2, 4, 7, 9],
+        "minor-pent" => &[0, 3, 5, 7, 10],
+        "blues" => &[0, 3, 5, 6, 7, 10],
+        _ => return None,
+    })
+}
+/// A project's scale: root pitch class and mode.
+pub type Scale = (i64, String);
+pub fn in_scale(s: Option<&Scale>, p: i64) -> bool {
+    match s.and_then(|(r, m)| scale_steps(m).map(|st| (*r, st))) {
+        Some((root, steps)) => steps.contains(&(p - root).rem_euclid(12)),
+        None => true,
+    }
+}
+/// The nearest pitch in the scale (down on a tie).
+pub fn snap_to_scale(s: Option<&Scale>, p: i64) -> i64 {
+    if in_scale(s, p) { return p; }
+    for k in 1..12 {
+        if in_scale(s, p - k) { return p - k; }
+        if in_scale(s, p + k) { return p + k; }
+    }
+    p
+}
+
+/// The rows, top to bottom: every pitch, the pitches the clip has notes on, or the scale's.
+pub fn rows_list(fold: Fold, notes: &[Note], scale: Option<&Scale>) -> Vec<u8> {
+    let all = || (0..=127u8).rev().collect::<Vec<_>>();
+    match fold {
+        Fold::Notes if !notes.is_empty() => {
+            let mut v: Vec<u8> = notes.iter().map(|n| n.p.clamp(0, 127) as u8).collect();
+            v.sort_unstable_by(|a, b| b.cmp(a));
+            v.dedup();
+            v
+        }
+        Fold::Scale if scale.is_some_and(|s| scale_steps(&s.1).is_some()) => (0..=127u8).rev().filter(|p| in_scale(scale, *p as i64)).collect(),
+        _ => all(),
+    }
+}
+
+/// The roll's geometry for one frame.
+#[derive(Clone, Debug, Default)]
+pub struct Geom {
+    pub w: f32,
+    pub h: f32,
+    pub row: f32,
+    /// Timeline tick at the grid's left edge, and px per tick.
+    pub v0: f64,
+    pub ppt: f64,
+    /// Pitches top to bottom, and the index of the first one in view.
+    pub list: Vec<u8>,
+    pub top: usize,
+    /// The lane under the grid: 0 for none, else its height (one lane at a time).
+    pub lane_h: f32,
+    /// Timeline tick of source tick 0.
+    pub shift: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Region { Ruler, Keys, Grid, LaneBar, Lane, Corner, Out }
+
+/// Which part of a note a point is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part { Move, Len, Start }
+
+impl Geom {
+    pub fn grid_bottom(&self) -> f32 { self.h - self.lane_h - LANE_BAR }
+    pub fn grid_w(&self) -> f32 { (self.w - KEYS).max(1.0) }
+    /// Rows that fit.
+    pub fn rows(&self) -> usize { (((self.grid_bottom() - RULER) / self.row).floor() as usize).max(1) }
+    pub fn x(&self, tick: f64) -> f32 { KEYS + ((tick - self.v0) * self.ppt) as f32 }
+    pub fn tick(&self, x: f32) -> f64 { self.v0 + (x - KEYS) as f64 / self.ppt }
+    /// Top of a pitch's row (None: folded away).
+    pub fn y(&self, p: i64) -> Option<f32> {
+        let i = self.list.iter().position(|q| *q as i64 == p)?;
+        Some(RULER + (i as f32 - self.top as f32) * self.row)
+    }
+    /// The pitch of the row at `y` (clamped to the rows there are).
+    pub fn pitch_at(&self, y: f32) -> i64 {
+        let i = (self.top as i64 + ((y - RULER) / self.row).floor() as i64).clamp(0, self.list.len() as i64 - 1);
+        self.list[i as usize] as i64
+    }
+    /// Index of a pitch in the rows, else of the nearest one.
+    pub fn index_of(&self, p: i64) -> usize {
+        self.list.iter().position(|q| *q as i64 == p).unwrap_or_else(|| self.list.iter().enumerate().min_by_key(|(_, q)| (**q as i64 - p).abs()).map_or(0, |(i, _)| i))
+    }
+    pub fn max_top(&self) -> usize { self.list.len().saturating_sub(self.rows()) }
+    pub fn lane_y(&self) -> f32 { self.grid_bottom() + LANE_BAR }
+    pub fn region(&self, x: f32, y: f32) -> Region {
+        if x < 0.0 || y < 0.0 || x >= self.w || y >= self.h { return Region::Out; }
+        if y < RULER { return if x < KEYS { Region::Corner } else { Region::Ruler }; }
+        if y < self.grid_bottom() { return if x < KEYS { Region::Keys } else { Region::Grid }; }
+        if y < self.lane_y() { return Region::LaneBar; }
+        if self.lane_h > 0.0 && x >= KEYS { Region::Lane } else { Region::Out }
+    }
+    /// The note under a point and which part of it (its ends change length and start, from 15 px wide). Later notes on top.
+    pub fn hit_note(&self, notes: &[Note], x: f32, y: f32) -> Option<(usize, Part)> {
+        if self.region(x, y) != Region::Grid { return None; }
+        for (i, n) in notes.iter().enumerate().rev() {
+            let Some(ny) = self.y(n.p) else { continue };
+            let (x0, x1) = (self.x(n.t + self.shift), self.x(n.t + n.d + self.shift));
+            if y < ny || y >= ny + self.row || x < x0 - 1.0 || x > x1 + 1.0 { continue; }
+            let wide = x1 - x0 > EDGE * 3.0;
+            let part = if wide && x > x1 - EDGE { Part::Len } else if wide && x < x0 + EDGE { Part::Start } else { Part::Move };
+            return Some((i, part));
+        }
+        None
+    }
+    /// The note whose stem is nearest `x` in the lane, within `STEM_NEAR` px.
+    pub fn stem_at(&self, notes: &[Note], x: f32) -> Option<usize> {
+        let mut best = None;
+        let mut d = STEM_NEAR;
+        for (i, n) in notes.iter().enumerate() {
+            let k = (self.x(n.t + self.shift) - x).abs();
+            if k < d { d = k; best = Some(i); }
+        }
+        best
+    }
+    /// A lane value 0..1 at `y`, and the y of a value.
+    pub fn lane_value(&self, y: f32) -> f64 { (((self.lane_y() + self.lane_h - 4.0 - y) / (self.lane_h - 10.0).max(1.0)) as f64).clamp(0.0, 1.0) }
+    pub fn lane_at(&self, v: f64) -> f32 { self.lane_y() + self.lane_h - 4.0 - (self.lane_h - 10.0) * v as f32 }
+}
+
+/// A row height kept inside 6-24 px.
+pub fn clamp_row(r: f32) -> f32 { r.round().clamp(ROW_MIN, ROW_MAX) }
+/// A lane height: 30 px or more, at most what the roll leaves it (the grid keeps eight rows).
+pub fn clamp_lane(l: f32, h: f32, row: f32) -> f32 { l.max(LANE_MIN).min((h - RULER - LANE_BAR - 8.0 * row).max(LANE_MIN)) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(id: &str, p: i64, t: f64, d: f64) -> Note { Note { id: id.into(), p, t, d, v: 100, lk: false, c: None, r: None, off: false, op: None } }
+    fn geom() -> Geom { Geom { w: 444.0, h: 300.0, row: 10.0, v0: 0.0, ppt: 0.1, list: (0..=127u8).rev().collect(), top: 127 - 72, lane_h: 52.0, shift: 0.0 } }
+
+    #[test]
+    fn names_follow_live_c3_is_60() {
+        assert_eq!(note_name(60), "C3");
+        assert_eq!(note_name(61), "C♯3");
+        assert_eq!(note_name(0), "C-2");
+        assert_eq!(note_name(127), "G8");
+        assert!(is_black(61) && !is_black(60));
+    }
+
+    #[test]
+    fn pixel_maps_round_trip() {
+        let g = geom();
+        assert_eq!(g.x(0.0), KEYS);
+        assert_eq!(g.x(960.0), KEYS + 96.0);
+        assert!((g.tick(g.x(1234.0)) - 1234.0).abs() < 1e-3);
+        // Row 0 of the view is pitch 72, drawn right under the ruler.
+        assert_eq!(g.y(72), Some(RULER));
+        assert_eq!(g.y(71), Some(RULER + 10.0));
+        assert_eq!(g.pitch_at(RULER + 5.0), 72);
+        assert_eq!(g.pitch_at(RULER + 25.0), 70);
+        assert_eq!(g.pitch_at(RULER - 5.0), 73, "scrolled rows above are still rows");
+        assert_eq!(g.pitch_at(-5000.0), 127, "clamped to the rows there are");
+        assert_eq!(g.grid_bottom(), 300.0 - 52.0 - LANE_BAR);
+        assert_eq!(g.rows(), ((228.0 - RULER) / 10.0) as usize);
+    }
+
+    #[test]
+    fn regions() {
+        let g = geom();
+        assert_eq!(g.region(10.0, 5.0), Region::Corner);
+        assert_eq!(g.region(100.0, 5.0), Region::Ruler);
+        assert_eq!(g.region(10.0, 100.0), Region::Keys);
+        assert_eq!(g.region(100.0, 100.0), Region::Grid);
+        assert_eq!(g.region(100.0, g.grid_bottom() + 3.0), Region::LaneBar);
+        assert_eq!(g.region(100.0, g.lane_y() + 3.0), Region::Lane);
+        assert_eq!(g.region(10.0, g.lane_y() + 3.0), Region::Out, "under the keys there is no lane");
+        assert_eq!(g.region(500.0, 10.0), Region::Out);
+        let mut none = geom();
+        none.lane_h = 0.0;
+        assert_eq!(none.region(100.0, none.grid_bottom() + LANE_BAR + 2.0), Region::Out);
+    }
+
+    #[test]
+    fn notes_are_hit_by_part_and_later_ones_win() {
+        let g = geom();
+        // 960 ticks long is 96 px; pitch 72 is the first row.
+        let ns = vec![note("a", 72, 0.0, 960.0), note("b", 72, 480.0, 960.0), note("c", 70, 0.0, 100.0)];
+        let y = RULER + 5.0;
+        assert_eq!(g.hit_note(&ns, KEYS + 10.0, y), Some((0, Part::Move)));
+        assert_eq!(g.hit_note(&ns, KEYS + 2.0, y), Some((0, Part::Start)));
+        assert_eq!(g.hit_note(&ns, KEYS + 94.0, y), Some((1, Part::Move)), "b is later, so it covers a's end");
+        assert_eq!(g.hit_note(&ns, KEYS + 144.0, y), Some((1, Part::Len)));
+        // a note narrower than 15 px has no edges: it only moves
+        assert_eq!(g.hit_note(&ns, KEYS + 9.0, RULER + 25.0), Some((2, Part::Move)));
+        assert_eq!(g.hit_note(&ns, KEYS + 300.0, y), None);
+        assert_eq!(g.hit_note(&ns, 10.0, y), None, "the keys aren't the grid");
+    }
+
+    #[test]
+    fn a_shifted_clip_moves_its_notes() {
+        let mut g = geom();
+        g.shift = 960.0;
+        let ns = vec![note("a", 72, 0.0, 960.0)];
+        assert_eq!(g.hit_note(&ns, KEYS + 50.0, RULER + 5.0), None);
+        assert_eq!(g.hit_note(&ns, KEYS + 150.0, RULER + 5.0).map(|h| h.0), Some(0));
+    }
+
+    #[test]
+    fn fold_lists() {
+        let ns = vec![note("a", 60, 0.0, 1.0), note("b", 64, 0.0, 1.0), note("c", 60, 5.0, 1.0)];
+        assert_eq!(rows_list(Fold::All, &ns, None).len(), 128);
+        assert_eq!(rows_list(Fold::Notes, &ns, None), vec![64, 60]);
+        assert_eq!(rows_list(Fold::Notes, &[], None).len(), 128, "an empty clip shows every row");
+        let c_major = (0, "major".to_string());
+        let l = rows_list(Fold::Scale, &ns, Some(&c_major));
+        assert!(l.contains(&60) && !l.contains(&61) && l[0] == 127);
+        assert_eq!(rows_list(Fold::Scale, &ns, None).len(), 128, "no scale, no fold");
+    }
+
+    #[test]
+    fn scale_snapping() {
+        let a_minor = (9, "minor".to_string());
+        assert!(in_scale(Some(&a_minor), 69) && in_scale(Some(&a_minor), 60) && !in_scale(Some(&a_minor), 61));
+        assert_eq!(snap_to_scale(Some(&a_minor), 61), 60, "down on a tie");
+        assert_eq!(snap_to_scale(Some(&a_minor), 66), 65);
+        assert_eq!(snap_to_scale(None, 61), 61);
+    }
+
+    #[test]
+    fn heights_stay_in_range() {
+        assert_eq!(clamp_row(3.0), 6.0);
+        assert_eq!(clamp_row(99.0), 24.0);
+        assert_eq!(clamp_row(10.4), 10.0);
+        assert_eq!(clamp_lane(10.0, 400.0, 10.0), 30.0);
+        assert_eq!(clamp_lane(500.0, 300.0, 10.0), 300.0 - RULER - LANE_BAR - 80.0);
+    }
+
+    #[test]
+    fn lane_values() {
+        let g = geom();
+        let top = g.lane_at(1.0);
+        let bottom = g.lane_at(0.0);
+        assert!(top < bottom);
+        assert!((g.lane_value(top) - 1.0).abs() < 1e-6 && g.lane_value(bottom).abs() < 1e-6);
+        assert_eq!(g.lane_value(-100.0), 1.0);
+        let ns = vec![note("a", 60, 0.0, 10.0), note("b", 60, 960.0, 10.0)];
+        assert_eq!(g.stem_at(&ns, KEYS + 98.0), Some(1));
+        assert_eq!(g.stem_at(&ns, KEYS + 50.0), None);
+    }
+}

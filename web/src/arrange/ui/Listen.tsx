@@ -43,7 +43,7 @@ export function ListenBar() {
   useSignal(ui);
   const c = collab();
   return (
-    <header id="toolbar" className="listen h-toolbar flex-none flex items-center gap-2 px-3 bg-panel border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
+    <header id="toolbar" className="listen h-toolbar flex-none flex items-center gap-2 px-3 bg-fill-2 border-b border-edge shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
       <Push id="listen-projects" data-info="Projects: yours and the ones shared with you, to listen to here"
         onPress={(e) => { const r = (e.target as HTMLElement).getBoundingClientRect(); void projectsMenu(project()).then((items) => act.openMenu(r.left, r.bottom + 2, items)); }}>Projects</Push>
       <span id="project-name" className="font-medium line-clamp-2 [overflow-wrap:anywhere] min-w-0">{projectName()}</span>
@@ -92,33 +92,33 @@ export function ListenStage() {
   const phone = usePhone(); // the stage over the comments, a shorter waveform
 
   return (
-    <div id="listen" className="absolute inset-0 z-20 bg-lane overflow-auto max-[699px]:static">
+    <div id="listen" className="absolute inset-0 z-20 bg-page overflow-auto max-[699px]:static">
       <div className="max-w-[1100px] mx-auto px-5 py-5 max-[699px]:px-3 max-[699px]:py-3 flex flex-col gap-4">
         <div className="flex flex-col gap-1 min-w-0">
           <h1 className="m-0 text-display font-medium leading-tight [overflow-wrap:anywhere] max-[699px]:hidden">{projectName()}</h1>
           {mix ? (
-            <span id="listen-mix" className="text-sm text-text2">
+            <span id="listen-mix" className="text-sm text-fg-2">
               {mix.n !== null
-                ? <><span className="text-text">v{mix.n}{mix.label ? ` · ${mix.label}` : ""}</span>{` · sent for review ${ago(mix.at * 1000)}`}</>
-                : <><span className="text-text">{mix.label || "Saved version"}</span>{` · mixed in the Togeda app ${ago(mix.at * 1000)}`}</>}
+                ? <><span className="text-fg">v{mix.n}{mix.label ? ` · ${mix.label}` : ""}</span>{` · sent for review ${ago(mix.at * 1000)}`}</>
+                : <><span className="text-fg">{mix.label || "Saved version"}</span>{` · mixed in the Togeda app ${ago(mix.at * 1000)}`}</>}
               {`${mix.by ? ` by ${mix.by}` : ""} · ${clock(dur)}`}
             </span>
-          ) : p.loaded && <span className="text-sm text-text2">{p.problem || "No mix yet"}</span>}
+          ) : p.loaded && <span className="text-sm text-fg-2">{p.problem || "No mix yet"}</span>}
         </div>
         {mix && !p.problem ? (
           <>
-            <div className="rounded-2 bg-well px-3 pb-2">
+            <div className="rounded-2 bg-sunk px-3 pb-2">
               <Scrub duration={dur} peaks={p.peaks} time={time} threads={pins} open={open} sections={sections} height={phone ? 72 : 128}
                 onSeek={(s) => p.seek(s)} onPin={(x) => { if (x.at !== null) p.seek(x.at); c?.showThread(x.id); }} />
             </div>
             <div className="flex items-center gap-3 flex-wrap">
               <button id="listen-play" type="button" aria-label={p.playing() ? "Pause" : "Play"} aria-keyshortcuts="Space" onClick={() => p.toggle()}
-                className="w-10 h-10 rounded-full border-0 bg-text text-lane grid place-items-center hover:brightness-110 [&_svg]:fill-lane">
+                className="w-10 h-10 rounded-full border-0 bg-fg text-page grid place-items-center hover:brightness-110 [&_svg]:fill-page">
                 <Icon name={p.playing() ? "pause" : "play"} />
               </button>
               <span className="tabular-nums text-title">{clock(time)}</span>
-              <span className="tabular-nums text-text3">/ {clock(dur)}</span>
-              {here && <span className="text-text2">{here}</span>}
+              <span className="tabular-nums text-fg-3">/ {clock(dur)}</span>
+              {here && <span className="text-fg-2">{here}</span>}
               <span className="flex-1" />
               {c?.canComment() && <Push id="listen-comment" onPress={() => {
                 p.pause();
@@ -127,14 +127,14 @@ export function ListenStage() {
             </div>
           </>
         ) : p.loaded && (
-          <div id="listen-none" className="rounded-2 bg-well px-4 py-8 flex flex-col items-center gap-3 text-center">
-            <span className="text-text2 max-w-[44ch]">{p.problem ? "" : "No mix yet. Save a version of the project in the Togeda app, and its mix plays here for everyone in the project."}</span>
+          <div id="listen-none" className="rounded-2 bg-sunk px-4 py-8 flex flex-col items-center gap-3 text-center">
+            <span className="text-fg-2 max-w-[44ch]">{p.problem ? "" : "No mix yet. Save a version of the project in the Togeda app, and its mix plays here for everyone in the project."}</span>
             <div className="flex gap-2 flex-wrap justify-center">
               <a href={appLink(project())} className={cx("h-ctl px-3 rounded-2 bg-accent text-white inline-flex items-center no-underline hover:brightness-110")}>Open in Togeda</a>
             </div>
           </div>
         )}
-        <p className="m-0 text-xs text-text3 max-[699px]:hidden">Plug-ins, tracks and edits are in the Togeda app.</p>
+        <p className="m-0 text-xs text-fg-3 max-[699px]:hidden">Plug-ins, tracks and edits are in the Togeda app.</p>
       </div>
     </div>
   );

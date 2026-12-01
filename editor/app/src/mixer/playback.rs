@@ -1,0 +1,112 @@
+//! What the root view calls to play the mix as this person hears it (see README.md in this folder): the transport
+//! and meters in, solo and launches out to the snapshot. Small standalone functions, so the window wires them
+//! without knowing the Session View.
+use super::{MAIN_ID, Mix, Transport};
+use project::{Song, PPQ};
+use snapshot::SnapshotInput;
+use snapshot::launch::LaunchPiece;
+use std::collections::HashMap;
+
+/// The app's transport (device frames at `device_rate`) as the Mix counts it (song frames).
+pub fn transport(playing: bool, device_pos: f64, device_rate: f64, song: &Song) -> Transport {
+    let r = if song.rate > 0.0 { song.rate } else { 48000.0 };
+    Transport { playing, pos: device_pos * r / device_rate.max(1.0) }
+}
+
+/// The app's meters (one peak per snapshot track, in `input.tracks` order, then Main) by track id.
+pub fn meters(track_ids: &[String], peaks: &[f64]) -> HashMap<String, (f64, f64)> {
+    let mut m: HashMap<String, (f64, f64)> = track_ids.iter().zip(peaks.iter()).map(|(id, p)| (id.clone(), (*p, *p))).collect();
+    if peaks.len() > track_ids.len() {
+        let p = *peaks.last().unwrap();
+        m.insert(MAIN_ID.into(), (p, p));
+    }
+    m
+}
+
+/// This person's part of the snapshot (solo, launched pieces, cut stretches of the arrangement), in song frames.
+/// Taken from the `Mix` when it changes, so the window can rebuild the snapshot later without the Mix at hand.
+#[derive(Clone, Debug, Default)]
+pub struct Patch {
+    pub solo: Vec<String>,
+    pub launch: Vec<LaunchPiece>,
+    pub cuts: HashMap<String, (f64, f64)>,
+    pub song_rate: f64,
+}
+
+impl Patch {
+    pub fn of(mix: &mut Mix, song: &Song) -> Patch {
+        let warped: std::collections::HashSet<String> = song.session.clips.iter()
+            .filter(|c| !c.midi && c.warp.as_ref().is_some_and(|w| w.on)).map(|c| c.id.clone()).collect();
+        let midi: HashMap<&str, &project::types::SessionClip> = song.session.clips.iter().filter(|c| c.midi).map(|c| (c.id.as_str(), c)).collect();
+        let rate = if song.rate > 0.0 { song.rate } else { 48000.0 };
+        let tick_at = |f: f64| song.tempo.as_ref().map_or(f * song.bpm.max(1.0) * PPQ / (60.0 * rate), |m| m.tick_at(f));
+        let mfpt = 60.0 / 120.0 / PPQ * rate; // a MIDI clip's source frames per tick
+        let pos = mix.transport.pos;
+        Patch {
+            solo: mix.solo.iter().cloned().collect(),
+            launch: mix.launcher.pieces(pos).into_iter().map(|p| {
+                let mc = midi.get(p.id.as_str());
+                let src_tick = if mc.is_some() { p.offset / mfpt } else { 0.0 };
+                let notes = mc.map(|c| {
+                    let (a, b) = (src_tick, src_tick + tick_at(p.start + p.length) - tick_at(p.start));
+                    project::edit::notes_in(c.notes.as_deref().unwrap_or(&[]), c.ml, a, b).into_iter().map(|n| snapshot::input::NoteIn {
+                        id: n.id, p: n.p as f64, t: n.t, d: n.d, v: n.v as f64, c: n.c, r: n.r, off: n.off,
+                    }).collect()
+                }).unwrap_or_default();
+                LaunchPiece {
+                    warped: warped.contains(&p.id), midi: mc.is_some(), src_tick, notes, track: p.track, start: p.start, length: p.length,
+                    blob: p.blob, offset: p.offset, ch: p.ch.map(|c| c as i32), gain_db: p.gain_db, order: 0.0,
+                }
+            }).collect(),
+            cuts: mix.launcher.cuts().iter().map(|(t, o)| (t.clone(), (o.from, o.to))).collect(),
+            song_rate: if song.rate > 0.0 { song.rate } else { 48000.0 },
+        }
+    }
+    /// Puts it into a snapshot input before `snapshot::build`, scaled from the song's rate to the input's.
+    pub fn apply(&self, input: &mut SnapshotInput) {
+        let k = input.rate / self.song_rate.max(1.0);
+        input.solo = self.solo.clone();
+        input.launch = self.launch.iter().cloned().map(|p| LaunchPiece { start: (p.start * k).round(), length: (p.length * k).round(), ..p }).collect();
+        input.cuts = self.cuts.iter().map(|(t, (a, b))| (t.clone(), (a * k, if b.is_finite() { b * k } else { f64::INFINITY }))).collect();
+    }
+}
+
+/// Puts this person's solo and launches into a snapshot input before `snapshot::build`.
+pub fn apply(mix: &mut Mix, song: &Song, input: &mut SnapshotInput) {
+    Patch::of(mix, song).apply(input);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn meters_map() {
+        let m = super::meters(&["a".into(), "b".into()], &[0.1, 0.2, 0.5]);
+        assert_eq!(m["b"], (0.2, 0.2));
+        assert_eq!(m["master"], (0.5, 0.5));
+    }
+    /// Returns, sends and Main's volume reach the snapshot input (the timeline's Project carries none of them).
+    #[test]
+    fn mix_in_snapshot() {
+        let doc = loro::LoroDoc::new();
+        let meta = doc.get_map("meta");
+        meta.insert("bpm", 120).unwrap();
+        meta.insert("rate", 48000).unwrap();
+        doc.commit();
+        let mut e = project::edit::Editor::new(doc, None, "t", project::edit::Env::real());
+        let a = e.add_track("A", None, None);
+        let r = e.add_return("Reverb").unwrap();
+        e.set_send(&a, &r, -6.0, true);
+        let song = e.song();
+        let tl = song.timeline();
+        let mut seen = None;
+        let built = crate::session::build_snapshot_with(&song, &tl, 48000, &Default::default(), |i| {
+            seen = Some((i.returns.len(), i.tracks[0].sends.clone(), i.master_db));
+        });
+        assert!(!built.bytes.is_empty());
+        let (rets, sends, main) = seen.unwrap();
+        assert_eq!(rets, 1);
+        assert_eq!(sends, vec![(r.clone(), -6.0, true)]);
+        assert_eq!(main, Some(0.0)); // a doc without a Main node plays Main at 0 dB
+        assert_eq!(crate::session::snapshot_track_ids(&song, &tl), vec![a, r]);
+    }
+}

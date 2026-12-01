@@ -18,8 +18,8 @@ import {
 import type { FxSlot, Track } from "../model";
 import { useApp } from "./ctx";
 
-const arrow = "h-5 w-5 grid place-items-center flex-none text-text2 hover:bg-white/6 data-disabled:opacity-40";
-const tiny = "h-ctl-xs px-1.5 text-xs leading-none whitespace-nowrap flex-none border-0 rounded-1 bg-ctl text-text data-disabled:opacity-40";
+const arrow = "h-5 w-5 grid place-items-center flex-none text-fg-2 hover:bg-white/6 data-disabled:opacity-40";
+const tiny = "h-ctl-xs px-1.5 text-xs leading-none whitespace-nowrap flex-none border-0 rounded-1 bg-fill-3 text-fg data-disabled:opacity-40";
 const SOURCE: Record<SurfSource, string> = { claude: "Claude", lib: "Library", own: "Its Presets", mine: "Mine" };
 const MAX_ROWS = 400;
 
@@ -64,7 +64,7 @@ export function SurfLine({ t, s }: { t: Track; s: FxSlot }) {
   };
 
   return (
-    <div data-surf-line={s.key} className="flex-none flex flex-wrap items-center gap-x-0.5 pr-0.5 min-h-5 bg-white/4 border-b border-line"
+    <div data-surf-line={s.key} className="flex-none flex flex-wrap items-center gap-x-0.5 pr-0.5 min-h-5 bg-white/4 border-b border-edge"
       data-info={sf ? "Surfing: only you hear these sounds. Keep puts the one playing in the project as one Undo step; Back plays the sound from before."
         : `${s.name}'s sounds: ‹ and › play the previous and next one at once, the name lists them (${sources.map((x) => SOURCE[x]).join(", ")}).`}>
       <span className="flex-1 basis-[120px] min-h-5 flex items-center gap-0.5 min-w-0">
@@ -74,8 +74,8 @@ export function SurfLine({ t, s }: { t: Track; s: FxSlot }) {
         <Button ref={trigger} data-surf-menu={s.key} aria-label={`Sounds for ${s.name}: ${name ?? "no preset"}`} isDisabled={!ready}
           onPress={() => setOpen(true)}
           className={cx("flex-1 min-w-0 min-h-5 flex items-center gap-1 px-1 py-px text-left text-xs leading-[13px] hover:bg-white/6 data-disabled:opacity-60", (open || sf) && "bg-white/8")}>
-          <span className={cx("flex-1 min-w-0 break-words", !name && "text-text3")} data-surf-name={s.key}>{sf?.busy && !sf.playing ? "Loading…" : name ?? "No preset"}</span>
-          <Icon name="chevron" className="text-text2 flex-none" />
+          <span className={cx("flex-1 min-w-0 break-words", !name && "text-fg-3")} data-surf-name={s.key}>{sf?.busy && !sf.playing ? "Loading…" : name ?? "No preset"}</span>
+          <Icon name="chevron" className="text-fg-2 flex-none" />
         </Button>
         <Button aria-label={`Next sound for ${s.name}`} isDisabled={!edit || !ready} onPress={() => void step(1)} className={arrow}>
           <Icon name="chevron" className="-rotate-90" />
@@ -188,16 +188,16 @@ function SurfList({ t, s, h, trigger, sources, src: first, onSource, onClose }: 
       <Dialog aria-label={`Sounds for ${s.name}`} className="outline-none flex flex-col min-h-0 p-1 gap-1" data-surf-list={s.key}>
         <input autoFocus aria-label={`Search ${s.name}`} placeholder={`Search ${s.name}`} value={q} className={cx(fieldClass, "h-ctl-xs px-1 text-xs")}
           onChange={(e) => { setQ(e.target.value); }} onKeyDown={onKey} />
-        {sources.length > 1 && <div role="radiogroup" aria-label="Sounds from" className="flex p-px rounded-2 bg-lane">
+        {sources.length > 1 && <div role="radiogroup" aria-label="Sounds from" className="flex p-px rounded-2 bg-page">
           {sources.map((x) => (
             <button key={x} type="button" role="radio" aria-checked={x === src} data-surf-source={x}
               onClick={() => { setSrc(x); onSource(x); setQ(""); }}
-              className={cx("flex-1 h-ctl-xs border-0 rounded-1 bg-transparent text-xs text-text2 whitespace-nowrap", x === src && "!bg-sel !text-text")}>{SOURCE[x]}</button>
+              className={cx("flex-1 h-ctl-xs border-0 rounded-1 bg-transparent text-xs text-fg-2 whitespace-nowrap", x === src && "!bg-fill-4 !text-fg")}>{SOURCE[x]}</button>
           ))}
         </div>}
         {!q.trim() && multiFolder && folder !== null && (
           <button type="button" onClick={() => setFolder(null)} data-surf-up
-            className="text-left border-0 bg-transparent px-1 py-0 text-xs text-text3 hover:text-text2 flex gap-1 items-center">
+            className="text-left border-0 bg-transparent px-1 py-0 text-xs text-fg-3 hover:text-fg-2 flex gap-1 items-center">
             <Icon name="chevron" className="rotate-90 flex-none" /><span className="min-w-0 break-words">{folderWords(folder) || "Presets"} · {rows.length}</span>
           </button>
         )}
@@ -208,23 +208,23 @@ function SurfList({ t, s, h, trigger, sources, src: first, onSource, onClose }: 
                 onClick={() => { setFolder(r.folder); setQ(""); }}
                 className={cx("text-left border-0 bg-transparent px-1 py-px leading-[15px] rounded-1 flex items-center gap-1.5 hover:bg-white/6", n === sel && "bg-white/8")}>
                 <span className="flex-1 min-w-0 break-words">{folderWords(r.folder) || "Presets"}</span>
-                <span className="text-text3 tabular-nums">{r.count}</span>
-                <Icon name="chevron" className="-rotate-90 text-text3 flex-none" />
+                <span className="text-fg-3 tabular-nums">{r.count}</span>
+                <Icon name="chevron" className="-rotate-90 text-fg-3 flex-none" />
               </button>
             : <button key={`${r.item.src}:${r.item.folder}|${r.item.name}`} type="button" role="option" aria-selected={n === sel} data-row={n} tabIndex={-1}
                 data-surf-item={r.item.name} onClick={() => pick(n)} onDoubleClick={() => enter(n)}
                 className={cx("text-left border-0 px-1 py-px leading-[15px] rounded-1 flex items-center gap-1.5",
                   isPlaying(t.id, s, r.item) ? "bg-accent text-white" : n === sel ? "bg-white/8" : "bg-transparent hover:bg-white/6",
-                  r.item.src === "was" && "mb-0.5 shadow-[0_1px_0_var(--color-line)]")}>
+                  r.item.src === "was" && "mb-0.5 shadow-[0_1px_0_var(--color-edge)]")}>
                 <span className="flex-1 min-w-0 break-words">{r.item.name}{r.item.src === "claude" && r.item.why &&
                   <span className="block text-micro opacity-70" data-offer-why>{r.item.why}</span>}</span>
-                {r.item.src === "was" && r.item.folder && <span className="text-text3 min-w-0 break-words text-right">{r.item.folder}</span>}
+                {r.item.src === "was" && r.item.folder && <span className="text-fg-3 min-w-0 break-words text-right">{r.item.folder}</span>}
                 {isPlaying(t.id, s, r.item) && <span className="flex-none">{surfOf(t.id, s.key) ? "playing" : "kept"}</span>}
                 {q.trim() && r.item.folder && r.item.src !== "was" && <span className="text-micro opacity-70 min-w-0 break-words text-right">{folderWords(r.item.folder)}</span>}
               </button>)}
-          {!items && !failed && <p className="m-0 px-1 py-0.5 text-xs text-text3">Reading {SOURCE[src].toLowerCase()}…</p>}
-          {failed && <p className="m-0 px-1 py-0.5 text-xs text-orange">{failed}</p>}
-          {items && !rows.length && <p className="m-0 px-1 py-0.5 text-xs text-text3">{q.trim() ? "Nothing matches." : src === "mine" ? "No presets of yours for it yet." : "It lists none."}</p>}
+          {!items && !failed && <p className="m-0 px-1 py-0.5 text-xs text-fg-3">Reading {SOURCE[src].toLowerCase()}…</p>}
+          {failed && <p className="m-0 px-1 py-0.5 text-xs text-warning">{failed}</p>}
+          {items && !rows.length && <p className="m-0 px-1 py-0.5 text-xs text-fg-3">{q.trim() ? "Nothing matches." : src === "mine" ? "No presets of yours for it yet." : "It lists none."}</p>}
         </div>
       </Dialog>
     </Popover>

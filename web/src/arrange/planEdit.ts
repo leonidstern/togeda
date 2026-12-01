@@ -12,7 +12,7 @@ import { PIN, RULER_H, planBox, type PlanDraw, type Row } from "./canvas";
 import type { Model } from "./model";
 import { energyBars, LINES, phraseCeilIn, phraseFloorIn, setLinePoints, locksIn, readPagePlan, setLock, writePlan, type EnergyMark, type PagePlan } from "./plan";
 import type { LocalState, MenuEntry } from "./ui/ctx";
-import { C } from "../palette";
+import { C, solid } from "../palette";
 
 export type PlanDeps = {
   model: Model; st: LocalState;
@@ -53,7 +53,7 @@ export function createPlanEdit(d: PlanDeps) {
 
   function addRow(rows: Row[], y: number): number {
     if (!shown()) return y;
-    rows.push({ key: "plan", kind: "plan", trackId: "plan", y, h: PLAN_H, color: C.text });
+    rows.push({ key: "plan", kind: "plan", trackId: "plan", y, h: PLAN_H, color: solid(C.text) });
     return y + PLAN_H;
   }
 

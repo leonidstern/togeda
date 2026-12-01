@@ -1,0 +1,249 @@
+//! What the panels and the timeline read and change. `Doc` is the open project: its `EditDoc` (the `Editor` with
+//! writes and undo by name, the file it saves to) and the `Song` read after each write, plus the person's own view state (selected track, hidden tracks). `Library` is what the
+//! computer and the Togeda app offer: Mac projects in ~/Music/Togeda, the app's plug-ins and Places. The root view
+//! owns one of each as a GPUI entity and feeds `Library` from the app link; panels observe them.
+use applink::msg::{Place, PluginDesc};
+use gpui::{Context, EventEmitter};
+use crate::edit::EditDoc;
+use project::edit::agent_edits::{agent_edits, AgentEdit};
+use project::edit::Editor;
+use project::types::LocalVersion;
+use project::Song;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DocEvent {
+    /// The song changed (a write here, an undo, or edits brought in).
+    Changed,
+    /// The selected track changed.
+    Selected(Option<String>),
+    /// A panel asks the timeline to show a place (a section, a comment's bars), in ticks.
+    Show { tick: f64 },
+}
+
+pub struct Doc {
+    /// The project being edited: its `Editor` (one undo history for the timeline and every panel), file and versions.
+    pub edit: EditDoc,
+    /// The song as of the last write, read once per change.
+    pub song: Rc<Song>,
+    /// The account or local name writes go out as.
+    pub user: String,
+    pub selected_track: Option<String>,
+    /// Tracks this person hid (the Tracks list), never shared.
+    pub hidden: BTreeSet<String>,
+    /// Agent edits this person kept (their cards go away); per session.
+    pub kept_edits: BTreeSet<String>,
+    /// The agent edit this person hears the project without (Before), for them only: the engine gets that
+    /// project, the doc, the file and everyone else stay as they are.
+    pub hear_before: Option<String>,
+    /// The name of the last step written, undone or redone (the timeline's status line).
+    pub last_step: Option<String>,
+}
+
+impl EventEmitter<DocEvent> for Doc {}
+
+impl Doc {
+    pub fn new(edit: EditDoc, user: String) -> Doc {
+        let song = edit.song();
+        Doc { edit, song, user, selected_track: None, hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, last_step: None }
+    }
+    /// Opens a project folder or a .togeda.
+    pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
+        let file = crate::session::find_togeda(path)?;
+        Ok(Doc::new(EditDoc::open(&file, user)?, user.to_string()))
+    }
+    pub fn editor(&self) -> &Editor { &self.edit.ed }
+    pub fn path(&self) -> &Path { &self.edit.path }
+    /// The project's name (the file's, as the Projects list shows it).
+    pub fn name(&self) -> &str { &self.edit.name }
+    /// Named and auto versions, newest last, without deleted ones.
+    pub fn versions(&self) -> impl DoubleEndedIterator<Item = &LocalVersion> { self.edit.versions.iter().filter(|v| !v.deleted) }
+    /// Runs one named undo step and tells everyone the song changed.
+    pub fn write<R>(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Editor) -> R) -> R {
+        let r = self.edit.ed.tx(name, f);
+        self.edit.dirty = true;
+        self.last_step = Some(name.to_string());
+        self.changed(cx);
+        r
+    }
+    /// Writes through the `EditDoc` (the timeline's edits: moves, trims, splits), then tells everyone.
+    pub fn with_edit<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut EditDoc) -> R) -> R {
+        let r = f(&mut self.edit);
+        if self.edit.dirty { self.changed(cx); }
+        r
+    }
+    /// Cmd+Z: undoes your last step; returns its name.
+    pub fn undo(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let n = self.edit.undo()?;
+        self.last_step = Some(format!("Undo {n}"));
+        self.changed(cx);
+        Some(n)
+    }
+    pub fn redo(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let n = self.edit.redo()?;
+        self.last_step = Some(format!("Redo {n}"));
+        self.changed(cx);
+        Some(n)
+    }
+    /// The relay brought in edits: re-read and save them to the file too.
+    pub fn edit_remote_changed(&mut self) {
+        self.edit.ed.remote_changed();
+        self.edit.dirty = true;
+    }
+    /// Agents' edits still open (not kept, not reverted), newest first.
+    pub fn open_agent_edits(&self) -> Vec<AgentEdit> {
+        agent_edits(&self.edit.ed.doc).into_iter().filter(|e| !self.kept_edits.contains(&e.id)).collect()
+    }
+    /// The project without the agent's run named by `hear_before`: a fork of the doc with that run taken back.
+    /// None when nothing is being compared (or the run is gone).
+    pub fn heard_without(&self) -> Option<(Rc<Song>, project::Project)> {
+        let id = self.hear_before.as_ref()?;
+        let e = agent_edits(&self.edit.ed.doc).into_iter().find(|e| &e.id == id)?;
+        let mut ed = Editor::new(self.edit.ed.doc.fork(), None, "before", project::edit::Env::real());
+        ed.revert_agent_edit(&e).ok()?;
+        ed.doc.commit();
+        let song = ed.song();
+        let mut tl = song.timeline();
+        tl.name = self.edit.name.clone();
+        Some((song, tl))
+    }
+    /// What the engine plays: the project, or the project without the run being compared.
+    pub fn heard(&self) -> (Rc<Song>, project::Project) {
+        self.heard_without().unwrap_or_else(|| (self.song.clone(), self.edit.timeline()))
+    }
+    /// Before / After on an agent's card: hear the project without it, or with it again.
+    pub fn hear(&mut self, id: &str, before: bool, cx: &mut Context<Self>) {
+        self.hear_before = before.then(|| id.to_string());
+        self.last_step = Some(if before { "Hearing the project before the edit".into() } else { "Hearing the project with the edit".into() });
+        self.changed(cx);
+    }
+    pub fn keep_edit(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.kept_edits.insert(id.to_string());
+        cx.notify();
+    }
+    /// Revert: takes the agent's run back as one undo step; a value changed since stays.
+    pub fn revert_edit(&mut self, id: &str, cx: &mut Context<Self>) -> Option<String> {
+        let e = agent_edits(&self.edit.ed.doc).into_iter().find(|e| e.id == id)?;
+        let r = self.edit.ed.tx(&format!("Revert {}: {}", e.by, e.what), |ed| ed.revert_agent_edit(&e));
+        self.edit.dirty = true;
+        self.kept_edits.insert(e.id.clone());
+        let line = match r {
+            Ok(r) if r.kept > 0 => format!("Reverted {}: {} · kept {} newer change{}", e.by, e.what, r.kept, if r.kept == 1 { "" } else { "s" }),
+            Ok(_) => format!("Reverted {}: {}", e.by, e.what),
+            Err(x) => format!("Couldn't revert: {x}"),
+        };
+        self.last_step = Some(line.clone());
+        self.changed(cx);
+        Some(line)
+    }
+    pub fn dirty(&self) -> bool { self.edit.dirty }
+    /// An agent saved the file: merge what it holds into the open song and tell everyone.
+    pub fn bring_in(&mut self, cx: &mut Context<Self>) -> anyhow::Result<bool> {
+        let r = self.edit.bring_in()?;
+        if r { self.last_step = Some("Brought in an agent's edits".into()); self.changed(cx); }
+        Ok(r)
+    }
+    pub fn changed(&mut self, cx: &mut Context<Self>) {
+        self.song = self.edit.song();
+        cx.emit(DocEvent::Changed);
+        cx.notify();
+    }
+    /// Re-reads the song after writes made straight on the editor, without telling anyone (set-up and tests).
+    pub fn changed_quiet(&mut self) {
+        self.song = self.edit.song();
+    }
+    pub fn select_track(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if self.selected_track != id {
+            self.selected_track = id.clone();
+            cx.emit(DocEvent::Selected(id));
+            cx.notify();
+        }
+    }
+    /// The project's folder (Audio Files, Bounced Files and Alternatives live here).
+    pub fn folder(&self) -> PathBuf {
+        self.edit.path.parent().map(Path::to_path_buf).unwrap_or_default()
+    }
+}
+
+/// A project on this Mac: its .togeda and folder; alternatives fold under their Main.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectEntry {
+    pub name: String,
+    pub file: PathBuf,
+    /// Modified time, ms since 1970.
+    pub at: f64,
+    pub alternatives: Vec<ProjectEntry>,
+}
+
+#[derive(Default)]
+pub struct Library {
+    pub projects: Vec<ProjectEntry>,
+    pub plugins: Vec<PluginDesc>,
+    pub scanning: bool,
+    pub places: Vec<Place>,
+    /// Is the Togeda app connected (plug-ins, Places and playback come from it)?
+    pub app: bool,
+}
+
+impl Library {
+    /// ~/Music/Togeda on a Mac (Music\Togeda on Windows later).
+    pub fn projects_root() -> PathBuf {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        home.join("Music").join("Togeda")
+    }
+    /// Reads the projects folder: each folder with a .togeda is a project, `<Main>/Alternatives/<name>/` its
+    /// alternatives. Newest first.
+    pub fn scan_projects(root: &Path) -> Vec<ProjectEntry> {
+        let mut out: Vec<ProjectEntry> = dirs(root).iter().filter_map(|d| entry(d)).collect();
+        for p in &mut out {
+            let alts = p.file.parent().map(|f| f.join("Alternatives")).unwrap_or_default();
+            p.alternatives = dirs(&alts).iter().filter_map(|d| entry(d)).collect();
+            p.alternatives.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        }
+        out.sort_by(|a, b| b.at.partial_cmp(&a.at).unwrap_or(std::cmp::Ordering::Equal));
+        out
+    }
+}
+
+fn dirs(p: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(p) else { return vec![] };
+    let mut v: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_dir()).collect();
+    v.sort();
+    v
+}
+
+fn entry(dir: &Path) -> Option<ProjectEntry> {
+    let file = crate::session::find_togeda(dir).ok()?;
+    let at = std::fs::metadata(&file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or(0.0);
+    let name = dir.file_name()?.to_string_lossy().to_string();
+    Some(ProjectEntry { name, file, at, alternatives: vec![] })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scans_projects_and_alternatives() {
+        let root = tempfile::tempdir().unwrap();
+        let mk = |p: &Path, n: &str| {
+            std::fs::create_dir_all(p).unwrap();
+            std::fs::write(p.join(format!("{n}.togeda")), b"x").unwrap();
+        };
+        mk(&root.path().join("Song A"), "Song A");
+        mk(&root.path().join("Song A/Alternatives/Faster"), "Faster");
+        mk(&root.path().join("Song B"), "Song B");
+        std::fs::create_dir_all(root.path().join("Not a project")).unwrap();
+        let list = Library::scan_projects(root.path());
+        assert_eq!(list.len(), 2);
+        let a = list.iter().find(|p| p.name == "Song A").unwrap();
+        assert_eq!(a.alternatives.len(), 1);
+        assert_eq!(a.alternatives[0].name, "Faster");
+    }
+}
