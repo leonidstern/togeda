@@ -23,7 +23,7 @@ serde_json = "1"
 gpui = { workspace = true, features = ["test-support"] } # a window with no screen for tests/views.rs
 
 [features]
-# The one-process app: the C++ engine in this process and, on a Mac, the Swift shell (src/native.rs).
+# The one-process app: the C++ engine in this process and, on a Mac, the Swift shell (src/app/native.rs).
 native = ["dep:togeda-engine", "dep:macshell"]
 
 [dependencies]

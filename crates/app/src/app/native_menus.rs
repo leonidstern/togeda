@@ -106,12 +106,18 @@ pub fn install(cx: &mut App, open: Open) {
 
 /// The editor's menus (Edit, Clip, Track, View, Transport...), placed between File and Window.
 pub fn set_editor_menus(cx: &mut App, menus: Arc<dyn Fn() -> Vec<Menu>>) {
+    if !cx.has_global::<Menus>() {
+        return; // --no-app and --bench never install the bar
+    }
     cx.global_mut::<Menus>().editor = Some(menus);
     refresh(cx);
 }
 
 /// Rebuilds the bar and the Dock menu (after a project opens or Clear Menu).
 pub fn refresh(cx: &mut App) {
+    if !cx.has_global::<Menus>() {
+        return;
+    }
     let recent: Vec<PathBuf> = mac::recent().into_iter().take(10).collect();
     let editor = cx.global::<Menus>().editor.clone();
     cx.global_mut::<Menus>().recent = recent.clone();
