@@ -1,0 +1,446 @@
+//! The picture view (M7 spike): the current frame of the project's video as a GPUI image under the playhead clock, with
+//! the timecode burned over it and a layer for pins. Replaces the web view's <video>. Audio is not here: Togeda plays
+//! the picture's sound through the engine (docs: crates/video/README.md).
+//!
+//! The decoder lives in `togeda-video` on its own thread; `PictureModel::at` only asks the ring for the best decoded
+//! frame, so painting never waits on AVFoundation. The hook for the app is `mount` plus `PictureView::set_position`
+//! (call it where the position arrives, about 20 times a second as `nativeState`, and on every paint while playing).
+//!
+//! Pins (guide 04-picture.md "Pins on the picture"): **Pin** in the bar over the picture, then a click on a spot or a
+//! drag over a box, then the comment; your own pins drag to move. The view only says what happened (`PictureEvent`):
+//! the timeline writes the comments doc. The bar also carries the 2-pop check's line (Check 2-Pop Sync).
+use crate::kit::{FieldEvent, Push, TextField, Tone, theme};
+use crate::picture_mount::PopCheck;
+use gpui::{
+    App, Bounds, Context, Entity, EventEmitter, Focusable, FontWeight, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels,
+    Point, Render, RenderImage, SharedString, Subscription, Window, canvas, div, img, prelude::*, px, relative,
+};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+use togeda_video::{Frame, FrameCache, FrameSource, Info};
+
+/// A decoded frame turned into what the GPU takes (BGRA, as GPUI wants it), made on the decoder thread.
+pub struct Ready {
+    pub image: Arc<RenderImage>,
+    pub width: u32,
+    pub height: u32,
+}
+
+fn ready(f: Frame) -> Ready {
+    let (width, height) = (f.width, f.height);
+    let mut px = f.rgba;
+    for p in px.chunks_exact_mut(4) {
+        p.swap(0, 2);
+    }
+    let buf = image::RgbaImage::from_raw(width, height, px).expect("frame size matches its pixels");
+    Ready { image: Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buf)])), width, height }
+}
+
+/// A place on the frame, 0..1 from the top left; `w` and `h` are 0 for a point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// A comment pinned to a point or box of a frame (`picture_mount::pins_of` fills these from the comments doc).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pin {
+    pub id: String,
+    /// Its number in the Chat.
+    pub n: usize,
+    /// Picture frame index the pin belongs to.
+    pub frame: i64,
+    pub spot: Spot,
+    /// This person wrote it, so they may move it (only its author moves a pin, as the relay allows).
+    pub mine: bool,
+}
+
+/// What the person did on the picture; the timeline writes it into the comments doc or runs it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PictureEvent {
+    /// A new pin's comment, on the frame under the playhead.
+    AddPin { spot: Spot, body: String },
+    MovePin { id: String, spot: Spot },
+    CheckPop,
+}
+
+/// A pointer held on the picture: a new pin being placed, or one of yours being moved.
+#[derive(Clone, Debug)]
+struct PinDrag {
+    id: Option<String>,
+    x0: f32,
+    y0: f32,
+    start: Spot,
+    now: Spot,
+    moved: bool,
+}
+
+/// Under this many pixels a press is a click, not a box.
+const CLICK_PX: f32 = 4.0;
+
+/// What to draw for a position: no GPUI types except the image, so tests run headless.
+pub struct Look {
+    pub image: Option<Arc<RenderImage>>,
+    /// Frame index on screen and whether it's the one the clock asked for (false while the decoder catches up).
+    pub index: i64,
+    pub exact: bool,
+    pub timecode: String,
+    pub aspect: f32,
+}
+
+pub struct PictureModel {
+    cache: FrameCache<Ready>,
+    /// Where the picture's first frame sits on the project's timeline, seconds.
+    pub offset: f64,
+}
+
+impl PictureModel {
+    pub fn new(source: Box<dyn FrameSource>, offset_secs: f64) -> Self {
+        // A second of frames at 24 fps, 6 decoded ahead; a 4K frame is 33 MB, so the app may lower the ring there.
+        PictureModel { cache: FrameCache::with_map(source, 24, 6, ready), offset: offset_secs }
+    }
+    pub fn info(&self) -> &Info {
+        self.cache.info()
+    }
+    /// The project's clock in seconds (the app's `nativeState` position divided by the engine rate) to a look.
+    pub fn at(&self, project_secs: f64, playing: bool) -> Look {
+        let info = self.cache.info();
+        let t = project_secs - self.offset;
+        let idx = info.index_at(t);
+        match self.cache.want(t, playing) {
+            Some(s) => Look { aspect: s.value.width as f32 / s.value.height as f32, image: Some(s.value.image.clone()), index: s.index, exact: s.exact, timecode: info.timecode(idx) },
+            None => Look { image: None, index: idx, exact: false, timecode: info.timecode(idx), aspect: info.width as f32 / info.height.max(1) as f32 },
+        }
+    }
+    pub fn error(&self) -> Option<String> {
+        self.cache.error()
+    }
+}
+
+pub struct PictureView {
+    model: PictureModel,
+    pos: f64,
+    playing: bool,
+    pins: Vec<Pin>,
+    /// Pin is on: the next press on the picture places a pin.
+    pinning: bool,
+    drag: Option<PinDrag>,
+    /// A placed pin waiting for its words, and the frame it's on.
+    draft: Option<(Spot, i64)>,
+    field: Entity<TextField>,
+    /// The frame's place in the window, from the last paint (pointer positions to parts of the frame).
+    frame: Rc<Cell<Bounds<Pixels>>>,
+    /// Whether the project has head pops, and what the last check found.
+    has_pops: bool,
+    pop: Option<PopCheck>,
+    _subs: Vec<Subscription>,
+}
+
+/// Makes the view. The caller keeps the entity, puts it in its layout and feeds it the clock.
+pub fn mount(cx: &mut App, source: Box<dyn FrameSource>, offset_secs: f64) -> Entity<PictureView> {
+    cx.new(|cx| {
+        let field = cx.new(|cx| TextField::new("Comment on this spot…", cx));
+        let subs = vec![cx.subscribe(&field, |this: &mut PictureView, _, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Submit(_) => this.send(cx),
+            FieldEvent::Cancel => this.cancel_pin(cx),
+            FieldEvent::Changed(_) => {}
+        })];
+        PictureView {
+            model: PictureModel::new(source, offset_secs),
+            pos: offset_secs,
+            playing: false,
+            pins: Vec::new(),
+            pinning: false,
+            drag: None,
+            draft: None,
+            field,
+            frame: Rc::new(Cell::new(Bounds::default())),
+            has_pops: false,
+            pop: None,
+            _subs: subs,
+        }
+    })
+}
+
+impl EventEmitter<PictureEvent> for PictureView {}
+
+fn clamp01(v: f32) -> f32 {
+    v.clamp(0.0, 1.0)
+}
+
+/// A new pin from where the press began to where the pointer is: a point for a click, else the box between them.
+pub fn new_spot(x0: f32, y0: f32, x: f32, y: f32, moved: bool) -> Spot {
+    if !moved {
+        return Spot { x: clamp01(x0), y: clamp01(y0), w: 0.0, h: 0.0 };
+    }
+    let (l, t) = (clamp01(x0.min(x)), clamp01(y0.min(y)));
+    Spot { x: l, y: t, w: clamp01(x0.max(x)) - l, h: clamp01(y0.max(y)) - t }
+}
+
+/// A pin moved by (dx, dy) parts of the frame: its box stays inside the frame.
+pub fn moved_spot(s: Spot, dx: f32, dy: f32) -> Spot {
+    Spot { x: (s.x + dx).clamp(0.0, 1.0 - s.w), y: (s.y + dy).clamp(0.0, 1.0 - s.h), ..s }
+}
+
+impl PictureView {
+    pub fn set_position(&mut self, project_secs: f64, playing: bool, cx: &mut Context<Self>) {
+        if project_secs != self.pos || playing != self.playing {
+            self.pos = project_secs;
+            self.playing = playing;
+            cx.notify();
+        }
+    }
+    pub fn set_pins(&mut self, pins: Vec<Pin>, cx: &mut Context<Self>) {
+        if pins != self.pins {
+            self.pins = pins;
+            cx.notify();
+        }
+    }
+    pub fn set_has_pops(&mut self, has: bool, cx: &mut Context<Self>) {
+        if has != self.has_pops {
+            self.has_pops = has;
+            if !has {
+                self.pop = None;
+            }
+            cx.notify();
+        }
+    }
+    /// What Check 2-Pop Sync found (the bar's line until the next check).
+    pub fn set_pop(&mut self, pop: PopCheck, cx: &mut Context<Self>) {
+        self.pop = Some(pop);
+        cx.notify();
+    }
+    pub fn model(&self) -> &PictureModel {
+        &self.model
+    }
+    pub fn pinning(&self) -> bool {
+        self.pinning
+    }
+    /// Pin on or off; off also drops a pin placed but not written yet.
+    pub fn toggle_pin(&mut self, cx: &mut Context<Self>) {
+        self.pinning = !self.pinning;
+        if !self.pinning {
+            self.draft = None;
+        }
+        cx.notify();
+    }
+    fn cancel_pin(&mut self, cx: &mut Context<Self>) {
+        self.pinning = false;
+        self.draft = None;
+        self.drag = None;
+        self.field.update(cx, |f, cx| f.set_text("", cx));
+        cx.notify();
+    }
+    fn send(&mut self, cx: &mut Context<Self>) {
+        let body = self.field.read(cx).text().trim().to_string();
+        let Some((spot, _)) = self.draft else { return };
+        if body.is_empty() {
+            return;
+        }
+        cx.emit(PictureEvent::AddPin { spot, body });
+        self.cancel_pin(cx);
+    }
+    /// A window position to parts of the frame.
+    fn parts(&self, p: Point<Pixels>) -> (f32, f32) {
+        let b = self.frame.get();
+        let (w, h) = (f32::from(b.size.width).max(1.0), f32::from(b.size.height).max(1.0));
+        ((f32::from(p.x) - f32::from(b.origin.x)) / w, (f32::from(p.y) - f32::from(b.origin.y)) / h)
+    }
+    /// Your own pin whose head is under the pointer, on the frame showing.
+    fn own_pin_at(&self, x: f32, y: f32, index: i64) -> Option<&Pin> {
+        let b = self.frame.get();
+        let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+        let r = f32::from(theme::sp(2.5));
+        self.pins.iter().rev().filter(|p| p.mine && p.frame == index).find(|p| ((p.spot.x - x) * w).hypot((p.spot.y - y) * h) <= r)
+    }
+    fn mouse_down(&mut self, ev: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let (x, y) = self.parts(ev.position);
+        if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+            return;
+        }
+        if self.pinning && self.draft.is_none() {
+            let s = new_spot(x, y, x, y, false);
+            self.drag = Some(PinDrag { id: None, x0: x, y0: y, start: s, now: s, moved: false });
+        } else if !self.playing {
+            let index = self.model.at(self.pos, false).index;
+            if let Some(p) = self.own_pin_at(x, y, index) {
+                self.drag = Some(PinDrag { id: Some(p.id.clone()), x0: x, y0: y, start: p.spot, now: p.spot, moved: false });
+            }
+        }
+        if self.drag.is_some() {
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+    fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let (x, y) = self.parts(ev.position);
+        let b = self.frame.get();
+        let Some(g) = self.drag.as_mut() else { return };
+        let (dx, dy) = (x - g.x0, y - g.y0);
+        g.moved = g.moved || (dx * f32::from(b.size.width)).abs() > CLICK_PX || (dy * f32::from(b.size.height)).abs() > CLICK_PX;
+        g.now = if g.id.is_none() { new_spot(g.x0, g.y0, x, y, g.moved) } else { moved_spot(g.start, dx, dy) };
+        cx.notify();
+    }
+    fn mouse_up(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(g) = self.drag.take() else { return };
+        match g.id {
+            None => {
+                let index = self.model.at(self.pos, false).index;
+                self.draft = Some((g.now, index));
+                window.focus(&self.field.read(cx).focus_handle(cx), cx);
+            }
+            Some(id) if g.moved => cx.emit(PictureEvent::MovePin { id, spot: g.now }),
+            Some(_) => {}
+        }
+        cx.notify();
+    }
+}
+
+/// One pin on the frame: its box (when it has one) and its numbered head at the top left corner.
+fn pin_element(id: SharedString, n: Option<usize>, s: Spot, lit: bool, dot: bool) -> gpui::AnyElement {
+    let head_d = if dot { theme::sp(2.) } else { theme::sp(5.) };
+    let mut el = div().absolute().left(relative(s.x)).top(relative(s.y)).w(relative(s.w)).h(relative(s.h));
+    if (s.w > 0.0 || s.h > 0.0) && !dot {
+        el = el.child(div().absolute().size_full().border_1().border_color(theme::c(if lit { theme::ACCENT } else { theme::WHITE })));
+    }
+    let half = head_d * -0.5;
+    let mut head = div()
+        .id(id)
+        .absolute()
+        .left(half)
+        .top(half)
+        .size(head_d)
+        .rounded(theme::round(f32::from(head_d)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme::c(if lit { theme::ACCENT } else { theme::FG }))
+        .text_color(theme::c(if lit { theme::WHITE } else { theme::PAGE }))
+        .text_size(px(theme::T_XS))
+        .font_weight(FontWeight::MEDIUM)
+        .border_1()
+        .border_color(theme::ca(theme::EDGE, 0.6));
+    if let Some(n) = n.filter(|_| !dot) {
+        head = head.child(SharedString::from(n.to_string()));
+    }
+    el.child(head).into_any_element()
+}
+
+impl Render for PictureView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = self.model.at(self.pos, self.playing);
+        if !look.exact && look.image.is_some() || look.image.is_none() && self.model.error().is_none() {
+            window.request_animation_frame(); // the decoder is still on its way: look again next frame
+        }
+        let tc: SharedString = look.timecode.clone().into();
+        let bounds = self.frame.clone();
+        let mut frame = div()
+            .id("picture-frame")
+            .relative()
+            .h_full()
+            .max_w_full()
+            .aspect_ratio(look.aspect)
+            .bg(theme::c(theme::EDGE))
+            .when(self.pinning && self.draft.is_none(), |d| d.cursor_crosshair())
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+            .child(canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {}).absolute().size_full());
+        if let Some(image) = look.image {
+            frame = frame.child(img(image).size_full().object_fit(ObjectFit::Contain));
+        }
+        // Pins on this frame; while playing just a dot. The one you're moving shows where it goes.
+        let dot = self.playing;
+        for p in self.pins.iter().filter(|p| p.frame == look.index) {
+            let moving = self.drag.as_ref().filter(|g| g.id.as_deref() == Some(p.id.as_str()));
+            let s = moving.map_or(p.spot, |g| g.now);
+            frame = frame.child(pin_element(p.id.clone().into(), Some(p.n), s, moving.is_some(), dot));
+        }
+        let new_n = self.pins.iter().map(|p| p.n).max().unwrap_or(0) + 1;
+        if let Some(g) = self.drag.as_ref().filter(|g| g.id.is_none()) {
+            frame = frame.child(pin_element("pin-new".into(), Some(new_n), g.now, true, false));
+        } else if let Some((s, _)) = self.draft.filter(|d| d.1 == look.index) {
+            frame = frame.child(pin_element("pin-new".into(), Some(new_n), s, true, false));
+        }
+        frame = frame.child(
+            div()
+                .absolute()
+                .left(theme::sp(2.))
+                .bottom(theme::sp(2.))
+                .px(theme::sp(1.5))
+                .py(theme::sp(0.5))
+                .rounded(px(theme::R2))
+                .bg(theme::ca(theme::EDGE, 0.6))
+                .text_color(theme::c(theme::WHITE))
+                .text_size(px(theme::T_BASE))
+                .font_weight(FontWeight::MEDIUM)
+                .child(tc),
+        );
+        if let Some(e) = self.model.error() {
+            frame = frame.child(div().absolute().top(theme::sp(2.)).left(theme::sp(2.)).text_color(theme::c(theme::WARNING)).text_size(px(theme::T_SM)).child(SharedString::from(e)));
+        }
+
+        // The bar over the picture: Pin, then the 2-pop line (a click checks again).
+        let me = cx.entity();
+        let pin_tone = if self.pinning { Tone::Lit } else { Tone::Plain };
+        let mut bar = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::sp(2.))
+            .h(px(theme::H_CTL))
+            .px(theme::sp(2.))
+            .bg(theme::c(theme::FILL_1))
+            .border_b_1()
+            .border_color(theme::c(theme::EDGE))
+            .text_size(px(theme::T_SM))
+            .child(Push::new("picture-pin", "Pin").small().tone(pin_tone).on_click({
+                let me = me.clone();
+                move |_, _, cx| me.update(cx, |v, cx| v.toggle_pin(cx))
+            }));
+        if self.pinning && self.draft.is_none() {
+            bar = bar.child(div().text_color(theme::c(theme::FG_2)).child("Click a spot on the picture or drag over a box."));
+        }
+        if self.has_pops {
+            let (text, col) = match &self.pop {
+                Some(p) => (p.text.clone(), if p.ok { theme::FG_2 } else { theme::WARNING }),
+                None => ("Checking the 2-pop…".to_string(), theme::FG_3),
+            };
+            bar = bar.child(div().flex_1()).child(
+                div()
+                    .id("picture-pop")
+                    .cursor_pointer()
+                    .text_color(theme::c(col))
+                    .child(SharedString::from(text))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PictureEvent::CheckPop))),
+            );
+        }
+        let draft_bar = self.draft.is_some().then(|| {
+            let (send, cancel) = (me.clone(), me.clone());
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(theme::sp(2.))
+                .p(theme::sp(2.))
+                .bg(theme::c(theme::FILL_1))
+                .border_t_1()
+                .border_color(theme::c(theme::EDGE))
+                .child(div().flex_1().child(self.field.clone()))
+                .child(Push::new("pin-send", "Comment").small().tone(Tone::Main).on_click(move |_, _, cx| send.update(cx, |v, cx| v.send(cx))))
+                .child(Push::new("pin-cancel", "Cancel").small().on_click(move |_, _, cx| cancel.update(cx, |v, cx| v.cancel_pin(cx))))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(bar)
+            .child(div().flex().flex_1().min_h_0().items_center().justify_center().bg(theme::c(theme::SUNK)).child(frame))
+            .children(draft_bar)
+    }
+}

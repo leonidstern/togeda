@@ -160,7 +160,7 @@ export class CutPlayer {
     g.globalAlpha = 1;
     g.globalCompositeOperation = "source-over";
     g.filter = "none";
-    g.fillStyle = "#000";
+    g.fillStyle = "#000"; // ds-ok: the picture's own black, not UI
     g.fillRect(0, 0, W, H);
     if (!c || !at) return;
     for (const s of at.shots) {
@@ -295,7 +295,7 @@ function maskTo(k: G, m: NonNullable<Layer["mask"]>, W: number, H: number) {
   k.save();
   k.setTransform(1, 0, 0, 1, 0, 0);
   k.globalCompositeOperation = m.invert ? "destination-out" : "destination-in";
-  k.fillStyle = "#000";
+  k.fillStyle = "#000"; // ds-ok: a mask's paint, only its alpha counts
   k.beginPath();
   if (m.shape === "ellipse") k.ellipse((m.x + m.w / 2) * W, (m.y + m.h / 2) * H, (m.w / 2) * W, (m.h / 2) * H, 0, 0, 2 * Math.PI);
   else k.rect(m.x * W, m.y * H, m.w * W, m.h * H);
@@ -310,7 +310,7 @@ function finish(k: G, fx: Effect[] | undefined, W: number, H: number, src: HTMLC
       k.save();
       k.globalCompositeOperation = "soft-light";
       k.globalAlpha = Math.abs(f.temperature) * 0.5;
-      k.fillStyle = f.temperature > 0 ? "#ff8a00" : "#0070ff";
+      k.fillStyle = f.temperature > 0 ? "#ff8a00" : "#0070ff"; // ds-ok: the grade's warm and cool tints, part of the picture
       k.fillRect(0, 0, W, H);
       k.restore();
     }

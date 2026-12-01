@@ -1,0 +1,11 @@
+[package]
+name = "togeda-macshell"
+version = "0.1.0"
+edition = "2021"
+description = "The Togeda app's thin Mac shell: Swift/AppKit for what GPUI doesn't do, called from the GPUI editor"
+license = "LicenseRef-Proprietary"
+publish = false
+build = "build.rs"
+
+[dev-dependencies]
+tempfile = "3"
