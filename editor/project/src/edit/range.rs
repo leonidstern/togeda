@@ -1,0 +1,200 @@
+//! Time edits on the whole song: Insert Silence, Delete Time, and Ardour's Copy / Delete Section
+//! (model.ts insertTime, deleteTime, copySongRange, deleteSongRange, rangePieces). Clips, automation points,
+//! sections, time comments and take-copy ranges move with the `dt:<id>` counters, as the page does.
+//! Not here: written automation ranges (the window's `autoWr`), which the page settles first; `has_written_auto`
+//! says when a project has any.
+use super::clips::{lane_key, Work};
+use super::*;
+use crate::tempo::PPQ;
+use std::collections::HashSet;
+
+fn num_of(v: &LoroValue) -> f64 { match v { LoroValue::I64(i) => *i as f64, LoroValue::Double(d) => *d, _ => 0.0 } }
+
+/// An automation point read in the middle of an edit: its lane ref, tick (with its counter), value and sub.
+#[derive(Clone, Debug)]
+pub struct RangePoint { pub lane: String, pub tick: f64, pub v: f64, pub sub: f64 }
+
+impl Editor {
+    /// True when the project holds written automation ranges (`autoWr`): the page settles them before a time edit.
+    pub fn has_written_auto(&self) -> bool { self.doc.get_map("autoWr").keys().next().is_some() }
+
+    fn any_shut(&mut self) -> bool {
+        let ids: Vec<String> = self.song().tracks.iter().map(|t| t.id.clone()).collect();
+        ids.iter().any(|id| self.shut(id))
+    }
+
+    /// Moves something (a clip, a point, a marker, a comment) `ticks` later through its counter.
+    pub(crate) fn shift_by(&mut self, id: &str, ticks: f64) {
+        if ticks == 0.0 { return; }
+        let before = self.shift_of(id);
+        self.doc.get_counter(format!("dt:{id}").as_str()).increment(ticks).unwrap();
+        if let Some(m) = self.shifts.borrow_mut().as_mut() { m.insert(id.to_string(), before + ticks); }
+    }
+
+    /// The comments on a time: their ids, stored start and track.
+    fn time_comments(&self) -> Vec<(String, f64, Option<String>)> {
+        let Some(doc) = &self.comments else { return vec![] };
+        let map = doc.get_map("comments");
+        let mut out = vec![];
+        for id in map.keys() {
+            let Some(v) = getv(&map, &id) else { continue };
+            let LoroValue::Map(m) = v else { continue };
+            let Some(LoroValue::Map(a)) = m.get("anchor").cloned() else { continue };
+            if !matches!(a.get("k"), Some(LoroValue::String(k)) if k.as_str() == "time") { continue; }
+            let s = match a.get("s") { Some(v @ (LoroValue::I64(_) | LoroValue::Double(_))) => num_of(v), _ => continue };
+            let track = match a.get("track") { Some(LoroValue::String(t)) => Some(t.to_string()), _ => None };
+            out.push((id.to_string(), s, track));
+        }
+        out
+    }
+    fn shift_comments(&mut self, at: &dyn Fn(f64) -> f64, tracks: Option<&[String]>) {
+        for (id, s, track) in self.time_comments() {
+            if let Some(ts) = tracks { if !track.as_ref().is_some_and(|t| ts.contains(t)) { continue; } }
+            let now = s + self.shift_of(&id);
+            self.shift_by(&id, js_round(at(now)).max(0.0) - now);
+        }
+    }
+    fn shift_comps(&mut self, at: &dyn Fn(f64) -> f64, tracks: Option<&[String]>) {
+        let song = self.song();
+        for t in &song.tracks {
+            if t.comps.is_empty() || tracks.is_some_and(|ts| !ts.contains(&t.id)) { continue; }
+            let Some(n) = self.node(&t.id) else { continue };
+            let d = self.data(n);
+            for c in &t.comps {
+                let (s, e) = (js_round(at(c.s)).max(0.0), js_round(at(c.e)).max(0.0));
+                if s == c.s && e == c.e { continue; }
+                if e <= s { let _ = d.delete(&format!("cmp:{}", c.id)); }
+                else { d.insert(&format!("cmp:{}", c.id), lobj(vec![("s", lnum(s)), ("e", lnum(e)), ("lane", LoroValue::from(c.lane.as_str())), ("at", lnum(c.at))])).unwrap(); }
+            }
+        }
+    }
+    fn auto_points(&self) -> Vec<(String, String, f64, f64, f64)> {
+        let pts = self.doc.get_map("autoPts");
+        let mut out = vec![];
+        for id in pts.keys() {
+            let Some(LoroValue::List(l)) = getv(&pts, &id) else { continue };
+            let (Some(r), Some(t), Some(v)) = (l.first(), l.get(1), l.get(2)) else { continue };
+            let LoroValue::String(r) = r else { continue };
+            let sub = l.get(3).map_or(0.0, num_of);
+            out.push((id.to_string(), r.to_string(), num_of(t) + self.shift_of(&id), num_of(v), sub));
+        }
+        out
+    }
+
+    /// Insert Silence: `len` ticks of nothing at tick `s` in the whole song. One commit.
+    pub fn insert_time(&mut self, s: f64, len: f64) {
+        if self.any_shut() { return; }
+        let len = js_round(len);
+        if len <= 0.0 { return; }
+        let song = self.song();
+        for c in &song.clips {
+            let (c0, c1) = (c.span.s, c.span.s + length_ticks(&song, c));
+            if c0 >= s { self.shift_by(&c.id, len); continue; }
+            if c1 <= s { continue; }
+            let head = ticks_to_src(&song, c, s - c0, c.span.o);
+            if let Some(m) = self.clip(&c.id) { m.insert("span", self.stored(&c.id, &Span { n: head, ..c.span.clone() })).unwrap(); }
+            let right = self.add_clip(NewClip { track: c.span.t.clone(), tick: s + len, blob: c.blob.clone(), frames: c.span.n - head, name: c.name.clone(), offset: c.span.o + head, lane: c.lane.clone(), ch: c.ch }, false);
+            self.copy_sound(&right, &Clip { fades: None, ..c.clone() }, true);
+        }
+        for (id, _, tick, _, _) in self.auto_points() { if tick >= s { self.shift_by(&id, len); } }
+        for m in &song.markers { if m.tick >= s { self.shift_by(&m.id, len); } }
+        self.shift_comments(&|t| if t >= s { t + len } else { t }, None);
+        self.shift_comps(&|t| if t >= s { t + len } else { t }, None);
+        self.commit();
+    }
+
+    /// Delete Time: takes ticks [s, e) out of the whole song. Audio in it goes from every track and take lane;
+    /// clips, automation points, sections and time comments after it move up. One commit.
+    pub fn delete_time(&mut self, s: f64, e: f64) {
+        if self.any_shut() { return; }
+        let len = js_round(e - s);
+        if len <= 0.0 { return; }
+        let song = self.song();
+        let mut work = Work::new(&song.clips);
+        work.index(&HashSet::new());
+        let mut lanes: Vec<(String, Option<String>)> = vec![];
+        let mut seen: HashSet<String> = HashSet::new();
+        for c in &song.clips { if seen.insert(lane_key(&c.span.t, &c.lane)) { lanes.push((c.span.t.clone(), c.lane.clone())); } }
+        for (t, lane) in &lanes { self.clear_span(&song, t, lane, s, e, &HashSet::new(), &mut work); }
+        for c in Editor::work_values(&work) { if c.span.s >= e { self.shift_by(&c.id, -len); } }
+        for (id, _, tick, _, _) in self.auto_points() {
+            if tick < s { continue; }
+            if tick < e { let _ = self.doc.get_map("autoPts").delete(&id); } else { self.shift_by(&id, -len); }
+        }
+        let mut at_cut = song.markers.iter().any(|m| m.tick == s);
+        for m in &song.markers {
+            if m.tick >= e { self.shift_by(&m.id, -len); }
+            else if m.tick > s {
+                if at_cut { let _ = self.doc.get_map("markers").delete(&m.id); } else { self.move_marker(&m.id, s, &m.name); at_cut = true; }
+            }
+        }
+        let f = |t: f64| if t >= e { t - len } else if t > s { s } else { t };
+        self.shift_comments(&f, None);
+        self.shift_comps(&f, None);
+        self.commit();
+    }
+
+    /// The audio of the arrangement's clips (not take lanes) on `tracks` between ticks s and e, as clips cut to fit.
+    pub fn range_pieces(&self, tracks: &[String], s: f64, e: f64) -> Vec<Clip> {
+        let song = self.song();
+        let mut out = vec![];
+        for c in &song.clips {
+            if c.lane.as_deref().is_some_and(|l| !l.is_empty()) || !tracks.contains(&c.span.t) { continue; }
+            let (c0, c1) = (c.span.s, c.span.s + length_ticks(&song, c));
+            let (a, b) = (s.max(c0), e.min(c1));
+            if b <= a { continue; }
+            let off = if a > c0 { ticks_to_src(&song, c, a - c0, c.span.o) } else { 0.0 };
+            let end = if b < c1 { ticks_to_src(&song, c, b - c0, c.span.o) } else { c.span.n };
+            let n = end - off;
+            if n <= 0.0 { continue; }
+            let fades = match &c.fades {
+                Some(Value::Array(f)) if a == c0 || b == c1 => {
+                    let g = |i: usize| f.get(i).and_then(Value::as_f64).unwrap_or(0.0);
+                    Some(serde_json::json!([if a == c0 { g(0).min(n) } else { 0.0 }, if b == c1 { g(1).min(n) } else { 0.0 }, f.get(2).cloned().unwrap_or(Value::Null), f.get(3).cloned().unwrap_or(Value::Null)]))
+                }
+                _ => None,
+            };
+            out.push(Clip { span: Span { t: c.span.t.clone(), s: a, o: c.span.o + off, n }, fades, xf: if a == c0 { c.xf } else { None }, ..c.clone() });
+        }
+        out
+    }
+
+    /// Copy Section: the song between s and e, every track's clips and automation, put in at `to`; what was from
+    /// `to` on moves later. The marker, when given, comes along under the same name. Returns the new marker's id.
+    pub fn copy_song_range(&mut self, s: f64, e: f64, to: f64, marker: Option<&Marker>) -> Option<String> {
+        if self.any_shut() { return None; }
+        let len = js_round(e - s);
+        if len <= 0.0 { return None; }
+        let tracks: Vec<String> = self.song().tracks.iter().map(|t| t.id.clone()).collect();
+        let pieces = self.range_pieces(&tracks, s, s + len);
+        let auto: Vec<RangePoint> = self.auto_points().into_iter().filter(|(_, _, t, _, _)| *t >= s && *t < s + len).map(|(_, r, t, v, sub)| RangePoint { lane: r, tick: t, v, sub }).collect();
+        self.insert_time(to, len);
+        if !pieces.is_empty() { self.paste_pieces(pieces.into_iter().map(|c| { let sp = Span { s: c.span.s - s + to, ..c.span.clone() }; (c, sp) }).collect()); }
+        for p in &auto {
+            let nid = self.new_id();
+            let at = js_round(p.tick - s + to) - self.shift_of(&nid);
+            self.doc.get_map("autoPts").insert(&nid, llist(vec![LoroValue::from(p.lane.as_str()), lnum(at), lnum(p.v), lnum(p.sub)])).unwrap();
+        }
+        let mut id = None;
+        if let Some(m) = marker {
+            let mid = self.add_marker(to, &m.name);
+            if let Some(ValueOrContainer::Container(Container::Map(v))) = self.doc.get_map("markers").get(&mid) {
+                if let Some(c) = m.color { v.insert("color", lnum(c)).unwrap(); }
+                if m.time { v.insert("lock", true).unwrap(); }
+            }
+            id = Some(mid);
+        }
+        self.commit();
+        id
+    }
+
+    /// Delete Section: the marker and its time from the whole song. One commit.
+    pub fn delete_song_range(&mut self, marker: Option<&str>, s: f64, e: f64) {
+        if self.any_shut() || js_round(e - s) <= 0.0 { return; }
+        if let Some(id) = marker { let _ = self.doc.get_map("markers").delete(id); self.touch(); }
+        self.delete_time(s, e);
+    }
+}
+
+#[allow(dead_code)]
+const _PPQ: f64 = PPQ;
