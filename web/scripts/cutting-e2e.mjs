@@ -2,8 +2,7 @@
 // 3. Quantize Audio's hits fixed by hand: a click on a yellow line takes a hit out, an Option-click puts one in,
 //    Reset Hits forgets both; Separate cuts at the hits on every track and moves nothing (one undo).
 // 1. Edit › Separate Clip › At Transients (each track at its own hits) and On Grid (Snap's grid), from the menus.
-// 4. Find Loop… on a clip: the loops listed best first, Make Loop puts one on its own track, warped and repeated.
-// With an out dir, also takes the guide's pictures of the Quantize sheet's hits and of Find Loop.
+// With an out dir, also takes the guide's pictures of the Quantize sheet's hits.
 // Usage: RELAY_BIN=services/target/debug/relay DATABASE_URL=... node web/scripts/cutting-e2e.mjs http://localhost:4173/ [out dir]
 
 import { spawn } from "node:child_process";
@@ -131,27 +130,6 @@ const gk = await clipsOn(ids[0]);
 ok("On Grid: a piece a beat at 1/4", gk.length === BEATS && gk.every((c, i) => c.s === i * 960) && inPlace(gk), `${gk.length} pieces`);
 await undoAll();
 
-// ---------- 4. Find Loop ----------
-await page.evaluate((t) => __arrange.select(__arrange.model.clips().filter((c) => c.span.t === t).map((c) => c.id)), ids[0]);
-await page.evaluate(() => __arrange.command("find-loop"));
-await page.waitForSelector("#find-loop");
-await page.waitForFunction(() => document.querySelector("#find-loop-1") || document.querySelector("#find-loop-status[role=alert]"), null, { timeout: 30000 });
-const rows = await page.locator("[id^=find-loop-][role=radio]").count();
-ok("Find Loop lists the loops in the take, best first", rows >= 3, `${rows} rows; first: ${await page.locator("#find-loop-1").innerText().catch(() => (page.locator("#find-loop-status").innerText()))}`);
-if (OUT) { await page.waitForTimeout(5000); await page.screenshot({ path: `${OUT}/find-loop.png`, clip: { x: 0, y: 0, width: 1440, height: 860 } }); console.log("saved", `${OUT}/find-loop.png`); }
-const tracksBefore = await page.evaluate(() => __arrange.model.tracks().length);
-await page.click("#find-loop-ok");
-await page.waitForSelector("#find-loop", { state: "detached" });
-await page.waitForTimeout(300);
-const made = await page.evaluate((n) => {
-  const m = __arrange.model, t = m.tracks()[m.tracks().length - 1];
-  const cs = m.clips().filter((c) => c.span.t === t.id).sort((a, b) => a.span.s - b.span.s);
-  return { tracks: m.tracks().length - n, name: t.name, clips: cs.length, s: cs.map((c) => c.span.s), len: cs.map((c) => Math.round(m.lengthTicks(c))) };
-}, tracksBefore);
-ok("Make Loop puts it on its own track, whole bars long (to a tick), 4 times end to end", made.tracks === 1 && made.name === "Kick In Loop" && made.clips === 4 && made.s[0] % BAR === 0 && made.len.every((l) => Math.abs(l % BAR === 0 ? 0 : Math.min(l % BAR, BAR - (l % BAR))) <= 2) && made.s.every((s, i) => i === 0 || Math.abs(s - made.s[i - 1] - made.len[i - 1]) <= 1), JSON.stringify(made));
-await undoAll();
-ok("one undo takes the loop and its track out", (await page.evaluate(() => __arrange.model.tracks().length)) === tracksBefore);
-
 // The clip's right-click menu has them (Pro Tools' Separate Clip submenu).
 await page.evaluate((len) => { const { st } = __arrange, w = document.querySelector("#canvas").getBoundingClientRect().width; st.scrollTick = 0; st.pxPerTick = (w * 0.8) / len; __arrange.select([]); }, LEN);
 const pt = await page.evaluate(([t, tick]) => {
@@ -161,7 +139,7 @@ const pt = await page.evaluate(([t, tick]) => {
 await page.mouse.click(pt.x, pt.y, { button: "right" });
 await page.waitForSelector("[role=menu]", { timeout: 5000 }).catch(() => {});
 const items = await page.getByRole("menuitem").allInnerTexts();
-ok("the clip's menu has Separate Clip ▸ and Find Loop…", items.some((t) => /^Separate Clip/.test(t)) && items.some((t) => /^Find Loop/.test(t)), items.slice(0, 6).join(" | "));
+ok("the clip's menu has Separate Clip ▸ and no Find Loop… (agents only)", items.some((t) => /^Separate Clip/.test(t)) && !items.some((t) => /^Find Loop/.test(t)), items.slice(0, 6).join(" | "));
 await page.keyboard.press("Escape");
 
 await browser.close();

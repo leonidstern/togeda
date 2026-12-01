@@ -64,7 +64,7 @@ Everything works as on studio.togeda.app, and more:
 - **The heavy work happens on your Mac.** Exports, Commit Track,
   Consolidate, Render with Plug-in and **Measure Loudness…** are made by the
   app on every core. So are Auto-Warp's beats, the hits for **Separate Clip ›
-  At Transients**, Quantize Audio and Find Loop…, and Strip Silence's levels.
+  At Transients** and Quantize Audio, and Strip Silence's levels.
   Each plug-in print is kept in the project's **Print Cache** folder, so a
   track you haven't changed isn't printed again for the next export, commit
   or measurement, even after a restart.
@@ -258,7 +258,7 @@ them:
   paste, split, **Separate Clip**, heal, consolidate, **Trim Clip**, **Fades**, Insert Silence,
   Delete Time, **Select** and **Automation**.
 - **Clip:** rename, color, Mute Clip, Lock Clip, Clip Gain, Spot, quantize,
-  Nudge, Reverse, Find Loop…, **Slice to MIDI Track**, Render with Plug-in… and Save to Computer….
+  Nudge, Reverse, **Slice to MIDI Track**, Render with Plug-in… and Save to Computer….
 - **Track:** new tracks, groups, rename, color, timebase, Solo Safe, Make
   Inactive, Protect Track, takes and Commit Track.
 - **View:** Session View, Detail View, the Browser, Comments, Notes, Version

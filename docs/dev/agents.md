@@ -190,7 +190,7 @@ as the page's Reverse) and `consolidate` (bounces a track's range dry, at
 unity, into one new file). The page and the CLI share
 web/src/arrange/cutting.ts (pieces from cut points, hits added and
 removed by hand, grid lines, reverse and normalize gains) and
-loopPlace.ts (Find Loop in the page and `loop --pick`). Test:
+loopPlace.ts (`loop --pick`). Test:
 web/scripts/cutting-test.mjs (a stand-in onsets finder without
 togeda-render), cutting-e2e.mjs for the page.
 
@@ -237,7 +237,7 @@ level (first 30 ms), the whole level and the null against the audio laid
 where it sat (`--no-check` skips it). Hits come from findHits
 (engine/src/media/hpss.cpp): findOnsets' transients plus the soft hits the
 percussive layer of a harmonic-percussive split finds (sharp rises over both
-the loudest and the quietest of the 27 ms before). Find Loop's chroma keeps
+the loudest and the quietest of the 27 ms before). `togeda loop`'s chroma keeps
 only what each bin has over its neighbours' median (the tonal part). Tests:
 web/scripts/sampler-test.mjs (state, pads), drum-sort-test.mjs (names,
 alike pads, velocities, crossfades), cutting-test.mjs's kit section,

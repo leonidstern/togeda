@@ -1094,15 +1094,18 @@ follow, add one line here in the same PR.
   bars and `--beats`, `loop --in … --save …` (a loop library of WAVs). Not
   taken: overlap-add seams, a self-similarity map, a bars-only read, beat
   warp markers, Find Loops in the app (mockups first), learning picks.
+- Clip trim (Leo 2026-12-01, "do it" on recs 1, 2, 3, 6 of the clip trim page, "what clip features can be
+  removed now with more agentic flow?"): Find Loop… left the app (agents: `togeda loop`), Remove Gaps… and
+  Quantize Clip Starts to Grid are gone; every other clip feature stays (Pro Tools/Logic users do them by hand).
+  Not taken: Combine into Kit agent only (4), Clip FX without versions (5).
 - Sample cutting (Leo 2026-11-30, "do recs" on the sample cutting page): Separate
   Clip › At Transients / On Grid (clip and range menus, Edit menu; cuts just
   before each hit, `PRE_HIT`, nothing moves), hits fixed by hand in Quantize
   Audio (click a yellow line removes, Option-click adds; Separate there cuts
-  without moving), Find Loop… in the clip menu (the `loop` list, Listen, Make
-  Loop through `loopPlace.ts`), and the CLI's split --hits/--every, hits, trim,
+  without moving), and the CLI's split --hits/--every, hits, trim,
   heal, cut, normalize, reverse, consolidate (web/src/arrange/cutting.ts).
   Side sheets (`Sheet side`) are non-modal so the timeline stays clickable.
-  Find Loop folds a loop played again into one row (`also`, ALIKE 0.8). Drum
+  `togeda loop` folds a loop played again into one row (`also`, ALIKE 0.8). Drum
   kits (pick 5): Slice to MIDI Track (At Transients, On Grid, New Drum Kit
   from Clips; Mac window only) and `togeda kit` put WAV slices in Apple's
   AUSampler on a new MIDI track (keys 36-120, notes as long as their slices,
