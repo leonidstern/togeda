@@ -220,6 +220,58 @@ pub fn quantize(notes: &[Note], q: Quantize, origin: f64) -> Vec<Note> {
         .collect()
 }
 
+/// A groove heard in a reference (`togeda music`): for each 16th of a bar where its hits land against the straight
+/// grid (a fraction of a 16th, below 0 early) and how strong they are (0-1; 0 where nothing hit).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Groove { pub name: String, pub offsets: [f64; 16], pub accents: [f64; 16] }
+impl Groove {
+    /// midiTools.ts readGroove: a name and 16 offsets and 16 accents, clamped; anything else is not a groove.
+    pub fn read(v: &serde_json::Value) -> Option<Groove> {
+        let name = v.get("name")?.as_str()?.to_string();
+        let arr = |k: &str, lo: f64, hi: f64| -> Option<[f64; 16]> {
+            let a = v.get(k)?.as_array()?;
+            if a.len() != 16 { return None; }
+            let mut out = [0.0; 16];
+            for (i, x) in a.iter().enumerate() { out[i] = x.as_f64().filter(|x| x.is_finite())?.clamp(lo, hi); }
+            Some(out)
+        };
+        Some(Groove { name, offsets: arr("offsets", -0.5, 0.5)?, accents: arr("accents", 0.0, 1.0)? })
+    }
+}
+/// Quantize to a groove (pick 55): each note goes to its 16th as the reference played it, `strength` of the way, and
+/// its velocity toward that 16th's accent by `feel`. Bars count from `origin`.
+pub fn quantize_groove(notes: &[Note], g: &Groove, strength: f64, feel: f64, ends: bool, origin: f64) -> Vec<Note> {
+    let g16 = PPQ / 4.0;
+    let (k, feel) = (strength.clamp(0.0, 1.0), feel.clamp(0.0, 1.0));
+    notes
+        .iter()
+        .map(|n| {
+            let i = ((n.t - origin) / g16).round();
+            let slot = (i as i64).rem_euclid(16) as usize;
+            let target = origin + (i + g.offsets[slot]) * g16;
+            let t = (n.t + (target - n.t) * k).round().max(0.0);
+            let a = g.accents[slot];
+            let v = if a > 0.0 { (n.v as f64 + (30.0 + 97.0 * a - n.v as f64) * feel).round().clamp(1.0, 127.0) as i64 } else { n.v };
+            Note { t, d: if ends { (n.t + n.d - t).max(1.0) } else { n.d }, v, ..n.clone() }
+        })
+        .collect()
+}
+
+/// The Quantize panel's settings (midiTools.ts toolDefaults, kept per person with the roll's other settings): how far
+/// to the grid, swing, whether note ends move, and a groove (by name) with how much of its accents to take.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QSet { pub strength: f64, pub swing: f64, pub ends: bool, pub groove: Option<String>, pub feel: f64 }
+impl Default for QSet { fn default() -> Self { QSet { strength: 1.0, swing: 0.0, ends: false, groove: None, feel: 0.5 } } }
+impl QSet {
+    /// What Apply does to `notes`: the straight grid with strength and swing, or `groove` when one is picked and found.
+    pub fn apply(&self, notes: &[Note], grid: f64, grooves: &[Groove], origin: f64) -> Vec<Note> {
+        match self.groove.as_ref().and_then(|n| grooves.iter().find(|g| &g.name == n)) {
+            Some(g) => quantize_groove(notes, g, self.strength, self.feel, self.ends, origin),
+            None => quantize(notes, Quantize { grid, strength: self.strength, swing: self.swing, ends: self.ends }, origin),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,5 +437,37 @@ mod tests {
         let pts = [(0.0, 0.1), (500.0, 0.2), (2000.0, 0.3)];
         let m = merge_stroke(&pts, &[(400.0, 1.0), (600.0, 1.0)], true);
         assert_eq!(m, vec![(0.0, 0.1), (400.0, 1.0), (600.0, 1.0), (2000.0, 0.3)]);
+    }
+
+    #[test]
+    fn groove_quantize_moves_to_the_reference_and_pulls_velocity() {
+        let mut offsets = [0.0; 16]; offsets[1] = 0.25;
+        let mut accents = [0.0; 16]; accents[1] = 1.0;
+        let g = Groove { name: "Push".into(), offsets, accents };
+        let ns = [note("a", 60, 250.0, 100.0)]; // near the second 16th (240)
+        let q = quantize_groove(&ns, &g, 1.0, 1.0, false, 0.0);
+        assert_eq!(q[0].t, 300.0, "240 + a quarter of a 16th");
+        assert_eq!(q[0].v, 127, "feel 1 takes the accent's velocity");
+        let half = quantize_groove(&ns, &g, 0.5, 0.0, false, 0.0);
+        assert_eq!((half[0].t, half[0].v), (275.0, 100));
+        let ends = quantize_groove(&ns, &g, 1.0, 0.0, true, 0.0);
+        assert_eq!(ends[0].t + ends[0].d, 350.0, "the end stays put");
+    }
+
+    #[test]
+    fn grooves_are_read_checked() {
+        let ok = serde_json::json!({"name":"A","offsets":vec![0.9;16],"accents":vec![0.5;16]});
+        assert_eq!(Groove::read(&ok).unwrap().offsets[0], 0.5, "clamped");
+        assert!(Groove::read(&serde_json::json!({"name":"A","offsets":vec![0.0;15],"accents":vec![0.0;16]})).is_none());
+        assert!(Groove::read(&serde_json::json!({"offsets":vec![0.0;16],"accents":vec![0.0;16]})).is_none());
+    }
+
+    #[test]
+    fn qset_picks_the_grid_or_the_groove() {
+        let ns = [note("a", 60, 250.0, 100.0)];
+        let straight = QSet { swing: 1.0, ..QSet::default() }.apply(&ns, 240.0, &[], 0.0);
+        assert_eq!(straight[0].t, 240.0 + 80.0, "odd step swung late");
+        let missing = QSet { groove: Some("gone".into()), ..QSet::default() }.apply(&ns, 240.0, &[], 0.0);
+        assert_eq!(missing[0].t, 240.0, "a groove that's gone falls back to the grid");
     }
 }

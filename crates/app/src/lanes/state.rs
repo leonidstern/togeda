@@ -19,10 +19,14 @@ use crate::panels::state::Doc;
 use gpui::{AnyElement, App, Context, Entity, IntoElement, Window, anchored, deferred, div, point, prelude::*, px};
 use project::types::AutoPt;
 use project::{Project, Song, PPQ};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Pointer travel before a press counts as a drag, in px.
 const DRAG_PX: f32 = 3.0;
+/// How near a time selection's edge a press takes it, in px.
+const RANGE_EDGE_PX: f32 = 4.0;
+/// A freehand line keeps the points it needs to stay this close to what was drawn, in px.
+const DRAW_TOL: f64 = 0.75;
 /// The picker lists at most this many lanes.
 const MENU_MAX: usize = 60;
 
@@ -56,13 +60,23 @@ enum Kind {
     Line { ends: Vec<AutoPt>, line_v: f64 },
     /// Free lane space (or a lane with no points yet): a point goes where the pointer is let go.
     Place,
+    /// Empty lane space: a drag selects a time range (`tick0` is the end that stays); a click adds `add` (tick, value).
+    Range { tick0: f64, add: Option<(f64, f64)> },
+    /// Option-drag: a freehand line, one (tick, fraction of the height) per pixel column (columns count from the project's
+    /// start, so a scrolling view keeps its place); `last` is the newest column and its fraction. A click adds `add`.
+    Draw { cols: BTreeMap<i64, (f64, f64)>, last: (i64, f64), add: (f64, f64) },
 }
 /// Positions are arrangement-relative (right of the headers, under the ruler), as `edit::hit` takes them.
 #[derive(Clone, Debug)]
 struct Drag { node: String, target: String, ti: usize, own: Option<usize>, kind: Kind, start: (f32, f32), cur: (f32, f32), moved: bool, mods: Mods, grab_tick: f64, geo: Geo }
 
 #[derive(Clone, Debug, Default)]
-struct Sel { node: String, target: String, ids: BTreeSet<String> }
+struct Sel { node: String, target: String, ids: BTreeSet<String>, range: Option<(f64, f64)> }
+
+/// One plug-in's parameters as Show Plug-in Lane lists them (any parameter the running plug-in reports): its slot key,
+/// its name, and (parameter id, name).
+#[derive(Clone, Debug, Default)]
+pub struct FxLanes { pub key: String, pub name: String, pub params: Vec<(String, String)> }
 
 struct MenuAt { track: String, at: (f32, f32), w: f32 }
 
@@ -79,9 +93,11 @@ pub struct Lanes {
     drag: Option<Drag>,
     hover: Option<(String, String, String)>,
     menu: Option<MenuAt>,
+    /// Names of plug-in lanes picked from Show Plug-in Lane: (node, target) → "Plug-in Parameter".
+    names: HashMap<(String, String), String>,
 }
 impl Default for Lanes {
-    fn default() -> Lanes { Lanes { show: true, picks: HashMap::new(), own: HashMap::new(), sel: Sel::default(), drag: None, hover: None, menu: None } }
+    fn default() -> Lanes { Lanes { show: true, picks: HashMap::new(), own: HashMap::new(), sel: Sel::default(), drag: None, hover: None, menu: None, names: HashMap::new() } }
 }
 
 impl Lanes {
@@ -114,6 +130,10 @@ impl Lanes {
         self.sel = Sel::default();
     }
     pub fn selected(&self) -> &BTreeSet<String> { &self.sel.ids }
+    /// The picked points as (lane node, target, ids): what the Clip View's point fields edit. None when none are picked.
+    pub fn picked(&self) -> Option<(String, String, Vec<String>)> {
+        (self.show && !self.sel.ids.is_empty()).then(|| (self.sel.node.clone(), self.sel.target.clone(), self.sel.ids.iter().cloned().collect()))
+    }
     pub fn dragging(&self) -> bool { self.drag.is_some() }
     pub fn cancel(&mut self) { self.drag = None; }
     pub fn menu_open(&self) -> bool { self.menu.is_some() }
@@ -190,13 +210,23 @@ impl Lanes {
         let st = ops::static_value(env.song, &node, &target);
         let clip = if own.is_some() || ti == MAIN { None } else { crate::edit::hit(env.tl, ax, ay, g.x_beats, g.y_px, g.ppb, &g.rows) };
         let drag = |kind: Kind, grab_tick: f64| Drag { node: node.clone(), target: target.clone(), ti, own, kind, start: (ax, ay), cur: (ax, ay), moved: false, mods: m, grab_tick, geo: g.clone() };
-        match hit(&g, ti, pts, &target, st, ax, ay) {
+        let found = hit(&g, ti, pts, &target, st, ax, ay);
+        // Option-drag anywhere but on a point draws the line freehand; an Option-click adds a point at that height.
+        if m.alt && !matches!(found, LaneHit::Point(_)) && clip.as_ref().is_none_or(|h| h.zone == Zone::Body) {
+            let f = g.frac_at(ti, ay);
+            let col = (ax as f64 + g.x_beats * g.ppb).round() as i64;
+            let tick = g.tick_at(ax);
+            self.sel = Sel::default();
+            self.drag = Some(drag(Kind::Draw { cols: BTreeMap::from([(col, (tick, f))]), last: (col, f), add: (g.snap_tick(tick, m.cmd), from_frac(&target, f)) }, tick));
+            return (true, None);
+        }
+        match found {
             LaneHit::Point(id) => {
                 if m.alt || clicks >= 2 {
                     self.sel = Sel::default();
                     return (true, Some(plan::remove_points(&node, &target, &[id])));
                 }
-                if self.sel.node != node || self.sel.target != target { self.sel = Sel { node: node.clone(), target: target.clone(), ids: BTreeSet::new() }; }
+                if self.sel.node != node || self.sel.target != target { self.sel = Sel { node: node.clone(), target: target.clone(), ids: BTreeSet::new(), range: None }; }
                 if m.shift { self.sel.ids.insert(id.clone()); } else if !self.sel.ids.contains(&id) { self.sel.ids = BTreeSet::from([id.clone()]); }
                 let orig: Vec<AutoPt> = pts.iter().filter(|p| self.sel.ids.contains(&p.id)).cloned().collect();
                 let grab = pts.iter().find(|p| p.id == id).map_or(0.0, |p| p.tick);
@@ -205,6 +235,7 @@ impl Lanes {
             }
             LaneHit::Line { tick } => {
                 if clip.as_ref().is_some_and(|h| h.zone != Zone::Body) { return (false, None); } // the name bar and edges are the clip's
+                if let Some(keep) = self.range_edge(&node, &target, &g, ax) { self.drag = Some(drag(Kind::Range { tick0: keep, add: None }, tick)); return (true, None); }
                 self.sel = Sel::default();
                 let kind = if pts.is_empty() { Kind::Place } else { Kind::Line { ends: plan::ends_at(pts, tick), line_v: value_at(pts, &target, g.snap_tick(tick, m.cmd)) } };
                 self.drag = Some(drag(kind, tick));
@@ -213,11 +244,21 @@ impl Lanes {
             LaneHit::Empty { tick, .. } => {
                 // Free space is the lane's; over a clip it stays the clip's, except Option-click, which adds a point.
                 if clip.as_ref().is_some_and(|h| !(m.alt && h.zone == Zone::Body)) { return (false, None); }
-                if !m.shift { self.sel = Sel::default(); }
-                self.drag = Some(drag(Kind::Place, tick));
+                if let Some(keep) = self.range_edge(&node, &target, &g, ax) { self.drag = Some(drag(Kind::Range { tick0: keep, add: None }, tick)); return (true, None); }
+                // A click adds a point at that height; a drag selects a time range.
+                self.sel = Sel { node: node.clone(), target: target.clone(), ids: BTreeSet::new(), range: None };
+                let add = (g.snap_tick(tick, m.cmd), from_frac(&target, g.frac_at(ti, ay)));
+                self.drag = Some(drag(Kind::Range { tick0: tick, add: Some(add) }, tick));
                 (true, None)
             }
         }
+    }
+
+    /// A press within 4 px of the lane's time selection's edge: the other edge's tick (the one that stays while this one is dragged).
+    fn range_edge(&self, node: &str, target: &str, g: &Geo, ax: f32) -> Option<f64> {
+        if self.sel.node != node || self.sel.target != target { return None; }
+        let (s, e) = self.sel.range?;
+        if (ax - g.x_of(s)).abs() <= RANGE_EDGE_PX { Some(e) } else if (ax - g.x_of(e)).abs() <= RANGE_EDGE_PX { Some(s) } else { None }
     }
 
     /// The pointer moved, button held (a drag) or not (hover). True when something changed that needs a repaint.
@@ -228,6 +269,31 @@ impl Lanes {
             d.mods = Mods { shift: m.shift, alt: d.mods.alt, cmd: m.cmd };
             d.geo = Self::geo_of(env, d.ti, d.own);
             d.moved |= (ax - d.start.0).abs() > DRAG_PX || (ay - d.start.1).abs() > DRAG_PX;
+            let (g, ti, moved, free) = (d.geo.clone(), d.ti, d.moved, d.mods.cmd);
+            match &mut d.kind {
+                Kind::Draw { cols, last, .. } if moved => {
+                    // Every pixel column passed gets a value (a fast move fills the gap in a straight line).
+                    let col = (ax as f64 + g.x_beats * g.ppb).round() as i64;
+                    let f = g.frac_at(ti, ay);
+                    let step = if col >= last.0 { 1 } else { -1 };
+                    let mut c = last.0 + step;
+                    while if step > 0 { c <= col } else { c >= col } {
+                        let k = if col == last.0 { 1.0 } else { (c - last.0) as f64 / (col - last.0) as f64 };
+                        cols.insert(c, ((c as f64 / g.ppb * PPQ).max(0.0), last.1 + (f - last.1) * k));
+                        c += step;
+                    }
+                    if col == last.0 { cols.insert(col, ((col as f64 / g.ppb * PPQ).max(0.0), f)); }
+                    *last = (col, f);
+                }
+                Kind::Range { tick0, .. } if moved => {
+                    let t = g.tick_at(ax);
+                    let (a, b) = (g.snap_tick(tick0.min(t), free), g.snap_tick(tick0.max(t), free));
+                    let (node, target) = (d.node.clone(), d.target.clone());
+                    let ids = plan::ids_in(ops::points(env.song, &node, &target), a, b);
+                    self.sel = Sel { node, target, ids: ids.into_iter().collect(), range: Some((a, b)) };
+                }
+                _ => {}
+            }
             return true;
         }
         if !self.show { return false; }
@@ -281,6 +347,12 @@ impl Lanes {
                 if d.moved { plan::move_segment(&d.node, &d.target, ends, d_frac) }
                 else { plan::add_point(&d.node, &d.target, pts, g.snap_tick(d.grab_tick, free), *line_v) }
             }
+            Kind::Range { .. } => LaneEdit { name: "", node: d.node.clone(), target: d.target.clone(), remove: vec![], put: vec![] },
+            Kind::Draw { cols, add, .. } => {
+                if !d.moved || cols.len() < 2 { return plan::add_point(&d.node, &d.target, pts, add.0, add.1); }
+                let ticks: Vec<(f64, f64)> = cols.values().copied().collect();
+                plan::draw(pts, &d.node, &d.target, &ticks, (bottom - top).max(1.0) as f64, DRAW_TOL, ops::static_value(song, &d.node, &d.target))
+            }
             Kind::Place => {
                 let (tick, y) = if d.moved { (d.grab_tick + d_ticks, d.cur.1) } else { (d.grab_tick, d.start.1) };
                 plan::add_point(&d.node, &d.target, pts, g.snap_tick(tick, free), from_frac(&d.target, g.frac_at(d.ti, y)))
@@ -299,6 +371,13 @@ impl Lanes {
     pub fn finish(&mut self, env: &Env) -> (bool, Option<LaneEdit>) {
         let Some(d) = self.drag.take() else { return (false, None) };
         if matches!(d.kind, Kind::Points { .. }) && !d.moved { return (true, None); }
+        if let Kind::Range { add, .. } = &d.kind {
+            // A click adds its point; a drag only selected the time (nothing is written).
+            return match (d.moved, add) {
+                (false, Some(a)) => { self.sel = Sel::default(); (true, Some(plan::add_point(&d.node, &d.target, ops::points(env.song, &d.node, &d.target), a.0, a.1))) }
+                _ => (true, None),
+            };
+        }
         (true, Some(Self::plan_of(&d, env.song)))
     }
 
@@ -361,25 +440,49 @@ impl Lanes {
     }
     /// Keys the lanes own: A shows or hides them, Delete takes the picked points out, Esc lets a drag go. True when used.
     pub fn key(&mut self, key: &str, m: Mods, doc: &Entity<Doc>, cx: &mut Context<Self>) -> bool {
-        let (used, edit) = self.key_core(key, m);
+        let song = doc.read(cx).song.clone();
+        let (used, edit) = self.key_core(key, m, &song);
         if let Some(e) = edit { commit(doc, &e, cx); }
         if used { cx.notify(); }
         used
     }
     /// `key` without the write.
-    pub fn key_core(&mut self, key: &str, m: Mods) -> (bool, Option<LaneEdit>) {
+    pub fn key_core(&mut self, key: &str, m: Mods, song: &Song) -> (bool, Option<LaneEdit>) {
         if m.cmd || m.alt { return (false, None); }
         match key {
             "a" if !m.shift => { self.show = !self.show; self.drag = None; self.menu = None; (true, None) }
             "escape" if self.drag.is_some() || self.menu.is_some() => { self.drag = None; self.menu = None; (true, None) }
-            "delete" | "backspace" if self.show && !self.sel.ids.is_empty() => {
-                let ids: Vec<String> = self.sel.ids.iter().cloned().collect();
-                let e = plan::remove_points(&self.sel.node, &self.sel.target, &ids);
-                self.sel = Sel::default();
-                (true, Some(e))
-            }
+            "delete" | "backspace" if self.show && self.delete_plan(song).is_some() => (true, self.delete_selected(song)),
             _ => (false, None),
         }
+    }
+
+    /// Delete: the picked points, or every point in the lane's time selection (the line joins its neighbors).
+    fn delete_plan(&self, song: &Song) -> Option<LaneEdit> {
+        let Sel { node, target, ids, range } = &self.sel;
+        let e = match range {
+            Some((s, e)) if e > s => plan::delete_range(node, target, ops::points(song, node, target), *s, *e),
+            _ => plan::remove_points(node, target, &ids.iter().cloned().collect::<Vec<_>>()),
+        };
+        (!e.is_empty()).then_some(e)
+    }
+    /// Writes `delete_plan` and lets go of the points (a time selection stays, empty).
+    pub fn delete_selected(&mut self, song: &Song) -> Option<LaneEdit> {
+        let e = self.delete_plan(song)?;
+        if self.sel.range.is_some() { self.sel.ids.clear(); } else { self.sel = Sel::default(); }
+        Some(e)
+    }
+    /// Whether the lane `node`/`target` has a time selection (Write to Selection) or picked points (Delete).
+    pub fn has_range(&self, node: &str, target: &str) -> bool { self.sel.node == node && self.sel.target == target && self.sel.range.is_some_and(|(s, e)| e > s) }
+    pub fn has_sel(&self, node: &str, target: &str) -> bool { self.sel.node == node && self.sel.target == target && (!self.sel.ids.is_empty() || self.has_range(node, target)) }
+    /// Write to Selection: the value I hear from the control (the track's fader, pan or kept parameter) flat across
+    /// the lane's time selection, the line outside it kept.
+    pub fn write_to_selection(&mut self, song: &Song) -> Option<LaneEdit> {
+        let (s, e) = self.sel.range.filter(|(s, e)| e > s)?;
+        let (node, target) = (self.sel.node.clone(), self.sel.target.clone());
+        let v = ops::static_value(song, &node, &target);
+        self.sel.ids.clear();
+        Some(plan::write_range(ops::points(song, &node, &target), &node, &target, s, e, v, v))
     }
 
     // ---------- what is painted ----------
@@ -405,6 +508,7 @@ impl Lanes {
             out.push(RowFrame {
                 ti, own: k, label: self.label_of(env.song, &node, &target), read: ops::reads(env.song, &node, &target), static_v: ops::static_value(env.song, &node, &target),
                 sel: if here { self.sel.ids.clone() } else { BTreeSet::new() },
+                range: if here { self.sel.range.filter(|(s, e)| e > s) } else { None },
                 hover: self.hover.as_ref().filter(|h| h.0 == node && h.1 == target).map(|h| h.2.clone()),
                 pts, target,
             });
@@ -414,12 +518,14 @@ impl Lanes {
     }
     /// A lane's name for a header: "Volume", "Pan", or a plug-in's name and parameter.
     fn label_of(&self, song: &Song, node: &str, target: &str) -> String {
+        if let Some(n) = self.names.get(&(node.to_string(), target.to_string())) { return n.clone(); }
         ops::options(song, node).into_iter().find(|o| o.0 == target).map_or_else(|| name(target), |o| o.1)
     }
 
     // ---------- the picker menu ----------
 
-    fn menu_items(&self, this: &Entity<Lanes>, doc: &Entity<Doc>, mix: &Entity<Mix>, mode: AutoMode, song: &Song, track: &str) -> Vec<MenuItem> {
+    #[allow(clippy::too_many_arguments)]
+    fn menu_items(&self, this: &Entity<Lanes>, doc: &Entity<Doc>, mix: &Entity<Mix>, mode: AutoMode, song: &Song, track: &str, fx: &[FxLanes]) -> Vec<MenuItem> {
         let cur = self.shown(song, track);
         let mut items = vec![MenuItem::Heading("Lane".into())];
         for (target, label) in ops::options(song, track).into_iter().take(MENU_MAX) {
@@ -428,6 +534,7 @@ impl Lanes {
         }
         items.push(MenuItem::Divider);
         items.push(self.own_sub(this, song, track));
+        items.extend(self.plugin_sub(this, song, track, fx));
         items.push(MenuItem::Divider);
         let read = ops::reads(song, track, &cur);
         // Off (shared), Read (shared), Touch and Latch (mine: they record my moves while playing, and play as Read).
@@ -449,6 +556,26 @@ impl Lanes {
                 commit(&doc, &plan::toggle_hold(&node, &t, ops::points(&song, &node, &t), &ids), cx);
             }));
         }
+        // The points and time picked on the lane (Pro Tools' Write to Selection), and Clear Lane.
+        items.push(MenuItem::Divider);
+        {
+            let (this1, this2, doc1, doc2, doc3, node1, node2, t1, t2) = (this.clone(), this.clone(), doc.clone(), doc.clone(), doc.clone(), track.to_string(), track.to_string(), cur.clone(), cur.clone());
+            items.push(MenuItem::new("Delete Selected Points", move |_: &mut Window, cx: &mut App| {
+                let song = doc1.read(cx).song.clone();
+                if let Some(e) = this1.update(cx, |l, cx| { let e = l.delete_selected(&song); cx.notify(); e }) { commit(&doc1, &e, cx); }
+            }).disabled(!self.has_sel(track, &cur)));
+            items.push(MenuItem::new(format!("Write Current {} to Selection", name(&cur)), move |_: &mut Window, cx: &mut App| {
+                let song = doc2.read(cx).song.clone();
+                if let Some(e) = this2.update(cx, |l, cx| { let e = l.write_to_selection(&song); cx.notify(); e }) { commit(&doc2, &e, cx); }
+            }).disabled(!self.has_range(track, &cur)));
+            let has_pts = !ops::points(song, track, &cur).is_empty();
+            items.push(MenuItem::new("Clear Lane", move |_: &mut Window, cx: &mut App| {
+                let song = doc3.read(cx).song.clone();
+                let ids: Vec<String> = ops::points(&song, &node2, &t2).iter().map(|p| p.id.clone()).collect();
+                commit(&doc3, &plan::remove_points(&node2, &t2, &ids), cx);
+            }).disabled(!has_pts));
+            let _ = (node1, t1);
+        }
         items.push(MenuItem::Divider);
         let this = this.clone();
         items.push(MenuItem::new("Hide Automation", move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.show = false; cx.notify(); }); }).key("A"));
@@ -468,13 +595,126 @@ impl Lanes {
         }).collect();
         MenuItem::sub("Show in Own Lane", items)
     }
+    /// "Show Plug-in Lane": any parameter of the track's plug-ins, a lane of its own under the track (target
+    /// `fx:<slot>:<param>`). None when the track has no plug-in the app has listed.
+    pub fn plugin_sub(&self, this: &Entity<Lanes>, song: &Song, track: &str, fx: &[FxLanes]) -> Option<MenuItem> {
+        if fx.is_empty() { return None; }
+        let (cur, mine) = (self.shown(song, track), self.own_of(track));
+        let plugs = fx.iter().map(|f| {
+            let params: Vec<MenuItem> = f.params.iter().take(300).map(|(id, pname)| {
+                let target = super::values::fx_target(&f.key, id);
+                let on = mine.contains(&target) || cur == target;
+                let (this, node, cur, label) = (this.clone(), track.to_string(), cur.clone(), format!("{} {}", f.name, pname));
+                MenuItem::new(pname.clone(), move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| {
+                    l.names.insert((node.clone(), target.clone()), label.clone());
+                    if cur != target {
+                        if !on { l.picks.entry(node.clone()).or_insert_with(|| cur.clone()); }
+                        l.set_own(&node, &target, !on);
+                    }
+                    cx.notify();
+                }); }).checked(on)
+            }).collect();
+            MenuItem::sub(f.name.clone(), params).disabled(f.params.is_empty())
+        }).collect();
+        Some(MenuItem::sub("Show Plug-in Lane", plugs))
+    }
     /// Closes the picker (another menu opened).
     pub fn close_menu(&mut self, cx: &mut Context<Self>) { if self.menu.take().is_some() { cx.notify(); } }
     /// The open picker as an element for the root view to add (None when closed).
-    pub fn menu_element(&self, this: &Entity<Lanes>, doc: &Entity<Doc>, mix: &Entity<Mix>, mode: AutoMode, song: &Song) -> Option<AnyElement> {
+    pub fn menu_element(&self, this: &Entity<Lanes>, doc: &Entity<Doc>, mix: &Entity<Mix>, mode: AutoMode, song: &Song, fx: &[FxLanes]) -> Option<AnyElement> {
         let m = self.menu.as_ref()?;
-        let items = self.menu_items(this, doc, mix, mode, song, &m.track);
+        let items = self.menu_items(this, doc, mix, mode, song, &m.track, fx);
         let close = { let this = this.clone(); move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.menu = None; cx.notify(); }); } };
         Some(deferred(anchored().position(point(px(m.at.0), px(m.at.1))).child(div().occlude().child(Menu::new("lane-menu", items).min_w(m.w).on_close(close)))).into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edit::EditDoc;
+    use crate::rows::Rows;
+    use std::sync::Arc;
+
+    /// A project, its first track's lane at 10 px a beat with the header 100 px and the ruler 20 px.
+    fn setup() -> (EditDoc, Project, Song, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = crate::fixture::make_project(dir.path(), "Lanes").unwrap().togeda;
+        let d = EditDoc::open(&path, "t").unwrap();
+        let (song, tl) = (d.song(), d.timeline());
+        let node = tl.tracks[0].id.clone();
+        std::mem::forget(dir);
+        (d, tl, (*song).clone(), node)
+    }
+    fn env<'a>(tl: &'a Project, song: &'a Song) -> Env<'a> {
+        let rows = Arc::new(Rows::new(80.0, 40.0, tl.tracks.iter().map(|_| 0)));
+        Env { tl, song, geo: Geo::new(0.0, 0.0, 10.0, rows), header_w: 100.0, ruler_h: 20.0, origin: (0.0, 0.0), main: None }
+    }
+    fn apply(d: &mut EditDoc, e: Option<LaneEdit>) { if let Some(e) = e { assert!(ops::apply(d, &e)); } }
+
+    #[test]
+    fn a_drag_in_empty_lane_space_selects_time_and_delete_clears_it() {
+        let (mut d, tl, _, node) = setup();
+        // three points on the Volume lane
+        for (t, v) in [(96_000.0, -3.0), (97_920.0, -6.0), (105_600.0, -9.0)] {
+            let song = d.song();
+            apply(&mut d, Some(plan::add_point(&node, "vol", ops::points(&song, &node, "vol"), t, v)));
+        }
+        let song = (*d.song()).clone();
+        let mut l = Lanes::default();
+        let e = env(&tl, &song);
+        // press well away from the line, the points and the clips (the bottom of the row, beat 99), drag right across the first two
+        let (y, x0, x1) = (20.0 + 70.0, 100.0 + 990.0, 100.0 + 1030.0);
+        let (took, edit) = l.press(&e, x0, y, Mods::default(), 1);
+        assert!(took && edit.is_none());
+        assert!(l.moved(&e, x1, y, Mods::default()));
+        let (had, edit) = l.finish(&e);
+        assert!(had && edit.is_none(), "a range drag only selects");
+        assert!(l.has_range(&node, "vol"));
+        let (s, en) = l.sel.range.unwrap();
+        assert!(s <= 96_000.0 && en >= 97_920.0 && en < 105_600.0, "{s} {en}");
+        let del = l.delete_selected(&song).expect("a range delete");
+        assert_eq!(del.remove.len(), 2, "the two points inside it go");
+        apply(&mut d, Some(del));
+        assert_eq!(ops::points(&d.song(), &node, "vol").len(), 1);
+        // Write to Selection flattens the range to the fader's value
+        let song = (*d.song()).clone();
+        let w = l.write_to_selection(&song).expect("a range is selected");
+        assert_eq!(w.name, "Write Automation to Selection");
+    }
+
+    #[test]
+    fn a_click_in_empty_space_still_adds_a_point() {
+        let (_, tl, song, node) = setup();
+        let mut l = Lanes::default();
+        let e = env(&tl, &song);
+        let (took, _) = l.press(&e, 1150.0, 90.0, Mods::default(), 1);
+        assert!(took);
+        let (_, edit) = l.finish(&e);
+        let edit = edit.expect("a click adds");
+        assert_eq!((edit.name, edit.node.as_str(), edit.put.len()), ("Add Automation Point", node.as_str(), 1));
+    }
+
+    #[test]
+    fn option_drag_draws_a_freehand_line() {
+        let (mut d, tl, song, node) = setup();
+        let mut l = Lanes::default();
+        let e = env(&tl, &song);
+        let alt = Mods { alt: true, ..Default::default() };
+        assert!(l.press(&e, 1110.0, 50.0, alt, 1).0);
+        for i in 1..=60 { l.moved(&e, 1110.0 + i as f32 * 2.0, 50.0 + (i as f32 * 0.4).sin() * 20.0, alt); }
+        let (_, edit) = l.finish(&e);
+        let edit = edit.expect("a stroke writes");
+        assert_eq!(edit.name, "Draw Automation");
+        assert!(edit.put.len() >= 4, "edges and the shape: {}", edit.put.len());
+        assert!(ops::apply(&mut d, &edit));
+        assert!(ops::points(&d.song(), &node, "vol").len() >= 4);
+        // an Option-click adds one point
+        let (_, tl, song, _) = setup();
+        let mut l = Lanes::default();
+        let e = env(&tl, &song);
+        l.press(&e, 1150.0, 50.0, alt, 1);
+        let edit = l.finish(&e).1.unwrap();
+        assert_eq!(edit.name, "Add Automation Point");
     }
 }

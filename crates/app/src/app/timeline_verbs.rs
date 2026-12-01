@@ -379,6 +379,7 @@ impl Timeline {
         let (undos, redos) = doc.read(cx).editor().undo_steps();
         let clips = self.verb_clips(cx);
         let mut st = crate::commands::MenuState { undo: undos.last().map(|s| s.name.clone()), redo: redos.first().map(|s| s.name.clone()), ..Default::default() };
+        if editor_core::follow::on() { st.checked.push("Automation Follows Edit"); }
         if !clips.is_empty() {
             if clips.iter().all(|c| c.mute) { st.checked.push("Mute Clip"); }
             if clips.iter().all(|c| c.lock) { st.checked.push("Lock Clip"); }

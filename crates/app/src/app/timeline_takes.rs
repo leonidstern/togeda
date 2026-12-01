@@ -14,7 +14,7 @@ pub struct LaneSel { pub track: String, pub lane: String, pub s: f64, pub e: f64
 
 /// A take pressed on its name bar (move it) or an edge (trim it), as a clip is: a name bar moves it to another take lane
 /// or onto the track, an edge trims it.
-pub struct TakeEdit { pub id: String, pub track: usize, pub left: Option<bool>, x0: f32, y0: f32, cur: (f32, f32), grab_start: f64, grab_len: f64, pub moved: bool, snap: bool }
+pub struct TakeEdit { pub id: String, pub track: usize, pub left: Option<bool>, pub fade: Option<bool>, x0: f32, y0: f32, cur: (f32, f32), grab_start: f64, grab_len: f64, grab_fades: [f64; 2], pub moved: bool, snap: bool }
 
 /// A press on a take lane that becomes its selection once it moves.
 pub struct LaneDrag { track: String, lane: String, tick0: f64, x0: f32, moved: bool, free: bool }
@@ -85,15 +85,20 @@ impl Timeline {
         let top = self.view.top() + self.data.rows.lane_top(ti, k) - self.view.y_px;
         let x0 = self.view.lanes_x() + ((c.start_beats - self.view.x_beats) * ppb) as f32;
         let w = (c.len_beats * ppb) as f32;
+        // The fade handles on the waveform's top corners (at each fade's length in) win over the edges, as on a clip.
+        let [fin, fout] = c.fades.as_ref().map_or([0.0, 0.0], |f| f.0);
+        let hy = top + editor_core::edit::fade_handle_y(NAME_H);
+        let fade = [(true, x0 + (fin * ppb) as f32), (false, x0 + w - (fout * ppb) as f32)].into_iter()
+            .find(|(_, hx)| (x - hx).abs() <= editor_core::edit::FADE_GRAB && (y - hy).abs() <= editor_core::edit::FADE_GRAB).map(|f| f.0);
         let edge = EDGE_PX.min(w / 3.0);
-        let left = if x < x0 + edge { Some(true) } else if x > x0 + w - edge { Some(false) } else if y < top + 1.0 + NAME_H { None } else { return false };
+        let left = if fade.is_some() { None } else if x < x0 + edge { Some(true) } else if x > x0 + w - edge { Some(false) } else if y < top + 1.0 + NAME_H { None } else { return false };
         // Locked takes stay put.
         if self.doc_song(cx).is_some_and(|s| editor_core::clipverbs::movable(&s, std::slice::from_ref(&c.id)).1 > 0) { self.status(editor_core::clipverbs::locked_words(1)); return true; }
         if let Some(doc) = self.doc.clone() { let t = self.data.project.tracks[ti].id.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
         self.lane_sel = None;
         self.sel.clear();
         self.share_sel(cx);
-        self.take_edit = Some(TakeEdit { id: c.id.clone(), track: ti, left, x0: x, y0: y, cur: (x, y), grab_start: c.start_beats, grab_len: c.len_beats, moved: false, snap: !free });
+        self.take_edit = Some(TakeEdit { id: c.id.clone(), track: ti, left, fade, x0: x, y0: y, cur: (x, y), grab_start: c.start_beats, grab_len: c.len_beats, grab_fades: [fin, fout], moved: false, snap: !free });
         true
     }
     fn doc_song(&self, cx: &gpui::App) -> Option<std::rc::Rc<project::Song>> { self.doc.as_ref().map(|d| d.read(cx).song.clone()) }
@@ -107,7 +112,7 @@ impl Timeline {
     /// Where the take being edited would land: (the new start and length in beats, and for a move the take lane or None for
     /// the track's own row).
     fn take_plan(&self) -> Option<(f64, f64, Option<Option<String>>)> {
-        let d = self.take_edit.as_ref().filter(|d| d.moved)?;
+        let d = self.take_edit.as_ref().filter(|d| d.moved && d.fade.is_none())?;
         let raw = (d.cur.0 - d.x0) as f64 / self.view.ppb;
         let step = d.snap.then(|| self.grid_step());
         match d.left {
@@ -128,6 +133,15 @@ impl Timeline {
             }
         }
     }
+    /// The take's fade being dragged: (its id, fade in, new length in beats), never past the other fade (as a clip's).
+    pub(super) fn take_fade(&self) -> Option<(String, bool, f64)> {
+        let d = self.take_edit.as_ref().filter(|d| d.moved)?;
+        let fade_in = d.fade?;
+        let raw = (d.cur.0 - d.x0) as f64 / self.view.ppb;
+        let (now, other) = if fade_in { (d.grab_fades[0], d.grab_fades[1]) } else { (d.grab_fades[1], d.grab_fades[0]) };
+        let beats = (now + if fade_in { raw } else { -raw }).clamp(0.0, (d.grab_len - other).max(0.0));
+        Some((d.id.clone(), fade_in, beats))
+    }
     /// The take's ghost while it is dragged: (track, take lane or None for the track's row, start, length).
     pub(super) fn take_ghost(&self) -> Option<(usize, Option<usize>, f64, f64)> {
         let d = self.take_edit.as_ref()?;
@@ -138,7 +152,9 @@ impl Timeline {
     }
     pub(super) fn take_edit_up(&mut self, cx: &mut Context<Self>) {
         let plan = self.take_plan();
+        let fade = self.take_fade();
         let Some(d) = self.take_edit.take() else { return };
+        if let Some((id, fade_in, beats)) = fade { return self.set_fade(&id, fade_in, beats, cx); }
         let Some((s, len, lane)) = plan else { return };
         match d.left {
             Some(left) => { let edge = if left { s } else { s + len }; self.edit("Trim Take", cx, |e| e.trim(&d.id, left, edge)); }

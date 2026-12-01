@@ -370,10 +370,10 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
                 ServerMsg::Midi { ev, age } => {
                     let (now, t) = (crate::midi::now_ms(), cl2.transport());
                     let mut m = mi2.lock().unwrap();
-                    for (i, (_, d)) in ev.into_iter().enumerate() {
+                    for (i, (port, d)) in ev.into_iter().enumerate() {
                         let a = age.get(i).copied().unwrap_or(0.0).max(0.0);
                         let pos = t.playing.then(|| (t.pos - a / 1000.0 * rate2).max(0.0));
-                        m.add(crate::midi::Played { at: now - a, pos, d });
+                        m.add_from(&port, crate::midi::Played { at: now - a, pos, d });
                     }
                 }
                 ServerMsg::Error { code, message, .. } => e2.lock().unwrap().push(format!("{code:?}: {message:?}")),
