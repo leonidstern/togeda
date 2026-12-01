@@ -266,12 +266,16 @@ impl Editor {
     // ---------- reading ----------
 
     /// The song as the page reads it (kept until the next write).
-    pub fn song(&self) -> Rc<Song> {
+    pub fn song(&self) -> Rc<Song> { self.song_after(None) }
+    /// `song()` when the caller knows which roots the writes not committed yet touched (and that none were pending
+    /// before them): those roots are read again instead of the whole song.
+    pub(crate) fn song_after(&self, wrote: Option<&[&str]>) -> Rc<Song> {
         if let Some(s) = self.cache.borrow().as_ref() { return s.clone(); }
         let inputs = || Inputs { doc: &self.doc, project_id: None, name_hint: String::new(), comments: None, versions: vec![], plugins: Default::default() };
         // Writes not committed yet send no events: read everything, and leave what's kept for after the commit.
-        let s = if self.doc.get_pending_txn_len() > 0 { read_song(inputs()) } else {
-            let dirty = self.changed.lock().unwrap().replace(Dirty::default());
+        let s = if self.doc.get_pending_txn_len() > 0 && wrote.is_none() { read_song(inputs()) } else {
+            let mut dirty = self.changed.lock().unwrap().replace(Dirty::default());
+            if let (Some(d), Some(w)) = (dirty.as_mut(), wrote) { d.roots.extend(w.iter().map(|r| r.to_string())); }
             let mut kept = self.kept.borrow_mut();
             if dirty.is_none() { *kept = ReadCache::default(); }
             let s = read_song_with(inputs(), Some((&mut kept, dirty.unwrap_or_default())));
