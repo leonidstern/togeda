@@ -45,3 +45,37 @@ fn heartbeat_says_window_without_inbox() {
     agents::heartbeat_end(&f.togeda);
     assert!(!f.togeda.parent().unwrap().join(".togeda-window").exists());
 }
+
+#[test]
+fn agent_run_is_listed_and_reverts_keeping_later_changes() {
+    use project::edit::agent_edits::agent_edits;
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Revert").unwrap();
+    let mut window = EditDoc::open_with(&f.togeda, "me", Env::fixed(1_700_000_000_000.0)).unwrap();
+    let mut agent = EditDoc::open_with(&f.togeda, "agent", Env::fixed(1_700_000_001_000.0)).unwrap();
+    let n = window.timeline().clip_count();
+    assert!(agent_edits(&window.ed.doc).is_empty());
+
+    let ids: Vec<String> = agent.song().clips.iter().take(2).map(|c| c.id.clone()).collect();
+    // The CLI names every commit of a run through the pre-commit hook (cli main.rs).
+    let _name = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: Delete two clips"); true }));
+    agent.ed.tx("Delete Clips", |e| e.soft_delete(&ids));
+    agent.save().unwrap();
+    assert!(window.bring_in().unwrap());
+    assert_eq!(window.timeline().clip_count(), n - 2);
+
+    let list = agent_edits(&window.ed.doc);
+    assert_eq!(list.len(), 1);
+    assert_eq!((list[0].by.as_str(), list[0].what.as_str()), ("Claude", "Delete two clips"));
+
+    // The person moves one of the other clips meanwhile; Revert must keep that.
+    let other = window.song().clips.iter().find(|c| !ids.contains(&c.id)).unwrap().id.clone();
+    window.move_clips(&[other.clone()], 1.0, 0, false);
+    let moved = window.song().clips.iter().find(|c| c.id == other).unwrap().span.s;
+
+    let edit = list[0].clone();
+    let r = window.ed.tx("Revert Delete two clips", |e| e.revert_agent_edit(&edit).unwrap());
+    assert!(r.put > 0, "{r:?}");
+    assert_eq!(window.timeline().clip_count(), n, "both clips are back");
+    assert_eq!(window.song().clips.iter().find(|c| c.id == other).unwrap().span.s, moved, "the person's move stays");
+}

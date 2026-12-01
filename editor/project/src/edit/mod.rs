@@ -12,6 +12,7 @@ pub mod undo;
 pub mod clips;
 mod collab;
 pub mod agent;
+pub mod agent_edits;
 pub mod notes;
 pub mod roll;
 pub mod auto;

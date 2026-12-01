@@ -3,10 +3,11 @@
 //! the left with their name), each saying where it is ("Bar 9 to Bar 13 · Bass"); a click on one shows that place on
 //! the timeline. The box at the foot sends a comment on the whole project. Notes shows the project's shared notes.
 //! Versions lists named and auto versions (name and time only, Leo's rule), Undo lists your undo steps, newest on top.
-//! Not yet here: voice notes, Ask Agent, an agent edit's Revert/Keep, pins' cards on the timeline, the New line.
+//! Agent edits show as cards with Revert and Keep. Not yet here: voice notes, Ask Agent, pins' cards on the timeline, the New line.
 use super::state::Doc;
 use crate::kit::{theme, FieldEvent, Push, Seg, TextField, Tone};
 use gpui::{App, Context, Entity, FontWeight, SharedString, Subscription, Window, div, prelude::*, px};
+use project::edit::agent_edits::AgentEdit;
 use project::types::Thread;
 use project::Song;
 use serde_json::Value;
@@ -154,7 +155,8 @@ impl SidePanel {
     fn chat_list(&self, cx: &App) -> gpui::AnyElement {
         let d = self.doc.read(cx);
         let msgs = chat(&d.song, &d.editor().threads(), &d.user);
-        if msgs.is_empty() {
+        let edits = d.open_agent_edits();
+        if msgs.is_empty() && edits.is_empty() {
             return hint("No comments yet. Write one below, or right-click a clip or bars and pick Add Comment.").into_any_element();
         }
         let doc = self.doc.clone();
@@ -166,6 +168,7 @@ impl SidePanel {
             .p(theme::sp(2.))
             .overflow_y_scroll()
             .flex_1()
+            .children(edits.into_iter().map(move |e| self.edit_card(e)))
             .children(msgs.into_iter().enumerate().map(move |(i, m)| {
                 let doc = doc.clone();
                 let tick = m.tick;
@@ -207,6 +210,37 @@ impl SidePanel {
                         d.on_click(move |_, _, cx| doc.update(cx, |_, cx| cx.emit(super::DocEvent::Show { tick: t })))
                     })
             }))
+            .into_any_element()
+    }
+
+    /// An agent's run as a card: who, what, when, and Revert / Keep.
+    fn edit_card(&self, e: AgentEdit) -> gpui::AnyElement {
+        let (doc_r, doc_k) = (self.doc.clone(), self.doc.clone());
+        let (id_r, id_k) = (e.id.clone(), e.id.clone());
+        div()
+            .id(SharedString::from(format!("edit-{}", e.id)))
+            .flex()
+            .flex_col()
+            .gap(theme::sp(1.))
+            .px(theme::sp(2.))
+            .py(theme::sp(1.5))
+            .rounded(px(theme::R2))
+            .bg(theme::c(theme::FILL_2))
+            .child(div().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(format!("{} changed the project", author_name(&e.by))))
+            .child(div().text_size(px(theme::T_BASE)).child(e.what.clone()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme::sp(1.5))
+                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(super::ago(e.at, super::now_ms())))
+                    .child(Push::new(SharedString::from(format!("revert-{}", e.id)), "Revert").small().on_click(move |_, _, cx| {
+                        doc_r.update(cx, |d, cx| { d.revert_edit(&id_r, cx); })
+                    }))
+                    .child(Push::new(SharedString::from(format!("keep-{}", e.id)), "Keep").small().on_click(move |_, _, cx| {
+                        doc_k.update(cx, |d, cx| d.keep_edit(&id_k, cx))
+                    })),
+            )
             .into_any_element()
     }
 

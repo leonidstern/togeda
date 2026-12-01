@@ -5,6 +5,7 @@
 use applink::msg::{Place, PluginDesc};
 use gpui::{Context, EventEmitter};
 use crate::edit::EditDoc;
+use project::edit::agent_edits::{agent_edits, AgentEdit};
 use project::edit::Editor;
 use project::types::LocalVersion;
 use project::Song;
@@ -32,6 +33,8 @@ pub struct Doc {
     pub selected_track: Option<String>,
     /// Tracks this person hid (the Tracks list), never shared.
     pub hidden: BTreeSet<String>,
+    /// Agent edits this person kept (their cards go away); per session.
+    pub kept_edits: BTreeSet<String>,
     /// The name of the last step written, undone or redone (the timeline's status line).
     pub last_step: Option<String>,
 }
@@ -41,7 +44,7 @@ impl EventEmitter<DocEvent> for Doc {}
 impl Doc {
     pub fn new(edit: EditDoc, user: String) -> Doc {
         let song = edit.song();
-        Doc { edit, song, user, selected_track: None, hidden: BTreeSet::new(), last_step: None }
+        Doc { edit, song, user, selected_track: None, hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), last_step: None }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -85,6 +88,29 @@ impl Doc {
     pub fn edit_remote_changed(&mut self) {
         self.edit.ed.remote_changed();
         self.edit.dirty = true;
+    }
+    /// Agents' edits still open (not kept, not reverted), newest first.
+    pub fn open_agent_edits(&self) -> Vec<AgentEdit> {
+        agent_edits(&self.edit.ed.doc).into_iter().filter(|e| !self.kept_edits.contains(&e.id)).collect()
+    }
+    pub fn keep_edit(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.kept_edits.insert(id.to_string());
+        cx.notify();
+    }
+    /// Revert: takes the agent's run back as one undo step; a value changed since stays.
+    pub fn revert_edit(&mut self, id: &str, cx: &mut Context<Self>) -> Option<String> {
+        let e = agent_edits(&self.edit.ed.doc).into_iter().find(|e| e.id == id)?;
+        let r = self.edit.ed.tx(&format!("Revert {}: {}", e.by, e.what), |ed| ed.revert_agent_edit(&e));
+        self.edit.dirty = true;
+        self.kept_edits.insert(e.id.clone());
+        let line = match r {
+            Ok(r) if r.kept > 0 => format!("Reverted {}: {} · kept {} newer change{}", e.by, e.what, r.kept, if r.kept == 1 { "" } else { "s" }),
+            Ok(_) => format!("Reverted {}: {}", e.by, e.what),
+            Err(x) => format!("Couldn't revert: {x}"),
+        };
+        self.last_step = Some(line.clone());
+        self.changed(cx);
+        Some(line)
     }
     pub fn dirty(&self) -> bool { self.edit.dirty }
     /// An agent saved the file: merge what it holds into the open song and tell everyone.
