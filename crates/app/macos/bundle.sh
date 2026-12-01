@@ -116,7 +116,9 @@ if [ $UNIVERSAL = 1 ]; then
   join "$C/Helpers/Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins" "$X_PLUGINS/Contents/MacOS/Togeda Plug-ins"
   for f in "$C/MacOS/Togeda" "$C/Frameworks/libtogeda_engine.dylib" "$C/Helpers/Togeda Helper.app/Contents/MacOS/Togeda Helper" \
       "$C/Helpers/Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins"; do
-    lipo "$f" -verify_arch arm64 x86_64 || { echo "$f is not universal" >&2; exit 1; }
+    archs=" $(lipo -archs "$f") "
+    case "$archs" in *" arm64 "*) ;; *) echo "$f has no arm64 ($archs)" >&2; exit 1 ;; esac
+    case "$archs" in *" x86_64 "*) ;; *) echo "$f has no x86_64 ($archs)" >&2; exit 1 ;; esac
   done
 fi
 
