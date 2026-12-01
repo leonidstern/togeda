@@ -24,8 +24,9 @@ impl Timeline {
     /// Record: starts a take, or stops the one recording and keeps it.
     pub(super) fn record(&mut self, cx: &mut Context<Self>) {
         if self.rec.is_some() { return self.stop_record(cx); }
+        // Only one recording mode at a time: a take starting or being saved (audio) comes before anything new.
+        if self.midi_rec.is_none() && self.rec_busy { return; }
         if self.midi_record(cx) { return; }
-        if self.rec_busy { return; }
         let Some(doc) = self.doc.clone() else { return };
         let Some(live) = self.live() else { return self.say("Recording needs the Togeda app") };
         let (song, selected) = { let d = doc.read(cx); (d.song.clone(), d.selected_track.clone()) };
@@ -40,13 +41,14 @@ impl Timeline {
         };
         self.mix.update(cx, |m, cx| m.set_armed(Some(track.clone()), cx));
         self.rec_busy = true;
+        live.audio.lock().unwrap().recording = true;
         self.say("Starting the input…");
         cx.spawn(async move |this, cx| {
             let started = live.clone().record_start(source.clone(), index).await;
             let _ = this.update(cx, |t, cx| {
                 t.rec_busy = false;
                 match started {
-                    Err(e) => t.say(format!("Can't record: {e}")),
+                    Err(e) => { live.audio.lock().unwrap().recording = false; t.say(format!("Can't record: {e}")) }
                     Ok(()) => {
                         if !t.want_playing { t.toggle_play(); }
                         // Over Loop Playback each time round is a pass (Live's and the web's loop recording).
@@ -67,7 +69,8 @@ impl Timeline {
         if self.want_playing { self.toggle_play(); }
         let (Some(doc), Some(live)) = (self.doc.clone(), self.live()) else { return };
         let (song, folder, user) = { let d = doc.read(cx); (d.song.clone(), d.folder(), d.user.clone()) };
-        let Some(t) = song.tracks.iter().find(|t| t.id == r.track) else { return };
+        // Calibrate stays off until the take is saved (cleared when saving ends).
+        let Some(t) = song.tracks.iter().find(|t| t.id == r.track) else { live.audio.lock().unwrap().recording = false; return };
         let name = format!("{} take {}", t.name, t.lanes.len() + 1);
         let (src, mic) = (r.source.words(&song), r.source == Source::Mic);
         self.rec_busy = true;
@@ -77,6 +80,7 @@ impl Timeline {
             let got = live.clone().record_stop(name.clone(), mic, folder).await;
             let _ = this.update(cx, |tl, cx| {
                 tl.rec_busy = false;
+                live.audio.lock().unwrap().recording = false;
                 let got = match got { Ok(g) => g, Err(e) => { tl.say(format!("Recording not saved: {e}")); return cx.notify(); } };
                 if let Some(pk) = got.peaks.clone() { peaks.lock().unwrap().insert(got.hash.clone(), pk); }
                 let passes = record::passes(got.start, got.frames, r.lp, live.rate as f64);

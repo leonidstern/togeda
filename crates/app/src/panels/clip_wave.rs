@@ -2,14 +2,16 @@
 //! The pane shows the whole clip, left edge to right edge, and a warped clip's markers as small handles with a line
 //! down: double-click the waveform adds one where it plays now, drag a marker to move where that source frame plays
 //! (the audio stretches around it), drag the waveform between markers to move the nearest one, Delete or a
-//! double-click on a marker removes it. Each gesture is one named Undo step through `Editor::set_warp_markers`. The
+//! double-click on a marker removes it; the right-click menu deletes one or clears them all. A drag snaps to the grid
+//! (Shift: free). Each gesture is one named Undo step through `Editor::set_warp_markers`. The
 //! geometry and the next marker lists are `editor_core::warp_view`; this file wires the mouse and paints.
 use super::state::Doc;
+use crate::kit::menu::{self, MenuItem};
 use crate::kit::{theme, toggle};
 use editor_core::warp_view::{self as wv, Geo};
 use gpui::{
     Bounds, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    TextAlign, Window, canvas, div, fill, point, prelude::*, px, size,
+    TextAlign, WeakEntity, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 use project::edit::is_warped;
 use project::tempo::{WarpMap, WarpMarker};
@@ -41,6 +43,8 @@ pub struct WavePane {
     draft: Option<Vec<WarpMarker>>,
     /// The markers a drag started from: a drag ends unwritten if they change under it (an edit brought in).
     base: Option<Vec<WarpMarker>>,
+    /// The pointer is over a marker's handle (resize cursor).
+    over: bool,
 }
 
 /// What a gesture needs of the clip, read once.
@@ -49,7 +53,7 @@ struct Ctx { clip: Arc<Clip>, rate: f64, bpm: f64, src: f64 }
 impl WavePane {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
         cx.observe(&doc, |_, _, cx| cx.notify()).detach();
-        WavePane { doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None }
+        WavePane { doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false }
     }
     pub fn set_peaks(&mut self, peaks: Arc<Mutex<HashMap<String, project::Peaks>>>) { self.peaks = peaks; }
     pub fn set_clip(&mut self, id: Option<String>, cx: &mut Context<Self>) {
@@ -115,7 +119,7 @@ impl WavePane {
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(d) = self.drag else { return };
+        let Some(d) = self.drag else { return self.hover(ev, cx) };
         let Some(c) = self.ctx(cx) else { return };
         if self.base.as_ref() != Some(&c.clip.wm) { self.drag = None; self.draft = None; self.base = None; return cx.notify(); }
         let (x, _) = self.local(ev.position);
@@ -124,10 +128,57 @@ impl WavePane {
         let map = WarpMap::new(&c.clip.wm, wb, c.rate);
         let g = Geo::of(&map, &c.clip.span, self.width());
         let want = d.beat + (x - d.x0) as f64 / g.ppb();
+        let want = wv::snap_beat(want, editor_core::edit::grid_step(g.ppb()), ev.modifiers.shift);
         let b = wv::clamp_beat(&c.clip.wm, d.i, want, c.bpm, c.rate);
         self.draft = Some(wv::moved(&c.clip.wm, d.i, b));
         self.drag = Some(Drag { moved: true, ..d });
         cx.notify();
+    }
+
+    /// The resize cursor shows over a marker's line.
+    fn hover(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let over = self.ctx(cx).filter(|c| is_warped(&c.clip)).is_some_and(|c| {
+            let map = WarpMap::new(&c.clip.wm, c.clip.wb.unwrap_or(c.bpm), c.rate);
+            let g = Geo::of(&map, &c.clip.span, self.width());
+            let xs: Vec<f32> = c.clip.wm.iter().map(|m| g.x_of_beat(m.b)).collect();
+            wv::hit_marker(&xs, self.local(ev.position).0).is_some()
+        });
+        if over != self.over { self.over = over; cx.notify(); }
+    }
+
+    /// Right-click: Delete Warp Marker (on one), Add Warp Marker (elsewhere), Clear Warp Markers.
+    fn context(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        let Some(c) = self.ctx(cx) else { return };
+        if !is_warped(&c.clip) || !menu::native(cx) { return; }
+        let map = WarpMap::new(&c.clip.wm, c.clip.wb.unwrap_or(c.bpm), c.rate);
+        let g = Geo::of(&map, &c.clip.span, self.width());
+        let (x, _) = self.local(ev.position);
+        let xs: Vec<f32> = c.clip.wm.iter().map(|m| g.x_of_beat(m.b)).collect();
+        let (id, src) = (c.clip.id.clone(), c.src);
+        let me: WeakEntity<Self> = cx.entity().downgrade();
+        let base = c.clip.wm.clone();
+        let run = move |name: &'static str, next: Vec<WarpMarker>| {
+            let (me, id, base) = (me.clone(), id.clone(), base.clone());
+            move |_: &mut Window, cx: &mut gpui::App| {
+                me.update(cx, |p, cx| {
+                    // Markers changed while the menu was open (an edit brought in): do nothing rather than undo it.
+                    if p.ctx(cx).is_none_or(|c| c.clip.wm != base) { return; }
+                    p.picked = None;
+                    p.write(name, &id, next.clone(), src, cx);
+                    cx.notify();
+                }).ok();
+            }
+        };
+        let first = match wv::hit_marker(&xs, x) {
+            Some(i) => MenuItem::new("Delete Warp Marker", run("Delete Warp Marker", wv::removed(&c.clip.wm, i))),
+            None => match wv::added(&c.clip.wm, &map, &c.clip.span, g.frame_at(&map, x), c.src) {
+                Some(next) => MenuItem::new("Add Warp Marker", run("Add Warp Marker", next)),
+                None => MenuItem::new("Add Warp Marker", |_, _| {}).disabled(true),
+            },
+        };
+        let clear = MenuItem::new("Clear Warp Markers", run("Clear Warp Markers", vec![])).disabled(c.clip.wm.is_empty());
+        menu::pop(vec![first, MenuItem::Divider, clear], ev.position, window, cx, |_, _| {});
     }
 
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -241,10 +292,11 @@ impl Render for WavePane {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::context))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
-            .when(self.drag.is_some(), |d| d.cursor_ew_resize())
+            .when(self.drag.is_some() || self.over, |d| d.cursor_ew_resize())
             .child(
                 canvas(
                     move |b: Bounds<Pixels>, _, _| { placed.set((f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height))); },

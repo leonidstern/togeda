@@ -126,17 +126,18 @@ impl Render for AudioMenu {
         // Recording: takes move back by the round trip Calibrate measured (the app keeps it per interface and buffer).
         if let Some(out) = &st.out {
             let running = st.calibration == audio::Calibration::Running;
+            let blocked = (self.live)(cx).is_some_and(|l| l.calibrate_blocked());
             let interface = st.calibrates_interface();
             let mut rec = section("Recording").child(div().flex().items_center().gap(theme::sp(2.))
                 .child(div().flex_1().text_color(theme::c(theme::FG_2))
                     .child(st.hardware.as_ref().and_then(|h| audio::takes_line(h, out.rate)).unwrap_or_default()))
-                .child(Push::new("audio-calibrate", if running { "Calibrating…" } else { "Calibrate" }).small().disabled(running || !live)
+                .child(Push::new("audio-calibrate", if running { "Calibrating…" } else { "Calibrate" }).small().disabled(running || !live || blocked)
                     .on_click(cx.listener(|m, _, _, cx| {
                         m.with_live(cx, |l| l.calibrate());
                         m.status = (m.live)(cx).map(|l| l.audio()).unwrap_or_default();
                         cx.notify();
                     }))))
-                .child(line(audio::calibrate_hint(interface)));
+                .child(line(if blocked { "Stop playing or recording to calibrate." } else { audio::calibrate_hint(interface) }));
             if let audio::Calibration::Failed(e) = &st.calibration { rec = rec.child(warn(format!("Couldn't calibrate: {e}"))); }
             body = body.child(rec);
         }

@@ -609,12 +609,18 @@ impl Live {
         let _ = self.client.send(&applink::msg::ClientMsg::HwPick { id: id.into() });
         let _ = self.client.send(&applink::msg::ClientMsg::HwStatus);
     }
+    /// Calibrate plays a click or beep and listens, so it waits while the song plays or a take (audio or MIDI)
+    /// records (the web disables it while recording).
+    pub fn calibrate_blocked(&self) -> bool {
+        self.transport().playing || self.audio.lock().unwrap().recording || self.midi.lock().unwrap().recording()
+    }
     /// Calibrate (Audio menu › Recording; web main.tsx calibrateLatency, Bridge `hwCalibrate`, `nativeMicCalibrate`):
     /// a click out of the interface into its input through a cable (when an interface with inputs is open), else a
     /// beep out of the Mac's speakers into its microphone. The app keeps the round trip per interface and buffer
     /// and moves every take back by it (`record_stop`'s start is already corrected); the status shows the number
     /// once the app's `hwStatus` follows. Runs in the background; the outcome lands in the audio status.
     pub fn calibrate(self: &Arc<Self>) {
+        if self.calibrate_blocked() { return; }
         if !self.audio.lock().unwrap().calibrate_begin() { return; }
         let interface = self.audio.lock().unwrap().calibrates_interface();
         let me = self.clone();

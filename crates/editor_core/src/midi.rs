@@ -26,6 +26,8 @@ pub struct Take { pub notes: Vec<TakeNote>, pub cc: BTreeMap<String, Vec<(f64, f
 
 const KEEP_MS: f64 = 10.0 * 60_000.0;
 const KEEP_MAX: usize = 50_000;
+/// A take keeps this many messages at most (the ring's size); the rest are counted and left out.
+const TAKE_MAX: usize = KEEP_MAX;
 const GAP_MS: f64 = 10_000.0;
 
 /// Milliseconds on a clock that only goes forward (shared by every caller in the process).
@@ -45,11 +47,15 @@ fn is_off(d: &[u8]) -> bool {
 pub struct MidiIn {
     buf: Vec<Played>,
     take: Option<Vec<Played>>,
+    /// Messages the take left out because it was full (kept until the next take begins).
+    dropped: usize,
 }
 
 impl MidiIn {
     pub fn add(&mut self, p: Played) {
-        if let Some(t) = &mut self.take { if p.pos.is_some() { t.push(p.clone()); } }
+        if let Some(t) = &mut self.take {
+            if p.pos.is_some() { if t.len() < TAKE_MAX { t.push(p.clone()); } else { self.dropped += 1; } }
+        }
         let old = p.at - KEEP_MS;
         self.buf.push(p);
         let drop = self.buf.iter().take_while(|b| b.at < old).count().max(self.buf.len().saturating_sub(KEEP_MAX));
@@ -59,7 +65,9 @@ impl MidiIn {
     pub fn len(&self) -> usize { self.buf.len() }
     pub fn is_empty(&self) -> bool { self.buf.is_empty() }
     /// Record starts: what is played with the song playing is kept apart for the take.
-    pub fn begin_take(&mut self) { self.take = Some(vec![]); }
+    pub fn begin_take(&mut self) { self.take = Some(vec![]); self.dropped = 0; }
+    /// Messages the last (or running) take had no room for.
+    pub fn take_dropped(&self) -> usize { self.dropped }
     pub fn recording(&self) -> bool { self.take.is_some() }
     /// Record ends: the take's messages.
     pub fn end_take(&mut self) -> Vec<Played> { self.take.take().unwrap_or_default() }
@@ -188,6 +196,18 @@ mod tests {
         for p in [off(0.0, None, 60), on(10.0, None, 61, 90), off(20.0, None, 61)] { m.add(p); }
         assert_eq!(m.phrase()[0].d, vec![0x90, 61, 90], "a note off with no note on is left out");
         assert!(MidiIn::default().phrase().is_empty());
+    }
+
+    #[test]
+    fn a_take_is_capped_and_counts_what_it_left_out() {
+        let mut m = MidiIn::default();
+        m.begin_take();
+        for i in 0..TAKE_MAX + 7 { m.add(on(i as f64, Some(i as f64), 60, 90)); }
+        assert_eq!(m.take_dropped(), 7);
+        assert_eq!(m.end_take().len(), TAKE_MAX);
+        assert_eq!(m.take_dropped(), 7, "still known after Stop");
+        m.begin_take();
+        assert_eq!(m.take_dropped(), 0);
     }
 
     #[test]
