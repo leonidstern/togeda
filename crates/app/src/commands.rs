@@ -12,6 +12,8 @@ actions!(
     [
         /// Space: play from the playhead, or stop.
         PlayStop,
+        /// R, F9: record a take on the track with Record Enable (else the selected empty track), or stop and keep it.
+        Record,
         GoToStart,
         Undo,
         Redo,
@@ -149,6 +151,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Show or Hide Takes", menu: "View", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
     Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: same(&["space"]), action: || Box::new(PlayStop), line: false },
+    Command { name: "Record", menu: "Transport", place: Place::Timeline, keys: same(&["r", "f9"]), action: || Box::new(Record), line: false },
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
     Command { name: "Loop Playback", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-l", "l"]), action: || Box::new(LoopPlayback), line: true },
     Command { name: "Set Loop Start", menu: "Transport", place: Place::Timeline, keys: same(&["i"]), action: || Box::new(SetLoopStart), line: false },

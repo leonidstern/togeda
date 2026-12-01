@@ -182,6 +182,8 @@ pub fn run() -> anyhow::Result<()> {
                         takes_shown: HashSet::new(),
                         lane_sel: None,
                         lane_drag: None,
+                        rec: None,
+                        rec_busy: false,
                         clipboard: Default::default(),
                         play_from: None,
                         ctx_menu: None,

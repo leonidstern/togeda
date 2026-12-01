@@ -118,6 +118,8 @@ pub struct Overlay {
     pub take_sel: Option<(usize, usize, f64, f64)>,
     /// The take this person hears throughout its track: track row, lane.
     pub audition: Option<(usize, usize)>,
+    /// The take being recorded: its track row and where it started (beats); it reaches the playhead.
+    pub recording: Option<(usize, f64)>,
 }
 
 /// A volume or pan knob held on a track header: the track, which knob, its value (0..1) and the pointer's y at the start.
