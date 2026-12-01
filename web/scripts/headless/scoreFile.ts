@@ -186,7 +186,9 @@ export function renderScore(m: Model, f: ScoreFile, opts: { by: string; replace?
   // The plan: chords, sections' energy and markers, cues.
   const energy = (f.sections ?? []).filter((s) => s.energy !== undefined).map((s) => { const b = barList(s.bars); return { from: b[0], ...(s.energy === "build" ? { to: b[b.length - 1] } : {}), level: s.energy! } as S.EnergyMark; });
   const cueList = [...cues.entries()].flatMap(([k, v]) => v.map((beat) => ({ at: Math.round((m.ticksToFrames(beat * beatTicks) / 48000) * 1000) / 1000, label: k })));
-  setPlan(m, { chords: plan.chords, energy: energy.length ? energy : plan.energy, cues: cueList.length ? cueList.sort((a, b) => a.at - b.at) : plan.cues });
+  // The stored plan's other keys (the Plan row: vibes, marks, locks, line…) stay as they are.
+  const raw = m.meta.get("scorePlan"), kept = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  setPlan(m, { ...kept, chords: plan.chords, energy: energy.length ? energy : plan.energy, cues: cueList.length ? cueList.sort((a, b) => a.at - b.at) : plan.cues });
   for (const s of f.sections ?? []) { const b = barList(s.bars)[0]; if (!m.markers().some((k) => Math.round(map.barAt(k.tick)) === b - 1)) m.addMarker(map.tickOfBar(b - 1), s.name); }
   return [`${songBars} bars, ${out.length} tracks:`, ...out.map((x) => `  ${x}`), ...said, ...grouped];
 }
