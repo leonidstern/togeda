@@ -268,6 +268,7 @@ impl ShareSheet {
     /// Stop Sharing… (the button, File › Stop Sharing…): the confirm, when this window's project is the online one and
     /// the person owns it; else the line says why not. Before the stage is read, it waits for it.
     pub fn ask_stop(&mut self, cx: &mut Context<Self>) {
+        if self.stopping() { return; } // a run is going: its state stays
         let here = self.project(cx);
         let why = match &self.stage {
             Stage::Loading => { self.stop_when_ready = true; return; }

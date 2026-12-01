@@ -322,6 +322,10 @@ tracks have no meter in the timeline header). Main's automation lanes are built 
   them. The app's projects list names the project again (`with_local`). Not done: the app's own id-to-folder index
   (song-folders.json) isn't told about the new id, and it isn't offered from the "(before sharing)" project, whose
   online copy isn't open here.
+  The new file is prepared before the close (named versions' snapshots are imported into the project's history so every
+  kept version vector is held, settings and versions saved, the file proven writable by a real save); after the close
+  only the new id is written, with a last look for files a collaborator added meanwhile. A close request with no clear
+  answer is checked against the server (404/410: closed) and else reported as unknown, never as unchanged.
 
 The services are the one environment's; `TOGEDA_API_URL`, `TOGEDA_RELAY_URL`, `TOGEDA_MEDIA_URL`,
 `TOGEDA_WEB_ORIGIN`, `TOGEDA_SUPABASE_URL` and `TOGEDA_SUPABASE_KEY` name a local stack, and `TOGEDA_DEV_USER` is
@@ -348,7 +352,7 @@ sync piece, hashes the AAC file, claims it as a `video` file of the project, upl
 ready, and `POST /v1/projects/{id}/reviews` with the section names and tempo as `info`. A project only on this Mac first
 gets its review-only entry (`POST /v1/projects {only: "reviews"}`, its own id) and sends nothing else; an online project
 reviews itself (the api saves its named version with the mix). The sheet ends with each person's link and Copy Link;
-the project saves a "Review <name>" version, and the exported files are deleted. Not yet: the picture's copy, the
+the project saves a "Review <name>" version, and the exported files are deleted. Cancel is accepted only until the review's request goes out (`review::Gate`; the sheet then shows no Cancel), and a request that got no answer says the review may exist. A sheet still sending when another opens is kept (`review_behind`) and comes back from File › Send for Review… Not yet: the picture's copy, the
 review's preview card, More People on a review already sent, reviewers' comments coming back into the project, the
 number in the default name for an online project (counted from this Mac's "Review" versions), and the `reviews` note
 that carries a renamed project's name to its links.

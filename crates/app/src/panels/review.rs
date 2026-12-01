@@ -19,7 +19,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum ReviewEvent { Close }
+pub enum ReviewEvent { Close, /// The send ended (a sheet put behind says so).
+    Ended }
 
 /// The links a review has: its number and each person's address.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,7 +33,7 @@ enum Stage {
     SignedOut { waiting: bool, error: Option<String> },
     Form { error: Option<String> },
     /// Making and sending: the step in words and how far (0..1).
-    Sending { step: Arc<Mutex<(String, f64)>>, cancel: Arc<AtomicBool> },
+    Sending { step: Arc<Mutex<(String, f64)>>, cancel: Arc<AtomicBool>, gate: Arc<review::Gate> },
     Sent(Made),
 }
 
@@ -107,7 +108,8 @@ impl ReviewSheet {
 
     fn close(&mut self, cx: &mut Context<Self>) {
         // A running send is stopped, not closed over: it ends by itself and then the sheet says so.
-        if let Stage::Sending { cancel, .. } = &self.stage { cancel.store(true, Ordering::Relaxed); return; }
+        // Once the review's request is out there is nothing to cancel: it ends as a review.
+        if let Stage::Sending { cancel, gate, .. } = &self.stage { if gate.cancel() { cancel.store(true, Ordering::Relaxed); } return; }
         cx.emit(ReviewEvent::Close);
     }
 
@@ -195,7 +197,8 @@ impl ReviewSheet {
         let base = review::base_info(&song);
         let step = Arc::new(Mutex::new(("Making the mix…".to_string(), 0.0)));
         let cancel = Arc::new(AtomicBool::new(false));
-        self.stage = Stage::Sending { step: step.clone(), cancel: cancel.clone() };
+        let gate = Arc::new(review::Gate::default());
+        self.stage = Stage::Sending { step: step.clone(), cancel: cancel.clone(), gate: gate.clone() };
         let (site, client, handle) = (self.site.clone(), live.client.clone(), live.handle.clone());
         // The step in words, a few times a second while it runs.
         cx.spawn(async move |this, cx| loop {
@@ -213,9 +216,10 @@ impl ReviewSheet {
             let st = step.clone();
             let progress = Rc::new(move |p: f64| *st.lock().unwrap() = (format!("Making the mix… {:.0}%", p * 100.0), p * 0.6));
             let done = crate::mix_render::render_in_app(live.clone(), song.clone(), job, eo.printed, false, cancel.clone(), progress, cx).await;
-            let made = done.and_then(|d| review::made_files(&d));
+            // Whatever the app wrote for the review is the review's own: removed on every way out.
+            let made = done.and_then(|d| { let m = review::made_files(&d); if m.is_err() { review::clean_files(&d); } m });
             let result: Result<(review::Sent, Vec<PathBuf>), String> = match made {
-                Err(e) if e.starts_with("cancel") => Err("cancel".into()),
+                Err(e) if e.starts_with("cancel") => Err(review::error_text(&PutError::Failed(review::CANCELED.into()))),
                 Err(e) => Err(e),
                 Ok((wav, m4a)) => {
                     *step.lock().unwrap() = ("Reading the mix…".into(), 0.62);
@@ -223,12 +227,12 @@ impl ReviewSheet {
                     let mix = cx.background_executor().spawn(async move { review::prepare(&w2, &m2) }).await;
                     let sent = match mix {
                         Err(e) => Err(e),
-                        Ok(_) if cancel.load(Ordering::Relaxed) => Err("cancel".into()),
+                        Ok(_) if gate.canceled() => Err(review::error_text(&PutError::Failed(review::CANCELED.into()))),
                         Ok(mix) => {
-                            let st = step.clone();
+                            let (st, g2) = (step.clone(), gate.clone());
                             // Uploading runs on the app connection's runtime (the api's tokens come from the app).
                             let job = handle.spawn(async move {
-                                review::send_from_app(&client, &site, &base, &mix, &o, move |s| { let mut g = st.lock().unwrap(); g.1 = (g.1).max(0.65); g.0 = s; }).await
+                                review::send_from_app(&client, &site, &base, &mix, &o, &g2, move |s| { let mut g = st.lock().unwrap(); g.1 = (g.1).max(0.65); g.0 = s; }).await
                             });
                             job.await.map_err(|e| format!("The send stopped: {e}")).and_then(|r| r.map_err(|e: PutError| review::error_text(&e)))
                         }
@@ -246,9 +250,9 @@ impl ReviewSheet {
                         let note = sent.cover_failed.then(|| "The cover didn't go up, so the review was sent without it.".to_string());
                         s.stage = Stage::Sent(Made { n: sent.n, links: sent.links, note });
                     }
-                    Err(e) if e == "cancel" => s.stage = Stage::Form { error: Some("Canceled. Nothing was sent.".into()) },
                     Err(e) => s.stage = Stage::Form { error: Some(e) },
                 }
+                cx.emit(ReviewEvent::Ended);
                 cx.notify();
             });
         }).detach();
@@ -318,6 +322,7 @@ impl ReviewSheet {
 
 impl Render for ReviewSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let committed = matches!(&self.stage, Stage::Sending { gate, .. } if gate.committed());
         let cancel = |cx: &mut Context<Self>| div().flex().child(div().flex_1()).child(Push::new("cancel", "Cancel").on_click(cx.listener(|this, _, _, cx| this.close(cx))));
         let stage = std::mem::replace(&mut self.stage, Stage::Loading);
         let body = match &stage {
@@ -338,7 +343,7 @@ impl Render for ReviewSheet {
                     .child(div().text_color(theme::c(theme::FG_2)).child(text))
                     .child(div().h(px(theme::LINE_W * 2.)).w_full().bg(theme::c(theme::FILL_2))
                         .child(div().h_full().w(gpui::relative(p.clamp(0.0, 1.0) as f32)).bg(theme::c(theme::ACCENT))))
-                    .child(cancel(cx))
+                    .when(!committed, |d| d.child(cancel(cx)))
             }
             Stage::Sent(m) => self.sent(m, cx),
         };

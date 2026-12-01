@@ -205,7 +205,7 @@ async fn a_project_only_here_sends_the_mix_under_a_review_only_entry_and_never_g
     let (net, srv) = stack().await;
     *srv.pending.lock().unwrap() = 1;
     let steps = Mutex::new(vec![]);
-    let sent = send(&net, "https://studio.togeda.app", &base_info(&song()), &mix, &opts(None, Some(vec![1, 2, 3])), |s| steps.lock().unwrap().push(s)).await.unwrap();
+    let sent = send(&net, "https://studio.togeda.app", &base_info(&song()), &mix, &opts(None, Some(vec![1, 2, 3])), &Gate::default(), |s| steps.lock().unwrap().push(s)).await.unwrap();
     // The entry first, with the project's own id and only reviews.
     let made = calls(&srv, "POST", "/v1/projects");
     assert_eq!(made[0].0, "/v1/projects");
@@ -233,7 +233,7 @@ async fn an_online_project_gets_the_review_itself_and_a_mix_the_server_has_is_no
     let (net, srv) = stack().await;
     *srv.have.lock().unwrap() = true;
     let online = "22222222-2222-4222-8222-222222222222";
-    send(&net, "https://studio.togeda.app", &base_info(&song()), &mix, &opts(Some(online), None), |_| {}).await.unwrap();
+    send(&net, "https://studio.togeda.app", &base_info(&song()), &mix, &opts(Some(online), None), &Gate::default(), |_| {}).await.unwrap();
     assert!(calls(&srv, "POST", "/v1/projects").iter().all(|(p, _)| p != "/v1/projects"), "no entry is made for an online project");
     assert_eq!(calls(&srv, "POST", &format!("/v1/projects/{online}/reviews")).len(), 1);
     assert!(calls(&srv, "PUT", "/upload").is_empty());
@@ -245,4 +245,22 @@ fn errors_are_said_in_words() {
     assert!(error_text(&PutError::Offline).contains("Nothing was sent"));
     assert!(error_text(&PutError::Refused("waitlist".into())).contains("waitlist"));
     assert_eq!(error_text(&PutError::Failed("x".into())), "Couldn't send it: x");
+}
+
+#[tokio::test]
+async fn an_accepted_cancel_sends_nothing_and_a_sent_review_cant_be_canceled() {
+    let dir = tempfile::tempdir().unwrap();
+    let mix = mix_file(dir.path());
+    let (net, srv) = stack().await;
+    let gate = Gate::default();
+    assert!(gate.cancel());
+    let e = send(&net, "https://studio.togeda.app", &base_info(&song()), &mix, &opts(None, None), &gate, |_| {}).await.unwrap_err();
+    assert_eq!(error_text(&e), "Canceled. Nothing was sent.");
+    assert!(srv.log.lock().unwrap().is_empty(), "no call was made");
+    // Once the review's request is out Cancel is refused, and the send ends as a review.
+    let (net, _srv) = stack().await;
+    let gate = Gate::default();
+    send(&net, "https://studio.togeda.app", &base_info(&song()), &mix, &opts(None, None), &gate, |_| {}).await.unwrap();
+    assert!(gate.committed() && !gate.cancel());
+    assert!(error_text(&PutError::Failed(UNKNOWN.into())).contains("Check this project's reviews before sending again"));
 }

@@ -208,6 +208,13 @@ pub fn made_files(d: &Done) -> Result<(PathBuf, PathBuf), String> {
     }
 }
 
+/// Removes what the app made for a review (a review's mix isn't an export), whatever happened to it.
+pub fn clean_files(d: &Done) {
+    let dir = Path::new(&d.dir);
+    for f in &d.files { let _ = std::fs::remove_file(dir.join(&f.name)); }
+    if let Some(n) = &d.m4a_name { let _ = std::fs::remove_file(dir.join(n)); }
+}
+
 /// Reads what a review needs of the made mix. Blocking: the caller runs it off the window's thread.
 pub fn prepare(wav: &Path, m4a: &Path) -> Result<Mix, String> {
     let w = analyze_wav(wav)?;
@@ -306,9 +313,34 @@ fn failed(e: sync::Error) -> PutError {
 }
 fn put_error(e: sync::Error) -> PutError { PutError::of(e) }
 
+/// `Gate`'s states: the send runs; Cancel was accepted; the review's request was sent (no cancel any more).
+const RUNNING: u8 = 0;
+const CANCELED_AT: u8 = 1;
+const COMMITTED: u8 = 2;
+
+/// Between the sheet's Cancel and the send: whichever comes first wins, so an accepted Cancel never ends in a review
+/// and a review being made is never claimed canceled.
+#[derive(Debug, Default)]
+pub struct Gate(std::sync::atomic::AtomicU8);
+impl Gate {
+    /// Cancel was pressed; false when the review's request is already out.
+    pub fn cancel(&self) -> bool { use std::sync::atomic::Ordering::SeqCst; self.0.compare_exchange(RUNNING, CANCELED_AT, SeqCst, SeqCst).is_ok() || self.canceled() }
+    pub fn canceled(&self) -> bool { self.0.load(std::sync::atomic::Ordering::SeqCst) == CANCELED_AT }
+    /// The review's request is out (or about to be): Cancel is gone.
+    pub fn committed(&self) -> bool { self.0.load(std::sync::atomic::Ordering::SeqCst) == COMMITTED }
+    fn commit(&self) -> bool { use std::sync::atomic::Ordering::SeqCst; self.0.compare_exchange(RUNNING, COMMITTED, SeqCst, SeqCst).is_ok() }
+}
+
+/// What `send` says when Cancel was accepted before the review's request went out.
+pub const CANCELED: &str = "canceled";
+/// What `send` says when the review's request went out and no answer came back.
+pub const UNKNOWN: &str = "unknown";
+
 /// The sentence for a send that stopped.
 pub fn error_text(e: &PutError) -> String {
     match e {
+        PutError::Failed(m) if m == CANCELED => "Canceled. Nothing was sent.".into(),
+        PutError::Failed(m) if m == UNKNOWN => "The review may have been made, but Togeda didn't hear back. Check this project's reviews before sending again.".into(),
         PutError::Offline => "There's no connection now. Nothing was sent; try again when there is.".into(),
         PutError::Refused(r) if r == "waitlist" => "You're on the waitlist, so mixes can't go out for review yet.".into(),
         PutError::Refused(r) if r.is_empty() => "Togeda didn't take the review.".into(),
@@ -319,7 +351,9 @@ pub fn error_text(e: &PutError) -> String {
 
 /// Makes the review: the entry for a project that stays here, the mix uploaded and checked, the review with each
 /// person's link, then the cover. `say` gets each step in words.
-pub async fn send(net: &Net, web: &str, base: &Value, mix: &Mix, o: &SendOpts, say: impl Fn(String)) -> Result<Sent, PutError> {
+pub async fn send(net: &Net, web: &str, base: &Value, mix: &Mix, o: &SendOpts, gate: &Gate, say: impl Fn(String)) -> Result<Sent, PutError> {
+    let stop = || if gate.canceled() { Err(PutError::Failed(CANCELED.into())) } else { Ok(()) };
+    stop()?;
     let target = match &o.online {
         Some(id) => id.clone(),
         None => {
@@ -332,6 +366,7 @@ pub async fn send(net: &Net, web: &str, base: &Value, mix: &Mix, o: &SendOpts, s
             o.project.clone()
         }
     };
+    stop()?;
     say("Uploading the mix…".into());
     let claim = FileClaim { name: Some("mix.m4a".into()), kind: Some("video".into()), ..FileClaim::audio(mix.hash.clone(), mix.size as i64) };
     let answers = net.api.blobs_check(&target, &[claim]).await.map_err(failed)?;
@@ -344,11 +379,15 @@ pub async fn send(net: &Net, web: &str, base: &Value, mix: &Mix, o: &SendOpts, s
         Some(ClaimAnswer::Refused { reason }) => return Err(PutError::Failed(format!("Togeda didn't take the mix: {reason}."))),
         None => return Err(PutError::Failed("Togeda didn't answer for the mix.".into())),
     }
+    stop()?;
     say("Checking the upload…".into());
     wait_ready(net, &target, &mix.hash).await?;
+    // Past here the review is made on the server: Cancel is refused from now on.
+    if !gate.commit() { return Err(PutError::Failed(CANCELED.into())); }
     say("Making the links…".into());
     let body = create_body(&o.label, mix, with_sync(base.clone(), mix), &o.times, o.days, &o.people);
-    let made = net.api.create_review(&target, &body).await.map_err(failed)?;
+    // The request is out: a failure with no clear answer may still have made the review.
+    let made = net.api.create_review(&target, &body).await.map_err(|e| match failed(e) { PutError::Offline => PutError::Failed(UNKNOWN.into()), e => e })?;
     let mut cover_failed = false;
     if let Some(c) = &o.cover { cover_failed = net.api.put_review_cover(&target, &made.id, c.clone()).await.is_err(); }
     let links = made.reviewers.iter().enumerate().map(|(i, p)| Link {
@@ -374,8 +413,8 @@ async fn wait_ready(net: &Net, project: &str, hash: &str) -> Result<(), PutError
 }
 
 /// `send` from the app: the api's credentials are the app's session.
-pub async fn send_from_app(client: &applink::Client, site: &crate::share::Site, base: &Value, mix: &Mix, o: &SendOpts, say: impl Fn(String)) -> Result<Sent, PutError> {
-    send(&Net::of(site, credentials(client, site)), &site.web, base, mix, o, say).await
+pub async fn send_from_app(client: &applink::Client, site: &crate::share::Site, base: &Value, mix: &Mix, o: &SendOpts, gate: &Gate, say: impl Fn(String)) -> Result<Sent, PutError> {
+    send(&Net::of(site, credentials(client, site)), &site.web, base, mix, o, gate, say).await
 }
 
 #[cfg(test)]

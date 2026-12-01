@@ -55,6 +55,8 @@ pub(super) struct Shell {
     /// A Share sheet closed while Put Online runs: kept so its end still lands (the window moves to a clean copy),
     /// and shown again, as it is then, by File › Share….
     share_behind: Option<Entity<crate::panels::share::ShareSheet>>,
+    /// A Send for Review sheet still sending when another sheet came (shown again by File › Send for Review…).
+    review_behind: Option<Entity<crate::panels::review::ReviewSheet>>,
     /// When the project began opening, and whether the loader over the window is done.
     pub(super) opened: std::time::Instant,
     loader_done: bool,
@@ -134,7 +136,7 @@ impl Shell {
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, opened: std::time::Instant::now(), loader_done: false };
+        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false };
         shell.claim_sign_in(cx);
         shell
     }
@@ -213,8 +215,10 @@ impl Shell {
     /// still lands whatever replaced it.
     fn put_away_sheet(&mut self, cx: &App) {
         if let Some(old) = self.sheet.take() {
-            if let Ok(s) = old.downcast::<crate::panels::share::ShareSheet>() {
+            if let Ok(s) = old.clone().downcast::<crate::panels::share::ShareSheet>() {
                 if s.read(cx).going() { self.share_behind = Some(s); }
+            } else if let Ok(r) = old.downcast::<crate::panels::review::ReviewSheet>() {
+                if r.read(cx).sending() { self.review_behind = Some(r); }
             }
         }
     }
@@ -352,10 +356,21 @@ impl Shell {
         let Some(doc) = self.doc.clone() else { return };
         if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
         if self.sheet.clone().is_some_and(|s| s.downcast::<ReviewSheet>().is_ok()) { return; } // already shown
+        // A send that went on behind another sheet comes back as it is now: still going, or its links or error.
+        if let Some(v) = self.review_behind.take() {
+            window.focus(&v.read(cx).focus_handle().clone(), cx);
+            self.set_sheet(v.into(), cx);
+            return cx.notify();
+        }
         let tl = self.timeline.clone();
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
         let v = cx.new(|cx| ReviewSheet::new(doc, live, cx));
-        cx.subscribe_in(&v, window, |this, _, _: &ReviewEvent, window, cx| this.close_sheet(window, cx)).detach();
+        cx.subscribe_in(&v, window, |this, v, ev: &ReviewEvent, window, cx| match ev {
+            ReviewEvent::Close => this.close_sheet(window, cx),
+            ReviewEvent::Ended => if this.review_behind.as_ref().is_some_and(|b| b.entity_id() == v.entity_id()) {
+                this.say(cx, "Send for Review finished. Open File › Send for Review… to see the result.".to_string());
+            },
+        }).detach();
         window.focus(&v.read(cx).focus_handle().clone(), cx);
         self.set_sheet(v.into(), cx);
         cx.notify();

@@ -71,16 +71,25 @@ pub struct Brought {
     pub missing: Vec<String>,
     /// The named versions, as versions saved here.
     pub versions: Vec<LocalVersion>,
+    /// Each named version's snapshot, to import into the project's own history (so every kept vector is held).
+    history: Vec<Vec<u8>>,
     /// Files that came down.
     pub downloaded: usize,
+}
+
+/// What the project here keeps of the online one: named versions (and the history behind them) and plug-in settings.
+#[derive(Debug, Default)]
+pub struct Keep {
+    pub versions: Vec<LocalVersion>,
+    pub settings: BTreeMap<String, Vec<u8>>,
+    pub history: Vec<Vec<u8>>,
 }
 
 /// The last step, on the window's thread.
 #[derive(Debug)]
 pub struct Finish {
     pub id: String,
-    pub versions: Vec<LocalVersion>,
-    pub settings: BTreeMap<String, Vec<u8>>,
+    pub keep: Keep,
 }
 
 /// What the run asks of the window; each carries where its answer goes.
@@ -88,6 +97,8 @@ pub enum Ask {
     Need(oneshot::Sender<Need>),
     /// Save the project now, which proves its file takes writes before anything online closes.
     Preflight(oneshot::Sender<Result<(), String>>),
+    /// Take in what is kept and save it, still under the online id: the file is ready before the server closes.
+    Prepare(Keep, oneshot::Sender<Result<(), String>>),
     Finish(Finish, oneshot::Sender<Result<(), String>>),
 }
 
@@ -109,7 +120,8 @@ pub fn answer(ask: Ask, doc: &mut EditDoc) {
             need.settings.retain(|h| !doc.plugin_states().contains_key(h)); // the file keeps these already
             let _ = to.send(need);
         }
-        Ask::Preflight(to) => { let _ = to.send(doc.flush().map_err(|e| e.to_string())); }
+        Ask::Preflight(to) => { let _ = to.send(doc.save().map_err(|e| e.to_string())); } // a real write, even when clean: an unwritable folder fails before the close
+        Ask::Prepare(k, to) => { let _ = to.send(keep(doc, k).and_then(|()| doc.save().map_err(|e| e.to_string()))); }
         Ask::Finish(f, to) => { let _ = to.send(finish(doc, f)); }
     }
 }
@@ -117,10 +129,25 @@ pub fn answer(ask: Ask, doc: &mut EditDoc) {
 /// The project is local now: the settings that came down go into the file, the named versions join its own, the file
 /// gets the new id and is saved.
 pub fn finish(doc: &mut EditDoc, f: Finish) -> Result<(), String> {
-    doc.add_plugin_states(f.settings);
-    doc.versions = crate::versions::merge(std::mem::take(&mut doc.versions), f.versions);
+    keep(doc, f.keep)?;
     doc.set_project_id(f.id);
     doc.save().map_err(|e| e.to_string())
+}
+
+/// Takes `k` into the project (again is harmless): the versions' snapshots join its history, so a kept version vector
+/// is never one the doc lacks the operations for.
+fn keep(doc: &mut EditDoc, k: Keep) -> Result<(), String> {
+    let mut changed = false;
+    for bytes in &k.history {
+        let before = doc.ed.doc.oplog_vv();
+        doc.ed.doc.import(bytes).map_err(|e| format!("a version's history: {e}"))?;
+        changed |= before != doc.ed.doc.oplog_vv();
+    }
+    if changed { doc.ed.remote_changed(); doc.dirty = true; }
+    doc.add_plugin_states(k.settings);
+    doc.versions = crate::versions::merge(std::mem::take(&mut doc.versions), k.versions);
+    doc.dirty = true;
+    Ok(())
 }
 
 fn gone() -> StopError { StopError::Failed("The project was closed in this window.".into()) }
@@ -133,6 +160,11 @@ impl DocLink {
     async fn preflight(&self) -> Result<(), StopError> {
         let (tx, rx) = oneshot::channel();
         self.0.send(Ask::Preflight(tx)).map_err(|_| gone())?;
+        rx.await.map_err(|_| gone())?.map_err(|e| StopError::Failed(format!("Togeda couldn't save the project on this Mac first ({e}).")))
+    }
+    async fn prepare(&self, k: Keep) -> Result<(), StopError> {
+        let (tx, rx) = oneshot::channel();
+        self.0.send(Ask::Prepare(k, tx)).map_err(|_| gone())?;
         rx.await.map_err(|_| gone())?.map_err(|e| StopError::Failed(format!("Togeda couldn't save the project on this Mac first ({e}).")))
     }
     async fn finish(&self, f: Finish) -> Result<(), StopError> {
@@ -151,6 +183,8 @@ pub enum StopError {
     Missing(Vec<String>),
     /// Something failed before the server closed the project: it is as it was.
     Failed(String),
+    /// The close request got no clear answer and the server can't say either way: the online project may be closed.
+    Unknown,
     /// The server closed the online project, but the project here couldn't be finished.
     Closed(String),
 }
@@ -169,6 +203,7 @@ impl StopError {
         match self {
             StopError::Offline => "There's no connection now. The project is still online and unchanged; try again when there is.".into(),
             StopError::Missing(m) => format!("Can't copy {} to this Mac. The project is still online; Stop Sharing Anyway goes on without {}.", list(m), if m.len() == 1 { "it" } else { "them" }),
+            StopError::Unknown => "Togeda couldn't tell whether the online project was closed (the services didn't answer). The project is unchanged on this Mac. Check the project's sharing in Projects before you try again.".into(),
             StopError::Failed(e) => format!("Couldn't stop sharing: {} The project is still online.", end(e)),
             StopError::Closed(e) => format!("The online project is closed, but Togeda couldn't finish the project on this Mac: {} It stays open here; save it again with File › Save.", end(e)),
         }
@@ -291,10 +326,10 @@ impl Run<'_> {
             for _ in 0..3 {
                 let Ok(bytes) = self.net.api.version_snapshot(&self.o.project, &v.id).await else { continue };
                 let doc = loro::LoroDoc::new();
-                if doc.import(&bytes).is_ok() { got = Some(vv_hex(&doc)); break; }
+                if doc.import(&bytes).is_ok() { got = Some((vv_hex(&doc), bytes)); break; }
             }
             match got {
-                Some(vv) => self.b.versions.push(LocalVersion { id: v.id.clone(), kind: "named".into(), name: Some(name), at: v.at as f64, by: v.authors.first().cloned().unwrap_or_else(|| self.o.user.clone()), vv, deleted: false, ed: None }),
+                Some((vv, bytes)) => { self.b.history.push(bytes); self.b.versions.push(LocalVersion { id: v.id.clone(), kind: "named".into(), name: Some(name), at: v.at as f64, by: v.authors.first().cloned().unwrap_or_else(|| self.o.user.clone()), vv, deleted: false, ed: None }); }
                 None => self.lose(format!("the version “{name}”")),
             }
         }
@@ -328,12 +363,34 @@ pub async fn stop_sharing(net: &Net, o: &StopOpts, link: &DocLink, say: impl Fn(
     link.preflight().await?;
     // One last look: an edit that came in while the file was saved.
     if link.need().await?.lacking(&run.b) { return Err(StopError::Failed("Someone kept editing the project while it was copied. Nothing was closed; try again.".into())); }
+    // The file takes the history, versions and settings now (as the web prepares the new local project first), so
+    // what is left after the server closes is only the new id.
+    say("Keeping the versions and settings on this Mac…".into());
+    link.prepare(Keep { versions: run.b.versions.clone(), settings: run.b.settings.clone(), history: std::mem::take(&mut run.b.history) }).await?;
     say("Closing the online project…".into());
-    net.api.stop_sharing(&o.project, o.delete_now).await.map_err(StopError::of)?;
+    if let Err(e) = net.api.stop_sharing(&o.project, o.delete_now).await.map_err(StopError::of) {
+        if e != StopError::Offline { return Err(e); }
+        // No clear answer: the request may have gone through. Ask the server before saying anything.
+        match net.api.project(&o.project).await {
+            Err(sync::Error::Http { status: 404 | 410, .. }) => {} // gone for us: it closed
+            _ => return Err(StopError::Unknown),
+        }
+    }
+    // The server has closed it. Whatever a collaborator added since the last look is fetched if it still can be; the
+    // rest is said as left.
+    let mut late = Keep::default();
+    if let Ok(need) = link.need().await {
+        if need.lacking(&run.b) {
+            say("Copying the last changes…".into());
+            let before: BTreeSet<String> = run.b.settings.keys().cloned().collect();
+            let _ = run.gather(&need, &say).await;
+            late.settings = run.b.settings.iter().filter(|(h, _)| !before.contains(*h)).map(|(h, b)| (h.clone(), b.clone())).collect();
+        }
+    }
     let id = crate::share::new_id();
     say("Making the project local…".into());
     let Run { b, .. } = run;
-    link.finish(Finish { id: id.clone(), versions: b.versions, settings: b.settings }).await?;
+    link.finish(Finish { id: id.clone(), keep: late }).await?;
     Ok(Stopped { id, left: b.missing })
 }
 
@@ -371,6 +428,8 @@ mod tests {
         version: Mutex<Vec<u8>>,
         /// Stop Sharing answers this status.
         stop: Mutex<u16>,
+        /// The project's own address answers 404 (it was closed).
+        closed: Mutex<bool>,
     }
 
     async fn handle(State(s): State<Arc<Srv>>, req: Request) -> Response {
@@ -398,6 +457,7 @@ mod tests {
                 axum::Json(json!({ "expires": 9_999_999_999u64, "tokens": tokens })).into_response()
             }
             (Method::GET, ["v1", "projects", _, "fx-states", hash]) => match s.settings.lock().unwrap().get(*hash) { Some(b) => b.clone().into_response(), None => err(404, "no settings") },
+            (Method::GET, ["v1", "projects", _]) => if *s.closed.lock().unwrap() { err(404, "no project") } else { err(503, "busy") },
             (Method::POST, ["v1", "projects", _, "stop-sharing"]) => match *s.stop.lock().unwrap() {
                 0 | 204 => StatusCode::NO_CONTENT.into_response(),
                 code => err(code, "only the owner can do that"),
@@ -423,6 +483,7 @@ mod tests {
         setting: String,
         voice: String,
         version_vv: String,
+        then: loro::VersionVector,
     }
 
     /// An online project: the fixture's two sounds are here; one more audio file, a file the server lost, plug-in
@@ -453,7 +514,7 @@ mod tests {
         then.get_map("meta").insert("name", "Night Drive").unwrap();
         then.commit();
         *s.version.lock().unwrap() = then.export(ExportMode::Snapshot).unwrap();
-        World { dir, doc, setting, voice, version_vv: vv_hex(&then) }
+        World { dir, doc, setting, voice, version_vv: vv_hex(&then), then: then.oplog_vv() }
     }
 
     fn opts(w: &World, delete_now: bool, allow_missing: bool) -> StopOpts {
@@ -500,6 +561,8 @@ mod tests {
         let named: Vec<(&str, f64, &str)> = again.versions.iter().filter(|v| v.kind == "named").map(|v| (v.name.as_deref().unwrap_or(""), v.at, v.vv.as_str())).collect();
         assert_eq!(named, vec![("Mix 1", 5000.0, w.version_vv.as_str())]);
         assert!(again.ed.comments.as_ref().is_some_and(|c| !c.get_map("comments").is_empty()), "the comments stay");
+        // The version's own operations are held now, so its vector is one the history can open.
+        assert!(matches!(again.ed.doc.oplog_vv().partial_cmp(&w.then), Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)), "the version's history is imported");
         // The doc it still has is the project's history, not a fresh start.
         assert!(again.song().tracks.len() >= 3);
     }
@@ -530,6 +593,26 @@ mod tests {
         assert_eq!(stops(&s), vec![json!({ "delete": true })], "Delete Now is what was asked");
         assert_eq!(w.doc.project_id(), Some(P));
         assert_eq!(EditDoc::open(&w.doc.path, "anna").unwrap().project_id(), Some(P));
+    }
+
+    #[tokio::test]
+    async fn a_close_with_no_clear_answer_is_checked_with_the_server() {
+        let (net, s) = stack().await;
+        let mut w = world(&s).await;
+        *s.stop.lock().unwrap() = 500;
+        *s.closed.lock().unwrap() = true;
+        let o = opts(&w, false, true);
+        let done = run(&net, &mut w, o).await.unwrap();
+        assert_eq!(EditDoc::open(&w.doc.path, "anna").unwrap().project_id(), Some(done.id.as_str()), "it closed, so the project is local");
+        // Not knowing is said as not knowing, and nothing here changes its id.
+        let (net, s) = stack().await;
+        let mut w = world(&s).await;
+        *s.stop.lock().unwrap() = 500;
+        let o = opts(&w, false, true);
+        let e = run(&net, &mut w, o).await.unwrap_err();
+        assert_eq!(e, StopError::Unknown);
+        assert!(!e.text().contains("still online and unchanged"));
+        assert_eq!(w.doc.project_id(), Some(P));
     }
 
     #[tokio::test]
