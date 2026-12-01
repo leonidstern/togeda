@@ -102,3 +102,32 @@ async fn plays_a_project_folder_through_the_app() {
     assert!(m[2] > 0.05, "so does the Bass: {m:?}");
     live.stop().unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_reaches_the_playing_app() {
+    let Some(bin) = std::env::var("DAW_BRIDGE_HEADLESS").ok().map(PathBuf::from) else {
+        eprintln!("SKIPPED: set DAW_BRIDGE_HEADLESS to a daw-bridge-headless built from this branch");
+        return;
+    };
+    let app = start(&bin);
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Edited").unwrap();
+    let op = session::open(&f.folder).unwrap();
+    let live = session::connect(&op, &app.data, 256).await.unwrap();
+    let mut doc = gpui_timeline::edit::EditDoc::open(&f.togeda, "u1").unwrap();
+
+    // Delete the Bass clips while the Bass track would sound at beat 8: it goes quiet, the Pad still sounds.
+    let bass: Vec<String> = doc.song().clips.iter().filter(|c| c.name.starts_with("Bass")).map(|c| c.id.clone()).collect();
+    live.play_from(8.0, op.song.sig).unwrap();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(live.meters.lock().unwrap()[2] > 0.05, "Bass sounds before the edit");
+    doc.delete(&bass);
+    live.resend(&doc.song(), &doc.timeline()).unwrap();
+    live.play_from(8.0, op.song.sig).unwrap();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let m = live.meters.lock().unwrap().clone();
+    assert!(m[2] < 0.01, "Bass is gone after the edit: {m:?}");
+    assert!(m[1] > 0.05, "the Pad still sounds: {m:?}");
+    assert!(live.errors.lock().unwrap().is_empty(), "{:?}", live.errors.lock().unwrap());
+    live.stop().unwrap();
+}
