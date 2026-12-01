@@ -211,8 +211,11 @@ impl ShareSheet {
         let (copy, id) = (online.copy.clone(), online.id.clone());
         cx.spawn(async move |this, cx| {
             let staged = cx.background_executor().spawn(async move { share_copy::stage(&file, &name, &plugins, &copy, &id, &user) }).await;
-            let _ = this.update(cx, |s, cx| {
-                let placed = staged.and_then(|st| s.doc.update(cx, |d, _| share_copy::swap(&mut d.edit, st)));
+            // The staged copy is the sheet's until `swap` moves it; if the sheet is gone by then, it goes.
+            let mut staged = Some(staged);
+            let done = this.update(cx, |s, cx| {
+                let placed = staged.take().unwrap_or_else(|| Err(anyhow::anyhow!("The copy wasn't made.")))
+                    .and_then(|st| s.doc.update(cx, |d, _| share_copy::swap(&mut d.edit, st)));
                 match placed {
                     Ok(p) => {
                         // The online line comes first, then where things are; the shell says the rest.
@@ -225,6 +228,7 @@ impl ShareSheet {
                 }
                 cx.notify();
             });
+            if done.is_err() { if let Some(Ok(st)) = staged { st.discard(); } }
         }).detach();
     }
 

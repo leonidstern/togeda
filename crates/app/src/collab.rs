@@ -71,14 +71,15 @@ pub fn follow(doc: &Entity<Doc>, live: impl Fn(&App) -> Option<Arc<Live>> + 'sta
         let (mut due, mut failed): (Option<Instant>, usize) = (Some(Instant::now()), 0);
         loop {
             cx.background_executor().timer(Duration::from_millis(500)).await;
+            if doc.upgrade().is_none() { return; } // the window is gone
             let Some(live) = cx.update(|cx| live(cx)) else { continue };
             if again.swap(false, Ordering::SeqCst) { (due, failed) = (Some(Instant::now()), 0); }
             if !due.is_some_and(|t| Instant::now() >= t) { continue; }
             due = None;
             let Ok(project) = doc.read_with(cx, |d, _| d.edit.project_id().map(String::from)) else { return };
             let Some(project) = project.filter(|p| share::is_uuid(p)) else { continue };
-            let (client, site) = (live.client.clone(), Site::from_env());
-            let rooms = live.handle.spawn(async move { share::rooms(&client, &site, &project).await }).await;
+            let (client, site, asked) = (live.client.clone(), Site::from_env(), project.clone());
+            let rooms = live.handle.spawn(async move { share::rooms(&client, &site, &asked).await }).await;
             let Ok(Some(rooms)) = rooms else {
                 // Not online, or the look failed: look again later (an answer of "local" costs one call a minute).
                 due = RETRY.get(failed).map(|s| Instant::now() + Duration::from_secs(*s));
@@ -86,6 +87,8 @@ pub fn follow(doc: &Entity<Doc>, live: impl Fn(&App) -> Option<Arc<Live>> + 'sta
                 continue;
             };
             let Some(entity) = doc.upgrade() else { return };
+            // The window may have moved to another project (a clean copy) while it asked: ask again for that one.
+            if cx.update(|cx| entity.read(cx).edit.project_id() != Some(project.as_str())) { due = Some(Instant::now()); continue; }
             let joined = cx.update(|cx| join(&entity, rooms, &live, cx));
             drop(entity);
             run(doc.clone(), joined, cx, &say).await;

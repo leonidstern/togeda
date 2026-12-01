@@ -60,6 +60,11 @@ pub struct Staged {
     own: bool,
 }
 
+impl Staged {
+    /// Throws the copy away (it never took the project's place).
+    pub fn discard(self) { let _ = std::fs::remove_dir_all(&self.stage); }
+}
+
 /// Whether `file` sits in a project folder named like it (a file opened from anywhere else, such as the Desktop, is
 /// not: that folder must never be renamed).
 fn own_folder(file: &Path) -> bool {

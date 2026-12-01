@@ -26,7 +26,7 @@ impl Shell {
         }).detach();
         let focus = match v.read(cx).name_field() { Some(f) => f.read(cx).focus_handle(cx), None => v.read(cx).focus_handle().clone() };
         window.focus(&focus, cx);
-        self.sheet = Some(v.into());
+        self.set_sheet(v.into(), cx);
         cx.notify();
     }
 
