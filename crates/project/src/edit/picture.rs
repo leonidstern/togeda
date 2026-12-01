@@ -26,6 +26,7 @@ impl Editor {
     }
     /// model.ts setVideoCode: a code picture's text, written as the smallest edit. Commits.
     pub fn set_video_code(&mut self, id: &str, text: &str) {
+        #[allow(deprecated)]
         let t = self.doc.get_map("pictureCode").get_or_create_container(id, LoroText::new()).unwrap();
         if t.to_string() == text { return; }
         let _ = t.update(text, UpdateOptions::default());

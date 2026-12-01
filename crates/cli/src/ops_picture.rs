@@ -148,7 +148,7 @@ pub fn picture(rest: &[String], agent: &str, as_json: bool, dry: bool) -> Result
     let mut targs = vec![file.to_string_lossy().to_string()];
     if let Some(f) = a.str("frames") { targs.extend(["--frames".into(), resolve(&f).to_string_lossy().to_string()]); }
     let raw = run_picture(&exe, &targs);
-    let v: Value = serde_json::from_str(raw.trim()).unwrap_or_else(|_| if raw.trim().is_empty() { serde_json::json!({}) } else { serde_json::json!({}) });
+    let v: Value = serde_json::from_str(raw.trim()).unwrap_or_else(|_| serde_json::json!({}));
     if let Some(e) = v.get("error").filter(|e| !e.is_null() && *e != "") { bail!("{base}: {}", e.as_str().map_or_else(|| e.to_string(), str::to_string)); }
     let f = |k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(f64::NAN);
     let rate = nearest_rate(f("fps"), false);

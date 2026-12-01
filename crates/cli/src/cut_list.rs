@@ -146,7 +146,7 @@ fn base(x: &Map<String, Value>) -> R<Vec<(&'static str, Option<J>)>> {
                 let prop = one_of(o, "prop", &KEY_PROPS)?;
                 let by_ok = o.get("by").and_then(Value::as_str).filter(|b| (1..=24).contains(&b.len()) && b.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'));
                 need(prop.is_some() && by_ok.is_some() && o.get("amount").and_then(fin).is_some(), "a follow has prop, by (an envelope's name) and amount")?;
-                out.push(clean(vec![("prop", Some(s(&prop.unwrap()))), ("by", Some(s(by_ok.unwrap()))), ("amount", jo(o.get("amount").and_then(fin)))]));
+                out.push(clean(vec![("prop", Some(s(prop.unwrap()))), ("by", Some(s(by_ok.unwrap()))), ("amount", jo(o.get("amount").and_then(fin)))]));
             }
             Some(out)
         }
@@ -777,7 +777,7 @@ pub fn read_code(name: &str, text: &str) -> Result<CodeInfo, String> {
     let (mut w, mut h) = (0.0f64, 0.0f64);
     if let Some(sz) = get("size") {
         let t = sz.as_str();
-        let (a, b) = t.split_once(|c| c == 'x' || c == '×').map_or((t, ""), |(a, b)| (a, b));
+        let (a, b) = t.split_once(['x', '×']).map_or((t, ""), |(a, b)| (a, b));
         let (a, b) = (a.trim(), b.trim());
         if !a.is_empty() && !b.is_empty() && a.bytes().all(|c| c.is_ascii_digit()) && b.bytes().all(|c| c.is_ascii_digit()) { w = crate::util::js_number(a); h = crate::util::js_number(b); }
     }

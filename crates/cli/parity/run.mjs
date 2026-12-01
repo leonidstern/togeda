@@ -57,6 +57,7 @@ function norm(text, dirs) {
   const ids = new Map();
   let t = text;
   for (const d of dirs) t = t.split(d).join("<DIR>");
+  t = t.replace(/ kept \(\d+\.\d s\)/g, " kept (<t> s)");
   t = t.replace(ID, (m, a, b, c, d, e, f) => {
     const id = a ?? b ?? c ?? d ?? e ?? f;
     if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`);
@@ -941,6 +942,32 @@ const script = [
       S("picture", to("{A}/page.html", "--to", "{P}", "--attach", "--json"), { write: true }),
       S("picture", to("{A}/list.cut", "--to", "{P}", "--attach"), { write: true }),
       S("picture", to("{A}/anim2.svg", "--to", "{P}", "--attach"), { write: true }),
+    ];
+  })(),
+  // video (crates/cli/src/ops_video.rs): a cut list in {P}'s Picture/, drawn and measured by the stand-in togeda-picture
+  ...(() => {
+    const pic = { TOGEDA_PICTURE: PICTURE };
+    const foot = (s) => {
+      const d = join(s.dir, "Picture"); mkdirSync(d, { recursive: true });
+      writeFileSync(join(audio, "vlist.cut"), JSON.stringify({ w: 1280, h: 720, fps: 24, shots: [{ src: "a.mov", in: 0, out: 4 }, { src: "b.mov", in: 1, out: 3, xf: 0.5 }], layers: [{ kind: "text", text: "Hello", from: 1, to: 5, fade: 0.2 }] }));
+      writeFileSync(join(d, "a.mov"), JSON.stringify({ w: 1920, h: 1080, fps: 25, dur: 6, cuts: [2, 4], bright: [0.2, 0.5, 0.7], move: [0.01, 0.06, 0.002] }));
+      writeFileSync(join(d, "b.mov"), JSON.stringify({ w: 1280, h: 720, fps: 24, dur: 5, cuts: [], bright: [0.4] }));
+      writeFileSync(join(d, "c.mov"), JSON.stringify({ w: 1280, h: 720, fps: 24, dur: 9, cuts: [1.5, 3.25, 7], bright: [0.01, 0.5, 0.3, 0.9] }));
+    };
+    const v = (args, o = {}) => S("video", ["video", "{P}", ...args], { env: pic, ...o });
+    const w = (args, o = {}) => v(args, { write: true, ...o });
+    return [
+      v(["show"], { prep: foot }), v(["schema"]), v(["nosuch"]), w(["add", "a.mov"]), w(["file", "{A}/vlist.cut"]), v(["show"]), v(["show", "--json"]), v([]),
+      w(["add", "c.mov", "--in", "1", "--out", "3", "--at", "5", "--xf", "0.25"]), w(["add", "c.mov", "--fit", "--zoom", "1,1.2", "--speed", "2"]), w(["add", "nosuch.mov"]), w(["add", "c.mov", "--dry-run"], { dry: true }),
+      w(["set", "shot", "1", "out=3.5"]), w(["set", "layer", "1", "text=Hi there", "size=80"]), w(["set", "shot", "9", "out=1"]), w(["remove", "shot", "4"]),
+      w(["layer", "text", "text=Bye", "from=2", "to=4", "size=64"]), w(["layer", "box", "from=0", "to=3", "x=10", "y=10", "w=200", "h=80", "color=#112233"]), w(["title", "Hello world", "--from", "1", "--to", "3"]),
+      w(["title", "Letters", "--from", "4", "--to", "6", "by=letter"]), w(["key", "1", "t=1", "opacity=0", "ease=out"]), w(["key", "1", "t=2", "opacity=1"]), w(["key", "9", "t=1", "x=1"]),
+      w(["move", "layer", "3", "1"]), w(["move", "shot", "2", "1"]), w(["remove", "layer", "3"]),
+      v(["grid"]), v(["grid", "1", "5", "--by", "beat"]), w(["snap"]), w(["snap", "--to", "beat", "--what", "all", "--max", "0.4"]), w(["fit", "1", "2", "5"]), w(["fit", "1", "2", "5", "--stretch"]),
+      w(["follow", "1", "opacity", "loudness", "0.5", "--mix", "{A}/kick.wav"]), w(["env", "--mix", "{A}/snare.wav"]), v(["spot", "1", "100,100"]), v(["spot", "2.5", "10,10,50,50"]),
+      v(["diff"]), v(["describe", "1"]), v(["describe", "2.5"]), v(["check"]), v(["check", "--mix", "{A}/kick.wav"]),
+      v(["frames", "--at", "1,2", "--out", "{R}/vf"]), v(["sheet", "--every", "2", "--out", "{R}/vs.jpg"]), v(["sheet", "--at", "1,3", "--cols", "2", "--out", "{R}/vs2.jpg"]), v(["strip", "0", "4", "--out", "{R}/vst.jpg"]),
+      v(["shots"]), v(["shots", "a.mov", "--min", "0.5"]), v(["shots", "a.mov"]), v(["proxies"]), v(["export", "{R}/o.mov"]), v(["export", "{R}/o.mov", "--codec", "prores"]),
     ];
   })(),
   // a write while the window has the project open is handed to it (.togeda-inbox/<id>.togeda), which writes the file

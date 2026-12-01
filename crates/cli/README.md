@@ -54,7 +54,7 @@ Writes behave as in `togeda.ts`:
 - `comments --frames <dir>` (src/frames.rs, macOS): each pinned frame from AVFoundation (crates/video `AvSource`),
   scaled to at most 1280 px, the pin drawn in Rust (`togeda_video::pin`, the marks togeda-picture `--pin` draws) and
   written as a JPEG by ImageIO. `comments` also lists each pin's `spot` (frame, videoSeconds, timecode, x, y, w, h,
-  box) and names its timecode in `piece`; a cut list's `under` isn't read (cut lists aren't ported). Rotated phone
+  box) and names its timecode in `piece`; a cut list's `under` isn't read (`video spot` says what is under a point; `comments` doesn't list it yet). Rotated phone
   video comes out unrotated (the source ignores `preferredTransform`).
 - tests/mac_ports.rs: `split --hits` with a stand-in togeda-render (`TOGEDA_RENDER_REAL=<path>` also runs a real one),
   `comments --frames` on a movie ffmpeg makes (macOS with ffmpeg; skipped otherwise).
@@ -111,6 +111,15 @@ Here the native tools are stand-ins (`parity/fake-render.sh`): steps reach toged
 plug-in host only through `RENDER`, `PICTURE` and `HOST` in run.mjs. The manual workflow **CLI parity on a Mac**
 (`.github/workflows/cli-parity-mac.yml`, on the Mac Studio runner) builds the real tools and runs the same steps with
 `TOGEDA_PARITY_RENDER`, `TOGEDA_PARITY_PICTURE` and `TOGEDA_PARITY_HOST` set to them.
+
+## Picture and video
+
+- `picture` (src/ops_picture.rs): code pictures (.svg, .html, .cut: numbers read from the text, kept in `pictureCode`)
+  and video files (the info comes from `togeda-picture <video>`, `--frames`, `--to`, `--attach`, `--markers`).
+  `video` (src/ops_video.rs, src/cut_list.rs: cutList.ts and codeInfo.ts): every subcommand of cut.ts. Drawing and
+  measuring go to `togeda-picture` (`TOGEDA_PICTURE`, else build-bridge/, build/): a Mac tool, so parity runs against
+  `parity/fake-picture.sh`, whose "videos" are small JSON files. Known gap: V8's wording of a `JSON.parse` error
+  (an invalid .cut file says serde's words here).
 
 ## Not yet ported
 
