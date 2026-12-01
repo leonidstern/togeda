@@ -139,8 +139,8 @@ Tempo Track** in the track's own menu.
 Every change is shared with everyone and undoes in one step.
 Tracks set to **Bars** (below) follow the tempo: their clips stay on their
 bars, and warped clips speed up and slow down with it. Tracks set to **Time**,
-spotted clips and locked sections stay where they are heard. Exports,
-DAWproject files and the comment markers' MIDI file carry the whole tempo
+spotted clips and locked sections stay where they are heard. Exports
+and the comment markers' MIDI file carry the whole tempo
 map. A DAWproject file opened into an empty project brings its tempo and
 signature changes along.
 
@@ -217,8 +217,6 @@ signature changes along.
 - **Normalize…**, under **Process** in the right-click menu, sets clip gain
   so each selected clip peaks at the level you type (−1 dBFS to start with).
   Or so the loudest of them does, and the others keep their balance. The audio file doesn't change.
-- **Quantize Clip Starts to Grid** moves the selected clips' starts to the
-  nearest grid line (the nearest beat with Snap off).
 - **Trim to the next clip**: the **Trim** submenu has **Trim End to Next
   Clip** and **Trim Start to Previous Clip**, which make the selected clips
   meet their neighbor on the track, as far as their audio reaches.
@@ -323,11 +321,6 @@ The edit keys on a range:
   clips in the range.
 - **L** loops it, **Z** zooms to it, and **Export** can export just it
   (**Range: Selection**).
-- **Remove Gaps…** shrinks the silences on the range's tracks, the selected
-  tracks, or the whole project. It's also on empty space without a range.
-  Where nothing plays for longer than the first time you type (1 s to start
-  with), the gap shrinks to the second (0.3 s). On every track, the sections
-  and automation move too. Otherwise only those tracks' clips move.
 
 ### Deleting or adding time in the whole project
 
@@ -484,28 +477,14 @@ without moving anything, so you can move or delete the pieces yourself.
 
 ![Quantize Audio with a hit added by hand](images/quantize-hits.png)
 
-### Find Loop
+### Find a loop
 
-**The best loop in a long take, in one click.** Right-click a clip and choose
-**Find Loop…** (also in the Clip menu). Togeda reads the take's beats and
-lists its cleanest 1 to 16 bar loops, best first. Each says where it starts,
-its length and tempo, and what is wrong at its seam, if anything: a tail cut
-off at the end, a jump in level or tone, a click, or bars that drift.
-
-To make a loop:
-
-1. Pick a loop in the list. **Listen** loops it on the timeline, so you hear
-   the seam.
-2. Set how many times it plays.
-3. Click **Make Loop**.
-
-The loop goes on its own track, warped to exactly its bars at the project's
-tempo, and repeats end to end. Each repeat crossfades in from the audio just
-before the loop, so the seam doesn't click. **Ring Over Seams** lets the take
-play on past each seam into the repeat instead, for a loop whose last chord
-rings. One Cmd+Z takes it all away.
-
-![Find Loop](images/find-loop.png)
+**Ask for the loop, get it on its own track.** To find the best loop in a long
+take, right-click the clip, choose **Ask Agent…** and type what you want, for
+example "a clean 4 bar loop from this take". Claude ranks the take's loops by
+how cleanly they repeat, puts the best on its own track warped to its bars,
+and repeats it. Its edit comes with **Before**, **After** and **Revert** in the
+Chat, like any agent edit.
 
 ## Clip gain
 
@@ -528,7 +507,7 @@ example.
 
 A clip with points shows its line on the timeline too, and its waveform
 follows it. The points stay on the same sound when you trim, split or copy the
-clip. **Save to Computer…** and DAWproject exports include the line.
+clip. **Save to Computer…** includes the line.
 
 ## Tracks
 
@@ -921,12 +900,13 @@ live and in every export; start anywhere and it gets each lane's value
 there first, as Pro Tools and Logic chase controllers. A track without an
 instrument ignores them.
 
-**Notes that change as the loop plays.** Select notes and open **Notes** in
-the clip's panel. **Repeats** plays each note 2 to 16 times inside its own
-length (a hi-hat roll from one note), with **Curve** to speed them up or slow
-them down. **Plays** picks the loop passes a note plays on: every pass, the
-first only, all but the first, or every second, third or fourth (Bitwig's
-Occurrence and Recurrence). The roll draws repeats as ticks inside the note.
+**Notes that change as the loop plays.** Ask Claude for them (**Ask
+Agent…** on the notes): a note can repeat 2 to 16 times inside its own
+length (a hi-hat roll from one note), speeding up or slowing down, and play
+only on some passes of the loop: the first only, all but the first, or every
+second, third or fourth (Bitwig's Occurrence and Recurrence). The roll draws
+repeats as ticks inside the note, and a note on some passes only with a
+dashed top edge.
 
 **Stay in key.** Once the project has a scale, notes you add, paint or drag
 land on its nearest note (Snap to Key). Hold **Cmd** to place one off the

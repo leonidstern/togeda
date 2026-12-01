@@ -12,6 +12,7 @@
 
 import { api, ApiError } from "./account";
 import { createdReply } from "./replies";
+import { appState } from "./appState";
 
 /**
  * `online`: the person chose to share it, so it goes up as soon as the network lets it.
@@ -43,13 +44,13 @@ let memory: LocalProject[] | null = null;
 export function localProjects(): LocalProject[] {
   if (memory) return memory;
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? "[]") as unknown;
+    const v = JSON.parse(appState.getItem(KEY) ?? "[]") as unknown;
     return Array.isArray(v) ? v.filter((p): p is LocalProject => typeof p?.id === "string" && typeof p?.name === "string") : [];
   } catch { return []; }
 }
 
 function save(list: LocalProject[]): void {
-  try { localStorage.setItem(KEY, JSON.stringify(list)); memory = null; } catch { memory = list; /* storage refused: this page still knows the project */ }
+  try { appState.setItem(KEY, JSON.stringify(list)); memory = null; } catch { memory = list; /* storage refused: this page still knows the project */ }
   window.dispatchEvent(new Event("togeda:projects"));
 }
 

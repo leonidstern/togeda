@@ -11,7 +11,7 @@ export type Features = { mfccMean: number[]; mfccStd: number[]; chroma: number[]
   onsetsPerSecond: number; onsetLow: number; onsetMid: number; onsetHigh: number; rmsDb: number; crestDb: number; flatness: number; lowSidePercent: number; duckDb: number; seconds: number };
 export type By = "all" | "timbre" | "rhythm" | "harmony";
 // A new fingerprint (more fields, another measure) is a new file: the old one is read again from scratch.
-const DIR = join(homedir(), ".togeda", "similar"), CACHE = join(DIR, "features-4.json");
+const DIR = join(homedir(), ".togeda", "similar"), CACHE = join(DIR, "features-5.json");
 type Cache = Record<string, { size: number; mtime: number; f: Features | null }>;
 let cache: Cache | null = null;
 const load = (): Cache => (cache ??= existsSync(CACHE) ? (JSON.parse(readFileSync(CACHE, "utf8")) as Cache) : {});

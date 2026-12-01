@@ -14,8 +14,9 @@ import { codeIn } from "./links";
 import { checked, linkOpenReply, meReply } from "./replies";
 import { needReload } from "./update";
 import { pathTemplate, trace } from "./traced";
-import { inApp, signInSheet } from "./app";
+import { WEB_ORIGIN, inApp, inWinApp, signInOnWeb, signInSheet } from "./app";
 import { isLocalProject, localProjects } from "./localProjects";
+import { appState } from "./appState";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -26,14 +27,25 @@ export function supabase(): SupabaseClient | null {
   if (!SUPABASE_URL || !SUPABASE_KEY) return null;
   // The Togeda window signs in with a code it trades for the session (PKCE): the
   // sign-in sheet hands back only the address it ended on (./app.ts).
-  client ??= createClient(SUPABASE_URL, SUPABASE_KEY, inApp ? { auth: { flowType: "pkce" } } : undefined);
+  // Its session is kept by the app there (./appState.ts), so the native editor is signed in too.
+  client ??= createClient(SUPABASE_URL, SUPABASE_KEY, inApp ? { auth: { flowType: "pkce", storage: appState } } : undefined);
   return client;
 }
 
 const params = new URLSearchParams(location.search);
 
-function store(kind: "session" | "local"): Storage | null {
-  try { return kind === "session" ? sessionStorage : localStorage; } catch { return null; }
+function store(kind: "session" | "local"): Pick<Storage, "getItem" | "setItem" | "removeItem"> | null {
+  try { return kind === "session" ? sessionStorage : appState; } catch { return null; }
+}
+
+/** Where Supabase keeps the signed-in session (its own key), or null without Supabase. */
+export function sessionKey(): string | null {
+  return SUPABASE_URL ? `sb-${new URL(SUPABASE_URL).hostname.split(".")[0]}-auth-token` : null;
+}
+/** A session is kept here (signed in once, maybe expired). */
+export function keptSession(): boolean {
+  const k = sessionKey();
+  try { return !!k && store("local")?.getItem(k) != null; } catch { return false; }
 }
 
 /** Dev sign-in name, from ?dev_user= or earlier in this tab. */
@@ -73,7 +85,7 @@ let meId: Promise<string | null> | null = null;
 const ME_KEY = "togeda.me";
 /** The id `myUserId` last found, at once and offline too (null once signed out). */
 export function knownUserId(): string | null {
-  try { return localStorage.getItem(ME_KEY); } catch { return null; }
+  try { return appState.getItem(ME_KEY); } catch { return null; }
 }
 /**
  * The signed-in person's id as the relay and api know it (`GET /v1/me`), or
@@ -84,7 +96,7 @@ export function myUserId(): Promise<string | null> {
   meId ??= signedIn().then((yes) => (yes ? api("/v1/me", { schema: meReply }).then((r) => r.id) : null)).catch(() => null)
     .then((id) => {
       if (!id) meId = null;
-      else try { localStorage.setItem(ME_KEY, id); } catch { /* storage blocked */ }
+      else try { appState.setItem(ME_KEY, id); } catch { /* storage blocked */ }
       return id;
     });
   return meId;
@@ -117,7 +129,7 @@ export function knownDisplayName(): string | null {
   if (dev) return dev;
   if (!SUPABASE_URL) return "Guest";
   try {
-    const kept = JSON.parse(store("local")?.getItem(`sb-${new URL(SUPABASE_URL).hostname.split(".")[0]}-auth-token`) ?? "null") as { user?: NamedUser } | null;
+    const kept = JSON.parse(store("local")?.getItem(sessionKey() ?? "") ?? "null") as { user?: NamedUser } | null;
     return kept?.user ? nameOf(kept.user) : null;
   } catch { return null; }
 }
@@ -134,8 +146,19 @@ export async function signInWithGoogle(stay = false): Promise<string | null> {
   return error?.message ?? null;
 }
 
-/** In the Togeda window: Apple's sign-in sheet, then the code for a session, then the same page again. */
+/**
+ * In the Togeda window. On a Mac, sign-in is on the web: the app opens it in the person's browser and keeps the
+ * session it gets back (./app.ts signInOnWeb). On Windows, the browser hands back the code and this page trades it.
+ * Then the same page again.
+ */
 async function signInInApp(sb: SupabaseClient, stay: boolean): Promise<string | null> {
+  if (!inWinApp) {
+    const r = await signInOnWeb(SUPABASE_URL ?? "", SUPABASE_KEY ?? "", `${WEB_ORIGIN}/signed-in`);
+    if (r === "canceled") return null;
+    if (r) return r;
+    if (!stay) location.reload();
+    return null;
+  }
   const { data, error } = await sb.auth.signInWithOAuth({
     provider: "google", options: { redirectTo: "togeda://auth", skipBrowserRedirect: true },
   });
@@ -154,7 +177,7 @@ async function signInInApp(sb: SupabaseClient, stay: boolean): Promise<string | 
 export async function signOut(): Promise<void> {
   store("session")?.removeItem("dev_user");
   meId = null;
-  try { localStorage.removeItem(ME_KEY); } catch { /* storage blocked */ }
+  try { appState.removeItem(ME_KEY); } catch { /* storage blocked */ }
   await supabase()?.auth.signOut();
 }
 

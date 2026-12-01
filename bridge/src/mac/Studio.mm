@@ -1,13 +1,12 @@
 #import "Studio.h"
 #import "TestControl.h"
 
-#import <AuthenticationServices/AuthenticationServices.h>
 #import <WebKit/WebKit.h>
 
 #import "AppBasics.h"
 
 // What the page may ask (web/src/app.ts): signIn, open, hello, checkUpdates,
-// installUpdate. Songs in a folder go through Bridge's own socket instead
+// installUpdate, appStateSet, appStateMerge, keptGet, keptPut, keptList. Songs in a folder go through Bridge's own socket instead
 // (core/SongFolders.h, web/src/arrange/songFolder.ts). Answers go back through window.togedaApp.reply, events
 // through window.togedaApp.event.
 
@@ -122,7 +121,7 @@ bool outsideScheme(NSURL* u) {
 @end
 
 @interface TBStudio () <WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate,
-                        NSWindowDelegate, ASWebAuthenticationPresentationContextProviding>
+                        NSWindowDelegate>
 @end
 
 @implementation TBStudio {
@@ -137,7 +136,6 @@ bool outsideScheme(NSURL* u) {
     NSMutableArray<NSDictionary*>* _closed;  // {url, name, project}, newest last
     NSArray<NSString*>* _pendingOpen;        // Open in Togeda before the window was made: address, project
     dispatch_source_t _pressure;       // macOS running low on memory: tabs behind fall asleep
-    ASWebAuthenticationSession* _auth;
     BOOL _closing;
     BOOL _pageTabs;                    // the page draws the tab row (an older web build doesn't)
 }
@@ -300,6 +298,7 @@ bool outsideScheme(NSURL* u) {
                                                   injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                                forMainFrameOnly:YES]];
     }
+    [self addStateScript:ucc];
     if (gStudioTest.bridgePort && gStudioTest.bridgePort != 47800)
         [ucc addUserScript:[[WKUserScript alloc] initWithSource:[NSString stringWithFormat:@"window.__togedaBridgePort=%d", gStudioTest.bridgePort]
                                                   injectionTime:WKUserScriptInjectionTimeAtDocumentStart
@@ -311,6 +310,33 @@ bool outsideScheme(NSURL* u) {
                                                forMainFrameOnly:YES]];
     for (NSString* src in gStudioTest.scripts)
         [ucc addUserScript:[[WKUserScript alloc] initWithSource:src injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+}
+
+// The app's state (core/AppState.h) as the page starts, before any of its code: it reads it where it read
+// localStorage (web/src/appState.ts). Made again before each load of the page, so a reload sees what changed.
+static NSString* const kStatePrefix = @"window.togedaAppState=";
+- (void)addStateScript:(WKUserContentController*)ucc {
+    NSString* state = [_host studioAppState];
+    if (!state) return;
+    [ucc addUserScript:[[WKUserScript alloc] initWithSource:[kStatePrefix stringByAppendingFormat:@"%@;", state]
+                                              injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                           forMainFrameOnly:YES]];
+}
+- (void)freshState:(WKWebView*)w {
+    WKUserContentController* ucc = w.configuration.userContentController;
+    NSArray* keep = [ucc.userScripts filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id x, NSDictionary*) {
+                                       return ![((WKUserScript*)x).source hasPrefix:kStatePrefix];
+                                     }]];
+    [ucc removeAllUserScripts];
+    for (WKUserScript* u in keep) [ucc addUserScript:u];
+    [self addStateScript:ucc];
+}
+
+- (void)appStateChanged:(NSString*)key value:(NSString*)value except:(WKWebView*)except {
+    NSDictionary* e = @{@"t" : @"appState", @"key" : key ?: @"", @"value" : value ?: NSNull.null};
+    for (WKWebView* w in self.pages)
+        if (w != except)
+            [w evaluateJavaScript:[NSString stringWithFormat:@"window.togedaApp&&window.togedaApp.event(%@)", json(e)] completionHandler:nil];
 }
 
 - (void)reloadScripts {
@@ -680,9 +706,17 @@ bool outsideScheme(NSURL* u) {
         // The tab row from the start.
         dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf tabsChanged]; });
     } else if ([t isEqualToString:@"signIn"]) {
-        NSURL* u = [msg[@"url"] isKindOfClass:NSString.class] ? [NSURL URLWithString:msg[@"url"]] : nil;
-        if (!u || ![u.scheme isEqualToString:@"https"]) return [self reply:@{@"id" : rid, @"error" : @"Couldn't start sign-in."} to:from];
-        [self signIn:u replyTo:rid from:from];
+        // Sign-in is on the web (Leo 2026-12-01, pick 1), and the app owns the session (core/SignIn.h): the page
+        // waits for the browser to come back, then reads the session from the app's state like its own.
+        NSMutableDictionary* site = [NSMutableDictionary new];
+        for (NSString* k in @[ @"supabase", @"key", @"landing" ])
+            if ([msg[k] isKindOfClass:NSString.class]) site[k] = msg[k];
+        [_host studioSignIn:site
+                       done:^(NSString* error) {
+                         TBStudio* s = weakSelf;
+                         if (!s || ![s.pages containsObject:from]) return;
+                         [s reply:error.length ? @{@"id" : rid, @"error" : error} : @{@"id" : rid, @"ok" : @YES} to:from];
+                       }];
     } else if ([t isEqualToString:@"open"]) {
         NSURL* u = [msg[@"url"] isKindOfClass:NSString.class] ? [NSURL URLWithString:msg[@"url"]] : nil;
         if (u && outsideScheme(u)) [NSWorkspace.sharedWorkspace openURL:u];
@@ -702,6 +736,33 @@ bool outsideScheme(NSURL* u) {
         NSString* act = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
         if ([act isEqualToString:@"Minimize"]) [_window performMiniaturize:nil];
         else if (![act isEqualToString:@"None"]) [_window performZoom:nil];
+    } else if ([t isEqualToString:@"appStateSet"]) {
+        // Any tab may: a project list or a setting changed in a tab behind is still the person's.
+        NSString* key = [msg[@"key"] isKindOfClass:NSString.class] ? msg[@"key"] : nil;
+        NSString* value = [msg[@"value"] isKindOfClass:NSString.class] ? msg[@"value"] : nil;
+        if (!key) return;
+        [_host studioAppStateSet:key value:value];
+        [self appStateChanged:key value:value except:from];
+    } else if ([t isEqualToString:@"appStateMerge"]) {
+        if (![msg[@"values"] isKindOfClass:NSDictionary.class]) return;
+        NSMutableDictionary<NSString*, NSString*>* values = [NSMutableDictionary new];
+        [(NSDictionary*)msg[@"values"] enumerateKeysAndObjectsUsingBlock:^(id k, id v, BOOL*) {
+          if ([k isKindOfClass:NSString.class] && [v isKindOfClass:NSString.class]) values[k] = v;
+        }];
+        [_host studioAppStateMerge:values];
+        [self reply:@{@"id" : rid} to:from];
+    } else if ([t isEqualToString:@"keptGet"]) {
+        // The page's offline store (web/src/kept.ts, core/KeptStore.h): any tab, answered at once.
+        NSString* key = [msg[@"key"] isKindOfClass:NSString.class] ? msg[@"key"] : @"";
+        NSString* value = [_host studioKeptGet:key];
+        [self reply:value ? @{@"id" : rid, @"value" : value} : @{@"id" : rid} to:from];
+    } else if ([t isEqualToString:@"keptPut"]) {
+        NSString* key = [msg[@"key"] isKindOfClass:NSString.class] ? msg[@"key"] : @"";
+        NSString* value = [msg[@"value"] isKindOfClass:NSString.class] ? msg[@"value"] : nil;
+        [self reply:@{@"id" : rid, @"ok" : @([_host studioKeptPut:key value:value])} to:from];
+    } else if ([t isEqualToString:@"keptList"]) {
+        NSString* prefix = [msg[@"prefix"] isKindOfClass:NSString.class] ? msg[@"prefix"] : @"";
+        [self reply:@{@"id" : rid, @"items" : [_host studioKeptList:prefix]} to:from];
     } else if ([t isEqualToString:@"checkUpdates"]) {
         [_host studioCheckForUpdates];
     } else if ([t isEqualToString:@"installUpdate"]) {
@@ -714,37 +775,6 @@ bool outsideScheme(NSURL* u) {
                   : [NSString stringWithFormat:@"%@://%@", o.protocol, o.host];
 }
 
-// Google refuses sign-in inside app web views, so Apple's sign-in sheet does
-// it (with Safari's Google sign-in) and hands back the togeda://auth address.
-- (void)signIn:(NSURL*)url replyTo:(NSNumber*)rid from:(WKWebView*)from {
-    [_auth cancel];
-    __weak TBStudio* weakSelf = self;
-    _auth = [[ASWebAuthenticationSession alloc]
-              initWithURL:url
-        callbackURLScheme:@"togeda"
-        completionHandler:^(NSURL* back, NSError* error) {
-          dispatch_async(dispatch_get_main_queue(), ^{
-            TBStudio* s = weakSelf;
-            if (!s) return;
-            s->_auth = nil;
-            if (back) return [s reply:@{@"id" : rid, @"url" : back.absoluteString} to:from];
-            const bool canceled = [error.domain isEqualToString:ASWebAuthenticationSessionErrorDomain] &&
-                                  error.code == ASWebAuthenticationSessionErrorCodeCanceledLogin;
-            [s reply:@{@"id" : rid, @"error" : canceled ? @"canceled" : (error.localizedDescription ?: @"Sign-in didn't finish.")} to:from];
-          });
-        }];
-    _auth.presentationContextProvider = self;
-    _auth.prefersEphemeralWebBrowserSession = NO;
-    if (![_auth start]) {
-        _auth = nil;
-        [self reply:@{@"id" : rid, @"error" : @"Couldn't open the sign-in sheet."} to:from];
-    }
-}
-
-- (ASPresentationAnchor)presentationAnchorForWebAuthenticationSession:(ASWebAuthenticationSession*)session {
-    return _window;
-}
-
 // ---------- Navigation: our page stays, other sites open in the browser ----------
 
 - (void)webView:(WKWebView*)w
@@ -753,6 +783,7 @@ bool outsideScheme(NSURL* u) {
     if (a.shouldPerformDownload) return decide(WKNavigationActionPolicyDownload);
     NSURL* u = a.request.URL;
     const bool ours = [[NSString stringWithFormat:@"%@://%@:%@", u.scheme, u.host, u.port] isEqualToString:self.origin];
+    if (a.targetFrame.isMainFrame && ours) [self freshState:w];  // this load starts from the app's state as it is now
     if (!a.targetFrame.isMainFrame || ours || [u.scheme isEqualToString:@"about"] || [u.scheme isEqualToString:@"blob"] ||
         [u.scheme isEqualToString:@"data"])
         return decide(WKNavigationActionPolicyAllow);
@@ -1004,8 +1035,6 @@ bool outsideScheme(NSURL* u) {
 - (void)windowWillClose:(NSNotification*)n {
     // Nothing plays on with the window gone: the pages and their engines go with it. The tabs are kept for the
     // window's next opening (none when the last tab was closed).
-    [_auth cancel];
-    _auth = nil;
     [self tabsChanged];
     for (TBTab* t in _tabs) {
         [self drop:t.web];

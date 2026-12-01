@@ -13,6 +13,10 @@
 //!        gpui-timeline --check <project> [--app-data DIR] [--seconds N]   (no window: connect, play, print)
 //!        gpui-timeline --bench <file.togeda | synthetic:100x50> [--media DIR]
 mod bench;
+#[cfg(feature = "native")]
+mod native;
+#[cfg(feature = "native")]
+mod native_menus;
 mod draw;
 mod rss;
 
@@ -43,6 +47,20 @@ use std::{
 pub static LAUNCH: OnceLock<Instant> = OnceLock::new();
 
 pub const TOOLBAR_H: f32 = theme::H_TOOLBAR; // --spacing-toolbar
+/// The Mac's window buttons in the toolbar: their left edge, and the toolbar's left padding that keeps them clear
+/// (three 14 px buttons 20 px apart, then the toolbar's own gap), as the web window's `html.in-app`.
+const CHROME_X: f32 = 18.0; // ds-ok: AppKit window buttons
+const CHROME_W: f32 = 86.0; // ds-ok: AppKit window buttons
+
+/// A Mac title bar's behavior on a bar of ours: its empty space moves the window, and a double-click does what System
+/// Settings says (zoom or minimize). A press moves it only once the pointer moves, so buttons on it still click.
+fn title_bar(d: gpui::Stateful<gpui::Div>, pressed: &Rc<Cell<bool>>) -> gpui::Stateful<gpui::Div> {
+    let (down, up, moved) = (pressed.clone(), pressed.clone(), pressed.clone());
+    d.on_mouse_down(MouseButton::Left, move |_, _, _| down.set(true))
+        .on_mouse_up(MouseButton::Left, move |_, _, _| up.set(false))
+        .on_mouse_move(move |_, window, _| if moved.replace(false) { window.start_window_move() })
+        .on_click(|ev, window, _| if ev.click_count() == 2 { window.titlebar_double_click() })
+}
 pub const RULER_H: f32 = theme::H_RULER; // --spacing-ruler: as tall as the bars level with it
 pub const TRACK_H: f32 = theme::H_TRACK; // --spacing-track
 pub const HEADER_W: f32 = theme::W_HEADER; // the web's track headers
@@ -143,6 +161,10 @@ struct Shared {
 }
 
 struct Timeline {
+    /// A press on the toolbar's empty space, until the pointer moves (then the window moves) or lets go.
+    chrome_move: Rc<Cell<bool>>,
+    /// Inside the window's columns (the sidebar's top holds the window buttons), not alone in the window.
+    in_shell: bool,
     data: Arc<Data>,
     shared: Arc<Shared>,
     focus: FocusHandle,
@@ -784,9 +806,12 @@ impl Render for Timeline {
                     .items_center()
                     .gap(theme::sp(4.))
                     .px(theme::sp(3.))
+                    .when(!self.in_shell && !window.is_fullscreen(), |d| d.pl(px(CHROME_W))) // alone: the window buttons' room
                     .bg(theme::c(theme::FILL_2))
                     .border_b_1()
                     .border_color(theme::c(theme::EDGE))
+                    .id("toolbar")
+                    .map(|d| title_bar(d, &self.chrome_move))
                     // The toolbar never grows past its column (its controls stayed over the side panel's tabs):
                     // the name and info give way first, the position and the launcher controls keep their place.
                     .min_w_0()
@@ -954,6 +979,8 @@ impl Render for Timeline {
 
 /// The window: the timeline alone for a made-up project, else the panels around it.
 struct Shell {
+    /// A press on the sidebar's top strip (title_bar).
+    chrome_move: Rc<Cell<bool>>,
     timeline: Entity<Timeline>,
     panels: Option<(Entity<BrowserPanel>, Entity<DevicePanel>, Entity<SidePanel>)>,
     /// The Session View (made the first time Tab shows it) and whether it shows in the timeline's place.
@@ -974,7 +1001,8 @@ impl Shell {
             (browser, devices, side)
         });
         let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
-        Shell { timeline, panels, doc, mix, session: None, in_session: false, roll }
+        timeline.update(cx, |t, _| t.in_shell = true);
+        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll }
     }
     /// Tab: the Session View in the timeline's place, and back.
     fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1041,7 +1069,28 @@ impl Render for Shell {
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
             .flex()
             .bg(theme::c(theme::PAGE))
-            .child(div().w(px(theme::W_BROWSER)).flex_none().h_full().child(browser))
+            .child(
+                // The sidebar runs the window's height, as Finder's and Mail's: its top strip, level with the toolbar,
+                // holds the window buttons and moves the window.
+                div()
+                    .w(px(theme::W_BROWSER))
+                    .flex_none()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("sidebar-top")
+                            .h(px(TOOLBAR_H))
+                            .flex_none()
+                            .bg(theme::c(theme::FILL_2))
+                            .border_b_1()
+                            .border_r_1()
+                            .border_color(theme::c(theme::EDGE))
+                            .map(|d| title_bar(d, &self.chrome_move)),
+                    )
+                    .child(div().flex_1().min_h_0().child(browser)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -1161,6 +1210,8 @@ fn check(path: &str, app_data: &Path, seconds: f64) -> anyhow::Result<()> {
 }
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(feature = "native")]
+    native::run_helper_if_asked();
     LAUNCH.set(Instant::now()).ok();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut spec = "synthetic:100x50".to_string();
@@ -1198,6 +1249,14 @@ fn main() -> anyhow::Result<()> {
             s => spec = s.to_string(),
         }
     }
+    #[cfg(feature = "native")]
+    let native = (!no_app && !bench).then(|| native::start_engine(&app_data, check_only));
+    #[cfg(feature = "native")]
+    if native.is_some() && !check_only && spec == "synthetic:100x50" {
+        if let Some(p) = native::last_project() {
+            spec = p; // state restoration: the project that was open last
+        }
+    }
     if check_only {
         return check(&spec, &app_data, seconds.unwrap_or(1.0));
     }
@@ -1218,25 +1277,56 @@ fn main() -> anyhow::Result<()> {
     );
     let data = Arc::new(data);
     let shared = Arc::new(Shared::default());
+    #[cfg(feature = "native")]
+    let opened_path = opened.as_ref().filter(|_| !bench).map(|o| o.path.clone());
     if let (Some(o), false, false) = (opened, bench, no_app) {
-        start_app(o, data.clone(), shared.clone(), app_data);
+        start_app(o, data.clone(), shared.clone(), app_data.clone());
     } else {
         *shared.status.lock().unwrap() = if bench { String::new() } else { "No app: not connected".into() };
     }
 
-    application().run(move |cx: &mut App| {
+    let app = application();
+    #[cfg(feature = "native")]
+    if let Some(n) = &native {
+        app.on_open_urls(native::open_urls(n));
+    }
+    app.run(move |cx: &mut App| {
+        #[cfg(feature = "native")]
+        if let Some(n) = &native {
+            native::in_app(n, cx);
+            if let Some(p) = &opened_path {
+                native::opened(p, cx); // Open Recent and the next launch's project
+            }
+        }
         if bench {
             gpui::set_trace_enabled(true);
         }
         let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx); // ds-ok: window size
+        #[allow(unused_mut)]
+        let mut window_bounds = WindowBounds::Windowed(bounds);
+        #[cfg(feature = "native")]
+        let places = native.is_some().then(|| app_data.clone());
+        #[cfg(feature = "native")]
+        if let Some(b) = places.as_deref().and_then(native::window_bounds) {
+            window_bounds = b; // where it was on this screen setup
+        }
+        let title = data.project.name.clone(); // the Window menu's and Mission Control's name
         cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(window_bounds),
+                // The toolbar is the title bar (Mac HIG, unified toolbar): the window buttons sit inside it.
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some(title.into()),
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(CHROME_X), px((TOOLBAR_H - 16.0) / 2.0))), // ds-ok: AppKit's 16 px window buttons
+                }),
                 ..Default::default()
             },
             move |window, cx| {
                 kit::init(cx);
                 let doc = doc.map(|d| cx.new(|_| d));
+                #[cfg(feature = "native")]
+                native::set_open(opened_path.clone(), doc.clone(), cx); // the save question and Open know it
                 if let Some(d) = &doc {
                     gpui_timeline::agents::attach(d, cx, |m| eprintln!("agents: {m}"));
                 }
@@ -1272,6 +1362,8 @@ fn main() -> anyhow::Result<()> {
                         drag: None,
                         data,
                         area: Rc::new(Cell::new((0.0, TOOLBAR_H, 0.0, 0.0))),
+                        chrome_move: Rc::default(),
+                        in_shell: false,
                         _subs: subs,
                         mix: {
                             cx.subscribe(&mix, Timeline::on_mix).detach();
@@ -1289,6 +1381,20 @@ fn main() -> anyhow::Result<()> {
                 });
                 let focus = timeline.read(cx).focus.clone();
                 window.focus(&focus, cx);
+                #[cfg(feature = "native")]
+                if let Some(dir) = places {
+                    // GPUI on a Mac opens a window at a content size but reports its frame (title bar included):
+                    // keep the place minus that difference, or it grows by a title bar each launch.
+                    let pad = native::frame_pad(window_bounds, window.window_bounds());
+                    native::save_window_bounds(&dir, window.window_bounds(), pad);
+                    // Keeps the window's place as it moves, resizes or goes full screen.
+                    timeline.update(cx, |_, cx| {
+                        cx.observe_window_bounds(window, move |_, w, _| {
+                            native::save_window_bounds(&dir, w.window_bounds(), pad)
+                        })
+                        .detach()
+                    });
+                }
                 cx.new(|cx| Shell::new(timeline, doc, side, mix, cx))
             },
         )

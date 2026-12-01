@@ -5,6 +5,7 @@
 
 import { devUser, supabase } from "../account";
 import type { FadeShape } from "./model";
+import { appState } from "../appState";
 
 /** Where a crossfade sits on the edit: Pro Tools' pre-splice, centered and post-splice. */
 export type XfPlace = "before" | "center" | "after";
@@ -44,7 +45,7 @@ function validList(v: unknown): FadePreset[] {
 
 /** This browser's presets, known before the account answers. */
 export function localPresets(): FadePreset[] {
-  try { return validList(JSON.parse(localStorage.getItem(STORE) ?? "[]")); } catch { return []; }
+  try { return validList(JSON.parse(appState.getItem(STORE) ?? "[]")); } catch { return []; }
 }
 /** The account's presets, or null when it has none (or no account). */
 export async function accountPresets(): Promise<FadePreset[] | null> {
@@ -56,7 +57,7 @@ export async function accountPresets(): Promise<FadePreset[] | null> {
 }
 export function savePresets(list: FadePreset[]) {
   const v = validList(list);
-  try { localStorage.setItem(STORE, JSON.stringify(v)); } catch { /* private window */ }
+  try { appState.setItem(STORE, JSON.stringify(v)); } catch { /* private window */ }
   const sb = devUser() ? null : supabase();
   if (sb) void sb.auth.updateUser({ data: { togedaFades: v } });
 }

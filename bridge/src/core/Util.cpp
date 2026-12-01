@@ -248,9 +248,11 @@ std::string hex(const uint8_t* data, size_t n) {
     return s;
 }
 
-double nowMs() {
+double nowMs() DAW_NONBLOCKING {
     using namespace std::chrono;
+    DAW_RT_TRUSTED_BEGIN  // reads the clock (clock_gettime / mach_absolute_time): no lock, no allocation
     return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+    DAW_RT_TRUSTED_END
 }
 
 #ifdef _WIN32

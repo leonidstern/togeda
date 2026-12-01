@@ -369,7 +369,7 @@ void HardwareHub::unclaim(const void* who) {
         }
 }
 
-void HardwareHub::read(int pair, int64_t at, float* l, float* r, int n) const {
+void HardwareHub::read(int pair, int64_t at, float* l, float* r, int n) const DAW_NONBLOCKING {
     const int64_t t = now();
     if (!running() || pair < 0 || pair >= kPairs) {
         std::fill(l, l + n, 0.0f);
@@ -617,6 +617,7 @@ public:
         if (cycled_.exchange(on) != on && onLatencyChanged) onLatencyChanged();
     }
 
+    bool paces() const override { return true; }
     void pace(int epoch, int32_t pos, int frames, bool live) override {
         paced_ = true;
         if (!here_ || !hub_->running()) {

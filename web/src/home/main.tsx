@@ -8,7 +8,7 @@
 
 import "../theme.css";
 import { createRoot } from "react-dom/client";
-import { api, ApiError, displayName, lastProject, projectUrl, signedIn, type Me } from "../account";
+import { api, ApiError, displayName, keptSession, lastProject, projectUrl, signedIn, type Me } from "../account";
 import { createdReply, meReply, projectsReply } from "../replies";
 import { Bar, OnWaitlist, Opening, Waitlist } from "./Home";
 import { registerServiceWorker } from "../offline";
@@ -53,7 +53,6 @@ async function open(me: Me) {
 // Offline, an hour after sign-in Supabase can't refresh the token and says
 // "signed out"; the window still has the session it keeps on disk, so the
 // last song opens (the token is refreshed once the network is back).
-const keptSession = () => { try { return Object.keys(localStorage).some((k) => /^sb-.*-auth-token$/.test(k)); } catch { return false; } };
 if (inApp && !navigator.onLine && keptSession() && (lastProject() || localProjects().length)) {
   await open({ id: "", email: "", name: await displayName() });
 } else if (inApp && !(await signedIn())) {

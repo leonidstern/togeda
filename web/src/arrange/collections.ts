@@ -12,6 +12,7 @@
 
 import { useSyncExternalStore } from "react";
 import { devUser, supabase } from "../account";
+import { appState } from "../appState";
 
 const STORE = "togeda.collections";
 /** The account keeps them in its sign-in token: plenty for collections, small enough not to weigh on every request. */
@@ -47,13 +48,13 @@ function clean(v: unknown): Saved | null {
 }
 
 let saved: Saved = (() => {
-  try { return clean(JSON.parse(localStorage.getItem(STORE) ?? "null")) ?? clean({})!; } catch { return clean({})!; }
+  try { return clean(JSON.parse(appState.getItem(STORE) ?? "null")) ?? clean({})!; } catch { return clean({})!; }
 })();
 const listeners = new Set<() => void>();
 
 function apply(next: Saved, toAccount: boolean) {
   saved = next;
-  try { localStorage.setItem(STORE, JSON.stringify(next)); } catch { /* private window */ }
+  try { appState.setItem(STORE, JSON.stringify(next)); } catch { /* private window */ }
   if (toAccount) {
     const sb = devUser() ? null : supabase();
     if (sb) void sb.auth.updateUser({ data: { togedaCollections: next } });

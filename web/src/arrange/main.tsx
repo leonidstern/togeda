@@ -76,7 +76,7 @@ import { loadAccountCollections } from "./collections";
 import { loadPreset, loadPresets, presets, presetsFor, presetsLoaded, presetState, rackPresets, unitIndex, type PresetHost } from "./presets";
 import { flushOutbox, onOutboxRefused, sendOrKeep, waiting } from "../outbox";
 import { askAndSave } from "./ui/Presets";
-import type { Calibration, Ctx, LocalState, LoopApi, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
+import type { Calibration, Ctx, LocalState, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
 import { keepRollPrefs, rollPrefs } from "./rollPrefs";
 import { fmtBars, meterPct, plural } from "./values";
 import { fromBase64 } from "../bytes";
@@ -121,8 +121,6 @@ import { createPictureEdit } from "./pictureEdit";
 import { createTempoEdit } from "./tempoEdit";
 import { energyBars, LINES, locksIn, readPagePlan } from "./plan";
 import { createPlanEdit } from "./planEdit";
-import { alikeIn, bestLoops, placeLoop } from "./loopPlace";
-import type { LoopFound } from "./loops";
 import { editHits, gridLines, normalGains, piecesAt, PRE_HIT, type HitEdits } from "./cutting";
 import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHit, type QuantizeSettings } from "./quantize";
 import { MidiControl } from "./midi/control";
@@ -145,6 +143,7 @@ import { mountWinBar } from "../winBar";
 import { lifted } from "./ui/ctx";
 import { menuProblems, tidy } from "./menuRules";
 import { SmoothClock } from "./smoothClock";
+import { appState } from "../appState";
 // Made before anything runs: panels read the playhead (heardTick) while the module is still loading, and a
 // const further down threw "before initialization", so no project opened (2026-11-28).
 const heardClock = new SmoothClock(); // the engine's position runs on the display's clock: the playhead glides
@@ -189,7 +188,7 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySele
 
 // Where you were, this browser's per project (saveView below); the Session View is read this early for presence.
 let VIEW_KEY = `daw.view.${project}`;
-const savedViewOf = () => { try { return JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null")?.view === "session" ? "session" as const : "arrange" as const; } catch { return "arrange" as const; } };
+const savedViewOf = () => { try { return JSON.parse(appState.getItem(VIEW_KEY) ?? "null")?.view === "session" ? "session" as const : "arrange" as const; } catch { return "arrange" as const; } };
 const initialOf = (): Omit<Presence, "colorIdx" | "user"> => ({ area: savedViewOf() === "session" ? "session" : "arr", cursor: null, sel: [], drag: null, play: null, slot: null });
 const initial = initialOf();
 // The review's mix, at 48 kHz: the clip is this long and the decoded mix is cut to it.
@@ -256,9 +255,9 @@ const appUploads = inApp && isMac && !REVIEW ? {
 // window a shared project asks before more than 2 GB of originals come down;
 // a yes is kept per project. Quick copies and proxies play meanwhile.
 const ORIGINALS_OK = "togeda.originalsOk";
-const originalsOk = (id: string) => { try { return (JSON.parse(localStorage.getItem(ORIGINALS_OK) ?? "[]") as unknown[]).includes(id); } catch { return false; } };
+const originalsOk = (id: string) => { try { return (JSON.parse(appState.getItem(ORIGINALS_OK) ?? "[]") as unknown[]).includes(id); } catch { return false; } };
 function downloadOriginals() {
-  try { localStorage.setItem(ORIGINALS_OK, JSON.stringify([...new Set([...(JSON.parse(localStorage.getItem(ORIGINALS_OK) ?? "[]") as string[]), project])].slice(-500))); } catch { /* asked again next time */ }
+  try { appState.setItem(ORIGINALS_OK, JSON.stringify([...new Set([...(JSON.parse(appState.getItem(ORIGINALS_OK) ?? "[]") as string[]), project])].slice(-500))); } catch { /* asked again next time */ }
   media.releaseOriginals();
 }
 // The listen view never decodes: its pipeline has no backend and only streams (./listen.ts).
@@ -311,7 +310,7 @@ const freshState = (): LocalState => ({
   takeFocus: null,
   takesShown: new Set<string>(), // take lanes start hidden, as Pro Tools' Playlists view and Live's take lanes
   heights: new Map<string, number>(),
-  detailHidden: (() => { try { return localStorage.getItem("daw.detailHidden") === "1"; } catch { return false; } })(),
+  detailHidden: (() => { try { return appState.getItem("daw.detailHidden") === "1"; } catch { return false; } })(),
   loop: { on: false, s: 0, e: 0 },
   rollFold: "off",
   rollDraw: false,
@@ -353,7 +352,7 @@ const freshState = (): LocalState => ({
   sessionSel: [],
   slot: null,
   sessionMixerH: savedMixerHeight(),
-  launcher: (() => { try { const v = localStorage.getItem(LAUNCHER_KEY); return v === "1" ? true : v === "0" ? false : null; } catch { return null; } })(),
+  launcher: (() => { try { const v = appState.getItem(LAUNCHER_KEY); return v === "1" ? true : v === "0" ? false : null; } catch { return null; } })(),
   sessionRename: null,
   mono: false,
   bypass: false,
@@ -493,6 +492,13 @@ function newPic() {
     // A code picture's size changes with each save: its file is whatever Picture/ holds now.
     if (!f || (!v.code && v.size && f.size !== v.size)) return null; // another file by that name: not this cut
     return new File([await bridge.openRead(f.token) as BlobPart], v.name, { type: v.code === "svg" ? "image/svg+xml" : v.code ? "text/html" : /\.webm$/i.test(v.name) ? "video/webm" : /\.mov$/i.test(v.name) ? "video/quicktime" : "video/mp4" });
+  };
+  // A cut list's shots (agent video rec 1): files of the project folder's Picture/, their proxies first (rec 3).
+  if (inApp && !REVIEW) p.pictureFile = async (name, proxy) => {
+    if (bridge.state !== "ready" || !songFolderShown(project)) return null;
+    const f = await bridge.songPicture(project, name, proxy);
+    if (!f) return null;
+    return new File([await bridge.openRead(f.token) as BlobPart], name, { type: proxy ? "video/mp4" : /\.mov$/i.test(name) ? "video/quicktime" : /\.webm$/i.test(name) ? "video/webm" : "video/mp4" });
   };
   // The picture read by the app (rec 6, ./nativeExport.ts): the cut in Picture/ or picked in Link Video, this very file.
   if (inApp && !REVIEW) {
@@ -670,7 +676,7 @@ let keySet: KeySet = localKeySet(); // Pro Tools or Live keys (LIVE_KEYS below);
 
 // Browser panel state (see "Browser panel" below).
 const preview = new Preview(() => ui.bump());
-let previewOn = (() => { try { return localStorage.getItem("daw.previewOn") !== "0"; } catch { return true; } })();
+let previewOn = (() => { try { return appState.getItem("daw.previewOn") !== "0"; } catch { return true; } })();
 let library: { files: LibraryFile[] | null; error: string; loading: boolean } = { files: null, error: "", loading: false };
 const previewWanted = new Set<string>();        // library files fetched only to preview them
 let pendingPreview: { key: string; hash: string; title: string } | null = null;
@@ -782,7 +788,7 @@ const fadesApi: FadesApi = {
 // Strip Silence's panel (./strip.ts, ui/StripPanel.tsx): open, its settings, and the levels it reads.
 let stripOpen = false;
 let stripV: StripSettings = (() => {
-  try { return { ...STRIP_DEFAULTS, ...JSON.parse(localStorage.getItem("daw.strip") ?? "{}") }; } catch { return { ...STRIP_DEFAULTS }; }
+  try { return { ...STRIP_DEFAULTS, ...JSON.parse(appState.getItem("daw.strip") ?? "{}") }; } catch { return { ...STRIP_DEFAULTS }; }
 })();
 /** base64 of little-endian float32s (the app's levels) as floats. */
 function b64Floats(b64: string): Float32Array {
@@ -916,7 +922,7 @@ const stripApi: Ctx["strip"] = {
   settings: () => stripV,
   set(v) {
     stripV = v;
-    try { localStorage.setItem("daw.strip", JSON.stringify(v)); } catch { /* private window */ }
+    try { appState.setItem("daw.strip", JSON.stringify(v)); } catch { /* private window */ }
     invalidate();
     ui.bump();
   },
@@ -1129,112 +1135,11 @@ function openQuantize() {
   ui.bump();
 }
 
-// ---------- Find Loop (./loops.ts, ./loopPlace.ts, ui/LoopSheet.tsx; sample cutting pick 4) ----------
-
-/** What Find Loop shows: the clip, how far it got, and the loops found (best of each length first). */
-let loopState: { clip: string; name: string; status: "finding" | "ready" | "error"; text: string; loops: LoopFound[]; ch: Float32Array[]; bpb: number } | null = null;
-let loopWorker: Worker | null = null, loopAsk = 0;
-const LOOP_MAX = 8;
-/** The bars and hits of the selected clip's take, then its loops, found in a worker. */
-async function openFindLoop() {
-  if (!canEdit()) return;
-  const c = selectedClips().find((x) => !x.lane && !!x.blob && !x.notes);
-  if (!c) { toast("Select an audio clip of a long take first: Find Loop finds the cleanest 1 to 16 bar loops in it."); return; }
-  const sig = model.sig(), bpb = Math.max(2, Math.round((sig[0] * 4) / sig[1]));
-  const me = ++loopAsk;
-  loopState = { clip: c.id, name: c.name, status: "finding", text: `Finding the bars in “${c.name}”…`, loops: [], ch: [], bpb };
-  if (stripOpen) stripApi.close();
-  if (quantOpen) quantizeApi.close();
-  ui.bump();
-  const fail = (text: string) => { if (me === loopAsk && loopState) { loopState = { ...loopState, status: "error", text }; ui.bump(); } };
-  try {
-    await media.ensure(c.blob!);
-    const all = await media.pcm(c.blob!);
-    if (!all?.length) return fail(`The audio of “${c.name}” isn't loaded yet. Try again in a moment.`);
-    const ch = c.ch != null ? [all[c.ch] ?? all[0]] : all.slice(0, 2);
-    const grid = await engine.warps.beats(media, c.blob!);
-    let on = engine.warps.onsets(media, c.blob!);
-    for (let i = 0; !on && i < 150 && me === loopAsk; i++) { await new Promise((r) => setTimeout(r, 200)); on = engine.warps.onsets(media, c.blob!); }
-    if (me !== loopAsk) return;
-    if (!grid || grid.beats.length < bpb * 2) return fail(`No steady beat in “${c.name}”, so there are no bars to loop.`);
-    const beats = Array.from(grid.beats), bars: number[] = [];
-    for (let j = grid.downbeat % bpb; j < beats.length; j += bpb) bars.push(beats[j]);
-    loopWorker ??= new Worker(new URL("./loops-worker.ts", import.meta.url), { type: "module" });
-    const found = await new Promise<{ loops?: LoopFound[]; error?: string }>((done) => {
-      const w = loopWorker!;
-      w.onmessage = (e: MessageEvent<{ id: number; loops?: LoopFound[]; error?: string }>) => { if (e.data.id === me) done(e.data); };
-      w.onerror = () => done({ error: "Find Loop stopped working. Try again." });
-      w.postMessage({ id: me, input: { ch, rate: RATE, bars, beats, downbeat: grid.downbeat, onsets: on ? Array.from(on) : [], beatsPerBar: bpb, from: c.span.o, to: c.span.o + c.span.n, xfMs: 15 } });
-    });
-    if (me !== loopAsk || !loopState) return;
-    if (found.error) return fail(found.error);
-    const loops = bestLoops(found.loops ?? [], LOOP_MAX);
-    if (!loops.length) return fail(`No loop found in “${c.name}”: it's shorter than a whole bar, or quiet.`);
-    loopState = { ...loopState, status: "ready", text: "", loops, ch };
-    ui.bump();
-  } catch (e) { fail((e as Error).message); }
-}
-/** A loop's place on the timeline now (it's found in the clip's audio). */
-function loopTicks(x: LoopFound): { s: number; e: number } | null {
-  const c = loopState && model.clipById(loopState.clip);
-  if (!c) return null;
-  return { s: c.span.s + model.srcToTicks(c, x.s - c.span.o), e: c.span.s + model.srcToTicks(c, x.e - c.span.o) };
-}
-const loopApi: LoopApi = {
-  info() {
-    if (!loopState) return null;
-    const clock = (f: number) => { const t = f / RATE, m = Math.floor(t / 60); return `${m}:${(t - m * 60).toFixed(1).padStart(4, "0")}`; };
-    return {
-      name: loopState.name, status: loopState.status, text: loopState.text,
-      rows: loopState.loops.map((x, i) => ({
-        n: i + 1, bars: x.bars, where: x.bars === 1 ? `Bar ${x.bar + 1}` : `Bars ${x.bar + 1}–${x.bar + x.bars}`,
-        time: `${clock(x.s)}–${clock(x.e)}`, bpm: Math.round(x.bpm * 10) / 10, score: Math.round(x.score), notes: x.notes, tail: x.notes.some((t) => t.startsWith("cuts a tail")),
-        also: alsoAt(x.also),
-      })),
-    };
-  },
-  listen(n) {
-    const x = loopState?.loops[n - 1], t = x && loopTicks(x);
-    if (!t) return;
-    st.loop = { on: true, s: t.s, e: t.e };
-    applyLoop();
-    locate(t.s);
-    if (!engine.playing()) play();
-    ui.bump();
-  },
-  make(n, o) {
-    const x = loopState?.loops[n - 1], c = loopState && model.clipById(loopState.clip);
-    if (!x || !c || !loopState || !canEdit()) return { ok: false, text: "The clip isn't there any more." };
-    const ch = loopState.ch, bpb = loopState.bpb;
-    let got: ReturnType<typeof placeLoop> | null = null;
-    try {
-      undo.step("Make Loop", () => { got = placeLoop(model, c, x, { times: o.times, wrap: o.ring ? true : undefined, alike: alikeIn(ch), beatsPerBar: bpb, rate: RATE }); });
-    } catch (e) { return { ok: false, text: (e as Error).message }; }
-    const made = got as ReturnType<typeof placeLoop> | null;
-    if (!made) return { ok: false, text: "Couldn't make the loop." };
-    loopApi.close();
-    select([made.id, ...made.reps]);
-    reveal(made.track, model.clipById(made.id)?.span.s ?? null);
-    const text = `Made a ${plural(x.bars, "bar")} loop of “${c.name}” on ${model.track(made.track)?.name ?? "a new track"}, ${plural(made.reps.length + 1, "time")}. ${keyLabel("Mod+Z")} undoes it.`;
-    toast(text);
-    return { ok: true, text };
-  },
-  close() { loopAsk++; loopState = null; ui.bump(); },
-};
-
 /**
  * Pro Tools' Edit › Separate Clip › At Transients and On Grid (sample cutting pick 1): the selected
  * clips, or the range, cut at every hit in each track's own audio (Quantize Audio's sensitivity) or
  * at every grid line (Snap's grid, else beats). Nothing moves; one undo step; the pieces stay selected.
  */
-/** Where else the same loop plays, in words ("also at bars 9 and 13"), or "". */
-function alsoAt(also: number[] | undefined): string {
-  if (!also?.length) return "";
-  const b = also.slice(0, 6).map((x) => x + 1), more = also.length - b.length;
-  const list = b.length === 1 ? `${b[0]}` : `${b.slice(0, -1).join(", ")}${more ? ", " + b[b.length - 1] : ` and ${b[b.length - 1]}`}`;
-  return `also at ${b.length === 1 && !more ? "bar" : "bars"} ${list}${more ? ` and ${more} more` : ""}`;
-}
-
 /** Where the selected clips (or the range) would be cut at their hits or on the grid: source-frame pieces per clip, or null after a toast. */
 function cutPlan(how: "transients" | "grid", verb: string): { pieces: Map<string, [number, number][]>; free: Clip[]; r: typeof st.range } | null {
   const r = st.range;
@@ -1436,14 +1341,13 @@ const ctx: Ctx = {
   fades: fadesApi,
   strip: stripApi,
   quantize: quantizeApi,
-  loops: loopApi,
   session: newSession(),
   browse: {
     preview,
     previewOn: () => previewOn,
     setPreviewOn(on) {
       previewOn = on;
-      try { localStorage.setItem("daw.previewOn", on ? "1" : "0"); } catch { /* private window */ }
+      try { appState.setItem("daw.previewOn", on ? "1" : "0"); } catch { /* private window */ }
       if (!on) preview.stop();
       ui.bump();
     },
@@ -1604,7 +1508,7 @@ const ctx: Ctx = {
     inputMonitoring: () => monitorOn,
     setInputMonitoring(on) {
       monitorOn = on;
-      try { localStorage.setItem("togeda.inputMonitor", on ? "1" : "0"); } catch { /* private window */ }
+      try { appState.setItem("togeda.inputMonitor", on ? "1" : "0"); } catch { /* private window */ }
       syncMonitor();
       ui.bump();
     },
@@ -1651,17 +1555,17 @@ const OVERVIEW_KEY = "daw.overview";
 /** Show or hide the clip launcher beside the timeline (ui/Launcher.tsx), mine; the frame loop sees the width change. */
 function toggleLauncher() {
   st.launcher = !launcherShown({ ...st, view: "arrange" });
-  try { localStorage.setItem(LAUNCHER_KEY, st.launcher ? "1" : "0"); } catch { /* private window */ }
+  try { appState.setItem(LAUNCHER_KEY, st.launcher ? "1" : "0"); } catch { /* private window */ }
   if (st.view === "session") setView("arrange");
   ui.bump();
   invalidate(false);
 }
-let overviewOn = (() => { try { return localStorage.getItem(OVERVIEW_KEY) !== "0"; } catch { return true; } })();
+let overviewOn = (() => { try { return appState.getItem(OVERVIEW_KEY) !== "0"; } catch { return true; } })();
 const overview = new Overview($<HTMLCanvasElement>("#overview"), { setView: setViewRange, fit: fitSong });
 $("#overview-row").hidden = !overviewOn || !!REVIEW;
 function toggleOverview() {
   overviewOn = !overviewOn;
-  try { localStorage.setItem(OVERVIEW_KEY, overviewOn ? "1" : "0"); } catch { /* private window */ }
+  try { appState.setItem(OVERVIEW_KEY, overviewOn ? "1" : "0"); } catch { /* private window */ }
   $("#overview-row").hidden = !overviewOn || !!REVIEW;
   invalidate(false);
 }
@@ -1861,7 +1765,7 @@ let HIDDEN_KEY = `daw.hidden.${project}`;
 /** Hides or shows tracks for me only (Pro Tools' Tracks list); kept in this browser per project. */
 function hideTracks(ids: string[], hide: boolean) {
   for (const id of ids) if (id !== "master") { if (hide) st.hidden.add(id); else st.hidden.delete(id); }
-  try { localStorage.setItem(HIDDEN_KEY, JSON.stringify([...st.hidden])); } catch { /* private window */ }
+  try { appState.setItem(HIDDEN_KEY, JSON.stringify([...st.hidden])); } catch { /* private window */ }
   if (hide) {
     const gone = (id: string | null) => { const t = id ? model.track(id) : undefined; return !!t && isHidden(t); };
     if (gone(st.selectedTrack)) st.selectedTrack = null;
@@ -2245,13 +2149,13 @@ let lastPresencePlay = 0;
 let followPaused = false; // the user scrolled away while playing (as in Live, scrolling stops Follow)
 const FOLLOW_KEY = "daw.follow";
 /** How the view follows the playhead: Page (by the window), Center (Pro Tools' Continuous Scrolling) or Off; this browser's. */
-let follow: "page" | "center" | "off" = (() => { try { const v = localStorage.getItem(FOLLOW_KEY); return v === "center" || v === "off" ? v : "page"; } catch { return "page"; } })();
+let follow: "page" | "center" | "off" = (() => { try { const v = appState.getItem(FOLLOW_KEY); return v === "center" || v === "off" ? v : "page"; } catch { return "page"; } })();
 let followLast: "page" | "center" = follow === "center" ? "center" : "page";
 function setFollow(v: typeof follow) {
   follow = v;
   if (v !== "off") followLast = v;
   followPaused = false;
-  try { localStorage.setItem(FOLLOW_KEY, v); } catch { /* private window */ }
+  try { appState.setItem(FOLLOW_KEY, v); } catch { /* private window */ }
   toast(v === "off" ? "Follow is off: the view stays where you put it while playing." : v === "center" ? "Follow: the playhead stays in the middle and the project scrolls under it." : "Follow: the view pages along with the playhead.");
   invalidate(false);
   ui.bump();
@@ -2839,12 +2743,12 @@ const RETURN_KEY = "daw.stopReturn";
  * (Leo 2026-11-30, "should be exact moment": Stop leaves the playhead where it stopped, Pro Tools keys too).
  */
 function stopReturns(): boolean {
-  try { const v = localStorage.getItem(RETURN_KEY); if (v) return v === "1"; } catch { /* private window */ }
+  try { const v = appState.getItem(RETURN_KEY); if (v) return v === "1"; } catch { /* private window */ }
   return false;
 }
 function toggleStopReturn() {
   const on = !stopReturns();
-  try { localStorage.setItem(RETURN_KEY, on ? "1" : "0"); } catch { /* private window */ }
+  try { appState.setItem(RETURN_KEY, on ? "1" : "0"); } catch { /* private window */ }
   toast(on ? "Stop now returns the playhead to where play started." : "Stop now leaves the playhead where it stopped.");
   ui.bump();
 }
@@ -3044,10 +2948,10 @@ $("#arrangement").hidden = st.view === "session";
 /** Folds the Detail View away for more timeline, or brings it back (N9). */
 function showDetail(on: boolean) {
   st.detailHidden = !on;
-  try { localStorage.setItem("daw.detailHidden", on ? "0" : "1"); } catch { /* private window */ }
+  try { appState.setItem("daw.detailHidden", on ? "0" : "1"); } catch { /* private window */ }
   invalidate();
 }
-function saveHeights() { try { localStorage.setItem(HEIGHTS_KEY, JSON.stringify([...st.heights])); } catch { /* private window */ } }
+function saveHeights() { try { appState.setItem(HEIGHTS_KEY, JSON.stringify([...st.heights])); } catch { /* private window */ } }
 function zoomTracks(f: number) {
   for (const t of model.tracks()) setTrackHeight(t.id, (st.heights.get(t.id) ?? autoHeight(t.id)) * f, false);
   saveHeights();
@@ -3069,7 +2973,7 @@ function fitSelected(ids = selectedTracks()) {
 let ARMED_KEY = `daw.armed.${project}`;
 function setArmed(id: string | null) {
   st.armed = id;
-  try { if (id) localStorage.setItem(ARMED_KEY, id); else localStorage.removeItem(ARMED_KEY); } catch { /* private window */ }
+  try { if (id) appState.setItem(ARMED_KEY, id); else appState.removeItem(ARMED_KEY); } catch { /* private window */ }
 }
 
 // Bars or time: chosen here before, or (for people who only view or comment) time on their first visit.
@@ -3081,18 +2985,18 @@ function saveView() {
   const { view, scrollTick, pxPerTick, scrollY, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock } = st;
   // While playing, where it plays now: Preview of a version (a reload) then opens at the same spot, for an A/B.
   const stopTick = engine.playing() ? heardTick() : st.stopTick;
-  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock })); } catch { /* private window */ }
+  try { appState.setItem(VIEW_KEY, JSON.stringify({ view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock })); } catch { /* private window */ }
 }
 addEventListener("pagehide", saveView);
 document.addEventListener("visibilitychange", () => { if (document.hidden) saveView(); });
 /** Track heights, the armed track and where you were, this browser's for the project. */
 function restoreView() {
   if (LISTEN) { st.clock = "time"; clockChosen = true; return; } // comments' places in minutes and seconds, as the mix
-  try { for (const [k, v] of JSON.parse(localStorage.getItem(HEIGHTS_KEY) ?? "[]")) st.heights.set(k, v); } catch { /* private window */ }
-  try { st.armed = localStorage.getItem(ARMED_KEY); } catch { /* private window */ }
-  try { for (const id of JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? "[]")) if (typeof id === "string") st.hidden.add(id); } catch { /* private window */ }
+  try { for (const [k, v] of JSON.parse(appState.getItem(HEIGHTS_KEY) ?? "[]")) st.heights.set(k, v); } catch { /* private window */ }
+  try { st.armed = appState.getItem(ARMED_KEY); } catch { /* private window */ }
+  try { for (const id of JSON.parse(appState.getItem(HIDDEN_KEY) ?? "[]")) if (typeof id === "string") st.hidden.add(id); } catch { /* private window */ }
   try {
-    const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null");
+    const v = JSON.parse(appState.getItem(VIEW_KEY) ?? "null");
     const num = (x: unknown, d: number) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : d);
     if (v && typeof v === "object") {
       st.scrollTick = num(v.scrollTick, 0);
@@ -3211,7 +3115,7 @@ function loopPasses(take: { startFrame: number; latency: { frames: number } }, t
 // Input Monitoring in Native (recording rec 8, Leo 2026-11-10): the armed
 // track's interface input plays into Main at its fader and pan, a few ms
 // late, as Pro Tools' input monitoring. On unless turned off on this Mac.
-let monitorOn = (() => { try { return localStorage.getItem("togeda.inputMonitor") !== "0"; } catch { return true; } })();
+let monitorOn = (() => { try { return appState.getItem("togeda.inputMonitor") !== "0"; } catch { return true; } })();
 function syncMonitor() {
   if (!engine.nativeOn) return;
   const t = st.armed ? model.track(st.armed) : undefined, pair = inputPair(t?.input);
@@ -3364,7 +3268,7 @@ function setTempo(v: number) {
     if (end !== null) { stopAt = end; applyLoop(); }
   }
   let noted = false;
-  try { noted = !!localStorage.getItem(TEMPO_NOTE_KEY); localStorage.setItem(TEMPO_NOTE_KEY, "1"); } catch { /* private window */ }
+  try { noted = !!appState.getItem(TEMPO_NOTE_KEY); appState.setItem(TEMPO_NOTE_KEY, "1"); } catch { /* private window */ }
   if (model.clips().some((c) => !isWarped(c)) && !noted) toast(`Clips without Warp keep their speed when the tempo changes. ${keyLabel("Mod+Z")} brings the old tempo back.`);
 }
 
@@ -5439,11 +5343,11 @@ function placeFollowing(moves: { id: string; span: Span; lane?: string | null }[
 }
 // A literal, not a const: freshState() reads it before this part of the module runs.
 function savedFollows(): boolean {
-  try { return localStorage.getItem("togeda.autoFollows") === "1"; } catch { return false; }
+  try { return appState.getItem("togeda.autoFollows") === "1"; } catch { return false; }
 }
 function toggleFollows() {
   st.autoFollows = !st.autoFollows;
-  try { localStorage.setItem("togeda.autoFollows", st.autoFollows ? "1" : "0"); } catch { /* private window: lasts until reload */ }
+  try { appState.setItem("togeda.autoFollows", st.autoFollows ? "1" : "0"); } catch { /* private window: lasts until reload */ }
   toast(st.autoFollows ? "Automation Follows Edit is on: moving clips takes their volume and pan automation along."
     : "Automation Follows Edit is off: automation stays on the timeline when clips move.");
   ui.bump();
@@ -5555,17 +5459,6 @@ function closeGaps() {
   undo.step("Close Gaps", () => { setSpans(list); crossfade(); });
   toast(`Closed ${plural(list.length, "gap")} with ${XFADE_MS} ms crossfades. ${keyLabel("Mod+Z")} opens them again.`);
 }
-/** Ardour's Snap Regions to Grid: the selected clips' starts move to the nearest grid line (the beat with Snap off). */
-function quantizeStarts() {
-  if (!canEdit()) return;
-  const sel = movable(clipsHere(false));
-  if (!sel.length) { toast("Select clips first: their starts move to the nearest grid line."); return; }
-  const grid = (t: number) => (snapTicks() ? snap(t) : Math.max(0, Math.round(t / model.beatTicksAt(t)) * model.beatTicksAt(t)));
-  const moves = sel.flatMap((c) => { const s = grid(c.span.s); return s !== c.span.s ? [{ id: c.id, span: { ...c.span, s } }] : []; });
-  if (!moves.length) { toast("The clips already start on the grid."); return; }
-  select([...placeFollowing(moves), ...sel.filter((c) => !moves.some((m) => m.id === c.id)).map((c) => c.id)]);
-  toast(`Moved ${plural(moves.length, "clip start")} to the ${snapTicks() ? "grid" : "nearest beat"}.`);
-}
 /** Ardour's Normalize: clip gain so each clip (or the loudest of them) peaks at a target. One undo step. */
 async function normalize() {
   if (!canEdit()) return;
@@ -5624,52 +5517,6 @@ async function measureLoudness() {
 }
 /** The last Measure Loudness result (tests). */
 let lastLoudness: { lufs: number; truePeak: number; lra: number; samplePeak: number } | null = null;
-/**
- * Ardour's Remove Gaps: where nothing plays on the tracks for longer than a
- * threshold, the time comes out down to a gap you choose. A range limits it
- * to its tracks and time; else the selected tracks, or every track. On every
- * track the sections and automation move too (Delete Time), else only those
- * tracks' clips (Delete and Close Gap). One undo step.
- */
-async function removeGaps() {
-  if (!canEdit()) return;
-  const r = st.range, all = model.tracks().filter(holdsClips).map((t) => t.id);
-  const eligible = new Set(all);
-  const picked = (r ? r.tracks : selectedTracks().filter((t) => t !== "master")).filter((t) => eligible.has(t));
-  const tracks = r || selectedTracks().filter((t) => t !== "master").length ? picked : all;
-  if (!tracks.length) { toast("Pick tracks with clips to remove gaps from."); return; }
-  const a = await askForm({
-    title: "Remove Gaps",
-    message: `${r ? "In the selection" : "Across the project"} on ${all.every((t) => tracks.includes(t)) ? "every track" : tracksText(tracks.length)}: where nothing plays for longer than the first time, the gap shrinks to the second. ${all.every((t) => tracks.includes(t)) ? "Sections and automation move with it." : "Only these tracks move."}`,
-    fields: [{ id: "over", label: "Gaps longer than (seconds)", value: gapOver }, { id: "leave", label: "Shrink them to (seconds)", value: gapLeave }],
-    ok: "Remove Gaps",
-  });
-  if (!a) return;
-  const over = Number(a.fields.over.replace(",", ".")), leave = Number(a.fields.leave.replace(",", "."));
-  if (!(over > 0) || !(leave >= 0) || leave >= over) { toast("Type two times in seconds, the second smaller, such as 1 and 0.3."); return; }
-  gapOver = a.fields.over; gapLeave = a.fields.leave;
-  const on = new Set(tracks), lo = r?.s ?? 0, hi = r?.e ?? Infinity;
-  const spans = model.clips().filter((c) => on.has(c.span.t) && !c.mute).map((c) => [c.span.s, clipEnd(c)] as const)
-    .filter(([s, e]) => e > lo && s < hi).sort((x, y) => x[0] - y[0]);
-  const gaps: [number, number][] = [];
-  let end = r ? lo : spans[0]?.[0] ?? 0;
-  for (const [s, e] of spans) {
-    if (s > end) gaps.push([end, Math.min(s, hi)]);
-    end = Math.max(end, e);
-  }
-  if (r && end < hi) gaps.push([end, hi]);
-  const secs = (t: number, sec: number) => model.ticksFor(t, model.rate() * sec);
-  const cut = gaps.filter(([s, e]) => e - s > secs(s, over)).map(([s, e]) => [s + secs(s, leave), e] as const).filter(([s, e]) => e - s >= 1);
-  if (!cut.length) { toast(`No gaps longer than ${over} s ${r ? "in the selection" : "on those tracks"}.`); return; }
-  const whole = all.length > 0 && all.every((t) => on.has(t)); // the same tracks as the whole song, not just as many
-  undo.step("Remove Gaps", () => {
-    for (const [s, e] of [...cut].reverse()) { if (whole) model.deleteTime(s, e); else model.deleteTimeOn(tracks, s, e); }
-  });
-  const gone = cut.reduce((n, [s, e]) => n + e - s, 0);
-  if (r) select([], { ...r, e: Math.max(r.s + 1, r.e - gone) }); else select([]);
-  toast(`Removed ${plural(cut.length, "gap")}, ${(model.ticksToFrames(gone) / model.rate()).toFixed(1)} s in all. ${keyLabel("Mod+Z")} puts ${cut.length === 1 ? "it" : "them"} back.`);
-}
-let gapOver = "1", gapLeave = "0.3";
 /** Ardour's Select All After Edit Point: the clips that start at or after the insert line, on the selected tracks or every track. */
 function selectAfter() {
   const at = editPoint(), tracks = selectedTracks().filter((t) => t !== "master");
@@ -6365,7 +6212,6 @@ commands.push(
   { id: "trim-start", label: "Trim Start to Insert Line", group: "Edit", keys: ["Alt+Shift+["], run: () => trimToEdit("start"), enabled: () => hasClips() || !!mark },
   { id: "trim-end", label: "Trim End to Insert Line", group: "Edit", keys: ["Alt+Shift+]"], run: () => trimToEdit("end"), enabled: () => hasClips() || !!mark },
   // Pro Tools' Cmd+H hides the browser on a Mac.
-  { id: "find-loop", label: "Find Loop…", group: "Edit", keys: [], run: () => void openFindLoop(), enabled: hasSel },
   { id: "kit-hits", label: "Slice to MIDI Track at Transients", group: "Edit", keys: [], run: () => void makeKit("transients"), enabled: hasSel },
   { id: "kit-grid", label: "Slice to MIDI Track on Grid", group: "Edit", keys: [], run: () => void makeKit("grid"), enabled: hasSel },
   { id: "kit-clips", label: "New Drum Kit from Clips", group: "Edit", keys: [], run: () => void makeKit("clips"), enabled: hasClips },
@@ -6390,11 +6236,9 @@ commands.push(
   { id: "duplicate-alias", label: "Duplicate as Alias", group: "Edit", keys: [], run: () => duplicateAlias(), enabled: () => midiSel().length > 0 },
   { id: "unlink-alias", label: "Unlink Alias", group: "Edit", keys: [], run: () => unlinkAlias(), enabled: () => midiSel().some((c) => !!c.alias) },
   { id: "normalize", label: "Normalize…", group: "Edit", keys: [], run: () => void normalize(), enabled: hasSel },
-  { id: "quantize-starts", label: "Quantize Clip Starts to Grid", step: "Quantize Clip Starts", group: "Edit", keys: [], run: quantizeStarts, enabled: hasSel },
   { id: "trim-next", label: "Trim End to Next Clip", step: "Trim to Next Clip", group: "Edit", keys: [], run: () => trimToNeighbor("next"), enabled: hasSel },
   { id: "trim-prev", label: "Trim Start to Previous Clip", step: "Trim to Previous Clip", group: "Edit", keys: [], run: () => trimToNeighbor("prev"), enabled: hasSel },
   { id: "close-gaps", label: "Close Gaps", group: "Edit", keys: [], run: closeGaps, enabled: hasSel },
-  { id: "remove-gaps", label: "Remove Gaps…", group: "Edit", keys: [], run: () => void removeGaps() },
   { id: "measure-loudness", label: "Measure Loudness…", group: "Edit", keys: [], run: () => void measureLoudness(), viewer: true },
   { id: "select-after", label: "Select All After Insert Line", group: "Edit", keys: [], run: selectAfter, viewer: true },
   { id: "copy-to-main", label: "Copy Selection to Main", group: "Edit", keys: ["Shift+Alt+ArrowUp"], run: () => copyToMain(), enabled: () => !!st.laneSel },
@@ -7080,7 +6924,6 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
       ...takeItems,
       { id: "split-here", label: "Split Here", edit: true, disabled: !one, run: () => { if (one) splitKeep([one], at); } },
       { id: "separate-menu", label: "Separate Clip", items: [cmd("separate-hits"), cmd("separate-grid")] },
-      cmd("find-loop"),
       ...(inApp && isMac ? [{ id: "kit-menu", label: "Slice to MIDI Track", items: [cmd("kit-hits"), cmd("kit-grid"), cmd("kit-clips")] }] : []),
       { id: "trim", label: "Trim", items: [
         { id: "trim-start-here", label: "Trim Start to Here", edit: true, disabled: !one, run: () => { const x = c && movable([c]).length && trimmed(c, at, Infinity); if (one && x) setSpans([{ id: one, span: x }]); } },
@@ -7121,7 +6964,7 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
     cmd("cut"), cmd("copy"), cmd("paste-fill"), cmd("duplicate"), cmd("repeat"), cmd("delete"),
     "-",
     cmd("insert-time"), cmd("delete-time"),
-    { id: "time-menu", label: "Time", items: [cmd("insert-time-here"), cmd("shuffle-delete"), "-", cmd("remove-gaps")] },
+    { id: "time-menu", label: "Time", items: [cmd("insert-time-here"), cmd("shuffle-delete")] },
   ];
   return [
     ...takeItems,
@@ -8079,6 +7922,7 @@ function exportPicture(): ExportPicture | undefined {
     rate: rateLabel(r), size: `${v.w}×${v.h}`, file: original, r, tcFrames: v.tc, burn: { top: pic.overlay.top, size: pic.overlay.size },
     shareFile: pic.state === "linked" ? pic.file : null, shareFrom: pic.state === "linked" && pic.source !== "code" ? pic.source : null,
     instead: pic.state === "linked" && pic.source === "copy" && copy ? `the shared ${copy.h}p copy` : "nothing",
+    cut: v.code === "cut" ? model.videoCode(v.id) : null,
   };
 }
 
@@ -8642,7 +8486,7 @@ canvas = await ArrangeCanvas.create(canvasEl);
 registerServiceWorkerLater();
 // A browser paired before reconnects by itself on every load (it needs the
 // engine, so after attach); the first time is the user's click.
-if (!REVIEW && !LISTEN && PLUGINS_HERE && localStorage.getItem("daw.bridge")) void bridge.connect(true);
+if (!REVIEW && !LISTEN && PLUGINS_HERE && appState.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 // The page's own loader (arrange.html, ./boot.ts) stays until the project's plug-ins have loaded (in the Mac app,
 // ./openWait.ts), then the whole arrangement shows at once.
@@ -8815,7 +8659,7 @@ const menuBar = (() => {
         sub("edit:fades", "Fades", [cmdItem("fades"), cmdItem("fade-in"), cmdItem("fade-out"), cmdItem("crossfade"), "-", cmdItem("remove-crossfade")]),
         "-",
         cmdItem("insert-time"), cmdItem("delete-time"),
-        sub("edit:time", "Time", [cmdItem("insert-time-here"), cmdItem("shuffle-delete"), "-", cmdItem("close-gaps"), cmdItem("remove-gaps")]),
+        sub("edit:time", "Time", [cmdItem("insert-time-here"), cmdItem("shuffle-delete"), "-", cmdItem("close-gaps")]),
         "-",
         { native: "selectAll", label: "Select All", enabled: !REVIEW || REVIEW_KEYS.has("select-all") }, cmdItem("deselect"),
         sub("edit:select", "Select", [cmdItem("select-after"), cmdItem("clip-prev"), cmdItem("clip-next"), "-",
@@ -8835,9 +8679,9 @@ const menuBar = (() => {
           act("clip:reset-gain", "Reset Clip Gain", () => { if (ed()) undo.step("Reset Clip Gain", () => { for (const c of selectedClips()) if (c.gainDb) model.setClip(c.id, { gainDb: 0 }); }); },
             { enabled: ed() && selectedClips().some((c) => !!c.gainDb) })]),
         cmdItem("normalize"), "-",
-        cmdItem("spot"), cmdItem("spot-stamp"), cmdItem("start-to-playhead"), cmdItem("end-to-playhead"), cmdItem("quantize-starts"), cmdItem("quantize-audio"),
+        cmdItem("spot"), cmdItem("spot-stamp"), cmdItem("start-to-playhead"), cmdItem("end-to-playhead"), cmdItem("quantize-audio"),
         sub("clip:nudge", "Nudge", [cmdItem("nudge-left"), cmdItem("nudge-right"), cmdItem("nudge-frame-left"), cmdItem("nudge-frame-right")]), "-",
-        cmdItem("reverse"), cmdItem("process"), cmdItem("measure-loudness"), cmdItem("find-loop"), sub("clip:kit", "Slice to MIDI Track", [cmdItem("kit-hits"), cmdItem("kit-grid"), cmdItem("kit-clips")]), "-",
+        cmdItem("reverse"), cmdItem("process"), cmdItem("measure-loudness"), sub("clip:kit", "Slice to MIDI Track", [cmdItem("kit-hits"), cmdItem("kit-grid"), cmdItem("kit-clips")]), "-",
         act("clip:save", "Save to Computer…", () => { if (c0) void saveClip(c0); }, { enabled: one.length === 1 && !!c0?.blob && !!media.get(c0.blob) }),
         // Pick 52: MIDI clips as a .mid (a part per track).
         act("clip:save-mid", "Save as MIDI File…", () => {
@@ -9222,12 +9066,12 @@ async function startNative() {
 // output, 256 to start (5.3 ms), remembered on this Mac.
 const BUFFER_KEY = "togeda.nativeBuffer";
 function nativeBuffer(): number {
-  try { const n = Number(localStorage.getItem(BUFFER_KEY)); if (BUFFER_SIZES.includes(n)) return n; } catch { /* storage blocked */ }
+  try { const n = Number(appState.getItem(BUFFER_KEY)); if (BUFFER_SIZES.includes(n)) return n; } catch { /* storage blocked */ }
   return 256;
 }
 function setNativeBuffer(frames: number) {
   if (!BUFFER_SIZES.includes(frames)) return;
-  try { localStorage.setItem(BUFFER_KEY, String(frames)); } catch { /* storage blocked: this visit only */ }
+  try { appState.setItem(BUFFER_KEY, String(frames)); } catch { /* storage blocked: this visit only */ }
   if (engine.nativeOn) bridge.nativeBuffer(frames);
   ui.bump();
 }
@@ -9237,10 +9081,10 @@ function setNativeBuffer(frames: number) {
 const EXCLUSIVE_KEY = "togeda.nativeExclusive";
 let exclusiveAsked = false;
 function nativeExclusive(): boolean {
-  try { return localStorage.getItem(EXCLUSIVE_KEY) === "1"; } catch { return false; }
+  try { return appState.getItem(EXCLUSIVE_KEY) === "1"; } catch { return false; }
 }
 function setNativeExclusive(on: boolean) {
-  try { localStorage.setItem(EXCLUSIVE_KEY, on ? "1" : "0"); } catch { /* storage blocked: this visit only */ }
+  try { appState.setItem(EXCLUSIVE_KEY, on ? "1" : "0"); } catch { /* storage blocked: this visit only */ }
   exclusiveAsked = on;
   if (engine.nativeOn) bridge.nativeMode(on);
   ui.bump();

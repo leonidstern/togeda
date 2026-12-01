@@ -281,13 +281,15 @@ private:
         return false;
     }
     static OSStatus callback(void* self, AudioUnitRenderActionFlags*, const AudioTimeStamp* ts, UInt32, UInt32 frames,
-                             AudioBufferList* io) {
+                             AudioBufferList* io) DAW_NONBLOCKING {
         auto* me = static_cast<MacOut*>(self);
         audio_priority::beat();  // the hang watchdog's heartbeat
         if (io->mNumberBuffers < 2) return noErr;
         auto* l = static_cast<float*>(io->mBuffers[0].mData);
         auto* r = static_cast<float*>(io->mBuffers[1].mData);
+        DAW_RT_TRUSTED_BEGIN  // a std::function call into NativeEngine::render, itself checked (DAW_NONBLOCKING)
         me->render_(l, r, int(frames), ts && (ts->mFlags & kAudioTimeStampHostTimeValid) ? ts->mHostTime : mach_absolute_time());
+        DAW_RT_TRUSTED_END
         // A buffer size change fades out first and back in after (2.7 ms each way).
         float g = me->gain_.load(std::memory_order_relaxed);
         const float to = me->target_.load(std::memory_order_relaxed);

@@ -12,6 +12,7 @@ import type { Model } from "./model";
 import { SESSION_DRAG, type Session, type SessionClip } from "./session";
 import { boundary, type LaunchClip, type Launcher } from "./launcher";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
+import { appState } from "../appState";
 
 type Deps = {
   /** Selects arrangement clips (what Scene to Arrangement made). */
@@ -277,14 +278,14 @@ export function sessionActions(d: Deps): Ctx["session"] {
     setClip(id, f) { if (canEdit()) data.setClip(id, f); },
     setMixerHeight(h, commit) {
       st.sessionMixerH = Math.round(Math.max(MIXER_MIN, Math.min(innerHeight * 0.6, h)));
-      if (commit) try { localStorage.setItem(MIXER_KEY, String(st.sessionMixerH)); } catch { /* private window */ }
+      if (commit) try { appState.setItem(MIXER_KEY, String(st.sessionMixerH)); } catch { /* private window */ }
       invalidate();
     },
   };
 }
 
 export function savedMixerHeight(): number {
-  try { const v = Number(localStorage.getItem(MIXER_KEY)); return v >= MIXER_MIN ? v : MIXER_DEFAULT; } catch { return MIXER_DEFAULT; }
+  try { const v = Number(appState.getItem(MIXER_KEY)); return v >= MIXER_MIN ? v : MIXER_DEFAULT; } catch { return MIXER_DEFAULT; }
 }
 
 // ---------- Peak readouts ----------

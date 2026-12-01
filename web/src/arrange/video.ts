@@ -18,6 +18,8 @@ import type { Model, Video, VideoCopy } from "./model";
 import { FRAME_SLACK, frameAt, framesToTc, nearestRate, rateLabel, tcAt, videoTime, type Picture, type Rate } from "./timecode";
 import type { Copy, FromWorker, Prints, Probe } from "./video-worker";
 import { CodeFrame, readCode } from "./codePicture";
+import { CutPlayer } from "./cutPlayer";
+import { appState } from "../appState";
 
 export type PictureMode = "float" | "dock" | "popout" | "hidden";
 /** none: no video in the project; missing: not linked on this computer; permission: linked before, the browser asks again. */
@@ -37,7 +39,7 @@ export type PassReport = { dropped: number; behind: number; at: number };
 
 // Video files the page can try (rec 8), and code pictures (recs 14-17): what plays depends on the browser's codecs.
 const ACCEPT = { "video/*": [".mp4", ".mov", ".m4v", ".webm", ".mkv"], "image/svg+xml": [".svg"], "text/html": [".html", ".htm"] };
-const ACCEPT_INPUT = "video/*,.mp4,.mov,.m4v,.webm,.mkv,.svg,image/svg+xml,.html,.htm,text/html";
+const ACCEPT_INPUT = "video/*,.mp4,.mov,.m4v,.webm,.mkv,.svg,image/svg+xml,.html,.htm,text/html,.cut";
 /** The names Link Video… takes. */
 const VIDEO_NAME = /\.(mp4|mov|m4v|webm|mkv)$/i;
 const DB = "togeda-picture";
@@ -144,7 +146,7 @@ export class PictureTrack {
   /** What plays: the original file from this computer, the shared 720p copy, or a code picture's text from the project. */
   source: "original" | "copy" | "code" | null = null;
   /** A code picture's frame (./codePicture.ts), while one plays. */
-  private code: CodeFrame | null = null;
+  private code: CodeFrame | CutPlayer | null = null;
   private codeOff: (() => void) | null = null;
   private codeTimer = 0;
   /** Whether this person may write the project (a code picture's length and marks from what it reported). main.tsx sets it. */
@@ -197,6 +199,11 @@ export class PictureTrack {
    */
   fromFolder: ((v: Video) => Promise<File | null>) | null = null;
   /**
+   * A file of the project folder's Picture/ by name (a cut list's shots; with `proxy`, the small copy the app made
+   * in Picture/Proxies, null when there is none), or null: the Togeda window sets it (main.tsx).
+   */
+  pictureFile: ((name: string, proxy: boolean) => Promise<File | null>) | null = null;
+  /**
    * The Togeda app downloads a link into the project folder's Picture (rec 12): main.tsx sets it in the
    * window. Elsewhere the browser fetches the link itself, which works only where the site allows it (CORS).
    */
@@ -231,12 +238,12 @@ export class PictureTrack {
   private key(id: string) { return `${this.project}/${id}`; }
 
   private load<T>(key: string, fallback: T): T {
-    try { return (JSON.parse(localStorage.getItem(key) ?? "null") as T) ?? fallback; } catch { return fallback; }
+    try { return (JSON.parse(appState.getItem(key) ?? "null") as T) ?? fallback; } catch { return fallback; }
   }
   private save() {
     try {
-      localStorage.setItem("daw.picture", JSON.stringify({ mode: this.mode === "popout" ? "float" : this.mode, box: this.box, overlay: this.overlay }));
-      localStorage.setItem(`daw.pictureOffset.${this.project}`, JSON.stringify(this.offset));
+      appState.setItem("daw.picture", JSON.stringify({ mode: this.mode === "popout" ? "float" : this.mode, box: this.box, overlay: this.overlay }));
+      appState.setItem(`daw.pictureOffset.${this.project}`, JSON.stringify(this.offset));
     } catch { /* private window */ }
   }
 
@@ -614,8 +621,11 @@ export class PictureTrack {
     this.detach();
     const text = this.model.videoCodeText(v.id);
     if (!text || !v.code) { this.state = "missing"; this.onChange(); return; }
-    const frame = this.code = new CodeFrame(v.w, v.h);
     const kind = v.code;
+    // A cut list plays its shots from the project's Picture folder (./cutPlayer.ts); svg and html in a frame.
+    const files = this.pictureFile;
+    const frame = this.code = kind === "cut" ? new CutPlayer(async (name, proxy) => (files ? files(name, proxy) : null)) : new CodeFrame(v.w, v.h);
+    if (frame instanceof CutPlayer) frame.size(v.w, v.h);
     frame.onError = (t) => console.warn("code picture", t);
     frame.onLoaded = (r) => this.codeReported(v.id, r);
     let shown = "";

@@ -28,6 +28,7 @@ import { isKit, kitFiles } from "../sampler";
 import { b64ToText } from "../plist";
 import { onSongAudio, songFolderHas } from "../songAudio";
 import { hex, toBase64 } from "../../bytes";
+import { appState } from "../../appState";
 
 // The Togeda window in a test run of the Mac app says its own Bridge's port (bridge/src/mac/Studio.mm, test mode).
 const PORT = (globalThis as { __togedaBridgePort?: number }).__togedaBridgePort ?? 47800;
@@ -51,13 +52,13 @@ const SLEEP_KEY = "daw-plugin-sleep";
 export type LoadCrash = { n: number; plugin?: string; track?: string };
 const crashKey = (project: string) => `daw-load-crash:${project}`;
 function readCrash(project: string): LoadCrash | null {
-  try { const v = localStorage.getItem(crashKey(project)); return v ? JSON.parse(v) as LoadCrash : null; } catch { return null; }
+  try { const v = appState.getItem(crashKey(project)); return v ? JSON.parse(v) as LoadCrash : null; } catch { return null; }
 }
 function writeCrash(project: string, c: LoadCrash | null) {
-  try { if (c) localStorage.setItem(crashKey(project), JSON.stringify(c)); else localStorage.removeItem(crashKey(project)); } catch { /* private window */ }
+  try { if (c) appState.setItem(crashKey(project), JSON.stringify(c)); else appState.removeItem(crashKey(project)); } catch { /* private window */ }
 }
 function readSleep(): boolean {
-  try { return localStorage.getItem(SLEEP_KEY) !== "0"; } catch { return true; }
+  try { return appState.getItem(SLEEP_KEY) !== "0"; } catch { return true; }
 }
 
 /** status: ok, loading, missing, failed (didn't load), limit, or stopped (it stopped working while it ran: it plays without it,
@@ -400,7 +401,7 @@ export class BridgeClient {
         return;
       }
       case "paired":
-        localStorage.setItem(STORE, JSON.stringify({ id: msg.id, token: msg.token }));
+        appState.setItem(STORE, JSON.stringify({ id: msg.id, token: msg.token }));
         this.pending = null;
         return;
       case "ready": {
@@ -670,7 +671,7 @@ export class BridgeClient {
         }
         if (msg.for === "addPlace" && this.adding) { this.adding(null); this.adding = null; }
         if (msg.code === "unpaired") {
-          localStorage.removeItem(STORE);
+          appState.removeItem(STORE);
           return this.change("pairing", `${BRIDGE_START} doesn't know this browser any more. Pair again.`);
         }
         if (msg.code === "bad-code" || msg.code === "code-changed") return this.change("pairing", msg.message ?? `That code doesn't match. Check the code ${BRIDGE} shows and try again.`);
@@ -844,8 +845,10 @@ export class BridgeClient {
    * The project's picture as an agent put it in the folder's Picture (`togeda picture --attach`):
    * a token to read it (openRead) and its size, or null when it isn't there (or the app is older).
    */
-  async songPicture(project: string, name: string): Promise<{ token: string; size: number } | null> {
-    const m = await this.request({ t: "songPicture", project, name }, 10_000).catch(() => null);
+  /** A file of the project folder's Picture/; `proxy`: its small copy in Picture/Proxies (agent video rec 3), none when there isn't one. */
+  async songPicture(project: string, name: string, proxy = false): Promise<{ token: string; size: number } | null> {
+    if (proxy && !this.can.has("pictureProxy")) return null;
+    const m = await this.request({ t: "songPicture", project, name, ...(proxy ? { proxy: true } : {}) }, 10_000).catch(() => null);
     return m?.t === "songPictured" && m.token && typeof m.size === "number" ? { token: m.token, size: m.size } : null;
   }
   /**
@@ -910,9 +913,12 @@ export class BridgeClient {
     if (m.t !== "songNeed") throw new Error(`${BRIDGE_START} sent something else.`);
     return m.need;
   }
-  /** The parts sent (songWrite kind "part"): the app writes the song file from them and the settings it holds. */
-  async songAssemble(project: string, name: string, comments: boolean, plugins: string[]): Promise<void> {
-    const m = await this.request({ t: "songAssemble", project, name, comments, plugins }, 60_000);
+  /**
+   * The parts sent (songWrite kind "part"): the app writes the song file from them and the settings it holds. With `kv`
+   * (an app that can "docHandover") it also keeps the doc as its working copy for the native editor (DocStore.h).
+   */
+  async songAssemble(project: string, name: string, comments: boolean, plugins: string[], kv?: { kv: string; commentsKv?: string }): Promise<void> {
+    const m = await this.request({ t: "songAssemble", project, name, comments, plugins, ...kv }, 60_000);
     if (m.t !== "songWritten" || !m.done) throw new Error(`${BRIDGE_START} sent something else.`);
   }
   async songWrite(piece: { project: string; kind: "song" | "audio" | "part"; hash?: string; name?: string; offset: number; size: number; data: string }): Promise<{ done: boolean; skipped: boolean }> {
@@ -1771,7 +1777,7 @@ export class BridgeClient {
   /** Silent plug-ins sleep, or always run (some make sound from silence, like noise or tape hiss). */
   setSleep(on: boolean) {
     this.sleepSilent = on;
-    try { localStorage.setItem(SLEEP_KEY, on ? "1" : "0"); } catch { /* private window: this tab only */ }
+    try { appState.setItem(SLEEP_KEY, on ? "1" : "0"); } catch { /* private window: this tab only */ }
     if (this.state === "ready") this.send({ t: "sleep", on });
     this.onChange();
   }
@@ -1841,7 +1847,7 @@ export function blockedText(): string {
 
 function loadPairing(): { id: string; token: string } | null {
   try {
-    const p = JSON.parse(localStorage.getItem(STORE) ?? "null");
+    const p = JSON.parse(appState.getItem(STORE) ?? "null");
     return p && typeof p.id === "string" && typeof p.token === "string" ? p : null;
   } catch { return null; }
 }

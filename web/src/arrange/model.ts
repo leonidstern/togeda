@@ -674,7 +674,7 @@ export type Video = { id: string; name: string; size: number; dur: number; w: nu
    * A code picture (Leo 2026-11-29, recs 14-17 of the picture pins page): an animated SVG or an HTML page whose
    * text is in the project (`pictureCode`, ./codePicture.ts), so there's no file to link.
    */
-  code?: "svg" | "html";
+  code?: "svg" | "html" | "cut";
   /** A video linked from an address (rec 12): every computer downloads it from there once. */
   src?: string };
 /**
@@ -2944,7 +2944,7 @@ export class Model {
     const node = this.trackNode(trackId), t = this.track(trackId);
     if (!node || !t || !(e > s)) return;
     for (const c of t.comps) if (c.s >= s && c.e <= e) node.data.delete(`cmp:${c.id}`);
-    node.data.set(`cmp:${newId()}`, { s: Math.max(0, Math.round(s)), e: Math.round(e), lane: laneId, at: Date.now() });
+    node.data.set(`cmp:${newId()}`, { s: Math.max(0, Math.round(s)), e: Math.round(e), lane: laneId, at: this.compAt(node.data) });
     // The copy replaces what the track played there, its own clips too (copies a take edit kept), as Pro Tools' main playlist.
     if (laneId) { const work = this.workingClips(); this.indexWork(work, new Set()); this.clearSpan(trackId, null, s, e, new Set(), work); }
     if (commit) this.doc.commit();
@@ -2960,7 +2960,7 @@ export class Model {
     const t = this.track(track), node = this.trackNode(track);
     if (!t || !node || !(e > s)) return [];
     const used = this.compPlan(t).filter((p) => p.lane === lane && p.e > s && p.s < e).map((p) => ({ s: Math.max(p.s, s), e: Math.min(p.e, e) }));
-    for (const u of this.copyUsed(track, lane, used)) node.data.set(`cmp:${newId()}`, { s: Math.round(u.s), e: Math.round(u.e), lane: "", at: Date.now() });
+    for (const u of this.copyUsed(track, lane, used)) node.data.set(`cmp:${newId()}`, { s: Math.round(u.s), e: Math.round(u.e), lane: "", at: this.compAt(node.data) });
     return used;
   }
   /** The track's own copies of a lane's audio in these ranges (fades off: the comp had none there). */
@@ -2988,7 +2988,13 @@ export class Model {
   /** No take plays between s and e: what the track has there of its own plays alone (a take dropped onto it). No commit. */
   silenceTakes(track: string, s: number, e: number) {
     const node = this.trackNode(track), t = this.track(track);
-    if (node && t?.lanes.length && e > s) node.data.set(`cmp:${newId()}`, { s: Math.round(s), e: Math.round(e), lane: "", at: Date.now() });
+    if (node && t?.lanes.length && e > s) node.data.set(`cmp:${newId()}`, { s: Math.round(s), e: Math.round(e), lane: "", at: this.compAt(node.data) });
+  }
+  /** A new copy's time: after every copy the track has, so two in the same millisecond keep their order (ties go by random id). */
+  private compAt(data: LoroMap): number {
+    let at = Date.now();
+    for (const k of data.keys()) if (k.startsWith("cmp:")) { const v = data.get(k) as { at?: unknown } | null; if (typeof v?.at === "number" && v.at >= at) at = v.at + 1; }
+    return at;
   }
 
   addClip(c: { track: string; tick: number; blob: string | null; frames: number; name: string;

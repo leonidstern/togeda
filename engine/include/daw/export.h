@@ -88,17 +88,17 @@ private:
 class LiveLoudness {
 public:
     explicit LiveLoudness(int rate);
-    void add(const float* l, const float* r, int frames);
-    void reset();  // integrated and true peak start again
-    void clear();  // everything starts again (a new play)
+    void add(const float* l, const float* r, int frames) DAW_NONBLOCKING;
+    void reset() DAW_NONBLOCKING;  // integrated and true peak start again
+    void clear() DAW_NONBLOCKING;  // everything starts again (a new play)
 
     double momentary() const { return momentary_; }
     double shortTerm() const { return shortTerm_; }
     double integrated() const { return integrated_; }
-    double truePeakDb() const;
+    double truePeakDb() const DAW_NONBLOCKING;
 
 private:
-    void step();
+    void step() DAW_NONBLOCKING;
     KBiquad shelf_{}, highpass_{};
     int step_;
     int filled_ = 0;

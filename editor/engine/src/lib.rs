@@ -1,0 +1,248 @@
+//! The Togeda engine (bridge/, C++) inside the GPUI app's own process (step 9 of the Mac shell plan, Leo
+//! 2026-12-01 "do it"). It is the same bridge the old Togeda.app runs: plug-ins in their helper processes, the
+//! native engine, media, exports, uploads, the session. The editor keeps talking to it the way it does today, over
+//! the loopback WebSocket found through app-link.json (editor/applink), so nothing there changes; direct calls for
+//! play, the playhead and meters come later (9c).
+//!
+//! ```no_run
+//! fn main() {
+//!     // First thing: this program is also the engine's helpers (plug-in scans, plug-ins in their own process).
+//!     togeda_engine::run_helper_if_asked();
+//!     // ... once the GPUI app has started (its main thread is the Mac's main queue):
+//!     let engine = togeda_engine::Engine::start(togeda_engine::Config::app()).unwrap();
+//! }
+//! ```
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::path::{Path, PathBuf};
+
+mod ffi {
+    use super::*;
+    #[repr(C)]
+    pub struct TogedaEngine {
+        _private: [u8; 0],
+    }
+    pub type PostFn = Option<unsafe extern "C" fn(ctx: *mut c_void, run: unsafe extern "C" fn(*mut c_void), arg: *mut c_void)>;
+    pub type EventFn = Option<unsafe extern "C" fn(ctx: *mut c_void, kind: *const c_char, text: *const c_char)>;
+    #[repr(C)]
+    pub struct Config {
+        pub data_dir: *const c_char,
+        pub port: c_int,
+        pub app_origin: *const c_char,
+        pub songs_dir: *const c_char,
+        pub formats: *const c_char,
+        pub plugin_helper: *const c_char,
+        pub null_out: c_int,
+        pub post: PostFn,
+        pub post_ctx: *mut c_void,
+        pub event: EventFn,
+        pub event_ctx: *mut c_void,
+        pub own_thread: c_int,
+    }
+    extern "C" {
+        pub fn togeda_engine_run_helper(argc: c_int, argv: *const *const c_char) -> c_int;
+        pub fn togeda_engine_start(config: *const Config, err: *mut c_char, err_len: usize) -> *mut TogedaEngine;
+        pub fn togeda_engine_port(engine: *const TogedaEngine) -> c_int;
+        pub fn togeda_engine_offer_file(engine: *mut TogedaEngine, path: *const c_char);
+        pub fn togeda_engine_uploads_pending(engine: *mut TogedaEngine) -> c_int;
+        pub fn togeda_engine_set_plugin_keys(engine: *mut TogedaEngine, combos: *const *const c_char, count: c_int);
+        pub fn togeda_engine_stop(engine: *mut TogedaEngine);
+    }
+}
+
+/// The window's origin, as the old app's web server has it (AppServer kAppPort): app-link.json carries it, and
+/// the engine lets only that origin play, open songs, keep media and upload.
+pub const APP_ORIGIN: &str = "http://127.0.0.1:47801";
+
+/// What the engine tells the app outside the socket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    /// A song file from the Finder wants the window in front.
+    Opened,
+    /// The open song's folder (File › Open Recent and the Dock menu note its .togeda).
+    SongFolder(PathBuf),
+    /// One of Togeda's keys pressed in a plug-in's window (`set_plugin_keys`), in bridge/src/mac/Keys.h's words
+    /// ("Mod+Shift+Z", "Space"); `repeat` while it's held.
+    Key { combo: String, repeat: bool },
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub data_dir: PathBuf,
+    /// 0: the app's own port (47800).
+    pub port: u16,
+    pub app_origin: String,
+    /// Song folders (~/Music/Togeda). The window's media and song jobs need it.
+    pub songs_dir: Option<PathBuf>,
+    /// "au,vst3,clap" for the app; "test" for tests (no real plug-ins, so no iLok windows).
+    pub formats: String,
+    /// The plug-in helper; None: this program (`run_helper_if_asked` must run first in main).
+    pub plugin_helper: Option<PathBuf>,
+    /// No sound card: a real-time clock pulls the native engine (tests, CI).
+    pub null_out: bool,
+    /// The engine's main-thread work on a thread of its own even on a Mac: tests, where nothing runs the Mac's
+    /// main queue. The app leaves it off (Audio Unit views need the real main thread).
+    pub own_thread: bool,
+}
+
+impl Config {
+    /// The app as the person uses it: the Mac app's own data folder (shared with the old Togeda.app, so plug-in
+    /// scans, places, the session and song folders carry over), ~/Music/Togeda, every plug-in format, and the
+    /// bundle's "Togeda Plug-ins" helper when there is one.
+    pub fn app() -> Config {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let data_dir = std::env::var_os("DAW_BRIDGE_DATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("Library/Application Support/DAW Bridge"));
+        // DAW_BRIDGE_PORT: another port, beside a running Togeda.app (which holds 47800).
+        let port = std::env::var("DAW_BRIDGE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
+        Config {
+            data_dir,
+            port,
+            app_origin: APP_ORIGIN.into(),
+            songs_dir: Some(home.join("Music/Togeda")),
+            formats: "au,vst3,clap".into(),
+            plugin_helper: bundled_plugin_helper(),
+            null_out: false,
+            own_thread: false,
+        }
+    }
+
+    /// A test run: its own data folder (songs in its Songs folder) and port, the test plug-ins, no sound card.
+    pub fn test(data_dir: impl Into<PathBuf>, port: u16) -> Config {
+        let data_dir = data_dir.into();
+        Config {
+            songs_dir: Some(data_dir.join("Songs")),
+            data_dir,
+            port,
+            app_origin: APP_ORIGIN.into(),
+            formats: "test".into(),
+            plugin_helper: None,
+            null_out: true,
+            own_thread: true,
+        }
+    }
+}
+
+/// Contents/Helpers/Togeda Plug-ins.app inside the app bundle this program runs from, if it's there.
+pub fn bundled_plugin_helper() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let contents = exe.parent()?.parent()?;
+    let p = contents.join("Helpers/Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins");
+    p.is_file().then_some(p)
+}
+
+/// Call first in `main`: when this process was started as one of the engine's helpers, runs it and exits.
+pub fn run_helper_if_asked() {
+    let args: Vec<CString> = std::env::args_os()
+        .map(|a| CString::new(a.into_encoded_bytes()).unwrap_or_default())
+        .collect();
+    let argv: Vec<*const c_char> = args.iter().map(|a| a.as_ptr()).collect();
+    let rc = unsafe { ffi::togeda_engine_run_helper(argv.len() as c_int, argv.as_ptr()) };
+    if rc >= 0 {
+        std::process::exit(rc);
+    }
+}
+
+type EventSink = Box<dyn Fn(Event) + Send + Sync>;
+
+/// The running engine. Dropping it stops it (on the thread that started it: the app's main thread).
+pub struct Engine {
+    raw: *mut ffi::TogedaEngine,
+    _events: Box<Option<EventSink>>,
+}
+
+// The C++ side guards its own state; the handle only crosses threads to be read (port) or handed a file.
+unsafe impl Send for Engine {}
+
+#[derive(Debug)]
+pub struct Error(pub String);
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the engine didn't start: {}", self.0)
+    }
+}
+impl std::error::Error for Error {}
+
+fn cpath(p: &Path) -> CString {
+    CString::new(p.as_os_str().as_encoded_bytes()).unwrap_or_default()
+}
+
+unsafe extern "C" fn on_event(ctx: *mut c_void, kind: *const c_char, text: *const c_char) {
+    let sink = &*(ctx as *const Option<EventSink>);
+    let Some(sink) = sink else { return };
+    let kind = CStr::from_ptr(kind).to_string_lossy();
+    let text = CStr::from_ptr(text).to_string_lossy().into_owned();
+    match kind.as_ref() {
+        "opened" => sink(Event::Opened),
+        "songFolder" if !text.is_empty() => sink(Event::SongFolder(text.into())),
+        "key" | "keyRepeat" if !text.is_empty() => sink(Event::Key { combo: text, repeat: kind == "keyRepeat" }),
+        _ => {}
+    }
+}
+
+impl Engine {
+    pub fn start(config: Config) -> Result<Engine, Error> {
+        Self::start_with_events(config, None)
+    }
+
+    /// `events` is called on the engine's main thread.
+    pub fn start_with_events(config: Config, events: Option<EventSink>) -> Result<Engine, Error> {
+        std::fs::create_dir_all(&config.data_dir).map_err(|e| Error(format!("{}: {e}", config.data_dir.display())))?;
+        let data = cpath(&config.data_dir);
+        let origin = CString::new(config.app_origin.clone()).unwrap_or_default();
+        let songs = config.songs_dir.as_deref().map(cpath);
+        let formats = CString::new(config.formats.clone()).unwrap_or_default();
+        let helper = config.plugin_helper.as_deref().map(cpath);
+        let events: Box<Option<EventSink>> = Box::new(events);
+        let raw_cfg = ffi::Config {
+            data_dir: data.as_ptr(),
+            port: config.port as c_int,
+            app_origin: origin.as_ptr(),
+            songs_dir: songs.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            formats: formats.as_ptr(),
+            plugin_helper: helper.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            null_out: config.null_out as c_int,
+            post: None,
+            post_ctx: std::ptr::null_mut(),
+            event: Some(on_event),
+            event_ctx: &*events as *const Option<EventSink> as *mut c_void,
+            own_thread: config.own_thread as c_int,
+        };
+        let mut err = [0 as c_char; 512];
+        let raw = unsafe { ffi::togeda_engine_start(&raw_cfg, err.as_mut_ptr(), err.len()) };
+        if raw.is_null() {
+            let why = unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy().into_owned();
+            return Err(Error(if why.is_empty() { "unknown".into() } else { why }));
+        }
+        Ok(Engine { raw, _events: events })
+    }
+
+    /// The loopback port the editor's applink connects to (also in app-link.json).
+    pub fn port(&self) -> u16 {
+        unsafe { ffi::togeda_engine_port(self.raw) as u16 }
+    }
+
+    /// A .togeda or .dawproject from the Finder.
+    pub fn offer_file(&self, path: &Path) {
+        let p = cpath(path);
+        unsafe { ffi::togeda_engine_offer_file(self.raw, p.as_ptr()) }
+    }
+
+    /// The keys a plug-in's window hands back to the editor (`Event::Key`); the rest stay the plug-in's.
+    pub fn set_plugin_keys(&self, combos: &[&str]) {
+        let owned: Vec<CString> = combos.iter().map(|c| CString::new(*c).unwrap_or_default()).collect();
+        let ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
+        unsafe { ffi::togeda_engine_set_plugin_keys(self.raw, ptrs.as_ptr(), ptrs.len() as c_int) }
+    }
+
+    /// Files still uploading, for the Quit question (they go on next time).
+    pub fn uploads_pending(&self) -> u32 {
+        unsafe { ffi::togeda_engine_uploads_pending(self.raw).max(0) as u32 }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        unsafe { ffi::togeda_engine_stop(self.raw) }
+    }
+}

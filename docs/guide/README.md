@@ -69,8 +69,8 @@ A whole project, one mix, an album, or just the drums.
   uploaded twice. [Tracks from another
   project](02-working-together.md#tracks-from-another-project)
 - **Share the sound itself.** **Commit Track** prints plug-ins into audio
-  for people who don't own them. **Export** writes stems, a mix, a
-  DAWproject or an AAF for any other DAW.
+  for people who don't own them. **Export** writes stems, a mix or
+  an AAF for any other DAW.
 
 ![Anna sends the Night Drive EP album to Priya: one link for both projects' mixes, in order](videos/album.mp4)
 
@@ -105,8 +105,8 @@ Bring in WAV, AIFF, FLAC, MP3, OGG and M4A, video, DAWproject and AAF.
 Time-stamped WAVs land right where they belong.
 
 Deliver stems that line up from the same start, a mix in 24-bit, 16-bit or
-32-bit float WAV with an M4A for phones, a video with your mix, a
-DAWproject or an AAF. Every WAV carries a BWF time stamp.
+32-bit float WAV with an M4A for phones, a video with your mix or
+an AAF. Every WAV carries a BWF time stamp.
 
 [Add audio](01-getting-started.md#add-audio) · [Export](09-export.md)
 

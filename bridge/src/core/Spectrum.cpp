@@ -14,6 +14,7 @@ constexpr double kPi = 3.14159265358979323846;
 
 Spectrum::Spectrum(double rate)
     : in_(kSize), out_(kSize), window_(kSize), re_(kSize), im_(kSize), first_(kBands + 1) {
+    daw::media::fftPrepare<float>(size_t(kSize));  // made here, not on the chain thread's first block
     for (int i = 0; i < kSize; ++i) window_[size_t(i)] = float(0.5 - 0.5 * std::cos(2 * kPi * i / (kSize - 1)));
     const double hz = rate / kSize;
     for (int b = 0; b <= kBands; ++b) {

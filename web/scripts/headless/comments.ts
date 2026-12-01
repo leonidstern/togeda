@@ -11,6 +11,7 @@ import type { Thread } from "../../src/arrange/collab";
 import { commentsCsv, commentsMidi, songStartTc } from "../../src/arrange/comment-export";
 import { parseFxTarget } from "../../src/arrange/automation";
 import { framesToTc } from "../../src/arrange/timecode";
+import { underPin } from "./cut";
 
 type Piece = NonNullable<import("../../src/arrange/collab").Anchor["piece"]>;
 type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null; piece?: Piece } | { k: "time"; s: number; e: number | null; track: string | null; piece?: Piece } | { k: "song"; piece?: Piece };
@@ -129,7 +130,9 @@ export function listComments(o: CommentHost, all = false, forName?: string) {
     const anchor: Anchor = d && r.anchor.k === "time" ? { ...r.anchor, s: r.anchor.s + d, e: r.anchor.e === null ? null : r.anchor.e + d } : r.anchor;
     const pc = pieceOf(o.model, anchor);
     const sp = spotOf(o.model, anchor);
-    out.push({ id, author: r.author, at: r.at, body: r.body, where: where(o.model, anchor), ...(pc ?? {}), ...(sp ? { spot: sp } : {}), ...(r.heard?.length ? { heard: `togeda diff . --comment ${id}` } : {}), resolved: !!r.resolved, ...(r.suggest ? { suggestion: true } : {}),
+    // A pin on a cut list's frame (agent video pick 3): the layers and shot under it, so the agent edits that one.
+    const below = sp ? underPin(o.model, sp.videoSeconds, sp.x, sp.y, sp.w, sp.h) : null;
+    out.push({ id, author: r.author, at: r.at, body: r.body, where: where(o.model, anchor), ...(pc ?? {}), ...(sp ? { spot: below ? { ...sp, under: below } : sp } : {}), ...(r.heard?.length ? { heard: `togeda diff . --comment ${id}` } : {}), resolved: !!r.resolved, ...(r.suggest ? { suggestion: true } : {}),
       ...(r.progress ? { progress: { by: r.progress.by, text: r.progress.text } } : {}), replies });
   }
   return out.sort((a, b) => a.at - b.at);

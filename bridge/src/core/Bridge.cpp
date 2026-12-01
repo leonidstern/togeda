@@ -28,6 +28,7 @@
 #include "Panel.h"
 #include "Protocol.h"
 #include "Random.h"
+#include "WebUpdate.h"  // sha256Hex
 #if DAW_BRIDGE_NATIVE
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
@@ -337,6 +338,9 @@ Bridge::Bridge(BridgeOptions options, Platform platform)
     : options_(std::move(options)), platform_(std::move(platform)) {
     if (!options_.songsDir.empty() && !options_.appOrigin.empty()) {
         songs_ = std::make_unique<SongFolders>(options_.songsDir, options_.dataDir / "song-folders.json");
+        state_ = std::make_unique<AppState>(options_.dataDir / "app-state.json", platform_.secrets);
+        docs_ = std::make_unique<DocStore>(options_.dataDir / "Docs");
+        kept_ = std::make_unique<KeptStore>(options_.dataDir / "Kept");
         if (platform_.trash) songs_->trash = platform_.trash;  // the system's Trash (else <root>/.Trash)
         media_ = std::make_unique<MediaStore>(options_.dataDir / "Media");
         // A project's sound in its Audio Files: asked on the main thread (SongFolders is the main thread's).
@@ -358,6 +362,20 @@ Bridge::Bridge(BridgeOptions options, Platform platform)
             if (auto a = alive.lock(); a && *a) fn();
         });
     };
+    if (state_) {
+        signInWork_ = std::make_unique<SongWorker>();
+        signIn_ = std::make_unique<SignIn>(
+            *state_, platform_.http ? platform_.http : HttpFn(plainHttp), platform_.openUrl,
+            [this](std::function<void()> job) { signInWork_->post(std::move(job)); }, onMain_,
+            [](size_t bytes) {
+                std::vector<uint8_t> b(bytes);
+                return random().fill(b.data(), b.size()) ? base64Url(b.data(), b.size()) : std::string();
+            });
+        signIn_->changed = [this](const std::string& key, const std::string* value) {
+            appStateTold(key, value);
+            if (platform_.appStateChanged) platform_.appStateChanged(key, value);
+        };
+    }
 }
 
 Bridge::~Bridge() {
@@ -819,10 +837,12 @@ void Bridge::onOpen(Connection::Ptr c) {
                    if (songs_) can.push_back("exportRun");  // mixes and stems made here (NativeExport.h)
                    if (songs_ && platform_.m4a) can.push_back("exportM4a");
                    if (songs_ && platform_.shareVideo) can.push_back("exportVideo");
+                   if (songs_ && platform_.cutVideo) can.push_back("exportCut");  // a cut list's picture (ShareVideo.h cutPlan)
                    if (songs_) can.push_back("exportAudio");  // Commit, Consolidate, Render with Plug-in made here
                    if (songs_) can.push_back("exportSave");   // the page's own exports straight into Bounced Files
                    if (songs_) can.push_back("songAlts");     // alternatives in a project's folder, Combine into One Project
                    if (songs_ && platform_.pictureCells) can.push_back("pictureRead");  // cuts, prints, guide (PictureRead.h)
+                   if (songs_) can.push_back("pictureProxy");  // songPicture {proxy}: Picture/Proxies (agent video rec 3)
                    if (songs_) can.push_back("exportMeasure");  // Measure Loudness made here, nothing written (rec 13)
                    if (songs_) can.push_back("analyze");        // beats, hits and levels of the project's files (rec 11)
                    if (songs_) can.push_back("linkedRead");     // an AAF's linked media from disk (rec 15)
@@ -832,6 +852,7 @@ void Bridge::onOpen(Connection::Ptr c) {
                    if (songs_) can.push_back("songAdopt");    // imports copied into Audio Files from the disk (rec 17)
                    if (media_) can.push_back("media");        // the window's media made here, no WebAssembly (MediaStore.h)
                    if (songs_) can.push_back("songAssemble"); // the .togeda written here from its parts (rec 21)
+                   if (docs_) can.push_back("docHandover");   // ... and its doc handed to Docs/ with the page's kv (DocStore.h)
                    if (mic_ && native_) can.push_back("nativeMic");  // the microphone recorded in Native (rec 18)
                    return can;
                }()}});
@@ -1001,6 +1022,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
 
     if (handlePlaces(sp, t, msg)) return;
     if (handleSongs(sp, t, msg)) return;
+    if (handleAppState(sp, t, msg)) return;
     if (handleOpens(sp, t, msg)) return;
     if (handleQuick(sp, t, msg)) return;
     if (handleUploads(sp, t, msg)) return;
@@ -2006,9 +2028,20 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         const fs::path folder = songs_->folder(project);
         json r = {{"t", "songPictured"}, {"req", req}};
         if (folder.empty() || !plainName(name)) return send(s, r), true;
-        const fs::path dir = folder / "Picture";
-        fs::path file = dir / name;
+        // {proxy: true}: the small copy `togeda cut` made in Picture/Proxies/<name's stem>.mp4 (agent video rec 3),
+        // none when there isn't one (the window then plays the file itself).
+        const bool proxy = msg.contains("proxy") && msg["proxy"].is_boolean() && msg["proxy"].get<bool>();
+        const fs::path dir = proxy ? folder / "Picture" / "Proxies" : folder / "Picture";
+        fs::path file = dir / (proxy ? fs::path(name).stem().string() + ".mp4" : name);
         std::error_code ec;
+        if (proxy) {
+            if (!directlyIn(dir, file) || !fs::is_regular_file(file, ec)) return send(s, r), true;
+            Offer o{randomHex(12), "picture", file.stem().string(), file};
+            offers_[o.token] = o;
+            r["token"] = o.token;
+            r["size"] = uint64_t(fs::file_size(file, ec));
+            return send(s, r), true;
+        }
         if (!directlyIn(dir, file)) {
             // A video the person picked in the app's panel (Add Video in the window, rec 7), wherever it is.
             auto it = picked_.find(project + "/" + name);
@@ -2241,11 +2274,21 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         std::string error;
         SongFolders::Assembly a;
         if (!songs_->startAssemble(project, str(msg, "name", 500), flag(msg, "comments"), plugins, a, error)) return fail("song-folder", error);
+        // The working copy for the native editor (DocStore.h): the same snapshots, with the page's peers and acks.
+        // Only from a page that sends its kv; a native editor that holds the doc's lock is left alone.
+        const std::string kv = msg.contains("kv") && msg["kv"].is_string() ? msg["kv"].get<std::string>() : "";
+        const std::string commentsKv = msg.contains("commentsKv") && msg["commentsKv"].is_string() ? msg["commentsKv"].get<std::string>() : "";
         // Zipped on the songs' worker, put in place back here; the answer when it's done.
-        songJob(s.conn->id, [this, a, req] {
+        songJob(s.conn->id, [this, a, req, kv, commentsKv] {
             std::string err;
+            const std::string song = kv.empty() ? "" : readFile(a.parts / "song.loro");
+            const std::string comments = kv.empty() || !a.comments ? "" : readFile(a.parts / "comments.loro");
             const bool built = SongFolders::buildAssembly(a, err);
-            return std::function<json()>([this, a, req, built, err]() mutable {
+            return std::function<json()>([this, a, req, built, err, kv, commentsKv, song, comments]() mutable {
+                if (built && docs_ && !song.empty()) {
+                    docs_->replace(DocStore::docName(a.project, false), {song, {}, kv});
+                    if (!comments.empty()) docs_->replace(DocStore::docName(a.project, true), {comments, {}, commentsKv.empty() ? "{}" : commentsKv});
+                }
                 const auto failed = [&](const char* code) { return json{{"t", "error"}, {"code", code}, {"for", "songAssemble"}, {"message", err}, {"req", req}}; };
                 std::error_code ec;
                 if (!built) return failed("song-folder");
@@ -3234,13 +3277,52 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     std::shared_ptr<ShareVideoJob> video;
     if (msg.contains("video") && msg["video"].is_object()) {
         const json& v = msg["video"];
-        if (!platform_.shareVideo) return fail("unsupported", "This version of the app can't make videos.");
-        const auto pic = offers_.find(str(v, "picture", 64));
-        if (pic == offers_.end() || pic->second.kind != "picture") return fail("unknown", "The picture isn't in the project's folder.");
+        const bool cut = v.contains("cut") && v["cut"].is_object();
+        if (cut ? !platform_.cutVideo : !platform_.shareVideo) return fail("unsupported", "This version of the app can't make videos.");
         const std::string name = str(v, "name", 250);
-        if (!plainName(name) || fs::u8path(name).extension() != ".mp4") return fail("bad-request", "That file name can't be used.");
+        if (!plainName(name) || fs::u8path(name).extension() != (cut ? ".mov" : ".mp4")) return fail("bad-request", "That file name can't be used.");
         video = std::make_shared<ShareVideoJob>();
-        video->picture = u8(pic->second.file);
+        if (cut) {
+            // The page names each file by its plain name; here they become the project's Picture files. The stretches'
+            // keys take in each file's size and time, so a file replaced in Picture renders again.
+            json plan = v["cut"].value("plan", json::object());
+            const json& segs = v["cut"].value("segments", json::array());
+            if (!plan.is_object() || !segs.is_array() || segs.empty() || segs.size() > 100000) return fail("bad-request", "The cut list is empty.");
+            const fs::path pic = song / "Picture";
+            std::string stamp, missingFile;
+            const auto place = [&](json& o) {
+                if (!o.is_object() || !o.contains("path")) return;
+                const std::string n = o["path"].is_string() ? o["path"].get<std::string>() : "";
+                const fs::path f = pic / fs::u8path(n);
+                std::error_code e2;
+                if (!plainName(n) || !fs::is_regular_file(f, e2) || !unlinked(song, f)) { missingFile = n; return; }
+                stamp += n + ":" + std::to_string(fs::file_size(f, e2)) + ":" +
+                         std::to_string((long long)fs::last_write_time(f, e2).time_since_epoch().count()) + ";";
+                o["path"] = u8(f);
+            };
+            for (auto* list : {&plan["shots"], &plan["layers"]})
+                if (list->is_array())
+                    for (json& o : *list) {
+                        place(o);
+                        if (o.contains("fx") && o["fx"].is_array())
+                            for (json& f : o["fx"]) place(f);
+                    }
+            if (!missingFile.empty()) return fail("unknown", missingFile + " isn't in the project's Picture folder.");
+            json keyed = json::array();
+            for (const json& g : segs) {
+                const std::string k = g.is_object() ? g.value("key", std::string()) : "";
+                if (k.empty() || k.size() > 64) return fail("bad-request", "A stretch of the cut has no key.");
+                keyed.push_back({{"from", g.value("from", 0.0)}, {"to", g.value("to", 0.0)}, {"key", sha256Hex(k + "|" + stamp).substr(0, 32)}});
+            }
+            if (!unlinked(song, pic)) return fail("write", "Picture is a link to somewhere else.");
+            video->cutPlan = plan.dump();
+            video->cutSegments = keyed.dump();
+            video->cutCache = u8(pic / "Render Cache");
+        } else {
+            const auto pic = offers_.find(str(v, "picture", 64));
+            if (pic == offers_.end() || pic->second.kind != "picture") return fail("unknown", "The picture isn't in the project's folder.");
+            video->picture = u8(pic->second.file);
+        }
         const std::string free = freeName(bounced, name);
         if (free.empty()) return fail("write", "Bounced Files has no free name for " + name + ".");
         video->out = u8(bounced / fs::u8path(free));
@@ -3287,7 +3369,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     auto onMain = onMain_;
     const int conn = s.conn->id;
     auto toM4a = platform_.m4a;
-    auto toVideo = platform_.shareVideo;
+    auto toVideo = video && !video->cutPlan.empty() ? platform_.cutVideo : platform_.shareVideo;
     std::thread([this, onMain, job, cancel, id, conn, m4a, toM4a, video, toVideo, toAudio, measureOnly, project]() mutable {
         auto last = std::make_shared<std::atomic<double>>(0);
         const auto progress = [&, last](double p) {
@@ -3673,6 +3755,76 @@ void Bridge::startUploads() {
     };
     uploads_ = std::make_unique<Uploads>(options_.dataDir / "uploads.json", platform_.http ? platform_.http : HttpFn(plainHttp),
                                          fileOf, changed);
+}
+
+// The app's state (AppState.h) for the window's connections (the native editor, editor/applink):
+//   appState {req}                      ->  appStateAll {req, values: {key: value}}
+//   appStateSet {key, value|null, req}  ->  appStateSaved {req, ok}; every other window connection and the web
+//                                           window's pages get appStateChanged {key, value|null}
+// Only the window's own origin: a browser never reads the sign-in session or the projects on this Mac.
+bool Bridge::handleAppState(const SessionPtr& sp, const std::string& t, const json& msg) {
+    if (t != "appState" && t != "appStateSet" && t != "signIn" && t != "signInBack" && t != "sessionRefresh") return false;
+    Session& s = *sp;
+    const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
+    if (!state_ || options_.appOrigin.empty() || s.conn->origin != options_.appOrigin) {
+        send(s, {{"t", "error"}, {"code", "unsupported"}, {"for", t}, {"message", "Only the Togeda app keeps its state."}, {"req", req}});
+        return true;
+    }
+    // Sign-in on the web and the session (SignIn.h), for a client with no web view (the native editor):
+    //   signIn {supabase, key, landing, req}  ->  signedIn {req, error?} once the browser came back (or canceled)
+    //   signInBack {url}                       the togeda-bridge://auth link, when the client got it
+    //   sessionRefresh {req}                   ->  sessionRefreshed {req, error?}; the session itself as appStateChanged
+    if (t == "signIn" || t == "sessionRefresh") {
+        std::weak_ptr<Session> weak = sp;
+        auto answer = [this, weak, req, r = t == "signIn" ? "signedIn" : "sessionRefreshed"](const std::string& error) {
+            auto s = weak.lock();
+            if (!s) return;
+            json m = {{"t", r}, {"req", req}};
+            if (!error.empty()) m["error"] = error;
+            send(*s, m);
+        };
+        if (t == "sessionRefresh") return signIn_->refresh(answer), true;
+        SupabaseSite site{str(msg, "supabase", 300), str(msg, "key", 2000), str(msg, "landing", 300)};
+        return signIn(site, answer), true;
+    }
+    if (t == "signInBack") {
+        signInBack(str(msg, "url", 4000));
+        return true;
+    }
+    if (t == "appState") {
+        json values = json::object();
+        for (const auto& [k, v] : state_->all()) values[k] = v;
+        send(s, {{"t", "appStateAll"}, {"req", req}, {"values", values}});
+        return true;
+    }
+    const std::string key = msg.contains("key") && msg["key"].is_string() ? msg["key"].get<std::string>() : "";
+    const bool removing = !msg.contains("value") || msg["value"].is_null();
+    if (!removing && !msg["value"].is_string()) {
+        send(s, {{"t", "error"}, {"code", "bad-request"}, {"for", t}, {"message", "A value is a string."}, {"req", req}});
+        return true;
+    }
+    const std::string value = removing ? "" : msg["value"].get<std::string>();
+    const bool ok = removing ? state_->remove(key) : state_->set(key, value);
+    send(s, {{"t", "appStateSaved"}, {"req", req}, {"ok", ok}});
+    if (!ok) return true;
+    const json m = {{"t", "appStateChanged"}, {"key", key}, {"value", removing ? json(nullptr) : json(value)}};
+    for (const auto& [id, o] : sessions_)
+        if (o.get() != &s && o->authed && !o->media && o->conn->origin == options_.appOrigin) send(*o, m);
+    if (platform_.appStateChanged) platform_.appStateChanged(key, removing ? nullptr : &value);
+    return true;
+}
+
+void Bridge::signIn(const SupabaseSite& site, SignIn::Done done) {
+    if (!signIn_) return done("Sign-in needs the Togeda window.");
+    signIn_->start(site, std::move(done));
+}
+
+bool Bridge::signInBack(const std::string& url) { return signIn_ && signIn_->back(url); }
+
+void Bridge::appStateTold(const std::string& key, const std::string* value) {
+    const json m = {{"t", "appStateChanged"}, {"key", key}, {"value", value ? json(*value) : json(nullptr)}};
+    for (const auto& [id, o] : sessions_)
+        if (o->authed && !o->media && o->conn->origin == options_.appOrigin) send(*o, m);
 }
 
 json Bridge::uploadsMessage() const {

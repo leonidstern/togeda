@@ -9,6 +9,7 @@
 
 import type { Model } from "./model";
 import { LoroCounter, LoroMap, LoroTree, isContainer, type Container, type ContainerID, type Diff, type LoroDoc, type OpId, type PeerID } from "loro-crdt/web";
+import { appState } from "../appState";
 
 /** One agent run (one command line, or one batch): every commit that carries its name. */
 export type AgentEdit = {
@@ -254,14 +255,14 @@ const kept = new Map<string, string[]>();
 /** Edits kept with Keep (by id), this browser's own memory. */
 export function keptOf(project: string): string[] {
   let k = kept.get(project);
-  if (!k) { try { k = JSON.parse(localStorage.getItem(keptKey(project)) ?? "[]") as string[]; } catch { k = []; } kept.set(project, k); }
+  if (!k) { try { k = JSON.parse(appState.getItem(keptKey(project)) ?? "[]") as string[]; } catch { k = []; } kept.set(project, k); }
   return k;
 }
 export function keepEdits(project: string, ids: string[]) {
   const next = [...keptOf(project), ...ids].slice(-500);
   kept.set(project, next);
   stamp++;
-  try { localStorage.setItem(keptKey(project), JSON.stringify(next)); } catch { /* private window */ }
+  try { appState.setItem(keptKey(project), JSON.stringify(next)); } catch { /* private window */ }
 }
 let openMemo: { key: string; list: AgentEdit[] } | null = null;
 /** The agents' edits of the last day that nobody has kept or reverted here, newest first (read again only when something changed). */

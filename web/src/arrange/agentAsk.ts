@@ -8,6 +8,7 @@
 import { inApp } from "../app";
 import type { BridgeClient } from "./bridge/client";
 import { flushSongFolder } from "./songFolder";
+import { appState } from "../appState";
 
 let bridge: BridgeClient | null = null;
 const working = new Set<string>();      // threads an agent works on now
@@ -15,8 +16,8 @@ const failed = new Map<string, string>(); // a thread's last run that failed: wh
 let changed: () => void = () => {};
 const KEY = "togeda.agentSessions";
 
-const sessions = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, string>; } catch { return {}; } };
-const keep = (thread: string, session: string) => { try { localStorage.setItem(KEY, JSON.stringify({ ...sessions(), [thread]: session })); } catch { /* full or off */ } };
+const sessions = (): Record<string, string> => { try { return JSON.parse(appState.getItem(KEY) ?? "{}") as Record<string, string>; } catch { return {}; } };
+const keep = (thread: string, session: string) => { try { appState.setItem(KEY, JSON.stringify({ ...sessions(), [thread]: session })); } catch { /* full or off */ } };
 
 /** Wires the app's connection; `onChange` redraws the comments when a run starts or ends. */
 export function startAgentAsk(b: BridgeClient, onChange: () => void, toast: (text: string) => void): void {

@@ -4,6 +4,10 @@ name: Video spike
 # ms per frame. Runs on Leo's Mac Studio runner while the repo variable CI_RUNNER is `togeda-mac`, else on GitHub's.
 on:
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch with editor/video
+        default: claude/project-thread-6c8qs5
 
 permissions:
   contents: read
@@ -17,6 +21,7 @@ jobs:
         working-directory: editor/video
     steps:
       - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.ref }}" }
       - name: Rust toolchain
         run: |
           command -v rustup >/dev/null || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
