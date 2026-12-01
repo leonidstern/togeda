@@ -57,7 +57,7 @@ Plans ported: `plan` (all of it), `score` (the plan, cues and `--cue-track`; not
 `brief`, `time`. `score --json` lists a stored map's keys in the Rust Loro binding's order, which differs from the JS
 binding's (same keys and values; the harness compares them sorted).
 
-Model work only, next in line: `groove`, `match-groove`, `transform … feel`, `score --file`, `check`, `vary`, `pattern`, `tidy`, `time`, `offer`, `selection`, `show`, `watch`, `tui`, `serve`, `guide`,
+Model work only, next in line: `groove`, `match-groove`, `transform … feel`, `score --file`, `check`, `vary`, `pattern`, `tidy`, `offer`, `selection`, `show`, `watch`, `tui`, `serve`, `guide`,
 `agent-brief`, `schema`, `alt`, `fold`.
 
 Inside the ported commands:
