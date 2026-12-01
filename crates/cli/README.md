@@ -152,7 +152,7 @@ in JSON.parse's order (`json::JsKeys`), not serde_json's sorted one: parts, cues
 `offer` (src/ops_offer.rs): `--list`, `--keep` and `--clear` for a clip and for a plug-in's list, and new audio options for a
 clip from files or `--cut <file>@<from>-<to>` with `--no-match` (the same options, `orig` entry and document). Level matching, warped clips, mp3 (through
 `togeda-render probe`/`decode`), Freesound ids (src/freesound.rs, the person's key; credits to Credits.txt) and Main's plug-ins
-work. Refused with "isn't ported to the Rust CLI yet": a plug-in's `--patch` and kit pads.
+work. Refused with "isn't ported to the Rust CLI yet": kit pads.
 
 Plug-ins (src/ops_fx.rs, src/host.rs): `plugins [<search>]` (AU from `togeda-render au`, VST3 and CLAP from the app's scan
 caches in `TOGEDA_APP_DATA`) and `fx` with list, `add` (by name or id, `--at`, instruments only on MIDI tracks), `rack`,
@@ -163,10 +163,20 @@ chain/params/set/state/presets/loadPreset, the one-Omnisphere-at-a-time turn of 
 parameter names, `param` in the plug-in's units (-16dB, 4:1, a word), `show` with the plug-in's own text and its
 `~/.togeda/cache/fx-texts` cache, `presets`/`preset`. The live host can't run in the Linux container: those paths are
 ported and their pure parts unit-tested (frames, base64, unit parsing, preset names), the parity steps that need it run
-only with `TOGEDA_PARITY_HOST`. Not ported (refused with "isn't ported to the Rust CLI yet"): `fx patch|fxrack|effect|omni|map|tweak`
-(Omnisphere's library files and parameter map), a drum kit slot's settings (`togeda-audio:` sounds put in), `warm`, `process`, `kit`
+only with `TOGEDA_PARITY_HOST`. Not ported (refused with "isn't ported to the Rust CLI yet"): `fx map|tweak` (they measure every control through the
+host), a drum kit slot's settings (`togeda-audio:` sounds put in), `warm`, `process`, `kit`
 and `tidy` making a kit (they print through the host's block protocol and togeda-render).
-`offer` for a plug-in: `--now`, `--state <file>`, `--preset <name>` (through the host) and `--keep`; not `--patch` or kit pads.
+`offer` for a plug-in: `--now`, `--state <file>`, `--preset <name>` (through the host), `--patch <name>` (a Spectrasonics library file, on a copy of the project) and
+`--keep`; not kit pads.
+
+Libraries (src/library.rs, src/omni.rs): `library` with map (host presets only with the host, then the readers for
+Spectrasonics and FabFilter files; Arturia's SQLite index isn't read), search, find, filters, sounds, fx-sounds, export,
+import, forget and `freesound --key`, and `fx … patch|fxrack|effect|omni` (Spectrasonics library files read from their
+`.db` tables, put into the plug-in's saved state with `plutil`, large states by hash through `set_fx_state_hash`), and
+`fx preset` against a mapped library. Not ported: `library fx-vibes|sound-map|map-all|omni-units` (they play every sound
+through the host and measure it; they say "togeda library map <plug-in> first" as Node does, else refuse), Freesound
+search, `patch --like`. Parity: library steps run against made-up `.db` files under a fixture HOME; the steps that load a
+patch into a live plug-in run with `TOGEDA_PARITY_HOST`.
 
 `watch` (src/live.rs): `watch <project> [--once] [--timeout s] [--json]` (the file's changes with who made them) and `--window`
 (the window's .togeda-events.jsonl, one line per event, local times). `serve` (src/serve.rs): the same local server as

@@ -358,7 +358,23 @@ fn fx_options(o: &mut Open, place: &Place, flags: &[(String, Option<String>)], a
                 let name = basename(&p); let name = strip_ext(&name);
                 keep(o, b64, params_of(&s0), &name);
             }
-            "patch" => return Err(nope("a plug-in's --patch (Spectrasonics library files)")),
+            "patch" => {
+                // Loaded into a copy of the project, its settings read back; the project stays as it was.
+                let mut fo = Open {
+                    file: o.file.clone(), dir: o.dir.clone(), own: o.own.clone(),
+                    ed: togeda_project::edit::Editor::new(o.ed.doc.fork(), None, "agent", togeda_project::edit::Env::real()),
+                    project: o.project.clone(), name: o.name.clone(), plugins: o.plugins.clone(), versions: vec![], read: None,
+                    agent: o.agent.clone(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false,
+                };
+                let mut pa = Args::default();
+                if let Some(x) = a.flags.get("part") { pa.flags.insert("part".into(), x.clone()); }
+                let pick = |o: &Open| { let sg = song(o); all_tracks(&sg).into_iter().find(|t| t.id == *track).or(sg.main.as_ref().filter(|m| m.id == *track)).cloned().and_then(|t| t.fx.iter().find(|f| f.key == *key).cloned().map(|f| (t, f))) };
+                let (tr0, fs0) = pick(&fo).ok_or_else(|| anyhow!("no plug-in"))?;
+                crate::omni::patch(&mut fo, track, &tr0, &fs0, &v, &pa)?;
+                let (_, now) = pick(&fo).ok_or_else(|| anyhow!("no plug-in"))?;
+                let Some(st) = crate::ops_fx::stored_state(&fo, &now) else { bail!("{v}: no settings came back from {}", s0.name) };
+                keep(o, st, params_of(&now), &v);
+            }
             _ => {
                 // A preset: loaded in the plug-in host, its settings read back; the project stays as it was.
                 let r = crate::ops_fx::plugin_presets(o, track, &tname, &s0, Some(&v), "", false)?;

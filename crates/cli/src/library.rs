@@ -570,7 +570,13 @@ pub fn library(rest: &[String], as_json: bool, agent: &str) -> Result<String> {
         "map" => map(&words, as_json),
         "search" => search(&a, &words, as_json),
         "find" | "filters" => find(&a, &words, op == "filters", as_json),
-        "fx-vibes" | "omni-units" | "sound-map" | "map-all" => bail!("library {op} isn't ported to the Rust CLI yet (it plays every sound or effect through the plug-in host and measures it; use the Node togeda)"),
+        "fx-vibes" | "omni-units" | "sound-map" | "map-all" => {
+            if op == "fx-vibes" || op == "sound-map" {
+                let product = words.first().map_or("Omnisphere", String::as_str);
+                if mapped_library(product)?.is_none() { bail!("togeda library map {product} first"); }
+            }
+            bail!("library {op} isn't ported to the Rust CLI yet (it plays every sound or effect through the plug-in host and measures it; use the Node togeda)")
+        }
         "sounds" => sounds(&a, words.first().map_or("Omnisphere", String::as_str), &words[words.len().min(1)..], as_json),
         "export" => map_export(words.first().map_or("Omnisphere", String::as_str), &a),
         "import" => map_import(&words, &a),

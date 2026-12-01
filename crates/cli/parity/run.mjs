@@ -62,7 +62,7 @@ function norm(text, dirs) {
   });
   t = t.replace(/^(linked \d+: )(.*)$/gm, (m, w, l) => w + l.split(", ").map((id) => { if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`); return ids.get(id); }).join(", "));
   t = t.replace(/\b(comment|replied to|progress on) ([a-z0-9]{16})\b/g, (m, w, id) => { if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`); return `${w} ${ids.get(id)}`; });
-  return t.replace(/files, \d+\.\d s\)/g, "files, <T> s)").replace(/"at":\s*\d{13}/g, '"at":<TIME>').replace(/\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?(\.\d+Z?)?/g, "<TIME>").replace(/\(no time\) +/g, "<TIME>").replace(/^ *<TIME> +\(edit\)\n/gm, ""); // Node leaves one unnamed commit inside `midi --loop` (an implicit commit between its two writes); this CLI makes one named commit
+  return t.replace(/files, \d+\.\d s\)/g, "files, <T> s)").replace(/"at":\s*\d{13}/g, '"at":<TIME>').replace(/\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?(\.\d+Z?)?/g, "<TIME>").replace(/mapped \d{4}-\d\d-\d\d/g, "mapped <TIME>").replace(/in \d+ ms:/g, "in <T> ms:").replace(/"ms":\s*\d+/g, '"ms":<T>').replace(/\d+ KB/g, "<K> KB").replace(/\(no time\) +/g, "<TIME>").replace(/^ *<TIME> +\(edit\)\n/gm, ""); // Node leaves one unnamed commit inside `midi --loop` (an implicit commit between its two writes); this CLI makes one named commit
 }
 
 // The documents as Loro holds them (hidden `__dump` of the Rust CLI), ids masked and siblings put in a canonical
@@ -937,6 +937,65 @@ const script = [
       O(["main/2", "--list"], { write: false }), O(["main/1", "{A}/kick.wav"]), O(["main/1", "--clear"]), O(["main/1", "--now"]),
       S("import", ["import", "{P}", "{A}/loop.mp3", "--track", "new"], { env, write: true }), S("import", ["import", "{P}", "{A}/bad.mp3"], { env, write: true }),
       S("import", ["import", "{P}", "{A}/loop.mp3"], { env: { TOGEDA_RENDER: "{R}/no-such-render" }, write: true }),
+    ];
+  })(),
+  // library and Spectrasonics fx (crates/cli/src/library.rs, omni.rs): made-up Spectrasonics .db files under a fixture HOME
+  // (a file table, then the bodies: never real vendor content), a made-up sound map and FX map; what loads a patch into a
+  // live plug-in (fx … patch, fxrack, effect, omni; offer --patch) runs only with TOGEDA_PARITY_HOST.
+  ...(() => {
+    const att = (o) => Object.entries(o).map(([k, v]) => `${k}=${v}`).join(";");
+    const prt = (name, a) => `<Patch name="${name}" ATTRIB_VALUE_DATA="${att(a)}"><SynthEngine Mix="1"><PART n="1"/></SynthEngine></Patch>`;
+    const fxr = (a, mods) => `<Rack ATTRIB_VALUE_DATA="${att(a)}">${mods.map((m) => `<EFFMODULE Kind="${m}" >x</EFFMODULE>`).join("")}</Rack>`;
+    const db = (tree) => {
+      let body = "", head = "<FileSystem>";
+      const walk = (t) => { for (const [k, v] of Object.entries(t)) { if (typeof v === "string") { head += `<FILE name="${k}" offset="${Buffer.byteLength(body)}" size="${Buffer.byteLength(v)}"/>`; body += v; } else { head += `<DIR name="${k}">`; walk(v); head += "</DIR>"; } } };
+      walk(tree);
+      return Buffer.from(head + "</FileSystem>\n" + body);
+    };
+    const prep = (s) => {
+      const root = join(s.root, "home/Library/Application Support/Spectrasonics/STEAM/Omnisphere/Settings Library");
+      mkdirSync(join(root, "Patches/Factory"), { recursive: true }); mkdirSync(join(root, "Presets/FX"), { recursive: true });
+      writeFileSync(join(root, "Patches/Factory/Pads &amp; Strings.db"), db({ Pads: { "Warm Glass.prt_omn": prt("Warm Glass", { Category: "Pads", Mood: "Warm;Dark", Genre: "Ambient", Description: "A slow &amp; soft pad" }), "Dark Choir.prt_omn": prt("Dark Choir", { Category: "Vocal", Mood: "Dark", Timbre: "Airy" }) }, "Keys.mlt_omn": "<Multi/>", "Pluck Bell.prt_omn": prt("Pluck Bell", { Category: "Plucks", Mood: "Bright", Description: "Short bell" }) }));
+      writeFileSync(join(root, "Patches/Factory/Drums.db"), db({ "Distant Kick.prt_omn": prt("Distant Kick", { Category: "Drums", Genre: "Techno" }), "Tight Snare.prt_omn": prt("Tight Snare", { Category: "Drums", Mood: "Punchy" }) }));
+      writeFileSync(join(root, "Presets/FX/Racks.db"), db({ Space: { "Big Room.fxr_rmx": fxr({ Category: "Space" }, ["a", "b"]) }, "PRO-Verb": { "Ambience.fxp_rmx": fxr({}, ["c"]) } }));
+      const L = join(s.root, "libs");
+      mkdirSync(join(L, "sound-map"), { recursive: true }); mkdirSync(join(L, "fx-vibes"), { recursive: true });
+      const rows = [{ product: "Omnisphere", name: "Warm Glass", folder: "Pads &amp; Strings/Pads", roles: "pad", attackMs: 120, cen: 900.4, width: "wide", mud: 0.2, rough: "1/0.9/1.1", motion: 0.3, wet: 0.5, tailMs: 2400 }, { product: "Omnisphere", name: "Pluck Bell", folder: "Pads &amp; Strings", roles: "pluck", attackMs: 4, cen: 3100, width: "some", mud: 0.1, rough: "1/1/1", motion: 0.1, wet: 0.2, range: "C3-C5" }, { product: "Omnisphere", name: "Distant Kick", folder: "Drums", roles: "drums", attackMs: 3, cen: 120, width: "mono", mud: 0.5, tailMs: 300, lowShare: 0.8, rough: "1/1/1" }, { product: "Omnisphere", name: "Tight Snare", folder: "Drums", roles: "drums", attackMs: 2, cen: 1800, width: "mono", mud: 0.1, tailMs: 120, rough: "1/1/1" }, { product: "Omnisphere", name: "Broken", folder: "Drums", error: "x" }];
+      rows.forEach((r, i) => writeFileSync(join(L, "sound-map", `r${i}.json`), JSON.stringify(r)));
+      [{ product: "Omnisphere", kind: "effect", name: "Ambience", folder: "PRO-Verb", source: "pad", delta: { decay: 1800, wm: 120, cen: -0.2, grit: 0, level: -1.5, wet: 0.4, motion: 0, harsh: 0 } }, { product: "Omnisphere", kind: "rack", name: "Big Room", folder: "Space", source: "pad", delta: { decay: null, wm: 200, cen: 0.1, grit: 0.1, level: -3, wet: 0.2, motion: 0.1, harsh: 0 } }].forEach((r, i) => writeFileSync(join(L, "fx-vibes", `f${i}.json`), JSON.stringify(r)));
+      mkdirSync(join(s.root, "appdata"), { recursive: true });
+      writeFileSync(join(s.root, "appdata", "vst3-cache.json"), JSON.stringify({ bundles: { a: { classes: [{ uid: "OMNI", name: "Omnisphere", vendor: "Spectrasonics", sub: "Instrument|Synth" }, { uid: "GGGG", name: "Pro-Q 3", vendor: "FabFilter", sub: "Fx|EQ" }] } } }));
+      writeFileSync(join(s.root, "appdata", "settings.json"), JSON.stringify({ hiddenFormats: [] }));
+    };
+    const env = { HOME: "{R}/home", TOGEDA_LIBRARIES: "{R}/libs", TOGEDA_APP_DATA: "{R}/appdata", TOGEDA_PATTERNS: "{R}/none" };
+    const Lb = (args, o = {}) => S("library", ["library", ...args], { env, prep, ...o });
+    const hostFx = HOST ? [
+      S("library", ["fx", "{P}", "kick", "add", "Omnisphere"], { env, prep, write: true }),
+      S("library", ["fx", "{P}", "kick", "patch", "Warm Glass"], { env, prep, write: true }),
+      S("library", ["fx", "{P}", "kick", "patch", "Dark Choir", "--part", "2"], { env, prep, write: true }),
+      S("library", ["fx", "{P}", "kick", "fxrack", "Big Room"], { env, prep, write: true }),
+      S("library", ["fx", "{P}", "kick", "effect", "Ambience", "--to", "1"], { env, prep, write: true }),
+      S("library", ["fx", "{P}", "kick", "omni"], { env, prep }),
+      S("library", ["offer", "{P}", "kick/1", "--patch", "Pluck Bell", "--name", "Bell"], { env, prep, write: true }),
+      S("library", ["offer", "{P}", "kick/1", "--patch", "Nonesuch"], { env, prep, write: true }),
+    ] : [];
+    return [
+      Lb([]), Lb(["--json"]), Lb(["bogus"]),
+      Lb(["map", "Omnisphere"]), Lb(["map", "Omnisphere", "--json"]), Lb(["map"]), Lb(["map", "Nonesuch"]),
+      Lb(["search", "warm"]), Lb(["search", "dark", "--max", "1"]), Lb(["search", "bell", "--json"]), Lb(["search", "zzz"]), Lb(["search", "pad", "--plugin", "omni"]),
+      Lb(["find", "Omnisphere"]), Lb(["find", "Omnisphere", "pad"]), Lb(["find", "Omnisphere", "--mood", "Dark"]), Lb(["find", "Omnisphere", "--category", "Drums", "--json"]), Lb(["find", "Omnisphere", "--kind", "rack"]), Lb(["find", "Nonesuch"]), Lb(["find", "Omnisphere", "--max", "2"]),
+      Lb(["filters", "Omnisphere"]), Lb(["filters", "Omnisphere", "--filter", "mood"]), Lb(["filters", "Nonesuch"]),
+      Lb(["sounds", "Omnisphere", "warm", "pad"]), Lb(["sounds", "Omnisphere", "punchy", "snare"]), Lb(["sounds", "Omnisphere", "kick", "--json"]), Lb(["sounds", "Omnisphere", "slow", "bright", "--max", "2"]),
+      Lb(["fx-sounds", "Omnisphere", "long", "tail"]), Lb(["fx-sounds", "Omnisphere", "wide", "--json"]), Lb(["fx-sounds", "Omnisphere", "dark", "--max", "1"]),
+      Lb(["export", "Omnisphere"]), Lb(["export", "Omnisphere", "--private", "--out", "{R}/out1"]),
+      Lb(["export", "Omnisphere", "--private", "--with-tags", "--out", "{R}/out2"]),
+      Lb(["import"]), Lb(["import", "{R}/out2/omnisphere-sound-map.jsonl.gz", "{R}/out2/omnisphere-fx-map.jsonl.gz"]), Lb(["import", "{R}/out2/omnisphere-sound-map.jsonl.gz", "--replace"]), Lb(["import", "{R}/nosuch.gz"]),
+      Lb(["freesound", "--key", "abc123"]), Lb(["freesound"]),
+      Lb(["fx-vibes", "Nonesuch"]), Lb(["sound-map", "Nonesuch"]),
+      Lb(["forget", "Omnisphere"]), Lb(["forget", "Omnisphere"]), Lb([]),
+      ...[["add", "Pro-Q 3"], ["patch", "Warm Glass"], ["fxrack", "Big Room"], ["effect", "Ambience"], ["omni"], ["omni", "units"], ["omni", "show"], ["patch"], ["patch", "--list"], ["add", "Omnisphere"], ["2", "patch", "x"]]
+        .map((x) => x[0] === "2" ? S("library", ["fx", "{P}", "kick", ...x.slice(1)], { env, prep, write: true }) : S("library", ["fx", "{P}", "kick", ...x], { env, prep, write: true })),
+      ...hostFx,
     ];
   })(),
   // errors
