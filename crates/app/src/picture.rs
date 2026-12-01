@@ -63,7 +63,8 @@ pub struct Pin {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PictureEvent {
     /// A new pin's comment, on the frame under the playhead.
-    AddPin { spot: Spot, body: String },
+    /// `secs`: the project time of the frame the pin was placed on (the playhead may have moved since).
+    AddPin { spot: Spot, body: String, secs: f64 },
     MovePin { id: String, spot: Spot },
     CheckPop,
 }
@@ -129,8 +130,8 @@ pub struct PictureView {
     /// Pin is on: the next press on the picture places a pin.
     pinning: bool,
     drag: Option<PinDrag>,
-    /// A placed pin waiting for its words, and the frame it's on.
-    draft: Option<(Spot, i64)>,
+    /// A placed pin waiting for its words, the frame it's on and that frame's project time.
+    draft: Option<(Spot, i64, f64)>,
     field: Entity<TextField>,
     /// The frame's place in the window, from the last paint (pointer positions to parts of the frame).
     frame: Rc<Cell<Bounds<Pixels>>>,
@@ -237,11 +238,11 @@ impl PictureView {
     }
     fn send(&mut self, cx: &mut Context<Self>) {
         let body = self.field.read(cx).text().trim().to_string();
-        let Some((spot, _)) = self.draft else { return };
+        let Some((spot, _, secs)) = self.draft else { return };
         if body.is_empty() {
             return;
         }
-        cx.emit(PictureEvent::AddPin { spot, body });
+        cx.emit(PictureEvent::AddPin { spot, body, secs });
         self.cancel_pin(cx);
     }
     /// A window position to parts of the frame.
@@ -290,7 +291,7 @@ impl PictureView {
         match g.id {
             None => {
                 let index = self.model.at(self.pos, false).index;
-                self.draft = Some((g.now, index));
+                self.draft = Some((g.now, index, self.pos));
                 window.focus(&self.field.read(cx).focus_handle(cx), cx);
             }
             Some(id) if g.moved => cx.emit(PictureEvent::MovePin { id, spot: g.now }),
@@ -364,7 +365,7 @@ impl Render for PictureView {
         let new_n = self.pins.iter().map(|p| p.n).max().unwrap_or(0) + 1;
         if let Some(g) = self.drag.as_ref().filter(|g| g.id.is_none()) {
             frame = frame.child(pin_element("pin-new".into(), Some(new_n), g.now, true, false));
-        } else if let Some((s, _)) = self.draft.filter(|d| d.1 == look.index) {
+        } else if let Some((s, _, _)) = self.draft.filter(|d| d.1 == look.index) {
             frame = frame.child(pin_element("pin-new".into(), Some(new_n), s, true, false));
         }
         frame = frame.child(

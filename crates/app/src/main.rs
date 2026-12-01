@@ -203,7 +203,9 @@ struct Timeline {
     picture_path: Option<std::path::PathBuf>,
     picture_sub: Option<Subscription>,
     /// The song the picture's pins were last read from (pins are read again only when the doc changed).
-    picture_song: usize,
+    picture_song: (usize, usize),
+    /// Counts 2-pop checks, so only the newest one's result shows.
+    pop_check: u64,
 }
 
 impl Timeline {
@@ -269,7 +271,7 @@ impl Timeline {
                         self.picture_sub = Some(cx.subscribe(&pv, |this, _, ev: &PictureEvent, cx| this.on_picture(ev, cx)));
                         self.picture = Some(pv);
                         self.picture_path = Some(path);
-                        self.picture_song = 0;
+                        self.picture_song = (0, 0);
                         self.check_pop(cx); // the 2-pop line is there when the picture opens (pictureEdit.ts checks after Add Pops)
                     }
                     Err(e) => { self.picture_on = false; status(format!("Can't open the picture: {e}")); }
@@ -285,7 +287,8 @@ impl Timeline {
         let (secs, pins) = {
             let d = doc.read(cx);
             let secs = pm::secs_of_beat(&d.song, self.view.playhead);
-            let at = Rc::as_ptr(&d.song) as usize;
+            // The song (pins' frames) or the comments doc (pins themselves) changed.
+            let at = (Rc::as_ptr(&d.song) as usize, d.editor().comments.as_ref().map_or(0, |c| c.len_ops()));
             let pins = (at != self.picture_song).then(|| {
                 self.picture_song = at;
                 let p = pv.read(cx);
@@ -302,9 +305,9 @@ impl Timeline {
     fn on_picture(&mut self, ev: &PictureEvent, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         match ev {
-            PictureEvent::AddPin { spot, body } => {
-                // On the frame under the playhead (collab.ts commentOnPicture): the comment's time is the playhead.
-                let anchor = pm::pin_anchor(self.view.playhead * project::PPQ, *spot);
+            PictureEvent::AddPin { spot, body, secs } => {
+                // On the frame it was placed on (collab.ts commentOnPicture: the playhead when the pin went down).
+                let anchor = pm::pin_anchor(pm::beat_of_secs(&doc.read(cx).song, *secs) * project::PPQ, *spot);
                 doc.update(cx, |d, cx| {
                     if d.edit.ed.add_comment(&anchor, body, &[], None).is_some() {
                         d.edit.dirty = true;
@@ -332,15 +335,17 @@ impl Timeline {
         let (Some(pv), Some(doc), Some(path)) = (self.picture.clone(), self.doc.clone(), self.picture_path.clone()) else { return };
         let Some(pop) = pm::head_pop_secs(&doc.read(cx).song) else { return };
         let into = pop - pv.read(cx).model().offset;
+        self.pop_check += 1;
+        let check = self.pop_check;
         let job = cx.background_spawn(async move {
             match togeda_video::open_native(&path) {
                 Ok(mut src) => pm::check_pop(src.as_mut(), into),
                 Err(e) => pm::PopCheck { ok: false, text: format!("2-pop not checked: {e}") },
             }
         });
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
             let r = job.await;
-            let _ = pv.update(cx, |p, cx| p.set_pop(r, cx));
+            let _ = this.update(cx, |t, cx| if t.pop_check == check { pv.update(cx, |p, cx| p.set_pop(r, cx)) });
         }).detach();
     }
     /// Option+Shift+. and , (pictureEdit.ts goToCut): the playhead to the next or previous cut mark, or to the
@@ -1478,7 +1483,8 @@ fn main() -> anyhow::Result<()> {
                         picture_on: false,
                         picture_path: None,
                         picture_sub: None,
-                        picture_song: 0,
+                        picture_song: (0, 0),
+                        pop_check: 0,
                         launch_first: 0,
                         launch_drag: None,
                         lanes,
