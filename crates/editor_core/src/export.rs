@@ -238,7 +238,9 @@ pub fn read_done(v: &Value) -> Result<Done, String> {
     let l = v.get("loudness");
     Ok(Done {
         dir: v.get("dir").and_then(Value::as_str).unwrap_or("").into(),
-        frames: v.get("frames").and_then(Value::as_f64).unwrap_or(0.0),
+        // Render with Plug-in's answer has no total: its one file says its frames.
+        frames: v.get("frames").and_then(Value::as_f64)
+            .or_else(|| v.get("files").and_then(Value::as_array).and_then(|a| a.first()).and_then(|f| f.get("frames")).and_then(Value::as_f64)).unwrap_or(0.0),
         files,
         lufs: l.and_then(|l| l.get("lufs")).and_then(Value::as_f64),
         true_peak: l.and_then(|l| l.get("truePeak")).and_then(Value::as_f64),

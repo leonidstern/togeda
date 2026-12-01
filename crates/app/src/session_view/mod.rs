@@ -893,6 +893,10 @@ impl SessionView {
                         for (x, db) in &with { m.set_live(x, Some((db + d).clamp(VOL_MIN, VOL_MAX)), cx); }
                     }
                 });
+                if !matches!(kind, Kind::Send) {
+                    let song = self.song(cx);
+                    self.mix.update(cx, |m, _| m.auto_drag(&song, &key, shown)); // Touch or Latch records it while playing
+                }
                 self.info = match kind {
                     Kind::Volume => format!("Volume: {} dB", fmt_vol(shown)),
                     Kind::Pan => format!("Pan: {}", fmt_pan(shown)),
@@ -922,8 +926,11 @@ impl SessionView {
             Drag::Value { key, kind, with, .. } => {
                 let v = self.mix.read(cx).live.get(&key).copied();
                 let others: Vec<(String, f64)> = with.iter().filter_map(|(x, _)| self.mix.read(cx).live.get(x).map(|v| (x.clone(), *v))).collect();
-                self.mix.update(cx, |m, cx| { m.set_live(&key, None, cx); for (x, _) in &with { m.set_live(x, None, cx); } });
-                if let Some(v) = v {
+                let song = self.song(cx);
+                let rec = self.mix.update(cx, |m, _| m.auto_drop(&song, &key));
+                let hold = rec == Some(crate::lanes::record::AutoMode::Latch); // Latch holds the value until Stop
+                self.mix.update(cx, |m, cx| { if !hold { m.set_live(&key, None, cx); } for (x, _) in &with { m.set_live(x, None, cx); } });
+                if let Some(v) = v.filter(|_| rec.is_none()) {
                     match kind {
                         Kind::Volume => mixer::write_volumes(&self.doc, &std::iter::once((key.clone(), v)).chain(others).collect::<Vec<_>>(), cx),
                         Kind::Pan => mixer::write_pan(&self.doc, key.trim_start_matches("pan:"), v, cx),
@@ -939,6 +946,7 @@ impl SessionView {
             }
             _ => {}
         }
+        mixer::flush_auto(&self.mix, &self.doc, cx);
         self.drop = None;
         cx.notify();
     }

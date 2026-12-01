@@ -516,6 +516,17 @@ impl Live {
         self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
         Ok(id)
     }
+    /// Loads a print copy of one plug-in with its settings (Render with Plug-in); its id. Wait for it with `print_ready`,
+    /// let it go with `unload_print`.
+    pub fn load_print_plugin(&self, name: &str, plugin: &str, state: Option<String>, params: std::collections::BTreeMap<String, f64>) -> std::result::Result<String, String> {
+        let (id, msg) = self.chains.lock().unwrap().print_plugin(name, plugin, state, params, &self.chain_project.0, &self.chain_project.1);
+        self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
+        Ok(id)
+    }
+    /// The settings of a track insert, kept by hash in the project file or in the slot.
+    pub fn slot_state(&self, s: &project::types::FxSlot) -> Option<String> {
+        crate::chains::Chains::slot_state(s, &self.states.lock().unwrap())
+    }
     pub fn print_ready(&self, id: &str) -> Option<std::result::Result<(), String>> { self.chains.lock().unwrap().print_ready(id) }
     pub fn unload_print(&self, id: &str) {
         self.chains.lock().unwrap().prints.remove(id);
@@ -634,13 +645,22 @@ impl Live {
     /// hears 0..1. `cancel` set to true stops it ("cancelled").
     pub async fn export(self: Arc<Self>, body: serde_json::Value, progress: impl Fn(f64) + Send + 'static,
         cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
+        self.run_job(body, false, progress, cancel).await
+    }
+    /// Render with Plug-in made by the app (`processRun`): answered like an export, the file in Audio Files.
+    pub async fn process(self: Arc<Self>, body: serde_json::Value, progress: impl Fn(f64) + Send + 'static,
+        cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
+        self.run_job(body, true, progress, cancel).await
+    }
+    async fn run_job(self: Arc<Self>, body: serde_json::Value, process: bool, progress: impl Fn(f64) + Send + 'static,
+        cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
         let me = self.clone();
         self.handle.clone().spawn(async move {
             use applink::msg::ClientMsg;
             let serde_json::Value::Object(map) = body else { return Err("bad export".to_string()) };
             // Listen first: a short export can end before the answer to the request is read.
             let mut rx = me.client.events();
-            let first = me.client.request(move |req| { let mut m = map; m.insert("req".into(), req.into()); ClientMsg::ExportRun(m) }).await
+            let first = me.client.request(move |req| { let mut m = map; m.insert("req".into(), req.into()); if process { ClientMsg::ProcessRun(m) } else { ClientMsg::ExportRun(m) } }).await
                 .map_err(|e| format!("Togeda couldn't export: {e}."))?;
             let raw = match first { ServerMsg::Unknown(v) => v, other => return Err(format!("Togeda sent something else: {other:?}")) };
             if raw.get("t").and_then(|t| t.as_str()) == Some("exportDone") { return crate::export::read_done(&raw); }

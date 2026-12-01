@@ -587,6 +587,12 @@ project from the selected tracks, with the returns they send to.
 
 ![New Project from 2 Tracks](images/save-as-project.png)
 
+**In the Togeda app,** both are in the **File** menu. **Import Tracks…** asks
+for a project folder or `.togeda` on your Mac, and copies the audio into this
+project's folder. **Save as New Project…** takes the selected tracks (every
+track when none is selected) and makes a new project folder in your Togeda
+folder, with its own copy of the audio. Open it with **File › Open…**.
+
 ## Project Audio and folders
 
 **Every file, in one list.** The **Project Audio** section of the browser

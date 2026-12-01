@@ -10,6 +10,8 @@ pub mod commit;
 pub mod looping;
 pub mod midi;
 pub mod overview;
+pub mod pins;
+pub mod process;
 pub mod sections;
 pub mod edit;
 pub mod export;
@@ -25,9 +27,12 @@ pub mod samples;
 pub mod session;
 pub mod timefmt;
 pub mod warp_view;
+pub mod versions;
+pub mod trackcopy;
 pub mod lanes {
     pub mod geo;
     pub mod plan;
+    pub mod record;
     pub mod values;
 }
 pub mod roll {

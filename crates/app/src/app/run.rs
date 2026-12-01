@@ -139,6 +139,7 @@ pub fn run() -> anyhow::Result<()> {
                                     this.show(tick / project::PPQ);
                                     cx.notify();
                                 }
+                                DocEvent::OpenPin(id) => this.open_pin(id, cx),
                                 DocEvent::Selected(_) | DocEvent::ClipsSelected | DocEvent::Compose => {}
                             })
                         })
@@ -188,7 +189,10 @@ pub fn run() -> anyhow::Result<()> {
                         midi_thru: None,
                         strip: None,
                         quant: None,
+                        process: None,
                         float: Default::default(),
+                        pins: vec![],
+                        pin_open: None,
                         clipboard: Default::default(),
                         play_from: None,
                         ctx_menu: None,
@@ -205,7 +209,7 @@ pub fn run() -> anyhow::Result<()> {
                         lanes,
                     }
                 });
-                timeline.update(cx, |t, cx| t.load_loop(cx));
+                timeline.update(cx, |t, cx| { t.load_loop(cx); t.refresh_pins(cx); });
                 let focus = timeline.read(cx).focus.clone();
                 window.focus(&focus, cx);
                 #[cfg(feature = "native")]

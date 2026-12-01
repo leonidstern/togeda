@@ -470,6 +470,29 @@ impl Editor {
         if let Some(x) = f.gp { m.insert("gp", llist(x.iter().map(|(a, b)| llist(vec![lnum(*a), lnum(*b)])).collect())).unwrap(); }
         self.commit();
     }
+    /// Clips onto another file of the same recording (Render with Plug-in, model.ts setClipAudio): `blob` plays, the
+    /// source offset, gain points and warp markers move by `shift` frames, `pv` (the clip's versions) is kept or
+    /// taken off, `ch` is the channel it plays (None: both).
+    pub fn set_clip_audio(&mut self, ids: &[String], blob: &str, shift: f64, pv: Option<&Value>, ch: Option<i64>) {
+        let song = self.song();
+        for id in self.free(ids) {
+            let Some(c) = song.clips.iter().find(|c| c.id == id) else { continue };
+            let Some(m) = self.clip(&id) else { continue };
+            m.insert("blob", blob).unwrap();
+            match ch { Some(x) => m.insert("ch", LoroValue::I64(x)).unwrap(), None => { let _ = m.delete("ch"); } }
+            if shift != 0.0 {
+                let span = Span { o: (c.span.o + shift).max(0.0), ..c.span.clone() };
+                m.insert("span", self.stored(&id, &span)).unwrap();
+                if !c.gp.is_empty() {
+                    m.insert("gp", llist(c.gp.iter().map(|(f, db)| llist(vec![lnum((f + shift).max(0.0)), lnum(*db)])).collect())).unwrap();
+                }
+                for w in &c.wm { let _ = m.delete(&format!("wm:{}", w.f)); }
+                for w in &c.wm { m.insert(&format!("wm:{}", w.f + shift), lnum(w.b)).unwrap(); }
+            }
+            match pv { Some(v) => m.insert("pv", lv(v)).unwrap(), None => { let _ = m.delete("pv"); } }
+        }
+        self.commit();
+    }
     /// Clip Mute, color and Lock on several clips. `color`: Some(None) is the track's again.
     pub fn set_clip_look(&mut self, ids: &[String], mute: Option<bool>, color: Option<Option<i64>>, lock: Option<bool>) {
         for id in self.free(ids) {

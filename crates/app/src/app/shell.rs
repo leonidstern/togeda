@@ -1,6 +1,8 @@
 //! The window: a Mac title bar on our own bar, and the shell (the panels around the timeline).
 use super::*;
 
+mod trackcopy;
+
 /// The Mac's window buttons in the toolbar: their left edge, and the toolbar's left padding that keeps them clear
 /// (three 14 px buttons 20 px apart, then the toolbar's own gap), as the web window's `html.in-app`.
 pub(super) const CHROME_X: f32 = 18.0; // ds-ok: AppKit window buttons
@@ -74,6 +76,13 @@ impl Shell {
             cx.observe(r, move |_, r, cx| { let now = r.read(cx).expanded(); if now != was { was = now; cx.notify(); } }).detach();
         }
         timeline.update(cx, |t, _| t.in_shell = true);
+        // The toolbar's Comments and History pick the side panel's tab.
+        if let Some((_, _, side)) = &panels {
+            let side = side.clone();
+            cx.subscribe(&timeline, move |_, _, ev: &super::timeline::ToolbarEvent, cx| match ev {
+                super::timeline::ToolbarEvent::Side(tab) => side.update(cx, |s, cx| s.show(tab, cx)),
+            }).detach();
+        }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
         Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, info, audio: None, sheet: None, export_cancel: None }
@@ -100,6 +109,12 @@ impl Shell {
             .child(div().id("audio-away").absolute().inset_0()
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.toggle_audio(window, cx))))
             .child(div().absolute().right(theme::sp(2.)).bottom(theme::sp(7.)).occlude().child(menu)))
+    }
+    /// While a version is previewed it is shown read-only: a layer over the timeline takes the mouse (the wheel still
+    /// scrolls), so nothing can be dragged, clicked or dropped on what isn't the project.
+    fn preview_guard(&self, area: gpui::Div, cx: &App) -> gpui::Div {
+        let on = self.doc.as_ref().is_some_and(|d| d.read(cx).preview.is_some());
+        area.when(on, |a| a.child(div().id("preview-guard").absolute().inset_0().block_mouse_except_scroll()))
     }
     fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sheet = None;
@@ -296,7 +311,10 @@ impl Render for Shell {
             return div().size_full().relative().flex().flex_col()
                 .key_context("Editor")
                 .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
-                .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
+                .on_action(cx.listener(|this, _: &commands::SaveVersion, window, cx| {
+                if let Some((_, _, side)) = this.panels.clone() { side.update(cx, |s, cx| s.save_version(window, cx)); }
+            }))
+            .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
                 .child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone())
                 .children(floating)
                 .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)));
@@ -329,6 +347,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Export, window, cx| this.open_export(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ProjectSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::MeasureLoudness, window, cx| this.measure_loudness(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ExpandClipView, _, cx| {
@@ -375,7 +395,8 @@ impl Render for Shell {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .child(div().flex_1().min_h_0().child(main))
+                    .children(self.doc.as_ref().and_then(|d| crate::panels::versions::banner(d, cx)))
+                    .child(self.preview_guard(div().flex_1().min_h_0().relative().child(main), cx))
                     .child(match (roll, clip_view) {
                         // Expand (pick 72): the Clip View takes the tracks' room, leaving the web's 280 px for them.
                         (Some(r), _) => {
