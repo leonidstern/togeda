@@ -60,7 +60,10 @@ impl Timeline {
                 // Inside selected time the range's menu, and the range stays.
                 Some(h) if !in_range => {
                     if !self.sel.contains(&h.id) { self.sel.replace(vec![h.id.clone()]); self.share_sel(cx); }
-                    self.set_marks(None, None, cx); // the clip's Cut, Copy and Duplicate act on clips, not time left elsewhere
+                    self.play_from = None; self.set_marks(None, None, cx); // the clip's Cut, Copy and Duplicate act on clips, not time left elsewhere
+                    // Split Here splits the clicked clip: where snapping lands on or past its edge, at the pointer.
+                    let inside = |t: f64| self.doc.as_ref().and_then(|d| d.read(cx).song.clips.iter().find(|c| c.id == h.id).map(|c| t > c.span.s && t < c.end_tick)).unwrap_or(false);
+                    let tick = if inside(tick) { tick } else { raw.round() };
                     Ctx::Clip { id: h.id, tick }
                 }
                 _ if in_range => Ctx::Range { tick },
@@ -235,6 +238,7 @@ impl Timeline {
         let ids: Vec<String> = self.data.project.tracks.iter().filter(|t| t.id == id).flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
         self.sel.replace(ids);
         self.share_sel(cx);
+        self.play_from = None;
         self.set_marks(None, None, cx);
     }
 }

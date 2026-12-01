@@ -127,22 +127,22 @@ impl Timeline {
     }
     /// Where Paste goes: a range's start on its first track, else the insert line, else the playhead on the
     /// selected track (the page's Cmd+V rule).
-    fn paste_at(&self, cx: &gpui::App) -> (f64, usize) {
+    /// None when the selected time's track is gone (deleted since): nothing is pasted, never onto another row.
+    fn paste_at(&self, cx: &gpui::App) -> Option<(f64, usize)> {
         let rows = self.rows();
-        // A range whose first track is gone (deleted since) falls through, never onto the first row.
-        if let Some((r, row)) = self.range(cx).and_then(|r| r.tracks.first().and_then(|t| rows.iter().position(|x| x == t)).map(|row| (r, row))) {
-            return (r.s, row);
+        if let Some(r) = self.range(cx) {
+            return r.tracks.first().and_then(|t| rows.iter().position(|x| x == t)).map(|row| (r.s, row));
         }
         if let Some(i) = self.insert(cx) {
-            if let Some(r) = rows.iter().position(|t| *t == i.track) { return (i.tick, r); }
+            if let Some(r) = rows.iter().position(|t| *t == i.track) { return Some((i.tick, r)); }
         }
         let sel = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone());
         let row = sel.and_then(|s| rows.iter().position(|t| *t == s)).unwrap_or(0);
-        (self.position() * PPQ, row)
+        Some((self.position() * PPQ, row))
     }
     pub(crate) fn paste(&mut self, cx: &mut Context<Self>) {
         if self.clipboard.is_empty() { return self.status("Paste: copy clips or time first"); }
-        let (tick, row) = self.paste_at(cx);
+        let Some((tick, row)) = self.paste_at(cx) else { return self.status("Paste: the selected time's track was removed") };
         let (cb, rows) = (self.clipboard.clone(), self.rows());
         if let Some(made) = self.write("Paste", cx, |e| cb.paste(e, &rows, tick, row)) {
             self.sel.replace(made);
@@ -152,10 +152,9 @@ impl Timeline {
     pub(crate) fn duplicate(&mut self, cx: &mut Context<Self>) {
         let rows = self.rows();
         if let Some(r) = self.range(cx) {
-            if let Some(next) = self.write("Duplicate", cx, |e| ranges::duplicate_range(e, &rows, &r)).flatten() {
-                // The copy is selected now, so the arrows move it, not the original.
-                let picked = self.doc.as_ref().map(|d| ranges::clips_in(&d.read(cx).song, &next)).unwrap_or_default();
-                self.sel.replace(picked);
+            if let Some((next, made)) = self.write("Duplicate", cx, |e| ranges::duplicate_range(e, &rows, &r)).flatten() {
+                // The copy is selected now, so the arrows move it, not the original (nor clips already there).
+                self.sel.replace(made);
                 self.share_sel(cx);
                 self.play_from = Some(next.s / PPQ);
                 self.set_marks(Some(next), None, cx);

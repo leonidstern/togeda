@@ -156,7 +156,7 @@ impl SidePanel {
     }
     fn send(&mut self, cx: &mut Context<Self>) {
         let body = self.field.read(cx).text().trim().to_string();
-        if body.is_empty() {
+        if body.is_empty() || body == ASK.trim() { // an ask with no question yet
             return;
         }
         let sent = self.doc.update(cx, |d, cx| {
