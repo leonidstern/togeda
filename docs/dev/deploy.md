@@ -21,7 +21,7 @@ file every 5 minutes and when the tab comes back, and show a bar with
 on their own.
 
 When a change means an open page can no longer work with the new services,
-bump `PROTOCOL` in both `services/common/src/lib.rs` and `web/src/protocol.ts`.
+bump `PROTOCOL` in both `crates/wire/src/lib.rs` and `web/src/protocol.ts`.
 Older pages are then turned away (the relay closes with 4426, the api answers
 426 to their `X-Daw` header) and the bar says **Reload to keep working**.
 Services deploy before the web app, so for those few minutes a reload still

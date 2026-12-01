@@ -646,7 +646,7 @@ follow, add one line here in the same PR.
   motions live once, in `web/src/ui/slabMotion.js` (plain JS): the loader
   imports it and `docs/site/build.mjs` writes it into every page.
 - Update bar: "New version is ready" + Reload, never auto-reload. Bump
-  PROTOCOL in both `services/common/src/lib.rs` and `web/src/protocol.ts`
+  PROTOCOL in both `crates/wire/src/lib.rs` (the relay protocol, shared by the services and crates/sync) and `web/src/protocol.ts`
   when old open pages can't work with new services.
 - Picture/video: the video file stays on each person's computer; a 720p Share
   Copy is uploaded only when the owner chooses it from the track menu (never

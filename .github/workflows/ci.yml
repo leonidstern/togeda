@@ -55,6 +55,7 @@ jobs:
             services:
               - *all
               - services/**
+              - crates/wire/**
               - .github/optimize/**
               - db/**
             web:
@@ -79,6 +80,7 @@ jobs:
               - *all
               - engine/**
               - services/**
+              - crates/wire/**
               - db/**
               - web/**
               - edge/**

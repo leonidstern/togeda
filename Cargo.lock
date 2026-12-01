@@ -5911,6 +5911,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "togeda-wire",
  "tokio",
  "tokio-tungstenite",
  "tracing",
@@ -5922,6 +5923,10 @@ version = "0.1.0"
 dependencies = [
  "cc",
 ]
+
+[[package]]
+name = "togeda-wire"
+version = "0.1.0"
 
 [[package]]
 name = "tokio"

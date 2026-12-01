@@ -36,7 +36,8 @@ One Cargo workspace at the root (`Cargo.toml`, one `Cargo.lock`, one `rust-toolc
 | `crates/app` | `gpui-timeline` | The GPUI editor; binary `gpui-timeline`, tool `mkproject` | project, sync, applink, snapshot, video; optional engine and macshell |
 | `crates/project` | `togeda-project` | Reads and edits a `.togeda` (Loro) in plain Rust, same rules as `web/src/arrange/model.ts` | none of ours |
 | `crates/snapshot` | `togeda-snapshot` | Writes the engine's ESN1 snapshot from a project | project, applink |
-| `crates/sync` | `togeda-sync` | Sync with the relay and the api | none of ours |
+| `crates/wire` | `togeda-wire` | The relay protocol defined once: PROTOCOL, frame types, refusal reasons, frame layout; no dependencies; also a path dependency of `services/` (its Dockerfile copies it) | none |
+| `crates/sync` | `togeda-sync` | Sync with the relay and the api | wire |
 | `crates/applink` | `togeda-applink` | Client of the engine's loopback WebSocket | none of ours |
 | `crates/cli` | `togeda-cli` | The Rust `togeda` command line (binary `togeda`) | project |
 | `crates/video` | `togeda-video` | Picture decoding with AVFoundation, frame cache, a fake source for tests | none of ours |
