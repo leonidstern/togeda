@@ -772,6 +772,8 @@ fn main() -> anyhow::Result<()> {
     );
     let data = Arc::new(data);
     let shared = Arc::new(Shared::default());
+    #[cfg(feature = "native")]
+    let opened_path = opened.as_ref().filter(|_| !bench).map(|o| o.path.clone());
     if let (Some(o), false, false) = (opened, bench, no_app) {
         start_app(o, data.clone(), shared.clone(), app_data.clone());
     } else {
@@ -787,6 +789,9 @@ fn main() -> anyhow::Result<()> {
         #[cfg(feature = "native")]
         if let Some(n) = &native {
             native::in_app(n, cx);
+            if let Some(p) = &opened_path {
+                native::opened(p, cx); // Open Recent and the next launch's project
+            }
         }
         if bench {
             gpui::set_trace_enabled(true);
@@ -850,6 +855,7 @@ fn main() -> anyhow::Result<()> {
                 window.focus(&focus, cx);
                 #[cfg(feature = "native")]
                 if let Some(dir) = places {
+                    native::save_window_bounds(&dir, window.window_bounds());
                     // Keeps the window's place as it moves, resizes or goes full screen.
                     timeline.update(cx, |_, cx| {
                         cx.observe_window_bounds(window, move |_, w, _| native::save_window_bounds(&dir, w.window_bounds()))

@@ -96,6 +96,21 @@ pub fn open_urls(native: &Native) -> impl FnMut(Vec<String>) + 'static {
     }
 }
 
+/// A project the window opened: first in Open Recent and the Dock menu, and the one the next launch opens.
+pub fn opened(path: &Path, cx: &mut App) {
+    // The editor opens a project's folder or its .togeda; Recent holds the .togeda.
+    let file = if path.is_dir() {
+        std::fs::read_dir(path)
+            .ok()
+            .and_then(|d| d.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "togeda")))
+            .unwrap_or_else(|| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    };
+    mac::note_recent(&file);
+    crate::native_menus::refresh(cx);
+}
+
 /// State restoration (Apple's "reopen windows"): with no project named on the command line the window opens the
 /// last project the person had open, when it's still there.
 pub fn last_project() -> Option<String> {
