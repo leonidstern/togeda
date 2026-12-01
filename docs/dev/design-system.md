@@ -8,12 +8,13 @@ follows, and `node .github/ds-check.mjs` (run in CI's `changes` job) fails a cha
 
 | | Web | Native editor (GPUI) |
 | --- | --- | --- |
-| Tokens | `web/src/theme.css` (`@theme`), read by the canvas through `palette.ts` and `ui/sizes.ts` | `editor/app/src/kit/theme.rs`, one for one with theme.css |
+| Tokens | `design/tokens.json`, written into `web/src/theme.css` (`@theme`), read by the canvas through `palette.ts` and `ui/sizes.ts` | `editor/app/src/kit/theme.rs`, one for one with theme.css |
 | Controls | `web/src/ui/kit.tsx` (Push, Tool, ToolToggle, Seg, Select, Checkbox, Radio, Sheet, menus, Avatar) and `ui/Icon.tsx` | `editor/app/src/kit/` (Push, Tool, Seg, Select, Checkbox, Menu, TextField, ListRow, GroupRow, sheet, knob, meter, M/S toggles) |
 | Track colors | `--color-track-*` | `project::PALETTE` (re-exported as `theme::TRACK`) |
 
-theme.css is the source. A new token goes into theme.css first, then into theme.rs with the same value; the check
-compares every color, type size, corner and height of the two and fails on any difference.
+`design/tokens.json` is the source: the only place a token's value is written. `node design/tokens.mjs` writes the
+token block of theme.css and of theme.rs from it (between the `tokens.json: begin` and `end` lines); the check fails
+when either block was edited by hand, and still compares every color, size, corner and height of the two.
 
 ## The rules
 
@@ -61,7 +62,8 @@ compares every color, type size, corner and height of the two and fails on any d
 - Web (`web/src`, except the dev pages): Semibold or Bold; corners over 2 px (`rounded-lg`, `rounded-[4px]`,
   `border-radius: 4px`); a hex color in a class (`bg-[#123456]`) or in a string in .ts/.tsx; `<select>` or
   `<progress>`.
-- Tokens: any GPUI color, size, corner, height, person or track color that differs from theme.css.
+- Tokens: a token block in theme.css or theme.rs that differs from design/tokens.json, and any GPUI color, size,
+  corner, height, person or track color that differs from theme.css.
 
 A line that has to break a rule says why on the same line with `ds-ok: <reason>` (a window's first size, a Google
 logo's own colors), or on the line before with `ds-ok-next: <reason>` where a comment can't go. Keep these rare: a

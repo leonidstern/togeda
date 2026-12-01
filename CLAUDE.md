@@ -184,7 +184,7 @@ follow, add one line here in the same PR.
   docs/dev/design-system.md, for the web app and the native GPUI editor alike. Tokens only (theme.css on the web,
   `editor/app/src/kit/theme.rs` in GPUI, one for one), controls only from the kits, nothing raw in a screen.
   `node .github/ds-check.mjs` (CI's `changes` job) fails raw colors, sizes, corners, weights, GPUI presets and
-  token drift; run it before pushing UI code. A new token goes into theme.css first, then theme.rs.
+  token drift; run it before pushing UI code. A token is written only in design/tokens.json; `node design/tokens.mjs` writes theme.css's and theme.rs's blocks.
 - **No hover-only information.** Visible full-text labels; no truncation with
   "…" plus a tooltip where space allows (wrap to two lines instead, breaking
   between words). Tooltips may exist as extras, nothing may depend on them.

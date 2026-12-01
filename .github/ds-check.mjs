@@ -112,6 +112,14 @@ for (const file of walk(WEB, (p) => /\.(tsx?|css)$/.test(p) && !webSkip(p))) {
   });
 }
 
+// ---------- tokens.json makes both token blocks ----------
+import { execFileSync } from "node:child_process";
+try {
+  execFileSync(process.execPath, [join(ROOT, "design/tokens.mjs"), "--check"], { stdio: "pipe" });
+} catch (e) {
+  problems.push(String(e.stderr || e.message).trim());
+}
+
 if (problems.length) {
   console.error(`Design system check: ${problems.length} problem(s). Rules: docs/dev/design-system.md\n`);
   console.error(problems.join("\n"));

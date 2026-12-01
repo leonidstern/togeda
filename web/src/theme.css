@@ -23,14 +23,8 @@
 @theme static {
   --font-sans: "SF Pro Display", -apple-system, BlinkMacSystemFont, Inter, sans-serif;
 
-  /* Sizes on the 4 px grid (Tailwind's spacing step is 4 px: p-1, gap-2).
-     Control heights as on the Mac: h-ctl-sm, h-ctl and h-ctl-lg. A segmented
-     control is h-ctl outside, with h-seg items inside its 2 px padding. Bars
-     (the panel tops) are h-bar; the timeline ruler and the bars level with
-     it (track headers, browser search) are h-ruler; the timeline rows read track,
-     take and Main. The canvas reads these too (../ui/sizes.ts). */
-  /* Type: six sizes (design audit, Leo 2026-10-28). Line heights are left to
-     the text around them, as the typed sizes were. */
+  /* tokens.json: begin (made by design/tokens.mjs, don't edit by hand) */
+  /* Six sizes (design audit, Leo 2026-10-28), Regular and Medium only. */
   --text-*: initial;
   --text-micro: 10px;
   --text-xs: 11px;
@@ -39,18 +33,22 @@
   --text-title: 15px;
   --text-display: 22px;
 
-  /* Corners: 1 px for small parts (20 px tall and under), 2 px for controls,
-     menus, sheets and clips; round only for avatars, dots and radios. */
+  /* 1 px for small parts (20 px tall and under), 2 px for controls, menus,
+     sheets and clips; round only for avatars, dots and radios. */
   --radius-*: initial;
   --radius-1: 1px;
   --radius-2: 2px;
 
-  /* Shadows: a menu or pop-up, a sheet, a chosen segment. */
+  /* A menu or pop-up, a sheet, a chosen segment. GPUI draws the light inset
+     edge as the owner's border. */
   --shadow-*: initial;
   --shadow-pop: 0 10px 30px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.1);
   --shadow-sheet: 0 20px 60px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   --shadow-seg: 0 1px 1px rgba(0, 0, 0, 0.3);
 
+  /* On the 4 px grid. Controls h-ctl-xs to h-ctl-lg; a segmented control is
+     h-ctl outside with h-seg items; bars are the panel tops; the ruler and the
+     bars level with it; the timeline's rows. */
   --spacing-ctl-xs: 18px;
   --spacing-ctl-sm: 22px;
   --spacing-ctl: 28px;
@@ -65,8 +63,8 @@
   --spacing-picture: 104px;
   --spacing-review-mix: 144px;
 
-  /* Nine greys, darkest first; every surface is one of them (design audit,
-     Leo 2026-10-28). The timeline (../palette.ts) reads the same ones. */
+  /* Nine greys, darkest first; every surface is one of them (design audit, Leo
+     2026-10-28). The timeline (palette.ts) and GPUI read the same ones. */
   --color-line: #000000;
   --color-well: #161617; /* meters, the Main lane, folder lanes */
   --color-lane: #1c1c1e; /* lanes, fields, the page */
@@ -76,28 +74,23 @@
   --color-seg: #3a3a3c; /* segmented controls, edges, a selected header */
   --color-ctl: #48484a; /* buttons, ticks */
   --color-sel: #636366; /* a chosen segment, bar ticks */
-
   --color-text: #e5e5e7;
   --color-text2: #a1a1a6;
   --color-text3: #6e6e73;
   --color-ink: var(--color-lane); /* text on light fills: avatars, pins, mute */
   --color-white: #ffffff;
-
-  --color-accent: #0a84ff;
+  --color-accent: #0a84ff; /* on or selected, nothing else */
   --color-green: #30d158;
   --color-yellow: #ffd60a;
   --color-red: #ff453a;
   --color-orange: #ff9f0a; /* a compressor's squash meter, as in Live */
-
-  /* The ruler, lighter than the lanes as in Live (Leo 2026-10-28) */
-  --color-ruler-play: #424244;
+  --color-ruler-play: #424244; /* the ruler, lighter than the lanes as in Live (Leo 2026-10-28) */
   --color-ruler-tick: #8e8e93;
   --color-ruler-text: #d1d1d6;
-  /* Selected time and clips, Live's light blue (Leo 2026-10-28) */
-  --color-sel-time: #a3d2e5;
+  --color-sel-time: #a3d2e5; /* selected time and clips, Live's light blue (Leo 2026-10-28) */
   --color-insert: #5cc8ee;
 
-  /* Presence colours by the relay's colour index (CD-48) */
+  /* Presence colors by the relay's color index (CD-48). */
   --color-person-0: var(--color-accent);
   --color-person-1: #ff375f;
   --color-person-2: var(--color-green);
@@ -111,9 +104,9 @@
   --color-person-10: #66d4cf;
   --color-person-11: #ff6482;
 
-  /* Track colours by the model's colour index (CD-10). Leo's palette
-     (2026-10-27): the first five are his, the rest are picked to match.
-     New tracks take them in order. */
+  /* Track colors by the model's color index (CD-10). Leo's palette
+     (2026-10-27): the first five are his, the rest picked to match; new tracks
+     take them in order. GPUI: project::PALETTE (checked). */
   --color-track-0: #f18701; /* tiger orange */
   --color-track-1: #7678ed; /* medium slate blue */
   --color-track-2: #f7b801; /* amber flame */
@@ -126,6 +119,7 @@
   --color-track-9: #9d4edd; /* amethyst */
   --color-track-10: #b8b8ff; /* lavender */
   --color-track-11: #8d99ae; /* slate grey */
+  /* tokens.json: end */
 }
 
 @layer base {
