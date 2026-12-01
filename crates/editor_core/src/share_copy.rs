@@ -143,14 +143,12 @@ pub fn swap(orig: &mut EditDoc, st: Staged) -> Result<Placed> {
         let at_before = before_folder.join(old_file.file_name().unwrap_or_default());
         if moved_file {
             if let Err(e) = std::fs::rename(&before_file, &at_before) {
-                let _ = std::fs::remove_dir_all(&stage);
-                return format!(" Putting it back failed too ({e}): it is in “{}”.", before_file.display());
+                return format!(" Putting it back failed too ({e}): it is in “{}”; the online copy is in “{}”.", before_file.display(), stage.display());
             }
         }
         if let Err(e) = std::fs::rename(&before_folder, &old_folder) {
             orig.path = at_before.clone();
-            let _ = std::fs::remove_dir_all(&stage);
-            return format!(" Putting it back failed too ({e}): it is in “{}”.", before_folder.display());
+            return format!(" Putting it back failed too ({e}): it is in “{}”; the online copy is in “{}”.", before_folder.display(), stage.display());
         }
         orig.path = old_file.clone();
         orig.name = name.clone();
