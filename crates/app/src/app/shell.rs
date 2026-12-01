@@ -101,7 +101,12 @@ impl Shell {
         // An online project's window joins its rooms once the app is connected (and again after Put Online).
         if let Some(d) = &doc {
             let (tl, sh) = (timeline.clone(), timeline.read(cx).shared.clone());
-            crate::collab::follow(d, move |cx| tl.read(cx).live(), cx, move |_, line| *sh.status.lock().unwrap() = line);
+            let (mine, crowd) = (tl.downgrade(), tl.downgrade());
+            let presence = crate::collab::Presence {
+                mine: Box::new(move |cx| mine.read_with(cx, |t, _| t.mine()).ok()),
+                crowd: Box::new(move |cx, people| { crowd.update(cx, |t, cx| t.set_people(people, cx)).ok(); }),
+            };
+            crate::collab::follow(d, move |cx| tl.read(cx).live(), cx, move |_, line| *sh.status.lock().unwrap() = line, presence);
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }

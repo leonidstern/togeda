@@ -144,6 +144,8 @@ pub struct Overlay {
     pub tempo: Option<TempoOv>,
     /// Comment pins (timeline_pins.rs).
     pub pins: Vec<PinOv>,
+    /// Others' playheads while they play: beat and color (thin lines in their color).
+    pub people: Vec<(f64, u32)>,
     /// The Plan row under the tempo track while it shows.
     pub plan: Option<PlanOv>,
 }

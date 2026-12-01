@@ -30,7 +30,7 @@ impl Timeline {
     /// What the timeline shows, start and end in beats.
     pub(super) fn view_range(&self) -> (f64, f64) { (self.view.x_beats, self.view.x_beats + self.lanes_w() / self.view.ppb) }
     /// Shows beats s to e.
-    fn set_view(&mut self, s: f64, e: f64) {
+    pub(super) fn set_view(&mut self, s: f64, e: f64) {
         let max = crate::samples::max_ppb(self.data.project.bpm);
         self.view.ppb = (self.lanes_w() / (e - s).max(1e-6)).clamp(MIN_PPB, max);
         self.view.x_beats = s.max(0.0);
