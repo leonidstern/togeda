@@ -39,6 +39,8 @@ pub(super) use timeline_sections::SectionOv;
 // The overview above the ruler.
 #[path = "timeline_overview.rs"]
 mod timeline_overview;
+#[path = "timeline_pins.rs"]
+mod timeline_pins;
 
 pub(super) struct Timeline {
     pub(super) behind: Behind,
@@ -122,6 +124,9 @@ pub(super) struct Timeline {
     pub(super) quant: Option<timeline_quantize::Quant>,
     /// Where that panel floats (timeline_float.rs).
     pub(super) float: timeline_float::Float,
+    /// The comments with a place, in timeline order, and the card open beside one's dot (timeline_pins.rs).
+    pub(super) pins: Vec<crate::pins::Pin>,
+    pub(super) pin_open: Option<timeline_pins::OpenPin>,
 }
 
 impl Timeline {
@@ -539,6 +544,7 @@ impl Timeline {
         let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown);
         data.samples = self.data.samples.clone(); // the files' samples stay: an edit doesn't change them
         self.data = Arc::new(data);
+        self.refresh_pins(cx);
         *self.shared.status.lock().unwrap() = match saved_here {
             Some(Err(e)) => format!("{what}: not saved: {e}"),
             _ => what,
@@ -1025,6 +1031,8 @@ impl Render for Timeline {
         let mut ov = self.overlay(cx);
         ov.strip = self.strip_ov(cx);
         ov.quant = self.quant_ov(cx);
+        ov.pins = self.pin_dots(cx);
+        let pin_card = self.pin_card_element(cx);
         let strip_panel = self.strip_panel((vw, vh), cx).or_else(|| self.quant_panel((vw, vh), cx));
         let view = self.view;
         let name = data.project.name.clone();
@@ -1079,6 +1087,8 @@ impl Render for Timeline {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &commands::NextCut, _, cx| { this.go_to_cut(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::NextComment, _, cx| this.step_comment(true, cx)))
+            .on_action(cx.listener(|this, _: &commands::PreviousComment, _, cx| this.step_comment(false, cx)))
             .on_action(cx.listener(|this, _: &commands::ShowTakes, _, cx| this.show_takes(cx)))
             .on_action(cx.listener(|this, _: &commands::CopyToMain, _, cx| { this.copy_to_main(None, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::PreviousCut, _, cx| { this.go_to_cut(false, cx); cx.notify() }))
@@ -1102,7 +1112,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ClipGainUp, _, cx| { this.gain_step(1.0, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ClipGainDown, _, cx| { this.gain_step(-1.0, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SelectAll, _, cx| { this.select_all(cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else { this.deselect(cx) } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Selected automation points go first, then the selected clips.
                 if !this.clear_take(cx)
@@ -1204,6 +1214,12 @@ impl Render for Timeline {
                             if y < RULER_H && x < HEADER_W && this.launcher_on && this.mix.read(cx).launcher.overriding() {
                                 this.mix.update(cx, |m, cx| m.back_to_arrangement(cx)); // the corner's Back to Arrangement
                                 cx.notify();
+                                return;
+                            }
+                            if let Some(id) = this.pin_at(x, y, cx) {
+                                // A comment's dot: its card opens in place.
+                                this.open_pin(&id, cx);
+                                window.focus(&this.focus, cx);
                                 return;
                             }
                             if this.launch_down(x, y, cx) {
@@ -1369,6 +1385,7 @@ impl Render for Timeline {
                     ),
             )
             .children(strip_panel)
+            .children(pin_card)
             .children(lane_menu)
             .children(ctx_menu)
             .children(self.naming_element())
