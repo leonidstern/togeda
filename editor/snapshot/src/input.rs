@@ -117,6 +117,10 @@ pub struct SnapshotInput {
     /// An export's tail: clips stop at this frame.
     #[serde(default)] pub until: Option<f64>,
     #[serde(default)] pub note_seed: i64,
+    /// Launched Session clips' pieces, this person's (launch.rs).
+    #[serde(default)] pub launch: Vec<crate::launch::LaunchPiece>,
+    /// Frames the Session takes over per track: (from, to), to may be infinite.
+    #[serde(default)] pub cuts: HashMap<String, (f64, f64)>,
 }
 
 /// What `build` made: the bytes and which engine source id is which file.

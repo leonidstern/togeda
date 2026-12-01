@@ -132,7 +132,18 @@ pub fn build(inp: &SnapshotInput) -> Built {
         let ti = ti as i32;
         if c.midi {
             let len = c.length_ticks.unwrap_or(c.span.n / fpt);
-            midi_notes(&mut sw, ti, c, c.span.s, c.span.s + len);
+            // Bars a launched Session clip takes over are left out, as on audio.
+            match inp.cuts.get(c.span.t.as_str()).copied() {
+                None => midi_notes(&mut sw, ti, c, c.span.s, c.span.s + len),
+                Some(cut) => {
+                    let (f0, f1) = (ticks_to_frames(c.span.s), ticks_to_frames(c.span.s + len));
+                    for (a, b) in crate::launch::uncut(f0, f1 - f0, Some(cut)) {
+                        let s = if a == f0 { c.span.s } else { map.tick_at(a) };
+                        let e = if b == f1 { c.span.s + len } else { map.tick_at(b) };
+                        midi_notes(&mut sw, ti, c, s, e);
+                    }
+                }
+            }
             continue;
         }
         if c.warped { gaps.push(format!("clip {}: warped audio (warp renders and live streams not ported)", c.id)); continue; }
@@ -151,21 +162,23 @@ pub fn build(inp: &SnapshotInput) -> Built {
         let env_key = format!("{}|{}|{:?}", key.unwrap_or("null"), js_round(start - so), c.gp);
         let env_pts: Vec<(f64, f64)> = c.gp.iter().map(|g| (start + g.0 - so, g.1)).collect();
         let key_frames = key.and_then(|k| inp.files.get(k)).copied().filter(|f| *f != 0.0).unwrap_or(f64::INFINITY);
-        // `uncut` with no launched cut: the whole clip.
-        let (a, b) = (start, start + length);
-        let fo = f0;
+        // Frames a launched Session clip takes over are left out, with declicks on the new edges.
         let frames = key.and_then(|k| inp.files.get(k)).copied().unwrap_or(f64::INFINITY);
-        let d = (if fo > 0.0 { DEFAULT_FADE_FRAMES } else { 0.0 }, if fo + (b - a) < frames { DEFAULT_FADE_FRAMES } else { 0.0 });
-        let head = c.fades.is_some();
-        let tail = c.fades.is_some();
-        let f = (
-            if head { fin } else { d.0 }, if tail { fout } else { d.1 },
-            if head { c.fades.unwrap().2 } else { Shape::LIN }, if tail { c.fades.unwrap().3 } else { Shape::LIN },
-        );
-        let pre = match c.xf { Some(xf) => fo.min(js_round(o - (o - xf).max(0.0))), None => 0.0 };
         let source = src.source(key);
-        pieces.push(Part { ti, a, len: b - a, src: source, fo, ci, f, d, x: 0, env: !c.gp.is_empty(), head: true, tail: true, pre,
-            after: key_frames - (fo + (b - a)), env_key, env_pts });
+        for (a, b) in crate::launch::uncut(start, length, inp.cuts.get(c.span.t.as_str()).copied()) {
+            let fo = f0 + (a - start);
+            let d = (if fo > 0.0 { DEFAULT_FADE_FRAMES } else { 0.0 }, if fo + (b - a) < frames { DEFAULT_FADE_FRAMES } else { 0.0 });
+            let head = a == start && c.fades.is_some();
+            let tail = b == start + length && c.fades.is_some();
+            let f = (
+                if head { fin } else { d.0 }, if tail { fout } else { d.1 },
+                if head { c.fades.unwrap().2 } else { Shape::LIN }, if tail { c.fades.unwrap().3 } else { Shape::LIN },
+            );
+            let whole = a == start;
+            let pre = match c.xf { Some(xf) if whole => fo.min(js_round(o - (o - xf).max(0.0))), _ => 0.0 };
+            pieces.push(Part { ti, a, len: b - a, src: source, fo, ci, f, d, x: 0, env: !c.gp.is_empty(), head: whole, tail: b == start + length, pre,
+                after: key_frames - (fo + (b - a)), env_key: env_key.clone(), env_pts: env_pts.clone() });
+        }
     }
 
     // Crossfades: the clip after the edit starts early by the part before it and fades in over the whole crossfade;
@@ -216,6 +229,18 @@ pub fn build(inp: &SnapshotInput) -> Built {
         } else { -1 };
         sw.clip(p.ti, p.a, p.len, p.src, p.fo, c.ch.unwrap_or(-1), db_to_gain(c.gain_db), p.f.0 as i32, p.f.1 as i32,
             p.f.2.code(), p.f.3.code(), c.ct, env, p.x, -1, 0.0);
+    }
+    // Launched Session clips (engine.ts: after the arrangement's clips).
+    for p in &inp.launch {
+        let Some(&ti) = index.get(p.track.as_str()) else { continue };
+        if off.contains(p.track.as_str()) { continue; }
+        if p.warped { gaps.push(format!("launched clip on {}: warped or MIDI (not ported)", p.track)); continue; }
+        let key = p.blob.as_deref();
+        let ro = js_round(p.offset);
+        let frames = key.and_then(|k| inp.files.get(k)).copied().unwrap_or(f64::INFINITY);
+        let d = (if ro > 0.0 { DEFAULT_FADE_FRAMES } else { 0.0 }, if ro + p.length < frames { DEFAULT_FADE_FRAMES } else { 0.0 });
+        let source = src.source(key);
+        sw.clip(ti as i32, p.start, p.length, source, ro, p.ch.unwrap_or(-1), db_to_gain(p.gain_db), d.0 as i32, d.1 as i32, 0.0, 0.0, p.order, -1, 0, -1, 0.0);
     }
     if let Some(db) = inp.master_db { sw.master(db_to_gain(db)); }
     let sources = src.ids.iter().enumerate().map(|(i, h)| (i as u32, h.clone())).collect();

@@ -2,6 +2,7 @@
 //! a drag is held, peak holds, meters, and the clip launcher. Shared by the Session View strips and, later, the
 //! arrangement's track headers. What is shared (volume, pan, mute, sends, Solo Safe) is written to the `Doc`; what
 //! is personal stays here and goes to playback through `MixEvent`s (the root view feeds the engine).
+pub mod playback;
 pub mod values;
 
 use crate::panels::state::Doc;
