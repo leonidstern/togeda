@@ -2,6 +2,7 @@
 use super::*;
 
 mod alternatives;
+mod lock;
 mod trackcopy;
 
 /// The Mac's window buttons in the toolbar: their left edge, and the toolbar's left padding that keeps them clear
@@ -378,6 +379,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Alternatives, window, cx| this.open_alternatives(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::LockToThisMac, _, cx| this.lock_to_this_mac(cx)))
+            .on_action(cx.listener(|this, _: &commands::CopyLinkForAgent, _, cx| this.copy_link_for_agent(cx)))
             .on_action(cx.listener(|this, _: &commands::NewAlternative, window, cx| this.new_alternative(window, cx)))
             .on_action(cx.listener(|this, _: &commands::UseAsMain, window, cx| this.use_as_main(window, cx)))
             .on_action(cx.listener(|this, _: &commands::BringTracksToMain, _, cx| this.bring_to_main(cx)))

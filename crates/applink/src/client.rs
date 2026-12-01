@@ -257,6 +257,14 @@ impl Client {
         self.request(|req| ClientMsg::SongOpen { req, project: project.into(), name: name.into(), alt_of: None }).await
     }
 
+    /// Lock to This Mac on or off (the app keeps it in song-folders.json); the answer says what it is now.
+    pub async fn song_lock(&self, project: &str, on: bool) -> Result<bool> {
+        match self.request(|req| ClientMsg::SongLock { req, project: project.into(), on }).await? {
+            ServerMsg::SongLocked { locked, .. } => Ok(locked),
+            other => Err(Error::Other(format!("expected songLocked, got {other:?}"))),
+        }
+    }
+
     // ---- the native engine ----
 
     /// Starts the output for `project` (`buffer`: frames per cycle, 256 when `None`).

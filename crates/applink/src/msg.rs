@@ -264,6 +264,8 @@ pub enum ServerMsg {
         #[serde(default, rename = "altOf")]
         alt_of: Option<String>,
     },
+    /// `songLock`'s answer: whether the project is now locked to this Mac.
+    SongLocked { req: i64, locked: bool },
     /// The key a second connection says to be let in for media (`mediaKey`'s answer).
     MediaKey { req: Option<i64>, key: String },
     /// On the media connection, after `mediaAuth`.
@@ -446,7 +448,7 @@ impl ServerMsg {
             | ServerMsg::NativeTakeData { req, .. }
             | ServerMsg::Error { req, .. }
             | ServerMsg::MediaKey { req, .. } => *req,
-            ServerMsg::Song { req, .. } | ServerMsg::Analyzed { req, .. } => Some(*req),
+            ServerMsg::Song { req, .. } | ServerMsg::SongLocked { req, .. } | ServerMsg::Analyzed { req, .. } => Some(*req),
             ServerMsg::Unknown(v) => v.get("req").and_then(Value::as_i64),
             _ => None,
         }
@@ -564,6 +566,8 @@ pub enum ClientMsg {
         alt_of: Option<String>,
     },
     SongClose,
+    /// Lock to This Mac on or off for a project that has a folder; answers `songLocked`.
+    SongLock { req: i64, project: String, on: bool },
 
     // ---- the native engine (services/NativeEngine.h; web/src/arrange/native.ts) ----
     NativeOn {
