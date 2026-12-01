@@ -323,6 +323,16 @@ changes…" or "Offline" with who else is here, and Put Online and Share asks th
 Not here yet: voice notes and plug-in settings don't go up, and uploads run in the editor
 (not the app's upload queue). Review, role changes, Remove, Make New Link and Stop Sharing are the web's still.
 
+## Presence and Follow
+
+`editor_core::presence` holds the rules; `collab.rs` runs them and `timeline_people.rs` shows them. The window sends the
+web's own presence fields (`area`, `play`, `view`, `sel`; `user` and `colorIdx` come from the join), in ticks. `play` goes
+about every 200 ms while playing and `null` at once on stop, `view` once it has stood 200 ms, `sel` on change; the relay
+client throttles again to 30 frames a second. Others show as avatars in their palette color in the toolbar (menu: Follow
+or Stop Following, Go to Playhead) and as thin lines in their color on the lanes while they play. Follow moves the
+playhead with their play, stops and jumps and shows their view while they are stopped; the person's own Space or Stop, a
+scroll or zoom of the view, or the other person leaving ends it. The tests use `crates/sync`'s fake relay.
+
 ## Design tokens
 
 `design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into

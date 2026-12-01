@@ -346,6 +346,11 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 window.paint_quad(fill(rect(x, ay, 1.0, (bottom - ay).max(0.0)), Hsla { a: 0.9, ..hex(theme::EDGE) }));
             }
         }
+        // Others' playheads: thin lines in their color.
+        for &(beat, rgb) in &ov.people {
+            let x = x_of(beat);
+            if x >= ax && x <= ax + aw { window.paint_quad(fill(rect(x, ay, 1.0, ah), hex(rgb))); }
+        }
         // Playhead
         let px_ = x_of(v.playhead);
         window.paint_quad(fill(rect(px_, ay, 1.0, ah), hex(theme::FG)));

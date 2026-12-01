@@ -18,6 +18,7 @@ pub mod midimap;
 pub mod midimap_targets;
 pub mod overview;
 pub mod pins;
+pub mod presence;
 pub mod plan_row;
 pub mod projects;
 pub mod process;

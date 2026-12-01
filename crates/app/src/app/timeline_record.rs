@@ -40,6 +40,7 @@ impl Timeline {
             _ => None,
         };
         self.mix.update(cx, |m, cx| m.set_armed(Some(track.clone()), cx));
+        self.stop_following();
         self.rec_busy = true;
         live.audio.lock().unwrap().recording = true;
         self.say("Starting the input…");
@@ -76,6 +77,7 @@ impl Timeline {
         let gone = !song.tracks.iter().any(|t| t.id == r.track);
         let name = song.tracks.iter().find(|t| t.id == r.track).map_or_else(|| "Recording".to_string(), |t| format!("{} take {}", t.name, t.lanes.len() + 1));
         let (src, mic) = (r.source.words(&song), r.source == Source::Mic);
+        self.stop_following();
         self.rec_busy = true;
         self.say("Saving the take…");
         let peaks = self.data.peaks.clone();

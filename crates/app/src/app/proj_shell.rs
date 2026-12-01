@@ -97,6 +97,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             float: Default::default(),
             pins: vec![],
             pin_open: None,
+            crowd: Default::default(),
             pointer: None,
             clipboard: Default::default(),
             play_from: None,

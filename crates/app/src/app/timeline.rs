@@ -85,6 +85,10 @@ mod timeline_header;
 #[path = "timeline_inserts.rs"]
 pub(super) mod timeline_inserts;
 
+// Collaborators' avatars and playheads, and Follow.
+#[path = "timeline_people.rs"]
+pub(super) mod timeline_people;
+
 pub(super) struct Timeline {
     pub(super) behind: Behind,
     /// A press on the toolbar's empty space, until the pointer moves (then the window moves) or lets go.
@@ -203,6 +207,8 @@ pub(super) struct Timeline {
     /// The comments with a place, in timeline order, and the card open beside one's dot (timeline_pins.rs).
     pub(super) pins: Vec<crate::pins::Pin>,
     pub(super) pin_open: Option<timeline_pins::OpenPin>,
+    /// The others in the room and who this window follows (timeline_people.rs).
+    pub(super) crowd: timeline_people::Crowd,
     /// Where the pointer last was in the canvas (None once it left): Cmd+V with Finder files pastes on the track under it.
     pub(super) pointer: Option<(f32, f32)>,
 }
@@ -557,6 +563,7 @@ impl Timeline {
     }
     /// Space: play or stop; while recording, stop keeps the take.
     pub(super) fn play_stop(&mut self, cx: &mut Context<Self>) {
+        self.stop_following(); // the person's own Space or Stop ends Follow
         if self.midi_rec.is_some() { self.stop_midi_record(cx) } else if self.rec.is_some() { self.stop_record(cx) } else { self.toggle_play() }
     }
     /// Play from where the playhead stands, or stop where it is.
@@ -1120,6 +1127,7 @@ impl Timeline {
         }
         if let Some(f) = self.take_fade() { ov.fade = Some(f); }
         ov.hover = self.hover_clip.clone();
+        ov.people = self.people_playheads();
         ov.reorder = self.reorder_line();
         ov.take_ghost = self.take_ghost();
         ov
@@ -1184,6 +1192,7 @@ impl Timeline {
 impl Render for Timeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_autos(cx);
+        self.check_follow_scroll();
         self.watch_selection(cx);
         let vs = window.viewport_size();
         let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
@@ -1494,6 +1503,7 @@ impl Render for Timeline {
                                 doc.update(cx, |d, cx| { d.write("Launch Quantize", cx, |e| e.set_launch_q(&v)); });
                             }))
                     })
+                    .when(self.doc.is_some(), |d| d.child(self.people_chips(cx)))
                     .children(tb_strip)
                     )
             )
@@ -1719,6 +1729,7 @@ impl Render for Timeline {
                         if ev.modifiers.platform || ev.modifiers.control {
                             // Zoom around the pointer: the beat under it stays put.
                             let mx = (f32::from(ev.position.x) - ox - this.view.lanes_x()).max(0.0) as f64;
+                            this.stop_following(); // the person's own zoom ends Follow, playing or not
                             let notches = dy as f64 / 40.0;
                             let at = this.view.x_beats + mx / this.view.ppb;
                             this.view.ppb *= ZOOM_NOTCH.powf(notches);
@@ -1732,6 +1743,7 @@ impl Render for Timeline {
                             this.launch_first = f.clamp(0, n.saturating_sub(this.cells_shown()) as i64) as usize;
                         } else {
                             let (dx, dy) = if ev.modifiers.shift { (dy, dx) } else { (dx, dy) };
+                            if dx != 0.0 { this.stop_following(); } // scrolling along the time ends Follow
                             this.view.x_beats -= dx as f64 / this.view.ppb;
                             this.view.y_px -= dy;
                         }
@@ -1758,6 +1770,7 @@ impl Render for Timeline {
             .children(pin_card)
             .children(lane_menu)
             .children(ctx_menu)
+            .children(self.people_menu(cx))
             .children(self.naming_element())
             .children(self.head_naming_element())
     }
