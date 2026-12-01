@@ -3,6 +3,7 @@
 //! `state::Doc` (the open project through `project::edit::Editor`) and `state::Library` (what the Togeda app and the
 //! computer offer: plug-ins, Places, projects). The root view mounts them; nothing here draws the timeline.
 
+pub mod audio;
 pub mod browser;
 pub mod devices;
 pub mod export;

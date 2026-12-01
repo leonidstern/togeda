@@ -220,6 +220,12 @@ impl Render for InfoBar {
             .when(!audio.is_empty(), |d| d.child(part(audio)))
             .when_some(saved, |d, s| d.child(part(s)))
             .child(tip(
+                div().id("info-audio").flex_none().px(theme::sp(1.5)).rounded(px(theme::R1)).cursor_pointer().whitespace_nowrap()
+                    .bg(theme::c(theme::FILL_3)).text_color(theme::c(theme::FG)).child("Audio")
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::ShowAudio), cx)),
+                "Audio: Buffer Size, latency, dropouts, plug-ins, Hardware Interface and MIDI controllers",
+            ))
+            .child(tip(
                 div().id("info-help").flex_none().px(theme::sp(1.5)).rounded(px(theme::R1)).cursor_pointer()
                     .bg(theme::c(if help { theme::FILL_4 } else { theme::FILL_3 })).text_color(theme::c(theme::FG)).child("?")
                     .on_click(|_, _, cx| toggle_help(cx)),
