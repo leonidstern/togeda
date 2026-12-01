@@ -148,7 +148,7 @@ impl Editor {
         let kept = self.copy_used(&song, track, lane, &used);
         let d = self.data(node);
         for u in kept {
-            let at = self.now();
+            let at = self.comp_at(&d);
             let id = self.new_id();
             d.insert(&format!("cmp:{id}"), lobj(vec![("s", lnum(js_round(u.0))), ("e", lnum(js_round(u.1))), ("lane", LoroValue::from("")), ("at", lnum(at))])).unwrap();
         }
@@ -194,6 +194,18 @@ impl Editor {
         if commit { self.commit(); }
         id
     }
+    /// A new copy's time (model.ts compAt): after every copy the track has, so two in the same millisecond keep their order.
+    fn comp_at(&mut self, d: &LoroMap) -> f64 {
+        let mut at = self.now();
+        for k in d.keys() {
+            if !k.starts_with("cmp:") { continue; }
+            if let Some(LoroValue::Map(m)) = getv(d, &k) {
+                let v = match m.get("at") { Some(LoroValue::I64(i)) => *i as f64, Some(LoroValue::Double(x)) => *x, _ => continue };
+                if v >= at { at = v + 1.0; }
+            }
+        }
+        at
+    }
     /// Pro Tools' Copy Selection to Target Playlist.
     pub fn copy_to_main(&mut self, track: &str, s: f64, e: f64, lane: &str, commit: bool) {
         if self.shut(track) { return; }
@@ -202,7 +214,7 @@ impl Editor {
         if !(e > s) { return; }
         let d = self.data(node);
         for c in &t.comps { if c.s >= s && c.e <= e { d.delete(&format!("cmp:{}", c.id)).unwrap(); } }
-        let at = self.now();
+        let at = self.comp_at(&d);
         let id = self.new_id();
         d.insert(&format!("cmp:{id}"), lobj(vec![("s", lnum(js_round(s).max(0.0))), ("e", lnum(js_round(e))), ("lane", LoroValue::from(lane)), ("at", lnum(at))])).unwrap();
         if !lane.is_empty() {
@@ -217,9 +229,10 @@ impl Editor {
         let song = self.song();
         let Some(node) = self.node(track) else { return };
         if find_track(&song, track).is_some_and(|t| !t.lanes.is_empty()) && e > s {
-            let at = self.now();
+            let d = self.data(node);
+            let at = self.comp_at(&d);
             let id = self.new_id();
-            self.data(node).insert(&format!("cmp:{id}"), lobj(vec![("s", lnum(js_round(s))), ("e", lnum(js_round(e))), ("lane", LoroValue::from("")), ("at", lnum(at))])).unwrap();
+            d.insert(&format!("cmp:{id}"), lobj(vec![("s", lnum(js_round(s))), ("e", lnum(js_round(e))), ("lane", LoroValue::from("")), ("at", lnum(at))])).unwrap();
         }
     }
 
