@@ -217,7 +217,10 @@ impl Editor {
             let num = |x: &LoroValue| matches!(x, LoroValue::Double(_) | LoroValue::I64(_));
             if range.len() < 2 || !num(&range[0]) || !num(&range[1]) { continue; }
             let (lo, hi) = (as_f(&range[0]), as_f(&range[1]));
-            if let Some(m) = Self::fx_map(&d, slot) { m.insert(&format!("p:{param}"), lnum(lo + (hi - lo) * v)).unwrap(); }
+            // Only plug-ins still in this rack (a moved one keeps its old mapping hidden, as the rack view does).
+            let Some(m) = Self::fx_map(&d, slot) else { continue };
+            if !matches!(getv(&m, "rack"), Some(LoroValue::String(r)) if r.as_str() == rack) { continue; }
+            m.insert(&format!("p:{param}"), lnum(lo + (hi - lo) * v)).unwrap();
         }
         self.commit();
     }
