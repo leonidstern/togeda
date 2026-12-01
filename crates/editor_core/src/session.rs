@@ -227,6 +227,8 @@ pub struct Live {
     pub chains: Arc<Mutex<Chains>>,
     /// Each running plug-in's parameters and load as the app reports them (the cards' knobs and CPU).
     pub plug_params: Arc<Mutex<crate::plugparams::PlugParams>>,
+    /// Plug-in windows that are open and the settings read back from them, waiting to go into the project.
+    pub windows: Arc<Mutex<crate::window_settings::Windows>>,
     /// The project file's plug-in settings kept by hash (`plugins/<sha256>`).
     pub states: Mutex<Arc<BTreeMap<String, Vec<u8>>>>,
     chain_project: (String, String),
@@ -335,10 +337,14 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     let (c2, l2, cl2) = (chains.clone(), last.clone(), client.clone());
     let plug_params = Arc::new(Mutex::new(crate::plugparams::PlugParams::default()));
     let pp2 = plug_params.clone();
+    let windows = Arc::new(Mutex::new(crate::window_settings::Windows::default()));
+    let w2 = windows.clone();
     tokio::spawn(async move {
         while let Ok(msg) = rx.recv().await {
             a2.lock().unwrap().take(&msg);
             pp2.lock().unwrap().take(&msg);
+            let asks = w2.lock().unwrap().take(&msg);
+            for m in asks { let _ = cl2.send(&m); }
             match msg {
                 ServerMsg::NativeState { peaks, .. } => *m2.lock().unwrap() = peaks,
                 // A controller played: kept where it was heard (the playhead less how long ago the app got it).
@@ -371,6 +377,20 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
             }
         }
     });
+    // Every few seconds the settings of each open plug-in window are asked for (a patch loaded there moves no knob).
+    {
+        let (weak, c) = (Arc::downgrade(&windows), client.clone());
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(std::time::Duration::from_secs(crate::window_settings::POLL_SECS));
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                every.tick().await;
+                let Some(w) = weak.upgrade() else { return };
+                let asks = w.lock().unwrap().poll();
+                for m in asks { if c.send(&m).is_err() { return; } }
+            }
+        });
+    }
     client.song(&built.bytes, &built.sources, &BTreeMap::new(), &renders_of(&built))?;
     let _ = client.send(&applink::msg::ClientMsg::HwStatus); // an older app without hardware just doesn't answer
     // The plug-ins found and the MIDI controllers, for the Audio menu and Settings.
@@ -401,6 +421,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         handle: tokio::runtime::Handle::current(),
         chains,
         plug_params,
+        windows,
         states: Mutex::new(states),
         chain_project: (op.id.clone(), op.song.name.clone()),
         last,
@@ -529,6 +550,11 @@ impl Live {
         self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
         Ok(id)
     }
+    /// Settings read back from a plug-in's window, kept by hash like the file's own (a chain sent again carries them).
+    pub fn keep_state(&self, hash: String, bytes: Vec<u8>) {
+        let mut g = self.states.lock().unwrap();
+        Arc::make_mut(&mut g).entry(hash).or_insert(bytes);
+    }
     /// The settings of a track insert, kept by hash in the project file or in the slot.
     pub fn slot_state(&self, s: &project::types::FxSlot) -> Option<String> {
         crate::chains::Chains::slot_state(s, &self.states.lock().unwrap())
@@ -541,6 +567,13 @@ impl Live {
     /// Sends the snapshot of the project as it is now (after an edit); the app swaps it in, playing or not.
     pub fn resend(&self, song: &Song, tl: &Project) -> Result<usize> {
         self.resend_with(song, tl, |_| {})
+    }
+    /// Sends only the plug-in chains that changed (a held knob's lane let go or came back), not the snapshot.
+    pub fn resend_chains(&self, song: &Song) -> Result<()> {
+        let states = self.states.lock().unwrap().clone();
+        let mut chains = self.chains.lock().unwrap();
+        for m in chains.plan(song, &states, &self.chain_project.0, &self.chain_project.1, self.rate as f64) { self.client.send(&m)?; }
+        Ok(())
     }
     pub fn resend_with(&self, song: &Song, tl: &Project, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
         let input = snapshot_input(song, tl, self.rate, &self.frames.lock().unwrap(), patch);

@@ -252,3 +252,20 @@ fn turning_a_macro_moves_what_it_maps_in_one_undo_step() {
     let t = track(&ed, KICK);
     assert_eq!(t.racks[0].macros[5].v, 0.4);
 }
+
+#[test]
+fn a_window_read_writes_the_hash_and_moved_values_once() {
+    use std::collections::BTreeMap;
+    let mut ed = open(1);
+    ed.set_fx_param(VOX, "51lim", "gain", 0.25, true);
+    let plugin = track(&ed, VOX).fx.iter().find(|s| s.key == "51lim").unwrap().plugin.clone();
+    let hash = "a".repeat(64);
+    let info = serde_json::json!([{"id": "gain", "name": "Gain", "unit": "dB", "text": "3 dB"}]);
+    let moved = BTreeMap::from([("gain".to_string(), 0.75), ("never_kept".to_string(), 0.5)]);
+    assert!(ed.tx("Omni: settings", |e| e.set_fx_state(VOX, "51lim", &plugin, Some(&hash), &info, &moved)));
+    let s = track(&ed, VOX).fx.into_iter().find(|s| s.key == "51lim").unwrap();
+    assert_eq!((s.state_hash.as_deref(), s.params.get("gain"), s.params.contains_key("never_kept"), s.info.as_ref()), (Some(hash.as_str()), Some(&0.75), false, Some(&info)));
+    // The same read again changes nothing; another plug-in's slot is left alone.
+    assert!(!ed.tx("again", |e| e.set_fx_state(VOX, "51lim", &plugin, Some(&hash), &info, &BTreeMap::new())));
+    assert!(!ed.set_fx_state(VOX, "51lim", "AU:other", Some(&"b".repeat(64)), &info, &moved));
+}

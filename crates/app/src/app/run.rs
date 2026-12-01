@@ -230,7 +230,7 @@ pub fn run() -> anyhow::Result<()> {
                         lanes,
                     }
                 });
-                timeline.update(cx, |t, cx| { t.load_loop(cx); t.refresh_pins(cx); });
+                timeline.update(cx, |t, cx| { t.load_loop(cx); t.refresh_pins(cx); t.watch_plugin_windows(cx); });
                 // Opened from another alternative of the project: the same spot (editor_core::alternatives::Spot).
                 let spot = doc.as_ref().and_then(|d| editor_core::alternatives::Spot::take(&d.read(cx).edit.path));
                 if let Some(s) = &spot { timeline.update(cx, |t, cx| t.apply_spot(s, cx)); }

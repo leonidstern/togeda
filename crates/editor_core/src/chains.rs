@@ -32,6 +32,9 @@ pub struct Chains {
     next_print: u64,
     /// Bypass (Main's check, for me only): the snapshot carries no links, so every plug-in is skipped.
     pub bypass: bool,
+    /// Parameters a held knob is recording (track, slot key, parameter id): their lanes are left out of the chain's
+    /// `auto` so the lane lets go while the hand is on the knob (web bridge.holdFx / syncAuto).
+    held: BTreeSet<(String, String, String)>,
 }
 
 /// Why a print copy can't play, as client.ts `notUsable` says it.
@@ -54,8 +57,8 @@ pub fn print_tracks(song: &Song) -> Vec<String> {
 }
 
 /// A track's slots as the app takes them: settings kept by hash come from the project file.
-fn slots_of(song: &Song, t: &Track, states: &BTreeMap<String, Vec<u8>>) -> Vec<ChainSlot> {
-    let auto = fx_automation(song, &t.id);
+fn slots_of(song: &Song, t: &Track, states: &BTreeMap<String, Vec<u8>>, held: &BTreeSet<(String, String, String)>) -> Vec<ChainSlot> {
+    let auto = fx_automation_held(song, &t.id, held);
     let state = |s: &FxSlot| match &s.state_hash {
         Some(h) => states.get(h).map(|b| base64::engine::general_purpose::STANDARD.encode(b)),
         None => s.state.clone(),
@@ -70,9 +73,15 @@ fn slots_of(song: &Song, t: &Track, states: &BTreeMap<String, Vec<u8>>) -> Vec<C
 /// Read with points, per slot key then parameter id, each point `[frame at 48 kHz with the tempo map, value rounded
 /// to 5 places]` in the lane's order. Slots with no lane are left out.
 pub fn fx_automation(song: &Song, node: &str) -> BTreeMap<String, serde_json::Value> {
+    fx_automation_held(song, node, &BTreeSet::new())
+}
+
+/// `fx_automation` without the parameters in `held` (a knob being recorded: the lane lets go of it).
+fn fx_automation_held(song: &Song, node: &str, held: &BTreeSet<(String, String, String)>) -> BTreeMap<String, serde_json::Value> {
     let mut out: BTreeMap<String, serde_json::Map<String, serde_json::Value>> = BTreeMap::new();
     for l in song.auto_lanes.iter().filter(|l| l.node == node && l.read && !l.pts.is_empty()) {
         let Some((slot, param)) = crate::lanes::values::parse_fx(&l.target) else { continue };
+        if held.contains(&(node.to_string(), slot.clone(), param.clone())) { continue; }
         let pts = l.pts.iter().map(|p| serde_json::json!([crate::export::frames_at(song, p.tick).round(), (p.v * 1e5).round() / 1e5])).collect();
         out.entry(slot).or_default().insert(param, serde_json::Value::Array(pts));
     }
@@ -129,11 +138,11 @@ impl Chains {
         let mut want = BTreeMap::new();
         for t in fx.iter().filter(|t| self.links.contains_key(&t.id)) {
             // The lanes are part of the signature: an edit to one sends the chain again.
-            let sig = serde_json::to_string(&(t.fx.iter().map(|s| (&s.key, &s.plugin, fx_off(t, s))).collect::<Vec<_>>(), fx_automation(song, &t.id))).unwrap_or_default();
+            let sig = serde_json::to_string(&(t.fx.iter().map(|s| (&s.key, &s.plugin, fx_off(t, s))).collect::<Vec<_>>(), fx_automation_held(song, &t.id, &self.held))).unwrap_or_default();
             if self.sent.get(&t.id) != Some(&sig) {
                 out.push(ClientMsg::Chain {
                     track: t.id.clone(), track_name: t.name.clone(), project: project.into(), project_name: project_name.into(), rate,
-                    slots: slots_of(song, t, states),
+                    slots: slots_of(song, t, states, &self.held),
                 });
             }
             want.insert(t.id.clone(), sig);
@@ -147,6 +156,16 @@ impl Chains {
         self.sent = want;
         if !out.is_empty() { self.ticks += 1; }
         out
+    }
+
+    /// A knob on `track`'s plug-in `slot` is being recorded: its lane lets go. True when that changed what is sent
+    /// (the next `plan` sends the chain again).
+    pub fn hold(&mut self, track: &str, slot: &str, param: &str) -> bool {
+        self.held.insert((track.into(), slot.into(), param.into()))
+    }
+    /// The knob was let go: the lane plays it again. True when it was held.
+    pub fn release(&mut self, track: &str, slot: &str, param: &str) -> bool {
+        self.held.remove(&(track.to_string(), slot.to_string(), param.to_string()))
     }
 
     /// The app's answer for a track's chain. True when that changed which links play.
@@ -181,7 +200,7 @@ impl Chains {
         self.prints.insert(id.clone(), None);
         Some((id.clone(), ClientMsg::Chain {
             track: id, track_name: format!("{} (render)", t.name), project: project.into(), project_name: project_name.into(), rate: 48000.0,
-            slots: slots_of(song, t, states),
+            slots: slots_of(song, t, states, &BTreeSet::new()),
         }))
     }
     /// A print copy of one plug-in with its settings, for Render with Plug-in (client.ts loadPrint with a chain): its id
@@ -328,5 +347,24 @@ mod tests {
         let again = plan(&mut c, &s);
         assert_eq!(again.len(), 1);
         assert!(plan(&mut c, &s).is_empty());
+    }
+
+    #[test]
+    fn a_held_knob_takes_its_lane_out_of_the_chain() {
+        let s = auto_song();
+        let (slot, param) = ("fxa", "cutoff");
+        let mut c = Chains::default();
+        let auto_of = |m: &[ClientMsg]| m.iter().find_map(|m| match m {
+            ClientMsg::Chain { track, slots, .. } if track == AUTO_A => Some(slots[0].auto.clone()), _ => None }).unwrap();
+        assert!(auto_of(&plan(&mut c, &s))["cutoff"].is_array());
+        assert!(plan(&mut c, &s).is_empty());
+        assert!(c.hold(AUTO_A, slot, param));
+        assert!(!c.hold(AUTO_A, slot, param));
+        let held = plan(&mut c, &s);
+        assert_eq!(held.len(), 1);
+        assert!(auto_of(&held).get("cutoff").is_none());
+        assert!(plan(&mut c, &s).is_empty());
+        assert!(c.release(AUTO_A, slot, param));
+        assert!(auto_of(&plan(&mut c, &s))["cutoff"].is_array());
     }
 }

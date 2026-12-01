@@ -20,6 +20,7 @@ pub mod plan_row;
 pub mod projects;
 pub mod process;
 pub mod plugparams;
+pub mod window_settings;
 pub mod sections;
 pub mod tempo_track;
 pub mod edit;

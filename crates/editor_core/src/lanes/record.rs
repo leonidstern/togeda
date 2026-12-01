@@ -22,6 +22,15 @@ impl AutoMode {
     pub fn records(self) -> bool { self != AutoMode::Read }
 }
 
+/// The lane a fader or pan drag key ("id" or "pan:id") records into: (node, target). Main's strip key `main_key`
+/// ("master") is Main's own node `main_id` (the lanes are stored under it, as the web's `masterId()`); sends are none.
+pub fn lane_of<'a>(key: &'a str, main_key: &str, main_id: Option<&'a str>) -> Option<(&'a str, &'static str)> {
+    if key.starts_with("send:") { return None; }
+    let (id, target) = match key.strip_prefix("pan:") { Some(id) => (id, "pan"), None => (key, "vol") };
+    if id == main_key { return main_id.map(|m| (m, target)); }
+    Some((id, target))
+}
+
 /// Thins recorded moves: keeps a point when the value moved enough and `min_ticks` passed, and always the last.
 pub fn thin(target: &str, pts: &[(f64, f64)], min_ticks: f64) -> Vec<(f64, f64)> {
     let tol = if target == "vol" { 0.1 } else { 0.005 };
@@ -136,6 +145,27 @@ impl Recorder {
         let keys: Vec<_> = self.passes.keys().cloned().collect();
         for key in keys { let end = self.passes[&key].last_tick(); self.finish(&key, end, true); }
     }
+    /// A node's mode went to Off or Read: its open passes end where they got to. Returns its latched lanes.
+    pub fn end_node(&mut self, node: &str) -> Vec<(String, String)> {
+        let keys: Vec<_> = self.passes.keys().filter(|k| k.0 == node).cloned().collect();
+        let mut latched = vec![];
+        for key in keys {
+            if self.passes[&key].mode == AutoMode::Latch { latched.push(key.clone()); }
+            let end = self.passes[&key].last_tick();
+            self.finish(&key, end, true);
+        }
+        latched
+    }
+    /// One lane's open pass ends (its lane went to Off or Read): written like a release now. True when it was a Latch pass.
+    pub fn end_lane(&mut self, node: &str, target: &str) -> bool {
+        let key = (node.to_string(), target.to_string());
+        let Some(p) = self.passes.get(&key) else { return false };
+        let (latch, end) = (p.mode == AutoMode::Latch, p.last_tick());
+        self.finish(&key, end, true);
+        latch
+    }
+    /// The lanes with an open pass.
+    pub fn open(&self) -> Vec<(String, String)> { self.passes.keys().cloned().collect() }
     /// Esc or a lost pointer: drops what isn't written yet.
     pub fn cancel(&mut self) { self.passes.clear(); }
     /// The passes finished since the last call.
@@ -157,6 +187,21 @@ mod tests {
     use super::*;
     fn pt(id: &str, tick: f64, v: f64) -> AutoPt { AutoPt { id: id.into(), tick, v, sub: 0 } }
     fn rec() -> Recorder { Recorder::new(96.0, 10.0) }
+
+    #[test]
+    fn main_records_into_its_own_node() {
+        assert_eq!(lane_of("master", "master", Some("m1")), Some(("m1", "vol")));
+        assert_eq!(lane_of("pan:master", "master", Some("m1")), Some(("m1", "pan")));
+        assert_eq!(lane_of("master", "master", None), None);
+        assert_eq!(lane_of("t1", "master", Some("m1")), Some(("t1", "vol")));
+        assert_eq!(lane_of("pan:t1", "master", Some("m1")), Some(("t1", "pan")));
+        assert_eq!(lane_of("send:t1:r1", "master", Some("m1")), None);
+        let mut r = rec();
+        let (node, target) = lane_of("master", "master", Some("m1")).unwrap();
+        r.r#move(node, target, AutoMode::Touch, 100.0, -6.0, 0.0);
+        r.release(node, target, 200.0);
+        assert_eq!(r.take_done()[0].node, "m1");
+    }
 
     #[test]
     fn touch_writes_on_release_and_returns() {

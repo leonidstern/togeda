@@ -36,6 +36,8 @@ use timeline_verbs::TrackCmd;
 #[path = "timeline_record.rs"]
 mod timeline_record;
 
+#[path = "timeline_window_settings.rs"]
+mod timeline_window_settings;
 #[path = "timeline_midi_rec.rs"]
 mod timeline_midi_rec;
 // Consolidate and Commit Track: sounds the app renders into Audio Files, placed as new clips.
@@ -719,7 +721,7 @@ impl Timeline {
         self.mix.update(cx, |m, cx| {
             m.interface_pairs = pairs;
             m.set_transport(playback::transport(t.playing, t.pos, l.rate as f64, &song), cx);
-            m.auto_tick(&song);
+            m.auto_tick(&song, cx);
             if meters {
                 m.set_meters(playback::meters(&ids, &peaks));
             }
