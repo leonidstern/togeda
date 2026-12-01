@@ -123,6 +123,20 @@ pub struct HwDevice {
     pub name: String,
     pub ins: u32,
     pub outs: u32,
+    /// The open interface's buffer (only on `device`).
+    #[serde(default)]
+    pub buffer: Option<u32>,
+}
+
+/// A MIDI controller's port (bridge core/Midi.h): whether Togeda uses it (`on`), whether it is open, and why not.
+#[derive(Clone, Debug, Deserialize, PartialEq, Default)]
+pub struct MidiPort {
+    pub name: String,
+    pub on: bool,
+    #[serde(default)]
+    pub open: bool,
+    #[serde(default)]
+    pub error: Option<String>,
 }
 impl ServerMsg {
     /// The interface's input pairs to offer as Inputs (inputs.ts interfacePairs): the open interface's, else the
@@ -329,6 +343,15 @@ pub enum ServerMsg {
         open: bool,
         #[serde(default)]
         device: Option<HwDevice>,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    /// The MIDI controllers on this computer (after `midiOn`, and whenever they change).
+    MidiPorts {
+        #[serde(default)]
+        ins: Vec<MidiPort>,
+        #[serde(default)]
+        outs: Vec<MidiPort>,
     },
     /// A kind (or a shape) this client doesn't type yet: the raw message.
     #[serde(skip)]
@@ -502,6 +525,12 @@ pub enum ClientMsg {
     NativeLive { i: i32, what: u32, v: f64 },
     /// Asks for the audio interface's state ([`ServerMsg::HwStatus`]).
     HwStatus,
+    /// The Hardware Interface outboard gear plays through ("" automatic).
+    HwPick { id: String },
+    /// Asks for the MIDI controllers ([`ServerMsg::MidiPorts`]) and their messages.
+    MidiOn,
+    /// A controller used (`dir` "in") or given feedback (`dir` "out"), or not.
+    MidiSet { port: String, dir: String, on: bool },
     NativeFocus { tracks: Vec<String> },
     NativeMono { on: bool },
     NativeLoudReset,
@@ -521,5 +550,14 @@ mod hw_tests {
         let m = ServerMsg::parse(r#"{"t":"hwStatus","devices":[{"id":"a","name":"Mac","ins":2,"outs":2},{"id":"b","name":"UAD","ins":8,"outs":8}],"picked":"b","open":false,"mac":"x","midi":[]}"#).unwrap();
         assert_eq!(m.input_pairs(), Some(4));
         assert_eq!(ClientMsg::HwStatus.to_text(), r#"{"t":"hwStatus"}"#);
+    }
+    #[test]
+    fn midi_ports_and_picks() {
+        let m = ServerMsg::parse(r#"{"t":"midiPorts","ins":[{"name":"Push 3","on":true,"open":true}],"outs":[{"name":"Push 3","on":false,"open":false,"error":"busy"}]}"#).unwrap();
+        let ServerMsg::MidiPorts { ins, outs } = m else { panic!("{m:?}") };
+        assert_eq!((ins[0].name.as_str(), ins[0].on, outs[0].error.as_deref()), ("Push 3", true, Some("busy")));
+        assert_eq!(ClientMsg::MidiSet { port: "Push 3".into(), dir: "in".into(), on: false }.to_text(), r#"{"t":"midiSet","port":"Push 3","dir":"in","on":false}"#);
+        assert_eq!(ClientMsg::HwPick { id: String::new() }.to_text(), r#"{"t":"hwPick","id":""}"#);
+        assert_eq!(ClientMsg::MidiOn.to_text(), r#"{"t":"midiOn"}"#);
     }
 }
