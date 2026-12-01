@@ -4,6 +4,9 @@ use super::*;
 // Time selection, clipboard and the insert line: a child module, so it reaches the timeline's own parts.
 #[path = "timeline_edit.rs"]
 mod timeline_edit;
+// Right-click menus on clips, selected time, lanes, the ruler and headers.
+#[path = "timeline_menu.rs"]
+mod timeline_menu;
 
 pub(super) struct Timeline {
     pub(super) behind: Behind,
@@ -56,6 +59,8 @@ pub(super) struct Timeline {
     pub(super) clipboard: crate::ranges::Clipboard,
     /// Where Play starts while stopped: the selected time or the insert line, until the playhead is moved by hand.
     pub(super) play_from: Option<f64>,
+    /// The open right-click menu (timeline_menu.rs).
+    pub(super) ctx_menu: Option<timeline_menu::CtxMenu>,
 }
 
 impl Timeline {
@@ -76,15 +81,17 @@ impl Timeline {
             for p in &paths {
                 let got: anyhow::Result<crate::import::Sound> = async {
                     let bytes = std::fs::read(p)?;
-                    crate::import::keep(&folder, p, &bytes)?;
-                    match &live {
+                    // Kept in Audio Files only once it reads: a file refused leaves no copy behind.
+                    let sound = match &live {
                         Some(l) => {
-                            let (hash, frames, pk) = l.clone().import(crate::import::name_of(p), bytes, song_rate).await?;
+                            let (hash, frames, pk) = l.clone().import(crate::import::name_of(p), bytes.clone(), song_rate).await?;
                             if let Some(pk) = pk { peaks.lock().unwrap().insert(hash.clone(), pk); }
-                            Ok(crate::import::Sound { hash, frames: frames.round(), name: crate::import::name_of(p) })
+                            crate::import::Sound { hash, frames: frames.round(), name: crate::import::name_of(p) }
                         }
-                        None => crate::import::local(p, &bytes, song_rate),
-                    }
+                        None => crate::import::local(p, &bytes, song_rate)?,
+                    };
+                    crate::import::keep(&folder, p, &bytes)?;
+                    Ok(sound)
                 }.await;
                 match got { Ok(s) => sounds.push(s), Err(e) => fails.push(e.to_string()) }
             }
@@ -246,7 +253,9 @@ impl Timeline {
     /// The scene column and track row under a launcher point (x, y in canvas px); row None on the heads.
     fn launch_at(&self, x: f32, y: f32, cx: &App) -> Option<(String, Option<usize>)> {
         if !self.launcher_on || x < HEADER_W || x >= self.view.lanes_x() { return None; }
-        let col = self.launch_first + ((x - HEADER_W) / CELL) as usize;
+        let i = ((x - HEADER_W) / CELL) as usize;
+        if i as f32 * CELL + CELL > self.view.launch_w { return None; } // the column's 1 px right border, not a hidden scene
+        let col = self.launch_first + i;
         let (sc, _) = self.scenes(cx).get(col)?.clone();
         if y < RULER_H { return Some((sc, None)); }
         let row = ((y - RULER_H + self.view.y_px) / TRACK_H).floor();
@@ -626,6 +635,11 @@ impl Timeline {
             if ay + self.view.y_px < self.total_h() { self.range_down(x, y, shift, !snap, cx); }
             return;
         };
+        if shift && h.zone == Zone::Body {
+            // Shift on a clip's body grows the selected time (or the insert line) to here, as on an empty lane.
+            self.range_down(x, y, true, !snap, cx);
+            return;
+        }
         if !matches!(h.zone, Zone::Body) || !shift {
             if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| { d.set_range(None, cx); d.set_insert(None, cx); }); }
         }
@@ -877,6 +891,7 @@ impl Render for Timeline {
         let area = self.area.clone();
         let (deep_live, me) = (live.clone(), cx.entity().downgrade());
         let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); self.lanes.read(cx).menu_element(&self.lanes, doc, &song) });
+        let ctx_menu = self.context_menu(cx);
 
         div()
             .size_full()
@@ -1032,6 +1047,16 @@ impl Render for Timeline {
                             cx.notify();
                         }),
                     )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            // Our own menu for what is under the pointer (timeline_menu.rs); never a system one.
+                            let (ox, oy, _, _) = this.area.get();
+                            let (x, y) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
+                            this.lanes.update(cx, |l, cx| l.close_menu(cx));
+                            if this.context_down(x, y, ev.position, cx) { window.focus(&this.focus, cx); }
+                        }),
+                    )
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                         if this.launch_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) {
                             let (ox, oy, _, _) = this.area.get();
@@ -1119,6 +1144,7 @@ impl Render for Timeline {
                     ),
             )
             .children(lane_menu)
+            .children(ctx_menu)
     }
 }
 

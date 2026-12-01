@@ -37,6 +37,8 @@ pub(super) struct Shell {
     roll: Option<Entity<RollView>>,
     /// The info bar along the window's bottom edge.
     info: Entity<crate::info::InfoBar>,
+    /// The Audio menu while it is open (Audio in the info bar).
+    audio: Option<Entity<crate::panels::audio::AudioMenu>>,
 }
 
 impl Shell {
@@ -50,7 +52,30 @@ impl Shell {
         let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
         timeline.update(cx, |t, _| t.in_shell = true);
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
-        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, info }
+        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, info, audio: None }
+    }
+    /// Audio in the info bar: the Audio menu over the bar's right end, or closes it.
+    fn toggle_audio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.audio.take().is_some() {
+            window.focus(&self.timeline.read(cx).focus.clone(), cx);
+            return cx.notify();
+        }
+        let tl = self.timeline.clone();
+        let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
+        let menu = cx.new(|cx| crate::panels::audio::AudioMenu::new(live, cx));
+        cx.subscribe_in(&menu, window, |this, _, _: &crate::panels::audio::AudioEvent, window, cx| this.toggle_audio(window, cx)).detach();
+        window.focus(&menu.read(cx).focus_handle().clone(), cx);
+        self.audio = Some(menu);
+        cx.notify();
+    }
+    /// What floats over the window: the Audio menu above the info bar's right end, with a layer that closes it on a
+    /// click anywhere else.
+    fn floating(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let menu = self.audio.clone()?;
+        Some(div().absolute().inset_0()
+            .child(div().id("audio-away").absolute().inset_0()
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.toggle_audio(window, cx))))
+            .child(div().absolute().right(theme::sp(2.)).bottom(theme::sp(7.)).occlude().child(menu)))
     }
     /// Tab: the Session View in the timeline's place, and back.
     fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -77,8 +102,13 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let floating = self.floating(cx);
         let Some((browser, devices, side)) = self.panels.clone() else {
-            return div().size_full().flex().flex_col().child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone());
+            return div().size_full().relative().flex().flex_col()
+                .key_context("Editor")
+                .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
+                .child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone())
+                .children(floating);
         };
         // The timeline isn't drawn while the Session View shows: feed the mix its transport and meters from here.
         let main: gpui::AnyView = match (&self.session, self.in_session) {
@@ -102,6 +132,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| this.timeline.update(cx, |t, cx| { t.toggle_play(); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| this.timeline.update(cx, |t, cx| t.undo(false, cx))))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| this.timeline.update(cx, |t, cx| t.undo(true, cx))))
+            .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
+            .relative()
             .flex()
             .flex_col()
             .bg(theme::c(theme::PAGE))
@@ -142,6 +174,7 @@ impl Render for Shell {
             )
             .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side.cached(kept()))))
             .child(self.info.clone())
+            .children(floating)
     }
 }
 

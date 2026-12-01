@@ -39,7 +39,7 @@ function project(): { doc: LoroDoc; m: Model } {
 }
 
 type Gap = string;
-type Scenario = { name: string; build: (m: Model) => { files: Record<string, number>; solo?: string[]; gaps?: Gap[] } };
+type Scenario = { name: string; doc?: boolean; build: (m: Model) => { files: Record<string, number>; solo?: string[]; gaps?: Gap[] } };
 
 const sec = (s: number) => Math.round(s * RATE);
 const T = (beats: number) => Math.round(beats * 960);
@@ -61,7 +61,7 @@ function tsBytes(m: Model, frames: Map<string, number>, solo: string[]): Uint8Ar
   });
   const media = { get: (h: string) => (frames.has(h) ? { frames: frames.get(h)!, version: 1 } : undefined), keep: () => {}, dropRender: () => {} };
   const fill = (Engine.prototype as unknown as { fill: (...a: unknown[]) => SnapshotWriter }).fill;
-  const w = m.reading(() => fill.call(eng, null, m, media, { solo: new Set(solo), audition: null }, (t: Track) => dbToGain(t.volumeDb), new Map()));
+  const w = m.reading(() => fill.call(eng, m, media, { solo: new Set(solo), audition: null }, (t: Track) => dbToGain(t.volumeDb), new Map()));
   w.master(dbToGain(m.master().volumeDb));
   return w.bytes().slice();
 }
@@ -105,6 +105,7 @@ function extract(m: Model, frames: Map<string, number>, solo: string[]) {
     tracks: tracks.map((t) => trackIn(t, false)), returns: returns.map((t) => trackIn(t, true)), main_id: mainId,
     routes: [...m.routes(tracks, returns)].map(([id, r]) => [id, r.to]), autos, clips,
     files: Object.fromEntries(frames), solo, master_db: m.master().volumeDb, until: null, note_seed: 1,
+    comps: tracks.filter((t) => t.lanes.length).flatMap((t) => m.compPieces(t, m.clips()).map((p) => ({ track: t.id, clip: p.clip.id, s: p.s, e: p.e }))),
   };
 }
 
@@ -216,6 +217,33 @@ const scenarios: Scenario[] = [
     },
   },
   {
+    // Takes: three lanes, ranges copied to the track over the first lane, a fade on a take, a track clip a copy kept
+    // (Copy to Main replaced it), a muted take, a section marker cutting the pieces, takes across a tempo step.
+    name: "takes-comp",
+    doc: true, // the song too (<name>.loro), so the Rust reader's own comp is checked against this one
+    build: (m) => {
+      const a = m.tracks()[0].id, b = m.addTrack("Vox");
+      m.addFile("aaa", "t1.wav", sec(20)); m.addFile("bbb", "t2.wav", sec(20)); m.addFile("ccc", "t3.wav", sec(20));
+      const l1 = m.addLane(a, { name: "Take 1", by: "", src: "" }), l2 = m.addLane(a, { name: "Take 2", by: "", src: "" }), l3 = m.addLane(a, { name: "Take 3", by: "", src: "" });
+      const t1 = m.addClip({ track: a, tick: T(4), blob: "aaa", frames: sec(16), name: "Take 1", lane: l1 });
+      m.addClip({ track: a, tick: T(4), blob: "bbb", frames: sec(16), name: "Take 2", lane: l2, offset: sec(1) });
+      const t3 = m.addClip({ track: a, tick: T(6), blob: "ccc", frames: sec(8), name: "Take 3", lane: l3 });
+      m.setClip(t1, { fades: [2400, 4800, "eqp", "lin"], gainDb: -2 });
+      m.setClip(t3, { gp: [[0, -6], [sec(4), 0]] });
+      m.addMarker(T(12), "Chorus");
+      m.copyToMain(a, T(8), T(14), l2);
+      m.copyToMain(a, T(10), T(11), l3);
+      m.copyToMain(a, T(20), T(22), "");
+      const k1 = m.addLane(b, { name: "Take 1", by: "", src: "" }), k2 = m.addLane(b, { name: "Take 2", by: "", src: "" });
+      m.addClip({ track: b, tick: T(0), blob: "aaa", frames: sec(6), name: "v1", lane: k1 });
+      const v2 = m.addClip({ track: b, tick: T(2), blob: "bbb", frames: sec(6), name: "v2", lane: k2 });
+      m.setClip(v2, { mute: true });
+      m.copyToMain(b, T(3), T(5), k2);
+      m.editTempo([{ tick: T(16), bpm: 90 }]);
+      return { files: { aaa: sec(20), bbb: sec(20), ccc: sec(20) } };
+    },
+  },
+  {
     // A warped clip is a known gap: the TS plays its render, the Rust port skips it and says so.
     name: "warp-gap",
     build: (m) => {
@@ -231,8 +259,9 @@ const scenarios: Scenario[] = [
 
 const summary: Record<string, unknown> = {};
 for (const s of scenarios) {
-  const { m } = project();
+  const { doc, m } = project();
   const made = s.build(m);
+  if (s.doc) writeFileSync(join(OUT, `${s.name}.loro`), doc.export({ mode: "snapshot" }));
   const frames = new Map(Object.entries(made.files));
   const bytes = tsBytes(m, frames, made.solo ?? []);
   writeFileSync(join(OUT, `${s.name}.bin`), bytes);

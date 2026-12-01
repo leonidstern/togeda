@@ -121,7 +121,13 @@ pub struct SnapshotInput {
     #[serde(default)] pub launch: Vec<crate::launch::LaunchPiece>,
     /// Frames the Session takes over per track: (from, to), to may be infinite.
     #[serde(default)] pub cuts: HashMap<String, (f64, f64)>,
+    /// What tracks with take lanes play (`Model.compPieces`), in track order: a lane clip from tick s to e.
+    #[serde(default)] pub comps: Vec<CompIn>,
 }
+
+/// One piece of a track's comp: the part of take `clip` that plays from tick `s` to `e`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct CompIn { pub track: String, pub clip: String, pub s: f64, pub e: f64 }
 
 /// What `build` made: the bytes and which engine source id is which file.
 #[derive(Debug, Clone)]

@@ -23,7 +23,9 @@ pub fn from_project(p: &Project, rate: f64, frames_of: &dyn Fn(&str) -> Option<f
     let mut clips = vec![];
     let mut ct = 0.0;
     let tracks = p.tracks.iter().map(|t| {
-        for c in &t.clips {
+        // The track's own clips, then each take lane's (they play only where the comp says: SnapshotInput::comps).
+        let all = t.clips.iter().map(|c| (c, None)).chain(t.lanes.iter().flat_map(|l| l.clips.iter().map(move |c| (c, Some(l.id.clone())))));
+        for (c, lane) in all {
             let midi = t.midi;
             let n = js_round(c.len_beats * if midi { mfpb } else { fpb });
             if let Some(h) = &c.hash {
@@ -32,7 +34,7 @@ pub fn from_project(p: &Project, rate: f64, frames_of: &dyn Fn(&str) -> Option<f
             clips.push(ClipIn {
                 id: c.id.clone(),
                 span: Span { t: t.id.clone(), s: js_round(c.start_beats * PPQ), o: 0.0, n },
-                lane: None, mute: false, midi, warped: false, frame: None,
+                lane, mute: false, midi, warped: false, frame: None,
                 blob: if midi { None } else { c.hash.clone() },
                 ch: None, gain_db: 0.0, fades: None, ct, gp: vec![], xf: None, xs: None,
                 length_ticks: midi.then(|| n / ((60.0 / 120.0 / PPQ) * rate)),
@@ -47,8 +49,11 @@ pub fn from_project(p: &Project, rate: f64, frames_of: &dyn Fn(&str) -> Option<f
         }
         TrackIn { id: t.id.clone(), ..Default::default() }
     }).collect();
+    let comps = p.tracks.iter().flat_map(|t| t.comp.iter().map(|k| CompIn {
+        track: t.id.clone(), clip: k.clip.clone(), s: js_round(k.start_beats * PPQ), e: js_round((k.start_beats + k.len_beats) * PPQ),
+    })).collect();
     SnapshotInput {
         rate, bpm: p.bpm, tempo: vec![], tracks, returns: vec![], main_id: None, routes: vec![], autos: vec![], clips, files,
-        solo: vec![], master_db: None, until: None, note_seed: 0, launch: vec![], cuts: Default::default(),
+        solo: vec![], master_db: None, until: None, note_seed: 0, launch: vec![], cuts: Default::default(), comps,
     }
 }

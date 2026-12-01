@@ -91,7 +91,7 @@ pub(super) fn start_app(opened: Opened, data: Arc<Data>, shared: Arc<Shared>, ap
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
         rt.block_on(async move {
-            match session::connect(&opened, &app_data, 256).await {
+            match session::connect(&opened, &app_data, crate::audio::saved_buffer()).await {
                 Ok(live) => {
                     let msg = format!("Connected: {} sounds, snapshot {} bytes", live.imported, live.snapshot_bytes);
                     *data.peaks.lock().unwrap() = live.peaks.clone();

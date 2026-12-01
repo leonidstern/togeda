@@ -534,9 +534,9 @@ plays dry.
 
 ## Audio settings
 
-**Low latency, no surprises.** **Audio** in the info bar, the gauge, opens
+**Low latency, no surprises.** **Audio** in the info bar opens
 the Audio menu: **Buffer Size** and the latency it makes, dropouts and your
-device's sample rate. Point at it to see your latency. Dropouts while nothing
+device's sample rate. Dropouts while nothing
 plays don't count.
 
 ![Audio menu with dropouts and plug-ins](images/audio-menu.png)
@@ -590,7 +590,7 @@ It's in the Audio menu, and in
 - A smaller buffer answers sooner: Play, faders, plug-in knobs and MIDI
   controllers.
 - A larger one leaves more room for plug-ins. Pick it if you hear clicks.
-- Sizes your output can't use are greyed out. Bluetooth headphones often
+- Sizes your output can't use aren't offered. Bluetooth headphones often
   start at 1024.
 - Togeda remembers your size on this computer.
 

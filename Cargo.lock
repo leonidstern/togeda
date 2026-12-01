@@ -6292,6 +6292,7 @@ name = "togeda-snapshot"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "loro",
  "serde",
  "serde_json",
  "sha2",

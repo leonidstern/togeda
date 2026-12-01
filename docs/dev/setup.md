@@ -303,7 +303,8 @@ new job or test that opens a port takes them from there. Each copy also has its 
 (`RUSTUP_HOME=~/.rustup-<slot>`): with one shared `~/.rustup`, a job installing
 a toolchain or component took `rustc` away from another copy's build. And its own
 `CARGO_HOME=~/.cargo-<slot>` (bin seeded from `~/.cargo/bin`, first on PATH): a shared one lost
-`cargo` mid-job to another copy's rustup install and served half-fetched git dependencies. Only `mac-studio-1`
+`cargo` mid-job to another copy's rustup install and served half-fetched git dependencies. pnpm too: each copy installs it into `~/setup-pnpm-<runner name>` and keeps its store
+in `~/.pnpm-store-<slot>` (`npm_config_store_dir`), set in every job that uses `pnpm/action-setup`. Only `mac-studio-1`
 carries `togeda-mac-heavy` as well: GPUI bench and GPUI editor on a Mac
 (runs of up to 90 minutes) ask for it, so they hold one copy at most.
 
