@@ -67,6 +67,10 @@ mod timeline_header;
 #[path = "timeline_inserts.rs"]
 pub(super) mod timeline_inserts;
 
+// Collaborators' avatars and playheads, and Follow.
+#[path = "timeline_people.rs"]
+pub(super) mod timeline_people;
+
 pub(super) struct Timeline {
     pub(super) behind: Behind,
     /// A press on the toolbar's empty space, until the pointer moves (then the window moves) or lets go.
@@ -167,6 +171,8 @@ pub(super) struct Timeline {
     /// The comments with a place, in timeline order, and the card open beside one's dot (timeline_pins.rs).
     pub(super) pins: Vec<crate::pins::Pin>,
     pub(super) pin_open: Option<timeline_pins::OpenPin>,
+    /// The others in the room and who this window follows (timeline_people.rs).
+    pub(super) crowd: timeline_people::Crowd,
 }
 
 /// What the toolbar asks of the window around the timeline.
@@ -524,6 +530,7 @@ impl Timeline {
     }
     /// Space: play or stop; while recording, stop keeps the take.
     pub(super) fn play_stop(&mut self, cx: &mut Context<Self>) {
+        self.stop_following(); // the person's own Space or Stop ends Follow
         if self.midi_rec.is_some() { self.stop_midi_record(cx) } else if self.rec.is_some() { self.stop_record(cx) } else { self.toggle_play() }
     }
     /// Play from where the playhead stands, or stop where it is.
@@ -1010,6 +1017,7 @@ impl Timeline {
             if let Plan::Fade { fade_in, beats } = p { ov.fade = Some((d.hit.id.clone(), fade_in, beats)); }
         }
         ov.hover = self.hover_clip.clone();
+        ov.people = self.people_playheads();
         ov
     }
     fn total_h(&self) -> f32 { self.data.rows.total() }
@@ -1072,6 +1080,7 @@ impl Timeline {
 impl Render for Timeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_autos(cx);
+        self.check_follow_scroll();
         let vs = window.viewport_size();
         let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
         // The canvas's size: the window's until it is painted inside the shell.
@@ -1334,6 +1343,7 @@ impl Render for Timeline {
                     })
                     .when(self.doc.is_some(), |d| d.child(
                         div().flex_none().flex().items_center().gap(theme::sp(1.))
+                            .child(self.people_chips(cx))
                             .child(kit::Push::new("tb-comments", "Comments").small().on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("chat")))))
                             .child(kit::Push::new("tb-history", "History").small().on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions")))))
                             .child(kit::Push::new("tb-export", "Export").small().on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx))),
@@ -1575,6 +1585,7 @@ impl Render for Timeline {
             .children(pin_card)
             .children(lane_menu)
             .children(ctx_menu)
+            .children(self.people_menu(cx))
             .children(self.naming_element())
             .children(self.head_naming_element())
     }
