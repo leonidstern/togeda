@@ -91,7 +91,7 @@ fn version(o: &mut Open, a: &Args) -> Result<Out> {
 
 fn comments(o: &mut Open, a: &Args) -> Result<Out> {
     o.read_only = true;
-    if a.has("frames") { bail!("comments --frames needs the picture's frames (a Mac feature, not ported to the Rust CLI yet)"); }
+    if let Some(dir) = a.str("frames") { return t(crate::frames::pinned_frames(o, &resolve(&dir), a.has("all"))?); }
     let s = song(o);
     if let Some(to) = a.str("csv").or_else(|| a.str("mid")) {
         let (bytes, n) = crate::export::export_comments(&s, o.ed.comments.as_ref(), a.has("mid"), a.has("all"))?;

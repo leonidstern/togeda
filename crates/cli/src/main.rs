@@ -3,7 +3,9 @@
 mod args;
 mod comments;
 mod export;
+mod frames;
 mod hist;
+mod hits;
 mod json;
 mod ops_core;
 mod ops_mix;

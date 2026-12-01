@@ -6,7 +6,7 @@ fn main() {
         return;
     }
     cc::Build::new().file("src/shim/av_shim.m").flag("-fobjc-arc").flag("-fmodules").flag("-Wno-deprecated-declarations").warnings(true).compile("tv_av_shim");
-    for f in ["Foundation", "AVFoundation", "CoreMedia", "CoreVideo", "CoreGraphics"] {
+    for f in ["Foundation", "AVFoundation", "CoreMedia", "CoreVideo", "CoreGraphics", "ImageIO"] {
         println!("cargo:rustc-link-lib=framework={f}");
     }
 }

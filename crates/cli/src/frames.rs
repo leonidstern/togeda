@@ -1,0 +1,55 @@
+//! `togeda comments --frames <dir>` (picture pins rec 5): every comment with a pin on the picture as a JPEG of its
+//! frame with the pin drawn on it, named comment-<id>-<timecode>.jpg, so an agent looks at what a comment means.
+//! The Node CLI hands this to togeda-picture `--pin`; here the frame comes from AVFoundation through crates/video
+//! (`AvSource`), the pin is drawn in Rust (`togeda_video::pin`) and ImageIO writes the JPEG. Mac only.
+//! The picture is the project folder's Picture/<name> (where --attach and the window keep it), or TOGEDA_PICTURE_FILE.
+use crate::comments::{pins, Spot};
+use crate::project::Open;
+use anyhow::{bail, Result};
+use std::path::{Path, PathBuf};
+
+/// Stills are at most this many pixels on a side (togeda-picture's AVAssetImageGenerator maximumSize).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MAX_SIDE: u32 = 1280;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const QUALITY: f64 = 0.85;
+
+pub fn pinned_frames(o: &Open, dir: &Path, all: bool) -> Result<String> {
+    let s = o.ed.song();
+    let Some(name) = s.picture.video.as_ref().filter(|v| v.is_object()).map(|v| v["name"].as_str().unwrap_or("").to_string()) else {
+        bail!("comments --frames: the project has no picture");
+    };
+    let list = pins(&s, o.ed.comments.as_ref(), all);
+    if list.is_empty() { return Ok("no comments with a pin on the picture".into()); }
+    let file = std::env::var("TOGEDA_PICTURE_FILE").map(PathBuf::from).unwrap_or_else(|_| o.dir.join("Picture").join(&name));
+    if !file.is_file() {
+        bail!("comments --frames: {name} isn't in the project's folder (Picture/); togeda picture <video> --to <project> --attach puts it there");
+    }
+    std::fs::create_dir_all(dir)?;
+    let mut still = stills(&file)?;
+    let lines: Vec<String> = list.iter().map(|(id, body, sp)| {
+        let safe: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+        let path = dir.join(format!("comment-{safe}-{}.jpg", sp.timecode.replace([':', ';'], "-")));
+        let made = still(sp, &path).is_ok();
+        let short: String = body.chars().take(60).collect();
+        format!("{}{}  {}  {short}", if made { "" } else { "(couldn't make) " }, path.display(), sp.timecode)
+    }).collect();
+    Ok(lines.join("\n"))
+}
+
+/// A function that writes a pin's still: the frame at its second, scaled to fit, the pin on it, as a JPEG.
+#[cfg(target_os = "macos")]
+fn stills(file: &Path) -> Result<impl FnMut(&Spot, &Path) -> Result<()>> {
+    use togeda_video::FrameSource;
+    let mut src = togeda_video::AvSource::open(file).map_err(|e| anyhow::anyhow!("comments --frames: {e}"))?;
+    Ok(move |sp: &Spot, path: &Path| -> Result<()> {
+        let mut f = togeda_video::pin::fit(&src.frame_at(sp.video_seconds)?, MAX_SIDE);
+        togeda_video::pin::draw(&mut f, sp.x, sp.y, sp.w, sp.h);
+        togeda_video::write_jpeg(path, &f, QUALITY)?;
+        Ok(())
+    })
+}
+#[cfg(not(target_os = "macos"))]
+fn stills(_: &Path) -> Result<fn(&Spot, &Path) -> Result<()>> {
+    bail!("comments --frames reads the picture with AVFoundation: Mac only")
+}
