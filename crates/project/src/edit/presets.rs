@@ -85,6 +85,16 @@ fn strip_info(r: &Value) -> Value {
     r
 }
 
+/// For each old slot (chain order) the first unused slot of the preset with the same plug-in.
+fn match_plugins(old: &[FxSlot], body: &PresetBody) -> Vec<Option<usize>> {
+    let mut used = vec![false; body.slots.len()];
+    old.iter().map(|o| {
+        let i = body.slots.iter().enumerate().position(|(i, p)| !used[i] && p.plugin == o.plugin)?;
+        used[i] = true;
+        Some(i)
+    }).collect()
+}
+
 fn as_f(v: &LoroValue) -> f64 { match v { LoroValue::I64(i) => *i as f64, LoroValue::Double(d) => *d, _ => 0.0 } }
 
 impl Editor {
@@ -121,6 +131,7 @@ impl Editor {
         }
         let keys: Vec<String> = body.slots.iter().map(|_| self.new_id()).collect();
         let mut joins: Option<String> = None;
+        let mut lane_moves: Vec<(String, usize)> = vec![];
         if let Some(rep) = replace {
             let rack_id = rep.strip_prefix("rack:");
             let old: Vec<FxSlot> = fx.iter().filter(|s| match rack_id { Some(r) => s.rack.as_deref() == Some(r), None => s.key == rep }).cloned().collect();
@@ -138,6 +149,7 @@ impl Editor {
                     joins = Some(r);
                 }
             }
+            lane_moves = old.iter().zip(match_plugins(&old, body)).filter_map(|(o, n)| n.map(|n| (o.key.clone(), n))).collect();
             for s in &old { if let Some(m) = Self::fx_map(&d, &s.key) { m.insert("deleted", gone.clone()).unwrap(); } }
             if rack_id.is_some() { if let Some(r) = Self::rack_map(&d, &rep[5..]) { r.insert("deleted", gone.clone()).unwrap(); } }
             fx.retain(|s| !old.iter().any(|o| o.key == s.key));
@@ -187,8 +199,40 @@ impl Editor {
             }
             if let Some(r2) = &stored { r.insert("preset", lv(r2)).unwrap(); }
         }
+        let moves: Vec<(String, String)> = lane_moves.into_iter().map(|(o, n)| (o, keys[n].clone())).collect();
+        self.move_fx_lanes(track, &d, &moves);
         self.commit();
         Some(match body.rack { Some(_) => format!("rack:{}", rack_id.unwrap()), None => keys[0].clone() })
+    }
+
+    /// Points automation lanes of plug-in slots at their replacements (`fx:<old>:<param>` to `fx:<new>:<param>`): the
+    /// lane's `auto:` key and read flag on the track, its points in `autoPts` and its written ranges in `autoWr`.
+    /// Part of the caller's commit.
+    fn move_fx_lanes(&mut self, track: &str, d: &LoroMap, moves: &[(String, String)]) {
+        if moves.is_empty() { return; }
+        let swap = |t: &str| -> Option<String> {
+            let rest = t.strip_prefix("fx:")?;
+            let (slot, param) = rest.split_once(':')?;
+            moves.iter().find(|(o, _)| o == slot).map(|(_, n)| format!("fx:{n}:{param}"))
+        };
+        for k in d.keys().map(|k| k.to_string()).collect::<Vec<_>>() {
+            let Some(t) = k.strip_prefix("auto:") else { continue };
+            let Some(nt) = swap(t) else { continue };
+            if let Some(v) = getv(d, &k) { d.insert(&format!("auto:{nt}"), v).unwrap(); }
+            d.delete(&k).unwrap();
+        }
+        let prefix = format!("{track}/");
+        for root in ["autoPts", "autoWr"] {
+            let map = self.doc.get_map(root);
+            for id in map.keys().map(|k| k.to_string()).collect::<Vec<_>>() {
+                let Some(LoroValue::List(l)) = getv(&map, &id) else { continue };
+                let mut v: Vec<LoroValue> = l.iter().cloned().collect();
+                let Some(LoroValue::String(r)) = v.first() else { continue };
+                let Some(nt) = r.strip_prefix(&prefix).and_then(swap) else { continue };
+                v[0] = LoroValue::from(format!("{prefix}{nt}").as_str());
+                map.insert(&id, llist(v)).unwrap();
+            }
+        }
     }
 
     /// Which preset a rack (`rack:<id>`) or slot is now (after Save), or none.

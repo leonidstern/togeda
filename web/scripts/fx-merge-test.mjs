@@ -23,7 +23,7 @@ const tempoMapTmp = await strip("tempomap.ts", "./.fx-merge-tempomap.mjs");
 process.on("exit", () => rmSync(tempoMapTmp, { force: true }));
 const tmp = await strip("model.ts", "./.fx-merge-model.mjs",
   (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.fx-merge-peer.mjs"').replace(/"\.\/warpmap"/g, '"./.fx-merge-warpmap.mjs"').replace(/"\.\/values"/g, '"./.fx-merge-values.mjs"').replace(/"\.\/timecode"/g, '"./.fx-merge-timecode.mjs"').replace(/"\.\/tempomap"/g, '"./.fx-merge-tempomap.mjs"'));
-const { Model, fxOff, macroValue } = await import(tmp.href);
+const { Model, fxOff, macroValue, presetOf } = await import(tmp.href);
 rmSync(tmp);
 rmSync(peerTmp);
 rmSync(wmTmp);
@@ -212,6 +212,25 @@ const names = (m, t) => chain(m, t).map((s) => s.name).join(", ");
   b.mapMacro(t, rack, 2, "x2", "time", 0.1);
   b.swapFx(t, "x2", slot("x3", "Tape"));
   ok("a swapped-out plug-in's mappings go with it", macros(b)[2].maps.length === 0);
+}
+
+{
+  // A rack preset loaded over a rack keeps the lanes of the plug-ins it brings again.
+  const { a, t } = pair();
+  for (const [k, n] of [["v", "EQ"], ["w", "Comp"]]) a.addFx(t, slot(k, n));
+  const rack = a.groupFx(t, ["v", "w"]);
+  const body = presetOf(a.tracks().find((x) => x.id === t), `rack:${rack}`).body;
+  a.addFx(t, slot("z", "Limiter"));
+  a.editAuto(t, "fx:w:thresh", { put: [{ tick: 0, v: 0.2 }, { tick: 480, v: 0.8 }] });
+  a.setAutoRead(t, "fx:w:thresh", false);
+  a.editAuto(t, "fx:z:gain", { put: [{ tick: 0, v: 0.5 }] });
+  const unit = a.placePreset(t, body, 0, `rack:${rack}`, null);
+  const now = a.tracks().find((x) => x.id === t);
+  const comp = now.fx.find((s) => s.rack === unit.slice(5) && s.name === "Comp");
+  const lane = a.autoLane(t, `fx:${comp.key}:thresh`);
+  ok("a rack preset load keeps a plug-in's lane", lane?.pts.map((p) => p.v).join() === "0.2,0.8" && lane.read === false,
+    JSON.stringify(lane));
+  ok("…the old slot's lane is gone and others stay", !a.autoLane(t, "fx:w:thresh") && a.autoLane(t, "fx:z:gain")?.pts.length === 1);
 }
 
 console.log(failed ? `${failed} failed` : "all passed");
