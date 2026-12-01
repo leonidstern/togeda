@@ -29,6 +29,10 @@ pub struct Doc {
     pub selected_track: Option<String>,
     /// Tracks this person hid (the Tracks list), never shared.
     pub hidden: BTreeSet<String>,
+    /// The project's name (the file's, as the Projects list shows it).
+    pub name: String,
+    /// Named and auto versions kept in the .togeda (versions.json), newest last.
+    pub versions: Vec<project::types::LocalVersion>,
 }
 
 impl EventEmitter<DocEvent> for Doc {}
@@ -36,12 +40,17 @@ impl EventEmitter<DocEvent> for Doc {}
 impl Doc {
     pub fn new(editor: Editor, path: PathBuf, user: String) -> Doc {
         let song = editor.song();
-        Doc { editor, song, path, user, selected_track: None, hidden: BTreeSet::new() }
+        let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        Doc { editor, song, path, user, selected_track: None, hidden: BTreeSet::new(), name, versions: vec![] }
     }
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
         let file = crate::session::find_togeda(path)?;
         let ed = Editor::open(&file, user, project::edit::Env::real())?;
-        Ok(Doc::new(ed, file, user.to_string()))
+        let parts = project::read_parts(&file)?;
+        let mut d = Doc::new(ed, file, user.to_string());
+        if let Some(n) = parts.name.filter(|n| !n.is_empty()) { d.name = n; }
+        d.versions = parts.versions.into_iter().filter(|v| !v.deleted).collect();
+        Ok(d)
     }
     /// Runs one named undo step and tells everyone the song changed.
     pub fn write<R>(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Editor) -> R) -> R {
@@ -53,6 +62,10 @@ impl Doc {
         self.song = self.editor.song();
         cx.emit(DocEvent::Changed);
         cx.notify();
+    }
+    /// Re-reads the song after writes made straight on the editor, without telling anyone (set-up and tests).
+    pub fn changed_quiet(&mut self) {
+        self.song = self.editor.song();
     }
     pub fn select_track(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if self.selected_track != id {

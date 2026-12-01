@@ -3,16 +3,20 @@
 //! `state::Doc` (the open project through `project::edit::Editor`) and `state::Library` (what the Togeda app and the
 //! computer offer: plug-ins, Places, projects). The root view mounts them; nothing here draws the timeline.
 
-
-
+pub mod browser;
+pub mod devices;
+pub mod export;
+pub mod settings;
+pub mod side;
 pub mod state;
+pub mod tabs;
+pub mod timecode;
 
-
-
-
-
+pub use browser::BrowserPanel;
+pub use devices::DevicePanel;
+pub use side::SidePanel;
 pub use state::{Doc, DocEvent, Library, ProjectEntry};
-
+pub use tabs::TabRow;
 
 /// Time like the web's `ago`: "now", "5 min ago", "3 h ago", else the date.
 pub fn ago(ms: f64, now_ms: f64) -> String {
