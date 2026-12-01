@@ -35,6 +35,9 @@ pub struct Doc {
     pub hidden: BTreeSet<String>,
     /// Agent edits this person kept (their cards go away); per session.
     pub kept_edits: BTreeSet<String>,
+    /// The agent edit this person hears the project without (Before), for them only: the engine gets that
+    /// project, the doc, the file and everyone else stay as they are.
+    pub hear_before: Option<String>,
     /// The name of the last step written, undone or redone (the timeline's status line).
     pub last_step: Option<String>,
 }
@@ -44,7 +47,7 @@ impl EventEmitter<DocEvent> for Doc {}
 impl Doc {
     pub fn new(edit: EditDoc, user: String) -> Doc {
         let song = edit.song();
-        Doc { edit, song, user, selected_track: None, hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), last_step: None }
+        Doc { edit, song, user, selected_track: None, hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, last_step: None }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -92,6 +95,29 @@ impl Doc {
     /// Agents' edits still open (not kept, not reverted), newest first.
     pub fn open_agent_edits(&self) -> Vec<AgentEdit> {
         agent_edits(&self.edit.ed.doc).into_iter().filter(|e| !self.kept_edits.contains(&e.id)).collect()
+    }
+    /// The project without the agent's run named by `hear_before`: a fork of the doc with that run taken back.
+    /// None when nothing is being compared (or the run is gone).
+    pub fn heard_without(&self) -> Option<(Rc<Song>, project::Project)> {
+        let id = self.hear_before.as_ref()?;
+        let e = agent_edits(&self.edit.ed.doc).into_iter().find(|e| &e.id == id)?;
+        let mut ed = Editor::new(self.edit.ed.doc.fork(), None, "before", project::edit::Env::real());
+        ed.revert_agent_edit(&e).ok()?;
+        ed.doc.commit();
+        let song = ed.song();
+        let mut tl = song.timeline();
+        tl.name = self.edit.name.clone();
+        Some((song, tl))
+    }
+    /// What the engine plays: the project, or the project without the run being compared.
+    pub fn heard(&self) -> (Rc<Song>, project::Project) {
+        self.heard_without().unwrap_or_else(|| (self.song.clone(), self.edit.timeline()))
+    }
+    /// Before / After on an agent's card: hear the project without it, or with it again.
+    pub fn hear(&mut self, id: &str, before: bool, cx: &mut Context<Self>) {
+        self.hear_before = before.then(|| id.to_string());
+        self.last_step = Some(if before { "Hearing the project before the edit".into() } else { "Hearing the project with the edit".into() });
+        self.changed(cx);
     }
     pub fn keep_edit(&mut self, id: &str, cx: &mut Context<Self>) {
         self.kept_edits.insert(id.to_string());

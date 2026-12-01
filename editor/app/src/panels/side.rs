@@ -168,7 +168,7 @@ impl SidePanel {
             .p(theme::sp(2.))
             .overflow_y_scroll()
             .flex_1()
-            .children(edits.into_iter().map(move |e| self.edit_card(e)))
+            .children(edits.into_iter().map(|e| self.edit_card(e, cx)).collect::<Vec<_>>())
             .children(msgs.into_iter().enumerate().map(move |(i, m)| {
                 let doc = doc.clone();
                 let tick = m.tick;
@@ -214,8 +214,10 @@ impl SidePanel {
     }
 
     /// An agent's run as a card: who, what, when, and Revert / Keep.
-    fn edit_card(&self, e: AgentEdit) -> gpui::AnyElement {
-        let (doc_r, doc_k) = (self.doc.clone(), self.doc.clone());
+    fn edit_card(&self, e: AgentEdit, cx: &App) -> gpui::AnyElement {
+        let (doc_r, doc_k, doc_h) = (self.doc.clone(), self.doc.clone(), self.doc.clone());
+        let before = self.doc.read(cx).hear_before.as_deref() == Some(e.id.as_str());
+        let id_h = e.id.clone();
         let (id_r, id_k) = (e.id.clone(), e.id.clone());
         div()
             .id(SharedString::from(format!("edit-{}", e.id)))
@@ -234,6 +236,9 @@ impl SidePanel {
                     .items_center()
                     .gap(theme::sp(1.5))
                     .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(super::ago(e.at, super::now_ms())))
+                    .child(Push::new(SharedString::from(format!("hear-{}", e.id)), if before { "After" } else { "Before" }).small().on_click(move |_, _, cx| {
+                        doc_h.update(cx, |d, cx| d.hear(&id_h, !before, cx))
+                    }))
                     .child(Push::new(SharedString::from(format!("revert-{}", e.id)), "Revert").small().on_click(move |_, _, cx| {
                         doc_r.update(cx, |d, cx| { d.revert_edit(&id_r, cx); })
                     }))

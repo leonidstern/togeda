@@ -229,7 +229,7 @@ impl Timeline {
     /// new snapshot, save the file.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        let (tl, song, what, saved) = doc.update(cx, |d, _| {
+        let (tl, song, what, saved, hsong, htl) = doc.update(cx, |d, _| {
             let saved = if d.edit.dirty {
                 match d.edit.save() {
                     Ok(()) => "saved".to_string(),
@@ -238,14 +238,15 @@ impl Timeline {
             } else {
                 "saved".to_string()
             };
-            (d.edit.timeline(), d.song.clone(), d.last_step.clone().unwrap_or_else(|| "Edit".into()), saved)
+            let (hsong, htl) = d.heard();
+            (d.edit.timeline(), d.song.clone(), d.last_step.clone().unwrap_or_else(|| "Edit".into()), saved, hsong, htl)
         });
         let have: HashSet<&str> = tl.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.as_str())).collect();
         self.sel.retain(|id| have.contains(id.as_str()));
         let mut note = String::new();
         if let Some(l) = self.shared.live.lock().unwrap().clone() {
             let patch = self.patch.clone();
-            match l.resend_with(&song, &tl, |i| patch.apply(i)) {
+            match l.resend_with(&hsong, &htl, |i| patch.apply(i)) {
                 Ok(n) => note = format!(", snapshot {n} bytes sent"),
                 Err(e) => note = format!(", snapshot not sent: {e}"),
             }
@@ -261,7 +262,7 @@ impl Timeline {
             return;
         }
         let Some(doc) = self.doc.clone() else { return };
-        let (song, tl) = { let d = doc.read(cx); (d.song.clone(), d.edit.timeline()) };
+        let (song, tl) = { let d = doc.read(cx); d.heard() };
         self.patch = mix.update(cx, |m, _| playback::Patch::of(m, &song));
         if let Some(l) = self.live() {
             let patch = self.patch.clone();

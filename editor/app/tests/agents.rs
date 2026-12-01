@@ -79,3 +79,28 @@ fn agent_run_is_listed_and_reverts_keeping_later_changes() {
     assert_eq!(window.timeline().clip_count(), n, "both clips are back");
     assert_eq!(window.song().clips.iter().find(|c| c.id == other).unwrap().span.s, moved, "the person's move stays");
 }
+
+#[test]
+fn before_hears_the_project_without_the_agents_run_and_leaves_the_doc_alone() {
+    use gpui_timeline::panels::Doc;
+    use project::edit::agent_edits::agent_edits;
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Before").unwrap();
+    let window = EditDoc::open_with(&f.togeda, "me", Env::fixed(1_700_000_000_000.0)).unwrap();
+    let mut agent = EditDoc::open_with(&f.togeda, "agent", Env::fixed(1_700_000_001_000.0)).unwrap();
+    let n = window.timeline().clip_count();
+    let ids: Vec<String> = agent.song().clips.iter().take(2).map(|c| c.id.clone()).collect();
+    let _name = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: Delete two clips"); true }));
+    agent.ed.tx("Delete Clips", |e| e.soft_delete(&ids));
+    agent.save().unwrap();
+    let mut doc = Doc::new(window, "me".into());
+    assert!(doc.edit.bring_in().unwrap());
+    doc.changed_quiet();
+    assert!(doc.heard_without().is_none(), "nothing compared yet");
+    assert_eq!(doc.heard().1.clip_count(), n - 2);
+
+    doc.hear_before = Some(agent_edits(&doc.edit.ed.doc)[0].id.clone());
+    let (_, without) = doc.heard_without().expect("the project before the run");
+    assert_eq!(without.clip_count(), n, "the engine hears both clips");
+    assert_eq!(doc.edit.timeline().clip_count(), n - 2, "the person's own project is unchanged");
+}
