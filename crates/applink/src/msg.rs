@@ -494,6 +494,18 @@ pub enum ClientMsg {
     MediaKey { req: i64 },
     Sleep { on: bool },
 
+    // ---- the app's state and the sign-in session (native/services/AppState.h, SignIn.h; the window's origin only) ----
+    /// Every key the app keeps -> `appStateAll {req, values}`.
+    AppState { req: i64 },
+    /// Sets a key, or removes it with no value -> `appStateSaved {req, ok}`.
+    AppStateSet { key: String, value: Option<String>, req: i64 },
+    /// Sign-in in the person's browser -> `signedIn {req, error?}` once the browser came back (or "canceled").
+    SignIn { supabase: String, key: String, landing: String, req: i64 },
+    /// The togeda-bridge://auth link the browser handed this program.
+    SignInBack { url: String },
+    /// A new access token from the kept refresh token -> `sessionRefreshed {req, error?}`.
+    SessionRefresh { req: i64 },
+
     // ---- plug-ins (types only so far) ----
     Plugins,
     Scan,
@@ -673,6 +685,11 @@ mod hw_tests {
         let m = ServerMsg::parse(r#"{"t":"hwStatus","devices":[{"id":"a","name":"Mac","ins":2,"outs":2},{"id":"b","name":"UAD","ins":8,"outs":8}],"picked":"b","open":false,"mac":"x","midi":[]}"#).unwrap();
         assert_eq!(m.input_pairs(), Some(4));
         assert_eq!(ClientMsg::HwStatus.to_text(), r#"{"t":"hwStatus"}"#);
+        assert_eq!(ClientMsg::AppState { req: 2 }.to_text(), r#"{"t":"appState","req":2}"#);
+        assert_eq!(ClientMsg::AppStateSet { key: "k".into(), value: None, req: 3 }.to_text(), r#"{"t":"appStateSet","key":"k","value":null,"req":3}"#);
+        assert_eq!(ClientMsg::SignInBack { url: "togeda-bridge://auth?code=1".into() }.to_text(), r#"{"t":"signInBack","url":"togeda-bridge://auth?code=1"}"#);
+        assert_eq!(ClientMsg::SessionRefresh { req: 4 }.to_text(), r#"{"t":"sessionRefresh","req":4}"#);
+        assert_eq!(ServerMsg::parse(r#"{"t":"signedIn","req":9,"error":"canceled"}"#).unwrap().req(), Some(9));
         assert_eq!(ClientMsg::HwCalibrate { out: 0, inp: 1 }.to_text(), r#"{"t":"hwCalibrate","out":0,"in":1}"#);
         assert_eq!(ClientMsg::NativeMicCalibrate { req: 5 }.to_text(), r#"{"t":"nativeMicCalibrate","req":5}"#);
         let m = ServerMsg::parse(r#"{"t":"nativeMicCalibrated","ok":true,"frames":312,"req":5}"#).unwrap();
