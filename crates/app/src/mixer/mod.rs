@@ -53,6 +53,8 @@ pub struct Mix {
     /// Groups this person opened or closed (the page's `st.closedGroups`): a group without an entry shows as the
     /// project has it (`closed`, how it was made), so folding never changes it for anyone else.
     pub folds: HashMap<String, bool>,
+    /// The take this person hears throughout its track instead of the comp (main.tsx `st.audition`): track, lane.
+    pub audition: Option<(String, String)>,
 }
 
 impl EventEmitter<MixEvent> for Mix {}
@@ -102,6 +104,15 @@ impl Mix {
         let on = !self.solo.contains(id);
         for x in set.map_or(vec![id.to_string()], |s| s.to_vec()) { if on { self.solo.insert(x); } else { self.solo.remove(&x); } }
         cx.emit(MixEvent::Solo);
+        cx.notify();
+    }
+
+    /// Hear take `lane` of `track` throughout (its lane's play button), or the comp again; playing starts if stopped.
+    pub fn toggle_audition(&mut self, track: &str, lane: &str, cx: &mut Context<Self>) {
+        let on = self.audition.as_ref().is_none_or(|(t, l)| t != track || l != lane);
+        self.audition = on.then(|| (track.to_string(), lane.to_string()));
+        cx.emit(MixEvent::Solo);
+        if on && !self.transport.playing { cx.emit(MixEvent::Start); }
         cx.notify();
     }
 

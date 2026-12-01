@@ -119,6 +119,7 @@ impl Runner {
             "addFile" => { ed.add_file(&s(&a, "hash"), &s(&a, "name"), f(&a, "frames"), os(&a, "folder").as_deref(), true); Value::Null }
             "addLane" => json!(ed.add_lane(&s(&a, "track"), &s(&a, "name"), &s(&a, "by"), &s(&a, "src"), true)),
             "copyToMain" => { ed.copy_to_main(&s(&a, "track"), f(&a, "s"), f(&a, "e"), &s(&a, "lane"), true); Value::Null }
+            "clearTake" => json!(ed.clear_take(&s(&a, "track"), &s(&a, "lane"), f(&a, "s"), f(&a, "e"), true).iter().map(|k| json!({"s": k.0, "e": k.1})).collect::<Vec<_>>()),
             "addMarker" => json!(ed.add_marker(f(&a, "tick"), &s(&a, "name"))),
             "setMarker" => { ed.set_marker(&s(&a, "id"), a["tick"].as_f64(), a["name"].as_str(), a.get("color").map(|c| c.as_f64())); Value::Null }
             "setMarkerLock" => { ed.set_marker_lock(&strs(&a, "ids"), a["lock"].as_bool().unwrap_or(false)); Value::Null }
