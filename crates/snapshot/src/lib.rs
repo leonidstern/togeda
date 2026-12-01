@@ -11,6 +11,7 @@ pub mod fill;
 pub mod input;
 pub mod launch;
 pub mod tempo;
+pub mod warp;
 pub mod writer;
 
 pub use fill::build;
@@ -19,8 +20,6 @@ pub use writer::SnapshotWriter;
 
 /// What this port does not carry yet, whatever the adapter: listed so a test or a caller can say so.
 pub const KNOWN_GAPS: &[&str] = &[
-    "warped clips (render keys, live streams): skipped, reported in Built::gaps",
-    "take lanes and comps (Model.compPieces): lane clips skipped, reported in Built::gaps",
     "launched warped or MIDI Session clips (audio ones play: SnapshotInput::launch, cuts)",
     "live overrides (liveVol, livePan, held tracks), audition, plug-in link ids (always -1)",
     "master link record (never written by fill) and the Main volume (written by the caller: SnapshotInput::master_db)",

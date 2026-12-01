@@ -49,13 +49,22 @@ impl Shell {
     pub(super) fn new(timeline: Entity<Timeline>, doc: Option<Entity<Doc>>, side: Option<Entity<SidePanel>>, mix: Entity<Mix>, cx: &mut Context<Self>) -> Self {
         let panels = doc.clone().zip(side).map(|(doc, side)| {
             let lib = cx.new(|_| Library { projects: Library::scan_projects(&Library::projects_root()), ..Default::default() });
-            let browser = cx.new(|cx| BrowserPanel::new(doc.clone(), lib, cx));
-            let devices = cx.new(|cx| DevicePanel::new(doc, cx));
+            let browser = cx.new(|cx| BrowserPanel::new(doc.clone(), lib.clone(), cx));
+            let devices = cx.new(|cx| DevicePanel::new(doc, cx).with_library(lib.clone(), cx));
+            // Plug-ins in the browser: a double-click puts one on the selected track, as Add Plug-in does.
+            let dv = devices.clone();
+            cx.subscribe(&browser, move |_, _, ev: &crate::panels::browser::BrowserEvent, cx| {
+                if let crate::panels::browser::BrowserEvent::AddPlugin(id) = ev {
+                    let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
+                    if let Some(p) = p { dv.update(cx, |d, cx| { let _ = d.add(&p, cx); }); }
+                }
+            }).detach();
             (browser, devices, side)
         });
         let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
         timeline.update(cx, |t, _| t.in_shell = true);
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
+        if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
         Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, info, audio: None, sheet: None, export_cancel: None }
     }
     /// Audio in the info bar: the Audio menu over the bar's right end, or closes it.
@@ -161,6 +170,20 @@ impl Shell {
                 Err(e) if e.starts_with("cancel") => Status::Failed("Export canceled. Nothing was kept.".into()),
                 Err(e) => Status::Failed(e),
             }, cx));
+        }).detach();
+    }
+    /// The app's plug-in list into the Library (the browser's Plug-ins, the chain's picker), whenever it sends one.
+    fn feed_plugins(timeline: Entity<Timeline>, lib: Entity<Library>, cx: &mut Context<Self>) {
+        let (timeline, lib) = (timeline.downgrade(), lib.downgrade());
+        cx.spawn(async move |_, cx| {
+            let mut seen = 0;
+            loop {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                let Ok(list) = timeline.read_with(cx, |t, _| t.live().map(|l| l.plugins.lock().unwrap().clone())) else { return };
+                let Some(list) = list.filter(|l| l.count != seen) else { continue };
+                seen = list.count;
+                if lib.update(cx, |l, cx| { l.plugins = list.list; l.scanning = list.scanning; l.app = true; cx.notify() }).is_err() { return; }
+            }
         }).detach();
     }
     /// Tab: the Session View in the timeline's place, and back.
