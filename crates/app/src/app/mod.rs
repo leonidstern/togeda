@@ -99,6 +99,8 @@ pub struct Data {
     pub autos: Vec<usize>,
     /// Each track's number of inserts (Main's under `MAIN_ID`), which sets its header's height (`inserts::counts`).
     pub fx: HashMap<String, usize>,
+    /// "2 of 4" on a clip's name bar when other sounds are offered for it (sound options), by clip id.
+    pub tags: HashMap<String, String>,
 }
 
 /// What the painter adds over the project: the selection and where a drag would drop.

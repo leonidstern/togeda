@@ -205,9 +205,13 @@ pub struct DevicePanel {
     asked_on: Option<std::sync::Weak<std::sync::Mutex<editor_core::plugparams::PlugParams>>>,
     knob: Option<KnobDrag>,
     /// Touch and Latch: a knob move while playing records into the parameter's lane (the Mix owns the recorder).
-    mix: Option<Entity<crate::mixer::Mix>>,
+    pub(super) mix: Option<Entity<crate::mixer::Mix>>,
     /// Presets and rack macros (panels/presets.rs).
     pub(super) presets: PresetUi,
+    /// Preset surfing and offered sounds on the cards' sound lines (panels/surf.rs).
+    pub(super) surf: super::surf::SurfUi,
+    /// A kit's pad grid (panels/kit.rs).
+    pub(super) kit: super::kit::KitUi,
     _subs: Vec<Subscription>,
 }
 
@@ -219,7 +223,7 @@ impl DevicePanel {
             cx.observe(&doc, |this, doc, cx| {
                 // Another track: its own selection, no picker left open.
                 let t = doc.read(cx).selected_track.clone();
-                if t != this.sel_track { this.sel_track = t; this.sel.clear(); this.pick = None; this.naming = None; }
+                if t != this.sel_track { if let Some(old) = this.sel_track.clone() { this.surf_settle(&old, cx); } this.sel_track = t; this.sel.clear(); this.pick = None; this.naming = None; }
                 cx.notify()
             }),
             cx.subscribe(&search, |this: &mut Self, _, ev: &FieldEvent, cx| {
@@ -235,8 +239,10 @@ impl DevicePanel {
             }),
         ];
         subs.push(presets.subscribe(cx));
+        let surf = super::surf::SurfUi::new(cx);
+        subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, _subs: subs }
+        DevicePanel { doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -807,9 +813,9 @@ impl Render for DevicePanel {
             .key_context("Devices")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
-            .on_mouse_move(cx.listener(|p, ev: &gpui::MouseMoveEvent, _, cx| { p.knob_move(ev, cx); p.macro_drag_move(ev, cx) }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.macro_drag_end(cx) }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.macro_drag_end(cx) }))
+            .on_mouse_move(cx.listener(|p, ev: &gpui::MouseMoveEvent, _, cx| { p.knob_move(ev, cx); p.kit_move(ev, cx); p.macro_drag_move(ev, cx) }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.kit_end(cx); p.macro_drag_end(cx) }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.kit_end(cx); p.macro_drag_end(cx) }))
             .flex()
             .gap(theme::sp(1.))
             .h_full()
@@ -851,10 +857,11 @@ impl Render for DevicePanel {
                         .children(c.name().chars().map(|ch| div().child(ch.to_string())))
                         .into_any_element()
                 }
-                Card::Slot { maker, kind, preset, on, .. } => shell(div().id(SharedString::from(format!("fx-{unit}"))))
-                    .flex().flex_col().flex_none().w(px(CARD_W)).h_full().rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
+                Card::Slot { maker, kind, preset, on, key: slot_key, .. } => { let kit_slot = t.fx.iter().find(|s| &s.key == slot_key).cloned(); shell(div().id(SharedString::from(format!("fx-{unit}"))))
+                    .flex().flex_col().flex_none().w(px(kit_slot.as_ref().and_then(super::kit::card_width).unwrap_or(CARD_W))).h_full().rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
                     .border_1().border_color(if picked { theme::c(theme::ACCENT) } else { theme::c(theme::EDGE) })
                     .child(self.title(&tid, c, picked, cx))
+                    .child(match &kit_slot { Some(s) if !s.kit => self.sound_line(&t, s, cx), _ => div().into_any_element() })
                     .children({
                         let key = match c { Card::Slot { key, .. } => key.clone(), _ => String::new() };
                         let (text, bad, stopped) = self.badge(&tid, &key, cx).unwrap_or_default();
@@ -866,12 +873,12 @@ impl Render for DevicePanel {
                                 .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.reload(&t2, &k2, cx) })))))
                     })
                     .child(div().id(SharedString::from(format!("fx-body-{unit}"))).flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).when(!on, |d| d.opacity(0.55))
-                        .children(self.knob_grid(&t, c, cx))
+                        .children(match &kit_slot { Some(s) if s.kit => Some(self.kit_body(&t, &s.clone(), cx)), _ => self.knob_grid(&t, c, cx) })
                         .child(line("Maker", maker.clone()))
                         .child(line("Kind", kind.clone()))
                         .child(line("Sound", preset.clone().unwrap_or_else(|| "Its own settings".into()))))
                     .child(self.foot_bar(&t, c, cx))
-                    .into_any_element(),
+                    .into_any_element() }
                 Card::Rack { id, inner, on, .. } => {
                     let naming = self.naming.as_ref().filter(|(r, _)| r == id).map(|(_, f)| f.clone());
                     shell(div().id(SharedString::from(format!("fx-{unit}"))))
@@ -925,6 +932,7 @@ impl Render for DevicePanel {
             .child(match picker { Some(p) => p, None => add.into_any_element() })
             .children(menu)
             .children(self.preset_overlay(&t, window, cx))
+            .children(self.surf_overlay(cx))
             .into_any_element()
     }
 }

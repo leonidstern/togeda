@@ -58,6 +58,9 @@ pub struct Mix {
     pub folds: HashMap<String, bool>,
     /// The take this person hears throughout its track instead of the comp (main.tsx `st.audition`): track, lane.
     pub audition: Option<(String, String)>,
+    /// The sounds this person tries on clips (sound options): clip id and offered option id. Heard, never saved,
+    /// until Keep (panels/clip.rs); `Patch` puts them in the snapshot.
+    pub tries: Vec<(String, String)>,
     /// The track Record records on, for this person (main.tsx `st.armed`, Record Enable): one at a time.
     pub armed: Option<String>,
     /// Main's checks, for me only (main.tsx `st.mono`, `st.bypass`): Main heard in mono; every plug-in bypassed.
@@ -129,6 +132,15 @@ impl Mix {
         if on && !self.transport.playing { cx.emit(MixEvent::Start); }
         cx.notify();
     }
+
+    /// Hear option `id` on clip `clip` (None puts the clip's own sound back). Only I hear it; playing starts if stopped.
+    pub fn set_try(&mut self, clip: &str, id: Option<&str>, cx: &mut Context<Self>) {
+        self.tries.retain(|(c, _)| c != clip);
+        if let Some(i) = id { self.tries.push((clip.to_string(), i.to_string())); }
+        cx.emit(MixEvent::Solo);
+        cx.notify();
+    }
+    pub fn trying(&self, clip: &str) -> Option<&str> { self.tries.iter().find(|(c, _)| c == clip).map(|(_, i)| i.as_str()) }
 
     /// Record Enable: `id` armed (the one before lets go), or none.
     pub fn set_armed(&mut self, id: Option<String>, cx: &mut Context<Self>) {
