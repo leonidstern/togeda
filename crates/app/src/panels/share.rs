@@ -154,7 +154,7 @@ impl ShareSheet {
             let plan = cx.background_executor().spawn(async move { share::plan(&song, versions, &share::audio_index(&dirs)) }).await;
             let _ = this.update(cx, |s, cx| {
                 if let Stage::Local(l) = &mut s.stage {
-                    match plan { Ok(p) => l.plan = Some(p), Err(e) => l.error = Some(e) }
+                    match plan { Ok(p) => l.plan = Some(p), Err(e) => l.error = Some(match l.error.take() { Some(n) => format!("{n} {e}"), None => e }) }
                 }
                 cx.notify();
             });
