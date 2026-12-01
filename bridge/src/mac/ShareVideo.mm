@@ -217,11 +217,18 @@ std::string macShareVideo(const ShareVideoJob& j, const std::function<void(doubl
                 [NSThread sleepForTimeInterval:0.002];
             }
             CVPixelBufferRef px = nullptr;
-            if (CVPixelBufferPoolCreatePixelBuffer(nullptr, adaptor.pixelBufferPool, &px) != kCVReturnSuccess || !px) {
+            // The decoded frame is already the file's size and nothing is burned in: it goes to the encoder as it
+            // is, no pass through the GPU and no copy.
+            const bool asIs = gpu && !j.burn && now && CVPixelBufferGetWidth(now) == w && CVPixelBufferGetHeight(now) == h;
+            if (asIs) {
+                px = CVPixelBufferRetain(now);
+            } else if (CVPixelBufferPoolCreatePixelBuffer(nullptr, adaptor.pixelBufferPool, &px) != kCVReturnSuccess || !px) {
                 failed = "the Mac ran out of video memory";
                 return false;
             }
-            if (gpu) {
+            if (asIs) {
+                // Nothing to draw.
+            } else if (gpu) {
                 gpuSlot(px, at);
             } else {
             CVPixelBufferLockBaseAddress(px, 0);
