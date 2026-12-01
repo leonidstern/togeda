@@ -298,12 +298,9 @@ int main() {
         std::atomic<bool> cancel{false};
         ExportJob j = job(fxSnap, dir / "cancel");
         j.prints = {{0, trackChain}, {-1, mainChain}};
-        std::thread stopper([&] {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            cancel = true;
-        });
-        const ExportOut out = runExport(j, [](double) {}, cancel);
-        stopper.join();
+        // Cancelled from the first word of progress: mid-export however fast the machine is (a timer raced a
+        // short export once its watchers stopped waiting out their sleep).
+        const ExportOut out = runExport(j, [&](double) { cancel = true; }, cancel);
         std::error_code ec;
         expect(out.error == "cancelled" && out.files.empty() && (!fs::exists(dir / "cancel", ec) || fs::is_empty(dir / "cancel", ec)),
                "Cancel stops it and leaves no half-written file (" + out.error + ")");
