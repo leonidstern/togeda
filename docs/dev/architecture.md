@@ -2,8 +2,8 @@
 
 | Path | What | Language |
 |---|---|---|
-| `engine/` | Audio engine: native build for the Togeda app, tests and servers (no WebAssembly build since 2026-11-30) | C++20, CMake |
-| `engine/src/media`, `engine/tools` | Media library (decode, SHA-256, peaks, Opus proxies, FLAC takes, latency calibration): in the Togeda app's media connection, `daw-media` for media-jobs | C++20; dr_libs (MIT-0), libopus and libFLAC (BSD) |
+| `native/` | All the C++ in one CMake tree, a library per folder (see [bridge.md](bridge.md)): `rt` the audio engine, `media`, `io`, `plugin_host`, `services`, `wire`, `base`, `capi` (the GPUI app's C interface), `helpers`, `tools`, `tests`, and `old_app` (the web-view app until it goes) | C++20, Objective-C++, CMake |
+| `native/media`, `native/tools/daw_media.cpp` | Media library (decode, SHA-256, peaks, Opus proxies, FLAC takes, latency calibration): in the Togeda app's media connection, `daw-media` for media-jobs | C++20; dr_libs (MIT-0), libopus and libFLAC (BSD) |
 | `crates/` | The native Mac editor and its tools: the GPUI editor, the project reader and writer, the Rust `togeda` command line, the engine and Swift shell glue; one Cargo workspace at the root, see [native.md](native.md) | Rust, Swift |
 | `services/relay` | Sync relay: WebSocket rooms (section 6 of collab-data) | Rust |
 | `services/api` | REST API, runs `db/migrations` at start-up | Rust |
@@ -14,10 +14,10 @@
 | `edge/pages/` | Pages Functions for the web app: a pasted `/p/…` or `/r/…` link gets preview tags (project name, who shared it, the card the sharer's page drew, `web/src/shareCard.ts`) from the api (`services/api/src/links.rs`) | TypeScript, Cloudflare Pages Functions |
 | `web/src/arrange/` | The project page: `main.tsx` (commands, drags, sync), `model.ts` (the shared document), `canvas.ts` (timeline) and `peaks.ts` (its waveform levels), `ui/` (panels), `session.ts` and `launcher.ts` (Session View), `warp.ts` and `warpmap.ts` (warping), `bridge/` (the Togeda app's client) | TypeScript |
 | `web/src/media/` | Audio pipeline in the browser: import, upload, cold-open loading, scratch recording | TypeScript |
-| `web/src/arrange/dawproject/` | DAWproject (.dawproject) import, and export for `togeda export --dawproject` (not in the page since 2026-12-01): reader, writer, plug-in presets, import report; stretched clips render with Signalsmith Stretch (MIT, vendored in `engine/third_party/signalsmith`) | TypeScript, C++ |
+| `web/src/arrange/dawproject/` | DAWproject (.dawproject) import, and export for `togeda export --dawproject` (not in the page since 2026-12-01): reader, writer, plug-in presets, import report; stretched clips render with Signalsmith Stretch (MIT, vendored in `native/third_party/signalsmith`) | TypeScript, C++ |
 | `web/src/arrange/aaf/` | AAF import and export (Premiere Pro, Media Composer, Resolve, Pro Tools): compound file and AAF object reader and writer (the object model and MetaDictionary from pyaaf2's model, MIT), the sequence as a plan, embedded audio as WAV, placement by timecode; export writes the project as a sequence with mono 24-bit WAVs inside | TypeScript |
 | `db/migrations/` | Postgres schema, in schema `daw` | SQL |
-| `bridge/` | The Togeda app (once Togeda Bridge): hosts AU, VST3 and CLAP plug-ins for the browser over a local WebSocket; on a Mac also the Togeda app itself (the Togeda window in Apple's web view, project folders, the native engine, see [bridge.md](bridge.md)); Windows app and a headless build for tests | C++20, Objective-C++ |
+| `native/old_app/` | The old Togeda.app: the Togeda window in Apple's web view and its page server, on the same services (see [bridge.md](bridge.md)); goes when the GPUI app covers it | Objective-C++ |
 | `web/src/app.ts`, `localProjects.ts`, `outbox.ts`, `kept.ts` | The page inside the Togeda window: the Mac menu bar, projects only on this computer until Share puts them online, api calls kept until online, presets kept on the Mac | TypeScript |
 | `web/scripts/agent/` | Togeda for agents: `togeda-agent` (CLI) runs the Mac app headless, see [agents.md](agents.md) | JavaScript |
 | `deploy/` | Staging setup and Railway service configs | |
@@ -106,7 +106,7 @@ The arranger engine (`daw_arrange`) is native C++ (no WebAssembly or AudioWorkle
 since 2026-11-30): it runs in the Togeda app and renders the
 project at 48 kHz from a snapshot the main thread sends after each change.
 The snapshot goes over as one block of bytes (ENG-123, layout in
-`engine/include/daw/snapshot_io.h`): `Engine.fill` writes tracks, sends,
+`native/include/daw/snapshot_io.h`): `Engine.fill` writes tracks, sends,
 lanes, gain lines and clips with `web/src/arrange/snapshot.ts`, and one
 `daw_project_load` call reads them; the engine skips bytes equal to the last
 ones it played (unless a source or a live drag changed since). Fill runs

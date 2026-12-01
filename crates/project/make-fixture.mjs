@@ -79,7 +79,7 @@ const info = Buffer.from(JSON.stringify({ format: 1, project: "00000000-0000-400
 mkdirSync(new URL(".", `file://${out}`).pathname, { recursive: true });
 writeFileSync(out, zip([["togeda.json", info], ["song.loro", snap]]));
 
-// A few PKS1 peaks files (bridge/src/core/MediaStore.cpp layout) for the first blobs.
+// A few PKS1 peaks files (native/services/MediaStore.cpp layout) for the first blobs.
 const media = out.replace(/[^/]*$/, "media/cache"); mkdirSync(media, { recursive: true });
 for (const h of blobs.slice(0, 8)) {
   const frames = RATE * 4, levels = [64, 512, 4096, 32768], ch = 2;

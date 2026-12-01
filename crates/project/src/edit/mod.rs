@@ -28,6 +28,7 @@ mod template;
 mod auto2;
 pub mod notes2;
 mod clipboard;
+pub mod fx;
 
 use crate::read::{read_song, read_song_with, Dirty, Inputs, ReadCache};
 use crate::tempo::{TempoMap, WarpMap, PPQ};
@@ -44,6 +45,7 @@ pub use tracks::TrackFields;
 pub use scene2::notes_in_range;
 pub use session::{launch_q_label, notes_in, NewSlotClip, SlotFields, LAUNCH_Q};
 pub use undo::{Done, Step};
+pub use fx::{NewFx, RackFields};
 
 pub const MAIN_OUT: &str = "master";
 pub const MAX_RETURNS: usize = 4;
@@ -105,6 +107,9 @@ pub struct Editor {
     kept: RefCell<ReadCache>,
     changed: std::sync::Arc<std::sync::Mutex<Option<Dirty>>>,
     _changes: loro::Subscription,
+    /// Set by a doc event that isn't this editor's own write (an import from the relay or a file): `shifts` and
+    /// `ct_max` are read again before their next use, even if `remote_changed` hasn't been called yet.
+    outside: std::sync::Arc<std::sync::atomic::AtomicBool>,
     song_file: std::sync::Arc<FileSnapshot>,
     comments_file: std::sync::Arc<FileSnapshot>,
     ct_max: Cell<Option<f64>>,
@@ -249,8 +254,13 @@ impl Editor {
         // None until the first read: nothing is kept yet, so there is nothing to mark.
         let changed = std::sync::Arc::new(std::sync::Mutex::new(None::<Dirty>));
         let c2 = changed.clone();
-        let _changes = doc.subscribe_root(std::sync::Arc::new(move |ev| { if let Some(d) = c2.lock().unwrap().as_mut() { d.note(&ev); } }));
-        Editor { doc, comments, user: user.to_string(), undo, env, refused: None, cache: RefCell::new(None), kept: RefCell::new(ReadCache::default()), changed, _changes, song_file: Default::default(), comments_file: Default::default(), ct_max: Cell::new(None), last_ct: Cell::new(0.0), shifts: RefCell::new(None), slot_ct: Cell::new(None) }
+        let outside = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let o2 = outside.clone();
+        let _changes = doc.subscribe_root(std::sync::Arc::new(move |ev| {
+            if !matches!(ev.triggered_by, loro::EventTriggerKind::Local) { o2.store(true, std::sync::atomic::Ordering::Relaxed); }
+            if let Some(d) = c2.lock().unwrap().as_mut() { d.note(&ev); }
+        }));
+        Editor { doc, comments, user: user.to_string(), undo, env, refused: None, cache: RefCell::new(None), kept: RefCell::new(ReadCache::default()), changed, _changes, outside, song_file: Default::default(), comments_file: Default::default(), ct_max: Cell::new(None), last_ct: Cell::new(0.0), shifts: RefCell::new(None), slot_ct: Cell::new(None) }
     }
     /// Opens a `.togeda` (zip or bare snapshot).
     pub fn open(path: &std::path::Path, user: &str, env: Env) -> Result<Editor> {
@@ -268,12 +278,16 @@ impl Editor {
     // ---------- reading ----------
 
     /// The song as the page reads it (kept until the next write).
-    pub fn song(&self) -> Rc<Song> {
+    pub fn song(&self) -> Rc<Song> { self.song_after(None) }
+    /// `song()` when the caller knows which roots the writes not committed yet touched (and that none were pending
+    /// before them): those roots are read again instead of the whole song.
+    pub(crate) fn song_after(&self, wrote: Option<&[&str]>) -> Rc<Song> {
         if let Some(s) = self.cache.borrow().as_ref() { return s.clone(); }
         let inputs = || Inputs { doc: &self.doc, project_id: None, name_hint: String::new(), comments: None, versions: vec![], plugins: Default::default() };
         // Writes not committed yet send no events: read everything, and leave what's kept for after the commit.
-        let s = if self.doc.get_pending_txn_len() > 0 { read_song(inputs()) } else {
-            let dirty = self.changed.lock().unwrap().replace(Dirty::default());
+        let s = if self.doc.get_pending_txn_len() > 0 && wrote.is_none() { read_song(inputs()) } else {
+            let mut dirty = self.changed.lock().unwrap().replace(Dirty::default());
+            if let (Some(d), Some(w)) = (dirty.as_mut(), wrote) { d.roots.extend(w.iter().map(|r| r.to_string())); }
             let mut kept = self.kept.borrow_mut();
             if dirty.is_none() { *kept = ReadCache::default(); }
             let s = read_song_with(inputs(), Some((&mut kept, dirty.unwrap_or_default())));
@@ -288,8 +302,12 @@ impl Editor {
         s
     }
     /// A write happened (or an import): what's read is stale.
-    pub(crate) fn touch(&self) { *self.cache.borrow_mut() = None; *self.shifts.borrow_mut() = None; self.slot_ct.set(None); }
-    pub(crate) fn fresh(&self) { self.touch(); self.ct_max.set(None); }
+    pub(crate) fn touch(&self) { *self.cache.borrow_mut() = None; self.slot_ct.set(None); }
+    /// The doc changed from outside this editor's own writes (an import, undo): the Delete Time counters and the
+    /// highest creation stamp are read again too. Its own writes keep both current (`shift_by`, `next_ct`).
+    pub(crate) fn fresh(&self) { self.touch(); *self.shifts.borrow_mut() = None; self.ct_max.set(None); }
+    /// Drops the kept counters and creation stamp when the doc took someone else's edits since they were read.
+    fn settle(&self) { if self.outside.swap(false, std::sync::atomic::Ordering::Relaxed) { *self.shifts.borrow_mut() = None; self.ct_max.set(None); } }
     /// The doc took edits from the relay: what's read is stale (undo history keeps only your own steps).
     pub fn remote_changed(&self) { self.fresh(); }
 
@@ -407,6 +425,7 @@ impl Editor {
     // ---------- creation stamps ----------
 
     fn max_ct(&self) -> f64 {
+        self.settle();
         if let Some(m) = self.ct_max.get() { return m; }
         let clips = self.doc.get_map("clips");
         let mut m = 0.0f64;
@@ -437,6 +456,7 @@ impl Editor {
     }
     /// A clip's Delete Time counter.
     pub(crate) fn shift_of(&self, id: &str) -> f64 {
+        self.settle();
         let mut c = self.shifts.borrow_mut();
         let m = c.get_or_insert_with(|| {
             let mut m = std::collections::HashMap::new();

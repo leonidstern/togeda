@@ -1,15 +1,16 @@
 name: CI
 
-# Changes only to the bridge (its own workflow) or to Markdown don't run CI.
+# Changes only to the app's C++ services (native/ but the engine; their own workflow, bridge.yml) or to Markdown
+# don't run CI.
 on:
   push:
     branches: [main]
-    paths-ignore: ["bridge/**", "**/*.md"]
+    paths-ignore: ["native/base/**", "native/wire/**", "native/io/**", "native/plugin_host/**", "native/services/**", "native/capi/**", "native/helpers/**", "native/old_app/**", "**/*.md"]
   # A draft pull request runs nothing: push to it freely, then mark it ready
   # (Leo 2026-11-29, "cut it to smallest possible").
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths-ignore: ["bridge/**", "**/*.md"]
+    paths-ignore: ["native/base/**", "native/wire/**", "native/io/**", "native/plugin_host/**", "native/services/**", "native/capi/**", "native/helpers/**", "native/old_app/**", "**/*.md"]
   workflow_dispatch:
 
 # A new push cancels a pull request's older run; on main a run finishes (the
@@ -68,10 +69,16 @@ jobs:
               - .github/optimize/**
               - knip.json
               - edge/**
-              - engine/tests/snapshot_v1.bin
+              - native/tests/engine/snapshot_v1.bin
             engine:
               - *all
-              - engine/**
+              - native/CMakeLists.txt
+              - native/rt/**
+              - native/media/**
+              - native/include/daw/**
+              - native/third_party/**
+              - native/tests/engine/**
+              - native/tools/daw_media.cpp
             editor:
               - *all
               - crates/**
@@ -82,17 +89,23 @@ jobs:
               - rust-toolchain.toml
               - design/tokens.json
               - .claude/skills/togeda/SKILL.md
-              - engine/tests/snapshot_v1.bin
+              - native/tests/engine/snapshot_v1.bin
             smoke:
               - *all
-              - engine/**
+              - native/CMakeLists.txt
+              - native/rt/**
+              - native/media/**
+              - native/include/daw/**
+              - native/third_party/**
+              - native/tests/engine/**
+              - native/tools/daw_media.cpp
               - services/**
               - crates/wire/**
               - db/**
               - web/**
               - edge/**
 
-  # The engine's tests, and daw-media for the smoke job. Runs only when engine/
+  # The engine's tests, and daw-media for the smoke job. Runs only when the engine
   # changed; the build is saved in the cache only when the tests pass, and the
   # smoke job takes daw-media from there (no job, no artifact for an
   # unchanged engine).
@@ -106,18 +119,18 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/daw-media
-          key: engine-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/**') }}
+          key: engine-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/CMakeLists.txt', 'native/rt/**', 'native/media/**', 'native/include/daw/**', 'native/third_party/**', 'native/tests/engine/**', 'native/tools/daw_media.cpp') }}
       - if: steps.cache.outputs.cache-hit != 'true'
         run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
       - if: steps.cache.outputs.cache-hit != 'true'
-        run: cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S native -DTOGEDA_ENGINE_ONLY=ON -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - if: steps.cache.outputs.cache-hit != 'true'
         run: cmake --build build
       - if: steps.cache.outputs.cache-hit != 'true'
         run: ctest --test-dir build --output-on-failure
 
   # The native editor's crates (docs/dev/native.md). `crates/engine` builds
-  # bridge/ with CMake and is not tested here. GPUI needs system libraries on
+  # native/ with CMake and is not tested here. GPUI needs system libraries on
   # Linux, so its own tests run on a Mac only.
   editor:
     needs: changes
@@ -220,7 +233,13 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v4
+      # On the Mac Studio each runner copy installs pnpm and keeps its store in its own folders: copies
+      # sharing ~/setup-pnpm and one store replaced pnpm under each other's jobs (2026-12-01).
+      - if: runner.environment == 'self-hosted'
+        run: echo "npm_config_store_dir=$HOME/.pnpm-store-${TOGEDA_CI_SLOT:-0}" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v4
+        with:
+          dest: ~/setup-pnpm-${{ runner.environment == 'self-hosted' && runner.name || 'gh' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -376,7 +395,7 @@ jobs:
   # checked in headless Chromium by the same script staging uses.
   smoke:
     needs: [changes, engine-native]
-    # The engine job is skipped when engine/ is unchanged; then daw-media
+    # The engine job is skipped when the engine is unchanged; then daw-media
     # comes straight from the cache.
     if: >-
       !cancelled() && needs.changes.outputs.smoke == 'true' &&
@@ -404,7 +423,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: services
+      # On the Mac Studio each runner copy installs pnpm and keeps its store in its own folders: copies
+      # sharing ~/setup-pnpm and one store replaced pnpm under each other's jobs (2026-12-01).
+      - if: runner.environment == 'self-hosted'
+        run: echo "npm_config_store_dir=$HOME/.pnpm-store-${TOGEDA_CI_SLOT:-0}" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v4
+        with:
+          dest: ~/setup-pnpm-${{ runner.environment == 'self-hosted' && runner.name || 'gh' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -415,12 +440,12 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: build/daw-media
-          key: engine-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/**') }}
+          key: engine-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/CMakeLists.txt', 'native/rt/**', 'native/media/**', 'native/include/daw/**', 'native/third_party/**', 'native/tests/engine/**', 'native/tools/daw_media.cpp') }}
       - if: steps.native.outputs.cache-hit != 'true'
         run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
       - if: steps.native.outputs.cache-hit != 'true'
-        run: cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target daw-media
-      # Kept for the next runs. A miss here means engine/ is unchanged (else
+        run: cmake -S native -DTOGEDA_ENGINE_ONLY=ON -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target daw-media
+      # Kept for the next runs. A miss here means the engine is unchanged (else
       # the engine job ran first and saved), so this engine already passed
       # its tests and the native build may go under the same key.
       - if: steps.native.outputs.cache-hit != 'true'
@@ -457,7 +482,7 @@ jobs:
           # Two browsers co-editing; starts and kills its own relay on :8090.
           RELAY_BIN=../services/target/debug/relay \
           node scripts/sync-e2e.mjs "http://localhost:$PREVIEW_PORT/"
-          # media-e2e (the old media worker) is gone with the Wasm; bridge/tests/media-e2e.mjs covers the app.
+          # media-e2e (the old media worker) is gone with the Wasm; native/tests/media-e2e.mjs covers the app.
           # The other 17 browser tests and the 36 workflow scenarios run on our own computers,
           # not here (Leo 2026-10-29): web/scripts/local-tests.sh, docs/dev/setup.md.
       - if: failure()

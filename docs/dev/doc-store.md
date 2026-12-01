@@ -3,7 +3,7 @@
 The Mac app keeps each project's Loro docs as plain files, so the native editor (crates/, Rust) can open a project
 without the web window. Today the web window still keeps its own working copy in IndexedDB
 (`web/src/sync/client.ts`) and hands it to the app every time it writes the project's folder copy (`songAssemble`
-with `kv`, when the app can `docHandover`). Code: `bridge/src/core/DocStore.h`, test `bridge/tests/doc-store-test.cpp`.
+with `kv`, when the app can `docHandover`). Code: `native/services/DocStore.h`, test `native/tests/doc-store-test.cpp`.
 
 ## Layout
 

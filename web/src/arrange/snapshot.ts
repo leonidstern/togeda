@@ -1,6 +1,6 @@
 // The engine snapshot as bytes (ENG-123): Engine.fill writes the song here in
 // one pass, and the engine reads it with one call (daw_project_load). The
-// layout is in engine/include/daw/snapshot_io.h; keep the two in step.
+// layout is in native/include/daw/snapshot_io.h; keep the two in step.
 
 const enum Op { Begin = 1, Track, Vca, Return, Send, Out, Auto, Master, MasterLink, Env, Clip, Note, Ctrl }
 

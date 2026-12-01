@@ -1,6 +1,6 @@
-# Building the Togeda app (bridge/)
+# The app's C++ (native/)
 
-`bridge/` is the desktop app, called just **Togeda** on Mac and Windows (Leo
+`native/` (once `bridge/` and `engine/`) is the C++ of the desktop app, called just **Togeda** on Mac and Windows (Leo
 2026-11-09, "rename app to just Togeda, without bridge"; it was Togeda Bridge).
 "Bridge" stays the code's name for the part that hosts plug-ins for the
 browser: the folder, class names, `togeda-bridge://`, bridge.togeda.app, the
@@ -16,19 +16,32 @@ chooses New Pairing Code in its window. Only the Togeda window's own page
 `DAW_BRIDGE_ORIGINS` (the `togeda` CLI's plug-in host, tests). Local builds
 (no CI run number) also let in the Vite dev server and preview
 (`http://localhost:5173`, `:4173`, `kDevOrigins` in
-`bridge/src/core/Bridge.cpp`); released builds don't. No site's origin is
+`native/services/Bridge.cpp`); released builds don't. No site's origin is
 let in: browsers don't use the app's plug-ins (B3). Fields in page
 messages are read with type checks (`str`, `num`, `flag`): a field of the
 wrong type reads as its default and never ends the process.
 
 | Part | Where |
 |---|---|
-| Server, pairing, chains, plug-in scan, Places, updates | `bridge/src/core` (shared by every platform) |
-| Mac app (AU, VST3, CLAP; Sparkle updates; scan helper) | `bridge/src/mac` |
-| Windows app (VST3, CLAP; own updater) | `bridge/src/win` |
-| Headless build for tests and CI | `bridge/src/headless` |
+| The real-time core: mixer, player, export, warp streams; thread priorities | `native/rt` |
+| Media: decode, peaks, proxies, FLAC, stretch, beats | `native/media` |
+| MIDI and the sound output | `native/io` |
+| Plug-ins: AU, VST3, CLAP, chains, helpers' shared memory, scans, outboard gear | `native/plugin_host` |
+| What the socket offers: Bridge, the native engine, exports, media store, project folders, uploads, sign-in | `native/services` |
+| The WebSocket server and the block layout | `native/wire` |
+| Files, processes, zip | `native/base` |
+| The C interface for the GPUI app (`include/togeda_engine.h`) | `native/capi` |
+| The plug-in and scan helper processes | `native/helpers` |
+| togeda-render, togeda-picture, togeda-listen, daw-media, daw-bridge-headless | `native/tools` |
+| The old web-view Togeda.app (page server, window, menus), until the GPUI app replaces it | `native/old_app` |
+| Tests and benches (`engine/` for the core's) | `native/tests` |
 
-Plug-in scanning (`core/Scan.cpp`): VST3 bundles with a
+One CMake tree (`native/CMakeLists.txt`): each folder is a library that links only the ones under it, so a tool or
+helper carries only what it uses. The Windows app (WebView2 window, WASAPI output, its updater) waits on the
+`park/windows` branch (Leo 2026-12-01, option 7 of the native map); nothing on main builds it, and the Windows
+notes below describe that branch.
+
+Plug-in scanning (`plugin_host/Scan.cpp`): VST3 bundles with a
 `Contents/Resources/moduleinfo.json` are read from it without loading the
 plug-in. Everything else is opened by helper processes (`--scan <format>
 <list> <out>`), four at a time and 16 files each, at below normal priority.
@@ -71,7 +84,7 @@ chain's latency taken out. Live playback keeps its own chain.
 A plug-in whose process call fails (VST3 `process()` error,
 `CLAP_PROCESS_ERROR` or a CLAP that won't start processing, an AU render
 error such as Apple's out-of-process AU service quitting) is stopped after
-3 failed blocks in a row (`Slot::stopped`, `core/Chain.cpp`): it is never
+3 failed blocks in a row (`Slot::stopped`, `plugin_host/Chain.cpp`): it is never
 called again and passes its latency-delayed dry signal, as bypass does, so
 the track stays aligned. Bridge sends the chain's status again with that
 slot `"stopped"` and why (`error`); the card offers Reload, which sends the
@@ -87,7 +100,7 @@ Printed** and for Commit Track (`commit.ts`): it prints every chain that
 plays, in the engine's render order, feeding each one the input the engine
 makes with the prints so far in it (`_daw_export_input`, the mix before Main
 for Main), then hands the prints to the engine (`_daw_export_print`,
-`daw::Prints` in `engine/src/export.cpp`), which plays them in place of the
+`daw::Prints` in `native/rt/export.cpp`), which plays them in place of the
 chains for every pass. Prints start 2 s before the range so reverbs and
 compressors are already going. `web/scripts/prints-e2e.mjs` checks it all
 with the headless Bridge's test plug-ins (local only: CI's web job has no
@@ -104,7 +117,7 @@ Bridge).
   CPU line updates in place).
 - No pairing in the app's UI (Leo 2026-11-30, B3: browsers never reach the
   app, `PLUGINS_HERE` in web/src/arrange/bridge/name.ts). The panel
-  (core/Panel.cpp) says "Plug-ins ready" with Open Togeda; it shows the code
+  (services/Panel.cpp) says "Plug-ins ready" with Open Togeda; it shows the code
   only while a page waits for one (`tabWaiting`, which skips the window's
   connection `Client::app`): a dev user's page on the local stack, seen in
   the menu bar panel or the Windows tray flyout. Tests pair with
@@ -123,13 +136,13 @@ Bridge).
 
 The Mac app is **Togeda** (Leo 2026-11-08: one app, the window inside Bridge,
 on Apple's web view; Electron was turned down for its LGPL FFmpeg). It opens
-Togeda's web build in a `WKWebView` window (`src/mac/Studio.mm`). On a plain
+Togeda's web build in a `WKWebView` window (`old_app/mac/Studio.mm`). On a plain
 launch or Open in Togeda's project link the window and its page are made at
 once, hidden (`TBStudio prepare`), and shown 0.3 s later as before; at login
 or for other launches nothing is made until it's shown. A newer web build
 that arrives once a page runs waits for the bar's Restart (`webReady`).
 
-- `core/AppServer.cpp` serves `Contents/Resources/web` on
+- `old_app/core/AppServer.cpp` serves `Contents/Resources/web` on
   `http://127.0.0.1:47801` with `web/public/_headers`' isolation headers and
   `_redirects`' pages, GET/HEAD only, Host checked. A loopback address, not a
   custom URL scheme: WebKit gives a custom scheme no `SharedArrayBuffer`. The
@@ -141,18 +154,18 @@ that arrives once a page runs waits for the bar's Restart (`webReady`).
   keeps a browser's (`daw.bridge`), so the page never shows a code.
 - `web/src/app.ts` is the page's side: Google sign-in on the web (`signInOnWeb`: the app
   makes the PKCE verifier, opens Supabase's authorize in the person's browser, studio.togeda.app/signed-in
-  hands the code back as `togeda-bridge://auth`, and the app trades it: core/SignIn.h; the app is the session's
-  only holder and refreshes it on `sessionRefresh`, kept in the Keychain, mac/Keychain.mm, the rest of the app's
-  state in app-state.json, core/AppState.h; each project's docs handed over as working copies in Docs/,
-  core/DocStore.h, docs/dev/doc-store.md; what the page kept in IndexedDB to work offline (presets, settings,
-  voice notes, the outbox, pending uploads: web/src/kept.ts) in Kept/, core/KeptStore.h), links to other
+  hands the code back as `togeda-bridge://auth`, and the app trades it: services/SignIn.h; the app is the session's
+  only holder and refreshes it on `sessionRefresh`, kept in the Keychain, old_app/mac/Keychain.mm, the rest of the app's
+  state in app-state.json, services/AppState.h; each project's docs handed over as working copies in Docs/,
+  services/DocStore.h, docs/dev/doc-store.md; what the page kept in IndexedDB to work offline (presets, settings,
+  voice notes, the outbox, pending uploads: web/src/kept.ts) in Kept/, services/KeptStore.h), links to other
   sites in the browser, the update bar's Restart (Sparkle's install), and the
   page's flush before the window closes or the app quits. Shared links use
   `WEB_ORIGIN` (studio.togeda.app), never the local address.
 - The services allow the origin (`ORIGINS` in deploy-staging.yml); Supabase
   must list `togeda://auth` under Authentication → URL Configuration →
   Redirect URLs.
-- Songs in a folder (`core/SongFolders.h`, rec 3): the window's page
+- Songs in a folder (`services/SongFolders.h`, rec 3): the window's page
   (`web/src/arrange/songFolder.ts`) sends `songOpen` (project id and name;
   answers the folder and the hashes already in Audio Files), `songWrite`
   (the song file or one sound, base64 pieces of at most 4 MB in order, the
@@ -189,12 +202,12 @@ that arrives once a page runs waits for the bar's Restart (`webReady`).
   `songQuick` makes a sound's opus-v1 once (kept in `quick/` in Bridge's data
   folder) for the window to send before the originals. The window claims each
   original (`POST /v1/blobs/check`) and hands the claim over with
-  `songUpload`; `core/Uploads.h` sends it from Audio Files (hashed again
+  `songUpload`; `services/Uploads.h` sends it from Audio Files (hashed again
   first) to Togeda's own edge and api only (`kUploadHosts`;
   `DAW_BRIDGE_UPLOAD_HOSTS` adds a local stack's), one at a time, in parts
   above 16 MB, with only the upload token
   (the edge, and the api's complete with `X-Upload-Token`), through
-  NSURLSession on a Mac (`mac/Http.mm`, nothing in Low Data Mode) and plain
+  NSURLSession on a Mac (`services/Http.mm`, nothing in Low Data Mode) and plain
   HTTP in the headless build. The queue is `uploads.json` in the data folder
   (a multipart upload's parts too), so it goes on after a restart; network
   failures try again up to 5 minutes apart; a refused token is `failed` and
@@ -256,7 +269,7 @@ that arrives once a page runs waits for the bar's Restart (`webReady`).
   `POST /v1/presets` with `id`). Presets, their bodies and settings are kept
   per account in `web/src/kept.ts` for loading offline.
   `web/scripts/offline-history-e2e.mjs` (local-tests).
-- Newer Togeda without an app release (`src/mac/WebUpdate.mm`): every web
+- Newer Togeda without an app release (`old_app/mac/WebUpdate.mm`): every web
   build writes `/app-files.json` (every file with size and SHA-256, the build
   time; `web/vite.config.ts`). While online the app checks
   studio.togeda.app's a little after start, every hour and when the window
@@ -275,7 +288,7 @@ that arrives once a page runs waits for the bar's Restart (`webReady`).
 ```sh
 # The Mac app with the window: web build first (engine from staging)
 (cd web && npx vite build --mode staging)
-cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DDAW_BRIDGE_WEB_DIR=$PWD/web/dist"
+cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DDAW_BRIDGE_WEB_DIR=$PWD/web/dist"
 cmake --build build --target DawBridge && open build/Togeda.app
 ```
 
@@ -289,9 +302,9 @@ the Mac window's twin:
   one file (`core/WebPack.h`: "TGWP1\0", then u32 path length, path, u64
   size, bytes) that CMake puts in Togeda.exe as RCDATA 2 when
   `-DDAW_BRIDGE_WEB_DIR` is set. First start unpacks it into
-  `<data>/Web/app-<build>/`; `core/WebUpdate.h` downloads newer builds from
-  studio.togeda.app (app-files.json, SHA-256 each) as `mac/WebUpdate.mm`
-  does. AppServer (`core/AppServer.cpp`, Winsock and POSIX) serves it on
+  `<data>/Web/app-<build>/`; `old_app/core/WebUpdate.h` downloads newer builds from
+  studio.togeda.app (app-files.json, SHA-256 each) as `old_app/mac/WebUpdate.mm`
+  does. AppServer (`old_app/core/AppServer.cpp`, Winsock and POSIX) serves it on
   127.0.0.1:47801. `DAW_BRIDGE_WEB_DIR` at run time serves a local web/dist.
 - **WebView2.** The SDK nupkg (BSD-3) comes through FetchContent and its
   loader is linked statically, so Togeda.exe stays one file; the runtime
@@ -344,7 +357,7 @@ the Mac window's twin:
 ## The window's media (no WebAssembly)
 
 Leo 2026-11-30, "so can all be native instead and remove webassembly?", picks 1 and 2. In the Togeda window on a
-Mac the page's media worker and `media.wasm` are not loaded: `core/MediaStore.h` does what
+Mac the page's media worker and `media.wasm` are not loaded: `services/MediaStore.h` does what
 `web/src/media/worker.ts` did, with the same engine media code built natively (decode, resample, peaks, SHA-256,
 FLAC, Opus quick copies, warp renders, calibration). The layout is the worker's, under `<data>/Media`:
 `originals/<sha256>`, `cache/<sha256>.json` (Meta), `.peaks-v1`, `@<rate>.f32`, `@<rate>.pxy`. Every window on the
@@ -367,7 +380,7 @@ Mac shares it; a file the store hasn't got is first taken from the project's Aud
   (`MediaStore::quickCopy`, a WAV made over the decoded Opus copy), so a file still arriving plays. Demo `gen:`
   stems are synthesized by the page and handed to the app once; the song names them by their real hash
   (`Media.nativeHash`).
-- **Test:** `bridge/tests/media-e2e.mjs` (daw-bridge-headless with a window origin).
+- **Test:** `native/tests/media-e2e.mjs` (daw-bridge-headless with a window origin).
 - The engine and media Wasm are removed everywhere (Leo 2026-11-30, "delete it, don't care now about Windows"): browsers load no engine, and the Windows window has no engine or media until it gets a native one (W3 and later).
 
 ## The native engine (Mac)
@@ -376,11 +389,11 @@ The Togeda window's engine (Leo 2026-11-08 "do 6"; always on since B1, Leo
 2026-11-30: no Playback Engine switch; with Leo's "remove webassembly" no window
 or browser loads the engine Wasm, see [The window's media](#the-windows-media-no-webassembly)).
 If Native can't start, the window says why and plays nothing. Native plays the song in the app's process with the same
-C++ engine the page once ran as Wasm (`engine/`, `daw::Player`, built natively with
+C++ engine the page once ran as Wasm (`native/rt`, `daw::Player`, built natively with
 `-ffp-contract=off` as for the engine tests), through Apple's default output
 unit at 48 kHz float (Core Audio converts to the device's rate):
 
-- `core/NativeEngine.h`: takes the page's ESN1 snapshot (as
+- `services/NativeEngine.h`: takes the page's ESN1 snapshot (as
   `daw_project_load` does, read once per `setSong`; each publish copies it)
   and `[engine source id, sha256]` pairs; three loader threads (`kLoaders`)
   decode files side by side from the song's Audio Files
@@ -388,9 +401,9 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   whole in memory) and a publisher thread publishes a new snapshot with what
   arrived, at most every 50 ms (`kPublishGap`). A file's place on disk is
   looked up once (not on every edit); a missing one again at Play. Snapshot
-  hand-over and transport as in `engine/src/arrange_main.cpp`. A file that
+  hand-over and transport as in `native/rt/arrange_main.cpp`. A file that
   isn't in the folder plays silent and is reported once; Play looks again.
-- `core/NativeOut.h`: the Mac output, or a real-time null clock
+- `io/NativeOut.h`: the Mac output, or a real-time null clock
   (`DAW_BRIDGE_NATIVE_OUT=null`, and always in the headless build) for tests.
 - Messages (only from the window's own connection): `nativeOn {project, buffer}`,
   `nativeBuffer {frames}` (answered by `nativeOut {out}`), `nativeOff`, `nativeSong {snap, sources}`, `nativePlay {from}`,
@@ -485,7 +498,7 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   and `setState` answers `stateSet {ok, latency}` (one handler, for live edits,
   surfing's steps and Back, and the sound map's kept chains). On a Mac,
   `library {product}` lists a Spectrasonics library's patches from its own
-  files (`core/Library.h`, `[folder, name]`, read once on a thread) and
+  files (`services/Library.h`, `[folder, name]`, read once on a thread) and
   `libraryPatch {track, key, product, folder, name}` puts one into part 1 of
   the playing Audio Unit's settings (data0 of its property list); the hello's
   `can` lists `library`. No sound map is read. Tests: `library-test`,
@@ -607,7 +620,7 @@ for its two GCC builtins), plays through WASAPI
 - **Priority.** `AudioHelper` threads (the chain link, warp workers) join
   MMCSS "Pro Audio" at time-critical priority; chain threads already did
   (`Realtime.cpp`). There's no workgroup on Windows.
-- **Files.** `openFile`, `seekFile`, `tellFile` (`core/Util.h`): UTF-16 names
+- **Files.** `openFile`, `seekFile`, `tellFile` (`base/Util.h`): UTF-16 names
   and 64-bit seeks, since Windows' `long` is 32 bits and a decoded hour of
   stereo passes 2 GB.
 - **Tests.** `native-engine-test` and `remote-host-test` run on the Windows
@@ -618,7 +631,7 @@ for its two GCC builtins), plays through WASAPI
 
 ### CPU priority in Native (Leo 2026-11-08, "priority cpu thing must be best")
 
-Sound gets the CPU before anything else (`core/AudioPriority.h`):
+Sound gets the CPU before anything else (`rt/AudioPriority.h`):
 
 - The output's I/O thread is Core Audio's own, in the device's audio
   workgroup. `NativeOut` publishes that workgroup
@@ -652,13 +665,13 @@ Sound gets the CPU before anything else (`core/AudioPriority.h`):
 ### Plug-ins in their own process (Leo 2026-11-08, redesign rec 8)
 
 With the Togeda window, the native engine and the plug-ins in one app, a
-plug-in that crashes must not take the song with it. `core/RemoteHost.h`
+plug-in that crashes must not take the song with it. `plugin_host/RemoteHost.h`
 wraps each format's Host: listing and scanning stay as they were, but
 `create()` makes the plug-in in a helper process and hands the chain a
 `RemotePlugin` that stands in for it.
 
 - Helpers: on a Mac, `Contents/Helpers/Togeda Plug-ins.app`
-  (`src/mac/PluginHelper.mm`, an agent app: no Dock icon, but its plug-in
+  (`helpers/PluginHelper.mm`, an agent app: no Dock icon, but its plug-in
   windows open, take the keyboard and follow Keep plug-in windows in front,
   the `front` setting from `setPluginHelperSetting`). It's a second helper
   because the scan helper is background-only and can't show windows. The
@@ -682,7 +695,7 @@ wraps each format's Host: listing and scanning stay as they were, but
 - Audio: one shared-memory block per instance (both channels, the block's
   time, the result). The chain thread writes the input, bumps a counter and
   wakes the helper's thread for that instance (real time, `RealtimeThread`),
-  which processes in place and bumps the answer (`core/ShmWait.h`: a shared
+  which processes in place and bumps the answer (`rt/ShmWait.h`: a shared
   futex on Linux, `__ulock_wait`/`__ulock_wake` on macOS; one syscall each
   way). Everything else (parameters, state, presets, latency, editors) is
   JSON over a socket pair (fd 3 in the helper). Windows has no waiting on a
@@ -715,7 +728,7 @@ wraps each format's Host: listing and scanning stay as they were, but
 
 In the Togeda window, Export's mix and stems (Mac and Windows) and To Share
 (Mac) are made in the app's process and written straight into the project's
-Bounced Files (`core/NativeExport.h`, `core/ShareVideo.h`;
+Bounced Files (`services/NativeExport.h`, `services/ShareVideo.h`;
 web/src/arrange/nativeExport.ts). The page still decides everything as for
 its own export: the ESN1 snapshot of `prepareExport` (mode 1), the passes and
 file names, Turn Down, the BWF stamp. It loads each plug-in chain's print
@@ -745,12 +758,12 @@ the page waits out the request's time (`web/scripts/bridge-replies-test.mjs`).
   stems; `exportReveal {token, folder?}` shows a file (or its folder) in the
   Finder or File Explorer. Tokens read back with `openRead` (Add Mix to
   Project Audio).
-- M4A of the mix (`exportM4a`): Apple's AAC at 256 kbps (`mac/M4a.cpp`).
+- M4A of the mix (`exportM4a`): Apple's AAC at 256 kbps (`services/M4a.cpp`).
 - To Share (`exportVideo`, `video {picture, name, first, count, fps, w, h,
   bitrate, tc {start, df, top, size}}`): only when the original is in the
   folder's Picture (its `songPicture` token, same size as the linked file).
   The mix is made as 32-bit float into `export-tmp/` in the data folder, then
-  `mac/ShareVideo.mm` decodes the picture with AVAssetReader, scales each
+  `services/ShareVideo.mm` decodes the picture with AVAssetReader, scales each
   frame and draws the burn-in with Core Graphics and Core Text, and writes
   H.264 (the Mac's encoder, keyframes every 2 s) and AAC 256 kbps with
   AVAssetWriter, following the page's worker (video-worker.ts `share`) frame
@@ -803,8 +816,8 @@ the page waits out the request's time (`web/scripts/bridge-replies-test.mjs`).
 ### Picture reading (rec 6)
 
 `pictureRead {project, picture (songPicture's token), read: cuts | prints |
-sound, from?, to?, name?}` (`pictureRead`; `core/PictureRead.h`,
-`mac/ReadPicture.mm`): AVAssetReader decodes the frames (asked at 256×144,
+sound, from?, to?, name?}` (`pictureRead`; `services/PictureRead.h`,
+`services/ReadPicture.mm`): AVAssetReader decodes the frames (asked at 256×144,
 each frame's 32×18 cell means) and the first sound track (float, its own
 rate and channels, at most 8), at play times. `scanPicture` finds cuts and
 fingerprints exactly as video-worker.ts `cuts` and `printer` (and
@@ -838,7 +851,7 @@ page checks and a fallback to the page's own way:
   `exportDone` has the loudness and no files. Before it, the window's
   Measure Loudness wrote a mix into Bounced Files.
 - **Analysis** (11): `analyze {project, hash, what: beats | hits | levels,
-  ch?}` (`analyze`; core/Analyze.h) decodes the file from Audio Files and runs
+  ch?}` (`analyze`; services/Analyze.h) decodes the file from Audio Files and runs
   findBeats / findHits (all cores but one, `setParallelFor`) or the 128-frame
   levels → `analyzed {frames, at?, bpm?, downbeat?, confidence?, levels?
   (base64 float32)}`. warp.ts `inApp` (beats, hits: Auto-Warp, At
@@ -858,7 +871,7 @@ page checks and a fallback to the page's own way:
   {token, name, size}` (offer kind `linked`, read with openRead). aaf/apply.ts
   `linked`.
 - **Apple's decoders** (9): `audioConvert {project, job, name, offset, size,
-  data}` (`audioConvert`, Mac: `Platform::decodeAudio` = mac/AppAudio.mm
+  data}` (`audioConvert`, Mac: `Platform::decodeAudio` = io/AppAudio.mm
   `macDecodeAudio`, ExtAudioFile) takes a file the page's decoder refused
   ("unsupported format": M4A, AAC, ALAC, CAF…) in 4 MB pieces into
   `export-tmp/convert<job>`, decodes it at its own rate and answers with a
@@ -885,7 +898,7 @@ page checks and a fallback to the page's own way:
   doesn't hold (checked by SHA-256 when the file changed since the app last
   wrote it). The page sends those, song.loro and comments.loro as `songWrite`
   kind `part`, then `songAssemble {project, name, comments, plugins}` →
-  `songWritten`. core/Zip.h writes the same stored ZIP as zipwrite.ts, taking
+  `songWritten`. base/Zip.h writes the same stored ZIP as zipwrite.ts, taking
   kept plug-in entries from the old file without reading them into the page.
   Both answer "song-changed" when the file changed outside, as `songWrite`.
   The zip is written on the songs' worker thread (`SongWorker`, in order,
@@ -895,7 +908,7 @@ page checks and a fallback to the page's own way:
   it's done, and an assembly whose song file changed outside meanwhile is
   dropped with "song-changed".
 - **Microphone in Native** (18): `setMic` gives the Bridge a HardwareHub on
-  the Mac's default input (mac/HardwareMac.cpp `CoreAudioMic`, inputs only,
+  the Mac's default input (plugin_host/HardwareMac.cpp `CoreAudioMic`, inputs only,
   its own `hardware.json` in the data folder's `mic/`; headless
   `DAW_BRIDGE_MIC=hw` uses the loop hub). `nativeRec {mic: true}` records
   it as `in` -1 (`nativeMic`); the page keeps one channel. `nativeMicCalibrate`
@@ -960,12 +973,12 @@ under the file, which each zone's gain gives back (`KIT_GAIN_DB`).
 ## Outboard gear (Leo 2026-11-09, "do 1-3" on the external hardware page)
 
 Hardware Insert and Hardware Instrument are plug-ins of the built-in format
-"Hardware" (`src/core/Hardware.h`), made in the app's own process (never in
+"Hardware" (`plugin_host/Hardware.h`), made in the app's own process (never in
 Togeda Plug-ins), so cards, presets, Commit Track, Render with Plug-in and
 exports go through them as through any plug-in.
 
 - `HardwareHub` opens the audio interface (`AudioDuplex`: one Core Audio
-  IOProc on the device at 48 kHz, `src/mac/HardwareMac.cpp`) while any
+  IOProc on the device at 48 kHz, `plugin_host/HardwareMac.cpp`) while any
   hardware plug-in exists, and keeps 1.37 s of every channel each way by io
   frame. The interface picked is saved in `hardware.json` with this Mac's id.
 - R, the round trip, is Delay (measured by Ping, or typed), or while Delay
@@ -1039,37 +1052,36 @@ exports go through them as through any plug-in.
 
 ```sh
 # Headless, any platform (Linux has the built-in test plug-ins only)
-cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target daw-bridge-headless
-node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless test
+node native/tests/bridge-e2e.mjs build/daw-bridge-headless test
 
 # Mac app, universal, macOS 12 and later
-cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
 cmake --build build
 
-# Windows app, x64, with the Togeda window's web build inside
-cmake -S bridge -B build -A x64 "-DDAW_BRIDGE_WEB_DIR=C:/path/to/web/dist" && cmake --build build --config Release
+# Only the engine libraries, their tests and daw-media (media-jobs' image, CI's engine job)
+cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTOGEDA_ENGINE_ONLY=ON
 ```
 
 `-DDAW_BRIDGE_VST3=OFF` and `-DDAW_BRIDGE_CLAP=OFF` skip the VST3 SDK and
 CLAP for a quicker build.
 
 The headless build reads its settings from the environment (see the top of
-`bridge/src/headless/main.cpp`): `DAW_BRIDGE_CODE` fixes the pairing code,
+`native/tools/daw-bridge-headless.cpp`): `DAW_BRIDGE_CODE` fixes the pairing code,
 `DAW_BRIDGE_FORMATS` picks `au`, `vst3`, `clap` or `test`, `DAW_BRIDGE_PORT`,
 `DAW_BRIDGE_DATA`, `DAW_BRIDGE_ORIGINS`, `DAW_BRIDGE_PICK` and the plug-in
 paths.
 
 ## CI and releases
 
-The `Bridge` workflow runs on pull requests that change `bridge/` and are
+The `Bridge` workflow runs on pull requests that change `native/` and are
 ready (not drafts): the Linux job (end-to-end test with the VST3 SDK's sample
 delay and our test CLAP). Nothing runs on a push to `main`. A release is a
-manual run on `main` (Actions › Bridge › Run workflow): the macOS and Windows
-jobs, then the publish job (Leo 2026-11-29: macOS minutes count 10x, and a
-build on every merge was most of the repo's Actions use). A manual run with **windows_only** builds and checks just the Windows app
-(its window's screenshot is in the `Togeda-windows-screens` artifact):
+manual run on `main` (Actions › Bridge › Run workflow): the macOS
+job, then the publish job (Leo 2026-11-29: macOS minutes count 10x, and a
+build on every merge was most of the repo's Actions use). The publish job keeps the last published Windows build and feed on the site:
 
 - **Mac:** signed with Developer ID, notarized and stapled when the secrets
   `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID` and

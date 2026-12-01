@@ -2,9 +2,9 @@
 
 | Workflow | Runs | Does |
 |---|---|---|
-| `CI` | Every push and pull request, except changes to `bridge/` or Markdown only. Each job runs only when its part changed (the `changes` job; a manual run runs all) | Engine native tests (from the cache while `engine/` is unchanged); Rust fmt, clippy and tests; web and edge builds; the web scripts' data tests (plug-in slots, Session View, launching, tempo guesses, warp markers, project folders); the whole-stack smoke test (smoke, two-browser sync, audio pipeline) |
+| `CI` | Every push and pull request, except changes only to the app's C++ services in `native/` or to Markdown. Each job runs only when its part changed (the `changes` job; a manual run runs all) | Engine native tests (from the cache while `engine/` is unchanged); Rust fmt, clippy and tests; web and edge builds; the web scripts' data tests (plug-in slots, Session View, launching, tempo guesses, warp markers, project folders); the whole-stack smoke test (smoke, two-browser sync, audio pipeline) |
 | `Deploy staging` | After CI passes on `main` | Services to Railway, the web app to Cloudflare Pages , the media edge worker, then a smoke test against the live app. See [deploy/STAGING.md](../../deploy/STAGING.md) |
-| `Bridge` | Changes to `bridge/` | Builds, tests and publishes the Togeda app. See [bridge.md](bridge.md) |
+| `Bridge` | Changes to `native/` | Builds, tests and publishes the Togeda app. See [bridge.md](bridge.md) |
 | `Docs site` | Changes to `docs/guide/` or `docs/site/` on `main` | Builds the user guide and publishes it to the Pages project `togeda-site` |
 
 UI and screenshot checks (`pnpm ui:check`, `scripts/menus-e2e.mjs`) run on

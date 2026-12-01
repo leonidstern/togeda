@@ -1,6 +1,6 @@
 // The Togeda app's Mac shell (Leo 2026-12-01: GPUI for the editor, Swift/AppKit only for the thin Mac shell; "rewrite"
 // the app's Obj-C shell code in Swift). GPUI owns NSApplication and its delegate; this adds what GPUI doesn't do,
-// behind @_cdecl functions that src/mac.rs calls. Ports of bridge/src/mac/App.mm's app delegate parts and
+// behind @_cdecl functions that src/mac.rs calls. Ports of native/old_app/mac/App.mm's app delegate parts and
 // AppBasics.mm. Every function here runs on the main thread.
 import AppKit
 import Foundation

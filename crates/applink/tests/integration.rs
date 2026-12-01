@@ -16,7 +16,7 @@ use togeda_applink::link::FILE_NAME;
 use togeda_applink::msg::ServerMsg;
 use togeda_applink::{AppLink, Client, Media};
 
-const SNAPSHOT: &[u8] = include_bytes!("../../../engine/tests/snapshot_v1.bin");
+const SNAPSHOT: &[u8] = include_bytes!("../../../native/tests/engine/snapshot_v1.bin");
 const RATE: u32 = 48000;
 
 struct Headless {

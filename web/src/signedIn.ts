@@ -1,5 +1,5 @@
 // Where sign-in on the web lands for the Togeda app on a Mac (Leo 2026-12-01, "move sign in to the web only"):
-// the app opened Google's sign-in in this browser (bridge/src/mac/Studio.mm signInWith); Supabase sends the person
+// the app opened Google's sign-in in this browser (native/old_app/mac/Studio.mm signInWith); Supabase sends the person
 // here with a one-time code, and this page hands it to the app (togeda-bridge://auth). Only the app holds the
 // verifier the code needs, so the code is worth nothing to anyone else. Nothing is signed in in this browser.
 import "./theme.css";

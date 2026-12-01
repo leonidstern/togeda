@@ -24,7 +24,8 @@ pub(super) fn fetch_samples(l: &Arc<Live>, data: &Data, want: Vec<(String, u64)>
     }
 }
 
-pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bool, peaks: Arc<Mutex<HashMap<String, Peaks>>>) -> Data {
+/// `takes`: the tracks whose take lanes show (per person).
+pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bool, peaks: Arc<Mutex<HashMap<String, Peaks>>>, takes: &HashSet<String>) -> Data {
     let max_len = project
         .tracks
         .iter()
@@ -35,7 +36,14 @@ pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bo
         .iter()
         .flat_map(|t| t.clips.iter().map(|c| c.start_beats + c.len_beats))
         .fold(16.0, f64::max);
-    Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats, heads: Mutex::new(HashMap::new()) }
+    let rows = Arc::new(rows_of(&project, takes));
+    Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats, heads: Mutex::new(HashMap::new()), rows }
+}
+
+/// The rows of `project` with the take lanes of the tracks in `takes` showing.
+pub(super) fn rows_of(project: &Project, takes: &HashSet<String>) -> crate::rows::Rows {
+    let lanes = project.tracks.iter().map(|t| if takes.contains(&t.id) { t.lanes.len() } else { 0 });
+    crate::rows::Rows::new(TRACK_H, crate::rows::LANE_H, lanes)
 }
 
 /// The project the window shows: a made-up one, or a real one through the full reader. `opened` is kept for the app.
@@ -62,7 +70,7 @@ pub(super) fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, 
                 }
             }
         }
-        return Ok((data_of(project, HashMap::new(), true, Arc::new(Mutex::new(peaks))), None, t_open, t0.elapsed() - t_open));
+        return Ok((data_of(project, HashMap::new(), true, Arc::new(Mutex::new(peaks)), &HashSet::new()), None, t_open, t0.elapsed() - t_open));
     }
     let p = Path::new(spec);
     let opened = session::open(p)?;
@@ -80,7 +88,7 @@ pub(super) fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, 
             }
         }
     }
-    let data = data_of(opened.tl.clone(), opened.offsets.clone(), false, Arc::new(Mutex::new(peaks)));
+    let data = data_of(opened.tl.clone(), opened.offsets.clone(), false, Arc::new(Mutex::new(peaks)), &HashSet::new());
     Ok((data, Some(opened), t_open, t0.elapsed() - t_open))
 }
 
@@ -91,7 +99,7 @@ pub(super) fn start_app(opened: Opened, data: Arc<Data>, shared: Arc<Shared>, ap
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
         rt.block_on(async move {
-            match session::connect(&opened, &app_data, 256).await {
+            match session::connect(&opened, &app_data, crate::audio::saved_buffer()).await {
                 Ok(live) => {
                     let msg = format!("Connected: {} sounds, snapshot {} bytes", live.imported, live.snapshot_bytes);
                     *data.peaks.lock().unwrap() = live.peaks.clone();

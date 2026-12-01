@@ -24,7 +24,7 @@ import { dbToGain, Engine } from "../../src/arrange/engine";
 import { bextChunk } from "../../src/arrange/bwf";
 import { canHold, fxAutomation, fxTarget, isHeld, lanePts, parseFxTarget, toggleHold } from "../../src/arrange/automation";
 import { ringOut } from "../../src/arrange/ringout";
-import { connect as bridgeConnect } from "../../../bridge/tests/ws.mjs";
+import { connect as bridgeConnect } from "../../../native/tests/ws.mjs";
 import { pairedHost, printChain } from "./printChain.mjs";
 import { SnapshotWriter } from "../../src/arrange/snapshot";
 import { framesToTc, nearestRate } from "../../src/arrange/timecode";
@@ -143,7 +143,7 @@ let altWanted: string | null = null;
 
 // ---------- The open window (Leo 2026-11-28, "do recs" 2 and 3 on syncing headless with the app) ----------
 // While the Togeda window has a project open, its folder has a heartbeat (.togeda-window: the app's process and
-// the time, renewed every second; bridge/src/core/SongFolders.h). Then `togeda` asks the window through
+// the time, renewed every second; native/services/SongFolders.h). Then `togeda` asks the window through
 // .togeda-inbox/: "<id>.flush" before reading (the window writes the song now, unsaved edits and plug-in settings
 // included) and "<id>.togeda" instead of writing the song file (the window brings the edits in and writes it, so
 // it stays the file's one writer). The window answers "<id>.done". TOGEDA_NO_WINDOW=1 skips it (tests).
@@ -335,7 +335,7 @@ function floatWav(chs: Float32Array[], chunk: Uint8Array): Buffer {
 const fadesOf = (c: Clip, frames: number | undefined): Fades =>
   c.fades ?? [c.span.o > 0 ? DEFAULT_FADE_FRAMES : 0, frames !== undefined && c.span.o + c.span.n < frames ? DEFAULT_FADE_FRAMES : 0, "lin", "lin"];
 
-/** A tool built from bridge/: build-bridge/ on a Mac (docs/dev/agents.md), build/ as CI and Linux build it; .exe on Windows (Release/ with Visual Studio). */
+/** A tool built from native/: build-bridge/ on a Mac (docs/dev/agents.md), build/ as CI and Linux build it; .exe on Windows (Release/ with Visual Studio). */
 const exeName = (name: string) => (process.platform === "win32" ? `${name}.exe` : name);
 // In the package each platform has its tools in bin/<platform>: darwin (universal), linux-x64, linux-arm64.
 // In the package the native tools come in a package per platform (as esbuild's, Leo "go"): npm installs only the
@@ -353,7 +353,7 @@ const builtTool = (name: string) => {
   return found;
 };
 
-/** togeda-render (bridge/src/tools): bounce, and the format of files that aren't plain WAV. */
+/** togeda-render (native/tools): bounce, and the format of files that aren't plain WAV. */
 function renderBin(): string {
   const bin = process.env.TOGEDA_RENDER ?? builtTool("togeda-render") ?? join(ROOT, "build-bridge", exeName("togeda-render"));
   if (!existsSync(bin)) throw new Error(`no togeda-render at ${bin}: cmake --build build-bridge --target togeda-render (docs/dev/agents.md)`);
@@ -1262,7 +1262,7 @@ async function listenText(path: string, every: number, asJson: boolean, stock = 
 
 const LINK = /^https?:\/\//i;
 /**
- * A link played silently (taste 1b): togeda-listen (bridge/src/tools/togeda-listen.mm,
+ * A link played silently (taste 1b): togeda-listen (native/tools/togeda-listen.mm,
  * Mac) opens it in a hidden WKWebView and takes only that web view's sound through a muted Core Audio process tap
  * (macOS 14.2+; nothing reaches the speakers), at 1x, into a temp file read here
  * and deleted at once. TOGEDA_LISTEN_OFF=1 turns it off (tests).

@@ -48,7 +48,7 @@ fn extra_of(d: &V, keys: &[&str], prefixes: &[&str]) -> Extra {
 
 // ---------- Plug-ins ----------
 
-fn read_fx(d: &V) -> Vec<FxSlot> {
+pub(crate) fn read_fx(d: &V) -> Vec<FxSlot> {
     let mut out: Vec<FxSlot> = vec![];
     for k in mkeys(d) {
         let Some(key) = k.strip_prefix("fx:") else { continue };
@@ -802,10 +802,21 @@ pub fn read_song_with(inp: Inputs, mut inc: Option<(&mut ReadCache, Dirty)>) -> 
         Some((c, d)) => {
             let key = CtxKey { rate, bpm, sig, shifts: shift_out.clone(), video: video.clone(), guide: guide.clone(), points: ctx.tempo.points.clone(), sigs: ctx.tempo.sigs.clone() };
             let same = c.key.as_ref() == Some(&key);
+            // Only the tempo map changed: of what a clip's read gives, only its end depends on it.
+            let retimed = !same && c.key.as_ref().is_some_and(|k| k.rate == key.rate && k.shifts == key.shifts && k.video == key.video && k.guide == key.guide);
             c.key = Some(key);
             let handle = doc.get_map("clips");
             if let Some(V::Map(m)) = roots.get("clips") {
                 c.clips = m.iter().map(|(id, v)| (id.clone(), keep(id, v.clone(), &ctx))).collect();
+            } else if retimed {
+                for k in c.clips.values_mut() {
+                    let Kept::Clip(x) = k else { continue };
+                    let end = x.span.s + ctx.src_to_ticks(&x.warp, x.wb, &x.wm, Some(&x.span), x.span.n, x.span.o);
+                    if end != x.end_tick { Arc::make_mut(x).end_tick = end; }
+                }
+                for id in &d.clips {
+                    match handle.get(id) { Some(x) => { c.clips.insert(id.clone(), keep(id, x.get_deep_value(), &ctx)); } None => { c.clips.remove(id); } }
+                }
             } else if !same {
                 // What every clip is read against changed: all of them again.
                 c.clips = match handle.get_deep_value() { V::Map(m) => m.iter().map(|(id, v)| (id.clone(), keep(id, v.clone(), &ctx))).collect(), _ => HashMap::new() };

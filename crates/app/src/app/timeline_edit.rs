@@ -3,7 +3,7 @@
 //! selected with it), a click there leaves the insert line, Shift extends either. Cut, Copy, Paste, Duplicate, Nudge,
 //! Delete Time and Insert Silence act on them (crate::ranges does the edits). Play starts at the selected
 //! time, else the insert line, else the playhead, until the playhead is moved by hand (Leo 2026-11-03, picks 1 and 2).
-use super::{Timeline, RULER_H, TRACK_H};
+use super::{Timeline, RULER_H};
 use gpui::{Context, Entity};
 use crate::edit;
 use crate::panels::Doc;
@@ -18,13 +18,13 @@ impl Timeline {
     pub(crate) fn rows(&self) -> Vec<String> { self.data.project.tracks.iter().map(|t| t.id.clone()).collect() }
     fn beat_at(&self, x: f32) -> f64 { self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb }
     fn row_at(&self, y: f32) -> usize {
-        let r = ((y - RULER_H + self.view.y_px) / TRACK_H).floor().max(0.0) as usize;
+        let r = self.data.rows.track_at((y - RULER_H + self.view.y_px).max(0.0)).unwrap_or(0);
         r.min(self.data.project.tracks.len().saturating_sub(1))
     }
     fn snap_beat(&self, b: f64, free: bool) -> f64 { if free { b.max(0.0) } else { edit::snap(b.max(0.0), edit::grid_step(self.view.ppb)) } }
     pub(crate) fn range(&self, cx: &gpui::App) -> Option<TimeRange> { self.doc.as_ref()?.read(cx).range.clone() }
     pub(crate) fn insert(&self, cx: &gpui::App) -> Option<Insert> { self.doc.as_ref()?.read(cx).insert.clone() }
-    fn set_marks(&mut self, r: Option<TimeRange>, i: Option<Insert>, cx: &mut Context<Self>) {
+    pub(crate) fn set_marks(&mut self, r: Option<TimeRange>, i: Option<Insert>, cx: &mut Context<Self>) {
         if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| { d.set_range(r, cx); d.set_insert(i, cx); }); }
     }
 
@@ -66,7 +66,8 @@ impl Timeline {
         let b = self.snap_beat(self.beat_at(x), d.free);
         let r = TimeRange { s: d.beat0.min(b) * PPQ, e: d.beat0.max(b) * PPQ, tracks: ranges::tracks_between(&rows, d.row0, self.row_at(y)) };
         let Some(doc) = self.doc.clone() else { return };
-        let picked = ranges::clips_in(&doc.read(cx).song, &r);
+        // Straight down without a grid step: no time yet, so no clips either (Delete would take them whole).
+        let picked = if r.e > r.s { ranges::clips_in(&doc.read(cx).song, &r) } else { vec![] };
         self.sel.replace(picked);
         self.share_sel(cx);
         self.play_from = Some(r.s / PPQ);
@@ -85,6 +86,8 @@ impl Timeline {
 
     /// Esc: no clips, no selected time, no insert line.
     pub(crate) fn deselect(&mut self, cx: &mut Context<Self>) {
+        if self.ctx_menu.take().is_some() { cx.notify(); return; } // Esc closes an open menu first
+        self.range_drag = None; // a drag held through Esc doesn't bring the range back
         self.sel.clear();
         self.share_sel(cx);
         self.play_from = None;
@@ -97,8 +100,8 @@ impl Timeline {
         self.set_marks(None, None, cx);
     }
 
-    fn status(&self, s: impl Into<String>) { *self.shared.status.lock().unwrap() = s.into(); }
-    fn write<R>(&self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut project::edit::Editor) -> R) -> Option<R> {
+    pub(crate) fn status(&self, s: impl Into<String>) { *self.shared.status.lock().unwrap() = s.into(); }
+    pub(crate) fn write<R>(&self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut project::edit::Editor) -> R) -> Option<R> {
         let doc: Entity<Doc> = self.doc.clone()?;
         Some(doc.update(cx, |d, cx| d.write(name, cx, f)))
     }
@@ -124,22 +127,22 @@ impl Timeline {
     }
     /// Where Paste goes: a range's start on its first track, else the insert line, else the playhead on the
     /// selected track (the page's Cmd+V rule).
-    fn paste_at(&self, cx: &gpui::App) -> (f64, usize) {
+    /// None when the selected time's track is gone (deleted since): nothing is pasted, never onto another row.
+    fn paste_at(&self, cx: &gpui::App) -> Option<(f64, usize)> {
         let rows = self.rows();
         if let Some(r) = self.range(cx) {
-            let row = r.tracks.first().and_then(|t| rows.iter().position(|x| x == t)).unwrap_or(0);
-            return (r.s, row);
+            return r.tracks.first().and_then(|t| rows.iter().position(|x| x == t)).map(|row| (r.s, row));
         }
         if let Some(i) = self.insert(cx) {
-            if let Some(r) = rows.iter().position(|t| *t == i.track) { return (i.tick, r); }
+            if let Some(r) = rows.iter().position(|t| *t == i.track) { return Some((i.tick, r)); }
         }
         let sel = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone());
         let row = sel.and_then(|s| rows.iter().position(|t| *t == s)).unwrap_or(0);
-        (self.position() * PPQ, row)
+        Some((self.position() * PPQ, row))
     }
     pub(crate) fn paste(&mut self, cx: &mut Context<Self>) {
         if self.clipboard.is_empty() { return self.status("Paste: copy clips or time first"); }
-        let (tick, row) = self.paste_at(cx);
+        let Some((tick, row)) = self.paste_at(cx) else { return self.status("Paste: the selected time's track was removed") };
         let (cb, rows) = (self.clipboard.clone(), self.rows());
         if let Some(made) = self.write("Paste", cx, |e| cb.paste(e, &rows, tick, row)) {
             self.sel.replace(made);
@@ -149,7 +152,10 @@ impl Timeline {
     pub(crate) fn duplicate(&mut self, cx: &mut Context<Self>) {
         let rows = self.rows();
         if let Some(r) = self.range(cx) {
-            if let Some(next) = self.write("Duplicate", cx, |e| ranges::duplicate_range(e, &rows, &r)).flatten() {
+            if let Some((next, made)) = self.write("Duplicate", cx, |e| ranges::duplicate_range(e, &rows, &r)).flatten() {
+                // The copy is selected now, so the arrows move it, not the original (nor clips already there).
+                self.sel.replace(made);
+                self.share_sel(cx);
                 self.play_from = Some(next.s / PPQ);
                 self.set_marks(Some(next), None, cx);
             }

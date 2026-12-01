@@ -20,7 +20,7 @@ RUN test -n "$SERVICE" \
  && GIT_SHA=$GIT_SHA cargo build --release --locked -p "$SERVICE" \
  && cp "target/release/$SERVICE" /app
 
-# media-jobs also needs the native media tool (engine/tools/daw_media.cpp).
+# media-jobs also needs the native media tool (native/tools/daw_media.cpp).
 # Other services get an empty stage, so they do not build it.
 FROM debian:bookworm-slim AS tool-media-jobs
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -29,8 +29,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # libFLAC's release tarball has UTF-8 file names.
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
 WORKDIR /src
-COPY engine engine
-RUN cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+# Only the engine part of native/ (TOGEDA_ENGINE_ONLY): nothing of the app is copied or configured.
+COPY native/CMakeLists.txt native/CMakeLists.txt
+COPY native/rt native/rt
+COPY native/media native/media
+COPY native/include native/include
+COPY native/third_party native/third_party
+COPY native/tools/daw_media.cpp native/tools/daw_media.cpp
+RUN cmake -S native -DTOGEDA_ENGINE_ONLY=ON -DTOGEDA_TESTS=OFF -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
  && cmake --build build --target daw-media \
  && mkdir /out && cp build/daw-media /out/
 

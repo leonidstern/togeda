@@ -87,14 +87,14 @@ const offlinePlugin: Plugin = {
   },
 };
 
-// The Togeda window in the Mac app (bridge/src/mac/WebUpdate.mm) keeps its
+// The Togeda window in the Mac app (native/old_app/mac/WebUpdate.mm) keeps its
 // Togeda up to date from studio.togeda.app: /app-files.json lists every file
 // of the build with its size and SHA-256, so the app downloads only what
 // changed and checks each file. `time` orders builds (the app's own copy
 // against a downloaded one). Written last, once the public files are there.
 let appFilesOut = new URL("dist/", import.meta.url).pathname;
 let appEnv: Record<string, string | undefined> = {};
-// The Togeda window's Content-Security-Policy (bridge/src/core/AppServer.cpp
+// The Togeda window's Content-Security-Policy (native/old_app/core/AppServer.cpp
 // sends it with every page; Leo 2026-11-08, "best practices"): only this
 // build's own files and the services it was built for. CanvasKit and Loro compile
 // Wasm; workers and worklets from blob: URLs; styles use inline

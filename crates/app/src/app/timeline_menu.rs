@@ -1,0 +1,249 @@
+//! The timeline's right-click menus (M1 of the native parity audit; web main.tsx `canvasMenu`, `rulerMenu`,
+//! `trackMenu`): on a clip, inside selected time, on an empty lane, on the ruler and on a track's header. Each lists
+//! what can be done there now, in Pro Tools' order, and ends with Add Comment… and Ask Agent… on that place.
+//! Comments go to the Chat's box (`Doc::compose`); an ask starts with @Claude, as in a browser.
+use super::{Timeline, HEADER_W, RULER_H};
+use gpui::{AnyElement, App, Context, Pixels, Point, WeakEntity, Window, anchored, deferred, div, prelude::*};
+use crate::commands::key_label;
+use crate::edit;
+use crate::kit::menu::{Menu, MenuItem};
+use crate::panels::state::Draft;
+use crate::timefmt;
+use project::PPQ;
+use serde_json::json;
+
+/// Where the menu was asked for. Ticks are snapped to the grid, as the page's `snap(h.tick)`.
+#[derive(Clone, Debug)]
+pub enum Ctx {
+    Clip { id: String, tick: f64 },
+    Range { tick: f64 },
+    Lane { tick: f64, track: Option<String> },
+    Ruler { tick: f64 },
+    Header { track: String },
+}
+
+pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx }
+
+/// The 12 track colors' names (main.tsx COLOR_NAMES), in `project::PALETTE`'s order.
+const COLOR_NAMES: [&str; 12] = ["Orange", "Periwinkle", "Amber", "Indigo", "Vermilion", "Teal", "Pink", "Sky", "Sand", "Purple", "Lilac", "Gray"];
+/// What Add Section Here names a new section, in turn (main.tsx SECTION_NAMES).
+const SECTION_NAMES: [&str; 5] = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
+
+/// A menu item's action on the timeline; the menu closes after it.
+fn act(me: &WeakEntity<Timeline>, f: impl Fn(&mut Timeline, &mut Context<Timeline>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
+    let me = me.clone();
+    move |_, cx| { me.update(cx, |t, cx| { t.ctx_menu = None; f(t, cx); cx.notify(); }).ok(); }
+}
+fn keyed(item: MenuItem, command: &str) -> MenuItem { match key_label(command) { Some(k) => item.key(k), None => item } }
+
+impl Timeline {
+    /// A right press in the canvas (x, y) at `at` in the window: opens the menu for what is there. False where there
+    /// is no menu (the launcher, past the last track's header).
+    pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        let lanes_x = self.view.lanes_x();
+        let beat = |t: &Timeline| edit::snap((t.view.x_beats + (x - lanes_x) as f64 / t.view.ppb).max(0.0), edit::grid_step(t.view.ppb));
+        // A take lane's menu is its track's (Show Takes, Copy to Main).
+        let track = (y >= RULER_H).then(|| self.data.rows.track_at(y - RULER_H + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone());
+        let what = if y < RULER_H && x >= lanes_x {
+            Ctx::Ruler { tick: beat(self) * PPQ }
+        } else if x < HEADER_W && y >= RULER_H {
+            let Some(t) = track else { return false };
+            if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(t.clone()), cx)); }
+            Ctx::Header { track: t }
+        } else if x >= lanes_x {
+            let tick = beat(self) * PPQ;
+            let raw = (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb) * PPQ;
+            let in_range = self.range(cx).is_some_and(|r| raw >= r.s && raw < r.e && track.as_ref().is_some_and(|t| r.tracks.contains(t)));
+            let hit = edit::hit(&self.data.project, x - lanes_x, y - RULER_H, self.view.x_beats, self.view.y_px, self.view.ppb, &self.data.rows);
+            if let Some(t) = &track { if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(t.clone()), cx)); } }
+            match hit {
+                // Inside selected time the range's menu, and the range stays.
+                Some(h) if !in_range => {
+                    if !self.sel.contains(&h.id) { self.sel.replace(vec![h.id.clone()]); self.share_sel(cx); }
+                    self.play_from = None; self.set_marks(None, None, cx); // the clip's Cut, Copy and Duplicate act on clips, not time left elsewhere
+                    // Split Here splits the clicked clip: where snapping lands on or past its edge, at the pointer.
+                    let inside = |t: f64| self.doc.as_ref().and_then(|d| d.read(cx).song.clips.iter().find(|c| c.id == h.id).map(|c| t > c.span.s && t < c.end_tick)).unwrap_or(false);
+                    let tick = if inside(tick) { tick } else { raw.round() };
+                    Ctx::Clip { id: h.id, tick }
+                }
+                _ if in_range => Ctx::Range { tick },
+                _ => Ctx::Lane { tick, track },
+            }
+        } else {
+            return false;
+        };
+        self.ctx_menu = Some(CtxMenu { at, what });
+        cx.notify();
+        true
+    }
+
+    /// The open menu as an element for the timeline to add (None when closed).
+    pub(crate) fn context_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let m = self.ctx_menu.as_ref()?;
+        let items = self.menu_items(&m.what, cx);
+        let me = cx.entity().downgrade();
+        let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.ctx_menu = None; cx.notify(); }).ok(); };
+        Some(deferred(anchored().position(m.at).child(div().occlude().child(Menu::new("timeline-menu", items).min_w(200.).on_close(close)))).with_priority(1).into_any_element())
+    }
+
+    fn menu_items(&self, what: &Ctx, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let me = cx.entity().downgrade();
+        let Some(doc) = self.doc.clone() else { return vec![] };
+        let song = doc.read(cx).song.clone();
+        let comment = |label: &str, anchor: serde_json::Value, place: String| -> Vec<MenuItem> {
+            let ask = |a: bool| { let (doc, anchor, place) = (doc.clone(), anchor.clone(), place.clone()); move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| d.compose(Draft { anchor: anchor.clone(), place: place.clone(), ask: a }, cx)) };
+            vec![MenuItem::new(label.to_string(), ask(false)), MenuItem::new("Ask Agent…", ask(true))]
+        };
+        let at = |t: f64| song.tempo.as_ref().map_or_else(|| format!("{:.0}", t / PPQ), |m| timefmt::pos(m, t));
+        let bars = |s: f64, e: Option<f64>| match e {
+            Some(e) => format!("{} to {}", at(s), at(e)),
+            None => at(s),
+        };
+        let has_clip = !self.clipboard.is_empty();
+        let here = |tick: f64| -> Vec<MenuItem> {
+            let n = song.markers.len();
+            vec![
+                MenuItem::new("Move Playhead Here", act(&me, move |t, _| t.relocate(tick / PPQ))),
+                MenuItem::new("Add Section Here", act(&me, move |t, cx| { t.write("Add Section", cx, |e| e.add_marker(tick, SECTION_NAMES[n % SECTION_NAMES.len()])); })),
+            ]
+        };
+        match what {
+            Ctx::Clip { id, tick } => {
+                let Some(c) = song.clips.iter().find(|c| &c.id == id).cloned() else { return vec![] };
+                let ids = self.sel.ids().to_vec();
+                let (id1, at) = (id.clone(), *tick);
+                let mut items = vec![
+                    MenuItem::new("Split Here", act(&me, move |t, cx| { t.write("Split", cx, |e| e.split(&[id1.clone()], at)); })),
+                    MenuItem::Divider,
+                    keyed(MenuItem::new("Cut", act(&me, |t, cx| t.cut(cx))), "Cut"),
+                    keyed(MenuItem::new("Copy", act(&me, |t, cx| t.copy(cx))), "Copy"),
+                    keyed(MenuItem::new("Paste", act(&me, |t, cx| t.paste(cx))).disabled(!has_clip), "Paste"),
+                    keyed(MenuItem::new("Duplicate", act(&me, |t, cx| t.duplicate(cx))), "Duplicate"),
+                    keyed(MenuItem::new("Delete", act(&me, |t, cx| t.delete_selected(cx))), "Delete"),
+                    MenuItem::Divider,
+                ];
+                let g = ids.clone();
+                items.push(MenuItem::new("Reset Clip Gain", act(&me, move |t, cx| {
+                    t.write("Reset Clip Gain", cx, |e| for id in &g { e.set_clip(id, project::edit::ClipFields { gain_db: Some(0.0), ..Default::default() }); });
+                })).disabled(song.clips.iter().filter(|c| ids.contains(&c.id)).all(|c| c.gain_db == 0.0)));
+                items.push(MenuItem::Divider);
+                let mut colors = vec![{
+                    let g = ids.clone();
+                    MenuItem::new("Track Color", act(&me, move |t, cx| { t.write("Clip Color", cx, |e| e.set_clip_look(&g, None, Some(None), None)); })).checked(c.color.is_none())
+                }, MenuItem::Divider];
+                for (i, name) in COLOR_NAMES.iter().enumerate() {
+                    let g = ids.clone();
+                    colors.push(MenuItem::new(*name, act(&me, move |t, cx| { t.write("Clip Color", cx, |e| e.set_clip_look(&g, None, Some(Some(i as i64)), None)); })).checked(c.color == Some(i as i64)));
+                }
+                items.push(MenuItem::sub("Clip Color", colors));
+                let (g, on) = (ids.clone(), !c.mute);
+                items.push(MenuItem::new("Mute Clip", act(&me, move |t, cx| { t.write(if on { "Mute Clip" } else { "Unmute Clip" }, cx, |e| e.set_clip_look(&g, Some(on), None, None)); })).checked(c.mute));
+                let (g, on) = (ids.clone(), !c.lock);
+                items.push(MenuItem::new("Lock Clip", act(&me, move |t, cx| { t.write(if on { "Lock Clip" } else { "Unlock Clip" }, cx, |e| e.set_clip_look(&g, None, None, Some(on))); })).checked(c.lock));
+                items.push(MenuItem::Divider);
+                let len = c.end_tick - c.span.s;
+                items.extend(comment("Add Comment to Clip…", json!({ "k": "clip", "clip": c.id, "dt": 0, "dl": len }), format!("On {}", c.name)));
+                items
+            }
+            Ctx::Range { tick } => {
+                let Some(r) = self.range(cx) else { return vec![] };
+                let mut items = comment("Add Comment to Selection…",
+                    json!({ "k": "time", "s": r.s, "e": r.e, "track": if r.tracks.len() == 1 { json!(r.tracks[0]) } else { json!(null) } }),
+                    format!("On {}", bars(r.s, Some(r.e))));
+                items.push(MenuItem::new("Move Playhead Here", { let t0 = *tick; act(&me, move |t, _| t.relocate(t0 / PPQ)) }));
+                items.extend([
+                    MenuItem::Divider,
+                    keyed(MenuItem::new("Split", act(&me, |t, cx| { t.split(cx); })), "Split"),
+                    MenuItem::Divider,
+                    keyed(MenuItem::new("Cut", act(&me, |t, cx| t.cut(cx))), "Cut"),
+                    keyed(MenuItem::new("Copy", act(&me, |t, cx| t.copy(cx))), "Copy"),
+                    keyed(MenuItem::new("Paste", act(&me, |t, cx| t.paste(cx))).disabled(!has_clip), "Paste"),
+                    keyed(MenuItem::new("Duplicate", act(&me, |t, cx| t.duplicate(cx))), "Duplicate"),
+                    keyed(MenuItem::new("Delete", act(&me, |t, cx| { t.clear_range(cx); })), "Delete"),
+                    MenuItem::Divider,
+                    keyed(MenuItem::new("Insert Silence", act(&me, |t, cx| t.insert_silence(cx))), "Insert Silence"),
+                    keyed(MenuItem::new("Delete Time", act(&me, |t, cx| t.delete_time(cx))), "Delete Time"),
+                ]);
+                items
+            }
+            Ctx::Lane { tick, track } => {
+                let (t0, tr) = (*tick, track.clone());
+                let mut items = vec![
+                    // Here, not at the insert line: no Cmd+V beside it (that key pastes at the insert line).
+                    MenuItem::new("Paste Here", act(&me, move |t, cx| t.paste_here(t0, tr.clone(), cx))).disabled(!has_clip),
+                    MenuItem::Divider,
+                    keyed(MenuItem::new("Select All", act(&me, |t, cx| t.select_all(cx))), "Select All"),
+                    MenuItem::Divider,
+                ];
+                items.extend(here(*tick));
+                items.extend(comment("Add Comment Here…", json!({ "k": "time", "s": tick.round(), "e": null, "track": track }), format!("At {}", bars(*tick, None))));
+                items.extend([
+                    MenuItem::Divider,
+                    MenuItem::new("New Audio Track", act(&me, |t, cx| t.new_track(false, cx))),
+                    MenuItem::new("New MIDI Track", act(&me, |t, cx| t.new_track(true, cx))),
+                ]);
+                items
+            }
+            Ctx::Ruler { tick } => {
+                let mut items = here(*tick);
+                items.extend(comment("Add Comment Here…", json!({ "k": "time", "s": tick.round(), "e": null, "track": null }), format!("At {}", bars(*tick, None))));
+                items
+            }
+            Ctx::Header { track } => {
+                let Some(t) = song.tracks.iter().find(|t| &t.id == track).cloned() else { return vec![] };
+                let mut colors = vec![];
+                for (i, name) in COLOR_NAMES.iter().enumerate() {
+                    let id = t.id.clone();
+                    colors.push(MenuItem::new(*name, act(&me, move |tl, cx| {
+                        tl.write("Track Color", cx, |e| e.set_track(&id, project::edit::TrackFields { color: Some(i as i64), ..Default::default() }));
+                    })).checked(t.color == i as i64));
+                }
+                let id = t.id.clone();
+                let mut items = vec![
+                    MenuItem::sub("Track Color", colors),
+                    MenuItem::new("Select Clips on Track", act(&me, move |tl, cx| tl.select_track_clips(&id, cx))),
+                ];
+                if !t.lanes.is_empty() {
+                    let id = t.id.clone();
+                    let word = if self.takes_shown.contains(&t.id) { "Hide Takes" } else { "Show Takes" };
+                    items.push(MenuItem::new(word, act(&me, move |tl, cx| tl.toggle_takes(&id, cx))));
+                }
+                items.push(MenuItem::Divider);
+                items.extend(comment("Add Comment to Track…", json!({ "k": "time", "s": 0, "e": null, "track": t.id }), format!("On {}", t.name)));
+                items
+            }
+        }
+    }
+
+    /// Paste Here: at the menu's place on its track (else the selected one).
+    fn paste_here(&mut self, tick: f64, track: Option<String>, cx: &mut Context<Self>) {
+        let rows = self.rows();
+        let row = match track {
+            // The menu's own track, gone since it opened (another person's or an agent's edit): nothing is pasted.
+            Some(t) => match rows.iter().position(|x| *x == t) { Some(r) => r, None => { self.status("Paste: that track was removed"); return; } },
+            None => self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()).and_then(|t| rows.iter().position(|x| *x == t)).unwrap_or(0),
+        };
+        let cb = self.clipboard.clone();
+        if let Some(made) = self.write("Paste", cx, |e| cb.paste(e, &rows, tick, row)) {
+            self.sel.replace(made);
+            self.share_sel(cx);
+        }
+    }
+    /// New Audio Track / New MIDI Track: after the selected track (else at the end), named as the page names them.
+    fn new_track(&mut self, midi: bool, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let (after, n) = { let d = doc.read(cx); (d.selected_track.clone(), d.song.tracks.iter().filter(|t| t.midi == midi && t.kind == "audio").count() + 1) };
+        let name = format!("{} {n}", if midi { "MIDI" } else { "Audio" });
+        let id = self.write(if midi { "New MIDI Track" } else { "New Track" }, cx, |e| {
+            if midi { e.add_midi_track(&name, None, after.as_deref()) } else { e.add_track(&name, None, after.as_deref()) }
+        });
+        if let Some(id) = id { doc.update(cx, |d, cx| d.select_track(Some(id), cx)); }
+    }
+    fn select_track_clips(&mut self, id: &str, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self.data.project.tracks.iter().filter(|t| t.id == id).flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
+        self.sel.replace(ids);
+        self.share_sel(cx);
+        self.play_from = None;
+        self.set_marks(None, None, cx);
+    }
+}

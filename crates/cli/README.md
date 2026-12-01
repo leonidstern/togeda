@@ -32,6 +32,10 @@ with exit codes 2 usage, 3 not_found, 4 locked, 5 busy, 1 failed), `--dry-run`, 
 
 Writes behave as in `togeda.ts`:
 
+- while Togeda has the project open (fresh `.togeda-window` heartbeat taking asks) `save` hands the edit to the window instead of writing
+  the file: the new file's bytes go to `.togeda-inbox/<id>.togeda` (`togeda_project::inbox`), the run waits up to 60 s for
+  `<id>.done` ("ok" means the window brought the edits in and wrote the file; anything else, or no answer, is an error and
+  nothing was saved); `TOGEDA_NO_WINDOW=1` writes the file anyway;
 - every commit is named `<agent>: <what>` (the command line as typed), with its time, so History, `diff --runs` and
   Revert Last Agent Edit read it;
 - a run lock (`<file>.run.lock`) from open to save and a write lock (`<file>.lock`, O_EXCL, 60 s stale) around the
@@ -88,9 +92,6 @@ Model work only, next in line: `match-groove`, `transform … feel`, `score --fi
 
 Inside the ported commands:
 
-- the window: when Togeda has the project open, a run asks it to write first (`.togeda-inbox/*.flush`, as `togeda.ts`), and `togeda.ts` hands
-  it the edit; here `save` refuses with a message instead of writing under it (TODO in `src/project.rs`;
-  `TOGEDA_NO_WINDOW=1` writes anyway);
 - `new --from` refuses a source with plug-ins
   (tracks, returns or Main) or take lanes, which it doesn't copy yet (tempo, signature, returns, tracks, groups, mixer,
   routing, sends and the automation lanes' start values do);

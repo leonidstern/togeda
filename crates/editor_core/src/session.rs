@@ -14,6 +14,11 @@ use std::time::Duration;
 use applink::client::Transport;
 use applink::msg::ServerMsg;
 use applink::{AppLink, Client, Media};
+use crate::chains::Chains;
+
+/// The plug-ins the app lists, and whether it is still looking for more. `count` counts the lists that came.
+#[derive(Clone, Debug, Default)]
+pub struct PluginList { pub list: Vec<applink::msg::PluginDesc>, pub scanning: bool, pub count: u64 }
 
 pub struct Opened {
     pub song: Song,
@@ -56,7 +61,14 @@ pub fn open(p: &Path) -> Result<Opened> {
 /// Where each arrangement clip's audio starts inside its file, in beats of the project tempo.
 pub fn offsets_of(song: &Song) -> HashMap<String, f64> {
     let beat_frames = song.rate * 60.0 / song.bpm;
-    song.clips.iter().filter(|c| c.span.o != 0.0).map(|c| (c.id.clone(), c.span.o / beat_frames)).collect()
+    let mut out: HashMap<String, f64> = song.clips.iter().filter(|c| c.span.o != 0.0).map(|c| (c.id.clone(), c.span.o / beat_frames)).collect();
+    // A comp piece plays its take from where the piece starts (drawn under its own key: project::comp_key).
+    for t in song.tracks.iter().filter(|t| !t.lanes.is_empty()) {
+        for (c, s, _) in project::edit::Editor::comp_pieces(song, t, None) {
+            out.insert(project::comp_key(&c.id, s), (c.span.o + project::edit::ticks_to_src(song, c, s - c.span.s, c.span.o)) / beat_frames);
+        }
+    }
+    out
 }
 
 /// The ESN1 snapshot of a project as it stands: the timeline view through the adapter, then what the full reader
@@ -67,6 +79,11 @@ pub fn build_snapshot(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
 }
 /// The same, with `patch` writing into the input last (the mixer's solo and launches: `mixer::playback::Patch`).
 pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMap<String, f64>, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> snapshot::Built {
+    snapshot::build(&snapshot_input(song, tl, rate, frames, patch))
+}
+
+/// What the snapshot is built from (`build_snapshot_with` without the last step).
+pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<String, f64>, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> snapshot::SnapshotInput {
     let mut input = snapshot::adapter::from_project(tl, rate as f64, &|h| frames.get(h).copied());
     let by_id: HashMap<&str, &project::types::Track> = song.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
     for t in &mut input.tracks {
@@ -76,9 +93,13 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
             t.mute = s.mute;
             t.off = s.off;
             t.safe = s.safe;
+            // An instrument first on a MIDI track plays the notes (and hears the lanes), not the test tone.
+            t.instrument = s.midi && s.fx.first().is_some_and(|f| f.inst && !crate::chains::fx_off(s, f));
         }
     }
     mix_of(song, &mut input);
+    // The tempo map: clips, notes and automation land on its frames, and warped clips render through it.
+    if let Some(m) = &song.tempo { input.bpm = m.bpm0; input.tempo = m.points.clone(); }
     snapshot::autos::apply(song, &mut input); // volume and pan lanes in Read (lanes/)
     let scale = rate as f64 / song.rate.max(1.0);
     let fpt = (60.0 / 120.0 / project::PPQ) * rate as f64;
@@ -89,12 +110,34 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
         c.span.n = (sc.span.n * scale).round();
         c.gain_db = sc.gain_db;
         c.mute = sc.mute;
+        if !c.midi && sc.warp.is_some() {
+            // Warped audio plays its render (snapshot warp.rs); markers are in the file's own frames.
+            c.warp = sc.warp.as_ref().map(|w| snapshot::warp::WarpIn { on: w.on, mode: w.mode.clone(), transpose: w.transpose, formants: w.formants });
+            c.wb = sc.wb;
+            c.wm = sc.wm.iter().map(|m| (m.f * scale, m.b)).collect();
+        }
         if c.midi {
             c.length_ticks = Some(c.span.n / fpt);
+            // Controller lanes over the clip's whole range, at most one change a lane every 2 ms.
+            if let Some(cc) = &sc.cc {
+                let o = c.span.o / fpt;
+                c.cc = snapshot::cc::cc_events(cc, sc.ml, o, o + c.span.n / fpt, 0.002 * rate as f64 / fpt);
+            }
         }
     }
+    // Takes play through the comp, at the model's own ticks (the timeline's beats are rounded).
+    input.comps = song.tracks.iter().filter(|t| !t.lanes.is_empty()).flat_map(|t| {
+        project::edit::Editor::comp_pieces(song, t, None).into_iter().map(|(c, s, e)| snapshot::input::CompIn { track: t.id.clone(), clip: c.id.clone(), s, e })
+    }).collect();
     patch(&mut input);
-    snapshot::build(&input)
+    input
+}
+
+/// How the app makes each warped clip's render the snapshot names (it streams the clip until the render is made).
+pub fn renders_of(built: &snapshot::Built) -> Vec<applink::msg::RenderSpec> {
+    built.renders.iter().map(|r| applink::msg::RenderSpec {
+        key: r.key.clone(), blob: r.blob.clone(), map: r.map.clone(), mode: r.mode, transpose: r.transpose, formants: r.formants,
+    }).collect()
 }
 
 /// The mix around the clips, which the timeline's `Project` doesn't carry: group and VCA tracks (after the audio
@@ -157,9 +200,37 @@ pub struct Live {
     pub errors: Arc<Mutex<Vec<String>>>,
     /// Input pairs of the app's audio interface (`hwStatus`), for the Input menu.
     pub interface_pairs: Arc<std::sync::atomic::AtomicU32>,
+    /// The app's plug-ins (its scan, asked for once connected; it sends the list again as a scan finds more).
+    pub plugins: Arc<Mutex<PluginList>>,
+    /// What the Audio menu and Settings show of the app (output, dropouts, plug-ins, MIDI, Hardware Interface).
+    pub audio: Arc<Mutex<crate::audio::AudioStatus>>,
     /// The app's media store and the runtime its connection lives on (files dropped in are imported through it).
     pub media: Arc<Media>,
     pub handle: tokio::runtime::Handle,
+    /// The song's tempo map at the device's rate, as the last snapshot was built with (the playhead's beats).
+    pub map: Mutex<project::tempo::TempoMap>,
+    /// The plug-in chains the app runs and the links they play through (chains.rs).
+    pub chains: Arc<Mutex<Chains>>,
+    /// The project file's plug-in settings kept by hash (`plugins/<sha256>`).
+    pub states: Mutex<Arc<BTreeMap<String, Vec<u8>>>>,
+    project: (String, String),
+    /// The last snapshot's input without links: a chain the app starts (or loses) sends it again with new links.
+    last: Arc<Mutex<Option<snapshot::SnapshotInput>>>,
+}
+
+/// The song's tempo map at `rate` frames a second (steady at its tempo when it has none).
+fn map_at(song: &Song, rate: u32) -> project::tempo::TempoMap {
+    match &song.tempo { Some(m) => project::tempo::TempoMap::new(m.bpm0, &m.points, rate as f64, m.sig0, &m.sigs), None => project::tempo::TempoMap::new(song.bpm, &[], rate as f64, (4, 4), &[]) }
+}
+
+/// The input with the links that play now (Main's as its own record), built and handed to the app.
+fn send_linked(client: &Client, chains: &Chains, mut input: snapshot::SnapshotInput) -> Result<usize> {
+    let live = chains.live_links();
+    input.links = live.iter().filter(|(t, _)| Some(*t) != chains.main.as_ref()).map(|(t, k)| (t.clone(), *k as i32)).collect();
+    input.main_link = chains.main.as_ref().map(|m| live.get(m).map_or(-1, |k| *k as i32));
+    let built = snapshot::build(&input);
+    client.song(&built.bytes, &built.sources, &live, &renders_of(&built))?;
+    Ok(built.bytes.len())
 }
 
 fn is_sound(p: &Path) -> bool {
@@ -213,32 +284,64 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     let unknown_files: Vec<String> = wanted.iter().filter(|h| !frames.contains_key(**h)).map(|h| h.to_string()).collect();
 
     client.song_open(&op.id, &op.song.name).await?;
-    let (rate, _) = client.native_on(&op.id, Some(buffer), false).await?;
+    let (rate, out) = client.native_on(&op.id, Some(buffer), false).await?;
     let rate = rate as u32;
 
-    let built = build_snapshot(&op.song, &op.tl, rate, &frames);
+    let states = Arc::new(project::read_parts(&op.path).map(|p| p.plugins).unwrap_or_default());
+    let chains = Arc::new(Mutex::new(Chains::default()));
+    for m in chains.lock().unwrap().plan(&op.song, &states, &op.id, &op.song.name, rate as f64) { client.send(&m)?; }
+    let input = snapshot_input(&op.song, &op.tl, rate, &frames, |_| {});
+    let built = snapshot::build(&input);
+    let last = Arc::new(Mutex::new(Some(input)));
 
     let meters = Arc::new(Mutex::new(vec![]));
     let errors = Arc::new(Mutex::new(vec![]));
     let mut rx = client.events();
     let interface_pairs = Arc::new(std::sync::atomic::AtomicU32::new(0));
-    let (m2, e2, p2) = (meters.clone(), errors.clone(), interface_pairs.clone());
+    let audio = Arc::new(Mutex::new(crate::audio::AudioStatus::default()));
+    {
+        // `nativeOn`'s answer came before this reader: its output starts the menu.
+        let mut a = audio.lock().unwrap();
+        if let Some(out) = &out { a.take(&ServerMsg::NativeOut { out: out.clone() }); }
+    }
+    let plugins = Arc::new(Mutex::new(PluginList::default()));
+    let (m2, e2, p2, a2, pl2) = (meters.clone(), errors.clone(), interface_pairs.clone(), audio.clone(), plugins.clone());
+    let (c2, l2, cl2) = (chains.clone(), last.clone(), client.clone());
     tokio::spawn(async move {
         while let Ok(msg) = rx.recv().await {
+            a2.lock().unwrap().take(&msg);
             match msg {
                 ServerMsg::NativeState { peaks, .. } => *m2.lock().unwrap() = peaks,
                 ServerMsg::Error { code, message, .. } => e2.lock().unwrap().push(format!("{code:?}: {message:?}")),
                 ref hw @ ServerMsg::HwStatus { .. } => p2.store(hw.input_pairs().unwrap_or(0), std::sync::atomic::Ordering::Relaxed),
+                ServerMsg::Plugins { list, hidden, scanning } => {
+                    let mut p = pl2.lock().unwrap();
+                    p.list = list.into_iter().filter(|x| !hidden.contains(&x.id)).collect();
+                    p.scanning = scanning.unwrap_or(false);
+                    p.count += 1;
+                }
+                ServerMsg::Chain { track, slots, .. } => {
+                    let mut c = c2.lock().unwrap();
+                    if c.on_status(&track, slots) {
+                        if let Some(input) = l2.lock().unwrap().clone() {
+                            if let Err(e) = send_linked(&cl2, &c, input) { e2.lock().unwrap().push(format!("snapshot: {e}")); }
+                        }
+                    }
+                }
                 _ => {}
             }
         }
     });
-    client.song(&built.bytes, &built.sources, &BTreeMap::new(), &[])?;
+    client.song(&built.bytes, &built.sources, &BTreeMap::new(), &renders_of(&built))?;
     let _ = client.send(&applink::msg::ClientMsg::HwStatus); // an older app without hardware just doesn't answer
+    // The plug-ins found and the MIDI controllers, for the Audio menu and Settings.
+    let _ = client.send(&applink::msg::ClientMsg::Plugins);
+    let _ = client.send(&applink::msg::ClientMsg::MidiOn);
     Ok(Live {
         client,
         rate,
         bpm: op.song.bpm,
+        map: Mutex::new(map_at(&op.song, rate)),
         peaks,
         imported,
         unknown_files,
@@ -248,8 +351,14 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         meters,
         errors,
         interface_pairs,
+        plugins,
+        audio,
         media: Arc::new(media),
         handle: tokio::runtime::Handle::current(),
+        chains,
+        states: Mutex::new(states),
+        project: (op.id.clone(), op.song.name.clone()),
+        last,
     })
 }
 
@@ -278,17 +387,21 @@ impl Live {
         self.resend_with(song, tl, |_| {})
     }
     pub fn resend_with(&self, song: &Song, tl: &Project, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
-        let built = build_snapshot_with(song, tl, self.rate, &self.frames.lock().unwrap(), patch);
-        self.client.song(&built.bytes, &built.sources, &BTreeMap::new(), &[])?;
-        Ok(built.bytes.len())
+        let input = snapshot_input(song, tl, self.rate, &self.frames.lock().unwrap(), patch);
+        let states = self.states.lock().unwrap().clone();
+        let mut chains = self.chains.lock().unwrap();
+        for m in chains.plan(song, &states, &self.project.0, &self.project.1, self.rate as f64) { self.client.send(&m)?; }
+        *self.map.lock().unwrap() = map_at(song, self.rate);
+        *self.last.lock().unwrap() = Some(input.clone());
+        send_linked(&self.client, &chains, input)
     }
     /// A fader (what 0), pan (1) or send (2 + return) of snapshot track `i` (-1 Main) while it's dragged, linear.
     pub fn live(&self, i: i32, what: u32, v: f64) -> Result<()> { self.client.live(i, what, v).map_err(Into::into) }
     pub fn frame_of_beat(&self, beat: f64) -> i64 {
-        (beat.max(0.0) * 60.0 / self.bpm * self.rate as f64).round() as i64
+        self.map.lock().unwrap().frame_at(beat.max(0.0) * project::PPQ).round() as i64
     }
     pub fn beat_of_frame(&self, frame: f64) -> f64 {
-        frame / self.rate as f64 * self.bpm / 60.0
+        self.map.lock().unwrap().tick_at(frame) / project::PPQ
     }
     pub fn transport(&self) -> Transport {
         self.client.transport()
@@ -299,6 +412,30 @@ impl Live {
     pub fn stop(&self) -> Result<()> {
         Ok(self.client.stop()?)
     }
+    /// Buffer Size in Native (64 to 2048): the app reopens the output; its answer (or a refusal) lands in `audio`.
+    pub fn set_buffer(self: &Arc<Self>, frames: u32) {
+        crate::audio::save_buffer(frames);
+        let me = self.clone();
+        self.handle.spawn(async move {
+            match me.client.native_buffer(frames).await {
+                Ok(out) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
+                Err(e) => me.errors.lock().unwrap().push(format!("Buffer Size {frames}: {e}")),
+            }
+        });
+    }
+    /// Plug-ins: look for new ones (the list follows as each format is done).
+    pub fn rescan(&self) { let _ = self.client.send(&applink::msg::ClientMsg::Scan); }
+    /// A MIDI controller used (`input`) or given feedback, or not.
+    pub fn midi_set(&self, port: &str, input: bool, on: bool) {
+        let _ = self.client.send(&applink::msg::ClientMsg::MidiSet { port: port.into(), dir: if input { "in" } else { "out" }.into(), on });
+    }
+    /// The Hardware Interface outboard gear plays through ("" automatic); the app answers with its state.
+    pub fn hw_pick(&self, id: &str) {
+        let _ = self.client.send(&applink::msg::ClientMsg::HwPick { id: id.into() });
+        let _ = self.client.send(&applink::msg::ClientMsg::HwStatus);
+    }
+    /// A copy of what the Audio menu shows.
+    pub fn audio(&self) -> crate::audio::AudioStatus { self.audio.lock().unwrap().clone() }
     /// The Main meter (the last peak the app sent; 0 when nothing came yet).
     pub fn main_peak(&self) -> f64 {
         self.meters.lock().unwrap().last().copied().unwrap_or(0.0)

@@ -39,9 +39,13 @@ actions!(
         Deselect,
         /// Tab: Arrangement and Session View.
         ToggleSessionView,
+        /// U: the selected track's take lanes show or hide (Pro Tools' Playlists view).
+        ShowTakes,
         /// Option+Shift+. and ,: the picture's next and previous cut mark.
         NextCut,
         PreviousCut,
+        /// The info bar's Audio: the Audio menu (Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI), or closes it.
+        ShowAudio,
     ]
 );
 
@@ -103,6 +107,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Select All", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-a"]), action: || Box::new(SelectAll), line: true },
     Command { name: "Deselect", menu: "Edit", place: Place::Timeline, keys: same(&["escape"]), action: || Box::new(Deselect), line: false },
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
+    Command { name: "Show or Hide Takes", menu: "View", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: same(&["space"]), action: || Box::new(PlayStop), line: false },
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
     Command { name: "Next Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-."]), action: || Box::new(NextCut), line: true },
@@ -114,6 +119,30 @@ pub const MENUS: [&str; 4] = ["File", "Edit", "View", "Transport"];
 
 impl Command {
     pub fn keys_in(&self, set: KeySet) -> &'static [&'static str] { self.keys[set as usize] }
+}
+
+/// A command's first key in this person's key set as a menu shows it, in Mac words ("Cmd+Shift+Delete"), for menus
+/// drawn in the window (the right-click menus); the menu bar shows its own.
+pub fn key_label(name: &str) -> Option<String> {
+    let c = COMMANDS.iter().find(|c| c.name == name)?;
+    Some(label(c.keys_in(KeySet::saved()).first()?))
+}
+fn label(k: &str) -> String {
+    let mut parts: Vec<&str> = k.split('-').collect();
+    let key = parts.pop().unwrap_or("");
+    let mut out: Vec<String> = parts.iter().map(|m| match *m { "cmd" => "Cmd", "shift" => "Shift", "alt" => "Option", "ctrl" => "Control", x => x }.to_string()).collect();
+    out.push(match key {
+        "backspace" => "Delete".into(),
+        "delete" => "Forward Delete".into(),
+        "escape" => "Esc".into(),
+        "left" => "←".into(),
+        "right" => "→".into(),
+        "enter" => "Return".into(),
+        "space" => "Space".into(),
+        "tab" => "Tab".into(),
+        x => x.to_uppercase(),
+    });
+    out.join("+")
 }
 
 /// The key bindings of a key set. Later ones win in GPUI, so a command's first key (the one its menu shows) goes last.
@@ -149,6 +178,12 @@ pub fn menus() -> Vec<Menu> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn key_labels_read_as_on_a_mac() {
+        assert_eq!(label("cmd-shift-backspace"), "Cmd+Shift+Delete");
+        assert_eq!(label("alt-left"), "Option+←");
+        assert_eq!(label("cmd-e"), "Cmd+E");
+    }
     use std::collections::HashMap;
 
     #[test]

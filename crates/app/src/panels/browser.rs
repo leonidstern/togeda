@@ -234,6 +234,7 @@ impl BrowserPanel {
         ];
         BrowserPanel { doc, lib, search, query: String::new(), section: Section::Project, selected: None, unused_only: false, _subs: subs }
     }
+    pub fn library(&self) -> Entity<Library> { self.lib.clone() }
     pub fn section(&self) -> Section { self.section }
     pub fn set_section(&mut self, s: Section, cx: &mut Context<Self>) {
         self.section = s;
@@ -429,8 +430,12 @@ impl Render for BrowserPanel {
                             if let Some(s) = &it.right { if !s.is_empty() { r = r.right(s.clone()); } }
                             if let Some(c) = it.color { r = r.color(c); }
                             let (v1, v2, a, b) = (view.clone(), view.clone(), it.clone(), it.clone());
+                            // A plug-in drags onto the device chain (Add Plug-in at the drop).
+                            let drag = match &it.what { What::Plugin(id) => Some(super::devices::PluginDrag { id: id.clone(), name: it.title.to_string() }), _ => None };
                             div()
+                                .id(i)
                                 .px(theme::sp(2.))
+                                .when_some(drag, |d, p| d.on_drag(p, |p: &super::devices::PluginDrag, _, _, cx| cx.new(|_| super::devices::DragGhost(p.name.clone()))))
                                 .child(
                                     r.on_click(move |_, _, cx| {
                                         v1.update(cx, |this, cx| { this.selected = Some(a.key.clone()); cx.notify(); }).ok();

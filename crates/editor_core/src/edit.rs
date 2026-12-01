@@ -6,7 +6,9 @@ use anyhow::Result;
 use project::edit::{src_to_ticks, ticks_to_src, Editor, Env, Move};
 use project::types::{Song, Span};
 use project::{Project, PPQ};
+use crate::rows::{Rows, Slot};
 use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -28,18 +30,19 @@ pub enum Zone { Name, Body, EdgeL, EdgeR }
 pub struct Hit { pub track: usize, pub clip: usize, pub id: String, pub zone: Zone }
 
 /// What the pointer is over. `x` and `y` are relative to the arrangement's top-left corner (right of the headers, under
-/// the ruler); the view is its scroll (`x_beats`, `y_px`), zoom and the track height. Later clips are on top.
-pub fn hit(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64, track_h: f32) -> Option<Hit> {
-    hit_with(tl, x, y, x_beats, y_px, ppb, track_h, &|_| NAME_H)
+/// the ruler); the view is its scroll (`x_beats`, `y_px`), zoom and the rows' layout. Later clips are on top.
+pub fn hit(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64, rows: &Rows) -> Option<Hit> {
+    hit_with(tl, x, y, x_beats, y_px, ppb, rows, &|_| NAME_H)
 }
 
 /// `hit` with each clip's name bar as last painted (`head(id)`: taller where a MIDI clip's name wraps).
 #[allow(clippy::too_many_arguments)]
-pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64, track_h: f32, head: &dyn Fn(&str) -> f32) -> Option<Hit> {
+pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64, rows: &Rows, head: &dyn Fn(&str) -> f32) -> Option<Hit> {
     if x < 0.0 || y < 0.0 { return None; }
-    let ti = ((y + y_px) / track_h).floor() as usize;
+    let Some(Slot::Track(ti)) = rows.at(y + y_px) else { return None };
     let t = tl.tracks.get(ti)?;
-    let ty = y + y_px - ti as f32 * track_h; // in the lane
+    let track_h = rows.track_h();
+    let ty = y + y_px - rows.top(ti); // in the row
     if ty < 1.0 || ty > track_h - 1.0 { return None; }
     for (ci, c) in t.clips.iter().enumerate().rev() {
         let x0 = ((c.start_beats - x_beats) * ppb) as f32 + 1.0;
@@ -223,6 +226,8 @@ pub struct EditDoc {
     pub behind: bool,
     /// The file as this window last wrote or read it (time and size): anything else on disk is another writer's.
     wrote: Arc<Mutex<Stamp>>,
+    /// Counts this window's saves from the doc: a job made before one of them would write an older song over it.
+    saves: Arc<AtomicU64>,
 }
 
 /// A file's modified time and size.
@@ -243,16 +248,20 @@ pub struct SaveJob {
     plugins: Arc<BTreeMap<String, Vec<u8>>>,
     versions: Vec<project::types::LocalVersion>,
     wrote: Arc<Mutex<Stamp>>,
+    saves: Arc<AtomicU64>,
+    /// `saves` when the job was made.
+    seen: u64,
 }
 impl SaveJob {
     /// The song's version this save holds.
     pub fn version(&self) -> &loro::VersionVector { self.save.version() }
-    /// Writes the file. False when another writer (an agent) changed it since this window's last write: the
-    /// window then saves from the doc, which brings those edits in first.
+    /// Writes the file. False when another writer (an agent) changed it since this window's last write, or this
+    /// window saved from the doc after the job was made (the file may hold newer edits than the job): the window
+    /// then saves from the doc, which brings those edits in first.
     pub fn run(&self) -> Result<bool> {
         let _lock = crate::lock::lock(&self.path)?;
         let mut wrote = self.wrote.lock().unwrap();
-        if stamp(&self.path) != *wrote { return Ok(false); }
+        if self.saves.load(Ordering::SeqCst) != self.seen || stamp(&self.path) != *wrote { return Ok(false); }
         let tmp = self.path.with_extension("togeda.tmp");
         self.save.write(&tmp, self.project.as_deref(), &self.name, self.at, (*self.plugins).clone(), self.versions.clone())?;
         std::fs::rename(&tmp, &self.path)?;
@@ -267,7 +276,7 @@ impl EditDoc {
         let parts = project::read_parts(path)?;
         let ed = Editor::open(path, user, env)?;
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))) })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default() })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// The timeline view, redrawn from the model.
@@ -374,6 +383,7 @@ impl EditDoc {
     pub fn save(&mut self) -> Result<()> {
         // One writer at a time (agents' `togeda` takes the same lock), and what an agent saved meanwhile comes in first.
         let _lock = crate::lock::lock(&self.path)?;
+        self.saves.fetch_add(1, Ordering::SeqCst); // under the lock: a job checks it there
         self.bring_in()?;
         let tmp = self.path.with_extension("togeda.tmp");
         let at = self.ed.now();
@@ -390,7 +400,7 @@ impl EditDoc {
         let save = self.ed.save_behind()?;
         self.dirty = false;
         self.behind = true;
-        Some(SaveJob { save, path: self.path.clone(), project: self.project.clone(), name: self.name.clone(), at: self.ed.now(), plugins: self.plugins.clone(), versions: self.versions.clone(), wrote: self.wrote.clone() })
+        Some(SaveJob { save, path: self.path.clone(), project: self.project.clone(), name: self.name.clone(), at: self.ed.now(), plugins: self.plugins.clone(), versions: self.versions.clone(), wrote: self.wrote.clone(), saves: self.saves.clone(), seen: self.saves.load(Ordering::SeqCst) })
     }
     /// A job ran: the file holds the doc when nothing was written since the job was taken.
     pub fn saved_behind(&mut self, job: &SaveJob) {
@@ -409,38 +419,39 @@ mod tests {
     use super::*;
     use project::{Clip, Track};
 
-    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![] } }
+    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![], color: None, mute: false } }
     fn tl() -> Project {
         Project { name: "t".into(), bpm: 120.0, tracks: vec![
-            Track { id: "a".into(), name: "A".into(), color: 0, midi: false, clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)] },
-            Track { id: "b".into(), name: "B".into(), color: 0, midi: false, clips: vec![clip("b1", 2.0, 4.0)] },
-            Track { id: "m".into(), name: "M".into(), color: 0, midi: true, clips: vec![clip("m1", 0.0, 4.0)] },
+            Track { id: "a".into(), name: "A".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)] },
+            Track { id: "b".into(), name: "B".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("b1", 2.0, 4.0)] },
+            Track { id: "m".into(), name: "M".into(), color: 0, midi: true, lanes: vec![], comp: vec![], clips: vec![clip("m1", 0.0, 4.0)] },
         ] }
     }
 
     #[test]
     fn hits_zones_and_tracks() {
         let t = tl();
+        let r = crate::rows::Rows::uniform(t.tracks.len(), 64.0);
         // ppb 10, no scroll, track height 64. a1 spans x 1..79.
-        let h = hit(&t, 40.0, 5.0, 0.0, 0.0, 10.0, 64.0).unwrap();
+        let h = hit(&t, 40.0, 5.0, 0.0, 0.0, 10.0, &r).unwrap();
         assert_eq!((h.id.as_str(), h.zone), ("a1", Zone::Name));
-        assert_eq!(hit(&t, 40.0, 40.0, 0.0, 0.0, 10.0, 64.0).unwrap().zone, Zone::Body);
-        assert_eq!(hit(&t, 3.0, 40.0, 0.0, 0.0, 10.0, 64.0).unwrap().zone, Zone::EdgeL);
-        assert_eq!(hit(&t, 78.0, 40.0, 0.0, 0.0, 10.0, 64.0).unwrap().zone, Zone::EdgeR);
-        assert_eq!(hit(&t, 90.0, 40.0, 0.0, 0.0, 10.0, 64.0).unwrap().id, "a2");
-        assert_eq!(hit(&t, 30.0, 70.0, 0.0, 0.0, 10.0, 64.0).unwrap().id, "b1");
-        assert!(hit(&t, 150.0, 40.0, 0.0, 0.0, 10.0, 64.0).is_none(), "empty lane");
-        assert!(hit(&t, 30.0, 400.0, 0.0, 0.0, 10.0, 64.0).is_none(), "below the last track");
+        assert_eq!(hit(&t, 40.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::Body);
+        assert_eq!(hit(&t, 3.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::EdgeL);
+        assert_eq!(hit(&t, 78.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::EdgeR);
+        assert_eq!(hit(&t, 90.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().id, "a2");
+        assert_eq!(hit(&t, 30.0, 70.0, 0.0, 0.0, 10.0, &r).unwrap().id, "b1");
+        assert!(hit(&t, 150.0, 40.0, 0.0, 0.0, 10.0, &r).is_none(), "empty lane");
+        assert!(hit(&t, 30.0, 400.0, 0.0, 0.0, 10.0, &r).is_none(), "below the last track");
         // scrolled: 2 beats right, 64 px down: a1 starts left of the view, b1 is the first row.
-        assert_eq!(hit(&t, 5.0, 40.0, 2.0, 64.0, 10.0, 64.0).unwrap().id, "b1");
+        assert_eq!(hit(&t, 5.0, 40.0, 2.0, 64.0, 10.0, &r).unwrap().id, "b1");
         // a tiny clip keeps a body: the edges take at most a third each.
         let mut t2 = tl();
         t2.tracks[0].clips = vec![clip("s", 0.0, 0.6)];
-        assert_eq!(hit(&t2, 3.0, 40.0, 0.0, 0.0, 10.0, 64.0).unwrap().zone, Zone::Body);
+        assert_eq!(hit(&t2, 3.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::Body);
         // a wrapped name (two lines): its name bar is taller, so a press under the first line still moves the clip.
         let head = |id: &str| if id == "a1" { name_head(2) } else { NAME_H };
-        assert_eq!(hit_with(&t, 40.0, 22.0, 0.0, 0.0, 10.0, 64.0, &head).unwrap().zone, Zone::Name);
-        assert_eq!(hit(&t, 40.0, 22.0, 0.0, 0.0, 10.0, 64.0).unwrap().zone, Zone::Body);
+        assert_eq!(hit_with(&t, 40.0, 22.0, 0.0, 0.0, 10.0, &r, &head).unwrap().zone, Zone::Name);
+        assert_eq!(hit(&t, 40.0, 22.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::Body);
     }
 
     #[test]
@@ -505,6 +516,13 @@ mod tests {
         doc.flush().unwrap();
         assert!(!doc.behind);
         assert_eq!(EditDoc::open(&file, "u3").unwrap().timeline().tracks[0].clips.len(), before - 1);
+
+        // A job made before a later edit and a save from the doc must not write the older song over it.
+        let stale = doc.save_job().unwrap();
+        doc.redo();
+        doc.save().unwrap();
+        assert!(!stale.run().unwrap(), "a save from the doc ran after the job was made");
+        assert_eq!(EditDoc::open(&file, "u4").unwrap().timeline().tracks[0].clips.len(), before - 2);
     }
 
     #[test]

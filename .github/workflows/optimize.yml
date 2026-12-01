@@ -6,14 +6,13 @@ name: Optimize check
 # where a shared runner's time varies 10 to 20%), against main's last run, in
 # the same PR comment as CI's web and services parts. Advice only: the job
 # never fails on it. Runs only when the native engine, the app's core or the
-# headless CLI changed; togeda-render comes from the cache while bridge/ and
-# engine/ are unchanged. It also lists C++ functions nothing links (rec 8).
+# headless CLI changed; togeda-render comes from the cache while native/ is
+# unchanged. It also lists C++ functions nothing links (rec 8).
 on:
   push:
     branches: [main]
     paths:
-      - "engine/**"
-      - "bridge/**"
+      - "native/**"
       - "web/scripts/headless/**"
       - "web/generative/**"
       - ".github/optimize/**"
@@ -22,8 +21,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - "engine/**"
-      - "bridge/**"
+      - "native/**"
       - "web/scripts/headless/**"
       - "web/generative/**"
       - ".github/optimize/**"
@@ -52,10 +50,16 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/togeda-render
-          key: togeda-render-${{ hashFiles('bridge/**', 'engine/**', '!**/*.md') }}
+          key: togeda-render-${{ hashFiles('native/**', '!**/*.md') }}
       - if: steps.cache.outputs.cache-hit != 'true'
-        run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target togeda-render
+        run: cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target togeda-render
+      # On the Mac Studio each runner copy installs pnpm and keeps its store in its own folders: copies
+      # sharing ~/setup-pnpm and one store replaced pnpm under each other's jobs (2026-12-01).
+      - if: runner.environment == 'self-hosted'
+        run: echo "npm_config_store_dir=$HOME/.pnpm-store-${TOGEDA_CI_SLOT:-0}" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v4
+        with:
+          dest: ~/setup-pnpm-${{ runner.environment == 'self-hosted' && runner.name || 'gh' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -64,13 +68,13 @@ jobs:
       - name: Measure (size, instruction counts)
         continue-on-error: true
         run: node .github/optimize/optimize.mjs native optimize/native.json build/togeda-render
-      # Unused C++ (rec 8): an -O0 build of engine/ and bridge/ whose links print what they keep. It
-      # depends only on that code, so its answer comes from the cache while both are unchanged.
+      # Unused C++ (rec 8): an -O0 build of native/ whose links print what they keep. It
+      # depends only on that code, so its answer comes from the cache while it is unchanged.
       - id: cpp
         uses: actions/cache@v4
         with:
           path: optimize/cpp.json
-          key: optimize-cpp-${{ hashFiles('bridge/**', 'engine/**', '.github/optimize/optimize.mjs', '!**/*.md') }}
+          key: optimize-cpp-${{ hashFiles('native/**', '.github/optimize/optimize.mjs', '!**/*.md') }}
       - name: Unused C++
         if: steps.cpp.outputs.cache-hit != 'true'
         continue-on-error: true

@@ -111,13 +111,13 @@ impl Lanes {
     }
     fn press_on(&mut self, env: &Env, x: f32, y: f32, m: Mods, clicks: usize) -> (bool, Option<LaneEdit>) {
         let (ax, ay) = Self::rel(env, x, y);
-        let g = env.geo;
+        let g = env.geo.clone();
         let Some(ti) = g.row_at(ay).filter(|&r| r < env.tl.tracks.len()).filter(|_| ax >= 0.0) else { return (false, None) };
         let Some((node, target)) = self.lane_of(env, ti) else { return (false, None) };
         let pts = ops::points(env.song, &node, &target);
         let st = ops::static_value(env.song, &node, &target);
-        let clip = crate::edit::hit(env.tl, ax, ay, g.x_beats, g.y_px, g.ppb, g.track_h);
-        let drag = |kind: Kind, grab_tick: f64| Drag { node: node.clone(), target: target.clone(), ti, kind, start: (ax, ay), cur: (ax, ay), moved: false, mods: m, grab_tick, geo: g };
+        let clip = crate::edit::hit(env.tl, ax, ay, g.x_beats, g.y_px, g.ppb, &g.rows);
+        let drag = |kind: Kind, grab_tick: f64| Drag { node: node.clone(), target: target.clone(), ti, kind, start: (ax, ay), cur: (ax, ay), moved: false, mods: m, grab_tick, geo: g.clone() };
         match hit(&g, ti, pts, &target, st, ax, ay) {
             LaneHit::Point(id) => {
                 if m.alt || clicks >= 2 {
@@ -154,7 +154,7 @@ impl Lanes {
         if let Some(d) = self.drag.as_mut() {
             d.cur = (ax, ay);
             d.mods = Mods { shift: m.shift, alt: d.mods.alt, cmd: m.cmd };
-            d.geo = env.geo;
+            d.geo = env.geo.clone();
             d.moved |= (ax - d.start.0).abs() > DRAG_PX || (ay - d.start.1).abs() > DRAG_PX;
             return true;
         }
@@ -198,7 +198,7 @@ impl Lanes {
     /// The edit a held drag would write at the pointer's place now: what `up` writes and what the frame shows.
     fn plan_of(d: &Drag, song: &Song) -> LaneEdit {
         let pts = ops::points(song, &d.node, &d.target);
-        let g = d.geo;
+        let g = d.geo.clone();
         let (top, bottom) = g.range(d.ti);
         let d_frac = ((d.start.1 - d.cur.1) / (bottom - top).max(1.0)) as f64 * if d.mods.shift { 0.1 } else { 1.0 };
         let d_ticks = (d.cur.0 - d.start.0) as f64 / g.ppb * PPQ;
@@ -316,6 +316,8 @@ impl Lanes {
         items.push(MenuItem::new("Hide Automation", move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.show = false; cx.notify(); }); }).key("A"));
         items
     }
+    /// Closes the picker (another menu opened).
+    pub fn close_menu(&mut self, cx: &mut Context<Self>) { if self.menu.take().is_some() { cx.notify(); } }
     /// The open picker as an element for the root view to add (None when closed).
     pub fn menu_element(&self, this: &Entity<Lanes>, doc: &Entity<Doc>, song: &Song) -> Option<AnyElement> {
         let m = self.menu.as_ref()?;

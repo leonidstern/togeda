@@ -3,12 +3,12 @@
 // the key map of the key set in use (combo: command id), which of Play's keys the page leaves to it right now,
 // and where Play would start. The app plays and stops Native itself on Play's keys (then tells the page), runs
 // Togeda's keys pressed in plug-in windows, and hands back keys set in System Settings › Keyboard › App Shortcuts
-// for Togeda's menu items (bridge/src/mac/App.mm "Keys in the app", Keys.h).
+// for Togeda's menu items (native/old_app/mac/App.mm "Keys in the app", Keys.h).
 
 import type { Command } from "./keys";
 
 /**
- * A combo in the app's words (bridge/src/mac/Keys.h): the modifiers always in the order Mod, Ctl, Alt, Shift.
+ * A combo in the app's words (native/plugin_host/Keys.h): the modifiers always in the order Mod, Ctl, Alt, Shift.
  * "?" is Shift+/ (a US keyboard's place); "=" matches with or without Shift, as on the page.
  */
 export function appCombos(combo: string): string[] {

@@ -343,6 +343,10 @@ impl Out {
     fn plain_of(&self, v: &J) -> String { match v { J::Str(t) => t.clone(), j => j.pretty() } }
 }
 
+/// mimalloc: `info` on 5,000 clips 30 → 23 ms on a Mac, same peak memory (the editor keeps the system allocator).
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let command = argv.first().cloned();

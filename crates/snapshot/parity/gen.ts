@@ -39,21 +39,20 @@ function project(): { doc: LoroDoc; m: Model } {
 }
 
 type Gap = string;
-type Scenario = { name: string; build: (m: Model) => { files: Record<string, number>; solo?: string[]; gaps?: Gap[] } };
+type Scenario = { name: string; doc?: boolean; build: (m: Model) => { files: Record<string, number>; solo?: string[]; gaps?: Gap[] } };
 
 const sec = (s: number) => Math.round(s * RATE);
 const T = (beats: number) => Math.round(beats * 960);
 
 // ---------- the bytes, as togeda.ts's snapshot() makes them ----------
-function tsBytes(m: Model, frames: Map<string, number>, solo: string[]): Uint8Array {
-  const warps = new Warps() as unknown as { ready: Map<string, unknown>; request: (media: unknown, job: { key: string }) => void };
-  warps.request = (_media, job) => { warps.ready.set(job.key, job); };
+function tsBytes(m: Model, frames: Map<string, number>, solo: string[]): { bytes: Uint8Array; renders: unknown[] } {
+  const warps = new Warps();
   const ids = new Map<string, number>();
   const eng = Object.create(Engine.prototype) as Record<string, unknown>;
   Object.assign(eng, {
     writer: new SnapshotWriter(), warps, trackIndex: new Map(), returnIndex: new Map(), pagedIds: new Set(), exportSpans: [], diskSpans: [], noteSeed: 1,
     source: (_media: unknown, key: string | null) => {
-      if (!key || !frames.get(key)) return -1;
+      if (!key || (!key.startsWith("warp:") && !frames.get(key))) return -1;
       if (!ids.has(key)) ids.set(key, ids.size);
       return ids.get(key)!;
     },
@@ -61,9 +60,11 @@ function tsBytes(m: Model, frames: Map<string, number>, solo: string[]): Uint8Ar
   });
   const media = { get: (h: string) => (frames.has(h) ? { frames: frames.get(h)!, version: 1 } : undefined), keep: () => {}, dropRender: () => {} };
   const fill = (Engine.prototype as unknown as { fill: (...a: unknown[]) => SnapshotWriter }).fill;
-  const w = m.reading(() => fill.call(eng, null, m, media, { solo: new Set(solo), audition: null }, (t: Track) => dbToGain(t.volumeDb), new Map()));
+  const w = m.reading(() => fill.call(eng, m, media, { solo: new Set(solo), audition: null }, (t: Track) => dbToGain(t.volumeDb), new Map()));
   w.master(dbToGain(m.master().volumeDb));
-  return w.bytes().slice();
+  // The renders the snapshot names, in source order (engine.ts sendSong).
+  const renders = [...ids.keys()].filter((k) => k.startsWith("warp:")).map((k) => warps.renderSpec(media as never, k));
+  return { bytes: w.bytes().slice(), renders };
 }
 
 // ---------- the Model's values as the Rust crate's SnapshotInput ----------
@@ -89,8 +90,7 @@ function extract(m: Model, frames: Map<string, number>, solo: string[]) {
     const out: Record<string, unknown> = {
       id: c.id, span: c.span, lane: c.lane ?? null, mute: !!c.mute, midi, blob: c.blob, ch: c.ch, gain_db: c.gainDb, fades: c.fades,
       ct: c.ct, gp: c.gp, xf: c.xf, xs: c.xs ?? null, frame: m.clipFrame(c),
-      // Warped audio plays its source untouched while the render would be the source itself (the tempo equals Seg. BPM, no markers).
-      warped: !midi && isWarped(c) && !(map.steady && !(c.wm ?? []).length && !c.warp?.transpose && Math.abs(m.bpmAt(c.span.s) - c.wb!) < 1e-9),
+      warp: c.warp ?? null, wb: c.wb ?? null, wm: (c.wm ?? []).map((w) => [w.f, w.b]),
     };
     if (midi) {
       const o = c.span.o / fpt, len = m.lengthTicks(c), a = o, b = Math.min(o + c.span.n / fpt, o + len);
@@ -105,6 +105,7 @@ function extract(m: Model, frames: Map<string, number>, solo: string[]) {
     tracks: tracks.map((t) => trackIn(t, false)), returns: returns.map((t) => trackIn(t, true)), main_id: mainId,
     routes: [...m.routes(tracks, returns)].map(([id, r]) => [id, r.to]), autos, clips,
     files: Object.fromEntries(frames), solo, master_db: m.master().volumeDb, until: null, note_seed: 1,
+    comps: tracks.filter((t) => t.lanes.length).flatMap((t) => m.compPieces(t, m.clips()).map((p) => ({ track: t.id, clip: p.clip.id, s: p.s, e: p.e }))),
   };
 }
 
@@ -216,26 +217,72 @@ const scenarios: Scenario[] = [
     },
   },
   {
-    // A warped clip is a known gap: the TS plays its render, the Rust port skips it and says so.
-    name: "warp-gap",
+    // Takes: three lanes, ranges copied to the track over the first lane, a fade on a take, a track clip a copy kept
+    // (Copy to Main replaced it), a muted take, a section marker cutting the pieces, takes across a tempo step.
+    name: "takes-comp",
+    doc: true, // the song too (<name>.loro), so the Rust reader's own comp is checked against this one
     build: (m) => {
-      const a = m.tracks()[0].id;
-      m.addFile("aaa", "loop.wav", sec(4)); m.addFile("bbb", "plain.wav", sec(4));
-      const w = m.addClip({ track: a, tick: 0, blob: "aaa", frames: sec(4), name: "warped" });
-      m.setWarp(w, { on: true, mode: "beats", transpose: 0, formants: false } as never, 100);
-      m.addClip({ track: a, tick: T(16), blob: "bbb", frames: sec(4), name: "plain" });
-      return { files: { aaa: sec(4), bbb: sec(4) }, gaps: ["warped clip"] };
+      const a = m.tracks()[0].id, b = m.addTrack("Vox");
+      m.addFile("aaa", "t1.wav", sec(20)); m.addFile("bbb", "t2.wav", sec(20)); m.addFile("ccc", "t3.wav", sec(20));
+      const l1 = m.addLane(a, { name: "Take 1", by: "", src: "" }), l2 = m.addLane(a, { name: "Take 2", by: "", src: "" }), l3 = m.addLane(a, { name: "Take 3", by: "", src: "" });
+      const t1 = m.addClip({ track: a, tick: T(4), blob: "aaa", frames: sec(16), name: "Take 1", lane: l1 });
+      m.addClip({ track: a, tick: T(4), blob: "bbb", frames: sec(16), name: "Take 2", lane: l2, offset: sec(1) });
+      const t3 = m.addClip({ track: a, tick: T(6), blob: "ccc", frames: sec(8), name: "Take 3", lane: l3 });
+      m.setClip(t1, { fades: [2400, 4800, "eqp", "lin"], gainDb: -2 });
+      m.setClip(t3, { gp: [[0, -6], [sec(4), 0]] });
+      m.addMarker(T(12), "Chorus");
+      m.copyToMain(a, T(8), T(14), l2);
+      m.copyToMain(a, T(10), T(11), l3);
+      m.copyToMain(a, T(20), T(22), "");
+      const k1 = m.addLane(b, { name: "Take 1", by: "", src: "" }), k2 = m.addLane(b, { name: "Take 2", by: "", src: "" });
+      m.addClip({ track: b, tick: T(0), blob: "aaa", frames: sec(6), name: "v1", lane: k1 });
+      const v2 = m.addClip({ track: b, tick: T(2), blob: "bbb", frames: sec(6), name: "v2", lane: k2 });
+      m.setClip(v2, { mute: true });
+      m.copyToMain(b, T(3), T(5), k2);
+      m.editTempo([{ tick: T(16), bpm: 90 }]);
+      return { files: { aaa: sec(20), bbb: sec(20), ccc: sec(20) } };
+    },
+  },
+  {
+    // Warped clips play their renders: Beats at another Seg. BPM, Complex with markers and a transpose, Re-Pitch, one
+    // at the song's tempo (its source as it is), fades and a gain line measured in the render, a comp piece of a
+    // warped take, and one under a ramp (a render through the tempo map).
+    name: "warp",
+    build: (m) => {
+      const a = m.tracks()[0].id, b = m.addTrack("B"), c = m.addTrack("C");
+      m.addFile("aaa", "loop.wav", sec(4)); m.addFile("bbb", "song.wav", sec(30)); m.addFile("ccc", "plain.wav", sec(4));
+      const w1 = m.addClip({ track: a, tick: 0, blob: "aaa", frames: sec(4), name: "beats" });
+      m.setWarp(w1, { on: true, mode: "beats", transpose: 0, formants: false } as never, 100);
+      m.setClip(w1, { fades: [2400, 4800, "eqp", "lin"], gp: [[0, -6], [sec(2), 0]] });
+      const w2 = m.addClip({ track: a, tick: T(16), blob: "bbb", frames: sec(12), name: "complex", offset: sec(2) });
+      m.setWarp(w2, { on: true, mode: "complex", transpose: 3, formants: true } as never, 96);
+      m.setWarpMarkers(w2, [{ f: sec(4), b: 3 }, { f: sec(9), b: 11.5 }]);
+      const w3 = m.addClip({ track: b, tick: T(4), blob: "aaa", frames: sec(4), name: "repitch" });
+      m.setWarp(w3, { on: true, mode: "repitch", transpose: 5, formants: true } as never, 110);
+      const w4 = m.addClip({ track: b, tick: T(24), blob: "ccc", frames: sec(4), name: "same tempo" });
+      m.setWarp(w4, { on: true, mode: "complex", transpose: 0, formants: false } as never, 120);
+      const l1 = m.addLane(c, { name: "Take 1", by: "", src: "" }), l2 = m.addLane(c, { name: "Take 2", by: "", src: "" });
+      const t1 = m.addClip({ track: c, tick: 0, blob: "bbb", frames: sec(8), name: "Take 1", lane: l1 });
+      m.setWarp(t1, { on: true, mode: "complex", transpose: 0, formants: false } as never, 90);
+      m.addClip({ track: c, tick: 0, blob: "ccc", frames: sec(4), name: "Take 2", lane: l2 });
+      m.copyToMain(c, T(2), T(6), l2);
+      m.editTempo([{ tick: T(40), bpm: 140, ramp: true }, { tick: T(56), bpm: 100 }]);
+      const w5 = m.addClip({ track: b, tick: T(36), blob: "bbb", frames: sec(10), name: "ramp" });
+      m.setWarp(w5, { on: true, mode: "complex", transpose: 0, formants: false } as never, 120);
+      return { files: { aaa: sec(4), bbb: sec(30), ccc: sec(4) } };
     },
   },
 ];
 
 const summary: Record<string, unknown> = {};
 for (const s of scenarios) {
-  const { m } = project();
+  const { doc, m } = project();
   const made = s.build(m);
+  if (s.doc) writeFileSync(join(OUT, `${s.name}.loro`), doc.export({ mode: "snapshot" }));
   const frames = new Map(Object.entries(made.files));
-  const bytes = tsBytes(m, frames, made.solo ?? []);
+  const { bytes, renders } = tsBytes(m, frames, made.solo ?? []);
   writeFileSync(join(OUT, `${s.name}.bin`), bytes);
+  if (renders.length) writeFileSync(join(OUT, `${s.name}.renders.json`), JSON.stringify(renders, null, 1));
   writeFileSync(join(OUT, `${s.name}.json`), JSON.stringify(extract(m, frames, made.solo ?? []), null, 1));
   summary[s.name] = { bytes: bytes.length, gaps: made.gaps ?? [] };
 }

@@ -3,7 +3,7 @@
 // "Stems for mixing" is one ZIP of 24-bit (or 32-bit float) WAV stems, all
 // from bar 1 and the same length, mono kept mono, plus "00 Reference Mix.wav"
 // and "Session info.txt". "Mix for mastering" is one WAV. No limiter, no
-// normalising, no dither. The Togeda app renders and encodes (engine/src/export.cpp, ./nativeExport.ts);
+// normalising, no dither. The Togeda app renders and encodes (native/rt/export.cpp, ./nativeExport.ts);
 // this file names, packs and downloads the files; ./ui/ExportDialog.tsx runs the dialog.
 // "Video" is the picture with the mix, for the editor (./movwrite.ts).
 
