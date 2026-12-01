@@ -321,7 +321,9 @@ impl ShareSheet {
         let (owner, can_invite) = (info.role == "owner", matches!(info.role.as_str(), "owner" | "editor"));
         let address = share::invite_url(&self.site.web, id);
         let view = cx.entity().downgrade();
-        let mut body = div().flex().flex_col().gap(theme::sp(3.)).when_some(note.clone(), |d, n| d.child(grey(n)));
+        // The native editor doesn't keep an online project in step with the relay yet: say so where people are invited.
+        let mut body = div().flex().flex_col().gap(theme::sp(3.)).when_some(note.clone(), |d, n| d.child(grey(n)))
+            .child(danger("Edits you make in this window don't go online yet. Collaborators see the project as it was put online."));
         if can_invite {
             let v = view.clone();
             let mut roles = Select::new("invite-role", self.role.clone()).width(120.0).on_change(move |r: &SharedString, _, cx: &mut App| {
