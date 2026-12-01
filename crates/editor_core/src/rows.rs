@@ -24,7 +24,12 @@ impl Slot {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rows {
+    /// The default track height: every track at least this tall, and what rows past the last count in.
     track_h: f32,
+    /// Each track's own height (a header grows to fit its inserts); missing ones are `track_h`.
+    heights: Vec<f32>,
+    /// Main's row.
+    main_h: f32,
     lane_h: f32,
     auto_h: f32,
     /// Each track's top, then the bottom of the last one's block (its lanes included): tracks + 1 values.
@@ -42,22 +47,35 @@ impl Rows {
     }
     /// `new` with automation lanes in their own rows: `autos` is each track's count, in track order (missing: 0).
     pub fn with_autos(track_h: f32, lane_h: f32, lanes: impl IntoIterator<Item = usize>, auto_h: f32, autos: impl IntoIterator<Item = usize>) -> Rows {
+        Rows::with_heights(track_h, [], lane_h, lanes, auto_h, autos)
+    }
+    /// `with_autos` with each track's own height (`heights`, in track order; a missing or smaller one is `track_h`).
+    pub fn with_heights(track_h: f32, heights: impl IntoIterator<Item = f32>, lane_h: f32, lanes: impl IntoIterator<Item = usize>, auto_h: f32, autos: impl IntoIterator<Item = usize>) -> Rows {
         let lanes: Vec<usize> = lanes.into_iter().collect();
         let mut autos: Vec<usize> = autos.into_iter().collect();
         autos.resize(lanes.len(), 0);
+        let mut heights: Vec<f32> = heights.into_iter().map(|h| h.max(track_h)).collect();
+        heights.resize(lanes.len(), track_h);
         let mut tops = Vec::with_capacity(lanes.len() + 1);
         let mut y = 0.0;
-        for (&n, &a) in lanes.iter().zip(&autos) {
+        for ((&n, &a), &h) in lanes.iter().zip(&autos).zip(&heights) {
             tops.push(y);
-            y += track_h + n as f32 * lane_h + a as f32 * auto_h;
+            y += h + n as f32 * lane_h + a as f32 * auto_h;
         }
         tops.push(y);
-        Rows { track_h, lane_h, auto_h, tops, lanes, autos }
+        Rows { track_h, heights, main_h: track_h, lane_h, auto_h, tops, lanes, autos }
     }
+    /// The same rows with Main's row `h` tall (never under the default track height).
+    pub fn with_main(mut self, h: f32) -> Rows { self.main_h = h.max(self.track_h); self }
     /// Every track one row tall, no lanes.
     pub fn uniform(tracks: usize, track_h: f32) -> Rows { Rows::new(track_h, LANE_H, std::iter::repeat_n(0, tracks)) }
     pub fn tracks(&self) -> usize { self.lanes.len() }
+    /// The default track height.
     pub fn track_h(&self) -> f32 { self.track_h }
+    /// Track `ti`'s own row height (its header grows to fit its inserts); past the last, the default.
+    pub fn track_h_of(&self, ti: usize) -> f32 { self.heights.get(ti).copied().unwrap_or(self.track_h) }
+    /// Main's row height.
+    pub fn main_h(&self) -> f32 { self.main_h }
     pub fn lane_h(&self) -> f32 { self.lane_h }
     /// The take lanes shown under track `ti`.
     pub fn lanes_of(&self, ti: usize) -> usize { self.lanes.get(ti).copied().unwrap_or(0) }
@@ -72,12 +90,12 @@ impl Rows {
     /// The automation lanes shown in their own rows under track `ti`.
     pub fn autos_of(&self, ti: usize) -> usize { self.autos.get(ti).copied().unwrap_or(0) }
     /// Own automation row `k` of track `ti`: its top (under the track's take lanes).
-    pub fn auto_top(&self, ti: usize, k: usize) -> f32 { self.top(ti) + self.track_h + self.lanes_of(ti) as f32 * self.lane_h + k as f32 * self.auto_h }
+    pub fn auto_top(&self, ti: usize, k: usize) -> f32 { self.top(ti) + self.track_h_of(ti) + self.lanes_of(ti) as f32 * self.lane_h + k as f32 * self.auto_h }
     /// Take lane `k` of track `ti`: its top.
-    pub fn lane_top(&self, ti: usize, k: usize) -> f32 { self.top(ti) + self.track_h + k as f32 * self.lane_h }
+    pub fn lane_top(&self, ti: usize, k: usize) -> f32 { self.top(ti) + self.track_h_of(ti) + k as f32 * self.lane_h }
     /// Top and height of a slot.
     pub fn span(&self, s: Slot) -> (f32, f32) {
-        match s { Slot::Track(t) => (self.top(t), self.track_h), Slot::Lane(t, k) => (self.lane_top(t, k), self.lane_h), Slot::Auto(t, k) => (self.auto_top(t, k), self.auto_h) }
+        match s { Slot::Track(t) => (self.top(t), self.track_h_of(t)), Slot::Lane(t, k) => (self.lane_top(t, k), self.lane_h), Slot::Auto(t, k) => (self.auto_top(t, k), self.auto_h) }
     }
     /// The height of every row.
     pub fn total(&self) -> f32 { *self.tops.last().unwrap_or(&0.0) }
@@ -93,7 +111,7 @@ impl Rows {
     pub fn at(&self, y: f32) -> Option<Slot> {
         let ti = self.track_at(y)?;
         if ti >= self.tracks() { return None; }
-        let dy = y - self.top(ti) - self.track_h;
+        let dy = y - self.top(ti) - self.track_h_of(ti);
         if dy < 0.0 { return Some(Slot::Track(ti)); }
         let takes = self.lanes_of(ti);
         let under = dy - takes as f32 * self.lane_h;
@@ -199,5 +217,40 @@ mod tests {
         assert_eq!(r.visible(100.0, 130.0), 0..2);
         assert_eq!(r.moved(0, 10.0, 115.0), 1);
         assert_eq!(r.moved(1, 130.0, -140.0), -2);
+    }
+    #[test]
+    fn tracks_grow_with_their_own_heights() {
+        // heights 64, 100 (one take lane under it), 64 (one own automation row), 82 (its own row only)
+        let r = Rows::with_heights(64.0, [64.0, 100.0, 40.0, 82.0], 28.0, [0, 1, 0, 0], 44.0, [0, 0, 1, 0]).with_main(90.0);
+        assert_eq!(r.track_h_of(2), 64.0, "never under the default");
+        assert_eq!((r.top(0), r.top(1), r.top(2), r.top(3)), (0.0, 64.0, 192.0, 300.0));
+        assert_eq!(r.total(), 382.0);
+        assert_eq!(r.main_h(), 90.0);
+        assert_eq!(r.span(Slot::Track(1)), (64.0, 100.0));
+        assert_eq!(r.lane_top(1, 0), 164.0);
+        assert_eq!(r.auto_top(2, 0), 256.0);
+        assert_eq!(r.at(63.0), Some(Slot::Track(0)));
+        assert_eq!(r.at(163.0), Some(Slot::Track(1)), "a tall header's row runs to its own height");
+        assert_eq!(r.at(164.0), Some(Slot::Lane(1, 0)));
+        assert_eq!(r.at(256.0), Some(Slot::Auto(2, 0)));
+        assert_eq!(r.at(299.0), Some(Slot::Auto(2, 0)));
+        assert_eq!(r.at(300.0), Some(Slot::Track(3)));
+        assert_eq!(r.at(381.0), Some(Slot::Track(3)));
+        assert_eq!(r.at(382.0), None);
+        assert_eq!(r.track_at(250.0), Some(2));
+        assert_eq!(r.track_at(382.0 + 64.0), Some(5), "past the last the default rows count on");
+        assert_eq!(r.top(5), 382.0 + 64.0);
+        assert_eq!(r.visible(70.0, 200.0), 1..3);
+        assert_eq!(r.visible(0.0, 63.0), 0..1);
+        assert_eq!(r.visible(299.0, 300.0), 2..4);
+        // a clip drag from track 0 down into track 3 and back up
+        assert_eq!(r.moved(0, 10.0, 300.0), 3);
+        assert_eq!(r.moved(3, 310.0, -250.0), -3);
+        assert_eq!(r.moved(1, 70.0, -100.0), -2, "above the first row it counts in default rows");
+    }
+    #[test]
+    fn no_heights_is_the_uniform_layout() {
+        assert_eq!(Rows::with_heights(64.0, [], 28.0, [1, 0], 44.0, [0, 1]), Rows::with_autos(64.0, 28.0, [1, 0], 44.0, [0, 1]));
+        assert_eq!(Rows::uniform(2, 64.0).main_h(), 64.0);
     }
 }

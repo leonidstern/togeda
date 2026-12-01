@@ -215,8 +215,9 @@ Main's top). `draw.rs` paints the tracks inside a shorter area when Main is pinn
 playhead through it) and header (white strip, "Main", the volume knob and its dB). The knob works like a track's (drag,
 Shift fine, double-click 0 dB; one Undo step through `mixer::write_volume` on `MAIN_ID`); Main has no pan, as on the
 web. `timeline_main.rs` holds the pointer side: `in_main(y)` is asked before any hit test that takes a canvas y
-(`slot_at`, clip hits, ranges, the right-click menu), so Main is never a track. Not built: Main's inserts, Mono and
-Bypass, the loudness line, its meter, its height grip and its automation lanes; no right-click menu.
+(`slot_at`, clip hits, ranges, the right-click menu), so Main is never a track. Main's inserts and meter are built (see Header buttons and inserts); its height is `rows.main_h()`, which the `main_*`
+helpers take, so Main grows with its plug-ins. Not built: Mono and Bypass, the loudness line, its height grip and its
+automation lanes (the lane code walks the tracks by row index); no right-click menu.
 
 ## Track headers
 
@@ -238,11 +239,24 @@ New MIDI Track also has Cmd+Option+Shift+T (Track menu). While the clip launcher
 shows Back to Arrangement instead. There is no "+ Video": the native app has no Link Video flow yet, so the web's
 track count stands in its place.
 
-Each header shows its track's inserts one per line right of the knobs, as the web's Inserts.tsx does: a square (accent
-while on, an outline while off), the plug-in's name without maker or format, a rack as one line, dimmed when off. A
-64 px header has one line (the automation picker sits under it): the first insert and "+N" for the rest. A click selects the track (the device chain
-follows it), the square turns a plug-in on or off (`set_fx_bypass`, one Undo step). Not yet: each insert's latency in ms, drag to
-reorder, the insert menu.
+Each header shows its track's inserts one per line, as the web's Inserts.tsx does, under the knobs and the automation picker
+and across the header (`inserts.rs`: X 10, width 240, first line at 64 px, 16 px lines 2 px apart): a square (accent
+while on, an outline while off), the plug-in's full name without maker or format, a rack as one line, dimmed when off.
+Every plug-in shows: there is no "+N" and no "N more". The header grows to fit them (`inserts::height`, the web's
+`autoHeight`): at least `TRACK_H` (64 px), else the lines' own height, so a track with one insert is 84 px and each
+further one adds 18. `Rows` holds a height per track (`Rows::with_heights`, `track_h_of(ti)`, `with_main`, `main_h()`);
+`open.rs` `rows_of` builds them from `inserts::counts(song)` (Data keeps the counts as `fx`, so a relayout for take
+lanes or automation rows needs no song). Everything that was uniform asks `track_h_of(ti)`: tops, `at`, `track_at`,
+`span`, `visible`, `moved`, clips and their fades, selection, ghosts, take and automation lanes (under the taller row),
+hit tests (`edit::hit`, `Geo::range`), the launcher's strips, scrolling and pins. Rows past the last still count in the
+default `track_h`. A click selects the track (the device chain follows it), the square turns a plug-in on or off
+(`set_fx_bypass`, one Undo step). Only a name wider than the line (about 35 letters) is cut with "…" (the web wraps it;
+a native measure for the height is not built). Not yet: each insert's latency in ms, drag to reorder, the insert menu,
+the "+" line that adds one.
+
+Main's header takes the same inserts (Main's own chain, `song.main`, the same lines, bypass square and height) and a
+level meter at its right edge: the engine's output level (`Mix::meters` under `MAIN_ID`, the Session View strip's source;
+tracks have no meter in the timeline header). Main's automation lanes are not built.
 
 ## Design tokens
 

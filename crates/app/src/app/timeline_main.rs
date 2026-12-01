@@ -9,15 +9,16 @@ impl Timeline {
     /// The arrangement's height under the ruler (0 before the first paint).
     pub(super) fn avail_h(&self) -> f32 { (self.area.get().3 - self.view.top()).max(0.0) }
     /// Main's top in the arrangement area, under the ruler.
-    pub(super) fn main_top(&self) -> f32 { rows::main_top(self.data.rows.total(), self.view.y_px, self.avail_h(), TRACK_H) }
+    pub(super) fn main_top(&self) -> f32 { rows::main_top(self.data.rows.total(), self.view.y_px, self.avail_h(), self.data.rows.main_h()) }
     /// Whether a canvas y is on Main's row.
     pub(super) fn in_main(&self, y: f32) -> bool {
-        y >= self.view.top() && rows::over_main(y - self.view.top(), self.data.rows.total(), self.view.y_px, self.avail_h(), TRACK_H)
+        y >= self.view.top() && rows::over_main(y - self.view.top(), self.data.rows.total(), self.view.y_px, self.avail_h(), self.data.rows.main_h())
     }
     /// A press on Main's row (canvas x, y): its volume knob starts a drag, a double-click resets it to 0 dB. True when
     /// the press was on the knob; the rest of the row does nothing.
     pub(super) fn main_down(&mut self, x: f32, y: f32, dbl: bool, cx: &mut Context<Self>) -> bool {
         let Some(doc) = self.doc.clone() else { return false };
+        if x < HEADER_W && self.main_inserts_down(x, y, cx) { return true; }
         if x >= HEADER_W || !Self::on_main_knob(self.main_top() + self.view.top(), x, y) { return false; }
         if dbl { mixer::write_volume(&doc, mixer::MAIN_ID, 0.0, cx); return true; }
         let song = doc.read(cx).song.clone();
@@ -30,8 +31,10 @@ impl Timeline {
         x >= vol.0 && x < vol.0 + vol.2 + 40.0 && y >= vol.1 && y < vol.1 + vol.3
     }
     /// The info bar's words for the pointer on Main's row.
-    pub(super) fn main_words(&self, x: f32, y: f32) -> String {
-        if x < HEADER_W && Self::on_main_knob(self.main_top() + self.view.top(), x, y) {
+    pub(super) fn main_words(&self, x: f32, y: f32, cx: &App) -> String {
+        if let Some(w) = self.main_insert_words(x, y, cx).filter(|_| x < HEADER_W) {
+            w
+        } else if x < HEADER_W && Self::on_main_knob(self.main_top() + self.view.top(), x, y) {
             "Main's volume: drag up or down · Shift: fine · double-click: 0 dB".into()
         } else if x < HEADER_W {
             "Main: every track's sound goes out here".into()

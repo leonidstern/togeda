@@ -598,7 +598,7 @@ impl Timeline {
         self.takes_shown.retain(|id| tl.tracks.iter().any(|t| &t.id == id && !t.lanes.is_empty()));
         if self.lane_sel.as_ref().is_some_and(|r| !tl.tracks.iter().any(|t| t.id == r.track && t.lanes.iter().any(|l| l.id == r.lane))) { self.lane_sel = None; }
         let autos = self.lanes.read(cx).own_counts(&tl);
-        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown, &autos);
+        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown, &autos, &crate::inserts::counts(&song));
         data.samples = self.data.samples.clone(); // the files' samples stay: an edit doesn't change them
         self.data = Arc::new(data);
         self.refresh_pins(cx);
@@ -875,7 +875,7 @@ impl Timeline {
             }
             return Over::Ruler { tick: beat * project::PPQ };
         }
-        if self.in_main(y) { return Over::Said(self.main_words(x, y)); }
+        if self.in_main(y) { return Over::Said(self.main_words(x, y, cx)); }
         let Some(slot) = self.slot_at(y) else { return Over::Nothing };
         let row = slot.track();
         let t = &self.data.project.tracks[row];
@@ -964,6 +964,7 @@ impl Timeline {
         });
         ov.recording = self.recording_ov();
         ov.inserts = self.inserts_ov(cx);
+        ov.main_meter = self.mix.read(cx).meters.get(mixer::MAIN_ID).map_or((0.0, 0.0), |(l, r)| (crate::kit::meter::level(*l), crate::kit::meter::level(*r)));
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
@@ -1022,7 +1023,7 @@ impl Timeline {
     fn relayout(&mut self, cx: &mut Context<Self>) {
         let d = &self.data;
         let autos = self.lanes.read(cx).own_counts(&d.project);
-        let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown, &autos);
+        let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown, &autos, &d.fx);
         data.samples = d.samples.clone();
         data.heads = Mutex::new(d.heads.lock().unwrap().clone());
         data.chips_x = Mutex::new(d.chips_x.lock().unwrap().clone());
@@ -1046,13 +1047,13 @@ impl Timeline {
     /// Scrolls the track's top (its name) to the strip's top: Expand leaves a short strip, often without the open clip's track.
     pub(super) fn show_track(&mut self, id: &str) {
         let Some(ti) = self.data.project.tracks.iter().position(|t| t.id == id) else { return };
-        self.view.y_px = self.data.rows.top(ti).min((self.total_h() - self.data.rows.track_h()).max(0.0)).max(0.0);
+        self.view.y_px = self.data.rows.top(ti).min((self.total_h() - self.data.rows.track_h_of(ti)).max(0.0)).max(0.0);
     }
     pub(super) fn row_top(&self, ti: usize) -> f32 { self.view.top() + self.data.rows.top(ti) - self.view.y_px }
     pub(super) fn geo(&self) -> lanes::Geo { lanes::Geo::new(self.view.x_beats, self.view.y_px, self.view.ppb, self.data.rows.clone()) }
     /// `h` is the canvas's height (ruler included).
     fn clamp(&mut self, h: f32) {
-        let max_y = crate::rows::main_scroll_max(self.total_h(), (h - self.view.top()).max(0.0), TRACK_H);
+        let max_y = crate::rows::main_scroll_max(self.total_h(), (h - self.view.top()).max(0.0), self.data.rows.main_h());
         self.view.y_px = self.view.y_px.clamp(0.0, max_y);
         self.view.x_beats = self.view.x_beats.max(-BEATS_PER_BAR);
         self.view.ppb = self.view.ppb.clamp(MIN_PPB, crate::samples::max_ppb(self.data.project.bpm));

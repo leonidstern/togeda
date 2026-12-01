@@ -1,6 +1,6 @@
 //! The arrangement painter: headers, ruler, clips, waveforms, MIDI notes, playhead.
 //! Everything is painted from one canvas; only what is in view is touched.
-use super::{PIN_R, BEATS_PER_BAR, CELL, CELL_H, Data, HEADER_W, LAUNCH, LauncherOv, Overlay, RULER_H, TRACK_H, View};
+use super::{PIN_R, BEATS_PER_BAR, CELL, CELL_H, Data, HEADER_W, LAUNCH, LauncherOv, Overlay, RULER_H, View};
 use gpui::{
     App, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, TextAlign, TextRun, Window, fill,
     point, px, quad, size, transparent_black, BorderStyle,
@@ -116,8 +116,10 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     let (first, last) = (shown.start, shown.end);
     let top = |i: usize| ay + rows.top(i) - v.y_px;
     // Main's row: under the last track, or at the bottom with the tracks scrolling behind it (the tracks' area ends there).
-    let main_y = ay + crate::rows::main_top(rows.total(), v.y_px, ah, TRACK_H);
-    let ah_tr = if crate::rows::main_pinned(rows.total(), v.y_px, ah, TRACK_H) { (ah - TRACK_H).max(0.0) } else { ah };
+    let main_h = rows.main_h();
+    let th = |i: usize| rows.track_h_of(i);
+    let main_y = ay + crate::rows::main_top(rows.total(), v.y_px, ah, main_h);
+    let ah_tr = if crate::rows::main_pinned(rows.total(), v.y_px, ah, main_h) { (ah - main_h).max(0.0) } else { ah };
 
     let peaks = data.peaks.lock().unwrap();
     window.paint_quad(fill(bounds, hex(theme::PAGE)));
@@ -128,7 +130,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // Lanes
         for i in first..last {
             let y = top(i);
-            window.paint_quad(fill(rect(ax, y, aw, TRACK_H), hex(theme::PAGE)));
+            window.paint_quad(fill(rect(ax, y, aw, th(i)), hex(theme::PAGE)));
         }
         // Grid: bar lines (and beat lines when there is room).
         let bar_px = ppb * BEATS_PER_BAR as f32;
@@ -151,7 +153,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
         for i in first..last {
             let y = top(i);
-            window.paint_quad(fill(rect(ax, y + TRACK_H - 1.0, aw, 1.0), hex(theme::EDGE)));
+            window.paint_quad(fill(rect(ax, y + th(i) - 1.0, aw, 1.0), hex(theme::EDGE)));
             for k in 0..rows.lanes_of(i) {
                 let ly = ay + rows.lane_top(i, k) - v.y_px;
                 window.paint_quad(fill(rect(ax, ly + rows.lane_h() - 1.0, aw, 1.0), hex(theme::EDGE)));
@@ -178,7 +180,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     continue;
                 }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
-                paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, x1 - x0, TRACK_H - 2.0, ax, aw, v.ppb, left, false, window, cx);
+                paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, window, cx);
                 if let Some(f) = &c.fades {
                     // The fade being dragged shows its new length; handles on the selected clips and the one pointed at.
                     let mut len = f.0;
@@ -186,7 +188,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     let handles = ov.sel.contains(&c.id) || ov.hover.as_deref() == Some(c.id.as_str()) || ov.fade.as_ref().is_some_and(|d| d.0 == c.id);
                     let head = data.heads.lock().unwrap().get(&c.id).copied().unwrap_or(NAME_H);
                     let (cx0, cx1) = (ex(c.start_beats) as f32, ex(c.start_beats + c.len_beats) as f32);
-                    paint_fades(window, (cx0, cx1), (x0, x1), y + 1.0 + head, y + TRACK_H - 3.0, len.map(|b| (b * v.ppb) as f32), &f.1, handles, c.color.unwrap_or(t.color), head);
+                    paint_fades(window, (cx0, cx1), (x0, x1), y + 1.0 + head, y + th(i) - 3.0, len.map(|b| (b * v.ppb) as f32), &f.1, handles, c.color.unwrap_or(t.color), head);
                 }
             }
             // Its take lanes when they show: each take dim, the parts the track plays from it lit (canvas.ts highlights).
@@ -215,14 +217,14 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 if e1 - e0 < 0.5 { continue; }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
                 let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], color: take.color, mute: take.mute, fades: None };
-                paint_clip(data, &peaks, t.color, t.midi, &c, x0, y + 1.0, x1 - x0, TRACK_H - 2.0, ax, aw, v.ppb, left, false, window, cx);
+                paint_clip(data, &peaks, t.color, t.midi, &c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, window, cx);
             }
         }
         // Tracks a launched clip plays over: their arrangement clips grey out until Back to Arrangement.
         if let Some(l) = &ov.launcher {
             for &i in l.over.iter().filter(|i| (first..last).contains(*i)) {
                 let y = top(i);
-                window.paint_quad(fill(rect(ax, y, aw, TRACK_H - 1.0), Hsla { a: 0.6, ..hex(theme::PAGE) }));
+                window.paint_quad(fill(rect(ax, y, aw, th(i) - 1.0), Hsla { a: 0.6, ..hex(theme::PAGE) }));
             }
         }
         // Selected time: Live's light blue over its tracks, the clips and grid showing through; the insert line.
@@ -230,7 +232,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let (x0, x1) = (x_of(*s0).max(ax - 1.0), x_of(*e0).min(ax + aw + 1.0));
             for &i in rows.iter().filter(|i| (first..last).contains(*i)) {
                 let y = top(i);
-                window.paint_quad(fill(rect(x0, y, (x1 - x0).max(1.0), TRACK_H - 1.0), Hsla { a: 0.3, ..hex(theme::SEL_TIME) }));
+                window.paint_quad(fill(rect(x0, y, (x1 - x0).max(1.0), th(i) - 1.0), Hsla { a: 0.3, ..hex(theme::SEL_TIME) }));
             }
         }
         if let Some((ti, k, s0, e0)) = ov.take_sel.filter(|(ti, k, _, _)| (first..last).contains(ti) && *k < rows.lanes_of(*ti)) {
@@ -243,7 +245,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let (x0, x1) = (x_of(s0).max(ax - 1.0), x_of(v.playhead).min(ax + aw + 1.0));
             if x1 > x0 {
                 let y = top(i);
-                window.paint_quad(fill(rect(x0, y, x1 - x0, TRACK_H - 1.0), Hsla { a: 0.3, ..hex(theme::DANGER) }));
+                window.paint_quad(fill(rect(x0, y, x1 - x0, th(i) - 1.0), Hsla { a: 0.3, ..hex(theme::DANGER) }));
                 window.paint_quad(fill(rect(x0, y, x1 - x0, 2.0), hex(theme::DANGER)));
             }
         }
@@ -252,8 +254,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let (x0, x1) = (x_of(s0).round(), x_of(e0).round().max(x_of(s0).round() + 1.0));
             if x1 < ax - 1.0 || x0 > ax + aw + 1.0 { continue; }
             let y = top(i) + 3.0;
-            if keep { outline(window, x0, y, x1 - x0, TRACK_H - 7.0, Hsla { a: 0.9, ..hex(theme::WHITE) }); }
-            else { window.paint_quad(fill(rect(x0, y, x1 - x0, TRACK_H - 7.0), Hsla { a: 0.6, ..hex(theme::EDGE) })); }
+            if keep { outline(window, x0, y, x1 - x0, th(i) - 7.0, Hsla { a: 0.9, ..hex(theme::WHITE) }); }
+            else { window.paint_quad(fill(rect(x0, y, x1 - x0, th(i) - 7.0), Hsla { a: 0.6, ..hex(theme::EDGE) })); }
         }
         // Quantize Audio's preview: a yellow line at each hit, and a dark line from it to where it goes (web canvas.ts).
         if let Some((qrows, mv)) = &ov.quant {
@@ -262,16 +264,16 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 for &(from, to) in mv {
                     let (xf, xt) = (x_of(from).round(), x_of(to).round());
                     if xf.max(xt) < ax || xf.min(xt) > ax + aw { continue; }
-                    window.paint_quad(fill(rect(xf, y + 2.0, 1.0, TRACK_H - 5.0), hex(theme::WARNING)));
+                    window.paint_quad(fill(rect(xf, y + 2.0, 1.0, th(i) - 5.0), hex(theme::WARNING)));
                     if xt == xf { continue; }
-                    window.paint_quad(fill(rect(xt, y + 2.0, 1.0, TRACK_H - 5.0), hex(theme::EDGE)));
-                    window.paint_quad(fill(rect(xf.min(xt), y + (TRACK_H - 1.0) / 2.0, (xf - xt).abs() + 1.0, 1.0), hex(theme::EDGE)));
+                    window.paint_quad(fill(rect(xt, y + 2.0, 1.0, th(i) - 5.0), hex(theme::EDGE)));
+                    window.paint_quad(fill(rect(xf.min(xt), y + (th(i) - 1.0) / 2.0, (xf - xt).abs() + 1.0, 1.0), hex(theme::EDGE)));
                 }
             }
         }
         if let Some((b, i)) = ov.insert.filter(|(_, i)| (first..last).contains(i)) {
             let y = top(i);
-            window.paint_quad(fill(rect(x_of(b), y, 1.0, TRACK_H - 1.0), hex(theme::INSERT)));
+            window.paint_quad(fill(rect(x_of(b), y, 1.0, th(i) - 1.0), hex(theme::INSERT)));
         }
         // Selection outlines and the drag's ghosts
         let accent = hex(theme::ACCENT);
@@ -279,7 +281,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let y = top(i);
             for c in &tracks[i].clips {
                 if ov.sel.contains(&c.id) && c.start_beats < right && c.start_beats + c.len_beats > left {
-                    outline(window, x_of(c.start_beats) + 1.0, y + 1.0, (c.len_beats * v.ppb) as f32 - 1.0, TRACK_H - 2.0, accent);
+                    outline(window, x_of(c.start_beats) + 1.0, y + 1.0, (c.len_beats * v.ppb) as f32 - 1.0, th(i) - 2.0, accent);
                 }
             }
         }
@@ -289,8 +291,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             }
             let y = top(ti);
             let (gx, gw) = (x_of(start) + 1.0, (len * v.ppb) as f32 - 1.0);
-            window.paint_quad(fill(rect(gx, y + 1.0, gw, TRACK_H - 2.0), Hsla { a: 0.25, ..accent }));
-            outline(window, gx, y + 1.0, gw, TRACK_H - 2.0, accent);
+            window.paint_quad(fill(rect(gx, y + 1.0, gw, th(ti) - 2.0), Hsla { a: 0.25, ..accent }));
+            outline(window, gx, y + 1.0, gw, th(ti) - 2.0, accent);
         }
         lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, data.rows.clone()), (ax, ay, aw, ah)); // automation lanes over the clips
         // Each section starts with a faint line down the tracks, in its color (canvas.ts drawOverlay).
@@ -316,11 +318,11 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     });
 
     // Main's lane: no clips, the playhead through it.
-    window.with_content_mask(Some(ContentMask { bounds: rect(ax, main_y - 1.0, aw, TRACK_H + 1.0) }), |window| {
-        window.paint_quad(fill(rect(ax, main_y, aw, TRACK_H), hex(theme::PAGE)));
-        window.paint_quad(fill(rect(ax, main_y + TRACK_H - 1.0, aw, 1.0), hex(theme::EDGE)));
+    window.with_content_mask(Some(ContentMask { bounds: rect(ax, main_y - 1.0, aw, main_h + 1.0) }), |window| {
+        window.paint_quad(fill(rect(ax, main_y, aw, main_h), hex(theme::PAGE)));
+        window.paint_quad(fill(rect(ax, main_y + main_h - 1.0, aw, 1.0), hex(theme::EDGE)));
         if ah_tr < ah { window.paint_quad(fill(rect(ax, main_y - 1.0, aw, 1.0), hex(theme::EDGE))); }
-        window.paint_quad(fill(rect(x_of(v.playhead), main_y, 1.0, TRACK_H), hex(theme::FG)));
+        window.paint_quad(fill(rect(x_of(v.playhead), main_y, 1.0, main_h), hex(theme::FG)));
     });
 
     // Ruler
@@ -366,10 +368,10 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         for i in first..last {
             let t = &tracks[i];
             let y = top(i);
-            window.paint_quad(fill(rect(ox, y, HEADER_W, TRACK_H), hex(theme::FILL_2_SOLID)));
-            window.paint_quad(fill(rect(ox, y, 3.0, TRACK_H), hex(t.color)));
-            window.paint_quad(fill(rect(ox, y + TRACK_H - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
-            window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, TRACK_H), hex(theme::EDGE)));
+            window.paint_quad(fill(rect(ox, y, HEADER_W, th(i)), hex(theme::FILL_2_SOLID)));
+            window.paint_quad(fill(rect(ox, y, 3.0, th(i)), hex(t.color)));
+            window.paint_quad(fill(rect(ox, y + th(i) - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
+            window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, th(i)), hex(theme::EDGE)));
             // A track with takes: the fold arrow before its name (Show Takes), how many after it (Headers.tsx).
             let name_x = if t.lanes.is_empty() { ox + 12.0 } else { ox + 22.0 };
             let head = ov.heads.get(&t.id);
@@ -398,7 +400,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 text(window, cx, &crate::mixer::values::fmt_pan(pan), kp.0 + kp.2 + 4.0, kp.1 + 4.0, T_XS, hex(theme::FG_2));
             }
             if let Some(r) = ov.lanes.row(i) { lanes::paint::picker(window, cx, r, ox, y); } // which automation lane the track shows
-            if let Some(h) = head { paint_head(window, cx, h, ox, y, chips_x - ox); }
+            if let Some(h) = head { paint_head(window, cx, h, ox, y, th(i), chips_x - ox); }
             if let Some(l) = ov.inserts.get(&t.id) { super::timeline::timeline_inserts::paint_inserts(window, cx, l, false, ox, y); }
             for (k, label) in ["M", "S"].iter().enumerate() {
                 let bx = ox + HEADER_W - 52.0 + 24.0 * k as f32;
@@ -446,12 +448,12 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
     });
     // Main's header (Headers.tsx MasterRow): a white strip, its name, the volume knob.
-    window.with_content_mask(Some(ContentMask { bounds: rect(ox, main_y - 1.0, HEADER_W, TRACK_H + 1.0) }), |window| {
+    window.with_content_mask(Some(ContentMask { bounds: rect(ox, main_y - 1.0, HEADER_W, main_h + 1.0) }), |window| {
         let y = main_y;
-        window.paint_quad(fill(rect(ox, y, HEADER_W, TRACK_H), hex(theme::FILL_1_SOLID)));
-        window.paint_quad(fill(rect(ox, y, 3.0, TRACK_H), hex(theme::FG)));
-        window.paint_quad(fill(rect(ox, y + TRACK_H - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
-        window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, TRACK_H), hex(theme::EDGE)));
+        window.paint_quad(fill(rect(ox, y, HEADER_W, main_h), hex(theme::FILL_1_SOLID)));
+        window.paint_quad(fill(rect(ox, y, 3.0, main_h), hex(theme::FG)));
+        window.paint_quad(fill(rect(ox, y + main_h - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
+        window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, main_h), hex(theme::EDGE)));
         if ah_tr < ah { window.paint_quad(fill(rect(ox, y - 1.0, HEADER_W, 1.0), hex(theme::EDGE))); }
         text(window, cx, "Main", ox + 12.0, y + 8.0, T_BASE, hex(theme::FG));
         if let Some(&(db, _)) = ov.mix.get(crate::mixer::MAIN_ID) {
@@ -460,6 +462,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             crate::kit::knob::paint(window, b, crate::mixer::values::db_to_pos(db) as f32, 0.0, false);
             text(window, cx, &crate::mixer::values::fmt_vol(db), kv.0 + kv.2 + 4.0, kv.1 + 4.0, T_XS, hex(theme::FG_2));
         }
+        // Its inserts, one per line as a track's, and its output level (the engine's, as the Session View's strip shows it).
+        if let Some(l) = ov.inserts.get(crate::mixer::MAIN_ID) { super::timeline::timeline_inserts::paint_inserts(window, cx, l, false, ox, y); }
+        crate::kit::meter::paint(window, rect(ox + HEADER_W - 22.0, y + 8.0, 10.0, 48.0), ov.main_meter);
     });
     // Corner above the headers
     window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(theme::FILL_1_SOLID)));
@@ -578,7 +583,7 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
 }
 
 /// A header's chips after its name (Protected by, Inactive, Time), Record Enable's button and an inactive track's faded controls.
-fn paint_head(window: &mut Window, cx: &mut App, h: &crate::header::Head, ox: f32, y: f32, chips_x: f32) {
+fn paint_head(window: &mut Window, cx: &mut App, h: &crate::header::Head, ox: f32, y: f32, th: f32, chips_x: f32) {
     let tags = h.tags();
     for ((_, label), (_, cx0, w)) in tags.iter().zip(crate::header::chips(&tags, chips_x)) {
         window.paint_quad(quad(rect(ox + cx0, y + crate::header::CHIP_DY.0, w, crate::header::CHIP_DY.1), Corners::all(px(theme::R1)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
@@ -592,7 +597,7 @@ fn paint_head(window: &mut Window, cx: &mut App, h: &crate::header::Head, ox: f3
     if h.off {
         // Pro Tools' Make Inactive: the knobs and M and S fade (the web's 40%).
         let veil = hex(theme::FILL_2_SOLID).opacity(0.6);
-        window.paint_quad(fill(rect(ox + 4.0, y + 32.0, HEADER_W - 8.0, TRACK_H - 34.0), veil));
+        window.paint_quad(fill(rect(ox + 4.0, y + 32.0, HEADER_W - 8.0, th - 34.0), veil));
         window.paint_quad(fill(rect(ox + HEADER_W - 56.0, y + 6.0, 52.0, 22.0), veil));
     }
 }
@@ -620,7 +625,7 @@ fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows:
     window.with_content_mask(Some(ContentMask { bounds: rect(lx, ay, lw, ah) }), |window| {
         for i in first..last {
             let y = ay + rows.top(i) - v.y_px;
-            window.paint_quad(fill(rect(lx, y + TRACK_H - 1.0, lw, 1.0), hex(theme::EDGE)));
+            window.paint_quad(fill(rect(lx, y + rows.track_h_of(i) - 1.0, lw, 1.0), hex(theme::EDGE)));
             for c in 0..l.scenes.len() {
                 let x = lx + c as f32 * CELL;
                 let lines = l.cells.get(&(i, c)).map_or(vec![], |(name, _, _)| wrap2(window, name, T_XS, CELL - 23.0));
@@ -646,7 +651,7 @@ fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows:
                         window.paint_quad(quad(q, Corners::all(px(theme::R1)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
                     }
                 }
-                window.paint_quad(fill(rect(x + CELL - 1.0, y, 1.0, TRACK_H), hex(theme::EDGE)));
+                window.paint_quad(fill(rect(x + CELL - 1.0, y, 1.0, rows.track_h_of(i)), hex(theme::EDGE)));
             }
         }
     });

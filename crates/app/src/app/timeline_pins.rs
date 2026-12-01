@@ -75,7 +75,7 @@ impl Timeline {
         let top = self.data.rows.top(ti);
         let (_, _, _, ah) = self.area.get();
         // Only when the dot's row is out of view.
-        if top < self.view.y_px || top + self.data.rows.track_h() > self.view.y_px + (ah - self.view.top()).max(0.0) { self.show_track(t); }
+        if top < self.view.y_px || top + self.data.rows.track_h_of(ti) > self.view.y_px + (ah - self.view.top()).max(0.0) { self.show_track(t); }
     }
     fn open_card(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };

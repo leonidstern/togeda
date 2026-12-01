@@ -1,14 +1,19 @@
 //! A track's inserts in its header (web ui/Inserts.tsx, Pro Tools' Edit window): one line per plug-in or rack, in the
-//! order they play, each with its on/off square and name; when they don't all fit the last line says how many more.
-//! Geometry is relative to the header's top-left; the header is `TRACK_H` tall and the lines sit right of the knobs.
-use project::types::Track;
+//! order they play, each with its on/off square and its full name. They sit under the knobs and the automation picker,
+//! across the header, and the header grows to fit them all (web main.tsx `autoHeight`): no "+N", no summary.
+//! Geometry is relative to the header's top-left.
+use project::types::{Song, Track};
+use std::collections::HashMap;
 
-/// Left edge, width, first line's top, line height and the gap between lines (px).
-pub const X: f32 = 160.0;
-pub const W: f32 = 92.0;
-pub const Y0: f32 = 27.0;
+/// Left edge and width of the lines, first line's top, line height and the gap between lines (px). The first line sits
+/// under the picker (it ends at 62 px).
+pub const X: f32 = 10.0;
+pub const W: f32 = 240.0;
+pub const Y0: f32 = 64.0;
 pub const H: f32 = 16.0;
 pub const GAP: f32 = 2.0;
+/// Room under the last line.
+pub const PAD: f32 = 2.0;
 /// The on/off square at a line's left, and where the name starts.
 pub const SQUARE: f32 = 8.0;
 pub const NAME_X: f32 = 16.0;
@@ -17,9 +22,9 @@ pub const NAME_X: f32 = 16.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Unit { pub key: String, pub name: String, pub off: bool, pub rack: bool }
 
-/// One drawn line: an insert, or "N more".
+/// One drawn line: an insert (a rack's key starts with `rack:`).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Line { pub unit: Option<String>, pub name: String, pub off: bool, pub rack: bool }
+pub struct Line { pub unit: String, pub name: String, pub off: bool, pub rack: bool }
 
 /// The plug-in's name without its maker in front or a format at the end ("FabFilter Pro-Q 4 (Mono)" is Pro-Q 4).
 pub fn insert_name(name: &str, vendor: &str) -> String {
@@ -49,21 +54,24 @@ pub fn units(t: &Track) -> Vec<Unit> {
     out
 }
 
-/// How many lines fit in a header `h` tall: the automation picker takes the bottom 20 px of the right column, so one.
-pub fn room(h: f32) -> usize { usize::from(h >= Y0 + H + 20.0) }
+/// Every insert as a line, in play order.
+pub fn lines(t: &Track) -> Vec<Line> {
+    units(t).into_iter().map(|u| Line { unit: u.key, name: u.name, off: u.off, rack: u.rack }).collect()
+}
 
-/// The lines for `room` of them: all the inserts, or the first ones and a last line "N more".
-pub fn lines(t: &Track, room: usize) -> Vec<Line> {
-    let all = units(t);
-    let line = |u: &Unit| Line { unit: Some(u.key.clone()), name: u.name.clone(), off: u.off, rack: u.rack };
-    if all.len() <= room { return all.iter().map(line).collect(); }
-    if room == 0 { return vec![]; }
-    // One line only: the first insert and how many follow it.
-    if room == 1 { let first = &all[0]; return vec![Line { unit: Some(first.key.clone()), name: format!("{} +{}", first.name, all.len() - 1), off: first.off, rack: first.rack }]; }
-    let shown = room - 1;
-    let mut v: Vec<Line> = all.iter().take(shown).map(line).collect();
-    v.push(Line { unit: None, name: format!("{} more", all.len() - shown), off: false, rack: false });
-    v
+/// A header's height for `n` inserts: the default `base`, or what the lines need when that is more.
+pub fn height(base: f32, n: usize) -> f32 {
+    if n == 0 { base } else { base.max(Y0 + n as f32 * (H + GAP) + PAD) }
+}
+
+/// The key Main's number of inserts goes under in `counts` (the mixer's `MAIN_ID`).
+pub const MAIN_KEY: &str = "master";
+
+/// Each track's number of inserts by id, Main's under `MAIN_KEY`, for the rows' heights (tracks with none are left out).
+pub fn counts(song: &Song) -> HashMap<String, usize> { counts_of(&song.tracks, song.main.as_ref()) }
+fn counts_of(tracks: &[Track], main: Option<&Track>) -> HashMap<String, usize> {
+    let main = main.into_iter().map(|t| (MAIN_KEY.to_string(), units(t).len()));
+    tracks.iter().map(|t| (t.id.clone(), units(t).len())).chain(main).filter(|(_, n)| *n > 0).collect()
 }
 
 /// A line's rectangle (x, y, w, h) in a header whose top-left is (x, y).
@@ -137,16 +145,26 @@ mod tests {
         assert!(u[1].off && u[1].rack);
     }
     #[test]
-    fn what_does_not_fit_becomes_n_more() {
+    fn every_insert_is_a_line_and_the_header_grows() {
         let t = track(vec![slot("a", "A", "", None), slot("b", "B", "", None), slot("c", "C", "", None)]);
-        assert_eq!(lines(&t, 3).len(), 3);
-        let l = lines(&t, 2);
-        assert_eq!((l[0].name.as_str(), l[1].name.as_str(), l[1].unit.clone()), ("A", "2 more", None));
-        assert_eq!(lines(&t, 1)[0].name, "A +2");
-        assert!(lines(&t, 0).is_empty());
+        let l = lines(&t);
+        assert_eq!(l.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["A", "B", "C"]);
+        assert_eq!(height(64.0, 0), 64.0);
+        assert_eq!(height(64.0, 1), 84.0, "one insert already needs more than the default");
+        assert_eq!(height(64.0, 3), Y0 + 3.0 * (H + GAP) + PAD);
+        assert!(height(64.0, 3) > height(64.0, 2));
+        // the last line ends inside the header
+        let r = rect(0.0, 0.0, 2);
+        assert!(r.1 + r.3 <= height(64.0, 3));
     }
     #[test]
-    fn a_64_px_header_has_one_line() { assert_eq!(room(64.0), 1); assert_eq!(room(40.0), 0); }
+    fn counts_include_main_and_skip_empty_chains() {
+        let mut tracks = vec![Track { id: "t1".into(), fx: vec![slot("a", "A", "", None), slot("b", "B", "", Some("r"))], ..Default::default() }, Track { id: "t2".into(), ..Default::default() }];
+        tracks[0].racks.push(FxRack { id: "r".into(), name: "Bus".into(), bypass: false, folded: false, show_macros: false, show_devices: false, macro_count: 0, macros: vec![], preset: None, extra: Default::default() });
+        let main = Track { id: "m".into(), fx: vec![slot("x", "X", "", None)], ..Default::default() };
+        let c = counts_of(&tracks, Some(&main));
+        assert_eq!((c.get("t1"), c.get("t2"), c.get(MAIN_KEY)), (Some(&2), None, Some(&1)));
+    }
     #[test]
     fn hits_find_the_line_and_the_square() {
         assert_eq!(hit(X + 3.0, Y0 + 2.0, 2), Some((0, true)));
