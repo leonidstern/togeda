@@ -282,6 +282,9 @@ if(NOT WIN32)
   # A block into a plug-in chain and back: time and heap allocations (C++ upgrades pick 2; not in CI).
   add_executable(chain-handoff-bench tests/chain-handoff-bench.cpp)
   target_link_libraries(chain-handoff-bench PRIVATE daw_bridge_core)
+  # The native engine while the person edits: a snapshot every 30 ms on a 5,000-clip project played from disk (not in CI).
+  add_executable(native-edit-bench tests/native-edit-bench.cpp)
+  target_link_libraries(native-edit-bench PRIVATE daw_bridge_core)
 endif()
 if(UNIX AND NOT APPLE)
   target_link_libraries(daw_bridge_core PUBLIC rt)  # shm_open (plug-ins in their own process, core/RemoteHost.cpp)

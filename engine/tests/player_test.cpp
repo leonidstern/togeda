@@ -791,7 +791,8 @@ int main() {
             s.tracks.push_back({});
             s.sources.push_back({st.data(), 9000, 2});
             s.sources.push_back({sine.data(), int64_t(sine.size()), 1});
-            const int clips = 1 + rnd(6);
+            // Now and then more clips in one block than the index by time hands over (64): every clip is looked at.
+            const int clips = round % 20 == 19 ? 70 + rnd(30) : 1 + rnd(6);
             for (int c = 0; c < clips; ++c) {
                 daw::ClipPlay p{.track = 0, .start = rnd(600), .length = 1 + rnd(500), .source = rnd(3) - (rnd(9) == 0 ? 1 : 0),
                                 .offset = rnd(9300) - 300, .channel = rnd(4) - 1, .gain = 0.25f + float(rnd(100)) / 100.0f};

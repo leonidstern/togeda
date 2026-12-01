@@ -148,7 +148,17 @@ ShareVideo.mm). A plain picture file plays through the same player (`setVideo`, 
 its proxy when there is one; `togeda-picture --video <file> --play …`). `TOGEDA_CUT_CPU=1` draws both
 with Core Graphics on the CPU as before (live at most 1080p) to compare.
 Timed with `togeda-picture --cut <plan or Picture/<name>.cut> --play <secs> [--from s] [--size WxH] [--window] [--still t out.jpg]`
-(frame times, late frames, stopped seeks).
+(frame times, late frames, stopped seeks). `bridge/tools/picture-bench.sh` (Mac, no ffmpeg: it makes its movies with
+togeda-picture) times the whole picture path, one line per measure with peak memory: live cut list and plain movie at
+1080p and 4K, the export (fresh, unchanged, ProRes), To Share (as decoded, burn-in, scaled), stills, sheet, strip,
+brightness, cuts and prints, proxies; `--repo <checkout> --label <name>` for another checkout and `--compare a.tsv
+b.tsv` for before and after. A picture change quotes its numbers from it.
+What the live player doesn't draw: a frame with no layer on at `t` at the size asked is the decoded frame itself
+(a plain picture always, a cut list between its titles); asked again for the same time, shots' frame, plan and size
+(stopped, or more often than the clock moves) it gives the frame before again; and while a window is being resized
+the composition and player keep their size (the shots' frames are scaled as drawn) until the new size has held a
+quarter second. To Share appends the decoded frame itself, in the decoder's own 4:2:0, when nothing is burned in
+and the file is the picture's size.
 
 **Picture** (Leo 2026-11-28): `togeda picture <video>` runs `togeda-picture`
 (bridge/src/tools, Mac: AVFoundation, no other library): size, rate, start

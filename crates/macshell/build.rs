@@ -6,6 +6,7 @@ use std::{env, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=swift");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
@@ -31,7 +32,9 @@ fn main() {
     swiftc
         .args(["swiftc", "-emit-library", "-static", "-parse-as-library", "-module-name", "TogedaShell"])
         .args(["-target", &target, "-swift-version", "5"])
-        .arg(if release { "-O" } else { "-Onone" })
+        // Release: the files optimized as one module, so calls between them inline and what nothing reaches falls
+        // away at link (rustc passes -dead_strip). Without it swiftc optimizes file by file.
+        .args(if release { &["-O", "-whole-module-optimization"][..] } else { &["-Onone"][..] })
         .arg("-o")
         .arg(&lib)
         .args(&sources);
