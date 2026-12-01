@@ -301,7 +301,9 @@ copy's own empty database and ports (smoke: 18080 and up plus 1000 a slot;
 bridge/tests: 479xx plus 10000 plus 100 a slot, `BRIDGE_TEST_PORT_SHIFT`), so a
 new job or test that opens a port takes them from there. Each copy also has its own Rust toolchains
 (`RUSTUP_HOME=~/.rustup-<slot>`): with one shared `~/.rustup`, a job installing
-a toolchain or component took `rustc` away from another copy's build. Only `mac-studio-1`
+a toolchain or component took `rustc` away from another copy's build. And its own
+`CARGO_HOME=~/.cargo-<slot>` (bin seeded from `~/.cargo/bin`, first on PATH): a shared one lost
+`cargo` mid-job to another copy's rustup install and served half-fetched git dependencies. Only `mac-studio-1`
 carries `togeda-mac-heavy` as well: GPUI bench and GPUI editor on a Mac
 (runs of up to 90 minutes) ask for it, so they hold one copy at most.
 

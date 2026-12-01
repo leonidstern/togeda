@@ -11,7 +11,10 @@
 # servers keep theirs) plus 1000 a slot (bridge tests: 100 a slot), and the job gets its own empty database
 # togeda_ci_<slot> in the runner user's Postgres (postgres.sh), and its own RUSTUP_HOME (~/.rustup-<slot>):
 # with one shared ~/.rustup, a job installing a toolchain or component pulled rustc away from a job compiling
-# on another copy ("could not execute process rustc", 2026-12-01). Cargo's registry stays shared (it locks).
+# on another copy ("could not execute process rustc", 2026-12-01). Its own CARGO_HOME (~/.cargo-<slot>) too:
+# rustup's proxies (cargo, rustc) went missing mid-job while another copy reinstalled them ("cargo: command
+# not found"), and a git dependency fetched half by one copy failed another's build ("no matching package").
+# A new slot's bin starts as a copy of ~/.cargo/bin (rustup and its proxies) and goes first on PATH.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 if [ "${1:-}" = self-hosted ]; then
@@ -22,8 +25,20 @@ if [ "${1:-}" = self-hosted ]; then
   bash "$here/postgres.sh" "$db"
   url="postgres://postgres:postgres@localhost:5433/$db"
   rustup_home="$HOME/.rustup-$slot"
+  cargo_home="$HOME/.cargo-$slot"
+  if [ ! -x "$cargo_home/bin/rustup" ] && [ -x "$HOME/.cargo/bin/rustup" ]; then
+    tmp="$(mktemp -d "$HOME/.cargo-$slot.new.XXXXXX")"
+    mkdir -p "$tmp/bin"
+    cp -p "$HOME/.cargo/bin/"* "$tmp/bin/"
+    rm -rf "$cargo_home/bin"
+    mkdir -p "$cargo_home"
+    mv "$tmp/bin" "$cargo_home/bin"
+    rmdir "$tmp"
+  fi
+  mkdir -p "$cargo_home/bin"
+  echo "$cargo_home/bin" >> "${GITHUB_PATH:-/dev/stdout}"
 else
-  slot=0 shift=0 bridge_shift=0 rustup_home=
+  slot=0 shift=0 bridge_shift=0 rustup_home= cargo_home=
   url="postgres://postgres:postgres@localhost:5432/postgres"
 fi
 {
@@ -36,5 +51,6 @@ fi
   echo "PREVIEW_PORT=$((4173 + shift))"
   echo "BRIDGE_TEST_PORT_SHIFT=$bridge_shift"
   [ -z "$rustup_home" ] || echo "RUSTUP_HOME=$rustup_home"
+  [ -z "$cargo_home" ] || echo "CARGO_HOME=$cargo_home"
 } >> "${GITHUB_ENV:-/dev/stdout}"
 echo "Slot $slot: ports +$shift, bridge tests +$bridge_shift, $url"

@@ -170,6 +170,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # rust-toolchain.toml's pinned version (not the stable above) is the one cargo runs: a fresh slot's
+      # RUSTUP_HOME has it without rustfmt and clippy until they are added to it.
+      - run: rustup toolchain install && rustup component add rustfmt clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: services
