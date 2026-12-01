@@ -1467,6 +1467,10 @@ auto-numbered split names, and pencil waveform repair.
   that needs an off-screen header or slot scrolls to it or reads the model,
   never the page. Session View's reads cache on `model.sessionStamp()`, so a
   track edit doesn't re-read every Session clip. A track header redraws only when its `rowSig` (Headers.tsx) changes: anything new a header reads goes into it; Project Audio's list caches on `model.audioStamp()`. Session View is built hidden once the page is idle and nothing plays, so the first Tab only shows it; `ctx.others()` is read once per task.
+- The web view goes from the Mac app (Leo 2026-12-01, "removing webview"): what the page keeps between launches
+  (projects on this Mac, the sign-in session, per-person settings) goes through `appState` (web/src/appState.ts),
+  never `localStorage` directly; in the Mac window the app keeps it in app-state.json (bridge core/AppState.h) for
+  the native editor too, elsewhere it is localStorage.
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never
