@@ -97,25 +97,33 @@ pub(super) fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, 
     Ok((data, Some(opened), t_open, t0.elapsed() - t_open))
 }
 
-/// The app thread: connects, keeps the sounds, sends the snapshot; the window picks the result up from `shared`.
+/// The app thread: connects, keeps the sounds, sends the snapshot; the window picks the result up from `shared`. The
+/// link ends when `Shared::unlink` is called (a tab sent behind: only the front tab is connected to the engine).
 pub(super) fn start_app(opened: Opened, data: Arc<Data>, shared: Arc<Shared>, app_data: PathBuf) {
     *shared.sig.lock().unwrap() = opened.song.sig;
     *shared.status.lock().unwrap() = "Connecting to the Togeda app...".into();
+    let (end_tx, mut end_rx) = tokio::sync::oneshot::channel::<()>();
+    *shared.link.lock().unwrap() = Some(end_tx);
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
         rt.block_on(async move {
-            match session::connect(&opened, &app_data, crate::audio::saved_buffer()).await {
-                Ok(live) => {
-                    let msg = format!("Connected: {} sounds, snapshot {} bytes", live.imported, live.snapshot_bytes);
-                    *data.peaks.lock().unwrap() = live.peaks.clone();
-                    let l = *shared.looped.lock().unwrap();
-                    if l.has() { let _ = live.set_loop(l); }
-                    *shared.live.lock().unwrap() = Some(Arc::new(live));
-                    *shared.status.lock().unwrap() = msg;
-                }
-                Err(e) => *shared.status.lock().unwrap() = format!("No app: {e}"),
+            let connecting = session::connect(&opened, &app_data, crate::audio::saved_buffer());
+            tokio::select! {
+                _ = &mut end_rx => return,
+                got = connecting => match got {
+                    Ok(live) => {
+                        let msg = format!("Connected: {} sounds, snapshot {} bytes", live.imported, live.snapshot_bytes);
+                        *data.peaks.lock().unwrap() = live.peaks.clone();
+                        let l = *shared.looped.lock().unwrap();
+                        if l.has() { let _ = live.set_loop(l); }
+                        *shared.live.lock().unwrap() = Some(Arc::new(live));
+                        *shared.status.lock().unwrap() = msg;
+                    }
+                    Err(e) => *shared.status.lock().unwrap() = format!("No app: {e}"),
+                },
             }
-            std::future::pending::<()>().await;
+            let _ = end_rx.await;
+            *shared.live.lock().unwrap() = None;
         });
     });
 }

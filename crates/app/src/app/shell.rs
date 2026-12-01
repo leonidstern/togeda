@@ -122,12 +122,6 @@ impl Shell {
                 super::timeline::ToolbarEvent::Side(tab) => side.update(cx, |s, cx| s.show(tab, cx)),
             }).detach();
         }
-        // The sign-in page's togeda-bridge://auth link, when the system hands it to this program, goes on to the
-        // app's sign-in over the window's connection.
-        let shared = timeline.read(cx).shared.clone();
-        cx.set_global(crate::panels::share::SignInLink(Arc::new(move |url| {
-            if let Some(l) = shared.live.lock().unwrap().clone() { let _ = l.client.send(&applink::ClientMsg::SignInBack { url }); }
-        })));
         // An online project's window joins its rooms once the app is connected (and again after Put Online).
         if let Some(d) = &doc {
             let (tl, sh) = (timeline.clone(), timeline.read(cx).shared.clone());
@@ -135,7 +129,22 @@ impl Shell {
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, opened: std::time::Instant::now(), loader_done: false }
+        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, opened: std::time::Instant::now(), loader_done: false };
+        shell.claim_sign_in(cx);
+        shell
+    }
+    /// The project's document, its timeline and whether an export is running (the tabs ask).
+    pub(in crate::app) fn doc(&self) -> Option<Entity<Doc>> { self.doc.clone() }
+    pub(in crate::app) fn timeline(&self) -> Entity<Timeline> { self.timeline.clone() }
+    pub(in crate::app) fn exporting(&self) -> bool { self.export_cancel.is_some() }
+    pub(in crate::app) fn note(&self, cx: &App, line: impl Into<String>) { self.say(cx, line) }
+    /// The sign-in page's togeda-bridge://auth link, when the system hands it to this program, goes on to the
+    /// app's sign-in over the connection of the project in front.
+    pub(in crate::app) fn claim_sign_in(&self, cx: &mut App) {
+        let shared = self.timeline.read(cx).shared.clone();
+        cx.set_global(crate::panels::share::SignInLink(Arc::new(move |url| {
+            if let Some(l) = shared.live.lock().unwrap().clone() { let _ = l.client.send(&applink::ClientMsg::SignInBack { url }); }
+        })));
     }
     /// Hide or show the Detail View (Option+D, the bar's Hide).
     fn toggle_detail(&mut self, cx: &mut Context<Self>) {
@@ -205,10 +214,12 @@ impl Shell {
         }
     }
     fn set_sheet(&mut self, v: gpui::AnyView, cx: &App) {
+        editor_core::trace::log("sheet", super::trace_hooks::sheet_name(&v));
         self.put_away_sheet(cx);
         self.sheet = Some(v);
     }
     fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(v) = &self.sheet { editor_core::trace::log("sheet", format!("{} closed", super::trace_hooks::sheet_name(v))); }
         self.put_away_sheet(cx);
         window.focus(&self.timeline.read(cx).focus.clone(), cx);
         cx.notify();
@@ -267,6 +278,56 @@ impl Shell {
         window.focus(&v.read(cx).focus_handle().clone(), cx);
         self.set_sheet(v.into(), cx);
         cx.notify();
+    }
+    /// Help › Send Feedback… and the info bar's bug icon: the words box, what's sent with it, Send (panels/feedback.rs).
+    fn open_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::panels::feedback::{FeedbackEvent, FeedbackSheet};
+        if self.sheet.clone().is_some_and(|s| s.downcast::<FeedbackSheet>().is_ok()) { return; } // already shown
+        let at = self.feedback_where(window, cx);
+        let tl = self.timeline.clone();
+        let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
+        let v = cx.new(|cx| FeedbackSheet::new(live, at, cx));
+        cx.subscribe_in(&v, window, |this, _, _: &FeedbackEvent, window, cx| this.close_sheet(window, cx)).detach();
+        window.focus(&v.read(cx).focus_handle(cx), cx);
+        self.set_sheet(v.into(), cx);
+        cx.notify();
+    }
+    /// Where the person is, for the feedback trace: names for the ids in its lines, the view's ids, and the window as
+    /// text (which panels show and how big), read before the sheet covers it.
+    fn feedback_where(&self, window: &Window, cx: &App) -> crate::panels::feedback::Where {
+        let mut w = crate::panels::feedback::Where::default();
+        let vp = window.viewport_size();
+        let tl = self.timeline.read(cx);
+        let view = if self.in_session { "session" } else { "arrangement" };
+        w.layout.push(format!("window {:.0}x{:.0} px", f32::from(vp.width), f32::from(vp.height)));
+        w.layout.push(format!("view {view}"));
+        w.layout.push(format!("panels: browser {}, side {}", if self.panels.is_some() { "shown" } else { "none" }, if self.panels.is_some() { "shown" } else { "none" }));
+        w.layout.push(format!("clip launcher {}, overview {}", if tl.launcher_on { "on" } else { "off" }, if tl.overview_on { "on" } else { "off" }));
+        if let Some(b) = &self.detail {
+            let b = b.read(cx);
+            w.layout.push(format!("detail view {} ({})", if b.hidden() { "hidden" } else { "shown" }, match b.view() { editor_core::detail::View::Clip => "Clip", _ => "Track" }));
+        }
+        if let Some(s) = &self.sheet { w.layout.push(format!("sheet open: {}", super::trace_hooks::sheet_name(s))); }
+        if self.audio.is_some() { w.layout.push("Audio menu open".into()); }
+        w.state.insert("view".into(), view.into());
+        if let Some(d) = &self.doc {
+            let d = d.read(cx);
+            w.project = d.edit.project_id().map(String::from);
+            w.known.push(("project".into(), d.name().to_string()));
+            for t in d.song.tracks.iter().chain(d.song.returns.iter()) {
+                w.known.push((t.id.clone(), t.name.clone()));
+            }
+            for c in d.song.clips.iter() { w.known.push((c.id.clone(), c.name.clone())); }
+            w.state.insert("tracks".into(), d.song.tracks.len().into());
+            w.state.insert("returns".into(), d.song.returns.len().into());
+            w.state.insert("clips".into(), d.song.clips.len().into());
+            w.state.insert("selectedClips".into(), d.selected_clips.ids().len().into());
+            w.state.insert("selectedTrack".into(), d.selected_track.clone().map_or(serde_json::Value::Null, serde_json::Value::from));
+            w.state.insert("bpm".into(), d.song.bpm.into());
+            w.layout.push(format!("{} tracks, {} clips, {} selected", d.song.tracks.len(), d.song.clips.len(), d.selected_clips.ids().len()));
+        }
+        w.state.insert("playing".into(), tl.want_playing.into());
+        w
     }
     /// File › Export…: the sheet, then the app renders into Bounced Files with its progress and how it ended.
     fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -451,13 +512,14 @@ impl Render for Shell {
             }
         };
         let Some((browser, devices, side)) = self.panels.clone() else {
-            return div().size_full().relative().flex().flex_col()
-                .key_context("Editor")
+            return super::trace_hooks::capture(div().size_full().relative().flex().flex_col()
+                .key_context("Editor"))
                 .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
                 .on_action(cx.listener(|this, _: &commands::SaveVersion, window, cx| {
                 if let Some((_, _, side)) = this.panels.clone() { side.update(cx, |s, cx| s.save_version(window, cx)); }
             }))
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
                 .child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone())
                 .children(floating)
                 .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)));
@@ -486,10 +548,10 @@ impl Render for Shell {
         let clip_view = self.clip_view.clone().filter(|v| { v.update(cx, |v, cx| v.set_clip(audio.clone(), cx)); audio.is_some() && show_clip });
         let detail_hidden = self.detail.as_ref().is_some_and(|b| b.read(cx).hidden());
         let detail_h = if expanded && show_clip && open.is_some() { (f32::from(window.viewport_size().height) - 280.).max(crate::panels::devices::HEIGHT) } else { crate::panels::devices::HEIGHT };
-        div()
+        super::trace_hooks::capture(div()
             .size_full()
             // The window's commands; the timeline answers Play, Undo and Redo itself while it has the keyboard.
-            .key_context("Editor")
+            .key_context("Editor"))
             .on_action(cx.listener(|this, _: &commands::ToggleSessionView, window, cx| this.toggle_session(window, cx)))
             .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| this.timeline.update(cx, |t, cx| { t.play_stop(cx); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::NewReturnTrack, _, cx| this.timeline.update(cx, |t, cx| { t.new_return(cx); cx.notify() })))
@@ -506,7 +568,6 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Alternatives, window, cx| this.open_alternatives(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ShowInFinder, _, cx| this.show_in_finder(cx)))
-            .on_action(cx.listener(|this, _: &commands::CloseWindow, window, cx| this.close_window(window, cx)))
             .on_action(cx.listener(|this, _: &commands::LockToThisMac, _, cx| this.lock_to_this_mac(true, cx)))
             .on_action(cx.listener(|this, _: &commands::UnlockFromThisMac, _, cx| this.lock_to_this_mac(false, cx)))
             .on_action(cx.listener(|this, _: &commands::CopyLinkForAgent, _, cx| this.copy_link_for_agent(cx)))
@@ -516,6 +577,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::RenameAlternative, window, cx| this.rename_alternative(window, cx)))
             .on_action(cx.listener(|this, _: &commands::DeleteAlternative, window, cx| this.delete_alternative(window, cx)))
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
             .on_action(cx.listener(|this, _: &commands::MeasureLoudness, window, cx| this.measure_loudness(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ExpandClipView, _, cx| this.expand_clip_view(cx)))
             .on_action(cx.listener(|this, _: &commands::ShowDetailView, _, cx| this.toggle_detail(cx)))

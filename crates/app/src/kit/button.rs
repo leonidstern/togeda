@@ -34,7 +34,9 @@ impl Push {
     /// Takes the row's width.
     pub fn full(mut self) -> Self { self.full = true; self }
     pub fn on_click(mut self, f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        self.on_click = Some(Rc::new(f)); self
+        // The feedback trace keeps which control was pressed (its id, never its words).
+        let id = self.id.to_string();
+        self.on_click = Some(Rc::new(move |e, w, cx| { editor_core::trace::log("press", id.as_str()); f(e, w, cx) })); self
     }
 }
 
@@ -102,7 +104,8 @@ impl Tool {
     pub fn named(mut self, name: impl Into<SharedString>) -> Self { self.name = Some(name.into()); self }
     pub fn on(mut self, on: bool) -> Self { self.on = on; self }
     pub fn on_click(mut self, f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        self.on_click = Some(Rc::new(f)); self
+        let id = self.id.to_string();
+        self.on_click = Some(Rc::new(move |e, w, cx| { editor_core::trace::log("press", id.as_str()); f(e, w, cx) })); self
     }
 }
 

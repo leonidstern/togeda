@@ -23,15 +23,20 @@ pub enum TabEvent { Select(usize), Close(usize), New }
 pub struct TabRow {
     pub tabs: Vec<TabInfo>,
     pub front: usize,
+    /// A press on the row's empty space, which moves the window like a title bar.
+    pressed: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 impl EventEmitter<TabEvent> for TabRow {}
 
 impl TabRow {
-    pub fn new(tabs: Vec<TabInfo>) -> Self { TabRow { tabs, front: 0 } }
+    pub fn new(tabs: Vec<TabInfo>) -> Self { TabRow { tabs, front: 0, pressed: Default::default() } }
+    /// Names, sleep and the front tab; redraws only when one changed (the root view calls it every frame).
     pub fn set(&mut self, tabs: Vec<TabInfo>, front: usize, cx: &mut Context<Self>) {
+        let front = front.min(tabs.len().saturating_sub(1));
+        if self.tabs == tabs && self.front == front { return; }
         self.tabs = tabs;
-        self.front = front.min(self.tabs.len().saturating_sub(1));
+        self.front = front;
         cx.notify();
     }
 }
@@ -51,6 +56,7 @@ pub fn tab_width_one_line(name: &str) -> f32 {
 impl Render for TabRow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let front = self.front;
+        let (down, up, moved) = (self.pressed.clone(), self.pressed.clone(), self.pressed.clone());
         div()
             .id("tab-row")
             .flex()
@@ -121,6 +127,17 @@ impl Render for TabRow {
                     .hover(|s| s.bg(theme::ca(theme::WHITE, 0.08)))
                     .child("+")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TabEvent::New))),
+            )
+            // The row's empty space is the title bar: it moves the window, and a double-click zooms it.
+            .child(
+                div()
+                    .id("tab-drag")
+                    .flex_1()
+                    .h_full()
+                    .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| down.set(true))
+                    .on_mouse_up(gpui::MouseButton::Left, move |_, _, _| up.set(false))
+                    .on_mouse_move(move |_, window, _| if moved.replace(false) { window.start_window_move() })
+                    .on_click(|ev, window, _| if ev.click_count() == 2 { window.titlebar_double_click() }),
             )
     }
 }

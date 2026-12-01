@@ -20,10 +20,13 @@ mod native_menus;
 mod draw;
 mod rss;
 mod timeline;
+pub(crate) mod trace_hooks;
 mod shell;
 mod loader;
 mod open;
 mod run;
+mod proj_shell;
+mod tabs;
 
 pub use run::run;
 use timeline::*;
@@ -226,6 +229,16 @@ struct Shared {
     sig: Mutex<(u32, u32)>,
     /// This person's loop: sent once the app connects (timeline_loop.rs).
     looped: Mutex<crate::looping::Loop>,
+    /// Ends the app thread's link (`start_app`) when dropped.
+    link: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+}
+
+impl Shared {
+    /// A tab sent behind lets go of the engine: its connection ends, the engine plays the front tab's project.
+    fn unlink(&self) {
+        drop(self.link.lock().unwrap().take());
+        *self.live.lock().unwrap() = None;
+    }
 }
 
 /// The engine's snapshots go out in the order they were made, from whichever thread: each takes a turn when it is
