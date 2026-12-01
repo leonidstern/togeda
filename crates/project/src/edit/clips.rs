@@ -503,6 +503,14 @@ impl Editor {
         }
         self.commit();
     }
+    /// Spot to Original Time Stamp: the clips keep their time when the tempo changes (an AAF's clips are placed in time).
+    pub fn set_clip_spot(&mut self, ids: &[String], spot: bool) {
+        for id in self.free(ids) {
+            let Some(m) = self.clip(&id) else { continue };
+            if spot { m.insert("spot", true).unwrap(); } else { m.delete("spot").unwrap(); }
+        }
+        self.commit();
+    }
     /// Fades and crossfades on several clips: (id, fades [in, out, shapeIn, shapeOut], xf, xs).
     pub fn set_fades(&mut self, edits: &[(String, Value, Option<f64>, Option<Option<String>>)]) {
         let ids: Vec<String> = edits.iter().map(|e| e.0.clone()).collect();

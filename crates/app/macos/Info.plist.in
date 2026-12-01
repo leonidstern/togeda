@@ -43,6 +43,12 @@
       <key>LSHandlerRank</key><string>Default</string>
       <key>LSItemContentTypes</key><array><string>com.bitwig.dawproject</string></array>
     </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>AAF</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>CFBundleTypeExtensions</key><array><string>aaf</string></array>
+    </dict>
   </array>
   <key>UTExportedTypeDeclarations</key>
   <array>

@@ -176,7 +176,7 @@ export function wav({ rate = 48000, channels = 1, bits = 16, frames, hz = [440] 
 // ---------- A sequence ----------
 
 /**
- * spec: { app, name, rate: [n, d] (sequence edit rate), tc: { start, fps, drop }, sources: { [id]: { name, wav, rate?, raw? } },
+ * spec: { app, name, rate: [n, d] (sequence edit rate), tc: { start, fps, drop }, sources: { [id]: { name, wav, rate?, raw?, url? (linked by this URL: no embedded audio) } },
  *   tracks: [{ name, items: [{ filler: len } | { transition: len, cut, lin } |
  *     { clip: id | [idL, idR], start, len, gainDb?, gainPts?: [[t, db]], mute? }] }],
  *   trackGainDb?: number per track (index), markers: [{ pos, text }] }
@@ -192,12 +192,13 @@ export function buildAaf(spec) {
     const desc = s.raw
       ? obj(C.PCMDescriptor, [[0x3001, "data", rational(srate, 1)], [0x3002, "data", i64(frames)], [0x3d03, "data", rational(srate, 1)],
           [0x3d07, "data", u32(channels)], [0x3d01, "data", u32(new DataView(s.wav.buffer, s.wav.byteOffset).getUint16(34, true))]])
-      : obj(C.WAVEDescriptor, [[0x3001, "data", rational(srate, 1)], [0x3002, "data", i64(frames)], [0x3801, "data", s.wav.subarray(0, 44)]]);
+      : obj(C.WAVEDescriptor, [[0x3001, "data", rational(srate, 1)], [0x3002, "data", i64(frames)], [0x3801, "data", s.wav.subarray(0, 44)],
+        ...(s.url ? [[0x2f01, "vector", [obj(C.NetworkLocator, [[0x4001, "data", utf16z(s.url)]])]]] : [])]); // url: linked, not embedded
     mobs.push(obj(C.SourceMob, [[0x4401, "data", fileId], [0x4402, "data", utf16z("")], [0x4701, "strong", desc],
       [0x4403, "vector", [obj(C.TimelineMobSlot, [[0x4801, "data", u32(1)], [0x4b01, "data", rational(srate, 1)],
         [0x4803, "strong", obj(C.SourceClip, [[0x0201, "weak", auidBytes(SOUND)], [0x0202, "data", i64(frames)], [0x1201, "data", i64(0)],
           [0x1101, "data", new Uint8Array(32)], [0x1102, "data", u32(0)]])]])]]]));
-    essence.push(obj(C.EssenceData, [[0x2701, "data", fileId], [0x2702, "stream", s.raw ? pcm : s.wav]]));
+    if (!s.url) essence.push(obj(C.EssenceData, [[0x2701, "data", fileId], [0x2702, "stream", s.raw ? pcm : s.wav]]));
     mobs.push(obj(C.MasterMob, [[0x4401, "data", masterId], [0x4402, "data", utf16z(s.name)],
       [0x4403, "vector", [obj(C.TimelineMobSlot, [[0x4801, "data", u32(1)], [0x4b01, "data", rational(srate, 1)],
         [0x4803, "strong", obj(C.Sequence, [[0x0201, "weak", auidBytes(SOUND)], [0x0202, "data", i64(frames)], [0x1001, "vector", [
