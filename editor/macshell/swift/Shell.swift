@@ -42,6 +42,7 @@ private func addMethod(_ cls: AnyClass, _ sel: Selector, _ imp: IMP, _ types: St
 /// still current). As App.mm's applicationWillFinishLaunching: and applicationDidFinishLaunching: did.
 @_cdecl("togeda_shell_launch")
 public func togeda_shell_launch() {
+    shellLaunchMarks()  // Marks.swift: "shell launch", then "first window"
     // Opened at login: the app waits with no window (App.mm launchedAtLogin).
     if let e = NSAppleEventManager.shared().currentAppleEvent {
         Shell.launchedAtLogin = e.eventID == kAEOpenApplication

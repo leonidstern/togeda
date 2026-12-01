@@ -13,6 +13,7 @@ mod sys {
     pub type Str = Option<unsafe extern "C" fn(*mut c_void, *const c_char)>;
     extern "C" {
         pub fn togeda_shell_launch();
+        pub fn togeda_shell_mark(name: *const c_char);
         pub fn togeda_shell_launched_at_login() -> i32;
         pub fn togeda_shell_on_should_quit(ctx: *mut c_void, f: Void);
         pub fn togeda_shell_reply_quit(go: i32);
@@ -55,6 +56,18 @@ pub fn launch() {
     unsafe {
         sys::togeda_shell_launch()
     }
+}
+
+/// A step of the launch ("engine ready", "project open"): a line "<name> <ms> ms" counted from the process's start,
+/// in the Mac's log (subsystem app.togeda.shell, category launch) and as a signpost for Instruments. The shell
+/// marks "shell launch" and "first window" itself (swift/Marks.swift); editor/app/macos/launch-bench.sh reads them.
+pub fn mark(name: &str) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        sys::togeda_shell_mark(c(name).as_ptr())
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = name;
 }
 
 /// Opened at login: the app should wait with no window.
