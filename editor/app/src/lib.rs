@@ -1,0 +1,4 @@
+//! The GPUI editor's viewer core (M2b): open a project with the `project` crate's full reader, hand it to the Togeda
+//! app (media, ESN1 snapshot, play/stop, position) through `applink`, no window needed.
+pub mod fixture;
+pub mod session;

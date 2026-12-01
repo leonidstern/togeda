@@ -83,6 +83,7 @@ pub fn paint_all(data: &Data, v: View, bounds: Bounds<Pixels>, window: &mut Wind
     let first = (v.y_px / TRACK_H).floor().max(0.0) as usize;
     let last = (((v.y_px + ah) / TRACK_H).ceil() as usize).min(tracks.len());
 
+    let peaks = data.peaks.lock().unwrap();
     window.paint_quad(fill(bounds, hex(0x1c1c1e)));
 
     // Arrangement area: lanes, grid, clips.
@@ -131,7 +132,7 @@ pub fn paint_all(data: &Data, v: View, bounds: Bounds<Pixels>, window: &mut Wind
                 if cw < 0.5 || x0 + cw < ax {
                     continue;
                 }
-                paint_clip(data, t.color, t.midi, c, x0, y + 1.0, cw, TRACK_H - 2.0, ax, aw, ppb, v.ppb, left, window, cx);
+                paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, cw, TRACK_H - 2.0, ax, aw, ppb, v.ppb, left, window, cx);
             }
         }
         // Playhead
@@ -202,6 +203,7 @@ pub fn paint_all(data: &Data, v: View, bounds: Bounds<Pixels>, window: &mut Wind
 #[allow(clippy::too_many_arguments)]
 fn paint_clip(
     data: &Data,
+    peaks: &std::collections::HashMap<String, project::Peaks>,
     color: u32,
     midi: bool,
     c: &project::Clip,
@@ -268,15 +270,17 @@ fn paint_clip(
         let step = 2.0f32;
         let ncols = (((vx1 - vx0) / step).ceil() as usize).max(1);
         let beat0 = (vx0 - x0) as f64 / ppb64; // beats from the clip's start
-        let real = c.hash.as_ref().and_then(|h| data.peaks.get(h)).map(|pk| {
+        let real = c.hash.as_ref().and_then(|h| peaks.get(h)).map(|pk| {
             let fpb = pk.rate as f64 * 60.0 / data.project.bpm;
-            pk.columns((beat0 * fpb) as u64, fpb / ppb64 * step as f64, ncols)
+            let skip = data.offsets.get(&c.id).copied().unwrap_or(0.0);
+            pk.columns(((beat0 + skip) * fpb) as u64, fpb / ppb64 * step as f64, ncols)
         });
         let seed = fnv(&c.id);
         let amp = bh * 0.5 - 2.0;
         for k in 0..ncols {
             let (mn, mx) = match &real {
                 Some(cols) => cols[k],
+                None if !data.synth => (-0.02, 0.02), // a sound the app doesn't have (yet): a flat line
                 None => synth_col(seed, beat0 + (k as f64 * step as f64) / ppb64),
             };
             let x = vx0 + k as f32 * step;

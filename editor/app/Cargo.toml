@@ -8,9 +8,31 @@ license = "UNLICENSED"
 # Standalone: not part of any parent workspace.
 [workspace]
 
+[lib]
+name = "gpui_timeline"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gpui-timeline"
+path = "src/main.rs"
+
+[[bin]]
+name = "mkproject"
+path = "src/bin/mkproject.rs"
+
+[dev-dependencies]
+tempfile = "3"
+
 [dependencies]
 anyhow = "1"
 project = { path = "../project", package = "togeda-project" }
+applink = { path = "../applink", package = "togeda-applink" }
+snapshot = { path = "../snapshot", package = "togeda-snapshot" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+loro = "=1.19.1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
+hex = "0.4"
 gpui = { git = "https://github.com/zed-industries/zed", rev = "6a55b1cc65b3eadd6134174b4ab202b47bba0641", features = ["profiler"] }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "6a55b1cc65b3eadd6134174b4ab202b47bba0641", features = ["x11", "wayland"] }
 

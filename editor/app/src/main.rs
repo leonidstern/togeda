@@ -1,20 +1,26 @@
-//! GPUI timeline spike: draws a Togeda project's arrangement natively.
-//! Usage: gpui-timeline [file.togeda | synthetic:TxC] [--media DIR] [--seconds N]
+//! GPUI viewer that plays (M2b): opens a project folder or .togeda with the `project` crate's reader, draws its
+//! timeline, hands it to the Togeda app (media, ESN1 snapshot) and plays it there. Space plays and stops, the
+//! playhead follows the app's position messages, scroll and Cmd/Ctrl+scroll (zoom) work, a click on the ruler moves
+//! the playhead, Home goes to the start.
+//! Usage: gpui-timeline [project folder | file.togeda | synthetic:TxC] [--app-data DIR] [--no-app] [--play]
+//!                      [--seconds N] [--media DIR]
+//!        gpui-timeline --check <project> [--app-data DIR] [--seconds N]   (no window: connect, play, print)
 //!        gpui-timeline --bench <file.togeda | synthetic:100x50> [--media DIR]
 mod bench;
 mod draw;
 mod rss;
 
 use gpui::{
-    App, Bounds, Context, FontWeight, ScrollDelta, ScrollEvent, Window, WindowBounds,
-    WindowOptions, canvas, div, point, prelude::*, px, size,
+    App, Bounds, Context, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, ScrollDelta,
+    ScrollEvent, Window, WindowBounds, WindowOptions, canvas, div, point, prelude::*, px, size,
 };
 use gpui_platform::application;
+use gpui_timeline::session::{self, Live, Opened};
 use project::{Peaks, Project};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -32,7 +38,12 @@ pub const MAX_PPB: f64 = 400.0;
 /// Everything the painter needs, shared cheaply with the canvas closure.
 pub struct Data {
     pub project: Project,
-    pub peaks: HashMap<String, Peaks>,
+    /// Waveform summaries by file hash; the app's answers arrive after the window is up.
+    pub peaks: Mutex<HashMap<String, Peaks>>,
+    /// Where a clip's audio starts inside its file, in beats (the full reader's `span.o`).
+    pub offsets: HashMap<String, f64>,
+    /// A made-up project: files without peaks draw a made-up waveform (a real project draws a flat line).
+    pub synth: bool,
     /// Longest clip per track, so a visible-range search can start from a binary search.
     pub max_len: Vec<f64>,
     pub end_beats: f64,
@@ -46,14 +57,53 @@ pub struct View {
     pub playhead: f64,
 }
 
+/// What the app thread tells the window.
+#[derive(Default)]
+struct Shared {
+    live: Mutex<Option<Arc<Live>>>,
+    status: Mutex<String>,
+    sig: Mutex<(u32, u32)>,
+}
+
 struct Timeline {
     data: Arc<Data>,
+    shared: Arc<Shared>,
+    focus: FocusHandle,
+    /// Where Play starts (and where the playhead stands while stopped), in beats.
+    stopped_at: f64,
+    want_playing: bool,
     view: View,
     bench: Option<bench::Bench>,
     quit_at: Option<Instant>,
+    autoplay: bool,
 }
 
 impl Timeline {
+    fn live(&self) -> Option<Arc<Live>> {
+        self.shared.live.lock().unwrap().clone()
+    }
+    /// Space: play from where the playhead stands, or stop where it is.
+    fn toggle_play(&mut self) {
+        let Some(l) = self.live() else { return };
+        if self.want_playing {
+            let _ = l.stop();
+            self.stopped_at = l.beat_of_frame(l.transport().pos);
+            self.want_playing = false;
+        } else {
+            let sig = *self.shared.sig.lock().unwrap();
+            if l.play_from(self.stopped_at, sig).is_ok() {
+                self.want_playing = true;
+            }
+        }
+    }
+    fn relocate(&mut self, beat: f64) {
+        self.stopped_at = beat;
+        self.view.playhead = beat;
+        if let (true, Some(l)) = (self.want_playing, self.live()) {
+            let sig = *self.shared.sig.lock().unwrap();
+            let _ = l.play_from(beat, sig);
+        }
+    }
     fn total_h(&self) -> f32 {
         self.data.project.tracks.len() as f32 * TRACK_H
     }
@@ -86,6 +136,28 @@ impl Render for Timeline {
             window.request_animation_frame();
         }
 
+        let live = self.live();
+        let status = self.shared.status.lock().unwrap().clone();
+        if let Some(l) = &live {
+            if self.autoplay {
+                self.autoplay = false;
+                self.toggle_play();
+            }
+            if self.want_playing {
+                self.view.playhead = l.beat_of_frame(l.transport().pos);
+                // Follow it: when it leaves the window, page to it.
+                let right = self.view.x_beats + (vw - HEADER_W) as f64 / self.view.ppb;
+                if self.view.playhead > right - 1.0 || self.view.playhead < self.view.x_beats {
+                    self.view.x_beats = self.view.playhead - 2.0;
+                }
+                window.request_animation_frame();
+            } else {
+                self.view.playhead = self.stopped_at;
+            }
+        } else if status.starts_with("Connecting") {
+            window.request_animation_frame();
+        }
+
         let data = self.data.clone();
         let view = self.view;
         let name = data.project.name.clone();
@@ -95,11 +167,25 @@ impl Render for Timeline {
             data.project.tracks.len(),
             data.project.clip_count()
         );
+        let bar = (view.playhead / BEATS_PER_BAR).floor() as i64 + 1;
+        let beat = (view.playhead % BEATS_PER_BAR).floor() as i64 + 1;
+        let pos = format!("{} {bar}.{beat}", if self.want_playing { "Playing" } else { "Stopped" });
+        let level = live.as_ref().map(|l| l.main_peak()).unwrap_or(0.0);
+        let meter = format!("{:.0} dB", if level > 0.0 { 20.0 * level.log10() } else { -99.0 });
 
         div()
             .size_full()
             .flex()
             .flex_col()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                match ev.keystroke.key.as_str() {
+                    "space" => this.toggle_play(),
+                    "home" => this.relocate(0.0),
+                    _ => return,
+                }
+                cx.notify();
+            }))
             .bg(draw::hex(0x1c1c1e))
             .text_color(draw::hex(0xe5e5e7))
             .text_size(px(13.0))
@@ -115,11 +201,27 @@ impl Render for Timeline {
                     .border_b_1()
                     .border_color(draw::hex(0x000000))
                     .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                    .child(div().text_color(draw::hex(0xa1a1a6)).child(info)),
+                    .child(div().text_color(draw::hex(0xa1a1a6)).child(info))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(pos))
+                    .child(div().text_color(draw::hex(0xa1a1a6)).child(meter))
+                    .child(div().text_color(draw::hex(0xa1a1a6)).child(status)),
             )
             .child(
                 div()
                     .flex_1()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            // A click on the ruler moves the playhead (the app plays on from there while playing).
+                            let (x, y) = (f32::from(ev.position.x), f32::from(ev.position.y));
+                            if (TOOLBAR_H..TOOLBAR_H + RULER_H).contains(&y) && x >= HEADER_W {
+                                let beat = this.view.x_beats + ((x - HEADER_W) as f64) / this.view.ppb;
+                                this.relocate(beat.max(0.0));
+                            }
+                            window.focus(&this.focus, cx);
+                            cx.notify();
+                        }),
+                    )
                     .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| {
                         let vs = window.viewport_size();
                         let d = match ev.delta {
@@ -156,36 +258,7 @@ impl Render for Timeline {
     }
 }
 
-fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, Duration, Duration)> {
-    let t0 = Instant::now();
-    let (project, media_root) = if let Some(dims) = spec.strip_prefix("synthetic:") {
-        let (t, c) = dims
-            .split_once('x')
-            .and_then(|(t, c)| Some((t.parse().ok()?, c.parse().ok()?)))
-            .ok_or_else(|| anyhow::anyhow!("synthetic:TRACKSxCLIPS, e.g. synthetic:100x50"))?;
-        (project::synthetic(t, c), media)
-    } else {
-        let p = Path::new(spec);
-        let default_media = p.parent().map(|d| d.join("media"));
-        (project::open(p)?, media.or(default_media))
-    };
-    let t_open = t0.elapsed();
-    let t1 = Instant::now();
-    let mut peaks = HashMap::new();
-    if let Some(root) = media_root.as_deref() {
-        for t in &project.tracks {
-            for c in &t.clips {
-                if let Some(h) = &c.hash {
-                    if !peaks.contains_key(h) {
-                        if let Some(pk) = project::peaks(root, h) {
-                            peaks.insert(h.clone(), pk);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let t_peaks = t1.elapsed();
+fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bool, peaks: HashMap<String, Peaks>) -> Data {
     let max_len = project
         .tracks
         .iter()
@@ -196,7 +269,94 @@ fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, Duration, D
         .iter()
         .flat_map(|t| t.clips.iter().map(|c| c.start_beats + c.len_beats))
         .fold(16.0, f64::max);
-    Ok((Data { project, peaks, max_len, end_beats }, t_open, t_peaks))
+    Data { project, peaks: Mutex::new(peaks), offsets, synth, max_len, end_beats }
+}
+
+/// The project the window shows: a made-up one, or a real one through the full reader. `opened` is kept for the app.
+fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, Option<Opened>, Duration, Duration)> {
+    let t0 = Instant::now();
+    if let Some(dims) = spec.strip_prefix("synthetic:") {
+        let (t, c) = dims
+            .split_once('x')
+            .and_then(|(t, c)| Some((t.parse().ok()?, c.parse().ok()?)))
+            .ok_or_else(|| anyhow::anyhow!("synthetic:TRACKSxCLIPS, e.g. synthetic:100x50"))?;
+        let project = project::synthetic(t, c);
+        let t_open = t0.elapsed();
+        let mut peaks = HashMap::new();
+        if let Some(root) = media.as_deref() {
+            for t in &project.tracks {
+                for c in &t.clips {
+                    if let Some(h) = &c.hash {
+                        if !peaks.contains_key(h) {
+                            if let Some(pk) = project::peaks(root, h) {
+                                peaks.insert(h.clone(), pk);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return Ok((data_of(project, HashMap::new(), true, peaks), None, t_open, t0.elapsed() - t_open));
+    }
+    let p = Path::new(spec);
+    let opened = session::open(p)?;
+    let t_open = t0.elapsed();
+    // Peaks from a media folder (a spike's cache) when asked; the app's own arrive after connecting.
+    let mut peaks = HashMap::new();
+    if let Some(root) = media.as_deref() {
+        for t in &opened.tl.tracks {
+            for c in &t.clips {
+                if let Some(h) = &c.hash {
+                    if let Some(pk) = project::peaks(root, h) {
+                        peaks.insert(h.clone(), pk);
+                    }
+                }
+            }
+        }
+    }
+    let data = data_of(opened.tl.clone(), opened.offsets.clone(), false, peaks);
+    Ok((data, Some(opened), t_open, t0.elapsed() - t_open))
+}
+
+/// The app thread: connects, keeps the sounds, sends the snapshot; the window picks the result up from `shared`.
+fn start_app(opened: Opened, data: Arc<Data>, shared: Arc<Shared>, app_data: PathBuf) {
+    *shared.sig.lock().unwrap() = opened.song.sig;
+    *shared.status.lock().unwrap() = "Connecting to the Togeda app...".into();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
+        rt.block_on(async move {
+            match session::connect(&opened, &app_data, 256).await {
+                Ok(live) => {
+                    let msg = format!("Connected: {} sounds, snapshot {} bytes", live.imported, live.snapshot_bytes);
+                    *data.peaks.lock().unwrap() = live.peaks.clone();
+                    *shared.live.lock().unwrap() = Some(Arc::new(live));
+                    *shared.status.lock().unwrap() = msg;
+                }
+                Err(e) => *shared.status.lock().unwrap() = format!("No app: {e}"),
+            }
+            std::future::pending::<()>().await;
+        });
+    });
+}
+
+/// `--check`: no window. Connect, play, print the position and meters, stop. Exit 1 when nothing moved.
+fn check(path: &str, app_data: &Path, seconds: f64) -> anyhow::Result<()> {
+    let opened = session::open(Path::new(path))?;
+    println!("opened {}: {} tracks, {} clips", opened.song.name, opened.tl.tracks.len(), opened.tl.clip_count());
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    rt.block_on(async {
+        let live = session::connect(&opened, app_data, 256).await?;
+        println!("connected: {} sounds, {} with peaks, snapshot {} bytes, gaps: {}", live.imported, live.peaks.len(), live.snapshot_bytes, live.gaps.len());
+        live.play_from(0.0, opened.song.sig)?;
+        tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
+        let (t, m) = (live.transport(), live.meters.lock().unwrap().clone());
+        live.stop()?;
+        println!("position {:.2} beats (frame {}), playing {}, peaks {:?}", live.beat_of_frame(t.pos), t.pos, t.playing, m);
+        if t.pos <= 0.0 || m.iter().all(|&p| p <= 0.0) {
+            anyhow::bail!("nothing moved or nothing sounded");
+        }
+        anyhow::Ok(())
+    })
 }
 
 fn main() -> anyhow::Result<()> {
@@ -206,6 +366,10 @@ fn main() -> anyhow::Result<()> {
     let mut bench = false;
     let mut media = None;
     let mut seconds = None;
+    let mut app_data = session::default_data_dir();
+    let mut no_app = false;
+    let mut autoplay = false;
+    let mut check_only = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -215,26 +379,44 @@ fn main() -> anyhow::Result<()> {
                     spec = s.clone();
                 }
             }
+            "--check" => {
+                check_only = true;
+                if let Some(s) = it.next() {
+                    spec = s.clone();
+                }
+            }
             "--media" => media = it.next().map(PathBuf::from),
+            "--app-data" => app_data = it.next().map(PathBuf::from).unwrap_or(app_data),
+            "--no-app" => no_app = true,
+            "--play" => autoplay = true,
             "--seconds" => seconds = it.next().and_then(|s| s.parse::<f64>().ok()),
             "-h" | "--help" => {
-                println!("gpui-timeline [file.togeda|synthetic:TxC] [--media DIR] [--seconds N]\ngpui-timeline --bench <file.togeda|synthetic:TxC> [--media DIR]");
+                println!("gpui-timeline [project folder|file.togeda|synthetic:TxC] [--app-data DIR] [--no-app] [--play] [--seconds N] [--media DIR]\ngpui-timeline --check <project> [--app-data DIR] [--seconds N]\ngpui-timeline --bench <file.togeda|synthetic:TxC> [--media DIR]");
                 return Ok(());
             }
             s => spec = s.to_string(),
         }
     }
+    if check_only {
+        return check(&spec, &app_data, seconds.unwrap_or(1.0));
+    }
 
-    let (data, t_open, t_peaks) = load(&spec, media)?;
+    let (data, opened, t_open, t_peaks) = load(&spec, media)?;
     println!(
         "opened {spec}: {} tracks, {} clips, {} peak files; open {:.0} ms, peaks {:.0} ms",
         data.project.tracks.len(),
         data.project.clip_count(),
-        data.peaks.len(),
+        data.peaks.lock().unwrap().len(),
         t_open.as_secs_f64() * 1e3,
         t_peaks.as_secs_f64() * 1e3
     );
     let data = Arc::new(data);
+    let shared = Arc::new(Shared::default());
+    if let (Some(o), false, false) = (opened, bench, no_app) {
+        start_app(o, data.clone(), shared.clone(), app_data);
+    } else {
+        *shared.status.lock().unwrap() = if bench { String::new() } else { "No app: not connected".into() };
+    }
 
     application().run(move |cx: &mut App| {
         if bench {
@@ -246,13 +428,21 @@ fn main() -> anyhow::Result<()> {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            move |_, cx| {
-                cx.new(|_| Timeline {
-                    view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 8.0 },
+            move |window, cx| {
+                let view = cx.new(|cx| Timeline {
+                    view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 0.0 },
                     bench: bench.then(|| bench::Bench::new(spec.clone())),
                     quit_at: seconds.map(|s| Instant::now() + Duration::from_secs_f64(s)),
+                    shared,
+                    focus: cx.focus_handle(),
+                    stopped_at: 0.0,
+                    want_playing: false,
+                    autoplay,
                     data,
-                })
+                });
+                let focus = view.read(cx).focus.clone();
+                window.focus(&focus, cx);
+                view
             },
         )
         .unwrap();

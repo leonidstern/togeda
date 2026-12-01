@@ -1,0 +1,104 @@
+//! The viewer's core against daw-bridge-headless, no window: a made-up project folder (WAVs in Audio Files) is opened
+//! with the full reader, its sounds and snapshot go to the app, Play moves the position and the meters read sound.
+//!
+//!   DAW_BRIDGE_HEADLESS=/path/to/daw-bridge-headless cargo test --release
+//! Without the binary the test says SKIPPED and passes (the binary needs `Bridge::publishAppLink`, branch editor-m1-applink).
+
+use gpui_timeline::{fixture, session};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+struct Headless {
+    child: Child,
+    data: PathBuf,
+    _tmp: tempfile::TempDir,
+}
+impl Drop for Headless {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn start(bin: &PathBuf) -> Headless {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let child = Command::new(bin)
+        .env("DAW_BRIDGE_DATA", &data)
+        .env("DAW_BRIDGE_PORT", port.to_string())
+        .env("DAW_BRIDGE_FORMATS", "test")
+        .env("DAW_BRIDGE_APP_ORIGIN", "http://127.0.0.1:47801")
+        .env("DAW_BRIDGE_SONGS", tmp.path().join("Music"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("starts daw-bridge-headless");
+    Headless { child, data, _tmp: tmp }
+}
+
+#[test]
+fn reads_the_project_without_the_app() {
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Reader").unwrap();
+    // A project folder opens as well as the file itself.
+    let op = session::open(&f.folder).unwrap();
+    assert_eq!(op.path, f.togeda);
+    assert_eq!(op.song.name, "Reader");
+    assert_eq!(op.song.bpm, 120.0);
+    assert_eq!(op.tl.tracks.len(), 4);
+    assert_eq!(op.tl.clip_count(), 7);
+    let chords = &op.tl.tracks[0];
+    assert_eq!(chords.clips.len(), 2);
+    assert_eq!((chords.clips[0].start_beats, chords.clips[0].len_beats), (0.0, 16.0));
+    assert_eq!(chords.clips[0].hash.as_deref(), Some(f.sounds[0].1.as_str()));
+    assert!(op.tl.tracks[3].midi && op.tl.tracks[3].clips[0].notes.len() == 8);
+    // The full reader knows the Pad's fader, the timeline view doesn't.
+    assert_eq!(op.song.tracks[1].volume_db, -6.0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plays_a_project_folder_through_the_app() {
+    let Some(bin) = std::env::var("DAW_BRIDGE_HEADLESS").ok().map(PathBuf::from) else {
+        eprintln!("SKIPPED: set DAW_BRIDGE_HEADLESS to a daw-bridge-headless built from this branch");
+        return;
+    };
+    let app = start(&bin);
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Played").unwrap();
+    let op = session::open(&f.folder).unwrap();
+    let live = session::connect(&op, &app.data, 256).await.expect("connect, keep sounds, send the snapshot");
+
+    assert_eq!(live.imported, 2, "both WAVs of Audio Files were kept");
+    assert!(live.unknown_files.is_empty(), "every clip's file is known to the app: {:?}", live.unknown_files);
+    assert_eq!(live.peaks.len(), 2, "peaks came back for drawing");
+    assert!(live.peaks.values().all(|p| p.levels.iter().any(|l| l.data.iter().any(|&(lo, hi)| lo < -5 && hi > 5))), "the peaks hold the sine");
+    assert!(live.snapshot_bytes > 200);
+
+    // Play from the start: the position advances about as fast as the clock, the Chords track and the riff sound.
+    live.play_from(0.0, op.song.sig).unwrap();
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    let (t, m) = (live.transport(), live.meters.lock().unwrap().clone());
+    assert!(t.playing, "the app says it plays");
+    let beats = live.beat_of_frame(t.pos);
+    assert!((1.0..4.0).contains(&beats), "after 1.3 s at 120 BPM the playhead is near beat 2.6: {beats}");
+    assert!(m[0] > 0.1, "Chords sounds: {m:?}");
+    assert!(m[3] > 0.01, "the riff's test tone sounds: {m:?}");
+    assert!(m.last().copied().unwrap_or(0.0) > 0.1, "Main sounds: {m:?}");
+    live.stop().unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!live.transport().playing);
+    assert!(live.errors.lock().unwrap().is_empty(), "{:?}", live.errors.lock().unwrap());
+
+    // A Play from beat 8 (the Pad starts there, the fader at -6 dB) starts there.
+    live.play_from(8.0, op.song.sig).unwrap();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let (t, m) = (live.transport(), live.meters.lock().unwrap().clone());
+    let beats = live.beat_of_frame(t.pos);
+    assert!((8.0..10.5).contains(&beats), "playing on from beat 8: {beats}");
+    assert!(m[1] > 0.05,"the Pad sounds: {m:?}");
+    assert!(m[2] > 0.05, "so does the Bass: {m:?}");
+    live.stop().unwrap();
+}
