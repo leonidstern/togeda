@@ -219,12 +219,6 @@ export class Media {
     this.notify(hash);
   }
 
-  /**
-   * The window with no WebAssembly (Leo 2026-11-30): the app holds and plays every file (bridge core/MediaStore.h);
-   * this page keeps only the waveform and reads samples from the app when a job needs them (pcm()).
-   */
-  appOnly = false;
-
   private async loadPcm(hash: string) {
     let meta = await this.pipe.meta(hash);
     if (!meta) return;
