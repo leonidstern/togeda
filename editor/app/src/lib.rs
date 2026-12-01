@@ -2,3 +2,4 @@
 //! app (media, ESN1 snapshot, play/stop, position) through `applink`, no window needed.
 pub mod fixture;
 pub mod session;
+pub mod edit;
