@@ -19,6 +19,10 @@ pub mod script;
 mod tracks;
 mod session;
 mod view;
+mod cut;
+mod scene2;
+mod range;
+mod template;
 
 use crate::read::{read_song, Inputs};
 use crate::tempo::{TempoMap, WarpMap, PPQ};
@@ -32,6 +36,7 @@ use std::rc::Rc;
 pub use clips::{ClipFields, Move, NewClip};
 pub use time::TempoPut;
 pub use tracks::TrackFields;
+pub use scene2::notes_in_range;
 pub use session::{launch_q_label, notes_in, NewSlotClip, SlotFields, LAUNCH_Q};
 pub use undo::{Done, Step};
 

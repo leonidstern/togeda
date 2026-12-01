@@ -21,8 +21,8 @@ import {
 } from "../presets";
 import { useApp, type MenuEntry } from "./ctx";
 
-const arrow = "h-5 w-5 grid place-items-center flex-none text-text2 hover:bg-white/6 data-disabled:opacity-40";
-const tiny = "h-ctl-xs px-1.5 text-xs leading-none whitespace-nowrap flex-none border-0 rounded-1 bg-ctl text-text data-disabled:opacity-40";
+const arrow = "h-5 w-5 grid place-items-center flex-none text-fg-2 hover:bg-white/6 data-disabled:opacity-40";
+const tiny = "h-ctl-xs px-1.5 text-xs leading-none whitespace-nowrap flex-none border-0 rounded-1 bg-fill-3 text-fg data-disabled:opacity-40";
 
 /** What the preset line and menus need from the page. */
 export function usePresetHost(): PresetHost & { canEdit: () => boolean; toast: (t: string) => void } {
@@ -98,8 +98,8 @@ export function PresetLine({ t, unit, onUnit, children }: {
         <Button data-preset-menu={unit} aria-label={`Presets for rack: ${ref?.name ?? "no preset"}`}
           onPress={(e) => { const r = (e.target as HTMLElement).getBoundingClientRect(); menu(r.left, r.bottom + 2, e.pointerType === "keyboard"); }}
           className="flex-1 min-h-5 flex items-center gap-1 px-1 py-px text-left text-xs leading-[13px] hover:bg-white/6">
-          <span className={cx("break-words", !ref && "text-text3")} data-preset-name={unit}>{ref?.name ?? "No preset"}</span>
-          <Icon name="chevron" className="text-text2 flex-none" />
+          <span className={cx("break-words", !ref && "text-fg-3")} data-preset-name={unit}>{ref?.name ?? "No preset"}</span>
+          <Icon name="chevron" className="text-fg-2 flex-none" />
         </Button>
         <Button aria-label="Next rack preset" isDisabled={!edit || !choices.length} onPress={() => step(1)} className={arrow}>
           <Icon name="chevron" className="-rotate-90" />
@@ -187,7 +187,7 @@ export function SavePresetHost() {
     q.done(v);
   };
   return (
-    <Sheet isOpen={!!q} onOpenChange={(o) => { if (!o) close(null); }} id="save-preset" label={q?.title ?? ""} className="w-[min(420px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+    <Sheet isOpen={!!q} onOpenChange={(o) => { if (!o) close(null); }} id="save-preset" label={q?.title ?? ""} className="w-[min(420px,calc(100vw-32px))] px-5 pt-4.5 pb-4">
       {q && <SaveBody key={askChanged.get()} q={q} close={close} />}
     </Sheet>
   );
@@ -200,25 +200,25 @@ function SaveBody({ q, close }: { q: Ask; close: (v: { name: string; colors: num
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (name.trim()) close({ name: name.trim(), colors }); }}>
       <h2 className={sheetH2}>{q.title}</h2>
-      <label className="flex flex-col gap-1 text-xs text-text2">Name
+      <label className="flex flex-col gap-1 text-xs text-fg-2">Name
         <input name="preset-name" autoFocus value={name} maxLength={64} className={cx(fieldClass, "w-full text-base")}
           onChange={(e) => setName(e.target.value)} onFocus={(e) => e.target.select()} onKeyDown={(e) => e.stopPropagation()} />
       </label>
       <div className="flex flex-col gap-1">
-        <span className="text-xs text-text2">Collections</span>
+        <span className="text-xs text-fg-2">Collections</span>
         <div className="flex flex-wrap gap-1" role="group" aria-label="Collections">
           {COLLECTIONS.map((c, i) => {
             const on = !!(colors & (1 << i));
             return (
               <Button key={i} data-preset-color={i} aria-pressed={on} onPress={() => setColors(colors ^ (1 << i))}
-                className={cx("h-ctl px-2 flex items-center gap-1.5 rounded-2 text-sm", on ? "bg-accent text-white" : "bg-ctl text-text data-hovered:bg-sel")}>
+                className={cx("h-ctl px-2 flex items-center gap-1.5 rounded-2 text-sm", on ? "bg-accent text-white" : "bg-fill-3 text-fg data-hovered:bg-fill-4")}>
                 <span aria-hidden className="size-2 rounded-1" style={{ background: c.color }} />{collectionName(i)}
               </Button>
             );
           })}
         </div>
       </div>
-      <ul className="m-0 pl-4 flex flex-col gap-1 text-sm text-text2 leading-[1.4]">
+      <ul className="m-0 pl-4 flex flex-col gap-1 text-sm text-fg-2 leading-[1.4]">
         {q.saved.map((s) => <li key={s}>{s}</li>)}
       </ul>
       <div className="flex justify-end gap-2 mt-1">

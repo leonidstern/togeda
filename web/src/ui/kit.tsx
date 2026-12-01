@@ -47,15 +47,15 @@ export function lbl<T>(children: T): T | ReactElement {
   return typeof children === "string" || typeof children === "number" ? <span className="lbl">{children}</span> : children;
 }
 
-/** Sizes: small 22 px, regular 28, large 32 (sign-in, connect), touch 44 (phones). Flat, as Live's. */
+/** Sizes: small 22 px, regular and large 28 (large: sign-in, connect), touch 44 (phones). Flat, as Live's. */
 type PushStyle = { primary?: boolean; danger?: boolean; small?: boolean; large?: boolean; touch?: boolean; wide?: boolean };
 
 /** Push button classes, also for links that look like buttons. */
 export function pushClass({ primary, danger, small, large, touch, wide }: PushStyle = {}): string {
   return cx(
     "border-0 rounded-2 whitespace-nowrap inline-flex items-center justify-center gap-2 disabled:opacity-40",
-    touch ? "h-11 px-3" : large ? "h-ctl-lg px-3" : small ? "h-ctl-sm px-2 text-sm" : "h-ctl px-3",
-    primary ? "bg-accent text-white" : cx("bg-ctl", danger ? "text-red" : "text-text"),
+    touch ? "h-11 px-3" : large ? "h-ctl px-3" : small ? "h-ctl-sm px-2 text-sm" : "h-ctl px-3",
+    primary ? "bg-accent text-white" : cx("bg-fill-3", danger ? "text-danger" : "text-fg"),
     wide && "w-full",
   );
 }
@@ -65,36 +65,36 @@ export function Push({ primary, danger, small, large, touch, wide, className, ch
 }
 
 const toolBase = "flex-none border-0 rounded-2 bg-transparent px-2 max-[1359px]:px-1.5 inline-flex items-center justify-center gap-1 whitespace-nowrap hover:bg-white/6";
-export const toolClass = cx(toolBase, "h-ctl min-w-8 text-text");
+export const toolClass = cx(toolBase, "h-ctl min-w-8 text-fg");
 
 /** Borderless toolbar button; dim for secondary ones (grey text), small for the 24 px ones in panel heads. */
 export function Tool({ dim, small, className, children, ...p }: ButtonProps & { dim?: boolean; small?: boolean; className?: string }) {
-  return <Button {...p} className={cx(toolBase, small ? "h-6 min-w-6" : "h-ctl min-w-8", dim ? "text-text2" : "text-text", className)}>{lbl(children)}</Button>;
+  return <Button {...p} className={cx(toolBase, small ? "h-6 min-w-6" : "h-ctl min-w-8", dim ? "text-fg-2" : "text-fg", className)}>{lbl(children)}</Button>;
 }
 
 /** Toolbar toggle: grey fill while on (aria-pressed). */
 export function ToolToggle({ className, children, ...p }: ToggleButtonProps & { className?: string }) {
-  return <ToggleButton {...p} className={cx(toolClass, "data-selected:bg-ctl data-selected:hover:bg-ctl", className)}>{lbl(children)}</ToggleButton>;
+  return <ToggleButton {...p} className={cx(toolClass, "data-selected:bg-fill-3 data-selected:hover:bg-fill-3", className)}>{lbl(children)}</ToggleButton>;
 }
 
 /** Segmented control frame, in two sizes by its items: h-ctl with segItem (24 px)
     inside, or h-ctl-sm with segItemSm (18 px). The chosen item adds segOn. */
 export function Seg({ className, children, ...p }: { className?: string; children: ReactNode; role?: string; "aria-label"?: string; "data-group"?: string }) {
-  return <div {...p} className={cx("flex gap-0.5 p-0.5 rounded-2 bg-seg", className)}>{children}</div>;
+  return <div {...p} className={cx("flex gap-0.5 p-0.5 rounded-2 bg-fill-2", className)}>{children}</div>;
 }
-export const segItem = "h-seg px-3 border-0 rounded-1 bg-transparent text-text2 inline-flex items-center justify-center whitespace-nowrap disabled:opacity-40";
-export const segItemSm = "h-ctl-xs px-2 border-0 rounded-1 bg-transparent text-sm text-text2 inline-flex items-center justify-center whitespace-nowrap disabled:opacity-40";
-export const segOn = "!bg-sel !text-text shadow-seg";
+export const segItem = "h-6 px-3 border-0 rounded-1 bg-transparent text-fg-2 inline-flex items-center justify-center whitespace-nowrap disabled:opacity-40";
+export const segItemSm = "h-ctl-xs px-2 border-0 rounded-1 bg-transparent text-sm text-fg-2 inline-flex items-center justify-center whitespace-nowrap disabled:opacity-40";
+export const segOn = "!bg-fill-4 !text-fg";
 
 // Focus shows as a lighter edge, not a blue ring (Leo 2026-10-27).
-export const fieldClass = "h-ctl border-0 rounded-2 bg-lane text-text px-2 min-w-0 outline-none shadow-[inset_0_0_0_1px_var(--color-seg)] "
+export const fieldClass = "h-ctl border-0 rounded-2 bg-page text-fg px-2 min-w-0 outline-none shadow-[inset_0_0_0_1px_var(--color-fill-2)] "
   + "focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40";
 
 export function Avatar({ name, color, size = 24, className, title, ring }: { name: string; color: string; size?: number; className?: string; title?: string; ring?: string }) {
   return (
     <span
       data-info={title}
-      className={cx("avatar rounded-full inline-grid place-items-center font-medium text-ink flex-none", className)}
+      className={cx("avatar rounded-full inline-grid place-items-center font-medium text-page flex-none", className)}
       style={{ width: size, height: size, fontSize: size <= 22 ? 10 : 11, background: color, ...(ring ? { border: `2px solid ${ring}` } : {}) }}
     >{(name[0] ?? "?").toUpperCase()}</span>
   );
@@ -127,7 +127,7 @@ export function Sheet({ isOpen, onOpenChange, children, id, label, className, di
   }, [side, isOpen, dismissable, onOpenChange]);
   if (side) return isOpen ? (
     <div className="fixed bottom-12 right-3 z-40">
-      <Dialog id={id} aria-label={label} className={cx("max-h-[86vh] overflow-auto rounded-2 bg-panel text-text text-base leading-[1.35] outline-none select-text",
+      <Dialog id={id} aria-label={label} className={cx("max-h-[86vh] overflow-auto rounded-2 bg-float text-fg text-base leading-[1.35] outline-none select-text",
         "shadow-sheet", className)}>{children}</Dialog>
     </div>
   ) : null;
@@ -135,16 +135,16 @@ export function Sheet({ isOpen, onOpenChange, children, id, label, className, di
     <ModalOverlay isOpen={isOpen} onOpenChange={onOpenChange} isDismissable={dismissable}
       className="fixed inset-0 z-40 grid place-items-center bg-black/45">
       <Modal className="outline-none">
-        <Dialog id={id} aria-label={label} className={cx("max-h-[86vh] overflow-auto rounded-2 bg-panel text-text text-base leading-[1.35] outline-none select-text",
+        <Dialog id={id} aria-label={label} className={cx("max-h-[86vh] overflow-auto rounded-2 bg-float text-fg text-base leading-[1.35] outline-none select-text",
           "shadow-sheet", className)}>{children}</Dialog>
       </Modal>
     </ModalOverlay>
   );
 }
 
-export const sheetBody = "px-5 pt-[18px] pb-4 flex flex-col gap-3.5";
+export const sheetBody = "px-5 pt-4.5 pb-4 flex flex-col gap-3.5";
 export const sheetH2 = "m-0 text-title font-medium";
-export const sheetH3 = "m-0 mb-1.5 text-xs font-medium text-text2";
+export const sheetH3 = "m-0 mb-1.5 text-xs font-medium text-fg-2";
 
 /** Words for the info bar about the control inside (arrange/info.ts). No tooltip: Leo wants full text, not hovers (2026-10-27). */
 export function Tip({ text, children }: { text: string; children: ReactElement }) {
@@ -201,17 +201,17 @@ export function nameBreaks(name: string): ReactNode {
 
 /** A menu's panel and its rows, as in the right-click menus (ContextMenu.tsx). */
 /** Anything that pops up over the page: menus, pop-overs, the Picture window, toasts. */
-export const popPanel = "rounded-2 bg-panel text-text outline-none shadow-pop";
-export const menuPop = cx("min-w-[220px] p-[5px]", popPanel);
+export const popPanel = "rounded-2 bg-float text-fg outline-none shadow-pop";
+export const menuPop = cx("min-w-[220px] p-1", popPanel);
 const selectPop = cx("min-w-(--trigger-width)", popPanel);
 // Lit under the pointer or by the arrow keys, never just because the menu put focus on a row: a click outside
 // (on the ••• that opened it, say) moves focus into the menu as it closes (Leo 2026-10-28).
 export const menuItemLit = "data-hovered:bg-accent data-hovered:text-white data-focus-visible:bg-accent data-focus-visible:text-white data-open:bg-accent data-open:text-white";
-export const menuItem = "group flex items-center gap-2 text-text text-base pl-1.5 pr-2.5 py-[3px] rounded-1 outline-none cursor-default "
-  + menuItemLit + " data-disabled:text-text3";
+export const menuItem = "group flex items-center gap-2 text-fg text-base pl-1.5 pr-2.5 py-0.5 rounded-1 outline-none cursor-default "
+  + menuItemLit + " data-disabled:text-fg-3";
 /** A small pop-up's choices, in its 10 px type. */
-const smallItem = "group flex items-center gap-1 text-text text-micro leading-[14px] pl-0.5 pr-1.5 rounded-1 outline-none cursor-default "
-  + "data-focused:bg-accent data-focused:text-white data-disabled:text-text3";
+const smallItem = "group flex items-center gap-1 text-fg text-micro leading-[14px] pl-0.5 pr-1.5 rounded-1 outline-none cursor-default "
+  + "data-focused:bg-accent data-focused:text-white data-disabled:text-fg-3";
 
 export type SelectOption = { id: string; label: string; disabled?: boolean };
 // React Aria keys can't be empty; "" (Master, Mic, no choice) travels as this.
@@ -236,15 +236,15 @@ export function Select({ value, options, onChange, label, prefix, small, invalid
       disabledKeys={options.filter((o) => o.disabled).map((o) => key(o.id))}
       onSelectionChange={(k) => { const v = k === NONE ? "" : String(k); if (v !== value) onChange(v); }}>
       <Button {...rest} className={cx("popup w-full min-w-0 border-0 inline-flex items-center text-left disabled:opacity-40",
-        small ? "h-ctl-xs rounded-1 gap-1 pl-1 pr-0.5 bg-ctl text-micro" : "h-ctl rounded-2 gap-1.5 pl-2 pr-1 bg-ctl",
-        invalid ? "text-red shadow-[inset_0_0_0_1px_var(--color-red)]" : "text-text")}>
+        small ? "h-ctl-xs rounded-1 gap-1 pl-1 pr-0.5 bg-fill-3 text-micro" : "h-ctl rounded-2 gap-1.5 pl-2 pr-1 bg-fill-3",
+        invalid ? "text-danger shadow-[inset_0_0_0_1px_var(--color-danger)]" : "text-fg")}>
         {prefix}
         {/* Clipped across only: the trimmed text box ends at the baseline, and descenders hang below it. */}
         <SelectValue className={cx("lbl flex-1 whitespace-nowrap", small ? "min-w-0 overflow-x-clip" : "font-medium")} />
-        <Icon name="updown" className={cx("flex-none text-text2", small && "scale-75")} />
+        <Icon name="updown" className={cx("flex-none text-fg-2", small && "scale-75")} />
       </Button>
       {/* As wide as the pop-up button (wider only for a long name) and in its type size (Leo 2026-10-28). */}
-      <Popover offset={4} className={cx(selectPop, small ? "p-0.5" : "p-[5px]")}>
+      <Popover offset={4} className={cx(selectPop, small ? "p-0.5" : "p-1")}>
         <ListBox className="flex flex-col outline-none max-h-[inherit] overflow-auto">
           {options.map((o) => (
             <ListBoxItem key={key(o.id)} id={key(o.id)} textValue={o.label} className={small ? smallItem : menuItem}>
@@ -260,14 +260,14 @@ export function Select({ value, options, onChange, label, prefix, small, invalid
   );
 }
 
-const box = "size-3.5 flex-none rounded-2 grid place-items-center shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)] bg-ctl "
+const box = "size-3.5 flex-none rounded-2 grid place-items-center shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)] bg-fill-3 "
   + "group-data-selected:bg-accent group-data-selected:shadow-none group-data-disabled:opacity-40";
 
 /** Check box with its label, as on the Mac. */
 export function Checkbox({ className, children, ...p }: Omit<CheckboxProps, "children" | "className"> & { className?: string; children?: ReactNode;
   [data: `data-${string}`]: string | undefined }) {
   return (
-    <AriaCheckbox {...p} className={cx("group inline-flex items-center gap-1.5 cursor-default data-disabled:text-text3", className)}>
+    <AriaCheckbox {...p} className={cx("group inline-flex items-center gap-1.5 cursor-default data-disabled:text-fg-3", className)}>
       <span className={box} aria-hidden="true">
         <svg viewBox="0 0 10 10" className="icon size-2.5 stroke hidden group-data-selected:block text-white"><path d="M2 5.2 4.2 7.4 8 2.8" /></svg>
       </span>
@@ -282,7 +282,7 @@ export function Radio({ className, children, ...p }: Omit<RadioProps, "children"
   [data: `data-${string}`]: string | undefined }) {
   return (
     <AriaRadio {...p} className={cx("group cursor-default", className)}>
-      <span className="size-3.5 flex-none rounded-full grid place-items-center bg-ctl shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)] group-data-selected:bg-accent group-data-selected:shadow-none" aria-hidden="true">
+      <span className="size-3.5 flex-none rounded-full grid place-items-center bg-fill-3 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)] group-data-selected:bg-accent group-data-selected:shadow-none" aria-hidden="true">
         <span className="size-1.5 rounded-full bg-white hidden group-data-selected:block" />
       </span>
       {children}

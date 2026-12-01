@@ -24,7 +24,7 @@ export function UpdateBar() {
   const s = updateState();
   if (!s) return null;
   return (
-    <div id="update-bar" data-state={s} role="status" className="flex-none flex items-center gap-2.5 px-3 py-1.5 bg-seg border-b border-line text-sm">
+    <div id="update-bar" data-state={s} role="status" className="flex-none flex items-center gap-2.5 px-3 py-1.5 bg-fill-2 border-b border-edge text-sm">
       {s === "new"
         ? <span>New version is ready</span>
         : inApp ? <span>Togeda needs its new version to keep working.</span> : <span>New version is ready. Reload to keep working.</span>}

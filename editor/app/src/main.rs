@@ -22,7 +22,7 @@ use gpui::{
 };
 use gpui_platform::application;
 use gpui_timeline::edit::{self, DragSpec, EditDoc, Hit, Plan, Zone};
-use gpui_timeline::kit;
+use gpui_timeline::kit::{self, theme};
 use gpui_timeline::panels::side::Kind as SideKind;
 use gpui_timeline::panels::{BrowserPanel, DevicePanel, Doc, DocEvent, Library, SidePanel};
 use gpui_timeline::mixer::{self, Mix, MixEvent, playback};
@@ -40,10 +40,10 @@ use std::{
 
 pub static LAUNCH: OnceLock<Instant> = OnceLock::new();
 
-pub const TOOLBAR_H: f32 = 40.0; // --spacing-bar
-pub const RULER_H: f32 = 28.0;
-pub const TRACK_H: f32 = 64.0; // --spacing-track
-pub const HEADER_W: f32 = 184.0;
+pub const TOOLBAR_H: f32 = theme::H_TOOLBAR; // --spacing-toolbar
+pub const RULER_H: f32 = theme::H_RULER; // --spacing-ruler: as tall as the bars level with it
+pub const TRACK_H: f32 = theme::H_TRACK; // --spacing-track
+pub const HEADER_W: f32 = theme::W_HEADER; // the web's track headers
 pub const BEATS_PER_BAR: f64 = 4.0;
 pub const ZOOM_NOTCH: f64 = 1.28; // Leo: 1.28x per wheel notch
 pub const MIN_PPB: f64 = 0.05;
@@ -699,30 +699,32 @@ impl Render for Timeline {
                 }
                 cx.notify();
             }))
-            .bg(draw::hex(0x1c1c1e))
-            .text_color(draw::hex(0xe5e5e7))
-            .text_size(px(13.0))
+            .bg(theme::c(theme::PAGE))
+            .text_color(theme::c(theme::FG))
+            .font_family(theme::font_family())
+            .line_height(gpui::relative(theme::LEADING))
+            .text_size(px(theme::T_BASE))
             .child(
                 div()
                     .h(px(TOOLBAR_H))
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap_4()
-                    .px_3()
-                    .bg(draw::hex(0x2c2c2e))
+                    .gap(theme::sp(4.))
+                    .px(theme::sp(3.))
+                    .bg(theme::c(theme::FILL_2))
                     .border_b_1()
-                    .border_color(draw::hex(0x000000))
+                    .border_color(theme::c(theme::EDGE))
                     .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                    .child(div().text_color(draw::hex(0xa1a1a6)).child(info))
+                    .child(div().text_color(theme::c(theme::FG_2)).child(info))
                     .child(div().font_weight(FontWeight::MEDIUM).child(pos))
-                    .child(div().text_color(draw::hex(0xa1a1a6)).child(meter))
-                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_color(draw::hex(0xa1a1a6)).child(status))
+                    .child(div().text_color(theme::c(theme::FG_2)).child(meter))
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(status))
                     .when(self.doc.is_some(), |d| d.child(
                         // View › Show Clip Launcher on the web: lit while it shows.
-                        div().id("clip-launcher").flex_none().px_2().py(px(3.0)).rounded(px(2.0)).cursor_pointer()
-                            .bg(draw::hex(if self.launcher_on { 0x0a84ff } else { 0x48484a }))
-                            .text_color(draw::hex(if self.launcher_on { 0xffffff } else { 0xe5e5e7 }))
+                        div().id("clip-launcher").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
+                            .bg(theme::c(if self.launcher_on { theme::ACCENT } else { theme::FILL_3 }))
+                            .text_color(theme::c(if self.launcher_on { theme::WHITE } else { theme::FG }))
                             .child("Clip Launcher")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_launcher(cx))),
                     ))
@@ -731,7 +733,7 @@ impl Render for Timeline {
                         let lq = doc.read(cx).song.session.launch_q.clone();
                         let mut sel = kit::select::Select::new("launch-q", lq).width(84.0);
                         for q in project::edit::LAUNCH_Q { sel = sel.option(q, project::edit::launch_q_label(q)); }
-                        d.child(div().flex_none().text_color(draw::hex(0xa1a1a6)).child("Launch"))
+                        d.child(div().flex_none().text_color(theme::c(theme::FG_2)).child("Launch"))
                             .child(sel.on_change(move |v, _, cx| {
                                 let v = v.to_string();
                                 doc.update(cx, |d, cx| { d.write("Launch Quantize", cx, |e| e.set_launch_q(&v)); });
@@ -927,8 +929,8 @@ impl Render for Shell {
             .size_full()
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
             .flex()
-            .bg(draw::hex(0x1c1c1e))
-            .child(div().w(px(280.0)).flex_none().h_full().child(browser))
+            .bg(theme::c(theme::PAGE))
+            .child(div().w(px(theme::W_BROWSER)).flex_none().h_full().child(browser))
             .child(
                 div()
                     .flex_1()
@@ -939,7 +941,7 @@ impl Render for Shell {
                     .child(div().flex_1().min_h_0().child(main))
                     .child(div().flex_none().child(devices)),
             )
-            .child(div().w(px(300.0)).flex_none().h_full().child(side))
+            .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side))
     }
 }
 
@@ -1112,7 +1114,7 @@ fn main() -> anyhow::Result<()> {
         if bench {
             gpui::set_trace_enabled(true);
         }
-        let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
+        let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx); // ds-ok: window size
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

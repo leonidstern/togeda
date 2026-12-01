@@ -18,7 +18,7 @@ pub fn paint(window: &mut Window, b: Bounds<Pixels>, v: f32, zero: f32, disabled
         let a = (deg - 90.0).to_radians();
         point(px(cx + rr * a.cos()), px(cy + rr * a.sin()))
     };
-    let arc = |window: &mut Window, a: f32, z: f32, color: u32| {
+    let arc = |window: &mut Window, a: f32, z: f32, color: theme::Col| {
         let (d0, d1) = (A0 + a * SWEEP, A0 + z * SWEEP);
         let mut pb = PathBuilder::stroke(px(2.0));
         pb.move_to(at(d0, r));
@@ -31,17 +31,17 @@ pub fn paint(window: &mut Window, b: Bounds<Pixels>, v: f32, zero: f32, disabled
             window.paint_path(p, theme::c(color));
         }
     };
-    arc(window, 0.0, 1.0, theme::CTL);
+    arc(window, 0.0, 1.0, theme::FILL_3_SOLID);
     let v = v.clamp(0.0, 1.0);
     if (v - zero).abs() > 0.004 {
-        arc(window, v.min(zero), v.max(zero), if disabled { theme::SEL } else { theme::ACCENT });
+        arc(window, v.min(zero), v.max(zero), if disabled { theme::FILL_4_SOLID } else { theme::ACCENT });
     }
     let d = A0 + v * SWEEP;
     let mut pb = PathBuilder::stroke(px(1.5));
     pb.move_to(at(d, 3.0 * size / 26.0));
     pb.line_to(at(d, 10.0 * size / 26.0));
     if let Ok(p) = pb.build() {
-        window.paint_path(p, theme::c(theme::TEXT));
+        window.paint_path(p, theme::c(theme::FG));
     }
 }
 

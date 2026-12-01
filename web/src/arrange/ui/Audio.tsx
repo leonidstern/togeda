@@ -36,7 +36,7 @@ export function AudioMenu() {
     <DialogTrigger>
       {/* Just the icon, as its neighbours in the info bar (Leo 2026-10-28); pointing at it names it with the latency. */}
       <Tip text={`Audio: latency${what ? ` (${what})` : ""}, output device and MIDI controllers`}><Button id="audio-toggle" aria-label="Audio"
-        className="size-ctl-xs p-0 border-0 rounded-2 bg-transparent text-text2 inline-flex items-center justify-center hover:bg-white/6 hover:text-text data-pressed:bg-ctl">
+        className="size-ctl-xs p-0 border-0 rounded-2 bg-transparent text-fg-2 inline-flex items-center justify-center hover:bg-white/6 hover:text-fg data-pressed:bg-fill-3">
         <Icon name="gauge" />
       </Button></Tip>
       <Popover placement="top end" offset={6} containerPadding={8}
@@ -64,10 +64,10 @@ function RecordLatency() {
           {c.state === "running" ? "Calibrating…" : "Calibrate"}
         </Push>
       </div>
-      {c.takeMs !== null && <p className="m-0 text-text2">Takes move back {c.takeMs.toFixed(1)} ms, {source}.</p>}
-      <p className="m-0 text-text2">To calibrate, cable an output to an input and turn your speakers down.</p>
+      {c.takeMs !== null && <p className="m-0 text-fg-2">Takes move back {c.takeMs.toFixed(1)} ms, {source}.</p>}
+      <p className="m-0 text-fg-2">To calibrate, cable an output to an input and turn your speakers down.</p>
       {/* Done needs no line: the one above says "calibrated". */}
-      <p data-calibration={c.state} className="m-0 text-yellow" hidden={c.state === "idle" || c.state === "running" || c.state === "done"}>
+      <p data-calibration={c.state} className="m-0 text-warning" hidden={c.state === "idle" || c.state === "running" || c.state === "done"}>
         {c.state === "no-signal" && "No sound came back: check the cable and the input."}
         {c.state === "unreliable" && "Readings didn't agree: turn off input effects and try again."}
         {c.state === "error" && `Couldn't calibrate: ${c.text}`}
@@ -120,12 +120,12 @@ function NativeRecording({ out }: { out: NativeOutInfo }) {
         </Push>
       </div>
       {hw.roundTrip !== undefined && (
-        <p className="m-0 text-text2">Takes move back {ms(hw.roundTrip)} ms, {hw.measured ? "measured" : "estimated"}.</p>
+        <p className="m-0 text-fg-2">Takes move back {ms(hw.roundTrip)} ms, {hw.measured ? "measured" : "estimated"}.</p>
       )}
-      <p className="m-0 text-text2">To calibrate, cable Out 1-2 to In 1-2 and turn your speakers down.</p>
-      {cal.state === "error" && <p data-hw-calibration={cal.state} className="m-0 text-yellow">{cal.text}</p>}
+      <p className="m-0 text-fg-2">To calibrate, cable Out 1-2 to In 1-2 and turn your speakers down.</p>
+      {cal.state === "error" && <p data-hw-calibration={cal.state} className="m-0 text-warning">{cal.text}</p>}
       {other && (
-        <p className="m-0 text-yellow">
+        <p className="m-0 text-warning">
           Make {hw.device!.name} the Mac's output (System Settings › Sound) so takes land on time.
         </p>
       )}
@@ -144,7 +144,7 @@ function NativeBody({ out }: { out: NativeOutInfo }) {
       <section id="audio-buffer" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
         <div className="flex items-center gap-2">
           <span className="flex-1 font-medium">Buffer Size</span>
-          <span className="text-text2 tabular-nums" data-field="buffer">{out.buffer} samples · {bufMs(out).toFixed(1)} ms</span>
+          <span className="text-fg-2 tabular-nums" data-field="buffer">{out.buffer} samples · {bufMs(out).toFixed(1)} ms</span>
         </div>
         <Seg role="group" aria-label="Buffer Size" className="!grid grid-cols-6">
           {BUFFER_SIZES.map((n) => (
@@ -155,23 +155,23 @@ function NativeBody({ out }: { out: NativeOutInfo }) {
           ))}
         </Seg>
         {out.min > BUFFER_SIZES[0] && (
-          <p className="m-0 text-text2">{out.device || "This output"} can't go below {out.min}{out.canExclusive && !out.exclusive ? " when shared" : ""}.</p>
+          <p className="m-0 text-fg-2">{out.device || "This output"} can't go below {out.min}{out.canExclusive && !out.exclusive ? " when shared" : ""}.</p>
         )}
       </section>
       {out.canExclusive && <LowLatency out={out} />}
       <dl id="audio-status" className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-        <dt className="text-text2">Output latency</dt>
+        <dt className="text-fg-2">Output latency</dt>
         <dd className="m-0" data-field="latency">
-          {total.toFixed(1)} ms <span className="text-text3">({bufMs(out).toFixed(1)} buffer + {out.deviceMs.toFixed(1)} device)</span>
+          {total.toFixed(1)} ms <span className="text-fg-3">({bufMs(out).toFixed(1)} buffer + {out.deviceMs.toFixed(1)} device)</span>
         </dd>
-        <dt className="text-text2">Dropouts</dt>
+        <dt className="text-fg-2">Dropouts</dt>
         <dd className="m-0" data-field="dropouts">{app.drops.list.length ? `${app.drops.total()} while playing` : "None while playing"}</dd>
-        <dt className="text-text2">Output device</dt>
+        <dt className="text-fg-2">Output device</dt>
         <dd className="m-0" data-field="rate">{out.device ? `${out.device} · ` : ""}{khz(out.rate)}</dd>
       </dl>
       <DropList />
       {total > HIGH_LATENCY_MS && (
-        <p id="audio-slow-warning" className="m-0 text-sm text-yellow">
+        <p id="audio-slow-warning" className="m-0 text-sm text-warning">
           Slow output, likely Bluetooth: use wired headphones or your interface.
         </p>
       )}
@@ -195,9 +195,9 @@ function LowLatency({ out }: { out: NativeOutInfo }) {
   return (
     <section id="audio-exclusive" className="flex flex-col gap-1.5 text-sm">
       <Checkbox isSelected={on} onChange={(v) => app.act.setNativeExclusive(v)}>Low Latency (Exclusive)</Checkbox>
-      <p className="m-0 text-text2">Other apps go quiet while it's on.</p>
+      <p className="m-0 text-fg-2">Other apps go quiet while it's on.</p>
       {on && !out.exclusive && out.note && (
-        <p id="audio-exclusive-note" className="m-0 text-yellow">Playing shared: {out.note}.</p>
+        <p id="audio-exclusive-note" className="m-0 text-warning">Playing shared: {out.note}.</p>
       )}
     </section>
   );
@@ -212,15 +212,15 @@ function DropList() {
   return (
     <section id="audio-drops" className="flex flex-col gap-1 text-sm">
       <div className="flex items-center gap-2">
-        <span className="flex-1 text-text2">Click one to go there.</span>
+        <span className="flex-1 text-fg-2">Click one to go there.</span>
         <Button id="audio-drops-clear" className="p-0 border-0 bg-transparent text-accent text-sm cursor-default outline-none" onPress={() => app.drops.clear()}>Clear</Button>
       </div>
       <div className="flex flex-col max-h-[132px] overflow-y-auto -mx-1">
         {[...list].reverse().slice(0, 50).map((d) => (
           <Button key={`${d.at}-${d.cause}-${d.track ?? ""}`} data-drop={d.cause} onPress={() => app.act.locate(d.tick)}
-            className="grid grid-cols-[auto_1fr] gap-x-2 text-left px-1 py-0.5 border-0 rounded-1 bg-transparent text-text cursor-default outline-none hover:bg-white/6 data-focus-visible:bg-white/10">
-            <span className="text-text2 tabular-nums">{app.fmtPos(d.tick)}</span>
-            <span className="min-w-0 break-words">{dropText(d, name)}{d.n > 1 && <span className="text-text3"> · {d.n} times</span>}</span>
+            className="grid grid-cols-[auto_1fr] gap-x-2 text-left px-1 py-0.5 border-0 rounded-1 bg-transparent text-fg cursor-default outline-none hover:bg-white/6 data-focus-visible:bg-white/10">
+            <span className="text-fg-2 tabular-nums">{app.fmtPos(d.tick)}</span>
+            <span className="min-w-0 break-words">{dropText(d, name)}{d.n > 1 && <span className="text-fg-3"> · {d.n} times</span>}</span>
           </Button>
         ))}
       </div>
@@ -248,7 +248,7 @@ function Plugins() {
     return (
       <section id="audio-plugins" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
         {head}
-        <p className="m-0 text-text2">
+        <p className="m-0 text-fg-2">
           {inApp ? "The plug-in host isn't running. Quit and open Togeda again."
             : PLUGINS_HERE ? `Open ${BRIDGE} to hear this project's ${n === 1 ? "plug-in" : `${n} plug-ins`}.`
             : `This project's ${n === 1 ? "plug-in plays" : `${n} plug-ins play`} in the Togeda app. Here the tracks play without ${n === 1 ? "it" : "them"}.`}
@@ -263,19 +263,19 @@ function Plugins() {
     <section id="audio-plugins" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
       {head}
       {inApp && (
-        <p className="m-0 text-text2 tabular-nums">
+        <p className="m-0 text-fg-2 tabular-nums">
           {bridge.plugins.length} found{bridge.scanning ? ", looking for more" : ""}
-          {stopped ? <span className="text-yellow"> · {stopped} stopped working</span> : ""}
+          {stopped ? <span className="text-warning"> · {stopped} stopped working</span> : ""}
         </p>
       )}
       {top.length > 0 && <>
-        <span className="text-text2">Heaviest, share of one core</span>
+        <span className="text-fg-2">Heaviest, share of one core</span>
         <div className="flex flex-col -mx-1">
           {top.map((x) => (
             <Button key={`${x.track}|${x.key}`} data-heavy={x.key} onPress={() => { act.selectTrack(x.track); act.setDetail("track"); }}
-              className="grid grid-cols-[1fr_auto] gap-x-2 text-left px-1 py-0.5 border-0 rounded-1 bg-transparent text-text cursor-default outline-none hover:bg-white/6 data-focus-visible:bg-white/10">
-              <span className="min-w-0 break-words">{x.name}<span className="text-text3"> · {model.track(x.track)?.name ?? "Track"}</span></span>
-              <span className="tabular-nums text-text2">{bridge.asleep.has(`${x.track}|${x.key}`) ? "Asleep" : `${(x.load * 100).toFixed(x.load < 0.1 ? 1 : 0)}%`}</span>
+              className="grid grid-cols-[1fr_auto] gap-x-2 text-left px-1 py-0.5 border-0 rounded-1 bg-transparent text-fg cursor-default outline-none hover:bg-white/6 data-focus-visible:bg-white/10">
+              <span className="min-w-0 break-words">{x.name}<span className="text-fg-3"> · {model.track(x.track)?.name ?? "Track"}</span></span>
+              <span className="tabular-nums text-fg-2">{bridge.asleep.has(`${x.track}|${x.key}`) ? "Asleep" : `${(x.load * 100).toFixed(x.load < 0.1 ? 1 : 0)}%`}</span>
             </Button>
           ))}
         </div>
@@ -284,8 +284,8 @@ function Plugins() {
         <div id="audio-missing" className="flex flex-col -mx-1">
           {missing.flatMap((m) => m.tracks.map((t) => (
             <Button key={`${m.name}|${t.id}`} data-missing={m.name} onPress={() => { act.selectTrack(t.id); act.setDetail("track"); }}
-              className="text-left px-1 py-0.5 border-0 rounded-1 bg-transparent text-text cursor-default outline-none hover:bg-white/6 data-focus-visible:bg-white/10">
-              <span className="text-yellow">Missing</span> {m.name}<span className="text-text3"> · {t.name}{m.by.length ? ` · added by ${m.by.join(", ")}` : ""}</span>
+              className="text-left px-1 py-0.5 border-0 rounded-1 bg-transparent text-fg cursor-default outline-none hover:bg-white/6 data-focus-visible:bg-white/10">
+              <span className="text-warning">Missing</span> {m.name}<span className="text-fg-3"> · {t.name}{m.by.length ? ` · added by ${m.by.join(", ")}` : ""}</span>
             </Button>
           )))}
         </div>
@@ -303,23 +303,23 @@ function MidiPorts() {
   return (
     <section id="midi-ports" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
       <span className="font-medium text-base">MIDI Controllers</span>
-      {bridge.state !== "ready" ? <p className="m-0 text-text2">{PLUGINS_HERE ? `Open ${BRIDGE} to use them.` : "They work in the Togeda app."}</p>
-        : !names.length ? <p className="m-0 text-text2">None connected.</p>
+      {bridge.state !== "ready" ? <p className="m-0 text-fg-2">{PLUGINS_HERE ? `Open ${BRIDGE} to use them.` : "They work in the Togeda app."}</p>
+        : !names.length ? <p className="m-0 text-fg-2">None connected.</p>
         : <div className="grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-1 items-center">
-            <span className="text-text3">Controller</span><span className="text-text3">Use</span><span className="text-text3">Feedback</span>
+            <span className="text-fg-3">Controller</span><span className="text-fg-3">Use</span><span className="text-fg-3">Feedback</span>
             {names.map((n) => {
               const i = bridge.midiIns.find((p) => p.name === n), o = bridge.midiOuts.find((p) => p.name === n);
               const err = i?.error ?? o?.error;
               return (
                 <div key={n} data-port={n} className="contents">
-                  <span className="min-w-0 break-words">{n}{err && <span className="block text-yellow">{err}</span>}</span>
+                  <span className="min-w-0 break-words">{n}{err && <span className="block text-warning">{err}</span>}</span>
                   {i ? <Checkbox aria-label={`Use ${n}`} isSelected={i.on} onChange={(on) => bridge.midiSet(n, "in", on)} /> : <span />}
                   {o ? <Checkbox aria-label={`Feedback to ${n}`} isSelected={o.on} onChange={(on) => bridge.midiSet(n, "out", on)} /> : <span />}
                 </div>
               );
             })}
           </div>}
-      <p className="m-0 text-text2">Map controls in <Button id="audio-midi-map" className="inline p-0 border-0 bg-transparent text-accent text-sm cursor-default outline-none" onPress={() => act.midiMap(true)}>MIDI Map mode</Button> ({keyLabel("Alt+M")}).</p>
+      <p className="m-0 text-fg-2">Map controls in <Button id="audio-midi-map" className="inline p-0 border-0 bg-transparent text-accent text-sm cursor-default outline-none" onPress={() => act.midiMap(true)}>MIDI Map mode</Button> ({keyLabel("Alt+M")}).</p>
     </section>
   );
 }

@@ -95,13 +95,13 @@ pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, hidd
             let mut v = vec![];
             for p in &lib.projects {
                 let mut it = item(format!("p:{}", p.file.display()), &p.name, What::Project(p.file.clone()));
-                it.right = Some(super::ago(p.at, now));
-                if p.name == open_name { it.right = Some("Open".into()); }
+                // The web's second line: "Open now", else when it was last edited.
+                it.sub = Some(if p.name == open_name { "Open now".into() } else { format!("Edited {}", super::ago(p.at, now)) });
                 v.push(it);
                 for a in &p.alternatives {
                     let mut it = item(format!("p:{}", a.file.display()), &a.name, What::Project(a.file.clone()));
                     it.indent = 1;
-                    it.right = Some("Alternative".into());
+                    it.sub = Some(format!("Alternative · edited {}", super::ago(a.at, now)));
                     v.push(it);
                 }
             }
@@ -116,6 +116,12 @@ pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, hidd
             let file_item = |f: &project::types::ProjectFile, indent: u8| {
                 let mut it = item(format!("f:{}", f.hash), &f.name, What::File(f.hash.clone()));
                 it.right = Some(fmt_length(f.frames, song.rate));
+                // The web's second line (how many clips play it) and its first track's color on the glyph.
+                let mut on = song.clips.iter().filter(|c| c.blob.as_deref() == Some(f.hash.as_str()));
+                let first = on.clone().next().and_then(|c| song.tracks.iter().find(|t| t.id == c.span.t));
+                let n = on.by_ref().count();
+                it.sub = Some(if n == 1 { "1 clip".into() } else { format!("{n} clips") });
+                it.color = first.map(|t| project::PALETTE[t.color.rem_euclid(12) as usize]);
                 it.indent = indent;
                 it.dim = !used.contains(f.hash.as_str());
                 it
@@ -210,7 +216,7 @@ pub struct BrowserPanel {
 
 impl BrowserPanel {
     pub fn new(doc: Entity<Doc>, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| TextField::new("Search", cx));
+        let search = cx.new(|cx| { let mut f = TextField::new("Search", cx); f.lead = Some("⌕".into()); f });
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.observe(&lib, |_, _, cx| cx.notify()),
@@ -273,7 +279,7 @@ impl BrowserPanel {
     }
 
     fn head_buttons(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let row = div().flex().gap(px(4.));
+        let row = div().flex().gap(theme::sp(1.));
         match self.section {
             Section::Project => {
                 let unused = {
@@ -339,57 +345,61 @@ impl Render for BrowserPanel {
         let selected = self.selected.clone();
         let view = cx.entity().downgrade();
         let empty = rows.is_empty();
+        // uniform_list draws every row at one height: with second lines, headers take that height too.
+        let tall = rows.iter().any(|r| r.sub.is_some());
 
         div()
             .id("browser")
             .flex()
             .flex_col()
             .size_full()
-            .bg(theme::c(theme::SIDE))
+            .bg(theme::c(theme::FILL_1))
             .border_r_1()
-            .border_color(theme::c(theme::LINE))
-            .text_color(theme::c(theme::TEXT))
+            .border_color(theme::c(theme::EDGE))
+            .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_BASE))
             // Search, level with the ruler.
-            .child(div().flex().items_center().h(px(theme::H_RULER)).px(px(8.)).flex_none().child(self.search.clone()))
+            .child(div().flex().items_center().h(px(theme::H_RULER)).px(theme::sp(2.)).flex_none().child(self.search.clone()))
             // Sections.
             .child(
-                div().flex().flex_col().gap(px(1.)).px(px(8.)).pb(px(6.)).flex_none().children(song_counts.into_iter().map(|(s, n)| {
+                // Two columns, as the web's: Projects and Project Audio, Tracks and Sections, Plug-ins and Places.
+                div().flex().flex_wrap().gap_y(theme::sp(0.25)).px(theme::sp(2.)).pb(theme::sp(1.5)).flex_none().children(song_counts.into_iter().map(|(s, n)| {
                     let on = !searching && s == self.section;
                     div()
                         .id(s.name())
+                        .w(gpui::relative(0.5))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(theme::sp(2.))
                         .h(px(theme::H_CTL))
-                        .px(px(8.))
+                        .px(theme::sp(2.))
                         .rounded(px(theme::R2))
-                        .when(on, |d| d.bg(theme::c(theme::CTL)).text_color(theme::c(theme::WHITE)).font_weight(FontWeight::MEDIUM))
+                        .when(on, |d| d.bg(theme::c(theme::FILL_3)).text_color(theme::c(theme::WHITE)))
                         .when(!on, |d| d.hover(|st| st.bg(theme::ca(theme::WHITE, 0.06))))
-                        .text_size(px(theme::T_SM))
-                        .child(div().w(px(14.)).text_color(theme::c(if n == 0 { theme::SEL } else { theme::ACCENT })).child(s.glyph()))
+                        .text_size(px(theme::T_BASE))
+                        .child(div().w(theme::sp(3.5)).text_color(theme::c(if n == 0 { theme::FILL_4 } else { theme::ACCENT })).child(s.glyph()))
                         .child(div().flex_1().child(s.name()))
-                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::TEXT2 } else { theme::TEXT3 })).child(if n > 0 { n.to_string() } else { String::new() }))
+                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::FG_2 } else { theme::FG_3 })).child(if n > 0 { n.to_string() } else { String::new() }))
                         .on_click(cx.listener(move |this, _, _, cx| this.set_section(s, cx)))
                 })),
             )
-            .child(div().h(px(1.)).flex_none().bg(theme::c(theme::LINE)))
+            .child(div().h(px(theme::LINE_W)).flex_none().bg(theme::c(theme::EDGE)))
             // What the list shows, and its buttons.
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .min_h(px(36.))
-                    .px(px(12.))
+                    .gap(theme::sp(2.))
+                    .min_h(theme::sp(9.))
+                    .px(theme::sp(3.))
                     .flex_none()
-                    .child(div().flex_1().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::TEXT2)).child(head))
+                    .child(div().flex_1().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(head))
                     .when(!searching, |d| d.child(self.head_buttons(cx))),
             )
             .when(!searching && self.section == Section::Plugins, |d| {
                 d.child(
-                    div().flex().items_center().gap(px(8.)).px(px(12.)).pb(px(6.)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2))
-                        .child(div().size(px(8.)).rounded_full().bg(theme::c(if app { theme::GREEN } else { theme::SEL })))
+                    div().flex().items_center().gap(theme::sp(2.)).px(theme::sp(3.)).pb(theme::sp(1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+                        .child(div().size(theme::sp(2.)).rounded_full().bg(theme::c(if app { theme::LEVEL } else { theme::FILL_4 })))
                         .child(if app {
                             format!("Plug-ins ready · {n_plugins} plug-ins{}", if scanning { ", looking for more…" } else { "" })
                         } else {
@@ -400,10 +410,10 @@ impl Render for BrowserPanel {
             .child(if empty {
                 div()
                     .flex_1()
-                    .px(px(16.))
-                    .py(px(8.))
+                    .px(theme::sp(4.))
+                    .py(theme::sp(2.))
                     .text_size(px(theme::T_XS))
-                    .text_color(theme::c(theme::TEXT3))
+                    .text_color(theme::c(theme::FG_3))
                     .child(if searching { "Nothing found." } else { empty_text(self.section) })
                     .into_any_element()
             } else {
@@ -412,7 +422,7 @@ impl Render for BrowserPanel {
                         .map(|i| {
                             let it = rows[i].clone();
                             if let Some(g) = &it.group {
-                                return div().px(px(8.)).child(GroupRow::new(i, g.clone(), true).count(it.right.clone().unwrap_or_default())).into_any_element();
+                                return div().px(theme::sp(2.)).when(tall, |d| d.h(px(theme::H_BAR)).flex().flex_col().justify_end()).child(GroupRow::new(i, g.clone(), true).count(it.right.clone().unwrap_or_default())).into_any_element();
                             }
                             let mut r = ListRow::new(i, it.title.clone()).indent(it.indent).dim(it.dim).selected(selected.as_deref() == Some(it.key.as_str()));
                             if let Some(s) = &it.sub { r = r.sub(s.clone()); }
@@ -420,7 +430,7 @@ impl Render for BrowserPanel {
                             if let Some(c) = it.color { r = r.color(c); }
                             let (v1, v2, a, b) = (view.clone(), view.clone(), it.clone(), it.clone());
                             div()
-                                .px(px(8.))
+                                .px(theme::sp(2.))
                                 .child(
                                     r.on_click(move |_, _, cx| {
                                         v1.update(cx, |this, cx| { this.selected = Some(a.key.clone()); cx.notify(); }).ok();

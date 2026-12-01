@@ -72,7 +72,7 @@ impl Editor {
         match color { Some(None) => v.delete("color").unwrap(), Some(Some(c)) => v.insert("color", lnum(c)).unwrap(), None => {} }
         self.commit();
     }
-    fn move_marker(&mut self, id: &str, tick: f64, name: &str) {
+    pub(super) fn move_marker(&mut self, id: &str, tick: f64, name: &str) {
         match self.doc.get_map("markers").get(id) {
             Some(ValueOrContainer::Container(Container::Map(v))) => { v.insert("tick", lnum(js_round(tick) - self.shift_of(id))).unwrap(); }
             _ => { self.put_marker(id, tick, name); }

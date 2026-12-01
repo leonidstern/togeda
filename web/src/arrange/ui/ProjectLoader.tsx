@@ -14,12 +14,12 @@ export function ProjectLoader({ opening }: { opening: OpenProgress | null }) {
   const svg = useRef<SVGSVGElement>(null);
   useLayoutEffect(() => runLoader(svg.current!), []);
   return (
-    <div id="loading" role="status" className="fixed inset-0 z-[100] grid place-content-center justify-items-center gap-2.5 bg-lane">
+    <div id="loading" role="status" className="fixed inset-0 z-[100] grid place-content-center justify-items-center gap-2.5 bg-page">
       <svg ref={svg} viewBox={BOX} width={W} height={H} aria-hidden="true" />
-      <span className="text-sm text-text3">Opening the project</span>
-      <span data-progress className="text-xs text-text3">{progressText(opening)}</span>
-      <div data-bar className="h-0.5 w-40 rounded-[1px] bg-seg" style={{ visibility: opening ? "visible" : "hidden" }}>
-        <div className="h-full rounded-[1px] bg-text3" style={{ width: `${opening ? (100 * opening.done) / opening.total : 0}%` }} />
+      <span className="text-sm text-fg-3">Opening the project</span>
+      <span data-progress className="text-xs text-fg-3">{progressText(opening)}</span>
+      <div data-bar className="h-0.5 w-40 rounded-[1px] bg-fill-2" style={{ visibility: opening ? "visible" : "hidden" }}>
+        <div className="h-full rounded-[1px] bg-fg-3" style={{ width: `${opening ? (100 * opening.done) / opening.total : 0}%` }} />
       </div>
     </div>
   );

@@ -95,21 +95,21 @@ export function MenuList({ items, label, done, autoFocus, onMount, data, now }: 
               <MenuItem id={e.id} textValue={e.label} className={item}>
                 <MenuCheck /><span className="flex-1">{e.label}</span>
                 {/* Its point lines up with the shortcuts' right edge, as on a Mac (the glyph sits mid-box). */}
-                <Icon name="chevron" className="-rotate-90 -mr-[5px]" />
+                <Icon name="chevron" className="-rotate-90 -mr-1" />
               </MenuItem>
               <Popover className={cx(pop, "min-w-[160px]")} offset={-4}><MenuList items={e.items} label={e.label} done={done} now={now} /></Popover>
             </SubmenuTrigger>
           );
         }
-        if (e.header) return <Header key={e.id} className="px-2 pt-0.5 pb-1 text-xs text-text2">{e.label}</Header>;
+        if (e.header) return <Header key={e.id} className="px-2 pt-0.5 pb-1 text-xs text-fg-2">{e.label}</Header>;
         return (
           <MenuItem key={e.id} id={e.id} data-menu={e.id} {...attrs(e.data)} textValue={e.label} isDisabled={e.disabled}
-            onAction={() => { done?.(); if (e.gesture || now) e.run(); else afterFocusReturns(e.run); }} className={cx(item, e.danger && "text-red")}>
+            onAction={() => { done?.(); if (e.gesture || now) e.run(); else afterFocusReturns(e.run); }} className={cx(item, e.danger && "text-danger")}>
             <MenuCheck on={e.checked} />
             {e.swatch && <span className="size-2.5 rounded-1 flex-none shadow-[inset_0_0_0_1px_rgba(0,0,0,0.25)]" style={{ background: e.swatch }} />}
             <span className="flex-1 whitespace-nowrap">{e.label}</span>
             {e.hint && <span className="text-xs opacity-70 ml-4 whitespace-nowrap">{e.hint}</span>}
-            {e.keys && <Keyboard className="font-sans text-text3 text-sm ml-4 group-data-hovered:text-white/85 group-data-focus-visible:text-white/85 group-data-open:text-white/85 tracking-[0.04em]">{e.keys}</Keyboard>}
+            {e.keys && <Keyboard className="font-sans text-fg-3 text-sm ml-4 group-data-hovered:text-white/85 group-data-focus-visible:text-white/85 group-data-open:text-white/85 tracking-[0.04em]">{e.keys}</Keyboard>}
           </MenuItem>
         );
       })}

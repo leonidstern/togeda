@@ -18,7 +18,7 @@ pub use menu::{Menu, MenuItem};
 pub use row::{GroupRow, ListRow};
 pub use seg::Seg;
 pub use select::Select;
-pub use theme::{c, ca};
+pub use theme::{c, ca, Col, Tok};
 
 use gpui::{ClickEvent, App, Window};
 use std::rc::Rc;
@@ -28,6 +28,7 @@ pub type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// Call once when the app starts: the text field's keys and the menu's keys.
 pub fn init(cx: &mut App) {
+    theme::load_fonts(cx);
     field::bind_keys(cx);
 }
 pub mod knob;

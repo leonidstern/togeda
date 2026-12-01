@@ -437,6 +437,7 @@ fn auto(o: &mut Open, a: &Args) -> Result<Out> {
     let to = match a.str("to") { Some(x) => tick(&sg, &x)?, None => f64::INFINITY };
     let remove: Vec<String> = if a.has("clear") { sg.auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(vec![], |l| l.pts.iter().filter(|p| p.tick >= from && p.tick <= to).map(|p| p.id.clone()).collect()) } else { vec![] };
     let mut put = vec![];
+    let mut holds: Vec<f64> = vec![];
     for x in pts {
         let mut it = x.split('=');
         let (at, v0) = (it.next().unwrap_or(""), it.next());
@@ -445,12 +446,18 @@ fn auto(o: &mut Open, a: &Args) -> Result<Out> {
         let v = if hold { &v0[..v0.len() - 1] } else { v0 };
         let n = num_of(v, "value")?;
         if target.starts_with("fx:") && !(0.0..=1.0).contains(&n) { bail!("\"{x}\": a plug-in parameter goes from 0 to 1"); }
-        if hold { bail!("auto: holds (5=-6!) aren't ported to the Rust CLI yet"); }
-        put.push(AutoPut { id: None, tick: tick(&sg, at)?, v: n, sub: None });
+        let tk = tick(&sg, at)?;
+        if hold { holds.push(tk); }
+        put.push(AutoPut { id: None, tick: tk, v: n, sub: None });
     }
     drop(sg);
     let _ = auto_clamp;
     if !o.ed.edit_auto(&node, &target, &remove, &put) { bail!("the track is protected, or too many points"); }
+    if !holds.is_empty() {
+        let lp: Vec<togeda_project::types::AutoPt> = song(o).auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(vec![], |l| l.pts.clone());
+        let ids: Vec<String> = holds.iter().filter_map(|tk| lp.iter().filter(|p| p.tick == *tk).last()).filter(|p| can_hold(&lp, &p.id) && !is_held(&lp, &p.id)).map(|p| p.id.clone()).collect();
+        if !ids.is_empty() { toggle_hold(o, &node, &target, &lp, &ids); }
+    }
     t(show(o))
 }
 
@@ -474,4 +481,33 @@ fn warp(o: &mut Open, a: &Args) -> Result<Out> {
         out.push(format!("{}: Warp {}{}", c.name, on_off.as_deref().unwrap(), if on { format!(" ({mode}, its tempo {}{})", bpm.map_or("null".into(), num), if st != 0.0 { format!(", {}{} semitones", if st > 0.0 { "+" } else { "" }, num(st)) } else { String::new() }) } else { String::new() }));
     }
     t(out.join("\n"))
+}
+
+// ---------- Hold (automation.ts) ----------
+
+fn next_of<'a>(pts: &'a [togeda_project::types::AutoPt], id: &str) -> Option<(usize, &'a togeda_project::types::AutoPt, &'a togeda_project::types::AutoPt)> {
+    let i = pts.iter().position(|x| x.id == id)?;
+    let q = pts.get(i + 1)?;
+    if q.tick > pts[i].tick { Some((i, &pts[i], q)) } else { None }
+}
+fn is_held(pts: &[togeda_project::types::AutoPt], id: &str) -> bool {
+    next_of(pts, id).is_some_and(|(i, p, q)| (q.v - p.v).abs() < 1e-6 && pts.get(i + 2).is_some_and(|x| x.tick == q.tick))
+}
+fn can_hold(pts: &[togeda_project::types::AutoPt], id: &str) -> bool { next_of(pts, id).is_some() }
+fn toggle_hold(o: &mut Open, node: &str, target: &str, pts: &[togeda_project::types::AutoPt], ids: &[String]) -> bool {
+    let off = ids.iter().all(|id| is_held(pts, id));
+    let (mut remove, mut put): (Vec<String>, Vec<AutoPut>) = (vec![], vec![]);
+    for id in ids {
+        let Some((_, p, q)) = next_of(pts, id) else { continue };
+        if off {
+            if !is_held(pts, id) { continue; }
+            remove.push(q.id.clone());
+            for x in pts { if x.tick == q.tick && x.sub > q.sub { put.push(AutoPut { id: Some(x.id.clone()), tick: x.tick, v: x.v, sub: Some((x.sub - 1) as f64) }); } }
+            continue;
+        }
+        if is_held(pts, id) || q.sub >= 3 { continue; }
+        for x in pts { if x.tick == q.tick && x.sub >= q.sub { put.push(AutoPut { id: Some(x.id.clone()), tick: x.tick, v: x.v, sub: Some(((x.sub + 1).min(3)) as f64) }); } }
+        put.push(AutoPut { id: None, tick: q.tick, v: p.v, sub: Some(q.sub as f64) });
+    }
+    remove.len() + put.len() > 0 && o.ed.edit_auto(node, target, &remove, &put)
 }
