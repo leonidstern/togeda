@@ -6,6 +6,8 @@
 //! A real project opens in the shell: the browser panel on the left, the timeline with the device chain under it, and
 //! Comments or History on the right (panels/, PANELS.md). They share one `Entity<Doc>`: one undo history, one
 //! selection; every write ends in `DocEvent::Changed`, which is where the timeline resends the snapshot and saves.
+//! Tab swaps the timeline for the Session View (clip launcher and mixer: session_view/, mixer/); this person's solo and
+//! launches (`Mix`) go into every snapshot sent.
 //! Usage: gpui-timeline [project folder | file.togeda | synthetic:TxC] [--app-data DIR] [--no-app] [--play]
 //!                      [--seconds N] [--media DIR]
 //!        gpui-timeline --check <project> [--app-data DIR] [--seconds N]   (no window: connect, play, print)
@@ -23,7 +25,9 @@ use gpui_timeline::edit::{self, DragSpec, EditDoc, Hit, Plan, Zone};
 use gpui_timeline::kit;
 use gpui_timeline::panels::side::Kind as SideKind;
 use gpui_timeline::panels::{BrowserPanel, DevicePanel, Doc, DocEvent, Library, SidePanel};
+use gpui_timeline::mixer::{Mix, MixEvent, playback};
 use gpui_timeline::session::{self, Live, Opened};
+use gpui_timeline::session_view::SessionView;
 use project::{Peaks, Project};
 use std::{
     cell::Cell,
@@ -114,6 +118,9 @@ struct Timeline {
     /// Where the canvas was last painted (x, y, width, height in window px): the panels around it move it.
     area: Rc<Cell<(f32, f32, f32, f32)>>,
     _subs: Vec<Subscription>,
+    /// This person's mix (solo, launches, meters) and what of it goes into the snapshot.
+    mix: Entity<Mix>,
+    patch: playback::Patch,
 }
 
 impl Timeline {
@@ -174,7 +181,8 @@ impl Timeline {
         self.sel.retain(|id| have.contains(id.as_str()));
         let mut note = String::new();
         if let Some(l) = self.shared.live.lock().unwrap().clone() {
-            match l.resend(&song, &tl) {
+            let patch = self.patch.clone();
+            match l.resend_with(&song, &tl, |i| patch.apply(i)) {
                 Ok(n) => note = format!(", snapshot {n} bytes sent"),
                 Err(e) => note = format!(", snapshot not sent: {e}"),
             }
@@ -182,6 +190,35 @@ impl Timeline {
         self.data = Arc::new(data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone()));
         *self.shared.status.lock().unwrap() = format!("{what}: {saved}{note}");
         cx.notify();
+    }
+    /// Solo or launches changed: send the snapshot with this person's mix (nothing is saved: none of it is shared).
+    fn on_mix(&mut self, mix: Entity<Mix>, ev: &MixEvent, cx: &mut Context<Self>) {
+        if matches!(ev, MixEvent::Live { .. }) {
+            return; // no live-mix message to the app yet: the doc write on release resends
+        }
+        let Some(doc) = self.doc.clone() else { return };
+        let (song, tl) = { let d = doc.read(cx); (d.song.clone(), d.edit.timeline()) };
+        self.patch = mix.update(cx, |m, _| playback::Patch::of(m, &song));
+        if let Some(l) = self.live() {
+            let patch = self.patch.clone();
+            if let Err(e) = l.resend_with(&song, &tl, |i| patch.apply(i)) {
+                *self.shared.status.lock().unwrap() = format!("Snapshot not sent: {e}");
+            }
+        }
+    }
+    /// Hands the Mix the app's transport and, with `meters`, its levels (each frame while the Session View shows).
+    fn feed_mix(&mut self, meters: bool, cx: &mut Context<Self>) {
+        let (Some(l), Some(doc)) = (self.live(), self.doc.clone()) else { return };
+        let song = doc.read(cx).song.clone();
+        let t = l.transport();
+        let ids: Vec<String> = if meters { self.data.project.tracks.iter().map(|t| t.id.clone()).collect() } else { vec![] };
+        let peaks = if meters { l.meters.lock().unwrap().clone() } else { vec![] };
+        self.mix.update(cx, |m, cx| {
+            m.set_transport(playback::transport(t.playing, t.pos, l.rate as f64, &song), cx);
+            if meters {
+                m.set_meters(playback::meters(&ids, &peaks));
+            }
+        });
     }
     fn undo(&mut self, redo: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
@@ -321,6 +358,9 @@ impl Render for Timeline {
 
         let live = self.live();
         let status = self.shared.status.lock().unwrap().clone();
+        if live.is_some() {
+            self.feed_mix(false, cx);
+        }
         if let Some(l) = &live {
             if self.autoplay {
                 self.autoplay = false;
@@ -478,27 +518,70 @@ impl Render for Timeline {
 struct Shell {
     timeline: Entity<Timeline>,
     panels: Option<(Entity<BrowserPanel>, Entity<DevicePanel>, Entity<SidePanel>)>,
+    /// The Session View (made the first time Tab shows it) and whether it shows in the timeline's place.
+    doc: Option<Entity<Doc>>,
+    mix: Entity<Mix>,
+    session: Option<Entity<SessionView>>,
+    in_session: bool,
 }
 
 impl Shell {
-    fn new(timeline: Entity<Timeline>, doc: Option<Entity<Doc>>, side: Option<Entity<SidePanel>>, cx: &mut Context<Self>) -> Self {
-        let panels = doc.zip(side).map(|(doc, side)| {
+    fn new(timeline: Entity<Timeline>, doc: Option<Entity<Doc>>, side: Option<Entity<SidePanel>>, mix: Entity<Mix>, cx: &mut Context<Self>) -> Self {
+        let panels = doc.clone().zip(side).map(|(doc, side)| {
             let lib = cx.new(|_| Library { projects: Library::scan_projects(&Library::projects_root()), ..Default::default() });
             let browser = cx.new(|cx| BrowserPanel::new(doc.clone(), lib, cx));
             let devices = cx.new(|cx| DevicePanel::new(doc, cx));
             (browser, devices, side)
         });
-        Shell { timeline, panels }
+        Shell { timeline, panels, doc, mix, session: None, in_session: false }
+    }
+    /// Tab: the Session View in the timeline's place, and back.
+    fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let mix = self.mix.clone();
+        let view = self.session.get_or_insert_with(|| cx.new(|cx| SessionView::new(doc, mix, cx))).clone();
+        self.in_session = !self.in_session;
+        let f = if self.in_session { view.read(cx).focus_handle().clone() } else { self.timeline.read(cx).focus.clone() };
+        window.focus(&f, cx);
+        cx.notify();
+    }
+    /// Keys while the Session View has the focus that belong to the window (the timeline isn't on the key path then).
+    fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &ev.keystroke;
+        let cmd = k.modifiers.platform || k.modifiers.control;
+        match k.key.as_str() {
+            "tab" if !cmd && !k.modifiers.alt => self.toggle_session(window, cx),
+            _ if !self.in_session => return,
+            "space" => self.timeline.update(cx, |t, cx| { t.toggle_play(); cx.notify() }),
+            "z" if cmd => {
+                let redo = k.modifiers.shift;
+                self.timeline.update(cx, |t, cx| t.undo(redo, cx));
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some((browser, devices, side)) = self.panels.clone() else {
             return div().size_full().child(self.timeline.clone());
         };
+        // The timeline isn't drawn while the Session View shows: feed the mix its transport and meters from here.
+        let main: gpui::AnyView = match (&self.session, self.in_session) {
+            (Some(v), true) => {
+                self.timeline.update(cx, |t, cx| t.feed_mix(true, cx));
+                if self.timeline.read(cx).live().is_some() {
+                    window.request_animation_frame();
+                }
+                v.clone().into()
+            }
+            _ => self.timeline.clone().into(),
+        };
         div()
             .size_full()
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
             .flex()
             .bg(draw::hex(0x1c1c1e))
             .child(div().w(px(280.0)).flex_none().h_full().child(browser))
@@ -509,7 +592,7 @@ impl Render for Shell {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .child(div().flex_1().min_h_0().child(self.timeline.clone()))
+                    .child(div().flex_1().min_h_0().child(main))
                     .child(div().flex_none().child(devices)),
             )
             .child(div().w(px(300.0)).flex_none().h_full().child(side))
@@ -694,6 +777,7 @@ fn main() -> anyhow::Result<()> {
             move |window, cx| {
                 kit::init(cx);
                 let doc = doc.map(|d| cx.new(|_| d));
+                let mix = cx.new(|_| Mix::new());
                 let side = doc.clone().map(|d| cx.new(|cx| SidePanel::new(d, SideKind::Comments, cx)));
                 let timeline = cx.new(|cx| {
                     let subs = doc
@@ -724,11 +808,16 @@ fn main() -> anyhow::Result<()> {
                         data,
                         area: Rc::new(Cell::new((0.0, TOOLBAR_H, 0.0, 0.0))),
                         _subs: subs,
+                        mix: {
+                            cx.subscribe(&mix, Timeline::on_mix).detach();
+                            mix.clone()
+                        },
+                        patch: Default::default(),
                     }
                 });
                 let focus = timeline.read(cx).focus.clone();
                 window.focus(&focus, cx);
-                cx.new(|cx| Shell::new(timeline, doc, side, cx))
+                cx.new(|cx| Shell::new(timeline, doc, side, mix, cx))
             },
         )
         .unwrap();

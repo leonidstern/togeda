@@ -8,6 +8,7 @@
 pub mod adapter;
 pub mod fill;
 pub mod input;
+pub mod launch;
 pub mod tempo;
 pub mod writer;
 
@@ -19,7 +20,7 @@ pub use writer::SnapshotWriter;
 pub const KNOWN_GAPS: &[&str] = &[
     "warped clips (render keys, live streams): skipped, reported in Built::gaps",
     "take lanes and comps (Model.compPieces): lane clips skipped, reported in Built::gaps",
-    "launched Session clips and their cuts (LocalPlayState.launch)",
+    "launched warped or MIDI Session clips (audio ones play: SnapshotInput::launch, cuts)",
     "live overrides (liveVol, livePan, held tracks), audition, plug-in link ids (always -1)",
     "master link record (never written by fill) and the Main volume (written by the caller: SnapshotInput::master_db)",
     "note operators (playedIn) and controller events (ccEvents): the adapter expands them, only the TS extractor does so today",

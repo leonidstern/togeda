@@ -63,6 +63,10 @@ pub fn offsets_of(song: &Song) -> HashMap<String, f64> {
 /// knows and the adapter's small `Project` doesn't (fader, pan, switches; each clip's source offset and exact length,
 /// gain and mute, so a split or a trimmed left edge plays the right part of its sound).
 pub fn build_snapshot(song: &Song, tl: &Project, rate: u32, frames: &HashMap<String, f64>) -> snapshot::Built {
+    build_snapshot_with(song, tl, rate, frames, |_| {})
+}
+/// The same, with `patch` writing into the input last (the mixer's solo and launches: `mixer::playback::Patch`).
+pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMap<String, f64>, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> snapshot::Built {
     let mut input = snapshot::adapter::from_project(tl, rate as f64, &|h| frames.get(h).copied());
     let by_id: HashMap<&str, &project::types::Track> = song.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
     for t in &mut input.tracks {
@@ -87,6 +91,7 @@ pub fn build_snapshot(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
             c.length_ticks = Some(c.span.n / fpt);
         }
     }
+    patch(&mut input);
     snapshot::build(&input)
 }
 
@@ -205,7 +210,10 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
 impl Live {
     /// Sends the snapshot of the project as it is now (after an edit); the app swaps it in, playing or not.
     pub fn resend(&self, song: &Song, tl: &Project) -> Result<usize> {
-        let built = build_snapshot(song, tl, self.rate, &self.frames);
+        self.resend_with(song, tl, |_| {})
+    }
+    pub fn resend_with(&self, song: &Song, tl: &Project, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
+        let built = build_snapshot_with(song, tl, self.rate, &self.frames, patch);
         self.client.song(&built.bytes, &built.sources, &BTreeMap::new(), &[])?;
         Ok(built.bytes.len())
     }

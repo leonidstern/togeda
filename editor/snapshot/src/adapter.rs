@@ -49,6 +49,6 @@ pub fn from_project(p: &Project, rate: f64, frames_of: &dyn Fn(&str) -> Option<f
     }).collect();
     SnapshotInput {
         rate, bpm: p.bpm, tempo: vec![], tracks, returns: vec![], main_id: None, routes: vec![], autos: vec![], clips, files,
-        solo: vec![], master_db: None, until: None, note_seed: 0,
+        solo: vec![], master_db: None, until: None, note_seed: 0, launch: vec![], cuts: Default::default(),
     }
 }
