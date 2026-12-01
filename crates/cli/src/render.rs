@@ -1,7 +1,7 @@
 //! `bounce` and what builds on it (togeda.ts `bounce`, `prepRender`, `snapshot`): the project's ESN1 snapshot is
 //! written from the full reader (the same values `Engine.fill` reads off the Model), handed to togeda-render with
 //! its sources, and the rows it answers are named for the tracks. Plug-ins that play are printed by the plug-in
-//! host in Node (`printPlugins`), which isn't ported: a bounce with plug-ins playing is refused unless it is `--dry`.
+//! host (`printPlugins`, src/print.rs); only printing through the Togeda app (`--app`) isn't ported.
 use crate::hits::{audio_paths, render_bin};
 use crate::json::*;
 use crate::kit_tracks::{instrument_of, played_in};
@@ -152,10 +152,13 @@ fn safe_name(n: &str) -> String {
 pub fn bounce(o: &Open, b: &BounceOpts) -> Result<J> { bounce_song(o, &o.ed.song(), b) }
 /// `bounce` of a project's song as given (Consolidate bounces a copy with the track at unity).
 pub fn bounce_song(o: &Open, s: &Song, b: &BounceOpts) -> Result<J> {
-    let used = !b.dry && !playing_plugins(s, b.print_only.as_deref()).is_empty();
-    if used { bail!("bounce: plug-ins that play are printed by the plug-in host, which isn't ported to the Rust CLI yet (--dry leaves them out; use the Node togeda)"); }
+    // Plug-ins that play are printed by the headless plug-in host; --dry leaves them out. (`--app`, or no host built: Node
+    // prints them with the Togeda app itself, which isn't ported.)
+    let use_prints = !b.dry && !playing_plugins(s, b.print_only.as_deref()).is_empty();
+    if use_prints && (b.app || crate::host::host_bin().is_none()) { bail!("bounce: printing plug-ins with the Togeda app (--app, or no plug-in host built) isn't ported to the Rust CLI yet; build the plug-in host (cmake --build build-bridge --target daw-bridge-headless)"); }
     let bin = render_tool()?;
     let tmp = prep_render(o, s)?;
+    let mut pr: Option<crate::print::Printed> = None;
     let r = (|| -> Result<J> {
         let map = s.tempo.as_ref().expect("tempo map");
         let t2f = |t: f64| js_round(map.frame_at(t));
@@ -178,7 +181,16 @@ pub fn bounce_song(o: &Open, s: &Song, b: &BounceOpts) -> Result<J> {
             resolve(&b.out.clone().unwrap_or_else(|| o.dir.join("Bounced Files").join(format!("{}{range} - mix.wav", o.name)).to_string_lossy().into())).to_string_lossy().into()
         };
         if mix != "-" { if let Some(d) = std::path::Path::new(&mix).parent() { std::fs::create_dir_all(d)?; } }
+        // Plug-ins printed, with Export's default Tail, Until Silent (ringOut, up to 10 s), unless --tail says.
+        let mut to = to;
+        pr = if use_prints { Some(crate::print::print_plugins(o, s, from, to + if b.tail_given { 0.0 } else { 10.0 * RATE }, picked.is_empty(), b.print_only.as_deref(), false)?) } else { None };
+        if let Some(p) = pr.as_ref().filter(|_| !b.tail_given) {
+            let prints = crate::print::read_prints(&p.dir);
+            let frames = prints.values().next().map_or(0, |v| v.len() / 2);
+            to += crate::print::ring_out(p.at, frames, &prints, to);
+        }
         let mut args: Vec<String> = vec![tmp.join("song.esn1").to_string_lossy().into(), tmp.join("sources.tsv").to_string_lossy().into(), js_int(to - from), mix, "--from".into(), js_int(from)];
+        if let Some(p) = &pr { args.extend(["--prints".into(), p.dir.to_string_lossy().into(), "--prints-at".into(), num(p.at)]); }
         args.extend(stem_args);
         if b.heard { args.push("--heard".into()); }
         let out = Command::new(&bin).args(&args).output().map_err(|e| anyhow!("{}: {e}", bin.display()))?;
@@ -206,7 +218,8 @@ pub fn bounce_song(o: &Open, s: &Song, b: &BounceOpts) -> Result<J> {
         }
         let mut notes: Vec<J> = vec![];
         if b.dry && !playing_plugins(s, None).is_empty() { notes.push(s_("plug-ins left out (--dry)")); }
-        let tail = |mut v: Vec<(String, J)>| { if !notes.is_empty() { v.push(("notes".into(), J::Arr(notes.clone()))); } J::Obj(v) };
+        let how: Vec<(String, J)> = if pr.is_some() { vec![("plugins".into(), s_("printed (plug-in host)")), ("printed".into(), J::Arr(playing_plugins(s, None).iter().map(|x| s_(x)).collect()))] } else { vec![] };
+        let tail = |mut v: Vec<(String, J)>| { v.extend(how.clone()); if !notes.is_empty() { v.push(("notes".into(), J::Arr(notes.clone()))); } J::Obj(v) };
         if named.len() == 1 {
             let J::Obj(row) = named.remove(0) else { unreachable!() };
             Ok(tail(row))
@@ -215,6 +228,7 @@ pub fn bounce_song(o: &Open, s: &Song, b: &BounceOpts) -> Result<J> {
         }
     })();
     let _ = std::fs::remove_dir_all(&tmp);
+    if let Some(p) = &pr { let _ = std::fs::remove_dir_all(&p.scratch); }
     r
 }
 fn s_(t: &str) -> J { J::Str(t.into()) }

@@ -37,6 +37,7 @@ mod spectrum;
 mod loops;
 mod ops_offer;
 mod ops_render;
+mod print;
 mod render;
 mod plan;
 mod check;

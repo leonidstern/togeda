@@ -11,7 +11,7 @@ use crate::util::*;
 use crate::view::*;
 use anyhow::{anyhow, bail, Result};
 use std::collections::HashMap;
-use togeda_project::edit::{ClipFields, NewClip};
+use togeda_project::edit::{auto::AutoPut, ClipFields, NewClip};
 use togeda_project::tempo::WarpMarker;
 use togeda_project::types::Clip;
 
@@ -220,14 +220,49 @@ fn consolidate(o: &mut Open, a: &Args) -> Result<Out> {
 
 fn fx_off(t: &togeda_project::types::Track, s: &togeda_project::types::FxSlot) -> bool { t.off || s.bypass || s.rack.as_ref().is_some_and(|r| t.racks.iter().any(|x| &x.id == r && x.bypass)) }
 
+/// Commit Track headless (togeda.ts `commitTrack`, as arrange/commit.ts): the track's stem For Mixing (its plug-ins printed,
+/// pre-fader) from its first clip to where its tail falls silent, onto a new track under it that takes over its volume,
+/// pan, sends, Output and automation; the original is muted with its plug-ins off.
 fn commit(o: &mut Open, a: &Args) -> Result<Out> {
     let sg = song(o);
-    let t = find_track(&sg, a.pos.first().map_or("", |x| x))?;
+    let t = find_track(&sg, a.pos.first().map_or("", |x| x))?.clone();
     if t.kind != "audio" || t.group || t.vca { bail!("{}: only audio and MIDI tracks can be committed", t.name); }
-    if !t.fx.iter().any(|f| !fx_off(t, f)) { bail!("{} has no plug-ins on, so there is nothing to commit", t.name); }
+    if !t.fx.iter().any(|f| !fx_off(&t, f)) { bail!("{} has no plug-ins on, so there is nothing to commit", t.name); }
     if sg.routes.iter().any(|(_, r)| r.to.as_deref() == Some(t.id.as_str())) { bail!("other tracks play into {}: commit those first, or change their Output", t.name); }
-    if !sg.clips.iter().any(|c| c.span.t == t.id && c.lane.is_none()) { bail!("{} has no clips to commit", t.name); }
-    bail!("commit: printing {}'s plug-ins is done by the plug-in host, which isn't ported to the Rust CLI yet (use the Node togeda)", t.name)
+    let own: Vec<&Clip> = sg.clips.iter().map(|c| &**c).filter(|c| c.span.t == t.id && c.lane.is_none()).collect();
+    if own.is_empty() { bail!("{} has no clips to commit", t.name); }
+    let s = own.iter().map(|c| c.span.s).fold(f64::INFINITY, f64::min);
+    let e = own.iter().map(|c| c.end_tick).fold(f64::NEG_INFINITY, f64::max);
+    let name = slice_chars(&format!("{} Committed", t.name), 64);
+    let tmp = scratch("commit")?;
+    let r = (|| -> Result<String> {
+        let out = tmp.join(format!("{}.wav", safe_file(&name)));
+        bounce(o, &BounceOpts { out: Some(out.to_string_lossy().into()), tail: 0.0, tail_given: false, from_tick: Some(s), to_tick: Some(e), from: Some(bar(&sg, s)), to: Some(bar(&sg, e)), track: Some(t.id.clone()), ..Default::default() })?;
+        let file = add_audio(o, &out.to_string_lossy())?;
+        let now = song(o);
+        let nt = now.tracks.iter().chain(now.returns.iter()).find(|x| x.id == t.id).cloned().unwrap_or_else(|| t.clone());
+        let id = o.ed.add_track(&name, Some(nt.color), None);
+        let after = song(o).tracks.iter().position(|x| x.id == t.id).and_then(|i| song(o).tracks.get(i + 1).map(|x| x.id.clone()));
+        o.ed.move_track(&id, after.as_deref().filter(|x| *x != id));
+        o.ed.set_track(&id, togeda_project::edit::TrackFields { volume_db: Some(nt.volume_db), pan: Some(nt.pan), ..Default::default() });
+        for (ret, (db, pre)) in &nt.sends { o.ed.set_send(&id, ret, *db, *pre); }
+        if let Some(to) = &nt.out { o.ed.set_audio_to(&id, Some(to)); }
+        for target in ["vol", "pan"] {
+            let lane = now.auto_lanes.iter().find(|l| l.node == t.id && l.target == target);
+            let Some(lane) = lane else { continue };
+            if !lane.pts.is_empty() {
+                let put: Vec<AutoPut> = lane.pts.iter().map(|p| AutoPut { id: None, tick: p.tick, v: p.v, sub: Some(p.sub as f64) }).collect();
+                o.ed.edit_auto(&id, target, &[], &put);
+            }
+            if !lane.read { o.ed.set_auto_read(&id, target, false); }
+        }
+        o.ed.add_clip(NewClip::audio(&id, s, &file.hash, file.frames, &name), true);
+        o.ed.set_track(&t.id, togeda_project::edit::TrackFields { mute: Some(true), ..Default::default() });
+        for slot in &nt.fx { if !fx_off(&nt, slot) { o.ed.set_fx_bypass(&t.id, &slot.key, true); } }
+        Ok(format!("{} committed to {name} ({} s, Audio Files/{}); {} is muted with its plug-ins off", t.name, to_fixed(file.frames / RATE, 1), basename(&out), t.name))
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    text(r?)
 }
 
 fn export(o: &mut Open, a: &Args) -> Result<Out> {

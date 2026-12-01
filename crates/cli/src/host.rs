@@ -198,9 +198,11 @@ fn pid_in(p: &Path) -> i64 { std::fs::read_to_string(p).ok().and_then(|t| t.trim
 static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// hostQueue.ts `takeTurn` (waits for whoever has the turn; says once on stderr what it waits for; 15 minutes at most).
-pub fn take_turn() -> Result<()> {
+pub fn take_turn() -> Result<()> { take_turn_wait(true).map(|_| ()) }
+/// `wait: false` gives up at once when someone else has it (warm-ups never queue): Ok(false).
+pub fn take_turn_wait(wait: bool) -> Result<bool> {
     use std::sync::atomic::Ordering::SeqCst;
-    if HELD.load(SeqCst) { return Ok(()); }
+    if HELD.load(SeqCst) { return Ok(true); }
     let keep = keep_dir();
     let (wanted, map_busy, busy) = (keep.join("host-wanted"), keep.join("host-map.busy"), keep.join("host.busy"));
     std::fs::create_dir_all(&wanted)?;
@@ -220,12 +222,13 @@ pub fn take_turn() -> Result<()> {
                     let _ = write!(f, "{me}");
                     HELD.store(true, SeqCst);
                     if !told.is_empty() { eprintln!("the plug-in host is free: going on"); }
-                    return Ok(());
+                    return Ok(true);
                 }
                 // (host.busy can't be made and nobody has it: the same deadline, not a wait for ever)
                 if Instant::now() > until { let _ = std::fs::remove_file(&mine); bail!("the plug-in host's turn can't be taken (is {} writable?): try again later", keep.display()); }
             }
             Some(w) => {
+                if !wait { let _ = std::fs::remove_file(&mine); return Ok(false); }
                 if w != told { eprintln!("waiting for the plug-in host: {w} has Omnisphere (one at a time)"); told = w.clone(); }
                 if Instant::now() > until { let _ = std::fs::remove_file(&mine); bail!("the plug-in host is still taken by {w}: try again later"); }
             }
@@ -314,6 +317,13 @@ impl Host {
             Ok(ws)
         })();
         match paired { Ok(ws) => Ok(Host { ws, child, turned: false }), Err(e) => { let _ = child.kill(); let _ = child.wait(); Err(e) } }
+    }
+    /// A host opened without the turn takes it later (a next print has Omnisphere); false when someone else has it and `wait` is off.
+    pub fn claim(&mut self, wait: bool) -> Result<bool> {
+        if self.turned { return Ok(true); }
+        if !take_turn_wait(wait)? { return Ok(false); }
+        self.turned = true;
+        Ok(true)
     }
     pub fn close(mut self) {
         self.ws.closed = true;

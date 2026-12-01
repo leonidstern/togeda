@@ -998,6 +998,34 @@ const script = [
       ...hostFx,
     ];
   })(),
+  // plug-ins printed through the host (crates/cli/src/print.rs): both CLIs start the stand-in host (fake-host.mjs, or the real
+  // one with TOGEDA_PARITY_HOST) and are handed the same chains and blocks (hdump compares what the host was asked), then
+  // togeda-render gets the prints (rdump). Order and levels of the chains come from the stand-in's FAKE_RENDER_ORDER.
+  ...(() => {
+    const T = "Test:Bridge:Gain:1";
+    const app = { TOGEDA_APP_DATA: "{R}/appdata" };
+    const prep = (s) => {
+      mkdirSync(join(s.root, "appdata"), { recursive: true });
+      const j = JSON.parse(run("node", ["json", s.dir]).out), all = [...j.tracks, ...j.returns], at = (n) => all.findIndex((t) => t.name === n);
+      const levels = all.map(() => 0); levels[at("kick")] = 1;
+      s.vars.ORDER = JSON.stringify({ order: [at("snare"), at("Keys"), at("kick")], levels });
+      s.vars.KEYS = String(at("Keys"));
+    };
+    const env = { ...(process.env.TOGEDA_PARITY_RENDER ? {} : { TOGEDA_RENDER: RENDER }), TOGEDA_PLUGIN_HOST: HOST ?? join(HERE, "fake-host.sh"), FAKE_RENDER_DUMP: "{R}/rdump", FAKE_HOST_DUMP: "{R}/hdump", FAKE_RENDER_ORDER: "{ORDER}", FAKE_RENDER_EVENTS: "{KEYS}", ...app };
+    const rd = !process.env.TOGEDA_PARITY_RENDER, hd = !HOST;
+    const B = (args, o = {}) => S("bounce", ["bounce", ...args], { env, prep, rdump: rd, hdump: hd, tree: true, ...o });
+    const W = (cmd, args, o = {}) => S(cmd, [cmd, ...args], { write: true, env, prep, rdump: rd, hdump: hd, ...o });
+    const fx = (args) => S("fx", ["fx", "{P}", ...args], { env: app, write: true, setup: true });
+    return [
+      fx(["kick", "add", T]), fx(["snare", "add", T]), fx(["Keys", "add", T]), fx(["main", "add", T]),
+      B(["{P}"]), B(["{P}"]), B(["{P}", "--json"]), B(["{P}", "--tail", "1"]), B(["{P}", "{R}/out/p.wav", "--from", "2", "--to", "5"]),
+      B(["{P}", "--track", "kick"]), B(["{P}", "--stems"]), B(["{P}", "{R}/pstems", "--stems", "--from", "1", "--to", "3", "--json"]), B(["{P}", "--dry"]), B(["{P}", "--app"], { gap: true }), // the Togeda app printing with no window isn't ported
+      B(["{P}", "--track", "Sub Bass"]),
+      W("commit", ["{P}", "kick"]), W("commit", ["{P}", "snare", "--json"]), W("commit", ["{P}", "Keys"]), W("commit", ["{P}", "kick"]),
+      // a host that fails: the words are the same (what it was asked before it did depends on how fast each CLI opens its chains)
+      ...["load", "chain", "few", "skip", "pair"].map((f, k) => B(["{P}", "--from", String(k + 1)], { env: { ...env, FAKE_HOST_FAIL: f }, hdump: false })),
+    ];
+  })(),
   // errors
   S("errors", ["info", "{P}/nosuch"]), S("errors", ["info", "{P}/nosuch", "--json"]), S("errors", ["frobnicate", "{P}"]), S("errors", ["info"]), S("errors", ["move", "{P}"]),
   // patterns (crates/cli/src/ops_hear.rs): the lean set here, the drummers' sets not fetched; clean last
@@ -1191,7 +1219,9 @@ function startWindow(dir, mode) {
 
 function expand(args, s) { return args.map((x) => x.replace(/\{P\}/g, s.dir).replace(/\{R\}/g, s.root).replace(/\{A\}/g, audio).replace(/\{PID\}/g, fixJson.project).replace(/\{(\w+)\}/g, (m, k) => s.vars[k] ?? m)); }
 
+const stopAt = argv.includes("--stop") ? Number(argv[argv.indexOf("--stop") + 1]) : null; // the last step to run (with --keep, to look at what it left)
 for (const [i, step] of script.entries()) {
+  if (stopAt !== null && i > stopAt) break;
   if (step.setup) { run("node", expand(step.args, A)); run("node", expand(step.args, B)); continue; } // setup: the Node CLI on both copies, not compared
   if (upto && step.cmd === upto) uptoSeen = true; else if (upto && uptoSeen) break;
   if (only && step.cmd !== only) continue;
@@ -1201,6 +1231,7 @@ for (const [i, step] of script.entries()) {
   const envOf = (s) => Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => [k, expand([v], s)[0]]));
   if (step.prep) { step.prep(A); step.prep(B); }
   if (step.rdump) { rmSync(join(A.root, "rdump"), { recursive: true, force: true }); rmSync(join(B.root, "rdump"), { recursive: true, force: true }); }
+  if (step.hdump) { rmSync(join(A.root, "hdump"), { recursive: true, force: true }); rmSync(join(B.root, "hdump"), { recursive: true, force: true }); }
   const helpers = step.window ? [A, B].map((s) => startWindow(s.dir, step.window)) : [];
   const x = (s) => ({ ...(step.window ? { TOGEDA_NO_WINDOW: "" } : {}), ...envOf(s) });
   if (!step.rustOnly) { ra = run("node", pa, x(A)); rb = run("rust", pb, x(B)); }
@@ -1290,9 +1321,15 @@ for (const [i, step] of script.entries()) {
     }
     if (!la.length && ra.code === 0) fails.push("the render tool wasn't called");
   }
+  if (step.hdump) {
+    // What each CLI asked the stand-in host (fake-host.mjs keeps it, one line a message; chains run side by side, so order is free).
+    const read = (s) => { const f = join(s.root, "hdump", "host.log"); return existsSync(f) ? norm(readFileSync(f, "utf8"), dirsOf(s)).split("\n").filter((l) => l && !l.includes('"t":"unchain"')).sort().join("\n") : ""; };
+    const [ha, hb] = [read(A), read(B)];
+    if (ha !== hb) fails.push(`host asks differ (${ha.split("\n").length} lines vs ${hb.split("\n").length}; exit ${ra.code}/${rb.code}):\n${firstDiff(ha, hb)}${verbose ? `\nnode: ${ra.err.slice(-300)}\nrust: ${rb.err.slice(-300)}` : ""}`);
+  }
   if (step.tree) {
     const walk = (base, d = base) => readdirSync(d, { withFileTypes: true }).flatMap((e) => { const p = join(d, e.name); return e.isDirectory() ? [`${p.slice(base.length)}/`, ...(e.name === "Backups" || e.name === ".render" ? [] : walk(base, p))] : [`${p.slice(base.length)}${e.name.endsWith(".togeda") ? "" : e.name === ".togeda-alt.json" ? ` ${readFileSync(p, "utf8")}` : ` ${readFileSync(p).length}`}`]; });
-    const [ta, tb] = [A, B].map((s) => norm(walk(s.root).filter((x) => !x.includes("/.render") && !x.includes("/.togeda/")).sort().join("\n"), dirsOf(s)));
+    const [ta, tb] = [A, B].map((s) => norm(walk(s.root).filter((x) => !x.includes("/.render") && !x.includes("/.togeda/") && !x.includes("/hdump/") && !x.endsWith("/hdump/")).sort().join("\n"), dirsOf(s)));
     if (ta !== tb) fails.push(`folder tree differs:\n${firstDiff(ta, tb)}`);
   }
   results.push({ i, cmd: step.cmd, line: pa.map((x) => x.replace(work, "~")).join(" "), ok: !fails.length || !!step.gap, gap: !!step.gap && fails.length > 0, fails });

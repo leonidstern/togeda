@@ -120,8 +120,9 @@ Still Node only: `listen`, `taste`, `library`, `picture`, `video`, `conform`, `p
 Render commands ported (they run `togeda-render` as a subprocess, `TOGEDA_RENDER` names it): `bounce`, `heal`, `cut`,
 `normalize`, `reverse`, `consolidate`, `export --m4a`. The snapshot handed to the tool is built by `togeda-snapshot` from the
 full reader and matches the Node CLI byte for byte (parity compares it through a fake render tool). A chain with plug-ins
-that play needs the plug-in host, so `bounce` without `--dry`, `consolidate` of such a track and `commit` stop with
-"isn't ported". `export --dawproject` and `conform` (the picture tool) are not ported.
+that play is printed through the plug-in host (src/print.rs: routing levels side by side, the print cache at
+`Bounced Files/.render/print-cache` keyed like Node's), so `bounce`, `consolidate` and `commit` work with plug-ins; parity runs
+them against a stand-in host (parity/fake-host.mjs). Printing with the Togeda app (`bounce --app`) isn't ported. `export --dawproject` and `conform` (the picture tool) are not ported.
 
 `loop` is ported except `loop --in <folder> --save <folder>` (the loop library), which stays Node-only (`loops.rs`, `ops_loop.rs`).
 `spectrum` is ported for `--file <wav>` (the DSP of spectrum.ts and hearing.ts is `spectrum.rs`); without `--file` it needs
