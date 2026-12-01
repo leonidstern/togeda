@@ -296,5 +296,20 @@ impl Timeline {
         if edits.is_empty() { return self.status("Clip Gain: select clips first"); }
         self.write("Clip Gain", cx, |e| for (id, g) in &edits { e.set_clip(id, project::edit::ClipFields { gain_db: Some(*g), ..Default::default() }); });
     }
+    /// Add Gain Point (the clip menu): a point on the clip's gain line at timeline tick `at`, where the line already is.
+    pub(crate) fn add_gain_point(&mut self, id: &str, at: f64, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let Some(c) = song.clips.iter().find(|c| c.id == id) else { return };
+        let f = editor_core::gain_env::frame_at_tick(&song, c, at);
+        match editor_core::gain_env::added(c.gain_db, &c.gp, f) {
+            Some(gp) => { let id = id.to_string(); self.write("Add Gain Point", cx, |e| e.set_clip(&id, project::edit::ClipFields { gp: Some(gp), ..Default::default() })); }
+            None => self.status("A clip keeps at most 1,000 gain points"),
+        }
+    }
+    /// Clear Gain Points: the picked clips' gain lines go flat again (their Clip Gain stays).
+    pub(crate) fn clear_gain_points(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        let ids = ids.to_vec();
+        self.write("Clear Gain Points", cx, |e| for id in &ids { e.set_clip(id, project::edit::ClipFields { gp: Some(vec![]), ..Default::default() }); });
+    }
 }
-

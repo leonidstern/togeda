@@ -53,6 +53,20 @@ actions!(
         SelectAll,
         /// Esc: no clips and no time selected.
         Deselect,
+        /// Cmd+Option+Z: the clip and time selection from before (again: further back); Shift: forward again.
+        RestoreSelection,
+        RestoreNextSelection,
+        /// Control+Cmd+L and ': the clip before or after the selected one on its track.
+        SelectPreviousClip,
+        SelectNextClip,
+        /// Cmd+G, Cmd+Shift+G: the selected tracks into a group track, and back out.
+        GroupTracks,
+        UngroupTracks,
+        /// Option+= and -: every track taller or shorter; with Cmd the selected tracks only.
+        TallerTracks,
+        ShorterTracks,
+        TallerSelectedTracks,
+        ShorterSelectedTracks,
         /// Tab: Arrangement and Session View.
         ToggleSessionView,
         /// D: the clips under the insert line fade in from their start to it.
@@ -333,11 +347,17 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "New Audio Track", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(NewAudioTrack), line: true },
     Command { name: "New MIDI Track", menu: "Track", place: Place::Timeline, keys: same(&["cmd-alt-shift-t"]), action: || Box::new(NewMidiTrack), line: false },
     Command { name: "New Return Track", menu: "Track", place: Place::Editor, keys: same(&["cmd-alt-r"]), action: || Box::new(NewReturnTrack), line: false },
+    Command { name: "Group Tracks", menu: "Track", place: Place::Timeline, keys: same(&["cmd-g"]), action: || Box::new(GroupTracks), line: false },
+    Command { name: "Ungroup Tracks", menu: "Track", place: Place::Timeline, keys: same(&["cmd-shift-g"]), action: || Box::new(UngroupTracks), line: false },
     Command { name: "Duplicate Track", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(DuplicateTrack), line: false },
     Command { name: "Delete Track", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(DeleteTrack), line: false },
     Command { name: "Commit Track", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(CommitTrack), line: true },
     Command { name: "Select All", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-a"]), action: || Box::new(SelectAll), line: true },
     Command { name: "Deselect", menu: "Edit", place: Place::Timeline, keys: same(&["escape"]), action: || Box::new(Deselect), line: false },
+    Command { name: "Restore Last Selection", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-alt-z"]), action: || Box::new(RestoreSelection), line: false },
+    Command { name: "Restore Next Selection", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-alt-shift-z"]), action: || Box::new(RestoreNextSelection), line: false },
+    Command { name: "Select Previous Clip", menu: "Edit", place: Place::Timeline, keys: [&["ctrl-cmd-l"], &[], &["left"]], action: || Box::new(SelectPreviousClip), line: false },
+    Command { name: "Select Next Clip", menu: "Edit", place: Place::Timeline, keys: [&["ctrl-cmd-'"], &[], &["right"]], action: || Box::new(SelectNextClip), line: false },
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
     Command { name: "Show or Hide Overview", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-o"]), action: || Box::new(ShowOverview), line: false },
     Command { name: "Show or Hide Tempo Track", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowTempoTrack), line: false },
@@ -351,6 +371,10 @@ pub static COMMANDS: &[Command] = &[
     // Zoom (guide 11): Pro Tools Cmd+] / Cmd+[, Live Cmd+= / Cmd+-, Logic Cmd+→ / Cmd+←, and = / - in all.
     Command { name: "Zoom In", menu: "View", place: Place::Timeline, keys: [&["cmd-]", "="], &["cmd-=", "="], &["cmd-right", "="]], action: || Box::new(ZoomIn), line: true },
     Command { name: "Zoom Out", menu: "View", place: Place::Timeline, keys: [&["cmd-[", "-"], &["cmd--", "-"], &["cmd-left", "-"]], action: || Box::new(ZoomOut), line: false },
+    Command { name: "Taller Tracks", menu: "View", place: Place::Timeline, keys: [&["alt-="], &["alt-="], &["alt-="]], action: || Box::new(TallerTracks), line: true },
+    Command { name: "Shorter Tracks", menu: "View", place: Place::Timeline, keys: same(&["alt--"]), action: || Box::new(ShorterTracks), line: false },
+    Command { name: "Taller Selected Tracks", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-="]), action: || Box::new(TallerSelectedTracks), line: false },
+    Command { name: "Shorter Selected Tracks", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt--"]), action: || Box::new(ShorterSelectedTracks), line: false },
     Command { name: "Zoom to Selection", menu: "View", place: Place::Timeline, keys: [&["ctrl-cmd-]", "z"], &["z"], &[]], action: || Box::new(ZoomToSelection), line: false },
     Command { name: "Zoom Back", menu: "View", place: Place::Timeline, keys: [&["x"], &["x"], &[]], action: || Box::new(ZoomBack), line: false },
     Command { name: "Zoom Toggle", menu: "View", place: Place::Timeline, keys: [&["ctrl-e"], &[], &["z"]], action: || Box::new(ZoomToggle), line: false },

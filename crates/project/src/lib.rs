@@ -65,6 +65,19 @@ pub struct Clip {
     pub lock: bool,
     /// Its own fades (clip key `fades`): in and out in beats, and their shapes; None for a MIDI clip.
     pub fades: Option<([f64; 2], [Shape; 2])>,
+    /// Its gain line when it has points: (beats from the clip's start, dB with the clip's gain) per point.
+    pub gain: Vec<(f64, f64)>,
+}
+
+/// A clip's gain line in dB at source frame `f` (model.ts gainLineDb): its gain plus the line through `gp` (source
+/// frame, dB), straight between points and flat before the first and after the last.
+pub fn gain_line_db(gain_db: f64, gp: &[(f64, f64)], f: f64) -> f64 {
+    let Some(first) = gp.first() else { return gain_db };
+    if f <= first.0 { return gain_db + first.1; }
+    for w in gp.windows(2) {
+        if f < w[1].0 { return gain_db + w[0].1 + (w[1].1 - w[0].1) * (f - w[0].0) / (w[1].0 - w[0].0); }
+    }
+    gain_db + gp[gp.len() - 1].1
 }
 
 /// A fade's shape (model.ts FadeShape): straight, equal power, or bent (a number, its diamond dragged).
@@ -123,10 +136,11 @@ impl Song {
                 let fout = if n(1) > 0.0 { edit::src_to_ticks(self, c, n(1), c.span.o + c.span.n - n(1)) / PPQ } else { 0.0 };
                 ([fin, fout], [Shape::of(a.get(2)), Shape::of(a.get(3))])
             });
+            let gain = c.gp.iter().map(|&(f, _)| (edit::src_to_ticks(self, c, (f - c.span.o).max(0.0), c.span.o) / PPQ, gain_line_db(c.gain_db, &c.gp, f))).collect();
             let clip = Clip {
                 id: c.id.clone(), name: c.name.clone(), start_beats: c.span.s / PPQ, len_beats: (c.end_tick - c.span.s) / PPQ,
                 hash: c.blob.clone(), notes,
-                color: c.color.map(|i| PALETTE[i.rem_euclid(12) as usize]), mute: c.mute, lock: c.lock, fades,
+                color: c.color.map(|i| PALETTE[i.rem_euclid(12) as usize]), mute: c.mute, lock: c.lock, fades, gain,
             };
             match &c.lane {
                 None => tracks[ti].clips.push(clip),
@@ -165,7 +179,7 @@ pub fn synthetic(tracks: usize, clips_per_track: usize) -> Project {
             start_beats: j as f64 * 16.0 + (rnd() * 4.0).floor(), len_beats: if midi { 4.0 } else { 2.0 + (rnd() * 14.0).floor() },
             hash: (!midi).then(|| format!("{:064x}", (i * 31 + j) % 300)),
             notes: if midi { (0..16).map(|k| (48 + (rnd() * 24.0) as u8, k as f64 * 0.5, 0.5)).collect() } else { vec![] },
-            color: None, mute: false, lock: false, fades: None,
+            color: None, mute: false, lock: false, fades: None, gain: vec![],
         }).collect();
         Track { id: format!("t{i}"), name: format!("Track {}", i + 1), color: PALETTE[i % 12], midi, clips, lanes: vec![], comp: vec![] }
     }).collect();

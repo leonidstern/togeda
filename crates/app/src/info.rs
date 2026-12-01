@@ -114,6 +114,7 @@ pub fn words(o: &Over, song: &Song, can_edit: bool) -> String {
             let where_ = format!("“{name}” {} to {}", at(*s), at(*e));
             if !can_edit { return where_; }
             match zone {
+                Zone::CurveIn | Zone::CurveOut => format!("{where_} · fade curve: drag up or down to bend it · double-click: straight"),
                 Zone::FadeIn | Zone::FadeOut => format!("{where_} · drag to set its fade {}", if *zone == Zone::FadeIn { "in" } else { "out" }),
                 Zone::EdgeL | Zone::EdgeR => format!("{where_} · drag to trim the {} · Cmd: off the grid", if *zone == Zone::EdgeL { "start" } else { "end" }),
                 Zone::Name => format!("{where_} · name bar: drag to move · Option-drag to copy · Cmd: off the grid · right-click for more"),
@@ -139,6 +140,12 @@ pub fn drag_words(song: &Song, plan: &crate::edit::Plan, n: usize, copy: bool) -
             format!("{} {what} by {by}{rows} · Option: copy · Cmd: off the grid", if copy { "Copying" } else { "Moving" })
         }
         crate::edit::Plan::Trim { left, edge } => format!("Trimming the {} to {} · Cmd: off the grid", if *left { "start" } else { "end" }, timefmt::pos(map, edge * PPQ)),
+        crate::edit::Plan::Bend { fade_in, shape } => {
+            let b = crate::gain_env::bend_value(shape);
+            format!("Fade {} curve: {} · Shift: finer · double-click: straight", if *fade_in { "in" } else { "out" }, if b == 0.0 { "straight".to_string() } else { format!("{} start ({}{:.2})", if b > 0.0 { "fast" } else { "slow" }, if b > 0.0 { "+" } else { "" }, b) })
+        }
+        crate::edit::Plan::Slip { dbeats } => format!("Audio {} by {} inside the clip: its edges and fades stay", if *dbeats >= 0.0 { "later" } else { "earlier" }, timefmt::length(map, 0.0, (dbeats.abs() * PPQ).round())),
+        crate::edit::Plan::Stretch { left, edge } => format!("Stretching the {} to {} · Cmd: off the grid", if *left { "start" } else { "end" }, timefmt::pos(map, edge * PPQ)),
         crate::edit::Plan::Fade { fade_in, beats } => format!("Fade {} {} ms", if *fade_in { "In" } else { "Out" }, (beats * 60_000.0 / map.bpm_at(0.0)).round()),
     }
 }
