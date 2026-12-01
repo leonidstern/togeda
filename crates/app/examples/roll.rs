@@ -33,6 +33,11 @@ fn main() -> anyhow::Result<()> {
             .map(|(i, (p, t, d, v))| Note { id: String::new(), p: *p, t: *t, d: *d, v: *v, lk: false, c: (i % 4 == 3).then_some(0.5), r: None, off: false, op: None })
             .collect();
         doc.edit.ed.tx("Demo Notes", |e| e.write_notes(&clip, &put, &[], true));
+        // a bend up and back, and the mod wheel rising over the clip
+        doc.edit.ed.tx("Demo Lanes", |e| {
+            e.set_clip_cc(&clip, "pb", Some(&[(0.0, 0.5), (1440.0, 0.5), (1920.0, 0.85), (2400.0, 0.5), (5760.0, 0.5), (6240.0, 0.2), (6720.0, 0.5)]), false);
+            e.set_clip_cc(&clip, "1", Some(&[(0.0, 0.1), (3840.0, 0.6), (7680.0, 0.95)]), true)
+        });
         doc.changed_quiet();
     }
     application().run(move |cx: &mut App| {
@@ -45,6 +50,9 @@ fn main() -> anyhow::Result<()> {
                 let mut v = RollView::new(doc.clone(), cx);
                 v.set_clip(Some(clip.clone()), cx);
                 if let Some(f) = fold { v.set_fold(f); }
+                if let Some(l) = args.iter().position(|a| a == "--lanes").and_then(|i| args.get(i + 1)) {
+                    v.set_lanes(l.split(',').filter_map(gpui_timeline::roll::ops::Shown::parse).collect());
+                }
                 if args.iter().any(|a| a == "--select") { v.select(doc.read(cx).song.clips.iter().find(|c| c.id == clip).and_then(|c| c.notes.as_ref()).map(|n| n.iter().step_by(3).map(|n| n.id.clone()).collect::<Vec<_>>()).unwrap_or_default()); }
                 v
             });

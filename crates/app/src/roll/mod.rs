@@ -18,11 +18,14 @@ pub mod paint;
 pub use editor_core::roll::prefs;
 pub use editor_core::roll::view;
 
-use crate::kit::{theme, Push, Seg, Tone};
+use crate::kit::{theme, Menu, MenuItem, Push, Seg, Tone};
+use crate::kit::field::{FieldEvent, TextField};
+use gpui::Focusable;
+use editor_core::roll::inspect::{self, Bars, Field, FIELDS};
 use crate::panels::state::{Doc, DocEvent};
 use gpui::{
     Bounds, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    ScrollDelta, ScrollEvent, Window, canvas, div, point, prelude::*, px,
+    ScrollDelta, ScrollEvent, SharedString, Window, anchored, canvas, deferred, div, point, prelude::*, px,
 };
 use layout::*;
 use ops::*;
@@ -32,7 +35,7 @@ use project::tempo::ticks_per_bar;
 use project::types::Note;
 use project::{Song, PPQ};
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use view::View;
 
@@ -54,6 +57,8 @@ pub struct ClipData {
     pub clip: (f64, f64),
     pub bar: f64,
     pub scale: Option<Scale>,
+    /// Controller lanes: lane id → points [source tick, 0..1].
+    pub cc: BTreeMap<String, Vec<(f64, f64)>>,
 }
 
 /// Reads a MIDI clip the way the roll shows it (model.ts: a MIDI clip's source ticks are the timeline's, shifted by its
@@ -74,6 +79,7 @@ pub fn clip_data(song: &Song, id: &str) -> Option<ClipData> {
         clip: (c.span.s, c.span.s + len),
         bar: ticks_per_bar(song.sig.0, song.sig.1),
         scale: song.scale.as_ref().map(|s| (s.root.round() as i64, s.mode.clone())),
+        cc: c.cc.clone().unwrap_or_default(),
     })
 }
 
@@ -83,8 +89,16 @@ enum Drag {
     /// A note (or the selection) taken by `part`; `copy`: Option held, the originals stay.
     Notes { part: Part, grab: Note, ids: Vec<String>, x0: f32, y0: f32, copy: bool, moved: bool },
     Box { x0: f32, y0: f32, x1: f32, y1: f32, add: bool, base: BTreeSet<String> },
-    /// A stem in the lane.
-    Stem { grab: Note, ids: Vec<String>, moved: bool },
+    /// A stem in lane `i` (Velocity or Chance).
+    Stem { lane: Lane, grab: Note, ids: Vec<String>, moved: bool },
+    /// A stroke drawn over controller lane `lane` (shown as lane `i`): its points so far, source ticks.
+    CcDraw { lane: String, i: usize, stroke: Vec<(f64, f64)>, last_x: f32 },
+    /// A controller lane's point `k`, taken where it was.
+    CcPoint { lane: String, i: usize, k: usize, x0: f32, y0: f32, moved: bool },
+    /// The bar over the lanes: up makes them taller.
+    Size { y0: f32, h0: f32 },
+    /// A field's name in the Notes inspector: up is more, for every selected note.
+    Field { f: Field, y0: f32 },
     /// Draw mode: the cells given a note so far.
     Paint { p: i64, cells: BTreeSet<i64>, made: Vec<Note> },
     /// The ruler: where it was taken and the view then.
@@ -106,6 +120,12 @@ pub struct RollView {
     last_len: f64,
     /// What the toolbar's line says about the last thing done.
     pub info: String,
+    /// A controller lane as a drag has it (lane id, points).
+    cc_draft: Option<(String, Vec<(f64, f64)>)>,
+    /// A lane menu open: for lane `Some(i)` (its name) or the bar's More (None), where (window px).
+    menu: Option<(Option<usize>, (f32, f32))>,
+    /// The Notes inspector's fields (Bitwig's): the selected notes' values, typed.
+    fields: Vec<(Field, Entity<TextField>)>,
     /// Where the canvas was last painted: its origin in window px and the geometry of that frame.
     placed: Rc<RefCell<((f32, f32), Geom)>>,
 }
@@ -113,9 +133,17 @@ pub struct RollView {
 impl RollView {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> RollView {
         cx.subscribe(&doc, |_, _, _: &DocEvent, cx| cx.notify()).detach();
+        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| (*f, cx.new(|cx| TextField::new("", cx)))).collect();
+        for (f, e) in &fields {
+            let f = *f;
+            cx.subscribe(e, move |this: &mut RollView, _, ev: &FieldEvent, cx| {
+                if let FieldEvent::Submit(t) = ev { this.typed(f, t, cx); }
+                cx.notify();
+            }).detach();
+        }
         RollView {
             doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
-            drag: None, draft: vec![], draw: false, last_len: 0.0, info: String::new(), placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))),
+            drag: None, draft: vec![], draw: false, last_len: 0.0, info: String::new(), cc_draft: None, menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))),
         }
     }
     /// The same with the person's saved settings (the window's own; tests and shots use `new`).
@@ -124,6 +152,8 @@ impl RollView {
     pub fn clip(&self) -> Option<&str> { self.clip.as_deref() }
     pub fn prefs(&self) -> &Prefs { &self.prefs }
     pub fn set_fold(&mut self, f: Fold) { self.prefs.fold = f; }
+    /// The lanes under the grid (shots and tests; the person's come from their settings).
+    pub fn set_lanes(&mut self, l: Vec<Shown>) { self.prefs.lanes = l; }
     /// Selects the given notes (shots and tests).
     pub fn select(&mut self, ids: impl IntoIterator<Item = String>) { self.sel = ids.into_iter().collect(); }
     pub fn selected(&self) -> &BTreeSet<String> { &self.sel }
@@ -140,13 +170,17 @@ impl RollView {
     fn data(&self, cx: &gpui::App) -> Option<ClipData> { clip_data(&self.doc.read(cx).song, self.clip.as_deref()?) }
     fn step(&self) -> f64 { grid_ticks(&self.prefs.grid) }
     fn keep(&self) { self.prefs.save(); }
+    /// Expand: the shell gives the Clip View the tracks' room while this is on.
+    pub fn expanded(&self) -> bool { self.prefs.expanded }
+    pub fn toggle_expanded(&mut self, cx: &mut Context<Self>) { self.prefs.expanded = !self.prefs.expanded; self.keep(); cx.notify(); }
 
     /// The geometry of a frame `w` x `h` px for this clip, fitting the view the first time.
     fn geom(&self, d: &ClipData, w: f32, h: f32) -> Geom {
         let row = self.prefs.row;
         let list = rows_list(self.prefs.fold, &d.notes, d.scale.as_ref());
-        let lane_h = clamp_lane(self.prefs.lane_h, h, row);
-        let mut g = Geom { w, h, row, v0: 0.0, ppt: 0.1, list, top: 0, lane_h, shift: d.shift };
+        let lanes = self.prefs.lanes.len();
+        let lane_h = clamp_lane(self.prefs.lane_h, h, row, lanes);
+        let mut g = Geom { w, h, row, v0: 0.0, ppt: 0.1, list, top: 0, lane_h, lanes, shift: d.shift };
         let mut v = self.view.borrow_mut();
         if v.fitted.as_deref() != Some(d.id.as_str()) || v.x.is_none() {
             v.x = Some(view::fit(d.clip.0, d.clip.1, g.grid_w()));
@@ -183,6 +217,24 @@ impl RollView {
             Some(ids) => { self.info = name.to_string(); ids }
             None => { self.info = format!("{name}: this clip can't change here"); vec![] }
         }
+    }
+    /// The clip's bars, for the inspector's Start and Length.
+    fn bars(&self, d: &ClipData, cx: &gpui::App) -> Bars {
+        let sig = self.doc.read(cx).song.sig;
+        Bars { shift: d.shift, tpb: d.bar, beat: PPQ * 4.0 / sig.1.max(1) as f64 }
+    }
+    /// A value typed in the inspector goes to every selected note (one undo step).
+    fn typed(&mut self, f: Field, text: &str, cx: &mut Context<Self>) {
+        let Some(d) = self.data(cx) else { return };
+        let picked = self.selected_notes(&d);
+        match inspect::typed(f, &picked, text, self.bars(&d, cx)) {
+            Some((name, put)) => { self.write(name, put, vec![], cx); }
+            None => self.info = format!("{}: not changed", f.label()),
+        }
+        let Some(d) = self.data(cx) else { return }; // as written
+        let (t, mixed) = inspect::shown(f, &self.selected_notes(&d), self.bars(&d, cx));
+        let t = if mixed { "Mixed".to_string() } else { t };
+        if let Some((_, e)) = self.fields.iter().find(|(x, _)| *x == f) { e.update(cx, |e, cx| e.set_text(t, cx)); }
     }
     fn selected_notes(&self, d: &ClipData) -> Vec<Note> { d.notes.iter().filter(|n| self.sel.contains(&n.id)).cloned().collect() }
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
@@ -262,15 +314,35 @@ impl RollView {
                     self.drag = Some(Drag::Box { x0: x, y0: y, x1: x, y1: y, add: m.shift, base });
                 }
             },
-            Region::Lane => {
-                if let Some(i) = g.stem_at(&shown, x) {
-                    let grab = shown[i].clone();
-                    if !self.sel.contains(&grab.id) { self.sel = BTreeSet::from([grab.id.clone()]); }
-                    let ids: Vec<String> = self.sel.iter().cloned().collect();
-                    self.drag = Some(Drag::Stem { grab, ids, moved: false });
-                    self.mouse_drag(x, y, m, cx);
+            Region::Lane(i) => match self.prefs.lanes.get(i).cloned() {
+                Some(Shown::Note(lane)) => {
+                    if let Some(k) = g.stem_at(&shown, x) {
+                        let grab = shown[k].clone();
+                        if !self.sel.contains(&grab.id) { self.sel = BTreeSet::from([grab.id.clone()]); }
+                        let ids: Vec<String> = self.sel.iter().cloned().collect();
+                        self.drag = Some(Drag::Stem { lane, grab, ids, moved: false });
+                        self.mouse_drag(x, y, m, cx);
+                    }
                 }
-            }
+                Some(Shown::Cc(lane)) => {
+                    let pts = d.cc.get(&lane).cloned().unwrap_or_default();
+                    let near = pts.iter().position(|&(t, v)| (g.x(t + g.shift) - x).abs() <= 4.0 && (g.lane_at(i, v) - y).abs() <= 5.0);
+                    if let Some(k) = near {
+                        self.drag = Some(Drag::CcPoint { lane, i, k, x0: x, y0: y, moved: false });
+                    } else {
+                        let t = self.cc_tick(&g, &d, x, free);
+                        let stroke = vec![(t, g.lane_value(i, y))];
+                        self.cc_draft = Some((lane.clone(), merge_stroke(&pts, &stroke, false)));
+                        self.drag = Some(Drag::CcDraw { lane, i, stroke, last_x: x });
+                    }
+                }
+                None => {}
+            },
+            // A lane's name (under the keys) picks what it shows.
+            Region::LaneName(i) => self.menu = Some((Some(i), (f32::from(ev.position.x), f32::from(ev.position.y)))),
+            // The bar's free part: drag up for taller lanes, a double-click is 52 px again.
+            Region::LaneBar if ev.click_count >= 2 => { self.prefs.lane_h = LANE_DEFAULT; self.keep(); }
+            Region::LaneBar if !self.prefs.lanes.is_empty() => self.drag = Some(Drag::Size { y0: y, h0: g.lane_h }),
             _ => {}
         }
         cx.notify();
@@ -284,6 +356,19 @@ impl RollView {
         Note { id: String::new(), p, t: (cell - g.shift).max(0.0), d: step, v: 100, lk: false, c: None, r: None, off: false, op: None }
     }
     fn snap_scale<'a>(&self, d: &'a ClipData) -> Option<&'a Scale> { if self.prefs.snap_key { d.scale.as_ref() } else { None } }
+    /// A controller lane's source tick at `x`: on the grid unless drawing or Cmd is held.
+    fn cc_tick(&self, g: &Geom, d: &ClipData, x: f32, free: bool) -> f64 {
+        let t = g.tick(x);
+        let t = if self.draw || free { t } else { let st = self.step(); let o = (-d.shift).rem_euclid(d.bar); ((t - o) / st).round() * st + o };
+        (t - g.shift).max(0.0).round()
+    }
+    /// One named undo step writing a controller lane (no points: the lane goes).
+    fn write_cc(&mut self, name: &str, lane: &str, pts: Vec<(f64, f64)>, cx: &mut Context<Self>) {
+        let Some(clip) = self.clip.clone() else { return };
+        let lane = lane.to_string();
+        let ok = self.doc.update(cx, |d, cx| d.write(name, cx, |e| e.set_clip_cc(&clip, &lane, (!pts.is_empty()).then_some(&pts[..]), true)));
+        self.info = if ok { name.to_string() } else { format!("{name}: this clip can't change here") };
+    }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.drag.is_none() || ev.pressed_button != Some(MouseButton::Left) { return; }
@@ -317,10 +402,44 @@ impl RollView {
                 self.sel = ids;
                 self.drag = Some(Drag::Box { x0, y0, x1: x, y1: y, add, base });
             }
-            Drag::Stem { grab, ids, .. } => {
+            Drag::Stem { lane, grab, ids, .. } => {
+                let i = self.prefs.lanes.iter().position(|l| *l == Shown::Note(lane)).unwrap_or(0);
                 let moving: Vec<Note> = d.notes.iter().filter(|n| ids.contains(&n.id)).cloned().collect();
-                self.draft = set_lane_value(&moving, &grab, self.prefs.lane, g.lane_value(y));
-                self.drag = Some(Drag::Stem { grab, ids, moved: true });
+                self.draft = set_lane_value(&moving, &grab, lane, g.lane_value(i, y));
+                self.drag = Some(Drag::Stem { lane, grab, ids, moved: true });
+            }
+            Drag::CcDraw { lane, i, mut stroke, last_x } => {
+                // Freehand: a point every few pixels along the stroke, thinned when it's written.
+                if (x - last_x).abs() < 2.0 { return; }
+                let v = g.lane_value(i, y);
+                stroke.push((self.cc_tick(&g, &d, x, true), v));
+                self.cc_draft = Some((lane.clone(), merge_stroke(d.cc.get(&lane).map_or(&[][..], |v| &v[..]), &stroke, false)));
+                self.info = format!("{} {}", snapshot::cc::cc_name(&lane), snapshot::cc::cc_shown(&lane, v));
+                self.drag = Some(Drag::CcDraw { lane, i, stroke, last_x: x });
+            }
+            Drag::CcPoint { lane, i, k, x0, y0, moved } => {
+                if !moved && (x - x0).abs() + (y - y0).abs() < 3.0 { return; }
+                let mut pts = d.cc.get(&lane).cloned().unwrap_or_default();
+                if k >= pts.len() { return; }
+                let v = g.lane_value(i, y);
+                let t = self.cc_tick(&g, &d, g.x(pts[k].0 + g.shift) + (x - x0), free);
+                pts[k] = (t, v);
+                pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+                self.info = format!("{} {}", snapshot::cc::cc_name(&lane), snapshot::cc::cc_shown(&lane, v));
+                self.cc_draft = Some((lane.clone(), pts));
+                self.drag = Some(Drag::CcPoint { lane, i, k, x0, y0, moved: true });
+            }
+            Drag::Field { f, y0 } => {
+                let picked = self.selected_notes(&d);
+                if let Some((_, out)) = inspect::moved(f, &picked, inspect::drag_by(f, y - y0)) {
+                    self.info = inspect::shown(f, &out, self.bars(&d, cx)).0;
+                    self.draft = out;
+                } else { self.draft.clear(); }
+            }
+            Drag::Size { y0, h0 } => {
+                let n = self.prefs.lanes.len().max(1) as f32;
+                self.prefs.lane_h = (h0 + (y0 - y) / n).round().clamp(LANE_MIN, 2000.0);
+                self.info = format!("Lanes {} px", self.prefs.lane_h);
             }
             Drag::Paint { p, mut cells, mut made } => {
                 // a note per grid cell along the row the stroke started on
@@ -360,9 +479,23 @@ impl RollView {
                 // a click on one of several selected notes picks just that one
                 if ids.len() > 1 && !self.sel.is_empty() { self.sel = BTreeSet::from([grab.id]); }
             }
-            Drag::Stem { moved: true, .. } => {
-                let what = if self.prefs.lane == Lane::Chance { "Chance" } else { "Velocity" };
+            Drag::Stem { lane, moved: true, .. } => {
+                let what = if lane == Lane::Chance { "Chance" } else { "Velocity" };
                 self.write(&format!("Set {what}"), draft, vec![], cx);
+            }
+            Drag::CcDraw { lane, stroke, .. } => {
+                self.cc_draft = None;
+                let Some(d) = self.data(cx) else { return };
+                let pts = merge_stroke(d.cc.get(&lane).map_or(&[][..], |v| &v[..]), &stroke, true);
+                self.write_cc(&format!("Draw {}", snapshot::cc::cc_name(&lane)), &lane, pts, cx);
+            }
+            Drag::CcPoint { lane, moved: true, .. } => {
+                if let Some((_, pts)) = self.cc_draft.take() { self.write_cc(&format!("Move {} Point", snapshot::cc::cc_name(&lane)), &lane, pts, cx); }
+            }
+            Drag::Size { .. } => self.keep(),
+            Drag::Field { f, .. } if !draft.is_empty() => {
+                let name = inspect::moved(f, &draft, 0.0).map_or(match f { Field::Pitch => "Transpose Notes", Field::Start => "Move Notes", Field::Length => "Change Note Length", Field::Velocity => "Change Velocity", Field::Chance => "Change Chance" }, |x| x.0);
+                self.write(name, draft, vec![], cx);
             }
             Drag::Paint { .. } if !draft.is_empty() => {
                 if let Some(l) = draft.first().map(|n| n.d) { self.last_len = l; }
@@ -371,6 +504,7 @@ impl RollView {
             }
             _ => {}
         }
+        self.cc_draft = None;
         cx.notify();
     }
 
@@ -436,6 +570,107 @@ impl RollView {
         cx.notify();
     }
 
+    // ---------- the Notes inspector ----------
+
+    /// The selected notes' values (Bitwig's Inspector): each typed (Enter) or dragged on its name.
+    fn inspector(&mut self, d: &ClipData, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let picked = self.selected_notes(d);
+        let b = self.bars(d, cx);
+        let head = match picked.len() { 0 => "No notes selected".to_string(), 1 => "Selected · 1 note".into(), n => format!("Selected · {n} notes") };
+        let mut col = div().flex().flex_col().flex_none().w(theme::sp(40.)).gap(theme::sp(1.)).p(theme::sp(2.))
+            .border_r_1().border_color(theme::c(theme::EDGE)).bg(theme::c(theme::FILL_1))
+            .text_size(px(theme::T_SM)).child(div().text_color(theme::c(theme::FG)).child(head));
+        for (f, e) in self.fields.clone() {
+            let (text, mixed) = inspect::shown(f, &picked, b);
+            let text = if mixed { "Mixed".to_string() } else { text };
+            if !e.read(cx).focus_handle(cx).is_focused(window) && e.read(cx).text() != text { e.update(cx, |e, cx| e.set_text(text, cx)); }
+            let on = !picked.is_empty();
+            col = col.child(div().flex().items_center().gap(theme::sp(1.5))
+                .child(div().id(SharedString::from(format!("note-{}", f.label().to_lowercase()))).w(theme::sp(14.)).flex_none()
+                    .text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::FG_2 } else { theme::FG_3 }))
+                    .cursor_ns_resize()
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |t, ev: &MouseDownEvent, _, cx| {
+                        if t.sel.is_empty() { return; }
+                        t.drag = Some(Drag::Field { f, y0: t.local(ev.position).1 });
+                        cx.stop_propagation();
+                    }))
+                    .child(f.label()))
+                .child(div().flex_1().min_w_0().when(!on, |d| d.opacity(0.4)).child(e)));
+        }
+        col
+    }
+
+    // ---------- the lanes' bar and menus ----------
+
+    fn pick_lanes(&mut self, next: Vec<Shown>) { self.prefs.lanes = next; self.keep(); }
+
+    /// What a lane shows, from its name (`at` its place) or the bar's More (None: shown or hidden, as the buttons).
+    fn lane_menu(&self, at: Option<usize>, d: &ClipData, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let me = cx.entity().downgrade();
+        let cur = self.prefs.lanes.clone();
+        let is = |l: &Shown| match at { None => cur.contains(l), Some(i) => cur.get(i) == Some(l) };
+        let pick = |l: Shown| {
+            let (me, cur) = (me.clone(), cur.clone());
+            move |_: &mut Window, cx: &mut gpui::App| {
+                let next = match at { None => toggle_lane(&cur, l.clone()), Some(i) => place_lane(&cur, l.clone(), i) };
+                let _ = me.update(cx, |t, cx| { t.pick_lanes(next); t.menu = None; cx.notify(); });
+            }
+        };
+        let mut v = vec![];
+        if at.is_some() {
+            for l in [Shown::Note(Lane::Velocity), Shown::Note(Lane::Chance)] { v.push(MenuItem::new(l.name(), pick(l.clone())).checked(is(&l))); }
+            v.push(MenuItem::Divider);
+        }
+        let used: Vec<&String> = d.cc.keys().collect();
+        let mut ccs: Vec<String> = snapshot::cc::CC_NAMED.iter().map(|x| x.0.to_string()).collect();
+        let mut extra: Vec<String> = used.iter().filter(|u| !ccs.contains(u)).map(|u| u.to_string()).collect();
+        extra.sort_by_key(|x| x.parse::<u32>().unwrap_or(0));
+        ccs.extend(extra);
+        for id in ccs {
+            let l = Shown::Cc(id.clone());
+            if at.is_none() && BAR_LANES.contains(&l.id().as_str()) { continue; }
+            let hint = if d.cc.contains_key(&id) { Some("in use".to_string()) } else if id.bytes().all(|b| b.is_ascii_digit()) { Some(format!("CC {id}")) } else { None };
+            let mut it = MenuItem::new(l.name(), pick(l.clone())).checked(is(&l));
+            if let Some(h) = hint { it = it.key(h); }
+            v.push(it);
+        }
+        v
+    }
+
+    /// The bar over the lanes (Live 12's lane buttons): a button per lane (on shows it, at most two), More for the
+    /// other controller lanes; its free part sizes the lanes (drawn by the canvas, dragged there).
+    fn lane_bar(&self, top: f32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let me = cx.entity().downgrade();
+        let cur = self.prefs.lanes.clone();
+        let btn = |id: String, label: String, on: bool| {
+            div().id(SharedString::from(id)).role(gpui::Role::Button).aria_label(SharedString::from(label.clone()))
+                .when(on, |d| d.aria_toggled(gpui::Toggled::True))
+                .flex().flex_none().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1))
+                .bg(theme::c(if on { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if on { theme::WHITE } else { theme::FG_2 }))
+                .text_size(px(theme::T_XS)).hover(|s| s.opacity(0.9))
+                // the bar's drag (sizing) starts only on its free part
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(label)
+        };
+        let extra = cur.iter().find(|l| !BAR_LANES.contains(&l.id().as_str())).cloned();
+        div().id("roll-lanes").role(gpui::Role::Toolbar).aria_label("Lanes under the piano roll")
+            .absolute().left_0().right_0().top(px(top)).h(px(LANE_BAR)).flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.))
+            .children(BAR_LANES.iter().map(|id| {
+                let l = Shown::parse(id).unwrap();
+                let (me, cur, l2) = (me.clone(), cur.clone(), l.clone());
+                btn(format!("roll-lane-{id}"), l.name(), cur.contains(&l)).on_click(move |_, _, cx| {
+                    let next = toggle_lane(&cur, l2.clone());
+                    let _ = me.update(cx, |t, cx| { t.pick_lanes(next); cx.notify(); });
+                })
+            }))
+            .child(btn("roll-lane-more".into(), extra.as_ref().map_or("More ▾".into(), |l| format!("{} ▾", l.name())), extra.is_some())
+                .on_click({ let me = me.clone(); move |ev, _, cx| {
+                    let at = (f32::from(ev.position().x), f32::from(ev.position().y));
+                    let _ = me.update(cx, |t, cx| { t.menu = Some((None, at)); cx.notify(); });
+                } }))
+            .child(div().flex_1().flex().justify_center().child(div().w(theme::sp(7.)).h(px(theme::LINE_W)).bg(theme::c(theme::FG_3))))
+    }
+
     // ---------- the toolbar ----------
 
     fn toolbar(&self, d: &ClipData, cx: &mut Context<Self>) -> gpui::Div {
@@ -451,6 +686,9 @@ impl RollView {
         let sel_n = self.sel.len();
         let me2 = me.clone();
         let me3 = me.clone();
+        let me4 = me.clone();
+        let expanded = self.prefs.expanded;
+        let expand_key = crate::commands::key_label("Expand Clip View").unwrap_or_default();
         div()
             .flex()
             .flex_none()
@@ -469,7 +707,6 @@ impl RollView {
             .child(Seg::new("roll-tool", if self.draw { "draw" } else { "select" }).item("select", "Select").item("draw", "Draw").on_change(set(|t, v| t.draw = v == "draw")))
             .child(grid.on_change(set(|t, v| { t.prefs.grid = v.to_string(); t.keep(); })))
             .child(fold.on_change(set(|t, v| { t.prefs.fold = match v { "notes" => Fold::Notes, "scale" => Fold::Scale, _ => Fold::All }; t.keep(); })))
-            .child(Seg::new("roll-lane", if self.prefs.lane == Lane::Chance { "chance" } else { "vel" }).item("vel", "Velocity").item("chance", "Chance").on_change(set(|t, v| { t.prefs.lane = if v == "chance" { Lane::Chance } else { Lane::Velocity }; t.keep(); })))
             .children(has_scale.then(|| {
                 Push::new("roll-key", "Snap to Key").tone(if snap_key { Tone::Lit } else { Tone::Plain }).on_click(move |_, _, cx| {
                     let _ = me2.update(cx, |t, cx| { t.prefs.snap_key = !t.prefs.snap_key; t.keep(); cx.notify(); });
@@ -478,6 +715,15 @@ impl RollView {
             .child(Push::new("roll-quantize", "Quantize").on_click(move |_, _, cx| { let _ = me3.update(cx, |t, cx| { t.quantize(cx); cx.notify(); }); }))
             .child(div().flex_1())
             .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(if sel_n > 0 { format!("{info} · {sel_n} selected") } else { info }))
+            .child(
+                Push::new("roll-expand", format!("{} {expand_key}", if expanded { "Collapse" } else { "Expand" }))
+                    .tone(if expanded { Tone::Main } else { Tone::Plain })
+                    .on_click(move |_, window, cx| {
+                        // The window's command, so the shell also scrolls the strip to the clip's track; alone, just the setting.
+                        if window.is_action_available(&crate::commands::ExpandClipView, cx) { window.dispatch_action(Box::new(crate::commands::ExpandClipView), cx); }
+                        else { let _ = me4.update(cx, |t, cx| t.toggle_expanded(cx)); }
+                    }),
+            )
     }
 }
 
@@ -487,7 +733,7 @@ fn bind(me: gpui::WeakEntity<RollView>, f: fn(&mut RollView, &str)) -> impl Fn(&
 }
 
 impl Render for RollView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(d) = self.data(cx) else {
             return div().size_full().bg(theme::c(theme::PAGE)).flex().items_center().justify_center().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Select a MIDI clip to edit its notes.").into_any_element();
         };
@@ -495,8 +741,20 @@ impl Render for RollView {
         let have: BTreeSet<&str> = d.notes.iter().map(|n| n.id.as_str()).collect();
         self.sel.retain(|id| have.contains(id.as_str()));
         let toolbar = self.toolbar(&d, cx);
+        let inspector = self.inspector(&d, window, cx);
         let shown = self.shown(&d);
-        let (step, lane, color, scale, clip, bar) = (self.step(), self.prefs.lane, d.color, d.scale.clone(), d.clip, d.bar);
+        let (step, lanes, color, scale, clip, bar) = (self.step(), self.prefs.lanes.clone(), d.color, d.scale.clone(), d.clip, d.bar);
+        let mut cc = d.cc.clone();
+        if let Some((l, pts)) = &self.cc_draft { cc.insert(l.clone(), pts.clone()); }
+        // The bar sits where the last frame put the grid's bottom (a new height draws again, below).
+        let bar_top = self.placed.borrow().1.grid_bottom();
+        let lane_bar = self.lane_bar(bar_top, cx);
+        let menu = self.menu.map(|(at, pos)| {
+            let items = self.lane_menu(at, &d, cx);
+            let me = cx.entity().downgrade();
+            let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { t.menu = None; cx.notify(); }); };
+            deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-lane-menu", items).min_w(180.).on_close(close))))
+        });
         let (sel, ghosts) = (self.sel.clone(), vec![]);
         let boxed = match &self.drag { Some(Drag::Box { x0, y0, x1, y1, .. }) => Some((*x0, *y0, *x1, *y1)), _ => None };
         let placed = self.placed.clone();
@@ -510,32 +768,38 @@ impl Render for RollView {
             .bg(theme::c(theme::PAGE))
             .text_color(theme::c(theme::FG))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .child(toolbar)
-            .child(
+            .child(div().flex_1().min_h_0().flex().child(inspector).child(
                 div()
                     .flex_1()
-                    .min_h_0()
+                    .min_w_0()
+                    .h_full()
+                    .relative()
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
-                    .on_mouse_move(cx.listener(Self::mouse_move))
-                    .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
-                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
                     .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.scroll(ev, cx)))
                     .child(
                         canvas(
-                            move |b: Bounds<Pixels>, _, cx| {
+                            move |b: Bounds<Pixels>, window, cx| {
                                 let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
                                 let g = this.read(cx).geom(&data, w, h);
+                                let was = placed.borrow().1.grid_bottom();
                                 *placed.borrow_mut() = ((f32::from(b.origin.x), f32::from(b.origin.y)), g.clone());
+                                if (was - g.grid_bottom()).abs() > 0.5 { window.refresh(); } // the lanes' bar follows
                                 g
                             },
                             move |b, g, window, cx| {
-                                let f = Frame { geom: g, notes: shown.clone(), ghosts: ghosts.clone(), sel: sel.clone(), color, scale: scale.clone(), lane, bar, step, clip, boxed };
+                                let f = Frame { geom: g, notes: shown.clone(), ghosts: ghosts.clone(), sel: sel.clone(), color, scale: scale.clone(), lanes: lanes.clone(), cc: cc.clone(), bar, step, clip, boxed };
                                 paint::paint(&f, b, window, cx);
                             },
                         )
                         .size_full(),
-                    ),
-            )
+                    )
+                    .child(lane_bar),
+            ))
+            .children(menu)
             .into_any_element()
     }
 }
