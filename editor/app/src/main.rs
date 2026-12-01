@@ -746,6 +746,12 @@ fn main() -> anyhow::Result<()> {
     }
     #[cfg(feature = "native")]
     let native = (!no_app && !bench).then(|| native::start_engine(&app_data, check_only));
+    #[cfg(feature = "native")]
+    if native.is_some() && !check_only && spec == "synthetic:100x50" {
+        if let Some(p) = native::last_project() {
+            spec = p; // state restoration: the project that was open last
+        }
+    }
     if check_only {
         return check(&spec, &app_data, seconds.unwrap_or(1.0));
     }
@@ -767,7 +773,7 @@ fn main() -> anyhow::Result<()> {
     let data = Arc::new(data);
     let shared = Arc::new(Shared::default());
     if let (Some(o), false, false) = (opened, bench, no_app) {
-        start_app(o, data.clone(), shared.clone(), app_data);
+        start_app(o, data.clone(), shared.clone(), app_data.clone());
     } else {
         *shared.status.lock().unwrap() = if bench { String::new() } else { "No app: not connected".into() };
     }
@@ -786,9 +792,17 @@ fn main() -> anyhow::Result<()> {
             gpui::set_trace_enabled(true);
         }
         let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
+        #[allow(unused_mut)]
+        let mut window_bounds = WindowBounds::Windowed(bounds);
+        #[cfg(feature = "native")]
+        let places = native.is_some().then(|| app_data.clone());
+        #[cfg(feature = "native")]
+        if let Some(b) = places.as_deref().and_then(native::window_bounds) {
+            window_bounds = b; // where it was on this screen setup
+        }
         cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(window_bounds),
                 ..Default::default()
             },
             move |window, cx| {
@@ -834,6 +848,14 @@ fn main() -> anyhow::Result<()> {
                 });
                 let focus = timeline.read(cx).focus.clone();
                 window.focus(&focus, cx);
+                #[cfg(feature = "native")]
+                if let Some(dir) = places {
+                    // Keeps the window's place as it moves, resizes or goes full screen.
+                    timeline.update(cx, |_, cx| {
+                        cx.observe_window_bounds(window, move |_, w, _| native::save_window_bounds(&dir, w.window_bounds()))
+                            .detach()
+                    });
+                }
                 cx.new(|cx| Shell::new(timeline, doc, side, mix, cx))
             },
         )

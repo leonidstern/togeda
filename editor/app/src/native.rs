@@ -95,3 +95,58 @@ pub fn open_urls(native: &Native) -> impl FnMut(Vec<String>) + 'static {
         }
     }
 }
+
+/// State restoration (Apple's "reopen windows"): with no project named on the command line the window opens the
+/// last project the person had open, when it's still there.
+pub fn last_project() -> Option<String> {
+    mac::recent().into_iter().find(|p| p.exists()).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Where the window was, per screen setup (`mac::window_place_name`), kept in the editor's data folder.
+fn places_file(app_data: &Path) -> std::path::PathBuf {
+    app_data.join("window-places.json")
+}
+
+/// The window's last place on this screen setup: windowed, or full screen with the size it goes back to.
+pub fn window_bounds(app_data: &Path) -> Option<gpui::WindowBounds> {
+    use gpui::{Bounds, WindowBounds, point, px, size};
+    let all: serde_json::Value = serde_json::from_slice(&std::fs::read(places_file(app_data)).ok()?).ok()?;
+    let p = all.get(mac::window_place_name())?;
+    let n = |k: &str| p.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
+    let (w, h) = (n("w")?, n("h")?);
+    if w < 400.0 || h < 300.0 {
+        return None;
+    }
+    let b = Bounds { origin: point(px(n("x")?), px(n("y")?)), size: size(px(w), px(h)) };
+    Some(match p.get("state").and_then(|s| s.as_str()) {
+        Some("fullscreen") => WindowBounds::Fullscreen(b),
+        Some("maximized") => WindowBounds::Maximized(b),
+        _ => WindowBounds::Windowed(b),
+    })
+}
+
+/// Keeps the window's place as it moves or resizes (called from the window's bounds observer).
+pub fn save_window_bounds(app_data: &Path, bounds: gpui::WindowBounds) {
+    use gpui::WindowBounds;
+    let (state, b) = match bounds {
+        WindowBounds::Windowed(b) => ("windowed", b),
+        WindowBounds::Maximized(b) => ("maximized", b),
+        WindowBounds::Fullscreen(b) => ("fullscreen", b),
+    };
+    let file = places_file(app_data);
+    let mut all: serde_json::Value = std::fs::read(&file)
+        .ok()
+        .and_then(|d| serde_json::from_slice(&d).ok())
+        .filter(|v: &serde_json::Value| v.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    all[mac::window_place_name()] = serde_json::json!({
+        "state": state,
+        "x": f32::from(b.origin.x), "y": f32::from(b.origin.y),
+        "w": f32::from(b.size.width), "h": f32::from(b.size.height),
+    });
+    let _ = std::fs::create_dir_all(app_data);
+    let tmp = file.with_extension("json.tmp");
+    if std::fs::write(&tmp, all.to_string()).is_ok() {
+        let _ = std::fs::rename(tmp, file);
+    }
+}

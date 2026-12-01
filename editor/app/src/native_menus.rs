@@ -115,10 +115,25 @@ pub fn refresh(cx: &mut App) {
     let recent: Vec<PathBuf> = mac::recent().into_iter().take(10).collect();
     let editor = cx.global::<Menus>().editor.clone();
     cx.global_mut::<Menus>().recent = recent.clone();
-    let mut bar = vec![app_menu(), file_menu(&recent)];
-    if let Some(e) = editor {
-        bar.extend(e());
+    let mut file = file_menu(&recent);
+    let mut bar = vec![app_menu()];
+    let mut rest = Vec::new();
+    for m in editor.map(|e| e()).unwrap_or_default() {
+        match m.name.as_ref() {
+            // The editor's File items go under the shell's, after a line.
+            "File" => {
+                if !m.items.is_empty() {
+                    file.items.push(MenuItem::separator());
+                    file.items.extend(m.items);
+                }
+            }
+            // The shell owns these.
+            "Togeda" | "Window" | "Help" => {}
+            _ => rest.push(m),
+        }
     }
+    bar.push(file);
+    bar.extend(rest);
     bar.push(window_menu());
     bar.push(Menu { name: "Help".into(), items: vec![MenuItem::action("Togeda Help", TogedaHelp)], disabled: false });
     cx.set_menus(bar);
