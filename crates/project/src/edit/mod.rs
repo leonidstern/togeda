@@ -35,6 +35,7 @@ pub mod notes2;
 mod clipboard;
 pub mod fx;
 pub mod restore;
+pub mod presets;
 mod offers;
 
 use crate::read::{read_song, read_song_with, Dirty, Inputs, ReadCache};

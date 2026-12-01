@@ -12,6 +12,7 @@ pub mod clip_wave;
 pub mod devices;
 pub mod pin_card;
 pub mod export;
+pub mod presets;
 pub mod settings;
 pub mod side;
 pub mod state;

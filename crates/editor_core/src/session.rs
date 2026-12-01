@@ -225,6 +225,8 @@ pub struct Live {
     pub map: Mutex<project::tempo::TempoMap>,
     /// The plug-in chains the app runs and the links they play through (chains.rs).
     pub chains: Arc<Mutex<Chains>>,
+    /// Each running plug-in's parameters and load as the app reports them (the cards' knobs and CPU).
+    pub plug_params: Arc<Mutex<crate::plugparams::PlugParams>>,
     /// The project file's plug-in settings kept by hash (`plugins/<sha256>`).
     pub states: Mutex<Arc<BTreeMap<String, Vec<u8>>>>,
     chain_project: (String, String),
@@ -331,9 +333,12 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     let (mi2, rate2) = (midi.clone(), rate as f64);
     let (m2, e2, p2, a2, pl2) = (meters.clone(), errors.clone(), interface_pairs.clone(), audio.clone(), plugins.clone());
     let (c2, l2, cl2) = (chains.clone(), last.clone(), client.clone());
+    let plug_params = Arc::new(Mutex::new(crate::plugparams::PlugParams::default()));
+    let pp2 = plug_params.clone();
     tokio::spawn(async move {
         while let Ok(msg) = rx.recv().await {
             a2.lock().unwrap().take(&msg);
+            pp2.lock().unwrap().take(&msg);
             match msg {
                 ServerMsg::NativeState { peaks, .. } => *m2.lock().unwrap() = peaks,
                 // A controller played: kept where it was heard (the playhead less how long ago the app got it).
@@ -395,6 +400,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         media: Arc::new(media),
         handle: tokio::runtime::Handle::current(),
         chains,
+        plug_params,
         states: Mutex::new(states),
         chain_project: (op.id.clone(), op.song.name.clone()),
         last,

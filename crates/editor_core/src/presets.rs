@@ -1,0 +1,198 @@
+//! This person's rack and plug-in presets in the native editor (web arrange/presets.ts, web kept.ts). On the web they
+//! live in the account (api `presets`) and are kept offline; the native editor keeps them in one JSON file in the
+//! app's data folder (`presets.json`, next to `editor-prefs.json`), per person on this computer, never in a project.
+//! Loading one copies it into the project (`Editor::place_preset`), so collaborators hear it without the file.
+//! A preset's plug-in settings are named by hash (`sh`), as in the web's body: they load where the project holds that
+//! hash (the project the preset was saved from, or a copy of it).
+use project::edit::presets::{preset_of, PresetBody};
+use project::types::{FxSlot, Track};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+/// The five collections of the Save sheet, Live-style colored folders (web collections.ts, first is Favorites).
+pub const COLLECTIONS: [&str; 5] = ["Favorites", "Orange", "Yellow", "Green", "Blue"];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub id: String,
+    /// "rack" or "plugin".
+    pub kind: String,
+    pub name: String,
+    /// A plug-in preset's plug-in, as `plugin_key`.
+    pub plugin: Option<String>,
+    /// Name, vendor and format of each plug-in in it.
+    pub plugins: Vec<(String, String, String)>,
+    /// Bit per collection.
+    pub colors: i64,
+    pub updated_at: f64,
+    pub body: PresetBody,
+}
+
+/// One key for a plug-in in every format: maker and name, case and spacing aside (collections.ts pluginKey).
+pub fn plugin_key(vendor: &str, name: &str) -> String { format!("{}\t{}", vendor.trim().to_lowercase(), name.trim().to_lowercase()) }
+
+impl Entry {
+    pub fn is_rack(&self) -> bool { self.kind == "rack" }
+    fn to_json(&self) -> Value {
+        json!({ "id": self.id, "kind": self.kind, "name": self.name, "plugin": self.plugin, "colors": self.colors, "updatedAt": self.updated_at,
+                "plugins": self.plugins.iter().map(|(n, v, f)| json!({"name": n, "vendor": v, "format": f})).collect::<Vec<_>>(),
+                "body": serde_json::to_value(&self.body).unwrap_or(Value::Null) })
+    }
+    fn from_json(v: &Value) -> Option<Entry> {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        let body: PresetBody = serde_json::from_value(v.get("body")?.clone()).ok()?;
+        if body.slots.is_empty() { return None; }
+        Some(Entry {
+            id: s("id")?, kind: s("kind").filter(|k| k == "rack" || k == "plugin")?, name: s("name")?, plugin: s("plugin"),
+            plugins: v.get("plugins").and_then(Value::as_array).map(|a| a.iter().filter_map(|p| {
+                let g = |k: &str| p.get(k).and_then(Value::as_str).map(str::to_string);
+                Some((g("name")?, g("vendor")?, g("format")?))
+            }).collect()).unwrap_or_default(),
+            colors: v.get("colors").and_then(Value::as_i64).unwrap_or(0) & 31,
+            updated_at: v.get("updatedAt").and_then(Value::as_f64).unwrap_or(0.0),
+            body,
+        })
+    }
+    /// The `preset` a rack or slot keeps in the project (model.ts PresetRef): which preset it came from, and the
+    /// preset as loaded or last saved, for Changed and Back To.
+    pub fn pref(&self, by: &str) -> Value {
+        json!({ "id": self.id, "name": self.name, "by": by, "base": serde_json::to_value(&self.body).unwrap_or(Value::Null) })
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Store {
+    pub entries: Vec<Entry>,
+    path: Option<PathBuf>,
+}
+
+impl Store {
+    pub fn default_path() -> PathBuf { crate::session::default_data_dir().join("presets.json") }
+    /// The person's presets on this computer; a missing or broken file is an empty list.
+    pub fn load() -> Store { Store::at(Self::default_path()) }
+    pub fn at(path: PathBuf) -> Store {
+        let entries = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| v.get("presets").and_then(Value::as_array).map(|a| a.iter().filter_map(Entry::from_json).collect()))
+            .unwrap_or_default();
+        let mut s = Store { entries, path: Some(path) };
+        s.sort();
+        s
+    }
+    /// A store that is never written (tests, no data folder).
+    pub fn memory() -> Store { Store::default() }
+    fn sort(&mut self) { self.entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())); }
+    /// A failure (a read-only folder) only means it isn't remembered.
+    pub fn save(&self) {
+        let Some(p) = &self.path else { return };
+        if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
+        let v = json!({ "v": 1, "presets": self.entries.iter().map(Entry::to_json).collect::<Vec<_>>() });
+        // Written beside and renamed over, so a crash mid-write never empties the list.
+        if let Ok(b) = serde_json::to_vec_pretty(&v) {
+            let tmp = p.with_extension("json.tmp");
+            if std::fs::write(&tmp, b).is_ok() { let _ = std::fs::rename(&tmp, p); }
+        }
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Entry> { self.entries.iter().find(|e| e.id == id) }
+    pub fn racks(&self) -> Vec<&Entry> { self.entries.iter().filter(|e| e.is_rack()).collect() }
+    /// Plug-in presets for this plug-in in this format (settings don't load across formats).
+    pub fn for_plugin(&self, s: &FxSlot) -> Vec<&Entry> {
+        let k = plugin_key(&s.vendor, &s.name);
+        self.entries.iter().filter(|e| !e.is_rack() && e.plugin.as_deref() == Some(k.as_str()) && e.plugins.first().is_some_and(|p| p.2 == s.format)).collect()
+    }
+    /// The preset with this name among these kinds (a save over it replaces it).
+    pub fn named(&self, rack: bool, plugin: Option<&str>, name: &str) -> Option<&Entry> {
+        let n = name.trim().to_lowercase();
+        self.entries.iter().find(|e| e.is_rack() == rack && e.plugin.as_deref() == plugin && e.name.to_lowercase() == n)
+    }
+
+    /// Saves the rack (`rack:<id>`) or plug-in of `t` as a preset called `name` (a same-named one is replaced).
+    /// Returns it; None when the unit isn't there.
+    pub fn save_unit(&mut self, t: &Track, unit: &str, name: &str, colors: i64, id: String, now: f64) -> Option<Entry> {
+        let body = preset_of(t, unit)?;
+        let rack = unit.starts_with("rack:");
+        let name: String = name.trim().chars().take(64).collect();
+        if name.is_empty() { return None; }
+        let plugin = if rack { None } else { t.fx.iter().find(|s| s.key == unit).map(|s| plugin_key(&s.vendor, &s.name)) };
+        // Replaces a same-named one of the same plug-in and format only (settings don't load across formats).
+        let format = if rack { None } else { t.fx.iter().find(|s| s.key == unit).map(|s| s.format.clone()) };
+        let n = name.to_lowercase();
+        let id = self.entries.iter()
+            .find(|e| e.is_rack() == rack && e.plugin == plugin && e.name.to_lowercase() == n && format.as_ref().is_none_or(|f| e.plugins.first().is_some_and(|p| &p.2 == f)))
+            .map(|e| e.id.clone()).unwrap_or(id);
+        let e = Entry {
+            id: id.clone(), kind: if rack { "rack" } else { "plugin" }.into(), name, plugin,
+            plugins: body.slots.iter().map(|s| (s.name.clone(), s.vendor.clone(), s.format.clone())).collect(),
+            colors: colors & 31, updated_at: now, body,
+        };
+        self.entries.retain(|x| x.id != id);
+        self.entries.push(e.clone());
+        self.sort();
+        self.save();
+        Some(e)
+    }
+    pub fn rename(&mut self, id: &str, name: &str) -> bool {
+        let name: String = name.trim().chars().take(64).collect();
+        let Some(e) = self.entries.iter_mut().find(|e| e.id == id) else { return false };
+        if name.is_empty() { return false; }
+        e.name = name;
+        self.sort();
+        self.save();
+        true
+    }
+    pub fn delete(&mut self, id: &str) {
+        self.entries.retain(|e| e.id != id);
+        self.save();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use project::types::{FxRack, FxSlot};
+
+    fn track() -> Track {
+        let s = |k: &str, rack: Option<&str>, pos: f64| FxSlot { key: k.into(), plugin: format!("au:{k}"), name: k.to_uppercase(), vendor: "Apple".into(), format: "au".into(), rack: rack.map(str::to_string), pos, ..Default::default() };
+        let rack = FxRack { id: "r".into(), name: "Space".into(), show_macros: true, ..rack0() };
+        Track { id: "t".into(), fx: vec![s("a", None, 0.0), s("b", Some("r"), 1.0), s("c", Some("r"), 2.0)], racks: vec![rack], ..Default::default() }
+    }
+    fn rack0() -> FxRack {
+        FxRack { id: String::new(), name: String::new(), bypass: false, folded: false, show_macros: false, show_devices: true, macro_count: 0, macros: vec![], preset: None, extra: Default::default() }
+    }
+
+    #[test]
+    fn saves_replaces_by_name_and_reads_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("presets.json");
+        let mut s = Store::at(p.clone());
+        assert!(s.entries.is_empty());
+        let t = track();
+        let r = s.save_unit(&t, "rack:r", "Space Verb", 0b101, "p1".into(), 1.0).unwrap();
+        assert_eq!((r.kind.as_str(), r.plugins.len(), r.colors), ("rack", 2, 5));
+        let one = s.save_unit(&t, "a", "Clean", 0, "p2".into(), 2.0).unwrap();
+        assert_eq!(one.plugin.as_deref(), Some("apple\ta"));
+        // Same name: replaced, the id stays.
+        let again = s.save_unit(&t, "rack:r", " space verb ", 1, "p3".into(), 3.0).unwrap();
+        assert_eq!((again.id.as_str(), s.entries.len()), ("p1", 2));
+        let back = Store::at(p);
+        assert_eq!(back.entries.len(), 2);
+        assert_eq!(back.racks().len(), 1);
+        assert_eq!(back.for_plugin(&t.fx[0]).len(), 1);
+        assert_eq!(back.for_plugin(&t.fx[1]).len(), 0, "another plug-in's presets don't list");
+        assert_eq!(back.get("p1").unwrap().colors, 1);
+    }
+
+    #[test]
+    fn rename_delete_and_a_broken_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("presets.json");
+        std::fs::write(&p, "not json").unwrap();
+        let mut s = Store::at(p);
+        assert!(s.entries.is_empty());
+        s.save_unit(&track(), "a", "Clean", 0, "p1".into(), 1.0).unwrap();
+        assert!(s.rename("p1", "Dirty") && !s.rename("p1", "  ") && !s.rename("nope", "x"));
+        assert_eq!(s.get("p1").unwrap().name, "Dirty");
+        s.delete("p1");
+        assert!(s.entries.is_empty());
+    }
+}
