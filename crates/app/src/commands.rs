@@ -46,6 +46,8 @@ actions!(
         Export,
         /// File › Project Settings…: the Start Timecode and frame rate.
         ProjectSettings,
+        /// Togeda › Settings… (Cmd+,): the app's Settings (General, Plug-ins, MIDI, Places).
+        AppSettings,
         /// The info bar's Audio: the Audio menu (Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI), or closes it.
         ShowAudio,
     ]
@@ -164,7 +166,8 @@ pub fn bindings(set: KeySet, cx: &App) -> Vec<KeyBinding> {
 
 /// Once at start (after `kit::init`): binds this person's key set.
 pub fn init(cx: &mut App) {
-    let keys = bindings(KeySet::saved(), cx);
+    let mut keys = bindings(KeySet::saved(), cx);
+    keys.push(KeyBinding::new("cmd-,", AppSettings, None)); // the Mac's own key in every key set, not in the table
     cx.bind_keys(keys);
 }
 

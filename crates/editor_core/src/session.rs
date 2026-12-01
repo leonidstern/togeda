@@ -295,6 +295,8 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     // The plug-ins found and the MIDI controllers, for the Audio menu and Settings.
     let _ = client.send(&applink::msg::ClientMsg::Plugins);
     let _ = client.send(&applink::msg::ClientMsg::MidiOn);
+    let _ = client.send(&applink::msg::ClientMsg::Settings); // an older app doesn't answer: Settings shows less
+    let _ = client.send(&applink::msg::ClientMsg::Places);
     Ok(Live {
         client,
         rate,
@@ -381,6 +383,20 @@ impl Live {
     pub fn midi_set(&self, port: &str, input: bool, on: bool) {
         let _ = self.client.send(&applink::msg::ClientMsg::MidiSet { port: port.into(), dir: if input { "in" } else { "out" }.into(), on });
     }
+    /// Settings › Plug-ins: a format listed in the picker or not, plug-in windows in front or not.
+    pub fn set_format(&self, format: &str, on: bool) {
+        let _ = self.client.send(&applink::msg::ClientMsg::SetFormat { format: format.into(), on });
+        let _ = self.client.send(&applink::msg::ClientMsg::Plugins);
+    }
+    pub fn set_in_front(&self, on: bool) { let _ = self.client.send(&applink::msg::ClientMsg::SetInFront { on }); }
+    /// Settings › Places: the system's folder dialog (the app answers with the list), or a place taken off.
+    pub fn add_place(&self) { let _ = self.client.send(&applink::msg::ClientMsg::AddPlace); }
+    pub fn remove_place(&self, id: &str) {
+        let _ = self.client.send(&applink::msg::ClientMsg::RemovePlace { place: id.into() });
+        let _ = self.client.send(&applink::msg::ClientMsg::Places);
+    }
+    /// The app's version (its `hello`).
+    pub fn version(&self) -> String { self.client.hello().version.clone() }
     /// The Hardware Interface outboard gear plays through ("" automatic); the app answers with its state.
     pub fn hw_pick(&self, id: &str) {
         let _ = self.client.send(&applink::msg::ClientMsg::HwPick { id: id.into() });

@@ -353,6 +353,15 @@ pub enum ServerMsg {
         #[serde(default)]
         outs: Vec<MidiPort>,
     },
+    /// Settings › Plug-ins: the formats this computer hosts, those hidden from the picker, plug-in windows in front.
+    Settings {
+        #[serde(default)]
+        formats: Vec<String>,
+        #[serde(default)]
+        hidden: Vec<String>,
+        #[serde(default, rename = "inFront")]
+        in_front: bool,
+    },
     /// A kind (or a shape) this client doesn't type yet: the raw message.
     #[serde(skip)]
     Unknown(Value),
@@ -532,6 +541,19 @@ pub enum ClientMsg {
     /// A controller used (`dir` "in") or given feedback (`dir` "out"), or not.
     MidiSet { port: String, dir: String, on: bool },
 
+    // ---- Settings (Togeda › Settings…) ----
+    /// Asks for [`ServerMsg::Settings`].
+    Settings,
+    /// A plug-in format listed in the picker or not (answered by `settings`).
+    SetFormat { format: String, on: bool },
+    /// Plug-in windows kept in front of the editor (answered by `settings`).
+    SetInFront { on: bool },
+    /// Asks for [`ServerMsg::Places`].
+    Places,
+    /// The system's folder dialog; its folder becomes a place (answered by `places` with `added`).
+    AddPlace,
+    RemovePlace { place: String },
+
     // ---- exports the app makes (Bridge.cpp handleExport) ----
     /// The whole body as the editor builds it (editor_core export.rs `run_body`), with `req`: answered by
     /// `exportStarted {job}` (then `exportProgress` and `exportDone` by job) or at once by `exportDone`.
@@ -566,6 +588,10 @@ mod hw_tests {
         assert_eq!((ins[0].name.as_str(), ins[0].on, outs[0].error.as_deref()), ("Push 3", true, Some("busy")));
         assert_eq!(ClientMsg::MidiSet { port: "Push 3".into(), dir: "in".into(), on: false }.to_text(), r#"{"t":"midiSet","port":"Push 3","dir":"in","on":false}"#);
         assert_eq!(ClientMsg::HwPick { id: String::new() }.to_text(), r#"{"t":"hwPick","id":""}"#);
+        assert_eq!(ClientMsg::SetFormat { format: "VST3".into(), on: false }.to_text(), r#"{"t":"setFormat","format":"VST3","on":false}"#);
+        assert_eq!(ClientMsg::RemovePlace { place: "p1".into() }.to_text(), r#"{"t":"removePlace","place":"p1"}"#);
+        let m = ServerMsg::parse(r#"{"t":"settings","formats":["AU","VST3"],"hidden":["VST3"],"inFront":true}"#).unwrap();
+        assert_eq!(m, ServerMsg::Settings { formats: vec!["AU".into(), "VST3".into()], hidden: vec!["VST3".into()], in_front: true });
         assert_eq!(ClientMsg::MidiOn.to_text(), r#"{"t":"midiOn"}"#);
         let mut m = serde_json::Map::new();
         m.insert("req".into(), 4.into());

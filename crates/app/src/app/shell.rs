@@ -95,6 +95,26 @@ impl Shell {
         window.focus(&self.timeline.read(cx).focus.clone(), cx);
         cx.notify();
     }
+    /// Togeda › Settings… (Cmd+,): the app's Settings as a sheet, or closes it.
+    fn open_app_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::panels::app_settings::{AppSettings, AppSettingsEvent, System};
+        if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
+        let tl = self.timeline.clone();
+        let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
+        #[allow(unused_mut)]
+        let mut system = System::default();
+        #[cfg(all(feature = "native", target_os = "macos"))]
+        {
+            use macshell::mac;
+            system.login = mac::open_at_login().map(|on| (on, Rc::new(mac::set_open_at_login) as Rc<dyn Fn(bool) -> bool>));
+            system.check_updates = Some(Rc::new(|| { mac::check_for_updates(); }));
+        }
+        let v = cx.new(|cx| AppSettings::new(live, system, cx));
+        cx.subscribe_in(&v, window, |this, _, _: &AppSettingsEvent, window, cx| this.close_sheet(window, cx)).detach();
+        window.focus(&v.read(cx).focus_handle().clone(), cx);
+        self.sheet = Some(v.into());
+        cx.notify();
+    }
     /// File › Project Settings…
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
@@ -216,8 +236,10 @@ impl Render for Shell {
             return div().size_full().relative().flex().flex_col()
                 .key_context("Editor")
                 .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
+                .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
                 .child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone())
-                .children(floating);
+                .children(floating)
+                .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)));
         };
         // The timeline isn't drawn while the Session View shows: feed the mix its transport and meters from here.
         let main: gpui::AnyView = match (&self.session, self.in_session) {
@@ -244,6 +266,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Export, window, cx| this.open_export(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ProjectSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .relative()
             .flex()
             .flex_col()
