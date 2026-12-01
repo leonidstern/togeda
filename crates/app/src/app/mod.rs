@@ -120,6 +120,8 @@ pub struct Overlay {
     pub inserts: HashMap<String, Vec<crate::inserts::Line>>,
     /// Main's output level (left, right) on the fader's scale, for the meter in its header.
     pub main_meter: (f32, f32),
+    /// Main's Mono and Bypass checks, lit while on (mixer::Mix, for me only).
+    pub checks: (bool, bool),
     /// The picture's cut marks, in beats (yellow lines in the ruler).
     pub cuts: Vec<f64>,
     /// Selected time: start and end in beats, the rows it covers.

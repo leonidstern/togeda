@@ -141,7 +141,19 @@ timeline view's clips carry their fades in beats (`project::Clip::fades`); `draw
 puts the handles on the waveform's top corners for the selected clips and the one under the pointer; a handle is a
 hit zone (`Zone::FadeIn`/`FadeOut`) and its drag is `Plan::Fade`. D and G, Delete Fades and Clip Gain ±1 dB are
 commands (`commands.rs`), also in the clip menu's Fades and Clip Gain submenus. Not yet: the curve's diamond (bending
-a fade), crossfades between clips (F), the Fades… sheet.
+a fade), the Fades… sheet.
+
+The clip verbs of Pro Tools' Edit and Clip menus are `editor_core::clipverbs` (plans: Crossfade F and Remove Crossfade,
+Trim Clip ▸ to Selection / Start and End to the insert line / End to Next / Start to Previous, Normalize's gains,
+Reverse's mirrored place) with `timeline_verbs.rs` writing each as one named Undo step; Heal and Reverse's file switch
+are `project::edit::verbs`. Repeat…, Normalize… and Rename Clip… ask one value in a small floating panel (`Ask`);
+Normalize reads the file's levels and Reverse its samples through the app (`live.levels`, `live.pcm`, then `import`).
+Lock Clip is Pro Tools' Time Lock: `clipverbs::movable` keeps locked clips out of a move, nudge or trim (an
+Option-copy still works) and the status line says so; a locked or muted clip's name bar reads "Locked · Muted · Name".
+The menu bar follows the project (`commands::MenuState`, set by `Timeline::sync_menus`): Undo and Redo carry the step's
+name, Mute Clip, Lock Clip, Protect Track and the Timebase pair carry check marks, Make Inactive flips to Make Active,
+and Clip Color and Track Color are submenus of the twelve names. Not built: Close Gaps (Leo removed Remove Gaps and
+Quantize Clip Starts; Close Gaps stays with the other Time ▸ items), Spot, Trim by dragging past the window edge.
 
 ## Loop Playback
 
@@ -371,6 +383,20 @@ Three benches print one line per measure, so a change is timed before and after 
 
 `deny.toml` allows permissive licenses only and bans Zed's GPL crates (`ui`, `theme`, `settings`, `editor`, `rope`,
 `text`, ...) coming from the zed repository. Our own crates are `LicenseRef-Proprietary` with `publish = false`.
+
+## Toolbar, grid and navigation
+
+The toolbar is the web's (Leo 2026-10-28): name, **Snap** (lit grey) with the grid pop-up (Auto, Bar, 1/2 to 1/32 and their
+triplets) and **Nudge** (Grid, 1/16, 1/32, 1/64, 1, 10, 100 ms) on the left; Play, Stop, Record (1 px line icons,
+`kit/icon.rs`), Loop with its Start and Length, the typed Position, BPM and Signature in the middle; Comments, History,
+Share, Export as icons on the right (Import joins when File › Import has a command). Each display types in place on a
+click (Option+G for the position). Whole items drop off as the window narrows (`editor_core::toolbar`).
+Snap and the grid drive every edit that snaps (`Timeline::grid_step`: moves, trims, range, loop, sections); Shift still
+drags free; Snap off snaps to a tick. `Auto` is the zoom's grid (what the editor had before). The automation lanes' and
+the clip view's own snapping still follow the zoom. Keys: Option+1/2 narrower/wider grid, Option+3 triplets, Option+4
+Snap; `=` `-` zoom (round the playhead), Z / X / W (Zoom to Selection, Back, Fit Project), Cmd+Shift+F Follow Playback,
+`,` `.` one bar back or forward, Option+Return Go to End, Option+[ Play Selection. `editor_core::grid` and `nav` hold
+the logic. The View menu has Show Clip Launcher (no toolbar button).
 
 ## What is still web or Node
 

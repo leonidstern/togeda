@@ -3,6 +3,7 @@ use super::*;
 
 mod alternatives;
 mod lock;
+mod projects;
 mod trackcopy;
 
 /// The Mac's window buttons in the toolbar: their left edge, and the toolbar's left padding that keeps them clear
@@ -41,6 +42,8 @@ pub(super) struct Shell {
     roll: Option<Entity<RollView>>,
     /// Clip View: it takes the device chain's place while an audio clip is selected.
     clip_view: Option<Entity<crate::panels::clip::ClipPanel>>,
+    /// The Detail View's bar: Clip | Track, the clip's name, Mute, Zoom to Clip, Expand and Hide.
+    detail: Option<Entity<crate::panels::detail::DetailBar>>,
     /// The info bar along the window's bottom edge.
     info: Entity<crate::info::InfoBar>,
     /// The Audio menu while it is open (Audio in the info bar).
@@ -60,17 +63,34 @@ pub(super) struct Shell {
 impl Shell {
     pub(super) fn new(timeline: Entity<Timeline>, doc: Option<Entity<Doc>>, side: Option<Entity<SidePanel>>, mix: Entity<Mix>, cx: &mut Context<Self>) -> Self {
         let panels = doc.clone().zip(side).map(|(doc, side)| {
-            let lib = cx.new(|_| Library { projects: Library::scan_projects(&Library::projects_root()), ..Default::default() });
+            let lib = cx.new(|_| Library::with_projects());
             let browser = cx.new(|cx| BrowserPanel::new(doc.clone(), lib.clone(), cx));
             let tl = timeline.clone();
             let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
             let devices = cx.new(|cx| DevicePanel::new(doc, cx).with_mix(mix.clone()).with_library(lib.clone(), cx).with_live(live, cx));
             // Plug-ins in the browser: a double-click puts one on the selected track, as Add Plug-in does.
             let dv = devices.clone();
+            let tl2 = timeline.clone();
+            let this = cx.entity();
             cx.subscribe(&browser, move |_, _, ev: &crate::panels::browser::BrowserEvent, cx| {
-                if let crate::panels::browser::BrowserEvent::AddPlugin(id) = ev {
-                    let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
-                    if let Some(p) = p { dv.update(cx, |d, cx| { let _ = d.add(&p, cx); }); }
+                use crate::panels::browser::BrowserEvent as B;
+                match ev {
+                    B::AddPlugin(id) => {
+                        let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
+                        if let Some(p) = p { dv.update(cx, |d, cx| { let _ = d.add(&p, cx); }); }
+                    }
+                    // A file of Project Audio: on the selected track at the playhead, else a new track.
+                    B::AddFile(hash) => tl2.update(cx, |t, cx| t.add_project_file(hash, cx)),
+                    B::OpenPlace(_) => tl2.update(cx, |t, _| t.status("Browsing a Place's files isn't built yet: drag audio from the Finder onto a track.")),
+                    // Projects: the sheets and the window need `window`, which the active window has.
+                    B::OpenProject(_) | B::NewProject | B::RenameProject(_) | B::RevealProject(_) | B::TrashProjects(_) | B::DeleteProjects(_) => {
+                        let (ev, this) = (ev.clone(), this.clone());
+                        cx.defer(move |cx| {
+                            if let Some(w) = cx.windows().into_iter().next() {
+                                let _ = w.update(cx, move |_, window, cx| this.update(cx, |s, cx| s.projects_event(ev, window, cx)));
+                            }
+                        });
+                    }
                 }
             }).detach();
             (browser, devices, side)
@@ -83,6 +103,16 @@ impl Shell {
         if let Some(r) = &roll {
             let mut was = r.read(cx).expanded();
             cx.observe(r, move |_, r, cx| { let now = r.read(cx).expanded(); if now != was { was = now; cx.notify(); } }).detach();
+        }
+        let detail = doc.clone().map(|doc| cx.new(|cx| crate::panels::detail::DetailBar::new(doc, cx)));
+        if let Some(d) = &detail {
+            cx.subscribe(d, |this, _, ev: &crate::panels::detail::BarEvent, cx| match ev {
+                crate::panels::detail::BarEvent::Expand => this.expand_clip_view(cx),
+                crate::panels::detail::BarEvent::Zoom => this.zoom_to_clips(cx),
+                crate::panels::detail::BarEvent::Hide => this.toggle_detail(cx),
+                crate::panels::detail::BarEvent::Reverse => this.timeline.update(cx, |t, cx| { t.reverse_clips(cx); cx.notify() }),
+            }).detach();
+            cx.observe(d, |_, _, cx| cx.notify()).detach();
         }
         timeline.update(cx, |t, _| t.in_shell = true);
         // The toolbar's Comments and History pick the side panel's tab.
@@ -110,7 +140,36 @@ impl Shell {
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, info, audio: None, sheet: None, export_cancel: None, share_behind: None, opened: std::time::Instant::now(), loader_done: false }
+        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, opened: std::time::Instant::now(), loader_done: false }
+    }
+    /// Hide or show the Detail View (Option+D, the bar's Hide).
+    fn toggle_detail(&mut self, cx: &mut Context<Self>) {
+        if let Some(d) = &self.detail { d.update(cx, |d, cx| d.toggle_hidden(cx)); }
+        cx.notify();
+    }
+    /// The clip Detail View shows: the first selected MIDI clip, else the first audio one.
+    fn open_clip(&self, cx: &App) -> Option<String> {
+        let d = self.doc.as_ref()?.read(cx);
+        roll::first_midi_clip(&d.song, d.selected_clips.ids()).or_else(|| crate::panels::clip::first_audio_clip(&d.song, d.selected_clips.ids()))
+    }
+    /// Expand: the Clip View takes the tracks' room, and back; the strip shows the open clip's track.
+    fn expand_clip_view(&mut self, cx: &mut Context<Self>) {
+        let Some(r) = self.roll.clone() else { return };
+        r.update(cx, |r, cx| r.toggle_expanded(cx));
+        let track = self.open_clip(cx).and_then(|id| self.doc.as_ref().and_then(|d| d.read(cx).song.clips.iter().find(|c| c.id == id).map(|c| c.span.t.clone())));
+        if let Some(t) = track.filter(|_| r.read(cx).expanded()) { self.timeline.update(cx, |tl, cx| { tl.show_track(&t); cx.notify() }); }
+        cx.notify();
+    }
+    /// Zoom to Clip: the timeline shows the selected clips, with a little air each side.
+    fn zoom_to_clips(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.doc.as_ref() else { return };
+        let d = d.read(cx);
+        let ids = d.selected_clips.ids();
+        let spans: Vec<(f64, f64)> = d.song.clips.iter().filter(|c| ids.contains(&c.id)).map(|c| (c.span.s / project::PPQ, c.end_tick / project::PPQ)).collect();
+        if spans.is_empty() { return; }
+        let (s, e) = spans.iter().fold((f64::MAX, 0.0f64), |(s, e), &(a, b)| (s.min(a), e.max(b)));
+        let (s, e) = editor_core::detail::zoom_range(s, e);
+        self.timeline.update(cx, |t, cx| { t.zoom_beats(s, e); cx.notify() });
     }
     /// Audio in the info bar: the Audio menu over the bar's right end, or closes it.
     fn toggle_audio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -419,27 +478,40 @@ impl Render for Shell {
             }
             _ => self.timeline.clone().into(),
         };
-        // The detail area: the piano roll for a selected MIDI clip, else the selected track's device chain.
+        // The detail area under the tracks: its bar, then the piano roll for a MIDI clip, Clip View for an audio clip, or
+        // the selected track's device chain, as the bar's Clip | Track switch says.
         let clip = self.doc.as_ref().and_then(|d| roll::first_midi_clip(&d.read(cx).song, d.read(cx).selected_clips.ids()));
-        let roll = self.roll.clone().filter(|r| { r.update(cx, |r, cx| r.set_clip(clip.clone(), cx)); clip.is_some() });
-        // else Clip View for a selected audio clip.
-        let audio = if roll.is_some() { None } else { self.doc.as_ref().and_then(|d| crate::panels::clip::first_audio_clip(&d.read(cx).song, d.read(cx).selected_clips.ids())) };
-        let clip_view = self.clip_view.clone().filter(|v| { v.update(cx, |v, cx| v.set_clip(audio.clone(), cx)); audio.is_some() });
+        let audio = if clip.is_some() { None } else { self.doc.as_ref().and_then(|d| crate::panels::clip::first_audio_clip(&d.read(cx).song, d.read(cx).selected_clips.ids())) };
+        let open = clip.clone().or(audio.clone());
+        let expanded = self.roll.as_ref().is_some_and(|r| r.read(cx).expanded());
+        if let Some(b) = &self.detail { b.update(cx, |b, cx| b.set_context(open.clone(), expanded, cx)); }
+        let which = self.detail.as_ref().map_or(editor_core::detail::View::Track, |b| b.read(cx).view());
+        let show_clip = which == editor_core::detail::View::Clip;
+        let roll = self.roll.clone().filter(|r| { r.update(cx, |r, cx| r.set_clip(clip.clone(), cx)); clip.is_some() && show_clip });
+        let clip_view = self.clip_view.clone().filter(|v| { v.update(cx, |v, cx| v.set_clip(audio.clone(), cx)); audio.is_some() && show_clip });
+        let detail_hidden = self.detail.as_ref().is_some_and(|b| b.read(cx).hidden());
+        let detail_h = if expanded && show_clip && open.is_some() { (f32::from(window.viewport_size().height) - 280.).max(crate::panels::devices::HEIGHT) } else { crate::panels::devices::HEIGHT };
         div()
             .size_full()
             // The window's commands; the timeline answers Play, Undo and Redo itself while it has the keyboard.
             .key_context("Editor")
             .on_action(cx.listener(|this, _: &commands::ToggleSessionView, window, cx| this.toggle_session(window, cx)))
             .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| this.timeline.update(cx, |t, cx| { t.play_stop(cx); cx.notify() })))
+            .on_action(cx.listener(|this, _: &commands::NewReturnTrack, _, cx| this.timeline.update(cx, |t, cx| { t.new_return(cx); cx.notify() })))
+            .on_action(cx.listener(|this, _: &commands::MonoCheck, _, cx| this.mix.update(cx, |m, cx| m.toggle_mono(cx))))
+            .on_action(cx.listener(|this, _: &commands::BypassAll, _, cx| this.mix.update(cx, |m, cx| m.toggle_bypass(cx))))
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| this.timeline.update(cx, |t, cx| t.undo(false, cx))))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| this.timeline.update(cx, |t, cx| t.undo(true, cx))))
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Export, window, cx| this.open_export(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Share, window, cx| this.open_share(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ProjectSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ImportAudio, window, cx| this.open_import_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Alternatives, window, cx| this.open_alternatives(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowInFinder, _, cx| this.show_in_finder(cx)))
+            .on_action(cx.listener(|this, _: &commands::CloseWindow, window, cx| this.close_window(window, cx)))
             .on_action(cx.listener(|this, _: &commands::LockToThisMac, _, cx| this.lock_to_this_mac(true, cx)))
             .on_action(cx.listener(|this, _: &commands::UnlockFromThisMac, _, cx| this.lock_to_this_mac(false, cx)))
             .on_action(cx.listener(|this, _: &commands::CopyLinkForAgent, _, cx| this.copy_link_for_agent(cx)))
@@ -450,17 +522,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::DeleteAlternative, window, cx| this.delete_alternative(window, cx)))
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::MeasureLoudness, window, cx| this.measure_loudness(window, cx)))
-            .on_action(cx.listener(|this, _: &commands::ExpandClipView, _, cx| {
-                let Some(r) = this.roll.clone() else { return };
-                r.update(cx, |r, cx| r.toggle_expanded(cx));
-                // The strip left above shows the open clip's track (web main.tsx detail-expand).
-                let track = this.doc.as_ref().and_then(|d| {
-                    let d = d.read(cx);
-                    let id = roll::first_midi_clip(&d.song, d.selected_clips.ids())?;
-                    d.song.clips.iter().find(|c| c.id == id).map(|c| c.span.t.clone())
-                });
-                if let Some(t) = track.filter(|_| r.read(cx).expanded()) { this.timeline.update(cx, |tl, cx| { tl.show_track(&t); cx.notify() }); }
-            }))
+            .on_action(cx.listener(|this, _: &commands::ExpandClipView, _, cx| this.expand_clip_view(cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowDetailView, _, cx| this.toggle_detail(cx)))
+            .on_action(cx.listener(|this, _: &commands::ZoomToSelection, _, cx| this.zoom_to_clips(cx)))
             .relative()
             .flex()
             .flex_col()
@@ -496,15 +560,17 @@ impl Render for Shell {
                     .flex_col()
                     .children(self.doc.as_ref().and_then(|d| crate::panels::versions::banner(d, cx)))
                     .child(self.preview_guard(div().flex_1().min_h_0().relative().child(main), cx))
-                    .child(match (roll, clip_view) {
-                        // Expand (pick 72): the Clip View takes the tracks' room, leaving the web's 280 px for them.
-                        (Some(r), _) => {
-                            let h = if r.read(cx).expanded() { (f32::from(window.viewport_size().height) - 280.).max(crate::panels::devices::HEIGHT) } else { crate::panels::devices::HEIGHT };
-                            div().flex_none().h(px(h)).child(r)
-                        }
-                        (None, Some(v)) => div().flex_none().h(px(crate::panels::devices::HEIGHT)).child(v),
-                        (None, None) => div().flex_none().h(px(crate::panels::devices::HEIGHT)).child(devices.cached(kept())),
-                    }),
+                    .when(!detail_hidden, |d| d.child(
+                        div().flex_none().h(px(detail_h)).flex().flex_col()
+                            .children(self.detail.clone())
+                            .child(div().flex_1().min_h_0().child(match (roll, clip_view) {
+                                (Some(r), _) => r.into_any_element(),
+                                (None, Some(v)) => v.into_any_element(),
+                                (None, None) if show_clip => div().size_full().bg(theme::c(theme::PAGE)).flex().items_center().justify_center()
+                                    .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Select a clip to see its details.").into_any_element(),
+                                (None, None) => devices.cached(kept()).into_any_element(),
+                            })),
+                    )),
             )
             .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side.cached(kept()))))
             .child(self.info.clone())

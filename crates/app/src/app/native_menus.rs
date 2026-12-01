@@ -20,8 +20,10 @@ actions!(
         ShowAll,
         QuitApp,
         OpenProject,
-        /// File > New Project: the editor's (greyed until it handles it).
+        /// File > New Project (Cmd+N): an empty project in Music › Togeda, opened as File › Open… opens one.
         NewProject,
+        /// Window > Togeda (Cmd+0): brings the window forward, or opens the last project again after Close Window.
+        ShowTogeda,
         ClearRecent,
         Recent0,
         Recent1,
@@ -66,6 +68,8 @@ pub fn install(cx: &mut App, open: Open) {
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-q", QuitApp, None),
         KeyBinding::new("cmd-o", OpenProject, None),
+        KeyBinding::new("cmd-n", NewProject, None),
+        KeyBinding::new("cmd-0", ShowTogeda, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
     ]);
@@ -86,6 +90,8 @@ pub fn install(cx: &mut App, open: Open) {
             }
         });
     });
+    cx.on_action(|_: &NewProject, cx| new_project(cx));
+    cx.on_action(|_: &ShowTogeda, cx| show_togeda(cx));
     cx.on_action(|_: &ClearRecent, cx| {
         mac::clear_recent();
         refresh(cx);
@@ -104,6 +110,26 @@ pub fn install(cx: &mut App, open: Open) {
     mac::updates_start();
     // No `refresh` here: the editor's menus come right after (`set_editor_menus`) and build the bar once.
     cx.set_global(Menus { open, recent: Vec::new(), editor: None });
+}
+
+/// File › New Project: "Untitled" (" 2" and on) with one empty Audio 1 track in ~/Music/Togeda, opened like File › Open….
+pub fn new_project(cx: &mut App) {
+    match editor_core::projects::create(&crate::panels::state::Library::projects_root(), None) {
+        Ok(file) => {
+            mac::note_recent(&file);
+            if let Some(m) = cx.try_global::<Menus>() { (m.open.clone())(file); }
+        }
+        Err(e) => mac::confirm("Couldn’t make a new project.", &e.to_string(), "OK", "Cancel", |_| {}),
+    }
+}
+
+/// Window › Togeda, and a click on the Dock icon: the window forward, or, after Close Window, the last project again.
+pub fn show_togeda(cx: &mut App) {
+    if cx.windows().is_empty() {
+        return super::native::reopen_closed(cx);
+    }
+    cx.activate(true);
+    with_window(cx, |w| w.activate_window());
 }
 
 /// The editor's menus (Edit, Clip, Track, View, Transport...), placed between File and Window.
@@ -202,6 +228,8 @@ fn window_menu() -> Menu {
             MenuItem::action("Enter Full Screen", ToggleFullScreen),
             MenuItem::separator(),
             MenuItem::action("Bring All to Front", BringAllToFront),
+            MenuItem::separator(),
+            MenuItem::action("Togeda", ShowTogeda),
         ],
         disabled: false,
     }

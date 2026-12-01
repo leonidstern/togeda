@@ -96,6 +96,7 @@ pub fn run() -> anyhow::Result<()> {
     #[cfg(feature = "native")]
     if let Some(n) = &native {
         app.on_open_urls(native::open_urls(n));
+        app.on_reopen(|cx| native_menus::show_togeda(cx));
     }
     app.run(move |cx: &mut App| {
         #[cfg(feature = "native")]
@@ -155,7 +156,8 @@ pub fn run() -> anyhow::Result<()> {
                                     cx.notify();
                                 }
                                 DocEvent::OpenPin(id) => this.open_pin(id, cx),
-                                DocEvent::Selected(_) | DocEvent::ClipsSelected | DocEvent::Compose => {}
+                                DocEvent::Selected(_) | DocEvent::ClipsSelected => this.sync_menus(cx),
+                                DocEvent::Compose => {}
                             })
                         })
                         .collect();
@@ -185,6 +187,7 @@ pub fn run() -> anyhow::Result<()> {
                         patch: Default::default(),
                         knob: None,
                         launcher_on: crate::prefs::get_bool("launcher").unwrap_or(false),
+                        tb: Default::default(),
                         picture: None,
                         picture_on: false,
                         picture_path: None,
@@ -205,10 +208,12 @@ pub fn run() -> anyhow::Result<()> {
                         strip: None,
                         quant: None,
                         process: None,
+                        ask: None,
                         float: Default::default(),
                         pins: vec![],
                         pin_open: None,
                         crowd: Default::default(),
+                        pointer: None,
                         clipboard: Default::default(),
                         play_from: None,
                         ctx_menu: None,

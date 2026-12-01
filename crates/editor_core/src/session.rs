@@ -251,7 +251,7 @@ fn map_at(song: &Song, rate: u32) -> project::tempo::TempoMap {
 
 /// The input with the links that play now (Main's as its own record), built and handed to the app.
 fn send_linked(client: &Client, chains: &Chains, mut input: snapshot::SnapshotInput) -> Result<usize> {
-    let live = chains.live_links();
+    let live = if chains.bypass { Default::default() } else { chains.live_links() };
     input.links = live.iter().filter(|(t, _)| Some(*t) != chains.main.as_ref()).map(|(t, k)| (t.clone(), *k as i32)).collect();
     input.main_link = chains.main.as_ref().map(|m| live.get(m).map_or(-1, |k| *k as i32));
     let built = snapshot::build(&input);
@@ -586,6 +586,16 @@ impl Live {
         let l = *self.looped.lock().unwrap();
         if l.has() { self.send_loop(l)?; } // its frames follow a tempo change
         Ok(n)
+    }
+    /// Mono (bridge `nativeMono`): the engine folds Main to mono; only this person hears it.
+    pub fn set_mono(&self, on: bool) -> Result<()> { self.client.send(&applink::msg::ClientMsg::NativeMono { on })?; Ok(()) }
+    /// Bypass All Plug-ins (main.tsx `linkFor`): the snapshot goes out again with no plug-in links, or with them.
+    pub fn set_bypass(&self, on: bool) -> Result<()> {
+        let mut chains = self.chains.lock().unwrap();
+        if chains.bypass == on { return Ok(()); }
+        chains.bypass = on;
+        if let Some(input) = self.last.lock().unwrap().clone() { send_linked(&self.client, &chains, input)?; }
+        Ok(())
     }
     /// Loop Playback (bridge `nativeLoop`): the engine loops `l` while it is on; kept for later snapshots.
     pub fn set_loop(&self, l: crate::looping::Loop) -> Result<()> {

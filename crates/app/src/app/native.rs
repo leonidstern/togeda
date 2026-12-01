@@ -31,6 +31,8 @@ enum Req {
     SignInBack(String),
     /// Quit was chosen: the save question, then what's still running.
     Quit,
+    /// File › Close Window: the save question, then the window closes and Togeda keeps running.
+    CloseWindow,
     /// The save question's answer, and what was waiting on it.
     Saved(mac::SaveAnswer, Then),
 }
@@ -38,6 +40,26 @@ enum Req {
 enum Then {
     Quit,
     Open(PathBuf),
+    CloseWindow,
+}
+
+/// How the menus reach the app's thread.
+struct Sender(Tx);
+impl Global for Sender {}
+
+/// File › Close Window (Cmd+W while the window has no tabs): the save question, then the window goes; the app keeps
+/// running, and Window › Togeda (Cmd+0) or a click on the Dock icon opens the last project again.
+pub fn close_window(cx: &mut App) {
+    if let Some(s) = cx.try_global::<Sender>() { let _ = s.0.send(Req::CloseWindow); }
+}
+
+/// Window › Togeda with no window: the last project opens again (the engine's port is free once this process has
+/// ended, so Togeda starts again as File › Open does).
+pub fn reopen_closed(cx: &mut App) {
+    let Some(p) = cx.try_global::<OpenProject>().and_then(|o| o.path.clone()).or_else(|| last_project().map(PathBuf::from)) else { return };
+    ANSWERED.store(true, Ordering::Relaxed);
+    reopen_on(&p);
+    cx.quit();
 }
 
 /// The open project, for the save question and Open: the window sets it (`set_open`).
@@ -173,6 +195,7 @@ pub fn in_app(native: &Native, cx: &mut App) {
     }
     // The menu bar, Dock menu and Apple's standard keys (native_menus.rs); a project opened from them opens as a
     // Finder file does.
+    cx.set_global(Sender(native.tx.clone()));
     let tx = native.tx.clone();
     super::native_menus::install(
         cx,
@@ -207,10 +230,17 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
             }
         }
         Req::Open(path) => {
+            // With the window closed there is nothing to ask about: Togeda starts again on it.
+            if cx.windows().is_empty() {
+                return finish(Then::Open(path), engine, cx);
+            }
             if is_open(&path, cx) {
                 return; // already the window's project
             }
             close_then(Then::Open(path), tx, engine, cx);
+        }
+        Req::CloseWindow => {
+            if !cx.windows().is_empty() { close_then(Then::CloseWindow, tx, engine, cx); }
         }
         // Only the engine holds the verifier the code needs (SignIn.h); the window's connection hands the link on.
         Req::SignInBack(url) => {
@@ -294,6 +324,13 @@ fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &m
                 }
                 mac::reply_quit(go)
             });
+        }
+        // The window goes; the project stays the one Window › Togeda opens again.
+        Then::CloseWindow => {
+            let path = cx.try_global::<OpenProject>().and_then(|o| o.path.clone());
+            set_open(path, None, cx);
+            for w in cx.windows() { let _ = w.update(cx, |_, window, _| window.remove_window()); }
+            super::native_menus::refresh(cx);
         }
         // One project a window for now: Togeda opens again on the other one once this one has closed (as Logic
         // closes a project to open another).
