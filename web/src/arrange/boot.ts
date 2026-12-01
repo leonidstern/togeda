@@ -9,10 +9,13 @@
 // The page's styles come with this file, so #boot has its look before the app arrives.
 import "../theme.css";
 import { runLoader } from "./ui/loaderMotion";
+import { listensHere } from "../listen/decide";
 
 const svg = document.querySelector<SVGSVGElement>("#boot svg");
 const stop = svg ? runLoader(svg) : () => {};
-import("./main").catch(async (e: unknown) => {
+// A browser opens the listen view (../listen/main.tsx, its own small graph); the Togeda window, a version's preview and
+// a dev user on the local stack open the editor (./main.tsx). Decided here, before either is imported.
+const failed = async (e: unknown) => {
   // The app didn't load or couldn't open the project. Open an empty project instead (Leo 2026-11-28, "open
   // empty project if something like this ever happens"): a new one only on this computer, so work can go on and
   // the project that failed waits in Projects. Only once: if the empty one fails too, say so instead of loading
@@ -36,4 +39,12 @@ import("./main").catch(async (e: unknown) => {
   stop();
   const text = document.querySelector("#boot span");
   if (text) text.textContent = "Couldn't open the project. Reload the page to try again.";
-});
+};
+if (listensHere()) {
+  import("../listen/main").catch((e: unknown) => {
+    console.error(e);
+    stop();
+    const text = document.querySelector("#boot span");
+    if (text) text.textContent = "Couldn't open the project. Reload the page to try again.";
+  });
+} else import("./main").catch(failed);

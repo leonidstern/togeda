@@ -2,7 +2,6 @@
 //! Audio Files under its own name and named by its SHA-256, as the app names it. With the app connected it hashes,
 //! decodes and makes peaks (`Live::import`); without it only WAV files are read here (their length from the header).
 use anyhow::{anyhow, Result};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 /// A file ready to place: its hash, frames at the song's rate, and a name (no extension, 64 characters at most).
@@ -18,7 +17,7 @@ pub fn name_of(p: &Path) -> String {
     p.file_stem().map(|s| s.to_string_lossy().chars().take(64).collect()).unwrap_or_else(|| "Audio".into())
 }
 
-pub fn sha256(bytes: &[u8]) -> String { hex::encode(Sha256::digest(bytes)) }
+pub fn sha256(bytes: &[u8]) -> String { project::audio::sha256_hex(bytes) }
 
 /// Copies `bytes` into `<folder>/Audio Files/` under the file's name, or "<name> 2" when another file has it; a
 /// file with the same bytes already there is used as it is. Returns the kept path.
@@ -39,25 +38,7 @@ pub fn keep(folder: &Path, from: &Path, bytes: &[u8]) -> Result<PathBuf> {
 }
 
 /// A WAV file's (frames, rate) from its header: the data chunk's size over the block size.
-pub fn wav_frames(b: &[u8]) -> Option<(f64, f64)> {
-    if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" { return None; }
-    let (mut at, mut rate, mut block) = (12usize, 0u32, 0u16);
-    while at + 8 <= b.len() {
-        let id = &b[at..at + 4];
-        let size = u32::from_le_bytes(b[at + 4..at + 8].try_into().ok()?) as usize;
-        let body = at + 8;
-        if id == b"fmt " && body + 14 <= b.len() {
-            rate = u32::from_le_bytes(b[body + 4..body + 8].try_into().ok()?);
-            block = u16::from_le_bytes(b[body + 12..body + 14].try_into().ok()?);
-        } else if id == b"data" {
-            if rate == 0 || block == 0 { return None; }
-            let n = size.min(b.len() - body) / block as usize;
-            return Some((n as f64, rate as f64));
-        }
-        at = body + size + (size & 1);
-    }
-    None
-}
+pub fn wav_frames(b: &[u8]) -> Option<(f64, f64)> { project::audio::wav_info(b, false) }
 
 /// Without the app: a WAV file read here. Anything else needs the app to decode it.
 pub fn local(path: &Path, bytes: &[u8], song_rate: f64) -> Result<Sound> {

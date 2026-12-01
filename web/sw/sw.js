@@ -5,8 +5,7 @@
 // Everything a page loads has a unique URL per build (hashed /assets/*), so
 // those are served from the cache and never revalidated. Pages (HTML) go to the network first, so a deploy shows
 // up on the next open, and come from the cache when offline. Cached
-// responses keep their COOP/COEP headers, so pages stay cross-origin
-// isolated.
+// responses keep their headers.
 
 const VERSION = "__VERSION__";
 const FILES = __FILES__;

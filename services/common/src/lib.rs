@@ -19,11 +19,9 @@ pub const VERSION: &str = match option_env!("GIT_SHA") {
     None => "dev",
 };
 
-/// What the web page and these services must agree on. Bump it (and
-/// `PROTOCOL` in web/src/update.ts) when a change means an open page can no
-/// longer work with the new services: the relay and the api then turn older
-/// pages away, and those show "Reload to keep working".
-pub const PROTOCOL: u32 = 6;
+/// What the web page and these services must agree on: defined once in
+/// `crates/wire` (and `web/src/protocol.ts`; bump both together).
+pub use togeda_wire::PROTOCOL;
 
 /// True when a page sent `v` (missing: a page from before PROTOCOL existed,
 /// which is protocol 1) and it is older than these services.

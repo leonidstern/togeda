@@ -1,6 +1,5 @@
 #include "WebUpdate.h"
 
-#include <mbedtls/sha256.h>
 #include <nlohmann/json.hpp>
 
 #include <cctype>
@@ -72,18 +71,6 @@ std::string urlPath(const std::string& p) {
 }
 
 }  // namespace
-
-std::string sha256Hex(const std::string& data) {
-    unsigned char h[32];
-    mbedtls_sha256(reinterpret_cast<const unsigned char*>(data.data()), data.size(), h, 0);
-    static const char* hex = "0123456789abcdef";
-    std::string s;
-    for (const unsigned char c : h) {
-        s += hex[c >> 4];
-        s += hex[c & 15];
-    }
-    return s;
-}
 
 WebUpdater::WebUpdater(fs::path bundled, fs::path store, std::string source, HttpGet get,
                        std::function<void(std::function<void()>)> postMain)
