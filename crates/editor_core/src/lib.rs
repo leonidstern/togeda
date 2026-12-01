@@ -17,6 +17,7 @@ pub mod import;
 pub mod lock;
 pub mod prefs;
 pub mod ranges;
+pub mod ruler;
 pub mod record;
 pub mod rows;
 pub mod samples;
