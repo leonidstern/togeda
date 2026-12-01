@@ -1034,13 +1034,17 @@ void shotsFrames(const Built& b, const CutPlan& p, const std::vector<double>& ts
         if (r && [r canAddOutput:ro]) {
             [r addOutput:ro];
             if ([r startReading]) {
-                static CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                // The reader's frames are video (Rec. 709 unless they say otherwise): read as such, so a still looks
+                // as the image generator's (and a player's) do. Taken as sRGB they came out about 7% darker.
+                static CGColorSpaceRef rec709 = CGColorSpaceCreateWithName(kCGColorSpaceITUR_709);
                 CIImage* have = nil;
                 CMSampleBufferRef next = [ro copyNextSampleBuffer];
                 for (size_t i : order) {
                     while (next && CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(next)) <= ts[i] + fd / 2) {
-                        if (CVPixelBufferRef px = CMSampleBufferGetImageBuffer(next))
-                            have = [CIImage imageWithCVPixelBuffer:px options:@{kCIImageColorSpace : (__bridge id)srgb}];
+                        if (CVPixelBufferRef px = CMSampleBufferGetImageBuffer(next)) {
+                            CGColorSpaceRef tagged = CVImageBufferGetColorSpace(px);
+                            have = [CIImage imageWithCVPixelBuffer:px options:@{kCIImageColorSpace : (__bridge id)(tagged ? tagged : rec709)}];
+                        }
                         CFRelease(next);
                         next = [ro copyNextSampleBuffer];
                     }
@@ -1899,6 +1903,10 @@ void* CutLive::frame(double t, bool playing, int w, int h, bool ycc) {
     @autoreleasepool {
         d.follow(t, playing);
     }
+    // A plain picture with nothing on it, already the size asked for: the decoded frame itself, no copy.
+    if (d.plan.layers.empty() && !ycc && d.shots && int(CVPixelBufferGetWidth(d.shots)) == W && int(CVPixelBufferGetHeight(d.shots)) == H &&
+        CVPixelBufferGetPixelFormatType(d.shots) == kCVPixelFormatType_32BGRA)
+        return CVPixelBufferRetain(d.shots);
     if (!cpu) return d.drawGpu(t, d.pool);
     CVPixelBufferRef bgra = d.draw(t, d.bgraPool);
     if (!ycc || !bgra) return bgra;
