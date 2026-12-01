@@ -202,13 +202,25 @@ pub type Points = Vec<(f64, f64)>;
 /// old file is at hi - f in the new one. (new offset, mirrored gain points, mirrored warp markers (frame, beat)).
 pub fn reversed_place(c: &Clip, lo: f64, hi: f64) -> (f64, Points, Points) {
     let at = |f: f64| hi - f;
-    let mut gp: Vec<(f64, f64)> = c.gp.iter().filter(|(f, _)| *f >= lo && *f <= hi).map(|(f, db)| (at(*f), *db)).collect();
+    // The line's value at both edges stays (points outside [lo, hi] go with the cut-off audio).
+    let mut gp: Vec<(f64, f64)> = c.gp.iter().filter(|(f, _)| *f > lo && *f < hi).map(|(f, db)| (at(*f), *db)).collect();
+    if !c.gp.is_empty() { gp.push((at(lo), gain_at(&c.gp, lo))); gp.push((at(hi), gain_at(&c.gp, hi))); }
     gp.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
     let inside: Vec<_> = c.wm.iter().filter(|w| w.f >= lo && w.f <= hi).collect();
     let k = match (inside.first(), inside.last()) { (Some(a), Some(b)) => a.b + b.b, _ => 0.0 };
     let mut wm: Vec<(f64, f64)> = inside.iter().map(|w| (at(w.f), k - w.b)).collect();
     wm.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
     (at(c.span.o + c.span.n), gp, wm)
+}
+/// A gain line's dB at source frame `f`: straight between points, held before the first and after the last.
+fn gain_at(gp: &[(f64, f64)], f: f64) -> f64 {
+    let mut pts = gp.to_vec();
+    pts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    match pts.iter().position(|p| p.0 >= f) {
+        None => pts.last().map_or(0.0, |p| p.1),
+        Some(0) => pts[0].1,
+        Some(i) => { let (a, b) = (pts[i - 1], pts[i]); if b.0 == a.0 { b.1 } else { a.1 + (b.1 - a.1) * (f - a.0) / (b.0 - a.0) } }
+    }
 }
 /// The handles Reverse keeps either side of the clip's audio (2 s at 48 kHz) so it can still be trimmed.
 pub const HANDLE: f64 = 96_000.0;

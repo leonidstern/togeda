@@ -23,7 +23,8 @@ impl Shell {
 
     fn is_open(&self, f: &Path, cx: &App) -> bool {
         let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        self.open_file(cx).is_some_and(|o| canon(&o) == canon(f))
+        // The project's own file, or anything inside its folder (an open alternative lives in <Main>/Alternatives/).
+        self.open_file(cx).is_some_and(|o| { let o = canon(&o); o == canon(f) || f.parent().is_some_and(|dir| o.starts_with(canon(dir))) })
     }
 
     pub(super) fn projects_event(&mut self, ev: BrowserEvent, window: &mut Window, cx: &mut Context<Self>) {

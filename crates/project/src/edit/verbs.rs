@@ -20,6 +20,7 @@ impl Editor {
                 let end = a.span.s + length_ticks(&song, &a);
                 let same_warp = format!("{:?}", a.warp) == format!("{:?}", b.warp) && a.wb == b.wb;
                 let fits = b.span.t == a.span.t && b.lane == a.lane && b.blob == a.blob && b.ch == a.ch && b.gain_db == a.gain_db
+                    && b.mute == a.mute && !a.midi && !b.midi
                     && same_warp
                     && (b.span.s - end).abs() <= 1.0 && (b.span.o - (a.span.o + a.span.n)).abs() <= 1.0;
                 if !fits { break; }

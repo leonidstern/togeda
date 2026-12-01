@@ -156,7 +156,9 @@ impl Timeline {
             Some(e) => format!("{} to {}", at(s), at(e)),
             None => at(s),
         };
-        let has_clip = !self.clipboard.is_empty();
+        // Paste takes clips copied here, or audio files copied in the Finder.
+        let finder = cx.read_from_clipboard().is_some_and(|c| c.entries().iter().any(|e| matches!(e, gpui::ClipboardEntry::ExternalPaths(_))));
+        let has_clip = !self.clipboard.is_empty() || finder;
         let here = |tick: f64| -> Vec<MenuItem> {
             let n = song.markers.len();
             vec![
