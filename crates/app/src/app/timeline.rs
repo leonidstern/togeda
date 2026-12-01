@@ -1189,7 +1189,7 @@ impl Render for Timeline {
                     )
                     // Right: the status, Picture, Clip Launcher, then Comments, History and Export.
                     .child(
-                        div().flex_1().min_w_0().flex().items_center().justify_end().gap(theme::sp(4.))
+                        div().flex_none().flex().items_center().justify_end().gap(theme::sp(4.))
                             .child(div().flex_1().when(show_status, |d| d.whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(status)))
                     .when(self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()), |d| d.child(
                         div().id("picture").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
