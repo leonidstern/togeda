@@ -86,7 +86,7 @@ pub struct Data {
 /// What the painter adds over the project: the selection and where a drag would drop.
 #[derive(Default, Clone)]
 pub struct Overlay {
-    pub sel: HashSet<String>,
+    pub sel: Arc<HashSet<String>>,
     /// (track row, start, length) in beats.
     pub ghosts: Vec<(usize, f64, f64)>,
     /// Each track's volume (dB) and pan as this person hears them now (a held knob included), for the header knobs.
@@ -177,7 +177,7 @@ struct Timeline {
     autoplay: bool,
     /// The project being edited (None for a made-up one), shared with the panels; its selection and the drag in progress.
     doc: Option<Entity<Doc>>,
-    sel: Vec<String>,
+    sel: edit::Selection,
     drag: Option<Drag>,
     /// Where the canvas was last painted (x, y, width, height in window px): the panels around it move it.
     area: Rc<Cell<(f32, f32, f32, f32)>>,
@@ -428,6 +428,13 @@ impl Timeline {
     fn live(&self) -> Option<Arc<Live>> {
         self.shared.live.lock().unwrap().clone()
     }
+    /// The selection changed here: the shared doc gets it, so every panel reads the same one.
+    fn share_sel(&self, cx: &mut Context<Self>) {
+        if let Some(doc) = self.doc.clone() {
+            let sel = self.sel.clone();
+            doc.update(cx, |d, cx| d.select_clips(sel, cx));
+        }
+    }
     /// Space: play from where the playhead stands, or stop where it is.
     fn toggle_play(&mut self) {
         let Some(l) = self.live() else { return };
@@ -480,7 +487,8 @@ impl Timeline {
             (d.edit.timeline(), d.song.clone(), d.last_step.clone().unwrap_or_else(|| "Edit".into()), saved, hsong, htl)
         });
         let have: HashSet<&str> = tl.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.as_str())).collect();
-        self.sel.retain(|id| have.contains(id.as_str()));
+        self.sel.keep(|id| have.contains(id));
+        self.share_sel(cx);
         let mut note = String::new();
         if let Some(l) = self.shared.live.lock().unwrap().clone() {
             let patch = self.patch.clone();
@@ -574,7 +582,7 @@ impl Timeline {
     }
     fn split_at_playhead(&mut self, cx: &mut Context<Self>) {
         let at = if self.want_playing { self.view.playhead } else { self.stopped_at };
-        let sel = self.sel.clone();
+        let sel = self.sel.ids().to_vec();
         if let Some(r) = self.edit("Split", cx, |d| d.split(&sel, at)) {
             if r.is_empty() {
                 *self.shared.status.lock().unwrap() = "Split: no clip under the playhead".into();
@@ -582,7 +590,8 @@ impl Timeline {
         }
     }
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
-        let sel = std::mem::take(&mut self.sel);
+        let sel = self.sel.take();
+        self.share_sel(cx);
         self.edit("Delete", cx, |d| d.delete(&sel));
     }
     /// Scrolls so `beat` shows near the left edge (a section or comment picked in a panel).
@@ -601,24 +610,24 @@ impl Timeline {
         let Some(h) = hit else {
             if !shift {
                 self.sel.clear();
+                self.share_sel(cx);
             }
             return;
         };
         if shift {
-            if let Some(p) = self.sel.iter().position(|i| *i == h.id) {
-                self.sel.remove(p);
-                return;
-            }
-            self.sel.push(h.id.clone());
+            let on = self.sel.toggle(&h.id);
+            self.share_sel(cx);
+            if !on { return; }
         } else if !self.sel.contains(&h.id) {
-            self.sel = vec![h.id.clone()];
+            self.sel.replace(vec![h.id.clone()]);
+            self.share_sel(cx);
         }
         if let Some(doc) = self.doc.clone() {
             let track = self.data.project.tracks[h.track].id.clone();
             doc.update(cx, |d, cx| d.select_track(Some(track), cx));
         }
         let c = &self.data.project.tracks[h.track].clips[h.clip];
-        let ids = if matches!(h.zone, Zone::Name) { self.sel.clone() } else { vec![h.id.clone()] };
+        let ids = if matches!(h.zone, Zone::Name) { self.sel.ids().to_vec() } else { vec![h.id.clone()] };
         self.drag = Some(Drag { grab_start: c.start_beats, grab_len: c.len_beats, hit: h, start: (x, y), cur: (x, y), copy: alt, snap, moved: false, ids });
     }
     fn mouse_move(&mut self, x: f32, y: f32, alt: bool, snap: bool) {
@@ -640,7 +649,8 @@ impl Timeline {
                 let name = if d.copy { "Copy" } else { "Move" };
                 if let Some(r) = self.edit(name, cx, |e| e.move_clips(&d.ids, dbeats, dtracks, d.copy)) {
                     if d.copy {
-                        self.sel = r;
+                        self.sel.replace(r);
+                        self.share_sel(cx);
                     }
                 }
             }
@@ -650,7 +660,7 @@ impl Timeline {
         }
     }
     fn overlay(&self, cx: &App) -> Overlay {
-        let mut ov = Overlay { sel: self.sel.iter().cloned().collect(), ..Default::default() };
+        let mut ov = Overlay { sel: self.sel.set(), ..Default::default() };
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
@@ -1062,7 +1072,7 @@ impl Render for Shell {
             _ => self.timeline.clone().into(),
         };
         // The detail area: the piano roll for a selected MIDI clip, else the selected track's device chain.
-        let clip = self.doc.as_ref().and_then(|d| roll::first_midi_clip(&d.read(cx).song, &self.timeline.read(cx).sel));
+        let clip = self.doc.as_ref().and_then(|d| roll::first_midi_clip(&d.read(cx).song, d.read(cx).selected_clips.ids()));
         let roll = self.roll.clone().filter(|r| { r.update(cx, |r, cx| r.set_clip(clip.clone(), cx)); clip.is_some() });
         div()
             .size_full()
@@ -1343,7 +1353,7 @@ fn main() -> anyhow::Result<()> {
                                     this.show(tick / project::PPQ);
                                     cx.notify();
                                 }
-                                DocEvent::Selected(_) => {}
+                                DocEvent::Selected(_) | DocEvent::ClipsSelected => {}
                             })
                         })
                         .collect();
@@ -1358,7 +1368,7 @@ fn main() -> anyhow::Result<()> {
                         want_playing: false,
                         autoplay,
                         doc: doc.clone(),
-                        sel: vec![],
+                        sel: Default::default(),
                         drag: None,
                         data,
                         area: Rc::new(Cell::new((0.0, TOOLBAR_H, 0.0, 0.0))),
