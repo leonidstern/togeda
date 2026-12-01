@@ -140,6 +140,30 @@ pub fn run_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(
     }))
 }
 
+/// Consolidate's `exportRun` body: each track in `tracks` (id, the new file's name) between ticks `s` and `e`,
+/// pre-fader, no plug-ins, 32-bit float, into the project's Audio Files (`to: "audio"`; web clipTools.ts).
+pub fn audio_body(song: &Song, project: &str, snap: &[u8], sources: &[(u32, String)], index_of: &dyn Fn(&str) -> Option<usize>,
+    tracks: &[(String, String)], s: f64, e: f64) -> Result<Value, String> {
+    let (start, end) = (frames_at(song, s).round(), frames_at(song, e).round());
+    if end <= start { return Err("There's no audio in the selection to consolidate.".into()); }
+    let passes: Vec<Value> = tracks.iter().filter_map(|(id, name)| index_of(id).map(|i| {
+        let d = name.trim_end_matches(".wav").to_string();
+        json!({"key": id, "name": name, "track": i, "channels": 0, "measure": false, "gain": 1.0, "description": d})
+    })).collect();
+    if passes.is_empty() { return Err("There's no audio in the selection to consolidate.".into()); }
+    let (num, den) = song.tempo.as_ref().map_or(song.sig, |m| m.sig_at(s));
+    use base64::Engine as _;
+    Ok(json!({
+        "to": "audio", "project": project,
+        "snap": base64::engine::general_purpose::STANDARD.encode(snap),
+        "sources": sources.iter().map(|(i, h)| json!([i, h])).collect::<Vec<_>>(),
+        "renders": [], "start": start, "end": end, "tail": 0, "untilSilent": false, "prints": [],
+        "bpm": song.tempo.as_ref().map_or(song.bpm, |m| m.bpm_at(s)), "num": num, "den": den,
+        "passes": passes, "heard": false, "master": 1.0, "format": Format::Float32.code(), "rate": 48000, "bext": true,
+        "stampAt": start_seconds(song) + start / 48000.0, "folder": "", "m4a": false,
+    }))
+}
+
 /// The project's Start Timecode in seconds (Project Settings), for the files' BWF stamp.
 pub fn start_seconds(song: &Song) -> f64 {
     let v = song.picture.start_tc.as_ref().or_else(|| song.meta_extra.get("startTc"));
@@ -151,12 +175,23 @@ pub fn start_seconds(song: &Song) -> f64 {
 
 /// A file the app wrote, as `exportDone` names it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Made { pub name: String, pub token: String, pub peak_db: Option<f64>, pub overs: f64 }
+pub struct Made {
+    pub name: String,
+    pub token: String,
+    pub peak_db: Option<f64>,
+    pub overs: f64,
+    /// A sound made for the project (`to: "audio"`): its pass's key, hash and waveform (peaks-v1 bytes).
+    pub key: String,
+    pub hash: Option<String>,
+    pub peaks: Option<Vec<u8>>,
+}
 
 /// How an export ended: the folder it wrote into, its files, and Main's loudness when measured.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Done {
     pub dir: String,
+    /// Frames each file has (at 48 kHz).
+    pub frames: f64,
     pub files: Vec<Made>,
     pub lufs: Option<f64>,
     pub true_peak: Option<f64>,
@@ -181,10 +216,14 @@ pub fn read_done(v: &Value) -> Result<Done, String> {
         token: f.get("token").and_then(Value::as_str).unwrap_or("").into(),
         peak_db: f.get("peakDb").and_then(Value::as_f64),
         overs: f.get("overs").and_then(Value::as_f64).unwrap_or(0.0),
+        key: f.get("key").and_then(Value::as_str).unwrap_or("").into(),
+        hash: f.get("hash").and_then(Value::as_str).map(Into::into),
+        peaks: f.get("peaks").and_then(Value::as_str).and_then(|b| { use base64::Engine as _; base64::engine::general_purpose::STANDARD.decode(b).ok() }),
     }).collect()).unwrap_or_default();
     let l = v.get("loudness");
     Ok(Done {
         dir: v.get("dir").and_then(Value::as_str).unwrap_or("").into(),
+        frames: v.get("frames").and_then(Value::as_f64).unwrap_or(0.0),
         files,
         lufs: l.and_then(|l| l.get("lufs")).and_then(Value::as_f64),
         true_peak: l.and_then(|l| l.get("truePeak")).and_then(Value::as_f64),
@@ -224,6 +263,19 @@ pub fn done_line(d: &Done, stems: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn consolidate_body() {
+        let s = song();
+        let ids: Vec<String> = s.tracks.iter().map(|t| t.id.clone()).collect();
+        let b = audio_body(&s, "p1", b"ESN1", &[], &|id| ids.iter().position(|t| t == id), &[(ids[0].clone(), "Chords A Consolidated.wav".into())], 0.0, PPQ * 4.0).unwrap();
+        assert_eq!(b["to"], json!("audio"));
+        assert_eq!(b["format"], json!(1));
+        assert_eq!(b["passes"][0]["description"], json!("Chords A Consolidated"));
+        assert!(audio_body(&s, "p1", b"", &[], &|_| None, &[(ids[0].clone(), "x.wav".into())], 0.0, PPQ).is_err());
+        let d = read_done(&json!({"frames": 96000, "files": [{"key": "t1", "name": "a.wav", "hash": "ab", "peaks": "AAE="}]})).unwrap();
+        assert_eq!((d.frames, d.files[0].key.as_str(), d.files[0].hash.as_deref(), d.files[0].peaks.as_deref()), (96000.0, "t1", Some("ab"), Some(&[0u8, 1][..])));
+    }
 
     #[test]
     fn loudness_as_shown() {
