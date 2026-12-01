@@ -66,6 +66,7 @@ private:
     SecretStore secrets_;
     std::map<std::string, std::string> values_;
     std::set<std::string> plain_;  // secret keys the SecretStore refused on load: they stay in the file
+    std::set<std::string> unread_;  // markers whose secret the SecretStore didn't give on load: kept in the file
 };
 
 }  // namespace bridge
