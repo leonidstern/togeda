@@ -182,6 +182,22 @@ impl Chains {
             slots: slots_of(song, t, states),
         }))
     }
+    /// A print copy of one plug-in with its settings, for Render with Plug-in (client.ts loadPrint with a chain): its id
+    /// and the message that loads it. The slot's key is "p", as the web's.
+    pub fn print_plugin(&mut self, name: &str, plugin: &str, state: Option<String>, params: BTreeMap<String, f64>, project: &str, project_name: &str) -> (String, ClientMsg) {
+        let id = format!("render:{}:process", self.next_print);
+        self.next_print += 1;
+        self.prints.insert(id.clone(), None);
+        let slot = ChainSlot { key: "p".into(), plugin: plugin.into(), bypass: false, state, by: String::new(), params, auto: serde_json::json!({}) };
+        (id.clone(), ClientMsg::Chain { track: id, track_name: format!("{name} (render)"), project: project.into(), project_name: project_name.into(), rate: 48000.0, slots: vec![slot] })
+    }
+    /// A track insert's settings as the app takes them (base64), whether kept in the slot or by hash in the project file.
+    pub fn slot_state(s: &FxSlot, states: &BTreeMap<String, Vec<u8>>) -> Option<String> {
+        match &s.state_hash {
+            Some(h) => states.get(h).map(|b| base64::engine::general_purpose::STANDARD.encode(b)),
+            None => s.state.clone(),
+        }
+    }
     /// Whether a print copy is ready: None while it loads, Err naming the plug-ins that can't play.
     pub fn print_ready(&self, id: &str) -> Option<Result<(), String>> {
         let slots = self.prints.get(id)?.as_ref()?;

@@ -1,6 +1,6 @@
 //! The arrangement painter: headers, ruler, clips, waveforms, MIDI notes, playhead.
 //! Everything is painted from one canvas; only what is in view is touched.
-use super::{BEATS_PER_BAR, CELL, CELL_H, Data, HEADER_W, LAUNCH, LauncherOv, Overlay, RULER_H, TRACK_H, View};
+use super::{PIN_R, BEATS_PER_BAR, CELL, CELL_H, Data, HEADER_W, LAUNCH, LauncherOv, Overlay, RULER_H, TRACK_H, View};
 use gpui::{
     App, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, TextAlign, TextRun, Window, fill,
     point, px, quad, size, transparent_black, BorderStyle,
@@ -428,6 +428,23 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
         paint_launcher(l, tracks, rows, v, ox, oy, ah, first, last, window, cx);
     }
+
+    // Comment pins: the author's dot at its start on its track, or on the ruler.
+    let mask = rect(ax, oy, aw, h);
+    window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+        for d in &ov.pins {
+            let x = x_of(d.beat) + d.dx;
+            let y = match d.row {
+                Some(r) if (first..last).contains(&r) => top(r) + 3.0,
+                Some(_) => continue,
+                None => oy + RULER_H - PIN_R * 2.0 - 3.0,
+            };
+            if x + PIN_R * 2.0 < ax || x > ax + aw { continue; }
+            let col = Hsla { a: if d.resolved { 0.4 } else { 1.0 }, ..hex(d.color) };
+            let ring = if d.open { Edges::all(theme::sp(0.5)) } else { Edges::default() };
+            window.paint_quad(quad(rect(x, y, PIN_R * 2.0, PIN_R * 2.0), Corners::all(theme::round(PIN_R * 2.0)), col, ring, hex(theme::WHITE), BorderStyle::default()));
+        }
+    });
 
     let dt = t_start.elapsed().as_secs_f64() * 1e3;
     FRAMES.lock().unwrap().push((t_start, dt));
