@@ -62,6 +62,8 @@ pub struct Mix {
     pub auto_modes: HashMap<String, AutoMode>,
     /// Passes of volume and pan moves being recorded while playing (lanes::record).
     pub rec: Recorder,
+    /// Main's node id while a pass records on it (its live key is MAIN_ID).
+    main_node: Option<String>,
 }
 
 impl EventEmitter<MixEvent> for Mix {}
@@ -254,16 +256,15 @@ impl Mix {
         cx.notify();
     }
     fn auto_ticks(&self, song: &Song) -> f64 { self.transport.pos / Self::frames_per_tick(song) }
-    /// The lane a fader or pan drag key ("id" or "pan:id") records into: (track, target); None for sends and Main.
-    fn auto_lane_of(key: &str) -> Option<(&str, &'static str)> {
-        if key.starts_with("send:") { return None; }
-        let (id, target) = match key.strip_prefix("pan:") { Some(id) => (id, "pan"), None => (key, "vol") };
-        (id != MAIN_ID).then_some((id, target))
+    /// The lane a fader or pan drag key ("id" or "pan:id") records into: (node, target); None for sends. Main's key is
+    /// its own node's id in the lanes.
+    fn auto_lane_of<'a>(song: &'a Song, key: &'a str) -> Option<(&'a str, &'static str)> {
+        crate::lanes::record::lane_of(key, MAIN_ID, song.main.as_ref().map(|m| m.id.as_str()))
     }
     /// A held fader or knob moved to `v` (live key as in `live`): while playing in Touch or Latch with the lane
     /// reading, the move goes to the recorder. True when it did, so the static value stays as it is.
     pub fn auto_drag(&mut self, song: &Song, key: &str, v: f64) -> bool {
-        let Some((id, target)) = Self::auto_lane_of(key) else { return false };
+        let Some((id, target)) = Self::auto_lane_of(song, key) else { return false };
         let mode = self.auto_mode(id);
         if !mode.records() || !self.transport.playing || !crate::lanes::ops::reads(song, id, target) { return false; }
         let ppq_ms = song.bpm.max(1.0) / 60.0 * PPQ / 1000.0;
@@ -271,13 +272,14 @@ impl Mix {
         self.rec.min_ticks = 10.0 * ppq_ms;
         let base = crate::lanes::ops::static_value(song, id, target);
         let tick = self.auto_ticks(song);
+        self.main_node = song.main.as_ref().map(|m| m.id.clone());
         self.rec.r#move(id, target, mode, tick, v, base);
         true
     }
     /// The control was let go. Some(mode) when a pass was open: Touch writes now (flush), Latch goes on until Stop and
     /// keeps its live value; the caller then writes no static value.
     pub fn auto_drop(&mut self, song: &Song, key: &str) -> Option<AutoMode> {
-        let (id, target) = Self::auto_lane_of(key)?;
+        let (id, target) = Self::auto_lane_of(song, key)?;
         if !self.rec.recording(id, target) { return None; }
         let tick = self.auto_ticks(song);
         self.rec.release(id, target, tick);
@@ -296,6 +298,7 @@ impl Mix {
             let latched = self.rec.latched();
             self.rec.stop();
             for (id, target) in latched {
+                let id = if self.main_node.as_deref() == Some(id.as_str()) { MAIN_ID.to_string() } else { id };
                 let key = if target == "pan" { format!("pan:{id}") } else { id };
                 self.set_live(&key, None, cx);
             }

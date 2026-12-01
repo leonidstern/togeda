@@ -22,6 +22,15 @@ impl AutoMode {
     pub fn records(self) -> bool { self != AutoMode::Read }
 }
 
+/// The lane a fader or pan drag key ("id" or "pan:id") records into: (node, target). Main's strip key `main_key`
+/// ("master") is Main's own node `main_id` (the lanes are stored under it, as the web's `masterId()`); sends are none.
+pub fn lane_of<'a>(key: &'a str, main_key: &str, main_id: Option<&'a str>) -> Option<(&'a str, &'static str)> {
+    if key.starts_with("send:") { return None; }
+    let (id, target) = match key.strip_prefix("pan:") { Some(id) => (id, "pan"), None => (key, "vol") };
+    if id == main_key { return main_id.map(|m| (m, target)); }
+    Some((id, target))
+}
+
 /// Thins recorded moves: keeps a point when the value moved enough and `min_ticks` passed, and always the last.
 pub fn thin(target: &str, pts: &[(f64, f64)], min_ticks: f64) -> Vec<(f64, f64)> {
     let tol = if target == "vol" { 0.1 } else { 0.005 };
@@ -157,6 +166,21 @@ mod tests {
     use super::*;
     fn pt(id: &str, tick: f64, v: f64) -> AutoPt { AutoPt { id: id.into(), tick, v, sub: 0 } }
     fn rec() -> Recorder { Recorder::new(96.0, 10.0) }
+
+    #[test]
+    fn main_records_into_its_own_node() {
+        assert_eq!(lane_of("master", "master", Some("m1")), Some(("m1", "vol")));
+        assert_eq!(lane_of("pan:master", "master", Some("m1")), Some(("m1", "pan")));
+        assert_eq!(lane_of("master", "master", None), None);
+        assert_eq!(lane_of("t1", "master", Some("m1")), Some(("t1", "vol")));
+        assert_eq!(lane_of("pan:t1", "master", Some("m1")), Some(("t1", "pan")));
+        assert_eq!(lane_of("send:t1:r1", "master", Some("m1")), None);
+        let mut r = rec();
+        let (node, target) = lane_of("master", "master", Some("m1")).unwrap();
+        r.r#move(node, target, AutoMode::Touch, 100.0, -6.0, 0.0);
+        r.release(node, target, 200.0);
+        assert_eq!(r.take_done()[0].node, "m1");
+    }
 
     #[test]
     fn touch_writes_on_release_and_returns() {

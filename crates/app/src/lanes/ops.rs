@@ -47,7 +47,7 @@ pub fn reads(song: &Song, node: &str, target: &str) -> bool { lane(song, node, t
 
 /// What a lane shows with no points: the track's fader, its pan or the plug-in parameter's kept value.
 pub fn static_value(song: &Song, node: &str, target: &str) -> f64 {
-    let Some(t) = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == node) else { return 0.0 };
+    let Some(t) = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).find(|t| t.id == node) else { return 0.0 };
     match target {
         "vol" => t.volume_db,
         "pan" => t.pan,
