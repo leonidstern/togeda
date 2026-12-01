@@ -36,6 +36,8 @@ if (!RS || !existsSync(RS)) { console.error("no Rust binary: cargo build --relea
 
 const env = { ...process.env, TOGEDA_NO_WINDOW: "1", TOGEDA_AUTOSERVE: "0", TOGEDA_NO_WARM: "1", TOGEDA_AGENT: "", TOGEDA_THREAD: "", TOGEDA_GUARD: "" };
 delete env.TOGEDA_AGENT; delete env.TOGEDA_THREAD; delete env.TOGEDA_GUARD;
+// With the real tools, every step reaches them (here a step without a renderer of its own finds none, on both sides).
+if (process.env.TOGEDA_PARITY_RENDER) env.TOGEDA_RENDER = process.env.TOGEDA_PARITY_RENDER;
 const run = (who, args, extra = {}) => {
   const [bin, pre] = who === "node" ? [process.execPath, [NODE_CLI]] : [RS, []];
   // Saved parts (groove save) go to a folder per side, compared after the step.

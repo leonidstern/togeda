@@ -61,7 +61,9 @@ jobs:
           TOGEDA_PARITY_RENDER: ${{ github.workspace }}/build-parity/togeda-render
           TOGEDA_PARITY_HOST: ${{ github.workspace }}/build-parity/daw-bridge-headless
           TOGEDA_RENDER_REAL: ${{ github.workspace }}/build-parity/togeda-render
-        run: cargo test --release -p togeda-cli 2>&1 | tee tests.txt
+        run: |
+          set -o pipefail
+          cargo test --release -p togeda-cli 2>&1 | tee tests.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: cli-parity-mac, path: "*.txt", retention-days: 1 }
