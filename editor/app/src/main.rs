@@ -47,6 +47,10 @@ use std::{
 pub static LAUNCH: OnceLock<Instant> = OnceLock::new();
 
 pub const TOOLBAR_H: f32 = theme::H_TOOLBAR; // --spacing-toolbar
+/// The Mac's window buttons in the toolbar: their left edge, and the toolbar's left padding that keeps them clear
+/// (three 14 px buttons 20 px apart, then the toolbar's own gap), as the web window's `html.in-app`.
+const CHROME_X: f32 = 18.0; // ds-ok: AppKit window buttons
+const CHROME_W: f32 = 86.0; // ds-ok: AppKit window buttons
 pub const RULER_H: f32 = theme::H_RULER; // --spacing-ruler: as tall as the bars level with it
 pub const TRACK_H: f32 = theme::H_TRACK; // --spacing-track
 pub const HEADER_W: f32 = theme::W_HEADER; // the web's track headers
@@ -147,6 +151,8 @@ struct Shared {
 }
 
 struct Timeline {
+    /// A press on the toolbar's empty space, until the pointer moves (then the window moves) or lets go.
+    chrome_move: Rc<Cell<bool>>,
     data: Arc<Data>,
     shared: Arc<Shared>,
     focus: FocusHandle,
@@ -744,9 +750,17 @@ impl Render for Timeline {
                     .items_center()
                     .gap(theme::sp(4.))
                     .px(theme::sp(3.))
+                    .when(!window.is_fullscreen(), |d| d.pl(px(CHROME_W))) // the window buttons' room; full screen hides them
                     .bg(theme::c(theme::FILL_2))
                     .border_b_1()
                     .border_color(theme::c(theme::EDGE))
+                    // Its empty space moves the window, and a double-click does what System Settings says (zoom or
+                    // minimize), as a Mac title bar. A press moves it only once the pointer moves, so buttons still click.
+                    .id("toolbar")
+                    .on_mouse_down(MouseButton::Left, { let m = self.chrome_move.clone(); move |_, _, _| m.set(true) })
+                    .on_mouse_up(MouseButton::Left, { let m = self.chrome_move.clone(); move |_, _, _| m.set(false) })
+                    .on_mouse_move({ let m = self.chrome_move.clone(); move |_, window, _| if m.replace(false) { window.start_window_move() } })
+                    .on_click(|ev, window, _| if ev.click_count() == 2 { window.titlebar_double_click() })
                     .child(div().font_weight(FontWeight::MEDIUM).child(name))
                     .child(div().text_color(theme::c(theme::FG_2)).child(info))
                     .child(div().font_weight(FontWeight::MEDIUM).child(pos))
@@ -1207,9 +1221,16 @@ fn main() -> anyhow::Result<()> {
         if let Some(b) = places.as_deref().and_then(native::window_bounds) {
             window_bounds = b; // where it was on this screen setup
         }
+        let title = data.project.name.clone(); // the Window menu's and Mission Control's name
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(window_bounds),
+                // The toolbar is the title bar (Mac HIG, unified toolbar): the window buttons sit inside it.
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some(title.into()),
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(CHROME_X), px((TOOLBAR_H - 16.0) / 2.0))), // ds-ok: AppKit's 16 px window buttons
+                }),
                 ..Default::default()
             },
             move |window, cx| {
@@ -1250,6 +1271,7 @@ fn main() -> anyhow::Result<()> {
                         drag: None,
                         data,
                         area: Rc::new(Cell::new((0.0, TOOLBAR_H, 0.0, 0.0))),
+                        chrome_move: Rc::default(),
                         _subs: subs,
                         mix: {
                             cx.subscribe(&mix, Timeline::on_mix).detach();
