@@ -53,7 +53,7 @@ fn fade(o: &mut Open, a: &Args) -> Result<Out> {
     for p in &a.pos {
         if p.starts_with('#') || sg.clips.iter().any(|c| &c.id == p) { let c = find_clip(&sg, p.strip_prefix('#').unwrap_or(p))?; add(c, &mut cs); continue; }
         let tr = find_track(&sg, p)?;
-        let mut lane: Vec<&Clip> = sg.clips.iter().filter(|c| c.span.t == tr.id && c.lane.as_deref().unwrap_or("").is_empty()).collect();
+        let mut lane: Vec<&Clip> = sg.clips.iter().map(|c| &**c).filter(|c| c.span.t == tr.id && c.lane.as_deref().unwrap_or("").is_empty()).collect();
         lane.sort_by(|x, y| x.span.s.partial_cmp(&y.span.s).unwrap());
         for c in lane { if c.blob.is_some() { add(c, &mut cs); } }
     }
@@ -76,7 +76,7 @@ fn fade(o: &mut Open, a: &Args) -> Result<Out> {
         let mut tracks: Vec<&String> = vec![];
         for c in &cs { if !tracks.contains(&&c.span.t) { tracks.push(&c.span.t); } }
         for tr in tracks {
-            let mut lane: Vec<&Clip> = sg.clips.iter().filter(|c| &c.span.t == tr && c.lane.as_deref().unwrap_or("").is_empty() && c.blob.is_some()).collect();
+            let mut lane: Vec<&Clip> = sg.clips.iter().map(|c| &**c).filter(|c| &c.span.t == tr && c.lane.as_deref().unwrap_or("").is_empty() && c.blob.is_some()).collect();
             lane.sort_by(|x, y| x.span.s.partial_cmp(&y.span.s).unwrap());
             let mut ends: HashMap<i64, &Clip> = HashMap::new();
             for c in &lane { ends.insert(js_round(c.end_tick) as i64, c); }
@@ -145,7 +145,7 @@ pub fn audio_clips_of(o: &Open, refs: &[String], what: &str) -> Result<Vec<Clip>
     for r in refs {
         if r.starts_with('#') || sg.clips.iter().any(|c| &c.id == r) { add(find_clip(&sg, r.strip_prefix('#').unwrap_or(r))?, &mut cs); continue; }
         let tr = find_track(&sg, r)?;
-        let mut lane: Vec<&Clip> = sg.clips.iter().filter(|c| c.span.t == tr.id && c.lane.as_deref().unwrap_or("").is_empty()).collect();
+        let mut lane: Vec<&Clip> = sg.clips.iter().map(|c| &**c).filter(|c| c.span.t == tr.id && c.lane.as_deref().unwrap_or("").is_empty()).collect();
         lane.sort_by(|x, y| x.span.s.partial_cmp(&y.span.s).unwrap());
         for c in lane { if c.blob.is_some() && c.notes.is_none() { add(c, &mut cs); } }
     }

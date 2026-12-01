@@ -7,6 +7,7 @@ use crate::util::*;
 use loro::LoroDoc;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 const MAX_DEPTH: u32 = 8;
 const MAX_RETURNS: usize = 4;
@@ -266,7 +267,7 @@ fn markers_of(c: &V) -> Vec<WarpMarker> {
 }
 
 fn read_clip(id: &str, c: &V, ctx: &Ctx) -> Option<Clip> {
-    if truthy(mget(c, "deleted")) || text(mget(c, "kind")).as_deref() != Some("audio") { return None; }
+    if !matches!(mget(c, "kind"), Some(V::String(k)) if k.as_str() == "audio") || truthy(mget(c, "deleted")) { return None; }
     let sp = or(&PEER.span, mget(c, "span"))?;
     let span = Span { t: sp["t"].as_str()?.to_string(), s: sp["s"].as_f64()? + ctx.shift(id), o: sp["o"].as_f64()?, n: sp["n"].as_f64()? };
     let warp = read_warp(mget(c, "warp"));
@@ -320,27 +321,39 @@ fn read_clip(id: &str, c: &V, ctx: &Ctx) -> Option<Clip> {
     Some(clip)
 }
 
-fn read_clips(clips_root: &V, ctx: &Ctx) -> Vec<Clip> {
-    let mut out: Vec<Clip> = vec![];
-    if let V::Map(m) = clips_root { for (id, c) in m.iter() { if let Some(c) = read_clip(id, c, ctx) { out.push(c); } } }
+/// A clip as the reader keeps it between reads: an arrangement clip as read, or the value of anything else in
+/// `clips` (Session View clips, deleted and unreadable ones).
+enum Kept { Clip(Arc<Clip>), Other(V) }
+
+fn keep(id: &str, c: V, ctx: &Ctx) -> Kept { match read_clip(id, &c, ctx) { Some(x) => Kept::Clip(Arc::new(x)), None => Kept::Other(c) } }
+
+/// Creation order, then Clip Aliases: every clip of a group plays the notes and loop of its first by id.
+fn order_clips(mut out: Vec<Arc<Clip>>) -> Vec<Arc<Clip>> {
     out.sort_by(|a, b| sorted_cmp(a.ct, b.ct).then_with(|| a.id.cmp(&b.id)));
-    // Clip Aliases: every clip of a group plays the notes and loop of its first by id.
-    let mut lead: HashMap<String, usize> = HashMap::new();
+    let mut lead: HashMap<&str, usize> = HashMap::new();
     for (i, c) in out.iter().enumerate() {
         if let (Some(a), Some(_)) = (&c.alias, &c.notes) {
-            match lead.get(a) { Some(&l) if out[l].id <= c.id => {} _ => { lead.insert(a.clone(), i); } }
+            match lead.get(a.as_str()) { Some(&l) if out[l].id <= c.id => {} _ => { lead.insert(a, i); } }
         }
     }
-    for i in 0..out.len() {
-        let Some(a) = out[i].alias.clone().filter(|_| out[i].notes.is_some()) else { continue };
-        let l = lead[&a];
-        if l == i { continue; }
+    let follow: Vec<(usize, usize)> = out.iter().enumerate().filter_map(|(i, c)| {
+        let l = *lead.get(c.alias.as_deref().filter(|_| c.notes.is_some())?)?;
+        (l != i).then_some((i, l))
+    }).collect();
+    for (i, l) in follow {
         let (notes, ml, cc) = (out[l].notes.clone(), out[l].ml, out[l].cc.clone());
-        out[i].notes = notes;
-        out[i].ml = ml;
-        out[i].cc = cc;
+        let c = Arc::make_mut(&mut out[i]);
+        c.notes = notes;
+        c.ml = ml;
+        c.cc = cc;
     }
     out
+}
+
+fn read_clips(clips_root: &V, ctx: &Ctx) -> Vec<Arc<Clip>> {
+    let mut out = vec![];
+    if let V::Map(m) = clips_root { for (id, c) in m.iter() { if let Some(c) = read_clip(id, c, ctx) { out.push(Arc::new(c)); } } }
+    order_clips(out)
 }
 
 // ---------- Tracks ----------
@@ -543,7 +556,7 @@ fn read_notes_session(c: &V) -> (Vec<Note>, Option<(f64, f64)>) {
     (ns, read_ml(c))
 }
 
-fn read_session(roots: &Roots, clips_root: &V, ctx: &Ctx, meta: &V) -> SessionView {
+fn read_session<'a>(roots: &Roots, all: impl Iterator<Item = (&'a String, &'a V)>, ctx: &Ctx, meta: &V) -> SessionView {
     let sspan = crate::schema::S::Obj(vec![("t", crate::schema::str_()), ("sc", crate::schema::str_()), ("o", crate::schema::num_r(Some(0.0), None)), ("n", crate::schema::num_gt(0.0))]);
     let mut scenes: Vec<SceneRow> = vec![];
     let mut seen = HashSet::new();
@@ -562,9 +575,9 @@ fn read_session(roots: &Roots, clips_root: &V, ctx: &Ctx, meta: &V) -> SessionVi
     }
     let launch_q = or_str(mget(meta, "launchQ")).filter(|q| LAUNCH_Q.contains(&q.as_str())).unwrap_or_else(|| "1".into());
     let mut clips: Vec<SessionClip> = vec![];
-    if let V::Map(m) = clips_root {
-        for (id, c) in m.iter() {
-            if truthy(mget(c, "deleted")) || text(mget(c, "kind")).as_deref() != Some("session") { continue; }
+    {
+        for (id, c) in all {
+            if !matches!(mget(c, "kind"), Some(V::String(k)) if k.as_str() == "session") || truthy(mget(c, "deleted")) { continue; }
             let Some(sp) = or(&sspan, mget(c, "span")) else { continue };
             let warp = read_warp(mget(c, "warp"));
             let wb = or_bpm(mget(c, "wb"));
@@ -604,7 +617,62 @@ fn loop_length(ctx: &Ctx, x: &SessionClip, frames: f64, from: f64) -> f64 {
 
 // ---------- The song ----------
 
+static VERIFY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Tests: every read from what changed is checked against a whole read (also with `TOGEDA_VERIFY_READ=1`).
+pub fn verify(on: bool) { VERIFY.store(on, std::sync::atomic::Ordering::Relaxed); }
+pub fn verifying() -> bool {
+    static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    VERIFY.load(std::sync::atomic::Ordering::Relaxed) || *ENV.get_or_init(|| std::env::var_os("TOGEDA_VERIFY_READ").is_some())
+}
+
 pub struct Roots { map: HashMap<String, V> }
+
+/// What changed in the doc since the song was last read (filled from the doc's events by the `Editor`).
+#[derive(Default, Debug)]
+pub struct Dirty {
+    /// Root containers that changed, by name (`clips` here means the whole map: every clip is read again).
+    pub roots: HashSet<String>,
+    /// Clips that changed, were added or went.
+    pub clips: HashSet<String>,
+}
+impl Dirty {
+    /// Takes a doc event in. A change inside one clip marks that clip; anything else marks its root.
+    pub fn note(&mut self, ev: &loro::event::DiffEvent) {
+        use loro::{event::Diff, Index};
+        for e in &ev.events {
+            let Some(Index::Key(root)) = e.path.first().map(|p| &p.1) else { self.roots.insert(e.target.name().to_string()); continue };
+            if root.as_str() != "clips" { self.roots.insert(root.to_string()); continue; }
+            match (e.path.get(1).map(|p| &p.1), &e.diff) {
+                (Some(Index::Key(id)), _) => { self.clips.insert(id.to_string()); }
+                (None, Diff::Map(m)) => { for k in m.updated.keys() { self.clips.insert(k.to_string()); } }
+                _ => { self.roots.insert("clips".into()); }
+            }
+        }
+    }
+}
+
+/// What the last read left behind, so the next one reads only what `Dirty` names: each root's value, the tracks'
+/// tree, and every clip as read. A clip is read again when it changed, or all of them when what they are read
+/// against changed (tempo, rate, the picture's guide, Delete Time counters).
+#[derive(Default)]
+pub struct ReadCache {
+    roots: HashMap<String, V>,
+    tree: Option<V>,
+    key: Option<CtxKey>,
+    clips: HashMap<String, Kept>,
+    names: Vec<String>,
+}
+#[derive(PartialEq)]
+struct CtxKey { rate: f64, bpm: f64, sig: (u32, u32), shifts: BTreeMap<String, f64>, video: Option<Value>, guide: Option<Value>, points: Vec<TempoPoint>, sigs: Vec<SigChange> }
+
+fn root_value(doc: &LoroDoc, n: &str) -> Option<V> {
+    Some(match n {
+        "meta" | "clips" | "markers" | "files" | "folders" | "tempo" | "sigs" | "autoPts" | "autoWr" | "mixGroups" | "sceneData" | "pictureCode" => doc.get_map(n).get_deep_value(),
+        "scenes" => doc.get_movable_list("scenes").get_deep_value(),
+        "agentDecisions" => doc.get_list("agentDecisions").get_deep_value(),
+        _ => return None,
+    })
+}
 impl Roots { pub fn get(&self, k: &str) -> Option<&V> { self.map.get(k) } }
 
 pub struct Inputs<'a> {
@@ -616,30 +684,32 @@ pub struct Inputs<'a> {
     pub plugins: BTreeMap<String, usize>,
 }
 
-pub fn read_song(inp: Inputs) -> Song {
+pub fn read_song(inp: Inputs) -> Song { read_song_with(inp, None) }
+
+/// `read_song`, reading only what changed since `cache` was filled (`None`, or an empty cache: everything).
+/// The doc must have nothing pending: events (and so `Dirty`) come at a commit.
+pub fn read_song_with(inp: Inputs, mut inc: Option<(&mut ReadCache, Dirty)>) -> Song {
     let doc = inp.doc;
-    let shallow = doc.get_value();
-    let names: Vec<String> = if let V::Map(m) = &shallow { m.iter().map(|(k, _)| k.clone()).collect() } else { vec![] };
+    // A root's name is new only when an event named it.
+    let names: Vec<String> = match inc.as_mut() {
+        Some((c, d)) if !c.names.is_empty() && d.roots.iter().all(|r| c.names.contains(r)) => c.names.clone(),
+        _ => if let V::Map(m) = doc.get_value() { m.iter().map(|(k, _)| k.clone()).collect() } else { vec![] },
+    };
+    // With a cache the clips are kept one by one (below), not as the root's value.
+    let whole_clips = match inc.as_mut() {
+        Some((c, d)) => c.names.is_empty() || d.roots.contains("clips") || !names.iter().any(|n| n == "clips"),
+        None => true,
+    };
     let mut map: HashMap<String, V> = HashMap::new();
     for n in &names {
-        let v = match n.as_str() {
-            "meta" => doc.get_map("meta").get_deep_value(),
-            "clips" => doc.get_map("clips").get_deep_value(),
-            "markers" => doc.get_map("markers").get_deep_value(),
-            "files" => doc.get_map("files").get_deep_value(),
-            "folders" => doc.get_map("folders").get_deep_value(),
-            "tempo" => doc.get_map("tempo").get_deep_value(),
-            "sigs" => doc.get_map("sigs").get_deep_value(),
-            "autoPts" => doc.get_map("autoPts").get_deep_value(),
-            "autoWr" => doc.get_map("autoWr").get_deep_value(),
-            "mixGroups" => doc.get_map("mixGroups").get_deep_value(),
-            "sceneData" => doc.get_map("sceneData").get_deep_value(),
-            "pictureCode" => doc.get_map("pictureCode").get_deep_value(),
-            "scenes" => doc.get_movable_list("scenes").get_deep_value(),
-            "agentDecisions" => doc.get_list("agentDecisions").get_deep_value(),
-            _ => continue,
-        };
+        if n == "clips" && !whole_clips { continue; }
+        let kept = inc.as_mut().and_then(|(c, d)| if d.roots.contains(n) || n == "clips" { None } else { c.roots.get(n) });
+        let v = match kept { Some(v) => v.clone(), None => { let Some(v) = root_value(doc, n) else { continue }; v } };
         map.insert(n.clone(), v);
+    }
+    if let Some((c, _)) = inc.as_mut() {
+        c.roots = map.iter().filter(|(k, _)| k.as_str() != "clips").map(|(k, v)| (k.clone(), v.clone())).collect();
+        c.names = names.clone();
     }
     let roots = Roots { map };
     let empty_map = V::Map(Default::default());
@@ -683,7 +753,13 @@ pub fn read_song(inp: Inputs) -> Song {
     let ctx = Ctx { rate, bpm, sig, shifts, video: video.clone(), guide: guide.clone(), tempo };
 
     // Tracks.
-    let tree = doc.get_tree("structure").get_value_with_meta();
+    let tree = match inc.as_mut() {
+        Some((c, d)) => {
+            if d.roots.contains("structure") || c.tree.is_none() { c.tree = Some(doc.get_tree("structure").get_value_with_meta()); }
+            c.tree.clone().unwrap()
+        }
+        None => doc.get_tree("structure").get_value_with_meta(),
+    };
     let mut walked = vec![];
     walk(&tree, None, 0, &mut walked);
     let by_kind = |kind: &str| -> Vec<Track> {
@@ -723,11 +799,34 @@ pub fn read_song(inp: Inputs) -> Song {
     }
     let auto_lanes = read_auto(&roots, &auto_nodes, &ctx);
 
-    let clips_root = roots.get("clips").unwrap_or(&empty_map);
-    let clips = read_clips(clips_root, &ctx);
+    let (clips, session) = match inc.as_mut() {
+        Some((c, d)) => {
+            let key = CtxKey { rate, bpm, sig, shifts: shift_out.clone(), video: video.clone(), guide: guide.clone(), points: ctx.tempo.points.clone(), sigs: ctx.tempo.sigs.clone() };
+            let same = c.key.as_ref() == Some(&key);
+            c.key = Some(key);
+            let handle = doc.get_map("clips");
+            if let Some(V::Map(m)) = roots.get("clips") {
+                c.clips = m.iter().map(|(id, v)| (id.clone(), keep(id, v.clone(), &ctx))).collect();
+            } else if !same {
+                // What every clip is read against changed: all of them again.
+                c.clips = match handle.get_deep_value() { V::Map(m) => m.iter().map(|(id, v)| (id.clone(), keep(id, v.clone(), &ctx))).collect(), _ => HashMap::new() };
+            } else {
+                for id in &d.clips {
+                    match handle.get(id) { Some(x) => { c.clips.insert(id.clone(), keep(id, x.get_deep_value(), &ctx)); } None => { c.clips.remove(id); } }
+                }
+            }
+            let clips = order_clips(c.clips.values().filter_map(|k| if let Kept::Clip(x) = k { Some(x.clone()) } else { None }).collect());
+            let others = c.clips.iter().filter_map(|(id, k)| if let Kept::Other(v) = k { Some((id, v)) } else { None });
+            (clips, read_session(&roots, others, &ctx, meta))
+        }
+        None => {
+            let clips_root = roots.get("clips").unwrap_or(&empty_map);
+            let all = if let V::Map(m) = clips_root { Some(m.iter()) } else { None };
+            (read_clips(clips_root, &ctx), read_session(&roots, all.into_iter().flatten(), &ctx, meta))
+        }
+    };
     let markers = read_markers_root(&roots, &ctx);
     let sections = sections_of(&markers);
-    let session = read_session(&roots, clips_root, &ctx, meta);
 
     // Mix groups, files, folders.
     let mut mix_groups: Vec<MixGroup> = vec![];

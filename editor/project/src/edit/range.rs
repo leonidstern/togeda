@@ -94,7 +94,7 @@ impl Editor {
             let head = ticks_to_src(&song, c, s - c0, c.span.o);
             if let Some(m) = self.clip(&c.id) { m.insert("span", self.stored(&c.id, &Span { n: head, ..c.span.clone() })).unwrap(); }
             let right = self.add_clip(NewClip { track: c.span.t.clone(), tick: s + len, blob: c.blob.clone(), frames: c.span.n - head, name: c.name.clone(), offset: c.span.o + head, lane: c.lane.clone(), ch: c.ch }, false);
-            self.copy_sound(&right, &Clip { fades: None, ..c.clone() }, true);
+            self.copy_sound(&right, &Clip { fades: None, ..Clip::clone(&c) }, true);
         }
         for (id, _, tick, _, _) in self.auto_points() { if tick >= s { self.shift_by(&id, len); } }
         for m in &song.markers { if m.tick >= s { self.shift_by(&m.id, len); } }
@@ -154,7 +154,7 @@ impl Editor {
                 }
                 _ => None,
             };
-            out.push(Clip { span: Span { t: c.span.t.clone(), s: a, o: c.span.o + off, n }, fades, xf: if a == c0 { c.xf } else { None }, ..c.clone() });
+            out.push(Clip { span: Span { t: c.span.t.clone(), s: a, o: c.span.o + off, n }, fades, xf: if a == c0 { c.xf } else { None }, ..Clip::clone(&c) });
         }
         out
     }

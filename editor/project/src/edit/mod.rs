@@ -27,7 +27,7 @@ mod range;
 mod template;
 mod auto2;
 
-use crate::read::{read_song, Inputs};
+use crate::read::{read_song, read_song_with, Dirty, Inputs, ReadCache};
 use crate::tempo::{TempoMap, WarpMap, PPQ};
 use crate::types::*;
 use anyhow::{anyhow, Result};
@@ -99,11 +99,46 @@ pub struct Editor {
     pub env: Env,
     pub refused: Option<Refused>,
     cache: RefCell<Option<Rc<Song>>>,
+    /// What the last read kept, and what the doc's events say changed since (see `read::ReadCache`).
+    kept: RefCell<ReadCache>,
+    changed: std::sync::Arc<std::sync::Mutex<Option<Dirty>>>,
+    _changes: loro::Subscription,
+    song_file: FileSnapshot,
+    comments_file: FileSnapshot,
     ct_max: Cell<Option<f64>>,
     last_ct: Cell<f64>,
     shifts: RefCell<Option<std::collections::HashMap<String, f64>>>,
     /// The last Session clip ct written since the song was last read (several slot clips before a commit).
     slot_ct: Cell<Option<f64>>,
+}
+
+/// A doc's snapshot for the file, made beside the doc: the last snapshot plus the updates since go into a doc of
+/// their own, and that one is exported. The doc being edited is never asked for a whole snapshot twice: in Loro
+/// 1.19 every snapshot export of a doc that isn't then read whole keeps its bytes (about the file's size a save),
+/// and the editor reads only what changed. It also needs nothing from the editor but the small update.
+#[derive(Default)]
+pub struct FileSnapshot { last: std::sync::Mutex<Option<(Vec<u8>, loro::VersionVector)>> }
+impl FileSnapshot {
+    /// Starts from the bytes the doc was opened from.
+    pub fn from_file(bytes: Vec<u8>, doc: &LoroDoc) -> FileSnapshot { FileSnapshot { last: std::sync::Mutex::new(Some((bytes, doc.oplog_vv()))) } }
+    /// The doc's snapshot as it is now (commit first).
+    pub fn next(&self, doc: &LoroDoc) -> Result<Vec<u8>> {
+        let mut last = self.last.lock().unwrap();
+        let now = doc.oplog_vv();
+        let snap = match last.as_ref() {
+            Some((snap, vv)) if *vv == now => snap.clone(),
+            Some((snap, vv)) => {
+                let updates = doc.export(loro::ExportMode::updates(vv)).map_err(|e| anyhow!("export: {e}"))?;
+                let beside = LoroDoc::new();
+                beside.import(snap).and_then(|_| beside.import(&updates)).map_err(|e| anyhow!("export: {e}"))?;
+                // Whatever went wrong beside the doc, the doc itself still has it all.
+                if beside.oplog_vv() == now { beside.export(loro::ExportMode::Snapshot) } else { doc.export(loro::ExportMode::Snapshot) }.map_err(|e| anyhow!("export: {e}"))?
+            }
+            None => doc.export(loro::ExportMode::Snapshot).map_err(|e| anyhow!("export: {e}"))?,
+        };
+        *last = Some((snap.clone(), now));
+        Ok(snap)
+    }
 }
 
 // ---------- values ----------
@@ -162,7 +197,11 @@ pub fn find_track<'a>(s: &'a Song, id: &str) -> Option<&'a Track> { s.tracks.ite
 impl Editor {
     pub fn new(doc: LoroDoc, comments: Option<LoroDoc>, user: &str, env: Env) -> Editor {
         let undo = undo::Undo::new(&doc);
-        Editor { doc, comments, user: user.to_string(), undo, env, refused: None, cache: RefCell::new(None), ct_max: Cell::new(None), last_ct: Cell::new(0.0), shifts: RefCell::new(None), slot_ct: Cell::new(None) }
+        // None until the first read: nothing is kept yet, so there is nothing to mark.
+        let changed = std::sync::Arc::new(std::sync::Mutex::new(None::<Dirty>));
+        let c2 = changed.clone();
+        let _changes = doc.subscribe_root(std::sync::Arc::new(move |ev| { if let Some(d) = c2.lock().unwrap().as_mut() { d.note(&ev); } }));
+        Editor { doc, comments, user: user.to_string(), undo, env, refused: None, cache: RefCell::new(None), kept: RefCell::new(ReadCache::default()), changed, _changes, song_file: FileSnapshot::default(), comments_file: FileSnapshot::default(), ct_max: Cell::new(None), last_ct: Cell::new(0.0), shifts: RefCell::new(None), slot_ct: Cell::new(None) }
     }
     /// Opens a `.togeda` (zip or bare snapshot).
     pub fn open(path: &std::path::Path, user: &str, env: Env) -> Result<Editor> {
@@ -170,7 +209,11 @@ impl Editor {
         let doc = LoroDoc::new();
         doc.import(&parts.song).map_err(|e| anyhow!("song.loro: {e}"))?;
         let comments = match &parts.comments { Some(b) => { let c = LoroDoc::new(); c.import(b).map_err(|e| anyhow!("comments.loro: {e}"))?; Some(c) } None => None };
-        Ok(Editor::new(doc, comments, user, env))
+        let (song_file, comments_file) = (FileSnapshot::from_file(parts.song, &doc), match (parts.comments, &comments) { (Some(b), Some(c)) => FileSnapshot::from_file(b, c), _ => FileSnapshot::default() });
+        let mut ed = Editor::new(doc, comments, user, env);
+        ed.song_file = song_file;
+        ed.comments_file = comments_file;
+        Ok(ed)
     }
 
     // ---------- reading ----------
@@ -178,7 +221,20 @@ impl Editor {
     /// The song as the page reads it (kept until the next write).
     pub fn song(&self) -> Rc<Song> {
         if let Some(s) = self.cache.borrow().as_ref() { return s.clone(); }
-        let s = Rc::new(read_song(Inputs { doc: &self.doc, project_id: None, name_hint: String::new(), comments: None, versions: vec![], plugins: Default::default() }));
+        let inputs = || Inputs { doc: &self.doc, project_id: None, name_hint: String::new(), comments: None, versions: vec![], plugins: Default::default() };
+        // Writes not committed yet send no events: read everything, and leave what's kept for after the commit.
+        let s = if self.doc.get_pending_txn_len() > 0 { read_song(inputs()) } else {
+            let dirty = self.changed.lock().unwrap().replace(Dirty::default());
+            let mut kept = self.kept.borrow_mut();
+            if dirty.is_none() { *kept = ReadCache::default(); }
+            let s = read_song_with(inputs(), Some((&mut kept, dirty.unwrap_or_default())));
+            if crate::read::verifying() {
+                let (a, b) = (serde_json::to_value(&s).unwrap(), serde_json::to_value(&read_song(inputs())).unwrap());
+                assert!(a == b, "the song read from what changed differs from the song read whole");
+            }
+            s
+        };
+        let s = Rc::new(s);
         *self.cache.borrow_mut() = Some(s.clone());
         s
     }
@@ -359,8 +415,8 @@ impl Editor {
         self.doc.commit();
         let parts = crate::file::Parts {
             project: project.map(str::to_string), name: Some(name.to_string()),
-            song: self.doc.export(loro::ExportMode::Snapshot).map_err(|e| anyhow!("export: {e}"))?,
-            comments: match &self.comments { Some(c) => { c.commit(); Some(c.export(loro::ExportMode::Snapshot).map_err(|e| anyhow!("export: {e}"))?) } None => None },
+            song: self.song_file.next(&self.doc)?,
+            comments: match &self.comments { Some(c) => { c.commit(); Some(self.comments_file.next(c)?) } None => None },
             plugins, versions,
         };
         crate::file::write_parts(path, &parts, at)
