@@ -52,6 +52,11 @@ struct Menus {
 }
 impl Global for Menus {}
 
+/// Opens `path` as File › Open… does (the save question first); false when the menus aren't installed.
+pub fn open_project(cx: &App, path: PathBuf) -> bool {
+    match cx.try_global::<Menus>() { Some(m) => { (m.open.clone())(path); true } None => false }
+}
+
 const DOCS: &str = "https://togeda.app/docs";
 
 /// Once, inside `application().run`: keys, handlers, the menu bar and the Dock menu.

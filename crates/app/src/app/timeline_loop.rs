@@ -31,6 +31,16 @@ impl Timeline {
         if keep { if let Some(k) = self.loop_key(cx) { crate::prefs::set(&k, l.to_json()); } }
         cx.notify();
     }
+    /// A window opened from another alternative of the project: the same playhead, view and loop, playing if it played.
+    pub(in crate::app) fn apply_spot(&mut self, s: &editor_core::alternatives::Spot, cx: &mut Context<Self>) {
+        self.view.x_beats = s.x_beats;
+        self.view.y_px = s.y_px as f32;
+        self.view.ppb = s.ppb;
+        self.view.playhead = s.playhead;
+        self.stopped_at = s.playhead;
+        if let Some(l) = Loop::from_json(&s.looped) { self.set_loop(l, true, cx); }
+        self.autoplay = s.playing;
+    }
     fn bar(&self) -> f64 { super::BEATS_PER_BAR }
     /// L: the selected time becomes the loop (again: off), else the loop goes on or off.
     pub(super) fn loop_selection(&mut self, cx: &mut Context<Self>) {
