@@ -73,10 +73,50 @@ fn fit(window: &mut Window, s: &str, sz: f32, medium: bool, w: f32) -> String {
     while !out.is_empty() && toggle::text_w(window, &out, sz, medium) > w { out.pop(); }
     out
 }
+/// Full text (Leo: no cut names): words onto at most `max` lines of width `w`, breaking between words; a single word
+/// wider than a line breaks inside it. Only text past the last line is lost, which needs a name of 40+ letters.
+pub fn wrap(window: &mut Window, s: &str, sz: f32, medium: bool, w: f32, max: usize) -> Vec<String> {
+    let mut lines: Vec<String> = vec![];
+    let mut cur = String::new();
+    for word in s.split_whitespace() {
+        let try_ = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+        if toggle::text_w(window, &try_, sz, medium) <= w { cur = try_; continue; }
+        if !cur.is_empty() { lines.push(std::mem::take(&mut cur)); }
+        // A word wider than the line: as many letters as fit, the rest on the next line.
+        let mut rest = word.to_string();
+        while toggle::text_w(window, &rest, sz, medium) > w && rest.chars().count() > 1 {
+            let mut head = String::new();
+            for ch in rest.chars() {
+                let mut t = head.clone(); t.push(ch);
+                if toggle::text_w(window, &t, sz, medium) > w && !head.is_empty() { break; }
+                head = t;
+            }
+            rest = rest[head.len()..].to_string();
+            lines.push(head);
+        }
+        cur = rest;
+    }
+    if !cur.is_empty() { lines.push(cur); }
+    if lines.len() > max {
+        let tail = lines.split_off(max - 1).join(" ");
+        lines.push(fit(window, &tail, sz, medium, w));
+    }
+    lines
+}
+/// Line height for text of size `sz`.
+fn lh(sz: f32) -> f32 { sz + 3.0 }
+
 fn label(window: &mut Window, cx: &mut App, s: &str, r: R, ox: f32, oy: f32, sz: f32, color: u32, align: TextAlign, medium: bool) {
     let x = match align { TextAlign::Center => r.x + r.w / 2.0, TextAlign::Right => r.x + r.w - 6.0, _ => r.x + 6.0 };
-    let s = fit(window, s, sz, medium, r.w - 8.0);
-    toggle::text(window, cx, &s, x + ox, r.y + oy + (r.h - sz - 4.0) / 2.0, sz, theme::c(color), align, medium);
+    // Two lines where the box is tall enough (heads, scenes); one line in value boxes.
+    // (A column head is 26 px: two lines set tight.)
+    let max = if r.h >= 2.0 * (sz + 1.0) { 2 } else { 1 };
+    let lines = wrap(window, s, sz, medium, r.w - 8.0, max);
+    let step = if lines.len() > 1 && r.h < 2.0 * lh(sz) { sz + 1.0 } else { lh(sz) };
+    let top = r.y + (r.h - lines.len() as f32 * step) / 2.0 - 2.0;
+    for (i, line) in lines.iter().enumerate() {
+        toggle::text(window, cx, line, x + ox, top + oy + i as f32 * step, sz, theme::c(color), align, medium);
+    }
 }
 
 pub fn paint(f: &Frame, l: &Layout, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
@@ -175,8 +215,10 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
         return;
     };
     window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R2)), mix(col.color, theme::LANE, 0.15), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
-    // Name bar in the track color, with the launch button.
-    window.paint_quad(fill(rb(R::new(r.x, r.y, r.w, 16.0), ox, oy), theme::c(col.color)));
+    // Name bar in the track color, with the launch button; a long name wraps to a second line (the bar grows).
+    let lines = wrap(window, &k.name, theme::T_XS, true, r.w - 24.0, 2);
+    let bar_h = 16.0 + (lines.len() as f32 - 1.0) * lh(theme::T_XS);
+    window.paint_quad(fill(rb(R::new(r.x, r.y, r.w, bar_h), ox, oy), theme::c(col.color)));
     let ink = ink_on(col.color);
     let ts = f.play.get(&c).cloned().unwrap_or_default();
     let mine = ts.playing.as_deref() == Some(k.id.as_str());
@@ -185,11 +227,12 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     // Green while it plays, blinking while it waits to start or to stop (Live).
     let lit = if mine { if ts.stopping || ts.pending.as_ref().is_some_and(|p| p != &k.id) { blink } else { true } } else { waiting && blink };
     tri(window, r.x + ox + 6.0, r.y + oy + 4.0, 8.0, theme::c(if lit { theme::GREEN } else { ink }));
-    let name = fit(window, &k.name, theme::T_XS, true, r.w - 24.0);
-    toggle::text(window, cx, &name, r.x + ox + 18.0, r.y + oy + 0.5, theme::T_XS, theme::c(ink), TextAlign::Left, true);
+    for (i, line) in lines.iter().enumerate() {
+        toggle::text(window, cx, line, r.x + ox + 18.0, r.y + oy + 0.5 + i as f32 * lh(theme::T_XS), theme::T_XS, theme::c(ink), TextAlign::Left, true);
+    }
     // Notes for a MIDI clip; audio clips show their color only until peaks reach the Session View.
     if let Some(notes) = &k.notes {
-        let body = R::new(r.x + 4.0, r.y + 19.0, r.w - 8.0, r.h - 22.0);
+        let body = R::new(r.x + 4.0, r.y + bar_h + 3.0, r.w - 8.0, (r.h - bar_h - 6.0).max(2.0));
         let (lo, hi) = notes.iter().fold((i64::MAX, i64::MIN), |(a, b), n| (a.min(n.0), b.max(n.0)));
         let span = (hi - lo + 1).max(1) as f32;
         let rh = (body.h / span).clamp(1.0, 4.0);

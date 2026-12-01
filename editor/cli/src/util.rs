@@ -101,3 +101,21 @@ pub fn uuid() -> String {
 }
 pub fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
 pub fn sha256_hex(b: &[u8]) -> String { use sha2::{Digest, Sha256}; hex(&Sha256::digest(b)) }
+
+/// JavaScript's `Number(text)`: trimmed, "" is 0, 0x/0o/0b prefixes, else a decimal; NaN when it isn't a number.
+pub fn js_number(t: &str) -> f64 {
+    let t = t.trim();
+    if t.is_empty() { return 0.0; }
+    let radix = |p: &str, r: u32| t.strip_prefix(p).or_else(|| t.strip_prefix(&p.to_uppercase())).map(|d| if d.is_empty() { f64::NAN } else { u64::from_str_radix(d, r).map_or(f64::NAN, |v| v as f64) });
+    if let Some(v) = radix("0x", 16).or_else(|| radix("0o", 8)).or_else(|| radix("0b", 2)) { return v; }
+    if t == "Infinity" || t == "+Infinity" { return f64::INFINITY; }
+    if t == "-Infinity" { return f64::NEG_INFINITY; }
+    let ok = t.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-'));
+    if !ok { return f64::NAN; }
+    t.parse::<f64>().unwrap_or(f64::NAN)
+}
+/// togeda.ts `num(v, what)`: a finite number or "what: a number, not "v"".
+pub fn num_of(v: &str, what: &str) -> anyhow::Result<f64> {
+    let n = js_number(v);
+    if n.is_finite() { Ok(n) } else { anyhow::bail!("{what}: a number, not \"{v}\"") }
+}

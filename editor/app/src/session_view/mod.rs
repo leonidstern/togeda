@@ -10,12 +10,13 @@ pub mod launcher;
 pub mod layout;
 pub mod paint;
 
-use crate::kit::{knob, theme};
+use crate::kit::menu::{Menu, MenuItem};
+use crate::kit::{field, knob, theme, FieldEvent, TextField};
 use crate::mixer::{self, Mix, values::*};
 use crate::panels::state::{Doc, DocEvent};
 use gpui::{
     Bounds, Context, Entity, FocusHandle, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, ScrollDelta, ScrollEvent, Window, canvas, div, point, prelude::*, px,
+    Pixels, ScrollDelta, ScrollEvent, Window, anchored, canvas, deferred, div, point, prelude::*, px,
 };
 use layout::*;
 use paint::{ClipView, ColView, Frame};
@@ -38,6 +39,14 @@ enum Drag {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind { Volume, Pan, Send }
 
+/// An open Output or Input menu: which track, and where it hangs (window px, under its box) and how wide.
+/// What a rename (double-click, Cmd+R) is changing.
+#[derive(Clone, Debug)]
+enum Naming { Scene(String), Clip(String), Track(String) }
+
+#[derive(Clone, Debug)]
+struct IoMenu { input: bool, track: String, at: (f32, f32), w: f32 }
+
 pub struct SessionView {
     doc: Entity<Doc>,
     mix: Entity<Mix>,
@@ -54,6 +63,13 @@ pub struct SessionView {
     /// What the info line says about the last thing touched (no hover-only information: Leo).
     pub info: String,
     opened: Instant,
+    menu: Option<IoMenu>,
+    /// A rename in progress: what, where (view px) and its text field.
+    naming: Option<(Naming, R, Entity<TextField>)>,
+    /// Take the keyboard back at the next frame (after a rename ends).
+    refocus: bool,
+    /// The name field got the keyboard once (a click elsewhere in it must not take it back).
+    typed: bool,
 }
 
 /// What the view reads from a song, in column order.
@@ -87,7 +103,7 @@ pub fn columns(song: &Song, selected: Option<&str>, mix: &Mix) -> Vec<ColView> {
 }
 #[allow(clippy::too_many_arguments)]
 fn col_of(song: &Song, t: &project::types::Track, label: String, name: String, ret: bool, selected: Option<&str>, mix: &Mix, name_of: &dyn Fn(&str) -> Option<String>) -> ColView {
-    let output = match t.out.as_deref() { None | Some("master") => "Main".to_string(), Some(o) => name_of(o).unwrap_or_else(|| "Main".into()) };
+    let output = match mixer::route_to(song, &t.id) { None => "Main".to_string(), Some(o) => name_of(&o).unwrap_or_else(|| "Main".into()) };
     let input = match t.input.as_deref() { None => "None".to_string(), Some("mic") => "Microphone".into(), Some(i) if i.starts_with("hw:") => format!("In {}", i[3..].parse::<usize>().map_or("1-2".into(), |n| format!("{}-{}", n * 2 + 1, n * 2 + 2))), Some(i) => name_of(i).unwrap_or_else(|| "None".into()) };
     ColView {
         id: t.id.clone(), name, label, color: project::PALETTE[t.color.rem_euclid(12) as usize], ret,
@@ -107,9 +123,62 @@ impl SessionView {
             doc, mix, focus: cx.focus_handle(), scroll: (0.0, 0.0), mixer_h: MIXER_DEFAULT, sel: vec![], slot: None,
             drag: None, drop: None, placed: Rc::new(RefCell::new((Layout::default(), (0.0, 0.0)))), info: String::new(),
             opened: Instant::now(),
+            menu: None,
+            naming: None,
+            refocus: false,
+            typed: false,
         }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
+    /// A name is being typed: the window's own keys (Space, Tab) leave the keyboard to it.
+    pub fn typing(&self) -> bool { self.naming.is_some() }
+
+    // ---------- renaming (Live: double-click or Cmd+R) ----------
+
+    fn start_naming(&mut self, what: Naming, r: R, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let f = cx.new(|cx| { let mut f = TextField::new("Name", cx); f.set_text(text.to_string(), cx); f });
+        cx.subscribe(&f, |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Submit(t) => { let t = t.clone(); this.finish_naming(Some(t), cx) }
+            FieldEvent::Cancel => this.finish_naming(None, cx),
+            FieldEvent::Changed(_) => {}
+        }).detach();
+        let _ = window;
+        self.typed = false;
+        self.naming = Some((what, R::new(r.x, r.y, r.w, 22.0_f32.min(r.h)), f));
+        cx.notify();
+    }
+    /// Writes the typed name (None: Esc, nothing changes) and gives the keyboard back to the view.
+    fn finish_naming(&mut self, text: Option<String>, cx: &mut Context<Self>) {
+        let Some((what, _, _)) = self.naming.take() else { return };
+        if let Some(t) = text.map(|t| t.trim().to_string()) {
+            match what {
+                Naming::Scene(id) => self.doc.update(cx, |d, cx| d.write("Rename Scene", cx, |e| e.rename_scene(&id, &t))),
+                Naming::Clip(id) if !t.is_empty() => self.doc.update(cx, |d, cx| d.write("Rename Clip", cx, |e| e.set_slot_clip(&id, project::edit::SlotFields { name: Some(t), ..Default::default() }))),
+                Naming::Track(id) if !t.is_empty() => self.doc.update(cx, |d, cx| d.write("Rename Track", cx, |e| e.set_track(&id, project::edit::TrackFields { name: Some(t), ..Default::default() }))),
+                _ => {}
+            }
+        }
+        self.refocus = true;
+        cx.notify();
+    }
+    /// Starts renaming what the keyboard points at (Cmd+R): the selected clip, else the focused scene.
+    fn rename_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let song = self.song(cx);
+        let l = self.placed.borrow().0.clone();
+        if let Some(id) = self.sel.first().cloned() {
+            let Some(k) = song.session.clips.iter().find(|k| k.id == id) else { return };
+            let at = song.session.slots.iter().find(|(_, v)| **v == id).map(|(k, _)| k.clone()).unwrap_or_default();
+            let (t, sc) = at.split_once('/').unwrap_or(("", ""));
+            let si = song.session.scenes.iter().position(|s| s.id == sc);
+            let r = l.items.iter().find(|it| matches!(it.hit, Hit::Slot(c, s) if s == si && self.cols(cx).get(c).is_some_and(|x| x.id == t))).map(|it| it.r);
+            if let Some(r) = r { self.start_naming(Naming::Clip(id), r, &k.name, window, cx); }
+        } else if let Some((t, sc)) = self.slot.clone().filter(|(t, _)| t == "main") {
+            let _ = t;
+            let Some(i) = song.session.scenes.iter().position(|s| s.id == sc) else { return };
+            let r = l.items.iter().find(|it| it.hit == Hit::Scene(i)).map(|it| it.r);
+            if let Some(r) = r { self.start_naming(Naming::Scene(sc), r, &song.session.scenes[i].name, window, cx); }
+        }
+    }
     /// The mixer's height as the person left it (the page keeps it per person).
     pub fn set_mixer_height(&mut self, h: f32) { self.mixer_h = h.max(MIXER_MIN); }
 
@@ -171,6 +240,13 @@ impl SessionView {
 
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        // A click beside an open menu only closes it (the menu itself blocks clicks from reaching the view).
+        if self.menu.take().is_some() { cx.notify(); return; }
+        if let Some((_, _, f)) = &self.naming {
+            let t = f.read(cx).text().to_string();
+            self.finish_naming(Some(t), cx);
+            return;
+        }
         let (x, y) = self.local(ev.position);
         let Some(it) = self.hit_at(x, y) else { return };
         let song = self.song(cx);
@@ -178,6 +254,11 @@ impl SessionView {
         let m = ev.modifiers;
         let dbl = ev.click_count >= 2;
         match it.hit {
+            Hit::Head(c) if dbl => {
+                let name = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == cols[c].id).map(|t| t.name.clone()).unwrap_or_default();
+                self.start_naming(Naming::Track(cols[c].id.clone()), it.r, &name, window, cx);
+                return;
+            }
             Hit::Head(c) => {
                 let id = cols[c].id.clone();
                 self.info = format!("{}: selected.", cols[c].name);
@@ -189,8 +270,21 @@ impl SessionView {
             Hit::MainHead => {
                 if self.mix.read(cx).launcher.overriding() { self.mix.update(cx, |m, cx| m.back_to_arrangement(cx)); }
             }
+            Hit::Slot(c, Some(si)) if dbl && y < it.r.y + 16.0 => {
+                let key = format!("{}/{}", cols[c].id, song.session.scenes[si].id);
+                if let Some(k) = song.session.slots.get(&key).and_then(|id| song.session.clips.iter().find(|k| &k.id == id)) {
+                    self.sel = vec![k.id.clone()];
+                    self.start_naming(Naming::Clip(k.id.clone()), it.r, &k.name, window, cx);
+                    return;
+                }
+            }
             Hit::Slot(c, scene) => self.slot_down(&song, &cols, c, scene, it.r, x, y, m, cx),
             Hit::Fill(_) | Hit::Blank(_) => { self.sel.clear(); self.slot = None; }
+            Hit::Scene(i) if dbl && x >= it.r.x + 22.0 => {
+                let sc = &song.session.scenes[i];
+                self.start_naming(Naming::Scene(sc.id.clone()), it.r, &sc.name, window, cx);
+                return;
+            }
             Hit::Scene(i) => {
                 let sc = song.session.scenes[i].id.clone();
                 self.slot = Some(("main".into(), sc.clone()));
@@ -298,8 +392,46 @@ impl SessionView {
                 mixer::write_send(&self.doc, &id, &ret, db, !pre, cx);
                 self.info = format!("Send {} is {}.", return_letter(i), if pre { "post-fader: it follows the volume" } else { "pre-fader: it doesn't follow the volume" });
             }
-            Part::Input | Part::Output | Part::Name => {}
+            Part::Input | Part::Output => {
+                let col = col.unwrap();
+                if part == Part::Input && col.midi { return; } // a MIDI track has no Input
+                let o = self.placed.borrow().1;
+                self.menu = Some(IoMenu { input: part == Part::Input, track: id.clone(), at: (b.x + o.0, b.y + b.h + o.1 + 2.0), w: b.w.max(140.0) });
+            }
+            Part::Name => {}
         }
+    }
+
+    /// The Output or Input menu's rows (Routing.tsx): Main or None first, then every other track; a route that would
+    /// make a loop is greyed out.
+    fn io_items(&self, m: &IoMenu, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let song = self.song(cx);
+        let id = m.track.clone();
+        let others: Vec<(String, String)> = song.tracks.iter().chain(song.returns.iter()).filter(|t| t.id != id).map(|t| (t.id.clone(), t.name.clone())).collect();
+        let doc = self.doc.clone();
+        let mut items = vec![];
+        if m.input {
+            let now = mixer::track(&song, &id).and_then(|t| t.input.clone());
+            let pick = |to: Option<String>| { let (doc, id) = (doc.clone(), id.clone()); move |_: &mut Window, cx: &mut gpui::App| mixer::write_input(&doc, &id, to.as_deref(), cx) };
+            items.push(MenuItem::new("None", pick(None)).checked(now.is_none()));
+            items.push(MenuItem::new("Microphone", pick(Some("mic".into()))).checked(now.as_deref() == Some("mic")));
+            items.push(MenuItem::Divider);
+            for (t, name) in others {
+                let on = now.as_deref() == Some(t.as_str());
+                items.push(MenuItem::new(name, pick(Some(t))).checked(on));
+            }
+        } else {
+            let now = mixer::route_to(&song, &id);
+            let pick = |to: Option<String>| { let (doc, id) = (doc.clone(), id.clone()); move |_: &mut Window, cx: &mut gpui::App| mixer::write_output(&doc, &id, to.as_deref(), cx) };
+            items.push(MenuItem::new("Main", pick(None)).checked(now.is_none()));
+            items.push(MenuItem::Divider);
+            for (t, name) in others {
+                let ok = mixer::can_route(&song, &id, &t);
+                let on = now.as_deref() == Some(t.as_str());
+                items.push(MenuItem::new(name, pick(Some(t))).checked(on).disabled(!ok));
+            }
+        }
+        items
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -380,8 +512,14 @@ impl SessionView {
 
     // ---------- keys (sessionActions.ts sessionKey) ----------
 
-    fn key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.naming.is_some() { return; } // the text field has the keyboard
         let m = ev.keystroke.modifiers;
+        if (m.platform || m.control) && !m.shift && !m.alt && ev.keystroke.key == "r" {
+            self.rename_focused(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if m.platform || m.control || m.alt { return; }
         let song = self.song(cx);
         let cols = self.cols(cx);
@@ -403,6 +541,7 @@ impl SessionView {
             "right" => go(self, 1, 0),
             "up" => go(self, 0, -1),
             "down" => go(self, 0, 1),
+            "escape" if self.menu.is_some() => { self.menu = None; }
             "escape" => { self.sel.clear(); self.slot = None; }
             "enter" => {
                 let Some((t, s)) = at else { return };
@@ -436,12 +575,37 @@ impl Render for SessionView {
         let placed = self.placed.clone();
         // Blink and progress while anything plays or waits.
         if self.mix.read(cx).launcher.playing() { window.request_animation_frame(); }
+        if std::mem::take(&mut self.refocus) { window.focus(&self.focus, cx); }
+        // A new name field takes the keyboard once it is in the tree, with its text selected (Live).
+        if let Some((_, _, f)) = &self.naming {
+            let h = gpui::Focusable::focus_handle(f.read(cx), cx);
+            if !h.is_focused(window) && !self.typed {
+                self.typed = true;
+                window.focus(&h, cx);
+                let f = f.clone();
+                window.defer(cx, move |window, cx| { let _ = f; window.dispatch_action(Box::new(field::SelectAll), cx); });
+            }
+        }
+        let naming = self.naming.as_ref().map(|(_, r, f)| {
+            let o = self.placed.borrow().1;
+            let _ = o;
+            div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).occlude().child(f.clone())
+        });
+        let menu = self.menu.clone().map(|m| {
+            let items = self.io_items(&m, cx);
+            let this = cx.entity().downgrade();
+            let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = this.update(cx, |v, cx| { v.menu = None; cx.notify(); }); };
+            deferred(anchored().position(point(px(m.at.0), px(m.at.1))).child(
+                div().occlude().child(Menu::new(if m.input { "session-input" } else { "session-output" }, items).min_w(m.w).on_close(close)),
+            ))
+        });
         div()
             .size_full()
+            .relative()
             .track_focus(&self.focus)
             .bg(theme::c(theme::LANE))
             .text_color(theme::c(theme::TEXT))
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.key(ev, cx)))
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
@@ -462,5 +626,7 @@ impl Render for SessionView {
                 )
                 .size_full(),
             )
+            .children(naming)
+            .children(menu)
     }
 }

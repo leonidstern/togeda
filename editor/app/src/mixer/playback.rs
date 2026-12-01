@@ -70,4 +70,29 @@ mod tests {
         assert_eq!(m["b"], (0.2, 0.2));
         assert_eq!(m["master"], (0.5, 0.5));
     }
+    /// Returns, sends and Main's volume reach the snapshot input (the timeline's Project carries none of them).
+    #[test]
+    fn mix_in_snapshot() {
+        let doc = loro::LoroDoc::new();
+        let meta = doc.get_map("meta");
+        meta.insert("bpm", 120).unwrap();
+        meta.insert("rate", 48000).unwrap();
+        doc.commit();
+        let mut e = project::edit::Editor::new(doc, None, "t", project::edit::Env::real());
+        let a = e.add_track("A", None, None);
+        let r = e.add_return("Reverb").unwrap();
+        e.set_send(&a, &r, -6.0, true);
+        let song = e.song();
+        let tl = song.timeline();
+        let mut seen = None;
+        let built = crate::session::build_snapshot_with(&song, &tl, 48000, &Default::default(), |i| {
+            seen = Some((i.returns.len(), i.tracks[0].sends.clone(), i.master_db));
+        });
+        assert!(!built.bytes.is_empty());
+        let (rets, sends, main) = seen.unwrap();
+        assert_eq!(rets, 1);
+        assert_eq!(sends, vec![(r.clone(), -6.0, true)]);
+        assert_eq!(main, Some(0.0)); // a doc without a Main node plays Main at 0 dB
+        assert_eq!(crate::session::snapshot_track_ids(&song, &tl), vec![a, r]);
+    }
 }

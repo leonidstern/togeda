@@ -5,6 +5,7 @@ mod comments;
 mod hist;
 mod json;
 mod ops;
+mod ops2;
 mod project;
 mod util;
 mod view;
@@ -53,7 +54,7 @@ const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [-
 
 fn help_lines() -> Vec<String> {
     let mut l = vec![NEW_LINE.to_string()];
-    l.extend(OPS.iter().filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
+    l.extend(OPS.iter().chain(ops2::OPS2.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
     l.push("togeda color <project> <track> <0-11>   a track's color by index (Rust CLI only)".into());
     l.extend([
         String::new(),
@@ -165,6 +166,12 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     };
     if cmd == "help" { return Ok(help(&rest)); }
     if cmd == "new" { return new_project(&Args::parse(&rest), &agent); }
+    if cmd == "__dump" {
+        // Hidden, for parity/run.mjs: the project's documents as Loro holds them (song and comments), as JSON.
+        let o = open(rest.first().map_or("", |x| x))?;
+        let v = serde_json::json!({ "song": serde_json::to_value(o.ed.doc.get_deep_value())?, "comments": o.ed.comments.as_ref().map(|c| serde_json::to_value(c.get_deep_value())).transpose()? });
+        return Ok(v.to_string());
+    }
     let Some(op) = find_op(&cmd) else {
         if ["alt", "fold", "batch", "guide", "schema", "agent-brief", "similar", "sounds", "listen", "taste", "music", "picture", "plugins", "patterns", "library", "watch", "tui", "serve", "bounce", "fx", "process", "warm", "auto", "warp", "send", "scene", "score", "plan", "words", "check", "kit", "loop", "comment", "reply", "gain", "fade", "notes", "midi"].contains(&cmd.as_str()) {
             bail!("togeda {cmd} isn't ported to the Rust CLI yet (see editor/cli/README.md)");
