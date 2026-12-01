@@ -921,10 +921,13 @@ CIImage* gpuFinish(CIImage* im, const std::vector<CutFx>& fx, CIImage* src, doub
     const CGRect frame = CGRectMake(0, 0, W, H);
     for (const CutFx& f : fx) {
         if (f.kind == "grade" && f.temperature != 0) {
+            // As Core Graphics does it: the opaque color soft-lit over the picture, then that mixed in at the amount
+            // (a see-through color in CISoftLightBlendMode came out much weaker).
             const double a = std::min(1.0, std::fabs(f.temperature) * 0.5 * alpha);
-            CIColor* c = f.temperature > 0 ? [CIColor colorWithRed:a green:a * 0x8a / 255.0 blue:0 alpha:a] : [CIColor colorWithRed:0 green:a * 0x70 / 255.0 blue:a alpha:a];
+            CIColor* c = f.temperature > 0 ? [CIColor colorWithRed:1 green:0x8a / 255.0 blue:0] : [CIColor colorWithRed:0 green:0x70 / 255.0 blue:1];
             CIImage* tint = [[CIImage imageWithColor:c] imageByCroppingToRect:frame];
-            im = [tint imageByApplyingFilter:@"CISoftLightBlendMode" withInputParameters:@{kCIInputBackgroundImageKey : im}];
+            CIImage* lit = [[tint imageByApplyingFilter:@"CISoftLightBlendMode" withInputParameters:@{kCIInputBackgroundImageKey : im}] imageByCroppingToRect:frame];
+            im = [fade(lit, a) imageByApplyingFilter:@"CISourceOverCompositing" withInputParameters:@{kCIInputBackgroundImageKey : im}];
         } else if (f.kind == "vignette") {
             const double r = std::hypot(W, H) / 2, a = std::min(1.0, std::isnan(f.amount) ? 0.6 : f.amount) * alpha;
             CIImage* v = [[CIFilter filterWithName:@"CIRadialGradient" withInputParameters:@{
