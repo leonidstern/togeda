@@ -124,7 +124,7 @@ pub fn listed_before(text: Option<&str>, project: &str, before_name: &str, copy:
 
 /// Notes the move in the app's projects list (`listed_before`).
 pub async fn note_in_app(client: &applink::Client, project: &str, p: &Placed, copy: &str) {
-    let state = client.app_state().await.unwrap_or_default();
+    let Ok(state) = client.app_state().await else { return }; // a failed read never replaces the list
     if let Some(list) = listed_before(state.get(crate::share::LOCAL_KEY).map(String::as_str), project, &p.before_name, copy) {
         let _ = client.app_state_set(crate::share::LOCAL_KEY, Some(list)).await;
     }
