@@ -1,0 +1,36 @@
+# One workspace for the app side: the GPUI editor, the `togeda` command line and the crates under them.
+# services/ keeps its own workspace (Railway builds it alone) and web/ is pnpm's.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# What plain `cargo build` and `cargo test` take. `engine` builds bridge/ with CMake and `macshell` needs swiftc:
+# name them (-p togeda-engine) or build the app with --features native.
+default-members = [
+  "crates/app", "crates/applink", "crates/cli", "crates/project",
+  "crates/snapshot", "crates/sync", "crates/video",
+]
+exclude = ["services", "crates/fixtures"] # fixtures: made by crates/project/parity, not a crate
+
+[workspace.dependencies]
+# Loro's version is the file format: one pin for every crate that opens a project.
+loro = "=1.19.1"
+# GPUI from Zed's repository at one commit (crates.io's gpui is a year behind and has no gpui_platform).
+# Only Apache-2.0 crates of that repository may be added: its ui, theme, settings, editor, rope and text are GPL.
+gpui = { git = "https://github.com/zed-industries/zed", rev = "6a55b1cc65b3eadd6134174b4ab202b47bba0641" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "6a55b1cc65b3eadd6134174b4ab202b47bba0641" }
+
+[profile.dev]
+split-debuginfo = "unpacked"
+debug = "limited"
+
+[profile.release]
+debug = "limited"
+lto = "thin"
+codegen-units = 16
+
+# Same pins Zed's workspace applies (patches don't travel with a git dependency).
+[patch.crates-io]
+async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75e221bd8b187a8ee361aa309c1714c" }
+calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
+khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }
+async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "0b6d6713570af61806e1e5cb40e0f757cb93fd9d" }

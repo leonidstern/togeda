@@ -1,0 +1,98 @@
+# The native Mac app
+
+How the Mac app is put together today. The editor is Rust (GPUI); the engine is the C++ in `bridge/`; a small Swift
+layer does what only AppKit can. The browser page (`web/`) is for listening and reviewing, see CLAUDE.md.
+
+## The one process
+
+`Togeda.app` runs one process:
+
+- the **editor**: the GPUI app in `crates/app` (windows, timeline, panels, project model through `crates/project`),
+- the **engine**: `libtogeda_engine.dylib`, the C++ bridge from `bridge/` built with `-DDAW_BRIDGE_EMBED=ON` by
+  `crates/engine/build.rs`. It plays the project, hosts plug-ins, stores media and uploads, as the old app did,
+- the **Swift shell**: `crates/macshell`, for the Quit question, recent projects, login launch, links, files and updates.
+
+The app's `native` feature (`crates/app/Cargo.toml`) turns on the engine and the shell (`crates/app/src/native.rs`).
+Without it the editor connects to a running Togeda app instead.
+
+## Helper processes
+
+Both are started by the engine and live in `Togeda.app/Contents/Helpers/` (laid out by `crates/app/macos/bundle.sh`):
+
+- **Togeda Plug-ins**: one helper per plug-in, with its window (`bridge/src/mac/PluginHelper.mm`). A crash stops
+  only that plug-in.
+- **Togeda Helper**: plug-in scans (`bridge/src/mac/Helper.cpp`, `bridge/src/core/Scan.cpp`), so a bad plug-in
+  can't take the scan down.
+
+The editor's own binary also serves as a helper: `main()` calls `togeda_engine_run_helper` first.
+
+## The crates
+
+One Cargo workspace at the root (`Cargo.toml`, one `Cargo.lock`, one `rust-toolchain.toml`, one `target/`).
+`services/` keeps its own workspace.
+
+| Path | Package | What | Depends on |
+|---|---|---|---|
+| `crates/app` | `gpui-timeline` | The GPUI editor; binary `gpui-timeline`, tool `mkproject` | project, sync, applink, snapshot, video; optional engine and macshell |
+| `crates/project` | `togeda-project` | Reads and edits a `.togeda` (Loro) in plain Rust, same rules as `web/src/arrange/model.ts` | none of ours |
+| `crates/snapshot` | `togeda-snapshot` | Writes the engine's ESN1 snapshot from a project | project, applink |
+| `crates/sync` | `togeda-sync` | Sync with the relay and the api | none of ours |
+| `crates/applink` | `togeda-applink` | Client of the engine's loopback WebSocket | none of ours |
+| `crates/cli` | `togeda-cli` | The Rust `togeda` command line (binary `togeda`) | project |
+| `crates/video` | `togeda-video` | Picture decoding with AVFoundation, frame cache, a fake source for tests | none of ours |
+| `crates/engine` | `togeda-engine` | Builds `bridge/` with CMake and links `libtogeda_engine` | none of ours |
+| `crates/macshell` | `togeda-macshell` | Safe Rust calls to the Swift shell; no-ops off macOS | none of ours |
+
+`default-members` leaves out `crates/engine` (CMake) and `crates/macshell` (needs swiftc). Name them with `-p`, or
+they come with the app's `native` feature.
+
+## How the editor reaches the engine
+
+Today the direct calls only start, feed and stop it. `bridge/src/embed/Engine.h` has seven C functions:
+`togeda_engine_run_helper`, `_start`, `_port`, `_offer_file`, `_uploads_pending`, `_set_plugin_keys` and `_stop`.
+Everything else goes over the loopback WebSocket on
+`127.0.0.1:47800`. The editor finds it through `<data>/app-link.json` (`{port, origin, id, token}`, mode 0600) and
+opens it with an HMAC hello: the same pairing the old window used (`crates/applink/README.md`). Direct calls for the
+hot paths are planned, not built.
+
+## The Swift boundary
+
+`crates/macshell/swift/*.swift` (`Shell.swift`, `System.swift`, `Updates.swift`) export functions with
+`@_cdecl("togeda_shell_*")`. `crates/macshell/build.rs` compiles them with `swiftc` (through `xcrun`) into a static
+library, `libTogetaShell.a`, and links it with the Swift runtime and AppKit. `crates/macshell/src/mac.rs` declares
+the C functions and wraps them in safe Rust; on any other OS the wrappers do nothing, so Linux builds and tests
+never need Swift. Sparkle is loaded at run time by `Updates.swift`.
+
+## Picture
+
+`crates/video` is the editor's picture: an AVFoundation source (`src/av.rs` over `src/shim/`), a frame cache that
+decodes on its own thread, and a fake source for tests. Cut lists (the picture made of code) play and render in
+`bridge/src/mac/CutRender.mm`, in the engine.
+
+## Design tokens
+
+`design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into
+`crates/app/src/kit/theme.rs` and `web/src/theme.css`; `--check` fails when either was edited by hand.
+`node .github/ds-check.mjs` checks styling. Rules: [design-system.md](design-system.md).
+
+## Build and test
+
+```sh
+cargo test                                          # default members, from the repo root
+cargo build --release -p gpui-timeline --features native   # the app with the engine and shell (Mac)
+crates/app/macos/bundle.sh                          # Togeda.app, with helpers and Sparkle
+```
+
+Some tests compare with the TypeScript model: run `pnpm install` and
+`node crates/project/parity/make-projects.mjs` first (it writes `crates/fixtures/parity/`, which git ignores).
+CI runs the `editor` job when `crates/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or
+`design/tokens.json` change. It tests every default member but the app, and the app's library on a Mac only (GPUI
+needs system libraries on Linux).
+
+## What is still web or Node
+
+- The parity harnesses in `crates/*/parity` (Node): they run the page's own code and compare with the Rust crates.
+- The Node `togeda` command line in `web/scripts/headless` (101 commands) against 38 in `crates/cli`. Agents use the
+  Node one until the Rust one catches up (`crates/cli/README.md` lists what works).
+- The browser's listen and review pages in `web/`.
+- The engine's `bridge/` stays C++ and Objective-C++ (plug-in hosting, media, exports, uploads).

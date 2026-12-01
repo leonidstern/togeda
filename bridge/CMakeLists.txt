@@ -328,7 +328,7 @@ if(DAW_BRIDGE_EMBED)
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/mac/CutRender.mm)
       target_sources(togeda_engine PRIVATE src/mac/CutRender.mm)
       target_link_libraries(togeda_engine PRIVATE "-framework VideoToolbox" "-framework QuartzCore"
-        "-framework CoreImage" "-framework ImageIO")
+        "-framework CoreImage" "-framework ImageIO" "-framework Metal")
     endif()
     # Only the C interface leaves the library.
     target_link_options(togeda_engine PRIVATE "-Wl,-exported_symbol,_togeda_engine_*" -Wl,-dead_strip
