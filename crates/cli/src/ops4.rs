@@ -414,7 +414,7 @@ pub fn edit_bars(o: &mut Open, track: &str, bars: &str, clear: bool, add: &[Valu
     }
     if !add.is_empty() {
         if clips.is_empty() {
-            let Some(id) = o.ed.add_midi_clip(track, a, b - a, Some("MIDI"), &[], None, false) else { bail!("{} is protected", tr.name) };
+            let Some(id) = o.ed.add_midi_clip(track, a, b - a, Some("MIDI"), &[], None, true) else { bail!("{} is protected", tr.name) };
             clips = vec![song(o).clips.iter().find(|c| c.id == id).cloned().unwrap()];
         }
         let first = bars.split('-').next().unwrap_or("");

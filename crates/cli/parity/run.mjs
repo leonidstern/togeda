@@ -48,6 +48,7 @@ function norm(text, dirs) {
     if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`);
     return m.replace(id, ids.get(id));
   });
+  t = t.replace(/^(linked \d+: )(.*)$/gm, (m, w, l) => w + l.split(", ").map((id) => { if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`); return ids.get(id); }).join(", "));
   t = t.replace(/\b(comment|replied to|progress on) ([a-z0-9]{16})\b/g, (m, w, id) => { if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`); return `${w} ${ids.get(id)}`; });
   return t.replace(/"at":\s*\d{13}/g, '"at":<TIME>').replace(/\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?(\.\d+Z?)?/g, "<TIME>").replace(/\(no time\) +/g, "<TIME>").replace(/^ *<TIME> +\(edit\)\n/gm, ""); // Node leaves one unnamed commit inside `midi --loop` (an implicit commit between its two writes); this CLI makes one named commit
 }
@@ -293,6 +294,44 @@ const script = [
   S("notes", ["notes", "{P}", "#{kick1}", "--add", "[]"], { write: true }),
   S("notes", ["notes", "{P}", "#{drumClip}", "--clear"], { write: true }),
   S("comment", ["comment", "{P}", "on riff", "--notes", "#{riff}"], { write: true }),
+  // MIDI tools
+  S("help", ["help", "cc"]), S("help", ["help", "transform"]), S("help", ["help", "harmony"]),
+  S("scale", ["scale", "{P}", "A minor"], { write: true }), S("scale", ["scale", "{P}", "Q lydian"], { write: true }), S("scale", ["scale", "{P}"]),
+  S("role", ["role", "{P}", "Keys", "chords"], { write: true }), S("role", ["role", "{P}", "Keys", "nope"], { write: true }), S("role", ["role", "{P}", "kick", "drums"], { write: true }),
+  S("cc", ["cc", "{P}", "#{keys}", "1", "--points", '[[0,0.2],[1,0.8],[2.5,1.4],[-1,0.5]]'], { write: true }),
+  S("cc", ["cc", "{P}", "#{keys}", "pb", "--points", '[{"at":0,"value":0.5},{"at":3,"value":0}]'], { write: true }),
+  S("cc", ["cc", "{P}", "#{keys}"]), S("cc", ["cc", "{P}", "#{keys}", "--json"]),
+  S("cc", ["cc", "{P}", "#{keys}", "130", "--points", "[[0,1]]"], { write: true }), S("cc", ["cc", "{P}", "#{keys}", "1", "--clear"], { write: true }),
+  S("cc", ["cc", "{P}", "#{kick1}", "1", "--points", "[[0,1]]"], { write: true }),
+  // humanize rolls by note id: only the fixture's notes have the same ids on both sides
+  S("transform", ["transform", "{P}", "#{keys}", "humanize", "--amount", "0.05"], { write: true }),
+  S("bars", ["bars", "{P}", "Keys", "2-3"]),
+  S("bars", ["bars", "{P}", "Keys", "2", "--add", '[{"pitch":"G3","at":2,"length":0.5,"velocity":90}]'], { write: true }),
+  S("bars", ["bars", "{P}", "Keys", "3", "--replace", '[{"pitch":"A3","at":0,"length":2}]'], { write: true }),
+  S("bars", ["bars", "{P}", "Keys", "2-3"]),
+  S("grid", ["grid", "{P}", "2-3"]), S("grid", ["grid", "{P}", "2-3", "--step", "1/8", "--tracks", "Keys"]),
+  S("harmony", ["harmony", "{P}"]), S("harmony", ["harmony", "{P}", "2-3"]),
+  S("transform", ["transform", "{P}", "#{keys}", "quantize", "--grid", "1/8", "--strength", "0.5"], { write: true }),
+  S("transform", ["transform", "{P}", "Keys", "transpose", "--semitones", "3"], { write: true }),
+  S("transform", ["transform", "{P}", "#{keys}", "velocity", "--from", "40", "--to", "110"], { write: true }),
+  S("transform", ["transform", "{P}", "#{keys}", "reverse"], { write: true }),
+  S("transform", ["transform", "{P}", "#{keys}", "stretch", "--factor", "0.5"], { write: true }),
+  S("transform", ["transform", "{P}", "#{keys}", "hold"], { write: true }),
+  S("transform", ["transform", "{P}", "#{keys}", "spread", "--of", "chance", "--width", "30"], { write: true }),
+  S("transform", ["transform", "{P}", "#{keys}", "nope"], { write: true }),
+  S("notes", ["notes", "{P}", "#{keys}"]),
+  S("copy-bars", ["copy-bars", "{P}", "Keys", "2-3", "--to", "6"], { write: true }),
+  S("copy-bars", ["copy-bars", "{P}", "Keys", "2", "--to", "8", "--tool", "reverse"], { write: true }),
+  S("bars", ["bars", "{P}", "Keys", "6-9"]),
+  S("alias", ["alias", "{P}", "#{riff}", "#{keys}"], { write: true }),
+  S("notes", ["notes", "{P}", "#{riff}", "--add", '[{"pitch":"D3","at":0.5,"length":0.5}]'], { write: true }),
+  S("notes", ["notes", "{P}", "#{keys}"]),
+  S("alias", ["alias", "{P}", "#{keys}", "--unlink"], { write: true }),
+  S("midi-export", ["midi-export", "{P}", "{P}/out.mid"]),
+  S("midi-import", ["midi-import", "{P}", "{P}/out.mid", "--at", "12"], { write: true }),
+  S("midi-import", ["midi-import", "{P}", "{P}/out.mid", "--track", "Keys", "--at", "20"], { write: true }),
+  S("midi-import", ["midi-import", "{P}", "{P}/nosuch.mid"], { write: true }),
+  S("info", ["info", "{P}"]),
   // automation and warp
   S("auto", ["auto", "{P}", "kick"]),
   S("auto", ["auto", "{P}", "kick", "vol", "1=0", "5=-6", "9.3=-12"], { write: true }),

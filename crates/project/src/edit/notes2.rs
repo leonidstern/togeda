@@ -80,6 +80,7 @@ impl Editor {
                 for (k, v) in &written { pm.insert(k, v.clone()).unwrap(); }
             }
         }
+        self.touch();
         if commit { self.commit(); }
         NotesDone { ids: Some(ids), locked }
     }
@@ -105,6 +106,7 @@ impl Editor {
             for n in first.notes.as_ref().unwrap() { m.insert(&format!("n:{}", n.id), clips::note_value(n)).unwrap(); }
             match first.ml { Some((a, b)) => { m.insert("ml", llist(vec![lnum(a), lnum(b)])).unwrap(); } None => if m.get("ml").is_some() { m.delete("ml").unwrap(); } }
         }
+        self.touch();
     }
     /// model.ts unlinkAliases (no commit): each keeps the notes it played.
     pub fn unlink_aliases(&mut self, ids: &[String]) {
@@ -120,6 +122,7 @@ impl Editor {
             for n in notes { m.insert(&format!("n:{}", n.id), clips::note_value(n)).unwrap(); }
             match shown.ml { Some((a, b)) => { m.insert("ml", llist(vec![lnum(a), lnum(b)])).unwrap(); } None => if m.get("ml").is_some() { m.delete("ml").unwrap(); } }
             m.delete("alias").unwrap();
+            self.touch();
         }
     }
 
@@ -149,6 +152,7 @@ impl Editor {
                 None => if x.get(&k).is_some() { x.delete(&k).unwrap(); },
             }
         }
+        self.touch();
         if commit { self.commit(); }
     }
 

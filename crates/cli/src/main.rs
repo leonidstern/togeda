@@ -8,6 +8,8 @@ mod json;
 mod ops;
 mod ops2;
 mod ops3;
+mod ops4;
+mod midi;
 mod project;
 mod util;
 mod view;
@@ -56,7 +58,7 @@ const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [-
 
 fn help_lines() -> Vec<String> {
     let mut l = vec![NEW_LINE.to_string()];
-    l.extend(OPS.iter().chain(ops2::OPS2.iter()).chain(ops3::OPS3.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
+    l.extend(OPS.iter().chain(ops2::OPS2.iter()).chain(ops3::OPS3.iter()).chain(ops4::OPS4.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
     l.push("togeda color <project> <track> <0-11>   a track's color by index (Rust CLI only)".into());
     l.extend([

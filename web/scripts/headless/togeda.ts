@@ -8125,7 +8125,7 @@ async function runCommand(argv: string[], stdin?: () => string): Promise<string>
     } catch (e) {
       kept.delete(o.file); // its edits so far stay unsaved: the next command opens the file again
       throw e;
-    } finally { off(); }
+    } finally { o.doc.commit(); off(); }
     const chg = look ? changes(look, data(o)) : null;
     if (dry) { kept.delete(o.file); return text(results, chg); } // the edits stay unsaved: the next command opens the file again
     if (o.doc.oplogVersion().compare(before) !== 0) await saveKept(o);
@@ -8151,7 +8151,12 @@ async function runCommand(argv: string[], stdin?: () => string): Promise<string>
     const guard = op.write ? lockGuard(o) : null;
     r = await op.run(o, a);
     guard?.();
-  } catch (e) { if (op.write) kept.delete(o.file); throw e; } finally { off(); }
+  } catch (e) { if (op.write) kept.delete(o.file); throw e; } finally {
+    // Writes a tool left uncommitted (model.editNotes(…, false), linkAliases) are part of this run: named here, not
+    // left for the save's unnamed commit, which Revert Last Agent Edit wouldn't see.
+    if (op.write) o.doc.commit();
+    off();
+  }
   const chg = look && !o.readOnly ? changes(look, data(o)) : null;
   if (op.write && !o.readOnly) {
     if (dry) { kept.delete(o.file); return text(r, chg); }
