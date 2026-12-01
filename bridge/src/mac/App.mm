@@ -882,7 +882,7 @@ static NSString* projectPathIn(NSString* link) {
     AppState* s = _bridge ? _bridge->appState() : nullptr;
     if (!s) return;
     std::map<std::string, std::string> m;
-    [values enumerateKeysAndObjectsUsingBlock:^(NSString* k, NSString* v, BOOL*) { m[k.UTF8String ?: ""] = v.UTF8String ?: ""; }];
+    for (NSString* k in values) m[k.UTF8String ?: ""] = values[k].UTF8String ?: "";
     if (!s->merge(m)) return;
     for (const auto& [k, v] : m) _bridge->appStateTold(k, &v);
 }

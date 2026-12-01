@@ -14,7 +14,7 @@ loro.initSync({ module: readFileSync(new URL("../node_modules/loro-crdt/web/loro
 // The song folder's page side (songFolder.ts) without the page: the project list and plug-in settings it reads
 // stand in (they reach the account and the page's document).
 const stubs = {
-  localProjects: "export const localProjects = () => []; export const setLocalProject = () => {};",
+  localProjects: "export const localProjects = () => []; export const setLocalProject = () => {}; export const isLocalProject = () => false;",
   fxstates: "export const loadFxState = async () => null;",
 };
 const vite = await createServer({

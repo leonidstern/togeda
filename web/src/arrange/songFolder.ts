@@ -21,7 +21,6 @@ import { isLocalProject, localProjects, setLocalProject } from "../localProjects
 import { localVersionsNow } from "./localVersions";
 import { songAudioFrom, songAudioLanded } from "./songAudio";
 import { fromBase64 } from "../bytes";
-import { readStoredKv } from "../sync/client";
 
 /** The song open now; null while there's none to copy (a version, a review, no name yet). */
 /** The Main a project here is an alternative of: the app keeps it in that folder's Alternatives/. */
@@ -367,9 +366,11 @@ export class SongFolder {
         if (versions.length && this.bridge.can?.has("songAlts"))
           await this.put(s.project, "part", new Blob([JSON.stringify({ versions })]), undefined, "versions.json");
         // The doc's peers and acks go with it, so the app's working copy is whole (docs/dev/doc-store.md).
-        const kv = this.bridge.can?.has("docHandover")
-          ? { kv: await readStoredKv(s.project), ...(comments ? { commentsKv: await readStoredKv(s.project, true) } : {}) }
-          : undefined;
+        let kv: { kv: string; commentsKv?: string } | undefined;
+        if (this.bridge.can?.has("docHandover")) {
+          const { readStoredKv } = await import("../sync/client");
+          kv = { kv: await readStoredKv(s.project), ...(comments ? { commentsKv: await readStoredKv(s.project, true) } : {}) };
+        }
         await this.bridge.songAssemble(s.project, s.name, !!comments, kept, kv);
       } else {
         const plugins = new Map<string, string>();
