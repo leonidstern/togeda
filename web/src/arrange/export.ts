@@ -481,12 +481,4 @@ export function packFiles(ctx: ExportContext, opts: ExportOptions, r: Omit<Rende
   return { folder: outName(ctx, opts).replace(/\.zip$/i, ""), files };
 }
 
-export function download(name: string, blob: Blob) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
-}
+export { download } from "../download";

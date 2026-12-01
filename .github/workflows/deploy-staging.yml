@@ -84,7 +84,7 @@ jobs:
             deploy=""
             for s in $all; do
               extra=""; [ "$s" = media-jobs ] && extra="engine"
-              if ! git diff --quiet "$last" HEAD -- services db $extra "deploy/railway/$s.json" .github/workflows/deploy-staging.yml ':!*.md'; then
+              if ! git diff --quiet "$last" HEAD -- services crates/wire db $extra "deploy/railway/$s.json" .github/workflows/deploy-staging.yml ':!*.md'; then
                 deploy="$deploy $s"
               fi
             done

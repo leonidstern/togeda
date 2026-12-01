@@ -282,6 +282,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlx",
+ "togeda-wire",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -1982,6 +1983,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "togeda-wire",
  "tokio",
  "tokio-tungstenite 0.26.2",
  "tower-http",
@@ -2715,6 +2717,10 @@ name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
+name = "togeda-wire"
+version = "0.1.0"
 
 [[package]]
 name = "tokio"

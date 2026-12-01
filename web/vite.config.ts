@@ -44,7 +44,27 @@ const offlinePlugin: Plugin = {
   configResolved(c) { buildEnv = c.env as Record<string, string | undefined>; },
   writeBundle(opts, bundle) {
     const out = opts.dir!;
-    const files = ["/", "/arrange.html", ...Object.keys(bundle).filter((f) => f.startsWith("assets/")).map((f) => `/${f}`)];
+    // A browser keeps the listen page and the other pages for offline use, not the editor (Leo 2026-11-30: the browser
+    // only listens): the editor's chunk and what only it loads (CanvasKit's WebAssembly) stay out of the list. They are
+    // still cached when a page does load them (the worker's fetch handler), the review page's own editor use included.
+    const editor = Object.values(bundle).find((o) => o.type === "chunk" && o.facadeModuleId?.replaceAll("\\", "/").endsWith("/src/arrange/main.tsx"));
+    const reach = (starts: string[], skip?: string) => {
+      const seen = new Set<string>();
+      const visit = (name: string) => {
+        const o = bundle[name];
+        if (!o || seen.has(name) || name === skip) return;
+        seen.add(name);
+        if (o.type !== "chunk") return;
+        for (const n of [...o.imports, ...o.dynamicImports]) visit(n);
+        const meta = (o as { viteMetadata?: { importedAssets: Set<string>; importedCss: Set<string> } }).viteMetadata;
+        for (const n of [...(meta?.importedAssets ?? []), ...(meta?.importedCss ?? [])]) visit(n);
+      };
+      starts.forEach(visit);
+      return seen;
+    };
+    const others = reach(Object.values(bundle).filter((o) => o.type === "chunk" && (o.isEntry || o.isDynamicEntry) && o !== editor).map((o) => o.fileName), editor?.fileName);
+    const editorOnly = editor ? new Set([...reach([editor.fileName])].filter((n) => !others.has(n))) : new Set<string>();
+    const files = ["/", "/arrange.html", ...Object.keys(bundle).filter((f) => f.startsWith("assets/") && !editorOnly.has(f)).map((f) => `/${f}`)];
     if (existsSync(`${out}/fonts`)) files.push(...readdirSync(`${out}/fonts`).map((f) => `/fonts/${f}`));
     // The build's id covers the cached files' names and contents, and every page's: a deploy that changes only a
     // page or a font under an unchanged name is a new build. Taken before the id is written into the pages.

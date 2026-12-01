@@ -7,9 +7,8 @@
 //! * [`Api`]: the REST calls the editor needs first, typed.
 //! * [`Outbox`]: api calls made offline, sent later in order.
 //!
-//! Wire types are copied from `services/relay/src/proto.rs` (see `wire.rs`
-//! for why services/common is not a dependency); a test reads the service
-//! sources and fails when PROTOCOL or a frame number drifts.
+//! Wire constants and frames come from `togeda-wire` (`crates/wire`), the one
+//! definition the services use too.
 //!
 //! # Not here, on purpose
 //!

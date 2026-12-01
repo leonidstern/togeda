@@ -445,7 +445,7 @@ follow, add one line here in the same PR.
   mappings are private per user.
 - **The browser is for listening and reviewing** (Leo 2026-11-30, "browser will be now just for listening mostly or
   reviewing", "do it" on B1-B5; plan page Xrk5tREP6Je1mqiYxmKVPX): making happens in the Togeda app. B2 built: a project
-  link in a browser opens the listen view (arrange/listen.ts, ui/Listen.tsx: the newest review mix from
+  link in a browser opens the listen view (listen/main.tsx, listen/player.ts, listen/Listen.tsx: the newest review mix from
   `GET /v1/projects/{id}/mix` in an <audio>, pins, sections, the editor's Chat/Pins/Notes/Versions panel; no track
   audio loads), Open in Togeda is `togeda-bridge://open/p/<id>`. Edit in Browser was removed (Leo 2026-11-30, "1,2" on
   the Wasm picks): no URL parameter or stored key opens the editor in a browser, and the listen view's MediaPipeline
@@ -462,6 +462,7 @@ follow, add one line here in the same PR.
   and a review's mix goes on its version on the server; `GET …/mix` is the newest of both (`?version=` one), and
   the listen view's Versions have Listen. Auto versions and a browser's editor make none (Q2). B5: the browser
   engine gets fixes only, no features.
+  The listen view is its own entry since 2026-12-01 (Leo "do recs", option 8 of the native map): `listen/main.tsx`, chosen by `arrange/boot.ts` through `listen/decide.ts`; the editor (`arrange/main.tsx`, CanvasKit) never loads in a browser and has no listen branches (docs/dev/architecture.md "The listen page").
   Not picked (need his word): B6 new projects only in the app, B7 hiding studio tools in browsers, B8 docs leading
   with Download.
 - **No master limiter** and nothing applied to stems or mix by default.
@@ -645,7 +646,7 @@ follow, add one line here in the same PR.
   motions live once, in `web/src/ui/slabMotion.js` (plain JS): the loader
   imports it and `docs/site/build.mjs` writes it into every page.
 - Update bar: "New version is ready" + Reload, never auto-reload. Bump
-  PROTOCOL in both `services/common/src/lib.rs` and `web/src/protocol.ts`
+  PROTOCOL in both `crates/wire/src/lib.rs` (the relay protocol, shared by the services and crates/sync) and `web/src/protocol.ts`
   when old open pages can't work with new services.
 - Picture/video: the video file stays on each person's computer; a 720p Share
   Copy is uploaded only when the owner chooses it from the track menu (never
@@ -1419,7 +1420,10 @@ auto-numbered split names, and pencil waveform repair.
   (`crates/*`, one Cargo.lock, one toolchain file); `cargo test` takes the default members, `crates/engine` and
   `crates/macshell` are named with -p or come with the app's `native` feature. `services/` keeps its own workspace.
   GPUI comes from Zed's repository at one commit in `[workspace.dependencies]`; only its Apache-2.0 crates may be
-  added (never Zed's GPL `ui`, `theme`, `settings`, `editor`, `rope`, `text`). docs/dev/native.md.
+  added (never Zed's GPL `ui`, `theme`, `settings`, `editor`, `rope`, `text`; `deny.toml` bans them by name and allows
+  permissive licenses only, `cargo xtask licenses`). The TypeScript model's answers are frozen as files in `crates/fixtures`, so
+  `cargo test` needs no Node (Leo 2026-12-01, "do recs" 9 and 11 of the native map); `cargo xtask` lists the chores.
+  docs/dev/native.md.
 - Never stretch or scan plug-ins on a real-time or main thread.
 - Real-time code is marked `DAW_NONBLOCKING` (engine/include/daw/rt.h, Leo 2026-12-01, "do recs" 1-4 on the
   C++ features page): Clang 20+ builds with `-Wfunction-effects` flag a lock, allocation or wait inside it; a new
