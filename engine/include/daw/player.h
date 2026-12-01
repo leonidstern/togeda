@@ -200,6 +200,12 @@ struct Snapshot {
     void prepare();
 
     // Filled by prepare().
+    // The clips by time, so a block looks only at the clips near it instead of every clip of the track (a track of
+    // 400 slices cost 400 looks a block): track t's clips are clips[clipFirst[t] .. clipFirst[t + 1]); over the
+    // same positions, clipByStart are those clips' indices by start, clipStart their starts and clipEndMax the
+    // latest end among the track's clips up to each.
+    std::vector<uint32_t> clipFirst, clipByStart;
+    std::vector<int64_t> clipStart, clipEndMax;
     std::vector<int> order;          // render order: a track before every track it plays or sends into
     std::vector<uint8_t> receives;   // a track or send plays into this track
     std::vector<uint8_t> liveRecv;   // a return a send could reach once dragged up (live, or fading out)

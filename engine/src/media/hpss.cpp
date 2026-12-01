@@ -20,11 +20,23 @@ namespace daw::media {
 namespace {
 constexpr double kPi = 3.14159265358979323846;  // MSVC has no M_PI without _USE_MATH_DEFINES
 
-float median(std::vector<float>& v) {
-    const size_t m = v.size() / 2;
-    std::nth_element(v.begin(), v.begin() + std::ptrdiff_t(m), v.end());
-    return v[m];
-}
+// A sorted window of at most 17 values: one value out and one in per step, the middle read at v[n / 2] (the
+// same value nth_element picks from the window).
+struct Sorted {
+    float v[17];
+    int n = 0;
+    void add(float x) {
+        int i = n++;
+        for (; i > 0 && v[i - 1] > x; --i) v[i] = v[i - 1];
+        v[i] = x;
+    }
+    void drop(float x) {
+        int i = 0;
+        while (i < n - 1 && !(v[i] == x || (x != x && v[i] != v[i]))) ++i;
+        for (--n; i < n; ++i) v[i] = v[i + 1];
+    }
+    float middle() const { return v[n / 2]; }
+};
 
 }  // namespace
 
@@ -42,44 +54,60 @@ void splitLayers(const float* src, size_t frames, uint32_t channels, uint32_t ra
     // Frames from -n + hop so the first samples are covered by full overlap.
     const int64_t first = -int64_t(n) + int64_t(hop);
     const size_t count = size_t((int64_t(frames) - first + int64_t(hop) - 1) / int64_t(hop));
-    auto mono = [&](int64_t f) -> float {
-        if (f < 0 || f >= int64_t(frames)) return 0.f;
+    std::vector<float> mono(frames);
+    for (size_t f = 0; f < frames; ++f) {
         float v = 0;
-        for (uint32_t c = 0; c < channels; ++c) v += src[size_t(f) * channels + c];
-        return v / float(channels);
-    };
-    // A ring of 2 * span + 1 frames: each frame's spectrum and magnitudes; frame t is masked once t + span is in.
-    const size_t ring = 2 * span + 1;
+        for (uint32_t c = 0; c < channels; ++c) v += src[f * channels + c];
+        mono[f] = v / float(channels);
+    }
+    // A ring of 2 * span + 2 frames: each frame's spectrum and magnitudes; frame t is masked once t + span is in,
+    // and the one slot more keeps frame t - span - 1, which the time window drops at that step.
+    const size_t ring = 2 * span + 2;
     std::vector<std::vector<std::complex<float>>> spec(ring, std::vector<std::complex<float>>(n));
     std::vector<std::vector<float>> mag(ring, std::vector<float>(bins, 0.f));
-    std::vector<float> norm(frames, 0.f), col, row;
-    col.reserve(ring);
-    row.reserve(2 * span + 1);
-    std::vector<std::complex<float>> buf(n);
+    std::vector<float> norm(frames, 0.f), padded(bins + 2 * span, 0.f);
+    std::vector<Sorted> over(bins);  // per bin, the 17 frames around t (zeros outside the file), kept sorted
+    std::vector<std::complex<float>> p(n), h(tonal ? n : 0);
     auto analyse = [&](size_t t) {
         auto& s = spec[t % ring];
         const int64_t at = first + int64_t(t * hop);
-        for (size_t i = 0; i < n; ++i) s[i] = {mono(at + int64_t(i)) * win[i], 0.f};
+        for (size_t i = 0; i < n; ++i) {
+            const int64_t f = at + int64_t(i);
+            s[i] = {(f < 0 || f >= int64_t(frames) ? 0.f : mono[size_t(f)]) * win[i], 0.f};
+        }
         fft(s);
         for (size_t k = 0; k < bins; ++k) mag[t % ring][k] = std::abs(s[k]);
     };
     auto out = [&](size_t t) {
         const auto& m = mag[t % ring];
         const auto& s = spec[t % ring];
-        std::vector<std::complex<float>> p(n), h(n);
-        for (size_t k = 0; k < bins; ++k) {
-            col.clear();
-            for (size_t d = 0; d < ring; ++d) {
-                const int64_t u = int64_t(t) + int64_t(d) - int64_t(span);
-                col.push_back(u < 0 || u >= int64_t(count) ? 0.f : mag[size_t(u) % ring][k]);
+        auto inFrame = [&](int64_t u, size_t k) { return u < 0 || u >= int64_t(count) ? 0.f : mag[size_t(u) % ring][k]; };
+        if (t == 0) {
+            for (size_t k = 0; k < bins; ++k) {
+                over[k].n = 0;
+                for (size_t d = 0; d < 2 * span + 1; ++d) over[k].add(inFrame(int64_t(d) - int64_t(span), k));
             }
-            row.clear();
-            for (int64_t j = int64_t(k) - int64_t(span); j <= int64_t(k + span); ++j) row.push_back(j < 0 || j >= int64_t(bins) ? 0.f : m[size_t(j)]);
-            const float H = median(col), P = median(row), hh = H * H, pp = P * P, sum = hh + pp;
+        } else {
+            for (size_t k = 0; k < bins; ++k) {
+                over[k].drop(inFrame(int64_t(t) - int64_t(span) - 1, k));
+                over[k].add(inFrame(int64_t(t) + int64_t(span), k));
+            }
+        }
+        // Across frequency: the same sliding window along the magnitudes with zeros span bins either side.
+        std::copy(m.begin(), m.end(), padded.begin() + std::ptrdiff_t(span));
+        Sorted along;
+        for (size_t j = 0; j < 2 * span; ++j) along.add(padded[j]);
+        for (size_t k = 0; k < bins; ++k) {
+            along.add(padded[k + 2 * span]);
+            const float H = over[k].middle(), P = along.middle(), hh = H * H, pp = P * P, sum = hh + pp;
+            along.drop(padded[k]);
             const float mp = sum > 1e-20f ? pp / sum : 0.5f;
             p[k] = s[k] * mp;
-            h[k] = s[k] * (1.f - mp);
-            if (k > 0 && k < n / 2) { p[n - k] = std::conj(p[k]); h[n - k] = std::conj(h[k]); }
+            if (tonal) h[k] = s[k] * (1.f - mp);
+            if (k > 0 && k < n / 2) {
+                p[n - k] = std::conj(p[k]);
+                if (tonal) h[n - k] = std::conj(h[k]);
+            }
         }
         const int64_t at = first + int64_t(t * hop);
         auto add = [&](std::vector<std::complex<float>>& x, std::vector<float>* dst) {
@@ -91,7 +119,7 @@ void splitLayers(const float* src, size_t frames, uint32_t channels, uint32_t ra
             }
         };
         add(p, perc);
-        add(h, tonal);
+        if (tonal) add(h, tonal);
         for (size_t i = 0; i < n; ++i) {
             const int64_t f = at + int64_t(i);
             if (f >= 0 && f < int64_t(frames)) norm[size_t(f)] += win[i] * win[i];

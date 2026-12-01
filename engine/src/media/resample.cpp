@@ -78,7 +78,50 @@ void Resampler::run(std::vector<float>& out, bool final) {
     const uint64_t total = outputFrames(inTotal_, from_, to_);
     const int64_t bufEnd = bufStart_ + int64_t(buf_.size() / channels_);
     std::vector<float> scratch(2 * W_);
+    // Interior fast path: four outputs at once, each its own sum in the same
+    // tap order as below (so the bits match), with no per-tap bounds checks.
+    // Returns when any of the four needs an edge, which the loop below handles.
+    const auto four = [&] {
+        const int T = 2 * W_;
+        const uint32_t ch = channels_;
+        if (table_.empty() || ch > 8) return;
+        for (;;) {
+            const float* tp[4];
+            const float* in[4];
+            for (int q = 0; q < 4; ++q) {
+                const uint64_t k = k_ + uint64_t(q);
+                if (k >= total) return;
+                const int64_t ip = int64_t(k * M_ / L_);
+                const int64_t first = ip - W_ + 1;
+                if (ip + W_ >= bufEnd || first < bufStart_) return;
+                tp[q] = &table_[(k * M_ % L_) * T];
+                in[q] = &buf_[size_t(first - bufStart_) * ch];
+            }
+            if (ch == 2) {
+                float a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0;
+                for (int j = 0; j < T; ++j) {
+                    a0 += tp[0][j] * in[0][2 * j], a1 += tp[0][j] * in[0][2 * j + 1];
+                    a2 += tp[1][j] * in[1][2 * j], a3 += tp[1][j] * in[1][2 * j + 1];
+                    a4 += tp[2][j] * in[2][2 * j], a5 += tp[2][j] * in[2][2 * j + 1];
+                    a6 += tp[3][j] * in[3][2 * j], a7 += tp[3][j] * in[3][2 * j + 1];
+                }
+                const float r[8] = {a0, a1, a2, a3, a4, a5, a6, a7};
+                out.insert(out.end(), r, r + 8);
+            } else {
+                float acc[4 * 8] = {};
+                for (int j = 0; j < T; ++j)
+                    for (int q = 0; q < 4; ++q) {
+                        const float t = tp[q][j];
+                        const float* x = in[q] + size_t(j) * ch;
+                        for (uint32_t c = 0; c < ch; ++c) acc[q * ch + c] += t * x[c];
+                    }
+                out.insert(out.end(), acc, acc + 4 * ch);
+            }
+            k_ += 4;
+        }
+    };
     for (; k_ < total || !final; ++k_) {
+        four();
         if (final && k_ >= total) break;
         const int64_t ip = int64_t(k_ * M_ / L_);
         const uint64_t phase = k_ * M_ % L_;

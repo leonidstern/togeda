@@ -121,6 +121,35 @@ void testSha256() {
     check(Sha256::hex(sha.finish()) ==
               "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
           "sha million a");
+
+    // Odd lengths around the block size, whole and split, bytes (i * 7 + n).
+    struct Known { size_t n; const char* hex; };
+    const Known known[] = {
+        {0, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
+        {1, "4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a"},
+        {55, "81afe5b788dc2ce138ff83d9b20164db75a94d75d2b2432eea4a0ef605088c72"},
+        {56, "2aba54f0ac632420a2b502431408866e40e1d5e430df4cd822642c78ab2eb9c1"},
+        {63, "733d3d4ee79ee67145bf73da13588f6f235d37414fc64b14a2f00f1762792f5e"},
+        {64, "79322907b3e9d013d7dc2c2f256674dbf733045cde01df3539271c6f5605feb8"},
+        {65, "d85c007c6eb440f085afa2b84f6f2bce4658b240e9f62cb1364bf0485a57e720"},
+        {119, "6c87eedf096b345de205b702e5223b73b447a3207791ded3ea007ba15ed6736e"},
+        {128, "489d55fea9a73af36b6dd0be7b4117d8e5683386d39544e8a44c99a87f368707"},
+        {1000000, "9b94f0c6efa8633610bef496c2c4ab30f57066f3678a49318f778077e998fc51"},
+    };
+    for (const auto& k : known) {
+        std::vector<uint8_t> d(k.n);
+        for (size_t i = 0; i < k.n; ++i) d[i] = uint8_t(i * 7 + k.n);
+        Sha256 whole;
+        whole.update(d.data(), d.size());
+        check(Sha256::hex(whole.finish()) == k.hex, "sha length whole");
+        for (size_t cut : {size_t(1), size_t(33), size_t(64), size_t(100)}) {
+            if (cut > k.n) continue;
+            Sha256 split;
+            split.update(d.data(), cut);
+            split.update(d.data() + cut, k.n - cut);
+            check(Sha256::hex(split.finish()) == k.hex, "sha length split");
+        }
+    }
 }
 
 void testWavAndBwf() {
