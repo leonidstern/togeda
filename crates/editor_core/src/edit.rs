@@ -409,7 +409,7 @@ mod tests {
     use super::*;
     use project::{Clip, Track};
 
-    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![] } }
+    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![], color: None, mute: false } }
     fn tl() -> Project {
         Project { name: "t".into(), bpm: 120.0, tracks: vec![
             Track { id: "a".into(), name: "A".into(), color: 0, midi: false, clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)] },

@@ -47,8 +47,10 @@ must match the `*_KEYS` constants in `src/read.rs`.
 
 `Editor::song()` re-reads only what changed: the doc's events (`subscribe_root`) name the roots and clip ids an edit or
 import touched (`read::Dirty`), and `read::ReadCache` keeps every other root's value and every other clip (`Song.clips`
-is `Vec<Arc<Clip>>`, shared between reads; change one through `Arc::make_mut` or a new `Arc`). A change of what every
-clip depends on (tempo map, signatures, picture) reads all clips again. `TOGEDA_VERIFY_READ=1` (or `read::verify(true)`)
+is `Vec<Arc<Clip>>`, shared between reads; change one through `Arc::make_mut` or a new `Arc`). A change of the tempo map
+alone recomputes each kept clip's end; a change of the rate, the picture or a Delete Time counter reads all clips again.
+Writes not committed yet send no events, so a read then is a whole one, unless the edit says which roots it wrote
+(`song_after`, as a tempo edit does). `TOGEDA_VERIFY_READ=1` (or `read::verify(true)`)
 compares each such read with a whole one and panics on a difference: run the tests and parity with it.
 
 `Editor::save` never exports a snapshot from the live doc: Loro keeps about a file's worth of memory for each one. It

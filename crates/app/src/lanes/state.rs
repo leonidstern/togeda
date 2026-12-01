@@ -316,6 +316,8 @@ impl Lanes {
         items.push(MenuItem::new("Hide Automation", move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.show = false; cx.notify(); }); }).key("A"));
         items
     }
+    /// Closes the picker (another menu opened).
+    pub fn close_menu(&mut self, cx: &mut Context<Self>) { if self.menu.take().is_some() { cx.notify(); } }
     /// The open picker as an element for the root view to add (None when closed).
     pub fn menu_element(&self, this: &Entity<Lanes>, doc: &Entity<Doc>, song: &Song) -> Option<AnyElement> {
         let m = self.menu.as_ref()?;

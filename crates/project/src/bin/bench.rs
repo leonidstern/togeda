@@ -1,4 +1,5 @@
 //! cargo run --release --bin bench -- [file.togeda] [runs=5]
+//! cargo run --release --bin bench -- --tempo [file.togeda] [edits=30]: what one tempo change costs.
 //! cargo run --release --bin bench -- --edit [file.togeda] [edits=30]: what one edit costs (write, re-read, timeline, save).
 //! Cold open = read zip + import Loro snapshot + build Project. Peak RSS = VmHWM (Linux) / ru_maxrss (mac).
 use std::{path::PathBuf, time::Instant};
@@ -55,8 +56,30 @@ fn edit_bench(path: PathBuf, edits: usize) {
     println!("edit: write_ms={:.2} read_ms={:.2} timeline_ms={:.2} save_ms={:.2} total_ms={:.2} peak_rss_mb={:.1}", med(&mut write), med(&mut read), med(&mut view), med(&mut save), med(&mut all), peak_rss_mb());
 }
 
+/// One tempo change the way the window does it: set the tempo, read the song again. Medians over `edits` changes.
+fn tempo_bench(path: PathBuf, edits: usize) {
+    use togeda_project::edit::{Editor, Env};
+    let mut ed = Editor::open(&path, "bench", Env::real()).expect("open");
+    let clips = ed.song().clips.len();
+    let (mut write, mut read) = (vec![], vec![]);
+    for i in 0..edits.max(1) {
+        let t = Instant::now();
+        ed.tx("Tempo", |e| e.set_tempo(100.0 + (i % 40) as f64, 0.0));
+        write.push(ms(t));
+        let t = Instant::now();
+        std::hint::black_box(ed.song());
+        read.push(ms(t));
+    }
+    println!("tempo: clips={clips} write_ms={:.2} read_ms={:.2}", med(&mut write), med(&mut read));
+}
+
 fn main() {
     let mut a = std::env::args().skip(1).peekable();
+    if a.peek().map(String::as_str) == Some("--tempo") {
+        a.next();
+        let path = a.next().map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/big.togeda"));
+        return tempo_bench(path, a.next().and_then(|r| r.parse().ok()).unwrap_or(30));
+    }
     if a.peek().map(String::as_str) == Some("--edit") {
         a.next();
         let path = a.next().map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/big.togeda"));

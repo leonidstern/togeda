@@ -138,10 +138,12 @@ impl Editor {
     }
     /// Runs a tempo edit, then moves what keeps its time to the same time under the new map. Commits.
     fn retempo(&mut self, edit: impl FnOnce(&mut Editor)) {
+        // Nothing pending before the edit: the read after it takes only the roots a tempo edit writes.
+        let clean = self.doc.get_pending_txn_len() == 0;
         let old = map_of(&self.song()).clone();
         edit(self);
         self.touch();
-        let next = map_of(&self.song()).clone();
+        let next = map_of(&self.song_after(clean.then_some(&["meta", "tempo"]))).clone();
         if map_text(&next) != map_text(&old) { self.keep_times(&old, &next); }
         self.commit();
     }
