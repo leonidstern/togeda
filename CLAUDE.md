@@ -1108,7 +1108,10 @@ follow, add one line here in the same PR.
 - Clip trim (Leo 2026-12-01, "do it" on recs 1, 2, 3, 6 of the clip trim page, "what clip features can be
   removed now with more agentic flow?"): Find Loop… left the app (agents: `togeda loop`), Remove Gaps… and
   Quantize Clip Starts to Grid are gone; every other clip feature stays (Pro Tools/Logic users do them by hand).
-  Not taken: Combine into Kit agent only (4), Clip FX without versions (5).
+  Not taken: Combine into Kit agent only (4), Clip FX without versions (5). Round 2 (Leo 2026-12-01, "do it" on
+  recs 7, 8, 11): DAWproject export is agents' only (`togeda export --dawproject`; import stays) and the piano
+  roll's Notes tab has no Repeats or Plays (`togeda notes` writes `op`; the roll still draws them); the rest of
+  Export stays. Not taken: dropping Tail "2 s" (9), M4A copy agent only (10).
 - Sample cutting (Leo 2026-11-30, "do recs" on the sample cutting page): Separate
   Clip › At Transients / On Grid (clip and range menus, Edit menu; cuts just
   before each hit, `PRE_HIT`, nothing moves), hits fixed by hand in Quantize

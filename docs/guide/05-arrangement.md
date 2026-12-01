@@ -139,8 +139,8 @@ Tempo Track** in the track's own menu.
 Every change is shared with everyone and undoes in one step.
 Tracks set to **Bars** (below) follow the tempo: their clips stay on their
 bars, and warped clips speed up and slow down with it. Tracks set to **Time**,
-spotted clips and locked sections stay where they are heard. Exports,
-DAWproject files and the comment markers' MIDI file carry the whole tempo
+spotted clips and locked sections stay where they are heard. Exports
+and the comment markers' MIDI file carry the whole tempo
 map. A DAWproject file opened into an empty project brings its tempo and
 signature changes along.
 
@@ -507,7 +507,7 @@ example.
 
 A clip with points shows its line on the timeline too, and its waveform
 follows it. The points stay on the same sound when you trim, split or copy the
-clip. **Save to Computer…** and DAWproject exports include the line.
+clip. **Save to Computer…** includes the line.
 
 ## Tracks
 
@@ -900,12 +900,13 @@ live and in every export; start anywhere and it gets each lane's value
 there first, as Pro Tools and Logic chase controllers. A track without an
 instrument ignores them.
 
-**Notes that change as the loop plays.** Select notes and open **Notes** in
-the clip's panel. **Repeats** plays each note 2 to 16 times inside its own
-length (a hi-hat roll from one note), with **Curve** to speed them up or slow
-them down. **Plays** picks the loop passes a note plays on: every pass, the
-first only, all but the first, or every second, third or fourth (Bitwig's
-Occurrence and Recurrence). The roll draws repeats as ticks inside the note.
+**Notes that change as the loop plays.** Ask Claude for them (**Ask
+Agent…** on the notes): a note can repeat 2 to 16 times inside its own
+length (a hi-hat roll from one note), speeding up or slowing down, and play
+only on some passes of the loop: the first only, all but the first, or every
+second, third or fourth (Bitwig's Occurrence and Recurrence). The roll draws
+repeats as ticks inside the note, and a note on some passes only with a
+dashed top edge.
 
 **Stay in key.** Once the project has a scale, notes you add, paint or drag
 land on its nearest note (Snap to Key). Hold **Cmd** to place one off the

@@ -11,8 +11,6 @@ import { Button } from "react-aria-components";
 import { Checkbox, cx, fieldClass, Push, segItem, segOn, Sheet } from "../../ui/kit";
 import { aafSequence } from "../aaf/sequence";
 import { writeAaf } from "../aaf/write";
-import { writeDawproject } from "../dawproject/write";
-import { fxState, loadFxState } from "../fxstates";
 import {
   download, exportFileName, fmtDb, formatBytes, frameSpan, m4aName, missingAudio, outName, pack, packFiles, packVideo, pictureSpan, quickAudio, rangeLabel, rangeTicks, render,
   sessionInfo, shareFrames,
@@ -109,7 +107,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     const map = model.tempoMap();
     const songBars = Math.max(1, Math.ceil(map.barAt(model.songEndTick()) - 1e-9));
     return {
-      kind: s.kind === "video" && !ctx.picture ? "mix" : s.kind ?? "stems", mode: s.mode ?? "mixing", format: s.format ?? "int24", range,
+      kind: s.kind === "video" && !ctx.picture ? "mix" : (s.kind as string) === "project" ? "stems" : s.kind ?? "stems", mode: s.mode ?? "mixing", format: s.format ?? "int24", range,
       rate: s.rate === 44100 ? 44100 : 48000, m4a: !!s.m4a,
       plugins: bridgeOn && s.plugins !== "off" ? "printed" : "off", tail: s.tail ?? "silent",
       bars: ctx.loop ?? [0, map.tickOfBar(songBars)], name: "",
@@ -170,9 +168,8 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   useEffect(() => { let live = true; void m4aSupported(rate).then((v) => { if (live) setM4aOk(v); }); return () => { live = false; }; }, [rate]);
 
   const stems = opts.kind === "stems";
-  const project = opts.kind === "project";
   const aaf = opts.kind === "aaf";
-  const asFile = project || aaf; // one file of the arrangement, nothing rendered
+  const asFile = aaf; // one file of the arrangement, nothing rendered
   const video = opts.kind === "video";
   const toShare = video && opts.videoFor === "share";
   const picture = ctx.picture;
@@ -416,30 +413,6 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       files: r.files.map((f) => ({ name: f.name, channels: f.channels, frames: f.frames, peakDb: f.peakDb, overs: f.overs, gainDb: f.gainDb })) };
   };
 
-  // A .dawproject: the arrangement, audio files and plug-in settings, nothing rendered.
-  const goProject = async (o: ExportOptions) => {
-    setMissing(missingAudio(model, media));
-    // Plug-in settings stored by hash come from the bucket first.
-    const hashes = model.fxTracks().flatMap((t) => t.fx).map((s) => s.stateHash).filter((h): h is string => !!h);
-    if (ctx.projectId) await Promise.all(hashes.map((h) => loadFxState(ctx.projectId!, h)));
-    // Long files play from disk: read them in while the project is written.
-    const done = await media.inMemory(model.clips().flatMap((c) => c.blob ? [c.blob] : []));
-    let r: ReturnType<typeof writeDawproject>;
-    try {
-      r = writeDawproject(model, { title: ctx.project, format: o.format === "float32" ? "float32" : "int24", audioName: (h) => media.name(h), fxState,
-        audio: (h) => { const a = media.get(h); return a?.channels ? { channels: a.channels, frames: a.frames } : undefined; } });
-    } finally { done(); }
-    const name = outName(ctx, o);
-    setStage("running"); // while it saves: Export can't start another, Cancel stops this one
-    const head = await deliver([{ name, data: r.blob }], null, name, () => download(name, r.blob));
-    if (head === CANCELED) return;
-    saved.current = null;
-    setDetail(<div className={ok}>{head}{r.files} audio file{r.files === 1 ? "" : "s"}{r.lanes ? `, ${r.lanes} automation lane${r.lanes === 1 ? "" : "s"}` : ""}.
-      {r.report.length > 0 && <ul className="mt-1 mb-0 pl-[18px] list-disc">{r.report.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
-    setStage("done");
-    (window as unknown as { __lastExport?: unknown }).__lastExport = { name, size: r.blob.size, report: r.report, files: r.files, plugins: r.plugins, lanes: r.lanes };
-  };
-
   // An .aaf for Pro Tools and video editors: the clips as they sit, the audio inside (./aaf/).
   const goAaf = async (o: ExportOptions) => {
     setMissing(missingAudio(model, media));
@@ -490,7 +463,6 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     if (o.kind === "video") o = { ...o, span: span!, tail: "none", m4a: false, rate: RATE,
       format: o.videoFor === "share" ? "float32" : o.format === "int16" ? "int16" : "int24" };
     save(ctx, o, addMix, target);
-    if (o.kind === "project") { await goProject(o); return; }
     const shownOpts = o;
     if (oneOff) o = { ...o, ...oneOff };
     if (o.kind === "aaf") { await goAaf(o); return; }
@@ -592,10 +564,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
 
   const left = (
     <div className="grid grid-cols-[58px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1.5 content-start">
-      <span className={label}>Export</span>{seg("kind", [["stems", "Stems"], ["mix", "Mix"], ...(picture ? [["video", "Video"] as [string, string]] : []), ["project", "DAWproject"], ["aaf", "AAF"]], opts.kind)}
+      <span className={label}>Export</span>{seg("kind", [["stems", "Stems"], ["mix", "Mix"], ...(picture ? [["video", "Video"] as [string, string]] : []), ["aaf", "AAF"]], opts.kind)}
       <span className={subRow}>{stems ? "One ZIP: a WAV per track, all the same length, plus the reference mix and Session info.txt."
         : video ? "The picture with the Main mix as its sound. The video's own sound is left out."
-        : project ? "One .dawproject file for Bitwig Studio, Cubase, Studio One and others: tracks, clips with their audio, sends, plug-ins with their settings, automation and sections."
         : aaf ? `One .aaf file for Pro Tools, Media Composer, Premiere Pro and Resolve: each track's clips with their audio inside, clip gain, fades and crossfades, volume and pan, and markers${picture ? `, starting at the picture's timecode` : ""}. Tracks go dry: plug-ins and sends stay here.`
         : `One stereo WAV. No limiter, no normalizing${opts.format === "int16" ? "; 16-bit is dithered" : ", no dither"}.`}</span>
       {video && picture && <>
@@ -641,13 +612,10 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       </>}
       <span className={label}>{toShare ? "Sound" : "Format"}</span>{aaf
         ? segOf("format", [["int24", "24-bit WAV"]], "int24", () => {})
-        : project
-        ? seg("format", [["int24", "24-bit WAV"], ["float32", "32-bit Float WAV"]], opts.format === "float32" ? "float32" : "int24")
         : toShare ? segOf("sound", [["aac", `AAC ${SHARE_AUDIO / 1000} kbps`]], "aac", () => {})
         : video ? seg("format", [["int24", "24-bit"], ["int16", "16-bit"]], opts.format === "int16" ? "int16" : "int24")
         : seg("format", [["int24", "24-bit"], ["int16", "16-bit"], ["float32", "32-bit Float"]], opts.format)}
       <span className={subRow}>{aaf ? `${RATE / 1000} kHz, the project rate, a mono file per channel inside the .aaf, as Pro Tools keeps them. Warped clips go as they play here.`
-        : project ? `${RATE / 1000} kHz, the project rate. For the audio files in the project.`
         : toShare ? `The Main mix, stereo, ${RATE / 1000} kHz.`
         : video ? `Stereo PCM at ${RATE / 1000} kHz, the rate for video${opts.format === "int16" ? ", with triangular dither" : ", no dither"}.`
         : opts.format === "int16" ? "WAV files with triangular dither, for CD and players that need 16-bit."
@@ -711,7 +679,6 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             <span className="text-text2">Timecode</span><span className="tabular-nums">{picture.tc}</span>
             <span className="text-text2">Length</span><span className="tabular-nums">{clock(seconds)}{picture.file ? ` · about ${mb(totalBytes)}` : ""}</span>
           </div>
-          : project ? fileRow("project", outName(ctx, opts), "DAWproject", "Every track, clip, send, plug-in setting and automation lane")
           : aaf ? fileRow("aaf", outName(ctx, opts), "AAF", `Every track's clips and audio, fades, clip gain, volume and pan${picture ? `, from ${picture.tc}` : ""}`)
             : !stems ? fileRow("mix", outName(ctx, opts), "Stereo", printing ? `Every track's plug-ins; ${mainLine}` : "Plug-ins left out")
             : <>
@@ -751,7 +718,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             {missing.slice(0, 6).map((g, i) => <li key={i}>{g.clip} on {g.track}, bar {g.bar}</li>)}
             {missing.length > 6 && <li>and {missing.length - 6} more</li>}
           </ul>
-          {asFile ? `They're left out of the ${aaf ? ".aaf" : ".dawproject"} file.` : "They export as silence and are listed in Session info.txt."}</div>
+          {asFile ? "They're left out of the .aaf file." : "They export as silence and are listed in Session info.txt."}</div>
       )}
       {noVideo && <div data-no-video className={warn}>{noVideo}</div>}
       {quick.length > 0 && stage === "setup" && (
