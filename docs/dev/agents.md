@@ -131,6 +131,25 @@ raw footage once (togeda-picture --frames --prints: cuts, a still a shot, bright
 prints, kept in Picture/Looks/shots); `video grid|snap|fit` and `cue <name>` times cut to bars, beats, half beats
 and the score plan's cues (a key snaps only between its neighbours).
 
+Played natively (Leo 2026-12-01, "do it now web leaves app soon"): `bridge::CutLive` (CutRender.h) plays a cut list
+for a native window without the web view: the shots as one AVPlayer over the same composition as the export (muted,
+hardware decode, proxies' paths for playing), the layers composited on the GPU (Leo 2026-12-01, "1": Core Image on
+Metal; each layer's own drawing rasterized once by Core Graphics and kept until it changes, its place, turn, scale,
+opacity, blend, mask, matte, blur, grade, LUT, vignette and glow done by the GPU) at the window's size (at most 4K),
+out as an IOSurface-backed CVPixelBuffer (BGRA, or 4:2:0 full range for GPUI's `surface`). The
+caller's clock leads: `frame(t, playing, w, h)` every display frame with the engine's position; playing, the player
+runs alongside and is moved when it drifts over two frames (not again within 0.25 s); stopped, it seeks to t exactly
+and the last frame stays until the new one is decoded. A new plan keeps the place and rebuilds only when the shots
+change. The GPUI app reaches it through libtogeda_engine's C interface (`togeda_engine_cut_open/list/frame/close`: `list` takes the .cut text and the Picture folder, `cutListPlan` places the shots and draws the shapes as cutList.ts cutPlan does, proxies first).
+The export composites the same way (`gpuFrame` per frame, layers kept per stretch), and so do stills and sheets
+(`gpuFrames`: frames close together come from one reader decoding straight through, far apart from one image
+generator, a frame at a time); To Share's scaling and burn-in run on the same GPU context (mac/Gpu.h,
+ShareVideo.mm). A plain picture file plays through the same player (`setVideo`, `togeda_engine_cut_video`: one shot,
+its proxy when there is one; `togeda-picture --video <file> --play …`). `TOGEDA_CUT_CPU=1` draws both
+with Core Graphics on the CPU as before (live at most 1080p) to compare.
+Timed with `togeda-picture --cut <plan or Picture/<name>.cut> --play <secs> [--from s] [--size WxH] [--window] [--still t out.jpg]`
+(frame times, late frames, stopped seeks).
+
 **Picture** (Leo 2026-11-28): `togeda picture <video>` runs `togeda-picture`
 (bridge/src/tools, Mac: AVFoundation, no other library): size, rate, start
 timecode (the timecode track), cuts found as the window's video worker finds
@@ -1017,6 +1036,17 @@ flatness weighs into timbre). `similar <file|project>` (a project is
 bounced dry first), `sounds … --like`. Checked on the Loopcloud exports:
 drums find percussion loops, vocals find vocals, Rhodes find chord loops;
 keys against keys is the weakest.
+Only that stretch is decoded (Leo 2026-12-01, "do recs" after timing 200
+files on a MacBook Pro: half of a scan was decoding audio never analyzed):
+the decoder seeks to it (mp3 through a seek table from its frame headers)
+and resamples only it; m4a, CAF and what else our decoders refuse go
+through Apple's ExtAudioFile on a Mac. Ableton pack AIFCs (compression
+"able") stay unread: they are locked to Live and even afinfo can't open them. The GPU was
+looked at and left out: the math is about 0.2 s a long song on one core.
+Every other togeda-render command that reads a file (`music`, `beats`,
+`onsets`, `analyze-wav`, the ear, `decode`, `probe` and a bounce's sources)
+takes the same formats through the same Apple fallback (Leo 2026-12-01,
+"give"); they still decode the whole file, since they read all of it.
 
 **compare --deep** (Leo 2026-11-28, "other recs": compare 1-4): the mix
 bounced dry and the first reference read by `togeda-render music` and

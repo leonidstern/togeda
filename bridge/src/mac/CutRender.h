@@ -70,4 +70,54 @@ std::string makeProxy(const std::string& src, const std::string& dst, int width)
 std::string cutRender(const CutPlan& p, const std::vector<CutSegment>& segs, const std::string& cache, const std::string& out,
                       const std::string& codec, const std::string& audio, int& rendered);
 
+// The plan for a cut list's own text (the .cut JSON as the project keeps it), as cutList.ts cutPlan makes it: shots
+// placed (crossfades, at), the picture's length, shapes as polylines, files found in `picture` (Proxies/<name>.mp4
+// first when `proxies`), Inter from `fonts` when its files are there. "" and the plan's JSON in `out`, or why not.
+std::string cutListPlan(const std::string& list, const std::string& picture, const std::string& fonts, bool proxies, std::string& out);
+
+// Plays a cut list live for a native window (the GPUI editor's picture, no web view; Leo 2026-12-01, "do it now web
+// leaves app soon"): the shots as one AVPlayer over the composition (the Mac decodes in hardware, proxies first),
+// the layers drawn over each frame at the window's size. The caller's clock leads: frame(t, playing) is asked every
+// display frame with the engine's position; while playing the player runs alongside and is moved when it drifts
+// more than two frames, stopped it seeks to t exactly and the last frame stays until the new one is decoded.
+class CutLive {
+public:
+    CutLive();
+    ~CutLive();
+    CutLive(const CutLive&) = delete;
+    CutLive& operator=(const CutLive&) = delete;
+    // The plan (as readCutPlan reads it; give proxies' paths for playing). A new plan keeps the place: only a change
+    // to the shots builds the composition again, a layer's edit shows on the next frame. "" or why not.
+    std::string setPlan(const std::string& json);
+    // The same from the cut list's own text and the project's Picture folder (cutListPlan, proxies first).
+    std::string setList(const std::string& list, const std::string& picture, const std::string& fonts);
+    // A plain picture file (.mov, .mp4…) played the same way: one shot, its own size, rate and length, its proxy
+    // (Proxies/<stem>.mp4 beside it) when there is one.
+    std::string setVideo(const std::string& path);
+    // The frame at `t` seconds of the picture, fitted in w×h (the plan's shape, at most 4K; 1080p with TOGEDA_CUT_CPU), as a CVPixelBufferRef (+1, BGRA or
+    // with `ycc` 4:2:0 full range, IOSurface backed); nullptr before a plan.
+    void* frame(double t, bool playing, int w, int h, bool ycc = false);
+    // How many frames came out late (the shots more than 1.5 frames behind t) and how many were asked, since the plan.
+    void lateness(int& late, int& asked) const;
+    // The last frame drew the shots at `t` (within half a frame), or there are none to wait for.
+    bool shownAt(double t) const;
+    struct Impl;
+private:
+    Impl* d_;
+};
+
 }  // namespace bridge
+
+// The same for the GPUI app through libtogeda_engine's C interface (exported as togeda_engine_*).
+extern "C" {
+void* togeda_engine_cut_open(void);
+// 0 when the plan was taken, else 1 with why in err (up to len bytes).
+int togeda_engine_cut_plan(void* cut, const char* json, char* err, unsigned long len);
+// The cut list's own text (the project's .cut), its Picture folder and a folder with Inter-Medium.ttf (or null).
+int togeda_engine_cut_list(void* cut, const char* list, const char* picture, const char* fonts, char* err, unsigned long len);
+// A plain picture file instead of a cut list (CutLive::setVideo); 0 on success, else the error in err.
+int togeda_engine_cut_video(void* cut, const char* path, char* err, unsigned long len);
+// A CVPixelBufferRef (+1; CVPixelBufferRelease it) or null.
+void* togeda_engine_cut_frame(void* cut, double t, int playing, int w, int h, int ycc);
+void togeda_engine_cut_close(void* cut);
+}

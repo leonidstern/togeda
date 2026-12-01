@@ -18,10 +18,14 @@
 // A cut list's picture (Leo 2026-12-01, agent video; mac/CutRender.h draws it from the plan `togeda cut` makes):
 //   togeda-picture --cut <plan.json> --stills <s>=<jpg>… [--max-w <px>]   {"stills":[path…]}
 //   togeda-picture --cut <plan.json> --sheet <jpg> --at <s,s…> [--labels <a|b…>] [--cols <n>]
+//   togeda-picture --share <picture> <out.mp4> [--size WxH] [--fps n] [--burn] [--wav mix.wav]   To Share, timed: {"secs":…}
+//   togeda-picture --video <file> --play <secs> [--from s] [--size WxH] [--window] [--still t out.jpg]  (a plain picture, live)
 //   togeda-picture --cut <plan.json> --luma <s,s…>                          {"frame":[…],"shots":[…]}
 //   togeda-picture --cut <plan.json> --render <mov> --cache <dir> --segments <json> [--codec h264|prores] [--audio <wav>]
 //   togeda-picture --proxy <video> <mp4> [--width <px>]
 #import <AVFoundation/AVFoundation.h>
+#import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <ImageIO/ImageIO.h>
@@ -29,6 +33,7 @@
 
 #include "CutRender.h"
 #include "ReadPictureMac.h"
+#include "ShareVideoMac.h"
 
 #include <nlohmann/json.hpp>
 
@@ -163,6 +168,102 @@ int fail(const std::string& why) {
 }
 
 // --cut and --proxy: see the top of this file.
+// --play: the live player (CutLive) as a native window plays it, timed. Runs the main run loop between frames as an
+// app would. `secs` of playing at 60 frames a second from `from`, then stopped seeks to `seeks` places; prints the
+// time each frame took, frames late and how long a stopped seek took to show. With `still` the paused frame at
+// `stillAt` is saved as a JPEG (what the window shows there). With `window` it's shown on screen meanwhile.
+int playMain(const std::string& planText, double secs, double from, int w, int h, bool window, const std::string& still, double stillAt,
+             bool video) {
+    bridge::CutLive live;
+    if (const std::string err = video ? live.setVideo(planText) : live.setPlan(planText); !err.empty()) return fail(err);
+    NSWindow* win = nil;
+    CALayer* layer = nil;
+    if (window) {
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        win = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80, w / 2.0, h / 2.0)
+                                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                            backing:NSBackingStoreBuffered defer:NO];
+        win.title = @"Cut list (live)";
+        win.contentView.wantsLayer = YES;
+        layer = win.contentView.layer;
+        layer.contentsGravity = kCAGravityResizeAspect;
+        layer.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+        [win makeKeyAndOrderFront:nil];
+        [NSApp activateIgnoringOtherApps:YES];
+    }
+    const auto show = [&](void* px) {
+        if (!px) return;
+        if (layer) {
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            layer.contents = (__bridge id)CVPixelBufferGetIOSurface((CVPixelBufferRef)px);
+            [CATransaction commit];
+        }
+        CVPixelBufferRelease((CVPixelBufferRef)px);
+    };
+    const auto spin = [](double s) { [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]]; };
+    // Warm: the first frame builds the composition.
+    double t0 = CACurrentMediaTime();
+    show(live.frame(from, false, w, h));
+    const double firstMs = (CACurrentMediaTime() - t0) * 1000;
+    spin(0.3);
+    std::vector<double> ms;
+    const double start = CACurrentMediaTime();
+    for (double now = 0; now < secs; now = CACurrentMediaTime() - start) {
+        const double a = CACurrentMediaTime();
+        show(live.frame(from + now, true, w, h));
+        ms.push_back((CACurrentMediaTime() - a) * 1000);
+        const double next = start + double(ms.size()) / 60.0;
+        spin(std::max(0.0, next - CACurrentMediaTime()));
+    }
+    int late = 0, asked = 0;
+    live.lateness(late, asked);
+    // Stopped: a jump, then how long until the shots' frame there is decoded and drawn.
+    std::vector<double> seekMs;
+    for (double at : {from + 1.0, from + 3.5, from + 0.5, from + 2.25}) {
+        const double a = CACurrentMediaTime();
+        show(live.frame(at, false, w, h));
+        for (int i = 0; i < 200; ++i) {
+            spin(0.005);
+            show(live.frame(at, false, w, h));
+            if (live.shownAt(at)) break;
+        }
+        seekMs.push_back((CACurrentMediaTime() - a) * 1000);
+    }
+    if (!still.empty()) {
+        for (int i = 0; i < 200 && !live.shownAt(stillAt); ++i) show(live.frame(stillAt, false, w, h)), spin(0.005);
+        void* px = live.frame(stillAt, false, w, h);
+        if (px) {
+            CVPixelBufferRef b = (CVPixelBufferRef)px;
+            CVPixelBufferLockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
+            CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            CGContextRef g = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(b), CVPixelBufferGetWidth(b), CVPixelBufferGetHeight(b), 8,
+                                                   CVPixelBufferGetBytesPerRow(b), cs,
+                                                   CGBitmapInfo(kCGImageAlphaPremultipliedFirst) | kCGBitmapByteOrder32Little);
+            CGImageRef img = g ? CGBitmapContextCreateImage(g) : nullptr;
+            CGImageDestinationRef dst = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:@(still.c_str())],
+                                                                        (__bridge CFStringRef)UTTypeJPEG.identifier, 1, nil);
+            if (dst && img) CGImageDestinationAddImage(dst, img, nil), CGImageDestinationFinalize(dst);
+            if (dst) CFRelease(dst);
+            if (img) CGImageRelease(img);
+            if (g) CGContextRelease(g);
+            CGColorSpaceRelease(cs);
+            CVPixelBufferUnlockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
+            CVPixelBufferRelease(b);
+        }
+    }
+    std::vector<double> sorted = ms;
+    std::sort(sorted.begin(), sorted.end());
+    const auto pct = [&](double q) { return sorted.empty() ? 0.0 : sorted[std::min(sorted.size() - 1, size_t(q * double(sorted.size())))]; };
+    double sum = 0;
+    for (double v : ms) sum += v;
+    std::printf("{\"first\":%.1f,\"frames\":%zu,\"mean\":%.2f,\"p95\":%.2f,\"max\":%.2f,\"late\":%d,\"asked\":%d,\"seeks\":[%s]%s}\n", firstMs,
+                ms.size(), ms.empty() ? 0.0 : sum / double(ms.size()), pct(0.95), sorted.empty() ? 0.0 : sorted.back(), late, asked,
+                nums(seekMs).c_str(), still.empty() ? "" : (",\"still\":\"" + esc(still) + "\"").c_str());
+    return 0;
+}
+
 int cutMain(int argc, char** argv) {
     const std::string first = argv[1];
     if (first == "--proxy") {
@@ -176,16 +277,32 @@ int cutMain(int argc, char** argv) {
         return 0;
     }
     if (argc < 3) return fail("--cut <plan.json>");
-    std::ifstream in(argv[2]);
+    // --video <file>: a plain picture file through the same live player (--play only).
+    const bool video = std::string(argv[1]) == "--video";
+    std::ifstream in(video ? "" : argv[2]);
     std::stringstream ss;
     ss << in.rdbuf();
+    // A cut list's own .cut (the copy in a project's Picture folder) is made into the plan here, its files found next
+    // to it (proxies first); --fonts <dir> with Inter-Medium.ttf for the titles' font.
+    std::string planText = video ? std::string(argv[2]) : ss.str();
+    const std::string arg2 = argv[2];
+    if (arg2.size() > 4 && arg2.compare(arg2.size() - 4, 4, ".cut") == 0) {
+        std::string fonts;
+        for (int i = 3; i + 1 < argc; ++i)
+            if (std::string(argv[i]) == "--fonts") fonts = argv[i + 1];
+        NSString* dir = @(arg2.c_str()).stringByStandardizingPath.stringByDeletingLastPathComponent;
+        if (const std::string err = bridge::cutListPlan(planText, dir.UTF8String, fonts, true, planText); !err.empty()) return fail(err);
+    }
     bridge::CutPlan plan;
-    if (const std::string err = bridge::readCutPlan(ss.str(), plan); !err.empty()) return fail(err);
+    if (!video)
+        if (const std::string err = bridge::readCutPlan(planText, plan); !err.empty()) return fail(err);
     std::vector<std::pair<double, std::string>> stills;
     std::vector<double> at;
     std::vector<std::string> labels;
-    std::string sheet, luma, render, cache, segsFile, codec = "h264", audio;
-    int maxW = 960, cols = 4;
+    std::string sheet, luma, render, cache, segsFile, codec = "h264", audio, still;
+    int maxW = 960, cols = 4, playW = 1280, playH = 720;
+    double playSecs = -1, playFrom = 0, stillAt = 0;
+    bool window = false;
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
         const bool more = i + 1 < argc;
@@ -206,7 +323,14 @@ int cutMain(int argc, char** argv) {
         else if (a == "--segments" && more) segsFile = argv[++i];
         else if (a == "--codec" && more) codec = argv[++i];
         else if (a == "--audio" && more) audio = argv[++i];
+        else if (a == "--play" && more) playSecs = std::atof(argv[++i]);
+        else if (a == "--from" && more) playFrom = std::atof(argv[++i]);
+        else if (a == "--size" && more) std::sscanf(argv[++i], "%dx%d", &playW, &playH);
+        else if (a == "--window") window = true;
+        else if (a == "--still" && i + 2 < argc) stillAt = std::atof(argv[++i]), still = argv[++i];
     }
+    if (playSecs >= 0) return playMain(planText, playSecs, playFrom, playW, playH, window, still, stillAt, video);
+    if (video) return fail("--video needs --play");
     if (!stills.empty()) {
         for (const auto& s : stills)
             [NSFileManager.defaultManager createDirectoryAtPath:@(s.second.c_str()).stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
@@ -252,7 +376,25 @@ int cutMain(int argc, char** argv) {
 
 int main(int argc, char** argv) {
     @autoreleasepool {
-        if (argc >= 2 && (std::string(argv[1]) == "--cut" || std::string(argv[1]) == "--proxy")) return cutMain(argc, argv);
+        if (argc >= 4 && std::string(argv[1]) == "--share") {
+            bridge::ShareVideoJob j;
+            j.picture = argv[2], j.out = argv[3];
+            for (int i = 4; i < argc; ++i) {
+                const std::string a = argv[i];
+                const bool more = i + 1 < argc;
+                if (a == "--size" && more) std::sscanf(argv[++i], "%dx%d", &j.w, &j.h);
+                else if (a == "--fps" && more) j.fps = std::atof(argv[++i]);
+                else if (a == "--wav" && more) j.wav = argv[++i];
+                else if (a == "--burn") j.burn = true;
+            }
+            std::atomic<bool> cancel{false};
+            const double t0 = CACurrentMediaTime();
+            const std::string err = bridge::macShareVideo(j, [](double) {}, cancel);
+            if (!err.empty()) return fail(err);
+            std::printf("{\"secs\":%.3f}\n", CACurrentMediaTime() - t0);
+            return 0;
+        }
+        if (argc >= 2 && (std::string(argv[1]) == "--cut" || std::string(argv[1]) == "--video" || std::string(argv[1]) == "--proxy")) return cutMain(argc, argv);
         if (argc < 2) {
             std::fprintf(stderr, "usage: togeda-picture <video> [--frames <dir>] [--no-cuts] [--prints <file>] [--pin <s> <x> <y> <w> <h> <jpg>]...\n");
             return 1;
