@@ -14,7 +14,7 @@
 # Usage: editor/app/macos/bundle.sh [--dev] [--out DIR]
 #   --dev   "Togeda Dev" (com.leonidstern.dawbridge.dev, no updates): runs beside an installed Togeda.app.
 #           Set DAW_BRIDGE_PORT too, since the installed one holds 47800.
-# Env: BUILD (bundle version, default 0), SIGN_ID (codesign identity, default ad hoc "-"),
+# Env: BUILD (bundle version, default 0), SIGN_ID (codesign identity for a release: hardened runtime and timestamp; else this Mac's Apple Development or Developer ID identity, else ad hoc),
 #      FEED and ED_KEY (Sparkle; the release values come from bridge.yml).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -76,8 +76,17 @@ plutil -lint "$C/Info.plist" >/dev/null
 # Only the bundle's own places: drop the build folder's rpath the engine crate adds for cargo runs.
 install_name_tool -delete_rpath "$(dirname "$ENGINE")" "$C/MacOS/Togeda" 2>/dev/null || true
 
-echo "== Signing (${SIGN_ID:--})"
-SIGN=(codesign --force --timestamp=none --sign "${SIGN_ID:--}")
+# Without SIGN_ID, a keychain identity of this Mac's if it has one: macOS keeps the microphone answer (asked because
+# the output interface also has inputs) per signature, and an ad hoc signature changes with every build.
+LOCAL_ID=${SIGN_ID:-}
+if [ -z "$LOCAL_ID" ]; then
+  LOCAL_ID=$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development: .*\)"/\1/p' | head -1)
+fi
+if [ -z "$LOCAL_ID" ]; then
+  LOCAL_ID=$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)
+fi
+echo "== Signing (${LOCAL_ID:--})"
+SIGN=(codesign --force --timestamp=none --sign "${LOCAL_ID:--}")
 if [ -n "${SIGN_ID:-}" ]; then SIGN=(codesign --force --timestamp --options runtime --sign "$SIGN_ID"); fi
 ENT="$ROOT/bridge/src/mac/DawBridge.entitlements"
 if [ -d "$C/Frameworks/Sparkle.framework" ]; then "${SIGN[@]}" "$C/Frameworks/Sparkle.framework"; fi
