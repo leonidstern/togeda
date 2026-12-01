@@ -8,6 +8,7 @@ pub mod canon;
 pub mod comments;
 pub mod edit;
 pub mod file;
+pub mod locks;
 pub mod peer;
 pub mod read;
 pub mod schema;

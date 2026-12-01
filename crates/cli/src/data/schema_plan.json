@@ -1,0 +1,214 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "togeda plan",
+  "type": "object",
+  "required": [
+    "key",
+    "bpm",
+    "phrase",
+    "line",
+    "sections",
+    "tension",
+    "marks",
+    "locked",
+    "words",
+    "examples",
+    "heard"
+  ],
+  "properties": {
+    "key": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "the project's scale, as C minor"
+    },
+    "bpm": {
+      "type": "integer"
+    },
+    "phrase": {
+      "enum": [
+        4,
+        8,
+        16,
+        32
+      ],
+      "description": "bars a phrase; sections, marks and edits start on phrase lines"
+    },
+    "line": {
+      "type": "object",
+      "required": [
+        "kind",
+        "low",
+        "high"
+      ],
+      "description": "what the plan's one line means; tension, phase and heard all follow it",
+      "properties": {
+        "kind": {
+          "enum": [
+            "tension"
+          ]
+        },
+        "low": {
+          "type": "string",
+          "description": "what 0 means"
+        },
+        "high": {
+          "type": "string",
+          "description": "what 10 means"
+        }
+      }
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "bars",
+          "vibe",
+          "tension",
+          "phase"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "bars": {
+            "type": "string",
+            "pattern": "^\\d+-\\d+$",
+            "description": "first-last bar, 1-based"
+          },
+          "vibe": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "the person's words for it"
+          },
+          "tension": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 10,
+            "description": "the line's mean over the section (tension, or what line.kind says)"
+          },
+          "phase": {
+            "enum": [
+              "build",
+              "peak",
+              "lift",
+              "fall",
+              "low",
+              "steady",
+              null
+            ],
+            "description": "build: a build runs through it; peak: at the plan's highest; lift/fall: 2 or more above/below the section before; low: at the plan's lowest; steady: none of these; null without tension"
+          }
+        }
+      }
+    },
+    "tension": {
+      "type": "string",
+      "description": "the line's marks as written: bar=level or bars=build, space-separated"
+    },
+    "marks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "bar",
+          "text",
+          "heard"
+        ],
+        "properties": {
+          "bar": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "text": {
+            "type": "string"
+          },
+          "heard": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "whether the last check --mix heard a change there"
+          }
+        }
+      }
+    },
+    "locked": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^\\d+-\\d+$",
+        "description": "first-last bar, 1-based"
+      },
+      "description": "bars locked from Claude: a run that changes them fails with code locked"
+    },
+    "words": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "word",
+          "means"
+        ],
+        "properties": {
+          "word": {
+            "type": "string"
+          },
+          "means": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "examples": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "word",
+          "bars"
+        ],
+        "properties": {
+          "word": {
+            "type": "string"
+          },
+          "bars": {
+            "type": "string",
+            "pattern": "^\\d+-\\d+$",
+            "description": "first-last bar, 1-based"
+          }
+        }
+      }
+    },
+    "heard": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "at",
+        "misses"
+      ],
+      "properties": {
+        "at": {
+          "type": "string",
+          "description": "UTC, YYYY-MM-DD HH:MM"
+        },
+        "misses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

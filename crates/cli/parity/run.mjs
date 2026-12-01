@@ -13,7 +13,7 @@
 //     Rust file is also read back by the Node reader), `diff --runs 1` (same changes, same named commit), and the
 //     side effects (a backup in Backups/Agents, no lock files left).
 // It prints PASS or FAIL per step and a table per command; exit code 1 when anything fails.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, readFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -30,9 +30,9 @@ if (!RS || !existsSync(RS)) { console.error("no Rust binary: cargo build --relea
 
 const env = { ...process.env, TOGEDA_NO_WINDOW: "1", TOGEDA_AUTOSERVE: "0", TOGEDA_NO_WARM: "1", TOGEDA_AGENT: "", TOGEDA_THREAD: "", TOGEDA_GUARD: "" };
 delete env.TOGEDA_AGENT; delete env.TOGEDA_THREAD; delete env.TOGEDA_GUARD;
-const run = (who, args) => {
+const run = (who, args, extra = {}) => {
   const [bin, pre] = who === "node" ? [process.execPath, [NODE_CLI]] : [RS, []];
-  const r = spawnSync(bin, [...pre, ...args], { encoding: "utf8", env, maxBuffer: 64 << 20 });
+  const r = spawnSync(bin, [...pre, ...args], { encoding: "utf8", env: { ...env, ...extra }, maxBuffer: 64 << 20 });
   return { code: r.status ?? -1, out: r.stdout ?? "", err: r.stderr ?? "" };
 };
 
@@ -397,6 +397,48 @@ const script = [
   S("section", ["section", "{P}", "list"]),
   S("comments", ["comments", "{P}", "--all"]),
   S("info", ["info", "{P}"]),
+  // project commands: locks, window, schema
+  // Bars locked from Claude (Plan row): a write whose changes reach them is refused (code locked, exit 4), nothing saved;
+  // the same lines in a batch say which line; a write outside them passes. (The lock is written by the Node CLI on both copies.)
+  S("setup", ["plan", "{P}", "--lock", "41-48"], { setup: true }),
+  S("locks", ["import", "{P}", "{A}/pad.wav", "--track", "new", "--at", "41"], { write: true }),
+  S("locks", ["import", "{P}", "{A}/pad.wav", "--track", "new", "--at", "41", "--json"], { write: true }),
+  S("locks", ["import", "{P}", "{A}/pad.wav", "--track", "new", "--at", "41", "--dry-run"], { write: true, dry: true }),
+  S("locks", ["move", "{P}", "#{kick1}", "--at", "43"], { write: true }),
+  S("locks", ["batch", "{P}", "--lines", "track Lock Probe\\nimport {A}/pad.wav --track new --at 45"], { write: true }),
+  S("locks", ["batch", "{P}", "--lines", "track Lock Probe\\nimport {A}/pad.wav --track new --at 45", "--json"], { write: true }),
+  S("locks", ["import", "{P}", "{A}/pad.wav", "--track", "new", "--at", "60"], { write: true }),
+  S("locks", ["mix", "{P}", "kick", "--volume", "-3"], { write: true }),
+  S("locks", ["tempo", "{P}", "50=100"], { write: true }),
+  S("locks", ["batch", "{P}", "--lines", "track Lock Ok\\nmix kick --pan 0.2"], { write: true }),
+  S("setup", ["plan", "{P}", "--lock", "1-3"], { setup: true }),
+  S("locks", ["rename", "{P}", "#{snare}", "Snare B"], { write: true }),
+  S("locks", ["delete", "{P}", "#{bass}"], { write: true }),
+  S("locks", ["trim", "{P}", "#{pad}", "--end", "5"], { write: true }),
+  S("locks", ["fade", "{P}", "#{bass}", "--in", "0.1"], { write: true }),
+  S("locks", ["rename", "{P}", "kick", "Kick Track"], { write: true }),
+  S("locks", ["batch", "{P}", "--lines", "mix \"Kick Track\" --volume -4\\nrename #{snare} Nope"], { write: true }),
+  S("locks", ["batch", "{P}", "--lines", "mix \"Kick Track\" --volume -4\\nrename #{snare} Nope", "--json"], { write: true }),
+  S("locks", ["mix", "{P}", "main", "--volume", "-2.5"], { write: true }),
+  // selection and show ask the open window (a stand-in answers); not open: the words say so
+  S("window", ["selection", "{P}"]), S("window", ["selection", "{P}", "--json"]), S("window", ["selection", "{P}", "--dry-run"]), S("window", ["selection"]),
+  S("window", ["show", "{P}", "3"]), S("window", ["show", "{P}"]), S("window", ["show", "{P}", "-4"]), S("window", ["show", "{P}", "3-5", "--track", "kick", "--play"]),
+  S("window", ["selection", "{P}"], { window: "ok" }), S("window", ["selection", "{P}", "--json"], { window: "ok" }),
+  S("window", ["selection", "{P}", "--json"], { window: "dirty" }),
+  S("window", ["show", "{P}", "17-25"], { window: "ok" }), S("window", ["show", "{P}", "3"], { window: "ok" }), S("window", ["show", "{P}", "3-"], { window: "ok" }),
+  S("window", ["show", "{P}", "17-25", "--track", "Sub Bass", "--play"], { window: "ok" }), S("window", ["show", "{P}", "5", "--track"], { window: "ok" }),
+  S("window", ["show", "{P}", "5-6-7", "--json"], { window: "ok" }), S("window", ["show", "{P}", "5", "--dry-run"], { window: "ok" }),
+  S("window", ["show", "{P}", "-4"], { window: "ok" }),
+  S("window", ["show", "{P}", "3"], { window: "text" }), S("window", ["selection", "{P}"], { window: "text" }),
+  S("window", ["selection", "{P}"], { window: "old" }), S("window", ["show", "{P}", "3", "--json"], { window: "old" }),
+  S("window", ["selection", "{P}"], { window: "quiet" }),
+  S("window", ["info", "{P}"], { window: "dirty" }),
+  // schema, guide, agent-brief
+  ...["plan", "error", "video", "nosuch"].map((w) => S("schema", ["schema", w])),
+  S("schema", ["schema"]), S("schema", ["schema", "plan", "--json"]), S("schema", ["schema", "nosuch", "--json"]), S("schema", ["schema", "--json"]), S("schema", ["schema", "error", "--dry-run"]),
+  S("guide", ["guide"]), S("guide", ["guide", "--sections"]), S("guide", ["guide", "mix"]), S("guide", ["guide", "How", "things"]), S("guide", ["guide", "zzz"]), S("guide", ["guide", "--json"]), S("guide", ["guide", "mix", "--json"]),
+  S("agent-brief", ["agent-brief"]), S("agent-brief", ["agent-brief", "--full"]), S("agent-brief", ["agent-brief", "--json"]), S("agent-brief", ["agent-brief"], { env: { TOGEDA_BRIEF: "full" } }), S("agent-brief", ["agent-brief", "--full", "--dry-run"]),
+  S("help", ["help", "selection"]), S("help", ["help", "show"]), S("help", ["help", "guide"]), S("help", ["help", "agent-brief"]),
   // known gaps: the Node CLI does these, the Rust CLI says it doesn't yet (reported, not counted as failures)
   S("gaps", ["info", "{P}", "--alt", "Nope"], { gap: true }),
   // errors
@@ -414,7 +456,8 @@ function compare(step, a, b, dirs, label) {
   if (step.cmd === "history" && step.args.includes("--all")) { const [la, lb] = [na.trimEnd().split("\n"), nb.trimEnd().split("\n")], k = Math.min(la.length, lb.length); na = la.slice(0, k).join("\n"); nb = lb.slice(0, k).join("\n"); }
   if (na !== nb) fails.push(`stdout differs:\n--- node\n${na}\n--- rust\n${nb}`);
   if (a.code !== 0 && !step.args.includes("--json")) {
-    const [ea, eb] = [norm(a.err.trim(), dirs[0]), norm(b.err.trim(), dirs[1])];
+    // (the Node model warns once a run about a clip a collaborator wrote a value the page can't use; its locked-bars check reads every clip)
+    const [ea, eb] = [norm(a.err.split("\n").filter((l) => !l.startsWith("Project: skipped ")).join("\n").trim(), dirs[0]), norm(b.err.trim(), dirs[1])];
     if (ea !== eb) fails.push(`stderr differs:\n--- node\n${ea}\n--- rust\n${eb}`);
   }
   return fails;
@@ -430,15 +473,25 @@ function side(name) {
 }
 const A = side("node"), B = side("rust");
 const dirsOf = (s) => [s.dir, s.root, audio];
+// A stand-in Togeda window on a project folder (fakewindow.mjs), up once its heartbeat is there.
+function startWindow(dir, mode) {
+  const h = spawn(process.execPath, [join(HERE, "fakewindow.mjs"), dir, mode], { stdio: "ignore" });
+  const wait = new Int32Array(new SharedArrayBuffer(4));
+  for (let k = 0; k < 100 && !existsSync(join(dir, ".togeda-window")); k++) Atomics.wait(wait, 0, 0, 30);
+  return h;
+}
 
 function expand(args, s) { return args.map((x) => x.replace(/\{P\}/g, s.dir).replace(/\{R\}/g, s.root).replace(/\{A\}/g, audio).replace(/\{(\w+)\}/g, (m, k) => s.vars[k] ?? m)); }
 
 for (const [i, step] of script.entries()) {
+  if (step.setup) { run("node", expand(step.args, A)); run("node", expand(step.args, B)); continue; } // setup: the Node CLI on both copies, not compared
   if (only && step.cmd !== only) continue;
   const fails = [];
   const [pa, pb] = [expand(step.args, A), expand(step.args, B)];
   let ra, rb;
-  if (!step.rustOnly) { ra = run("node", pa); rb = run("rust", pb); }
+  const x = { ...(step.window ? { TOGEDA_NO_WINDOW: "" } : {}), ...(step.env ?? {}) }, helpers = step.window ? [A, B].map((s) => startWindow(s.dir, step.window)) : [];
+  if (!step.rustOnly) { ra = run("node", pa, x); rb = run("rust", pb, x); }
+  for (const h of helpers) h.kill("SIGTERM");
   if (step.rustOnly) {
     // No Node command to compare with: the Rust one runs on a throwaway copy of its project, must work and change it,
     // and the Node reader must read the result.

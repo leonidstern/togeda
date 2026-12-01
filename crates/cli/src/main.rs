@@ -10,6 +10,7 @@ mod json;
 mod ops_core;
 mod ops_mix;
 mod ops_edit;
+mod ops_project;
 mod project;
 mod util;
 mod view;
@@ -58,8 +59,10 @@ const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [-
 
 fn help_lines() -> Vec<String> {
     let mut l = vec![NEW_LINE.to_string()];
-    l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
+    l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_project::OPS_PROJECT.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
+    l.push("togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading".into());
+    l.push("togeda agent-brief [--full]   the system prompt of an agent asked from the app or togeda tui: the rules and every command's usage (--full: the whole guide and help)".into());
     l.push("togeda color <project> <track> <0-11>   a track's color by index (Rust CLI only)".into());
     l.extend([
         String::new(),
@@ -200,8 +203,9 @@ fn run(mut argv: Vec<String>) -> Result<String> {
         return Ok(v.to_string());
     }
     if cmd == "batch" { return batch(&rest, &agent, as_json, dry, &wrap); }
+    if let Some(r) = ops_project::global(&cmd, &rest) { return r; } // (their text is printed as it is, --json and --dry-run or not, as in togeda.ts)
     let Some(op) = find_op(&cmd) else {
-        if ["alt", "fold", "guide", "schema", "agent-brief", "similar", "sounds", "listen", "taste", "music", "picture", "plugins", "patterns", "library", "watch", "tui", "serve", "bounce", "fx", "process", "warm", "auto", "warp", "send", "score", "plan", "words", "check", "kit", "loop"].contains(&cmd.as_str()) {
+        if ["alt", "fold", "similar", "sounds", "listen", "taste", "music", "picture", "plugins", "patterns", "library", "watch", "tui", "serve", "bounce", "fx", "process", "warm", "auto", "warp", "send", "score", "plan", "words", "check", "kit", "loop"].contains(&cmd.as_str()) {
             bail!("togeda {cmd} isn't ported to the Rust CLI yet (see crates/cli/README.md)");
         }
         bail!("no command \"{cmd}\": togeda help");
@@ -226,7 +230,10 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     o.ed.doc.commit();
     let before = o.ed.doc.oplog_vv();
     let look = if op.write && (dry || as_json) { let sg = o.ed.song(); Some(data(&o, &sg)) } else { None };
+    // Bars locked from Claude in the Plan row: a write run that changes them is refused, nothing saved.
+    let guard = if op.write { ops_project::lock_guard(&o) } else { None };
     let r = (op.run)(&mut o, &a)?;
+    if let Some(g) = guard { g.check(&o)?; }
     o.ed.doc.commit();
     let chg = match &look { Some(l) if !o.read_only => { let sg = o.ed.song(); Some(changes(l, &data(&o, &sg))) } _ => None };
     if op.write && !o.read_only {
@@ -304,7 +311,8 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, wrap: &dyn Fn(J
         let op2 = if c == "batch" { None } else { find_op(&c) };
         let Some(op2) = op2 else { bail!("line {}: no command \"{c}\" (nothing saved)", i + 1) };
         let args = Args::parse(&w[1..]);
-        match (op2.run)(&mut o, &args) { Ok(r) => results.push(r.plain()), Err(e) => bail!("line {} ({line}): {e:#} (nothing saved)", i + 1) }
+        let step = (|| { let guard = if op2.write { ops_project::lock_guard(&o) } else { None }; let r = (op2.run)(&mut o, &args)?; if let Some(g) = guard { g.check(&o)?; } Ok::<_, anyhow::Error>(r) })();
+        match step { Ok(r) => results.push(r.plain()), Err(e) => bail!("line {} ({line}): {e:#} (nothing saved)", i + 1) }
     }
     o.ed.doc.commit();
     let chg = match &look { Some(l) => { let sg = o.ed.song(); Some(changes(l, &data(&o, &sg))) } None => None };
@@ -325,7 +333,7 @@ fn main() {
         Ok(out) => { use std::io::Write; let _ = writeln!(std::io::stdout(), "{out}"); }
         Err(e) => {
             let msg = format!("{e:#}");
-            let (code, exit) = error_code(&msg);
+            let (code, exit) = e.downcast_ref::<ops_project::CliError>().map_or_else(|| error_code(&msg), |c| (c.0, c.exit()));
             if as_json {
                 { use std::io::Write; let _ = writeln!(std::io::stdout(), "{}", obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", J::Str(msg)), ("code", J::Str(code.into()))]).compact()); }
             } else { eprintln!("{msg}"); }

@@ -17,6 +17,15 @@ slice of the CLI port in the GPUI migration plan. It opens a project folder or `
 `section <bar> <name>`, `section list` and `section <name|n> duplicate|delete|move|copy [--to ...]`, `comments [--all] [--for] [--csv|--mid <file>|--frames <dir>]`, `fade` (shapes, `--xf`), `scene` (list, from-sections, add, rename, delete, slots, `--to-arrangement`), `batch` (many lines, one open and one save), `split` (`--at` lists, `--every`, `--hits`, `--from/--to`), `auto` holds (`5=-6!`), `new --from <project>` (template), `diff [--runs | --since | --comment]`, `history
 [--all]`, `version`, `versions`. Also `color <project> <track> <0-11>`, which only this CLI has.
 
+Project commands (`src/ops_project.rs`): `selection` and `show` ask the open Togeda window through its inbox
+(`.togeda-inbox/`, the `.togeda-window` heartbeat; every command first asks the window to write the song when it has
+unsaved edits, as `togeda.ts` `freshen` does); `schema plan|error|video`, `guide [<section> | --sections]` (the repo's
+togeda skill, built in) and `agent-brief [--full]`. Every write command and every line of `batch` is refused with the
+`locked` error (exit 4, nothing saved) when its changes reach bars locked from Claude in the Plan row (meta
+`scorePlan`.locks; `crates/project/src/locks.rs`). `schema` and `agent-brief` read the Node CLI's own text from
+`src/data/` (its `schema`, `help` and brief heads); `cargo test` checks that every line of this CLI's help is one of
+the Node help's. Refresh those files when the Node CLI's help or a schema changes.
+
 Global flags as in the Node CLI: `--json` (`{ok, command, result, changes}`, errors `{ok: false, command, error, code}`
 with exit codes 2 usage, 3 not_found, 4 locked, 5 busy, 1 failed), `--dry-run`, `--agent <name>` (or `TOGEDA_AGENT`),
 `TOGEDA_THREAD`.
@@ -65,12 +74,12 @@ Needs the plug-in host or a render (out of scope here): `bounce`, `fx`, `process
 
 Model work only, next in line: `cc`, `scale`, `transform`, `bars`,
 `grid`, `harmony`, `copy-bars`, `midi-import`, `midi-export`, `groove`, `match-groove`, `role`, `alias`,
-`score`, `plan`, `words`, `check`, `vary`, `pattern`, `tidy`, `time`, `offer`, `selection`, `show`, `watch`, `tui`, `serve`, `guide`,
-`agent-brief`, `schema`, `alt`, `fold`.
+`score`, `plan`, `words`, `check`, `vary`, `pattern`, `tidy`, `time`, `offer`, `watch`, `tui`, `serve`,
+`alt`, `fold`.
 
 Inside the ported commands:
 
-- the window: when Togeda has the project open, `togeda.ts` asks it to write first (`.togeda-inbox/*.flush`) and hands
+- the window: when Togeda has the project open, a run asks it to write first (`.togeda-inbox/*.flush`, as `togeda.ts`), and `togeda.ts` hands
   it the edit; here `save` refuses with a message instead of writing under it (TODO in `src/project.rs`;
   `TOGEDA_NO_WINDOW=1` writes anyway);
 - `new`: the look-alike name check and `--force`, the song-folders check; `new --from` refuses a source with plug-ins
@@ -79,8 +88,7 @@ Inside the ported commands:
 - `import` of anything but WAV (needs `togeda-render`);
 - `scene from-sections` on tracks with take lanes; `section ... duplicate|delete|move|copy` and `scene` need no
   written automation ranges (`autoWr`, made by the window), which the page settles first and this CLI refuses to guess;
-- a locked-bars check (the Plan row) isn't made for any command, `batch` included;
-- `--alt`, `--icon`, project links (`togeda://project/...`), the Plan row's locked bars check, the guard for runs asked
+- `--alt`, `--icon`, project links (`togeda://project/...`), the guard for runs asked
   from a comment, `--agent` icons;
 - `info --json` plug-ins: the patch name (`preset`) read from a plug-in's saved state and `settings` of inline state;
   a comment's picture spot (frame, timecode); `trim` reads audio lengths from WAV headers only;
