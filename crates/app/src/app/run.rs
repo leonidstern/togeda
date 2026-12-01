@@ -258,17 +258,34 @@ pub fn run() -> anyhow::Result<()> {
                     let boot_dir = app_data.clone();
                     let to_connect = to_connect.take();
                     let (data, shared, dir) = connect_with;
+                    // Runs once: after the second frame, or after 1 s when no frame comes (screen asleep or locked,
+                    // a script), so the engine never waits on a window nobody sees.
+                    let go: std::rc::Rc<std::cell::RefCell<Option<Box<dyn FnOnce()>>>> = std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(move || {
+                        if let Some(b) = &booter {
+                            native::boot(b, &boot_dir, false);
+                        }
+                        if let Some(o) = to_connect {
+                            start_app(o, data, shared, dir);
+                        }
+                    }))));
+                    let by_frame = go.clone();
                     window.on_next_frame(move |window, _| {
                         window.on_next_frame(move |_, _cx| {
                             macshell::mac::mark("first frame");
-                            if let Some(b) = &booter {
-                                native::boot(b, &boot_dir, false);
-                            }
-                            if let Some(o) = to_connect {
-                                start_app(o, data, shared, dir);
+                            if let Some(f) = by_frame.borrow_mut().take() {
+                                f();
                             }
                         });
                     });
+                    cx.spawn(async move |cx| {
+                        cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                        let _ = cx.update(|_| {
+                            if let Some(f) = go.borrow_mut().take() {
+                                f();
+                            }
+                        });
+                    })
+                    .detach();
                 }
                 cx.new(|cx| Shell::new(timeline, doc, side, mix, cx))
             },
