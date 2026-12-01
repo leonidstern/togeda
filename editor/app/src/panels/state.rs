@@ -1,10 +1,12 @@
-//! What the panels read and change. `Doc` is the open project: its `Editor` (writes, undo by name) and the `Song` read
-//! after each write, plus the person's own view state (selected track, hidden tracks). `Library` is what the
+//! What the panels and the timeline read and change. `Doc` is the open project: its `EditDoc` (the `Editor` with
+//! writes and undo by name, the file it saves to) and the `Song` read after each write, plus the person's own view state (selected track, hidden tracks). `Library` is what the
 //! computer and the Togeda app offer: Mac projects in ~/Music/Togeda, the app's plug-ins and Places. The root view
 //! owns one of each as a GPUI entity and feeds `Library` from the app link; panels observe them.
 use applink::msg::{Place, PluginDesc};
 use gpui::{Context, EventEmitter};
+use crate::edit::EditDoc;
 use project::edit::Editor;
+use project::types::LocalVersion;
 use project::Song;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -21,51 +23,72 @@ pub enum DocEvent {
 }
 
 pub struct Doc {
-    pub editor: Editor,
+    /// The project being edited: its `Editor` (one undo history for the timeline and every panel), file and versions.
+    pub edit: EditDoc,
+    /// The song as of the last write, read once per change.
     pub song: Rc<Song>,
-    pub path: PathBuf,
     /// The account or local name writes go out as.
     pub user: String,
     pub selected_track: Option<String>,
     /// Tracks this person hid (the Tracks list), never shared.
     pub hidden: BTreeSet<String>,
-    /// The project's name (the file's, as the Projects list shows it).
-    pub name: String,
-    /// Named and auto versions kept in the .togeda (versions.json), newest last.
-    pub versions: Vec<project::types::LocalVersion>,
+    /// The name of the last step written, undone or redone (the timeline's status line).
+    pub last_step: Option<String>,
 }
 
 impl EventEmitter<DocEvent> for Doc {}
 
 impl Doc {
-    pub fn new(editor: Editor, path: PathBuf, user: String) -> Doc {
-        let song = editor.song();
-        let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Doc { editor, song, path, user, selected_track: None, hidden: BTreeSet::new(), name, versions: vec![] }
+    pub fn new(edit: EditDoc, user: String) -> Doc {
+        let song = edit.song();
+        Doc { edit, song, user, selected_track: None, hidden: BTreeSet::new(), last_step: None }
     }
+    /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
         let file = crate::session::find_togeda(path)?;
-        let ed = Editor::open(&file, user, project::edit::Env::real())?;
-        let parts = project::read_parts(&file)?;
-        let mut d = Doc::new(ed, file, user.to_string());
-        if let Some(n) = parts.name.filter(|n| !n.is_empty()) { d.name = n; }
-        d.versions = parts.versions.into_iter().filter(|v| !v.deleted).collect();
-        Ok(d)
+        Ok(Doc::new(EditDoc::open(&file, user)?, user.to_string()))
     }
+    pub fn editor(&self) -> &Editor { &self.edit.ed }
+    pub fn path(&self) -> &Path { &self.edit.path }
+    /// The project's name (the file's, as the Projects list shows it).
+    pub fn name(&self) -> &str { &self.edit.name }
+    /// Named and auto versions, newest last, without deleted ones.
+    pub fn versions(&self) -> impl DoubleEndedIterator<Item = &LocalVersion> { self.edit.versions.iter().filter(|v| !v.deleted) }
     /// Runs one named undo step and tells everyone the song changed.
     pub fn write<R>(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Editor) -> R) -> R {
-        let r = self.editor.tx(name, f);
+        let r = self.edit.ed.tx(name, f);
+        self.edit.dirty = true;
+        self.last_step = Some(name.to_string());
         self.changed(cx);
         r
     }
+    /// Writes through the `EditDoc` (the timeline's edits: moves, trims, splits), then tells everyone.
+    pub fn with_edit<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut EditDoc) -> R) -> R {
+        let r = f(&mut self.edit);
+        if self.edit.dirty { self.changed(cx); }
+        r
+    }
+    /// Cmd+Z: undoes your last step; returns its name.
+    pub fn undo(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let n = self.edit.undo()?;
+        self.last_step = Some(format!("Undo {n}"));
+        self.changed(cx);
+        Some(n)
+    }
+    pub fn redo(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let n = self.edit.redo()?;
+        self.last_step = Some(format!("Redo {n}"));
+        self.changed(cx);
+        Some(n)
+    }
     pub fn changed(&mut self, cx: &mut Context<Self>) {
-        self.song = self.editor.song();
+        self.song = self.edit.song();
         cx.emit(DocEvent::Changed);
         cx.notify();
     }
     /// Re-reads the song after writes made straight on the editor, without telling anyone (set-up and tests).
     pub fn changed_quiet(&mut self) {
-        self.song = self.editor.song();
+        self.song = self.edit.song();
     }
     pub fn select_track(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if self.selected_track != id {
@@ -76,7 +99,7 @@ impl Doc {
     }
     /// The project's folder (Audio Files, Bounced Files and Alternatives live here).
     pub fn folder(&self) -> PathBuf {
-        self.path.parent().map(Path::to_path_buf).unwrap_or_default()
+        self.edit.path.parent().map(Path::to_path_buf).unwrap_or_default()
     }
 }
 

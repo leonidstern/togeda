@@ -58,7 +58,16 @@ fn main() -> anyhow::Result<()> {
             s => path = Some(PathBuf::from(s)),
         }
     }
-    let doc = match &path { Some(p) => Doc::open(p, "me")?, None => Doc::new(demo(), PathBuf::from("Demo.togeda"), "me".into()) };
+    let file = match &path {
+        Some(p) => p.clone(),
+        None => {
+            // The demo goes through a file, as a real project does.
+            let f = std::env::temp_dir().join(format!("togeda-session-demo-{}.togeda", std::process::id()));
+            demo().save(&f, None, "Demo", 0.0, Default::default(), vec![])?;
+            f
+        }
+    };
+    let doc = Doc::open(&file, "me")?;
     application().run(move |cx: &mut App| {
         gpui_timeline::kit::init(cx);
         let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
