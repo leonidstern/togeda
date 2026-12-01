@@ -87,6 +87,8 @@ pub struct Data {
     pub end_beats: f64,
     /// Name bars taller than one line (a MIDI clip's wrapped name), by clip id, as last painted; the hit test reads them.
     pub heads: Mutex<HashMap<String, f32>>,
+    /// Where each track header's chips start (after its name and takes chip), from the header's left, as last painted.
+    pub chips_x: Mutex<HashMap<String, f32>>,
     /// The rows from top to bottom: each track, then its take lanes when they show (editor_core::rows).
     pub rows: Arc<crate::rows::Rows>,
     /// Automation lanes in their own rows under each track, as laid out in `rows`.
@@ -111,6 +113,8 @@ pub struct Overlay {
     pub launcher: Option<LauncherOv>,
     /// The automation lanes in view (lanes/).
     pub lanes: lanes::Frame,
+    /// Each track's insert lines in its header (timeline_header.rs).
+    pub inserts: HashMap<String, Vec<crate::inserts::Line>>,
     /// The picture's cut marks, in beats (yellow lines in the ruler).
     pub cuts: Vec<f64>,
     /// Selected time: start and end in beats, the rows it covers.

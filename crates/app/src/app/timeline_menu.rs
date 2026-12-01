@@ -359,7 +359,7 @@ impl Timeline {
         }
     }
     /// New Audio Track / New MIDI Track: after the selected track (else at the end), named as the page names them.
-    fn new_track(&mut self, midi: bool, cx: &mut Context<Self>) {
+    pub(super) fn new_track(&mut self, midi: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let (after, n) = { let d = doc.read(cx); (d.selected_track.clone(), d.song.tracks.iter().filter(|t| t.midi == midi && t.kind == "audio").count() + 1) };
         let name = format!("{} {n}", if midi { "MIDI" } else { "Audio" });

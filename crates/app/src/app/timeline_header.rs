@@ -39,6 +39,8 @@ impl Timeline {
             can_arm: project::edit::holds_clips(Some(t)) && !t.midi,
         }
     }
+    /// Where a header's chips start, as last painted (none before the first paint).
+    pub(super) fn chips_x(&self, id: &str) -> f32 { self.data.chips_x.lock().unwrap().get(id).copied().unwrap_or(HEADER_W) }
     /// A write whose protected-track refusal is said in the info bar, as the web's toast.
     fn write_say(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Editor)) {
         if let Some(Some(r)) = self.write(name, cx, |e| { f(e); e.refused.take() }) { self.status(header::refused_said(&r.track, &r.by)); }
@@ -50,7 +52,7 @@ impl Timeline {
         let t = &self.data.project.tracks[row];
         let (id, folded) = (t.id.clone(), !t.lanes.is_empty());
         let top = self.row_top(row);
-        match header::hit(&self.head_of(&id, cx), x, y - top, if folded { 22.0 } else { 12.0 }) {
+        match header::hit(&self.head_of(&id, cx), x, y - top, if folded { 22.0 } else { 12.0 }, self.chips_x(&id)) {
             Some(Hit::Arm) => { self.arm_track(&id, cx); true }
             Some(Hit::Name) if dbl => { self.rename_track(&id, window, cx); true }
             _ => false,

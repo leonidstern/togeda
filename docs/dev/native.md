@@ -212,13 +212,28 @@ Bypass, the loudness line, its meter, its height grip and its automation lanes; 
 ## Track headers
 
 Track actions on the headers (`crates/editor_core/src/header.rs`: chips, hit zones, the toast words; `app/timeline_header.rs`).
-A double-click on a name types a new one in place (Return keeps, Esc leaves; also Rename Track… in the menu). Chips under
-the name say Protected by <who>, Inactive and Time (Headers.tsx's words, with their info-bar text); an inactive header's
+A double-click on a name types a new one in place (Return keeps, Esc leaves; also Rename Track… in the menu). Chips after
+the name (on its line) say Protected by <who>, Inactive and Time (Headers.tsx's words, with their info-bar text); an inactive header's
 name, knobs and M/S fade. A round Record Enable button sits left of M and S on audio tracks (red dot, red when armed, this
 person's, one track at a time). The header's right-click menu adds Timebase ▸ (Bars: Follows the Tempo, Time: Stays at Its
 Time, Set All Tracks to Bars/Time), Make Inactive / Make Active and Protect Track (checked). Protect and Make Inactive act
 on all selected tracks when the clicked one is among them; each is one Undo step, said in the info bar. An edit a
 protected track refuses is said as "X is protected by Y: no edits on it until it's unprotected." where these writes run.
+
+## Header buttons and inserts
+
+The corner left of the ruler holds "+ Audio" and "+ MIDI" (kit button look, `FILL_3`) and the track count under them
+(`crates/editor_core/src/inserts.rs` has the geometry and words, `app/timeline_inserts.rs` paints and handles them). Both
+add a track after the selected one, the same `new_track` the right-click menu's New Audio Track / New MIDI Track use;
+New MIDI Track also has Cmd+Option+Shift+T (Track menu). While the clip launcher overrides the arrangement the corner
+shows Back to Arrangement instead. There is no "+ Video": the native app has no Link Video flow yet, so the web's
+track count stands in its place.
+
+Each header shows its track's inserts one per line right of the knobs, as the web's Inserts.tsx does: a square (accent
+while on, an outline while off), the plug-in's name without maker or format, a rack as one line, dimmed when off. A
+64 px header has one line (the automation picker sits under it): the first insert and "+N" for the rest. A click selects the track (the device chain
+follows it), the square turns a plug-in on or off (`set_fx_bypass`, one Undo step). Not yet: each insert's latency in ms, drag to
+reorder, the insert menu.
 
 ## Design tokens
 

@@ -97,6 +97,8 @@ actions!(
         Consolidate,
         /// Option+Shift+P (Pro Tools), Option+R (Live, Logic): a plug-in rendered onto the selected clips (AudioSuite).
         RenderWithPlugin,
+        /// Cmd+Option+Shift+T: a new MIDI track after the selected one (the corner's "+ MIDI").
+        NewMidiTrack,
         /// Measure Loudness… (right-click menus, no key): the mix of the selected time, else the whole project.
         MeasureLoudness,
         /// Togeda › Settings… (Cmd+,): the app's Settings (General, Plug-ins, MIDI, Places).
@@ -188,6 +190,7 @@ pub static COMMANDS: &[Command] = &[
     // Pro Tools' Option+R is Repeat, so Render with Plug-in sits on Option+Shift+P there; the other sets keep Option+R.
     Command { name: "Render with Plug-in…", menu: "Clip", place: Place::Timeline, keys: [&["alt-shift-p"], &["alt-r"], &["alt-r"]], action: || Box::new(RenderWithPlugin), line: false },
     Command { name: "Copy Selection to Main", menu: "Track", place: Place::Timeline, keys: same(&["alt-shift-up"]), action: || Box::new(CopyToMain), line: false },
+    Command { name: "New MIDI Track", menu: "Track", place: Place::Timeline, keys: same(&["cmd-alt-shift-t"]), action: || Box::new(NewMidiTrack), line: false },
     Command { name: "Select All", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-a"]), action: || Box::new(SelectAll), line: true },
     Command { name: "Deselect", menu: "Edit", place: Place::Timeline, keys: same(&["escape"]), action: || Box::new(Deselect), line: false },
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },

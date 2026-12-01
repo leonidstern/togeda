@@ -56,13 +56,13 @@ fn text_font() -> Font {
     theme::ui_font()
 }
 
-fn text_width(window: &mut Window, s: &str, sz: f32) -> f32 {
+pub(super) fn text_width(window: &mut Window, s: &str, sz: f32) -> f32 {
     if s.is_empty() { return 0.0; }
     let run = TextRun { len: s.len(), font: text_font(), color: hex(0), background_color: None, underline: None, strikethrough: None };
     f32::from(window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None).width)
 }
 
-fn text(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32, color: Hsla) {
+pub(super) fn text(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32, color: Hsla) {
     if s.is_empty() {
         return;
     }
@@ -374,15 +374,17 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let name_x = if t.lanes.is_empty() { ox + 12.0 } else { ox + 22.0 };
             let head = ov.heads.get(&t.id);
             text(window, cx, &t.name, name_x, y + 8.0, T_BASE, hex(if head.is_some_and(|h| h.off) { theme::FG_3 } else { theme::FG }));
+            let mut chips_x = name_x + text_width(window, &t.name, T_BASE) + 6.0; // the chips after the name
             if !t.lanes.is_empty() {
                 chevron(window, ox + 12.0, y + 16.0, rows.lanes_of(i) > 0, hex(theme::FG_2));
                 let n = t.lanes.len();
                 let chip = format!("{n} take{}", if n == 1 { "" } else { "s" });
-                let cx0 = name_x + text_width(window, &t.name, T_BASE) + 6.0;
                 let cw = text_width(window, &chip, T_XS) + 8.0;
-                window.paint_quad(quad(rect(cx0, y + 9.0, cw, 15.0), Corners::all(px(theme::R1)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
-                text(window, cx, &chip, cx0 + 4.0, y + 10.0, T_XS, hex(theme::FG));
+                window.paint_quad(quad(rect(chips_x, y + 9.0, cw, 15.0), Corners::all(px(theme::R1)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
+                text(window, cx, &chip, chips_x + 4.0, y + 10.0, T_XS, hex(theme::FG));
+                chips_x += cw + 4.0;
             }
+            data.chips_x.lock().unwrap().insert(t.id.clone(), chips_x - ox);
             if t.midi {
                 text(window, cx, "MIDI", ox + HEADER_W - 88.0, y + 10.0, T_XS, hex(theme::FG_2));
             }
@@ -396,7 +398,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 text(window, cx, &crate::mixer::values::fmt_pan(pan), kp.0 + kp.2 + 4.0, kp.1 + 4.0, T_XS, hex(theme::FG_2));
             }
             if let Some(r) = ov.lanes.row(i) { lanes::paint::picker(window, cx, r, ox, y); } // which automation lane the track shows
-            if let Some(h) = head { paint_head(window, cx, h, ox, y); }
+            if let Some(h) = head { paint_head(window, cx, h, ox, y, chips_x - ox); }
+            if let Some(l) = ov.inserts.get(&t.id) { super::timeline::timeline_inserts::paint_inserts(window, cx, l, false, ox, y); }
             for (k, label) in ["M", "S"].iter().enumerate() {
                 let bx = ox + HEADER_W - 52.0 + 24.0 * k as f32;
                 window.paint_quad(quad(
@@ -462,6 +465,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(theme::FILL_1_SOLID)));
     window.paint_quad(fill(rect(ox + HEADER_W - 1.0, oy, 1.0, RULER_H), hex(theme::EDGE)));
     window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
+    if !ov.launcher.as_ref().is_some_and(|l| l.back) { super::timeline::timeline_inserts::paint_corner(window, cx, tracks.len(), ox, oy); }
     if let Some(l) = &ov.launcher {
         if l.back {
             // Back to Arrangement over the headers (Launcher.tsx), in amber like Live's.
@@ -573,12 +577,12 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
     });
 }
 
-/// A header's chips (Protected by, Inactive, Time), Record Enable's button and an inactive track's faded controls.
-fn paint_head(window: &mut Window, cx: &mut App, h: &crate::header::Head, ox: f32, y: f32) {
+/// A header's chips after its name (Protected by, Inactive, Time), Record Enable's button and an inactive track's faded controls.
+fn paint_head(window: &mut Window, cx: &mut App, h: &crate::header::Head, ox: f32, y: f32, chips_x: f32) {
     let tags = h.tags();
-    for ((_, label), (_, cx0, w)) in tags.iter().zip(crate::header::chips(&tags)) {
+    for ((_, label), (_, cx0, w)) in tags.iter().zip(crate::header::chips(&tags, chips_x)) {
         window.paint_quad(quad(rect(ox + cx0, y + crate::header::CHIP_DY.0, w, crate::header::CHIP_DY.1), Corners::all(px(theme::R1)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
-        text(window, cx, label, ox + cx0 + 4.0, y + crate::header::CHIP_DY.0, T_XS, hex(theme::FG_2));
+        text(window, cx, label, ox + cx0 + 4.0, y + crate::header::CHIP_DY.0 + 1.0, T_XS, hex(theme::FG_2));
     }
     if h.can_arm {
         let a = crate::header::ARM;

@@ -1,4 +1,4 @@
-//! A track header's tags and buttons (web Headers.tsx): the chips under the name (Protected by, Inactive, Time), the
+//! A track header's tags and buttons (web Headers.tsx): the chips after the name (Protected by, Inactive, Time), the
 //! Record Enable button and where the name can be double-clicked, as geometry and words with no drawing. Header
 //! coordinates: x from the header's left edge, `dy` down from the track row's top.
 
@@ -6,9 +6,9 @@
 pub const W: f32 = 260.0;
 /// Record Enable's button: x, dy, width, height (left of M and S).
 pub const ARM: (f32, f32, f32, f32) = (W - 76.0, 8.0, 20.0, 18.0);
-/// The name's line: where a double-click renames, and the chip row below it (dy, height).
+/// The name's line: where a double-click renames; the chips sit on it after the name (dy, height), as the takes chip.
 pub const NAME_DY: (f32, f32) = (6.0, 23.0);
-pub const CHIP_DY: (f32, f32) = (23.0, 12.0);
+pub const CHIP_DY: (f32, f32) = (9.0, 15.0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tag { Protected, Inactive, Time }
@@ -31,20 +31,21 @@ impl Head {
 /// A chip's width for a label (11 px text, 4 px padding each side).
 pub fn chip_w(label: &str) -> f32 { label.chars().count() as f32 * 6.0 + 8.0 }
 
-/// Each chip's left edge and width, from x = 12, 4 px apart.
-pub fn chips(tags: &[(Tag, String)]) -> Vec<(Tag, f32, f32)> {
-    let mut x = 12.0;
+/// Each chip's left edge and width, from `x0` (where the name and its takes chip end), 4 px apart.
+pub fn chips(tags: &[(Tag, String)], x0: f32) -> Vec<(Tag, f32, f32)> {
+    let mut x = x0;
     tags.iter().map(|(t, l)| { let w = chip_w(l); let r = (*t, x, w); x += w + 4.0; r }).collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit { Name, Arm, Tag(Tag) }
 
-/// What is at (x, dy) of a header; `name_x` is where the name starts (after the takes' fold arrow).
-pub fn hit(head: &Head, x: f32, dy: f32, name_x: f32) -> Option<Hit> {
+/// What is at (x, dy) of a header; `name_x` is where the name starts (after the takes' fold arrow), `chips_x` where
+/// the chips start (as last painted).
+pub fn hit(head: &Head, x: f32, dy: f32, name_x: f32, chips_x: f32) -> Option<Hit> {
     if head.can_arm && x >= ARM.0 && x < ARM.0 + ARM.2 && dy >= ARM.1 && dy < ARM.1 + ARM.3 { return Some(Hit::Arm); }
     if dy >= CHIP_DY.0 && dy < CHIP_DY.0 + CHIP_DY.1 {
-        return chips(&head.tags()).into_iter().find(|(_, cx, w)| x >= *cx && x < cx + w).map(|(t, _, _)| Hit::Tag(t));
+        if let Some((t, _, _)) = chips(&head.tags(), chips_x).into_iter().find(|(_, cx, w)| x >= *cx && x < cx + w) { return Some(Hit::Tag(t)); }
     }
     (x >= name_x && x < ARM.0 - 4.0 && dy >= NAME_DY.0 && dy < NAME_DY.1).then_some(Hit::Name)
 }
@@ -94,11 +95,11 @@ mod tests {
     #[test]
     fn hits() {
         let h = head();
-        assert_eq!(hit(&h, 100.0, 10.0, 12.0), Some(Hit::Name));
-        assert_eq!(hit(&h, 14.0, 25.0, 12.0), Some(Hit::Tag(Tag::Protected)));
-        assert_eq!(hit(&h, W - 70.0, 12.0, 12.0), Some(Hit::Arm));
-        assert_eq!(hit(&h, 100.0, 50.0, 12.0), None);
-        assert_eq!(hit(&Head { can_arm: false, ..h }, W - 70.0, 12.0, 12.0), None, "no button on a MIDI track or a group");
+        assert_eq!(hit(&h, 30.0, 10.0, 12.0, 60.0), Some(Hit::Name));
+        assert_eq!(hit(&h, 64.0, 12.0, 12.0, 60.0), Some(Hit::Tag(Tag::Protected)));
+        assert_eq!(hit(&h, W - 70.0, 12.0, 12.0, 60.0), Some(Hit::Arm));
+        assert_eq!(hit(&h, 100.0, 50.0, 12.0, 60.0), None);
+        assert_eq!(hit(&Head { can_arm: false, ..h }, W - 70.0, 12.0, 12.0, 60.0), None, "no button on a MIDI track or a group");
     }
     #[test]
     fn toast_words() {

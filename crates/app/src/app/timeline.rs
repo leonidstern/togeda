@@ -58,6 +58,9 @@ mod timeline_pins;
 // Track actions on the headers: rename, protect, inactive, timebase, Record Enable.
 #[path = "timeline_header.rs"]
 mod timeline_header;
+// The corner's "+ Audio" / "+ MIDI" buttons and the inserts in the track headers.
+#[path = "timeline_inserts.rs"]
+pub(super) mod timeline_inserts;
 
 pub(super) struct Timeline {
     pub(super) behind: Behind,
@@ -846,7 +849,7 @@ impl Timeline {
         if self.in_tempo(y) { return Over::Said(self.tempo_words(x, y, cx)); }
         if self.in_plan(y) { return Over::Said(self.plan_words(x, y, cx)); }
         if y < RULER_H {
-            if x < self.view.lanes_x() { return Over::Nothing; }
+            if x < self.view.lanes_x() { return self.corner_words(x, y).map_or(Over::Nothing, Over::Said); }
             let beat = (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0);
             if self.in_section_strip(x, y) {
                 if let Some(d) = self.sec_drag.as_ref().filter(|d| d.moved) { return Over::Said(format!("Moving the section to {}", song.tempo.as_ref().map(|m| crate::timefmt::pos(m, d.at * project::PPQ)).unwrap_or_default())); }
@@ -883,11 +886,12 @@ impl Timeline {
             return Over::Said(format!("Automation lane on {}: Read plays it, Off keeps the fader's value · Hide takes the row away, the points stay", t.name));
         }
         if x < HEADER_W {
+            if let Some(w) = self.insert_words(x, y, row, cx) { return Over::Said(w); }
             let top = self.row_top(row);
             let (vol, pan) = draw::header_knobs(0.0, top);
             let inside = |r: (f32, f32, f32, f32)| x >= r.0 && x < r.0 + r.2 + 40.0 && y >= r.1 && y < r.1 + r.3;
             let knob = if inside(pan) { Some(true) } else if inside(vol) { Some(false) } else { None };
-            if let Some(h) = crate::header::hit(&self.head_of(&t.id, cx), x, y - top, if t.lanes.is_empty() { 12.0 } else { 22.0 }) {
+            if let Some(h) = crate::header::hit(&self.head_of(&t.id, cx), x, y - top, if t.lanes.is_empty() { 12.0 } else { 22.0 }, self.chips_x(&t.id)) {
                 return Over::Said(crate::header::words(h, &self.head_of(&t.id, cx), &t.name));
             }
             return Over::Header { name: t.name.clone(), knob };
@@ -953,6 +957,7 @@ impl Timeline {
             Some((ti, k, r.s / project::PPQ, r.e / project::PPQ))
         });
         ov.recording = self.recording_ov();
+        ov.inserts = self.inserts_ov(cx);
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
@@ -1014,6 +1019,7 @@ impl Timeline {
         let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown, &autos);
         data.samples = d.samples.clone();
         data.heads = Mutex::new(d.heads.lock().unwrap().clone());
+        data.chips_x = Mutex::new(d.chips_x.lock().unwrap().clone());
         self.data = Arc::new(data);
         cx.notify();
     }
@@ -1177,6 +1183,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ShowTakes, _, cx| this.show_takes(cx)))
             .on_action(cx.listener(|this, _: &commands::CopyToMain, _, cx| { this.copy_to_main(None, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::PreviousCut, _, cx| { this.go_to_cut(false, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::NewMidiTrack, _, cx| { this.new_track(true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Consolidate, _, cx| this.consolidate(cx)))
             .on_action(cx.listener(|this, _: &commands::RenderWithPlugin, _, cx| this.process_clips(cx)))
             .on_action(cx.listener(|this, _: &commands::Split, _, cx| { if !this.split(cx) { this.split_at_playhead(cx); } cx.notify() }))
@@ -1340,6 +1347,11 @@ impl Render for Timeline {
                                 window.focus(&this.focus, cx);
                                 return;
                             }
+                            if this.corner_down(x, y, cx) {
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                                return;
+                            }
                             if this.launch_down(x, y, cx) {
                                 window.focus(&this.focus, cx);
                                 cx.notify();
@@ -1399,6 +1411,11 @@ impl Render for Timeline {
                                 return;
                             }
                             if y >= this.view.top() && x >= HEADER_W && this.lane_call(cx, |l, e, d, lc| l.down(e, d, x, y, lm, ev.click_count, lc)) == Some(true) {
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                                return;
+                            }
+                            if y >= this.view.top() && x < HEADER_W && this.inserts_down(x, y, cx) {
                                 window.focus(&this.focus, cx);
                                 cx.notify();
                                 return;

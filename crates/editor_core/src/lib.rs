@@ -19,6 +19,7 @@ pub mod header;
 pub mod export;
 pub mod fixture;
 pub mod import;
+pub mod inserts;
 pub mod lock;
 pub mod prefs;
 pub mod ranges;
