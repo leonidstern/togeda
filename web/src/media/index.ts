@@ -20,7 +20,7 @@ import type { Calibration, Meta, PcmResult, RequestBody } from "./protocol";
 import type * as z from "zod/mini";
 import { blobCheckReply, blobFrame, blobStatusReply, blobTokensReply, checked } from "../replies";
 import { idb, uploadBlob } from "./upload";
-import { getKept, putKept } from "../kept";
+import { getKept, listKept, putKept } from "../kept";
 
 /** A pending upload: the file's name and size, and `voice` for a comment's voice note. */
 type PendingUpload = { project: string; size: number; name?: string; kind?: "voice" };
@@ -31,7 +31,23 @@ type PendingUpload = { project: string; size: number; name?: string; kind?: "voi
  * uses). Pages listening for `togeda:online` then send it.
  */
 export async function queueUploadFor(project: string, hash: string, size: number, name?: string, kind?: "voice"): Promise<void> {
-  await idb("pending", "readwrite", (s) => s.put({ project, size, ...(name ? { name } : {}), ...(kind ? { kind } : {}) } satisfies PendingUpload, `${project}/${hash}`));
+  await putKept(`${PENDING}${project}/${hash}`, { project, size, ...(name ? { name } : {}), ...(kind ? { kind } : {}) } satisfies PendingUpload);
+}
+
+/**
+ * Pending uploads are kept under "upload:<project>/<hash>" (../kept.ts: in the Mac window the app keeps them, so the
+ * native editor sends the same files). Those IndexedDB's "pending" held before move over at the first resume.
+ */
+const PENDING = "upload:";
+async function moveOldPending(): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  const keys = await idb<IDBValidKey[]>("pending", "readonly", (s) => s.getAllKeys()).catch(() => [] as IDBValidKey[]);
+  for (const k of keys) {
+    const p = await idb<PendingUpload | undefined>("pending", "readonly", (s) => s.get(k)).catch(() => undefined);
+    const key = String(k), hash = key.slice(key.indexOf("/") + 1);
+    if (p?.project) await putKept(`${PENDING}${p.project}/${hash}`, p);
+    await idb("pending", "readwrite", (s) => s.delete(k)).catch(() => {});
+  }
 }
 
 export type { Calibration, Meta, PcmResult } from "./protocol";
@@ -296,13 +312,11 @@ export class MediaPipeline extends EventTarget {
   // Pending uploads survive reloads; they are retried at start and when
   // the browser comes back online (CD-77). Kept per project and file: the
   // same file in two songs is claimed by each (older entries are keyed by
-  // the hash alone).
+  // the hash alone, moved over with their project).
   private pendingKey(hash: string): string { return `${this.opts.project}/${hash}`; }
 
   private async donePending(hash: string): Promise<void> {
-    await idb("pending", "readwrite", (s) => s.delete(this.pendingKey(hash)));
-    const old = await idb<{ project: string } | undefined>("pending", "readonly", (s) => s.get(hash));
-    if (old?.project === this.opts.project) await idb("pending", "readwrite", (s) => s.delete(hash));
+    await putKept(PENDING + this.pendingKey(hash), null);
   }
 
   private async queueUpload(hash: string, name: string, size: number, kind?: "voice"): Promise<void> {
@@ -430,10 +444,9 @@ export class MediaPipeline extends EventTarget {
 
   /** Retries every pending upload of this project. */
   async resumePending(): Promise<void> {
-    const keys = await idb<IDBValidKey[]>("pending", "readonly", (s) => s.getAllKeys());
-    for (const k of keys) {
-      const p = await idb<PendingUpload | undefined>("pending", "readonly", (s) => s.get(k));
-      const key = String(k), hash = key.slice(key.indexOf("/") + 1);
+    await moveOldPending();
+    for (const [key, p] of await listKept<PendingUpload>(`${PENDING}${this.opts.project}/`)) {
+      const hash = key.slice(key.lastIndexOf("/") + 1);
       if (p?.project === this.opts.project) void this.upload(hash, p.size, p.name, p.kind);
     }
   }

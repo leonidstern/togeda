@@ -155,6 +155,10 @@ add_library(daw_bridge_core STATIC
   src/core/RemoteHost.cpp
   src/core/ShmWait.cpp
   src/core/SongFolders.cpp
+  src/core/AppState.cpp
+  src/core/SignIn.cpp
+  src/core/DocStore.cpp
+  src/core/KeptStore.cpp
   src/core/Zip.cpp
   src/core/PictureRead.cpp
   src/core/Uploads.cpp
@@ -198,6 +202,14 @@ add_executable(remote-host-test tests/remote-host-test.cpp)
 target_link_libraries(remote-host-test PRIVATE daw_bridge_core)
 add_executable(uploads-test tests/uploads-test.cpp)
 target_link_libraries(uploads-test PRIVATE daw_bridge_core)
+add_executable(app-state-test tests/app-state-test.cpp)
+target_link_libraries(app-state-test PRIVATE daw_bridge_core)
+add_executable(sign-in-test tests/sign-in-test.cpp)
+target_link_libraries(sign-in-test PRIVATE daw_bridge_core)
+add_executable(doc-store-test tests/doc-store-test.cpp)
+target_link_libraries(doc-store-test PRIVATE daw_bridge_core)
+add_executable(kept-store-test tests/kept-store-test.cpp)
+target_link_libraries(kept-store-test PRIVATE daw_bridge_core)
 add_executable(library-test tests/library-test.cpp)
 target_link_libraries(library-test PRIVATE daw_bridge_core)
 if(NOT WIN32)
@@ -311,10 +323,10 @@ if(APPLE)
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
   set_source_files_properties(src/mac/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/Http.mm src/mac/PlayableCopy.mm src/mac/ShareVideo.mm src/mac/ReadPicture.mm src/mac/AppAudio.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
+  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/Studio.mm src/mac/Keychain.mm src/mac/TestControl.mm src/mac/WebUpdate.mm src/mac/AppBasics.mm src/mac/Http.mm src/mac/PlayableCopy.mm src/mac/ShareVideo.mm src/mac/ReadPicture.mm src/mac/AppAudio.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm
     src/mac/ClapEditor.mm src/mac/MidiMac.mm src/mac/AppIcon.icns)
   target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework ServiceManagement" "-framework SystemConfiguration"
-    "-framework WebKit" "-framework AuthenticationServices" "-framework UniformTypeIdentifiers"
+    "-framework WebKit" "-framework UniformTypeIdentifiers" "-framework Security"
     "-framework CoreText" "-framework CoreVideo" "-framework CoreMedia")
   target_compile_options(DawBridge PRIVATE -fobjc-arc)
   set_target_properties(DawBridge PROPERTIES

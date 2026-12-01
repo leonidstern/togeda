@@ -49,7 +49,8 @@ for Windows**.
 its own window. You need no account to make music. It opens your last
 project, or a Demo Song the first time. Togeda asks you to sign in with
 Google only when you share a project (**Share › Put Online and Share**).
-Apple's sign-in sheet opens over the window, and the app stays signed in.
+Sign-in opens in your web browser, where you're usually signed in to Google
+already. Then you're back in Togeda, and the app stays signed in.
 
 Everything works as on studio.togeda.app, and more:
 

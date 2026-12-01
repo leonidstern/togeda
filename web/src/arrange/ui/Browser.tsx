@@ -41,6 +41,7 @@ import type { PluginInfo } from "../bridge/client";
 import { deletePreset, presets, presetsFor, presetsLoaded, rackPresets, renamePreset, setPresetColors, usePresets, type PresetEntry } from "../presets";
 import { BRIDGE, BRIDGE_START, BRIDGE_TITLE, PLUGINS_HERE } from "../bridge/name";
 import { inApp } from "../../app";
+import { appState } from "../../appState";
 
 // ---------- Rows ----------
 
@@ -79,8 +80,8 @@ const WIDTH_KEY = "daw.browserWidth";
 const SECTION_KEY = "daw.browserSection";
 const COLL_KEY = "daw.browserCollection";
 const COLL_FOLD_KEY = "daw.browserCollectionsFolded";
-const stored = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
-const store = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private window */ } };
+const stored = (k: string) => { try { return appState.getItem(k); } catch { return null; } };
+const store = (k: string, v: string) => { try { appState.setItem(k, v); } catch { /* private window */ } };
 // Opening another project loads a new page: the panel comes back as it was
 // (Leo 2026-10-28, "when i open another project can this panel not reload?").
 // Per tab, so a project opened in a new tab starts fresh.

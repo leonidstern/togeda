@@ -41,6 +41,19 @@ extern TBStudioTest* gStudioTest;
 - (NSString*)studioSongFolder;
 // Files the person picked in the window's open panel (Bridge::picked).
 - (void)studioPicked:(NSArray<NSURL*>*)urls;
+// What the window used to keep in the web view's storage, kept by the app (core/AppState.h, web/src/appState.ts):
+// the whole object as JSON (nil: none), and a page's change (value nil removes the key) or its first launch's copy
+// of its old storage (merge). The app tells its socket's window connections (the native editor) itself.
+- (NSString*)studioAppState;
+- (void)studioAppStateSet:(NSString*)key value:(NSString*)value;
+- (void)studioAppStateMerge:(NSDictionary<NSString*, NSString*>*)values;
+// The page's offline store (core/KeptStore.h): a key's JSON (nil: none), set (nil or "" removes), every key and value
+// that starts with a prefix.
+- (NSString*)studioKeptGet:(NSString*)key;
+- (BOOL)studioKeptPut:(NSString*)key value:(NSString*)value;
+- (NSArray<NSArray<NSString*>*>*)studioKeptList:(NSString*)prefix;
+// Sign-in on the web (core/SignIn.h): {supabase, key, landing}; done once with nil (signed in) or why not ("canceled").
+- (void)studioSignIn:(NSDictionary<NSString*, NSString*>*)site done:(void (^)(NSString* error))done;
 @end
 
 @interface TBStudio : NSObject
@@ -69,6 +82,8 @@ extern TBStudioTest* gStudioTest;
 - (void)updateReady:(NSString*)version;
 // An event for the front tab's page (web/src/app.ts AppEvent): Play or Stop the app did, App Shortcuts' keys.
 - (void)appEvent:(NSDictionary*)event;
+// The app's state changed (core/AppState.h): every awake page but `except` hears it (value nil: removed).
+- (void)appStateChanged:(NSString*)key value:(NSString*)value except:(WKWebView*)except;
 // Project tabs (Leo 2026-11-30): each its own page; the page draws the tab row.
 @property(readonly) BOOL pageTabs;  // the page draws the tab row (an older web build doesn't)
 @property(readonly) BOOL canReopenTab;

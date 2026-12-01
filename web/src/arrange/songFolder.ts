@@ -365,7 +365,13 @@ export class SongFolder {
         // An app that knows alternatives takes versions.json as a part too (older ones refuse it).
         if (versions.length && this.bridge.can?.has("songAlts"))
           await this.put(s.project, "part", new Blob([JSON.stringify({ versions })]), undefined, "versions.json");
-        await this.bridge.songAssemble(s.project, s.name, !!comments, kept);
+        // The doc's peers and acks go with it, so the app's working copy is whole (docs/dev/doc-store.md).
+        let kv: { kv: string; commentsKv?: string } | undefined;
+        if (this.bridge.can?.has("docHandover")) {
+          const { readStoredKv } = await import("../sync/client");
+          kv = { kv: await readStoredKv(s.project), ...(comments ? { commentsKv: await readStoredKv(s.project, true) } : {}) };
+        }
+        await this.bridge.songAssemble(s.project, s.name, !!comments, kept, kv);
       } else {
         const plugins = new Map<string, string>();
         for (const h of hashes) {

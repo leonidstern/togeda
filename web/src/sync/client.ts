@@ -162,6 +162,26 @@ export async function readStored(project: string, comments = false): Promise<Lor
 }
 
 /**
+ * The doc's kv store as JSON (peers, retired, adopted, meta:<peer> acks; not the snapshot), for the app's working
+ * copy (bridge core/DocStore.h, docs/dev/doc-store.md). "{}" when the project has none.
+ */
+export async function readStoredKv(project: string, comments = false): Promise<string> {
+  const db = await new Promise<IDBDatabase>((ok, err) => {
+    const r = indexedDB.open(`daw-${project}${comments ? "-comments" : ""}`, 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore("kv"); r.result.createObjectStore("log", { autoIncrement: true }); };
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => err(r.error);
+  });
+  try {
+    const store = db.transaction("kv", "readonly").objectStore("kv");
+    const [keys, values] = await Promise.all([req(store.getAllKeys()), req(store.getAll())]);
+    const out: Record<string, unknown> = {};
+    keys.forEach((k, i) => { if (typeof k === "string" && k !== "snap" && k !== "meta") out[k] = values[i]; });
+    return JSON.stringify(out);
+  } finally { db.close(); }
+}
+
+/**
  * Holds a Web Lock on a peer for as long as this tab has the project open:
  * a function that lets it go, or null if another tab has it. Without Web
  * Locks every tab shares one peer, as before.

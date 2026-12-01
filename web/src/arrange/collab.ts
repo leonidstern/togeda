@@ -42,11 +42,11 @@ import { onOutboxSent, outboxChanged, sendOrKeep, waiting } from "../outbox";
 
 /** The project's name and role from the last time the api answered, for opening offline. */
 function keepInfo(project: string, name: string, role: string): void {
-  try { localStorage.setItem(`daw.info.${project}`, JSON.stringify({ name, role })); } catch { /* storage blocked */ }
+  try { appState.setItem(`daw.info.${project}`, JSON.stringify({ name, role })); } catch { /* storage blocked */ }
 }
 function keptInfo(project: string): { name: string; role: z.output<typeof projectInfoReply>["role"] } | null {
   try {
-    const v = JSON.parse(localStorage.getItem(`daw.info.${project}`) ?? "null") as { name?: unknown; role?: unknown } | null;
+    const v = JSON.parse(appState.getItem(`daw.info.${project}`) ?? "null") as { name?: unknown; role?: unknown } | null;
     return v && typeof v.name === "string" && typeof v.role === "string" ? v as never : null;
   } catch { return null; }
 }
@@ -58,6 +58,7 @@ import { keyLabel, matches } from "./keys";
 import type { MediaPipeline } from "../media";
 import { sha256, VoiceRecorder, type Take, type Voice } from "./voice";
 import { leaveVoice } from "./ui/VoiceNote";
+import { appState } from "../appState";
 
 /**
  * What a comment points at, beyond its place (Leo 2026-11-29, rec 2 of the comment menu page): some notes of a MIDI

@@ -24,7 +24,8 @@ process.on("exit", () => rmSync(tempoMapTmp, { force: true }));
 const tmp = await strip("model.ts", "./.undo-test-model.mjs",
   (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.undo-test-peer.mjs"').replace(/"\.\/warpmap"/g, '"./.undo-test-warpmap.mjs"').replace(/"\.\/values"/g, '"./.undo-test-values.mjs"').replace(/"\.\/timecode"/g, '"./.undo-test-timecode.mjs"').replace(/"\.\/tempomap"/g, '"./.undo-test-tempomap.mjs"'));
 const { Model, Sorted } = await import(tmp.href);
-const voiceTmp = await strip("voice.ts", "./.undo-test-voice.mjs");
+const bytesTmp = await strip("../bytes.ts", "./.undo-test-bytes.mjs");
+const voiceTmp = await strip("voice.ts", "./.undo-test-voice.mjs", (c) => c.replace(/"\.\.\/bytes"/g, '"./.undo-test-bytes.mjs"'));
 const exportTmp = await strip("comment-export.ts", "./.undo-test-export.mjs",
   (c) => c.replace(/"\.\/model"/g, `"${tmp.href}"`).replace(/"\.\/timecode"/g, '"./.undo-test-timecode.mjs"').replace(/"\.\/voice"/g, '"./.undo-test-voice.mjs"'));
 const { commentsCsv, commentsMidi, songStartTc } = await import(exportTmp.href);
@@ -33,6 +34,7 @@ const { Undo, QUIET } = await import(undoTmp.href);
 rmSync(undoTmp);
 rmSync(exportTmp);
 rmSync(voiceTmp);
+rmSync(bytesTmp);
 rmSync(tmp);
 rmSync(peerTmp);
 rmSync(wmTmp);

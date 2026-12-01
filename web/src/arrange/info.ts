@@ -3,9 +3,10 @@
 // Its own signal, so a hover re-renders the bar and nothing else.
 
 import { signal } from "../ui/store";
+import { appState } from "../appState";
 
 let canvas = "", dom = "", drag = "";
-let help = (() => { try { return localStorage.getItem("daw.infoHelp") !== "0"; } catch { return true; } })();
+let help = (() => { try { return appState.getItem("daw.infoHelp") !== "0"; } catch { return true; } })();
 const sig = signal();
 const set = (f: () => void, before: string) => { f(); if (info.text() !== before) sig.bump(); };
 
@@ -19,7 +20,7 @@ export const info = {
   help: () => help,
   toggleHelp() {
     help = !help;
-    try { localStorage.setItem("daw.infoHelp", help ? "1" : "0"); } catch { /* private window */ }
+    try { appState.setItem("daw.infoHelp", help ? "1" : "0"); } catch { /* private window */ }
     sig.bump();
   },
 };

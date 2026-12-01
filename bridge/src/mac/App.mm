@@ -43,6 +43,7 @@
 #include "AppAudio.h"
 #include "ShareVideoMac.h"
 #import "AppBasics.h"
+#import "Keychain.h"
 
 namespace bridge {
 std::unique_ptr<Host> makeAuHost();
@@ -478,6 +479,15 @@ static NSString* projectPathIn(NSString* link) {
 }
 
 - (void)openLink:(NSAppleEventDescriptor*)event withReply:(NSAppleEventDescriptor*)reply {
+    // Sign-in on the web coming back (core/SignIn.h): the app trades the code; Togeda comes to the front.
+    NSURL* link = [NSURL URLWithString:[event paramDescriptorForKeyword:keyDirectObject].stringValue ?: @""];
+    if ([link.scheme isEqualToString:@"togeda-bridge"] && [link.host isEqualToString:@"auth"]) {
+        if (_bridge && _bridge->signInBack(link.absoluteString.UTF8String)) {
+            if (_studio) [self showStudio:nil];
+            [NSApp activateIgnoringOtherApps:YES];
+        }
+        return;
+    }
     if (NSString* path = projectPathIn([event paramDescriptorForKeyword:keyDirectObject].stringValue)) {
         if (_studio) { [_studio openPath:path]; [self showStudio:nil]; }
         else _linkPath = path;  // a cold start: the window opens there (applicationDidFinishLaunching)
@@ -587,6 +597,16 @@ static NSString* projectPathIn(NSString* link) {
     p.songFolder = [weakSelf](const std::string& path) {
         if (AppDelegate* s = weakSelf) s->_songFolder = path.empty() ? nil : ns(path);
         if (!path.empty()) [TBAppBasics noteSongFolder:ns(path)];  // File › Open Recent, the Dock menu
+    };
+    // Sign-in on the web (core/SignIn.h) opens in the person's browser; the session goes in the Keychain (Keychain.h).
+    p.openUrl = [](const std::string& url) {
+        NSURL* u = [NSURL URLWithString:ns(url)];
+        return u && [NSWorkspace.sharedWorkspace openURL:u];
+    };
+    p.secrets = macKeychain();
+    // The native editor changed the app's state (core/AppState.h): the web window's pages hear it.
+    p.appStateChanged = [weakSelf](const std::string& key, const std::string* value) {
+        if (AppDelegate* s = weakSelf) [s->_studio appStateChanged:ns(key) value:value ? ns(*value) : nil except:nil];
     };
     // A song file opened with no Togeda window to tell: open the window; its page asks for it.
     p.opened = [weakSelf] { [weakSelf showStudio:nil]; };
@@ -837,6 +857,52 @@ static NSString* projectPathIn(NSString* link) {
     [_webUpdater serving:root];
 }
 - (NSString*)studioSongFolder { return _songFolder; }
+
+// The window's old web storage, kept by the app (core/AppState.h).
+- (NSString*)studioAppState {
+    AppState* s = _bridge ? _bridge->appState() : nullptr;
+    return s ? ns(s->json()) : nil;
+}
+- (void)studioAppStateSet:(NSString*)key value:(NSString*)value {
+    AppState* s = _bridge ? _bridge->appState() : nullptr;
+    if (!s) return;
+    const std::string k = key.UTF8String ?: "";
+    const std::string v = value.UTF8String ?: "";
+    if (!(value ? s->set(k, v) : s->remove(k))) return;
+    _bridge->appStateTold(k, value ? &v : nullptr);
+}
+- (void)studioSignIn:(NSDictionary<NSString*, NSString*>*)site done:(void (^)(NSString* error))done {
+    if (!_bridge) return done(@"Couldn't start sign-in.");
+    auto get = [&](NSString* k) { return std::string(site[k].UTF8String ?: ""); };
+    void (^keep)(NSString*) = [done copy];
+    _bridge->signIn({get(@"supabase"), get(@"key"), get(@"landing")},
+                    [keep](const std::string& error) { keep(error.empty() ? nil : ns(error)); });
+}
+- (void)studioAppStateMerge:(NSDictionary<NSString*, NSString*>*)values {
+    AppState* s = _bridge ? _bridge->appState() : nullptr;
+    if (!s) return;
+    std::map<std::string, std::string> m;
+    for (NSString* k in values) m[k.UTF8String ?: ""] = values[k].UTF8String ?: "";
+    if (!s->merge(m)) return;
+    for (const auto& [k, v] : m) _bridge->appStateTold(k, &v);
+}
+- (NSString*)studioKeptGet:(NSString*)key {
+    KeptStore* k = _bridge ? _bridge->kept() : nullptr;
+    if (!k) return nil;
+    const std::string v = k->get(key.UTF8String ?: "");
+    return v.empty() ? nil : ns(v);
+}
+- (BOOL)studioKeptPut:(NSString*)key value:(NSString*)value {
+    KeptStore* k = _bridge ? _bridge->kept() : nullptr;
+    return k && k->put(key.UTF8String ?: "", value.UTF8String ?: "");
+}
+- (NSArray<NSArray<NSString*>*>*)studioKeptList:(NSString*)prefix {
+    KeptStore* k = _bridge ? _bridge->kept() : nullptr;
+    NSMutableArray* out = [NSMutableArray new];
+    if (k)
+        for (const auto& [key, value] : k->list(prefix.UTF8String ?: "")) [out addObject:@[ ns(key), ns(value) ]];
+    return out;
+}
 - (void)studioPicked:(NSArray<NSURL*>*)urls {
     std::vector<fs::path> files;
     for (NSURL* u in urls)

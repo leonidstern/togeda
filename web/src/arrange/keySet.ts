@@ -4,6 +4,7 @@
 // another browser, and in this browser for the first paint and when signed out.
 
 import { devUser, supabase } from "../account";
+import { appState } from "../appState";
 
 export const KEY_SETS = ["pt", "live", "logic"] as const;
 export type KeySet = (typeof KEY_SETS)[number];
@@ -15,7 +16,7 @@ export const commentKey = (set: KeySet) => (set === "logic" ? "Shift+C" : "C");
 
 /** This browser's last choice, known before the account answers. */
 export function localKeySet(): KeySet {
-  try { const v = localStorage.getItem(STORE); if (valid(v)) return v; } catch { /* private window */ }
+  try { const v = appState.getItem(STORE); if (valid(v)) return v; } catch { /* private window */ }
   return "pt";
 }
 
@@ -29,7 +30,7 @@ export async function accountKeySet(): Promise<KeySet | null> {
 }
 
 export function saveKeySet(set: KeySet) {
-  try { localStorage.setItem(STORE, set); } catch { /* private window */ }
+  try { appState.setItem(STORE, set); } catch { /* private window */ }
   const sb = devUser() ? null : supabase();
   if (sb) void sb.auth.updateUser({ data: { togedaKeys: set } });
 }

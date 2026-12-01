@@ -18,6 +18,7 @@ import type { Model, Video, VideoCopy } from "./model";
 import { FRAME_SLACK, frameAt, framesToTc, nearestRate, rateLabel, tcAt, videoTime, type Picture, type Rate } from "./timecode";
 import type { Copy, FromWorker, Prints, Probe } from "./video-worker";
 import { CodeFrame, readCode } from "./codePicture";
+import { appState } from "../appState";
 
 export type PictureMode = "float" | "dock" | "popout" | "hidden";
 /** none: no video in the project; missing: not linked on this computer; permission: linked before, the browser asks again. */
@@ -231,12 +232,12 @@ export class PictureTrack {
   private key(id: string) { return `${this.project}/${id}`; }
 
   private load<T>(key: string, fallback: T): T {
-    try { return (JSON.parse(localStorage.getItem(key) ?? "null") as T) ?? fallback; } catch { return fallback; }
+    try { return (JSON.parse(appState.getItem(key) ?? "null") as T) ?? fallback; } catch { return fallback; }
   }
   private save() {
     try {
-      localStorage.setItem("daw.picture", JSON.stringify({ mode: this.mode === "popout" ? "float" : this.mode, box: this.box, overlay: this.overlay }));
-      localStorage.setItem(`daw.pictureOffset.${this.project}`, JSON.stringify(this.offset));
+      appState.setItem("daw.picture", JSON.stringify({ mode: this.mode === "popout" ? "float" : this.mode, box: this.box, overlay: this.overlay }));
+      appState.setItem(`daw.pictureOffset.${this.project}`, JSON.stringify(this.offset));
     } catch { /* private window */ }
   }
 

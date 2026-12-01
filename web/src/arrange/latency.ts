@@ -8,6 +8,7 @@
 // The engine runs at 48 kHz (the timeline rate). An output device at another
 // rate makes the browser resample, which adds latency, so the Audio menu
 // tells the user to set the device to 48 kHz.
+import { appState } from "../appState";
 
 export type LatencyMode = "low" | "safe";
 export const ENGINE_RATE = 48000;
@@ -16,14 +17,14 @@ const KEY = "daw-latency";
 
 export function savedMode(): LatencyMode {
   try {
-    return localStorage.getItem(KEY) === "safe" ? "safe" : "low";
+    return appState.getItem(KEY) === "safe" ? "safe" : "low";
   } catch {
     return "low";
   }
 }
 export function saveMode(mode: LatencyMode) {
   try {
-    localStorage.setItem(KEY, mode);
+    appState.setItem(KEY, mode);
   } catch {
     // storage blocked: the choice lasts until reload
   }
