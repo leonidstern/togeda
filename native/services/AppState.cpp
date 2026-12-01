@@ -11,8 +11,12 @@ AppState::AppState(fs::path file, SecretStore secrets) : file_(std::move(file)),
     if (!j.is_object()) return;  // unreadable: starts empty, the next write replaces it
     for (const auto& [k, v] : j.items()) {
         if (!validKey(k)) continue;
-        if (v.is_string()) values_[k] = v.get<std::string>();
-        else if (v.is_object() && secrets_.read)
+        if (v.is_string()) {
+            values_[k] = v.get<std::string>();
+            // A session an app without the Keychain left in the file: into the Keychain now, so the next save's
+            // marker has something behind it. If that fails it stays in the file.
+            if (secretKey(k) && secrets_.write && !secrets_.write(k, &values_[k])) plain_.insert(k);
+        } else if (v.is_object() && secrets_.read)
             if (auto s = secrets_.read(k)) values_[k] = *s;  // gone from the Keychain: signed out
     }
 }
@@ -22,7 +26,10 @@ bool AppState::secretKey(const std::string& key) {
 }
 
 bool AppState::keepSecret(const std::string& key, const std::string* value) {
-    return !secretKey(key) || !secrets_.write || secrets_.write(key, value);
+    if (!secretKey(key) || !secrets_.write) return true;
+    if (!secrets_.write(key, value)) return false;
+    plain_.erase(key);
+    return true;
 }
 
 bool AppState::validKey(const std::string& key) {
@@ -84,7 +91,7 @@ bool AppState::merge(const std::map<std::string, std::string>& values) {
 bool AppState::save() {
     nlohmann::json j = nlohmann::json::object();
     for (const auto& [k, v] : values_)
-        j[k] = secretKey(k) && secrets_.write ? nlohmann::json{{"keychain", true}} : nlohmann::json(v);
+        j[k] = secretKey(k) && secrets_.write && !plain_.count(k) ? nlohmann::json{{"keychain", true}} : nlohmann::json(v);
     // Written next to it and moved over it: never half a file.
     return writeFile(file_, j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), true);
 }

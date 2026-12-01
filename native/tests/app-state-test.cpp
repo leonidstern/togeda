@@ -2,6 +2,8 @@
 // bad keys and too much are refused with nothing changed, the file is only this
 // user's, and an unreadable file starts empty instead of failing.
 #include <cstdio>
+#include <map>
+#include <optional>
 #include <string>
 
 #include <nlohmann/json.hpp>
@@ -56,6 +58,42 @@ int main() {
         AppState s(file);
         check(s.all().empty(), "an unreadable file starts empty");
         check(s.set("a", "b"), "and the next write replaces it");
+    }
+    {
+        // A session left in the file by an app without a secret store moves into the store on load, so the next
+        // save's marker has something behind it; a store that refuses leaves it in the file.
+        auto fileHas = [&](const char* text) { return readFile(file).find(text) != std::string::npos; };
+        { AppState s(file); s.set("sb-ref-auth-token", "tok-1"); }
+        check(fileHas("tok-1"), "without a store the session is in the file");
+        std::map<std::string, std::string> vault;
+        bool refuse = true;
+        SecretStore store;
+        store.read = [&](const std::string& k) -> std::optional<std::string> {
+            auto it = vault.find(k);
+            return it == vault.end() ? std::nullopt : std::optional<std::string>(it->second);
+        };
+        store.write = [&](const std::string& k, const std::string* v) {
+            if (refuse) return false;
+            if (v) vault[k] = *v; else vault.erase(k);
+            return true;
+        };
+        {
+            AppState s(file, store);
+            check(s.get("sb-ref-auth-token") && *s.get("sb-ref-auth-token") == "tok-1", "a refusing store still reads the file's session");
+            s.set("other", "1");
+            check(fileHas("tok-1"), "and a save keeps it in the file");
+        }
+        refuse = false;
+        {
+            AppState s(file, store);
+            check(vault["sb-ref-auth-token"] == "tok-1", "the session moved into the store on load");
+            s.set("other", "2");
+            check(!fileHas("tok-1") && fileHas("keychain"), "and the file keeps only a marker");
+        }
+        {
+            AppState s(file, store);
+            check(s.get("sb-ref-auth-token") && *s.get("sb-ref-auth-token") == "tok-1", "the session comes back from the store");
+        }
     }
     fs::remove_all(dir);
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
