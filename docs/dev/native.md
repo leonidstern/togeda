@@ -82,6 +82,13 @@ past that, the curve the samples play (Lanczos-windowed sinc, as canvas.ts `samp
 Deep in, a clip can be millions of pixels wide: the painter draws only its part near the screen and places what's
 inside it from beats in f64.
 
+## The info bar
+
+`crates/app/src/info.rs` is the web's info bar (InfoBar.tsx, info.ts): an `Info` global holds the words, and the bar,
+its own view, redraws only when they change. The timeline writes what the pointer is over (`Over`, `words`) and the
+drag in progress (`drag_words`) on each pointer move; a control gets words with `info::tip(element, words)`, the
+web's `data-info`. Positions read as bar.beat.sixteenth through the tempo map (`crates/app/src/timefmt.rs`).
+
 ## Design tokens
 
 `design/tokens.json` is the one place a value is written. `node design/tokens.mjs` writes it into
