@@ -1280,6 +1280,14 @@ follow, add one line here in the same PR.
   CanvasKit and loro-crdt stay Wasm (timeline drawing and the data layer; a native Loro would make every editor read
   a round trip: Leo kept it, 2026-11-30). GPUI spike (spike/gpui, "lets try"): a native editor is only measured, not
   decided.
+- The Mac shell (Leo 2026-12-01, "rewrite", "do recs" 1-7, "do it" on 9, "use apple macos app gudelines"): one
+  process, the GPUI editor with the C++ engine in it (bridge/src/embed, editor/engine) and a thin Swift shell
+  (editor/macshell: Quit question, Open Recent, Dock menu, links, Sparkle); editor/app/macos/bundle.sh builds
+  Togeda.app (`--dev`: Togeda Dev beside the installed one, signed with the Mac's own identity so macOS keeps its
+  answers). The shell follows Apple's HIG, the editor's drawing the design system. The toolbar is the title bar
+  (window buttons inside it). Plug-in windows float above the editor, hide behind other apps and hand Togeda's keys
+  back (native.rs PLUGIN_KEYS). GPUI needs gpui_platform's `font-kit` feature on a Mac, else no text draws. A Mac
+  output with inputs (an interface) makes macOS ask for the microphone once: expected.
 - The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
   teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
   `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),
