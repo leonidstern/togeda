@@ -60,6 +60,8 @@ pub struct ShareSheet {
     invited: bool,
     /// The Copy Link button that says Copied.
     copied: Option<String>,
+    /// A link change on its way: picks wait for it (and the list's refresh).
+    linking: bool,
     focus: FocusHandle,
     _sub: Subscription,
 }
@@ -82,7 +84,7 @@ impl ShareSheet {
             }
             cx.notify();
         });
-        let mut s = ShareSheet { doc, live, site: Site::from_env(), stage: Stage::Loading, email, typed: String::new(), role: "editor".into(), msg: None, invited: false, copied: None, focus: cx.focus_handle(), _sub: sub };
+        let mut s = ShareSheet { doc, live, site: Site::from_env(), stage: Stage::Loading, email, typed: String::new(), role: "editor".into(), msg: None, invited: false, copied: None, linking: false, focus: cx.focus_handle(), _sub: sub };
         s.load(None, cx);
         s
     }
@@ -214,12 +216,14 @@ impl ShareSheet {
 
     fn set_link(&mut self, mode: String, cx: &mut Context<Self>) {
         let Stage::Online { id, .. } = &self.stage else { return };
+        if self.linking { return; }
+        self.linking = true;
         let id = id.clone();
         self.run(cx, move |client, site| async move {
             sync::Api::new(site.api.clone(), share::credentials(&client, &site)).set_link_mode(&id, &mode).await
         }, |this, got, cx| match got {
             Ok(()) => { this.msg = None; this.reload(cx); }
-            Err(_) => this.msg = Some(("link", "Couldn't save the change. Try again.".into(), true)),
+            Err(_) => { this.linking = false; this.msg = Some(("link", "Couldn't save the change. Try again.".into(), true)); }
         });
     }
 
@@ -229,7 +233,7 @@ impl ShareSheet {
         let id = id.clone();
         self.run(cx, move |client, site| async move {
             sync::Api::new(site.api.clone(), share::credentials(&client, &site)).project(&id).await
-        }, |this, got, _| match (got, &mut this.stage) {
+        }, |this, got, _| match { this.linking = false; (got, &mut this.stage) } {
             (Ok(new), Stage::Online { info, .. }) => *info = new,
             (Err(_), _) => this.msg = Some((this.msg.as_ref().map_or("invite", |m| m.0), "The change was saved, but the list couldn't refresh. Close and reopen Share to see it.".into(), true)),
             _ => {}
@@ -309,10 +313,10 @@ impl ShareSheet {
             body = body.child(grey("Reading the project's audio…"));
         }
         body.when_some(l.error.clone(), |d, e| d.child(danger(e)))
-            .when_some(going.clone(), |d, g| d.child(grey(g)))
+            .when_some(going.clone(), |d, g| d.child(grey(format!("{g} It goes on if you close this."))))
             .child(div().flex().items_center().gap(theme::sp(2.))
                 .child(div().flex_1())
-                .child(Push::new("cancel", if l.blocked.is_some() { "Done" } else { "Cancel" }).on_click(cx.listener(|_, _, _, cx| cx.emit(ShareEvent::Close))))
+                .child(Push::new("cancel", if l.blocked.is_some() { "Done" } else if going.is_some() { "Close" } else { "Cancel" }).on_click(cx.listener(|_, _, _, cx| cx.emit(ShareEvent::Close))))
                 .when(l.blocked.is_none(), |d| d.child(Push::new("put-online", if going.is_some() { "Putting Online…" } else { "Put Online and Share" }).tone(Tone::Main)
                     .disabled(going.is_some() || l.plan.is_none()).on_click(cx.listener(|this, _, _, cx| this.put_online(cx))))))
     }

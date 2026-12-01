@@ -37,6 +37,8 @@ impl Edge {
         let http = reqwest::Client::builder()
             .user_agent(concat!("togeda-editor/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(600))
+            // The upload's token goes only to the edge: no redirect takes it anywhere else.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("http client");
         Edge { base: base.into().trim_end_matches('/').to_string(), http }
@@ -47,6 +49,10 @@ impl Edge {
         let base = format!("{}/upload/{upload}", self.base);
         let put = |url: String, bytes: Vec<u8>| self.http.put(url).header("X-Upload-Token", token).header("Content-Type", "application/octet-stream").body(bytes).send();
         if !multipart {
+            // A file that grew since the claim isn't read whole into memory first.
+            if tokio::fs::metadata(file).await?.len() != size {
+                return Err(Error::Io("the file in Audio Files changed".into()));
+            }
             let bytes = tokio::fs::read(file).await?;
             if bytes.len() as u64 != size {
                 return Err(Error::Io("the file in Audio Files changed".into()));

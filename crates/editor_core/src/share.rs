@@ -330,8 +330,8 @@ pub fn audio_index(dirs: &[PathBuf]) -> HashMap<String, (PathBuf, u64)> {
         let mut files: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_file() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))).collect();
         files.sort();
         for f in files {
-            let Ok(bytes) = std::fs::read(&f) else { continue };
-            out.entry(project::audio::sha256_hex(&bytes)).or_insert((f, bytes.len() as u64));
+            let Ok((hash, len)) = project::audio::sha256_file(&f) else { continue };
+            out.entry(hash).or_insert((f, len));
         }
     }
     out
@@ -920,7 +920,8 @@ pub async fn standing(client: &applink::Client, site: &Site, project: &str) -> R
     let state = client.app_state().await.map_err(|_| "Sharing needs the Togeda app, which isn't answering. Try again in a moment.".to_string())?;
     let signed = site.dev_user.is_some() || site.session_key().and_then(|k| state.get(&k)).and_then(|v| Session::parse(v)).is_some();
     if !signed { return Ok(Standing::SignedOut); }
-    let local = Standing::Local { locked: is_locked(state.get(LOCAL_KEY).map(String::as_str), project) };
+    let locked = is_locked(state.get(LOCAL_KEY).map(String::as_str), project) || crate::mac_lock::is_locked(&crate::session::default_data_dir(), project);
+    let local = Standing::Local { locked };
     let id = shared_as(state.get(SHARED_KEY).map(String::as_str), project).unwrap_or_else(|| project.to_string());
     if !is_uuid(&id) { return Ok(local); }
     match Api::new(site.api.clone(), credentials(client, site)).project(&id).await {
@@ -937,8 +938,14 @@ pub async fn standing(client: &applink::Client, site: &Site, project: &str) -> R
 /// project's online copy, so Share opens its people and link from now on).
 pub async fn put_online_from_app(client: &applink::Client, site: &Site, song: &LoroDoc, comments: Option<&LoroDoc>, plan: &SharePlan, o: &PutOpts, say: impl Fn(String)) -> Result<Online, PutError> {
     if o.history && !is_uuid(&o.project) { return Err(PutError::Failed("This project's file has no id of its own. Untick Include history to share a copy.".into())); }
+    // Locked since the sheet opened, here or in the app's folder list: nothing goes up.
+    let now = client.app_state().await.map_err(|_| PutError::Failed("Sharing needs the Togeda app, which isn't answering. Try again in a moment.".into()))?;
+    if is_locked(now.get(LOCAL_KEY).map(String::as_str), &o.project) || crate::mac_lock::is_locked(&crate::session::default_data_dir(), &o.project) {
+        return Err(PutError::Failed(LOCKED_TEXT.into()));
+    }
     let online = put_online(&Net::of(site, credentials(client, site)), song, comments, plan, o, say).await?;
-    let state = client.app_state().await.unwrap_or_default();
+    // Only a state read whole is written back (a failed read never replaces the app's lists with one entry).
+    let state = match client.app_state().await { Ok(s) => s, Err(_) => match client.app_state().await { Ok(s) => s, Err(_) => return Ok(online) } };
     let get = |k: &str| state.get(k).map(String::as_str);
     if o.history {
         if let Some(list) = without_local(get(LOCAL_KEY), &o.project) { let _ = client.app_state_set(LOCAL_KEY, Some(list)).await; }
