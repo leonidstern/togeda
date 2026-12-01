@@ -7313,7 +7313,8 @@ async function runCommand(argv: string[], stdin?: () => string): Promise<string>
   const plain = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
   const text = (v: unknown, chg?: Change[] | null) => {
     if (asJson) return JSON.stringify({ ok: true, command: cmd, result: v, ...(chg ? { changes: chg.map(changeLine) } : {}), ...(dry ? { dryRun: true } : {}) });
-    if (dry) return chg?.length ? `would change:\n${chg.map(changeLine).join("\n")}` : "would change nothing";
+    // A video edit changes the cut file, not the project: it says its own result (cut.ts saves nothing while dry).
+    if (dry) return chg?.length ? `would change:\n${chg.map(changeLine).join("\n")}` : cmd === "video" ? `dry run, nothing saved:\n${plain(v)}` : "would change nothing";
     return plain(v);
   };
   if (cmd === "help" && rest[0]) {

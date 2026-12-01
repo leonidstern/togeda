@@ -3284,7 +3284,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
                 std::error_code e2;
                 if (!plainName(n) || !fs::is_regular_file(f, e2) || !unlinked(song, f)) { missingFile = n; return; }
                 stamp += n + ":" + std::to_string(fs::file_size(f, e2)) + ":" +
-                         std::to_string(fs::last_write_time(f, e2).time_since_epoch().count()) + ";";
+                         std::to_string((long long)fs::last_write_time(f, e2).time_since_epoch().count()) + ";";
                 o["path"] = u8(f);
             };
             for (auto* list : {&plan["shots"], &plan["layers"]})
