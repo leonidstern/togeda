@@ -223,10 +223,18 @@ impl Timeline {
         self.fit_launcher(cx);
         cx.notify();
     }
+    /// Scene columns that fit: at most CELLS_SHOWN, and never more than about a third of the width past the headers,
+    /// so a narrow window keeps most of its room for the timeline (the launcher scrolls sideways for the rest).
+    fn cells_shown(&self) -> usize {
+        let (_, _, w, _) = self.area.get();
+        if w <= 0.0 { return CELLS_SHOWN; }
+        (((w - HEADER_W) * 0.35 / CELL).floor() as usize).clamp(1, CELLS_SHOWN)
+    }
     fn fit_launcher(&mut self, cx: &App) {
         let n = self.scenes(cx).len();
-        self.launch_first = self.launch_first.min(n.saturating_sub(CELLS_SHOWN));
-        self.view.launch_w = if self.launcher_on && self.doc.is_some() { n.clamp(1, CELLS_SHOWN) as f32 * CELL + 1.0 } else { 0.0 };
+        let shown = self.cells_shown();
+        self.launch_first = self.launch_first.min(n.saturating_sub(shown));
+        self.view.launch_w = if self.launcher_on && self.doc.is_some() { n.clamp(1, shown) as f32 * CELL + 1.0 } else { 0.0 };
     }
     /// The scene column and track row under a launcher point (x, y in canvas px); row None on the heads.
     fn launch_at(&self, x: f32, y: f32, cx: &App) -> Option<(String, Option<usize>)> {
@@ -296,13 +304,13 @@ impl Timeline {
         let pos = m.transport.pos;
         let mut l = LauncherOv { first: self.launch_first, back: m.launcher.overriding(), ..Default::default() };
         let scenes = &song.session.scenes;
-        for (k, sc) in scenes.iter().enumerate().skip(self.launch_first).take(CELLS_SHOWN) {
+        for (k, sc) in scenes.iter().enumerate().skip(self.launch_first).take(self.cells_shown()) {
             l.scenes.push(if sc.name.is_empty() { (k + 1).to_string() } else { sc.name.clone() });
         }
         for (r, t) in self.data.project.tracks.iter().enumerate() {
             let st = m.launcher.state(&t.id, pos);
             if m.launcher.overridden(&t.id) { l.over.insert(r); }
-            for (c, sc) in scenes.iter().skip(self.launch_first).take(CELLS_SHOWN).enumerate() {
+            for (c, sc) in scenes.iter().skip(self.launch_first).take(self.cells_shown()).enumerate() {
                 let Some(clip) = song.session.slots.get(&format!("{}/{}", t.id, sc.id)).and_then(|id| song.session.clips.iter().find(|c| &c.id == id)) else { continue };
                 let mine = st.playing.as_deref() == Some(clip.id.as_str());
                 let state = if st.pending.as_deref() == Some(clip.id.as_str()) { 2 } else if mine && st.stopping { 3 } else if mine { 1 } else { 0 };
@@ -743,10 +751,14 @@ impl Render for Timeline {
                     .bg(theme::c(theme::FILL_2))
                     .border_b_1()
                     .border_color(theme::c(theme::EDGE))
-                    .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                    .child(div().text_color(theme::c(theme::FG_2)).child(info))
-                    .child(div().font_weight(FontWeight::MEDIUM).child(pos))
-                    .child(div().text_color(theme::c(theme::FG_2)).child(meter))
+                    // The toolbar never grows past its column (its controls stayed over the side panel's tabs):
+                    // the name and info give way first, the position and the launcher controls keep their place.
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().font_weight(FontWeight::MEDIUM).child(name))
+                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(info))
+                    .child(div().flex_none().whitespace_nowrap().font_weight(FontWeight::MEDIUM).child(pos))
+                    .child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(meter))
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(status))
                     .when(self.doc.is_some(), |d| d.child(
                         // View › Show Clip Launcher on the web: lit while it shows.
@@ -870,7 +882,7 @@ impl Render for Timeline {
                             let d = if ev.modifiers.shift { dy } else { dx };
                             let n = this.scenes(cx).len();
                             let f = this.launch_first as i64 - (d / 30.0).round() as i64;
-                            this.launch_first = f.clamp(0, n.saturating_sub(CELLS_SHOWN) as i64) as usize;
+                            this.launch_first = f.clamp(0, n.saturating_sub(this.cells_shown()) as i64) as usize;
                         } else {
                             let (dx, dy) = if ev.modifiers.shift { (dy, dx) } else { (dx, dy) };
                             this.view.x_beats -= dx as f64 / this.view.ppb;
