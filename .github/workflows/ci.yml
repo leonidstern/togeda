@@ -122,6 +122,8 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+      # This runner copy's own RUSTUP_HOME on the Mac Studio (.github/runner/slot.sh).
+      - run: bash .github/runner/slot.sh ${{ runner.environment }}
       # No Node: the TypeScript model's answers are checked in (crates/fixtures/README.md).
       - run: command -v rustup >/dev/null || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
       # rust-toolchain.toml pins the version; rustup installs it on first use.

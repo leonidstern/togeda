@@ -9,7 +9,9 @@
 # everything stays at its usual place (Postgres from the job's service container). On the Mac Studio each
 # copy has its TOGEDA_CI_SLOT (0-4, from the runner's .env): ports move up 10000 (Togeda and Leo's own local
 # servers keep theirs) plus 1000 a slot (bridge tests: 100 a slot), and the job gets its own empty database
-# togeda_ci_<slot> in the runner user's Postgres (postgres.sh).
+# togeda_ci_<slot> in the runner user's Postgres (postgres.sh), and its own RUSTUP_HOME (~/.rustup-<slot>):
+# with one shared ~/.rustup, a job installing a toolchain or component pulled rustc away from a job compiling
+# on another copy ("could not execute process rustc", 2026-12-01). Cargo's registry stays shared (it locks).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 if [ "${1:-}" = self-hosted ]; then
@@ -19,8 +21,9 @@ if [ "${1:-}" = self-hosted ]; then
   db="togeda_ci_$slot"
   bash "$here/postgres.sh" "$db"
   url="postgres://postgres:postgres@localhost:5433/$db"
+  rustup_home="$HOME/.rustup-$slot"
 else
-  slot=0 shift=0 bridge_shift=0
+  slot=0 shift=0 bridge_shift=0 rustup_home=
   url="postgres://postgres:postgres@localhost:5432/postgres"
 fi
 {
@@ -32,5 +35,6 @@ fi
   echo "MEDIA_JOBS_PORT=$((8092 + shift))"
   echo "PREVIEW_PORT=$((4173 + shift))"
   echo "BRIDGE_TEST_PORT_SHIFT=$bridge_shift"
+  [ -z "$rustup_home" ] || echo "RUSTUP_HOME=$rustup_home"
 } >> "${GITHUB_ENV:-/dev/stdout}"
 echo "Slot $slot: ports +$shift, bridge tests +$bridge_shift, $url"
