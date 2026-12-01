@@ -14,7 +14,7 @@ slice of the CLI port in the GPUI migration plan. It opens a project folder or `
 `help [<command>]`, `new <folder> [--name]`, `info`, `json`, `import` (WAV files: this is clip add), `track [--after]`,
 `rename` (track, `#clip`, `--project`), `delete` (track or clips), `mix` (track and Main: volume, pan, mute), `move`,
 `copy`, `split --at <bar>`, `trim --start --end --slip`, `tempo` (set, steps, ramps, `--sig`, `--clear`, list),
-`section <bar> <name>`, `section list` and `section <name|n> duplicate|delete|move|copy [--to ...]`, `comments [--all] [--for] [--csv|--mid <file>]`, `fade` (shapes, `--xf`), `scene` (list, from-sections, add, rename, delete, slots, `--to-arrangement`), `batch` (many lines, one open and one save), `split` (`--at` lists, `--every`, `--from/--to`), `auto` holds (`5=-6!`), `new --from <project>` (template), `diff [--runs | --since | --comment]`, `history
+`section <bar> <name>`, `section list` and `section <name|n> duplicate|delete|move|copy [--to ...]`, `comments [--all] [--for] [--csv|--mid <file>|--frames <dir>]`, `fade` (shapes, `--xf`), `scene` (list, from-sections, add, rename, delete, slots, `--to-arrangement`), `batch` (many lines, one open and one save), `split` (`--at` lists, `--every`, `--hits`, `--from/--to`), `auto` holds (`5=-6!`), `new --from <project>` (template), `diff [--runs | --since | --comment]`, `history
 [--all]`, `version`, `versions`. Also `color <project> <track> <0-11>`, which only this CLI has.
 
 Global flags as in the Node CLI: `--json` (`{ok, command, result, changes}`, errors `{ok: false, command, error, code}`
@@ -31,6 +31,20 @@ Writes behave as in `togeda.ts`:
 - before each save the file goes to `Backups/Agents/<name> <stamp> before <agent> <what>.togeda` (newest 20) and, at
   most every 5 minutes, to `Backups/` (newest 10); the new file is written beside it and moved in one step;
 - "nothing changed (a protected track, or the same value)" when a write changed nothing.
+
+## Mac ports
+
+- `split --hits [--sensitivity] [--lead] [--add] [--remove]` (src/hits.rs): the hits come from `togeda-render onsets`
+  (`TOGEDA_RENDER`, else beside `togeda`, else the repo's build-bridge/ or build/), each attack's level from the file's
+  first 10 ms after it (48 kHz WAVs read here, anything else through `togeda-render decode`), then the same `cuts`,
+  `editHits` and 2 ms `PRE_HIT` as the window. Not kept in ~/.togeda/cache/analysis as the Node CLI keeps its reads.
+- `comments --frames <dir>` (src/frames.rs, macOS): each pinned frame from AVFoundation (crates/video `AvSource`),
+  scaled to at most 1280 px, the pin drawn in Rust (`togeda_video::pin`, the marks togeda-picture `--pin` draws) and
+  written as a JPEG by ImageIO. `comments` also lists each pin's `spot` (frame, videoSeconds, timecode, x, y, w, h,
+  box) and names its timecode in `piece`; a cut list's `under` isn't read (cut lists aren't ported). Rotated phone
+  video comes out unrotated (the source ignores `preferredTransform`).
+- tests/mac_ports.rs: `split --hits` with a stand-in togeda-render (`TOGEDA_RENDER_REAL=<path>` also runs a real one),
+  `comments --frames` on a movie ffmpeg makes (macOS with ffmpeg; skipped otherwise).
 
 ## Parity
 
@@ -62,7 +76,7 @@ Inside the ported commands:
 - `new`: the look-alike name check and `--force`, the song-folders check; `new --from` refuses a source with plug-ins
   (tracks, returns or Main) or take lanes, which it doesn't copy yet (tempo, signature, returns, tracks, groups, mixer,
   routing, sends and the automation lanes' start values do);
-- `split --hits` (needs `togeda-render`); `comments --frames`; `import` of anything but WAV (needs `togeda-render`);
+- `import` of anything but WAV (needs `togeda-render`);
 - `scene from-sections` on tracks with take lanes; `section ... duplicate|delete|move|copy` and `scene` need no
   written automation ranges (`autoWr`, made by the window), which the page settles first and this CLI refuses to guess;
 - a locked-bars check (the Plan row) isn't made for any command, `batch` included;

@@ -4,12 +4,13 @@
 //! frame number burned in, everywhere, for tests). Audio is not handled here. See README.md.
 pub mod cache;
 pub mod fake;
+pub mod pin;
 pub mod timecode;
 
 #[cfg(target_os = "macos")]
 pub mod av;
 #[cfg(target_os = "macos")]
-pub use av::AvSource;
+pub use av::{AvSource, write_jpeg};
 pub use cache::{FrameCache, Shown};
 pub use fake::FakeSource;
 

@@ -6238,6 +6238,7 @@ dependencies = [
  "loro",
  "serde_json",
  "togeda-project",
+ "togeda-video",
 ]
 
 [[package]]

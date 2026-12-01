@@ -7,6 +7,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
+#import <ImageIO/ImageIO.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -174,4 +175,31 @@ int tv_read(void *handle, double t, uint8_t *rgba, size_t cap, uint32_t *w, uint
 
 void tv_close(void *handle) {
     if (handle) { CFRelease(handle); }
+}
+
+// A frame (RGBA8, opaque) as a JPEG through ImageIO, for `togeda comments --frames` (the stills an agent reads).
+// quality 0..1. Returns 0, or non-zero with a message in err.
+int tv_write_jpeg(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h, double quality, char *err, size_t errcap) {
+    @autoreleasepool {
+        if (!w || !h) { put_err(err, errcap, @"empty frame"); return 1; }
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CFDataRef data = CFDataCreate(NULL, rgba, (CFIndex)((size_t)w * h * 4));
+        CGDataProviderRef dp = CGDataProviderCreateWithCFData(data);
+        CGImageRef img = CGImageCreate(w, h, 8, 32, (size_t)w * 4, cs, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrderDefault, dp, NULL, false, kCGRenderingIntentDefault);
+        CGDataProviderRelease(dp);
+        CFRelease(data);
+        CGColorSpaceRelease(cs);
+        if (!img) { put_err(err, errcap, @"can't make an image of the frame"); return 2; }
+        NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+        CGImageDestinationRef dst = CGImageDestinationCreateWithURL((__bridge CFURLRef)url, CFSTR("public.jpeg"), 1, NULL);
+        int rc = 0;
+        if (!dst) { put_err(err, errcap, [NSString stringWithFormat:@"can't write %s", path]); rc = 3; }
+        else {
+            CGImageDestinationAddImage(dst, img, (__bridge CFDictionaryRef) @{(id)kCGImageDestinationLossyCompressionQuality : @(quality)});
+            if (!CGImageDestinationFinalize(dst)) { put_err(err, errcap, [NSString stringWithFormat:@"can't write %s", path]); rc = 4; }
+            CFRelease(dst);
+        }
+        CGImageRelease(img);
+        return rc;
+    }
 }
