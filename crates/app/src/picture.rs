@@ -290,8 +290,10 @@ impl PictureView {
         let Some(g) = self.drag.take() else { return };
         match g.id {
             None => {
-                let index = self.model.at(self.pos, false).index;
-                self.draft = Some((g.now, index, self.pos));
+                // The frame on screen, which lags the clock while the decoder catches up: its own time then.
+                let look = self.model.at(self.pos, false);
+                let secs = if look.exact { self.pos } else { self.model.offset + self.model.info().time_of(look.index) };
+                self.draft = Some((g.now, look.index, secs));
                 window.focus(&self.field.read(cx).focus_handle(cx), cx);
             }
             Some(id) if g.moved => cx.emit(PictureEvent::MovePin { id, spot: g.now }),
