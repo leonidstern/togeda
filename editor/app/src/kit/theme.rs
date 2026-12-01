@@ -132,8 +132,21 @@ pub fn load_fonts(cx: &mut App) {
             std::borrow::Cow::Borrowed(include_bytes!("../../fonts/Inter-Medium.otf").as_slice()),
         ])
         .expect("bundled Inter");
-    let has_display = cx.text_system().all_font_names().iter().any(|n| n == FONT_DISPLAY);
-    let _ = FONT_FAMILY.set(if has_display { FONT_DISPLAY } else { FONT_FALLBACK });
+    let names = cx.text_system().all_font_names();
+    let has_display = names.iter().any(|n| n == FONT_DISPLAY);
+    // TOGEDA_FONT picks another family (a check of blank text on a Mac); TOGEDA_TEXT_DEBUG prints what resolves.
+    let picked: &'static str = match std::env::var("TOGEDA_FONT") {
+        Ok(f) if !f.is_empty() => Box::leak(f.into_boxed_str()),
+        _ => if has_display { FONT_DISPLAY } else { FONT_FALLBACK },
+    };
+    let _ = FONT_FAMILY.set(picked);
+    if std::env::var_os("TOGEDA_TEXT_DEBUG").is_some() {
+        let ts = cx.text_system();
+        eprintln!("text: {} families, display {has_display}, picked {picked:?}", names.len());
+        let id = ts.resolve_font(&ui_font());
+        let got = ts.get_font_for_id(id).map(|f| f.family);
+        eprintln!("text: font {got:?}, em {:?}, ascent {:?}", ts.em_width(id, gpui::px(13.0)), ts.ascent(id, gpui::px(13.0)));
+    }
 }
 
 pub const H_ROW: f32 = H_CTL; // a one-line list row
