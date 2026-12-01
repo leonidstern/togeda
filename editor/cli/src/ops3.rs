@@ -294,7 +294,7 @@ fn scene(o: &mut Open, a: &Args) -> Result<Out> {
         let mut clips: Vec<&togeda_project::types::SessionClip> = sg.session.slots.values().filter_map(|id| sg.session.clips.iter().find(|c| &c.id == id)).filter(|c| c.scene == sc.id && order.contains(&c.track.as_str())).collect();
         clips.sort_by_key(|c| order.iter().position(|x| *x == c.track).unwrap_or(0));
         let ids: Vec<String> = clips.iter().map(|c| c.id.clone()).collect();
-        let made = o.ed.to_arrangement(&ids, at);
+        let made = o.ed.to_arrangement_ids(&ids, at);
         let sg = song(o);
         return t(format!("{} at {}: {} clip{} on the timeline (what lay under them went, as Paste does)", if sc.name.is_empty() { "the scene".to_string() } else { sc.name.clone() }, bar(&sg, at), made.len(), if made.len() == 1 { "" } else { "s" }));
     }

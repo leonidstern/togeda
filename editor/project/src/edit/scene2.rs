@@ -65,7 +65,7 @@ impl Editor {
 
     /// Session clips on the timeline (Bitwig's drag from the launcher): each on its own track at `tick`, one loop long, as
     /// an arrangement clip that sounds the same. What lay under them goes, as Paste does. One commit.
-    pub fn to_arrangement(&mut self, ids: &[String], tick: f64) -> Vec<String> {
+    pub fn to_arrangement_ids(&mut self, ids: &[String], tick: f64) -> Vec<String> {
         let song = self.song();
         let mut made: Vec<String> = vec![];
         for id in ids {

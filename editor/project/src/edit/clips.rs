@@ -318,17 +318,6 @@ impl Editor {
         }
     }
 
-    /// What lies under these clips goes, as Paste does (model.ts clearUnderClips, no commit).
-    pub(crate) fn clear_under_clips(&mut self, ids: &[String]) {
-        let song = self.song();
-        let mut work = Work::new(&song.clips);
-        let keep: HashSet<String> = ids.iter().cloned().collect();
-        work.index(&keep);
-        for id in ids {
-            if let Some(top) = work.get(id).cloned() { self.clear_span(&song, &top.span.t, &top.lane, top.span.s, top.span.s + length_ticks(&song, &top), &keep, &mut work); }
-        }
-    }
-
     /// Clips as they are now, in creation order (model.ts workingClips values), for range edits.
     pub(super) fn work_values(work: &Work) -> Vec<Clip> { work.clips.iter().flatten().cloned().collect() }
 
