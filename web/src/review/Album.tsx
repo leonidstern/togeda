@@ -22,7 +22,7 @@ import { albumCoverSrc, loadAlbum, loadReview, postAlbumComment, type AlbumView,
 import { clock } from "../arrange/voice";
 
 const POLL_MS = 20_000;
-const small = "text-text2 text-sm";
+const small = "text-fg-2 text-sm";
 const textarea = cx(fieldClass.replace("h-ctl ", ""), "w-full min-h-[44px] resize-none px-2.5 py-2 leading-[1.35] text-[16px]");
 const gapText = (g: number) => (g > 0 ? `${g % 1 ? g.toFixed(1) : g} s gap` : "Runs into the next song");
 
@@ -80,16 +80,16 @@ export function Album({ code, initial, wide }: { code: string; initial: AlbumVie
       {a.songs.map((s, i) => (
         <div key={i}>
           <Button data-album-song={i} isDisabled={!s.token} onPress={() => open(i, !wide || at !== i)}
-            className={cx("w-full grid grid-cols-[22px_1fr_auto] gap-2 items-center px-4 py-2.5 border-0 text-left bg-transparent text-text text-base hover:bg-white/4 disabled:opacity-50",
-              at === i && "bg-raised")}>
-            <span className="text-text3 tabular-nums">{i + 1}</span>
+            className={cx("w-full grid grid-cols-[22px_1fr_auto] gap-2 items-center px-4 py-2.5 border-0 text-left bg-transparent text-fg text-base hover:bg-white/4 disabled:opacity-50",
+              at === i && "bg-fill-1")}>
+            <span className="text-fg-3 tabular-nums">{i + 1}</span>
             <span className="min-w-0">
               <span className={cx("block [overflow-wrap:anywhere]", at === i && "text-accent")}>{s.name}</span>
-              <span className="block text-xs text-text3">{s.token ? `v${s.n}${s.label ? ` · ${s.label}` : ""}` : "No longer shared"}</span>
+              <span className="block text-xs text-fg-3">{s.token ? `v${s.n}${s.label ? ` · ${s.label}` : ""}` : "No longer shared"}</span>
             </span>
-            <span className="text-sm text-text2 tabular-nums">{clock(s.duration)}</span>
+            <span className="text-sm text-fg-2 tabular-nums">{clock(s.duration)}</span>
           </Button>
-          {i < a.songs.length - 1 && <div className="pl-[46px] pr-4 py-0.5 text-micro text-text3 border-b border-raised">{gapText(s.gap)}</div>}
+          {i < a.songs.length - 1 && <div className="pl-[46px] pr-4 py-0.5 text-micro text-fg-3 border-b border-fill-1">{gapText(s.gap)}</div>}
         </div>
       ))}
     </div>
@@ -105,11 +105,11 @@ export function Album({ code, initial, wide }: { code: string; initial: AlbumVie
   const head = (big: boolean) => (
     <div className={cx("flex gap-3", big ? "flex-col p-4" : "items-center px-4 pt-[max(10px,env(safe-area-inset-top))] pb-3")}>
       {a.cover && <img id="album-cover" src={albumCoverSrc(code)} crossOrigin="anonymous" alt=""
-        className={cx("flex-none rounded-2 object-cover bg-well", big ? "w-full aspect-square" : "size-14")} />}
+        className={cx("flex-none rounded-2 object-cover bg-sunk", big ? "w-full aspect-square" : "size-14")} />}
       <div className="min-w-0 flex-1">
         <h1 id="album-title" className="m-0 text-title font-medium [overflow-wrap:anywhere]">{a.name}</h1>
         <div className={small}>{facts} · for {a.me.name}</div>
-        <div className="text-xs text-text3">Sent by {a.by || "the team"}</div>
+        <div className="text-xs text-fg-3">Sent by {a.by || "the team"}</div>
       </div>
     </div>
   );
@@ -118,8 +118,8 @@ export function Album({ code, initial, wide }: { code: string; initial: AlbumVie
   const token = at === null ? null : a.songs[at]?.token;
 
   if (wide) return (
-    <div id="album" className="h-full flex bg-lane text-text text-base select-text">
-      <aside id="album-side" className="w-[300px] flex-none bg-panel border-r border-line flex flex-col min-h-0">
+    <div id="album" className="h-full flex bg-page text-fg text-base select-text">
+      <aside id="album-side" className="w-[300px] flex-none bg-fill-2 border-r border-edge flex flex-col min-h-0">
         <div className="flex-1 min-h-0 overflow-y-auto">
           {head(true)}
           {tabs}
@@ -137,14 +137,14 @@ export function Album({ code, initial, wide }: { code: string; initial: AlbumVie
     return <Phone key={`${at}`} token={token} initial={song} autoPlay={auto} onEnded={() => ended_(at)} back={{ label: a.name, go: () => { clearTimeout(gapTimer.current); setAt(null); } }} />;
   }
   return (
-    <div id="album-phone" className="h-full flex flex-col bg-lane text-text text-[14px] select-text">
-      <header className="flex-none bg-panel border-b border-line">{head(false)}</header>
+    <div id="album-phone" className="h-full flex flex-col bg-page text-fg text-[14px] select-text">
+      <header className="flex-none bg-fill-2 border-b border-edge">{head(false)}</header>
       {tabs}
       <div className="flex-1 min-h-0 overflow-y-auto">{body}</div>
       {at !== null && !song && <p className={cx(small, "px-4")}>Loading the song…</p>}
-      <footer className="flex-none flex items-center gap-2 px-3 pt-2 pb-[max(10px,env(safe-area-inset-bottom))] bg-panel border-t border-line">
+      <footer className="flex-none flex items-center gap-2 px-3 pt-2 pb-[max(10px,env(safe-area-inset-bottom))] bg-fill-2 border-t border-edge">
         <Button id="album-play" aria-label="Play the album" isDisabled={firstPlayable(a) === null} onPress={() => { const i = firstPlayable(a); if (i !== null) open(i, true); }}
-          className="size-11 flex-none border-0 rounded-2 bg-ctl text-text grid place-items-center"><Icon name="play" size={20} /></Button>
+          className="size-11 flex-none border-0 rounded-2 bg-fill-3 text-fg grid place-items-center"><Icon name="play" size={20} /></Button>
         <span className={cx(small, "flex-1 text-right")}>Your comments go to {a.by || "the team"}</span>
       </footer>
     </div>
@@ -180,9 +180,9 @@ function AlbumComments({ code, a, onDone }: { code: string; a: AlbumView; onDone
       <p className={cx(small, "m-0 px-1")}>About the whole album: the running order, how the songs sit together. Comments on a moment go on the song.</p>
       <textarea id="album-draft" className={textarea} rows={2} maxLength={4000} placeholder="Swap songs 2 and 5?" value={draft} onChange={(e) => setDraft(e.target.value)} />
       <Push primary id="album-send" className="self-end" isDisabled={busy || !draft.trim()} onPress={() => void send(draft, null)}>{busy ? "Sending…" : "Comment"}</Push>
-      {problem && <p role="alert" className="m-0 text-base text-red">{problem}</p>}
+      {problem && <p role="alert" className="m-0 text-base text-danger">{problem}</p>}
       {top.map((c) => (
-        <div key={c.id} data-album-thread={c.id} className={cx("rounded-2 bg-side px-3 py-2.5 flex flex-col gap-1.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", c.done && "opacity-70")}>
+        <div key={c.id} data-album-thread={c.id} className={cx("rounded-2 bg-fill-1 px-3 py-2.5 flex flex-col gap-1.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", c.done && "opacity-70")}>
           {[c, ...a.comments.filter((x) => x.parent === c.id)].map((m) => (
             <div key={m.id} className="flex gap-2">
               <Avatar name={m.name} color={personColor(m.name)} size={20} />

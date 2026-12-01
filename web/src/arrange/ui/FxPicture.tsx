@@ -26,8 +26,8 @@ export function FxPicture({ pic, sel, onBand, live }: { pic: Picture; sel: numbe
     if (!g) return;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     draw(g, r.width, r.height, pic, sel, {
-      curve: token("--color-accent"), grid: token("--color-seg"), text: token("--color-text3"),
-      dot: token("--color-text"), disp: token("--color-lane"), mark: token("--color-yellow"), gr: token("--color-orange"), open: token("--color-green"),
+      curve: token("--color-accent"), grid: token("--color-fill-2"), text: token("--color-fg-3"),
+      dot: token("--color-fg"), disp: token("--color-page"), mark: token("--color-warning"), gr: token("--color-warning"), open: token("--color-level"),
     }, now);
   };
   const paintRef = useRef(paint);
@@ -88,7 +88,7 @@ export function FxPicture({ pic, sel, onBand, live }: { pic: Picture; sel: numbe
 
   const eq = pic.kind === "eq" && pic.bands.length > 1;
   return (
-    <canvas ref={ref} role="img" aria-label={describe(pic, sel)} className={eq ? "fx-pic block w-full h-16 bg-lane cursor-pointer" : "fx-pic block w-full h-16 bg-lane"}
+    <canvas ref={ref} role="img" aria-label={describe(pic, sel)} className={eq ? "fx-pic block w-full h-16 bg-page cursor-pointer" : "fx-pic block w-full h-16 bg-page"}
       onClick={(e) => {
         if (pic.kind !== "eq") return;
         const r = e.currentTarget.getBoundingClientRect();

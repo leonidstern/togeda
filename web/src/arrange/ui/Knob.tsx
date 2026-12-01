@@ -49,9 +49,9 @@ export function KnobFace({ v, zero = 0, size = 26, disabled }: { v: number; zero
   const arc = (a: number, b: number) => `M ${p(A0 + a * SWEEP)} A ${r} ${r} 0 ${(b - a) * SWEEP > 180 ? 1 : 0} 1 ${p(A0 + b * SWEEP)}`;
   return (
     <svg className="block" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
-      <path d={arc(0, 1)} className="fill-none stroke-ctl [stroke-width:2]" />
-      {Math.abs(v - zero) > 0.004 && <path d={arc(Math.min(zero, v), Math.max(zero, v))} className={cx("fill-none [stroke-width:2]", disabled ? "stroke-sel" : "stroke-accent")} />}
-      <line x1={c} y1={c - (3 * size) / 26} x2={c} y2={c - (10 * size) / 26} transform={`rotate(${A0 + v * SWEEP} ${c} ${c})`} className="stroke-text [stroke-width:1.5] [stroke-linecap:round]" />
+      <path d={arc(0, 1)} className="fill-none stroke-fill-3 [stroke-width:2]" />
+      {Math.abs(v - zero) > 0.004 && <path d={arc(Math.min(zero, v), Math.max(zero, v))} className={cx("fill-none [stroke-width:2]", disabled ? "stroke-fill-4" : "stroke-accent")} />}
+      <line x1={c} y1={c - (3 * size) / 26} x2={c} y2={c - (10 * size) / 26} transform={`rotate(${A0 + v * SWEEP} ${c} ${c})`} className="stroke-fg [stroke-width:1.5] [stroke-linecap:round]" />
     </svg>
   );
 }
@@ -101,9 +101,9 @@ export function Knob({ name, label, noLabel, row, value, text, steps, def, disab
     const on = v >= 0.5;
     return (
       <span className="fx-k flex flex-col items-center gap-0.5 w-[52px] min-w-0">
-        <span className="text-xs leading-[13px] text-text3 max-w-full text-center line-clamp-2 [overflow-wrap:anywhere]" data-info={name} aria-hidden="true">{nameBreaks(label ?? name)}</span>
+        <span className="text-xs leading-[13px] text-fg-3 max-w-full text-center line-clamp-2 [overflow-wrap:anywhere]" data-info={name} aria-hidden="true">{nameBreaks(label ?? name)}</span>
         <button type="button" aria-pressed={on} aria-label={name} disabled={disabled}
-          className={cx("min-h-4 max-w-full px-1.5 py-[2px] text-micro leading-[11px] text-center line-clamp-2 [overflow-wrap:anywhere] border", on ? "bg-accent border-accent text-white" : "bg-lane border-seg text-text2",
+          className={cx("min-h-4 max-w-full px-1.5 py-[2px] text-micro leading-[11px] text-center line-clamp-2 [overflow-wrap:anywhere] border", on ? "bg-accent border-accent text-white" : "bg-page border-fill-2 text-fg-2",
             disabled && "opacity-60")}
           onClick={() => { onStart?.(); onChange?.(on ? 0 : 1); onEnd?.(); }}>{text || (on ? "On" : "Off")}</button>
       </span>
@@ -112,7 +112,7 @@ export function Knob({ name, label, noLabel, row, value, text, steps, def, disab
 
   return (
     <span className={cx("fx-k flex items-center min-w-0", row ? "flex-row gap-1.5 w-full" : "flex-col gap-0.5 w-[52px]")}>
-      {!noLabel && <span className="text-xs leading-[13px] text-text3 max-w-full text-center line-clamp-2 [overflow-wrap:anywhere]" data-info={name} aria-hidden="true">{nameBreaks(label ?? name)}</span>}
+      {!noLabel && <span className="text-xs leading-[13px] text-fg-3 max-w-full text-center line-clamp-2 [overflow-wrap:anywhere]" data-info={name} aria-hidden="true">{nameBreaks(label ?? name)}</span>}
       <span ref={ref} data-midi={midi} role="slider" tabIndex={0} aria-label={name} aria-valuemin={0} aria-valuemax={1} aria-valuenow={Math.round(v * 1000) / 1000}
         aria-valuetext={text} aria-orientation="vertical" aria-readonly={disabled || undefined}
         className={cx("size-7 grid place-items-center rounded-2",

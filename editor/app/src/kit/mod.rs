@@ -18,7 +18,7 @@ pub use menu::{Menu, MenuItem};
 pub use row::{GroupRow, ListRow};
 pub use seg::Seg;
 pub use select::Select;
-pub use theme::{c, ca};
+pub use theme::{c, ca, Col, Tok};
 
 use gpui::{ClickEvent, App, Window};
 use std::rc::Rc;

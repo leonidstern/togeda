@@ -58,41 +58,17 @@ for (const file of walk(GPUI, (p) => p.endsWith(".rs"))) {
   });
 }
 
-// ---------- the GPUI tokens against theme.css ----------
+// ---------- the GPUI track palette against theme.css ----------
+// Every other token is written into both apps by design/tokens.mjs (checked below); project::PALETTE lives in the
+// project crate, so it is compared here.
 const css = readFileSync(join(ROOT, "web/src/theme.css"), "utf8");
-const cssVar = (name) => {
-  const m = css.match(new RegExp(`--${name}:\\s*([^;]+);`));
-  if (!m) return null;
-  const v = m[1].trim();
-  const ref = v.match(/^var\(--([\w-]+)\)$/);
-  return ref ? cssVar(ref[1]) : v;
-};
-const rs = readFileSync(THEME_RS, "utf8");
-const rsConst = (name) => {
-  const m = rs.match(new RegExp(`pub const ${name}: \\w+ = ([^;]+);`));
-  if (!m) return null;
-  const v = m[1].trim();
-  return /^[A-Z_0-9]+$/.test(v) ? rsConst(v) : v;
-};
 const hex = (v) => (v || "").toLowerCase().replace(/^0x/, "#");
-const num = (v) => parseFloat(v);
-const colors = { line: "LINE", well: "WELL", lane: "LANE", raised: "RAISED", side: "SIDE", panel: "PANEL", seg: "SEG", ctl: "CTL",
-  sel: "SEL", text: "TEXT", text2: "TEXT2", text3: "TEXT3", ink: "INK", white: "WHITE", accent: "ACCENT", green: "GREEN",
-  yellow: "YELLOW", red: "RED", orange: "ORANGE", "ruler-play": "RULER_PLAY", "ruler-tick": "RULER_TICK",
-  "ruler-text": "RULER_TEXT", "sel-time": "SEL_TIME", insert: "INSERT" };
-const sizes = { "text-micro": "T_MICRO", "text-xs": "T_XS", "text-sm": "T_SM", "text-base": "T_BASE", "text-title": "T_TITLE",
-  "text-display": "T_DISPLAY", "radius-1": "R1", "radius-2": "R2", "spacing-ctl-xs": "H_CTL_XS", "spacing-ctl-sm": "H_CTL_SM",
-  "spacing-ctl": "H_CTL", "spacing-ctl-lg": "H_CTL_LG", "spacing-seg": "H_SEG", "spacing-bar": "H_BAR",
-  "spacing-toolbar": "H_TOOLBAR", "spacing-ruler": "H_RULER", "spacing-track": "H_TRACK", "spacing-take": "H_TAKE",
-  "spacing-main": "H_MAIN", "spacing-picture": "H_PICTURE" };
-const parity = (what, a, b) => { if (a !== b) problems.push(`editor/app/src/kit/theme.rs  token drift: ${what} is ${b} here, ${a} in web/src/theme.css`); };
-for (const [k, r] of Object.entries(colors)) parity(r, hex(cssVar(`color-${k}`)), hex(rsConst(r)));
-for (const [k, r] of Object.entries(sizes)) parity(r, num(cssVar(k)), num(rsConst(r)));
-const arr = (src, name) => (src.match(new RegExp(`${name}: \\[u32; \\d+\\] = \\[([^\\]]+)\\]`)) || [, ""])[1]
-  .split(",").map((s) => s.trim()).filter(Boolean).map((s) => hex(/^[A-Z_]+$/.test(s) ? rsConst(s) : s));
-arr(rs, "PERSON").forEach((v, i) => parity(`PERSON[${i}]`, hex(cssVar(`color-person-${i}`)), v));
-arr(readFileSync(join(ROOT, "editor/project/src/lib.rs"), "utf8"), "PALETTE")
-  .forEach((v, i) => parity(`project::PALETTE[${i}]`, hex(cssVar(`color-track-${i}`)), v));
+const palette = (readFileSync(join(ROOT, "editor/project/src/lib.rs"), "utf8").match(/PALETTE: \[u32; \d+\] = \[([^\]]+)\]/) || [, ""])[1]
+  .split(",").map((s) => s.trim()).filter(Boolean).map(hex);
+palette.forEach((v, i) => {
+  const m = css.match(new RegExp(`--color-track-${i}:\\s*([^;]+);`));
+  if (!m || hex(m[1].trim()) !== v) problems.push(`editor/project/src/lib.rs  token drift: PALETTE[${i}] is ${v}, ${m ? m[1].trim() : "missing"} in web/src/theme.css`);
+});
 
 // ---------- the web app (web/src) ----------
 const WEB = join(ROOT, "web/src");

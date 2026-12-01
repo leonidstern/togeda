@@ -8,8 +8,22 @@ const ROOT = new URL("..", import.meta.url).pathname;
 const T = JSON.parse(readFileSync(ROOT + "design/tokens.json", "utf8"));
 const entries = (o) => Object.entries(o).filter(([k]) => !k.startsWith("$"));
 const val = (v) => (Array.isArray(v) ? v[0] : v);
-const note = (v) => (Array.isArray(v) ? v[1] : null);
-const isRef = (v) => !String(v).startsWith("#");
+const note = (v) => (Array.isArray(v) ? v[1] : v && typeof v === "object" ? v.note ?? null : null);
+const isRef = (v) => typeof v === "string" && !v.startsWith("#");
+const isSoft = (v) => v && typeof v === "object" && !Array.isArray(v) && !v.over;
+const isSolid = (v) => v && typeof v === "object" && !Array.isArray(v) && v.over;
+const hexOf = (k) => { const v = val(T.color[k]); return isRef(v) ? hexOf(v) : v; };
+const rgbOf = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const lay = (rgb, s) => { const to = s.white != null ? 255 : 0, a = s.white ?? s.black; return rgb.map((c) => c + (to - c) * a); };
+// A solid twin: the first token's color with each soft token after it laid on top, then its own white/black if any.
+const solidHex = (v) => {
+  let rgb = rgbOf(hexOf(v.over[0]));
+  for (const k of v.over.slice(1)) rgb = lay(rgb, T.color[k]);
+  if (v.white != null || v.black != null) rgb = lay(rgb, v);
+  return "#" + rgb.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("");
+};
+const softCss = (s) => `rgb(${s.white != null ? "255 255 255" : "0 0 0"} / ${Math.round((s.white ?? s.black) * 100)}%)`;
+const cssColor = (v) => (isSoft(v) ? softCss(v) : isSolid(v) ? solidHex(v) : isRef(val(v)) ? `var(--color-${val(v)})` : val(v));
 const RS = (k) => k.toUpperCase().replace(/-/g, "_");
 const wrap = (text, pre, width = 116) => {
   const out = [];
@@ -30,11 +44,9 @@ css.push(cssNote(T.shadow.$note), "  --shadow-*: initial;", ...entries(T.shadow)
 css.push(cssNote(T.height.$note), ...entries(T.height).map(([k, v]) => `  --spacing-${k}: ${v}px;`), "");
 css.push(cssNote(T.color.$note));
 for (const [k, v] of entries(T.color)) {
-  const x = val(v), n = note(v);
-  css.push(`  --color-${k}: ${isRef(x) ? `var(--color-${x})` : x};${n ? ` /* ${n} */` : ""}`);
+  const n = note(v);
+  css.push(`  --color-${k}: ${cssColor(v)};${n ? ` /* ${n} */` : ""}`);
 }
-css.push("", cssNote(T.person.$note));
-T.person.list.forEach((v, i) => css.push(`  --color-person-${i}: ${isRef(v) ? `var(--color-${v})` : v};`));
 css.push("", cssNote(T.track.$note));
 T.track.list.forEach(([v, n], i) => css.push(`  --color-track-${i}: ${v}; /* ${n} */`));
 const cssBlock = css.join("\n");
@@ -43,11 +55,11 @@ const cssBlock = css.join("\n");
 const rs = [];
 rs.push(wrap(T.color.$note, "// "));
 for (const [k, v] of entries(T.color)) {
-  const x = val(v), n = note(v);
-  rs.push(`pub const ${RS(k)}: u32 = ${isRef(x) ? RS(x) : "0x" + x.slice(1)};${n ? ` // ${n}` : ""}`);
+  const n = note(v), x = val(v);
+  const body = isSoft(v) ? `Col = Col::${v.white != null ? "white" : "black"}(${(v.white ?? v.black)})`
+    : `Col = ${isRef(x) ? RS(x) : `Col::solid(0x${(isSolid(v) ? solidHex(v) : x).slice(1)})`}`;
+  rs.push(`pub const ${RS(k)}: ${body};${n ? ` // ${n}` : ""}`);
 }
-rs.push(`/// ${T.person.$note}`, `pub const PERSON: [u32; ${T.person.list.length}] = [`);
-rs.push(wrap(T.person.list.map((v) => (isRef(v) ? RS(v) : "0x" + v.slice(1))).join(", ") + ",", "    "), "];", "");
 rs.push(wrap(T.type.$note, "// "), ...entries(T.type).map(([k, v]) => `pub const T_${RS(k)}: f32 = ${v.toFixed(1)};`), "");
 rs.push(wrap(T.height.$note, "// "), ...entries(T.height).map(([k, v]) => `pub const H_${RS(k)}: f32 = ${v.toFixed(1)};`), "");
 rs.push(wrap(T.radius.$note, "// "), ...entries(T.radius).map(([k, v]) => `pub const R${k}: f32 = ${v.toFixed(1)};`), "");

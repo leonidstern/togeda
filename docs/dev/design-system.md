@@ -12,23 +12,30 @@ follows, and `node .github/ds-check.mjs` (run in CI's `changes` job) fails a cha
 | Controls | `web/src/ui/kit.tsx` (Push, Tool, ToolToggle, Seg, Select, Checkbox, Radio, Sheet, menus, Avatar) and `ui/Icon.tsx` | `editor/app/src/kit/` (Push, Tool, Seg, Select, Checkbox, Menu, TextField, ListRow, GroupRow, sheet, knob, meter, M/S toggles) |
 | Track colors | `--color-track-*` | `project::PALETTE` (re-exported as `theme::TRACK`) |
 
-`design/tokens.json` is the source: the only place a token's value is written. `node design/tokens.mjs` writes the
+`design/tokens.json` is the source: the only place a token's value is written. Primitives are its raw values; the
+names are semantic (what a value is for). `design/rename-tokens.mjs` moves a branch from before the rename (2026-12-01)
+to the new names. `node design/tokens.mjs` writes the
 token block of theme.css and of theme.rs from it (between the `tokens.json: begin` and `end` lines); the check fails
 when either block was edited by hand, and still compares every color, size, corner and height of the two.
 
 ## The rules
 
 1. **Tokens only.** No color, size, corner or shadow written as a number in a screen. Web: Tailwind utilities from
-   the theme (`bg-panel`, `text-text2`, `h-ctl`, `rounded-2`) or `var(--color-…)`. GPUI: `theme::c(theme::PANEL)`,
+   the theme (`bg-fill-2`, `text-fg-2`, `h-ctl`, `rounded-2`) or `var(--color-…)`. GPUI: `theme::c(theme::FILL_2)`,
    `px(theme::H_CTL)`, `px(theme::T_SM)`, and spacing as `theme::sp(steps)` (Tailwind's 4 px step: `sp(2.)` is the
    web's `p-2`, 8 px). Raw `px(…)` numbers belong only inside `kit/`, where the controls are drawn.
 2. **Controls from the kit.** A screen builds with the kit's controls; a control the kit lacks is added to the kit
    (both kits when it exists on both), never drawn inline in a screen. No native browser controls (`<select>`,
    visible checkboxes or radios, `<progress>`), no browser right-click menu.
-3. **Nine greys and few colors.** line, well, lane, raised, side, panel, seg, ctl, sel, darkest first. Blue
-   (`accent`) means on or selected, nothing else. Green for level, amber and red for problems, red for End/Leave/Stop
-   Hosting on Session. A track's color on its own things; a person's color on their avatar, cursor and pins.
-   Leo's track palette stays: Apple's system colors were rejected.
+3. **Hard and soft surfaces, few colors** (Leo 2026-12-01). Hard surfaces are solid: `page`, `float` (menus,
+   pop-ups, sheets) and `edge` (black lines). Everything in the flow is soft, white at an opacity over what it sits
+   on: `fill-1` to `fill-4` (4, 8, 12, 20 %), `sunk` (black 20 %), text `fg`, `fg-2`, `fg-3` (88, 60, 36 %). So a part
+   one level deeper comes out a step lighter by itself. A part drawn over other content (the canvas, absolute or
+   pinned rows, GPUI painting) uses the solid twins (`fill-1-solid` …): soft there would let what's under it through.
+   Blue (`accent`) means on or selected, nothing else. `level` (green) for meters, `warning` (amber) for problems and
+   the squash meter, `danger` (red) for problems and End/Leave/Stop Hosting on Session. A track's color on its own
+   things; people take the track colors by their color index (no palette of their own). Leo's track palette stays:
+   Apple's system colors were rejected.
 4. **Square and compact, like Ableton Live.** Corners 1 px for small parts (20 px tall and under) and 2 px for
    controls, menus, sheets, cards and clips; round only avatars, dots and radios (`theme::round(d)` in GPUI). Control
    heights from the tokens: 18, 22, 28, 32; segments 24; bars 40; toolbar 52; ruler and the bars level with it 56;
@@ -46,8 +53,8 @@ when either block was edited by hand, and still compares every color, size, corn
 8. **Words.** Main (never Master) for the main output, project (never song) for what you open and share, the app is
    Togeda (never Togeda Bridge), Output and Input for routing, US spelling (Color, Quantize, canceled), Mac key
    names (Cmd, Option, Shift, Control). Session's Live and Intervals modes on the Session app.
-9. **Shadows.** Three: `pop` (menus, pop-ups), `sheet`, `seg` (a chosen segment). GPUI: `theme::shadow_pop()` and
-   the others, never GPUI's `shadow_lg()` presets.
+9. **Shadows.** Two: `pop` (menus, pop-ups) and `sheet`; a chosen segment has none, it is lighter. GPUI:
+   `theme::shadow_pop()` and `shadow_sheet()`, never GPUI's `shadow_lg()` presets.
 10. **One for one.** A GPUI screen ported from the web keeps the web's sizes, words and order; where it differs on
     purpose, a comment says why. The two editors are checked side by side when a screen lands.
 

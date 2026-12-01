@@ -30,7 +30,7 @@ export function PinButton() {
   if (!c?.canComment()) return null;
   return (
     <Button id="picture-pin" data-pressed-on={pic.pinning || undefined}
-      className={cx(small, pic.pinning ? "bg-accent text-white" : "bg-seg text-text")}
+      className={cx(small, pic.pinning ? "bg-accent text-white" : "bg-fill-2 text-fg")}
       data-info={pic.pinning ? "Pin: click a spot on the picture, or drag a box over it, then write your comment · Esc cancels" : "Pin: comment on a spot in this frame (a face, a logo): click it or drag a box over it"}
       onPress={() => pic.setPinning(!pic.pinning)}>Pin</Button>
   );
@@ -193,7 +193,7 @@ export function PicturePins() {
             ))}
             <span data-pin-head className={cx("absolute -translate-x-1/2 -translate-y-1/2 rounded-full flex items-center justify-center tabular-nums select-none pointer-events-auto",
               dot ? "size-2" : "size-5 text-xs font-medium",
-              p.open ? "bg-accent text-white" : "bg-text text-bg shadow-[0_0_0_1px_rgba(0,0,0,0.6)]",
+              p.open ? "bg-accent text-white" : "bg-fg text-bg shadow-[0_0_0_1px_rgba(0,0,0,0.6)]",
               movable && !at.playing ? "cursor-grab active:cursor-grabbing" : "cursor-pointer")}
               data-info={p.id === null ? "Your new pin: drag it to move it" : `Comment ${p.n} on this spot: click to open it${movable ? ", drag to move it" : ""}`}
               onPointerDown={(e) => begin(e, p.id, movable && !at.playing ? "move" : "click", s)}>{dot ? "" : p.n}</span>

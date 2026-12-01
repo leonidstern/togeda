@@ -50,7 +50,7 @@ export function AlbumInvite({ album, isOpen, onOpenChange }: { album: AlbumRow; 
       <div className={sheetBody}>
         <h2 className={sheetH2}>Invite People to “{album.name}”</h2>
         <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (!busy) void invite(); }}>
-          <p className="m-0 text-sm text-text2">They're invited to each of the {album.songs.length === 1 ? "project" : `${album.songs.length} projects`} on the album now. Projects you add later aren't shared by this; each project's Share shows who's in it.</p>
+          <p className="m-0 text-sm text-fg-2">They're invited to each of the {album.songs.length === 1 ? "project" : `${album.songs.length} projects`} on the album now. Projects you add later aren't shared by this; each project's Share shows who's in it.</p>
           <div className="flex gap-2 items-center">
             <span className={label}>Email</span>
             <input className={cx(fieldClass, "flex-1")} name="album-invite-email" type="email" placeholder="Email address" aria-label="Email" autoComplete="off"
@@ -65,7 +65,7 @@ export function AlbumInvite({ album, isOpen, onOpenChange }: { album: AlbumRow; 
             <h3 className={cx(sheetH3, "!mb-0")}>Projects</h3>
             {done.list.map((r) => (
               <div key={r.id} data-album-invited-row={r.id} className="flex gap-2 items-center py-[3px]">
-                <span className={cx("flex-1 min-w-0 flex flex-col", !r.ok && "text-text3")}>
+                <span className={cx("flex-1 min-w-0 flex flex-col", !r.ok && "text-fg-3")}>
                   <span className="break-words">{r.name}</span>
                   {!r.ok && <small className={muted}>Not invited: {r.why}.</small>}
                 </span>

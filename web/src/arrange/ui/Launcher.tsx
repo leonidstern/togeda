@@ -50,25 +50,25 @@ export function Launcher() {
   const last = rows.at(-1);
   const inner = Math.max(1, scenes.length) * CELL;
   return (
-    <div id="launcher" aria-label="Clip launcher" className="flex-none flex flex-col border-r border-line bg-lane"
+    <div id="launcher" aria-label="Clip launcher" className="flex-none flex flex-col border-r border-edge bg-page"
       style={{ width: launcherWidth(st, scenes.length) }}>
       <div className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden [scrollbar-width:thin]">
         <div className="h-full flex flex-col" style={{ width: inner }}>
-          <div id="launcher-heads" className="h-ruler flex-none flex bg-panel border-b border-line">
+          <div id="launcher-heads" className="h-ruler flex-none flex bg-fill-2 border-b border-edge">
             {scenes.map((sc, i) => <SceneHead key={sc.id} id={sc.id} name={sc.name || String(i + 1)} named={!!sc.name} />)}
-            {!scenes.length && <span className="px-2 py-1.5 text-xs text-text2">No scenes yet. Make them in Session View or from Sections.</span>}
+            {!scenes.length && <span className="px-2 py-1.5 text-xs text-fg-2">No scenes yet. Make them in Session View or from Sections.</span>}
           </div>
           <div id="launcher-viewport" className="flex-1 overflow-hidden relative">
             <div id="launcher-rows" role="grid" aria-label="Scenes on the tracks" className="absolute inset-x-0 top-0"
               style={{ height: last ? last.y + last.h : 0, transform: `translateY(${-st.scrollY}px)` }}>
               {rows.map((r) => {
                 // Main's row follows it to the bottom of the view over the tracks (Headers.tsx): an empty band here too.
-                if (r.kind === "master" && !r.over) return <div key={r.key} className="absolute inset-x-0 bg-side border-b border-line"
+                if (r.kind === "master" && !r.over) return <div key={r.key} className="absolute inset-x-0 bg-fill-1-solid border-b border-edge"
                   style={{ top: r.y, height: r.h, transform: "translateY(var(--pin, 0px))", zIndex: 1, boxShadow: "0 -1px 0 var(--pin-line, transparent)" }} />;
                 const t = r.kind === "track" ? app.model.track(r.trackId) : undefined;
                 if (!t || r.over || r.y + r.h < w0 || r.y > w1) return null;
                 return (
-                  <div key={r.key} role="row" className="absolute inset-x-0 flex border-b border-line" style={{ top: r.y, height: r.h }}>
+                  <div key={r.key} role="row" className="absolute inset-x-0 flex border-b border-edge" style={{ top: r.y, height: r.h }}>
                     {holdsClips(t) && scenes.map((sc) => <Cell key={sc.id} track={t.id} scene={sc.id} h={r.h} />)}
                   </div>
                 );
@@ -86,7 +86,7 @@ export function LauncherSpacer() {
   const app = useApp();
   useSignal(app.ui);
   const w = launcherWidth(app.st, app.session.data.scenes().length);
-  return w ? <div className="flex-none bg-panel border-r border-line" style={{ width: w }} /> : null;
+  return w ? <div className="flex-none bg-fill-2 border-r border-edge" style={{ width: w }} /> : null;
 }
 
 function SceneHead({ id, name, named }: { id: string; name: string; named: boolean }) {
@@ -95,7 +95,7 @@ function SceneHead({ id, name, named }: { id: string; name: string; named: boole
   const focused = st.slot?.track === "main" && st.slot.scene === id;
   return (
     <div data-launch-scene={id} role="columnheader" aria-label={`Scene ${name}`}
-      className={cx("relative flex-none flex flex-col gap-0.5 px-1 pt-1 pb-1 border-r border-line select-none", focused ? "bg-seg" : "")}
+      className={cx("relative flex-none flex flex-col gap-0.5 px-1 pt-1 pb-1 border-r border-edge select-none", focused ? "bg-fill-2" : "")}
       style={{ width: CELL }}
       data-info={`Scene ${name}: ▶ plays it on its tracks over the arrangement. Drag it onto the timeline to put its clips there.`}
       draggable={canEdit()}
@@ -105,12 +105,12 @@ function SceneHead({ id, name, named }: { id: string; name: string; named: boole
       onDoubleClick={() => session.startRename(`scene:${id}`)}
       onContextMenu={(ev) => { ev.preventDefault(); session.sceneMenu(id, ev.clientX, ev.clientY); }}>
       <Button aria-label={`Launch scene ${name}`} onPress={() => session.launchScene(id)} data-launch-scene-play={id}
-        className="h-[18px] w-full flex-none flex items-center gap-1 border-0 rounded-1 bg-ctl p-0 pl-1 text-text text-xs hover:bg-sel">
+        className="h-[18px] w-full flex-none flex items-center gap-1 border-0 rounded-1 bg-fill-3 p-0 pl-1 text-fg text-xs hover:bg-fill-4">
         <svg viewBox="0 0 8 8" className="size-2 flex-none" aria-hidden="true"><path d="M1 0.5v7l6-3.5z" fill="currentColor" /></svg>
         <span className="lbl">Launch</span>
       </Button>
       {renaming ? <SceneRename name={named ? name : ""} />
-        : <span className={cx("text-xs leading-[13px] max-h-[26px] overflow-hidden [overflow-wrap:anywhere]", !named && "text-text2")}>{name}</span>}
+        : <span className={cx("text-xs leading-[13px] max-h-[26px] overflow-hidden [overflow-wrap:anywhere]", !named && "text-fg-2")}>{name}</span>}
     </div>
   );
 }
@@ -132,7 +132,7 @@ const CellFace = memo(function CellFace({ track, scene, h, clip, color, name, se
   return (
     <div role="gridcell" data-launch-cell={`${track}/${scene}`} data-lclip={clip?.id} data-ltrack={clip ? track : undefined}
       aria-label={clip ? `${clip.name}, ${name}` : `Empty, ${name}`} aria-selected={selected || focused}
-      className={cx("group/slot relative flex-none m-[2px] rounded-2 overflow-hidden select-none", clip ? "lclip hover:brightness-110" : "shadow-[inset_0_0_0_1px_var(--color-panel)] hover:bg-panel/60")}
+      className={cx("group/slot relative flex-none m-[2px] rounded-2 overflow-hidden select-none", clip ? "lclip hover:brightness-110" : "shadow-[inset_0_0_0_1px_var(--color-fill-2)] hover:bg-fill-2/60")}
       // A small strip at the row's top (Leo 2026-11-28, "can be just small strips no need to show midi there").
       style={{ width: CELL - 4, height: Math.min(STRIP_H, h - 5), ...(clip ? { background: color, color: inkOn(color) } : {}),
         ...(selected || focused ? { outline: "1.5px solid var(--color-accent)", outlineOffset: -1.5 } : {}) }}
@@ -159,7 +159,7 @@ const CellFace = memo(function CellFace({ track, scene, h, clip, color, name, se
           <div className="h-full flex items-center gap-0.5 pr-1 text-xs font-medium whitespace-nowrap overflow-hidden">
             <Button aria-label={`Launch ${clip.name}`} onPress={() => session.launch(track, scene)}
               className="h-full w-4 flex-none grid place-items-center border-0 bg-transparent p-0 text-current hover:bg-black/20
-                group-data-[state=playing]/slot:text-green group-data-[state=stopping]/slot:text-green group-data-[state=pending]/slot:text-green
+                group-data-[state=playing]/slot:text-level group-data-[state=stopping]/slot:text-level group-data-[state=pending]/slot:text-level
                 group-data-[state=pending]/slot:animate-[rec-blink_0.5s_steps(2)_infinite] group-data-[state=stopping]/slot:animate-[rec-blink_0.5s_steps(2)_infinite]
                 motion-reduce:!animate-none">
               <svg viewBox="0 0 8 8" className="size-2 drop-shadow-[0_0_1px_rgba(0,0,0,0.6)]" aria-hidden="true"><path d="M1 0.5v7l6-3.5z" fill="currentColor" /></svg>
@@ -171,7 +171,7 @@ const CellFace = memo(function CellFace({ track, scene, h, clip, color, name, se
       ) : (
         <Button aria-label={`Stop ${name}`} onPress={() => session.stopTrack(track)}
           className="absolute inset-0 m-auto size-4 grid place-items-center border-0 rounded-1 bg-transparent hover:bg-white/6">
-          <i className="size-2 rounded-1 bg-seg" aria-hidden="true" />
+          <i className="size-2 rounded-1 bg-fill-2" aria-hidden="true" />
         </Button>
       )}
     </div>

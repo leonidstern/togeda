@@ -31,19 +31,19 @@ const small = "h-ctl-xs px-1.5 rounded-1 border-0 text-xs font-medium whitespace
 /** "In Sync", "Out of Sync by 2 Frames": written by the frame loop; the dot follows data-state. */
 function SyncChip({ className }: { className?: string }) {
   return (
-    <span className={cx("chip inline-flex items-center gap-1 h-ctl-xs px-[7px] rounded-1 bg-lane text-micro whitespace-nowrap",
-      "before:content-[''] before:size-2 before:rounded-full before:bg-green data-[state=off]:before:bg-orange data-[state=off]:shadow-[0_0_0_1px_var(--color-orange)] data-[state=none]:before:bg-text3",
+    <span className={cx("chip inline-flex items-center gap-1 h-ctl-xs px-[7px] rounded-1 bg-page text-micro whitespace-nowrap",
+      "before:content-[''] before:size-2 before:rounded-full before:bg-level data-[state=off]:before:bg-warning data-[state=off]:shadow-[0_0_0_1px_var(--color-warning)] data-[state=none]:before:bg-fg-3",
       className)} data-picture-sync data-state="in">In Sync</span>
   );
 }
 
 /** A line under the header's name, as a track's inserts (Inserts.tsx): 18 px, one thing per line. */
 const line = "min-h-[18px] flex-none flex items-center gap-1 px-1.5 rounded-1 text-xs min-w-0";
-const lineBtn = cx(line, "border-0 text-left bg-lane text-text [overflow-wrap:anywhere] data-[pressed]:bg-seg");
-const addLine = cx(line, "border-0 text-left bg-transparent text-text3 shadow-[inset_0_0_0_1px_var(--color-lane)] whitespace-nowrap data-[pressed]:bg-lane disabled:opacity-60");
-const dim = "min-h-[18px] flex-none flex items-center text-text2 text-micro leading-[13px]";
-const toggle = "h-ctl-xs rounded-1 border-0 bg-seg text-text text-xs font-medium data-selected:bg-accent data-selected:text-white disabled:opacity-60";
-const box = "h-ctl-xs w-10 rounded-1 border-0 bg-lane text-text text-xs text-center tabular-nums outline-none shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]";
+const lineBtn = cx(line, "border-0 text-left bg-page text-fg [overflow-wrap:anywhere] data-[pressed]:bg-fill-2");
+const addLine = cx(line, "border-0 text-left bg-transparent text-fg-3 shadow-[inset_0_0_0_1px_var(--color-page)] whitespace-nowrap data-[pressed]:bg-page disabled:opacity-60");
+const dim = "min-h-[18px] flex-none flex items-center text-fg-2 text-micro leading-[13px]";
+const toggle = "h-ctl-xs rounded-1 border-0 bg-fill-2 text-fg text-xs font-medium data-selected:bg-accent data-selected:text-white disabled:opacity-60";
+const box = "h-ctl-xs w-10 rounded-1 border-0 bg-page text-fg text-xs text-center tabular-nums outline-none shadow-[inset_0_0_0_1px_var(--color-fill-2)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]";
 const fmtOffset = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : "+"}${Math.abs(n)} f`;
 const parseOffset = (t: string) => { const n = Number(t.replace(/f(rames?)?/i, "").replace("−", "-").replace(",", ".").trim()); return Number.isFinite(n) ? n : null; };
 
@@ -87,14 +87,14 @@ export function PictureRow({ r }: { r: Row }) {
     </>;
   })();
   return (
-    <div className={cx(th, "picture bg-side border-line select-none")} style={{ top: r.y, height: r.h }} data-picture-row
+    <div className={cx(th, "picture bg-fill-1 border-edge select-none")} style={{ top: r.y, height: r.h }} data-picture-row
       onContextMenu={(e) => { e.preventDefault(); if (!REVIEW) menu(e.clientX, e.clientY); }}>
-      <div className={strip} style={{ background: "var(--color-text)" }} />
+      <div className={strip} style={{ background: "var(--color-fg)" }} />
       <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
         <div className="h-ctl-xs flex-none flex items-center gap-1.5 min-w-0">
           <span className="name text-sm font-medium whitespace-nowrap">Picture</span>
           {!REVIEW && <Button id="picture-version" aria-label={`Cut of the picture: ${cut?.label ?? ""}`} data-info="The cut playing. Earlier cuts stay here with their cut marks."
-            className="h-4 flex items-center gap-0.5 pl-1.5 pr-0.5 rounded-1 border-0 bg-ctl text-text text-micro whitespace-nowrap data-[pressed]:bg-seg"
+            className="h-4 flex items-center gap-0.5 pl-1.5 pr-0.5 rounded-1 border-0 bg-fill-3 text-fg text-micro whitespace-nowrap data-[pressed]:bg-fill-2"
             onPress={(e) => { const b = at(e); act.openMenu(b.left, b.bottom + 4, edit.versionItems(), e.pointerType === "keyboard"); }}>
             {cut?.label}<Icon name="chevron" className="size-3" />
           </Button>}
@@ -106,9 +106,9 @@ export function PictureRow({ r }: { r: Row }) {
         <span className={dim} data-picture-info>{rateLabel(model.videoRate())} · {shownCopy ? `${shownCopy.w}×${shownCopy.h}` : `${v.w}×${v.h}`}</span>
         {status}
         {comparing && <span className={dim} data-picture-comparing>Comparing with {comparing}{pic.reading !== null ? `: reading frames ${Math.round(pic.reading * 100)}%` : "…"}</span>}
-        {pic.lastPass && <Button id="picture-pass" className={cx(lineBtn, "!text-orange")} data-info="Frames the picture dropped or fell behind in the last play. Click to go where it started."
+        {pic.lastPass && <Button id="picture-pass" className={cx(lineBtn, "!text-warning")} data-info="Frames the picture dropped or fell behind in the last play. Click to go where it started."
           onPress={() => edit.goToPass()}>{pic.passText(true)}</Button>}
-        {pops && <Button id="picture-pops" className={cx(lineBtn, !pops.ok && "!text-orange")} data-picture-pops={pops.ok ? "ok" : "off"}
+        {pops && <Button id="picture-pops" className={cx(lineBtn, !pops.ok && "!text-warning")} data-picture-pops={pops.ok ? "ok" : "off"}
           data-info="The head pop against the picture's 2-pop flash. Click to check again." onPress={() => void edit.checkPops()}>{pops.text}</Button>}
         {!ro && (pic.state === "linked" || guide) && (guide
           ? <span className={dim} data-picture-guide>Guide: {model.track(guide)?.name}</span>
@@ -125,8 +125,8 @@ export function PictureRow({ r }: { r: Row }) {
         <ScrubField id="picture-offset" label="Picture offset for you" value={pic.offset} reset={0} digits={0} min={-1000} max={1000} step={1} fine={1} dragStep={1}
           info={`Your picture offset: ${fmtOffset(pic.offset)}rames. Positive shows the picture later, for a screen that runs early. Only for you.`}
           format={fmtOffset} parse={parseOffset} className={box} onSet={(n) => pic.setOffset(n)} />
-        <span className={cx("h-ctl-xs grid place-items-center rounded-1 bg-seg text-text text-xs font-medium tabular-nums whitespace-nowrap",
-          "data-[state=off]:bg-red data-[state=off]:text-white data-[state=none]:text-text3")} data-picture-sync-box data-state="in"
+        <span className={cx("h-ctl-xs grid place-items-center rounded-1 bg-fill-2 text-fg text-xs font-medium tabular-nums whitespace-nowrap",
+          "data-[state=off]:bg-danger data-[state=off]:text-white data-[state=none]:text-fg-3")} data-picture-sync-box data-state="in"
           data-info="Sync: red with the frames when the picture falls behind (−) or runs ahead (+) of the sound">Sync</span>
       </div>
       <HeightGrip id="picture" h={r.h} reset={SIZE.picture} />
@@ -155,7 +155,7 @@ function PassLine() {
   const pic = app.picture.track;
   if (!pic.lastPass) return null;
   return (
-    <Button data-picture-pass className={cx("absolute left-1 right-1 z-[1] w-fit max-w-[calc(100%-8px)] px-1 rounded-1 border-0 bg-black/70 text-orange text-xs leading-[1.4] text-left whitespace-normal",
+    <Button data-picture-pass className={cx("absolute left-1 right-1 z-[1] w-fit max-w-[calc(100%-8px)] px-1 rounded-1 border-0 bg-black/70 text-warning text-xs leading-[1.4] text-left whitespace-normal",
       pic.overlay.on && pic.overlay.top ? "bottom-1" : "top-1")}
       data-info="Frames the picture dropped or fell behind in the last play. Click to go where it started." onPress={() => app.picture.edit.goToPass()}>
       {pic.passText()}
@@ -198,7 +198,7 @@ function useWindowMenu() {
 function WindowMenuButton() {
   const app = useApp();
   return (
-    <Button id="picture-window-menu" className={cx(small, "bg-seg text-text flex items-center gap-0.5 pr-0.5")} data-info="Sizes, Full Screen, Pop Out, Keep on Top and the timecode overlay (also on a right-click on the picture)"
+    <Button id="picture-window-menu" className={cx(small, "bg-fill-2 text-fg flex items-center gap-0.5 pr-0.5")} data-info="Sizes, Full Screen, Pop Out, Keep on Top and the timecode overlay (also on a right-click on the picture)"
       onPress={(e) => { const b = (e.target as HTMLElement).getBoundingClientRect(); app.act.openMenu(b.left, b.bottom + 4, app.picture.edit.windowItems(), e.pointerType === "keyboard"); }}>
       Window<Icon name="chevron" className="size-3" />
     </Button>
@@ -309,12 +309,12 @@ export function PictureWindow() {
         <span className="font-medium">Picture</span>
         <SyncChip />
         <span className="flex-1" />
-        <span className="text-text2 whitespace-nowrap">Offset {pic.offset} frame{Math.abs(pic.offset) === 1 ? "" : "s"}</span>
-        {!REVIEW && <Button className={cx(small, "bg-seg text-text")} onPress={() => void app.picture.edit.setOffset()}>Set Offset…</Button>}
+        <span className="text-fg-2 whitespace-nowrap">Offset {pic.offset} frame{Math.abs(pic.offset) === 1 ? "" : "s"}</span>
+        {!REVIEW && <Button className={cx(small, "bg-fill-2 text-fg")} onPress={() => void app.picture.edit.setOffset()}>Set Offset…</Button>}
         <PinButton />
-        {!REVIEW && <Button className={cx(small, "bg-seg text-text")} onPress={() => pic.setMode("dock")}>Dock</Button>}
+        {!REVIEW && <Button className={cx(small, "bg-fill-2 text-fg")} onPress={() => pic.setMode("dock")}>Dock</Button>}
         <WindowMenuButton />
-        <Button aria-label="Hide the picture window" className={cx(small, "bg-seg text-text")} onPress={() => pic.setMode("hidden")}>Hide</Button>
+        <Button aria-label="Hide the picture window" className={cx(small, "bg-fill-2 text-fg")} onPress={() => pic.setMode("hidden")}>Hide</Button>
       </div>
       <div ref={host} data-picture-host onContextMenu={onMenu} className="relative bg-black [container-type:size]" style={{ height: w / aspect }}>
         <span data-picture-outside className="absolute inset-x-2 top-1/2 -translate-y-1/2 text-center text-white font-medium text-base leading-[1.4] pointer-events-none" />
@@ -339,13 +339,13 @@ export function PictureDock() {
   if (!shown || !v) return null;
   const aspect = v.w && v.h ? v.w / v.h : 16 / 9;
   return (
-    <div id="picture-dock" className="flex-none flex flex-col border-l border-line bg-black min-h-0" style={{ aspectRatio: `${aspect} / 1`, maxWidth: "45%" }}>
-      <div className="min-h-bar flex-none flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-[3px] bg-panel border-b border-line text-xs">
+    <div id="picture-dock" className="flex-none flex flex-col border-l border-edge bg-black min-h-0" style={{ aspectRatio: `${aspect} / 1`, maxWidth: "45%" }}>
+      <div className="min-h-bar flex-none flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-[3px] bg-fill-2 border-b border-edge text-xs">
         <span className="font-medium">Picture</span>
         <SyncChip />
         <span className="flex-1" />
         <PinButton />
-        <Button className={cx(small, "bg-seg text-text")} onPress={() => pic.setMode("float")}>Float</Button>
+        <Button className={cx(small, "bg-fill-2 text-fg")} onPress={() => pic.setMode("float")}>Float</Button>
         <WindowMenuButton />
       </div>
       <div ref={host} data-picture-host onContextMenu={onMenu} className="relative flex-1 min-h-0 [container-type:size]">
@@ -366,7 +366,7 @@ export function ToolbarTimecode() {
   return (
     <>
       <span id="timecode" data-picture-tc data-info={`Timecode of the picture at the playhead. Go to Timecode: ${keyLabel("Alt+G")}`}
-        className="lcd h-ctl flex items-center px-2.5 rounded-2 bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] text-yellow text-title font-medium tabular-nums tracking-[0.4px] whitespace-nowrap" />
+        className="lcd h-ctl flex items-center px-2.5 rounded-2 bg-page shadow-[inset_0_0_0_1px_var(--color-fill-2)] text-warning text-title font-medium tabular-nums tracking-[0.4px] whitespace-nowrap" />
     </>
   );
 }
@@ -396,12 +396,12 @@ export function ShareSheet() {
       {info && (
         <div className="flex flex-col gap-3">
           <h2 className="m-0 text-title font-medium">Share the Picture with Collaborators?</h2>
-          <div className="flex flex-col gap-0.5 bg-lane rounded-2 px-2.5 py-2 shadow-[inset_0_0_0_1px_var(--color-seg)]">
+          <div className="flex flex-col gap-0.5 bg-page rounded-2 px-2.5 py-2 shadow-[inset_0_0_0_1px_var(--color-fill-2)]">
             <span className="text-sm">{info.name} · {info.size} · {info.rate}</span>
-            <span className="text-text2 text-xs">Linked on this computer</span>
+            <span className="text-fg-2 text-xs">Linked on this computer</span>
           </div>
-          <p className="m-0 text-text2 text-sm leading-[1.45]">Togeda makes a {info.lines}p copy, about {info.copy} for this {info.length} video, and uploads it. Everyone in this project then sees the picture without finding the file. Your original stays on this computer.</p>
-          <p className="m-0 text-text3 text-xs leading-[1.45]">You can change this later in the picture track's menu: Share Picture Copy, or Stop Sharing.</p>
+          <p className="m-0 text-fg-2 text-sm leading-[1.45]">Togeda makes a {info.lines}p copy, about {info.copy} for this {info.length} video, and uploads it. Everyone in this project then sees the picture without finding the file. Your original stays on this computer.</p>
+          <p className="m-0 text-fg-3 text-xs leading-[1.45]">You can change this later in the picture track's menu: Share Picture Copy, or Stop Sharing.</p>
           <div className="flex justify-end gap-2 mt-1">
             <Push id="share-later" onPress={() => edit.closeShare()}>Not Now</Push>
             <Push primary id="share-copy" onPress={() => edit.shareCopy()}>Share Copy</Push>
@@ -433,14 +433,14 @@ function SpotBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof use
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); setError(edit.spot(info.id, start, sync) ?? ""); }}>
       <h2 className="m-0 text-title font-medium">Spot “{info.name}”</h2>
-      <label className={row}><span className="text-text2 text-sm">Start</span>
+      <label className={row}><span className="text-fg-2 text-sm">Start</span>
         <input id="spot-start" autoFocus value={start} onChange={(e) => setStart(e.target.value)} onFocus={(e) => e.target.select()} className={cx(fieldClass, "tabular-nums")} />
         <Push small id="spot-playhead" onPress={() => setStart(info.playhead)}>Use Playhead</Push></label>
-      <label className={row}><span className="text-text2 text-sm">Sync point</span>
+      <label className={row}><span className="text-fg-2 text-sm">Sync point</span>
         <input id="spot-sync" value={sync} onChange={(e) => setSync(e.target.value)} onFocus={(e) => e.target.select()} className={cx(fieldClass, "tabular-nums")} />
         <Push small id="spot-sync-playhead" isDisabled={!info.syncAtPlayhead} onPress={() => info.syncAtPlayhead && setSync(info.syncAtPlayhead)}>Use Playhead</Push></label>
-      <p className="m-0 text-text2 text-xs leading-[1.45]">Type a timecode, or press Use Playhead. The sync point is how far into the clip the moment is that should land on the start, such as the door's impact rather than the clip's first sample. Put the playhead on that moment in the clip and press its Use Playhead to set it to the sample, or type frames with hundredths (00:00:00:12.40) or milliseconds (520 ms).</p>
-      {error && <p role="alert" className="m-0 text-red text-sm">{error}</p>}
+      <p className="m-0 text-fg-2 text-xs leading-[1.45]">Type a timecode, or press Use Playhead. The sync point is how far into the clip the moment is that should land on the start, such as the door's impact rather than the clip's first sample. Put the playhead on that moment in the clip and press its Use Playhead to set it to the sample, or type frames with hundredths (00:00:00:12.40) or milliseconds (520 ms).</p>
+      {error && <p role="alert" className="m-0 text-danger text-sm">{error}</p>}
       <div className="flex justify-end gap-2 mt-1">
         <Push data-cancel onPress={() => edit.closeSpot()}>Cancel</Push>
         <Push type="submit" primary id="spot-ok">Spot</Push>
@@ -464,11 +464,11 @@ export function ConformSheet() {
       {info && (
         <div className="flex flex-col gap-3">
           <h2 className="m-0 text-title font-medium">Conform to {info.to}?</h2>
-          <p className="m-0 text-text2 text-sm">What changed from {info.from}, frame by frame:</p>
-          <ul id="conform-changes" className="m-0 p-0 list-none flex flex-col gap-1 max-h-[45vh] overflow-y-auto bg-lane rounded-2 px-2.5 py-2 shadow-[inset_0_0_0_1px_var(--color-seg)]">
+          <p className="m-0 text-fg-2 text-sm">What changed from {info.from}, frame by frame:</p>
+          <ul id="conform-changes" className="m-0 p-0 list-none flex flex-col gap-1 max-h-[45vh] overflow-y-auto bg-page rounded-2 px-2.5 py-2 shadow-[inset_0_0_0_1px_var(--color-fill-2)]">
             {info.changes.map((c, i) => <li key={i} className="text-sm leading-[1.4] tabular-nums" data-kind={c.kind}>{c.text}</li>)}
           </ul>
-          <p className="m-0 text-text2 text-sm leading-[1.45]">Conform moves every clip, automation point, section and comment with the picture it was on. Taken-out picture takes its sound with it, new picture gets silence, and moved shots take theirs along. One Undo puts everything back.</p>
+          <p className="m-0 text-fg-2 text-sm leading-[1.45]">Conform moves every clip, automation point, section and comment with the picture it was on. Taken-out picture takes its sound with it, new picture gets silence, and moved shots take theirs along. One Undo puts everything back.</p>
           <div className="flex justify-end gap-2 mt-1">
             <Push id="conform-later" onPress={() => edit.closeConform()}>Not Now</Push>
             <Push primary id="conform-ok" isDisabled={!app.canEdit()} onPress={() => edit.conformNow()}>Conform</Push>

@@ -654,7 +654,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   }
 
   return (
-    <div ref={box} id="clip-editor" data-view={`${Math.round(v0)}:${Math.round(v1)}`} className="flex-1 min-w-0 relative overflow-hidden bg-lane">
+    <div ref={box} id="clip-editor" data-view={`${Math.round(v0)}:${Math.round(v1)}`} className="flex-1 min-w-0 relative overflow-hidden bg-page">
       <canvas ref={cv} className="absolute inset-0 touch-none" aria-label={`Waveform of ${clip.name}`} role="img"
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={onDouble} onContextMenu={onMenu} />
     </div>

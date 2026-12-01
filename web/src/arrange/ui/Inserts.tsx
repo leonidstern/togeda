@@ -112,8 +112,8 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
             onClick={(e) => { if ((e.target as HTMLElement).closest("button")) return; act.selectTrack(sel); act.selectFx(unit); }}
             onDoubleClick={() => { if (!rack && ready && status === "ok") bridge.openEditor(t.id, s.key); }}
             onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); act.insertMenu(sel, t.id, unit, e.clientX, e.clientY); }}
-            className={cx(line, "insert cursor-default", word ? "warn bg-[color-mix(in_srgb,var(--color-yellow)_22%,var(--color-lane))]" : "bg-lane",
-              picked && "picked shadow-[inset_0_0_0_1px_var(--color-text)]",
+            className={cx(line, "insert cursor-default", word ? "warn bg-[color-mix(in_srgb,var(--color-warning)_22%,var(--color-page))]" : "bg-page",
+              picked && "picked shadow-[inset_0_0_0_1px_var(--color-fg)]",
               // Where a dragged insert goes: a 1 px line in the gap above it, or under the last one.
               n === at && "relative before:absolute before:inset-x-0 before:-top-[1.5px] before:h-px before:bg-accent before:pointer-events-none",
               n === shown.length - 1 && at === shown.length && "relative after:absolute after:inset-x-0 after:-bottom-[1.5px] after:h-px after:bg-accent after:pointer-events-none")}>
@@ -121,19 +121,19 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
               onPress={() => rack ? model.setRack(t.id, rack.id, { bypass: !off }) : model.setFxBypass(t.id, s.key, !off)}
               className="size-3.5 grid place-items-center flex-none border-0 p-0 bg-transparent ">
               {/* Live's device switch, as in Track View: filled while on, an outline while off. */}
-              <i className={cx("block size-2 rounded-1", word ? "bg-yellow" : off ? "shadow-[inset_0_0_0_1px_var(--color-text3)]" : "bg-accent")} />
+              <i className={cx("block size-2 rounded-1", word ? "bg-warning" : off ? "shadow-[inset_0_0_0_1px_var(--color-fg-3)]" : "bg-accent")} />
             </Button>
-            <span className={cx("nm", off && "text-text3")}>{name}</span>
+            <span className={cx("nm", off && "text-fg-3")}>{name}</span>
             {/* Off is the outlined square and the grey name (Leo 2026-10-28: no "Off" word). */}
-            {(rack || word) && <span className={cx("ml-auto pl-1.5 text-micro", word ? "text-yellow" : "text-text3")}>
+            {(rack || word) && <span className={cx("ml-auto pl-1.5 text-micro", word ? "text-warning" : "text-fg-3")}>
               {word ?? u.slots.length}</span>}
-            {ms && !word && <span data-insert-latency={unit} className="ml-auto pl-1.5 text-micro text-text3 tabular-nums flex-none">{ms}</span>}
+            {ms && !word && <span data-insert-latency={unit} className="ml-auto pl-1.5 text-micro text-fg-3 tabular-nums flex-none">{ms}</span>}
           </div>
         );
       })}
       {more > 0 && (
         <Button data-insert-more={t.id} onPress={() => act.openFx(sel)}
-          className={cx(line, "border-0 bg-transparent text-text2 text-micro pl-[18px] outline-none data-hovered:text-text")}>
+          className={cx(line, "border-0 bg-transparent text-fg-2 text-micro pl-[18px] outline-none data-hovered:text-fg")}>
           {more} more in Track View
         </Button>
       )}
@@ -171,7 +171,7 @@ function AddInsert({ t, label }: { t: Track; label: string }) {
       setOpen(o);
     }}>
       <Button data-insert-add={t.id} aria-label={`Add a plug-in to ${t.name}`}
-        className={cx(line, "justify-start px-1.5 border-0 bg-transparent text-text3 shadow-[inset_0_0_0_1px_var(--color-lane)] data-hovered:text-text")}>
+        className={cx(line, "justify-start px-1.5 border-0 bg-transparent text-fg-3 shadow-[inset_0_0_0_1px_var(--color-page)] data-hovered:text-fg")}>
         {label}
       </Button>
       <Popover placement="bottom start" offset={4} containerPadding={8}
@@ -186,5 +186,5 @@ function AddInsert({ t, label }: { t: Track; label: string }) {
 
 /** A line after the inserts, framed so it doesn't read as one: Audio To, a feedback loop warning, Audio From. */
 export function TailLine({ children, className, ...p }: { children: ReactNode; className?: string } & Record<`data-${string}`, string>) {
-  return <span {...p} className={cx(line, "px-1.5 text-micro text-text2 shadow-[inset_0_0_0_1px_var(--color-ctl)]", className)}>{children}</span>;
+  return <span {...p} className={cx(line, "px-1.5 text-micro text-fg-2 shadow-[inset_0_0_0_1px_var(--color-fill-3)]", className)}>{children}</span>;
 }

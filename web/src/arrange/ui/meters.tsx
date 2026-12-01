@@ -77,7 +77,7 @@ const token = (name: string) => getComputedStyle(document.documentElement).getPr
 export function IoMeter({ bridge, track, slot }: { bridge: BridgeClient; track: string; slot: string }) {
   const inRef = useRef<HTMLCanvasElement>(null), outRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    const c = { bg: token("--color-lane"), ok: token("--color-green"), warn: token("--color-yellow"), over: token("--color-red") };
+    const c = { bg: token("--color-page"), ok: token("--color-level"), warn: token("--color-warning"), over: token("--color-danger") };
     let i = FLOOR - 1, o = FLOOR - 1, drawn = "";
     return onFrame((dt) => {
       const l = bridge.levelNow(track, slot);

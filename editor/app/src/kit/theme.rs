@@ -4,49 +4,69 @@
 //! `node .github/ds-check.mjs` (CI) fails a raw color, size, corner, weight or a value that left theme.css.
 use gpui::{App, BoxShadow, Font, Hsla, Pixels, font, point, px, rgb};
 
+/// A color token: a solid color (`a` 1), or a soft one: white (or black) at an opacity, laid over whatever the part
+/// sits on (hard and soft surfaces, design/tokens.json).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Col {
+    pub rgb: u32,
+    pub a: f32,
+}
+impl Col {
+    pub const fn solid(rgb: u32) -> Self { Col { rgb, a: 1.0 } }
+    pub const fn white(a: f32) -> Self { Col { rgb: 0xffffff, a } }
+    pub const fn black(a: f32) -> Self { Col { rgb: 0x000000, a } }
+}
+/// What `c()` takes: a token, or a plain `0xRRGGBB` (track colors, `project::PALETTE`).
+pub trait Tok: Copy {
+    fn hsla(self) -> Hsla;
+}
+impl Tok for u32 {
+    fn hsla(self) -> Hsla { rgb(self).into() }
+}
+impl Tok for Col {
+    fn hsla(self) -> Hsla { let mut h: Hsla = rgb(self.rgb).into(); h.a = self.a; h }
+}
 /// A color token as GPUI wants it.
-pub fn c(hex: u32) -> Hsla {
-    rgb(hex).into()
+pub fn c(t: impl Tok) -> Hsla {
+    t.hsla()
 }
 /// The same with alpha 0..1.
-pub fn ca(hex: u32, a: f32) -> Hsla {
-    let mut h: Hsla = rgb(hex).into();
+pub fn ca(t: impl Tok, a: f32) -> Hsla {
+    let mut h = t.hsla();
     h.a = a;
     h
 }
 
 // tokens.json: begin (made by design/tokens.mjs, don't edit by hand)
-// Nine greys, darkest first; every surface is one of them (design audit, Leo 2026-10-28). The timeline (palette.ts)
-// and GPUI read the same ones.
-pub const LINE: u32 = 0x000000;
-pub const WELL: u32 = 0x161617; // meters, the Main lane, folder lanes
-pub const LANE: u32 = 0x1c1c1e; // lanes, fields, the page
-pub const RAISED: u32 = 0x222224; // beat lines, the selected lane, the markers strip
-pub const SIDE: u32 = 0x262628; // the browser panel, take lanes, the ruler
-pub const PANEL: u32 = 0x2c2c2e; // toolbar, track headers, sheets, bar lines
-pub const SEG: u32 = 0x3a3a3c; // segmented controls, edges, a selected header
-pub const CTL: u32 = 0x48484a; // buttons, ticks
-pub const SEL: u32 = 0x636366; // a chosen segment, bar ticks
-pub const TEXT: u32 = 0xe5e5e7;
-pub const TEXT2: u32 = 0xa1a1a6;
-pub const TEXT3: u32 = 0x6e6e73;
-pub const INK: u32 = LANE; // text on light fills: avatars, pins, mute
-pub const WHITE: u32 = 0xffffff;
-pub const ACCENT: u32 = 0x0a84ff; // on or selected, nothing else
-pub const GREEN: u32 = 0x30d158;
-pub const YELLOW: u32 = 0xffd60a;
-pub const RED: u32 = 0xff453a;
-pub const ORANGE: u32 = 0xff9f0a; // a compressor's squash meter, as in Live
-pub const RULER_PLAY: u32 = 0x424244; // the ruler, lighter than the lanes as in Live (Leo 2026-10-28)
-pub const RULER_TICK: u32 = 0x8e8e93;
-pub const RULER_TEXT: u32 = 0xd1d1d6;
-pub const SEL_TIME: u32 = 0xa3d2e5; // selected time and clips, Live's light blue (Leo 2026-10-28)
-pub const INSERT: u32 = 0x5cc8ee;
-/// Presence colors by the relay's color index (CD-48).
-pub const PERSON: [u32; 12] = [
-    ACCENT, 0xff375f, GREEN, YELLOW, 0xbf5af2, ORANGE, 0x64d2ff, 0x5e5ce6, RED, 0xac8e68, 0x66d4cf, 0xff6482,
-];
-
+// Hard surfaces are solid: the page, what floats over it (menus, pop-ups, sheets) and the black edges. Everything
+// in the flow is soft: white (or black) at an opacity over what it sits on, so a part one level deeper comes out a
+// step lighter by itself (Leo 2026-12-01, hard and soft surfaces; four fill steps, 4 8 12 20 %).
+pub const EDGE: Col = Col::solid(0x000000); // edges and lines between parts
+pub const PAGE: Col = Col::solid(0x1c1c1e); // the page, lanes, fields; text on light fills (avatars, pins, a lit mute)
+pub const FLOAT: Col = Col::solid(0x2c2c2e); // menus, pop-ups, sheets: hard surfaces over the flow
+pub const WHITE: Col = Col::solid(0xffffff);
+pub const SUNK: Col = Col::black(0.2); // meters, the Main lane, folder lanes
+pub const FILL_1: Col = Col::white(0.04); // the browser panel, take lanes, the ruler, the selected lane
+pub const FILL_2: Col = Col::white(0.08); // toolbar, track headers, a segmented control's track, a selected row, dividers
+pub const FILL_3: Col = Col::white(0.12); // buttons
+pub const FILL_4: Col = Col::white(0.2); // a chosen segment, a lit toggle
+pub const FG: Col = Col::white(0.88);
+pub const FG_2: Col = Col::white(0.6); // secondary text
+pub const FG_3: Col = Col::white(0.36); // tertiary text, placeholders
+pub const SUNK_SOLID: Col = Col::solid(0x161618);
+pub const FILL_1_SOLID: Col = Col::solid(0x252527); // the soft fills made solid where they usually sit, for the canvas and parts drawn over content
+pub const FILL_2_SOLID: Col = Col::solid(0x2e2e30);
+pub const FILL_2_TWICE_SOLID: Col = Col::solid(0x3f3f41); // fill-2 on fill-2: a segment track on a panel, the ruler's play strip
+pub const FILL_3_SOLID: Col = Col::solid(0x474749); // a button on a panel
+pub const FILL_4_SOLID: Col = Col::solid(0x656567); // a chosen segment on its track
+pub const ACCENT: Col = Col::solid(0x0a84ff); // on or selected, nothing else
+pub const LEVEL: Col = Col::solid(0x30d158); // meters
+pub const WARNING: Col = Col::solid(0xffd60a); // problems, and a compressor's squash meter (Leo 2026-12-01: orange dropped)
+pub const DANGER: Col = Col::solid(0xff453a); // problems; End, Leave, Delete
+pub const RULER_TICK: Col = Col::solid(0x8e8e8f); // the ruler, lighter than the lanes as in Live (Leo 2026-10-28)
+pub const RULER_TEXT: Col = Col::solid(0xd3d3d4);
+pub const SEL_TIME: Col = Col::solid(0xa3d2e5); // selected time and clips, Live's light blue (Leo 2026-10-28)
+pub const INSERT: Col = Col::solid(0x5cc8ee);
 // Six sizes (design audit, Leo 2026-10-28), Regular and Medium only.
 pub const T_MICRO: f32 = 10.0;
 pub const T_XS: f32 = 11.0;
@@ -56,7 +76,8 @@ pub const T_TITLE: f32 = 15.0;
 pub const T_DISPLAY: f32 = 22.0;
 
 // On the 4 px grid. Controls h-ctl-xs to h-ctl-lg; a segmented control is h-ctl outside with h-seg items; bars are
-// the panel tops; the ruler and the bars level with it; the timeline's rows.
+// the panel tops; the ruler and the bars level with it; the timeline's rows. Main's row is a track row, a take lane
+// is ctl-lg, a list row with a second line is bar (Leo 2026-12-01: same values, one name).
 pub const H_CTL_XS: f32 = 18.0;
 pub const H_CTL_SM: f32 = 22.0;
 pub const H_CTL: f32 = 28.0;
@@ -66,8 +87,6 @@ pub const H_BAR: f32 = 40.0;
 pub const H_TOOLBAR: f32 = 52.0;
 pub const H_RULER: f32 = 56.0;
 pub const H_TRACK: f32 = 64.0;
-pub const H_TAKE: f32 = 32.0;
-pub const H_MAIN: f32 = 64.0;
 pub const H_PICTURE: f32 = 104.0;
 pub const H_REVIEW_MIX: f32 = 144.0;
 
@@ -76,14 +95,16 @@ pub const H_REVIEW_MIX: f32 = 144.0;
 pub const R1: f32 = 1.0;
 pub const R2: f32 = 2.0;
 
-// A menu or pop-up, a sheet, a chosen segment. GPUI draws the light inset edge as the owner's border.
+// A menu or pop-up, a sheet (a chosen segment has none: it is lighter, Leo 2026-12-01). GPUI draws the light inset
+// edge as the owner's border.
 pub const SHADOW_POP: (f32, f32, f32) = (10.0, 30.0, 0.55); // y, blur, alpha
 pub const SHADOW_SHEET: (f32, f32, f32) = (20.0, 60.0, 0.6); // y, blur, alpha
-pub const SHADOW_SEG: (f32, f32, f32) = (1.0, 1.0, 0.3); // y, blur, alpha
 // tokens.json: end
 
 /// Track colors are `project::PALETTE` (Leo's palette); re-exported so panels need only the kit.
 pub use project::PALETTE as TRACK;
+/// People's avatars, cursors and pins take the track colors by their color index (Leo 2026-12-01).
+pub use project::PALETTE as PERSON;
 
 // Type: one font, six sizes, two weights (Regular and Medium), the web's line height.
 /// The UI font (Leo 2026-12-01, "i like display more"): SF Pro Display at every size on a Mac, as the web's
@@ -119,7 +140,6 @@ pub fn load_fonts(cx: &mut App) {
 }
 
 pub const H_ROW: f32 = H_CTL; // a one-line list row
-pub const H_ROW2: f32 = 40.0; // a row with a second line
 
 // Widths of the window's columns (the web's defaults).
 pub const W_BROWSER: f32 = 280.0;
@@ -149,7 +169,7 @@ pub fn sp(steps: f32) -> Pixels {
 }
 
 fn shadow((y, blur, a): (f32, f32, f32)) -> BoxShadow {
-    BoxShadow { color: ca(LINE, a), offset: point(px(0.), px(y)), blur_radius: px(blur), spread_radius: px(0.), inset: false }
+    BoxShadow { color: ca(EDGE, a), offset: point(px(0.), px(y)), blur_radius: px(blur), spread_radius: px(0.), inset: false }
 }
 /// --shadow-pop: a menu or pop-up (its 1 px light edge is the owner's border).
 pub fn shadow_pop() -> Vec<BoxShadow> {
@@ -158,8 +178,4 @@ pub fn shadow_pop() -> Vec<BoxShadow> {
 /// --shadow-sheet: a sheet.
 pub fn shadow_sheet() -> Vec<BoxShadow> {
     vec![shadow(SHADOW_SHEET)]
-}
-/// --shadow-seg: a chosen segment.
-pub fn shadow_seg() -> Vec<BoxShadow> {
-    vec![shadow(SHADOW_SEG)]
 }

@@ -76,7 +76,7 @@ impl DevicePanel {
 }
 
 fn light(on: bool) -> impl IntoElement {
-    div().flex_none().size(theme::sp(2.)).rounded_full().bg(theme::c(if on { theme::YELLOW } else { theme::SEL }))
+    div().flex_none().size(theme::sp(2.)).rounded_full().bg(theme::c(if on { theme::WARNING } else { theme::FILL_4 }))
 }
 
 fn folded(id: String, name: String, on: bool) -> impl IntoElement {
@@ -91,9 +91,9 @@ fn folded(id: String, name: String, on: bool) -> impl IntoElement {
         .h_full()
         .py(theme::sp(1.5))
         .rounded(px(theme::R2))
-        .bg(theme::c(theme::PANEL))
+        .bg(theme::c(theme::FILL_2))
         .text_size(px(theme::T_MICRO))
-        .text_color(theme::c(theme::TEXT2))
+        .text_color(theme::c(theme::FG_2))
         .child(light(on))
         .children(name.chars().take(14).map(|ch| div().child(ch.to_string())))
 }
@@ -107,9 +107,9 @@ fn card_frame(id: String, title: String, on: bool) -> gpui::Stateful<gpui::Div> 
         .w(px(CARD_W))
         .h_full()
         .rounded(px(theme::R2))
-        .bg(theme::c(theme::PANEL))
+        .bg(theme::c(theme::FILL_2))
         .border_1()
-        .border_color(theme::c(theme::LINE))
+        .border_color(theme::c(theme::EDGE))
         .child(
             div()
                 .flex()
@@ -117,7 +117,7 @@ fn card_frame(id: String, title: String, on: bool) -> gpui::Stateful<gpui::Div> 
                 .gap(theme::sp(1.5))
                 .min_h(px(theme::H_CTL_SM))
                 .px(theme::sp(1.5))
-                .bg(theme::c(theme::SEG))
+                .bg(theme::c(theme::FILL_2))
                 .text_size(px(theme::T_SM))
                 .font_weight(FontWeight::MEDIUM)
                 .child(light(on))
@@ -130,8 +130,8 @@ fn line(label: &str, value: String) -> impl IntoElement {
         .flex()
         .gap(theme::sp(1.5))
         .text_size(px(theme::T_XS))
-        .child(div().w(theme::sp(12.)).flex_none().text_color(theme::c(theme::TEXT3)).child(label.to_string()))
-        .child(div().flex_1().text_color(theme::c(theme::TEXT)).child(value))
+        .child(div().w(theme::sp(12.)).flex_none().text_color(theme::c(theme::FG_3)).child(label.to_string()))
+        .child(div().flex_1().text_color(theme::c(theme::FG)).child(value))
 }
 
 impl Render for DevicePanel {
@@ -147,10 +147,10 @@ impl Render for DevicePanel {
             .h(px(HEIGHT))
             .w_full()
             .p(theme::sp(1.5))
-            .bg(theme::c(theme::LANE))
+            .bg(theme::c(theme::PAGE))
             .border_t_1()
-            .border_color(theme::c(theme::LINE))
-            .text_color(theme::c(theme::TEXT))
+            .border_color(theme::c(theme::EDGE))
+            .text_color(theme::c(theme::FG))
             .overflow_x_scroll();
         let Some(t) = track else {
             return base.child(note("Select a track to see its plug-ins.")).into_any_element();
@@ -188,5 +188,5 @@ impl Render for DevicePanel {
 }
 
 fn note(s: &str) -> impl IntoElement {
-    div().p(theme::sp(2.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(s.to_string())
+    div().p(theme::sp(2.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(s.to_string())
 }

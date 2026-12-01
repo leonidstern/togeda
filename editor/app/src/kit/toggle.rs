@@ -23,7 +23,7 @@ pub fn text_w(window: &mut Window, s: &str, sz: f32, medium: bool) -> f32 {
     if s.is_empty() { return 0.0; }
     let mut f = ui_font();
     if medium { f.weight = gpui::FontWeight::MEDIUM; }
-    let run = TextRun { len: s.len(), font: f, color: theme::c(theme::TEXT), background_color: None, underline: None, strikethrough: None };
+    let run = TextRun { len: s.len(), font: f, color: theme::c(theme::FG), background_color: None, underline: None, strikethrough: None };
     f32::from(window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None).width)
 }
 
@@ -34,7 +34,7 @@ pub fn boxed(window: &mut Window, b: Bounds<Pixels>, bg: Hsla, ring: Option<Hsla
 
 /// The activator: `label` ("1", "A"), on = not muted.
 pub fn activator(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, label: &str, on: bool, disabled: bool) {
-    let (bg, fg) = if on { (theme::ORANGE, theme::INK) } else { (theme::SEG, theme::TEXT3) };
+    let (bg, fg) = if on { (theme::WARNING, theme::PAGE) } else { (theme::FILL_2_TWICE_SOLID, theme::FG_3) };
     let mut bg = theme::c(bg);
     if disabled { bg.a = 0.6; }
     boxed(window, b, bg, None);
@@ -44,12 +44,12 @@ pub fn activator(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, label: &s
 
 /// S: soloed (for me) or not; `safe` draws Solo Safe's ring.
 pub fn solo(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, on: bool, safe: bool) {
-    let (bg, fg) = if on { (theme::ACCENT, theme::WHITE) } else { (theme::CTL, theme::TEXT) };
-    let ring = safe.then(|| theme::c(if on { theme::TEXT } else { theme::TEXT2 }));
+    let (bg, fg) = if on { (theme::ACCENT, theme::WHITE) } else { (theme::FILL_3_SOLID, theme::FG) };
+    let ring = safe.then(|| theme::c(if on { theme::FG } else { theme::FG_2 }));
     boxed(window, b, theme::c(bg), ring);
     let (x, y, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
     text(window, cx, "S", x + w / 2.0, y + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(fg), TextAlign::Center, true);
 }
 
 /// A plain fill, for callers that only need a rectangle.
-pub fn rect(window: &mut Window, b: Bounds<Pixels>, color: u32) { window.paint_quad(fill(b, theme::c(color))); }
+pub fn rect(window: &mut Window, b: Bounds<Pixels>, color: impl theme::Tok) { window.paint_quad(fill(b, theme::c(color))); }

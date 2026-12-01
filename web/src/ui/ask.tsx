@@ -81,10 +81,10 @@ function Body({ q, close }: { q: Question; close: (a: string | boolean | FormAns
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); close(q.kind === "text" ? v : true); }}>
       <h2 className="m-0 text-title font-medium">{q.title}</h2>
-      {q.kind === "confirm" && q.message && <p className="m-0 text-text2 text-sm leading-[1.45] whitespace-pre-line">{q.message}</p>}
+      {q.kind === "confirm" && q.message && <p className="m-0 text-fg-2 text-sm leading-[1.45] whitespace-pre-line">{q.message}</p>}
       {/* The label shows above the field: it often says what to type ("Timecode (HH:MM:SS:FF)"), and nothing hides behind a hover. */}
       {q.kind === "text" && (
-        <label className="flex flex-col gap-1 text-sm text-text2">
+        <label className="flex flex-col gap-1 text-sm text-fg-2">
           {q.label && <span>{q.label}</span>}
           <input name="answer" aria-label={q.label ? undefined : q.title} autoFocus value={v} maxLength={q.max ?? 120} className={cx(fieldClass, "w-full")}
             onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()} />
@@ -107,9 +107,9 @@ function FormBody({ q, close }: { q: Extract<Question, { kind: "form" }>; close:
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (!empty) close({ fields: vals, choice: q.choice ? pick : null }); }}>
       <h2 className="m-0 text-title font-medium">{q.title}</h2>
-      {q.message && <p className="m-0 text-text2 text-sm leading-[1.45]">{q.message}</p>}
+      {q.message && <p className="m-0 text-fg-2 text-sm leading-[1.45]">{q.message}</p>}
       {q.fields.map((f, i) => (
-        <label key={f.id} className="flex flex-col gap-1 text-sm text-text2">
+        <label key={f.id} className="flex flex-col gap-1 text-sm text-fg-2">
           <span>{f.label}</span>
           <input name={f.id} data-field={f.id} autoFocus={i === 0} value={vals[f.id]} maxLength={40} className={cx(fieldClass, "w-full")}
             onChange={(e) => setVals({ ...vals, [f.id]: e.target.value })} onFocus={(e) => e.target.select()} />
@@ -117,9 +117,9 @@ function FormBody({ q, close }: { q: Extract<Question, { kind: "form" }>; close:
       ))}
       {q.choice && (
         <RadioGroup aria-label={q.choice.label} value={pick} onChange={setPick} className="flex flex-col gap-1.5 text-sm">
-          <span className="text-text2">{q.choice.label}</span>
+          <span className="text-fg-2">{q.choice.label}</span>
           {q.choice.options.map((o) => (
-            <Radio key={o.id} value={o.id} data-choice={o.id} className="flex items-center gap-2 text-text">{o.label}</Radio>
+            <Radio key={o.id} value={o.id} data-choice={o.id} className="flex items-center gap-2 text-fg">{o.label}</Radio>
           ))}
         </RadioGroup>
       )}
@@ -136,13 +136,13 @@ function WordsBody({ q, close }: { q: Extract<Question, { kind: "words" }>; clos
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (v.trim()) close(v.trim()); }}>
       <h2 className="m-0 text-title font-medium">{q.title}</h2>
-      {!!q.context?.length && <ul className="m-0 pl-0 list-none flex flex-col gap-0.5 text-sm text-text2" aria-label="The plan here" data-plan-context>
+      {!!q.context?.length && <ul className="m-0 pl-0 list-none flex flex-col gap-0.5 text-sm text-fg-2" aria-label="The plan here" data-plan-context>
         {q.context.map((l) => <li key={l}>{l}</li>)}
       </ul>}
       {q.words.length > 0 && <div className="flex flex-wrap gap-1" role="group" aria-label="Quick words">
         {q.words.map((w) => <Push key={w} small data-word={w} onPress={() => close(w)}>{w}</Push>)}
       </div>}
-      <label className="flex flex-col gap-1 text-sm text-text2">
+      <label className="flex flex-col gap-1 text-sm text-fg-2">
         <span>{q.label}</span>
         <input name="answer" autoFocus value={v} maxLength={400} className={cx(fieldClass, "w-full")} onChange={(e) => setV(e.target.value)} />
       </label>

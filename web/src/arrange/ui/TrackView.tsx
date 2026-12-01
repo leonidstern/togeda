@@ -37,7 +37,7 @@ const STATUS: Record<string, string> = {
   missing: `Not installed on this ${isMac ? "Mac" : "PC"}`,
   limit: "Too many plug-ins on this track",
 };
-const dot = (on: boolean, warn = false) => <span className={cx("size-2 rounded-full flex-none", warn ? "bg-yellow" : on ? "bg-green" : "bg-text3")} />;
+const dot = (on: boolean, warn = false) => <span className={cx("size-2 rounded-full flex-none", warn ? "bg-warning" : on ? "bg-level" : "bg-fg-3")} />;
 
 /** The Togeda app's state and what to do about it: the Track View header and Places. */
 // Where to get it (docs/guide/03-togeda-app.md): said on the page, not
@@ -59,7 +59,7 @@ export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boole
   // A browser (B3, Leo 2026-11-30): plug-ins and controllers are the app's; this page doesn't reach it.
   if (!PLUGINS_HERE) {
     return (
-      <span data-plugins-in-app className={cx("flex gap-2 text-sm text-text2", stacked ? "flex-col items-start" : "items-center min-w-0")}>
+      <span data-plugins-in-app className={cx("flex gap-2 text-sm text-fg-2", stacked ? "flex-col items-start" : "items-center min-w-0")}>
         <span className={stacked ? "leading-[1.4]" : "min-w-0"}>Plug-ins and MIDI controllers work in the Togeda app.</span>
         <a href={appLink(projectId())} className={linkCls}>Open in Togeda</a>
         <GetBridge short={!stacked} />
@@ -68,16 +68,16 @@ export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boole
   }
   const pair = () => { if (code.replace(/\D/g, "").length === 6) void b.pair(code); };
   if (b.state === "ready") return <BridgeMenu />;
-  if (b.state === "connecting") return <span className="flex items-center gap-2 text-sm text-text2">{dot(false)}{b.message || `Looking for ${BRIDGE}…`}</span>;
+  if (b.state === "connecting") return <span className="flex items-center gap-2 text-sm text-fg-2">{dot(false)}{b.message || `Looking for ${BRIDGE}…`}</span>;
   if (b.state === "pairing") {
     return (
-      <span className="flex items-center gap-2 text-sm text-text2">
+      <span className="flex items-center gap-2 text-sm text-fg-2">
         Enter the code {BRIDGE} shows:
         <input id="fx-code" inputMode="numeric" maxLength={7} placeholder="123 456" autoComplete="off" aria-label="Pairing code"
           value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") pair(); }}
           className={cx(fieldClass, "h-6 w-[90px] tracking-[1px]")} />
         <Push small primary data-fx="pair" onPress={pair}>Pair</Push>
-        {b.message && <span className="text-yellow">{b.message}</span>}
+        {b.message && <span className="text-warning">{b.message}</span>}
       </span>
     );
   }
@@ -86,7 +86,7 @@ export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boole
   const connect = <Push small primary={!quiet} data-fx="connect" onPress={() => void (inApp ? b.connect() : b.open())}>{inApp ? "Try Again" : `Open ${BRIDGE_TITLE}`}</Push>;
   if (stacked) {
     return (
-      <span className="flex flex-col items-start gap-2 text-sm text-text2">
+      <span className="flex flex-col items-start gap-2 text-sm text-fg-2">
         {!inApp && <span className="leading-[1.4]">{isMac
           ? "The Togeda app runs your Audio Unit, VST3 and CLAP plug-ins, and opens Togeda in its own window."
           : "The Togeda app runs your VST3 and CLAP plug-ins, and opens Togeda in its own window."}</span>}
@@ -95,7 +95,7 @@ export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boole
     );
   }
   return (
-    <span className="flex items-center gap-2 text-sm text-text2 min-w-0">
+    <span className="flex items-center gap-2 text-sm text-fg-2 min-w-0">
       {status}{connect}<GetBridge short />
     </span>
   );
@@ -106,11 +106,11 @@ export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boole
 function BridgeMenu() {
   const { bridge: b, canEdit, fxPanel } = useApp();
   const [share, setShare] = useState(catalogOn);
-  const row = (k: string, v: ReactNode) => <><dt className="text-text2 whitespace-nowrap">{k}</dt><dd className="m-0 tabular-nums">{v}</dd></>;
+  const row = (k: string, v: ReactNode) => <><dt className="text-fg-2 whitespace-nowrap">{k}</dt><dd className="m-0 tabular-nums">{v}</dd></>;
   return (
     <DialogTrigger>
-      <Button data-fx="bridge" className={cx("h-ctl-sm px-2 flex-none flex items-center gap-1.5 text-sm whitespace-nowrap rounded-2 bg-ctl data-hovered:bg-sel data-pressed:bg-sel",
-        "text-text")}>
+      <Button data-fx="bridge" className={cx("h-ctl-sm px-2 flex-none flex items-center gap-1.5 text-sm whitespace-nowrap rounded-2 bg-fill-3 data-hovered:bg-fill-4 data-pressed:bg-fill-4",
+        "text-fg")}>
         {dot(true, false)}{BRIDGE_TITLE}<Icon name="chevron" />
       </Button>
       <Popover placement="bottom end" offset={6} containerPadding={8}
@@ -119,12 +119,12 @@ function BridgeMenu() {
           {({ close }) => <>
             <div className="flex items-center gap-2 text-base font-medium">{dot(true, false)}{BRIDGE_TITLE}{inApp ? "" : ` ${b.version}`} · connected</div>
             <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-              {row("Plug-ins", <>{b.plugins.length} found{b.scanning && <span className="text-text3"> (looking for more…)</span>}</>)}
+              {row("Plug-ins", <>{b.plugins.length} found{b.scanning && <span className="text-fg-3"> (looking for more…)</span>}</>)}
             </dl>
-            <p className="m-0 text-text3">Collaborators who don't have these plug-ins running hear tracks without them for now.</p>
+            <p className="m-0 text-fg-3">Collaborators who don't have these plug-ins running hear tracks without them for now.</p>
             <div className="flex flex-col gap-1">
               <Checkbox data-fx="catalog" isSelected={share} onChange={(on) => { setCatalogOn(on); setShare(on); }}>Share plug-in control names</Checkbox>
-              <p className="m-0 pl-5 text-text3">Sends each plug-in's name and the names of its controls once, so Togeda can draw better device pictures. Never audio, settings or who you are.</p>
+              <p className="m-0 pl-5 text-fg-3">Sends each plug-in's name and the names of its controls once, so Togeda can draw better device pictures. Never audio, settings or who you are.</p>
             </div>
             <div className="flex flex-wrap gap-1.5 border-t border-white/10 pt-2.5">
               <Push small onPress={() => { b.rescan(); close(); }}>Rescan Plug-ins</Push>
@@ -146,7 +146,7 @@ export function TrackView({ t }: { t: Track }) {
   if (t.vca) {
     const names = model.vcaMembers(t.id).map((x) => model.track(x)?.name ?? "");
     return (
-      <div className="flex-1 min-h-0 p-3 text-sm text-text2" data-vca-view={t.id}>
+      <div className="flex-1 min-h-0 p-3 text-sm text-fg-2" data-vca-view={t.id}>
         {names.length ? `${t.name} moves the volume, mute and solo of ${names.join(", ")}.` : `${t.name} moves no tracks yet: right-click a track and pick it under VCA.`}
       </div>
     );
@@ -193,20 +193,20 @@ function Strip({ t, unit, name, preset, off, picked, rack, at, onSwitch, onOpen 
   return (
     <div data-fx-strip={unit} {...(rack ? {} : { "data-fx-slot": unit })} data-fx-at={at} role="group" aria-label={`${name}, folded`}
       data-info={`${name}${preset ? ` · ${preset}` : ""}: folded. Double-click or click the arrow to open it.`}
-      className={cx("flex-none min-w-[22px] flex flex-col items-center gap-0.5 py-0.5", rack ? "bg-ctl" : "bg-seg", picked && "bg-accent/35")}
+      className={cx("flex-none min-w-[22px] flex flex-col items-center gap-0.5 py-0.5", rack ? "bg-fill-3" : "bg-fill-2", picked && "bg-accent/35")}
       draggable={edit} onClick={selectOnClick(act, unit)} onDoubleClick={(e) => { if (edit && !(e.target as HTMLElement).closest("button")) onOpen(); }}
       onDragStart={(e) => { e.dataTransfer.setData(DRAG.fx, `${t.id}|${unit}`); e.dataTransfer.effectAllowed = "move"; }}>
       <Button aria-label={off ? `Turn on ${name}` : `Turn off ${name}`} aria-pressed={!off} isDisabled={!edit} onPress={onSwitch}
         className="size-5 grid place-items-center flex-none">
-        <i className={cx("block size-2.5", off ? "shadow-[inset_0_0_0_1.5px_var(--color-text3)]" : "bg-accent")} />
+        <i className={cx("block size-2.5", off ? "shadow-[inset_0_0_0_1.5px_var(--color-fg-3)]" : "bg-accent")} />
       </Button>
       <Button data-fx-open={unit} aria-label={`Open ${name}`} aria-expanded={false} isDisabled={!edit} onPress={onOpen}
-        className="h-4 w-5 grid place-items-center flex-none text-text2 hover:bg-white/6">
+        className="h-4 w-5 grid place-items-center flex-none text-fg-2 hover:bg-white/6">
         <Icon name="chevron" className="-rotate-90" />
       </Button>
       <span className="flex-1 min-h-0 px-[3px] [writing-mode:vertical-rl] rotate-180 text-xs leading-[16px] break-words">
-        <span className={cx("font-medium", off ? "text-text3" : "text-text")}>{name}</span>
-        {preset && <span className="text-text2"> · {preset}</span>}
+        <span className={cx("font-medium", off ? "text-fg-3" : "text-fg")}>{name}</span>
+        {preset && <span className="text-fg-2"> · {preset}</span>}
       </span>
     </div>
   );
@@ -217,7 +217,7 @@ function ViewButton({ label, on, onPress, disabled, data }: { label: string; on:
   return (
     <Button data-rack-view={data ?? label} aria-pressed={on} isDisabled={disabled} onPress={onPress}
       className={cx("w-5 py-1.5 flex-none rounded-1 grid place-items-center text-xs leading-none data-disabled:opacity-40",
-        on ? (label === "Map" ? "bg-accent text-white" : "bg-sel text-text") : "bg-ctl text-text2 data-hovered:bg-sel")}>
+        on ? (label === "Map" ? "bg-accent text-white" : "bg-fill-4 text-fg") : "bg-fill-3 text-fg-2 data-hovered:bg-fill-4")}>
       <span className="[writing-mode:vertical-rl] rotate-180 whitespace-nowrap">{label}</span>
     </Button>
   );
@@ -251,7 +251,7 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
     set({ [which]: next[which], ...(!next.showMacros && !next.showDevices ? { folded: true } : {}) });
   };
   const viewColumn = (
-    <div className="flex-none w-[22px] flex flex-col items-center gap-px py-px bg-panel">
+    <div className="flex-none w-[22px] flex flex-col items-center gap-px py-px bg-fill-2">
       <ViewButton label="Macros" on={!rack.folded && rack.showMacros} onPress={() => view("showMacros")} disabled={!edit} />
       <ViewButton label="Devices" on={!rack.folded && rack.showDevices} onPress={() => view("showDevices")} disabled={!edit} />
       {!rack.folded && rack.showMacros && <>
@@ -262,17 +262,17 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
     </div>
   );
   if (rack.folded) return (
-    <div data-fx-rack={rack.id} role="group" aria-label={rack.name} data-fx-at={first} className="flex-none flex items-stretch gap-px bg-line shadow-[inset_0_0_0_1px_var(--color-sel)]">
+    <div data-fx-rack={rack.id} role="group" aria-label={rack.name} data-fx-at={first} className="flex-none flex items-stretch gap-px bg-edge shadow-[inset_0_0_0_1px_var(--color-fill-4)]">
       <Strip t={t} unit={unit} name={rack.name} preset={rack.preset?.name ?? null} off={rack.bypass} picked={sel} rack at={first}
         onSwitch={() => set({ bypass: !rack.bypass })} onOpen={open} />
       {viewColumn}
     </div>
   );
   return (
-    <div data-fx-rack={rack.id} role="group" aria-label={rack.name} className="flex flex-col bg-panel shadow-[inset_0_0_0_1px_var(--color-sel)]"
+    <div data-fx-rack={rack.id} role="group" aria-label={rack.name} className="flex flex-col bg-fill-2 shadow-[inset_0_0_0_1px_var(--color-fill-4)]"
       {...(!rack.showDevices ? { "data-fx-at": first } : {})}>
       {/* As wide as the rack's contents (w-0 min-w-full): the preset wraps under the name when the rack is narrow. */}
-      <div className={cx("w-0 min-w-full flex-none flex flex-wrap items-center gap-x-1 pr-0.5", sel ? "bg-accent/35" : "bg-ctl")}
+      <div className={cx("w-0 min-w-full flex-none flex flex-wrap items-center gap-x-1 pr-0.5", sel ? "bg-accent/35" : "bg-fill-3")}
         draggable={edit && name === null} onClick={selectOnClick(act, unit)}
         onDoubleClick={(e) => { if (edit && !(e.target as HTMLElement).closest("button, input, [data-rack-name], [data-preset-line]")) fold(); }}
         onDragStart={(e) => {
@@ -285,10 +285,10 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
           <Button aria-label={rack.bypass ? `Turn on ${rack.name}` : `Turn off ${rack.name}`} aria-pressed={!rack.bypass} isDisabled={!edit}
             onPress={() => set({ bypass: !rack.bypass })}
             className="size-5 grid place-items-center flex-none ">
-            <i className={cx("block size-2.5", rack.bypass ? "shadow-[inset_0_0_0_1.5px_var(--color-text3)]" : "bg-accent")} />
+            <i className={cx("block size-2.5", rack.bypass ? "shadow-[inset_0_0_0_1.5px_var(--color-fg-3)]" : "bg-accent")} />
           </Button>
           <Button aria-label={`Fold ${rack.name}`} aria-expanded={true} isDisabled={!edit} onPress={fold}
-            className="h-5 w-4 grid place-items-center flex-none text-text2 ">
+            className="h-5 w-4 grid place-items-center flex-none text-fg-2 ">
             <Icon name="chevron" />
           </Button>
           {name !== null
@@ -296,15 +296,15 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
                 onChange={(e) => setName(e.target.value)} onBlur={commit}
                 onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") commit(); if (e.key === "Escape") setName(null); }} />
             : <span data-rack-name className="text-xs font-medium flex-1 min-w-0 whitespace-nowrap" onDoubleClick={() => { if (edit) setName(rack.name); }}>{rack.name}</span>}
-          {rack.bypass && <span className="text-micro leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
+          {rack.bypass && <span className="text-micro leading-[14px] px-1 border border-fill-4 text-fg-2 flex-none">Off</span>}
         </span>
         <PresetLine t={t} unit={unit} onUnit={(u) => { if (mapping) act.macroMap(null); if (sel) act.selectFx(u); }}>
           <ButtonMenu label={`More for ${rack.name}`} items={act.fxMenu(t.id, unit, { rename: () => setName(rack.name), fold })}>
-            <Button aria-label={`More for ${rack.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-white/6 "><Dots /></Button>
+            <Button aria-label={`More for ${rack.name}`} className="h-5 w-5 grid place-items-center text-fg-2 hover:bg-white/6 "><Dots /></Button>
           </ButtonMenu>
         </PresetLine>
       </div>
-      <div className="flex-1 min-h-0 flex items-stretch gap-px bg-line">
+      <div className="flex-1 min-h-0 flex items-stretch gap-px bg-edge">
         {viewColumn}
         <div className={cx("flex-1 flex items-stretch gap-px", rack.bypass && "opacity-55")}>
           {rack.showMacros && <Macros t={t} rack={rack} slots={slots} />}
@@ -315,7 +315,7 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
   );
 }
 
-const tiny = "h-ctl-xs px-1.5 text-xs leading-none whitespace-nowrap flex-none border-0 rounded-1 bg-ctl text-text data-disabled:opacity-40";
+const tiny = "h-ctl-xs px-1.5 text-xs leading-none whitespace-nowrap flex-none border-0 rounded-1 bg-fill-3 text-fg data-disabled:opacity-40";
 type App = ReturnType<typeof useApp>;
 
 /** A parameter's name and shown value: the bridge's when the plug-in runs here, else the ones saved with the project. */
@@ -362,7 +362,7 @@ function Macros({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] })
   const shown = rack.macros.map((_, n) => n).filter((n) => macroShown(rack, n, sel));
   const next = rack.macros.findIndex((_, n) => !macroShown(rack, n, sel));
   return (
-    <div data-rack-macros={rack.id} className="flex-none bg-panel flex gap-2 p-1.5 min-h-0">
+    <div data-rack-macros={rack.id} className="flex-none bg-fill-2 flex gap-2 p-1.5 min-h-0">
       <div className="w-[136px] flex flex-col gap-1.5 min-h-0 overflow-y-auto">
         {shown.map((n) => {
           const m = rack.macros[n];
@@ -376,7 +376,7 @@ function Macros({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] })
                     onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") commitName(); if (e.key === "Escape") setNaming(null); }} />
                 : <button type="button" aria-pressed={sel === null ? undefined : sel === n}
                     className={cx("w-full min-h-5 px-1 py-[3px] text-xs leading-[13px] text-center break-words border-0 rounded-1",
-                      sel === n ? "bg-accent text-white" : m.maps.length ? "bg-ctl text-text" : "bg-seg text-text3")}
+                      sel === n ? "bg-accent text-white" : m.maps.length ? "bg-fill-3 text-fg" : "bg-fill-2 text-fg-3")}
                     onClick={() => { if (sel !== null) act.macroMap({ rack: rack.id, n }); }}
                     onDoubleClick={() => { if (edit) setNaming({ n, v: m.name ?? "" }); }}>{name}</button>}
               <Knob name={name} noLabel row value={m.v} steps={0} def={0} disabled={!edit} midi={`macro:${t.id}:${rack.id}:${n}`}
@@ -386,10 +386,10 @@ function Macros({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] })
           );
         })}
         {edit && next >= 0 && (
-          <button type="button" data-macro-add className="flex-none min-h-6 text-xs text-text2 bg-transparent rounded-1 border border-dashed border-sel hover:bg-white/6"
+          <button type="button" data-macro-add className="flex-none min-h-6 text-xs text-fg-2 bg-transparent rounded-1 border border-dashed border-fill-4 hover:bg-white/6"
             onClick={() => { model.setRack(t.id, rack.id, { macroCount: next + 1 }); if (sel !== null) act.macroMap({ rack: rack.id, n: next }); }}>+ Macro</button>
         )}
-        {!shown.length && !edit && <p className="m-0 text-xs text-text3 leading-[1.4]">No macros in use.</p>}
+        {!shown.length && !edit && <p className="m-0 text-xs text-fg-3 leading-[1.4]">No macros in use.</p>}
       </div>
       {sel !== null && <MacroMaps t={t} rack={rack} n={sel} slots={slots} />}
     </div>
@@ -402,19 +402,19 @@ function MacroMaps({ t, rack, n, slots }: { t: Track; rack: FxRack; n: number; s
   const maps = rack.macros[n].maps.filter((m) => slots.some((s) => s.key === m.slot));
   const name = macroName(app, t, rack, n);
   return (
-    <div className="w-[210px] flex flex-col gap-1.5 border-l border-line pl-2 min-h-0 overflow-y-auto">
-      <p className="m-0 text-xs text-text2 leading-[1.4]">Click a knob in this rack's plug-ins, or move a control in a Plug-in Window, to map it to {name}. Click a mapped knob again to unmap it.</p>
+    <div className="w-[210px] flex flex-col gap-1.5 border-l border-edge pl-2 min-h-0 overflow-y-auto">
+      <p className="m-0 text-xs text-fg-2 leading-[1.4]">Click a knob in this rack's plug-ins, or move a control in a Plug-in Window, to map it to {name}. Click a mapped knob again to unmap it.</p>
       {maps.map((m) => {
         const p = paramOf(app, t, m.slot, m.param);
         return (
           <div key={`${m.slot}:${m.param}`} data-macro-map={m.param} className="flex flex-col gap-0.5">
-            <span className="text-xs text-text leading-[13px]">{p.slotName}: {p.name}</span>
-            <div className="flex items-center gap-1 text-xs text-text2">
+            <span className="text-xs text-fg leading-[13px]">{p.slotName}: {p.name}</span>
+            <div className="flex items-center gap-1 text-xs text-fg-2">
               Min <Percent value={m.min} label={`${p.name} minimum`} onSet={(v) => app.model.setMacroRange(t.id, rack.id, n, m.slot, m.param, v, m.max)} />
               Max <Percent value={m.max} label={`${p.name} maximum`} onSet={(v) => app.model.setMacroRange(t.id, rack.id, n, m.slot, m.param, m.min, v)} />
               <span className="flex-1" />
               <Button aria-label={`Unmap ${p.name}`} onPress={() => app.model.unmapMacro(t.id, rack.id, n, m.slot, m.param)}
-                className={cx(tiny, "text-text2")}>Unmap</Button>
+                className={cx(tiny, "text-fg-2")}>Unmap</Button>
             </div>
           </div>
         );
@@ -463,7 +463,7 @@ export function Chain({ t }: { t: Track }) {
     return { i, x: edge - b.left + el.scrollLeft };
   };
   return (
-    <div ref={box} className="fx-chain flex-1 min-w-0 p-2 flex items-stretch gap-2 bg-lane overflow-x-auto relative"
+    <div ref={box} className="fx-chain flex-1 min-w-0 p-2 flex items-stretch gap-2 bg-page overflow-x-auto relative"
       onDragOver={(e) => { if (!accepts(e.dataTransfer)) return; e.preventDefault(); e.dataTransfer.dropEffect = e.dataTransfer.types.includes(DRAG.fx) && !e.altKey ? "move" : "copy"; setAt(dropAt(e.clientX)); }}
       onDragLeave={(e) => { if (!box.current?.contains(e.relatedTarget as Node)) setAt(null); }}
       onDrop={(e) => {
@@ -486,7 +486,7 @@ export function Chain({ t }: { t: Track }) {
       onClick={(e) => { if (!(e.target as HTMLElement).closest("[data-fx-slot], [data-fx-rack]")) act.selectFx(null); }}>
       {t.fx.length > 0 && (
         // Devices sit edge to edge with 1 px between them, as in Live.
-        <div className="flex items-stretch gap-px bg-line border border-line flex-none">
+        <div className="flex items-stretch gap-px bg-edge border border-edge flex-none">
           {units(t).map((u) => u.rack
             ? <Rack key={u.rack.id} t={t} rack={u.rack} slots={u.slots} />
             : <Card key={u.slots[0].key} t={t} s={u.slots[0]} />)}
@@ -587,8 +587,8 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   );
   return (
     <div ref={cardRef} data-fx-slot={s.key} data-fx-at={i} role="group" aria-label={s.name} style={{ width: cols * 56 + (metered ? 15 : 12) }} onClick={selectOnClick(act, s.key)}
-      className={cx("bg-panel flex flex-col overflow-hidden", warn && "shadow-[inset_0_0_0_1px_rgba(255,159,10,0.6)]", picked && "shadow-[inset_0_0_0_1px_var(--color-accent)]")}>
-      <div className={cx("h-5 flex-none flex items-center gap-1 pr-0.5", picked ? "bg-accent/35" : "bg-seg")} data-info={`${s.name} · ${s.vendor} · ${s.format}. Double-click to fold it.`} draggable={edit}
+      className={cx("bg-fill-2 flex flex-col overflow-hidden", warn && "shadow-[inset_0_0_0_1px_rgba(255,159,10,0.6)]", picked && "shadow-[inset_0_0_0_1px_var(--color-accent)]")}>
+      <div className={cx("h-5 flex-none flex items-center gap-1 pr-0.5", picked ? "bg-accent/35" : "bg-fill-2")} data-info={`${s.name} · ${s.vendor} · ${s.format}. Double-click to fold it.`} draggable={edit}
         onDoubleClick={(e) => { if (edit && !(e.target as HTMLElement).closest("button")) model.setFxFolded(t.id, s.key, true); }}
         onDragStart={(e) => { // drag the title bar to move the device (Chain takes the drop)
           e.dataTransfer.setData(DRAG.fx, `${t.id}|${s.key}`);
@@ -600,35 +600,35 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
           onPress={() => model.setFxBypass(t.id, s.key, !s.bypass)}
           className="size-5 grid place-items-center flex-none ">
           {/* Live's device switch: a filled square while on, an outline while off. */}
-          <i className={cx("block size-2.5", s.bypass ? "shadow-[inset_0_0_0_1.5px_var(--color-text3)]" : "bg-accent", !ok && !s.bypass && "opacity-50")} />
+          <i className={cx("block size-2.5", s.bypass ? "shadow-[inset_0_0_0_1.5px_var(--color-fg-3)]" : "bg-accent", !ok && !s.bypass && "opacity-50")} />
         </Button>
         <Button data-fx-fold={s.key} aria-label={`Fold ${s.name}`} aria-expanded={true} isDisabled={!edit} onPress={() => model.setFxFolded(t.id, s.key, true)}
-          className="h-5 w-4 grid place-items-center flex-none text-text2">
+          className="h-5 w-4 grid place-items-center flex-none text-fg-2">
           <Icon name="chevron" />
         </Button>
         <span className="nm text-xs leading-[13px] font-medium line-clamp-2 [overflow-wrap:anywhere] flex-1 min-w-0">{nameBreaks(s.name)}</span>
-        {s.bypass && <span className="text-micro leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
-        {pic?.approx && <span className="text-micro leading-[14px] px-1 border border-sel text-text2 flex-none" data-info="The picture is a sketch from the plug-in's settings">approx.</span>}
+        {s.bypass && <span className="text-micro leading-[14px] px-1 border border-fill-4 text-fg-2 flex-none">Off</span>}
+        {pic?.approx && <span className="text-micro leading-[14px] px-1 border border-fill-4 text-fg-2 flex-none" data-info="The picture is a sketch from the plug-in's settings">approx.</span>}
         <Button data-fx-swap={s.key} aria-label={`Swap ${s.name} for another plug-in`} aria-pressed={swapping} isDisabled={!edit} onPress={() => { if (ready) { setConfiguring(false); setSwapping(!swapping); } else toast(`Swapping needs ${BRIDGE}: it lists your plug-ins. Connect to it at the top of Track View.`); }}
-          className={cx("h-5 w-5 grid place-items-center flex-none text-text2 hover:bg-white/6 data-disabled:opacity-40", swapping && "bg-accent text-white")}>
+          className={cx("h-5 w-5 grid place-items-center flex-none text-fg-2 hover:bg-white/6 data-disabled:opacity-40", swapping && "bg-accent text-white")}>
           <Icon name="swap" />
         </Button>
         <ButtonMenu label={`More for ${s.name}`} items={act.fxMenu(t.id, s.key, {
           configure: shown.length ? () => { setSwapping(false); setConfiguring(true); } : null,
           swap: () => { if (ready) { setConfiguring(false); setSwapping(true); } else toast(`Swapping needs ${BRIDGE}: it lists your plug-ins. Connect to it at the top of Track View.`); },
         })}>
-          <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-white/6 "><Dots /></Button>
+          <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-fg-2 hover:bg-white/6 "><Dots /></Button>
         </ButtonMenu>
       </div>
       {!hwCard && !kitCard && <SurfLine t={t} s={s} />}
       {badge && (
-        <div data-fx-badge={s.key} className={cx("flex-none flex items-center gap-1 px-1.5 py-0.5 text-xs leading-[14px]", warn ? "bg-orange/14 text-orange" : "bg-white/6 text-text2")}
+        <div data-fx-badge={s.key} className={cx("flex-none flex items-center gap-1 px-1.5 py-0.5 text-xs leading-[14px]", warn ? "bg-warning/14 text-warning" : "bg-white/6 text-fg-2")}
           data-info={stopped ? `${s.name} stopped working in ${BRIDGE} (${status?.error ?? "an error while processing"}). The track plays without it, in time. Reload makes it again from the project's settings.` : undefined}>
           <Icon name="info" />
           <span className="min-w-0">{badge}</span>
           {stopped && <Button data-fx-reload={s.key} aria-label={`Reload ${s.name}`} onPress={() => bridge.reload(t.id, s.key)}
             data-info={`Reload: ${BRIDGE_START} makes ${s.name} again from the project's settings`}
-            className="text-xs leading-[14px] p-0 border-0 bg-transparent text-orange underline underline-offset-2 cursor-default flex-none">Reload</Button>}
+            className="text-xs leading-[14px] p-0 border-0 bg-transparent text-warning underline underline-offset-2 cursor-default flex-none">Reload</Button>}
         </div>
       )}
       {swapping
@@ -647,7 +647,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
       <div className={cx("flex-1 min-w-0 px-1.5 py-1.5 overflow-y-auto", s.bypass && "opacity-55")}>
         {hwCard ? <HardwareBody t={t} s={s} params={params} ok={ok} /> : kitCard ? <KitBody t={t} s={s} /> : <>
         {pic && <FxPicture pic={pic} sel={sel} onBand={setBand} live={live} />}
-        {pic?.kind === "eq" && sel >= 0 && <div className="text-xs leading-[13px] text-text3 mt-1 [overflow-wrap:anywhere]"
+        {pic?.kind === "eq" && sel >= 0 && <div className="text-xs leading-[13px] text-fg-3 mt-1 [overflow-wrap:anywhere]"
           data-info={pic.bands.length > 1 ? "Click a dot on the curve for another band" : undefined}>{pic.bands[sel].label} · {SHAPES[pic.bands[sel].shape]}</div>}
         {shown.length ? (
           <div className={cx("grid gap-x-1 gap-y-1.5 justify-items-center", pic && "mt-1")} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
@@ -660,22 +660,22 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
                 text={`${p.text}${p.unit && !p.text.includes(p.unit) ? ` ${p.unit}` : ""}`}
                 onStart={() => fxPanel.setDragging(true)} onChange={(v) => fxPanel.setParam(t.id, s.key, p.i, v)} onEnd={(keep) => fxPanel.setDragging(false, keep)} />;
               const badge = macro !== undefined && <span className={cx("absolute top-[15px] -right-1 text-micro leading-[12px] px-0.5",
-                macro === mapN ? "bg-accent text-white" : "bg-ctl text-text2")}>M{macro + 1}</span>;
+                macro === mapN ? "bg-accent text-white" : "bg-fill-3 text-fg-2")}>M{macro + 1}</span>;
               return mapN !== null && rack && edit && p.id
                 ? <button key={p.id || p.i} type="button" data-map-param={p.id} aria-pressed={macro === mapN}
                     aria-label={macro === mapN ? `Unmap ${p.name} from macro ${mapN + 1}` : `Map ${p.name} to macro ${mapN + 1}`}
                     className={cx("relative p-0 border-0 bg-transparent outline-1 outline-offset-1 cursor-pointer",
-                      macro === mapN ? "outline-accent outline bg-accent/15" : "outline-dashed outline-sel")}
+                      macro === mapN ? "outline-accent outline bg-accent/15" : "outline-dashed outline-fill-4")}
                     onClick={() => model.mapMacro(t.id, rack.id, mapN, s.key, p.id, p.v)}>{knob}{badge}</button>
                 : <span key={p.id || p.i} className="relative">{knob}{badge}</span>;
             })}
           </div>
-        ) : <p className="m-0 text-xs text-text3 leading-[1.4]">{ok ? (params ? "This plug-in shows no parameters. Change its settings in the Plug-in Window." : "Loading parameters…") : s.state || s.stateHash ? `Settings saved in the project by ${s.by}.` : "No saved settings yet."}</p>}
+        ) : <p className="m-0 text-xs text-fg-3 leading-[1.4]">{ok ? (params ? "This plug-in shows no parameters. Change its settings in the Plug-in Window." : "Loading parameters…") : s.state || s.stateHash ? `Settings saved in the project by ${s.by}.` : "No saved settings yet."}</p>}
         </>}
       </div>
       {metered && <IoMeter bridge={bridge} track={t.id} slot={s.key} />}
       </div>
-      <div className="h-ctl-sm flex-none flex items-center gap-1 px-1.5 border-t border-line">
+      <div className="h-ctl-sm flex-none flex items-center gap-1 px-1.5 border-t border-edge">
         {!hwCard && <Button data-fx-edit={s.key} isDisabled={!ok} onPress={() => bridge.openEditor(t.id, s.key)}
           className={tiny}>
           Plug-in Window
@@ -683,10 +683,10 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         <span className="flex-1" />
         {/* Its CPU while playing (Leo 2026-10-27: which plug-in costs what), as a share of one core. */}
         {/* the parameter count gives way to it, so neither is cut off on a narrow card */}
-        {ok && !s.bypass && bridge.asleep.has(pk) ? <span className="text-xs text-text3 whitespace-nowrap" data-fx-cpu={s.key}>Asleep: silent</span>
-        : ok && cpu !== undefined && !s.bypass ? <span className="text-xs text-text3 tabular-nums whitespace-nowrap" data-fx-cpu={s.key}>{slotLatency > 0 ? `${fmtLatency(slotLatency)} · ` : ""}CPU {(cpu * 100).toFixed(cpu < 0.1 ? 1 : 0)}%</span>
-        : ok && !s.bypass && slotLatency > 0 ? <span className="text-xs text-text3 tabular-nums whitespace-nowrap" data-fx-latency={s.key}>Latency {fmtLatency(slotLatency)}</span>
-        : <span className="text-xs text-text3 min-w-0 [overflow-wrap:anywhere]">{params ? (count ? `${count} param${count === 1 ? "" : "s"}` : "") : saved.length ? `Saved by ${s.by}` : s.state || s.stateHash ? "Saved settings" : ""}</span>}
+        {ok && !s.bypass && bridge.asleep.has(pk) ? <span className="text-xs text-fg-3 whitespace-nowrap" data-fx-cpu={s.key}>Asleep: silent</span>
+        : ok && cpu !== undefined && !s.bypass ? <span className="text-xs text-fg-3 tabular-nums whitespace-nowrap" data-fx-cpu={s.key}>{slotLatency > 0 ? `${fmtLatency(slotLatency)} · ` : ""}CPU {(cpu * 100).toFixed(cpu < 0.1 ? 1 : 0)}%</span>
+        : ok && !s.bypass && slotLatency > 0 ? <span className="text-xs text-fg-3 tabular-nums whitespace-nowrap" data-fx-latency={s.key}>Latency {fmtLatency(slotLatency)}</span>
+        : <span className="text-xs text-fg-3 min-w-0 [overflow-wrap:anywhere]">{params ? (count ? `${count} param${count === 1 ? "" : "s"}` : "") : saved.length ? `Saved by ${s.by}` : s.state || s.stateHash ? "Saved settings" : ""}</span>}
       </div>
       </>}
     </div>
@@ -706,13 +706,13 @@ function Configure({ t, s, shown, auto, autoKind, current, onDone }: {
   return (
     <div className="flex-1 min-h-0 p-1.5 flex flex-col gap-1.5 text-xs" data-fx-configure={s.key}>
       <div className="flex-none flex flex-col gap-1">
-        <span className="text-text2">Picture</span>
+        <span className="text-fg-2">Picture</span>
         <Select small label={`Picture for ${s.name}`} data-fx-kind={s.key} value={s.look.kind ?? ""} onChange={(v) => set({ kind: v || null })}
           options={[{ id: "", label: `Automatic (${detected ? KIND_LABEL[detected] : "no picture"})` }, { id: "none", label: "No picture" },
             ...(Object.keys(KIND_LABEL) as Kind[]).map((k) => ({ id: k, label: KIND_LABEL[k] }))]} />
-        {!fits && <span className="text-orange leading-[13px]">Its controls don't fit a {KIND_LABEL[chosen!]} picture, so it shows knobs only.</span>}
+        {!fits && <span className="text-warning leading-[13px]">Its controls don't fit a {KIND_LABEL[chosen!]} picture, so it shows knobs only.</span>}
       </div>
-      <span className="flex-none text-text2">Knobs ({ids.length} of {MAX_KNOBS})</span>
+      <span className="flex-none text-fg-2">Knobs ({ids.length} of {MAX_KNOBS})</span>
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 pr-0.5">
         {shown.filter((p) => p.id).map((p) => {
           const on = ids.includes(p.id);
@@ -735,14 +735,14 @@ function AddSlot({ t, disabled, ready }: { t: Track; disabled: boolean; ready: b
   if (!open) {
     return (
       <Button data-fx="add" isDisabled={disabled || !ready} onPress={() => setOpen(true)}
-        className="w-[180px] flex-none rounded-2 border border-dashed border-ctl text-text2 flex flex-col items-center justify-center gap-1.5 text-sm data-disabled:opacity-40 data-hovered:bg-white/6">
+        className="w-[180px] flex-none rounded-2 border border-dashed border-fill-3 text-fg-2 flex flex-col items-center justify-center gap-1.5 text-sm data-disabled:opacity-40 data-hovered:bg-white/6">
         <Icon name="plus" />
-        Add Plug-in{!ready && <span className="text-micro text-text3">Needs {BRIDGE}</span>}
+        Add Plug-in{!ready && <span className="text-micro text-fg-3">Needs {BRIDGE}</span>}
       </Button>
     );
   }
   return (
-    <div className="w-[240px] flex-none rounded-2 bg-panel shadow-[inset_0_0_0_1px_var(--color-seg)] flex flex-col p-2 min-h-0">
+    <div className="w-[240px] flex-none rounded-2 bg-fill-2 shadow-[inset_0_0_0_1px_var(--color-fill-2)] flex flex-col p-2 min-h-0">
       <PluginPicker label="Search plug-ins" midi={!!t.midi} onClose={() => setOpen(false)} onPick={(p) => { fxPanel.insert(p, t.id); setOpen(false); }} />
     </div>
   );
@@ -792,7 +792,7 @@ export function PluginPicker({ label, onPick, onClose, midi = false }: { label: 
       <CollectionDots p={p} />
     </button>
   );
-  const head = (text: string) => <span role="presentation" className="px-1.5 pt-1 pb-0.5 text-micro font-medium text-text3">{text}</span>;
+  const head = (text: string) => <span role="presentation" className="px-1.5 pt-1 pb-0.5 text-micro font-medium text-fg-3">{text}</span>;
   return (
     <div ref={box} className="flex-1 min-h-0 flex flex-col gap-1.5">
       <input ref={search} id="fx-search" placeholder={label} aria-label={label} value={q} className={cx(fieldClass, "h-6 text-sm")}
@@ -810,9 +810,9 @@ export function PluginPicker({ label, onPick, onClose, midi = false }: { label: 
           {kept.map(option)}
           {kept.length > 0 && rest.length > 0 && head("All Plug-ins")}
           {rest.map(option)}
-        </> : <p className="m-0 text-xs text-text3 px-1.5">{bridge.plugins.length ? "Nothing matches." : "No plug-ins listed."}</p>}
+        </> : <p className="m-0 text-xs text-fg-3 px-1.5">{bridge.plugins.length ? "Nothing matches." : "No plug-ins listed."}</p>}
       </div>
-      {list.length > 0 && <p className="m-0 px-1.5 text-micro leading-[1.35] text-text3">Down to pick from the list. 1-5 put a plug-in in a collection, 0 takes it out.</p>}
+      {list.length > 0 && <p className="m-0 px-1.5 text-micro leading-[1.35] text-fg-3">Down to pick from the list. 1-5 put a plug-in in a collection, 0 takes it out.</p>}
     </div>
   );
 }

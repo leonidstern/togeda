@@ -72,7 +72,7 @@ export function KitBody({ t, s }: { t: Track; s: FxSlot }) {
     return () => cancelAnimationFrame(raf);
   }, [model, t.id, playing, playhead]);
 
-  if (!pads.length) return <p className="m-0 text-xs text-text3 leading-[1.4]">This kit has no pads.</p>;
+  if (!pads.length) return <p className="m-0 text-xs text-fg-3 leading-[1.4]">This kit has no pads.</p>;
   const pad = byKey.get(picked ?? -1) ?? pads[0];
   const colorOf = (from: string | null) => trackColor(model.track(from ?? "") ?? t);
   const sources = model.kitSources(t.id).length > 0;
@@ -98,7 +98,7 @@ export function KitBody({ t, s }: { t: Track; s: FxSlot }) {
     move((row - 2) * ROW);
   };
   const sw = (on: boolean, kind: "m" | "s") => cx("w-[15px] h-[13px] p-0 border-0 rounded-1 text-micro leading-[13px] text-center data-disabled:opacity-40",
-    on ? (kind === "m" ? "bg-orange text-black" : "bg-accent text-white") : "bg-black/30 text-text2");
+    on ? (kind === "m" ? "bg-warning text-black" : "bg-accent text-white") : "bg-black/30 text-fg-2");
   return (
     <div data-kit={s.key} className="flex flex-col gap-1.5">
       <div className="flex gap-2 items-start">
@@ -111,7 +111,7 @@ export function KitBody({ t, s }: { t: Track; s: FxSlot }) {
           style={{ gridTemplateRows: `repeat(32, ${MAP_ROW}px)` }}>
           {Array.from({ length: 128 }, (_, i) => {
             const key = (31 - Math.floor(i / ROW)) * ROW + (i % ROW), p = byKey.get(key);
-            return <i key={key} className="block w-[6px] h-[2px]" style={{ background: p ? colorOf(p.from) : "var(--color-ctl)" }} />;
+            return <i key={key} className="block w-[6px] h-[2px]" style={{ background: p ? colorOf(p.from) : "var(--color-fill-3)" }} />;
           })}
           <span className="absolute -inset-x-px border border-accent pointer-events-none" style={{ bottom: (at / ROW) * MAP_ROW, height: (PAGE / ROW) * MAP_ROW + 1 }} />
         </div>
@@ -121,7 +121,7 @@ export function KitBody({ t, s }: { t: Track; s: FxSlot }) {
             if (!p) {
               const gm = drumName(key);
               return (
-                <div key={key} className="w-[72px] h-[50px] rounded-1 bg-white/3 px-1 py-0.5 flex flex-col justify-between text-xs leading-[12px] text-text3"
+                <div key={key} className="w-[72px] h-[50px] rounded-1 bg-white/3 px-1 py-0.5 flex flex-col justify-between text-xs leading-[12px] text-fg-3"
                   data-info={`${noteName(key)}: no pad${gm ? ` (General MIDI's ${gm})` : ""}`}>
                   <span className="[overflow-wrap:anywhere]">{gm ? title(gm) : ""}</span><span className="text-micro tabular-nums">{noteName(key)}</span>
                 </div>
@@ -130,22 +130,22 @@ export function KitBody({ t, s }: { t: Track; s: FxSlot }) {
             const on = p.key === pad.key, quiet = mute.has(p.key) || (solo.size > 0 && !solo.has(p.key));
             return (
               <div key={key} data-kit-pad={p.key} aria-current={on || undefined}
-                className={cx("w-[72px] h-[50px] rounded-1 border-l-[3px] border-solid flex flex-col bg-ctl data-[lit]:bg-[#5c5c63]", /* ds-ok: a lit pad, one step over ctl */ on && "outline outline-1 outline-accent")}
+                className={cx("w-[72px] h-[50px] rounded-1 border-l-[3px] border-solid flex flex-col bg-fill-3 data-[lit]:bg-[#5c5c63]", /* ds-ok: a lit pad, one step over ctl */ on && "outline outline-1 outline-accent")}
                 style={{ borderLeftColor: colorOf(p.from) }}>
                 <Button data-kit-pick={p.key} aria-pressed={on} aria-label={`${p.name}, ${noteName(p.key)}`} onPress={() => { setPicked(p.key); setLive(null); }}
                   data-info={`${p.name} on ${noteName(p.key)}${p.from ? `, from ${model.track(p.from)?.name ?? "a deleted track"}` : ""}. Click to pick it.`}
                   className="flex-1 min-h-0 border-0 bg-transparent px-1 pt-0.5 flex items-start text-left text-xs leading-[12px] font-medium [overflow-wrap:anywhere] hover:brightness-110">
-                  <span className={cx("line-clamp-2", quiet ? "text-text3" : "text-text")}>{p.name}</span>
+                  <span className={cx("line-clamp-2", quiet ? "text-fg-3" : "text-fg")}>{p.name}</span>
                 </Button>
                 <div className="flex items-center gap-[2px] px-1 pb-0.5">
-                  <span className="text-micro leading-[11px] text-text3 tabular-nums mr-auto">{noteName(p.key)}</span>
+                  <span className="text-micro leading-[11px] text-fg-3 tabular-nums mr-auto">{noteName(p.key)}</span>
                   <Button data-kit-mute={p.key} aria-pressed={mute.has(p.key)} aria-label={`Mute ${p.name}`} isDisabled={!edit} onPress={() => flip(p, "mute")}
                     data-info={`Mute ${p.name}: its notes don't play, for everyone`} className={sw(mute.has(p.key), "m")}>M</Button>
                   <Button data-kit-solo={p.key} aria-pressed={solo.has(p.key)} aria-label={`Solo ${p.name}`} isDisabled={!edit} onPress={() => flip(p, "solo")}
                     data-info={`Solo ${p.name}: only soloed pads play, for everyone`} className={sw(solo.has(p.key), "s")}>S</Button>
                   <Button data-kit-play={p.key} aria-label={`Play ${p.name}`} onPress={() => hear(p)} data-info={`Play ${p.name}`}
                     className="w-[15px] h-[13px] p-0 border-0 rounded-1 bg-black/30 grid place-items-center">
-                    <i className="block w-0 h-0 border-y-[3.5px] border-y-transparent border-l-[6px] border-l-text2" />
+                    <i className="block w-0 h-0 border-y-[3.5px] border-y-transparent border-l-[6px] border-l-fg-2" />
                   </Button>
                 </div>
               </div>
@@ -155,14 +155,14 @@ export function KitBody({ t, s }: { t: Track; s: FxSlot }) {
         {/* The picked pad, as Bitwig's selected chain strip: its own M and S, then knobs. */}
         <div className="flex-1 min-w-0 flex flex-col items-center gap-1 text-xs text-center" data-kit-picked={pad.key}>
           <span className="font-medium text-sm leading-[15px] [overflow-wrap:anywhere]">{pad.name}</span>
-          <span className="text-text2 leading-[14px] [overflow-wrap:anywhere]">
+          <span className="text-fg-2 leading-[14px] [overflow-wrap:anywhere]">
             {noteName(pad.key)}{pad.from ? ` · from ${src?.name ?? "a deleted track"}` : ""}
           </span>
           <div className="flex gap-1">
             <Button aria-pressed={mute.has(pad.key)} aria-label={`Mute ${pad.name}`} isDisabled={!edit} onPress={() => flip(pad, "mute")}
-              className={cx("w-6 h-ctl-xs p-0 border-0 rounded-1 text-xs data-disabled:opacity-40", mute.has(pad.key) ? "bg-orange text-black" : "bg-ctl text-text")}>M</Button>
+              className={cx("w-6 h-ctl-xs p-0 border-0 rounded-1 text-xs data-disabled:opacity-40", mute.has(pad.key) ? "bg-warning text-black" : "bg-fill-3 text-fg")}>M</Button>
             <Button aria-pressed={solo.has(pad.key)} aria-label={`Solo ${pad.name}`} isDisabled={!edit} onPress={() => flip(pad, "solo")}
-              className={cx("w-6 h-ctl-xs p-0 border-0 rounded-1 text-xs data-disabled:opacity-40", solo.has(pad.key) ? "bg-accent text-white" : "bg-ctl text-text")}>S</Button>
+              className={cx("w-6 h-ctl-xs p-0 border-0 rounded-1 text-xs data-disabled:opacity-40", solo.has(pad.key) ? "bg-accent text-white" : "bg-fill-3 text-fg")}>S</Button>
           </div>
           <Knob name={`${pad.name} level`} label="Level" value={toV(db)} steps={0} def={toV(0)} disabled={!edit} text={dbText(db)}
             onStart={() => setLive(pad.gainDb)} onChange={(v) => setLive(toDb(v))}
@@ -177,7 +177,7 @@ export function KitBody({ t, s }: { t: Track; s: FxSlot }) {
       </div>
       {/* Sounds an agent offered for the picked pad (../offers.ts, `togeda offer <kit>/<pad>`): ‹ › in place, for you only. */}
       {(s.offers?.filter((x) => x.pad === pad.key).length ?? 0) > 1 && <OfferLine key={pad.key} place={{ kind: "pad", track: t.id, key: s.key, pad: pad.key }} />}
-      <div className="flex items-center gap-1 text-xs text-text2">
+      <div className="flex items-center gap-1 text-xs text-fg-2">
         <span className="tabular-nums whitespace-nowrap">{noteName(at)}–{noteName(at + PAGE - 1)}</span>
         <span className="flex-1" />
         {sources && <Push small isDisabled={!edit} data-kit-update={t.id} onPress={() => act.updateKit(t.id)}>Update Kit</Push>}

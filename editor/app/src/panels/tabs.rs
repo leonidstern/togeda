@@ -59,9 +59,9 @@ impl Render for TabRow {
             .w_full()
             .pl(px(TRAFFIC_LIGHTS))
             .gap(theme::sp(0.25))
-            .bg(theme::c(theme::WELL))
+            .bg(theme::c(theme::SUNK))
             .border_b_1()
-            .border_color(theme::c(theme::LINE))
+            .border_color(theme::c(theme::EDGE))
             .text_size(px(theme::T_SM))
             .children(self.tabs.iter().enumerate().map(|(i, t)| {
                 let on = i == front;
@@ -74,10 +74,10 @@ impl Render for TabRow {
                     .h(px(HEIGHT - 4.))
                     .px(theme::sp(2.))
                     .rounded_t(px(theme::R2))
-                    .bg(theme::c(if on { theme::PANEL } else { theme::RAISED }))
-                    .text_color(theme::c(if on { theme::TEXT } else { theme::TEXT2 }))
+                    .bg(theme::c(if on { theme::FILL_2 } else { theme::FILL_1 }))
+                    .text_color(theme::c(if on { theme::FG } else { theme::FG_2 }))
                     .when(on, |d| d.font_weight(FontWeight::MEDIUM))
-                    .when(!on, |d| d.hover(|s| s.bg(theme::c(theme::SIDE))))
+                    .when(!on, |d| d.hover(|s| s.bg(theme::c(theme::FILL_1))))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(TabEvent::Select(i))))
                     .child(
                         div()
@@ -87,7 +87,7 @@ impl Render for TabRow {
                             .min_w_0()
                             .line_height(theme::sp(3.5))
                             .child(t.name.clone())
-                            .when(t.asleep, |d| d.child(div().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::TEXT3)).child("Asleep"))),
+                            .when(t.asleep, |d| d.child(div().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child("Asleep"))),
                     )
                     .child(
                         div()
@@ -98,7 +98,7 @@ impl Render for TabRow {
                             .justify_center()
                             .size(theme::sp(4.))
                             .rounded(px(theme::R1))
-                            .text_color(theme::c(theme::TEXT2))
+                            .text_color(theme::c(theme::FG_2))
                             .hover(|s| s.bg(theme::ca(theme::WHITE, 0.1)))
                             .child("×")
                             .on_click(cx.listener(move |_, _, _, cx| {
@@ -117,7 +117,7 @@ impl Render for TabRow {
                     .mb(theme::sp(0.75))
                     .ml(theme::sp(1.))
                     .rounded(px(theme::R2))
-                    .text_color(theme::c(theme::TEXT2))
+                    .text_color(theme::c(theme::FG_2))
                     .hover(|s| s.bg(theme::ca(theme::WHITE, 0.08)))
                     .child("+")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TabEvent::New))),

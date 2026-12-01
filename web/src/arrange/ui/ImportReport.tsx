@@ -25,7 +25,7 @@ export function ImportReportSheet() {
       <div className={sheetBody}>
         <div>
           <h2 className={sheetH2}>Imported {r.file}</h2>
-          {r.app && <p className="m-0 mt-0.5 text-text2 text-sm">Saved by {r.app}</p>}
+          {r.app && <p className="m-0 mt-0.5 text-fg-2 text-sm">Saved by {r.app}</p>}
         </div>
         {section("Added", r.imported, "imported")}
         {section("Changed on the way", r.changed, "changed")}

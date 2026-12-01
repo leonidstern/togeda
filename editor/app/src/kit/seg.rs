@@ -41,7 +41,7 @@ impl RenderOnce for Seg {
             .p(px(2.))
             .gap(px(2.))
             .rounded(px(theme::R2))
-            .bg(theme::c(theme::SEG))
+            .bg(theme::c(theme::FILL_2))
             .children(self.items.into_iter().enumerate().map(|(i, (v, label))| {
                 let on = v == self.value;
                 let cb = self.on_change.clone();
@@ -55,8 +55,8 @@ impl RenderOnce for Seg {
                     .px(px(if self.small { 8. } else { 12. })) // segItemSm px-2, segItem px-3
                     .rounded(px(theme::R1))
                     .text_size(px(if self.small { theme::T_SM } else { theme::T_BASE }))
-                    .text_color(theme::c(if on { theme::TEXT } else { theme::TEXT2 }))
-                    .when(on, |d| d.bg(theme::c(theme::SEL)).shadow(theme::shadow_seg()))
+                    .text_color(theme::c(if on { theme::FG } else { theme::FG_2 }))
+                    .when(on, |d| d.bg(theme::c(theme::FILL_4)))
                     .when(!on, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.05))))
                     .child(label)
                     .when_some(cb, |d, f| d.on_click(move |_, w, cx| f(&v, w, cx)))

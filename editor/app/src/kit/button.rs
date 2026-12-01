@@ -37,12 +37,12 @@ impl Push {
     }
 }
 
-pub(crate) fn tone_colors(t: Tone) -> (u32, u32) {
+pub(crate) fn tone_colors(t: Tone) -> (theme::Col, theme::Col) {
     match t {
-        Tone::Plain => (theme::CTL, theme::TEXT),
-        Tone::Lit => (theme::SEL, theme::WHITE),
+        Tone::Plain => (theme::FILL_3, theme::FG),
+        Tone::Lit => (theme::FILL_4, theme::WHITE),
         Tone::Main => (theme::ACCENT, theme::WHITE),
-        Tone::Danger => (theme::CTL, theme::RED),
+        Tone::Danger => (theme::FILL_3, theme::DANGER),
     }
 }
 
@@ -52,7 +52,7 @@ impl RenderOnce for Push {
         let h = if self.small { theme::H_CTL_SM } else { theme::H_CTL };
         if self.text {
             let el = div().id(self.id).flex().flex_none().items_center().px(px(4.)).rounded(px(theme::R2))
-                .text_size(px(theme::T_XS)).text_color(theme::c(if self.disabled { theme::TEXT3 } else { theme::TEXT }))
+                .text_size(px(theme::T_XS)).text_color(theme::c(if self.disabled { theme::FG_3 } else { theme::FG }))
                 .child(self.label);
             if self.disabled { return el; }
             return el.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).when_some(self.on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)));
@@ -113,8 +113,8 @@ impl RenderOnce for Tool {
             .min_w(px(theme::H_CTL_SM))
             .px(px(5.))
             .rounded(px(theme::R2))
-            .when(self.on, |d| d.bg(theme::c(theme::SEL)))
-            .text_color(theme::c(if self.on { theme::WHITE } else { theme::TEXT2 }))
+            .when(self.on, |d| d.bg(theme::c(theme::FILL_4)))
+            .text_color(theme::c(if self.on { theme::WHITE } else { theme::FG_2 }))
             .text_size(px(theme::T_SM))
             .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
             .child(div().flex().justify_center().min_w(px(12.)).child(self.glyph))

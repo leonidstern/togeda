@@ -222,20 +222,20 @@ impl Render for ExportSheet {
         };
         let any_fx = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).any(|t| !t.fx.is_empty());
         let file_row = |name: String, meta: String, line: Option<String>| {
-            div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(1.)).border_t_1().border_color(theme::c(theme::SIDE))
+            div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(1.)).border_t_1().border_color(theme::c(theme::FILL_1))
                 .child(div().flex().items_center().gap(theme::sp(2.))
                     .child(div().flex_1().min_w_0().text_size(px(theme::T_SM)).child(name))
-                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(meta)))
-                .when_some(line, |d, l| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(l)))
+                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(meta)))
+                .when_some(line, |d, l| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(l)))
         };
-        let mut files = div().id("export-files").flex().flex_col().rounded(px(theme::R2)).bg(theme::c(theme::LANE)).max_h(theme::sp(67.)).overflow_y_scroll();
+        let mut files = div().id("export-files").flex().flex_col().rounded(px(theme::R2)).bg(theme::c(theme::PAGE)).max_h(theme::sp(67.)).overflow_y_scroll();
         if stems {
             let (v1, v2, v3) = (cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade());
             let ids: Vec<String> = all.iter().map(|(id, _)| id.clone()).collect();
             let sel = selected_track.clone();
             files = files
                 .child(
-                    div().flex().items_center().justify_between().h(theme::sp(6.5)).px(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2))
+                    div().flex().items_center().justify_between().h(theme::sp(6.5)).px(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                         .child(format!("{picked} of {} tracks", all.len()))
                         .child(div().flex().gap(theme::sp(1.))
                             .child(Push::new("all", "All").text().on_click({ let ids = ids.clone(); move |_, _, cx| { let ids = ids.clone(); v1.update(cx, |t, cx| t.set(|o| o.tracks = ids, cx)).ok(); } }))
@@ -261,14 +261,14 @@ impl Render for ExportSheet {
                     .into_iter().flatten().collect::<Vec<_>>().join(" · ");
                 let line = if any_fx { t.map(|t| plug_line(t)) } else { None };
                 files = files.child(
-                    div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(0.75)).border_t_1().border_color(theme::c(theme::SIDE)).child(
+                    div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(0.75)).border_t_1().border_color(theme::c(theme::FILL_1)).child(
                     div().flex().items_center().gap(theme::sp(2.))
                         .child(div().flex_1().child(Checkbox::new(("stem", i), format!("{:02} {name}.wav", i + 1), on).on_toggle(move |v, _, cx| {
                             let id = id2.clone();
                             view.update(cx, |t, cx| t.set(|o| { if v { if !o.tracks.contains(&id) { o.tracks.push(id) } } else { o.tracks.retain(|x| x != &id) } }, cx)).ok();
                         })))
-                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(meta)))
-                    .when_some(line, |d, l| d.child(div().pl(theme::sp(6.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(l))),
+                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(meta)))
+                    .when_some(line, |d, l| d.child(div().pl(theme::sp(6.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(l))),
                 );
             }
         } else {
@@ -281,10 +281,10 @@ impl Render for ExportSheet {
             files = files.child(file_row(out_name.clone(), match o.kind { Kind::Mix => "Stereo", Kind::DawProject => "DAWproject", Kind::Aaf => "AAF", Kind::Stems => "" }.into(), line));
         }
         let right = div().flex().flex_col().gap(theme::sp(1.5)).flex_1().min_w_0()
-            .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::TEXT2)).child("File name"))
+            .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("File name"))
             .child(self.name.clone())
             .child(files)
-            .when(stems, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2)).child(
+            .when(stems, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(
                 if song.notes.trim().is_empty() { "Notes for the engineer go in the Notes tab in Comments; Session info.txt includes them." }
                 else { "Session info.txt includes the project's Notes (the Notes tab in Comments)." })));
 

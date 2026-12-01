@@ -107,10 +107,10 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, sendMix }: {
       <div className={sheetBody}>
         <h2 className={sheetH2}>Send Album for Review: “{album.name}”</h2>
         <form className="flex flex-col gap-2" data-album-form onSubmit={(e) => { e.preventDefault(); void send(); }}>
-          <p className="m-0 text-sm text-text2" data-album-what>Reviewers hear the mix you last sent from each project, in this order, and comment on each one or on the whole album. They need no account.</p>
+          <p className="m-0 text-sm text-fg-2" data-album-what>Reviewers hear the mix you last sent from each project, in this order, and comment on each one or on the whole album. They need no account.</p>
           <div className="flex gap-2 items-center">
             <span className={label}>Cover</span>
-            {cover && <img src={cover.url} alt="" data-album-cover-thumb className="size-ctl flex-none rounded-1 object-cover bg-lane" />}
+            {cover && <img src={cover.url} alt="" data-album-cover-thumb className="size-ctl flex-none rounded-1 object-cover bg-page" />}
             <Push small data-album-cover onPress={() => file.current?.click()}>{cover ? "Change…" : "Choose Picture…"}</Push>
             {cover && <Push small onPress={() => { URL.revokeObjectURL(cover.url); setCover(null); }}>Remove</Push>}
             <span className={note}>Optional. A square picture on the album's page.</span>
@@ -122,13 +122,13 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, sendMix }: {
           {album.songs.map((s, i) => {
             const m = mixes.get(s.id);
             return (
-              <div key={s.id} data-album-row={i} className="flex gap-2 items-center px-2 py-1.5 rounded-2 bg-lane">
-                <span className="w-5 flex-none text-text3 tabular-nums">{i + 1}</span>
+              <div key={s.id} data-album-row={i} className="flex gap-2 items-center px-2 py-1.5 rounded-2 bg-page">
+                <span className="w-5 flex-none text-fg-3 tabular-nums">{i + 1}</span>
                 <span className="flex-1 min-w-0 flex flex-col gap-1">
                   <span className="break-words">{s.name}</span>
                   {m === undefined ? <span className={muted}>Loading its mixes…</span>
-                    : m === "error" ? <span className="text-xs text-yellow" data-mix-error>Couldn't load its mixes. Close this window and open it again.</span>
-                    : m === "none" ? <span className="text-xs text-yellow" data-no-mix>No mix yet, so it's left out until you send one</span>
+                    : m === "error" ? <span className="text-xs text-warning" data-mix-error>Couldn't load its mixes. Close this window and open it again.</span>
+                    : m === "none" ? <span className="text-xs text-warning" data-no-mix>No mix yet, so it's left out until you send one</span>
                     : <Select small className="w-full" name={`album-mix-${i}`} data-name={`album-mix-${i}`} label={`${s.name}: mix`} value={pick[s.id] ?? ""} onChange={(v) => setPick((p) => ({ ...p, [s.id]: v }))}
                         options={m.map((x) => ({ id: x.id, label: x.title }))} />}
                 </span>
@@ -184,7 +184,7 @@ export function AlbumSheet({ album, isOpen, onOpenChange, onChange, sendMix }: {
                   return (
                     <div key={p.id} data-album-reviewer={p.id} className={cx("flex gap-2 items-center py-[5px] -mx-1.5 px-1.5 rounded-2", isNew && "bg-accent/15")}>
                       <Avatar name={p.name} color={personColor(p.name)} className={p.off ? "opacity-50" : ""} />
-                      <span className={cx("flex-1 min-w-0 flex flex-col", p.off && "text-text3")}>
+                      <span className={cx("flex-1 min-w-0 flex flex-col", p.off && "text-fg-3")}>
                         <span className="break-words">{p.name}{isNew && <span className="ml-1.5 px-1 rounded-2 bg-accent text-white text-micro font-medium align-[1px]">New</span>}</span>
                         <small className={cx(muted, "break-words")}>{[p.email, p.off ? "Link off" : "", seen].filter(Boolean).join(" · ")}</small>
                       </span>
@@ -220,7 +220,7 @@ function TeamAlbumComments({ album, r, onDone }: { album: string; r: Sent; onDon
     <div className="flex flex-col gap-1.5" data-album-team-comments>
       <span className={cx(sheetH3, "!mb-0 mt-1")}>Album comments</span>
       {top.map((c) => (
-        <div key={c.id} data-album-team-thread={c.id} className={cx("rounded-2 bg-lane px-2.5 py-2 flex flex-col gap-1", c.done && "opacity-70")}>
+        <div key={c.id} data-album-team-thread={c.id} className={cx("rounded-2 bg-page px-2.5 py-2 flex flex-col gap-1", c.done && "opacity-70")}>
           {[c, ...r.comments.filter((x) => x.parent === c.id)].map((m) => (
             <div key={m.id} className="text-sm"><b className="font-medium">{m.name}</b> <span className={muted}>{m.team ? "Team" : "Reviewer"}</span>
               <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{m.body}</p></div>

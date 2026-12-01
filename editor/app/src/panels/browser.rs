@@ -353,10 +353,10 @@ impl Render for BrowserPanel {
             .flex()
             .flex_col()
             .size_full()
-            .bg(theme::c(theme::SIDE))
+            .bg(theme::c(theme::FILL_1))
             .border_r_1()
-            .border_color(theme::c(theme::LINE))
-            .text_color(theme::c(theme::TEXT))
+            .border_color(theme::c(theme::EDGE))
+            .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_BASE))
             // Search, level with the ruler.
             .child(div().flex().items_center().h(px(theme::H_RULER)).px(theme::sp(2.)).flex_none().child(self.search.clone()))
@@ -374,16 +374,16 @@ impl Render for BrowserPanel {
                         .h(px(theme::H_CTL))
                         .px(theme::sp(2.))
                         .rounded(px(theme::R2))
-                        .when(on, |d| d.bg(theme::c(theme::CTL)).text_color(theme::c(theme::WHITE)))
+                        .when(on, |d| d.bg(theme::c(theme::FILL_3)).text_color(theme::c(theme::WHITE)))
                         .when(!on, |d| d.hover(|st| st.bg(theme::ca(theme::WHITE, 0.06))))
                         .text_size(px(theme::T_BASE))
-                        .child(div().w(theme::sp(3.5)).text_color(theme::c(if n == 0 { theme::SEL } else { theme::ACCENT })).child(s.glyph()))
+                        .child(div().w(theme::sp(3.5)).text_color(theme::c(if n == 0 { theme::FILL_4 } else { theme::ACCENT })).child(s.glyph()))
                         .child(div().flex_1().child(s.name()))
-                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::TEXT2 } else { theme::TEXT3 })).child(if n > 0 { n.to_string() } else { String::new() }))
+                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::FG_2 } else { theme::FG_3 })).child(if n > 0 { n.to_string() } else { String::new() }))
                         .on_click(cx.listener(move |this, _, _, cx| this.set_section(s, cx)))
                 })),
             )
-            .child(div().h(px(theme::LINE_W)).flex_none().bg(theme::c(theme::LINE)))
+            .child(div().h(px(theme::LINE_W)).flex_none().bg(theme::c(theme::EDGE)))
             // What the list shows, and its buttons.
             .child(
                 div()
@@ -393,13 +393,13 @@ impl Render for BrowserPanel {
                     .min_h(theme::sp(9.))
                     .px(theme::sp(3.))
                     .flex_none()
-                    .child(div().flex_1().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::TEXT2)).child(head))
+                    .child(div().flex_1().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(head))
                     .when(!searching, |d| d.child(self.head_buttons(cx))),
             )
             .when(!searching && self.section == Section::Plugins, |d| {
                 d.child(
-                    div().flex().items_center().gap(theme::sp(2.)).px(theme::sp(3.)).pb(theme::sp(1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2))
-                        .child(div().size(theme::sp(2.)).rounded_full().bg(theme::c(if app { theme::GREEN } else { theme::SEL })))
+                    div().flex().items_center().gap(theme::sp(2.)).px(theme::sp(3.)).pb(theme::sp(1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+                        .child(div().size(theme::sp(2.)).rounded_full().bg(theme::c(if app { theme::LEVEL } else { theme::FILL_4 })))
                         .child(if app {
                             format!("Plug-ins ready · {n_plugins} plug-ins{}", if scanning { ", looking for more…" } else { "" })
                         } else {
@@ -413,7 +413,7 @@ impl Render for BrowserPanel {
                     .px(theme::sp(4.))
                     .py(theme::sp(2.))
                     .text_size(px(theme::T_XS))
-                    .text_color(theme::c(theme::TEXT3))
+                    .text_color(theme::c(theme::FG_3))
                     .child(if searching { "Nothing found." } else { empty_text(self.section) })
                     .into_any_element()
             } else {
@@ -422,7 +422,7 @@ impl Render for BrowserPanel {
                         .map(|i| {
                             let it = rows[i].clone();
                             if let Some(g) = &it.group {
-                                return div().px(theme::sp(2.)).when(tall, |d| d.h(px(theme::H_ROW2)).flex().flex_col().justify_end()).child(GroupRow::new(i, g.clone(), true).count(it.right.clone().unwrap_or_default())).into_any_element();
+                                return div().px(theme::sp(2.)).when(tall, |d| d.h(px(theme::H_BAR)).flex().flex_col().justify_end()).child(GroupRow::new(i, g.clone(), true).count(it.right.clone().unwrap_or_default())).into_any_element();
                             }
                             let mut r = ListRow::new(i, it.title.clone()).indent(it.indent).dim(it.dim).selected(selected.as_deref() == Some(it.key.as_str()));
                             if let Some(s) = &it.sub { r = r.sub(s.clone()); }

@@ -184,7 +184,9 @@ follow, add one line here in the same PR.
   docs/dev/design-system.md, for the web app and the native GPUI editor alike. Tokens only (theme.css on the web,
   `editor/app/src/kit/theme.rs` in GPUI, one for one), controls only from the kits, nothing raw in a screen.
   `node .github/ds-check.mjs` (CI's `changes` job) fails raw colors, sizes, corners, weights, GPUI presets and
-  token drift; run it before pushing UI code. A token is written only in design/tokens.json; `node design/tokens.mjs` writes theme.css's and theme.rs's blocks.
+  token drift; run it before pushing UI code. A token is written only in design/tokens.json; `node design/tokens.mjs` writes theme.css's and theme.rs's blocks. Tokens
+  (Leo 2026-12-01, options 2, 4, 5 and recs on the tokens page): semantic names, hard surfaces solid (page, float,
+  edge), the flow soft (white at 4, 8, 12, 20 %, text 88, 60, 36 %), no orange, people take the track colors.
 - **No hover-only information.** Visible full-text labels; no truncation with
   "…" plus a tooltip where space allows (wrap to two lines instead, breaking
   between words). Tooltips may exist as extras, nothing may depend on them.
@@ -206,8 +208,8 @@ follow, add one line here in the same PR.
   (#f18701 #7678ed #f7b801 #3d348b #f35b04 + 7 matching, in theme.css).
   Leo rejected Apple system colors for tracks: don't propose them again.
   All colors are tokens in theme.css (palette.ts reads the same CSS vars).
-  Buttons on track headers and strips are the button grey (`ctl`), never
-  `seg`: a selected header is `seg` and hid the S box (Leo 2026-10-29).
+  Buttons on track headers and strips are the button fill (`fill-3`, was `ctl`),
+  never `fill-2`: a selected header is `fill-2` and hid the S box (Leo 2026-10-29).
 - Drop marks are 1 px of the accent color. Fade handles are Live-size, lime
   #8cff5a. Selected time is light blue with the grid through it. Hover is a
   very subtle brightness change. Scrollbars 4 px, square.

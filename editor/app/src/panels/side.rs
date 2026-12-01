@@ -177,7 +177,7 @@ impl SidePanel {
                     .max_w(theme::sp(65.))
                     .when(m.mine, |d| d.self_end())
                     .when(!m.mine, |d| d.self_start())
-                    .when(!m.mine, |d| d.child(div().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::TEXT2)).child(author_name(&m.author))))
+                    .when(!m.mine, |d| d.child(div().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(author_name(&m.author))))
                     .child(
                         div()
                             .flex()
@@ -186,10 +186,10 @@ impl SidePanel {
                             .px(theme::sp(2.))
                             .py(theme::sp(1.5))
                             .rounded(px(theme::R2))
-                            .bg(theme::c(if m.mine { theme::SEG } else { theme::PANEL }))
+                            .bg(theme::c(if m.mine { theme::FILL_2 } else { theme::FILL_2 }))
                             .when(m.resolved, |d| d.opacity(0.6))
                             .when_some(m.quote.clone(), |d, q| {
-                                d.child(div().pl(theme::sp(1.5)).border_l_1().border_color(theme::c(theme::SEL)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT2)).child(q))
+                                d.child(div().pl(theme::sp(1.5)).border_l_1().border_color(theme::c(theme::FILL_4)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(q))
                             })
                             .child(div().text_size(px(theme::T_BASE)).child(m.body.clone())),
                     )
@@ -198,7 +198,7 @@ impl SidePanel {
                             .flex()
                             .gap(theme::sp(1.5))
                             .text_size(px(theme::T_XS))
-                            .text_color(theme::c(theme::TEXT3))
+                            .text_color(theme::c(theme::FG_3))
                             .when_some(m.place.clone(), |d, p| d.child(p))
                             .child(super::ago(m.at, super::now_ms()))
                             .when(m.resolved, |d| d.child("Resolved")),
@@ -285,13 +285,13 @@ impl SidePanel {
                     })
             }))
             .child(div().h(theme::sp(1.)))
-            .child(div().px(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(if n_undo == 1 { "1 step".to_string() } else { format!("{n_undo} steps") }))
+            .child(div().px(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(if n_undo == 1 { "1 step".to_string() } else { format!("{n_undo} steps") }))
             .into_any_element()
     }
 }
 
 fn hint(s: &str) -> impl IntoElement {
-    div().flex_1().px(theme::sp(4.)).py(theme::sp(3.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::TEXT3)).child(s.to_string())
+    div().flex_1().px(theme::sp(4.)).py(theme::sp(3.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(s.to_string())
 }
 
 impl Render for SidePanel {
@@ -310,10 +310,10 @@ impl Render for SidePanel {
             .flex()
             .flex_col()
             .size_full()
-            .bg(theme::c(theme::SIDE))
+            .bg(theme::c(theme::FILL_1))
             .border_l_1()
-            .border_color(theme::c(theme::LINE))
-            .text_color(theme::c(theme::TEXT))
+            .border_color(theme::c(theme::EDGE))
+            .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_BASE))
             .child(
                 div()
@@ -323,7 +323,7 @@ impl Render for SidePanel {
                     .px(theme::sp(2.))
                     .flex_none()
                     .border_b_1()
-                    .border_color(theme::c(theme::LINE))
+                    .border_color(theme::c(theme::EDGE))
                     .child(
                         Seg::new("side-tabs", cur).fill()
                             .item("chat", "Chat")
@@ -346,7 +346,7 @@ impl Render for SidePanel {
                         .p(theme::sp(2.))
                         .flex_none()
                         .border_t_1()
-                        .border_color(theme::c(theme::LINE))
+                        .border_color(theme::c(theme::EDGE))
                         .child(div().flex_1().child(self.field.clone()))
                         .child(Push::new("send", "Send").tone(Tone::Main).on_click(cx.listener(|this, _, _, cx| this.send(cx)))),
                 )

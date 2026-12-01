@@ -54,9 +54,9 @@ fn mix(a: u32, b: u32, t: f32) -> Hsla {
     theme::c(((ch(16) as u32) << 16) | ((ch(8) as u32) << 8) | ch(0) as u32)
 }
 /// Dark or light text on a fill, whichever reads (palette.ts inkOn).
-fn ink_on(c: u32) -> u32 {
+fn ink_on(c: u32) -> theme::Col {
     let (r, g, b) = (((c >> 16) & 255) as f32, ((c >> 8) & 255) as f32, (c & 255) as f32);
-    if 0.299 * r + 0.587 * g + 0.114 * b > 150.0 { theme::INK } else { theme::WHITE }
+    if 0.299 * r + 0.587 * g + 0.114 * b > 150.0 { theme::PAGE } else { theme::WHITE }
 }
 fn tri(window: &mut Window, x: f32, y: f32, s: f32, color: Hsla) {
     let mut pb = PathBuilder::fill();
@@ -106,7 +106,7 @@ pub fn wrap(window: &mut Window, s: &str, sz: f32, medium: bool, w: f32, max: us
 /// Line height for text of size `sz`.
 fn lh(sz: f32) -> f32 { sz + 3.0 }
 
-fn label(window: &mut Window, cx: &mut App, s: &str, r: R, ox: f32, oy: f32, sz: f32, color: u32, align: TextAlign, medium: bool) {
+fn label(window: &mut Window, cx: &mut App, s: &str, r: R, ox: f32, oy: f32, sz: f32, color: impl theme::Tok, align: TextAlign, medium: bool) {
     let x = match align { TextAlign::Center => r.x + r.w / 2.0, TextAlign::Right => r.x + r.w - 6.0, _ => r.x + 6.0 };
     // Two lines where the box is tall enough (heads, scenes); one line in value boxes.
     // (A column head is 26 px: two lines set tight.)
@@ -121,7 +121,7 @@ fn label(window: &mut Window, cx: &mut App, s: &str, r: R, ox: f32, oy: f32, sz:
 
 pub fn paint(f: &Frame, l: &Layout, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let (ox, oy) = (f32::from(b.origin.x), f32::from(b.origin.y));
-    window.paint_quad(fill(b, theme::c(theme::LANE)));
+    window.paint_quad(fill(b, theme::c(theme::PAGE)));
     // The mixer's band is the lane grey too; its strips are panels.
     for it in &l.items {
         let clip = l.region(it.region).map(|g| rb(g, ox, oy));
@@ -139,23 +139,23 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
     match &it.hit {
         Hit::Head(c) => {
             let col = &f.cols[*c];
-            toggle::boxed(window, bnd, theme::c(if col.selected { theme::SEG } else { theme::PANEL }), None);
+            toggle::boxed(window, bnd, theme::c(if col.selected { theme::FILL_2_TWICE_SOLID } else { theme::FILL_2_SOLID }), None);
             window.paint_quad(fill(rb(R::new(r.x, r.y, 3.0, r.h), ox, oy), theme::c(col.color)));
-            label(window, cx, &col.name, r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::TEXT, TextAlign::Left, true);
+            label(window, cx, &col.name, r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::FG, TextAlign::Left, true);
         }
         Hit::AddReturn => {
-            toggle::boxed(window, bnd, theme::c(theme::LANE), Some(theme::c(theme::PANEL)));
-            label(window, cx, "+ Return", r, ox, oy, theme::T_SM, theme::TEXT2, TextAlign::Center, false);
+            toggle::boxed(window, bnd, theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_SOLID)));
+            label(window, cx, "+ Return", r, ox, oy, theme::T_SM, theme::FG_2, TextAlign::Center, false);
         }
         Hit::MainHead => {
             if f.overriding {
-                toggle::boxed(window, bnd, theme::c(theme::CTL), None);
+                toggle::boxed(window, bnd, theme::c(theme::FILL_3_SOLID), None);
                 let d = R::new(r.x + 8.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0);
-                window.paint_quad(gpui::quad(rb(d, ox, oy), gpui::Corners::all(theme::round(8.0)), theme::c(theme::ORANGE), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
-                label(window, cx, "Back to Arrangement", r.inset(16.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::TEXT, TextAlign::Left, true);
+                window.paint_quad(gpui::quad(rb(d, ox, oy), gpui::Corners::all(theme::round(8.0)), theme::c(theme::WARNING), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
+                label(window, cx, "Back to Arrangement", r.inset(16.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::FG, TextAlign::Left, true);
             } else {
-                toggle::boxed(window, bnd, theme::c(theme::PANEL), None);
-                label(window, cx, "Main", r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::TEXT, TextAlign::Left, true);
+                toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), None);
+                label(window, cx, "Main", r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::FG, TextAlign::Left, true);
             }
         }
         Hit::Blank(_) => {}
@@ -164,35 +164,35 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             // Empty slots on down to the mixer (Live), drawn as rings only.
             let mut y = r.y;
             while y < r.y + r.h {
-                toggle::boxed(window, rb(R::new(r.x, y, r.w, SLOT_H), ox, oy), theme::c(theme::LANE), Some(theme::c(theme::PANEL)));
+                toggle::boxed(window, rb(R::new(r.x, y, r.w, SLOT_H), ox, oy), theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_SOLID)));
                 y += SLOT_H + GAP;
             }
         }
         Hit::Scene(i) => {
             let focused = f.focus == Some((None, *i));
-            toggle::boxed(window, bnd, theme::c(theme::PANEL), focused.then(|| theme::c(theme::ACCENT)));
-            tri(window, r.x + ox + 8.0, r.y + oy + r.h / 2.0 - 4.0, 8.0, theme::c(theme::TEXT2));
-            let (name, color) = match f.scenes[*i].as_str() { "" => ((i + 1).to_string(), theme::TEXT2), n => (n.to_string(), theme::TEXT) };
+            toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), focused.then(|| theme::c(theme::ACCENT)));
+            tri(window, r.x + ox + 8.0, r.y + oy + r.h / 2.0 - 4.0, 8.0, theme::c(theme::FG_2));
+            let (name, color) = match f.scenes[*i].as_str() { "" => ((i + 1).to_string(), theme::FG_2), n => (n.to_string(), theme::FG) };
             label(window, cx, &name, r.inset(18.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, color, TextAlign::Left, false);
         }
         Hit::AddScene => {
-            toggle::boxed(window, bnd, theme::c(theme::LANE), Some(theme::c(theme::PANEL)));
-            label(window, cx, "Add Scene", r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::TEXT2, TextAlign::Left, false);
+            toggle::boxed(window, bnd, theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_SOLID)));
+            label(window, cx, "Add Scene", r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::FG_2, TextAlign::Left, false);
         }
         Hit::Stop(c) => {
             let on = f.play.get(c).is_some_and(|p| p.playing.is_some());
-            toggle::boxed(window, bnd, theme::c(theme::PANEL), None);
+            toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), None);
             let sq = R::new(r.x + r.w / 2.0 - 20.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0);
-            toggle::boxed(window, rb(sq, ox, oy), theme::c(if on { theme::GREEN } else { theme::TEXT2 }), None);
-            toggle::text(window, cx, "Stop", sq.x + 14.0 + ox, r.y + oy + (r.h - theme::T_SM - 4.0) / 2.0, theme::T_SM, theme::c(if on { theme::TEXT } else { theme::TEXT2 }), TextAlign::Left, false);
+            toggle::boxed(window, rb(sq, ox, oy), theme::c(if on { theme::LEVEL } else { theme::FG_2 }), None);
+            toggle::text(window, cx, "Stop", sq.x + 14.0 + ox, r.y + oy + (r.h - theme::T_SM - 4.0) / 2.0, theme::T_SM, theme::c(if on { theme::FG } else { theme::FG_2 }), TextAlign::Left, false);
         }
         Hit::StopAll => {
-            toggle::boxed(window, bnd, theme::c(theme::PANEL), None);
-            toggle::boxed(window, rb(R::new(r.x + 10.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0), ox, oy), theme::c(theme::TEXT2), None);
-            label(window, cx, "Stop All Clips", r.inset(18.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::TEXT, TextAlign::Left, false);
+            toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), None);
+            toggle::boxed(window, rb(R::new(r.x + 10.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0), ox, oy), theme::c(theme::FG_2), None);
+            label(window, cx, "Stop All Clips", r.inset(18.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::FG, TextAlign::Left, false);
         }
         Hit::Grip => {
-            window.paint_quad(fill(rb(R::new(r.x, r.y, r.w, 1.0), ox, oy), theme::c(theme::LINE)));
+            window.paint_quad(fill(rb(R::new(r.x, r.y, r.w, 1.0), ox, oy), theme::c(theme::EDGE)));
         }
         Hit::Strip(c, compact) => paint_strip(f, l, *c, *compact, r, ox, oy, window, cx),
     }
@@ -207,14 +207,14 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     let selected = clip.is_some_and(|k| f.selected.contains(&k.id));
     let ring = if drop { Some(theme::c(theme::ACCENT)) } else if selected || focused { Some(theme::c(theme::ACCENT)) } else { None };
     let Some(k) = clip else {
-        toggle::boxed(window, bnd, theme::c(theme::LANE), Some(ring.unwrap_or(theme::c(theme::PANEL))));
+        toggle::boxed(window, bnd, theme::c(theme::PAGE), Some(ring.unwrap_or(theme::c(theme::FILL_2_SOLID))));
         if scene.is_some() {
             // The stop square of an empty slot (Live): stops what the track plays.
-            toggle::boxed(window, rb(R::new(r.x + r.w / 2.0 - 4.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0), ox, oy), theme::c(theme::SEG), None);
+            toggle::boxed(window, rb(R::new(r.x + r.w / 2.0 - 4.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0), ox, oy), theme::c(theme::FILL_2_TWICE_SOLID), None);
         }
         return;
     };
-    window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R2)), mix(col.color, theme::LANE, 0.15), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
+    window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R2)), mix(col.color, theme::PAGE.rgb, 0.15), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
     // Name bar in the track color, with the launch button; a long name wraps to a second line (the bar grows).
     let lines = wrap(window, &k.name, theme::T_XS, true, r.w - 24.0, 2);
     let bar_h = 16.0 + (lines.len() as f32 - 1.0) * lh(theme::T_XS);
@@ -226,7 +226,7 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     let blink = (f.t * 4.0) as i32 % 2 == 0;
     // Green while it plays, blinking while it waits to start or to stop (Live).
     let lit = if mine { if ts.stopping || ts.pending.as_ref().is_some_and(|p| p != &k.id) { blink } else { true } } else { waiting && blink };
-    tri(window, r.x + ox + 6.0, r.y + oy + 4.0, 8.0, theme::c(if lit { theme::GREEN } else { ink }));
+    tri(window, r.x + ox + 6.0, r.y + oy + 4.0, 8.0, theme::c(if lit { theme::LEVEL } else { ink }));
     for (i, line) in lines.iter().enumerate() {
         toggle::text(window, cx, line, r.x + ox + 18.0, r.y + oy + 0.5 + i as f32 * lh(theme::T_XS), theme::T_XS, theme::c(ink), TextAlign::Left, true);
     }
@@ -249,9 +249,9 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     }
 }
 
-fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: Option<&str>, color: u32) {
-    toggle::boxed(window, rb(b, ox, oy), theme::c(theme::LANE), Some(theme::c(theme::SEG)));
-    if let Some(p) = prefix { toggle::text(window, cx, p, b.x + ox + 5.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::TEXT2), TextAlign::Left, false); }
+fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: Option<&str>, color: impl theme::Tok + Copy) {
+    toggle::boxed(window, rb(b, ox, oy), theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_TWICE_SOLID)));
+    if let Some(p) = prefix { toggle::text(window, cx, p, b.x + ox + 5.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left, false); }
     // The value centers in what the prefix leaves, so a short box never draws it over the letter.
     let lead = prefix.map_or(0.0, |p| toggle::text_w(window, p, theme::T_MICRO, false) + 7.0);
     let vb = R { x: b.x + lead, w: (b.w - lead).max(1.0), ..b };
@@ -263,7 +263,7 @@ const MARKS: [f64; 9] = [6.0, 0.0, -6.0, -12.0, -18.0, -24.0, -36.0, -48.0, -60.
 fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox: f32, oy: f32, window: &mut Window, cx: &mut App) {
     let col = c.map(|c| &f.cols[c]);
     let id = col.map_or(crate::mixer::MAIN_ID, |c| c.id.as_str());
-    let mut panel = theme::c(theme::PANEL);
+    let mut panel = theme::c(theme::FILL_2_SOLID);
     if col.is_some_and(|c| c.off) { panel.a = 0.4; }
     toggle::boxed(window, rb(r, ox, oy), panel, None);
     let io = col.is_some_and(|c| !c.ret && !c.vca);
@@ -273,13 +273,13 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
     let meter = f.meters.get(id).copied().unwrap_or((0.0, 0.0));
     for (b, part) in strip_parts(r, compact, col.is_some(), io, sends, pan) {
         match part {
-            Part::Input => value_box(window, cx, b, ox, oy, &col.unwrap().input, Some("In"), theme::TEXT),
-            Part::Output => value_box(window, cx, b, ox, oy, &col.unwrap().output, Some("Out"), theme::TEXT),
+            Part::Input => value_box(window, cx, b, ox, oy, &col.unwrap().input, Some("In"), theme::FG),
+            Part::Output => value_box(window, cx, b, ox, oy, &col.unwrap().output, Some("Out"), theme::FG),
             Part::Send(i) => {
                 let (db, _) = col.unwrap().sends[i];
                 if compact {
                     let t = if db <= -60.0 { "−∞".to_string() } else { fmt_vol(db) };
-                    value_box(window, cx, b, ox, oy, &t, Some(&return_letter(i)), theme::TEXT);
+                    value_box(window, cx, b, ox, oy, &t, Some(&return_letter(i)), theme::FG);
                 } else {
                     knob::paint(window, rb(b, ox, oy), send_to_knob(db) as f32, 0.0, !f.editable);
                 }
@@ -287,25 +287,25 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             Part::SendPre(i) => {
                 let (_, pre) = col.unwrap().sends[i];
                 if pre { toggle::boxed(window, rb(b, ox, oy), theme::c(theme::ACCENT), None); }
-                toggle::text(window, cx, &return_letter(i), b.x + ox + b.w / 2.0, b.y + oy - 1.0, theme::T_MICRO, theme::c(if pre { theme::WHITE } else { theme::TEXT2 }), TextAlign::Center, false);
+                toggle::text(window, cx, &return_letter(i), b.x + ox + b.w / 2.0, b.y + oy - 1.0, theme::T_MICRO, theme::c(if pre { theme::WHITE } else { theme::FG_2 }), TextAlign::Center, false);
             }
             Part::Peak => {
                 let t = f.peaks.get(id).cloned().unwrap_or_else(|| "−∞".into());
                 let red = t.starts_with('+');
-                toggle::boxed(window, rb(b, ox, oy), theme::c(theme::LANE), None);
-                label(window, cx, &t, b, ox, oy, theme::T_MICRO, if red { theme::RED } else { theme::TEXT }, TextAlign::Center, true);
+                toggle::boxed(window, rb(b, ox, oy), theme::c(theme::PAGE), None);
+                label(window, cx, &t, b, ox, oy, theme::T_MICRO, if red { theme::DANGER } else { theme::FG }, TextAlign::Center, true);
             }
-            Part::Volume => value_box(window, cx, b, ox, oy, &fmt_vol(vol), None, theme::TEXT),
+            Part::Volume => value_box(window, cx, b, ox, oy, &fmt_vol(vol), None, theme::FG),
             Part::Pan => {
                 let p = col.unwrap().pan;
-                if compact { value_box(window, cx, b, ox, oy, &fmt_pan(p), None, theme::TEXT); } else {
+                if compact { value_box(window, cx, b, ox, oy, &fmt_pan(p), None, theme::FG); } else {
                     knob::paint(window, rb(b, ox, oy), ((p + 1.0) / 2.0) as f32, 0.5, !f.editable);
-                    label(window, cx, &fmt_pan(p), R::new(b.x - 8.0, b.y + b.h, b.w + 16.0, 12.0), ox, oy, theme::T_MICRO, theme::TEXT2, TextAlign::Center, false);
+                    label(window, cx, &fmt_pan(p), R::new(b.x - 8.0, b.y + b.h, b.w + 16.0, 12.0), ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Center, false);
                 }
             }
             Part::Activator => toggle::activator(window, cx, rb(b, ox, oy), &col.unwrap().label, !col.unwrap().mute, !f.editable),
             Part::Solo => toggle::solo(window, cx, rb(b, ox, oy), f.solo.contains(id), col.unwrap().safe),
-            Part::Name => label(window, cx, "Main", b, ox, oy, theme::T_SM, theme::TEXT, if compact { TextAlign::Left } else { TextAlign::Center }, true),
+            Part::Name => label(window, cx, "Main", b, ox, oy, theme::T_SM, theme::FG, if compact { TextAlign::Left } else { TextAlign::Center }, true),
             Part::Fader => {
                 if compact {
                     meter::paint(window, rb(b, ox, oy), (meter.0, meter.1));
@@ -314,7 +314,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 let t = fader_track(b);
                 // The meter at the track's right, in its well, then the thumb over it; dB marks to the right.
                 let m = R::new(t.x + t.w - 12.0, t.y, 12.0, t.h);
-                window.paint_quad(fill(rb(m, ox, oy), theme::c(theme::WELL)));
+                window.paint_quad(fill(rb(m, ox, oy), theme::c(theme::SUNK)));
                 meter::paint(window, rb(m.inset(2.0, 2.0, 2.0, 2.0), ox, oy), (meter.0, meter.1));
                 let y = t.y + t.h * (1.0 - db_to_pos(vol) as f32);
                 let mut pb = PathBuilder::fill();
@@ -322,13 +322,13 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 pb.line_to(point(px(t.x + ox + 9.0), px(y + oy)));
                 pb.line_to(point(px(t.x + ox), px(y + oy + 6.0)));
                 pb.close();
-                if let Ok(p) = pb.build() { window.paint_path(p, theme::c(theme::TEXT)); }
-                window.paint_quad(fill(rb(R::new(t.x + 9.0, y - 0.5, t.w - 9.0, 1.0), ox, oy), theme::c(theme::TEXT)));
+                if let Ok(p) = pb.build() { window.paint_path(p, theme::c(theme::FG)); }
+                window.paint_quad(fill(rb(R::new(t.x + 9.0, y - 0.5, t.w - 9.0, 1.0), ox, oy), theme::c(theme::FG)));
                 let mx = t.x + t.w + 6.0;
                 for db in MARKS {
                     let my = t.y + t.h * (1.0 - db_to_pos(db) as f32);
-                    window.paint_quad(fill(rb(R::new(mx, my, 4.0, 1.0), ox, oy), theme::c(theme::SEL)));
-                    toggle::text(window, cx, &format!("{}", db.abs() as i64), mx + 6.0 + ox, my + oy - 7.0, theme::T_MICRO, theme::c(theme::TEXT2), TextAlign::Left, false);
+                    window.paint_quad(fill(rb(R::new(mx, my, 4.0, 1.0), ox, oy), theme::c(theme::FILL_4_SOLID)));
+                    toggle::text(window, cx, &format!("{}", db.abs() as i64), mx + 6.0 + ox, my + oy - 7.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left, false);
                 }
             }
         }

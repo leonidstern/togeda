@@ -40,13 +40,13 @@ function Body({ tracks, go, close }: { tracks: { id: string; name: string; color
       <div role="listbox" aria-label="Tracks" className="flex flex-col gap-px">
         {found.map((t, n) => (
           <Button key={t.id} data-find={t.id} onPress={() => go(t.id)}
-            className={cx("h-ctl flex items-center gap-2 px-2 border-0 rounded-2 text-left text-sm", n === i ? "bg-accent text-white" : "bg-transparent text-text hover:bg-white/6")}>
+            className={cx("h-ctl flex items-center gap-2 px-2 border-0 rounded-2 text-left text-sm", n === i ? "bg-accent text-white" : "bg-transparent text-fg hover:bg-white/6")}>
             <span className="w-1 self-stretch my-1 rounded-1 flex-none" style={{ background: t.color }} />
             <span className="flex-1 break-words">{t.name}</span>
-            {t.hidden && <span className={cx("text-xs", n === i ? "text-white/85" : "text-text3")}>Hidden</span>}
+            {t.hidden && <span className={cx("text-xs", n === i ? "text-white/85" : "text-fg-3")}>Hidden</span>}
           </Button>
         ))}
-        {!found.length && <p className="m-0 px-2 py-1 text-sm text-text2">No track has “{q.trim()}” in its name.</p>}
+        {!found.length && <p className="m-0 px-2 py-1 text-sm text-fg-2">No track has “{q.trim()}” in its name.</p>}
       </div>
     </div>
   );

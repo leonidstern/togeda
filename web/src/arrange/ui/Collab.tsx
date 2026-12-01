@@ -29,7 +29,7 @@ import { LISTEN } from "../listen";
 import { isLocalProject } from "../../localProjects";
 import { agentAsked, agentFailed, agentWorking, askAgent, canAskAgent, stopAgent } from "../agentAsk";
 
-const small = "text-text2 text-xs";
+const small = "text-fg-2 text-xs";
 const linkBtn = "border-0 bg-transparent text-accent px-0.5 text-xs";
 // Comment boxes grow with their text up to about eight lines (N8), so they
 // need no resize corner, and a scroll bar only past that (Leo 2026-10-27: a
@@ -50,7 +50,7 @@ export function CollabBanner() {
   if (!c || !b) return null;
   const signIn = <Push small primary data-signin onPress={() => c.setSignInOpen(true)}>Sign In</Push>;
   return (
-    <div id="collab-banner" className="flex-none flex items-center gap-2.5 px-3 py-1.5 bg-seg border-b border-line text-sm">
+    <div id="collab-banner" className="flex-none flex items-center gap-2.5 px-3 py-1.5 bg-fill-2 border-b border-edge text-sm">
       {b.kind === "preview" && <>
         <span>{b.text}</span><span className="flex-1" />
         {b.text && c.canRestore() && <Push small data-bring-back-preview onPress={() => { location.href = c.bringBackUrl(); }}>Bring Back Tracks…</Push>}
@@ -105,7 +105,7 @@ function SignInSheet({ c }: { c: Collab }) {
       <div className={sheetBody}>
         <h2 className={sheetH2}>Sign In</h2>
         <Push data-google onPress={async () => { const e = await signInWithGoogle(); if (e) setMsg(e); }}>Continue with Google</Push>
-        <p className="msg my-3 text-sm min-h-4 text-text2" role="status">{msg}</p>
+        <p className="msg my-3 text-sm min-h-4 text-fg-2" role="status">{msg}</p>
         <div className="foot flex gap-2 justify-end items-center"><Push slot="close">Cancel</Push></div>
       </div>
     </Sheet>
@@ -125,7 +125,7 @@ function NewComment({ c, spots }: { c: Collab; spots: Spot[] }) {
   const post = () => { if (asking) void askWith(app, c, body, ready, rec.take); else if (ready) void c.post(body, rec.take); };
   const voice = rec.state !== "idle" || !!rec.error;
   return (
-    <div id="new-comment" className="flex-none border-t border-line px-2.5 py-2 flex flex-col gap-1.5">
+    <div id="new-comment" className="flex-none border-t border-edge px-2.5 py-2 flex flex-col gap-1.5">
       <Select label="Where" data-where="" value={c.newSpot} onChange={(v) => { if (v === "timeline") c.pickOnTimeline(); else c.pickSpot(v as Spot["id"]); }}
         options={[...spots.map((s) => ({ id: s.id, label: s.label })), { id: "timeline", label: `Pick a Spot on the Timeline… (${keyLabel(commentKey(keySet()))})` }]} />
       {c.canVoice() && <TakeBar rec={rec} />}
@@ -151,7 +151,7 @@ export function SidePanel() {
   if (!c || !c.panel) return null;
   return (
     // In the listen view a phone has it under the mix, not over it (./Listen.tsx).
-    <aside id="panel" className={cx("w-[300px] flex-none flex flex-col bg-side border-l border-line min-h-0 max-[699px]:w-auto max-[699px]:border-l-0",
+    <aside id="panel" className={cx("w-[300px] flex-none flex flex-col bg-fill-1 border-l border-edge min-h-0 max-[699px]:w-auto max-[699px]:border-l-0",
       LISTEN ? "max-[699px]:flex-1 max-[699px]:border-t" : "max-[699px]:absolute max-[699px]:inset-0 max-[699px]:z-30")}>
       {c.panel === "comments" ? (c.commentsTab === "notes" ? <Notes c={c} /> : <Comments c={c} />) : <History c={c} />}
     </aside>
@@ -170,7 +170,7 @@ function PanelHead({ c, title, children }: { c: Collab; title: string; children?
 }
 
 const panelBody = "pb flex-1 overflow-auto px-2.5 pt-1.5 pb-4 flex flex-col gap-2";
-const card = "rounded-2 bg-panel px-[9px] py-2 flex flex-col";
+const card = "rounded-2 bg-fill-2 px-[9px] py-2 flex flex-col";
 
 function Comments({ c }: { c: Collab }) {
   const list = c.visible();
@@ -253,7 +253,7 @@ function ChatList({ c }: { c: Collab }) {
 }
 
 /** An agent's edits in the Chat: a message of its own on the left, its rows flush with the words (no avatar indent). */
-const chatEdits = "self-start w-[88%] min-w-0 rounded-2 bg-panel px-[9px] py-1.5 flex flex-col gap-1 [&_.indent]:!pl-0";
+const chatEdits = "self-start w-[88%] min-w-0 rounded-2 bg-fill-2 px-[9px] py-1.5 flex flex-col gap-1 [&_.indent]:!pl-0";
 
 /** The last `chatShow` the Chat went to (so opening the tab again doesn't go there again). */
 let chatShown = 0;
@@ -312,10 +312,10 @@ function ChatMsg({ c, t, m, end, fresh, app }: { c: Collab; t: Thread; m: Thread
   return <>
     {fresh && <div className="chat-new flex items-center gap-1.5 text-micro text-accent before:flex-1 before:h-px before:bg-accent after:flex-1 after:h-px after:bg-accent" data-chat-new>New</div>}
     <div data-chat-msg={m.id} {...(root ? { "data-chat-thread": t.id } : {})} data-mine={mine || undefined} data-pin={pin ? t.id : undefined}
-      className={cx("chat-msg rounded-2 px-[9px] py-1.5 flex flex-col gap-0.5 max-w-[88%] min-w-0", mine ? "self-end bg-ctl" : "self-start bg-panel", t.resolved && "opacity-80",
+      className={cx("chat-msg rounded-2 px-[9px] py-1.5 flex flex-col gap-0.5 max-w-[88%] min-w-0", mine ? "self-end bg-fill-3" : "self-start bg-fill-2", t.resolved && "opacity-80",
         pin && c.openThread === t.id && c.openIn === "pin" && "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]")}
       onClick={(e) => { if (pin && !isEditing && !(e.target as HTMLElement).closest("button, textarea, a, [role=listbox], [role=group]")) c.openPin(t.id); }}>
-      {pin && <Button className="where self-stretch flex items-center gap-1 text-left border-0 bg-transparent p-0 text-xs text-text2 min-w-0" data-chat-where={t.id}
+      {pin && <Button className="where self-stretch flex items-center gap-1 text-left border-0 bg-transparent p-0 text-xs text-fg-2 min-w-0" data-chat-where={t.id}
         onPress={() => c.openPin(t.id)} data-info="Opens this comment on its track (or on the ruler), where you can reply">
         <Icon name="pin" className="flex-none" /><span className="min-w-0 [overflow-wrap:anywhere]">{placeOf(c, t)}{t.resolved ? " · Resolved" : ""}</span>
       </Button>}
@@ -323,8 +323,8 @@ function ChatMsg({ c, t, m, end, fresh, app }: { c: Collab; t: Thread; m: Thread
         {!mine && <b className="font-medium min-w-0 truncate">{who(c, m.author)}</b>}
         <small className={cx(small, "flex-none", mine && "ml-auto")} title={new Date(m.at).toLocaleString()}>{time}{root && (m as Thread).editedAt ? " · edited" : ""}</small>
         {mine && (answered
-          ? <span className="tick text-text text-xs leading-none" role="img" aria-label="Answered" data-answered>✓</span>
-          : busy && end ? <span className="tick text-text2 text-xs leading-none" role="img" aria-label="The agent is on it">…</span> : null)}
+          ? <span className="tick text-fg text-xs leading-none" role="img" aria-label="Answered" data-answered>✓</span>
+          : busy && end ? <span className="tick text-fg-2 text-xs leading-none" role="img" aria-label="The agent is on it">…</span> : null)}
         {own && !isEditing && (
           <ButtonMenu label="More for this message" placement="bottom end" items={[
             { id: "edit", label: "Edit", data: { edit: key }, run: () => { setText(m.body); c.setEditing(key); } },
@@ -335,9 +335,9 @@ function ChatMsg({ c, t, m, end, fresh, app }: { c: Collab; t: Thread; m: Thread
           </ButtonMenu>
         )}
       </div>
-      {to && <Button className="quote self-stretch text-left border-0 border-l-2 border-text3 bg-transparent pl-1.5 py-0 text-xs text-text2 min-w-0" data-chat-quote={to.id}
+      {to && <Button className="quote self-stretch text-left border-0 border-l-2 border-fg-3 bg-transparent pl-1.5 py-0 text-xs text-fg-2 min-w-0" data-chat-quote={to.id}
         onPress={() => goTo(document.getElementById("chat-list"), to.id)}>
-        <b className="font-medium text-text">{who(c, to.author)}</b> {spoken(to.body, to.voice).replace(/\s+/g, " ").slice(0, 90) || "Voice note"}
+        <b className="font-medium text-fg">{who(c, to.author)}</b> {spoken(to.body, to.voice).replace(/\s+/g, " ").slice(0, 90) || "Voice note"}
       </Button>}
       {isEditing ? <>
         <MentionBox c={c} className={cx(textarea, "min-h-[4.5em]")} id="edit-body" rows={3} autoFocus value={text}
@@ -400,7 +400,7 @@ function ChatBox({ c }: { c: Collab }) {
   const voice = rec.state !== "idle" || !!rec.error;
   const who = answering ? agentName(answering.replies[answering.replies.length - 1].author) : "";
   return (
-    <div ref={ref} id="chat-box" className="flex-none border-t border-line px-2.5 py-2 flex flex-col gap-1.5">
+    <div ref={ref} id="chat-box" className="flex-none border-t border-edge px-2.5 py-2 flex flex-col gap-1.5">
       {c.canVoice() && <TakeBar rec={rec} />}
       <MentionBox c={c} above className={cx(textarea, "min-h-ctl")} id="chat-body" rows={voice ? 1 : 2}
         placeholder={voice ? "Add a line (optional)…" : answering ? `Message the project, or answer ${who}…` : asks ? "Message the project, or ask the agent…" : "Message the project… Type @ to name someone."}
@@ -572,7 +572,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
   const withAgent = agentOk && (agentAsked(t.id) || t.replies.some((r) => r.author.startsWith("agent:")));
   return (
     <div data-open-thread={t.id}
-      className={cx(card, "thread in-place open gap-1.5 shadow-pop shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]", t.resolved && "resolved opacity-70", fresh.length > 0 && "unread")}>
+      className={cx(card, "thread in-place open gap-1.5 !bg-float shadow-pop shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]", t.resolved && "resolved opacity-70", fresh.length > 0 && "unread")}>
       <div className={cx("where flex items-center gap-1.5", small)}>
         <span className="flex-1 min-w-0 [overflow-wrap:normal]">{placeOf(c, t)}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
         {/* Previous and Next (Leo 2026-10-29), as small arrows in this line (2026-11-28: a row of their own took room); only with more than one. */}
@@ -604,7 +604,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
           only in its line below, with Stop. */}
       {(fresh.length > 0 || c.mentionsMe(t)) && <div className="tags flex flex-wrap gap-1 pl-[22px] -mt-0.5">
         {fresh.length > 0 && <span className={cx(tag, "new-tag bg-accent text-white")}>New</span>}
-        {c.mentionsMe(t) && <span className={cx(tag, "mention-tag bg-ctl text-text")}>Mentions You</span>}
+        {c.mentionsMe(t) && <span className={cx(tag, "mention-tag bg-fill-3 text-fg")}>Mentions You</span>}
       </div>}
       <Message c={c} t={t} m={t} kind="c" open />
       {t.replies.map((r) => <Message key={r.id} c={c} t={t} m={r} kind="r" open />)}
@@ -816,10 +816,10 @@ function UndoList() {
       data-info={kind === "now" ? `${name}: where the project is now` : kind === "redo" ? `Click to redo up to “${name}”: ${n === 1 ? "1 step" : `${n} steps`}`
         : kind === "start" ? `Click to undo all ${n === 1 ? "1 step" : `${n} steps`} made in this tab` : `Click to go back to just after “${name}”: undoes ${n === 1 ? "1 step" : `${n} steps`}`}
       className={cx("undo-step w-full flex items-baseline gap-2 px-[9px] py-[5px] border-0 rounded-2 text-left text-base cursor-default",
-        kind === "redo" ? "redo bg-transparent text-text3" : kind === "start" ? "bg-transparent text-text2 text-sm" : "bg-panel text-text",
+        kind === "redo" ? "redo bg-transparent text-fg-3" : kind === "start" ? "bg-transparent text-fg-2 text-sm" : "bg-fill-2 text-fg",
         kind === "now" && "now shadow-[inset_2px_0_0_var(--color-accent)]")}>
       <span className="flex-1 [overflow-wrap:anywhere]">{name}</span>
-      <span className={cx("text-xs flex-none", kind === "redo" ? "text-text3" : "text-text2")}>{clock(at)}</span>
+      <span className={cx("text-xs flex-none", kind === "redo" ? "text-fg-3" : "text-fg-2")}>{clock(at)}</span>
     </Button>
   );
   return (
@@ -828,7 +828,7 @@ function UndoList() {
         {[...redo].reverse().map((s, i) => row(s.id, s.name, s.at, "redo", redo.length - i))}
         {/* "Now": where the song is; what's above it, Redo can put back. */}
         <div className="relative h-px bg-accent my-1 flex-none" aria-hidden>
-          <span className="absolute right-0 -top-[7px] px-1 bg-side text-micro text-accent leading-[14px]">Now</span>
+          <span className="absolute right-0 -top-[7px] px-1 bg-fill-1-solid text-micro text-accent leading-[14px]">Now</span>
         </div>
         {[...back].reverse().map((s, i) => row(s.id, s.name, s.at, i === 0 ? "now" : "back", i))}
         {row(null, "Opened in this tab", undo.since, "start", back.length)}
@@ -844,7 +844,7 @@ function Versions({ c }: { c: Collab }) {
   const list = c.versions.filter((v) => !c.namedOnly || v.kind === "named");
   return (
     <>
-      <Checkbox className="check px-3 pb-1.5 text-text2 text-sm" data-named="" isSelected={c.namedOnly} onChange={(on) => c.setNamedOnly(on)}>
+      <Checkbox className="check px-3 pb-1.5 text-fg-2 text-sm" data-named="" isSelected={c.namedOnly} onChange={(on) => c.setNamedOnly(on)}>
         Named versions only
       </Checkbox>
       <div className={panelBody}>
@@ -853,7 +853,7 @@ function Versions({ c }: { c: Collab }) {
             <div className="vt">{v.kind === "named" ? <b className="font-medium">{v.name ?? ""}</b> : v.kind === "restore" ? <b className="font-medium">{v.name ?? "Restored"}</b> : <span>{whenAt(v.at)}</span>}</div>
             {/* Who and when only (Leo 2026-10-27): an edit count says little. */}
             <small className={small}>{v.kind === "auto" ? "" : `${whenAt(v.at)} · `}{v.waiting === "local" ? "Only on this computer" : v.waiting ? "Waiting to upload" : v.authors.length ? v.authors.join(", ") : v.summary.split(":")[0]}</small>
-            {v.note && <p className="my-0.5 text-text2">{v.note}</p>}
+            {v.note && <p className="my-0.5 text-fg-2">{v.note}</p>}
             {/* Saved here with no network (../../outbox.ts): Preview and Restore once it's up. */}
             {!v.waiting && <div className="acts flex gap-1.5 justify-end">
               {/* The listen view plays the mix the Togeda app made of it (B4). */}
@@ -923,7 +923,7 @@ export function Pins() {
               // A range: a band on the ruler.
               end !== null && <span key={`${t.id}.span`} className="pin-span absolute top-[23px] h-3 opacity-35 rounded-1" style={{ left: x, width: Math.max(1, end * v.pxPerTick - x), background: color }} />,
               <Tip key={t.id} text={`${c.nameOf(t.author)}: ${spoken(t.body, t.voice).slice(0, 80)}`}><Button data-thread={t.id} aria-label={`Comment ${n} by ${c.nameOf(t.author)}`} onPress={() => c.openPin(t.id)}
-                className={cx("pin absolute top-5 -translate-x-1/2 pointer-events-auto min-w-[18px] h-ctl-xs px-1 border-0 rounded-[9px_9px_9px_2px] text-ink text-micro font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
+                className={cx("pin absolute top-5 -translate-x-1/2 pointer-events-auto min-w-[18px] h-ctl-xs px-1 border-0 rounded-[9px_9px_9px_2px] text-page text-micro font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
                   c.openThread === t.id && "on outline-2 outline-solid outline-white")}
                 style={{ left: x, background: color }}>{n}{t.anchor.piece?.k === "spot" && <span aria-hidden data-pin-spot className="inline-block ml-0.5 w-[7px] h-[5px] border border-current rounded-[1px] align-[0px]" />}</Button></Tip>,
             ];
@@ -944,7 +944,7 @@ export function Pins() {
                 end !== null && <span key={`${t.id}.line`} className="pin-line absolute h-0.5 opacity-80" style={{ left: x, top: y + 8, width: Math.max(1, end * v.pxPerTick - x), background: color }} />,
                 <Tip key={t.id} text={`${who}: ${spoken(t.body, t.voice).slice(0, 80)}`}><Button data-thread={t.id} data-lane-pin aria-label={`Comment ${n} by ${who}`} onPress={() => c.openPin(t.id)}
                   data-info={`${who}'s ${t.agent ? "edit" : "comment"}: click to open it here`}
-                  className={cx("pin absolute -translate-x-1/2 pointer-events-auto size-[18px] p-0 border-0 rounded-full text-ink text-micro font-medium leading-[18px] text-center shadow-[0_1px_3px_rgba(0,0,0,0.6)]",
+                  className={cx("pin absolute -translate-x-1/2 pointer-events-auto size-[18px] p-0 border-0 rounded-full text-page text-micro font-medium leading-[18px] text-center shadow-[0_1px_3px_rgba(0,0,0,0.6)]",
                     c.openThread === t.id && c.openIn === "pin" && "on outline-2 outline-solid outline-white")}
                   style={{ left: x, top: y, background: color }}>{who.charAt(0).toUpperCase()}</Button></Tip>,
               ];
@@ -958,7 +958,7 @@ export function Pins() {
         </div>
       </div>
       {c.commentMode && (
-        <div id="comment-hint" className="absolute left-1/2 top-12 -translate-x-1/2 flex items-center gap-2.5 bg-panel/95 text-text pl-3 pr-1.5 py-1.5 rounded-2 text-sm shadow-pop pointer-events-none whitespace-nowrap">
+        <div id="comment-hint" className="absolute left-1/2 top-12 -translate-x-1/2 flex items-center gap-2.5 bg-float/95 text-fg pl-3 pr-1.5 py-1.5 rounded-2 text-sm shadow-pop pointer-events-none whitespace-nowrap">
           <span>Click a clip or a spot on the timeline, or drag across a range. Esc cancels.</span>
           <Push small data-song-comment className="pointer-events-auto" onPress={() => c.startSongComment()}>Comment on Whole Project</Push>
         </div>
@@ -1005,7 +1005,7 @@ function EditGroup({ c, edits, pins, comment }: { c: Collab; edits: AgentEdit[];
     <div className="agent-edits flex flex-col gap-1" data-agent-edits={edits.map((e) => e.id).join(" ")}>
       <div className="indent flex flex-col gap-1 pl-[26px]">
       <ul className="m-0 p-0 list-none flex flex-col gap-0.5 [overflow-wrap:anywhere]">
-        {(all ? rows : rows.slice(0, MAX)).map((r) => <li key={r} className="pl-2 relative before:content-[''] before:absolute before:left-0 before:top-[0.6em] before:size-[3px] before:rounded-full before:bg-text2">{r}</li>)}
+        {(all ? rows : rows.slice(0, MAX)).map((r) => <li key={r} className="pl-2 relative before:content-[''] before:absolute before:left-0 before:top-[0.6em] before:size-[3px] before:rounded-full before:bg-fg-2">{r}</li>)}
       </ul>
       {rows.length > MAX && <Button className={cx(linkBtn, "self-start")} data-agent-more onPress={() => setAll(!all)}>{all ? "Show Fewer" : `Show ${rows.length - MAX} More`}</Button>}
       {pins.length > 0 && <div className="flex flex-wrap gap-x-2 gap-y-0.5">
@@ -1045,7 +1045,7 @@ function PinCard({ c, t, n, at }: { c: Collab; t: Thread; n: number; at: { x: nu
   const H = (ref.current?.parentElement?.parentElement?.clientHeight ?? view.height - RULER_H), max = Math.max(120, H - 8);
   const top = Math.max(view.scrollY + 4, Math.min(at.y, view.scrollY + H - 4 - Math.min(h, max)));
   return (
-    <div ref={ref} id="pin-card" className="absolute w-[300px] overflow-auto pointer-events-auto rounded-2 shadow-pop" style={{ left, top, maxHeight: max, visibility: h ? undefined : "hidden" }}
+    <div ref={ref} id="pin-card" className="absolute w-[300px] overflow-auto pointer-events-auto rounded-2 bg-float shadow-pop" style={{ left, top, maxHeight: max, visibility: h ? undefined : "hidden" }}
       onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); c.closePin(); } }}>
       <ThreadCard c={c} t={t} n={n} />
     </div>
@@ -1102,7 +1102,7 @@ function AgentActions({ edits, steps, n, comment }: { edits: AgentEdit[]; steps:
     {hasSteps && <div className="agent-steps indent flex flex-col items-start gap-0.5 pl-[26px]">
       <Button className={linkBtn} data-agent-steps={key} aria-expanded={showSteps} onPress={() => setShowSteps(!showSteps)}
         data-info="The commands the agent ran">{showSteps ? "Hide Steps" : n > 1 ? `Show ${n} Steps` : "Show Step"}</Button>
-      {showSteps && <ol className={cx("m-0 p-0 list-none text-text2 [overflow-wrap:anywhere]", small)}>{steps.map((x, i) => <li key={i}>{x}</li>)}</ol>}
+      {showSteps && <ol className={cx("m-0 p-0 list-none text-fg-2 [overflow-wrap:anywhere]", small)}>{steps.map((x, i) => <li key={i}>{x}</li>)}</ol>}
     </div>}
     <div className="acts indent flex flex-wrap items-center gap-1.5 pl-[26px]">
       {offered.length ? <Push small data-agent-open={key} onPress={open}>Open</Push> : <>

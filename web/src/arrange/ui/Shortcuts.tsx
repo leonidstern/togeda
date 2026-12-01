@@ -62,7 +62,7 @@ const SETS = [
 // Columns by length so none runs far past the others: Transport with Tracks
 // (a little wider for the longest keys), Edit, View. Mouse runs across the bottom.
 const COLUMNS = [["Transport", "Tracks"], ["Edit"], ["View"]] as const;
-const h3 = cx(sheetH3, "text-text pb-1 mb-2 border-b border-line");
+const h3 = cx(sheetH3, "text-fg pb-1 mb-2 border-b border-edge");
 // Inter draws ⌃ as a small caret ("^"); the system face draws the real key.
 const glyphs = (k: string) => k.split(/(⌃)/).map((p, i) => p === "⌃" ? <span key={i} className="font-[system-ui]">⌃</span> : p);
 
@@ -73,9 +73,9 @@ export function Shortcuts() {
   // ("⌘F or F"), never inside one.
   const row = (label: string, keys: string | string[], left = false) => (
     <Fragment key={label}>
-      <span className="text-text">{label}</span>
-      <Keyboard className={left ? "font-sans text-text2" : "font-sans text-text2 text-right whitespace-nowrap"}>
-        {typeof keys === "string" ? glyphs(keys) : keys.map((k, i) => <Fragment key={k}>{i > 0 && <span className="text-text3"> or </span>}{glyphs(k)}</Fragment>)}
+      <span className="text-fg">{label}</span>
+      <Keyboard className={left ? "font-sans text-fg-2" : "font-sans text-fg-2 text-right whitespace-nowrap"}>
+        {typeof keys === "string" ? glyphs(keys) : keys.map((k, i) => <Fragment key={k}>{i > 0 && <span className="text-fg-3"> or </span>}{glyphs(k)}</Fragment>)}
       </Keyboard>
     </Fragment>
   );
@@ -100,7 +100,7 @@ export function Shortcuts() {
       {/* The key set follows the account to any browser (../keySet.ts). Its
           note sits on its own line so the switch never moves. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1.5 px-5 text-sm">
-        <span className="text-text2">Key set</span>
+        <span className="text-fg-2">Key set</span>
         <Seg role="group" aria-label="Key set">
           {SETS.map((k) => (
             <Button key={k.id} data-keys={k.id} aria-pressed={keySet() === k.id} className={cx(segItem, keySet() === k.id && segOn)}
@@ -108,7 +108,7 @@ export function Shortcuts() {
           ))}
         </Seg>
       </div>
-      <p className="m-0 mb-4 px-5 text-sm text-text2">{glyphs(SETS.find((k) => k.id === keySet())!.note)}</p>
+      <p className="m-0 mb-4 px-5 text-sm text-fg-2">{glyphs(SETS.find((k) => k.id === keySet())!.note)}</p>
       <div ref={list} onScroll={check} className={cx("min-h-0 overflow-auto px-5 text-sm", more && "[mask-image:linear-gradient(to_bottom,black_calc(100%_-_24px),transparent)]")}>
         <div className="grid grid-cols-[1.3fr_1fr_1fr] max-[900px]:grid-cols-2 gap-x-8 gap-y-5">
           {COLUMNS.map((col) => <div key={col[0]} className="flex flex-col gap-5">{col.map(group)}</div>)}
@@ -118,8 +118,8 @@ export function Shortcuts() {
           </section>
         </div>
       </div>
-      <div className={cx("flex items-center justify-end gap-3 mt-3 pt-3 px-5", more && "border-t border-line")}>
-        {more && <span className="flex-1 text-sm text-text2">Scroll for more shortcuts and the mouse gestures</span>}
+      <div className={cx("flex items-center justify-end gap-3 mt-3 pt-3 px-5", more && "border-t border-edge")}>
+        {more && <span className="flex-1 text-sm text-fg-2">Scroll for more shortcuts and the mouse gestures</span>}
         <Push primary onPress={() => act.setShortcuts(false)}>Done</Push>
       </div>
     </Sheet>
