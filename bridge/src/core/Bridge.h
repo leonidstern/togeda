@@ -33,6 +33,7 @@
 #include "PictureRead.h"
 #include "ShareVideo.h"
 #include "AppState.h"
+#include "DocStore.h"
 #include "SignIn.h"
 #include "SongFolders.h"
 #include "Uploads.h"
@@ -296,6 +297,7 @@ private:
     std::unique_ptr<SongFolders> songs_;
     std::unique_ptr<AppState> state_;  // AppState.h: the window's connections only
     std::unique_ptr<SignIn> signIn_;   // SignIn.h: made with state_
+    std::unique_ptr<DocStore> docs_;   // DocStore.h: projects' working copies for the native editor
     std::unique_ptr<SongWorker> signInWork_;  // its HTTP calls, off the main thread; after signIn_, so it ends first
     bool handleAppState(const SessionPtr& sp, const std::string& t, const nlohmann::json& msg);
     // The window's media made here (MediaStore.h): its own connection, let in with mediaKey_ (given only to the

@@ -338,6 +338,7 @@ Bridge::Bridge(BridgeOptions options, Platform platform)
     if (!options_.songsDir.empty() && !options_.appOrigin.empty()) {
         songs_ = std::make_unique<SongFolders>(options_.songsDir, options_.dataDir / "song-folders.json");
         state_ = std::make_unique<AppState>(options_.dataDir / "app-state.json", platform_.secrets);
+        docs_ = std::make_unique<DocStore>(options_.dataDir / "Docs");
         if (platform_.trash) songs_->trash = platform_.trash;  // the system's Trash (else <root>/.Trash)
         media_ = std::make_unique<MediaStore>(options_.dataDir / "Media");
         // A project's sound in its Audio Files: asked on the main thread (SongFolders is the main thread's).
@@ -834,6 +835,7 @@ void Bridge::onOpen(Connection::Ptr c) {
                    if (songs_) can.push_back("songAdopt");    // imports copied into Audio Files from the disk (rec 17)
                    if (media_) can.push_back("media");        // the window's media made here, no WebAssembly (MediaStore.h)
                    if (songs_) can.push_back("songAssemble"); // the .togeda written here from its parts (rec 21)
+                   if (docs_) can.push_back("docHandover");   // ... and its doc handed to Docs/ with the page's kv (DocStore.h)
                    if (mic_ && native_) can.push_back("nativeMic");  // the microphone recorded in Native (rec 18)
                    return can;
                }()}});
@@ -2244,11 +2246,21 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         std::string error;
         SongFolders::Assembly a;
         if (!songs_->startAssemble(project, str(msg, "name", 500), flag(msg, "comments"), plugins, a, error)) return fail("song-folder", error);
+        // The working copy for the native editor (DocStore.h): the same snapshots, with the page's peers and acks.
+        // Only from a page that sends its kv; a native editor that holds the doc's lock is left alone.
+        const std::string kv = msg.contains("kv") && msg["kv"].is_string() ? msg["kv"].get<std::string>() : "";
+        const std::string commentsKv = msg.contains("commentsKv") && msg["commentsKv"].is_string() ? msg["commentsKv"].get<std::string>() : "";
         // Zipped on the songs' worker, put in place back here; the answer when it's done.
-        songJob(s.conn->id, [this, a, req] {
+        songJob(s.conn->id, [this, a, req, kv, commentsKv] {
             std::string err;
+            const std::string song = kv.empty() ? "" : readFile(a.parts / "song.loro");
+            const std::string comments = kv.empty() || !a.comments ? "" : readFile(a.parts / "comments.loro");
             const bool built = SongFolders::buildAssembly(a, err);
-            return std::function<json()>([this, a, req, built, err]() mutable {
+            return std::function<json()>([this, a, req, built, err, kv, commentsKv, song, comments]() mutable {
+                if (built && docs_ && !song.empty()) {
+                    docs_->replace(DocStore::docName(a.project, false), {song, {}, kv});
+                    if (!comments.empty()) docs_->replace(DocStore::docName(a.project, true), {comments, {}, commentsKv.empty() ? "{}" : commentsKv});
+                }
                 const auto failed = [&](const char* code) { return json{{"t", "error"}, {"code", code}, {"for", "songAssemble"}, {"message", err}, {"req", req}}; };
                 std::error_code ec;
                 if (!built) return failed("song-folder");

@@ -911,9 +911,12 @@ export class BridgeClient {
     if (m.t !== "songNeed") throw new Error(`${BRIDGE_START} sent something else.`);
     return m.need;
   }
-  /** The parts sent (songWrite kind "part"): the app writes the song file from them and the settings it holds. */
-  async songAssemble(project: string, name: string, comments: boolean, plugins: string[]): Promise<void> {
-    const m = await this.request({ t: "songAssemble", project, name, comments, plugins }, 60_000);
+  /**
+   * The parts sent (songWrite kind "part"): the app writes the song file from them and the settings it holds. With `kv`
+   * (an app that can "docHandover") it also keeps the doc as its working copy for the native editor (DocStore.h).
+   */
+  async songAssemble(project: string, name: string, comments: boolean, plugins: string[], kv?: { kv: string; commentsKv?: string }): Promise<void> {
+    const m = await this.request({ t: "songAssemble", project, name, comments, plugins, ...kv }, 60_000);
     if (m.t !== "songWritten" || !m.done) throw new Error(`${BRIDGE_START} sent something else.`);
   }
   async songWrite(piece: { project: string; kind: "song" | "audio" | "part"; hash?: string; name?: string; offset: number; size: number; data: string }): Promise<{ done: boolean; skipped: boolean }> {

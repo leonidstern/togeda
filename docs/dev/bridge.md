@@ -143,7 +143,8 @@ that arrives once a page runs waits for the bar's Restart (`webReady`).
   makes the PKCE verifier, opens Supabase's authorize in the person's browser, studio.togeda.app/signed-in
   hands the code back as `togeda-bridge://auth`, and the app trades it: core/SignIn.h; the app is the session's
   only holder and refreshes it on `sessionRefresh`, kept in the Keychain, mac/Keychain.mm, the rest of the app's
-  state in app-state.json, core/AppState.h), links to other
+  state in app-state.json, core/AppState.h; each project's docs handed over as working copies in Docs/,
+  core/DocStore.h, docs/dev/doc-store.md), links to other
   sites in the browser, the update bar's Restart (Sparkle's install), and the
   page's flush before the window closes or the app quits. Shared links use
   `WEB_ORIGIN` (studio.togeda.app), never the local address.

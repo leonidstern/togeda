@@ -1,0 +1,51 @@
+# Doc store: projects' working copies on disk
+
+The Mac app keeps each project's Loro docs as plain files, so the native editor (editor/, Rust) can open a project
+without the web window. Today the web window still keeps its own working copy in IndexedDB
+(`web/src/sync/client.ts`) and hands it to the app every time it writes the project's folder copy (`songAssemble`
+with `kv`, when the app can `docHandover`). Code: `bridge/src/core/DocStore.h`, test `bridge/tests/doc-store-test.cpp`.
+
+## Layout
+
+```
+<data>/Docs/<project>/               the project's doc
+<data>/Docs/<project>-comments/      its comments doc
+  snap.loro                          a Loro snapshot (doc.export({mode: "snapshot"})); may be missing
+  log/000000000012.upd               Loro update bytes written after the snapshot, one per file
+  log/000000000012.acked.upd         the same once the relay acked it (renamed, never rewritten)
+  log/last                           the highest seq ever written, as text: seqs never go back after a compaction
+  kv.json                            the sync client's kv, see below
+  lock                               the writer's pid, as text, while one holds it
+```
+
+`<data>` is the app's data folder (`~/Library/Application Support/DAW Bridge` on a Mac, `DAW_BRIDGE_DATA` when set). A project id is letters,
+digits, `-` and `_` only; anything else has no folder.
+
+- **Seqs** are 12 digits, zero-padded, so a plain name sort is the order. Open a doc with `snap.loro`, then every
+  `.upd` in seq order (`doc.importBatch`).
+- **Acked** means the relay has the update. Unacked ones are what still has to be sent.
+- **Compaction** writes a new `snap.loro` whole first, then deletes the log files it covers. A crash in between
+  leaves updates the snapshot already holds, which Loro imports again without harm.
+- **A hand-over** (the window's copy) replaces the doc at once: the new log is written into `log.new` and swapped in.
+
+## kv.json
+
+One JSON object, the same keys as the IndexedDB `kv` store minus the snapshot:
+
+| key | value |
+| --- | --- |
+| `peers` | the Loro peer ids this computer writes with (strings) |
+| `retired` | peers no longer used here |
+| `adopted` | peers taken over from another tab or computer |
+| `meta:<peer>` | `{"ackedOwn": n}`: how many of that peer's own ops the relay has acked |
+
+Unsent edits are a peer's ops past its `ackedOwn` (the snapshot holds them all; the log only what came after it).
+
+## One writer at a time
+
+The process whose pid is in `lock` writes; everyone else only reads. A lock whose process is gone is taken over.
+
+- The app takes the lock for each of its own writes and lets it go right after.
+- A native editor takes it when it opens the project (write its pid to `lock` if the file is missing or its pid is
+  dead), writes the files itself while the project is open, and deletes `lock` when it closes. While it holds the
+  lock, the app's hand-overs fail and the editor's copy wins.
