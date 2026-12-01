@@ -16,6 +16,7 @@ use togeda_sync::outbox::{Outbox, Sent};
 use togeda_sync::{Credentials, Error, TokenSource};
 
 const P: &str = "11111111-1111-4111-8111-111111111111";
+const R: &str = "22222222-2222-4222-8222-222222222222";
 const HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 #[derive(Default)]
@@ -110,6 +111,21 @@ async fn handle(State(s): State<Arc<S>>, req: Request) -> Response {
             "state": "ready", "holder": null, "holderName": null, "format": "flac", "rate": 48000, "channels": 2,
             "frames": 96000, "error": null, "quick": null, "size": 1234 } } })),
         (Method::POST, "/v1/blobs/tokens") => ok(json!({ "expires": 1_700_003_600u64, "tokens": { HASH: "dl" } })),
+        // services/api reviews.rs `list`: what people who can comment get (no emails or links).
+        (Method::GET, p) if p == format!("/v1/projects/{P}/reviews") => ok(json!({ "reviews": [{
+            "id": R, "n": 2, "label": "", "version": null, "mix": "ab", "picture": null, "info": null, "start": 0.0, "duration": 61.5,
+            "times": "bars", "cover": false, "expires": 1.8e9, "at": 1.7e9, "by": "Anna",
+            "reviewers": [{ "id": "rv1", "name": "Ben", "off": false, "opens": 3, "lastOpen": 1.7e9, "album": null }],
+            "comments": [
+                { "id": "c1", "parent": null, "reviewer": "rv1", "author": null, "at": 12.5, "until": null, "body": "Too loud here",
+                  "internal": false, "voice": null, "spot": { "k": "spot", "x": 0.5, "y": 0.25, "w": 0.0, "h": 0.0 }, "done": false,
+                  "doneBy": null, "likes": 0, "likedBy": [], "created": 1.7e9 },
+                { "id": "c2", "parent": "c1", "reviewer": null, "author": "Anna", "at": null, "until": null, "body": "Lowered it",
+                  "internal": false, "voice": null, "spot": null, "done": true, "doneBy": "Anna", "likes": 0, "likedBy": [], "created": 1.7e9 }] }] })),
+        (Method::POST, p) if p == format!("/v1/projects/{P}/reviews/{R}/comments") => {
+            if body["parent"] != "c1" || body["body"].as_str().unwrap_or("").is_empty() { return err(400, "bad reply"); }
+            ok(json!({ "id": "c3" }))
+        }
         _ => err(404, "no such route"),
     }
 }
@@ -311,4 +327,25 @@ async fn the_outbox_keeps_calls_until_the_server_is_back() {
     // The ids made here went up, so a retry is the same version.
     let log = s.log.lock().unwrap();
     assert!(log.iter().any(|(_, _, b)| b["body"]["id"] == "id-A"));
+}
+
+#[tokio::test]
+async fn reviews_come_back_with_their_comments_and_a_reply_goes_to_the_reviewer() {
+    let (url, s) = serve().await;
+    let api = api(&url);
+    let reviews = api.reviews(P).await.unwrap();
+    assert_eq!(reviews.len(), 1);
+    let r = &reviews[0];
+    assert_eq!((r.id.as_str(), r.n, r.label.as_deref(), r.version.as_deref()), (R, 2, Some(""), None));
+    assert_eq!((r.reviewers[0].id.as_str(), r.reviewers[0].name.as_str()), ("rv1", "Ben"));
+    let c = &r.comments[0];
+    assert_eq!((c.reviewer.as_deref(), c.at, c.body.as_str(), c.done), (Some("rv1"), Some(12.5), "Too loud here", false));
+    assert_eq!(c.spot.as_ref().unwrap()["x"], 0.5);
+    assert_eq!((r.comments[1].parent.as_deref(), r.comments[1].author.as_deref(), r.comments[1].done), (Some("c1"), Some("Anna"), true));
+    assert_eq!(api.reply_to_review(P, R, "c1", "Lowered it").await.unwrap(), "c3");
+    let log = s.log.lock().unwrap();
+    let post = log.iter().find(|(m, ..)| m == "POST").unwrap();
+    assert_eq!(post.1, format!("/v1/projects/{P}/reviews/{R}/comments"));
+    assert_eq!((post.2["body"]["parent"].as_str(), post.2["body"]["body"].as_str()), (Some("c1"), Some("Lowered it")));
+    assert_eq!(post.2["h"]["x-daw"], "6");
 }
