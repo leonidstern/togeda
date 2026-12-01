@@ -320,7 +320,7 @@ fn midi(o: &mut Open, a: &Args) -> Result<Out> {
     let ticks = bars * sg.tempo.as_ref().unwrap().ticks_per_bar_at(at);
     drop(sg);
     let name = a.str("name");
-    let Some(id) = o.ed.add_midi_clip(&tr.id, at, ticks, Some(name.as_deref().unwrap_or("MIDI")), &[], None, false) else { bail!("{} is protected", tr.name) };
+    let Some(id) = o.ed.add_midi_clip(&tr.id, at, ticks, Some(name.as_deref().unwrap_or("MIDI")), &[], None, true) else { bail!("{} is protected", tr.name) };
     put_notes(o, &id, &notes, &[], false)?;
     if let Some(l) = a.str("loop") {
         let beats = num_of(&l, "loop")?;

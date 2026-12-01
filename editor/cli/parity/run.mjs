@@ -38,13 +38,13 @@ const run = (who, args) => {
 
 // ---------- normalizing ----------
 // Ids (clips, tree ids, the project's uuid) and times differ run to run: each becomes <idN> by first appearance.
-const ID = /#([A-Za-z0-9_-]{16})(?![A-Za-z0-9_-])|"(?:id|clip)":\s*"([A-Za-z0-9_-]{16})"|\b(\d+@\d+)\b|\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/g;
+const ID = /#([A-Za-z0-9_-]{16})(?![A-Za-z0-9_-])|"(?:id|clip)":\s*"([A-Za-z0-9_-]{16})"|\b(\d+@\d+)\b|\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b|--(?:remove|ids) ([A-Za-z0-9_-]{16})(?![A-Za-z0-9_-])/g;
 function norm(text, dirs) {
   const ids = new Map();
   let t = text;
   for (const d of dirs) t = t.split(d).join("<DIR>");
-  t = t.replace(ID, (m, a, b, c, d) => {
-    const id = a ?? b ?? c ?? d;
+  t = t.replace(ID, (m, a, b, c, d, e) => {
+    const id = a ?? b ?? c ?? d ?? e;
     if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`);
     return m.replace(id, ids.get(id));
   });
