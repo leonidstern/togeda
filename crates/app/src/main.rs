@@ -817,7 +817,73 @@ impl Timeline {
             d.moved |= (x - d.start.0).abs() > 3.0 || (y - d.start.1).abs() > 3.0;
         }
     }
+    /// The info bar's words for the pointer at (x, y) in the canvas: the drag in progress, else what is under it,
+    /// and where it is on the timeline.
+    fn hover(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        use gpui_timeline::info;
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        if let Some(d) = self.drag.as_ref().filter(|d| d.moved && !matches!(d.hit.zone, Zone::Body)) {
+            let p = edit::plan(&self.data.project, &self.spec(d));
+            info::drag(cx, &info::drag_words(&song, &p, d.ids.len(), d.copy && matches!(p, Plan::Move { .. })));
+            return;
+        }
+        let over = self.over_at(x, y, &song, cx);
+        info::canvas(cx, &info::words(&over, &song, true));
+        let pointer = (x >= self.view.lanes_x() && y >= 0.0).then(|| {
+            let beat = self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb;
+            let beat = edit::snap(beat.max(0.0), edit::grid_step(self.view.ppb));
+            song.tempo.as_ref().map(|m| format!("Pointer {}", gpui_timeline::timefmt::pos(m, beat * project::PPQ))).unwrap_or_default()
+        });
+        info::pointer(cx, &pointer.unwrap_or_default());
+    }
+    fn over_at(&self, x: f32, y: f32, song: &project::Song, cx: &mut Context<Self>) -> gpui_timeline::info::Over {
+        use gpui_timeline::info::Over;
+        if let Some((scene, row)) = self.launch_at(x, y, cx) {
+            let name = song.session.scenes.iter().position(|s| s.id == scene).map(|i| {
+                let s = &song.session.scenes[i];
+                if s.name.is_empty() { (i + 1).to_string() } else { s.name.clone() }
+            }).unwrap_or_default();
+            return Over::Said(match row {
+                None => format!("Scene {name}: click to launch it · drag onto the timeline to put its clips there"),
+                Some(r) => {
+                    let t = &self.data.project.tracks[r];
+                    match song.session.slots.get(&format!("{}/{scene}", t.id)).and_then(|id| song.session.clips.iter().find(|c| &c.id == id)) {
+                        Some(c) => format!("Clip “{}” in scene {name}: click to launch it · drag onto the timeline to put it there", c.name),
+                        None => format!("Empty slot on {}: click to stop the track's launched clip", t.name),
+                    }
+                }
+            });
+        }
+        if y < RULER_H {
+            if x < self.view.lanes_x() { return Over::Nothing; }
+            return Over::Ruler { tick: (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0) * project::PPQ };
+        }
+        let row = ((y - RULER_H + self.view.y_px) / TRACK_H).floor();
+        let Some(t) = (row >= 0.0).then(|| self.data.project.tracks.get(row as usize)).flatten() else { return Over::Nothing };
+        if x < HEADER_W {
+            let top = RULER_H + row * TRACK_H - self.view.y_px;
+            let (vol, pan) = draw::header_knobs(0.0, top);
+            let inside = |r: (f32, f32, f32, f32)| x >= r.0 && x < r.0 + r.2 + 40.0 && y >= r.1 && y < r.1 + r.3;
+            let knob = if inside(pan) { Some(true) } else if inside(vol) { Some(false) } else { None };
+            return Over::Header { name: t.name.clone(), knob };
+        }
+        let (ax, ay) = (x - self.view.lanes_x(), y - RULER_H);
+        let clip = edit::hit(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, self.view.ppb, TRACK_H);
+        let clip_over = |h: &Hit| {
+            let c = &self.data.project.tracks[h.track].clips[h.clip];
+            let sc = song.clips.iter().find(|x| x.id == h.id);
+            let (s, e) = sc.map_or((c.start_beats * project::PPQ, (c.start_beats + c.len_beats) * project::PPQ), |x| (x.span.s, x.end_tick));
+            Over::Clip { name: c.name.clone(), s, e, zone: h.zone, midi: t.midi }
+        };
+        if let Some(h) = clip.as_ref().filter(|h| h.zone != Zone::Body) { return clip_over(h); }
+        let (ox, oy, _, _) = self.area.get();
+        let env = lanes::Env { tl: &self.data.project, song, geo: lanes::Geo::new(self.view.x_beats, self.view.y_px, self.view.ppb, TRACK_H), header_w: self.view.lanes_x(), ruler_h: RULER_H, origin: (ox, oy) };
+        if let Some(w) = self.lanes.read(cx).words(&env, x, y) { return Over::Said(w); }
+        match clip { Some(h) => clip_over(&h), None => Over::Lane }
+    }
     fn mouse_up(&mut self, cx: &mut Context<Self>) {
+        gpui_timeline::info::drag(cx, "");
         let Some(d) = self.drag.take() else { return };
         if !d.moved || matches!(d.hit.zone, Zone::Body) || self.doc.is_none() {
             return;
@@ -909,6 +975,7 @@ impl Render for Timeline {
 
         let live = self.live();
         let status = self.shared.status.lock().unwrap().clone();
+        gpui_timeline::info::audio(cx, if live.is_some() { "Audio ready" } else if status.starts_with("Connecting") { "Starting audio…" } else { "No audio" });
         if live.is_some() {
             self.feed_mix(false, cx);
         }
@@ -1053,7 +1120,9 @@ impl Render for Timeline {
             })
             .child(
                 div()
+                    .id("timeline-area")
                     .flex_1()
+                    .on_hover(|over, _, cx| if !*over { gpui_timeline::info::canvas(cx, ""); gpui_timeline::info::pointer(cx, ""); })
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
@@ -1118,6 +1187,7 @@ impl Render for Timeline {
                             this.mouse_move(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, ev.modifiers.alt, !ev.modifiers.platform);
                             cx.notify();
                         }
+                        this.hover(lx, ly, cx);
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
                         this.launch_up(cx);
@@ -1207,6 +1277,8 @@ struct Shell {
     in_session: bool,
     /// The piano roll: it takes the device chain's place while a MIDI clip is selected.
     roll: Option<Entity<RollView>>,
+    /// The info bar along the window's bottom edge.
+    info: Entity<gpui_timeline::info::InfoBar>,
 }
 
 impl Shell {
@@ -1219,7 +1291,8 @@ impl Shell {
         });
         let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
         timeline.update(cx, |t, _| t.in_shell = true);
-        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll }
+        let info = cx.new(|cx| gpui_timeline::info::InfoBar::new(doc.clone(), cx));
+        Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, info }
     }
     /// Tab: the Session View in the timeline's place, and back.
     fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1237,6 +1310,7 @@ impl Shell {
         }
         let view = self.session.clone().unwrap();
         self.in_session = !self.in_session;
+        gpui_timeline::info::session(cx, self.in_session);
         let f = if self.in_session { view.read(cx).focus_handle().clone() } else { self.timeline.read(cx).focus.clone() };
         window.focus(&f, cx);
         cx.notify();
@@ -1246,7 +1320,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some((browser, devices, side)) = self.panels.clone() else {
-            return div().size_full().child(self.timeline.clone());
+            return div().size_full().flex().flex_col().child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone());
         };
         // The timeline isn't drawn while the Session View shows: feed the mix its transport and meters from here.
         let main: gpui::AnyView = match (&self.session, self.in_session) {
@@ -1271,8 +1345,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| this.timeline.update(cx, |t, cx| t.undo(false, cx))))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| this.timeline.update(cx, |t, cx| t.undo(true, cx))))
             .flex()
+            .flex_col()
             .bg(theme::c(theme::PAGE))
-            .child(
+            .child(div().flex_1().min_h_0().flex().child(
                 // The sidebar runs the window's height, as Finder's and Mail's: its top strip, level with the toolbar,
                 // holds the window buttons and moves the window.
                 div()
@@ -1307,7 +1382,8 @@ impl Render for Shell {
                         None => div().flex_none().h(px(gpui_timeline::panels::devices::HEIGHT)).child(devices.cached(kept())),
                     }),
             )
-            .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side.cached(kept())))
+            .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side.cached(kept()))))
+            .child(self.info.clone())
     }
 }
 
@@ -1550,6 +1626,7 @@ fn main() -> anyhow::Result<()> {
             },
             move |window, cx| {
                 kit::init(cx);
+                gpui_timeline::info::Info::init(cx);
                 commands::init(cx);
                 #[cfg(feature = "native")]
                 native_menus::set_editor_menus(cx, std::sync::Arc::new(commands::menus));
