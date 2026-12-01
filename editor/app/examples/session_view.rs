@@ -6,7 +6,7 @@ use gpui_platform::application;
 use gpui_timeline::mixer::{Mix, Transport};
 use gpui_timeline::panels::state::Doc;
 use gpui_timeline::session_view::SessionView;
-use project::edit::{Editor, Env, NewSlotClip, TrackFields};
+use project::edit::{Editor, Env, NewClip, NewSlotClip, TrackFields};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -35,8 +35,33 @@ fn demo() -> Editor {
     let scenes: Vec<String> = ["Intro", "Verse", "Chorus", "", "Drop"].iter().map(|n| e.add_scene(n, None, true)).collect();
     let clips = [(0, 0, "Kick Loop"), (0, 1, "Beat A"), (0, 2, "Beat B"), (0, 4, "Break"), (1, 1, "Bass Verse"), (1, 2, "Bass Chorus"),
         (3, 2, "Hook"), (3, 1, "Verse Vox"), (4, 2, "Chug"), (5, 0, "Pad Swell"), (5, 4, "Riser")];
-    for (t, s, n) in clips { e.add_slot_clip(NewSlotClip::audio(&ids[t], &scenes[s], "x", 96000.0 * 2.0, n), true); }
+    for (i, (t, s, n)) in clips.into_iter().enumerate() { e.add_slot_clip(NewSlotClip::audio(&ids[t], &scenes[s], &format!("d{i}"), 96000.0 * 2.0, n), true); }
+    // An arrangement too: four bars of drums, bass and a pad, in two sections (for Scenes from Sections).
+    for (t, b, n) in [(0, "d1", "Beat"), (1, "d4", "Bass Line"), (5, "d9", "Pad")] {
+        e.add_clip(NewClip { track: ids[t].clone(), tick: 0.0, blob: Some(b.into()), frames: 96000.0 * 8.0, name: n.into(), offset: 0.0, lane: None, ch: None }, true);
+    }
+    e.add_marker(0.0, "Intro");
+    e.add_marker(4.0 * 3840.0, "Hook");
     e
+}
+
+/// Made-up waveforms for the demo's sounds: hits for drums, swells for pads, a busy line for the rest.
+fn demo_peaks() -> std::collections::HashMap<String, project::Peaks> {
+    let (fpp, count) = (256u32, 4 * 48000 / 256);
+    (0..11).map(|i| {
+        let data = (0..count).map(|k| {
+            let t = k as f32 / count as f32;
+            let beat = (t * 8.0).fract();
+            let a = match i {
+                0..=3 => (1.0 - beat).powi(6) * 0.95 + 0.05,
+                9 | 10 => (t * std::f32::consts::PI).sin() * 0.7 + 0.05,
+                _ => 0.35 + 0.3 * ((k as f32 * 0.37 + i as f32).sin() * (k as f32 * 0.051).cos()).abs(),
+            };
+            let v = (a.clamp(0.0, 1.0) * 127.0) as i8;
+            (-v, v)
+        }).collect();
+        (format!("d{i}"), project::Peaks { rate: 48000, channels: 1, frames: 4 * 48000, levels: vec![project::PeakLevel { frames_per_peak: fpp, count: count as u32, data }] })
+    }).collect()
 }
 
 fn main() -> anyhow::Result<()> {
@@ -78,6 +103,7 @@ fn main() -> anyhow::Result<()> {
             let view = cx.new(|cx| {
                 let mut v = SessionView::new(doc.clone(), mix.clone(), cx);
                 if let Some(h) = mixer_h { v.set_mixer_height(h); }
+                if demo { v.set_peaks(std::sync::Arc::new(std::sync::Mutex::new(demo_peaks()))); }
                 v
             });
             if demo {
@@ -92,6 +118,7 @@ fn main() -> anyhow::Result<()> {
                     m.set_transport(Transport { playing: true, pos: 48000.0 * 4.6 }, cx);
                     m.launch(&song, &song.tracks[5].id, &s[0].id, cx);
                     m.toggle_solo(&song.tracks[3].id, None, cx);
+                    m.interface_pairs = 4; // as if the app reported an 8-in interface
                     let mut meters = std::collections::HashMap::new();
                     for (i, t) in song.tracks.iter().enumerate() { if i != 4 { meters.insert(t.id.clone(), (0.25 + i as f64 * 0.08, 0.2 + i as f64 * 0.07)); } }
                     meters.insert(song.returns[0].id.clone(), (0.12, 0.15));

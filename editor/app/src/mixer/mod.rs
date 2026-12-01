@@ -46,6 +46,8 @@ pub struct Mix {
     pub meters: HashMap<String, (f64, f64)>,
     pub launcher: Launcher,
     pub transport: Transport,
+    /// Input pairs of the app's audio interface (In 1-2 is pair 0), for the Input menu; 0 without one.
+    pub interface_pairs: u32,
 }
 
 impl EventEmitter<MixEvent> for Mix {}

@@ -114,7 +114,7 @@ impl Editor {
     // ---------- takes ----------
 
     /// Which lane plays where on a track with takes, in time order (model.ts compPlan).
-    fn comp_plan(song: &Song, t: &Track) -> Vec<(f64, f64, String)> {
+    pub(crate) fn comp_plan(song: &Song, t: &Track) -> Vec<(f64, f64, String)> {
         if t.lanes.is_empty() { return vec![]; }
         let mut plan: Vec<(f64, f64, String)> = vec![(0.0, f64::INFINITY, t.lanes[0].id.clone())];
         let ids: HashSet<&str> = t.lanes.iter().map(|l| l.id.as_str()).collect();
@@ -270,6 +270,17 @@ impl Editor {
         }
         self.commit();
         placed
+    }
+
+    /// What lies under these clips in their lanes is trimmed, split or removed (model.ts clearUnderClips).
+    pub(crate) fn clear_under_clips(&mut self, ids: &[String]) {
+        let song = self.song();
+        let mut work = Work::new(&song.clips);
+        let keep: HashSet<String> = ids.iter().cloned().collect();
+        work.index(&keep);
+        for id in ids {
+            if let Some(top) = work.get(id).cloned() { self.clear_span(&song, &top.span.t, &top.lane, top.span.s, top.span.s + length_ticks(&song, &top), &keep, &mut work); }
+        }
     }
 
     /// Trims, splits or removes the clips in one lane of a track between ticks s0 and s1.
