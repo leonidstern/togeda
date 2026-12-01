@@ -1,7 +1,7 @@
 // The engine snapshot bytes (src/arrange/snapshot.ts, ENG-123): the writer
-// still makes exactly engine/tests/snapshot_v1.bin, which the native
+// still makes exactly native/tests/engine/snapshot_v1.bin, which the native
 // snapshot_test reads back field by field, so page and engine agree on the
-// layout (engine/include/daw/snapshot_io.h).
+// layout (native/include/daw/snapshot_io.h).
 // Usage: node web/scripts/snapshot-test.mjs [--write]
 
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -60,9 +60,9 @@ const dv = new DataView(big.bytes().buffer);
 check(big.bytes().length === 8 + 13 + 10000 * 86, "10,000 clips: every record there");
 check(dv.getFloat64(8 + 13 + 9999 * 86 + 5 + 4, true) === 999900, "the last clip's start survives the buffer growing");
 
-const fixture = new URL("../../engine/tests/snapshot_v1.bin", import.meta.url);
+const fixture = new URL("../../native/tests/engine/snapshot_v1.bin", import.meta.url);
 if (process.argv.includes("--write")) writeFileSync(fixture, bytes);
-check(Buffer.compare(readFileSync(fixture), Buffer.from(bytes)) === 0, "same bytes as engine/tests/snapshot_v1.bin");
+check(Buffer.compare(readFileSync(fixture), Buffer.from(bytes)) === 0, "same bytes as native/tests/engine/snapshot_v1.bin");
 
 if (fails) { console.log(`${fails} failed`); process.exit(1); }
 console.log("all passed");

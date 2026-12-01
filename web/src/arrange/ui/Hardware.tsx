@@ -2,7 +2,7 @@
 // hardware page): the cards of Hardware Insert (Pro Tools' H/W Insert) and
 // Hardware Instrument (a synth or drum machine that follows the song's
 // tempo by MIDI Clock), and the Audio menu's Hardware Interface. The gear
-// runs in the Togeda app (bridge/src/core/Hardware.h); its settings are a
+// runs in the Togeda app (native/plugin_host/Hardware.h); its settings are a
 // plug-in's, so presets, Commit Track and exports go through it as through
 // any plug-in.
 

@@ -30,7 +30,7 @@ import { onSongAudio, songFolderHas } from "../songAudio";
 import { hex, toBase64 } from "../../bytes";
 import { appState } from "../../appState";
 
-// The Togeda window in a test run of the Mac app says its own Bridge's port (bridge/src/mac/Studio.mm, test mode).
+// The Togeda window in a test run of the Mac app says its own Bridge's port (native/old_app/mac/Studio.mm, test mode).
 const PORT = (globalThis as { __togedaBridgePort?: number }).__togedaBridgePort ?? 47800;
 const BRIDGE_URL = `ws://127.0.0.1:${PORT}/v1`;
 export const LINKS = 64;       // daw::kBridgeLinks

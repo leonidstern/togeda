@@ -216,25 +216,25 @@ export MEDIA_TOKEN_SECRET=local-media-secret
 step "Builds"
 cd "$ROOT"
 say "engine tools (daw-media)"
-cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1
+cmake -S native -DTOGEDA_ENGINE_ONLY=ON -B build -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1
 cmake --build build --target daw-media >>"$LOG" 2>&1
 BRIDGE_BIN=""
 if [ "$BRIDGE_FREE" = 0 ]; then
   say "headless Togeda Bridge: skipped, port 47800 is in use (the Togeda Bridge app?): quit it to run the Bridge tests and scenarios"
-elif say "headless Togeda Bridge (its test plug-ins)" && cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target daw-bridge-headless >>"$LOG" 2>&1; then
+elif say "headless Togeda Bridge (its test plug-ins)" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target daw-bridge-headless >>"$LOG" 2>&1; then
   BRIDGE_BIN="$ROOT/build-bridge/daw-bridge-headless"
 else say "  the Bridge didn't build: its tests and the scenarios that need it are skipped (see run.log)"; fi
 # The Togeda app (Mac): its test driver runs only in a local build, on ports
 # of its own (47961-47963), so your own Togeda can stay open.
 APP_BUNDLE=""
 if [ "$(uname)" = Darwin ] && { [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; }; then
-  if say "Togeda app (the window's test driver)" && cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target DawBridge >>"$LOG" 2>&1; then
+  if say "Togeda app (the window's test driver)" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target DawBridge >>"$LOG" 2>&1; then
     APP_BUNDLE="$ROOT/build-bridge/Togeda.app"
   else say "  the app didn't build: the Togeda window tests are skipped (see run.log)"; fi
 fi
 # togeda-render: the headless command line's bounce and analysis (scripts/headless-e2e.mjs).
 HEADLESS_OK=0
-if say "togeda-render (agents' headless bounce)" && cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target togeda-render daw-bridge-headless >>"$LOG" 2>&1; then
+if say "togeda-render (agents' headless bounce)" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target togeda-render daw-bridge-headless >>"$LOG" 2>&1; then
   HEADLESS_OK=1
 else say "  togeda-render didn't build: the headless test is skipped (see run.log)"; fi
 say "services (api, relay, media-jobs)"

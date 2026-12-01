@@ -5,7 +5,7 @@
 //   - the loader stays up and counts the plug-ins ("Loading plug-ins: 3 of 8"), its bar filling;
 //   - the arrangement shows only once every plug-in has loaded;
 //   - the window answers all the while: settings restore off the app's main thread
-//     (bridge/src/core/Bridge.cpp SetUps), so no round trip to the page waits for them;
+//     (native/services/Bridge.cpp SetUps), so no round trip to the page waits for them;
 //   - a project file opened from the Finder switches in the page (no reload), the loader up at once.
 //
 // Usage: TOGEDA_APP=build-bridge/Togeda.app node web/scripts/app-e2e/plugins-first-e2e.mjs

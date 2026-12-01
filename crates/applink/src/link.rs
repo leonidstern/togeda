@@ -1,5 +1,5 @@
 //! Where the app listens and the window's pairing: `<data dir>/app-link.json`, written by the app at
-//! start (bridge/src/core/Bridge.cpp `publishAppLink`, mode 0600).
+//! start (native/services/Bridge.cpp `publishAppLink`, mode 0600).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

@@ -31,6 +31,8 @@ pub struct Patch {
     pub launch: Vec<LaunchPiece>,
     pub cuts: HashMap<String, (f64, f64)>,
     pub song_rate: f64,
+    /// The auditioned take's track and what it plays instead of its comp (ticks).
+    pub audition: Option<(String, Vec<snapshot::input::CompIn>)>,
 }
 
 impl Patch {
@@ -60,6 +62,12 @@ impl Patch {
             }).collect(),
             cuts: mix.launcher.cuts().iter().map(|(t, o)| (t.clone(), (o.from, o.to))).collect(),
             song_rate: if song.rate > 0.0 { song.rate } else { 48000.0 },
+            audition: mix.audition.as_ref().and_then(|(t, l)| {
+                let tr = song.tracks.iter().find(|x| &x.id == t && x.lanes.iter().any(|y| &y.id == l))?;
+                let pieces = project::edit::Editor::comp_pieces(song, tr, Some(l)).into_iter()
+                    .map(|(c, s, e)| snapshot::input::CompIn { track: t.clone(), clip: c.id.clone(), s, e }).collect();
+                Some((t.clone(), pieces))
+            }),
         }
     }
     /// Puts it into a snapshot input before `snapshot::build`, scaled from the song's rate to the input's.
@@ -68,6 +76,10 @@ impl Patch {
         input.solo = self.solo.clone();
         input.launch = self.launch.iter().cloned().map(|p| LaunchPiece { start: (p.start * k).round(), length: (p.length * k).round(), ..p }).collect();
         input.cuts = self.cuts.iter().map(|(t, (a, b))| (t.clone(), (a * k, if b.is_finite() { b * k } else { f64::INFINITY }))).collect();
+        if let Some((t, pieces)) = &self.audition {
+            input.comps.retain(|c| &c.track != t);
+            input.comps.extend(pieces.iter().cloned());
+        }
     }
 }
 
@@ -83,6 +95,34 @@ mod tests {
         let m = super::meters(&["a".into(), "b".into()], &[0.1, 0.2, 0.5]);
         assert_eq!(m["b"], (0.2, 0.2));
         assert_eq!(m["master"], (0.5, 0.5));
+    }
+    /// An auditioned take plays throughout its track instead of the comp; the other tracks keep theirs.
+    #[test]
+    fn audition_replaces_the_comp() {
+        let doc = loro::LoroDoc::new();
+        let meta = doc.get_map("meta");
+        meta.insert("bpm", 120).unwrap();
+        meta.insert("rate", 48000).unwrap();
+        doc.commit();
+        let mut e = project::edit::Editor::new(doc, None, "t", project::edit::Env::real());
+        let a = e.add_track("A", None, None);
+        let l1 = e.add_lane(&a, "Take 1", "", "", true);
+        let l2 = e.add_lane(&a, "Take 2", "", "", true);
+        let take = |lane: &str| project::edit::NewClip { lane: Some(lane.into()), ..project::edit::NewClip::audio(&a, 0.0, "h", 96000.0, "x") };
+        let c1 = e.add_clip(take(&l1), true);
+        let c2 = e.add_clip(take(&l2), true);
+        let song = e.song();
+        let tl = song.timeline();
+        let mut mix = super::Mix::new();
+        let comps = |mix: &mut super::Mix| {
+            let patch = super::Patch::of(mix, &song);
+            let mut seen = vec![];
+            crate::session::build_snapshot_with(&song, &tl, 48000, &Default::default(), |i| { patch.apply(i); seen = i.comps.iter().map(|c| c.clip.clone()).collect(); });
+            seen
+        };
+        assert_eq!(comps(&mut mix), vec![c1.clone()], "no audition: the comp plays Take 1");
+        mix.audition = Some((a.clone(), l2.clone()));
+        assert_eq!(comps(&mut mix), vec![c2.clone()]);
     }
     /// Returns, sends and Main's volume reach the snapshot input (the timeline's Project carries none of them).
     #[test]

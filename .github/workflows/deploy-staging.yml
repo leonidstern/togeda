@@ -21,7 +21,7 @@ env:
   # The media edge worker on the account's workers.dev subdomain.
   MEDIA_URL: ${{ vars.STAGING_MEDIA_URL || 'https://daw-staging-media.stern-54b.workers.dev' }}
   # Staging also serves the local dev server (pnpm dev:staging in web/).
-  # http://127.0.0.1:47801 is the Togeda window in Togeda Bridge (bridge/src/core/AppServer.h).
+  # http://127.0.0.1:47801 is the Togeda window in Togeda Bridge (native/old_app/core/AppServer.h).
   ORIGINS: ${{ vars.STAGING_WEB_ORIGIN || 'https://browser-daw-staging.pages.dev' }},http://localhost:5173,http://127.0.0.1:47801
 
 jobs:
@@ -83,7 +83,7 @@ jobs:
           else
             deploy=""
             for s in $all; do
-              extra=""; [ "$s" = media-jobs ] && extra="engine"
+              extra=""; [ "$s" = media-jobs ] && extra="native/CMakeLists.txt native/rt native/media native/include/daw native/third_party native/tools/daw_media.cpp"
               if ! git diff --quiet "$last" HEAD -- services crates/wire db $extra "deploy/railway/$s.json" .github/workflows/deploy-staging.yml ':!*.md'; then
                 deploy="$deploy $s"
               fi

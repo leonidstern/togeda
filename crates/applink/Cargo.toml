@@ -2,7 +2,7 @@
 name = "togeda-applink"
 version = "0.1.0"
 edition = "2021"
-description = "Rust client of the Togeda app's local WebSocket (bridge/src/core), for the GPUI editor"
+description = "Rust client of the Togeda app's local WebSocket (native/services), for the GPUI editor"
 license = "LicenseRef-Proprietary"
 publish = false
 

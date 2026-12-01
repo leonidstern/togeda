@@ -19,7 +19,7 @@ const load = async (mac) => {
   try { return await import(tmp.href); } finally { rmSync(tmp); }
 };
 const mac = await load(true), win = await load(false);
-// The Togeda app's copy of the keys (src/arrange/appKeys.ts, bridge/src/mac/Keys.h).
+// The Togeda app's copy of the keys (src/arrange/appKeys.ts, native/plugin_host/Keys.h).
 const appSrc = readFileSync(new URL("../src/arrange/appKeys.ts", import.meta.url), "utf8");
 const appKeys = await (async () => {
   const { code: c } = await transformWithEsbuild(appSrc, "appKeys.ts", { loader: "ts", format: "esm" });
@@ -139,7 +139,7 @@ for (const isMac of [true, false]) {
       : ["Mod+N", "Mod+T", "Mod+W", "Mod+Tab", "Alt+Tab", "Mod+Shift+N", "Mod+Shift+T", "Alt+F4", "Shift+Alt+Tab", "Alt+Shift+Tab", "Mod+PageUp", "Mod+PageDown", "F5", "Mod+R", "Mod+Shift+R"];
     const taken = reserved.filter((k) => owner.has(norm(k)));
     ok(`${os} ${set}: no key the browser or the system keeps`, !taken.length, taken.join(", "));
-    // The Togeda window's project tabs on a Mac (bridge/src/mac/App.mm, Leo 2026-11-30): its menu bar runs these.
+    // The Togeda window's project tabs on a Mac (native/old_app/mac/App.mm, Leo 2026-11-30): its menu bar runs these.
     if (isMac) {
       const tabKeys = ["Mod+Shift+W", "Ctl+Tab", "Ctl+Shift+Tab", ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `Mod+${n}`)];
       const tabTaken = tabKeys.filter((k) => owner.has(norm(k)));

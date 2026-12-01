@@ -18,6 +18,8 @@ pub enum Ctx {
     Clip { id: String, tick: f64 },
     Range { tick: f64 },
     Lane { tick: f64, track: Option<String> },
+    /// A take lane (timeline_takes.rs).
+    Take { track: String, lane: String, tick: f64 },
     Ruler { tick: f64 },
     Header { track: String },
 }
@@ -44,7 +46,11 @@ impl Timeline {
         let beat = |t: &Timeline| edit::snap((t.view.x_beats + (x - lanes_x) as f64 / t.view.ppb).max(0.0), edit::grid_step(t.view.ppb));
         // A take lane's menu is its track's (Show Takes, Copy to Main).
         let track = (y >= RULER_H).then(|| self.data.rows.track_at(y - RULER_H + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone());
-        let what = if y < RULER_H && x >= lanes_x {
+        let take = (x >= lanes_x).then(|| self.lane_at(y)).flatten();
+        let what = if let Some((track, lane)) = take {
+            if let Some(doc) = self.doc.clone() { let t = track.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
+            Ctx::Take { track, lane, tick: (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ }
+        } else if y < RULER_H && x >= lanes_x {
             Ctx::Ruler { tick: beat(self) * PPQ }
         } else if x < HEADER_W && y >= RULER_H {
             let Some(t) = track else { return false };
@@ -203,6 +209,18 @@ impl Timeline {
             Ctx::Ruler { tick } => {
                 let mut items = here(*tick);
                 items.extend(comment("Add Comment Here…", json!({ "k": "time", "s": tick.round(), "e": null, "track": null }), format!("At {}", bars(*tick, None))));
+                items
+            }
+            Ctx::Take { track, lane, tick } => {
+                let Some(l) = song.tracks.iter().find(|t| &t.id == track).and_then(|t| t.lanes.iter().find(|l| &l.id == lane)) else { return vec![] };
+                let sel = self.lane_sel.as_ref().filter(|r| &r.track == track && &r.lane == lane);
+                let word = if sel.is_some() { "Copy Selection to Main".to_string() } else { format!("Copy {} to Main", l.name) };
+                let on = (track.clone(), lane.clone());
+                let mut items = vec![keyed(MenuItem::new(word, act(&me, move |t, cx| t.copy_to_main(Some(on.clone()), cx))), "Copy Selection to Main")];
+                // Inside the take's selection, Delete takes that part of the take out.
+                if sel.is_some_and(|r| *tick >= r.s && *tick < r.e) {
+                    items.push(keyed(MenuItem::new("Delete", act(&me, |t, cx| { t.clear_take(cx); })), "Delete"));
+                }
                 items
             }
             Ctx::Header { track } => {

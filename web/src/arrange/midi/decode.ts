@@ -1,6 +1,6 @@
 // MIDI messages as MIDI Map mode sees them: which control sent it (a Src) and
 // its value. Togeda Bridge hands over one complete message at a time
-// (bridge/src/core/Midi.h).
+// (native/io/Midi.h).
 
 /** A controller's knob, fader, button or pad: the port (by name), the kind of message, its channel and number. */
 export type Src = {

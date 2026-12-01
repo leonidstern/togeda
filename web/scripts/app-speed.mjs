@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { connect as wsConnect } from "../../bridge/tests/ws.mjs";
+import { connect as wsConnect } from "../../native/tests/ws.mjs";
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const BIN = resolve(process.env.BRIDGE_BIN ?? join(ROOT, "build-bridge", "daw-bridge-headless"));

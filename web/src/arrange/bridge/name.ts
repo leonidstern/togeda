@@ -23,7 +23,7 @@ function devUserHere(): boolean {
   try { return sessionStorage.getItem("dev_user") !== null; } catch { return false; }
 }
 
-/** The Togeda app opens this project (togeda-bridge://open/p/<id>: bridge/src/mac/App.mm openLink, win/App.cpp handleArgs). */
+/** The Togeda app opens this project (togeda-bridge://open/p/<id>: native/old_app/mac/App.mm openLink, win/App.cpp handleArgs). */
 export const appLink = (project: string) => `togeda-bridge://open/p/${project}`;
 
 /** In a sentence: "Connect the Togeda app". */

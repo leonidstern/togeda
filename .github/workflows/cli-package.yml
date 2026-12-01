@@ -34,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get install -y ninja-build
-      - run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target togeda-render daw-bridge-headless
+      - run: cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target togeda-render daw-bridge-headless
       - run: mkdir -p out && cp build/togeda-render build/daw-bridge-headless out/
       - uses: actions/upload-artifact@v4
         with:
@@ -65,7 +65,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: The Mac tools (Apple Silicon, macOS 12 and later)
         run: >-
-          cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
           && cmake --build build --target togeda-render daw-bridge-headless togeda-picture
       - name: Sign with Developer ID and notarize
         env:
@@ -88,7 +88,7 @@ jobs:
           IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)".*/\1/')
           if [ -z "$IDENTITY" ]; then echo "MACOS_CERT_P12 has no Developer ID Application certificate"; exit 1; fi
           # The plug-in host loads people's plug-ins: the app's entitlements.
-          codesign --force --options runtime --timestamp --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" build/daw-bridge-headless
+          codesign --force --options runtime --timestamp --entitlements crates/app/macos/DawBridge.entitlements --sign "$IDENTITY" build/daw-bridge-headless
           codesign --force --options runtime --timestamp --sign "$IDENTITY" build/togeda-render build/togeda-picture
           mkdir -p "$RUNNER_TEMP/notarize" && cp build/togeda-render build/daw-bridge-headless build/togeda-picture "$RUNNER_TEMP/notarize/"
           ditto -c -k --keepParent "$RUNNER_TEMP/notarize" "$RUNNER_TEMP/notarize.zip"

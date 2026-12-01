@@ -10,7 +10,7 @@ them all.
 
 ```sh
 # Engine tests
-cmake -S engine -B build -G Ninja && cmake --build build && ctest --test-dir build
+cmake -S native -DTOGEDA_ENGINE_ONLY=ON -B build -G Ninja && cmake --build build && ctest --test-dir build
 
 # Services (each serves GET /healthz). The api applies db/migrations at
 # start-up; then load the dev users and project (never on staging).
@@ -252,12 +252,12 @@ Loro, togeda-render's size and the functions that grew, the headless
 `togeda`'s instruction counts (valgrind, Node in V8's predictable mode: the
 same on every run within about 0.01%, so a 2% change is real), and unused
 TypeScript (knip, `knip.json`), Rust crates (cargo machete) and C++ functions
-that the PR adds. The C++ list comes from an -O0 Linux build of engine/ and
-bridge/ whose links print what they keep; a function whose name is written
-more than twice in engine/ or bridge/ is left out, since a Mac or
+that the PR adds. The C++ list comes from an -O0 Linux build of
+native/ whose links print what they keep; a function whose name is written
+more than twice in native/ is left out, since a Mac or
 Windows build may call it. It only advises: CI never fails
 on it. The web and services jobs in ci.yml write their parts, optimize.yml
-the native one (only when engine/, bridge/ or the headless CLI changed); main
+the native one (only when native/ or the headless CLI changed); main
 keeps its numbers 90 days as `optimize-<part>` artifacts. `/review` adds a
 Claude read of those numbers and the diff. Locally:
 
@@ -298,7 +298,7 @@ for each other and for the long manual runs. Each copy has its own folder
 `TOGEDA_CI_SLOT` (0-4). A job that needs Postgres or ports starts with
 `bash .github/runner/slot.sh ${{ runner.environment }}`, which gives it its
 copy's own empty database and ports (smoke: 18080 and up plus 1000 a slot;
-bridge/tests: 479xx plus 10000 plus 100 a slot, `BRIDGE_TEST_PORT_SHIFT`), so a
+native/tests: 479xx plus 10000 plus 100 a slot, `BRIDGE_TEST_PORT_SHIFT`), so a
 new job or test that opens a port takes them from there. Each copy also has its own Rust toolchains
 (`RUSTUP_HOME=~/.rustup-<slot>`): with one shared `~/.rustup`, a job installing
 a toolchain or component took `rustc` away from another copy's build. And its own
@@ -361,7 +361,7 @@ the local Postgres (or set `DATABASE_URL`).
 
 On a Mac it also builds the Togeda app (`build-bridge/Togeda.app`) and drives
 the Togeda window with real AppKit input through the app's test driver
-(`bridge/src/mac/TestControl.mm`, only in local builds; `web/scripts/app/`).
+(`native/old_app/mac/TestControl.mm`, only in local builds; `web/scripts/app/`).
 That app runs on its own ports (47961 to 47963) and data, beside your own
 Togeda. If it doesn't build, the window tests are skipped and the summary
 says so.
