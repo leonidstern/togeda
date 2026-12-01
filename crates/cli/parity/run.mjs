@@ -459,13 +459,15 @@ const script = [
       S("music", ["music", "{A}/kick.wav", "--bars", "--json"], { env: taste }),
       S("music", ["music", "{A}/kick.wav", "--dry-run"], { env: taste }),
       S("music", ["music", "{A}/nosuch.wav"], { env: taste }), S("music", ["music"], { env: taste }),
-      S("music", ["music", "{A}/kick.wav", "--bars", "--build", "{P}"], { env: taste, write: true }),
-      S("music", ["music", "{A}/kick.wav", "--groove-to", "{P}", "--groove-name", "Fake groove"], { env: taste, write: true }),
-      S("music", ["music", "{A}/kick.wav", "--groove-to", "{P}"], { env: taste, write: true }),
-      S("music", ["music", "{A}/kick.wav", "--sections-to", "{P}"], { env: taste, write: true }),
-      S("music", ["music", "{A}/kick.wav", "--bars", "--sections-to", "{P}", "--dry-run"], { env: taste, write: true, dry: true }),
-      S("music", ["music", "{A}/kick.wav", "--build", "{P}"], { env: taste, write: true }),
-      S("music", ["music", "{A}/kick.wav", "--build", "{P}", "--dry-run", "--json"], { env: taste, write: true, dry: true }),
+      // the write flags go into projects made for them (two sections at one tick sort by random ids, so one shared project would flake)
+      ...["mt0", "mt1", "mt2", "mt3", "mt4"].map((n) => setup("new", `{R}/${n}`)),
+      S("music", ["music", "{A}/kick.wav", "--bars", "--build", "{R}/mt0"], { env: taste, after: [["json", "{R}/mt0"], ["history", "{R}/mt0"]] }),
+      S("music", ["music", "{A}/kick.wav", "--groove-to", "{R}/mt1", "--groove-name", "Fake groove"], { env: taste, after: [["json", "{R}/mt1"], ["history", "{R}/mt1"]] }),
+      S("music", ["music", "{A}/kick.wav", "--groove-to", "{R}/mt1"], { env: taste, after: [["json", "{R}/mt1"], ["history", "{R}/mt1"]] }),
+      S("music", ["music", "{A}/kick.wav", "--sections-to", "{R}/mt2"], { env: taste, after: [["json", "{R}/mt2"], ["history", "{R}/mt2"]] }),
+      S("music", ["music", "{A}/kick.wav", "--bars", "--sections-to", "{R}/mt2", "--dry-run"], { env: taste, dry: true, after: [["json", "{R}/mt2"], ["history", "{R}/mt2"]] }),
+      S("music", ["music", "{A}/kick.wav", "--build", "{R}/mt3"], { env: taste, after: [["json", "{R}/mt3"], ["history", "{R}/mt3"]] }),
+      S("music", ["music", "{A}/kick.wav", "--build", "{R}/mt3", "--dry-run", "--json"], { env: taste, dry: true, after: [["json", "{R}/mt3"], ["history", "{R}/mt3"]] }),
       S("music", ["music", "{A}/kick.wav", "--sections-to", "{A}/nosuchproject"], { env: taste, write: true }),
       // sounds: names that say a tempo and a key, found with words, filters, --like and --tempo
       ...(() => {
@@ -501,8 +503,8 @@ const script = [
           S("similar", ["similar", "{A}/kick.wav", "--in", "{A}", "--dry-run"], { env: sim }),
         ];
       })(),
-      S("music", ["music", "{A}/kick.wav", "--drums-to", "{P}", "--bars", "2", "--at", "9"], { env: taste, write: true }),
-      S("music", ["music", "{A}/kick.wav", "--drums-to", "{P}", "--dry-run"], { env: taste, write: true, dry: true }),
+      S("music", ["music", "{A}/kick.wav", "--drums-to", "{R}/mt4", "--bars", "2", "--at", "9"], { env: taste, after: [["json", "{R}/mt4"], ["history", "{R}/mt4"]] }),
+      S("music", ["music", "{A}/kick.wav", "--drums-to", "{R}/mt4", "--dry-run"], { env: taste, dry: true, after: [["json", "{R}/mt4"], ["history", "{R}/mt4"]] }),
     ];
   })(),
   // score --file: parts rendered into clips, the plan, sections; groups by name family; tidy

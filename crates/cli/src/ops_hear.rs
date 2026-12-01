@@ -126,7 +126,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
     let tempo_at: Vec<J> = tempos.iter().filter_map(|x| {
         let bs = starts_s.get(f(x.get("fromBar")) as usize - 1)?;
         let J::Num(v) = bs else { return None };
-        Some(obj(vec![("at", n(fixed(v / crate::hits::RATE as f64, 2).parse().unwrap_or(0.0))), ("bpm", x.get("bpm").cloned().unwrap_or(J::Null))]))
+        Some(obj(vec![("at", n(fixed(v / crate::hits::RATE, 2).parse().unwrap_or(0.0))), ("bpm", x.get("bpm").cloned().unwrap_or(J::Null))]))
     }).collect();
     let stretches_j = list(r.get("stretches"));
     let stretches: Vec<Stretch> = stretches_j.iter().map(|x| Stretch { at: f(x.get("at")), bpm: f(x.get("bpm")), sure: f(x.get("sure")), rival: f(x.get("rival")) }).collect();
@@ -249,7 +249,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
                     let other = &grid[b0 * 16..(b0 + l) * 16];
                     let mut diffs: Vec<(i64, usize)> = vec![];
                     for (i, p) in seg.iter().enumerate() { if *p >= 0 && other[i] >= 0 { let d = other[i] - p; match diffs.iter_mut().find(|e| e.0 == d) { Some(e) => e.1 += 1, None => diffs.push((d, 1)) } } }
-                    diffs.sort_by(|x, y| y.1.cmp(&x.1));
+                    diffs.sort_by_key(|x| std::cmp::Reverse(x.1));
                     let (d, cnt) = diffs.first().copied().unwrap_or((0, 0));
                     let both = seg.iter().enumerate().filter(|(i, p)| **p >= 0 || other[*i] >= 0).count();
                     if both > 0 && cnt as f64 / both as f64 >= 0.8 { back.push((b0 + 1) as f64); shift.push(d); }
@@ -608,8 +608,8 @@ fn features_for(files: &[String]) -> Result<Vec<(String, Value)>> {
                 if let Some((size, mtime)) = stat_of(f) { d.2.insert(f.clone(), serde_json::json!({ "size": size, "mtime": mtime, "f": feat })); }
                 d.1.push((f.clone(), feat));
                 d.0 += 1;
-                if all > 50 && d.0 % 50 == 0 { eprint!("\rreading {}/{} files…{}", d.0, all, if d.0 == all { "\n" } else { "" }); }
-                if d.0 % 100 == 0 { save(&d.2); }
+                if all > 50 && d.0.is_multiple_of(50) { eprint!("\rreading {}/{} files…{}", d.0, all, if d.0 == all { "\n" } else { "" }); }
+                if d.0.is_multiple_of(100) { save(&d.2); }
             });
         }
     });
