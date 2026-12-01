@@ -13,7 +13,7 @@ use project::types::Clip;
 
 /// What a panel asks.
 #[derive(Clone, Debug, PartialEq)]
-pub enum AskKind { Repeat, Normalize, RenameClip(String) }
+pub enum AskKind { Repeat, Normalize, RenameClip(String), FindTrack }
 
 /// The open panel: one text field, Return or the main button goes.
 pub struct Ask {
@@ -36,18 +36,18 @@ const PREF_PEAK: &str = "normalizePeak";
 fn plural(n: usize, one: &str) -> String { format!("{n} {one}{}", if n == 1 { "" } else { "s" }) }
 
 impl Timeline {
-    fn tell(&self, m: impl Into<String>) { *self.shared.status.lock().unwrap() = m.into(); }
-    fn song_now(&self, cx: &gpui::App) -> Option<std::rc::Rc<project::Song>> { self.doc.as_ref().map(|d| d.read(cx).song.clone()) }
+    pub(super) fn tell(&self, m: impl Into<String>) { *self.shared.status.lock().unwrap() = m.into(); }
+    pub(super) fn song_now(&self, cx: &gpui::App) -> Option<std::rc::Rc<project::Song>> { self.doc.as_ref().map(|d| d.read(cx).song.clone()) }
     /// The selected time as the plans take it: (start, end, tracks).
-    fn range_tuple(&self, cx: &gpui::App) -> Option<(f64, f64, Vec<String>)> { self.range(cx).filter(|r| r.e > r.s).map(|r| (r.s, r.e, r.tracks)) }
+    pub(super) fn range_tuple(&self, cx: &gpui::App) -> Option<(f64, f64, Vec<String>)> { self.range(cx).filter(|r| r.e > r.s).map(|r| (r.s, r.e, r.tracks)) }
     /// The clips a verb acts on (the selected time's, else the selected ones), audio or MIDI, in the main lane or a take lane.
-    fn verb_clips(&self, cx: &gpui::App) -> Vec<Clip> {
+    pub(super) fn verb_clips(&self, cx: &gpui::App) -> Vec<Clip> {
         let Some(song) = self.song_now(cx) else { return vec![] };
         let ids = self.picked_clips(cx);
         song.clips.iter().filter(|c| ids.contains(&c.id)).map(|c| (**c).clone()).collect()
     }
     /// Locked clips set aside (with the line that says so); what is left may change.
-    fn unlocked(&self, clips: Vec<Clip>) -> Vec<Clip> {
+    pub(super) fn unlocked(&self, clips: Vec<Clip>) -> Vec<Clip> {
         let n = clips.iter().filter(|c| c.lock).count();
         if n > 0 { self.tell(cv::locked_words(n)); }
         clips.into_iter().filter(|c| !c.lock).collect()
@@ -285,11 +285,12 @@ impl Timeline {
 
     // ---------- The panel ----------
 
-    fn ask_open(&mut self, kind: AskKind, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn ask_open(&mut self, kind: AskKind, window: &mut Window, cx: &mut Context<Self>) {
         let (text, empty) = match &kind {
             AskKind::Repeat => ("2".to_string(), "Number of repeats"),
             AskKind::Normalize => (crate::prefs::get(PREF_PEAK).and_then(|v| v.as_str().map(String::from)).unwrap_or_else(|| "-1".into()), "Peak level in dBFS"),
             AskKind::RenameClip(id) => (self.song_now(cx).and_then(|s| s.clips.iter().find(|c| &c.id == id).map(|c| c.name.clone())).unwrap_or_default(), "Clip name"),
+            AskKind::FindTrack => (String::new(), "Track name"),
         };
         if self.ask.is_some() { self.ask_close(cx); }
         if self.strip.is_some() { self.strip_close(cx); }
@@ -320,6 +321,10 @@ impl Timeline {
                 Some(v) if (-60.0..=0.0).contains(&v) => { crate::prefs::set(PREF_PEAK, text.clone().into()); self.ask_close(cx); self.normalize_now(v, each, cx); }
                 _ => fail(self, "Type a peak level from -60 to 0 dBFS, such as -1", cx),
             },
+            AskKind::FindTrack => {
+                if text.is_empty() { return fail(self, "Type part of a track's name", cx); }
+                if self.find_track_go(&text, cx) { cx.notify(); } else { fail(self, "No track has that in its name", cx); }
+            }
             AskKind::RenameClip(id) => {
                 if text.is_empty() { return fail(self, "Type a name", cx); }
                 self.ask_close(cx);
@@ -352,6 +357,7 @@ impl Timeline {
             AskKind::Repeat => ("Repeat", "Number of repeats", "Repeat"),
             AskKind::Normalize => ("Normalize", "Peak level (dBFS)", "Normalize"),
             AskKind::RenameClip(_) => ("Rename Clip", "Name", "Rename"),
+            AskKind::FindTrack => ("Find Track", "Track name (Return again finds the next)", "Find"),
         };
         let me = cx.entity().downgrade();
         let (m1, m2, m3) = (me.clone(), me.clone(), me);
@@ -391,7 +397,11 @@ impl Timeline {
             st.checked.push(if t.timebase == "time" { "Timebase: Time" } else { "Timebase: Bars" });
             st.inactive = t.off;
             st.track_color = Some(t.color.rem_euclid(12));
+            if t.mute { st.checked.push("Mute"); }
+            if t.safe { st.checked.push("Solo Safe"); }
+            if self.mix.read(cx).solo.contains(&t.id) { st.checked.push("Solo"); }
         }
+        st.disabled = self.menu_disabled(cx);
         let changed = crate::commands::set_menu_state(st);
         #[cfg(feature = "native")]
         if changed { crate::app::native_menus::refresh(cx); }

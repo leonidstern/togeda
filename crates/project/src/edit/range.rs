@@ -134,6 +134,47 @@ impl Editor {
         self.commit();
     }
 
+    /// Pro Tools' Shuffle delete on a range: ticks [s, e) come out of `tracks` only (their take lanes too) and
+    /// their later clips move up. Other tracks, automation and sections stay. One commit.
+    pub fn delete_time_on(&mut self, tracks: &[String], s: f64, e: f64) {
+        let tracks = self.open_tracks(tracks);
+        let len = js_round(e - s);
+        if len <= 0.0 || tracks.is_empty() { return; }
+        let song = self.song();
+        let mut work = Work::new(&song.clips);
+        work.index(&HashSet::new());
+        let mut lanes: Vec<(String, Option<String>)> = vec![];
+        let mut seen: HashSet<String> = HashSet::new();
+        for c in &song.clips { if tracks.contains(&c.span.t) && seen.insert(lane_key(&c.span.t, &c.lane)) { lanes.push((c.span.t.clone(), c.lane.clone())); } }
+        for (t, lane) in &lanes { self.clear_span(&song, t, lane, s, e, &HashSet::new(), &mut work); }
+        for c in Editor::work_values(&work) { if tracks.contains(&c.span.t) && c.span.s >= e { self.shift_by(&c.id, -len); } }
+        let f = |t: f64| if t >= e { t - len } else if t > s { s } else { t };
+        self.shift_comments(&f, Some(&tracks));
+        self.shift_comps(&f, Some(&tracks));
+        self.commit();
+    }
+
+    /// Insert Silence on `tracks` only: their clips from s on move `len` later, a clip across s is split. One commit.
+    pub fn insert_time_on(&mut self, tracks: &[String], s: f64, len: f64) {
+        let tracks = self.open_tracks(tracks);
+        let len = js_round(len);
+        if len <= 0.0 || tracks.is_empty() { return; }
+        let song = self.song();
+        for c in &song.clips {
+            if !tracks.contains(&c.span.t) { continue; }
+            let (c0, c1) = (c.span.s, c.span.s + length_ticks(&song, c));
+            if c0 >= s { self.shift_by(&c.id, len); continue; }
+            if c1 <= s { continue; }
+            let head = ticks_to_src(&song, c, s - c0, c.span.o);
+            if let Some(m) = self.clip(&c.id) { m.insert("span", self.stored(&c.id, &Span { n: head, ..c.span.clone() })).unwrap(); }
+            let right = self.add_clip(NewClip { track: c.span.t.clone(), tick: s + len, blob: c.blob.clone(), frames: c.span.n - head, name: c.name.clone(), offset: c.span.o + head, lane: c.lane.clone(), ch: c.ch }, false);
+            self.copy_sound(&right, &Clip { fades: None, ..Clip::clone(&c) }, true);
+        }
+        self.shift_comments(&|t| if t >= s { t + len } else { t }, Some(&tracks));
+        self.shift_comps(&|t| if t >= s { t + len } else { t }, Some(&tracks));
+        self.commit();
+    }
+
     /// The audio of the arrangement's clips (not take lanes) on `tracks` between ticks s and e, as clips cut to fit.
     pub fn range_pieces(&self, tracks: &[String], s: f64, e: f64) -> Vec<Clip> {
         let song = self.song();

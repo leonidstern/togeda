@@ -37,6 +37,9 @@ mod timeline_kit;
 // Crossfade, Trim Clip, Heal, Repeat, Normalize, Reverse, Mute and Lock Clip, Rename Clip.
 #[path = "timeline_verbs.rs"]
 mod timeline_verbs;
+// The menu bar's own verbs: Paste and Fill, Time ▸, Move to Playhead, aliases, Find Track…, Buffer Size ▸...
+#[path = "timeline_menubar.rs"]
+mod timeline_menubar;
 use timeline_verbs::TrackCmd;
 // Recording a take on the armed track.
 #[path = "timeline_record.rs"]
@@ -1081,6 +1084,7 @@ impl Timeline {
         ov.recording = self.recording_ov();
         ov.inserts = self.inserts_ov(cx);
         ov.checks = { let m = self.mix.read(cx); (m.mono, m.bypass) };
+        ov.loud = self.live().map(|l| l.loudness());
         ov.main_meter = self.mix.read(cx).meters.get(mixer::MAIN_ID).map_or((0.0, 0.0), |(l, r)| (crate::kit::meter::level(*l), crate::kit::meter::level(*r)));
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
@@ -1285,6 +1289,36 @@ impl Render for Timeline {
             // Commands come from the table (commands.rs); a key no command took still reaches the lanes here.
             .key_context("Editor Timeline")
             .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| { this.play_stop(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::PasteAndFill, _, cx| { this.paste_and_fill(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::ShuffleDelete, _, cx| { this.shuffle_delete(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::InsertSilenceHere, _, cx| { this.insert_silence_here(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::CloseGaps, _, cx| { this.close_gaps(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::SelectAfterInsertLine, _, cx| { this.select_after_insert(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::MoveClipStartToPlayhead, _, cx| { this.move_clips_to_playhead(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::MoveClipEndToPlayhead, _, cx| { this.move_clips_to_playhead(false, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::SaveAsMidiFile, _, cx| { this.save_as_midi(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::DuplicateAsAlias, _, cx| { this.duplicate_as_alias(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::LinkAsAliases, _, cx| { this.link_as_aliases(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::UnlinkAlias, _, cx| { this.unlink_alias(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::MuteTrack, _, cx| { this.mute_menu_track(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::SoloTrack, _, cx| { this.solo_menu_track(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::SoloSafe, _, cx| { this.solo_safe_menu_track(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::FindTrack, window, cx| this.find_track_open(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::MoveTracksUp, _, cx| { this.move_tracks_by(-1, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::MoveTracksDown, _, cx| { this.move_tracks_by(1, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::AllTracksBars, _, cx| { this.all_tracks_timebase("bars", cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::AllTracksTime, _, cx| { this.all_tracks_timebase("time", cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::TrackHeightStandard, _, cx| { this.standard_height(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::AddSection, window, cx| { this.add_section_at_playhead(window, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::PreviousSection, _, cx| { this.section_step(false, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::NextSection, _, cx| { this.section_step(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Buffer64, _, cx| this.set_buffer_menu(64, cx)))
+            .on_action(cx.listener(|this, _: &commands::Buffer128, _, cx| this.set_buffer_menu(128, cx)))
+            .on_action(cx.listener(|this, _: &commands::Buffer256, _, cx| this.set_buffer_menu(256, cx)))
+            .on_action(cx.listener(|this, _: &commands::Buffer512, _, cx| this.set_buffer_menu(512, cx)))
+            .on_action(cx.listener(|this, _: &commands::Buffer1024, _, cx| this.set_buffer_menu(1024, cx)))
+            .on_action(cx.listener(|this, _: &commands::Buffer2048, _, cx| this.set_buffer_menu(2048, cx)))
+            .on_action(cx.listener(|this, _: &commands::RescanPlugins, _, cx| this.rescan_menu(cx)))
             .on_action(cx.listener(|this, _: &commands::Record, _, cx| { this.record(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SeparateAtTransients, _, cx| { this.separate(timeline_cut::At::Transients, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SeparateOnGrid, _, cx| { this.separate(timeline_cut::At::Grid, cx); cx.notify() }))

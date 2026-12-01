@@ -191,7 +191,10 @@ impl Shell {
         let tl = self.timeline.clone();
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
         let menu = cx.new(|cx| crate::panels::audio::AudioMenu::new(live, cx));
-        cx.subscribe_in(&menu, window, |this, _, _: &crate::panels::audio::AudioEvent, window, cx| this.toggle_audio(window, cx)).detach();
+        cx.subscribe_in(&menu, window, |this, _, ev: &crate::panels::audio::AudioEvent, window, cx| match ev {
+            crate::panels::audio::AudioEvent::Close => this.toggle_audio(window, cx),
+            crate::panels::audio::AudioEvent::Jump(frame) => this.timeline.update(cx, |t, cx| t.jump_to_frame(*frame, cx)),
+        }).detach();
         window.focus(&menu.read(cx).focus_handle().clone(), cx);
         self.audio = Some(menu);
         cx.notify();
@@ -507,6 +510,13 @@ fn loader_state(&self, cx: &App) -> Option<(Option<editor_core::loader::Progress
 
 }
 
+impl Shell {
+    /// View › Show Comments, Notes, Version History, Undo History: the side panel on that tab.
+    fn show_side(&mut self, tab: &str, cx: &mut Context<Self>) {
+        if let Some((_, _, side)) = self.panels.clone() { side.update(cx, |s, cx| s.show(tab, cx)); }
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let floating = self.floating(cx);
@@ -587,6 +597,10 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::DeleteAlternative, window, cx| this.delete_alternative(window, cx)))
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowComments, _, cx| this.show_side("chat", cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowNotes, _, cx| this.show_side("notes", cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowVersionHistory, _, cx| this.show_side("versions", cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowUndoHistory, _, cx| this.show_side("undo", cx)))
             .on_action(cx.listener(|this, _: &commands::MeasureLoudness, window, cx| this.measure_loudness(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ExpandClipView, _, cx| this.expand_clip_view(cx)))
             .on_action(cx.listener(|this, _: &commands::ShowDetailView, _, cx| this.toggle_detail(cx)))

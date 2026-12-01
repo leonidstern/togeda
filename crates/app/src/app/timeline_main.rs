@@ -31,6 +31,11 @@ impl Timeline {
             self.mix.update(cx, |m, cx| if on { m.toggle_bypass(cx) } else { m.toggle_mono(cx) });
             return true;
         }
+        if x < HEADER_W && y >= self.main_top() + self.view.top() + self.data.rows.main_h() - 20.0 && y < self.main_top() + self.view.top() + self.data.rows.main_h() && x >= 8.0 && x < 250.0 {
+            // The loudness line: a click starts integrated loudness and the true peak again.
+            if let Some(l) = self.live() { l.loud_reset(); self.status("Loudness measured again from now"); }
+            return true;
+        }
         if x >= HEADER_W || !Self::on_main_knob(self.main_top() + self.view.top(), x, y) { return false; }
         if dbl { mixer::write_volume(&doc, mixer::MAIN_ID, 0.0, cx); return true; }
         let song = doc.read(cx).song.clone();

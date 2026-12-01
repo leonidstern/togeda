@@ -146,3 +146,20 @@ fn a_range_comes_out_and_goes_back_in_elsewhere() {
     assert_eq!(made.len(), 1);
     assert_eq!(ed.range_pieces(&[t], to, to + 960.0).len(), 1, "pasted where asked");
 }
+
+#[test]
+fn shuffle_delete_and_insert_work_on_the_picked_tracks_only() {
+    let mut ed = open(1);
+    let song = ed.song();
+    let c = song.clips.iter().find(|c| c.blob.is_some() && c.lane.is_none()).unwrap().clone();
+    let other: Vec<_> = song.clips.iter().filter(|x| x.span.t != c.span.t && x.lane.is_none()).map(|x| (x.id.clone(), x.span.s)).collect();
+    let later: Vec<_> = song.clips.iter().filter(|x| x.span.t == c.span.t && x.lane.is_none() && x.span.s >= c.span.s + 960.0).map(|x| (x.id.clone(), x.span.s)).collect();
+    ed.delete_time_on(&[c.span.t.clone()], c.span.s, c.span.s + 960.0);
+    let now = ed.song();
+    for (id, s) in &other { assert_eq!(now.clips.iter().find(|x| &x.id == id).unwrap().span.s, *s, "another track keeps its clips in place"); }
+    for (id, s) in &later { assert_eq!(now.clips.iter().find(|x| &x.id == id).unwrap().span.s, s - 960.0, "this track's later clips move up"); }
+    ed.insert_time_on(&[c.span.t.clone()], c.span.s, 960.0);
+    let back = ed.song();
+    for (id, s) in &later { assert_eq!(back.clips.iter().find(|x| &x.id == id).unwrap().span.s, *s, "and move out again"); }
+    for (id, s) in &other { assert_eq!(back.clips.iter().find(|x| &x.id == id).unwrap().span.s, *s); }
+}

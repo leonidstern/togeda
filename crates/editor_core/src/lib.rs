@@ -13,6 +13,7 @@ pub mod commit;
 pub mod detail;
 pub mod loader;
 pub mod looping;
+pub mod menu_verbs;
 pub mod midi;
 pub mod midimap;
 pub mod midimap_targets;

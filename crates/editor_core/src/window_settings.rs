@@ -24,6 +24,8 @@ pub struct Read { pub track: String, pub key: String, pub plugin: String, pub da
 #[derive(Default, Debug)]
 pub struct Windows {
     open: BTreeSet<(String, String)>,
+    /// Slots the app said changed (`dirty`: a knob turned in the plug-in's own window): read on the next poll.
+    dirty: BTreeSet<(String, String)>,
     reads: Vec<Read>,
 }
 
@@ -38,6 +40,7 @@ impl Windows {
                     return vec![ClientMsg::State { track: track.clone(), key: key.clone(), req: None }];
                 }
             }
+            ServerMsg::Dirty { track, key } if !track.starts_with("render:") => { self.dirty.insert((track.clone(), key.clone())); }
             // Our own asks carry no `req`; a print's or preset's reply is somebody else's.
             ServerMsg::State { track, key, plugin, data, params, req: None } if !track.starts_with("render:") => {
                 self.reads.push(Read { track: track.clone(), key: key.clone(), plugin: plugin.clone(), data: data.clone(), params: params.clone() });
@@ -46,9 +49,10 @@ impl Windows {
         }
         vec![]
     }
-    /// Every 3 s: the settings of each open window.
-    pub fn poll(&self) -> Vec<ClientMsg> {
-        self.open.iter().map(|(t, k)| ClientMsg::State { track: t.clone(), key: k.clone(), req: None }).collect()
+    /// Every 3 s: the settings of each open window, and of each slot the app said changed since.
+    pub fn poll(&mut self) -> Vec<ClientMsg> {
+        let dirty = std::mem::take(&mut self.dirty);
+        self.open.iter().chain(dirty.iter().filter(|k| !self.open.contains(*k))).map(|(t, k)| ClientMsg::State { track: t.clone(), key: k.clone(), req: None }).collect::<Vec<_>>()
     }
     /// The reads that came, oldest first.
     pub fn drain(&mut self) -> Vec<Read> { std::mem::take(&mut self.reads) }
@@ -171,6 +175,16 @@ mod tests {
     }
     fn read(state: &str, params: Vec<ParamInfo>) -> Read { Read { track: "t".into(), key: "k".into(), plugin: "AU:x".into(), data: b64(state), params } }
     fn no() -> (BTreeMap<String, Vec<u8>>, BTreeSet<String>, BTreeMap<String, i64>) { Default::default() }
+
+    #[test]
+    fn a_dirty_slot_is_read_on_the_next_poll_even_with_no_window_open() {
+        let mut w = Windows::default();
+        assert!(w.take(&ServerMsg::Dirty { track: "t".into(), key: "k".into() }).is_empty());
+        assert!(w.take(&ServerMsg::Dirty { track: "render:1".into(), key: "k".into() }).is_empty(), "a print's copy is not the project's");
+        let ask = w.poll();
+        assert_eq!(ask.len(), 1);
+        assert!(w.poll().is_empty(), "asked once");
+    }
 
     #[test]
     fn a_read_of_what_the_slot_holds_writes_nothing() {

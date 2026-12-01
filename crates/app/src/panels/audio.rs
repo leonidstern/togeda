@@ -12,7 +12,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum AudioEvent { Close }
+pub enum AudioEvent { Close, /// A dropout in the list was clicked: the playhead goes there (frame at the app's rate).
+    Jump(f64) }
 
 /// How the menu reaches the app's connection (the window's; None until it connected, or with --no-app).
 pub type LiveOf = Rc<dyn Fn(&App) -> Option<Arc<Live>>>;
@@ -80,6 +81,25 @@ pub fn controllers(st: &AudioStatus, live: bool, of: &LiveOf) -> gpui::Div {
     list
 }
 
+impl AudioMenu {
+    /// Each dropout heard while playing, newest first: where, why; a click goes there (Ardour's xrun markers).
+    fn drop_list(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let live = (self.live)(cx);
+        let mut list = div().id("drop-rows").flex().flex_col().max_h(theme::sp(33.)).overflow_y_scroll().child(line("Click one to go there."));
+        for (i, l) in self.status.drop_log.iter().rev().take(50).enumerate() {
+            let beat = live.as_ref().map_or(0.0, |lv| lv.beat_of_frame(l.frame));
+            let (bar, in_bar) = ((beat / 4.0).floor() as i64 + 1, beat % 4.0 + 1.0);
+            let frame = l.frame;
+            list = list.child(div().id(("audio-drop", i)).flex().gap(theme::sp(2.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
+                .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Jump(frame))))
+                .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(format!("{bar}.{}", in_bar.floor() as i64)))
+                .child(div().min_w_0().child(format!("{}{}", audio::drop_words(l.cause), if l.n > 1 { format!(" · {} times", l.n) } else { String::new() }))));
+        }
+        list
+    }
+}
+
 impl Render for AudioMenu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let st = &self.status;
@@ -120,6 +140,7 @@ impl Render for AudioMenu {
                                 }))))))
                         .child(pair("Output device", format!("{}{}", if out.device.is_empty() { String::new() } else { format!("{} · ", out.device) }, audio::khz(out.rate)))))
                     .children(audio::drop_kinds(st).into_iter().map(line))
+                    .when(!st.drop_log.is_empty(), |d| d.child(self.drop_list(cx)))
                     .when(total > HIGH_LATENCY_MS, |d| d.child(warn("Slow output, likely Bluetooth: use wired headphones or your interface.")));
             }
         }
