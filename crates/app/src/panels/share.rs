@@ -8,6 +8,7 @@ use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Select, TextField, To
 use crate::panels::audio::LiveOf;
 use crate::panels::Doc;
 use editor_core::share::{self, Online, PutError, PutOpts, SharePlan, Site, Standing};
+use editor_core::share_copy::{self, Placed};
 use gpui::{App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, FontWeight, Global, SharedString, Subscription, Window, div, prelude::*, px};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -15,7 +16,11 @@ use std::time::Duration;
 use sync::api::ProjectInfo;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum ShareEvent { Close }
+pub enum ShareEvent {
+    Close,
+    /// A clean copy went online and is a project on this Mac now: the window moves to it.
+    Moved(Placed, String),
+}
 
 /// Where a togeda-bridge://auth link goes when the system hands it to this program: on to the app's sign-in
 /// (`ClientMsg::SignInBack`). The window sets it once it has the app's connection.
@@ -186,10 +191,28 @@ impl ShareSheet {
         self.run(cx, move |client, site| async move {
             share::put_online_from_app(&client, &site, &song, comments.as_ref(), &plan, &o, move |s| *said.lock().unwrap() = s).await
         }, |this, got: Result<Online, PutError>, cx| match got {
-            Ok(online) => { this.stage = Stage::Loading; this.load(Some(online.line()), cx); }
+            Ok(online) if online.copy.song.is_some() => this.move_to_copy(online, cx),
+            Ok(online) => { crate::collab::recheck(cx); this.stage = Stage::Loading; this.load(Some(online.line()), cx); }
             Err(e) => if let Stage::Local(l) = &mut this.stage { l.going = None; l.error = Some(e.text()); },
         });
         cx.notify();
+    }
+
+    /// A clean copy is online: it becomes a project on this Mac (the original steps aside as "<Name> (before sharing)")
+    /// and the window moves to it. If that can't be done the sheet shows the online project and says why.
+    fn move_to_copy(&mut self, online: Online, cx: &mut Context<Self>) {
+        let project = self.project(cx);
+        let placed = self.doc.update(cx, |d, _| { let user = d.edit.ed.user.clone(); share_copy::place(&mut d.edit, &online.copy, &online.id, &user) });
+        match placed {
+            Ok(p) => {
+                // The online line comes first, then where things are; the shell says the rest.
+                let id = online.id.clone();
+                let noted = p.clone();
+                self.run(cx, move |client, _| async move { share_copy::note_in_app(&client, &project, &noted, &id).await }, |_, _, _| {});
+                cx.emit(ShareEvent::Moved(p, online.line()));
+            }
+            Err(e) => { self.stage = Stage::Loading; self.load(Some(format!("{} {e}", online.line())), cx); }
+        }
     }
 
     pub(crate) fn invite(&mut self, cx: &mut Context<Self>) {
@@ -325,9 +348,10 @@ impl ShareSheet {
         let (owner, can_invite) = (info.role == "owner", matches!(info.role.as_str(), "owner" | "editor"));
         let address = share::invite_url(&self.site.web, id);
         let view = cx.entity().downgrade();
-        // The native editor doesn't keep an online project in step with the relay yet: say so where people are invited.
+        // A clean copy went online: this window's project is the one from before sharing, kept on this Mac alone.
+        let here = self.project(cx) != id;
         let mut body = div().flex().flex_col().gap(theme::sp(3.)).when_some(note.clone(), |d, n| d.child(grey(n)))
-            .child(danger("Edits you make in this window don't go online yet. Collaborators see the project as it was put online."));
+            .when(here, |d| d.child(grey("This window has the project from before sharing: its edits stay on this Mac. People you invite work in the online copy.")));
         if can_invite {
             let v = view.clone();
             let mut roles = Select::new("invite-role", self.role.clone()).width(120.0).on_change(move |r: &SharedString, _, cx: &mut App| {

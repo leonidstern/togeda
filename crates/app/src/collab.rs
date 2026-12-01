@@ -1,118 +1,145 @@
-//! M6: the open project joins its relay room, so edits flow both ways and others' presence shows.
+//! An online project's window joins its relay rooms (the web's sync/client.ts), so edits and comments flow both ways
+//! and others' presence shows.
 //!
-//! The `togeda-sync` client runs on its own tokio runtime (one thread); this module turns its events into
-//! GPUI updates: a remote edit re-reads the song and tells every panel (`DocEvent::Changed`), and the status
-//! line says what saving is doing ("Saved", "Saving 2 changes…", "Offline").
+//! A project is online in this window when it went up with its history (or was opened as an online project): its id
+//! is the online project's, and the person signed in to Share can open it (`editor_core::share::rooms`). A clean copy
+//! shared from it is another project, so its original stays here alone.
+//!
+//! The `togeda-sync` clients run on the app connection's runtime (their sign-in tokens come from the app); this
+//! module turns their events into GPUI updates: a remote edit re-reads the song and tells every panel
+//! (`DocEvent::Changed`, which also saves the file), and the status line says what saving is doing ("Saved",
+//! "Saving 2 changes…", "Offline").
 
-use std::{sync::{mpsc, Arc, Mutex}, time::Duration};
+use std::sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc};
+use std::time::Duration;
 
-use gpui::{App, Entity};
-use sync::{Credentials, Event, RelayClient, RelayOptions, WsTransport};
+use gpui::{App, AsyncApp, Entity, Global, WeakEntity};
+use sync::{Event, RelayClient};
+
+use editor_core::session::Live;
+use editor_core::share::{self, Rooms, Site};
 
 use crate::panels::Doc;
 
-/// How the editor reaches the room: `--online <project id> --relay <ws url> (--dev-user <name> | --token <t>)`.
-#[derive(Clone, Debug)]
-pub struct Online {
-    pub project: String,
-    pub relay: String,
-    pub dev_user: Option<String>,
-    pub token: Option<String>,
-    pub link: Option<String>,
+/// Set when the open project may have just gone online (Put Online and Share): the window checks again.
+#[derive(Clone, Default)]
+pub struct Recheck(pub Arc<AtomicBool>);
+impl Global for Recheck {}
+
+/// Asks the window to check again whether its project is online (after Put Online and Share).
+pub fn recheck(cx: &App) {
+    if let Some(r) = cx.try_global::<Recheck>() { r.0.store(true, Ordering::SeqCst); }
 }
 
-impl Online {
-    fn credentials(&self) -> Credentials {
-        let c = match (&self.token, &self.dev_user) {
-            (Some(t), _) => Credentials::bearer(t.clone()),
-            (None, Some(u)) => Credentials::dev(u.clone()),
-            (None, None) => Credentials::default(),
-        };
-        match &self.link { Some(l) => c.with_link(l.clone()), None => c }
-    }
-}
-
-/// A running connection. Dropping it leaves the room.
-pub struct Collab {
-    pub client: RelayClient,
-    _rt: tokio::runtime::Runtime,
-    status: Arc<Mutex<String>>,
-    people: Arc<Mutex<Vec<String>>>,
-}
-
-impl Collab {
-    /// Joins the room with the doc the editor already holds.
-    pub fn start(doc: loro::LoroDoc, on: &Online, user: &str) -> anyhow::Result<(Collab, mpsc::Receiver<Event>)> {
-        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().thread_name("collab").build()?;
-        let mut o = RelayOptions::new(on.project.clone(), on.relay.clone(), on.credentials());
-        o.presence = serde_json::json!({ "user": user });
-        let client = {
-            let _g = rt.enter();
-            RelayClient::spawn(doc, o, Arc::new(WsTransport))
-        };
-        let (tx, rx) = mpsc::channel();
-        let mut ev = client.subscribe();
-        rt.spawn(async move {
-            while let Ok(e) = ev.recv().await {
-                if tx.send(e).is_err() { break; }
-            }
-        });
-        Ok((Collab { client, _rt: rt, status: Arc::default(), people: Arc::default() }, rx))
-    }
-    /// "Saved", "Saving 2 changes…", "Offline", …
-    pub fn status_text(&self) -> String { self.client.status().text() }
-    /// Names of the others in the room.
-    pub fn people(&self) -> Vec<String> { self.people.lock().unwrap().clone() }
-    pub fn last_status(&self) -> String { self.status.lock().unwrap().clone() }
-}
-
-/// Reads who else is here from the presence the relay shares (own entry left out).
+/// Names of the others in the project's room, from the presence the relay shares (own entry left out).
 pub fn others(c: &RelayClient) -> Vec<String> {
     let me = c.me();
     let mut v: Vec<String> = c
         .presence()
         .into_iter()
         .filter(|(k, _)| *k != me)
-        .map(|(k, p)| p.get("user").and_then(|u| u.as_str()).map(str::to_string).unwrap_or(k))
+        .map(|(k, p)| p.get("user").and_then(|u| u.as_str()).filter(|u| !u.is_empty()).map(str::to_string).unwrap_or(k))
         .collect();
     v.sort();
+    v.dedup();
     v
 }
 
-/// Joins the room and keeps the `Doc` entity in step: a remote edit refreshes everyone, and `on_status` gets the
-/// status line each time connection, role or saving changes.
-pub fn attach(doc: &Entity<Doc>, on: &Online, user: &str, cx: &mut App, on_status: impl Fn(String) + 'static) -> anyhow::Result<()> {
-    let loro = doc.read(cx).editor().doc.clone();
-    let (collab, rx) = Collab::start(loro, on, user)?;
+/// The status line: "Saved", "Saving 2 changes…", "Offline", with who else is here.
+pub fn line(c: &RelayClient) -> String {
+    let who = others(c);
+    let s = c.status().text();
+    if who.is_empty() { s } else { format!("{s} · with {}", who.join(", ")) }
+}
+
+/// Watches for the app's connection, then joins the open project's rooms if it is online; checks again after each
+/// `recheck`. `say` gets the status line.
+pub fn follow(doc: &Entity<Doc>, live: impl Fn(&App) -> Option<Arc<Live>> + 'static, cx: &mut App, say: impl Fn(&App, String) + 'static) {
+    let again = Recheck::default();
+    cx.set_global(again.clone());
     let doc = doc.downgrade();
     cx.spawn(async move |cx| {
-        let collab = collab; // lives as long as this loop
+        let mut asked = false; // the first look, once the app is connected
         loop {
-            cx.background_executor().timer(Duration::from_millis(40)).await;
-            let mut remote = false;
-            let mut status = false;
-            while let Ok(e) = rx.try_recv() {
-                match e {
-                    Event::Doc { remote: true } => remote = true,
-                    Event::Status | Event::Presence => status = true,
-                    _ => {}
-                }
-            }
-            if remote {
-                let ok = doc.update(cx, |d, cx| {
-                    d.edit_remote_changed();
-                    d.changed(cx);
-                }).is_ok();
-                if !ok { break; }
-            }
-            if status || remote {
-                let who = others(&collab.client);
-                let mut s = collab.status_text();
-                if !who.is_empty() { s = format!("{s} · with {}", who.join(", ")); }
-                on_status(s);
-            }
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            let Some(live) = cx.update(|cx| live(cx)) else { continue };
+            if asked && !again.0.swap(false, Ordering::SeqCst) { continue; }
+            asked = true;
+            let Ok(project) = doc.read_with(cx, |d, _| d.edit.project_id().map(String::from)) else { return };
+            let Some(project) = project.filter(|p| share::is_uuid(p)) else { continue };
+            let (client, site) = (live.client.clone(), Site::from_env());
+            let Ok(Some(rooms)) = live.handle.spawn(async move { share::rooms(&client, &site, &project).await }).await else { continue };
+            let Some(entity) = doc.upgrade() else { return };
+            let joined = cx.update(|cx| join(&entity, rooms, &live, cx));
+            drop(entity);
+            run(doc.clone(), joined, cx, &say).await;
+            return; // one room per window: the window ends with it
         }
     })
     .detach();
-    Ok(())
+}
+
+/// The two clients of a window in its rooms, and their events (`true`: the project's room).
+struct Joined {
+    song: RelayClient,
+    comments: Option<RelayClient>,
+    events: mpsc::Receiver<(bool, Event)>,
+    handle: tokio::runtime::Handle,
+}
+
+/// Starts the clients on the app connection's runtime with the docs the window holds.
+fn join(doc: &Entity<Doc>, rooms: Rooms, live: &Live, cx: &App) -> Joined {
+    let d = doc.read(cx);
+    let (song_doc, notes_doc) = (d.edit.ed.doc.clone(), d.edit.ed.comments.clone());
+    let Rooms { mut song, mut comments } = rooms;
+    song.adopted_peers = share::own_peers(&song_doc);
+    let _in = live.handle.enter();
+    let song = RelayClient::spawn(song_doc, song, Arc::new(sync::WsTransport));
+    let comments = notes_doc.map(|n| {
+        comments.adopted_peers = share::own_peers(&n);
+        RelayClient::spawn(n, comments, Arc::new(sync::WsTransport))
+    });
+    let (tx, events) = mpsc::channel();
+    for (is_song, c) in std::iter::once((true, &song)).chain(comments.iter().map(|c| (false, c))) {
+        let (tx, mut ev) = (tx.clone(), c.subscribe());
+        live.handle.spawn(async move {
+            while let Ok(e) = ev.recv().await {
+                if tx.send((is_song, e)).is_err() { break; }
+            }
+        });
+    }
+    Joined { song, comments, events, handle: live.handle.clone() }
+}
+
+/// Keeps the doc in step with the rooms until the window's doc is gone, then leaves them.
+async fn run(doc: WeakEntity<Doc>, j: Joined, cx: &mut AsyncApp, say: &impl Fn(&App, String)) {
+    cx.update(|cx| say(cx, line(&j.song)));
+    loop {
+        cx.background_executor().timer(Duration::from_millis(40)).await;
+        let (mut remote, mut status, mut old) = (false, false, false);
+        while let Ok((is_song, e)) = j.events.try_recv() {
+            match e {
+                Event::Doc { remote: true } => remote = true,
+                Event::Status => status = true,
+                Event::Presence if is_song => status = true,
+                Event::NeedReload => old = true,
+                _ => {}
+            }
+        }
+        if remote {
+            if doc.update(cx, |d, cx| { d.edit_remote_changed(); d.changed(cx); }).is_err() { break; }
+        } else if doc.upgrade().is_none() {
+            break;
+        }
+        if old {
+            cx.update(|cx| say(cx, "This Togeda is older than its services. Update Togeda to keep working together.".into()));
+        } else if status || remote {
+            cx.update(|cx| say(cx, line(&j.song)));
+        }
+    }
+    let Joined { song, comments, handle, .. } = j;
+    handle.spawn(async move {
+        song.close(Duration::from_secs(1)).await;
+        if let Some(c) = comments { c.close(Duration::from_secs(1)).await; }
+    });
 }
