@@ -40,6 +40,7 @@ impl Timeline {
         let Some(track) = self.midi_target(cx) else { return false };
         let Some(l) = self.live() else { return false };
         self.mix.update(cx, |m, cx| m.set_armed(Some(track.clone()), cx));
+        self.stop_following();
         l.midi.lock().unwrap().begin_take();
         if !self.want_playing { self.toggle_play(); }
         if !self.want_playing {
