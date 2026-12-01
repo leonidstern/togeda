@@ -187,6 +187,7 @@ impl Shell {
         use crate::panels::share::{ShareEvent, ShareSheet};
         let Some(doc) = self.doc.clone() else { return };
         if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
+        if self.sheet.clone().is_some_and(|s| s.downcast::<ShareSheet>().is_ok()) { return; } // already shown
         // A sheet closed while Put Online ran comes back as it is now: still going, or how it ended (an error too).
         if let Some(v) = self.share_behind.take() {
             window.focus(&v.read(cx).focus_handle().clone(), cx);
