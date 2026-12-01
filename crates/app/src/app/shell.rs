@@ -2,6 +2,7 @@
 use super::*;
 
 mod alternatives;
+mod bringin;
 mod lock;
 mod projects;
 mod trackcopy;
@@ -85,7 +86,8 @@ impl Shell {
                     B::AddFile(hash) => tl2.update(cx, |t, cx| t.add_project_file(hash, cx)),
                     B::OpenPlace(_) => tl2.update(cx, |t, _| t.status("Browsing a Place's files isn't built yet: drag audio from the Finder onto a track.")),
                     // Projects: the sheets and the window need `window`, which the active window has.
-                    B::OpenProject(_) | B::NewProject | B::RenameProject(_) | B::RevealProject(_) | B::TrashProjects(_) | B::DeleteProjects(_) => {
+                    B::OpenProject(_) | B::NewProject | B::RenameProject(_) | B::RevealProject(_) | B::TrashProjects(_) | B::DeleteProjects(_)
+                    | B::CopyAgentLink(_) | B::LockProject(..) | B::ImportTracksFrom(_) | B::Combine(_) => {
                         let (ev, this) = (ev.clone(), this.clone());
                         cx.defer(move |cx| {
                             if let Some(w) = cx.windows().into_iter().next() {
@@ -120,6 +122,19 @@ impl Shell {
                 crate::panels::detail::BarEvent::Reverse => this.timeline.update(cx, |t, cx| { t.reverse_clips(cx); cx.notify() }),
             }).detach();
             cx.observe(d, |_, _, cx| cx.notify()).detach();
+        }
+        // Bring Back Tracks… asks for the window's sheet.
+        if let Some(d) = &doc {
+            let this = cx.entity();
+            cx.subscribe(d, move |_, _, ev: &crate::panels::DocEvent, cx| {
+                let crate::panels::DocEvent::BringBack(id) = ev else { return };
+                let (id, this) = (id.clone(), this.clone());
+                cx.defer(move |cx| {
+                    if let Some(w) = cx.windows().into_iter().next() {
+                        let _ = w.update(cx, move |_, window, cx| this.update(cx, |s, cx| s.bring_back(&id, window, cx)));
+                    }
+                });
+            }).detach();
         }
         timeline.update(cx, |t, _| t.in_shell = true);
         // The toolbar's Comments and History pick the side panel's tab.

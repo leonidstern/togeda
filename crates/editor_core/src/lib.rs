@@ -4,6 +4,9 @@
 //! per-person settings. No window, no drawing: it builds and tests on any computer, and `crates/app` (the GPUI
 //! editor) re-exports each module under its old path.
 pub mod alternatives;
+pub mod autosave;
+pub mod bringin;
+pub mod dawproject;
 pub mod audio;
 pub mod chains;
 pub mod clipprops;

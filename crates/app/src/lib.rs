@@ -15,6 +15,7 @@ pub mod collab;
 pub mod info;
 pub mod midimap_link;
 pub mod agents;
+pub mod housekeeping;
 pub mod app;
 #[cfg(test)]
 mod view_tests;
