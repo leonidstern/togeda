@@ -23,6 +23,7 @@ mod ops_edit;
 mod ops_midi;
 mod ops_music;
 mod ops_ear;
+mod ops_hear;
 mod ops_offer;
 mod ops_render;
 mod render;
@@ -200,7 +201,7 @@ impl std::ops::Deref for Hold { type Target = Open; fn deref(&self) -> &Open { &
 impl std::ops::DerefMut for Hold { fn deref_mut(&mut self) -> &mut Open { &mut self.0 } }
 impl Drop for Hold { fn drop(&mut self) { if SERVING.load(Ordering::Relaxed) { unsafe { std::mem::ManuallyDrop::drop(&mut self.0) } } } }
 
-fn run(mut argv: Vec<String>) -> Result<String> {
+pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     // (a serve runs many commands in one process: nothing of the last one's options stays)
     ops_alt::reset_alt();
     ops_alt::take_alt(&mut argv)?;
@@ -241,10 +242,11 @@ fn run(mut argv: Vec<String>) -> Result<String> {
         let v = serde_json::json!({ "song": serde_json::to_value(o.ed.doc.get_deep_value())?, "comments": o.ed.comments.as_ref().map(|c| serde_json::to_value(c.get_deep_value())).transpose()? });
         return Ok(v.to_string());
     }
+    if let Some(r) = ops_hear::global(&cmd, &rest, &agent, dry, as_json, &wrap) { return r; }
     if cmd == "batch" { return batch(&rest, &agent, as_json, dry, &icon, &wrap); }
     if let Some(r) = ops_project::global(&cmd, &rest) { return r; } // (their text is printed as it is, --json and --dry-run or not, as in togeda.ts)
     let Some(op) = find_op(&cmd) else {
-        if ["similar", "sounds", "listen", "taste", "music", "picture", "patterns", "library", "bounce", "process", "warm", "auto", "warp", "send", "kit", "loop"].contains(&cmd.as_str()) {
+        if ["sounds", "listen", "taste", "picture", "library", "process", "warm", "auto", "warp", "send", "kit", "loop"].contains(&cmd.as_str()) {
             bail!("togeda {cmd} isn't ported to the Rust CLI yet (see crates/cli/README.md)");
         }
         bail!("no command \"{cmd}\": togeda help");

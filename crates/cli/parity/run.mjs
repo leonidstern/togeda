@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../../..");
 const RENDER = process.env.TOGEDA_PARITY_RENDER ?? join(HERE, "fake-render.sh"); const PICTURE = process.env.TOGEDA_PARITY_PICTURE ?? null; const HOST = process.env.TOGEDA_PARITY_HOST ?? null;
-const NODE_CLI =process.env.TOGEDA_NODE ?? join(ROOT, "web/scripts/headless/togeda.mjs");
+const NODE_CLI = process.env.TOGEDA_NODE ?? join(ROOT, "web/scripts/headless/togeda.mjs");
 const RS = process.env.TOGEDA_RS ?? [join(HERE, "../../../target/release/togeda"), join(process.env.CARGO_TARGET_DIR ?? "", "release/togeda")].find((p) => existsSync(p));
 // The native tools both CLIs call. Stand-ins by default (this container can't build them); the Mac job
 // (.github/workflows/cli-parity-mac.yml) sets these to the real togeda-render, togeda-picture and plug-in host.
@@ -63,7 +63,7 @@ function norm(text, dirs) {
   });
   t = t.replace(/^(linked \d+: )(.*)$/gm, (m, w, l) => w + l.split(", ").map((id) => { if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`); return ids.get(id); }).join(", "));
   t = t.replace(/\b(comment|replied to|progress on) ([a-z0-9]{16})\b/g, (m, w, id) => { if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`); return `${w} ${ids.get(id)}`; });
-  return t.replace(/"at":\s*\d{13}/g, '"at":<TIME>').replace(/\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?(\.\d+Z?)?/g, "<TIME>").replace(/\(no time\) +/g, "<TIME>").replace(/^ *<TIME> +\(edit\)\n/gm, ""); // Node leaves one unnamed commit inside `midi --loop` (an implicit commit between its two writes); this CLI makes one named commit
+  return t.replace(/files, \d+\.\d s\)/g, "files, <T> s)").replace(/"at":\s*\d{13}/g, '"at":<TIME>').replace(/\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?(\.\d+Z?)?/g, "<TIME>").replace(/\(no time\) +/g, "<TIME>").replace(/^ *<TIME> +\(edit\)\n/gm, ""); // Node leaves one unnamed commit inside `midi --loop` (an implicit commit between its two writes); this CLI makes one named commit
 }
 
 // The documents as Loro holds them (hidden `__dump` of the Rust CLI), ids masked and siblings put in a canonical
@@ -452,6 +452,39 @@ const script = [
       S("words", ["words", "{P}"], { env: taste, prep: words([{ word: "dark night", project: fixJson.project, from: 5, to: 8, x: {}, at: 1 }, { word: "bright", project: "other", from: 1, to: 2, x: {}, at: 1 }]) }),
       S("words", ["words", "{P}", "--json"], { env: taste }),
       S("words", ["words", "{P}"], { env: taste, prep: words([{ word: "bright", project: "other", from: 1, to: 2, x: {}, at: 1 }, { word: "dark night", project: "other", from: 5, to: 8, x: {}, at: 1 }]), gap: true }),
+      // music (crates/cli/src/ops_hear.rs): the read in words and JSON, and what it writes into a project
+      S("music", ["music", "{A}/kick.wav"], { env: taste }),
+      S("music", ["music", "{A}/kick.wav", "--json"], { env: taste }),
+      S("music", ["music", "{A}/kick.wav", "--bars"], { env: taste }),
+      S("music", ["music", "{A}/kick.wav", "--bars", "--json"], { env: taste }),
+      S("music", ["music", "{A}/kick.wav", "--dry-run"], { env: taste }),
+      S("music", ["music", "{A}/nosuch.wav"], { env: taste }), S("music", ["music"], { env: taste }),
+      S("music", ["music", "{A}/kick.wav", "--bars", "--build", "{P}"], { env: taste, write: true }),
+      S("music", ["music", "{A}/kick.wav", "--groove-to", "{P}", "--groove-name", "Fake groove"], { env: taste, write: true }),
+      S("music", ["music", "{A}/kick.wav", "--groove-to", "{P}"], { env: taste, write: true }),
+      S("music", ["music", "{A}/kick.wav", "--sections-to", "{P}"], { env: taste, write: true }),
+      S("music", ["music", "{A}/kick.wav", "--bars", "--sections-to", "{P}", "--dry-run"], { env: taste, write: true, dry: true }),
+      S("music", ["music", "{A}/kick.wav", "--build", "{P}"], { env: taste, write: true }),
+      S("music", ["music", "{A}/kick.wav", "--build", "{P}", "--dry-run", "--json"], { env: taste, write: true, dry: true }),
+      S("music", ["music", "{A}/kick.wav", "--sections-to", "{A}/nosuchproject"], { env: taste, write: true }),
+      // similar: a made-up fingerprint per file name (fake-render.sh features), a cache folder of its own for each side
+      ...(() => {
+        const sim = { TOGEDA_RENDER: render, HOME: "{R}/home" };
+        return [
+          S("similar", ["similar", "{A}/kick.wav", "--in", "{A}"], { env: sim }),
+          S("similar", ["similar", "{A}/kick.wav", "--in", "{A}"], { env: sim }),
+          S("similar", ["similar", "{A}/kick.wav", "--in", "{A}", "--by", "rhythm", "--max", "2"], { env: sim }),
+          S("similar", ["similar", "{A}/kick.wav", "--in", "{A}", "--by", "timbre", "--json"], { env: sim }),
+          S("similar", ["similar", "{A}/kick.wav", "--in", "{A}", "--by", "harmony", "--max", "1", "--json"], { env: sim }),
+          S("similar", ["similar", "{A}/kick.wav", "--in", "{A}", "--in", "{R}/nowhere"], { env: sim }),
+          S("similar", ["similar", "{A}/kick.wav", "--in", "{A}", "--by", "mood"], { env: sim }),
+          S("similar", ["similar", "{A}/kick.wav", "--in", "{A}", "--max", "x"], { env: sim }),
+          S("similar", ["similar", "{A}/nosuch.wav"], { env: sim }), S("similar", ["similar"], { env: sim }),
+          S("similar", ["similar", "{A}/kick.wav", "--in", "{A}", "--dry-run"], { env: sim }),
+        ];
+      })(),
+      S("music", ["music", "{A}/kick.wav", "--drums-to", "{P}", "--bars", "2", "--at", "9"], { env: taste, write: true }),
+      S("music", ["music", "{A}/kick.wav", "--drums-to", "{P}", "--dry-run"], { env: taste, write: true, dry: true }),
     ];
   })(),
   // score --file: parts rendered into clips, the plan, sections; groups by name family; tidy
@@ -822,6 +855,16 @@ const script = [
   })(),
   // errors
   S("errors", ["info", "{P}/nosuch"]), S("errors", ["info", "{P}/nosuch", "--json"]), S("errors", ["frobnicate", "{P}"]), S("errors", ["info"]), S("errors", ["move", "{P}"]),
+  // patterns (crates/cli/src/ops_hear.rs): the lean set here, the drummers' sets not fetched; clean last
+  S("patterns", ["patterns", "sources"]),
+  S("patterns", ["patterns"]), S("patterns", ["patterns", "funk"]), S("patterns", ["patterns", "search", "fill", "--fill"]),
+  S("patterns", ["patterns", "funk", "--json"]), S("patterns", ["patterns", "--kind", "drums", "--bpm", "100", "--max", "1"]),
+  S("patterns", ["patterns", "--source", "lean", "--all", "--max", "x"]), S("patterns", ["patterns", "nosuchword"]),
+  S("patterns", ["patterns", "--max", "-1"]), S("patterns", ["patterns", "--json", "--max", "0"]),
+  S("patterns", ["patterns", "fill"]), S("patterns", ["patterns", "fill", "saved"]), S("patterns", ["patterns", "fill", "nosuch"]),
+  S("patterns", ["patterns", "clean"]), S("patterns", ["patterns", "clean", "saved"]), S("patterns", ["patterns", "clean", "groove-midi"]),
+  S("patterns", ["patterns", "repeats"]),
+  S("patterns", ["patterns", "clean", "lean"]), S("patterns", ["patterns", "clean", "lean"]), S("patterns", ["patterns", "sources"]), S("patterns", ["patterns"]),
 ];
 
 // ---------- running ----------

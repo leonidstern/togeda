@@ -75,6 +75,19 @@ Writes behave as in `togeda.ts`:
   togeda-render needs a CMake build that fetches libraries); tests/ear.rs runs the same stand-in (or a real one
   named by `TOGEDA_RENDER_REAL`).
 
+## Global commands that hear (src/ops_hear.rs)
+
+- `music <audio file> [--bars] [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]]
+  [--drums-to <project> [--bars n] [--at bar]]`: the reference is read by `togeda-render music` (the Node CLI keeps
+  that read in ~/.togeda/cache/analysis, this one doesn't), then the grooves, fills, energy map, motifs, the
+  skeleton and the drums are made here, the same words and `--json`. `--drums-to` finds the nearest drummer loop
+  (`patterns::nearest_loop`) and runs `pattern` or `score --file` as Node does.
+- `patterns [words] [--kind --fill --bpm --source --all --max --json]`, `patterns sources`, `patterns clean <source>`.
+  Not ported: `patterns fill|fetch` (they download the drummers' sets) and `patterns repeats` once a set is fetched.
+- `similar <audio file> [--in <folder>]… [--by timbre|rhythm|harmony] [--max n] [--json]`: fingerprints from
+  `togeda-render features` (cached in ~/.togeda/similar/features-5.json, shared with the Node CLI), ranked as
+  similar.ts does. Not ported: a project as the reference (Node bounces it first; needs `bounce`).
+
 ## Parity
 
 `parity/run.mjs` makes a fixture with the Node CLI (tracks, audio clips, a tempo map with ramps and a 3/4 bar,

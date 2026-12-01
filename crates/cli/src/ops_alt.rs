@@ -111,7 +111,7 @@ pub fn new_checks(dir: &Path, a: &Args) -> Result<()> {
 }
 
 /// The Togeda app's data folder (TOGEDA_APP_DATA to point elsewhere).
-fn app_data() -> PathBuf {
+pub(crate) fn app_data() -> PathBuf {
     if let Some(d) = std::env::var("TOGEDA_APP_DATA").ok().filter(|d| !d.is_empty()) { return PathBuf::from(d); }
     let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
     if cfg!(target_os = "windows") { return std::env::var("LOCALAPPDATA").map_or_else(|_| home.join("AppData").join("Local"), PathBuf::from).join("Togeda Bridge"); }
