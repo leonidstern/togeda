@@ -1,6 +1,7 @@
 #include "DocStore.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 
 #include <nlohmann/json.hpp>
