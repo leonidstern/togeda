@@ -290,8 +290,10 @@ impl Editor {
         s
     }
     /// A write happened (or an import): what's read is stale.
-    pub(crate) fn touch(&self) { *self.cache.borrow_mut() = None; *self.shifts.borrow_mut() = None; self.slot_ct.set(None); }
-    pub(crate) fn fresh(&self) { self.touch(); self.ct_max.set(None); }
+    pub(crate) fn touch(&self) { *self.cache.borrow_mut() = None; self.slot_ct.set(None); }
+    /// The doc changed from outside this editor's own writes (an import, undo): the Delete Time counters and the
+    /// highest creation stamp are read again too. Its own writes keep both current (`shift_by`, `next_ct`).
+    pub(crate) fn fresh(&self) { self.touch(); *self.shifts.borrow_mut() = None; self.ct_max.set(None); }
     /// The doc took edits from the relay: what's read is stale (undo history keeps only your own steps).
     pub fn remote_changed(&self) { self.fresh(); }
 
