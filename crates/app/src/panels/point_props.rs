@@ -10,6 +10,8 @@ use project::types::AutoPt;
 
 const LABEL_W: f32 = 64.0;
 const FIELD_W: f32 = 96.0;
+const COL_W: f32 = 300.0;
+const NOTE_W: f32 = 360.0;
 
 pub struct PointPanel {
     doc: Entity<Doc>,
@@ -99,7 +101,7 @@ impl Render for PointPanel {
         let same = pts.iter().all(|p| (p.v - pts[0].v).abs() < 1e-6);
         let unit = match target.as_str() { "vol" => " dB", "pan" => "", _ => " %" };
         let me = cx.entity().downgrade();
-        let left = div().flex().flex_col().gap(theme::sp(1.)).w(px(300.0)).flex_none().p(theme::sp(2.5))
+        let left = div().flex().flex_col().gap(theme::sp(1.)).w(px(COL_W)).flex_none().p(theme::sp(2.5))
             .child(div().text_color(theme::c(theme::FG_2)).child(format!("{} · {} point{}", values::name(&target), pts.len(), if pts.len() == 1 { "" } else { "s" })))
             .child(row().child(label("Time")).child(div().w(px(FIELD_W)).flex_none().child(self.time.clone())))
             .child(row().child(label("Value")).child(div().w(px(FIELD_W)).flex_none().child(self.value.clone()))
@@ -109,7 +111,7 @@ impl Render for PointPanel {
                 .disabled(!holdable).on_click(move |_, _, cx| { me.update(cx, |p, cx| p.hold(cx)).ok(); }))
                 .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(if holdable { "Keeps the value until the next point, then jumps." } else { "The last point holds already." })));
         base.child(left)
-            .child(div().p(theme::sp(2.5)).max_w(px(360.0)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+            .child(div().p(theme::sp(2.5)).max_w(px(NOTE_W)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                 .child("Drag points on the lane to move them, or type here. Several points move together and keep their spacing. Hold is also in the lane's right-click menu."))
             .into_any_element()
     }

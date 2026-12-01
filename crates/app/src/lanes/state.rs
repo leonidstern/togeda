@@ -524,6 +524,7 @@ impl Lanes {
 
     // ---------- the picker menu ----------
 
+    #[allow(clippy::too_many_arguments)]
     fn menu_items(&self, this: &Entity<Lanes>, doc: &Entity<Doc>, mix: &Entity<Mix>, mode: AutoMode, song: &Song, track: &str, fx: &[FxLanes]) -> Vec<MenuItem> {
         let cur = self.shown(song, track);
         let mut items = vec![MenuItem::Heading("Lane".into())];
@@ -625,5 +626,95 @@ impl Lanes {
         let items = self.menu_items(this, doc, mix, mode, song, &m.track, fx);
         let close = { let this = this.clone(); move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.menu = None; cx.notify(); }); } };
         Some(deferred(anchored().position(point(px(m.at.0), px(m.at.1))).child(div().occlude().child(Menu::new("lane-menu", items).min_w(m.w).on_close(close)))).into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edit::EditDoc;
+    use crate::rows::Rows;
+    use std::sync::Arc;
+
+    /// A project, its first track's lane at 10 px a beat with the header 100 px and the ruler 20 px.
+    fn setup() -> (EditDoc, Project, Song, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = crate::fixture::make_project(dir.path(), "Lanes").unwrap().togeda;
+        let d = EditDoc::open(&path, "t").unwrap();
+        let (song, tl) = (d.song(), d.timeline());
+        let node = tl.tracks[0].id.clone();
+        std::mem::forget(dir);
+        (d, tl, (*song).clone(), node)
+    }
+    fn env<'a>(tl: &'a Project, song: &'a Song) -> Env<'a> {
+        let rows = Arc::new(Rows::new(80.0, 40.0, tl.tracks.iter().map(|_| 0)));
+        Env { tl, song, geo: Geo::new(0.0, 0.0, 10.0, rows), header_w: 100.0, ruler_h: 20.0, origin: (0.0, 0.0), main: None }
+    }
+    fn apply(d: &mut EditDoc, e: Option<LaneEdit>) { if let Some(e) = e { assert!(ops::apply(d, &e)); } }
+
+    #[test]
+    fn a_drag_in_empty_lane_space_selects_time_and_delete_clears_it() {
+        let (mut d, tl, _, node) = setup();
+        // three points on the Volume lane
+        for (t, v) in [(96_000.0, -3.0), (97_920.0, -6.0), (105_600.0, -9.0)] {
+            let song = d.song();
+            apply(&mut d, Some(plan::add_point(&node, "vol", ops::points(&song, &node, "vol"), t, v)));
+        }
+        let song = (*d.song()).clone();
+        let mut l = Lanes::default();
+        let e = env(&tl, &song);
+        // press well away from the line, the points and the clips (the bottom of the row, beat 99), drag right across the first two
+        let (y, x0, x1) = (20.0 + 70.0, 100.0 + 990.0, 100.0 + 1030.0);
+        let (took, edit) = l.press(&e, x0, y, Mods::default(), 1);
+        assert!(took && edit.is_none());
+        assert!(l.moved(&e, x1, y, Mods::default()));
+        let (had, edit) = l.finish(&e);
+        assert!(had && edit.is_none(), "a range drag only selects");
+        assert!(l.has_range(&node, "vol"));
+        let (s, en) = l.sel.range.unwrap();
+        assert!(s <= 96_000.0 && en >= 97_920.0 && en < 105_600.0, "{s} {en}");
+        let del = l.delete_selected(&song).expect("a range delete");
+        assert_eq!(del.remove.len(), 2, "the two points inside it go");
+        apply(&mut d, Some(del));
+        assert_eq!(ops::points(&d.song(), &node, "vol").len(), 1);
+        // Write to Selection flattens the range to the fader's value
+        let song = (*d.song()).clone();
+        let w = l.write_to_selection(&song).expect("a range is selected");
+        assert_eq!(w.name, "Write Automation to Selection");
+    }
+
+    #[test]
+    fn a_click_in_empty_space_still_adds_a_point() {
+        let (_, tl, song, node) = setup();
+        let mut l = Lanes::default();
+        let e = env(&tl, &song);
+        let (took, _) = l.press(&e, 1150.0, 90.0, Mods::default(), 1);
+        assert!(took);
+        let (_, edit) = l.finish(&e);
+        let edit = edit.expect("a click adds");
+        assert_eq!((edit.name, edit.node.as_str(), edit.put.len()), ("Add Automation Point", node.as_str(), 1));
+    }
+
+    #[test]
+    fn option_drag_draws_a_freehand_line() {
+        let (mut d, tl, song, node) = setup();
+        let mut l = Lanes::default();
+        let e = env(&tl, &song);
+        let alt = Mods { alt: true, ..Default::default() };
+        assert!(l.press(&e, 1110.0, 50.0, alt, 1).0);
+        for i in 1..=60 { l.moved(&e, 1110.0 + i as f32 * 2.0, 50.0 + (i as f32 * 0.4).sin() * 20.0, alt); }
+        let (_, edit) = l.finish(&e);
+        let edit = edit.expect("a stroke writes");
+        assert_eq!(edit.name, "Draw Automation");
+        assert!(edit.put.len() >= 4, "edges and the shape: {}", edit.put.len());
+        assert!(ops::apply(&mut d, &edit));
+        assert!(ops::points(&d.song(), &node, "vol").len() >= 4);
+        // an Option-click adds one point
+        let (_, tl, song, _) = setup();
+        let mut l = Lanes::default();
+        let e = env(&tl, &song);
+        l.press(&e, 1150.0, 50.0, alt, 1);
+        let edit = l.finish(&e).1.unwrap();
+        assert_eq!(edit.name, "Add Automation Point");
     }
 }

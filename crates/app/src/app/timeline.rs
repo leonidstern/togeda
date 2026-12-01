@@ -1113,6 +1113,7 @@ impl Timeline {
             if let Plan::Fade { fade_in, beats } = p { ov.fade = Some((d.hit.id.clone(), fade_in, beats)); }
             if let Plan::Bend { fade_in, shape } = p { ov.bend = Some((d.hit.id.clone(), fade_in, shape)); }
         }
+        if let Some(f) = self.take_fade() { ov.fade = Some(f); }
         ov.hover = self.hover_clip.clone();
         ov.reorder = self.reorder_line();
         ov.take_ghost = self.take_ghost();
