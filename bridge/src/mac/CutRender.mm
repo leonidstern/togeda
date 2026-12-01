@@ -1380,9 +1380,22 @@ struct CutLive::Impl {
         CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         CGContextRef g = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(px), size_t(W), size_t(H), 8, CVPixelBufferGetBytesPerRow(px), space, kBGRA);
         if (g) {
-            CGContextSetRGBFillColor(g, 0, 0, 0, 1);
-            CGContextFillRect(g, CGRectMake(0, 0, W, H));
-            if (shots) {
+            const bool same = shots && int(CVPixelBufferGetWidth(shots)) == W && int(CVPixelBufferGetHeight(shots)) == H &&
+                              CVPixelBufferGetPixelFormatType(shots) == kCVPixelFormatType_32BGRA;
+            if (same) {
+                // The shots' frame is already W×H BGRA: copied row by row (a CGImage draw of it cost ~10 ms at 1080p).
+                CVPixelBufferLockBaseAddress(shots, kCVPixelBufferLock_ReadOnly);
+                const uint8_t* from = static_cast<const uint8_t*>(CVPixelBufferGetBaseAddress(shots));
+                uint8_t* to = static_cast<uint8_t*>(CVPixelBufferGetBaseAddress(px));
+                const size_t a = CVPixelBufferGetBytesPerRow(shots), b = CVPixelBufferGetBytesPerRow(px), row = size_t(W) * 4;
+                if (a == b) std::memcpy(to, from, a * size_t(H));
+                else for (int y = 0; y < H; ++y) std::memcpy(to + size_t(y) * b, from + size_t(y) * a, row);
+                CVPixelBufferUnlockBaseAddress(shots, kCVPixelBufferLock_ReadOnly);
+            } else {
+                CGContextSetRGBFillColor(g, 0, 0, 0, 1);
+                CGContextFillRect(g, CGRectMake(0, 0, W, H));
+            }
+            if (shots && !same) {
                 CVPixelBufferLockBaseAddress(shots, kCVPixelBufferLock_ReadOnly);
                 CGContextRef s = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(shots), CVPixelBufferGetWidth(shots), CVPixelBufferGetHeight(shots), 8,
                                                        CVPixelBufferGetBytesPerRow(shots), space, kBGRA);
